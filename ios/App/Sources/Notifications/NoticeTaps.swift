@@ -30,6 +30,8 @@ struct NoticeTaps: ViewModifier {
             let saved = model.saved.map(\.id.uuidString)
             switch MaintenanceNotify.route(opened.scope, model.activeScooter?.id.uuidString, saved) {
             case .openPage:
+                // A deliberate route beats an expired return (MainActivity.showMaintenanceFromNotice: clearAway).
+                MainActor.assumeIsolated { SubPageAway.shared.clearAway() }
                 router.maintenanceSheet = nil
                 router.settingsSheet = nil
                 router.path = [.service, .maintenance]
@@ -44,6 +46,7 @@ struct NoticeTaps: ViewModifier {
             // Its sheets cleared as the maintenance route clears them (#721 r1 gate 2); the result dialog comes from
             // this process's result, or from the notice's own words after iOS ended Volt (gate 3).
             if opened.scope == model.chargeSchedule.scope() {
+                MainActor.assumeIsolated { SubPageAway.shared.clearAway() }
                 router.maintenanceSheet = nil
                 router.settingsSheet = nil
                 model.chargeSchedule.testNoticeTapped(opened)

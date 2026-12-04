@@ -206,6 +206,21 @@ final class ParityExportPhoneJournal {
                     }
                     out.close(']').close('}');
                 }
+                out.close(']').key("forRide").open('[');
+                // forRide's two own lines: GPS accuracy (every reported fix, rejected ones included) and the distance
+                // line (this ride has no odometer, so the GPS track draws it).
+                List<RideChartData.Series> lines = RideChartData.forRide(scooter, t, miles, full, false, null);
+                for (int index : new int[] {8, 9}) {
+                    RideChartData.Series line = lines.get(index);
+                    out.open('{').key("key").str(line.key).key("label").str(line.label).key("unit").str(line.unit)
+                            .key("index").num(line.index).key("min").dbl(line.min).key("max").dbl(line.max).key("values").open('[');
+                    for (RideChartData.Value value : line.values) {
+                        out.open('[').num(value.time);
+                        if (value.value == null) out.nul(); else out.dbl(value.value);
+                        out.num(value.segment).close(']');
+                    }
+                    out.close(']').close('}');
+                }
                 out.close(']').close('}');
             }
         }
@@ -276,7 +291,8 @@ final class ParityExportPhoneJournal {
         // A lost fix (the provider off: GAP) and a gap in fixes, then fixes again; raw motion only (no linear).
         s.add(new Script("a lost fix and a gap", "ride-b").start(W, M)
                 .batch(list(gps(1000, 0.5, -160.0, 5.0, 4.0, 10.0), gps(2000, 0.50004, -160.0, 5.0, 4.0, 10.1),
-                        row("GAP", W + 2500, M + 2500), gps(30_000, 0.5009, -160.0, 6.0, 4.0, 11.0),
+                        row("GAP", W + 2500, M + 2500), gps(20_000, 0.5008, -160.0, 48.0, 4.0, 11.0),
+                        gps(30_000, 0.5009, -160.0, 6.0, 4.0, 11.0),
                         gps(31_000, 0.50094, -160.0, 6.0, null, null), row("MOTION", W + 31_000, M + 31_000, 12, null)),
                         list(motionLine(1000, false), motionLine(1050, false)), false, 0, 0)
                 .stop(W + 32_000, M + 32_000).charts());

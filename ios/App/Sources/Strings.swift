@@ -175,6 +175,15 @@ enum L {
     static var simulateScooter: String { TextCatalog.string("more_dev_simulate") }
     static var simulating: String { TextCatalog.string("more_dev_simulating") }
     static var simulationActive: String { TextCatalog.string("more_dev_simulation_active") }
+    /// more_dev_simulation_scene and its three values (MoreScreen.sceneName).
+    static var simulationScene: String { TextCatalog.string("more_dev_simulation_scene") }
+    static func simulationSceneName(_ scene: SimulationScene.Scene) -> String {
+        switch scene {
+        case .parked: return TextCatalog.string("more_dev_simulation_scene_parked")
+        case .riding: return TextCatalog.string("more_dev_simulation_scene_riding")
+        case .charging: return TextCatalog.string("more_dev_simulation_scene_charging")
+        }
+    }
     /// more_prefs_connection, more_prefs_auto_connect (My scooters' Connection section).
     static var connectionSection: String { TextCatalog.string("more_prefs_connection") }
     static var autoConnect: String { TextCatalog.string("more_prefs_auto_connect") }

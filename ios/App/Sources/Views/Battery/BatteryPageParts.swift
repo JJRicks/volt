@@ -108,6 +108,8 @@ private struct BatteryEstimatesContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
             LastSeenBannerHost(page: HubPages.batteryEstimates)
+            // ControlsScreen's "Limited controls on this model" banner, after its Last seen banner.
+            if let connection { LimitedModelNotice(connection: connection) }
             if let message = hub.pageMessage { MessageCard(text: message) }
             if let connection {
                 EstimatesCard(connection: connection, hub: hub, testTap: { asking = ScheduleTestAsk.tap(hub, connection) })
@@ -155,9 +157,9 @@ private struct EstimatesCard: View {
         if charger || hub.testOffered {
             VoltCard(padding: 0) {
                 VStack(spacing: 0) {
-                    if charger { ChargerRow(connection: connection) }
+                    if charger { ChargerRow(connection: connection).searchAnchor(HubSearchTables.rowCharger) }
                     if charger && hub.testOffered { Rectangle().fill(VoltPalette.outline).frame(height: 1) }
-                    if hub.testOffered { TestRow(hub: hub, tap: testTap) }
+                    if hub.testOffered { TestRow(hub: hub, tap: testTap).searchAnchor(HubSearchTables.rowScheduleTest) }
                 }
                 .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
                 .padding(.vertical, VoltMetrics.groupCardPaddingVertical)

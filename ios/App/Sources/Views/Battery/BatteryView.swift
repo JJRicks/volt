@@ -54,6 +54,8 @@ private struct BatteryContent: View {
             if let connection { BatterySummaryCard(connection: connection) }
             // HubBatterySummary over ControlsScreen: its "Last seen (disconnected)" banner with Connect under the summary.
             LastSeenBannerHost(page: HubPages.battery)
+            // Then ControlsScreen's "Limited controls on this model" banner, after its Last seen banner.
+            if let connection { LimitedModelNotice(connection: connection) }
             if let message = hub.pageMessage { MessageCard(text: message) }
             if hub.measuring, let notices = hub.notices { NotificationsOffLine(notices: notices) }
             // The invite to record charges (ChargeInviteViews.swift): under the status banners, above CHARGING.
@@ -114,14 +116,16 @@ private struct BatteryContent: View {
     @ViewBuilder private var scheduleRows: some View {
         let v = hub.view
         if hub.doneByOffered || connection?.session == nil {
-            ScheduleToggleRow(hub: hub, tap: toggleManual)
+            ScheduleToggleRow(hub: hub, tap: toggleManual).searchAnchor("timed_charging")
             divider
             ScheduleRow(symbol: "calendar.badge.clock", title: L.chargeStartShort, value: startValue(v),
                         blocked: v == nil ? L.scheduleConnectYourScooter : v!.manualTimeBlockedReason.flatMap(ChargeScheduleText.shown),
                         busy: false, tap: pickStart)
+                .searchAnchor("charge_start")
             divider
             ScheduleRow(symbol: "clock", title: L.doneBy, value: doneByValue(v), blocked: nil, busy: false,
                         tap: { if connection == nil { hub.message = L.scheduleSelectScooter } else { doneBySheet = true } })
+                .searchAnchor(HubSearchTables.rowChargeDoneBy)
         }
     }
 

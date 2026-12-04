@@ -204,4 +204,52 @@ final class DataFollowUpTests: XCTestCase {
         choices.returned(nowMs: 21_000, boot: 7)
         XCTAssertEqual(choices.section, "Overview", "back on Data: the reset section")
     }
+
+    /// #791 follow-up: kept readings merged under a session that hasn't read a sign state bring their own (as a restore
+    /// does), so a kept unsigned current shows its unknown direction instead of passing as signed.
+    func testALateMergeBringsTheKeptSignState() throws {
+        _ = model.connect(scooter.id)
+        let c = try XCTUnwrap(model.connection)
+        // The history answers once the session has its first readings and before it reads a sign state.
+        var waited: Int64 = 0
+        while waited < 5_000 && !(!c.diagnosticRestored && !c.diagnosticMetrics.isEmpty && c.diagnosticMetrics.contains { $0.value != nil }) {
+            run(100); waited += 100
+        }
+        XCTAssertFalse(c.diagnosticRestored, "a session's readings")
+        XCTAssertNil(c.diagnosticMetrics.first { $0.key == "current_sign_state" }?.value, "no sign state read yet")
+        XCTAssertTrue(c.readings.currentSigned, "no sign state read: signed")
+        c.restore(LastKnownReadings(capturedWallMs: 1_764_800_000_000, entries: [
+            .init(key: "current_sign_state", value: "254 (raw)", number: 254, sourceCmd: 0x70),
+            .init(key: "current_a", value: "3.2 A", number: 3.2, sourceCmd: 0x70)]))
+        XCTAssertFalse(c.readings.currentSigned, "the kept unsigned state: the direction is unknown")
+    }
+
+    /// #799 r1 P3: a kept negative current under a kept sign state may have been decoded under an old 0/1 sign, so it
+    /// isn't sign evidence, in a restore or a late merge; with no kept sign state it is.
+    func testAKeptNegativeUnderAKeptSignStateIsNoEvidence() throws {
+        let stale = LastKnownReadings(capturedWallMs: 1_764_800_000_000, entries: [
+            .init(key: "current_sign_state", value: "254 (raw)", number: 254, sourceCmd: 0x70),
+            .init(key: "current_a", value: "-3.2 A", number: -3.2, sourceCmd: 0x70)])
+        model.showIdle(scooter.id)
+        let idle = try XCTUnwrap(model.connection)
+        idle.restore(stale)
+        XCTAssertFalse(idle.readings.currentSigned, "restore: the kept 254 rules, its negative isn't evidence")
+        model.dropConnection()
+        model.showIdle(scooter.id)
+        let bare = try XCTUnwrap(model.connection)
+        bare.restore(LastKnownReadings(capturedWallMs: 1_764_800_000_000, entries: [
+            .init(key: "current_a", value: "-3.2 A", number: -3.2, sourceCmd: 0x70)]))
+        XCTAssertTrue(bare.readings.currentSigned, "restore with no kept sign state: the negative is its own sign bit")
+        model.dropConnection()
+
+        _ = model.connect(scooter.id)
+        let c = try XCTUnwrap(model.connection)
+        var waited: Int64 = 0
+        while waited < 5_000 && !(!c.diagnosticRestored && !c.diagnosticMetrics.isEmpty && c.diagnosticMetrics.contains { $0.value != nil }) {
+            run(100); waited += 100
+        }
+        XCTAssertNil(c.diagnosticMetrics.first { $0.key == "current_sign_state" }?.value, "no sign state read yet")
+        c.restore(stale)
+        XCTAssertFalse(c.readings.currentSigned, "late merge: the kept 254 rules, its negative isn't evidence")
+    }
 }

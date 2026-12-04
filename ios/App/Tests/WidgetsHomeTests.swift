@@ -3,6 +3,7 @@
 // dock's subjects and the Setting tiles' names, against the Java's rules.
 
 import XCTest
+import SwiftUI
 import VoltKit
 @testable import Volt
 
@@ -24,6 +25,9 @@ final class WidgetsHomeTests: XCTestCase {
 
     func testHomeStyleIsStoredUnderAndroidsKeys() {
         XCTAssertFalse(model.widgetsHome, "a new iPhone installation: Clean")
+        XCTAssertEqual(settings.string(forKey: "home_style"), "clean", "the launch seed stores Clean (#745 review: pre-Hub restores)")
+        XCTAssertEqual(settings.string(forKey: "home_style_origin"), "install")
+        XCTAssertFalse(settings.bool(forKey: "home_style_chosen"), "unchosen, as a new Android phone whose setup skipped the style")
         model.setWidgetsHome(true)
         XCTAssertTrue(model.widgetsHome)
         XCTAssertEqual(settings.string(forKey: "home_style"), "widgets")
@@ -131,6 +135,7 @@ final class WidgetsHomeTests: XCTestCase {
     }
 
     /// #745 review F16: a row picked in the dock's All sheet closes it and opens the page on Home's stack.
+    @MainActor
     func testAllSheetOpensThePageOnHomesStack() {
         let router = Router()
         var closed = false
@@ -140,11 +145,140 @@ final class WidgetsHomeTests: XCTestCase {
         XCTAssertEqual(router.path, [battery])
     }
 
+    /// #769 round 2: the All sheet starts with Search, then Settings (HubDock.allSheet), and Search from there is a fresh
+    /// open: an empty field, so the keyboard comes up (SearchLanding.startFresh).
+    @MainActor
+    func testAllSheetListsSearchThenSettingsAndSearchOpensFresh() {
+        XCTAssertEqual(WidgetsDockRule.allPages, [HubPages.search, HubPages.settings])
+        for page in WidgetsDockRule.allPages { XCTAssertTrue(AreaRegistry.shared.hasPage(page), page) }
+        SearchLanding.shared.query = "brake"
+        let router = Router()
+        WidgetsDockRule.openFromAll(Route(HubPages.search), router: router) {}
+        XCTAssertEqual(router.path, [Route(HubPages.search)])
+        XCTAssertEqual(SearchLanding.shared.query, "", "a fresh open never keeps the last query")
+        SearchLanding.shared.query = "brake"
+        WidgetsDockRule.openFromAll(Route(HubPages.settings), router: router) {}
+        XCTAssertEqual(SearchLanding.shared.query, "brake", "only Search's own opens clear it")
+        SearchLanding.shared.query = ""
+    }
+
     /// #745 review F14: the gauge's arc is the metric reading against the metric bounds, whatever units are shown.
     func testGaugeArcIsMetric() {
         XCTAssertEqual(GaugeWidget.fraction(40.2336, minimum: 0, maximum: 50), 0.804672, accuracy: 0.000_001, "25 mph on a 0-50 km/h gauge")
         XCTAssertEqual(GaugeWidget.fraction(nil, minimum: 0, maximum: 50), 0)
         XCTAssertEqual(GaugeWidget.fraction(80, minimum: 0, maximum: 50), 1)
         XCTAssertEqual(GaugeWidget.fraction(-5, minimum: 0, maximum: 50), 0)
+    }
+
+    // MARK: editing (Widgets PR 2)
+
+    private func savedEditor() throws -> (WidgetsEditor, SavedScooter) {
+        let scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382")
+        model.store.put(scooter)
+        model.showIdle(scooter.id)
+        let editor = model.widgetsEditor(for: try XCTUnwrap(model.connection))
+        editor.grid = DashboardEdits.GridContext(columns: 2, widthDp: 361, textScale: 1)
+        editor.displayed = editor.config.layout(2, nil)
+        return (editor, scooter)
+    }
+
+    /// The pencil and Done: editing is kept under Android's dashboard_editing; each session's history starts empty.
+    func testEditingIsKeptAndEachSessionStartsAFreshHistory() throws {
+        let (editor, scooter) = try savedEditor()
+        XCTAssertFalse(editor.editing)
+        editor.toggleEditing()
+        XCTAssertTrue(editor.editing)
+        XCTAssertTrue(settings.bool(forKey: "dashboard_editing"))
+        let tiles = try XCTUnwrap(editor.config.widgets.first { $0.type == "tiles" })
+        editor.move(tiles, column: 0, row: 0)
+        XCTAssertTrue(editor.canUndo)
+        editor.toggleEditing()
+        XCTAssertFalse(settings.bool(forKey: "dashboard_editing"))
+        XCTAssertFalse(editor.canUndo, "Done ends the history")
+        model.forgetDashboards()
+        settings.set(true, forKey: "dashboard_editing")
+        model.showIdle(scooter.id)
+        XCTAssertTrue(model.widgetsEditor(for: try XCTUnwrap(model.connection)).editing, "a relaunch keeps editing on")
+    }
+
+    /// A move is saved in Android's text, undone and redone (DashboardEditHistory), and nothing moves outside editing.
+    func testMoveUndoRedoAreSaved() throws {
+        let (editor, scooter) = try savedEditor()
+        let key = "dashboard_v1_" + scooter.id.uuidString
+        let before = try XCTUnwrap(settings.string(forKey: key))
+        let tiles = try XCTUnwrap(editor.config.widgets.first { $0.type == "tiles" })
+        editor.move(tiles, column: 0, row: 0)
+        XCTAssertEqual(settings.string(forKey: key), before, "not editing: nothing moves")
+        editor.toggleEditing()
+        editor.move(tiles, column: 0, row: 0)
+        let moved = try XCTUnwrap(settings.string(forKey: key))
+        XCTAssertNotEqual(moved, before)
+        XCTAssertEqual(editor.config.layout(2, nil).first { $0.id == tiles.id }?.y, 0)
+        editor.step(forward: false)
+        XCTAssertEqual(settings.string(forKey: key), before, "Undo saves the layout before the move")
+        XCTAssertTrue(editor.canRedo)
+        editor.step(forward: true)
+        XCTAssertEqual(settings.string(forKey: key), moved)
+    }
+
+    /// Add widget puts the new card at the end, Remove and Duplicate are single steps, and the palette's limit holds.
+    func testAddRemoveDuplicate() throws {
+        let (editor, _) = try savedEditor()
+        editor.toggleEditing()
+        let count = editor.config.widgets.count
+        let gauge = try XCTUnwrap(editor.add("gauge"))
+        XCTAssertEqual(editor.config.widgets.count, count + 1)
+        XCTAssertEqual(editor.config.widgets.last?.id, gauge.id)
+        editor.duplicate(gauge)
+        XCTAssertEqual(editor.config.widgets.count, count + 2)
+        editor.remove(gauge)
+        XCTAssertEqual(editor.config.widgets.count, count + 1)
+        XCTAssertFalse(editor.config.widgets.contains { $0.id == gauge.id })
+        editor.step(forward: false)
+        XCTAssertTrue(editor.config.widgets.contains { $0.id == gauge.id }, "Undo brings the removed card back")
+        while !editor.full { XCTAssertNotNil(editor.add("note")) }
+        XCTAssertNil(editor.add("note"), "at the limit nothing is added")
+    }
+
+    /// #745 review: Setting tiles follow a model identified after Home first read the dashboard (never mid-edit).
+    func testSettingTilesFollowALaterModel() throws {
+        let scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:02", advertisedPid: "")
+        model.store.put(scooter)
+        model.showIdle(scooter.id)
+        let c = try XCTUnwrap(model.connection)
+        let editor = model.widgetsEditor(for: c)
+        let before = editor.config.widgets.first { $0.type == "shortcuts" }?.quickActions
+        var known = scooter
+        known.advertisedPid = "24431"
+        model.store.put(known)
+        let after = model.widgetsEditor(for: c).config.widgets.first { $0.type == "shortcuts" }?.quickActions
+        XCTAssertNotEqual(before, after, "the GT3 Max's own Setting tiles")
+        XCTAssertEqual(after, ModelTiles.settingTiles(model.homeDescriptor))
+    }
+
+    /// #745 review F04: Odometer and Range carry their metric number, so their gauges place it on the metric bounds.
+    func testOdometerAndRangeCarryTheirMetricNumber() {
+        let v = WidgetReadings.Value(ReadingValue(number: "12.4", unit: "mi", raw: 20, live: true))
+        XCTAssertEqual(v.metric, 20)
+        XCTAssertNil(WidgetReadings.Value(ReadingValue(number: nil, unit: "", raw: nil, live: false)).metric)
+    }
+
+    /// EditorBar.onMeasure: a short card keeps the resize lane; narrow cards fold Duplicate and Remove into a menu.
+    func testEditorBarRules() {
+        let lockbar = WidgetEditBar<EmptyView>.rule(width: 361, height: 54, type: "lockbar")
+        XCTAssertEqual(lockbar.inset, 48, "a one-row card leaves the corner its lane")
+        XCTAssertEqual(lockbar.columns, 4)
+        XCTAssertFalse(lockbar.compact)
+        XCTAssertFalse(lockbar.atEnd, "lock cards keep their controls where they were")
+        let wide = WidgetEditBar<EmptyView>.rule(width: 361, height: 246, type: "overview")
+        XCTAssertEqual(wide.inset, 0)
+        XCTAssertTrue(wide.atEnd, "361 - 4 x 52 leaves the title its 96")
+        XCTAssertEqual(wide.target, 52)
+        let narrowShort = WidgetEditBar<EmptyView>.rule(width: 120, height: 54, type: "metric")
+        XCTAssertTrue(narrowShort.single, "72 pt beside the lane: the grip alone")
+        let twoColumns = WidgetEditBar<EmptyView>.rule(width: 120, height: 182, type: "metric")
+        XCTAssertEqual(twoColumns.columns, 2)
+        XCTAssertFalse(twoColumns.compact)
+        XCTAssertEqual(twoColumns.target, 48)
     }
 }

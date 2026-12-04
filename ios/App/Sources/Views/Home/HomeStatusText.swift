@@ -35,6 +35,10 @@ struct HomeStatusText: View {
             return (HomeStatusLine.rungs(ready: true, mode: mode, lastSeen: nil),
                     HomeStatusLine.spoken(ready: true, connecting: false, mode: mode, lastSeen: nil))
         }
+        // A held release: Android's rungs (ble_release_held_short, then Disconnected), spoken in full.
+        if state.held {
+            return ([SecurityText.heldShort, TextCatalog.string("dashboard_status_disconnected_short")], SecurityText.heldLine)
+        }
         let seen: String? = state.lastSeen.map { DashboardState.lastSeenText($0) }.flatMap { $0.isEmpty ? nil : $0 }
         if state.paused {
             // The iPhone's background pause (iOS stops a backgrounded app's link): its own word, then the last-seen time.

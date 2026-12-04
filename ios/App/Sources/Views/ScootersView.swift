@@ -1,8 +1,8 @@
 // My scooters (Settings › My scooters, HubPages.SETTINGS_SCOOTERS), as Android's (MoreScreen's scooter list): "Add a
-// scooter" first, then a card per saved scooter with its name, the "Current" pill (the active scooter) and connection
-// state, the model, and a Connect or Disconnect button; then Connection & recording's "Telemetry refresh", "Connect
-// automatically" and "Stay connected in background".
-// Tapping a card or its Connect makes that scooter the active one, connects, and goes back to Home, as Android does.
+// scooter" first, then a card per saved scooter (ScooterCards.swift: the photo and name, the Current pill and status on
+// the current card, the model, "Last connected …", and Connect / Disconnect / Cancel on the current card or "Use this
+// scooter" on the others, both in place); then Connection & recording's "Telemetry refresh", "Connect automatically"
+// and "Stay connected in background".
 
 import SwiftUI
 import UniformTypeIdentifiers
@@ -12,16 +12,11 @@ struct ScootersView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var router: Router
     @State private var forgetting: ScooterRow?
+    /// Release this scooter (Views/Security/ReleaseViews.swift), and the words for how a release ended or why it can't start.
+    @State private var releasing: ScooterRow?
+    @State private var releaseNote: String?
     /// Find at a new address (Views/Setup/FindNearbySheet.swift).
     @State private var finding: FindTarget?
-
-    /// Android's Connect on a scooter row: that scooter becomes the active one (a simulation ends), connects, and Home
-    /// shows it.
-    private func useAndGoHome(_ id: UUID) {
-        if model.connection?.isSimulated == true { model.disconnect() }
-        model.connect(id)
-        router.path = []
-    }
 
     /// MoreScreen.addScooter: refused while the scooter can't change (a recording); a simulation ends and the connection
     /// closes, then setup's guide opens on its path page over this one (Cancel comes back here).
@@ -37,6 +32,12 @@ struct ScootersView: View {
         guard let s = model.saved.first(where: { $0.id == id }), model.connection?.isSimulated != true,
               FindNearby.offerRow(savedMac: s.hardwareAddress, savedSerial: s.serial) else { return nil }
         return { finding = FindTarget(id: id) }
+    }
+
+    /// MoreScreen's Release tap: releaseReady first (connected to this scooter, parked, nothing waiting), else its words.
+    private func startRelease(_ row: ScooterRow) {
+        if let why = model.releaseRefusal(row.id) { releaseNote = why; return }
+        releasing = row
     }
 
     var body: some View {
@@ -67,22 +68,23 @@ struct ScootersView: View {
                     .foregroundStyle(VoltPalette.muted)
                     .padding(.vertical, 8)
             }
-            ForEach(rows) { row in
-                ScooterCard(row: row,
-                            isCurrent: model.activeScooter?.id == row.id,
-                            linked: model.connection.map { $0.scooterID == row.id && !AppModel.disconnected($0.phase) } ?? false,
-                            open: { useAndGoHome(row.id) },
-                            toggle: {
-                                if model.connection?.scooterID == row.id,
-                                   let phase = model.connection?.phase, !AppModel.disconnected(phase) {
-                                    model.disconnect()
-                                } else {
-                                    useAndGoHome(row.id)
-                                }
-                            },
-                            forget: { forgetting = row },
-                            find: findAction(row.id))
-            }
+            let unavailable = model.scooterChangeUnavailable() != nil
+            // "Last connected …" ages while the page is open, as Android's page refreshes every second (automaticRefresh).
+            if !rows.isEmpty { TimelineView(.periodic(from: .now, by: 1)) { context in
+                VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
+                    ForEach(rows) { row in
+                        if let state = model.cardState(row.id, now: context.date) {
+                            ScooterCard(row: row, state: state, photo: model.store.scooter(row.id).flatMap(ScooterCard.photo),
+                                        blocked: unavailable,
+                                        connect: { model.connectScooterInPlace(row.id) },
+                                        use: { model.useScooter(row.id) },
+                                        forget: { forgetting = row },
+                                        find: findAction(row.id),
+                                        release: { startRelease(row) })
+                        }
+                    }
+                }
+            } }
 
             // Connection & recording (moved here from App preferences on Android): Telemetry refresh with its value,
             // Connect automatically, then Stay connected in background with Android's sub-line; MoreScreen.row's size
@@ -103,6 +105,12 @@ struct ScootersView: View {
         #if DEBUG
         // Renders only (-voltScroll bottom): the Connection & recording rows in sight.
         .defaultScrollAnchor(UserDefaults.standard.string(forKey: "voltScroll") == "bottom" ? .bottom : nil)
+        .onAppear {
+            // Renders only (-voltSecuritySheet release): Release's sheet for the first scooter.
+            if SecurityRenderScenes.sheet() == "release", let row = model.rows().first {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { releasing = row }
+            }
+        }
         .onReceive(router.$renderForget) { id in
             guard let id, let row = model.rows().first(where: { $0.id == id }) else { return }
             forgetting = row
@@ -111,6 +119,12 @@ struct ScootersView: View {
         .sheet(item: $finding, onDismiss: { if model.connection?.findPick != nil { router.path = [] } }) { target in
             FindNearbySheet(scooterID: target.id).environmentObject(model).environmentObject(model.bluetooth)
         }
+        .sheet(item: $releasing) { row in
+            ReleaseSheet(row: row) { outcome in releaseNote = AppModel.releaseWords(outcome) }
+            .environmentObject(model)
+        }
+        .alert(releaseNote ?? "", isPresented: Binding(get: { releaseNote != nil }, set: { if !$0 { releaseNote = nil } }),
+               actions: { Button(L.ok, role: .cancel) {} })
         .sheet(item: $forgetting) { row in
             ForgetSheet(row: row)
             // The sheet covers the window's overlay: "Stop the recording first" shows on the sheet itself.
@@ -224,61 +238,83 @@ private struct RefreshChoiceList: View {
 
 struct ScooterCard: View {
     let row: ScooterRow
-    let isCurrent: Bool
-    /// Connecting or connected: the button is Disconnect.
-    var linked = false
-    let open: () -> Void
-    let toggle: () -> Void
+    let state: ScooterCardState
+    /// The model's photo (ScooterPhotos.show), nil for the 28 dp scooter glyph.
+    let photo: UIImage?
+    /// A recording (or the ride library starting) blocks a change: the buttons dim but still say why when tapped.
+    var blocked = false
+    let connect: () -> Void
+    let use: () -> Void
     let forget: () -> Void
     /// Find at a new address, when FindNearby offers it.
     var find: (() -> Void)? = nil
+    /// Release this scooter (OwnerRelease.offered: every iPhone profile is its owner's), above Forget as on Android.
+    var release: (() -> Void)? = nil
     @ScaledMetric(relativeTo: .title3) private var pictureWidth: CGFloat = VoltMetrics.scooterPictureWidth
     @ScaledMetric(relativeTo: .title3) private var pictureHeight: CGFloat = VoltMetrics.scooterPictureHeight
     @Environment(\.dynamicTypeSize) private var typeSize
 
+    /// The saved scooter's photo (its saved model, as Android's item.savedDescriptor()).
+    static func photo(_ s: SavedScooter) -> UIImage? {
+        ParkedPhoto.image(for: DeviceDescriptor.of(serial: s.serial, advertisedPid: s.advertisedPid,
+                                                   advertisedWallMs: s.advertisedPid.isEmpty ? 0 : 1))
+    }
+
     var body: some View {
         // MoreScreen.ScooterCard (:986-1022): 16 dp inside (14 at the foot), the picture and name, the Current pill and
-        // status 8 dp under them, the model 8 dp under that, the button 12 dp under it.
+        // status 8 dp under them, the model 8 dp under that, "Last connected" 5 dp under it, the button 12 dp under it.
         VoltCard(padding: VoltMetrics.scooterCardPadding, outlined: true) {
-            VStack(alignment: .leading, spacing: 12) {
-                Button(action: open) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(alignment: .center, spacing: VoltMetrics.scooterPictureGap) {
-                            // Android shows the model's photo (28 dp fallback glyph); the iPhone app has no photos yet. At the
-                            // accessibility sizes the name takes the picture's room, so it never breaks inside a word.
-                            if !typeSize.isAccessibilitySize {
-                                Image(systemName: "scooter")
-                                    .voltSymbol(28, relativeTo: .title3)
-                                    .foregroundStyle(VoltPalette.muted)
-                                    .frame(width: pictureWidth, height: pictureHeight)
-                                    .accessibilityHidden(true)
-                            }
-                            Text(row.title)
-                                .font(VoltType.scooterName.font)
-                                .foregroundStyle(VoltPalette.text)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.trailing, VoltMetrics.scooterMenu)
-                        }
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 8) { pill; status }
-                            VStack(alignment: .leading, spacing: 6) { pill; status }
-                        }
-                        Text(row.model)
-                            .font(VoltType.caption.font)
-                            .foregroundStyle(VoltPalette.muted)
-                    }
-                    .contentShape(Rectangle())
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .center, spacing: VoltMetrics.scooterPictureGap) {
+                    // At the accessibility sizes the name takes the picture's room, so it never breaks inside a word.
+                    if !typeSize.isAccessibilitySize { picture }
+                    Text(row.title)
+                        .font(VoltType.scooterName.font)
+                        .foregroundStyle(VoltPalette.text)
+                        .lineLimit(3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.trailing, VoltMetrics.scooterMenu)
                 }
-                .buttonStyle(.plain)
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isButton)
-
-                Button(linked ? L.disconnect : L.connect, action: toggle)
-                    .buttonStyle(VoltPrimaryButtonStyle())
+                if state.stateLine {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) { pill; status }
+                        VStack(alignment: .leading, spacing: 6) { pill; status }
+                    }
+                    .padding(.top, 8)
+                }
+                Text(state.model)
+                    .font(VoltType.caption.font)
+                    .foregroundStyle(VoltPalette.muted)
+                    .padding(.top, 8)
+                if let last = state.lastConnected {
+                    Text(last)
+                        .font(VoltType.caption.font)
+                        .foregroundStyle(VoltPalette.muted)
+                        .padding(.top, 5)
+                        .accessibilityIdentifier("scooter-last-connected")
+                }
+                Group {
+                    if state.current {
+                        Button(state.action, action: connect)
+                            .buttonStyle(VoltPrimaryButtonStyle())
+                            .accessibilityLabel(TextCatalog.string("more_scooters_action_named", state.action, row.title))
+                            .accessibilityIdentifier("scooter-connect")
+                    } else {
+                        Button(TextCatalog.string("more_scooters_use"), action: use)
+                            .buttonStyle(VoltSecondaryButtonStyle())
+                            .overlay(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous)
+                                .strokeBorder(VoltPalette.outline, lineWidth: 1))
+                            .accessibilityLabel(TextCatalog.string("more_scooters_use_named", row.title))
+                            .accessibilityIdentifier("scooter-use")
+                    }
+                }
+                .opacity(blocked ? 0.5 : 1)
+                .padding(.top, 12)
             }
             .overlay(alignment: .topTrailing) {
                 Menu {
                     if let find { Button(FindText.entry, systemImage: "dot.radiowaves.left.and.right", action: find) }
+                    if let release { Button(SecurityText.release, systemImage: "arrow.counterclockwise", role: .destructive, action: release) }
                     Button(L.forgetThis, systemImage: "trash", role: .destructive, action: forget)
                 } label: {
                     // Android's pencil button (MoreScreen.java:1000-1004): an 18 dp glyph on a raised 48 dp square, 14 dp corners.
@@ -289,27 +325,38 @@ struct ScooterCard: View {
                         .background(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous).fill(VoltPalette.raised))
                 }
                 // With Find at a new address in it, the menu is Android's Edit button; Forget alone keeps its name.
-                .accessibilityLabel(find == nil ? L.forgetThis : TextCatalog.string("more_scooters_edit_named", row.title))
+                .accessibilityLabel(find == nil && release == nil ? L.forgetThis : TextCatalog.string("more_scooters_edit_named", row.title))
             }
         }
         .contextMenu {
             if let find { Button(FindText.entry, systemImage: "dot.radiowaves.left.and.right", action: find) }
+            if let release { Button(SecurityText.release, systemImage: "arrow.counterclockwise", role: .destructive, action: release) }
             Button(L.forgetThis, systemImage: "trash", role: .destructive, action: forget)
         }
     }
 
+    /// The 52 × 58 dp picture: the model's photo fitted inside, else the 28 dp scooter glyph centred.
+    @ViewBuilder private var picture: some View {
+        Group {
+            if let photo {
+                Image(uiImage: photo).resizable().scaledToFit()
+            } else {
+                VoltLineIcon(key: "scooter", size: 28, fallback: "scooter").foregroundStyle(VoltPalette.muted)
+            }
+        }
+        .frame(width: pictureWidth, height: pictureHeight)
+        .accessibilityHidden(true)
+    }
+
     @ViewBuilder private var pill: some View {
-        if isCurrent { VoltPill(text: L.currentScooter) }
+        if state.current { VoltPill(text: L.currentScooter) }
     }
 
     private var status: some View {
-        HStack(spacing: 6) {
-            Circle().fill(row.live ? VoltPalette.ok : VoltPalette.muted.opacity(0.6)).frame(width: 8, height: 8)
-                .accessibilityHidden(true)
-            Text(row.status)
-                .font(VoltType.caption.font)
-                .foregroundStyle(VoltPalette.muted)
-        }
+        Text(state.status)
+            .font(VoltType.caption.font)
+            .foregroundStyle(VoltPalette.muted)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 

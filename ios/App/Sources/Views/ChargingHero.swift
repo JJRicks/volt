@@ -25,6 +25,11 @@ struct ChargingHero: View {
     var screen: CGSize = .zero
     /// The view is on screen while charging: the picture's pulses and the glow's breathing run.
     var animates: Bool = false
+    /// Plug in's moment (PlugIn.Look): each part's opacity and movement while the change between parked and charging
+    /// plays; at rest, everything in place.
+    var look = PlugIn.Look.rest
+    /// Told where the stage, its picture (or photo) and the percentage rest in the top area (PlugIn.space), for Plug in.
+    var placed: ((PlugIn.Hero?) -> Void)? = nil
     /// Under the tiles: Keep the scooter on's line and suggestion (KeepOnHomeLines), as Android's rows hold them. It is
     /// told whether it is the shown copy: the hidden measuring copy never counts the suggestion as shown.
     var below: ((_ shown: Bool) -> AnyView)? = nil
@@ -47,6 +52,8 @@ struct ChargingHero: View {
     @State private var onScreen = true
     /// A large sheet or a full-screen presentation covers Home (CoverProbe): the picture and glow rest behind it.
     @State private var covered = false
+    /// The stage's frame in the top area (PlugIn.space).
+    @State private var stageFrame: CGRect = .zero
 
     /// The track's thickness, the tick's reach, and the zone under the percentage: the track, its tick and the photo's gap.
     private static let track = CGFloat(ChargingFit.TRACK_DP), tick = CGFloat(ChargingFit.TICK_DP)
@@ -109,7 +116,8 @@ struct ChargingHero: View {
         return VStack(spacing: 0) {
             if plan.line {
                 (plan.shortLine ? AnyView(pillLine(ChargingText.charging).fixedSize()) : AnyView(pill))
-                    .offset(y: stage.drop)
+                    .offset(y: stage.drop + look.lineOffset)
+                    .opacity(look.line)
                     .zIndex(1)
                 Color.clear.frame(height: CGFloat(ChargingFit.LINE_GAP_DP))
             }
@@ -117,10 +125,31 @@ struct ChargingHero: View {
             if plan.readings {
                 Color.clear.frame(height: CGFloat(plan.readingsGap))
                 tiles.id("charging-tiles")
-                if showsBelow, let below { below(true) }
+                    .opacity(look.rows).offset(y: look.rowsOffset)
+                // The keep-on suggestion counts as shown only once the readings are coming in: an unplug during Plug in's
+                // arrival never uses it up unseen (#802 r1).
+                if showsBelow, let below { below(look.rows > 0).opacity(look.rows).offset(y: look.rowsOffset) }
             }
         }
         .frame(height: area, alignment: .top)
+        .onChange(of: placed == nil ? nil : places(plan, stage), initial: true) { _, places in placed?(places) }
+    }
+
+    /// Where the stage's picture (or photo) and the percentage rest, for Plug in; nil without a stage.
+    private func places(_ plan: ChargingFit.Plan, _ s: StageLayout) -> PlugIn.Hero? {
+        guard plan.stageHeight > 0, width > 0, stageFrame.width > 0 else { return nil }
+        var out = PlugIn.Hero(stage: stageFrame)
+        if let kind = picture, s.box > 0 {
+            out.image = ChargePictureLayer.bounds(kind, width: width, floor: s.floor, box: s.box)
+        } else if s.photoSide > 0, let photo = shownPhoto {
+            out.image = PlugIn.fitted(photo.size, in: CGRect(x: (width - s.photoSide) / 2, y: s.photoTop, width: s.photoSide, height: s.photoSide))
+        }
+        // With no reading (the dash) there is no number to fly: the two crossfade (#802 r1).
+        if plan.percent && percentWidth > 0 && display.level != nil {
+            out.percent = CGPoint(x: (width - percentWidth) / 2, y: s.percentTop)
+            out.percentSize = s.percentSize
+        }
+        return out
     }
 
     /// The view at its natural height (the percentage at full size, the readings' gap closed): Home's least top area.
@@ -158,7 +187,8 @@ struct ChargingHero: View {
 
     private func stageView(_ plan: ChargingFit.Plan, _ s: StageLayout) -> some View {
         let dark = scheme == .dark
-        let running = Self.runs(animates: animates, reduceMotion: reduceMotion, onScreen: onScreen && !covered)
+        // Plug in holds the pulse while charging arrives (ChargeTransition's holdPulse).
+        let running = Self.runs(animates: animates, reduceMotion: reduceMotion, onScreen: onScreen && !covered) && !look.holdPulse
         let stageHeight = CGFloat(plan.stageHeight)
         let baseline = s.percentTop + PercentFont.ascender(s.percentSize)
         let left = (width - percentWidth) / 2
@@ -168,26 +198,37 @@ struct ChargingHero: View {
                 Image(uiImage: photo).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
                     .frame(width: s.photoSide, height: s.photoSide)
                     .offset(x: (width - s.photoSide) / 2, y: s.photoTop)
+                    .opacity(look.images)
+                    .plugInMove(scale: look.imageScale, shift: look.imageShift)
                     .accessibilityLabel(TextCatalog.string("dashboard_hero_photo"))
             }
             if plan.percent && s.shade != ChargePercentShade.NONE && percentWidth > 0 {
                 ChargePercentShadeView(kind: s.shade, left: left, right: left + percentWidth, baseline: baseline, size: s.percentSize,
                                        em: s.shadeSize, dark: dark)
                     .frame(width: width, height: stageHeight)
+                    // It moves with the number's flight and takes its opacity, unscaled (Android's Shade.draw reads the
+                    // number's translation and alpha, not its scale).
+                    .offset(look.shadeShift)
+                    .opacity(look.percent)
             }
             if plan.percent && s.photoSide > 0 && picture == nil && percentWidth > 0 {
                 PercentFade(centreX: width / 2, baseline: baseline, cap: PercentFont.cap(s.percentSize), width: percentWidth, dark: dark)
                     .frame(width: width, height: stageHeight)
+                    .opacity(look.images)
             }
             if plan.percent {
                 percentView(s.percentSize)
+                    .plugInMove(scale: look.percentScale, shift: look.percentShift)
+                    .opacity(look.percent)
                     .frame(width: width)
                     .offset(y: s.percentTop)
             }
             if plan.track {
+                // Clean's track comes in with the floor glow (ChargeTransition's glowIn).
                 CleanChargeTrack(level: display.level, limit: display.limit, dark: dark)
                     .frame(width: width, height: Self.track + 2 * Self.tick)
                     .offset(y: s.trackFoot - Self.track - 2 * Self.tick)
+                    .opacity(look.glow)
             }
         }
         .frame(width: width, height: stageHeight, alignment: .topLeading)
@@ -196,7 +237,8 @@ struct ChargingHero: View {
                 if let glow = s.glow {
                     TimelineView(.animation(paused: !running)) { context in
                         ChargeFloorGlow(centre: glow.centre, rx: glow.rx, ry: glow.ry,
-                                        alpha: glow.alpha(running ? context.date.timeIntervalSinceReferenceDate : nil), dark: dark)
+                                        alpha: glow.alpha(running ? context.date.timeIntervalSinceReferenceDate : nil) * CGFloat(look.glow),
+                                        dark: dark)
                     }
                     .frame(width: width, height: stageHeight + 40)
                 }
@@ -204,9 +246,11 @@ struct ChargingHero: View {
                     let edge = screen.width > 0 ? screen.width - stageLeft : CGFloat.nan
                     let margin: CGFloat = 24
                     ChargePictureLayer(kind: kind, width: width, floor: s.floor, box: s.box, edge: edge, margin: margin,
-                                       watts: display.inputWatts, running: running, dark: dark)
+                                       watts: display.inputWatts, running: running, dark: dark, arrival: look.arrival)
                         .frame(width: max(width, edge.isNaN ? width : edge + 40), height: stageHeight + 2 * margin)
                         .offset(y: -margin)
+                        .opacity(look.images)
+                        .plugInMove(scale: look.imageScale, shift: look.imageShift)
                 }
             }
             .frame(width: width, height: stageHeight, alignment: .topLeading)
@@ -215,6 +259,7 @@ struct ChargingHero: View {
             stageLeft = frame.minX
             onScreen = Self.visible(frame, screen: screen)
         }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(PlugIn.space)) } action: { stageFrame = $0 }
     }
 
     /// The picture's pulses and the glow's breathing run while charging shows, motion is allowed (Reduce Motion rests

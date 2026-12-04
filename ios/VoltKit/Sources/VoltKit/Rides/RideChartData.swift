@@ -1,6 +1,6 @@
 // Ports of ChartScale.java (viewing ranges) and RideChartData.java's series (the ride chart's data, not its drawing):
 // the scooter's, and the phone's GPS speed, elevation and GPS acceleration aligned to the scooter's timeline
-// (ClockIndex). Not ported yet: the GPS accuracy line and the GPS distance line.
+// (ClockIndex); forRide adds the GPS accuracy line and the distance line (the odometer's, else the GPS track's).
 import Foundation
 
 public enum ChartScale {
@@ -78,6 +78,8 @@ public enum RideChartData {
 
     public final class Series {
         public let key, unit: String
+        /// The legend's name id (Series.label): the key, except "gps_distance" when the GPS track draws the distance line.
+        public let label: String
         public let index: Int
         public let color: UInt32
         public let values: [Value]
@@ -92,14 +94,16 @@ public enum RideChartData {
 
         /// A ride series (build): padded bounds of its values, battery fixed to 0...100.
         convenience init(index: Int, unit: String, values: [Value]) {
-            self.init(key: RideChartData.keys[index], unit: unit, color: RideChartData.colors[index], index: index, values: values, scale: nil, custom: false)
+            self.init(key: RideChartData.keys[index], label: RideChartData.keys[index], unit: unit, color: RideChartData.colors[index], index: index,
+                      values: values, scale: nil, custom: false)
         }
         /// A recorded series with its own scale (the requested one when usable).
-        public convenience init(key: String, unit: String, color: UInt32, index: Int, values: [Value], scale: ChartScale.Range?) {
-            self.init(key: key, unit: unit, color: color, index: index, values: values, scale: scale, custom: true)
+        public convenience init(key: String, label: String? = nil, unit: String, color: UInt32, index: Int, values: [Value], scale: ChartScale.Range?) {
+            self.init(key: key, label: label ?? key, unit: unit, color: color, index: index, values: values, scale: scale, custom: true)
         }
-        private init(key: String, unit: String, color: UInt32, index: Int, values: [Value], scale requested: ChartScale.Range?, custom: Bool) {
-            self.key = key; self.unit = unit; self.color = color; self.index = index; self.values = values
+        private init(key: String, label: String, unit: String, color: UInt32, index: Int, values: [Value], scale requested: ChartScale.Range?,
+                     custom: Bool) {
+            self.key = key; self.label = label; self.unit = unit; self.color = color; self.index = index; self.values = values
             var low = Double.infinity, high = -Double.infinity, end: Int64 = 0
             for p in values {
                 end = Swift.max(end, p.time)
@@ -304,15 +308,30 @@ public enum RideChartData {
             while low < high { let mid = (low + high) / 2; if points[mid].monotonicMs < monoMs { low = mid + 1 } else { high = mid } }
             var left = low - 1, right = low
             while left >= 0 || right < points.count {
-                let ld: Int64 = left < 0 ? Int64.max : abs(monoMs - points[left].monotonicMs)
-                let rd: Int64 = right >= points.count ? Int64.max : abs(monoMs - points[right].monotonicMs)
+                let ld: UInt64 = left < 0 ? UInt64.max : ClockIndex.distance(monoMs, points[left].monotonicMs)
+                let rd: UInt64 = right >= points.count ? UInt64.max : ClockIndex.distance(monoMs, points[right].monotonicMs)
                 if Swift.min(ld, rd) > 120_000 { break }
                 let p: RideStore.Point
                 if ld <= rd { p = points[left]; left -= 1 } else { p = points[right]; right += 1 }
-                let monoDelta = monoMs - p.monotonicMs
-                if abs((wallMs - p.wallMs) - monoDelta) <= 3000 { return Swift.max(0, p.elapsedMs + monoDelta) }
+                // A row whose clocks can't be compared within Int64 (a damaged journal's extreme times) is skipped, never
+                // a trap: it can't share this fix's boot (#797 r1).
+                let (monoDelta, monoOver) = monoMs.subtractingReportingOverflow(p.monotonicMs)
+                let (wallDelta, wallOver) = wallMs.subtractingReportingOverflow(p.wallMs)
+                if monoOver || wallOver { continue }
+                let (drift, driftOver) = wallDelta.subtractingReportingOverflow(monoDelta)
+                if driftOver || drift.magnitude > 3000 { continue }
+                let (time, timeOver) = p.elapsedMs.addingReportingOverflow(monoDelta)
+                if timeOver { continue }
+                return Swift.max(0, time)
             }
             return nil
+        }
+
+        /// |a - b| without overflow (two monotonic times far apart: the most a UInt64 holds).
+        static func distance(_ a: Int64, _ b: Int64) -> UInt64 {
+            let (d, over) = a.subtractingReportingOverflow(b)
+            if !over { return d.magnitude }
+            return a > b ? UInt64(bitPattern: a) &- UInt64(bitPattern: b) : UInt64(bitPattern: b) &- UInt64(bitPattern: a)
         }
     }
 
@@ -333,6 +352,58 @@ public enum RideChartData {
             RegenInference.Sample(timeMs: $0.elapsedMs, watts: $0.powerW ?? .nan, volts: $0.voltageV ?? .nan, speedKmh: $0.speedKmh ?? .nan,
                                   segment: $0.segment)
         })
+    }
+
+    /// forRide: the lines Ride details' Ride readings graph offers: build()'s eight, then GPS accuracy and distance (off
+    /// unless chosen). `ride`, the ride's summary (nil without one), is what the distance line counts from.
+    public static func forRide(_ scooter: [RideStore.Point], phone: PhoneTrack?, miles: Bool, fullDetail: Bool = false, inferRegen: Bool = false,
+                               ride: RideStore.Summary? = nil) -> [Series] {
+        build(scooter, phone: phone, miles: miles, fullDetail: fullDetail, inferRegen: inferRegen)
+            + [gpsAccuracy(scooter, phone: phone, miles: miles, fullDetail: fullDetail),
+               distance(scooter, phone: phone, miles: miles, fullDetail: fullDetail, ride: ride)]
+    }
+
+    /// RideChartData.gpsAccuracy: each fix's reported accuracy (metres, or feet for miles), on the scooter's timeline like
+    /// the other phone lines, with GpsAccuracy.scale. A recorded GAP is a break, never a zero; a ride without GPS has no
+    /// values ("no data").
+    public static func gpsAccuracy(_ scooter: [RideStore.Point], phone: PhoneTrack?, miles: Bool, fullDetail: Bool = false) -> Series {
+        let samples = phone.map { fullDetail ? $0.fullAccuracy : $0.accuracy } ?? []
+        let clocks = ClockIndex(scooter)
+        var values: [Value] = [], shown: [Double] = []
+        for sample in samples {
+            guard let aligned = clocks.align(monoMs: sample.monoMs, wallMs: sample.wallMs, elapsedMs: sample.elapsedMs) else { continue }
+            let value = GpsAccuracy.shown(sample.metres, miles)
+            values.append(Value(time: aligned, value: value, segment: sample.segment)); shown.append(value)
+        }
+        return Series(key: GpsAccuracy.key, unit: GpsAccuracy.unit(miles), color: GpsAccuracy.color, index: GpsAccuracy.chartIndex,
+                      values: values, scale: GpsAccuracy.scale(shown, feet: miles))
+    }
+
+    /// RideChartData.distance: since the ride started, in km (or mi), on the scooter's timeline. The scooter's odometer
+    /// draws it when it moved during the ride and never went backwards (the ride's summary decides when it has odometer
+    /// readings); otherwise the phone's GPS track draws it, counted as the ride's GPS distance is (distanceSoFarMeters),
+    /// and its legend says GPS. One source per line, never mixed; a ride with neither has no values ("no data").
+    public static func distance(_ scooter: [RideStore.Point], phone: PhoneTrack?, miles: Bool, fullDetail: Bool = false,
+                                ride: RideStore.Summary? = nil) -> Series {
+        let unit = miles ? "mi" : "km"
+        let perKm = miles ? 1 / RideStore.kmPerMile : 1
+        let scooterLine = odometerDistance(scooter, miles: miles, ride: ride)
+        var values = scooterLine?.values ?? []
+        if scooterLine == nil {
+            values = []
+            // A track with no distance (no moving step between two fixes) has none to draw: no data, not a flat zero.
+            let points: [PhoneTrack.Point] = phone.map { $0.distanceMeters == nil ? [] : fullDetail ? $0.points : $0.preview } ?? []
+            let clocks = ClockIndex(scooter)
+            for p in points {
+                if let aligned = clocks.align(monoMs: p.monoMs, wallMs: p.wallMs, elapsedMs: p.elapsedMs) {
+                    values.append(Value(time: aligned, value: p.distanceSoFarMeters / 1000 * perKm, segment: p.segment))
+                }
+            }
+        }
+        var high = 0.0
+        for v in values { high = RideJava.max(high, v.value!) }
+        return Series(key: distanceKey, label: scooterLine == nil ? gpsDistanceLabel : distanceKey, unit: unit, color: distanceColor,
+                      index: distanceIndex, values: values, scale: ChartScale.range(metric: distanceKey, unit: unit, absolute: true, low: 0, high: high))
     }
 
     /// The distance line from the scooter's odometer (RideChartData.distance with no phone track): km or mi since the

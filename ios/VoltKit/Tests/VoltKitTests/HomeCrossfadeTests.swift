@@ -94,4 +94,18 @@ final class HomeCrossfadeTests: XCTestCase {
         XCTAssertEqual(f.opacity(.parked, nowMs: 1_330), 0)
         XCTAssertEqual(f.opacity(.recording, nowMs: 1_330), 1)
     }
+
+    func testAnEndedCrossfadeLetsItsLeavingMomentGo() {
+        // #776 r2: a finished crossfade keeps nothing that a later time (a clock set back) could bring back.
+        var f = HomeCrossfade()
+        f.show(.justBack, nowMs: 0, motion: true)
+        f.show(.parked, nowMs: 1_000, motion: true)
+        f.finish(1_100)
+        XCTAssertEqual(f.leaving, .justBack, "still running")
+        f.finish(1_220)
+        XCTAssertNil(f.leaving)
+        XCTAssertEqual(f.opacity(.justBack, nowMs: 1_000), 0, "even at an earlier time")
+        XCTAssertEqual(f.opacity(.parked, nowMs: 1_000), 1)
+        XCTAssertFalse(f.running(1_000))
+    }
 }

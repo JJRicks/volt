@@ -78,6 +78,8 @@ private struct ChargeLiveRowContent: View {
             .accessibilityLabel(sub.map { L.labelValueDetail(L.chargeLiveRow, value, $0) } ?? L.labelValue(L.chargeLiveRow, value))
             .accessibilityAddTraits(.isButton)
             .accessibilityIdentifier("charge_live_row")
+            // Live charging's search result lands here (charge_live, MainActivity's view tag).
+            .searchAnchor(HubSearchTables.rowChargeLive)
         }
         // Its own card, or a row of Battery & charging's CHARGING card.
         .modifier(BatteryCardPiece())
@@ -133,7 +135,7 @@ struct ChargeLiveSheet: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .fixedSize(horizontal: false, vertical: true)
                             Button(L.notificationsAllow) {
-                                if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                                if let url = URL(string: UIApplication.openSettingsURLString) { SubPageAway.shared.opened(url) }
                             }
                             .font(VoltType.caption.font.weight(.semibold))
                             .foregroundStyle(VoltPalette.accentText)

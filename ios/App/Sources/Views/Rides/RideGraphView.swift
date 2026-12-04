@@ -39,18 +39,17 @@ struct RideChartPanel: View {
     }
     /// The legend name, with Android's direction note when inferred braking is plotted (Series.notedLabel).
     static func notedLabel(_ s: RideChartData.Series) -> String {
-        let label = L.chartLabel(s.key)
+        let label = L.chartLabel(s.label)
         return s.directionInferred ? label + " · " + TextCatalog.string("rides_direction_chip_unconfirmed") : label
     }
 
-    /// The series this chart offers: build()'s eight (GPS accuracy and the distance line aren't on the iPhone yet).
-    static let shownKeys: Set<String> = Set(RideChartData.keys)
 
     var body: some View {
         let miles = units != "km"
         // An unsigned-current ride (the GT3 Max) plots inferred braking below zero, and Power says its direction is unconfirmed.
         let series: [RideChartData.Series] = points.map {
-            RideChartData.build($0, phone: phone, miles: miles, inferRegen: ride.unsignedCurrent).filter { Self.shownKeys.contains($0.key) }
+            // RidesScreen.java:1289: forRide, build()'s eight then GPS accuracy and the distance line (off unless chosen).
+            RideChartData.forRide($0, phone: phone, miles: miles, inferRegen: ride.unsignedCurrent, ride: ride)
         } ?? []
         let selected = series.filter { chosen.contains($0.key) && $0.available }
         let duration = max(1, Double(series.map(\.endTime).max() ?? 1))
@@ -67,8 +66,20 @@ struct RideChartPanel: View {
                     .accessibilityElement(children: .ignore).accessibilityLabel(L.ridesLoading)
             } else {
                 RideChartChips(series: series, chosen: $chosen, settings: settings, miles: miles)
-                plot(selected, duration: duration)
-                    .frame(height: 280)
+                // RideChartView's layout, inline as in the full chart: each chosen line's own axis column (whole
+                // columns within a third of the width, the rest a drag away), then the plot.
+                GeometryReader { geo in
+                    let plotHeight = max(1, geo.size.height - RideChartAxes.above - RideChartAxes.below)
+                    let columns = RideChartAxes.columns(selected, typeSize: typeSize)
+                    let strip = RideChartAxes.strip(columns, chartWidth: geo.size.width)
+                    HStack(alignment: .top, spacing: selected.isEmpty ? 0 : 8) {
+                        RideChartAxes(selected: selected, columns: columns, strip: strip, height: plotHeight, background: VoltPalette.surface)
+                        plot(selected, duration: duration)
+                            .frame(height: plotHeight)
+                            .padding(.top, RideChartAxes.above)
+                    }
+                }
+                .frame(height: 280)
                 readout(selected, at: cursor(selected, duration))
                 zoomButtons(duration: duration)
             }
@@ -222,9 +233,25 @@ struct RideChartPanel: View {
         .frame(minHeight: 68)
     }
 
-    private func spoken(_ selected: [RideChartData.Series]) -> String {
-        guard inspected.isFinite else { return selected.map { Self.notedLabel($0) }.joined(separator: ", ") }
-        return selected.map { s in Self.notedLabel(s) + ": " + Self.sampleValue(s, s.sampleAt(inspected)) }.joined(separator: ", ")
+    private func spoken(_ selected: [RideChartData.Series]) -> String { Self.spoken(selected, at: inspected) }
+
+    /// The chart's spoken value, shared with the full chart: each chosen line's label, with its value at the cursor once
+    /// there is one, and where GPS accuracy's scale is clipped, that its top is a floor (#801 r1 F02: the "≥40" axis
+    /// mark is hidden from VoiceOver with the rest of the axes).
+    static func spoken(_ selected: [RideChartData.Series], at time: Double) -> String {
+        selected.map { s in
+            var text = notedLabel(s)
+            if time.isFinite { text += ": " + sampleValue(s, s.sampleAt(time)) }
+            if let clipped = clippedSpoken(s) { text += ", " + clipped }
+            return text
+        }.joined(separator: ", ")
+    }
+
+    /// "the scale stops at 40 ft; higher readings are drawn at its top" for a clipped GPS accuracy line, else nil.
+    static func clippedSpoken(_ s: RideChartData.Series) -> String? {
+        guard s.key == GpsAccuracy.key, s.clipsAbove else { return nil }
+        let top = TextCatalog.string("fmt_quantity", String(GpsAccuracy.whole(s.scale.max)), s.unit)
+        return TextCatalog.string("ios_chart_scale_clipped_spoken", top)
     }
 
     // MARK: zoom
@@ -250,9 +277,17 @@ struct RideChartPanel: View {
     /// RideChartView.sampleValue: one decimal for a speed, two otherwise, with the unit; "—" for no sample.
     static func sampleValue(_ s: RideChartData.Series, _ value: RideChartData.Value?) -> String {
         guard let v = value?.value, v.isFinite else { return "—" }
+        // GPS accuracy reads "±12 ft": whole numbers, lower is better.
+        if s.key == GpsAccuracy.key { return GpsAccuracy.sampleText(v, unit: s.unit) }
         let places = s.unit == "mph" || s.unit == "km/h" ? 1 : 2
         let raw = abs(v) < pow(10, -Double(places)) / 2 ? 0 : v
         return TextCatalog.string("fmt_quantity", JavaFormat.fixed(raw, places), s.unit)
+    }
+
+    /// RideChartView's axis mark: GPS accuracy's whole numbers ("≥40" on top when worse fixes draw at the edge), else
+    /// RideChartLabels.axisNumber.
+    static func axisText(_ s: RideChartData.Series, _ value: Double) -> String {
+        s.key == GpsAccuracy.key ? GpsAccuracy.axisText(s, value) : RideChartLabels.axisNumber(unit: s.unit, value)
     }
 
     /// RideChartView.sampleTime: "m:ss.mmm" from the ride's start.
@@ -333,5 +368,138 @@ extension Color {
     /// An Android ARGB colour (0xAARRGGBB).
     init(hex argb: UInt32) {
         self.init(red: Double((argb >> 16) & 255) / 255, green: Double((argb >> 8) & 255) / 255, blue: Double(argb & 255) / 255)
+    }
+}
+
+/// RideChartView's axes, shared by the inline graph and the full chart: each chosen line's own column in its colour, its
+/// unit above, five numbers down its scale (GPS accuracy's whole numbers, its top "≥40" when worse fixes draw at the
+/// edge: RideChartPanel.axisText) and its axis line. (RideChartData.axes merges only lines that share one Range object;
+/// a ride's lines each build their own, so a ride has one column per line.) Each column is fitted to its labels and the
+/// strip shows whole columns within a third of the chart (ChartAxisLayout); the rest are a drag away, settling on a
+/// column, behind a fade at the edge that hides more (RideChartView.drawScaleFades).
+struct RideChartAxes: View {
+    /// The room above the plot (each unit) and below it (the lowest number), never clipped.
+    static let above: CGFloat = 36
+    static let below: CGFloat = 12
+
+    let selected: [RideChartData.Series]
+    /// Each column's width (columns(_:typeSize:)), one per selected line.
+    let columns: [CGFloat]
+    /// The strip's width (strip(_:chartWidth:)).
+    let strip: CGFloat
+    let height: CGFloat
+    /// The surface under the chart, which the fades blend into.
+    let background: Color
+    @Environment(\.colorScheme) private var scheme
+    @State private var offset: CGFloat = 0
+
+    /// The labels a column shows: its unit and five marks down its scale.
+    static func labels(_ s: RideChartData.Series) -> [String] {
+        [s.unit] + (0..<5).map { tick in s.available ? RideChartPanel.axisText(s, s.scale.at(1 - Double(tick) / 4)) : "—" }
+    }
+
+    /// Each line's column fitted to its widest label at the labels' own size (ChartAxisLayout.column, 30–48).
+    static func columns(_ selected: [RideChartData.Series], typeSize: DynamicTypeSize) -> [CGFloat] {
+        let font = labelFont(typeSize)
+        return selected.map { s in
+            let widest = labels(s).map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+            return CGFloat(ChartAxisLayout.column(Double(ceil(widest))))
+        }
+    }
+
+    /// The strip: whole columns within a third of the chart's width, never narrower than the widest.
+    static func strip(_ columns: [CGFloat], chartWidth: CGFloat) -> CGFloat {
+        CGFloat(ChartAxisLayout.strip(columns.map(Double.init), budget: ChartAxisLayout.budget(Double(chartWidth))))
+    }
+
+    /// The labels' font: the caption (footnote-relative) at the capped type size, tabular digits, as drawn below.
+    private static func labelFont(_ typeSize: DynamicTypeSize) -> UIFont {
+        let spec = VoltType.caption
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(min(typeSize, .xxLarge)))
+        let size = UIFontMetrics(forTextStyle: .footnote).scaledValue(for: spec.size * VoltTextScale.factor(for: spec.style),
+                                                                      compatibleWith: traits)
+        let base = UIFont(name: spec.weight.rawValue, size: size) ?? .systemFont(ofSize: size)
+        let tabular = base.fontDescriptor.addingAttributes([.featureSettings: [[UIFontDescriptor.FeatureKey.type: kNumberSpacingType,
+                                                                                 UIFontDescriptor.FeatureKey.selector: kMonospacedNumbersSelector]]])
+        return UIFont(descriptor: tabular, size: size)
+    }
+
+    var body: some View {
+        let total = columns.reduce(0, +), overflow = total - strip, fade = min(10, strip / 3)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(alignment: .top, spacing: 0) {
+                ForEach(Array(selected.enumerated()), id: \.element.key) { index, s in
+                    column(s, width: index < columns.count ? columns[index] : CGFloat(ChartAxisLayout.maxColumn))
+                }
+            }
+            .background(GeometryReader { g in
+                Color.clear.preference(key: AxisScrollOffset.self, value: -g.frame(in: .named(Self.space)).minX)
+            })
+        }
+        .coordinateSpace(.named(Self.space))
+        .scrollTargetBehavior(AxisSnap(columns: columns.map(Double.init), strip: Double(strip)))
+        .onPreferenceChange(AxisScrollOffset.self) { offset = $0 }
+        .frame(width: strip, height: height + Self.above + Self.below)
+        .overlay {
+            if overflow > 1 {
+                HStack(spacing: 0) {
+                    if offset > 1 {
+                        LinearGradient(colors: [background, background.opacity(0)], startPoint: .leading, endPoint: .trailing).frame(width: fade)
+                    }
+                    Spacer(minLength: 0)
+                    if offset < overflow - 1 {
+                        LinearGradient(colors: [background.opacity(0), background], startPoint: .leading, endPoint: .trailing).frame(width: fade)
+                    }
+                }
+                .allowsHitTesting(false)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private static let space = "ride-chart-axes"
+
+    /// One axis: its labels right-aligned 6 points short of the column's edge in room of the column less 12 (Android
+    /// shrinks them past that), and its line 3 points past them, down the plot's height.
+    private func column(_ s: RideChartData.Series, width: CGFloat) -> some View {
+        let labels = Self.labels(s)
+        return ZStack(alignment: .topTrailing) {
+            Text(labels[0])
+            ForEach(0..<5, id: \.self) { tick in
+                Text(labels[tick + 1]).offset(y: Self.above + height * CGFloat(tick) / 4 - 9)
+            }
+        }
+        .font(VoltType.caption.font).monospacedDigit().minimumScaleFactor(0.6).lineLimit(1)
+        // The chart's own labels grow to a point, as Android's axis text shrinks to its column: past it they'd
+        // overlap their neighbours (the readout below keeps the rider's full size).
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .foregroundStyle(color(s))
+        .frame(width: max(1, width - 12), height: height + Self.above + Self.below, alignment: .topTrailing)
+        .padding(.horizontal, 6)
+        .overlay(alignment: .topTrailing) {
+            Rectangle().fill(color(s)).frame(width: 1, height: height).padding(.top, Self.above).padding(.trailing, 2.5)
+        }
+    }
+
+    /// RideChartView: the series' colour, darkened by a third on a light page so the numbers stay readable.
+    private func color(_ s: RideChartData.Series) -> Color {
+        if scheme == .dark { return Color(hex: s.color) }
+        let r = Double((s.color >> 16) & 0xFF) * 0.65, g = Double((s.color >> 8) & 0xFF) * 0.65, b = Double(s.color & 0xFF) * 0.65
+        return Color(red: r.rounded(.towardZero) / 255, green: g.rounded(.towardZero) / 255, blue: b.rounded(.towardZero) / 255)
+    }
+}
+
+/// The axis strip's scroll offset, read from its content's place in the scroll view.
+private struct AxisScrollOffset: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
+/// RideChartView.snapAxisScroll: a drag settles on the column boundary nearest where it would stop, held to the end.
+private struct AxisSnap: ScrollTargetBehavior {
+    let columns: [Double]
+    let strip: Double
+    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+        target.rect.origin.x = CGFloat(ChartAxisLayout.snap(Double(target.rect.origin.x), columns: columns, strip: strip))
     }
 }

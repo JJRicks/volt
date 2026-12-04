@@ -4,7 +4,9 @@
 // view: Expand copies it in and closing copies it back. While the phone recording loads, a placeholder holds the map's
 // place; one that can't be read shows "Route unavailable" with its files.
 //
-// The route draws on its own (RouteMapCanvas): no map tiles and no network.
+// The route draws on its own (RouteMapCanvas); Apple's map goes under it only while the rider's online map is on and
+// agreed to (RouteMapStack, MapSettingsModel), with the Basemap and Dark map switches and the map's status line above
+// Route color, as Android's mapPanel puts them.
 
 import SwiftUI
 import UIKit
@@ -15,6 +17,11 @@ final class RouteMapController: ObservableObject {
     let model: RouteMapModel
     @Published private(set) var selected: PhoneTrack.Point?
     @Published private(set) var metric = "power"
+    /// Apple's map's status line: empty, or why it can't show (Android's mapStatus).
+    @Published var mapStatus = ""
+    /// Controls outside the map whose taps keep the inspected point (full screen's Close: its view goes back to the
+    /// inline map with the point).
+    var keepFrames: [CGRect] = []
     /// The canvas drawing it, told to draw again when the view changes.
     weak var canvas: RouteMapCanvas?
     /// Where the map is on screen, for a tap elsewhere on the page (RidesScreen.dismissOutsideMap).
@@ -39,30 +46,41 @@ final class RouteMapController: ObservableObject {
 
     /// A tap that completed outside the map clears its inspection.
     func tapped(at location: CGPoint) {
-        if !frameOnScreen.contains(location) { model.clearSelection() }
+        if frameOnScreen.contains(location) || keepFrames.contains(where: { $0.contains(location) }) { return }
+        model.clearSelection()
     }
 }
 
-/// The canvas in SwiftUI.
+/// The canvas (and Apple's map under it, when on) in SwiftUI.
 struct RouteMapSurface: UIViewRepresentable {
     @ObservedObject var controller: RouteMapController
     let units: String
+    /// Whether Apple's map shows under the route, and dark.
+    var basemap = false
+    var dark = false
 
-    func makeUIView(context: Context) -> RouteMapCanvas {
-        let canvas = RouteMapCanvas(model: controller.model)
-        canvas.units = units
-        controller.canvas = canvas
-        return canvas
+    func makeUIView(context: Context) -> RouteMapStack {
+        let stack = RouteMapStack(model: controller.model)
+        stack.canvas.units = units
+        controller.canvas = stack.canvas
+        let controller = controller
+        stack.status = { message in
+            DispatchQueue.main.async { if controller.mapStatus != message { controller.mapStatus = message } }
+        }
+        stack.show(basemap: basemap, dark: dark)
+        return stack
     }
 
-    func updateUIView(_ canvas: RouteMapCanvas, context: Context) {
-        canvas.units = units
-        controller.canvas = canvas
-        canvas.setNeedsDisplay()
+    func updateUIView(_ stack: RouteMapStack, context: Context) {
+        stack.canvas.units = units
+        controller.canvas = stack.canvas
+        stack.show(basemap: basemap, dark: dark)
+        stack.canvas.setNeedsDisplay()
     }
 
-    static func dismantleUIView(_ canvas: RouteMapCanvas, coordinator: ()) {
-        canvas.model.cancel()
+    static func dismantleUIView(_ stack: RouteMapStack, coordinator: ()) {
+        stack.canvas.model.cancel()
+        stack.show(basemap: false, dark: false)
     }
 }
 
@@ -83,7 +101,7 @@ struct RideRouteMap: View {
     var body: some View {
         let hasFiles = rides.hasPhoneFiles(id)
         if let phone, !phone.points.isEmpty {
-            RouteMapInline(controller: holder.controller(for: phone), units: units)
+            RouteMapInline(controller: holder.controller(for: phone), units: units, defaults: rides.settings)
         } else if !loaded && hasFiles {
             // A ride without phone files never reserves map space, so nothing flashes or jumps away.
             RouteMapPlaceholder()
@@ -111,14 +129,22 @@ final class RouteMapHolder: ObservableObject {
 struct RouteMapInline: View {
     @ObservedObject var controller: RouteMapController
     let units: String
+    let defaults: UserDefaults
+    @StateObject private var maps: MapSettingsModel
+    @Environment(\.colorScheme) private var scheme
     @State private var full: RouteMapController?
     @State private var expanded = false
+
+    init(controller: RouteMapController, units: String, defaults: UserDefaults) {
+        self.controller = controller; self.units = units; self.defaults = defaults
+        _maps = StateObject(wrappedValue: MapSettingsModel(defaults))
+    }
 
     static let height: CGFloat = 300
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            RouteMapSurface(controller: controller, units: units)
+            RouteMapSurface(controller: controller, units: units, basemap: maps.rideMapsOn, dark: maps.dark(scheme))
                 .frame(height: RouteMapInline.height)
                 .overlay(alignment: .bottomTrailing) {
                     VStack(spacing: 0) {
@@ -135,10 +161,10 @@ struct RouteMapInline: View {
                 .background(VoltPalette.surface)
                 .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { controller.frameOnScreen = $0 }
-            RouteMapControls(controller: controller, units: units)
+            RouteMapControls(controller: controller, maps: maps, units: units)
         }
         .fullScreenCover(isPresented: $expanded, onDismiss: closeExpanded) {
-            if let full { RouteMapFullView(controller: full, units: units) }
+            if let full { RouteMapFullView(controller: full, maps: maps, units: units) }
         }
         .onAppear { RouteMapTaps.shared.add(controller) }
         .onDisappear { RouteMapTaps.shared.remove(controller) }
@@ -172,10 +198,13 @@ struct RouteMapInline: View {
 /// Route color, the legend and the inspected point's readings (mapPanel's controls, shared by both views).
 struct RouteMapControls: View {
     @ObservedObject var controller: RouteMapController
+    @ObservedObject var maps: MapSettingsModel
     let units: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            RouteBasemapRow(maps: maps)
+            RouteMapStatusLine(message: maps.rideMapsOn ? controller.mapStatus : "")
             RouteColorSelector(choice: RouteMapModel.metrics.firstIndex(of: controller.metric) ?? 0) { i in
                 controller.choose(RouteMapModel.metrics[i])
             }
@@ -192,8 +221,10 @@ struct RouteMapControls: View {
 
 struct RouteMapFullView: View {
     @ObservedObject var controller: RouteMapController
+    @ObservedObject var maps: MapSettingsModel
     let units: String
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         GeometryReader { geometry in
@@ -205,9 +236,11 @@ struct RouteMapFullView: View {
                         .accessibilityAddTraits(.isHeader)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     RouteMapButton(glyph: "close", label: L.routeMapCloseExpanded, id: "route-map-close") { close() }
+                        // Close keeps the inspected point: its view goes back to the inline map (#793 review).
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { controller.keepFrames = [$0] }
                 }
                 .padding(.leading, 16).padding(.trailing, 6).padding(.vertical, 4)
-                RouteMapSurface(controller: controller, units: units)
+                RouteMapSurface(controller: controller, units: units, basemap: maps.rideMapsOn, dark: maps.dark(scheme))
                     .overlay(alignment: .bottomTrailing) {
                         VStack(spacing: 0) {
                             RouteMapButton(glyph: "plus", label: L.routeMapZoomIn, id: "route-map-zoom-in") { controller.model.zoomBy(1) }
@@ -218,7 +251,7 @@ struct RouteMapFullView: View {
                     }
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { controller.frameOnScreen = $0 }
                 ScrollView {
-                    RouteMapControls(controller: controller, units: units)
+                    RouteMapControls(controller: controller, maps: maps, units: units)
                         .padding(.horizontal, 12).padding(.bottom, 8)
                 }
                 .frame(height: controlsHeight)

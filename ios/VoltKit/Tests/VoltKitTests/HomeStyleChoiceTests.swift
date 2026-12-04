@@ -25,4 +25,15 @@ final class HomeStyleChoiceTests: XCTestCase {
         XCTAssertEqual(writes.map { $0.0 }, ["home_style", "home_style_origin"])
         XCTAssertEqual(writes.map { $0.1 }, ["widgets", "install"])
     }
+
+    /// The launch seed: a new installation stores Clean with origin install (Android's new phone, setup's style skipped),
+    /// so a pre-Hub restore meets what Android's restore rules expect (preHubRestoreGivesWidgets: unchosen, stored).
+    func testSeed() {
+        func pairs(_ p: [(String, String)]) -> [String] { p.map { $0.0 + "=" + $0.1 } }
+        XCTAssertEqual(pairs(HomeStyleChoice.seed(storedStyle: nil, storedOrigin: nil)), ["home_style=clean", "home_style_origin=install"])
+        XCTAssertEqual(pairs(HomeStyleChoice.seed(storedStyle: nil, storedOrigin: "install")), ["home_style=clean", "home_style_origin=install"])
+        XCTAssertEqual(pairs(HomeStyleChoice.seed(storedStyle: nil, storedOrigin: "update")), ["home_style=widgets"], "HomeStyle.reseed")
+        XCTAssertEqual(pairs(HomeStyleChoice.seed(storedStyle: "widgets", storedOrigin: nil)), [], "a stored style is left")
+        XCTAssertEqual(pairs(HomeStyleChoice.seed(storedStyle: "clean", storedOrigin: "update")), [])
+    }
 }
