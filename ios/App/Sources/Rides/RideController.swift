@@ -239,6 +239,9 @@ final class RideController: ObservableObject {
         let asStale = staleRetry, announced = staleRetryAnnounced
         let outcome = queue.sync { () -> RideRecorder.StopOutcome? in
             guard let recorder else { return nil }
+            // An automatic end that fell due while Volt was suspended ends the ride at its deadline with its own reason,
+            // as the next wake's tick would have (#739 r1 F01: Stop tapped on a card past its end).
+            if !asStale, let overdue = overdueStop(now: now, wall: wall) { return overdue }
             do {
                 if asStale, let announced {
                     return try recorder.finishAnnouncedEnd(deadlineWallMs: announced.deadline, nowWallMs: Swift.max(wall, announced.deadline),
@@ -366,7 +369,9 @@ final class RideController: ObservableObject {
     private func observe(_ f: Facts, now: Int64) {
         publishLink(f)
         // Off the main thread: a link change never waits for a ride being read.
-        if recording {
+        // A held recovery (its save failed) ends only through Retry save, at its own deadline and reason (#739 r1 F09):
+        // no overdue automatic end and no charge rule runs on it.
+        if recording && !stepsHeld {
             let enabled = autoStopOn
             let wall = wallClock()
             queue.async { [self] in
@@ -384,7 +389,7 @@ final class RideController: ObservableObject {
                 // Android posts the charge end to its handler: it runs on the next turn, with the readings current then.
                 if posted { DispatchQueue.main.async { [weak self] in self?.runChargeEnd() } }
             }
-        } else if !f.simulating {
+        } else if !recording && !f.simulating {
             observeAutoStart(f, now: now)
         }
     }
@@ -675,7 +680,8 @@ final class RideController: ObservableObject {
 
     /// The same, with the ride generation the answer's replay read: a request joins only a replay of the same rides on
     /// the same day (#750 r1 F02), and an answer is kept for that generation and day only (Android recomputes daily,
-    /// F03). `fresh` skips the kept answer (Retry, F05).
+    /// F03). `fresh` skips the kept answer (Retry, F05). One replay per scooter at a time (#725 r3 F01): one who asks
+    /// for other rides or another day while it runs asks again when it ends, which starts one fresh replay for them all.
     func learnedRange(profile: String, fresh: Bool = false, _ done: @escaping (LearnedRangeEstimate.Result?, Int) -> Void) {
         let wall = wallClock(), generation = rangeGeneration, day = Self.rangeDay(wall)
         if !fresh, let cached = rangeCache[profile], cached.generation == generation, cached.day == day {
@@ -683,10 +689,11 @@ final class RideController: ObservableObject {
             return
         }
         let job = RangeJob(profile: profile, generation: generation, day: day)
-        if rangeWaiting[job] != nil { rangeWaiting[job]?.append(done); return }
-        rangeWaiting[job] = [done]
+        if rangeWaiting[profile] != nil { rangeWaiting[profile]?.answers.append((job, done)); return }
+        rangeWaiting[profile] = (job, [(job, done)])
         let directory = root.appendingPathComponent("rides", isDirectory: true)
         let recording = active?.id
+        rangeReplays += 1
         rangeQueue.async { [weak self] in
             let result = try? RideLibrary.learnedRange(directory: directory, excluding: recording, profile: profile, now: wall)
             DispatchQueue.main.async {
@@ -694,8 +701,10 @@ final class RideController: ObservableObject {
                 if let result, generation == self.rangeGeneration {
                     self.rangeCache[profile] = (generation, day, result)
                 }
-                let waiting = self.rangeWaiting.removeValue(forKey: job) ?? []
-                for answer in waiting { answer(result, generation) }
+                let waiting = self.rangeWaiting.removeValue(forKey: profile)?.answers ?? []
+                // Those who asked for these rides on this day get this replay's answer; the rest ask again.
+                for (asked, answer) in waiting where asked == job { answer(result, generation) }
+                for (asked, answer) in waiting where asked != job { self.learnedRange(profile: profile, answer) }
             }
         }
     }
@@ -710,8 +719,11 @@ final class RideController: ObservableObject {
     private struct RangeJob: Hashable { let profile: String; let generation: Int; let day: Int64 }
     /// Tests: the range replay's queue, to hold it and prove nothing else waits behind it.
     let rangeQueue = DispatchQueue(label: "com.jjricks.volt.rides.range", qos: .utility)
+    /// Tests: how many replays were started.
+    private(set) var rangeReplays = 0
     private var rangeCache: [String: (generation: Int, day: Int64, result: LearnedRangeEstimate.Result)] = [:]
-    private var rangeWaiting: [RangeJob: [(LearnedRangeEstimate.Result?, Int) -> Void]] = [:]
+    /// Per scooter: the replay running, and who waits on it with what they asked for.
+    private var rangeWaiting: [String: (job: RangeJob, answers: [(asked: RangeJob, answer: (LearnedRangeEstimate.Result?, Int) -> Void)])] = [:]
     /// A ride ending (kept, held or removed) makes the cached estimates old (ScooterService's capacityGeneration).
     var rangeGeneration = 0
     /// An automatic end (parked, went quiet, no motion, a charge): the off-reconnect hold reads it (AppModel+OffHold).
