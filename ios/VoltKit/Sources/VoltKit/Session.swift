@@ -393,6 +393,9 @@ public final class Session {
             }
             return
         }
+        // A held change looks before the new report reaches the readings: a sample that went stale since the last
+        // report closed its gate too, and this report would refresh it (the send-time look follows as before).
+        if f.cmd == 0x91 || f.cmd == 0x92 { lookAtHeldChange() }
         feed(f)
         observe(f)
         delegate?.sessionReadingsChanged(self)
@@ -586,8 +589,6 @@ public final class Session {
     private func observe(_ f: Frame) {
         let now = scheduler.nowMs
         if f.cmd == 0x90 && f.error == 0 && f.data.count >= 9 { warning = Int(f.data[1]); warningMs = now }
-        // Before the new reading: a sample that went stale since the last report closed the gate too.
-        if f.cmd == 0x91 || f.cmd == 0x92 { lookAtHeldChange() }
         if (f.cmd == 0x91 || f.cmd == 0x92) && f.error == 0 && f.data.count >= (f.cmd == 0x91 ? 4 : 5) {
             driving = Int(f.data[2])
             speedRaw = Int(f.data[3]) * (f.cmd == 0x91 ? 10 : 1) + (f.cmd == 0x92 ? Int(f.data[4]) << 8 : 0)

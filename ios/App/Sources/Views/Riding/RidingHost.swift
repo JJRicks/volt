@@ -87,8 +87,10 @@ final class RidingHost: ObservableObject {
     private var keptControls: AnyObject?
 
     /// Home's Riding mode tile, the DEBUG launch argument and auto ride mode: opens riding mode (does nothing while open).
+    /// `active`: whether Volt is in front now (the scene's phase), which riding mode takes at once, so its brightness and
+    /// keep-awake apply (or wait) whatever an earlier riding mode left.
     @discardableResult
-    func open(_ app: AppModel) -> RidingModel? {
+    func open(_ app: AppModel, active: Bool = true) -> RidingModel? {
         if let model { return model }
         attachPhone()
         RidingOrientation.allowed = .allButUpsideDown
@@ -100,6 +102,7 @@ final class RidingHost: ObservableObject {
         app.chargeAlerts.ridingOpen = { [weak self] in self?.model != nil }
         model = m
         m.start()
+        m.setForeground(active)
         return m
     }
 
@@ -125,7 +128,7 @@ final class RidingHost: ObservableObject {
         let policy = app.rides.autoStartPolicy
         guard policy.shouldOpenRidingMode(enabled: app.settings.bool(forKey: AutoStartPolicy.autoRideModeKey), moving: moving, screenClear: clear) else { return false }
         policy.rideModeOpened()
-        open(app)
+        open(app, active: active)
         return true
     }
 
@@ -235,9 +238,7 @@ final class RidingHost: ObservableObject {
             app.chargeAlerts.ridingModeClosed()
             return nil
         }
-        let m = open(app)
-        m?.setForeground(active)
-        return m
+        return open(app, active: active)
     }
 }
 
@@ -306,7 +307,8 @@ struct RidingModeTile: View {
     @EnvironmentObject private var app: AppModel
     @EnvironmentObject private var host: RidingHost
     var body: some View {
-        Button { host.open(app) } label: {
+        // A tap: Volt is in front.
+        Button { host.open(app, active: true) } label: {
             VStack(alignment: .leading, spacing: 10) {
                 Image(systemName: "speedometer").font(.system(size: 26, weight: .semibold))
                 Text(TextCatalog.string("riding_display_section")).font(Saira.font(.semibold, 15, relativeTo: .body))

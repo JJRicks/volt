@@ -883,6 +883,40 @@ final class RidingModeTwoTests: XCTestCase {
         assertBack("closed after the rebuilds")
     }
 
+    /// #764 r1 F01: a rebuild in the background that goes Home (the link lost while away) leaves no background state
+    /// behind: riding mode opened later applies its keep-awake and brightness at once.
+    func testARidingModeAfterADiscardedBackgroundRestoreApplies() {
+        fixed(0.9)
+        connect()
+        let host = RidingHost()
+        host.phone = owner
+        host.makeControls = { nil }
+        let m = host.open(app, active: true)!
+        clock.advance(2_000); settle()
+        m.setForeground(false)
+        transport.drop()
+        settle()
+        host.sceneTornDown()
+        XCTAssertNil(host.sceneAttached(app, active: false), "restored Home in the background")
+        XCTAssertTrue(owner.foreground, "leaving put the phone's state back")
+        for _ in 0..<12 where app.connection?.phase != .ready { clock.advance(250); settle() }
+        let later = host.open(app, active: true)!
+        XCTAssertTrue(phone.idle, "keep-awake applies at once")
+        XCTAssertEqual(phone.brightness, 0.9, accuracy: 0.0001, "and the brightness")
+        later.setForeground(false)
+        XCTAssertFalse(phone.idle)
+        host.riderClosed()
+        assertBack("closed")
+        // Opened while Volt is away: nothing applies until it's in front.
+        let away = host.open(app, active: false)!
+        XCTAssertFalse(phone.idle)
+        XCTAssertEqual(phone.brightness, 0.5)
+        away.setForeground(true)
+        XCTAssertTrue(phone.idle)
+        host.riderClosed()
+        assertBack("closed again")
+    }
+
     /// F08: a stopped-only tap whose frame is still queued behind a read when the scooter starts rolling is cancelled:
     /// nothing goes out and the bar goes back with the moving words (holdUnsent).
     func testAQueuedLockTapStaysHeldToTheStop() throws {

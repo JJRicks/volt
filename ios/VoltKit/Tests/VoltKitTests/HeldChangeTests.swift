@@ -63,6 +63,22 @@ final class HeldChangeTests: XCTestCase {
         XCTAssertEqual(closed, 1)
     }
 
+    /// #764 r1 F02: the motion report's look comes before the report reaches the readings, so a gate that closed on the
+    /// sample as it was (gone stale since the last report) cancels it, even when the new report would reopen it.
+    func testTheLookSeesTheSampleBeforeTheNewReport() {
+        let (session, scooter, recorder, clock) = open()
+        queuedUnlock(session, scooter, clock)
+        var closed = 0
+        // The gate: the scooter's latest motion report is still the one from before this push.
+        let before = session.telemetry.metric("speed_kmh")?.updatedMs ?? -1
+        session.holdUnsent("lock", condition: { session.telemetry.metric("speed_kmh")?.updatedMs ?? -1 > before }, closed: { closed += 1 })
+        scooter.push(0x92, [0, 1, 0, 0, 0])
+        clock.advance(2_000)
+        XCTAssertTrue(scooter.changes.isEmpty, "the look saw the sample before the new report")
+        XCTAssertEqual(recorder.outcomes, [.cancelled(feature: "lock", reason: .moving)])
+        XCTAssertEqual(closed, 1)
+    }
+
     func testAHeldChangeGoesOutWhileItHolds() {
         let (session, scooter, recorder, clock) = open()
         queuedUnlock(session, scooter, clock)
