@@ -1,6 +1,8 @@
 // The Layout sheet's Export and Import (MainActivity.exportDashboardLayouts / importDashboardLayouts) over the editor:
 // an export opens on another scooter unchanged, an import replaces the dashboard and all three slots and ends this
 // session's undo history, and a refused file or a file over 1 MiB changes nothing. Synthetic data only.
+import SwiftUI
+import UIKit
 import XCTest
 import VoltKit
 @testable import Volt
@@ -53,9 +55,34 @@ final class WidgetsLayoutFileTests: XCTestCase {
         XCTAssertNil(LayoutFileDocument.read(big), "over 1 MiB: no layout file")
         let bad = folder.appendingPathComponent("bad.json")
         try Data([0x7B, 0xFF, 0x7D]).write(to: bad)
-        let text = try XCTUnwrap(LayoutFileDocument.read(bad))
-        XCTAssertEqual(text, "{\u{FFFD}}", "malformed bytes read as Java's replacement character")
-        XCTAssertThrowsError(try DashboardConfig.inspectLayouts(text))
+        XCTAssertNil(LayoutFileDocument.read(bad), "malformed UTF-8: refused whole, as the restore path reads it")
+        let title = folder.appendingPathComponent("title.json")
+        var cut = Data(file.utf8)
+        cut.insert(contentsOf: [0xC3], at: try XCTUnwrap(cut.firstIndex(of: 0x22)) + 1)   // a lone lead byte inside the first quoted text
+        try cut.write(to: title)
+        XCTAssertNil(LayoutFileDocument.read(title), "even inside quoted text, where Android's picker would read U+FFFD")
+        let limit = folder.appendingPathComponent("limit.json")
+        try Data(repeating: 0x20, count: 1_048_576).write(to: limit)
+        XCTAssertEqual(LayoutFileDocument.read(limit)?.utf16.count, 1_048_576, "exactly 1 MiB is read")
         XCTAssertEqual(LayoutFileDocument.name, "volt-dashboards.json")
     }
+
+    /// Export and Import stack before either name would be cut (#830 review: German at large text on a 375 pt phone).
+    /// The row on an iPhone SE is about 303 pt wide (375 less the inset list's margins and the row's padding).
+    func testTheTransferButtonsStackBeforeANameIsCut() {
+        let english = ["Export", "Import"], german = ["Exportieren", "Importieren"]
+        func font(_ size: DynamicTypeSize) -> UIFont { WidgetsLayoutSheet.transferType.uiFont(size) }
+        XCTAssertFalse(WidgetsLayoutSheet.transfersStack(english, font: font(.large), width: 303), "side by side, as Android's row")
+        XCTAssertFalse(WidgetsLayoutSheet.transfersStack(german, font: font(.large), width: 303))
+        XCTAssertTrue(WidgetsLayoutSheet.transfersStack(english, font: font(.accessibility5), width: 303), "the largest text stacks")
+        XCTAssertTrue(WidgetsLayoutSheet.transfersStack(german, font: font(.accessibility1), width: 303))
+        // Wherever it stays side by side, each name fits its half whole.
+        for size in DynamicTypeSize.allCases {
+            for names in [english, german] where !WidgetsLayoutSheet.transfersStack(names, font: font(size), width: 303) {
+                let widest = names.map { ($0 as NSString).size(withAttributes: [.font: font(size)]).width }.max()!
+                XCTAssertLessThan(widest, (303 - 10) / 2 - 28, "\(names) at \(size)")
+            }
+        }
+    }
 }
+

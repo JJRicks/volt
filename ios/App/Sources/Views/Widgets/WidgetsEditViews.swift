@@ -423,6 +423,9 @@ struct WidgetsLayoutSheet: View {
     @State private var restoring: Int?
     @State private var typed = ""
     @State private var notice: String?
+    /// An export's or import's result, shown under Export and Import (Android's toasts).
+    @State private var fileNotice: String?
+    @State private var filesWidth: CGFloat = 0
     /// The file Export is saving (MainActivity.saveText's "volt-dashboards.json").
     @State private var exportFile: LayoutFileDocument?
     @State private var importing = false
@@ -464,9 +467,12 @@ struct WidgetsLayoutSheet: View {
             }
             #if DEBUG
             .onAppear {
-                if RenderSetup.current?.screen == "widgets-edit-layout-files" {
+                let screen = RenderSetup.current?.screen
+                if screen == "widgets-edit-layout-files" || screen == "widgets-edit-layout-refused" {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1) { scroller.scrollTo(Self.filesRow, anchor: .center) }
                 }
+                // A refused file's words by the buttons (main_import_not_layout).
+                if screen == "widgets-edit-layout-refused" { fileNotice = TextCatalog.string("main_import_not_layout") }
             }
             #endif
             }
@@ -568,16 +574,44 @@ struct WidgetsLayoutSheet: View {
     /// Export and Import, side by side under the slots (DashboardScreen.layoutOptions' transfers row). Each carries its
     /// own file panel: SwiftUI shows only one of two file panels attached to the same view.
     private var transfers: some View {
-        // Side by side as Android's row; one above the other at accessibility text sizes, where two don't fit a row.
-        Group {
-            if typeSize.isAccessibilitySize {
-                VStack(spacing: 10) { exportButton; importButton }
-            } else {
-                HStack(spacing: 10) { exportButton; importButton }
+        VStack(alignment: .leading, spacing: 8) {
+            // Side by side as Android's row; one above the other wherever either name wouldn't fit its half whole
+            // (German at large text on a narrow phone, every language at accessibility sizes): never a cut name.
+            Group {
+                if transfersStacked {
+                    VStack(spacing: 10) { exportButton; importButton }
+                } else {
+                    HStack(spacing: 10) { exportButton; importButton }
+                }
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { filesWidth = $0 }
+            // What became of an export or an import, by its buttons, where the eye already is.
+            if let fileNotice {
+                Text(fileNotice).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("layout-files-notice")
             }
         }
         .padding(.vertical, 4)
         .id(Self.filesRow)
+    }
+
+    /// The transfer buttons' words: Android's toolButton text (13.5 sp), in Volt's scaled font.
+    static let transferType = VoltTypeSpec(.regular, 13.5, .subheadline)
+
+    /// Whether Export and Import stack: either name, its icon and the button's insets, wider than half the row.
+    private var transfersStacked: Bool {
+        guard filesWidth > 0 else { return typeSize.isAccessibilitySize }
+        return Self.transfersStack([TextCatalog.string("dashboard_export"), TextCatalog.string("dashboard_import")],
+                                   font: Self.transferType.uiFont(typeSize), width: filesWidth)
+    }
+
+    /// Whether two transfer buttons with these names stack in a row this wide: the longer name, its symbol (about the
+    /// text's size), the label's spacing and the bordered style's insets, wider than half the row less the gap.
+    static func transfersStack(_ names: [String], font: UIFont, width: CGFloat) -> Bool {
+        let words = names.map { ($0 as NSString).size(withAttributes: [.font: font]).width }
+        let need = (words.max() ?? 0) + font.pointSize * 1.3 + 8 + 2 * 14
+        return need > (width - 10) / 2
     }
 
     static let filesRow = "layout-files"
@@ -588,7 +622,7 @@ struct WidgetsLayoutSheet: View {
             .fileExporter(isPresented: Binding(get: { exportFile != nil }, set: { if !$0 { exportFile = nil } }), document: exportFile,
                           contentType: .json, defaultFilename: LayoutFileDocument.name) { result in
                 if case .failure(let error) = result, (error as? CocoaError)?.code == .userCancelled { return }
-                notice = TextCatalog.string(result.isSuccess ? "main_import_saved" : "main_import_save_failed")
+                fileNotice = TextCatalog.string(result.isSuccess ? "main_import_saved" : "main_import_save_failed")
             }
     }
 
@@ -599,7 +633,7 @@ struct WidgetsLayoutSheet: View {
     }
 
     private func transferLabel(_ key: String, _ symbol: String) -> some View {
-        Label { Text(TextCatalog.string(key)).lineLimit(1) } icon: { Image(systemName: symbol) }
+        Label { Text(TextCatalog.string(key)).font(Self.transferType.font).lineLimit(1) } icon: { Image(systemName: symbol).font(Self.transferType.font) }
             .foregroundStyle(VoltPalette.accentText)
             .frame(maxWidth: .infinity, minHeight: 36)
     }
@@ -617,7 +651,7 @@ struct WidgetsLayoutSheet: View {
     }
 
     private func export() {
-        do { exportFile = LayoutFileDocument(text: try editor.exportLayouts()) } catch { notice = TextCatalog.string("main_import_export_failed") }
+        do { exportFile = LayoutFileDocument(text: try editor.exportLayouts()) } catch { fileNotice = TextCatalog.string("main_import_export_failed") }
     }
 
     private func picked(_ result: Result<URL, Error>) {
@@ -626,7 +660,7 @@ struct WidgetsLayoutSheet: View {
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         // Anything unreadable, too large or refused by the checks: Android's one toast, nothing changed.
         guard let text = LayoutFileDocument.read(url), (try? DashboardConfig.inspectLayouts(text)) != nil else {
-            notice = TextCatalog.string("main_import_not_layout")
+            fileNotice = TextCatalog.string("main_import_not_layout")
             return
         }
         pendingImport = (text: text, profile: editor.config.profileId)
@@ -635,8 +669,8 @@ struct WidgetsLayoutSheet: View {
     private func importConfirmed() {
         guard let pending = pendingImport else { return }
         pendingImport = nil
-        guard currentProfile == pending.profile else { notice = TextCatalog.string("main_import_scooter_changed"); return }
-        notice = TextCatalog.string(editor.importLayouts(pending.text) ? "main_import_imported" : "main_import_not_imported")
+        guard currentProfile == pending.profile else { fileNotice = TextCatalog.string("main_import_scooter_changed"); return }
+        fileNotice = TextCatalog.string(editor.importLayouts(pending.text) ? "main_import_imported" : "main_import_not_imported")
     }
 
     private func savedWhen(_ ms: Int64) -> String {
@@ -686,18 +720,18 @@ struct LayoutFileDocument: FileDocument {
 
     init(text: String) { self.text = text }
     init(configuration: ReadConfiguration) throws {
-        guard let data = configuration.file.regularFileContents, data.count <= 1_048_576 else { throw CocoaError(.fileReadCorruptFile) }
-        text = String(decoding: data, as: UTF8.self)
+        guard let data = configuration.file.regularFileContents, let text = DashboardConfig.transferText(data) else { throw CocoaError(.fileReadCorruptFile) }
+        self.text = text
     }
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: Data(text.utf8)) }
 
-    /// A picked file's text, read up to 1 MiB (more is no layout file); malformed bytes become U+FFFD as Java's
-    /// new String does, which the checks then refuse outside text.
+    /// A picked file's text, read up to 1 MiB (more is no layout file) and strictly UTF-8, as the restore path reads a
+    /// layout file (DashboardConfig.transferText): malformed bytes refuse the file.
     static func read(_ url: URL) -> String? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
-        guard let data = try? handle.read(upToCount: 1_048_577), data.count <= 1_048_576 else { return nil }
-        return String(decoding: data, as: UTF8.self)
+        guard let data = try? handle.read(upToCount: DashboardConfig.maxTransferBytes + 1) else { return nil }
+        return DashboardConfig.transferText(data)
     }
 }
 
