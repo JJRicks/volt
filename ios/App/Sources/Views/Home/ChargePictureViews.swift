@@ -708,3 +708,83 @@ struct ChargePercentShadeView: View {
         return (image, rect)
     }
 }
+
+// MARK: - Covered by a sheet
+
+/// Whether something covers Home (#760 r2): a sheet at its large size, or a full-screen presentation, over the window.
+/// While charging shows it looks twice a second and says when that changes; the picture and its glow rest meanwhile.
+struct CoverProbe: UIViewRepresentable {
+    let watching: Bool
+    let changed: (Bool) -> Void
+
+    func makeUIView(context: Context) -> CoverProbeView { CoverProbeView() }
+
+    func updateUIView(_ view: CoverProbeView, context: Context) {
+        view.changed = changed
+        view.watch(watching)
+    }
+}
+
+final class CoverProbeView: UIView {
+    var changed: ((Bool) -> Void)?
+    private var timer: Timer?
+    private var wanted = false
+    private var covered = false
+
+    func watch(_ on: Bool) {
+        wanted = on
+        update()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        update()
+    }
+
+    private func update() {
+        let should = wanted && window != nil
+        if should == (timer != nil) { return }
+        if should {
+            timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.check() }
+            }
+            check()
+        } else {
+            timer?.invalidate()
+            timer = nil
+            set(false)
+        }
+    }
+
+    private func check() { set(Self.covered(window?.rootViewController)) }
+
+    private func set(_ value: Bool) {
+        if value == covered { return }
+        covered = value
+        changed?(value)
+    }
+
+    deinit { timer?.invalidate() }
+
+    /// Anything presented over this root that covers it (not one on its way out).
+    static func covered(_ root: UIViewController?) -> Bool {
+        var next = root?.presentedViewController
+        while let vc = next {
+            if !vc.isBeingDismissed && covers(vc) { return true }
+            next = vc.presentedViewController
+        }
+        return false
+    }
+
+    /// A presentation that hides Home: full screen, or a sheet at its large size; a medium sheet or a popover does not.
+    static func covers(_ vc: UIViewController) -> Bool {
+        switch vc.modalPresentationStyle {
+        case .fullScreen, .overFullScreen, .currentContext, .overCurrentContext: return true
+        case .popover, .none: return false
+        default:
+            guard let sheet = vc.sheetPresentationController else { return true }
+            let id = sheet.selectedDetentIdentifier ?? sheet.detents.first?.identifier
+            return id == nil || id == .large
+        }
+    }
+}

@@ -46,9 +46,15 @@ final class HomeArea: VoltArea {
             if screen == "home-parked-readings" { model.chooseHomeReading(1, "voltage_v") }
             router.path = []
         }
-        r.scene(["home-style"]) { _, model, router in
+        r.scene(["home-style", "home-readings-sheet", "home-readings-picker"]) { _, model, router in
+            // Settings › Home style; -readings-sheet opens Overview readings' sheet, -picker its second slot's picker.
             model.startSimulation()
             router.path = [.settings, Route(HubPages.settingsHome)]
+        }
+        r.scene(["home-parked-low"]) { _, model, router in
+            // Parked under 15%: the bar in orange (OverviewCard's Bar).
+            model.startSimulation(charge: SimulationScene.Charge(startPercent: 12, limit: 100, pluggedIn: false))
+            router.path = []
         }
         r.scene(["home-edit", "home-edit-picker"]) { screen, model, router in
             model.startSimulation()

@@ -15,6 +15,8 @@ struct CleanHomeQuick: View {
     /// Charge done by and the other charge actions read the schedule (its blocked reasons dim them).
     @ObservedObject var schedule: ChargeScheduleHub
     @State private var asking: CleanHomeQuickLogic.Ask?
+    /// The Range source sheet over Home (the Range estimate shortcut, MainActivity.showRangeSource).
+    @State private var choosingRange = false
     /// Redraws when the battery alerts' choices change (the Alerts action shows them).
     @State private var alertsSeen = 0
 
@@ -29,6 +31,7 @@ struct CleanHomeQuick: View {
                 Button(L.cancel, role: .cancel) {}
             }
             .onReceive(model.chargeAlerts.objectWillChange) { _ in DispatchQueue.main.async { alertsSeen &+= 1 } }
+            .sheet(isPresented: $choosingRange) { RangeSourceSheetView() }
     }
 
     private func row(_ key: String?) -> ControlPanel.Row? { CleanHomeQuickLogic.row(connection, key) }
@@ -36,7 +39,7 @@ struct CleanHomeQuick: View {
     private func item(_ id: String, _ entry: QuickAccessActions.Entry) -> CleanQuickItem {
         CleanHomeQuickLogic.item(id, entry, connection: connection, recording: rides.recording,
                                  plan: schedule.view.map(HomeChargeQuick.Plan.init), measuring: schedule.measuring,
-                                 alerts: model.chargeAlerts)
+                                 alerts: model.chargeAlerts, learnedRange: model.activeScooter == nil ? nil : model.usesLearnedRange)
     }
 
     private func perform(_ id: String) {
@@ -44,7 +47,10 @@ struct CleanHomeQuick: View {
             guard let shown = CleanHomeQuickLogic.target(page) else { return }
             router.path = HubPages.path(shown).dropFirst().filter { AreaRegistry.shared.hasPage($0) }.map { Route($0) }
         }, ask: { asking = $0 }, askNotifications: { model.notices.askFromTap() },
-           alerts: model.chargeAlerts)
+           alerts: model.chargeAlerts, rangeSource: {
+            // No saved scooter: Android's "Choose a scooter first", as the Battery row says it.
+            if model.activeScooter == nil { rides.notify(L.alertChooseScooter) } else { choosingRange = true }
+        })
     }
 }
 
@@ -55,8 +61,10 @@ enum CleanHomeQuickLogic {
         return connection.controls.sections.lazy.flatMap(\.rows).first { $0.key == key }
     }
 
+    /// `learnedRange`: the active scooter's Range source (true: Learned), nil with no saved scooter.
     static func item(_ id: String, _ entry: QuickAccessActions.Entry, connection: ScooterConnection, recording: Bool,
-                     plan: HomeChargeQuick.Plan? = nil, measuring: Bool = false, alerts: ChargeAlertHub? = nil) -> CleanQuickItem {
+                     plan: HomeChargeQuick.Plan? = nil, measuring: Bool = false, alerts: ChargeAlertHub? = nil,
+                     learnedRange: Bool? = nil) -> CleanQuickItem {
         let live = connection.controls.live
         if id == QuickAccessActions.chargeAlertsId, let alerts {
             let (state, spoken) = alertsState(offered: alerts.offered, alerts.settings)
@@ -78,6 +86,15 @@ enum CleanHomeQuickLogic {
             let on = recording
             return CleanQuickItem(id: id, entry: entry, state: QuickActionLayout.State(look: on ? .on : .off, dimmed: false, open: false),
                                   pending: false, spokenState: TextCatalog.string(on ? "common_on" : "common_off"))
+        }
+        if entry.featureKey == "range_algorithm" {
+            // QuickAccessGrid: the Range estimate is Volt's source choice, said as Learned or Scooter, and live while a
+            // scooter is chosen (#750 r1 F07).
+            let words = TextCatalog.string(learnedRange == true ? "dashboard_model_tile_range_learned" : "dashboard_model_tile_range_scooter")
+            let r = row(connection, entry.featureKey)
+            let off = r.flatMap { CleanHomeQuickLogic.offValue($0.key, decision: connection.session?.decision($0.key)) }
+            return CleanQuickItem(id: id, entry: entry, state: QuickActionLayout.setting(r?.current, off: off, live: learnedRange != nil),
+                                  pending: false, spokenState: words)
         }
         if entry.featureKey == "lock" {
             let bar = connection.controls.lock
@@ -158,7 +175,7 @@ enum CleanHomeQuickLogic {
     /// - Parameter alerts: the battery alerts, whose sheet the Alerts action opens (MainActivity.chargeAlertsShortcut).
     static func perform(_ id: String, connection: ScooterConnection, rides: RideController, open: (String) -> Void,
                         ask: (Ask) -> Void = { _ in }, caution: ((String, Int) -> String?)? = nil,
-                        askNotifications: @escaping () -> Void = {}, alerts: ChargeAlertHub? = nil) {
+                        askNotifications: @escaping () -> Void = {}, alerts: ChargeAlertHub? = nil, rangeSource: (() -> Void)? = nil) {
         // Battery alerts: the sheet over Home, or why not in Android's words (no scooter, a model with its own limit).
         if id == QuickAccessActions.chargeAlertsId, let alerts {
             if let why = alerts.showSheet() { rides.notify(why) }
@@ -179,6 +196,8 @@ enum CleanHomeQuickLogic {
         }
         if id == HomeQuickActions.riding { open(HubPages.ride); return }
         guard let entry = HomeQuickActions.entry(id) else { return }
+        // The Range estimate opens the Range source sheet (MainActivity.quickAction: showRangeSource; #750 r1 F07).
+        if entry.featureKey == "range_algorithm", let rangeSource { rangeSource(); return }
         if let feature = entry.feature {
             let r = row(connection, feature.key)
             if let page = HubRoutes.forFeature(feature, lab: r?.kind == .experimental) { open(page); return }
