@@ -89,6 +89,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             // Readings are live only while the session is open: leaving .ready dims them at once.
             if phase == .ready || oldValue == .ready { refresh() }
             if phase == .checkingOwner { armOwnerCheckDeadline() }
+            attemptPhase(from: oldValue)
             if let line = ScooterConnection.eventLine(phase) { noteEvent(line) } // Data › Diagnostics' events
         }
     }
@@ -415,6 +416,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
 
     func transportReady() {
         guard !userClosed, !isStopped else { return }
+        // The link came up at the address tried (Android's STATE_CONNECTED, mtuRequested): a loss now isn't a failed attempt.
+        linkCameUp = true
         // The key boundary.
         if !transport.isSimulated {
             guard let candidate = transport.candidate else { return stop(L.notThisScooter) }
@@ -536,6 +539,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         if findPick != nil && !opened { return stop(findUnchecked) }
         // Held after a ride ended with the scooter off, out of sight: no reconnect until the rider connects or Volt opens.
         if lossRecorded { lossRecorded = false } else { diagnostic(reason) }
+        // The attempt this link was (Find it nearby's tally): ended with this reason; the next follows Android's delay.
+        endAttempt(reason)
         guard mayReconnect() else { close(.offHold); return }
         phase = .reconnecting
         // A pending connect: CoreBluetooth keeps it until the scooter is back, in the background too.
@@ -864,6 +869,86 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             homeLockNote = homeLockQueue.takeFailure()
         default:
             break
+        }
+    }
+
+    // MARK: attempts (Find it nearby's tally: FindNearby.Timeouts, kept by AppModel)
+
+    /// An attempt at this scooter as Find it nearby's tally hears it (BleController.findAttempt, failed and the first
+    /// ready): one began, one ended without the scooter (why, whether the link ever came up, and the address tried:
+    /// nil for a find's pick, which never counts), or the connection reached ready.
+    enum Attempt: Equatable {
+        case began
+        case failed(FindNearby.Reason, neverConnected: Bool, address: String?)
+        case ready
+    }
+    var onAttempt: ((Attempt) -> Void)?
+
+    /// Android's connect timeout (BleController.connect): an attempt whose link isn't up 18 s after it began has failed.
+    /// CoreBluetooth's connect never times out and is kept pending (it is how the iPhone reconnects in the background), so
+    /// the iPhone doesn't restart it: it marks the attempt as Android would have ended it, logs CONNECT_TIMEOUT, and
+    /// begins the next one after Android's retry delay.
+    static let attemptTimeoutMs: Int64 = 18_000
+    /// BleController's reconnect delay after a failed attempt: 1 s, doubling to 60 s.
+    static func retryDelayMs(_ retries: Int) -> Int64 { min(60_000, Int64(1_000) << Int64(min(6, retries))) }
+
+    private var attemptOpen = false
+    private var attemptToken = 0
+    private var attemptRetries = 0
+    private var linkCameUp = false
+
+    /// Volt is trying to reach the scooter (searching, connecting, or the link up and not yet ready).
+    static func trying(_ p: Phase) -> Bool {
+        switch p {
+        case .searching, .connecting, .reconnecting, .checkingOwner, .opening: return true
+        default: return false
+        }
+    }
+
+    /// Each phase change: a trying spell begins an attempt; ready ends it (the tally starts again); anything else (a stop,
+    /// a close, a pause, Bluetooth off) ends it without a failure, as Android never counts those.
+    private func attemptPhase(from old: Phase) {
+        if phase == .ready {
+            attemptOpen = false
+            attemptToken += 1
+            attemptRetries = 0
+            if !transport.isSimulated { onAttempt?(.ready) }
+        } else if ScooterConnection.trying(phase) {
+            if !ScooterConnection.trying(old) { attemptRetries = 0; beginAttempt() }
+        } else {
+            attemptOpen = false
+            attemptToken += 1
+        }
+    }
+
+    private func beginAttempt() {
+        guard !transport.isSimulated, !attemptOpen, !userClosed, !isStopped, ScooterConnection.trying(phase) else { return }
+        attemptOpen = true
+        linkCameUp = false
+        attemptToken += 1
+        let token = attemptToken
+        onAttempt?(.began)
+        scheduler.after(ScooterConnection.attemptTimeoutMs) { [weak self] in
+            guard let self, self.attemptOpen, self.attemptToken == token, ScooterConnection.trying(self.phase) else { return }
+            self.diagnostic(.CONNECT_TIMEOUT)
+            self.endAttempt(.CONNECT_TIMEOUT)
+        }
+    }
+
+    /// The open attempt ended without the scooter: told once (a later report for the same attempt isn't another), then
+    /// the next begins after the retry delay while Volt is still trying.
+    private func endAttempt(_ reason: ConnectionEventLog.Reason) {
+        guard attemptOpen else { return }
+        attemptOpen = false
+        attemptToken += 1
+        let address = findPick == nil ? saved()?.hardwareAddress : nil
+        onAttempt?(.failed(FindNearby.Reason(rawValue: reason.rawValue) ?? .other, neverConnected: !linkCameUp, address: address))
+        let delay = ScooterConnection.retryDelayMs(attemptRetries)
+        attemptRetries += 1
+        let token = attemptToken
+        scheduler.after(delay) { [weak self] in
+            guard let self, self.attemptToken == token else { return }
+            self.beginAttempt()
         }
     }
 
