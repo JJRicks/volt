@@ -9,13 +9,18 @@ import VoltKit
 /// then Trip and Battery. A tap opens the Ride page, where End is: the moment adds no way to end a ride (RecordingView).
 /// Its speed ribbon, the range cell and Open riding mode wait for riding mode (ride-screens-STATE.md).
 struct HomeRecordingMoment: View {
+    /// The top area's height: the moment fills it, its spare room shared between its gaps (RecordingFit.spread).
+    var area: CGFloat = 0
     @EnvironmentObject private var model: AppModel
-    var body: some View { MomentContent(rides: model.rides, model: model) }
+    var body: some View { MomentContent(rides: model.rides, model: model, area: area) }
 }
 
 private struct MomentContent: View {
     @ObservedObject var rides: RideController
     let model: AppModel
+    let area: CGFloat
+    /// The moment's own height without the spread (its parts and their usual gaps).
+    @State private var natural: CGFloat = 0
     @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
     @AppStorage(PrefsRegistry.App.homeMomentRecording.name) private var momentOn = true
 
@@ -44,6 +49,12 @@ private struct MomentContent: View {
         let battery = readings?.batteryPercent.map { L.percentText(String($0)) } ?? L.noReading
         let batteryLive = readings?.batteryLive ?? false
         let started = L.rideStarted(RideFormat.timeOfDay(ride.startWallMs, use24: RideFormat.uses24Hour()))
+        // RecordingFit.layout's end: the room the area has under the moment is shared between that room and the gaps
+        // between its parts (here the head, the time and the readings: two gaps, no ribbon or button yet), so it never
+        // ends in one blank band.
+        let room = Int((area - natural).rounded(.down))
+        let fit = RecordingFit.spread(bottom: max(0, room), ribbon: 0, gaps: 2)
+        let each = CGFloat(fit.spread)
         return VStack(alignment: .leading, spacing: 8) {
             // RecordingFit.headLadder: whole; the short words; then "Recording" dropped (a problem or pause keeps its words
             // beside the dot), never cut.
@@ -78,14 +89,20 @@ private struct MomentContent: View {
             Text(RideFormat.clock(elapsed))
                 .font(VoltType.heroPercent.font).monospacedDigit().foregroundStyle(VoltPalette.text)
                 .lineLimit(1).minimumScaleFactor(0.6)
-            Divider()
-            HStack(alignment: .top) {
-                cell(L.rideMomentTrip, trip, live: f.link.recordsReadings)
-                cell(L.rideMomentBattery, battery, live: batteryLive)
+                .padding(.top, each)
+            VStack(alignment: .leading, spacing: 8) {
+                Divider()
+                HStack(alignment: .top) {
+                    cell(L.rideMomentTrip, trip, live: f.link.recordsReadings)
+                    cell(L.rideMomentBattery, battery, live: batteryLive)
+                }
+                Divider()
             }
-            Divider()
+            .padding(.top, each)
         }
         .padding(.vertical, 6)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height - 2 * each } action: { natural = $0 }
+        .padding(.bottom, CGFloat(max(0, fit.bottom)))
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L.rideMomentSpoken(elapsed, problem: problem,

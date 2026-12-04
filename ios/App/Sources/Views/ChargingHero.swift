@@ -15,19 +15,33 @@ struct ChargingHero: View {
     @Environment(\.colorScheme) private var scheme
     /// The time tile's long-press note is showing (Android's tooltip on ChargeTimeTile: what TalkBack says for the time).
     @State private var showingTimeNote = false
+    /// Clean's stage (the height between the pill and the tiles), the percentage, and the track's zone under it: with
+    /// no charging picture the two are centred together in the stage (ChargingFit.noPhotoTop).
+    @State private var stageHeight: CGFloat = 0
+    @State private var percentHeight: CGFloat = 0
+    @State private var underHeight: CGFloat = 0
 
     var body: some View {
         VStack(spacing: VoltMetrics.cardGap) {
             pill
-            // Clean's stage (DashboardScreen.ChargingHero, `clean`): the percentage at its top and the bar at its foot,
-            // the stage taking the top area's height the rest leaves (its charging photo is still to come on the iPhone).
+            // Clean's stage (DashboardScreen.ChargingHero, `clean`): it takes the top area's height the pill and the
+            // tiles leave. With no charging picture (the iPhone has none yet), the percentage and the track are centred
+            // together in it (ChargingHero.onMeasure, ChargingFit.noPhotoTop), never a band between them.
             VStack(spacing: 0) {
+                Color.clear.frame(height: CGFloat(ChargingFit.noPhotoTop(Int(stageHeight.rounded(.down)),
+                                                                          Int(percentHeight.rounded(.up)), Int(underHeight.rounded(.up)))))
                 percent
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { percentHeight = $0 }
+                VStack(spacing: 0) {
+                    Color.clear.frame(height: VoltMetrics.cardGap)
+                    ChargeTrack(level: display.level, limit: display.limit)
+                        .padding(.horizontal, 24)
+                        .padding(.bottom, 4)
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { underHeight = $0 }
                 Spacer(minLength: 0)
             }
-            ChargeTrack(level: display.level, limit: display.limit)
-                .padding(.horizontal, 24)
-                .padding(.bottom, 4)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stageHeight = $0 }
             tiles.id("charging-tiles")
         }
         .id("charging")

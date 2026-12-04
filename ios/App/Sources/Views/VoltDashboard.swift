@@ -129,7 +129,7 @@ struct VoltDashboard: View {
             batteryTile(fit, area: area)
                 .opacity(moment == .parked ? 1 : 0)
                 .accessibilityHidden(moment != .parked)
-            if moment == .recording { HomeRecordingMoment() }
+            if moment == .recording { HomeRecordingMoment(area: area) }
             // The charging view's own height, measured on a hidden copy: the area takes at least that.
             ChargingHero(display: charging ?? .layoutStandIn(), preferred: state.chargeTimePreferred, switchTime: {})
                 .fixedSize(horizontal: false, vertical: true)
@@ -422,7 +422,7 @@ struct VoltDashboard: View {
             let moving = state.r.speed.live && (state.r.speed.raw ?? 0) > 0
             let style = OdometerAttention.style(unacknowledged: record.unacknowledged, opens: true, motion: !reduceMotion, riding: false, moving: moving)
             Button { showingCarry = true } label: {
-                Pair(label: pair.label, value: pair.value, accent: pair.accent, cue: style)
+                Pair(label: pair.label, value: pair.value, accent: pair.accent, cue: style, small: pair.small)
                     .frame(minHeight: 48, alignment: .topLeading)
                     .contentShape(Rectangle())
             }
