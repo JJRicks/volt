@@ -19,6 +19,9 @@ struct VoltDashboard: View {
     /// Home's header (CleanHomeScreen): the name switches scooter (My scooters), the gear opens Settings.
     var openScooters: (() -> Void)? = nil
     var openSettings: (() -> Void)? = nil
+    /// Clean Home's search button (CleanHomeScreen's, before Settings): opens Search with its field focused. Widgets Home's
+    /// header has none: its dock's All sheet lists Search first (WidgetsDock).
+    var openSearch: (() -> Void)? = nil
     /// Clean Home's four quick actions (CleanHomeQuick), built over the connection.
     var quickActions: AnyView? = nil
     /// The connection the status line's details describe (MainActivity.showConnectionDetails), and Allow Bluetooth.
@@ -91,7 +94,7 @@ struct VoltDashboard: View {
                         .padding(.top, 12 - VoltMetrics.cardGap)
                 } else {
                     CleanHomeHeader(state: state, connection: connection, connect: retry, allowBluetooth: allowBluetooth,
-                                    openScooters: openScooters, openSettings: openSettings)
+                                    openScooters: openScooters, openSettings: openSettings, openSearch: openSearch)
                     // Clean Home has no status card (CleanHomeScreen): connecting shows on the status line with its spinner,
                     // and Bluetooth off or a stopped connection's reason in the connection's details, which the line opens.
                     if let note = state.homeNote { noteTile(note.text, dismissable: note.dismissable) }
@@ -210,7 +213,7 @@ struct VoltDashboard: View {
         let chargingShows = moment == .charging || leaving == .charging || plugging
         let photo = ParkedPhoto.image(for: model.homeDescriptor)
         let parked = PlugIn.Parked(photo: photo != nil && cardWidth > 0 && fit.side > 0 ? photo.flatMap { PlugIn.fitted($0.size, in: parkedPhotoBox) } : nil,
-                                   digits: parkedDigits.height > 0 ? parkedDigits : nil)
+                                   digits: parkedDigits.height > 0 && state.r.batteryPercent != nil ? parkedDigits : nil)
         let plug = parts.map { PlugIn.frame($0, hero: heroPlaces, parked: parked) }
         return ZStack(alignment: .top) {
             batteryTile(fit, area: area, photoShown: plug?.parkedPhoto ?? true, number: plug?.parkedNumber ?? 1)
@@ -370,7 +373,8 @@ struct VoltDashboard: View {
                 // it takes its own line under the name, so a long name never breaks inside a word.
                 // Widgets Home's pencil, or Undo, Redo and Done while editing (DashboardScreen's header actions).
                 if let widgets { WidgetsHeaderActions(editor: widgets, openRide: openRide, rideInline: !typeSize.isAccessibilitySize) }
-                // Android's search button sits before the gear; the iPhone has no Search page yet (nav-STATE.md).
+                // Android's Widgets header is the name, RIDE and the gear: Search is the first row of the dock's All sheet
+                // (HubDock.allSheet, WidgetsDock here), so the name keeps its room.
                 if let openSettings, !editing {
                     Button(action: openSettings) {
                         // A fixed-size icon in its 48 pt target, as Android's header buttons (they don't grow with text).

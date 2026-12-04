@@ -50,7 +50,6 @@ struct SecuritySection: View {
                 SecurityActionRow(symbol: "info.circle", title: SecurityText.guideRow, enabled: true, identifier: "security-guide") { guide = true }
             }
         }
-        .onChange(of: connection.securityMessage) { _, text in if let text { say(text) } }
         #if DEBUG
         .onAppear {
             switch SecurityRenderScenes.sheet() {
@@ -68,13 +67,16 @@ struct SecuritySection: View {
     }
 
     /// Android's toast: the app's message line over the page (seen wherever the page is scrolled); a newer one replaces it.
-    private func say(_ text: String) {
-        connection.securityMessage = nil
-        model.rides.notifyLong(text)
+    private func say(_ text: String) { SecuritySection.announce(text, model.rides) }
+
+    /// Android's toast: the app's message line over whatever page is shown (a PIN or proximity outcome that lands after
+    /// the rider left the Security page too: AppModel.wireSecurityNotices).
+    static func announce(_ text: String, _ rides: RideController) {
+        rides.notifyLong(text)
         #if DEBUG
         // Renders: the words stay up until the screenshot.
         if SecurityRenders.keepsMessage {
-            for i in 1...6 { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5 * Double(i)) { model.rides.notifyLong(text) } }
+            for i in 1...6 { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5 * Double(i)) { rides.notifyLong(text) } }
         }
         #endif
     }

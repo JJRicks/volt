@@ -468,4 +468,92 @@ extension SecurityScreensTests {
         clock.advance(Session.changeTimeoutMs + 200); flushMain()
         XCTAssertNil(model.releaseRideGate())
     }
+
+    // MARK: the review's round-2 P3s (#744, folded into #761)
+
+    func testAPinChangeAcceptedButUnreadableSaysNotConfirmed() throws {
+        let c = try pinRead()
+        c.securityMessage = nil
+        c.securityChangeEnded(.acceptedUnreadable(feature: "pin"))
+        XCTAssertEqual(c.securityMessage, t("ble_failed_not_confirmed"))
+        // Another control's outcome says nothing here (ControlPanel shows those).
+        c.securityMessage = nil
+        c.securityChangeEnded(.acceptedUnreadable(feature: "headlight"))
+        XCTAssertNil(c.securityMessage)
+    }
+
+    func testNoRideOrChargeRecordingStartsWhileReleaseWaits() throws {
+        _ = try connect()
+        parked()
+        AppBackup.recordSaved(settings: settings, keys: model.keys, scooter.id)
+        transport.scooter.releaseStatus = nil
+        XCTAssertFalse(model.rides.releaseWaiting())
+        model.release(scooter.id) { _ in }
+        clock.advance(50)
+        XCTAssertTrue(model.rides.releaseWaiting(), "automatic ride starts see it (observeAutoStart's canStart)")
+        XCTAssertTrue(model.rides.queuedStartSeesReleaseWaiting, "and one already queued sees it when it runs (#761 r1 F02)")
+        XCTAssertTrue(model.charges.releaseWaiting())
+        XCTAssertEqual(model.charges.unavailable(), t("ble_wait_current_change"))
+        clock.advance(Session.changeTimeoutMs + 200); flushMain()
+        XCTAssertFalse(model.rides.releaseWaiting())
+        XCTAssertFalse(model.rides.queuedStartSeesReleaseWaiting)
+        XCTAssertNotEqual(model.charges.unavailable(), t("ble_wait_current_change"))
+    }
+
+    func testASecurityOutcomeIsShownWhereverTheRiderIs() throws {
+        // No Security page on screen: the words reach the app's message line, as Android's toast does.
+        let c = try pinRead()
+        transport.scooter.refusesChanges = 3
+        XCTAssertNil(c.setPin("4821"))
+        clock.advance(200)
+        XCTAssertEqual(model.rides.message?.text, t("ble_change_rejected"))
+        XCTAssertEqual(model.rides.message?.long, true)
+    }
+
+    /// #761 r1 F01: an outcome that arrives while a sheet is up waits for it to close, since the message line draws under
+    /// sheets and clears after 3.5 s.
+    @MainActor
+    func testASecurityOutcomeWaitsForAnOpenSheet() throws {
+        let held = HeldSecurityNotice.shared
+        var sheet = true
+        held.presenting = { sheet }
+        held.poll = 0.05
+        defer { held.presenting = { SubPageAway.shared.presenting() && RidingHost.shared.model == nil }; held.poll = 0.5 }
+        let c = try pinRead()
+        transport.scooter.refusesChanges = 3
+        XCTAssertNil(c.setPin("4821"))
+        clock.advance(200)
+        XCTAssertEqual(held.held, t("ble_change_rejected"), "held while the sheet is up")
+        XCTAssertNotEqual(model.rides.message?.text, t("ble_change_rejected"), "not drawn under it")
+        sheet = false
+        let end = Date().addingTimeInterval(3)
+        while model.rides.message?.text != t("ble_change_rejected") && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        XCTAssertEqual(model.rides.message?.text, t("ble_change_rejected"), "shown once the sheet closes")
+        XCTAssertNil(held.held)
+    }
+
+    /// #761 r2 F03: Release's "Releasing…" is its sheet's own progress, never held for later.
+    @MainActor
+    func testReleasingIsNeverHeld() {
+        let held = HeldSecurityNotice.shared
+        held.presenting = { true }
+        defer { held.presenting = { SubPageAway.shared.presenting() && RidingHost.shared.model == nil } }
+        var shown: [String] = []
+        held.show(SecurityText.releasing, hold: false) { shown.append($0) }
+        XCTAssertNil(held.held)
+        XCTAssertEqual(shown, [])
+        held.presenting = { false }
+        held.show(SecurityText.releasing, hold: false) { shown.append($0) }
+        XCTAssertEqual(shown, [SecurityText.releasing], "shown at once with no sheet up")
+    }
+
+    /// #761 r2 F04: Release waits while an automatic ride start is under way (its library read), so the two never cross.
+    func testReleaseWaitsForAnAutomaticStartUnderWay() throws {
+        _ = try connect()
+        parked()
+        model.rides.autoStartsUnderWay = 1
+        XCTAssertEqual(model.releaseRefusal(scooter.id), t("ble_wait_current_change"))
+        model.rides.autoStartsUnderWay = 0
+        XCTAssertNotEqual(model.releaseRefusal(scooter.id), t("ble_wait_current_change"))
+    }
 }

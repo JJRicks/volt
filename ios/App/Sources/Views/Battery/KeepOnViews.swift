@@ -1,9 +1,10 @@
 // Keep the scooter on while charging on screen (KeepOnHub): the Battery & charging page's row with its switch
 // (MainActivity.KeepOnRow, under the battery alerts in CHARGING), Home's quiet line while this charge's lock duration is
 // raised (KeepOnLine) and its one-time suggestion with the sheet it opens (ChargeEstimateTip.Tip.KEEP_ON,
-// KeepOnTipSheet).
+// KeepOnTipSheet); with it, the other estimate tips in the same slot (RecordTipSheet, ChargerTipSheet; EstimateTips).
 
 import SwiftUI
+import UIKit
 import VoltKit
 
 /// The row, for the selected scooter's model when it has the control (keepOnOffered); nothing otherwise.
@@ -44,12 +45,15 @@ struct KeepOnRowContent: View {
             }
             // Its own card, or a row of Battery & charging's CHARGING card (glued under Low battery alert).
             .modifier(BatteryCardPiece())
+            // A search result for the row lands here (Android's keep_on_charging_row tag).
+            .searchAnchor(HubSearchTables.rowKeepOn)
         }
     }
 }
 
-/// Home's charging view, under its tiles: the line while Volt has raised this charge's lock duration, and the one-time
-/// suggestion (which opens its sheet). Either comes and goes with motion.
+/// Home's charging view, under its tiles: the line while Volt has raised this charge's lock duration, and the estimate
+/// tip (ChargeEstimateTip: Keep the scooter on's one-time suggestion, Record this charger, or Improve this estimate),
+/// which opens its sheet. Either comes and goes with motion.
 struct KeepOnHomeLines: View {
     @ObservedObject var hub: KeepOnHub
     /// The charging view's time left (ScooterConnection.minutesLeft).
@@ -57,43 +61,10 @@ struct KeepOnHomeLines: View {
     /// The charging view is shown (Home's visible copy; false for its hidden measuring copy): the suggestion counts as
     /// shown once it is also inside the page's scrolled viewport.
     let shown: Bool
-    @State private var sheet = false
-    /// The suggestion is inside the scroll view's visible bounds (at least half of it).
-    @State private var inView = false
+    @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        let back = hub.backToHours
-        let tip = showsTip()
-        VStack(spacing: 0) {
-            if let back { KeepOnLine(set: KeepOnCharging.hours(KeepOnCharging.raisedValue), back: back).transition(.opacity) }
-            if tip {
-                Button { sheet = true } label: {
-                    // The narrow-label ladder: the full words where they fit, else the short ones.
-                    ViewThatFits(in: .horizontal) {
-                        tipLabel(L.keepOnTip).fixedSize()
-                        tipLabel(L.keepOnTipShort).fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L.keepOnTip)
-                .accessibilityIdentifier("keep-on-tip")
-                .padding(.top, 6)
-                // Shown once it's really on screen, not when Home builds it below the fold (#753 r1 F07).
-                .onGeometryChange(for: Bool.self) { proxy in
-                    KeepOnHomeLines.onScreen(proxy.size, viewport: proxy.bounds(of: .scrollView))
-                } action: { inView = $0 }
-                .onChange(of: shown && inView, initial: true) { _, now in if now { hub.tipOnScreen() } }
-                .transition(.opacity)
-            }
-        }
-        .animation(.easeInOut(duration: 0.25), value: back)
-        .animation(.easeInOut(duration: 0.25), value: tip)
-        #if DEBUG
-        .onAppear { if shown && KeepOnRenders.showsTip { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { sheet = true } } }
-        #endif
-        .sheet(isPresented: $sheet) {
-            KeepOnTipSheet(hours: hub.lockHours, turnOn: { hub.tipAnswered(turnOn: true) }, notNow: { hub.tipAnswered(turnOn: false) })
-        }
+        EstimateTipLines(hub: hub, tips: model.estimateTips, charges: model.charges, minutesLeft: minutesLeft, shown: shown)
     }
 
     /// A view `size` big is on screen when at least half its height lies inside the scroll view's visible bounds
@@ -104,22 +75,355 @@ struct KeepOnHomeLines: View {
         let seen = CGRect(origin: .zero, size: size).intersection(viewport)
         return !seen.isNull && seen.width > 0 && seen.height * 2 >= size.height
     }
+}
 
-    /// ChargeEstimateTip.withKeepOn: the suggestion comes first (the iPhone shows no other estimate tip yet).
-    private func showsTip() -> Bool {
+/// The sheet a tip opens (DashboardScreen.openTip), with what the charger tip offered fixed at the tap (#577 F03).
+enum EstimateTipSheet: Identifiable {
+    case keepOn, record
+    case charger(ChargeSessionStore.Charger, files: Bool, offered: Int64?)
+    var id: String {
+        switch self {
+        case .keepOn: return "keep-on"
+        case .record: return "record"
+        case let .charger(family, files, _): return "charger-" + family.rawValue + (files ? "-files" : "")
+        }
+    }
+}
+
+/// What follows a tip's sheet once it has gone: Record this charge's charger question, Charge history & recordings, or
+/// the tip hidden.
+enum EstimateTipAfter: Equatable { case record, history, hide(ChargeEstimateTip.Tip) }
+
+private struct EstimateTipLines: View {
+    @ObservedObject var hub: KeepOnHub
+    @ObservedObject var tips: EstimateTips
+    @ObservedObject var charges: ChargeRecordingController
+    let minutesLeft: Double?
+    let shown: Bool
+    /// The suggestion is inside the scroll view's visible bounds (at least half of it).
+    @State private var inView = false
+    @State private var showing: ChargeEstimateTip.Tip?
+
+    var body: some View {
+        let back = hub.backToHours
+        VStack(spacing: 0) {
+            if let back { KeepOnLine(set: KeepOnCharging.hours(KeepOnCharging.raisedValue), back: back).transition(.opacity) }
+            if let tip = showing {
+                Button { tips.open(tip) } label: {
+                    // The narrow-label ladder: the full words where they fit, else the short ones.
+                    ViewThatFits(in: .horizontal) {
+                        tipLabel(tip, EstimateTipText.words(tip)).fixedSize()
+                        tipLabel(tip, EstimateTipText.short(tip)).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(EstimateTipText.words(tip))
+                .accessibilityIdentifier(EstimateTipText.identifier(tip))
+                .padding(.top, 6)
+                // Shown once it's really on screen, not when Home builds it below the fold (#753 r1 F07).
+                .onGeometryChange(for: Bool.self) { proxy in
+                    KeepOnHomeLines.onScreen(proxy.size, viewport: proxy.bounds(of: .scrollView))
+                } action: { inView = $0 }
+                .onChange(of: shown && inView && tip == .keepOn, initial: true) { _, now in if now { hub.tipOnScreen() } }
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.25), value: back)
+        .animation(.easeInOut(duration: 0.25), value: showing)
+        // Android's showTip runs with every refresh: the far-off run and the store's answer move without a publish, so
+        // the slot looks again every two seconds as well as whenever what it reads changes.
+        .background {
+            TimelineView(.periodic(from: .now, by: 2)) { context in
+                Color.clear.onChange(of: context.date, initial: true) { refresh() }
+            }
+        }
+        .onChange(of: hub.suggested(minutesLeft: minutesLeft)) { refresh() }
+        .onChange(of: charges.active) { refresh() }
+        .onChange(of: charges.snapshotRevision) { refresh() }
+        .onChange(of: charges.loading) { refresh() }
+        .onReceive(tips.objectWillChange) { DispatchQueue.main.async { refresh() } }
         #if DEBUG
-        if KeepOnRenders.showsTip { return true }
+        .onAppear {
+            if shown && KeepOnRenders.showsTip { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { tips.sheet = .keepOn } }
+            if shown && KeepOnRenders.opensEstimateTip { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { if let showing { tips.open(showing) } } }
+        }
         #endif
-        return ChargeEstimateTip.withKeepOn(nil, true, hub.suggested(minutesLeft: minutesLeft)) == .keepOn
     }
 
-    private func tipLabel(_ words: String) -> some View {
-        Label { Text(words) } icon: { Image(systemName: "lock") }
+    /// DashboardScreen.ChargingHero.showTip: Keep the scooter on's suggestion, else the charger tip, else the record tip.
+    private func refresh() {
+        var next = tips.tip(keepOn: hub.suggested(minutesLeft: minutesLeft))
+        #if DEBUG
+        if KeepOnRenders.showsTip { next = .keepOn }
+        #endif
+        if next != showing { showing = next }
+    }
+
+    private func tipLabel(_ tip: ChargeEstimateTip.Tip, _ words: String) -> some View {
+        Label { Text(words) } icon: { Image(systemName: EstimateTipText.symbol(tip)) }
             .font(VoltType.caption.font.weight(.semibold))
             .foregroundStyle(VoltPalette.accentText)
             .padding(.vertical, 6)
             .padding(.horizontal, 10)
             .contentShape(Rectangle())
+    }
+}
+
+/// Home's host for the tips' sheets (Android keeps them as Home's dialog): on Home itself, so a sheet stays open when its
+/// tip goes (a recording starting, the charging view's rows changing) or the charging view is rebuilt.
+struct EstimateTipSheetHost: ViewModifier {
+    @EnvironmentObject private var model: AppModel
+
+    func body(content: Content) -> some View {
+        content.modifier(EstimateTipSheets(tips: model.estimateTips, hub: model.keepOn, charges: model.charges, model: model))
+    }
+}
+
+private struct EstimateTipSheets: ViewModifier {
+    @ObservedObject var tips: EstimateTips
+    @ObservedObject var hub: KeepOnHub
+    @ObservedObject var charges: ChargeRecordingController
+    let model: AppModel
+    @EnvironmentObject private var router: Router
+    @State private var asking = false
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: $tips.sheet, onDismiss: finish) { which in
+                switch which {
+                case .keepOn:
+                    KeepOnTipSheet(hours: hub.lockHours, turnOn: { hub.tipAnswered(turnOn: true) }, notNow: { hub.tipAnswered(turnOn: false) })
+                case .record:
+                    RecordTipSheet(charges: charges, close: { tips.after = $0; tips.sheet = nil })
+                case let .charger(family, files, offered):
+                    ChargerTipSheet(family: family, files: files, action: { chargerAction(family, files, offered) },
+                                    close: { tips.after = $0; tips.sheet = nil })
+                }
+            }
+            // Record this charge's question over Home; a refused or failed start is said on Home (Android's toast).
+            .sheet(isPresented: $asking) { RecordChargeSheet(model: model, charges: charges, refused: { model.rides.notify($0) }) }
+    }
+
+    /// DashboardScreen.chargerTipAction: the main button, as the sheet offered it when it opened. Nil closes the sheet
+    /// (what went wrong said on Home, as Android's toast); words stay on it (why it can't record now).
+    private func chargerAction(_ family: ChargeSessionStore.Charger, _ files: Bool, _ offered: Int64?) -> String? {
+        let profile = model.activeScooter?.id.uuidString
+        if files || tips.chargerFiles() {
+            // Save this recording: the one offered, even if the run has lapsed since; never starts one.
+            if !charges.fileAs(family, profile: profile, offered: files ? offered : nil) { model.rides.notify(L.chargerTipNotSaved) }
+            return nil
+        }
+        if charges.recording { return nil }
+        if let unavailable = charges.unavailable() { return unavailable }
+        if !charges.start(charger: family) { model.rides.notify(charges.statusText) }
+        return nil
+    }
+
+    /// After the sheet has gone: the charger question, the page, or the tip hidden for good (then gone with motion).
+    private func finish() {
+        guard let next = tips.after else { return }
+        tips.after = nil
+        switch next {
+        case .record: asking = true
+        case .history: router.path.append(Route.batteryHistory)
+        case let .hide(tip): tips.hide(tip)
+        }
+    }
+}
+
+/// The tip's words, short rung, symbol and identifier (HubText.estimateTip / estimateTipShort, ChargeEstimateTip.icon).
+enum EstimateTipText {
+    static func words(_ tip: ChargeEstimateTip.Tip) -> String {
+        switch tip {
+        case .keepOn: return L.keepOnTip
+        case .noRecordings: return TextCatalog.string("hub_estimate_tip_record")
+        case .otherCharger: return TextCatalog.string("hub_estimate_tip_charger")
+        }
+    }
+    static func short(_ tip: ChargeEstimateTip.Tip) -> String {
+        switch tip {
+        case .keepOn: return L.keepOnTipShort
+        case .noRecordings: return TextCatalog.string("hub_estimate_tip_record_short")
+        case .otherCharger: return TextCatalog.string("hub_estimate_tip_charger_short")
+        }
+    }
+    static func symbol(_ tip: ChargeEstimateTip.Tip) -> String {
+        switch ChargeEstimateTip.icon(tip) {
+        case "chart": return "chart.xyaxis.line"
+        case "bolt": return "bolt"
+        default: return "lock"
+        }
+    }
+    static func identifier(_ tip: ChargeEstimateTip.Tip) -> String {
+        switch tip {
+        case .keepOn: return "keep-on-tip"
+        case .noRecordings: return "estimate-tip-record"
+        case .otherCharger: return "estimate-tip-charger"
+        }
+    }
+}
+
+/// The sheet's quiet Hide this tip (RecordTipSheet's and ChargerTipSheet's): muted words, no fill or outline, full width
+/// and 48 pt to touch.
+private struct HideTipButton: View {
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Text(L.estimateTipHide)
+                .font(VoltType.caption.font.weight(.medium))
+                .foregroundStyle(VoltPalette.muted)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 16)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("estimate-tip-hide")
+        .padding(.top, 6)
+    }
+}
+
+/// A refusal said on the sheet itself (the iPhone has no toast): muted, announced to VoiceOver.
+private struct TipSheetReason: View {
+    let words: String?
+    var body: some View {
+        if let words {
+            Text(words)
+                .font(VoltType.caption.font)
+                .foregroundStyle(VoltPalette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 8)
+                .accessibilityIdentifier("estimate-tip-reason")
+        }
+    }
+}
+
+/// RecordTipSheet: "Record your charges", the invite's intro and its points less the first (the buttons are its controls),
+/// then Record this charge, Record charges automatically, Charge history & recordings, Not now and the quiet Hide this tip.
+struct RecordTipSheet: View {
+    @ObservedObject var charges: ChargeRecordingController
+    /// Closes the sheet with what follows it (nil: nothing).
+    let close: (EstimateTipAfter?) -> Void
+    @State private var reason: String?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(L.recordTipTitle)
+                    .font(VoltType.pageTitle.font)
+                    .foregroundStyle(VoltPalette.text)
+                    .accessibilityAddTraits(.isHeader)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(L.chargeInviteIntro)
+                    .font(VoltType.body.font)
+                    .foregroundStyle(VoltPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
+                    .padding(.bottom, 6)
+                ForEach(Array(L.recordTipSteps.enumerated()), id: \.offset) { _, step in ChargeInvitePoint(text: step) }
+                Button(L.recordThisCharge) { record() }
+                    .buttonStyle(VoltPrimaryButtonStyle())
+                    .accessibilityIdentifier("estimate-tip-record-action")
+                    .padding(.top, 14)
+                TipSheetReason(words: reason)
+                AutoRecordRow(charges: charges, identifier: "estimate-tip-auto")
+                    .padding(.top, 8)
+                Button(L.chargeHistoryPageTitle) { close(.history) }
+                    .buttonStyle(VoltSecondaryButtonStyle())
+                    .accessibilityIdentifier("estimate-tip-open")
+                    .padding(.top, 8)
+                Button(L.notNow) { close(nil) }
+                    .buttonStyle(VoltSecondaryButtonStyle())
+                    .accessibilityIdentifier("estimate-tip-not-now")
+                    .padding(.top, 8)
+                HideTipButton { close(.hide(.noRecordings)) }
+            }
+            .padding(22)
+            .padding(.top, 8)
+        }
+        .background(VoltPalette.background.ignoresSafeArea())
+        .presentationDetents([.large])
+        .accessibilityIdentifier("estimate-tip-record-sheet")
+    }
+
+    /// DashboardScreen.recordFromTip: closes for the charger question when a recording can start (or one already runs);
+    /// otherwise says why and stays.
+    private func record() {
+        if charges.recording { close(nil); return }
+        if let unavailable = charges.unavailable() {
+            reason = unavailable
+            UIAccessibility.post(notification: .announcement, argument: unavailable)
+            return
+        }
+        close(.record)
+    }
+}
+
+/// ChargerTipSheet: "Different charger?", why, then Record this charge as (or Save this recording as) the charger, Not now
+/// and the quiet Hide this tip.
+struct ChargerTipSheet: View {
+    let family: ChargeSessionStore.Charger
+    /// The button saves the running automatic recording rather than recording this charge.
+    let files: Bool
+    /// The button's work: nil closes the sheet, words say why nothing happened and keep it open.
+    let action: () -> String?
+    let close: (EstimateTipAfter?) -> Void
+    @State private var reason: String?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(L.chargerTipTitle)
+                    .font(VoltType.pageTitle.font)
+                    .foregroundStyle(VoltPalette.text)
+                    .accessibilityAddTraits(.isHeader)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(L.chargerTipText)
+                    .font(VoltType.body.font)
+                    .foregroundStyle(VoltPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
+                Button(L.chargerTipAction(files: files, highSpeed: family == .highSpeed)) {
+                    if let words = action() {
+                        reason = words
+                        UIAccessibility.post(notification: .announcement, argument: words)
+                    } else {
+                        close(nil)
+                    }
+                }
+                .buttonStyle(VoltPrimaryButtonStyle())
+                .accessibilityIdentifier("estimate-tip-charger-action")
+                .padding(.top, 14)
+                TipSheetReason(words: reason)
+                Button(L.notNow) { close(nil) }
+                    .buttonStyle(VoltSecondaryButtonStyle())
+                    .accessibilityIdentifier("estimate-tip-not-now")
+                    .padding(.top, 8)
+                HideTipButton { close(.hide(.otherCharger)) }
+            }
+            .padding(22)
+            .padding(.top, 8)
+        }
+        .background(VoltPalette.background.ignoresSafeArea())
+        .presentationDetents([.medium, .large])
+        .accessibilityIdentifier("estimate-tip-charger-sheet")
+    }
+}
+
+extension L {
+    static var estimateTipHide: String { TextCatalog.string("hub_estimate_tip_hide") }
+    static var recordTipTitle: String { TextCatalog.string("hub_estimate_tip_record_title") }
+    /// HubText.recordTipSteps: the invite's points less its first, whose controls the sheet's buttons are.
+    static var recordTipSteps: [String] { Array(chargeInviteSteps.dropFirst()) }
+    static var chargerTipTitle: String { TextCatalog.string("hub_charger_tip_title") }
+    static var chargerTipText: String { TextCatalog.string("hub_charger_tip_text") }
+    static var chargerTipNotSaved: String { TextCatalog.string("hub_charger_tip_not_saved") }
+    /// HubText.chargerTipAction: record this charge as the charger, or (files) save the running automatic recording as it.
+    static func chargerTipAction(files: Bool, highSpeed: Bool) -> String {
+        let charger = highSpeed ? chargerHighSpeed : chargerStock
+        return TextCatalog.string(files ? "hub_charger_tip_file_as" : "hub_charger_tip_record_as", charger)
     }
 }
 

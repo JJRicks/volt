@@ -110,6 +110,8 @@ final class ConnectionReportTests: XCTestCase {
         XCTAssertEqual(IssueReport.body(appVersion: "2.0.7", iosVersion: "26.0", phone: "iPhone16,1", scooterModel: "", simulated: false),
                        "What happened, and what did you expect instead?\n\n\n\nVolt 2.0.7 · iOS 26.0 · iPhone16,1\n")
         XCTAssertEqual(IssueReport.chargeRecordingsSubject("2.0.7", ""), "Volt charge recordings · Volt 2.0.7")
+        XCTAssertEqual(IssueReport.chargeRecordingsBody("2.0.7", ""), "Volt 2.0.7\n")
+        XCTAssertEqual(IssueReport.chargeRecordingsBody("2.0.7", "UT5 MAX · 25382"), "Volt 2.0.7\nUT5 MAX · 25382\n")
         XCTAssertEqual(IssueReport.translationSubject(" "), "Volt translation error (unknown)")
         XCTAssertEqual(IssueReport.languageRequestBody(appVersion: "2.0.7", phoneLanguage: "de-DE"),
                        "Volt 2.0.7\nPhone language: de-DE\n\nWhich language would you like Volt in?\n\n\nCould you help check a translation into it?\n\n")

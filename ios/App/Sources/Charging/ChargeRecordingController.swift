@@ -32,6 +32,8 @@ final class ChargeRecordingController: ObservableObject {
 
     /// The library opened (Android's chargeStore != null).
     @Published private(set) var storageReady = false
+    /// Release this scooter waits for the scooter's reply (AppModel+Release).
+    var releaseWaiting: () -> Bool = { false }
     @Published private(set) var storageFailed = false
     /// The running recording as of the last step, or nil.
     @Published private(set) var active: Active?
@@ -185,6 +187,8 @@ final class ChargeRecordingController: ObservableObject {
     /// Why a recording can't start now, in words (chargeCaptureBlocked), or nil.
     func blocked(_ f: Facts) -> String? {
         if !storageReady { return L.chargeStorageUnavailable }
+        // Release this scooter waits for its reply: a release that works ends the link, so nothing starts meanwhile.
+        if releaseWaiting() { return TextCatalog.string("ble_wait_current_change") }
         if f.simulating { return L.chargeSimulation }
         if f.riding { return L.chargeFinishRide }
         if exporting { return L.chargePreparingExport }
@@ -354,6 +358,20 @@ final class ChargeRecordingController: ObservableObject {
         return true
     }
 
+    /// ScooterService.fileChargeRecordingAs: the charger tip's action on a running automatic recording still labelled a
+    /// guess: filed under `charger` as the owner's choice (CHOSEN), so it teaches that charger's curve; the saved setting
+    /// is left as it is. `offered`: the recording the tip's sheet offered (its start); one that has ended or was labelled
+    /// since is left alone. False when there is no such recording or the relabel fails.
+    func fileAs(_ charger: Store.Charger, profile: String?, offered: Int64? = nil) -> Bool {
+        guard let a = active, a.profile == profile, a.automatic, a.labelSource == .guess else { return false }
+        if let offered, offered != a.startedMono { return false }
+        let done: Bool = queue.sync { (try? recorder?.relabel(charger, .chosen)) ?? false }
+        guard done else { return false }
+        onReferenceReset?()
+        publishActive()
+        return true
+    }
+
     /// The running recording's label for `profile` while it is the charger in effect (chargerBasis RECORDING), or nil.
     func estimateLabel(profile: String?) -> ChargeEstimator.Setup.Recording? {
         guard let a = active, a.profile == profile, ChargeAutoRecordPolicy.countsAsCharger(a.labelSource) else { return nil }
@@ -508,8 +526,10 @@ final class ChargeRecordingController: ObservableObject {
 
     /// Export charge recordings (exportChargeRecordings): this scooter's journals as Android's JSON, in a temporary file
     /// the completion hands to the share sheet and must remove. Nil to the completion with the reason as the status.
+    /// `prepare` (Email to Volt's rename and compression) runs off the main thread before the completion, with the export
+    /// still in progress, so no second export can clear the folder under it; nil from it is a failed export.
     @discardableResult
-    func export(profile: String?, completion: @escaping (URL?) -> Void) -> Bool {
+    func export(profile: String?, prepare: ((URL) -> URL?)? = nil, completion: @escaping (URL?) -> Void) -> Bool {
         guard storageReady, !recording, !exporting, let profile, !profile.isEmpty else { return false }
         exporting = true
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("charge-exports", isDirectory: true)
@@ -530,11 +550,19 @@ final class ChargeRecordingController: ObservableObject {
                 if let file { try? FileManager.default.removeItem(at: file) }
                 file = nil; refusal = L.chargeExportFailed
             }
-            DispatchQueue.main.async {
-                guard let self else { if let file { try? FileManager.default.removeItem(at: file) }; return }
-                self.exporting = false
-                if let refusal { self.setStatus(refusal) }
-                completion(file)
+            let finish = { (file: URL?, refusal: String?) in
+                DispatchQueue.main.async {
+                    guard let self else { Self.removeExport(file); return }
+                    self.exporting = false
+                    if let refusal { self.setStatus(refusal) }
+                    completion(file)
+                }
+            }
+            guard let prepare, let written = file else { finish(file, refusal); return }
+            DispatchQueue.global(qos: .userInitiated).async {
+                let ready = prepare(written)
+                if ready == nil { Self.removeExport(written) }
+                finish(ready, ready == nil ? L.chargeExportFailed : nil)
             }
         }
         return true

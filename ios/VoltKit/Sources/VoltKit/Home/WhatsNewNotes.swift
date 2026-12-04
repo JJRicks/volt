@@ -265,6 +265,28 @@ public enum PhoneWhatsNew {
         return .record(installed)
     }
 
+    /// A restore made the background-recording notice due (Android's HomeStyle.RESTORED_NOTICE_KEY; the restore's
+    /// BackupPlanner sets it, and it stays on this phone, never in a backup).
+    public static let restoredNoticeKey = "home_whats_new_restored_notice"
+
+    /// What a restore's notice asks for (HomeStyle.whatsNewBackgroundNotice and whatsNewSettled, as the iPhone has them).
+    public enum Notice: Equatable, Sendable {
+        /// No restore made it due.
+        case none
+        /// Due, but Record rides automatically is off now: nothing to tell, so the mark is cleared without showing.
+        case settle
+        /// Shown in the sheet, above the notes when an update's are due too, or alone.
+        case show
+    }
+
+    /// - Parameters:
+    ///   - restored: restoredNoticeKey is set.
+    ///   - autoRecordOn: Record rides automatically (auto_record_rides) is on now.
+    public static func notice(restored: Bool, autoRecordOn: Bool) -> Notice {
+        guard restored else { return .none }
+        return autoRecordOn ? .show : .settle
+    }
+
     /// The bundled release notes file's notes for the installed version.
     public static func notes(releaseNotes: String?, installed: String) -> WhatsNewNotes.Notes? {
         guard let releaseNotes, let mine = WhatsNewNotes.numbers(installed) else { return nil }

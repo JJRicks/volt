@@ -510,8 +510,11 @@ public final class DiagnosticsBundle {
         let parts = first.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
         return parts.count == 5 && JavaRegex.matches(parts[3], "[0-9]{1,15}") ? Int64(parts[3]) ?? -1 : -1
     }
-    /// A charge recording's last CHARGE_TAIL_BYTES of text: a seek for a plain file, read through (and checked) for a
-    /// compressed one; nil when unreadable.
+    /// A charge recording's last CHARGE_TAIL_BYTES of text: read through (and checked) for a compressed one; for a plain
+    /// one, only when ChargeSessionStore.Session.parse reads it (a plain journal cut mid-sample is no recording, #788 r1
+    /// P3), which also bounds it (parse refuses past MAX_FILE_BYTES), and its last line is complete: the recorder ends
+    /// every line with a newline, and parse still reads a sample cut just after its last comma (an empty optional field),
+    /// #788 r2 P3. Nil when unreadable.
     static func chargeTail(_ f: URL) -> [UInt8]? {
         guard let handle = try? FileHandle(forReadingFrom: f) else { return nil }
         defer { try? handle.close() }
@@ -520,22 +523,34 @@ public final class DiagnosticsBundle {
             guard let data = try? Data(contentsOf: f), let text = ChargeGzip.open(data) else { return nil }
             return Array(text.suffix(CHARGE_TAIL_BYTES))
         }
-        guard let length = try? handle.seekToEnd() else { return nil }
-        let tail = Swift.min(UInt64(CHARGE_TAIL_BYTES), length)
-        guard (try? handle.seek(toOffset: length - tail)) != nil, let end = try? handle.read(upToCount: Int(tail)) ?? Data() else { return nil }
-        return [UInt8](end)
+        guard let length = try? handle.seekToEnd(), length <= UInt64(ChargeSessionStore.MAX_FILE_BYTES + 1024),
+              (try? handle.seek(toOffset: 0)) != nil, let plain = try? handle.readToEnd() ?? Data(),
+              plain.last == 0x0A, ChargeSessionStore.Session.parse(plain) != nil else { return nil }
+        return Array(plain.suffix(CHARGE_TAIL_BYTES))
     }
-    /// The newest finished charge recording's length and end, from its first line and its last few kilobytes only.
+    /// The newest finished charge recording's length and end, from its first line and its last few kilobytes only. A
+    /// newest one whose end can't be read (a compressed file cut short after its start, a plain one cut mid-sample)
+    /// gives way to the next newest, so one damaged file never hides the last readable charge.
     static func lastCharge(_ dir: URL?) -> DiagnosticsMap? {
         guard let dir, let names = files(dir) else { return nil }
-        var newest: URL?
-        var newestStart = Int64.min
-        for name in names where name.hasSuffix(".csv") {
-            let f = dir.appendingPathComponent(name)
-            let start = chargeStart(f)
-            if newest == nil || start > newestStart { newest = f; newestStart = start }
+        // Newest start first; among equal starts, the listing's order (the first one wins, as Android's strict >).
+        var candidates: [ChargeCandidate] = []
+        for (index, name) in names.enumerated() where name.hasSuffix(".csv") {
+            let file: URL = dir.appendingPathComponent(name)
+            candidates.append(ChargeCandidate(index: index, file: file, start: chargeStart(file)))
         }
-        guard let newest, let end = chargeTail(newest) else { return nil }
+        candidates.sort(by: ChargeCandidate.newerFirst)
+        // Each candidate's tail is read once, newest first, until one reads.
+        var found: (candidate: ChargeCandidate, end: [UInt8])?
+        for candidate in candidates {
+            guard let end: [UInt8] = chargeTail(candidate.file) else { continue }
+            found = (candidate: candidate, end: end)
+            break
+        }
+        guard let found else { return nil }
+        let newest: URL = found.candidate.file
+        let newestStart: Int64 = found.candidate.start
+        let end: [UInt8] = found.end
         let length = (try? FileManager.default.attributesOfItem(atPath: newest.path)[.size] as? Int64) ?? 0
         let tail = String(decoding: end, as: UTF8.self)
         var stop: String?
@@ -553,6 +568,16 @@ public final class DiagnosticsBundle {
         m.put("end", .string(stop ?? "unknown"))
         m.put("bytes", .long(length))
         return m
+    }
+    /// A charge recording lastCharge may report: its place in the listing and the start its first line holds.
+    struct ChargeCandidate {
+        let index: Int
+        let file: URL
+        let start: Int64
+        static func newerFirst(_ a: ChargeCandidate, _ b: ChargeCandidate) -> Bool {
+            if a.start != b.start { return a.start > b.start }
+            return a.index < b.index
+        }
     }
     static func chargeStop(_ name: String) -> String {
         ChargeSessionStore.Stop.allCases.first { $0.rawValue == name }.map { $0.rawValue.lowercased() } ?? "other"

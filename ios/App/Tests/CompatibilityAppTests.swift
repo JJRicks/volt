@@ -68,10 +68,15 @@ final class CompatibilityAppTests: XCTestCase {
     }
 
     private func flushMain() { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
-    private func connect() {
+    private func connect(waitForRides: Bool = true) {
         model.appVisible(true)
         flushMain(); clock.advance(3_000); flushMain()
         XCTAssertEqual(model.connection?.phase, .ready)
+        // Opening Volt opens the ride library on its own queue; the check waits for it (wait in real time).
+        guard waitForRides else { return }
+        let deadline = Date().addingTimeInterval(60)
+        while model.rides.awaitingLibrary && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertFalse(model.rides.awaitingLibrary)
     }
 
     func testTheOfferAsksOncePerModelAndKeepsTheAnswerAcrossRelaunches() {
@@ -120,6 +125,70 @@ final class CompatibilityAppTests: XCTestCase {
         model.rides.stop()
     }
 
+    /// Until the ride library has opened (and resumed a ride it recovers at launch), the check waits, as Android's
+    /// service start does, so a ride resumed at launch never runs alongside a check. #778 r2.
+    func testTheCheckWaitsForTheRideLibrary() {
+        // Hold the rides queue so the library's open (asked when Volt opens) is still pending; never longer than 10 s, so
+        // a wait on that queue from the main thread can't hang the run.
+        let gate = DispatchSemaphore(value: 0)
+        model.rides.queue.async { _ = gate.wait(timeout: .now() + 10) }
+        connect(waitForRides: false)
+        model.rides.open()
+        XCTAssertTrue(model.rides.awaitingLibrary)
+        XCTAssertEqual(model.startCompatibilityCheck(), L.serviceStarting)
+        XCTAssertFalse(model.compatibilityCheckAllowed)
+        XCTAssertNil(model.reportInviteModel(nowMs: 1_800_000_000_000), "no offer while the check would wait")
+        XCTAssertEqual(model.connection?.checking, false)
+        gate.signal()
+        let deadline = Date().addingTimeInterval(60)
+        while !model.rides.storageReady && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertNil(model.startCompatibilityCheck())
+        XCTAssertEqual(model.connection?.checking, true)
+    }
+
+    /// #788 r1 P3: a ride library that fails to open doesn't refuse the check for good. Only an open under way holds
+    /// it; scooter changes still wait for a library that hasn't opened (awaitingLibrary), as before.
+    func testAFailedLibraryOpenDoesntHoldTheCheck() throws {
+        try Data([0]).write(to: folder.appendingPathComponent("rides"))
+        // Opening Volt asks for the library (a failed open is tried again on each ask); wait until no open is under way.
+        connect(waitForRides: false)
+        let deadline = Date().addingTimeInterval(60)
+        while (!model.rides.storageFailed || model.rides.openingLibrary) && Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertTrue(model.rides.storageFailed, "a file where the rides folder goes: the open fails")
+        XCTAssertFalse(model.rides.openingLibrary)
+        XCTAssertTrue(model.rides.awaitingLibrary, "scooter changes still wait for the library")
+        XCTAssertTrue(model.compatibilityCheckAllowed)
+        XCTAssertNil(model.startCompatibilityCheck())
+        XCTAssertEqual(model.connection?.checking, true)
+    }
+
+    /// #788 r2 P3: a retried open that recovers an unfinished ride while a check runs stops the check, as any recording
+    /// does (the recovery resumes the ride without a start, so without onRecordingChanged).
+    func testARideRecoveredMidCheckStopsIt() throws {
+        let rides = folder.appendingPathComponent("rides")
+        try Data([0]).write(to: rides)
+        connect(waitForRides: false)
+        let deadline = Date().addingTimeInterval(60)
+        while (!model.rides.storageFailed || model.rides.openingLibrary) && Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertNil(model.startCompatibilityCheck())
+        XCTAssertEqual(model.connection?.checking, true)
+        // The folder comes back holding a ride that was recording when Volt last went away.
+        try FileManager.default.removeItem(at: rides)
+        do {
+            let library = try RideLibrary(directory: rides, heldDirectory: folder.appendingPathComponent("rides-held"))
+            let wall = Int64(Date().timeIntervalSince1970 * 1000)
+            _ = try library.start(scooterId: scooter.id.uuidString, label: "Ride", wallMs: wall, monoMs: 1_000)
+        }
+        model.rides.open()
+        while !model.rides.storageReady && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertTrue(model.rides.recording, "the unfinished ride is recovered and resumed")
+        XCTAssertEqual(model.connection?.checking, false, "the recovered ride stops the check")
+    }
+
     /// The offer never opens during setup, over a sheet or riding mode, or with Volt out of sight (MainActivity's
     /// maybeInviteReport: onboarding, dialogs, resumed). #778 r1 F05, F04.
     func testTheOfferWaitsForAClearScreen() {
@@ -128,6 +197,10 @@ final class CompatibilityAppTests: XCTestCase {
         XCTAssertFalse(CompatRootSheet.screenAllows(path: [Route.setup(.done)], sheetsOpen: false, covered: false, active: true),
                        "setup's You're connected page")
         XCTAssertFalse(CompatRootSheet.screenAllows(path: [.service, Route.setup(.connect)], sheetsOpen: false, covered: false, active: true))
+        // Add a scooter and its owner-key page (Android restarts onboarding for them). #778 r2.
+        XCTAssertFalse(CompatRootSheet.screenAllows(path: [.settings, .scooters, .add], sheetsOpen: false, covered: false, active: true))
+        XCTAssertFalse(CompatRootSheet.screenAllows(path: [.settings, .scooters, .add, .addKey(UUID())], sheetsOpen: false, covered: false, active: true))
+        XCTAssertTrue(CompatRootSheet.screenAllows(path: [.settings, .scooters], sheetsOpen: false, covered: false, active: true), "My scooters itself")
         XCTAssertFalse(CompatRootSheet.screenAllows(path: [], sheetsOpen: true, covered: false, active: true))
         XCTAssertFalse(CompatRootSheet.screenAllows(path: [], sheetsOpen: false, covered: true, active: true), "riding mode or a sheet over the page")
         XCTAssertFalse(CompatRootSheet.screenAllows(path: [], sheetsOpen: false, covered: false, active: false))

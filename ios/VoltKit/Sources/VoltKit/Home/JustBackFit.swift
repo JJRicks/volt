@@ -70,16 +70,28 @@ public enum JustBackFit {
 }
 
 /// RidesScreen.readThumb: a ride's route outline from its phone journal's GPS rows (accuracy 35 m or better), up to 64
-/// fixes spread over the ride, normalised so the longer side is 1: [width, height, x0, y0, x1, y1, ...]. Empty when the
-/// ride has no usable fix (or the file is missing or over 16 MB).
+/// fixes spread over the ride (longitudes on the first fix's side of the 180th meridian), normalised so the longer side
+/// is 1: [width, height, x0, y0, x1, y1, ...]. Empty when the
+/// ride has no usable fix (or the file is missing or over 16 MB). With `area`, also the outline's fixes' Web Mercator box
+/// (JustBackBasemap.box, for the card's map), left nil without a route.
 public enum RouteThumb {
     public static func read(_ url: URL) -> [Float] {
+        var area: [Double]?
+        return read(url, area: &area)
+    }
+
+    public static func read(_ url: URL, area: inout [Double]?) -> [Float] {
         guard let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber,
               size.int64Value <= 16 * 1024 * 1024, let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
-        return outline(text)
+        return outline(text, area: &area)
     }
 
     public static func outline(_ csv: String) -> [Float] {
+        var area: [Double]?
+        return outline(csv, area: &area)
+    }
+
+    public static func outline(_ csv: String, area: inout [Double]?) -> [Float] {
         var fixes: [(Double, Double)] = []
         for line in csv.split(separator: "\n", omittingEmptySubsequences: true) where line.hasPrefix("GPS,") {
             let v = line.split(separator: ",", omittingEmptySubsequences: false)
@@ -91,12 +103,19 @@ public enum RouteThumb {
         let count = min(64, fixes.count)
         let latitude = fixes.reduce(0.0) { $0 + $1.0 } / Double(fixes.count)
         let cosine = max(0.05, cos(latitude * .pi / 180))
-        var xs = [Double](), ys = [Double]()
+        var xs = [Double](), ys = [Double](), latitudes = [Double](), longitudes = [Double]()
+        // Longitudes on the first fix's side of the 180th meridian, as JustBackBasemap.box takes them, so a ride across it
+        // keeps its shape and lies over its map (Android's readThumb takes them raw: IOS-ANDROID-DIFFERENCES.md).
+        let anchor = fixes[0].1
         for i in 0..<count {
             let index = count <= 1 ? 0 : Int(Int64(i) * Int64(fixes.count - 1) / Int64(count - 1))
-            xs.append(fixes[index].1 * cosine)
+            var longitude = fixes[index].1
+            if longitude - anchor > 180 { longitude -= 360 } else if longitude - anchor < -180 { longitude += 360 }
+            xs.append(longitude * cosine)
             ys.append(-fixes[index].0)
+            latitudes.append(fixes[index].0); longitudes.append(fixes[index].1)
         }
+        area = JustBackBasemap.box(latitudes, longitudes)
         let minX = xs.min()!, maxX = xs.max()!, minY = ys.min()!, maxY = ys.max()!
         let span = max(maxX - minX, maxY - minY)
         if span < 1e-7 { return [Float](repeating: 0, count: 2 + 2 * count) }

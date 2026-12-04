@@ -147,20 +147,19 @@ struct RideChartFullView: View {
 
     // MARK: the chart
 
-    private static let axisColumn = RideChartAxes.column
     private static let timeStrip: CGFloat = 32
     private static let axisAbove = RideChartAxes.above
     private static let axisBelow = RideChartAxes.below
 
     private func chart(_ selected: [RideChartData.Series], size: CGSize) -> some View {
-        let axesWidth = min(CGFloat(selected.count) * Self.axisColumn, size.width / 3)
+        let columns = RideChartAxes.columns(selected, typeSize: typeSize)
+        let axesWidth = RideChartAxes.strip(columns, chartWidth: size.width)
         let plotWidth = max(1, size.width - axesWidth - 8)
         let plotHeight = max(1, size.height - Self.timeStrip - Self.axisAbove - Self.axisBelow)
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 8) {
                 // The axes reach above the plot (each unit) and a little below it (the lowest number), never clipped.
-                ScrollView(.horizontal, showsIndicators: false) { RideChartAxes(selected: selected, height: plotHeight) }
-                    .frame(width: axesWidth, height: plotHeight + Self.axisAbove + Self.axisBelow)
+                RideChartAxes(selected: selected, columns: columns, strip: axesWidth, height: plotHeight, background: VoltPalette.background)
                 plot(selected, width: plotWidth, height: plotHeight).padding(.top, Self.axisAbove)
             }
             timeline(width: plotWidth).padding(.leading, axesWidth + 8)
@@ -298,9 +297,5 @@ struct RideChartFullView: View {
         }
     }
 
-    private func spoken(_ selected: [RideChartData.Series]) -> String {
-        let t = viewport.inspectedTime
-        guard t.isFinite else { return selected.map { RideChartPanel.notedLabel($0) }.joined(separator: ", ") }
-        return selected.map { s in RideChartPanel.notedLabel(s) + ": " + RideChartPanel.sampleValue(s, s.sampleAt(t)) }.joined(separator: ", ")
-    }
+    private func spoken(_ selected: [RideChartData.Series]) -> String { RideChartPanel.spoken(selected, at: viewport.inspectedTime) }
 }

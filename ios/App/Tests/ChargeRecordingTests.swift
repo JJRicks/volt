@@ -435,6 +435,34 @@ final class ChargeRecordingTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: file), Data(try library.exportJson(scooter.id.uuidString).json.utf8))
         ChargeRecordingController.removeExport(file)
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        // Email to Volt: prepared (renamed, compressed when large) while the export still counts as running, so a second
+        // export can't clear the folder under it (#817 r1).
+        let started = DispatchSemaphore(value: 0), gate = DispatchSemaphore(value: 0)
+        var prepared: URL?
+        let ready = expectation(description: "prepared")
+        XCTAssertTrue(charges.export(profile: scooter.id.uuidString, prepare: { started.signal(); gate.wait(); return ChargeEmail.prepare($0) }) {
+            prepared = $0; ready.fulfill()
+        })
+        XCTAssertEqual(started.wait(timeout: .now() + 60), .success)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertTrue(charges.exporting, "still exporting while it is prepared")
+        XCTAssertFalse(charges.export(profile: scooter.id.uuidString) { _ in XCTFail("refused while the email is prepared") })
+        gate.signal()
+        wait(for: [ready], timeout: 60)
+        XCTAssertFalse(charges.exporting)
+        let mailed = try XCTUnwrap(prepared)
+        XCTAssertEqual(mailed.lastPathComponent, ChargeSend.NAME)
+        XCTAssertEqual(try Data(contentsOf: mailed), Data(try library.exportJson(scooter.id.uuidString).json.utf8))
+        ChargeRecordingController.removeExport(mailed)
+        // Preparing failed: nothing is handed on, nothing is left, and the reason is the status.
+        var failed: URL?? = .none
+        let refused = expectation(description: "prepare failed")
+        var written: URL?
+        XCTAssertTrue(charges.export(profile: scooter.id.uuidString, prepare: { written = $0; return nil }) { failed = .some($0); refused.fulfill() })
+        wait(for: [refused], timeout: 60)
+        XCTAssertEqual(failed, .some(nil))
+        XCTAssertEqual(charges.statusText, L.chargeExportFailed)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(written).deletingLastPathComponent().path))
         // Clear: the recordings and what they taught go; the estimate's setup learns nothing from them any more.
         let cleared = expectation(description: "clear")
         XCTAssertTrue(charges.clear(profile: scooter.id.uuidString) { cleared.fulfill() })
@@ -601,5 +629,66 @@ final class ChargeRecordingTests: XCTestCase {
         charges.stop()
         settle(1_000)
         XCTAssertFalse(model.rides.queuedStartSeesChargeRecording)
+    }
+
+    // MARK: Home's estimate tips (EstimateTips; ScooterService.chargeRecordingsSaved, chargerTipFiles, fileChargeRecordingAs)
+
+    /// No recording saved: Improve this estimate, after Keep the scooter on's suggestion and only while nothing records;
+    /// Hide this tip keeps it away for good.
+    func testTheRecordTipShowsUntilARecordingIsSavedOrItIsHidden() throws {
+        charge = SimulationScene.Charge(startPercent: 60, limit: 100)
+        try connect()
+        let tips = model.estimateTips
+        XCTAssertEqual(tips.recordingsSaved(), false, "an empty folder: the snapshot answers")
+        XCTAssertEqual(tips.tip(keepOn: false), .noRecordings)
+        XCTAssertEqual(tips.tip(keepOn: true), .keepOn, "Keep the scooter on's suggestion comes first")
+        XCTAssertFalse(tips.chargerShows(), "no learned curve: no far-off run")
+        XCTAssertNil(tips.chargerFamily())
+        XCTAssertTrue(charges.start(charger: .stock))
+        XCTAssertNil(tips.tip(keepOn: false), "nothing while a charge records")
+        charges.stop()
+        settle(1_000)
+        tips.hide(.noRecordings)
+        XCTAssertEqual(settings.object(forKey: ChargeEstimateTip.Tip.noRecordings.hiddenKey) as? Bool, true)
+        XCTAssertNil(tips.tip(keepOn: false), "hidden for good")
+        XCTAssertEqual(tips.tip(keepOn: true), .keepOn, "the suggestion isn't the hidden tip")
+    }
+
+    /// The charger tip's Save this recording (#577 F03): only the automatic recording it offered, and only while its charger
+    /// is still a guess; filed as the owner's choice. Never starts one.
+    func testTheChargerTipFilesOnlyTheGuessItOffered() throws {
+        charge = SimulationScene.Charge(startPercent: 60, limit: 100)
+        charges.autoEnabled = true
+        model.connect(scooter.id)
+        // The first look, before the charger is detected: no setting and nothing recorded, so a guess.
+        for _ in 0..<40 where !charges.recording { settle(250, step: 250) }
+        let c = try XCTUnwrap(model.connection)
+        let profile = c.scooterID?.uuidString
+        XCTAssertFalse(charges.fileAs(.highSpeed, profile: nil), "another scooter's or none")
+        let first = try XCTUnwrap(charges.active)
+        XCTAssertTrue(first.automatic)
+        XCTAssertEqual(first.labelSource, .guess, "no setting and nothing recorded: a guess (ChargeAutoRecordPolicy)")
+        let other: ChargeSessionStore.Charger = first.charger == .stock ? .highSpeed : .stock
+        XCTAssertFalse(charges.fileAs(other, profile: profile, offered: first.startedMono + 1), "not the recording it offered")
+        XCTAssertEqual(charges.active?.labelSource, .guess)
+        XCTAssertTrue(charges.fileAs(other, profile: profile, offered: first.startedMono))
+        XCTAssertEqual(charges.active?.charger, other)
+        XCTAssertEqual(charges.active?.labelSource, .chosen)
+        XCTAssertFalse(charges.fileAs(first.charger, profile: profile), "the owner's label now: not filed again")
+        XCTAssertEqual(charges.active?.charger, other)
+    }
+
+    /// Off the simulation the test flags never show the charger tip; on it, they stand in for the far-off run.
+    func testTheChargerTipsTestFlagsOnlyActOnTheSimulation() throws {
+        charge = SimulationScene.Charge(startPercent: 60, limit: 100)
+        try connect()
+        let tips = model.estimateTips
+        tips.chargerForTest = .highSpeed
+        tips.filesForTest = true
+        XCTAssertFalse(tips.chargerShows())
+        XCTAssertNil(tips.chargerFamily())
+        XCTAssertFalse(tips.chargerFiles())
+        tips.chargerForTest = nil
+        tips.filesForTest = false
     }
 }

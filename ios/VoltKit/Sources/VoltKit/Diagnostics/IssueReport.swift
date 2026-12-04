@@ -12,6 +12,13 @@ public enum IssueReport {
     public static func chargeRecordingsSubject(_ appVersion: String, _ scooterModel: String?) -> String {
         "Volt charge recordings · Volt " + appVersion + (scooterModel.map { $0.isEmpty ? "" : " · " + $0 } ?? "")
     }
+    /// Its body (MainActivity.openChargeEmail): Volt's version, then the model's line when there is one.
+    public static func chargeRecordingsBody(_ appVersion: String, _ scooterModel: String) -> String {
+        version(appVersion) + (scooterModel.isEmpty ? "" : "\n" + scooterModel) + "\n"
+    }
+
+    /// "Volt <version>", as each email's body names it.
+    static func version(_ appVersion: String) -> String { "Volt " + appVersion }
 
     /// The system line in Android's place: "iOS <version> · <model identifier>".
     public static func system(iosVersion: String, phone: String) -> String {
@@ -21,7 +28,7 @@ public enum IssueReport {
     /// scooterModel is the selected scooter's model line with its ID ("NT5 Max · 25431"; "" when none is known).
     public static func body(appVersion: String, iosVersion: String, phone: String, scooterModel: String?, simulated: Bool) -> String {
         var out = "What happened, and what did you expect instead?\n\n\n\n"
-        out += "Volt " + appVersion + " · " + system(iosVersion: iosVersion, phone: phone)
+        out += version(appVersion) + " · " + system(iosVersion: iosVersion, phone: phone)
         if let scooterModel, !scooterModel.isEmpty { out += "\nScooter: " + scooterModel + (simulated ? " (simulated)" : "") }
         return out + "\n"
     }
@@ -30,7 +37,7 @@ public enum IssueReport {
     public static func translationSubject(_ language: String?) -> String { "Volt translation error (" + tagOrUnknown(language) + ")" }
 
     public static func translationBody(appVersion: String, iosVersion: String, language: String?, beta: Bool, systemDefault: Bool) -> String {
-        var out = "Volt " + appVersion + " · iOS " + iosVersion + "\n"
+        var out = version(appVersion) + " · iOS " + iosVersion + "\n"
         out += "App language: " + tagOrUnknown(language)
         if beta { out += ", beta" }
         if systemDefault { out += " (System default)" }
@@ -41,7 +48,7 @@ public enum IssueReport {
     public static func languageRequestSubject() -> String { "Volt language request" }
 
     public static func languageRequestBody(appVersion: String, phoneLanguage: String?) -> String {
-        "Volt " + appVersion + "\nPhone language: " + tagOrUnknown(phoneLanguage)
+        version(appVersion) + "\nPhone language: " + tagOrUnknown(phoneLanguage)
             + "\n\nWhich language would you like Volt in?\n\n\nCould you help check a translation into it?\n\n"
     }
 

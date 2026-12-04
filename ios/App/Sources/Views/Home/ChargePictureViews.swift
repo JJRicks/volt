@@ -163,6 +163,10 @@ final class ChargePictureUIView: UIView {
     /// Plug in's cable past the cut-out hidden where it has not been drawn in yet: a band cut out of the still picture
     /// (the live layer clips its own drawing the same way).
     private func maskCable() {
+        // Each frame's band at once: Core Animation's implicit path animation made the cable lag, then snap in (#802 r1).
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
         guard let wire, let band = wire.plugBand(layerWidth: bounds.width) else {
             if rest.layer.mask != nil { rest.layer.mask = nil }
             return

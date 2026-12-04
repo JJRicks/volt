@@ -268,16 +268,16 @@ struct ChargerRow: View {
         let (value, sub) = Self.shown(effective: effective, basis: basis, savedAuto: chosen == nil, locked: locked)
         let editable = !connection.isSimulated && connection.scooterID != nil && !locked
         Button { if editable { choosing = true } } label: {
-            ScheduleRowLayout(symbol: "powerplug", title: L.chargerRow, muted: !editable) {
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text(value).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.muted)
-                    if let sub { Text(sub).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).multilineTextAlignment(.trailing) }
-                }
+            // The detail line is the row's sub-line under its name (MainActivity.java:3542-3544, chargerLine.setSub).
+            ScheduleRowLayout(symbol: "powerplug", title: L.chargerRow, muted: !editable, sub: sub) {
+                Text(value).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.muted).multilineTextAlignment(.trailing)
                 Image(systemName: "chevron.right").voltSymbol(13, weight: .semibold).foregroundStyle(VoltPalette.muted)
                     .accessibilityHidden(true)
             }
         }
         .buttonStyle(.plain)
+        // Locked or not the owner's to change: VoiceOver says the row is dimmed, as TalkBack does Android's (#780 r2).
+        .disabled(!editable)
         .accessibilityLabel(L.labelValue(L.chargerRow, sub.map { value + ", " + $0 } ?? value))
         .sheet(isPresented: $choosing) { ChargerSheet(connection: connection) }
         // A recording the owner labels starting while the choice is open: it can't save, so it closes.

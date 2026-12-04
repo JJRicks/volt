@@ -74,8 +74,12 @@ public final class DashboardEditHistory {
         undoSteps.append(Change(before: before, after: after))
         while undoSteps.count > limit { undoSteps.removeFirst() }
         redoSteps.removeAll()
+        recordedSteps += 1
         return true
     }
+
+    /// How many steps were ever recorded (a newer step ends Restore defaults' pending Undo, as recordEdit does).
+    public private(set) var recordedSteps = 0
 
     public var canUndo: Bool { !undoSteps.isEmpty }
     public var canRedo: Bool { !redoSteps.isEmpty }

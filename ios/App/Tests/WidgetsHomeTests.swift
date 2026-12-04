@@ -135,6 +135,7 @@ final class WidgetsHomeTests: XCTestCase {
     }
 
     /// #745 review F16: a row picked in the dock's All sheet closes it and opens the page on Home's stack.
+    @MainActor
     func testAllSheetOpensThePageOnHomesStack() {
         let router = Router()
         var closed = false
@@ -142,6 +143,23 @@ final class WidgetsHomeTests: XCTestCase {
         WidgetsDockRule.openFromAll(battery, router: router) { closed = true }
         XCTAssertTrue(closed)
         XCTAssertEqual(router.path, [battery])
+    }
+
+    /// #769 round 2: the All sheet starts with Search, then Settings (HubDock.allSheet), and Search from there is a fresh
+    /// open: an empty field, so the keyboard comes up (SearchLanding.startFresh).
+    @MainActor
+    func testAllSheetListsSearchThenSettingsAndSearchOpensFresh() {
+        XCTAssertEqual(WidgetsDockRule.allPages, [HubPages.search, HubPages.settings])
+        for page in WidgetsDockRule.allPages { XCTAssertTrue(AreaRegistry.shared.hasPage(page), page) }
+        SearchLanding.shared.query = "brake"
+        let router = Router()
+        WidgetsDockRule.openFromAll(Route(HubPages.search), router: router) {}
+        XCTAssertEqual(router.path, [Route(HubPages.search)])
+        XCTAssertEqual(SearchLanding.shared.query, "", "a fresh open never keeps the last query")
+        SearchLanding.shared.query = "brake"
+        WidgetsDockRule.openFromAll(Route(HubPages.settings), router: router) {}
+        XCTAssertEqual(SearchLanding.shared.query, "brake", "only Search's own opens clear it")
+        SearchLanding.shared.query = ""
     }
 
     /// #745 review F14: the gauge's arc is the metric reading against the metric bounds, whatever units are shown.
@@ -263,4 +281,205 @@ final class WidgetsHomeTests: XCTestCase {
         XCTAssertFalse(twoColumns.compact)
         XCTAssertEqual(twoColumns.target, 48)
     }
+
+    /// The palette's pick (pendingAddedWidgetId): the new card stays off Home, out of Undo and unsaved until its
+    /// options' Save; one lock card per dashboard.
+    func testAddedCardJoinsAtItsOptionsSave() throws {
+        let (editor, scooter) = try savedEditor()
+        editor.toggleEditing()
+        let key = "dashboard_v1_" + scooter.id.uuidString
+        let before = try XCTUnwrap(settings.string(forKey: key))
+        let gauge = try XCTUnwrap(editor.draft("gauge"))
+        XCTAssertFalse(editor.config.widgets.contains { $0 === gauge })
+        gauge.title = "Speed"
+        XCTAssertEqual(settings.string(forKey: key), before, "an option set before Save stores nothing")
+        XCTAssertFalse(editor.canUndo)
+        XCTAssertTrue(editor.add(gauge))
+        XCTAssertTrue(editor.config.widgets.contains { $0 === gauge })
+        XCTAssertTrue(try XCTUnwrap(settings.string(forKey: key)).contains("Speed"))
+        XCTAssertTrue(editor.canUndo, "Save is one Undo step")
+        XCTAssertFalse(editor.add(gauge), "never twice")
+        XCTAssertTrue(editor.hasLock)
+        XCTAssertNil(editor.draft("lockbar"), "one lock card per dashboard")
+    }
+
+    /// changedWidget: a card already on Home saves each option at once, outside Undo.
+    func testOptionsOfACardOnHomeSaveAtOnce() throws {
+        let (editor, scooter) = try savedEditor()
+        editor.toggleEditing()
+        let key = "dashboard_v1_" + scooter.id.uuidString
+        let note = try XCTUnwrap(editor.config.widgets.first { $0.type != "note" })
+        note.title = "Mine"
+        note.color = 2
+        editor.optionsChanged()
+        let stored = try XCTUnwrap(settings.string(forKey: key))
+        XCTAssertTrue(stored.contains("Mine"))
+        XCTAssertFalse(editor.canUndo, "options never join Undo, as on Android")
+    }
+
+    /// The rows each type's options show, in options' order.
+    func testOptionRowsByType() {
+        XCTAssertEqual(WidgetOptionsSheet.rows("gauge"), ["metric", "minimum", "maximum"])
+        XCTAssertEqual(WidgetOptionsSheet.rows("scooter"), ["name", "readings"])
+        XCTAssertEqual(WidgetOptionsSheet.rows("lock"), ["disconnect"])
+        XCTAssertEqual(WidgetOptionsSheet.rows("lockbar"), ["disconnect"])
+        XCTAssertEqual(WidgetOptionsSheet.rows("shortcuts"), ["quick"])
+        XCTAssertEqual(WidgetOptionsSheet.rows("note"), ["note"])
+        XCTAssertEqual(WidgetOptionsSheet.rows("capacity"), ["capacity"])
+        XCTAssertEqual(WidgetOptionsSheet.rows("tiles"), ["readings"])
+        XCTAssertEqual(WidgetOptionsSheet.rows("trip"), [])
+    }
+
+    /// F20: Restore defaults' Undo waits under dashboard_restore_undo_v1_ for a relaunch while editing; a newer step,
+    /// Undo or Done ends it.
+    func testRestoreDefaultsUndoSurvivesARelaunch() throws {
+        let (editor, scooter) = try savedEditor()
+        editor.toggleEditing()
+        let undoKey = "dashboard_restore_undo_v1_" + scooter.id.uuidString
+        editor.remove(try XCTUnwrap(editor.config.widgets.last))
+        let custom = editor.config.widgets.map(\.id)
+        XCTAssertTrue(editor.restoreDefaults())
+        XCTAssertNotNil(settings.string(forKey: undoKey))
+        model.forgetDashboards()
+        let relaunched = model.widgetsEditor(for: try XCTUnwrap(model.connection))
+        XCTAssertTrue(relaunched.editing)
+        XCTAssertTrue(relaunched.canUndo, "the restore comes back into Undo")
+        relaunched.step(forward: false)
+        XCTAssertEqual(relaunched.config.widgets.map(\.id), custom)
+        XCTAssertNil(settings.string(forKey: undoKey), "Undo ends the offer")
+        XCTAssertTrue(relaunched.restoreDefaults())
+        XCTAssertNotNil(settings.string(forKey: undoKey))
+        relaunched.grid = DashboardEdits.GridContext(columns: 2, widthDp: 361, textScale: 1)
+        relaunched.displayed = relaunched.config.layout(2, nil)
+        relaunched.move(try XCTUnwrap(relaunched.config.widgets.last), column: 0, row: 0)
+        XCTAssertNil(settings.string(forKey: undoKey), "a newer step ends the offer")
+        XCTAssertTrue(relaunched.restoreDefaults())
+        relaunched.toggleEditing()
+        XCTAssertNil(settings.string(forKey: undoKey), "Done ends it")
+    }
+
+    /// Grid.scrollFrame: 9 pt a frame within 64 pt of the visible top or bottom.
+    func testEdgeScrollBands() {
+        XCTAssertEqual(WidgetEdgeScroll.speed(100, top: 50, bottom: 800), -9)
+        XCTAssertEqual(WidgetEdgeScroll.speed(120, top: 50, bottom: 800), 0)
+        XCTAssertEqual(WidgetEdgeScroll.speed(740, top: 50, bottom: 800), 9)
+        XCTAssertEqual(WidgetEdgeScroll.speed(700, top: 50, bottom: 800), 0)
+    }
+
+    /// The overview card follows Home style's two while its list is the stock pair; forgetHomeReadings puts them back;
+    /// Scooter name renames the scooter Home shows.
+    func testHomeReadingsAndScooterName() throws {
+        let (_, scooter) = try savedEditor()
+        let other = try XCTUnwrap(HomeReadings.catalog.first { !HomeReadings.defaults.contains($0) })
+        model.chooseHomeReading(0, other)
+        XCTAssertEqual(model.homeReadingKeys().first, other)
+        model.forgetHomeReadings()
+        XCTAssertEqual(model.homeReadingKeys(), HomeReadings.defaults)
+        XCTAssertTrue(model.renameActiveScooter("Red one"))
+        XCTAssertEqual(model.store.scooter(scooter.id)?.name, "Red one")
+        // #813 r1 F01: Home's header (the connection's title) follows at once.
+        XCTAssertEqual(model.connection?.title, "Red one")
+        XCTAssertEqual(DashboardState(try XCTUnwrap(model.connection)).title, "Red one")
+        // F02: never in the simulation.
+        _ = model.startSimulation(charge: SimulationScene.Charge(startPercent: 78, limit: 100))
+        XCTAssertFalse(model.renameActiveScooter("Sim"))
+        XCTAssertEqual(model.store.scooter(scooter.id)?.name, "Red one")
+    }
+
+    /// DashboardScreen.cardLabel: the cards add no "(direction unknown)" (#795 r1 F05); a signed reading takes its short name.
+    func testCardLabelsAsAndroids() {
+        XCTAssertFalse(WidgetReadings.cardLabel("power_w").contains("("))
+        XCTAssertFalse(WidgetReadings.cardLabel("current_a").contains("("))
+        // The narrow rungs too, whatever the scooter's current carries (the simulation's is unsigned until a sign is seen).
+        let c = model.startSimulation(charge: SimulationScene.Charge(startPercent: 78, limit: 100))
+        let readings = WidgetReadings(connection: c, state: DashboardState(c))
+        for key in ["power_w", "current_a"] {
+            XCTAssertFalse(readings.rungs(key).contains { $0.contains(L.directionUnknown) }, key)
+        }
+        XCTAssertEqual(WidgetReadings.cardLabel("remaining_range_km"), TextCatalog.string("dashboard_estimated_range"))
+        XCTAssertEqual(WidgetReadings.cardLabel("driving_mode"), L.driveMode)
+    }
+
+    /// #813 r1 F11: a Lock tile reads the lock bar, never a control row; F07: each colour draws differently.
+    func testLockTileAndColours() {
+        let c = model.startSimulation(charge: SimulationScene.Charge(startPercent: 78, limit: 100))
+        clock.advance(3_000)
+        let bar = c.controls.lock
+        XCTAssertEqual(SettingTileWords.lock(bar), bar.state == .locked ? L.locked : bar.state == .unlocked ? L.unlocked : L.noReading)
+        XCTAssertNotEqual(bar.state, .unknown, "the simulation reports its lock")
+        XCTAssertNotEqual(SettingTileWords.lock(bar), L.noReading)
+        let w = DashboardConfig.Widget(id: "g", type: "gauge")
+        let red = WidgetCard.ink(w)
+        w.color = 1
+        XCTAssertNotEqual(WidgetCard.ink(w), red)
+        w.color = 9
+        XCTAssertEqual(WidgetCard.ink(w), red, "an unknown colour draws as the first")
+    }
+
+    /// #813 r2 F06: a Lock tile's tap refused at once (another change in flight) says why, with no lock bar on Home to
+    /// show it; the tap still goes through the lock bar's write (panel.lock).
+    func testARefusedLockFromATileIsSaid() throws {
+        let c = model.startSimulation(charge: SimulationScene.Charge(startPercent: 78, limit: 100))
+        clock.advance(3_000)
+        let row = try XCTUnwrap(c.controls.sections.flatMap(\.rows).first { r in
+            r.kind == .toggle && r.current != nil && !r.pending && r.enabled
+        })
+        let target = row.current == row.options.first?.value ? row.options.last!.value : row.options.first!.value
+        guard case .sent = c.change(row.key, to: target) else { return XCTFail("the other change didn't go") }
+        let before = model.rides.message?.serial ?? 0
+        CleanHomeQuickLogic.perform("feature:lock", connection: c, rides: model.rides, open: { XCTFail("opened \($0)") })
+        XCTAssertEqual(model.rides.message?.text, ControlsText.waitCurrentChange)
+        XCTAssertGreaterThan(model.rides.message?.serial ?? 0, before)
+        XCTAssertFalse(c.controls.lock.pending, "nothing sent")
+        // Once that change is done, the tap goes and says nothing.
+        clock.advance(3_000)
+        let said = model.rides.message?.serial
+        CleanHomeQuickLogic.perform("feature:lock", connection: c, rides: model.rides, open: { XCTFail("opened \($0)") })
+        XCTAssertTrue(c.controls.lock.pending)
+        XCTAssertEqual(model.rides.message?.serial, said)
+    }
+
+    /// #813 r2 F03: a new overview card's Save resets Home style's two only when it still ends on the stock pair.
+    func testANewCardResetsHomeOnlyOnTheStockPair() {
+        let w = DashboardConfig.Widget(id: "o", type: "overview")
+        w.keys = HomeReadings.defaults
+        XCTAssertTrue(WidgetOptionsSheet.forgetsHome(armed: true, w))
+        XCTAssertFalse(WidgetOptionsSheet.forgetsHome(armed: false, w))
+        w.keys = Array(HomeReadings.defaults.reversed())
+        XCTAssertFalse(WidgetOptionsSheet.forgetsHome(armed: true, w), "a later pick of another pair disarms it")
+        let tiles = DashboardConfig.Widget(id: "t", type: "tiles")
+        tiles.keys = HomeReadings.defaults
+        XCTAssertFalse(WidgetOptionsSheet.forgetsHome(armed: true, tiles))
+    }
+
+    /// #813 r2 F07: the Range estimate tile shows the saved Range source with the scooter off, too.
+    @MainActor func testRangeTileShowsTheSavedSourceOffline() throws {
+        let scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382")
+        model.store.put(scooter)
+        model.showIdle(scooter.id)
+        let c = try XCTUnwrap(model.connection)
+        XCTAssertNotEqual(c.phase, .ready)
+        model.useLearnedRange(true)
+        XCTAssertTrue(model.usesLearnedRange)
+        let entry = try XCTUnwrap(QuickAccessActions.catalog().first { $0.featureKey == "range_algorithm" })
+        SettingTile.drawn = [:]
+        WidgetsHomeTests.host(SettingTile(entry: entry, lead: false, connection: c, alerts: model.chargeAlerts, tap: {}), model)
+        XCTAssertEqual(SettingTile.drawn[entry.id], TextCatalog.string("dashboard_model_tile_range_learned"))
+    }
+
+    /// A view on screen in a window for a moment, so it draws and follows what it observes.
+    @MainActor static func host<V: View>(_ view: V, _ model: AppModel, run: () -> Void = {}) {
+        let host = UIHostingController(rootView: view.environmentObject(model).environmentObject(Router()))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 200))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.layoutIfNeeded()
+        func spin() { let end = Date().addingTimeInterval(0.4); while Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) } }
+        spin()
+        run()
+        spin()
+        window.isHidden = true
+        window.rootViewController = nil
+    }
 }
+

@@ -320,25 +320,32 @@ public final class AppBackupStorage: BackupRestoreStorage {
         return role == 1 ? 1 : 0
     }
 
-    /// When Volt last reached this scooter (wall ms; ScooterProfiles.Profile.lastConnected), 0 for never. Kept with
-    /// Android's other profile fields (EXTRAS), so a backup carries it both ways as Android's profile does.
-    public static func lastConnected(defaults: UserDefaults, _ id: UUID) -> Int64 {
+    /// ScooterProfiles.Profile.lastConnected (wall ms, 0 for never): kept with Android's other profile fields (EXTRAS),
+    /// so a restore brings it and every backup writes it back, and Clear history leaves it (My scooters' "Last connected").
+    public static func profileLastConnected(defaults: UserDefaults, _ id: UUID) -> Int64 {
         let extras = (defaults.dictionary(forKey: EXTRAS) as? [String: String]) ?? [:]
         guard let raw = extras[id.uuidString], let parsed = try? BackupJson.parse(raw, 8), case let .object(more) = parsed,
-              let value = more["lastConnected"] else { return 0 }
-        switch value {
-        case let .long(v): return v
-        case let .double(v): return v.isFinite ? Int64(clamping: Int64(exactly: v.rounded(.towardZero)) ?? 0) : 0
-        default: return 0
-        }
+              let ms = more["lastConnected"]?.number else { return 0 }
+        return lastConnectedMs(ms)
     }
 
-    /// The scooter was reached now (BleController.remember: profile.lastConnected = now).
-    public static func setLastConnected(defaults: UserDefaults, _ id: UUID, wallMs: Int64) {
+    /// A kept lastConnected as wall ms, as Android's optLong reads it (a fraction dropped); anything that isn't a time
+    /// a phone could have written (not finite, not positive, or past Int64) reads as never, so a restored 1e20 can't
+    /// trap (#761 r2 F01).
+    static func lastConnectedMs(_ value: Double) -> Int64 {
+        guard value.isFinite, value >= 1, value < 9_223_372_036_854_775_807 else { return 0 }
+        return Int64(exactly: value.rounded(.towardZero)) ?? 0
+    }
+
+    /// BleController's ready path: while connected, the profile's lastConnected is now, written at most once a minute
+    /// (or when it was never set), as Android saves the profile.
+    public static func markConnected(defaults: UserDefaults, _ id: UUID, nowMs: Int64) {
+        let last = profileLastConnected(defaults: defaults, id)
+        guard last == 0 || nowMs - last > 60_000 || nowMs < last else { return }
         var extras = (defaults.dictionary(forKey: EXTRAS) as? [String: String]) ?? [:]
         var more = OrderedMap<BackupJsonValue>()
         if let raw = extras[id.uuidString], let parsed = try? BackupJson.parse(raw, 8), case let .object(kept) = parsed { more = kept }
-        more.put("lastConnected", .long(wallMs))
+        more.put("lastConnected", .long(nowMs))
         extras[id.uuidString] = MaintenanceJson.write(.object(more))
         defaults.set(extras, forKey: EXTRAS)
     }
@@ -389,10 +396,52 @@ public final class AppBackupStorage: BackupRestoreStorage {
         ((defaults.dictionary(forKey: PENDING_ROLES) as? [String: Int]) ?? [:])[id.uuidString] == 1 ? 1 : 0
     }
 
+    /// The waiting key's role as kept: nil when none is (pendingRole reads that as the owner's).
+    public static func pendingRoleEntry(defaults: UserDefaults, _ id: UUID) -> Int? {
+        ((defaults.dictionary(forKey: PENDING_ROLES) as? [String: Int]) ?? [:])[id.uuidString]
+    }
+
     public static func setPendingRole(defaults: UserDefaults, _ id: UUID, role: Int?) {
         var roles = (defaults.dictionary(forKey: PENDING_ROLES) as? [String: Int]) ?? [:]
         roles[id.uuidString] = role
         if roles.isEmpty { defaults.removeObject(forKey: PENDING_ROLES) } else { defaults.set(roles, forKey: PENDING_ROLES) }
+    }
+
+    /// The promotion of a waiting key, journalled with its role (#777 r3): written before the key is promoted and
+    /// cleared after the profile took the role, so a stop between the two is finished at the next launch
+    /// (finishPromotions) and the old key is never labelled with the new key's role.
+    public static let PROMOTING = "volt.app.promotingKeyRole.v1"
+
+    public static func setPromoting(defaults: UserDefaults, _ id: UUID, role: Int?) {
+        var roles = (defaults.dictionary(forKey: PROMOTING) as? [String: Int]) ?? [:]
+        roles[id.uuidString] = role
+        if roles.isEmpty { defaults.removeObject(forKey: PROMOTING) } else { defaults.set(roles, forKey: PROMOTING) }
+    }
+
+    /// At launch: a promotion a stop interrupted. Promoted (no key waiting, or the saved key already is the waiting one:
+    /// the write went through and only the delete failed), the profile takes the journalled role. Never promoted,
+    /// nothing changes. Not known (a key couldn't be read), the journal stays for the next launch (#789 r2).
+    public static func finishPromotions(defaults: UserDefaults, promoted: (UUID) -> Bool?, pendingGone: (UUID) -> Bool) {
+        let roles = (defaults.dictionary(forKey: PROMOTING) as? [String: Int]) ?? [:]
+        for (key, role) in roles {
+            guard let id = UUID(uuidString: key) else { setPromotingRaw(defaults, key); continue }
+            guard let done = promoted(id) else { continue }
+            if done { finishPromotion(defaults: defaults, id, role: role, pendingGone: pendingGone(id)) }
+            setPromoting(defaults: defaults, id, role: nil)
+        }
+    }
+
+    /// A promoted key's profile takes its role. The waiting key's role goes only with the waiting key: while a copy
+    /// still waits (its delete failed), it keeps its role, since a waiting key with none reads as the owner's (#789 r2).
+    public static func finishPromotion(defaults: UserDefaults, _ id: UUID, role: Int, pendingGone: Bool) {
+        setProfileRole(defaults: defaults, id, role: role)
+        if pendingGone { setPendingRole(defaults: defaults, id, role: nil) }
+    }
+
+    private static func setPromotingRaw(_ defaults: UserDefaults, _ key: String) {
+        var roles = (defaults.dictionary(forKey: PROMOTING) as? [String: Int]) ?? [:]
+        roles[key] = nil
+        if roles.isEmpty { defaults.removeObject(forKey: PROMOTING) } else { defaults.set(roles, forKey: PROMOTING) }
     }
 
     /// The rider typed a name for this scooter: a name_default flag kept from a restore no longer applies.

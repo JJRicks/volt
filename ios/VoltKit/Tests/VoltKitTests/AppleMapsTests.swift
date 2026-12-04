@@ -18,14 +18,15 @@ final class AppleMapsTests: XCTestCase {
     }
 
     func testTheIPhoneKeysAreRegisteredApartFromAndroids() {
-        for key in [AppleMaps.enabledKey, AppleMaps.explainedKey] {
+        for key in [AppleMaps.enabledKey, AppleMaps.cardKey, AppleMaps.explainedKey] {
             let rule = PrefsRegistry.rule("app_settings", key)
             XCTAssertEqual(rule?.category, .preferences, key)
             XCTAssertEqual(rule?.type, .boolean, key)
             XCTAssertFalse(rule?.secret ?? true, key)
             XCTAssertFalse(PrefsRegistry.rules.contains { $0.key == key }, "\(key) stays out of the list that must equal Java's")
         }
-        XCTAssertEqual(PrefsRegistry.iPhoneRules.count, 2)
+        XCTAssertEqual(PrefsRegistry.iPhoneRules.count, 3)
+        XCTAssertEqual(AppleMaps.cardKey, "ios_map_apple_card")
         XCTAssertEqual(PrefsRegistry.rule("app_settings", "map_basemap_enabled")?.category, .preferences)
         XCTAssertNil(PrefsRegistry.rule("app_settings", "ios_map_apple_other"))
     }
@@ -59,18 +60,82 @@ final class AppleMapsTests: XCTestCase {
         let maps = AppleMapSettings(storage)
         XCTAssertFalse(maps.rideMapsOn)
         XCTAssertEqual(maps.setRideMaps(true), .ask, "Android's consent named another provider")
+        _ = storage.set(.boolean(true), "app_settings", "just_back_basemap")
+        XCTAssertFalse(maps.card, "Android's card switch is Android's")
+        _ = storage.set(.boolean(true), "app_settings", AppleMaps.cardKey)
+        XCTAssertFalse(maps.cardOn, "the card's switch waits for Apple's consent too")
+    }
+
+    func testTheCardsSwitchAsksFirstAndNeverWritesAndroidsKey() {
+        let storage = MemoryPrefStorage(), maps = AppleMapSettings(storage)
+        XCTAssertEqual(maps.setCard(true), .ask)
+        XCTAssertFalse(maps.cardOn)
+        XCTAssertNil(storage.value("app_settings", AppleMaps.cardKey, as: .boolean))
+        maps.approveCard()
+        XCTAssertTrue(maps.cardOn)
+        XCTAssertFalse(maps.rideMapsOn, "the card's approval turns on the card only")
+        XCTAssertNil(maps.setCard(false))
+        XCTAssertFalse(maps.cardOn)
+        XCTAssertEqual(maps.setCard(true), .on)
+        XCTAssertEqual(maps.setRideMaps(true), .on, "one consent for both maps, as Android's")
+        XCTAssertEqual(Set(storage.keys(in: "app_settings")), [AppleMaps.enabledKey, AppleMaps.cardKey, AppleMaps.explainedKey])
+        for key in androidKeys { XCTAssertNil(storage.value("app_settings", key, as: .boolean), key) }
+        XCTAssertEqual(AppleMaps.summary(rideMaps: false, card: maps.cardOn, provider: "Apple Maps", off: "Off", home: "Last ride"), "Apple Maps · Last ride")
     }
 
     func testDiagnosticsNameTheIPhonesKeysOnlyWhenSet() {
         let android = DiagnosticsSettings.section(["map_basemap_enabled": true], profileId: nil)
         guard case let .map(app)? = android["app"] else { return XCTFail("no app section") }
         XCTAssertNil(app[AppleMaps.enabledKey], "a phone that never changed them: Android's file")
-        XCTAssertEqual(app["map_basemap_enabled"], .bool(true))
-        let iphone = DiagnosticsSettings.section([AppleMaps.enabledKey: true, AppleMaps.explainedKey: false], profileId: nil)
+        let iphone = DiagnosticsSettings.section([AppleMaps.enabledKey: true, AppleMaps.cardKey: false, AppleMaps.explainedKey: true], profileId: nil)
         guard case let .map(mine)? = iphone["app"] else { return XCTFail("no app section") }
         XCTAssertEqual(mine[AppleMaps.enabledKey], .bool(true))
-        XCTAssertEqual(mine[AppleMaps.explainedKey], .bool(false))
-        XCTAssertEqual(Array(mine.keys.suffix(2)), DiagnosticsSettings.IPHONE_KEYS, "after Android's")
+        XCTAssertEqual(mine[AppleMaps.cardKey], .bool(false))
+        XCTAssertEqual(mine[AppleMaps.explainedKey], .bool(true))
+        XCTAssertEqual(mine["just_back_basemap"], .null)
+        XCTAssertEqual(Array(mine.keys.suffix(3)), DiagnosticsSettings.IPHONE_KEYS, "after Android's")
+    }
+
+    /// RouteThumb's area is JustBackBasemap.box of the outline's own fixes (Android's readThumb(file, area)).
+    func testTheOutlinesAreaIsItsFixesBox() {
+        var csv = "", lats: [Double] = [], lons: [Double] = []
+        for i in 0..<200 {
+            let lat = -43.5310 + 0.003 * sin(Double(i) / 30), lon = 172.6205 + 0.006 * cos(Double(i) / 30)
+            csv += "GPS,\(i),\(i),\(lat),\(lon),4.0\n"
+            lats.append(lat); lons.append(lon)
+        }
+        var area: [Double]?
+        let outline = RouteThumb.outline(csv, area: &area)
+        XCTAssertEqual(outline, RouteThumb.outline(csv))
+        let picked = (0..<64).map { Int(Int64($0) * 199 / 63) }
+        XCTAssertEqual(area, JustBackBasemap.box(picked.map { lats[$0] }, picked.map { lons[$0] }))
+        var none: [Double]? = [1]
+        XCTAssertEqual(RouteThumb.outline("", area: &none), [])
+        XCTAssertEqual(none, [1], "left alone without a route, as Android's")
+    }
+
+    /// A ride across the 180th meridian keeps its shape, on the side its box takes (synthetic loop over open sea).
+    func testARideAcrossTheMeridianKeepsItsShape() {
+        func ride(_ centre: Double) -> String {
+            var csv = ""
+            for i in 0..<200 {
+                let lat = -20.0 + 0.004 * sin(Double(i) / 30)
+                var lon = centre + 0.008 * cos(Double(i) / 30)
+                if lon > 180 { lon -= 360 } else if lon < -180 { lon += 360 }
+                csv += "GPS,\(i),\(i),\(lat),\(lon),4.0\n"
+            }
+            return csv
+        }
+        var across: [Double]?, away: [Double]?
+        let crossing = RouteThumb.outline(ride(180.002), area: &across)
+        let plain = RouteThumb.outline(ride(170.002), area: &away)
+        XCTAssertEqual(crossing.count, plain.count)
+        for i in 0..<plain.count { XCTAssertEqual(crossing[i], plain[i], accuracy: 1e-4, "value \(i)") }
+        let box = across!, other = away!
+        XCTAssertEqual(box[2] - box[0], other[2] - other[0], accuracy: 1e-9, "the box is as narrow as the ride")
+        // The first fix is just east of the meridian (-179.99°), so the box runs on from x 0 to the west, below 0.
+        XCTAssertLessThan(box[0], 0, "west past the meridian, on the first fix's side")
+        XCTAssertGreaterThan(box[2], 0)
     }
 }
 
@@ -156,22 +221,23 @@ extension AppBackupStoresTests {
     /// And an iPhone backup with Apple's map on (Android's switches off) says so, with Preferences ticked.
     func testAnIPhoneBackupWithTheMapOnSaysOnlineMapOn() throws {
         try XCTSkipUnless(hasBackupCrypto, "The Linux test build has no backup encryption")
-        for on in [false, true] {
-            let p = try phone("maps-line-\(on)")
+        for (on, card) in [(false, false), (true, false), (false, true)] {
+            let p = try phone("maps-line-\(on)-\(card)")
             let prepared = try staged(p)
             try AppBackup.apply(p.storage, try AppBackup.plan(p.storage, prepared, BackupArchive.CATEGORIES, replace: false, chosen: try suggested(p, prepared)))
             let s = UserDefaultsPrefStorage(p.defaults)
             _ = s.set(.boolean(false), "app_settings", "map_basemap_enabled")
             _ = s.set(.boolean(false), "app_settings", "just_back_basemap")
             _ = s.set(.boolean(on), "app_settings", AppleMaps.enabledKey)
+            _ = s.set(.boolean(card), "app_settings", AppleMaps.cardKey)
             _ = s.set(.boolean(true), "app_settings", AppleMaps.explainedKey)
-            let file = scratch.appendingPathComponent("maps-line-\(on).voltbackup")
+            let file = scratch.appendingPathComponent("maps-line-\(on)-\(card).voltbackup")
             try AppBackup.write(p.storage, to: file, password: "a long backup password", categories: BackupArchive.CATEGORIES,
                                 now: Date(timeIntervalSince1970: 1_800_000_000))
-            let q = try phone("maps-line-copy-\(on)")
+            let q = try phone("maps-line-copy-\(on)-\(card)")
             let again = try AppBackup.stage(q.storage, file: file, password: "a long backup password")
             let plan = try AppBackup.plan(q.storage, again, BackupArchive.CATEGORIES, replace: false, chosen: try suggested(q, again))
-            XCTAssertEqual(plan.lines.contains(onlineMap), on, "map \(on): \(plan.lines)")
+            XCTAssertEqual(plan.lines.contains(onlineMap), on || card, "ride map \(on), card \(card): \(plan.lines)")
             let without = try AppBackup.plan(q.storage, again, BackupArchive.CATEGORIES.filter { $0 != "preferences" }, replace: false,
                                              chosen: try suggested(q, again))
             XCTAssertFalse(without.lines.contains(onlineMap), "Preferences not ticked: nothing turns on")

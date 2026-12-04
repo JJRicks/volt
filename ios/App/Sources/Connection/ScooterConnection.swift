@@ -93,7 +93,10 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     }
 
     let scooterID: UUID?
-    let title: String
+    /// The scooter's name as Home shows it; a rename (the Scooter card's Scooter name) changes it in place, as Android
+    /// rebuilds Home after renameScooter.
+    @Published private(set) var title: String
+    func renamed(_ name: String) { title = name }
     @Published private(set) var phase: Phase = .idle {
         didSet {
             guard phase != oldValue else { return }
@@ -121,13 +124,19 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// The Security page's latest words (Android's toast after a PIN, pairing or proximity tap, or the session's notice).
     @Published var securityMessage: String?
     /// The Release this scooter in flight: its completion (ScooterConnection+Release.swift).
-    var releaseDone: ((OwnerRelease.Outcome) -> Void)?
+    var releaseDone: ((OwnerRelease.Outcome) -> Void)? {
+        didSet { if (releaseDone == nil) != (oldValue == nil) { onReleaseWaiting?(releaseDone != nil) } }
+    }
+    /// A release began or stopped waiting for the scooter's reply (an automatic start already queued sees it).
+    var onReleaseWaiting: ((Bool) -> Void)?
     /// A release was confirmed: forget this scooter and its key now (the connection has already closed).
     var onReleased: (() -> Void)?
     /// A release went out unconfirmed: hold every automatic reconnect to this scooter (ReleaseHolds).
     var onReleaseHeld: (() -> Void)?
     /// Whether a release of this scooter is held (BleController.releaseHeld): Home's and the page headers' line say so.
     var releaseHeld: () -> Bool = { false }
+    /// The Security page's words, shown app-wide as they arrive (AppModel.wireSecurityNotices).
+    var securityWatch: AnyCancellable?
     /// A proximity change sent on this connection: its frame and when it went out (for a recheck after a drop).
     var proximitySent: (frame: MutationFrame, ms: Int64)?
     /// A proximity change whose link dropped before it was confirmed, judged at the reconnect's first status read.
@@ -143,6 +152,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// The last stop's note for the owner (a refused key, another scooter, no key): it stays, through the automatic
     /// reconnect and a later connection, until the owner dismisses it (dismissNote).
     @Published private(set) var heldNote: String?
+    /// The failure behind the last stop (nil for a stop without one): the connection details' owner-key link
+    /// (MainActivity.showConnectionDetails: OWNER_REJECTED).
+    private(set) var stopFailure: SessionFailure?
     var isSimulated: Bool { transport.isSimulated }
 
     /// Called once per session when it opens (serial read), to update the saved scooter.
@@ -552,7 +564,20 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             switch NewOwnerKey.offerTo(records, profileId: mine.id.uuidString, savedMac: accepted, address: offerAddress()) {
             case .ELSEWHERE: return TextCatalog.string("ble_failed_new_key_elsewhere")
             case .UNSAVED: return TextCatalog.string("ble_failed_new_key_unsaved")
-            case .SEND, .TIE: continue
+            case .TIE: continue
+            case .SEND:
+                // A made or account key sent on a profile whose saved address or serial rules (a restored profile that
+                // kept its serial and was given the key, iPhone only): offer() sends without a tie, so the record would
+                // still say "never offered" (MADE) or, after a refusal, untied (OFFERED), and setup could take the key
+                // back or give it to another scooter (#789 r1, r2). Every send of an untied key with a record is
+                // recorded first, as the tie it would have been, and nothing goes out if that can't be saved.
+                let k = NewOwnerKey.key(mine.id.uuidString)
+                guard let record = records.get(k), NewOwnerKey.tie(record).isEmpty else { continue }
+                let value = offerAddress() ?? NewOwnerKey.OFFERED
+                guard value != record else { continue }
+                if !NewOwnerKey.save(records, key: k, before: record, value: value) {
+                    return TextCatalog.string("ble_failed_new_key_unsaved")
+                }
             }
         }
         return nil
@@ -1369,10 +1394,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             // A session that hasn't read a sign state yet takes the kept one (and the kept current's sign), as a restore
             // does, so a kept unsigned current or power shows its unknown direction (#791 follow-up); the session's own
             // sign state, when it comes, is judged over it as every later reading is.
-            if !powerSign.present {
-                if let state = t.metric("current_sign_state"), let n = state.numericValue, n.isFinite { powerSign.signState(n) }
-                if let current = t.number("current_a"), current.isFinite { powerSign.current(current) }
-            }
+            if !powerSign.present { takeKeptSign(t) }
             refresh()
             return
         }
@@ -1388,14 +1410,25 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         let mine = saved()
         driveModeProduct = ModelNames.driveModeLabelProduct(DeviceIdentity(serial: mine?.serial, advertisedPid: mine?.advertisedPid))
         powerSign = PowerSign()
-        if let state = t.metric("current_sign_state"), let n = state.numericValue, n.isFinite { powerSign.signState(n) }
-        if let current = t.number("current_a"), current.isFinite { powerSign.current(current) }
+        takeKeptSign(t)
         switch t.number("lock_status") {
         case 1: panel.restoreLastKnownLock(true)
         case 0: panel.restoreLastKnownLock(false)
         default: break
         }
         refresh()
+    }
+
+    /// PowerSign from kept readings: their sign state, else their current. A kept snapshot doesn't say whether a negative
+    /// current came from the value's own sign bit or from Telemetry still applying an old 0/1 sign after a 254, and
+    /// PowerSign counts only the first kind; so a kept negative is evidence only when nothing kept says a sign state was
+    /// read (#799 r1 P3).
+    private func takeKeptSign(_ t: Telemetry) {
+        if let state = t.metric("current_sign_state"), let n = state.numericValue, n.isFinite {
+            powerSign.signState(n)
+        } else if let current = t.number("current_a"), current.isFinite {
+            powerSign.current(current)
+        }
     }
 
     /// Clear readings history (Android drops the scooter's display cache): the readings kept from before go, and with no
@@ -1453,6 +1486,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         s?.close()
         transport.shutdown()
         let note = onStopped?(failure)
+        stopFailure = failure
         heldNote = note ?? why
         phase = .stopped(note ?? why)
     }

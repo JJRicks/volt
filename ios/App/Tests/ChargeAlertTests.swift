@@ -308,6 +308,22 @@ final class ChargeAlertTests: XCTestCase {
         XCTAssertEqual(item.spokenState, ChargeAlertPolicy.levelText(90))
     }
 
+    /// #813 r2 F09: a Battery alerts Setting tile on Widgets Home follows the alerts as they change, as Clean Home's
+    /// action does (an alert turned on from the tile's own sheet shows at once).
+    @MainActor func testTheSettingTileFollowsTheAlerts() throws {
+        let c = try connect()
+        XCTAssertTrue(hub.offered)
+        let entry = try XCTUnwrap(QuickAccessActions.find(QuickAccessActions.chargeAlertsId))
+        SettingTile.drawn = [:]
+        var first: String?
+        WidgetsHomeTests.host(SettingTile(entry: entry, lead: false, connection: c, alerts: hub, tap: {}), model) {
+            first = SettingTile.drawn[entry.id]
+            alertsOn(chargeAt: 90)
+        }
+        XCTAssertEqual(first, L.off)
+        XCTAssertEqual(SettingTile.drawn[entry.id], ChargeAlertPolicy.levelText(90), "redrawn on the change")
+    }
+
     func testChoicesAreSavedUnderAndroidsNames() throws {
         alertsOn(notify: true, alarm: true, chargeAt: 85)
         XCTAssertEqual(settings.string(forKey: "charge_alerts_" + scope), "charge=1;at=85;low=0;below=20;notify=1;alarm=1")
