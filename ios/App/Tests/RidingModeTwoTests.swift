@@ -136,6 +136,15 @@ final class RidingModeTwoTests: XCTestCase {
         XCTAssertTrue(app.rides.storageReady, "the ride library opened")
     }
 
+    /// Waits for Keep screen awake to reach `expected` with the fake clock stopped, so nothing else of the app changes
+    /// meanwhile: the host's switch and recording observers answer on the main queue, which a slow runner may not have
+    /// reached within settle() (#796's app job, Dec 4). Real time only bounds a hang.
+    private func awaitIdle(_ expected: Bool, _ message: String, file: StaticString = #filePath, line: UInt = #line) {
+        let deadline = Date().addingTimeInterval(10)
+        while phone.idle != expected && Date() < deadline { app.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertEqual(phone.idle, expected, message, file: file, line: line)
+    }
+
     private func open(wall: Int64 = 1_783_000_000_000, zone: TimeZone = TimeZone(identifier: "America/Boise")!) -> RidingModel {
         let m = RidingModel(app: app, clock: clock, settings: settings, phone: owner, wall: { [unowned self] in wall + self.clock.nowMs },
                             zone: { zone })
@@ -836,17 +845,14 @@ final class RidingModeTwoTests: XCTestCase {
         XCTAssertEqual(app.rides.start(), .started)
         XCTAssertTrue(phone.idle, "the recording's start, at once")
         settings.set(false, forKey: KeepScreenOn.SETTING_KEY)
-        settle()
-        XCTAssertFalse(phone.idle, "the switch off, at once (offline too: no connection change needed)")
+        awaitIdle(false, "the switch off, at once (offline too: no connection change needed)")
         settings.set(true, forKey: KeepScreenOn.SETTING_KEY)
-        settle()
-        XCTAssertTrue(phone.idle, "and on again")
+        awaitIdle(true, "and on again")
         settings.set("x", forKey: "unrelated_key")
         settle()
         XCTAssertTrue(phone.idle, "another setting changes nothing")
         _ = app.rides.stop()
-        settle()
-        XCTAssertFalse(phone.idle, "the recording's end")
+        awaitIdle(false, "the recording's end")
         host.keepAwakeForRecording(app, active: false)
         _ = app.rides.start()
         settle()
