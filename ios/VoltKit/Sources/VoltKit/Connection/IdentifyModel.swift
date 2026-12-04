@@ -25,13 +25,14 @@ public enum IdentifyModel {
     /// identifyModel's refusals, in its order. The simulation's ("unavailable in simulation") never shows: the pill is
     /// offered only for a real scooter. Android's compatibility-check refusal has no iPhone counterpart yet.
     public enum Refusal: Equatable, Sendable {
-        case simulation, recording, changeInProgress, noScooter, connectFirst
+        case simulation, recording, changeInProgress, checking, noScooter, connectFirst
 
         public var words: String {
             switch self {
             case .simulation: return ""
             case .recording: return TextCatalog.string("ble_stop_recording_first")
             case .changeInProgress: return TextCatalog.string("ble_wait_current_change")
+            case .checking: return TextCatalog.string("ble_stop_check_first")
             case .noScooter: return TextCatalog.string("common_no_scooter")
             case .connectFirst: return TextCatalog.string("ble_connect_first")
             }
@@ -41,12 +42,14 @@ public enum IdentifyModel {
     /// - Parameters:
     ///   - recording: BleController's recording flag (a ride, a charge recording or a measuring hold).
     ///   - changing: a setting change or lock is still in progress (mutation != null).
+    ///   - checking: a compatibility check is running (discovering): Stop it first.
     ///   - configured: the active scooter exists and has its owner key (Profile.configured()).
     ///   - known: this phone can find the scooter again (Android: a saved MAC; here a peripheral identifier or address).
-    public static func refusal(simulating: Bool, recording: Bool, changing: Bool, configured: Bool, known: Bool) -> Refusal? {
+    public static func refusal(simulating: Bool, recording: Bool, changing: Bool, checking: Bool = false, configured: Bool, known: Bool) -> Refusal? {
         if simulating { return .simulation }
         if recording { return .recording }
         if changing { return .changeInProgress }
+        if checking { return .checking }
         if !configured { return .noScooter }
         if !known { return .connectFirst }
         return nil

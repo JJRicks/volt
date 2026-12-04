@@ -1,6 +1,6 @@
 // Service (Android's HubPages.SERVICE, HubSubjects.service): its rows, off Home: Maintenance reminders, with its value
-// ("Off", "2 due", "3 reminders") and the due dot, then Issue reports. Android's other rows (Diagnostics & connection
-// activity, which opens Data's Diagnostics tab; Compatibility test; Experimental controls) open pages the iPhone
+// ("Off", "2 due", "3 reminders") and the due dot, then Compatibility test and Issue reports. Android's other rows
+// (Diagnostics & connection activity, which opens Data's Diagnostics tab; Experimental controls) open pages the iPhone
 // doesn't have yet, so they are left out (work/ios-port/service-STATE.md lists them).
 
 import SwiftUI
@@ -30,6 +30,7 @@ private struct ServiceList: View {
             SettingsGroup {
                 ServiceRow(title: L.maintenanceTitle, symbol: "gearshape", value: value, dot: summary?.dot == true,
                            route: .maintenance)
+                ServiceRow(title: L.compatTitle, symbol: "checkmark", value: "", dot: false, route: .compatibility)
                 ServiceRow(title: L.serviceReports, symbol: "square.and.arrow.up", value: "", dot: false, route: .reports)
             }
         }
