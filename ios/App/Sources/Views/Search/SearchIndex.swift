@@ -36,7 +36,8 @@ struct PhoneSearchGates: HubSearch.Gates {
     func row(_ id: String) -> Bool {
         if id == HubSearchTables.rowTopSpeed { return topSpeed }
         if HubSearchTables.rowWords(id) != nil { return handBuilt(id) }
-        // The lock bar always shows; the handlebar PIN and proximity unlock where the model has them (Security).
+        // The lock bar always shows; the handlebar PIN and proximity unlock where the model has them (Security), as
+        // Android's gate says (SearchDestination.notOnPhone leaves them out while the iPhone's Security hides them).
         if ControlsPages.never.contains(id) { return id == "lock" || ControlsPages.offered(id, descriptor) }
         // The schedule's rows: Battery & charging draws them from ChargeScheduleHub, not the panel (scheduleOwned).
         if ControlPanel.scheduleOwned.contains(id) || id == "charge_start" { return ControlsPages.rowOffered(id, descriptor) }
@@ -50,6 +51,9 @@ struct PhoneSearchGates: HubSearch.Gates {
     /// A sub-page shows when its link would (ControlsPages.linkShown, an Experimental entry counting) and the iPhone has it.
     func page(_ page: String) -> Bool {
         guard AreaRegistry.shared.hasPage(page) || SearchDestination.foldedInto[page] != nil else { return false }
+        // Estimates & charger: Battery & charging draws that section only with its schedule test or charger row (its
+        // Range estimate row stands under History on the iPhone).
+        if page == HubPages.batteryEstimates { return handBuilt(HubSearchTables.rowScheduleTest) || handBuilt(HubSearchTables.rowCharger) }
         return ControlsPages.linkShown(page) { id in
             !ScooterCommands.known(id) || ordinary.contains(id) || experimental.contains(id) || id == "maximum_speed" && topSpeed
         }
@@ -129,10 +133,20 @@ enum SearchDestination {
         HubSearchTables.settingJustBackMap,
         HubSearchTables.settingMapStorage,
         HubSearchTables.settingReportIssue,        // Service › Reports isn't on the iPhone yet
+        "pin", "proximity_key",                    // Security hides the handlebar PIN and proximity unlock for now
+        HubSearchTables.rowSecurityLink,           // and so its PIN & proximity unlock link
+        HubSearchTables.rowScooterName,            // My scooters has no rename yet
     ]
+
+    /// Results with no anchor of Android's that land on a row the iPhone marks: the lock opens Security at its lock bar.
+    static let phoneAnchor: [String: String] = ["lock": "lock"]
+
+    /// Results that stand for a whole page, with no row to land on: Maintenance reminders opens its own page.
+    static let wholePage: Set<String> = [HubSearchTables.rowMaintenance]
 
     static func place(_ entry: HubSearch.Entry, has: (String) -> Bool = AreaRegistry.shared.hasPage) -> Place? {
         if let anchor = entry.anchor, notOnPhone.contains(anchor) { return nil }
+        if let key = entry.key, notOnPhone.contains(key) { return nil }
         if notOnPhone.contains(entry.page) { return nil }
         switch entry.target {
         case .ride: return entry.anchor.map { Place(route: .rideDetail($0), anchor: nil) }
@@ -141,7 +155,7 @@ enum SearchDestination {
         case .inspect: return has(entry.page) ? Place(route: Route(entry.page), anchor: entry.anchor) : nil
         case .page:
             if let anchor = entry.anchor, let moved = movedOnPhone[anchor], has(moved) { return Place(route: Route(moved), anchor: anchor) }
-            if has(entry.page) { return Place(route: Route(entry.page), anchor: entry.anchor) }
+            if has(entry.page) { return Place(route: Route(entry.page), anchor: entry.anchor ?? entry.key.flatMap { phoneAnchor[$0] }) }
             guard let parent = foldedInto[entry.page], has(parent) else { return nil }
             // A folded page's own result lands on its section's label.
             return Place(route: Route(parent), anchor: entry.anchor ?? (entry.kind == .page ? entry.page : nil))
@@ -160,6 +174,8 @@ extension AppModel {
         index += HubSearch.settings(gates)
         index += readingEntries(units: units, temperature: temperature)
         index += rideEntries(units: units)
+        // HubSearch lists the lock always, as Android's lock bar always shows; Security draws it only with a connection.
+        if connection == nil { index.removeAll { $0.key == "lock" } }
         return index.filter { SearchDestination.place($0) != nil }
     }
 

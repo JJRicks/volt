@@ -96,10 +96,17 @@ final class SearchTests: XCTestCase {
         simulate()
         loadRides()
         var wanted: [String: Set<String>] = [:]
+        var anchorless: [String] = []
         for entry in index {
-            guard let place = SearchDestination.place(entry), let anchor = place.anchor, entry.target != .ride else { continue }
+            guard let place = SearchDestination.place(entry), entry.target != .ride else { continue }
+            guard let anchor = place.anchor else {
+                // A result for a row with nowhere to land would open its page without the row (round 1 F09).
+                if entry.kind == .setting && !SearchDestination.wholePage.contains(entry.key ?? "") { anchorless.append(entry.id) }
+                continue
+            }
             wanted[place.route.page, default: []].insert(anchor)
         }
+        XCTAssertEqual(anchorless, [], "results for a row that land on no row")
         XCTAssertFalse(wanted.isEmpty)
         var missing: [String] = []
         for (page, anchors) in wanted.sorted(by: { $0.key < $1.key }) {
@@ -110,6 +117,7 @@ final class SearchTests: XCTestCase {
         // The missing ones: on the page Android puts them, the iPhone draws no such row.
         for anchor in SearchDestination.notOnPhone {
             let page = HubSearchTables.rowPage(anchor) ?? HubSearchTables.settingPage(anchor)
+                ?? (ControlsPages.never.contains(anchor) ? HubPages.security : nil)
             guard let page, AreaRegistry.shared.hasPage(page) else { continue }
             XCTAssertFalse(drawn(Route(page)).contains(anchor), anchor + " is drawn now: take it out of notOnPhone")
         }
@@ -172,6 +180,25 @@ final class SearchTests: XCTestCase {
         XCTAssertFalse(all.contains { $0.kind == .reading })
         XCTAssertTrue(all.contains { $0.kind == .page } && all.contains { $0.kind == .ride })
         XCTAssertFalse(all.contains { $0.anchor == "cruise_control" })
-        XCTAssertTrue(all.contains { $0.page == HubPages.security && $0.anchor == nil && $0.kind == .setting }, "the lock bar, always")
+        XCTAssertNil(model.connection)
+        XCTAssertFalse(all.contains { $0.key == "lock" }, "no connection: Security draws no lock bar to land on")
+    }
+
+    /// Round 1 F09: what the iPhone doesn't draw is never listed, whatever the query (the PIN and proximity unlock, their
+    /// link, Scooter name), and the lock lands on Security's lock bar. Every result for a row lands on a row its page
+    /// draws (testEveryLandingRowIsDrawnAndTheMissingOnesAreNot) or stands for a whole page (wholePage).
+    func testRowsTheIPhoneDoesntDrawAreNeverListed() {
+        simulate()
+        let all = index
+        for key in ["pin", "proximity_key", HubSearchTables.rowSecurityLink, HubSearchTables.rowScooterName] {
+            XCTAssertFalse(all.contains { $0.key == key }, key)
+        }
+        for query in ["pin", "unlock", "rename", "proximity"] {
+            let shown = HubSearch.search(all, query).compactMap(\.key)
+            XCTAssertTrue(Set(shown).isDisjoint(with: SearchDestination.notOnPhone), query + ": \(shown)")
+        }
+        let lock = all.first { $0.key == "lock" }
+        XCTAssertEqual(lock.flatMap { SearchDestination.place($0) }, SearchDestination.Place(route: Route(HubPages.security), anchor: "lock"))
+        XCTAssertEqual(Set(all.map(\.id)).count, all.count, "every result has its own id (round 1 F03)")
     }
 }

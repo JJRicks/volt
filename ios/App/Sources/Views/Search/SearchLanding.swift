@@ -22,6 +22,9 @@ final class SearchLanding: ObservableObject {
     @Published private(set) var pending: Landing?
     /// The row flashing now.
     @Published private(set) var flashing: String?
+    /// What Search's field holds, kept here so a rebuilt page stack (Text size, Language, Time format) keeps the query;
+    /// Home's Search button starts empty again (round 1 F01).
+    var query = ""
     private var flashRun = 0
 
     /// MainActivity.revealAnchor's duration and delay: one soft 900 ms flash, once the page has been laid out.

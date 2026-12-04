@@ -66,10 +66,12 @@ struct HubSearchScreen: View {
             rides.open()
             guard !started else { return }
             started = true
-            query = initialQuery
+            // A rebuilt stack's Search keeps what was typed (SearchLanding.query); a fresh one starts with initialQuery.
+            query = SearchLanding.shared.query.isEmpty ? initialQuery : SearchLanding.shared.query
             // Home's search button: the cursor in the field and the keyboard up (MainActivity.focusPageSearch).
-            if initialQuery.isEmpty && focusOnOpen { DispatchQueue.main.async { focused = true } }
+            if query.isEmpty && focusOnOpen { DispatchQueue.main.async { focused = true } }
         }
+        .onChange(of: query) { _, now in SearchLanding.shared.query = now }
     }
 
     /// Everything that matches now (re-run as the model, its connection or the rides change).
@@ -142,7 +144,9 @@ private struct SearchField: View {
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                     .accessibilityLabel(HubSearch.fieldDescription)
-                    .accessibilityValue(count.map { $0 == 0 ? HubSearch.none : HubSearch.count($0) } ?? "")
+                    // What was typed, then the results found (round 1 F02).
+                    .accessibilityValue(([query] + [count.map { $0 == 0 ? HubSearch.none : HubSearch.count($0) }])
+                        .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
                     .accessibilityIdentifier(HubSearchScreen.tagField)
             }
         }
@@ -226,7 +230,12 @@ private struct SearchResultRow: View {
         let content = Float(width - SearchResultRow.valueGap - (chevron ? SearchResultRow.chevron + SearchResultRow.chevronGap : 0))
         let measured = Float((value as NSString).size(withAttributes: [.font: valueFont.uiFont(typeSize)]).width)
         let below = !value.isEmpty && HubSearch.valueBelow(measured, width > 0 ? content : 0)
-        let colour: Color = entry.live.map { $0() ? VoltPalette.text : VoltPalette.muted } ?? (strong ? VoltPalette.text : VoltPalette.muted)
+        let saved = entry.live.map { !$0() } ?? false
+        let colour: Color = entry.live == nil ? (strong ? VoltPalette.text : VoltPalette.muted) : saved ? VoltPalette.muted : VoltPalette.text
+        // The caption's column: the row less the chevron, and less the value where it sits beside the name (round 1 F06).
+        let column = width - (chevron ? SearchResultRow.chevron + SearchResultRow.chevronGap : 0)
+            - (!below && !value.isEmpty ? CGFloat(measured) + SearchResultRow.valueGap : 0)
+        let captionText = caption(room: column)
         Button {
             taps += 1
             open(entry)
@@ -237,7 +246,7 @@ private struct SearchResultRow: View {
                         .font(VoltTypeSpec(.medium, 15.5, .body).font)
                         .foregroundStyle(VoltPalette.text)
                         .lineLimit(2)
-                    if let caption = caption() {
+                    if let caption = captionText {
                         Text(caption)
                             .font(VoltType.cardCaption.font)
                             .foregroundStyle(VoltPalette.muted)
@@ -272,16 +281,21 @@ private struct SearchResultRow: View {
         .buttonStyle(.plain)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .accessibilityElement(children: .combine)
+        // A saved reading is told apart by more than its colour: ", last seen" after its value (round 1 F04).
+        .accessibilityLabel(Text(([entry.shown, captionText, value.isEmpty ? nil : value] as [String?]).compactMap { $0 }
+            .filter { !$0.isEmpty }.joined(separator: ", ") + (saved ? TextCatalog.string("dashboard_model_tile_desc_last_seen") : "")))
         .accessibilityIdentifier(HubSearchScreen.tag(entry))
         // Haptics.tick on a result's tap.
         .voltSensoryFeedback(.selection, trigger: taps)
     }
 
-    /// HubSearch.captionText over HubSearch.captionPages' titles, each title kept whole when it fits one caption line.
-    private func caption() -> String? {
-        let titles: [String?] = HubSearch.captionPages(entry).map { HubPages.title($0) }
+    /// HubSearch.captionText over HubSearch.captionPages' titles, each title kept whole when it fits one caption line
+    /// of the caption's own column. A row the iPhone draws on another page names that page's path (round 1 F05).
+    private func caption(room: CGFloat) -> String? {
+        let moved = entry.anchor.flatMap { SearchDestination.movedOnPhone[$0] }
+        let pages = moved.map { Array(HubPages.path($0).dropFirst()) } ?? HubSearch.captionPages(entry)
+        let titles: [String?] = pages.map { HubPages.title($0) }
         let font = VoltType.cardCaption.uiFont(typeSize)
-        let room = width
         return HubSearch.captionText(titles) { title in
             room <= 0 || (title as NSString).size(withAttributes: [.font: font]).width <= room
         }

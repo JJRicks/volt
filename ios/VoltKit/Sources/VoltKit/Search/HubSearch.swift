@@ -43,15 +43,20 @@ public enum HubSearch {
         public let live: (() -> Bool)?
         /// A line shown and spoken with the value (a saved reading's age); nil, or a nil or empty line, for none.
         public let note: (() -> String?)?
+        /// The control, hand-built row or settings row it stands for (its feature key, row id or tag); nil for a page,
+        /// reading or ride. Set even where the anchor isn't (the lock, PIN and proximity unlock, a link row).
+        public let key: String?
 
         public init(kind: Kind, page: String, english: String, shown: String?, words: [String?]? = nil, anchor: String?, target: Target,
-                    value: (() -> String?)? = nil, live: (() -> Bool)? = nil, note: (() -> String?)? = nil) {
+                    value: (() -> String?)? = nil, live: (() -> Bool)? = nil, note: (() -> String?)? = nil, key: String? = nil) {
             self.kind = kind; self.page = page; self.english = HubSearch.normalize(english); self.shown = shown
             self.words = words ?? []; self.anchor = anchor; self.target = target; self.value = value; self.live = live; self.note = note
+            self.key = key
         }
 
-        /// A stable id: its kind and anchor (or page), as Android's view tag "hub-search-" + id.
-        public var id: String { String(describing: kind) + "-" + (anchor ?? page) }
+        /// A stable id: its kind and anchor (or its key, or its page), as Android's view tag "hub-search-" + id. The key
+        /// keeps results without an anchor apart (Security's lock, PIN and proximity unlock share one page).
+        public var id: String { String(describing: kind) + "-" + (anchor ?? key ?? page) }
     }
 
     // MARK: Gates
@@ -211,16 +216,16 @@ public enum HubSearch {
             if ControlsPages.never.contains(key) {
                 if key != "lock" && !gates.row(key) { continue }
                 entries.append(Entry(kind: .setting, page: HubPages.security, english: englishWords, shown: feature.label, words: words,
-                                     anchor: nil, target: .page))
+                                     anchor: nil, target: .page, key: key))
                 continue
             }
             let page = ControlsPages.pageOf(key)
             if gates.row(key) {
                 entries.append(Entry(kind: .setting, page: page ?? subjectOf(feature), english: englishWords, shown: feature.label, words: words,
-                                     anchor: key, target: .page))
+                                     anchor: key, target: .page, key: key))
             } else if gates.lab(key) {
                 entries.append(Entry(kind: .setting, page: page ?? HubPages.serviceExperimental, english: englishWords, shown: feature.label,
-                                     words: words, anchor: key, target: page != nil ? .page : .inspect, value: experimental))
+                                     words: words, anchor: key, target: page != nil ? .page : .inspect, value: experimental, key: key))
             }
         }
         return entries
@@ -246,7 +251,8 @@ public enum HubSearch {
         for row in HubSearchTables.rows {
             guard let page = HubSearchTables.rowPage(row), let key = controlRowTitleKey(row), gates.row(row) else { continue }
             entries.append(Entry(kind: .setting, page: page, english: english(key) + " " + (HubSearchTables.rowWords(row) ?? ""),
-                                 shown: TextCatalog.string(key), words: gates.words(row), anchor: HubSearchTables.rowAnchor(row), target: .page))
+                                 shown: TextCatalog.string(key), words: gates.words(row), anchor: HubSearchTables.rowAnchor(row), target: .page,
+                                 key: row))
         }
         return entries
     }
@@ -258,7 +264,8 @@ public enum HubSearch {
             let key = settingTitleKey(tag)
             guard let shown = key.map({ TextCatalog.string($0) }) ?? gates?.settingTitle(tag), let page = HubSearchTables.settingPage(tag) else { continue }
             let englishWords = (key.map { english($0) + " " } ?? "") + (HubSearchTables.settingWords(tag) ?? "")
-            entries.append(Entry(kind: .setting, page: page, english: englishWords, shown: shown, anchor: HubSearchTables.settingAnchor(tag), target: .page))
+            entries.append(Entry(kind: .setting, page: page, english: englishWords, shown: shown, anchor: HubSearchTables.settingAnchor(tag), target: .page,
+                                 key: tag))
         }
         return entries
     }
@@ -271,9 +278,12 @@ public enum HubSearch {
               value: value, live: live, note: note)
     }
 
-    /// A ride: its id, its name and when it was ridden, and its date and distance as its value.
+    /// A ride: its id, its name and when it was ridden, and its date and distance as its value. Its words are also kept
+    /// without accents, as the catalog's English words are, so "cafe" finds a ride named Café in English too.
     public static func ride(_ id: String, english: String, shown: String?, value: @escaping () -> String?) -> Entry {
-        Entry(kind: .ride, page: HubPages.rideRides, english: english, shown: shown, anchor: id, target: .ride, value: value)
+        let bare = unaccented(english)
+        return Entry(kind: .ride, page: HubPages.rideRides, english: bare == english ? english : english + " " + bare, shown: shown,
+                     anchor: id, target: .ride, value: value)
     }
 
     // MARK: Text (HubText's search keys)

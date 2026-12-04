@@ -200,8 +200,10 @@ and refuses every such frame.
 - **Search lists only what the iPhone draws.** Its index is Android's (HubSearch and HubSearchTables), gated by the
   iPhone's own pages: controls from its ControlPanel snapshot, pages it registers, and rows it draws. A result for a
   row the iPhone doesn't have yet (the update checks, Map settings, ride auto-save, Service › Reports, Keep on while
-  charging, the headlight and clock rows) is left out (`SearchDestination.notOnPhone`, which SearchTests checks is
-  still missing); Battery modes and Estimates & charger are sections of Battery & charging on the iPhone, so their
+  charging, the headlight and clock rows, the handlebar PIN, proximity unlock and their link while Security hides them,
+  Scooter name until My scooters can rename) is left out (`SearchDestination.notOnPhone`, which SearchTests checks is
+  still missing, and every result for a row must land on a row its page draws); the lock is listed only with a
+  connection, since Security draws its lock bar only then; Battery modes and Estimates & charger are sections of Battery & charging on the iPhone, so their
   results land there; End rides automatically and Record rides automatically land where the iPhone has them, in My
   scooters' Connection & recording card. A reading opens Data at its row (flashed) rather than Readings with that row alone, and a
   saved reading has no "Last seen" line of its own (the page's connection line says it). Swift has no Unicode script
