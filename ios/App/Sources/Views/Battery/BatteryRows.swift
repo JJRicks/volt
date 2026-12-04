@@ -253,15 +253,17 @@ struct ChargerRow: View {
         let value = effective == nil ? L.chargerAutomatic : detected ? L.chargerAutoFamily(family) : family
         let editable = !connection.isSimulated && connection.scooterID != nil
         Button { if editable { choosing = true } } label: {
-            // "Detected" is the row's sub-line under its name (MainActivity.java:3542-3544, chargerLine.setSub).
-            ScheduleRowLayout(symbol: "powerplug", title: L.chargerRow, muted: !editable, sub: detected ? L.chargerDetected : nil) {
-                Text(value).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.muted)
+            ScheduleRowLayout(symbol: "powerplug", title: L.chargerRow, muted: !editable) {
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(value).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.muted)
+                    if detected { Text(L.chargerDetected).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted) }
+                }
                 Image(systemName: "chevron.right").voltSymbol(13, weight: .semibold).foregroundStyle(VoltPalette.muted)
                     .accessibilityHidden(true)
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(detected ? L.labelValueDetail(L.chargerRow, value, L.chargerDetected) : L.labelValue(L.chargerRow, value))
+        .accessibilityLabel(L.labelValue(L.chargerRow, value))
         .sheet(isPresented: $choosing) { ChargerSheet(connection: connection) }
     }
 }
