@@ -101,7 +101,8 @@ final class RidingHost: ObservableObject {
         // An alert that fires while riding mode is open goes to its banner (ChargeAlertHub.showInRiding).
         app.chargeAlerts.ridingOpen = { [weak self] in self?.model != nil }
         model = m
-        m.start()
+        // The scene's phase goes in before the phone's changes start (#764 r2).
+        m.start(inFront: active)
         m.setForeground(active)
         return m
     }
