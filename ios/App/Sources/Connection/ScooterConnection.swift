@@ -391,7 +391,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             return stop(L.noKey)
         }
         waitingForKey = false
-        let s = Session(owner: owner, expectedSerial: saved()?.serial, advertisedPid: transport.advertisedPid ?? saved()?.advertisedPid,
+        let s = Session(owner: owner, expectedSerial: saved()?.serial, advertisedPid: liveModelId(),
                         link: transport.link, scheduler: scheduler)
         s.delegate = self
         s.batteryReadIntervalMs = batteryReadIntervalMs
@@ -404,6 +404,16 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         #endif
         s.linkReady()
         catchUp()
+    }
+
+    /// The model ID this session goes by (BleController.transportDescriptor): the advertisement's while
+    /// FindNearby.captureModelId keeps it (not a fallback ID that disagrees with the serial), else the saved one. The
+    /// session's serial isn't read yet, so the saved serial judges it, as Android's profile serial does then.
+    private func liveModelId() -> String? {
+        let mine = saved()
+        let live = FindNearby.liveModelId(transport.advertisedPid, marker: transport.advertisedMarker, serial: mine?.serial,
+                                          savedPid: mine?.advertisedPid)
+        return live.isEmpty ? (transport.isSimulated || mine == nil ? transport.advertisedPid : nil) : live
     }
 
     /// Find it nearby's key boundary: exactly the confirmed peripheral, at an address no other saved scooter has, for a

@@ -71,6 +71,8 @@ final class RestorationHost {
 
     private func decide(_ restored: [UUID], linked: Set<UUID>, disconnectsAtRelaunch: Int64) {
         guard let model else { return }
+        // A charge-end hold the ended process had keeps the link taken back to the end of its minute (#742 F04).
+        model.rides.restoreChargeEndHold()
         // Read now, not at the relaunch: the rider may have opened Volt while the library opened.
         let background = isBackground()
         let active = model.activeScooter
