@@ -6,6 +6,23 @@ Every setup route so far needs an owner identity from a NAVEE account that alrea
 
 **Make a new owner key** is a setup route for that case. Volt makes an owner key, stores it in a new scooter profile exactly like a captured or typed identity, and connects with it. The scooter takes it as its owner key, the same way it takes the first account that binds it in the NAVEE app.
 
+## Owner key from a setup link
+
+An owner key can also reach Volt from a **setup link**, so a page prepared on another device can hand the key over without a file to pass around. The link looks like:
+
+```
+volt://setup/key?identity=<12 hex>&role=<0|1>&v=1
+```
+
+- `identity` is required: the twelve-hex owner identity Volt already uses everywhere, stored upper-case.
+- `role` is optional: `0` for an owner (the default) or `1` for a shared scooter.
+- `v` is the schema version, `1` for now. A link without it, or with a version this build does not know, is ignored.
+- `name` is optional (URL-encoded, trimmed, up to 80 characters) and names the profile; without it the usual imported-scooter name is used.
+
+Opening the link feeds its key into the ordinary owner-import pipeline, the same path a picked owner file or a phone capture uses, saved with the `key_from_deeplink` route. On a phone that already finished setup, Volt adds the scooter alongside any others and selects it; a link for a key Volt already keeps (same identity and role) does nothing, so one key never makes a second profile. On a fresh install it fills setup's owner key in and carries on from the step after the key is in hand (the import step shows the key as ready, then Nearby devices, Connect and Done), so the rider never retypes the key.
+
+The link is exported and browsable, so any app or page can send one. Volt validates every field strictly: anything malformed, any value out of range, a repeated field or an unknown version does nothing at all, with no profile created and no crash. A key on its own is inert — it does nothing until the rider connects near a scooter — and no confirmation prompt or new wording is shown; a bad link is simply dropped. A link is read once per open: a rotation, a resume or a relaunch from recents never re-adds its key, and a link that arrives while an import is already waiting for the service is left to finish.
+
 ## Evidence
 
 This comes from reading the official Android app (NAVEE 2.1.9). None of its code, keys or server addresses are copied here.
