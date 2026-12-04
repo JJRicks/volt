@@ -50,7 +50,7 @@ final class ControlsArea: VoltArea {
                 c.change(arg, to: value)
             }
         }
-        r.scene(["controls-identify", "battery-identify"]) { s, model, router in
+        r.scene(["controls-identify", "controls-identify-battery"]) { s, model, router in
             // A saved scooter of a model Volt can't tell (serial family 3990, no advertised model ID), answered by a
             // simulated one: the "Limited controls on this model" banner with Identify (synthetic serial only).
             let saved = SavedScooter(name: "Commuter", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01",
@@ -59,7 +59,7 @@ final class ControlsArea: VoltArea {
             model.select(saved.id)
             try? model.keys.save(SimulationScene.ownerKey, for: saved.id)
             model.makeTransport = { _, scheduler in UnknownModelRenderTransport(scheduler: scheduler, peripheral: saved.peripheralID!) }
-            router.path = s == "battery-identify" ? [.battery] : [.controls]
+            router.path = s == "controls-identify-battery" ? [.battery] : [.controls]
             model.connect(saved.id)
         }
         #endif
