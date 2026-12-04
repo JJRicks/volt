@@ -74,7 +74,7 @@ struct WidgetActions {
     /// MainActivity.toggleManualCharge: no scooter says connect; a blocked schedule says why; else the schedule flips.
     static func toggleManualCharge(_ hub: ChargeScheduleHub, say: (String) -> Void) {
         guard let v = hub.view else { say(L.scheduleConnectYourScooter); return }
-        if let blocked = v.manualBlockedReason { say(ChargeScheduleText.shown(blocked)); return }
+        if let blocked = v.manualBlockedReason { if let text = ChargeScheduleText.shown(blocked) { say(text) }; return }
         hub.setManual(!v.manualEnabled)
     }
 
