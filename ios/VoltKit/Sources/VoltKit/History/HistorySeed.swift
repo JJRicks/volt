@@ -7,12 +7,14 @@
 import Foundation
 
 extension LastKnownReadings {
-    /// The history's latest snapshot as Home's last readings: every reading with a value, as last known, dated by the
-    /// snapshot. nil when it holds no number (nothing Home could show), as LastKnownStore.save never keeps one.
+    /// The history's latest snapshot as Home's last readings: every reading with a value, as last known, each dated by
+    /// its own capture time (the snapshot's where it has none). nil when it holds no number (nothing Home could show),
+    /// as LastKnownStore.save never keeps one.
     public init?(history snapshot: HistorySnapshot) {
         let entries: [Entry] = snapshot.readings.values.compactMap { r in
             guard let value = r.value else { return nil }
-            return Entry(key: r.key, value: value, number: r.number, sourceCmd: -1)
+            return Entry(key: r.key, value: value, number: r.number, sourceCmd: -1,
+                         capturedWallMs: DisplayTime.shows(r.capturedWallMs) ? r.capturedWallMs : nil)
         }
         let seeded = LastKnownReadings(capturedWallMs: snapshot.capturedWallMs, entries: entries)
         guard seeded.hasReadings else { return nil }

@@ -89,12 +89,10 @@ enum CleanHomeQuickLogic {
         }
         if entry.featureKey == "range_algorithm" {
             // QuickAccessGrid: the Range estimate is Volt's source choice, said as Learned or Scooter, and live while a
-            // scooter is chosen (#750 r1 F07).
+            // scooter is chosen (#750 r1 F07). It opens a sheet, so its circle is the plain one (never the scooter's own
+            // range_algorithm setting), at 65% with no scooter chosen (#786 P3).
             let words = TextCatalog.string(learnedRange == true ? "dashboard_model_tile_range_learned" : "dashboard_model_tile_range_scooter")
-            let r = row(connection, entry.featureKey)
-            let off = r.flatMap { CleanHomeQuickLogic.offValue($0.key, decision: connection.session?.decision($0.key)) }
-            return CleanQuickItem(id: id, entry: entry, state: QuickActionLayout.setting(r?.current, off: off, live: learnedRange != nil),
-                                  pending: false, spokenState: words)
+            return CleanQuickItem(id: id, entry: entry, state: nil, pending: false, spokenState: words, dimmed: learnedRange == nil)
         }
         if entry.featureKey == "lock" {
             let bar = connection.controls.lock

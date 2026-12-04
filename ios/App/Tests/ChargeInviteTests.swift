@@ -1,0 +1,60 @@
+// Battery & charging's charge invite on the iPhone (ChargeInviteViews; MainActivity.chargeInviteBanner,
+// ChargeInviteSheet.java, MoreScreen.openHeld): the sheet's points name the controls they point to, the card's chart
+// tile gives way before a word would break, and the sheet's Record this charge asks the row's question only when a
+// recording can start, saying why not otherwise. No real time.
+
+import SwiftUI
+import XCTest
+import VoltKit
+@testable import Volt
+
+final class ChargeInviteTests: XCTestCase {
+    func testTheSheetsPointsNameTheirControls() {
+        let steps = L.chargeInviteSteps
+        XCTAssertEqual(steps.count, 5, "HubText.chargeInviteSteps' five points")
+        XCTAssertTrue(steps[0].contains(L.recordThisCharge) && steps[0].contains(L.autoRecord), steps[0])
+        XCTAssertTrue(steps[2].contains("100%") && !steps[2].contains("%%"), steps[2])
+        // A row the iPhone has: Export charge recordings (Email to Volt isn't on the iPhone yet).
+        XCTAssertTrue(steps[4].contains(L.chargeHistoryPageTitle) && steps[4].contains(L.exportCharges), steps[4])
+        XCTAssertFalse(steps[4].contains(TextCatalog.string("compat_email")), steps[4])
+        for step in steps { XCTAssertFalse(step.contains("%1$") || step.contains("%2$"), step) }
+        XCTAssertFalse(L.chargeInviteTitle.isEmpty)
+        XCTAssertFalse(L.chargeInviteHide.isEmpty)
+    }
+
+    func testTheChartTileGivesWayBeforeAWordBreaks() {
+        // Unmeasured, or a phone's width at the default size: the tile shows.
+        XCTAssertTrue(ChargeInviteBanner.tileFits(width: 0, title: L.chargeInviteTitle, body: L.chargeInviteBody, typeSize: .large))
+        XCTAssertTrue(ChargeInviteBanner.tileFits(width: 343, title: L.chargeInviteTitle, body: L.chargeInviteBody, typeSize: .large))
+        // A word wider than the room beside the tile and the X: the tile goes.
+        let long = String(repeating: "W", count: 40)
+        XCTAssertFalse(ChargeInviteBanner.tileFits(width: 343, title: long, body: L.chargeInviteBody, typeSize: .large))
+        XCTAssertFalse(ChargeInviteBanner.tileFits(width: 343, title: L.chargeInviteTitle, body: long, typeSize: .large))
+        // The room is the card less its padding (14 + 4), the tile (36 + 12) and the X (48).
+        let font = VoltType.inviteTitle.uiFont(.large)
+        let word = ChargeInviteBanner.widestWord("charge", font)
+        XCTAssertGreaterThan(word, 0)
+        XCTAssertTrue(ChargeInviteBanner.tileFits(width: word + 114, title: "charge", body: "", typeSize: .large))
+        XCTAssertFalse(ChargeInviteBanner.tileFits(width: word + 113, title: "charge", body: "", typeSize: .large))
+        // Larger text needs more room for the same words.
+        XCTAssertGreaterThan(ChargeInviteBanner.widestWord("charge", VoltType.inviteTitle.uiFont(.accessibility3)), word)
+    }
+
+    func testRecordThisChargeAsksOnlyWhenARecordingCanStart() {
+        let can = ChargeHistoryPage.recordOnOpen(recording: false, unavailable: nil, scooterChosen: true)
+        XCTAssertTrue(can.ask)
+        XCTAssertNil(can.message)
+        // Refused: the reason now, no question.
+        let refused = ChargeHistoryPage.recordOnOpen(recording: false, unavailable: "Connect your scooter", scooterChosen: true)
+        XCTAssertFalse(refused.ask)
+        XCTAssertEqual(refused.message, "Connect your scooter")
+        // Already recording: nothing (the row flashes; its status line is the recording's).
+        let recording = ChargeHistoryPage.recordOnOpen(recording: true, unavailable: "anything", scooterChosen: true)
+        XCTAssertFalse(recording.ask)
+        XCTAssertNil(recording.message)
+        // No scooter: the row's own answer.
+        let none = ChargeHistoryPage.recordOnOpen(recording: false, unavailable: nil, scooterChosen: false)
+        XCTAssertFalse(none.ask)
+        XCTAssertEqual(none.message, L.chooseScooterFirst)
+    }
+}
