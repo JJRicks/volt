@@ -360,6 +360,10 @@ final class AppModel: ObservableObject {
                     MadeKeyPromptHost.retired(id, settings: settings)
                 }
                 AppBackupStorage.setPromoting(defaults: settings, id, role: nil)
+            } else {
+                // The saved key passed (a Find it nearby connection too, which skips onOwnerAccepted): a made key
+                // waiting for its owner check may have its popup now (#785 r1).
+                MadeKeyPromptHost.accepted(id, settings: settings)
             }
             store.record(id, peripheralID: candidate?.peripheralID, address: candidate?.hardwareAddress, advertisedPid: pid, serial: serial)
             // Find it nearby: the saved serial answered at the new address, which replaces the old (Views/Setup).

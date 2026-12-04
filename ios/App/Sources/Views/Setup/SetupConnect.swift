@@ -104,6 +104,7 @@ struct SetupConnectView: View {
             session.error = TextCatalog.string("ble_failed_new_key_elsewhere")
             return nil
         }
+        releaseMadeKeyless(s, model: model, session: session)
         if case .handled(let scooter) = toSaved(s, key: key, model: model, session: session, pendingKeySaved: pendingKeySaved) { return scooter }
         if let reused = reuseOrRelease(s, key: key, model: model, session: session) {
             session.scooterID = reused.id
@@ -138,8 +139,10 @@ struct SetupConnectView: View {
     static func toSaved(_ s: ScanSighting, key: String, model: AppModel, session: SetupSession, pendingKeySaved: Bool) -> SavedPick {
         guard savedElsewhere(s, model: model, session: session) else { return .notSaved }
         guard session.made else { return .handled(keyUpdate(s, key: key, model: model, session: session, pendingKeySaved: pendingKeySaved)) }
+        // Not while another key waits for it (#785 r1): the owner check would offer that one, not the made key.
         if let id = session.madeKeylessID, let p = model.store.scooter(id), model.keys.keyText(for: id) == key,
-           ScooterMatcher.match(s.candidate, among: [p]) != nil {
+           !model.keys.hasPending(for: id), ScooterMatcher.match(s.candidate, among: [p]) != nil {
+            release(model: model, session: session)
             session.scooterID = id
             model.connect(id, addPick: s.id, fresh: true)
             return .handled(p)
@@ -222,12 +225,36 @@ struct SetupConnectView: View {
     }
 
     /// This setup's made key is tied to another scooter than the pick (offered there; the reply may have been lost).
+    /// Both profiles that may hold this setup's made key count (#785 r1): the scooter it created, and the restored scooter
+    /// it gave the key to (madeKeylessID), which earlierMadeKey reuses the key for.
     static func tiedElsewhere(_ s: ScanSighting, model: AppModel, session: SetupSession) -> Bool {
-        guard session.made, let created = unaccepted(session.createdID, model: model) else { return false }
+        guard session.made, let key = session.key else { return false }
         let records = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(model.settings)))
-        let tie = NewOwnerKey.tie(records.get(NewOwnerKey.key(created.id.uuidString)))
         let address = s.address?.text ?? NewOwnerKey.peripheralAddress(s.id.uuidString)
-        return !tie.isEmpty && !FindNearby.sameAddress(tie, address)
+        let holders = [unaccepted(session.createdID, model: model)?.id, session.madeKeylessID].compactMap { $0 }
+        return holders.contains { id in
+            guard model.keys.keyText(for: id) == key else { return false }
+            let tie = NewOwnerKey.tie(records.get(NewOwnerKey.key(id.uuidString)))
+            return !tie.isEmpty && !FindNearby.sameAddress(tie, address)
+        }
+    }
+
+    /// The restored scooter this setup gave its made key to, when the pick is another scooter: a key never offered goes
+    /// back (the profile is keyless again, as before), so no two scooters get one made key; an offered one stays (the
+    /// scooter may hold it; tiedElsewhere refuses while it is tied).
+    static func releaseMadeKeyless(_ s: ScanSighting, model: AppModel, session: SetupSession) {
+        guard session.made, let id = session.madeKeylessID, let p = model.store.scooter(id),
+              ScooterMatcher.match(s.candidate, among: [p]) == nil, model.keys.keyText(for: id) == session.key,
+              !model.keys.hasPending(for: id) else { return }
+        let records = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(model.settings)))
+        let record = records.get(NewOwnerKey.key(id.uuidString))
+        guard NewOwnerKey.removable(offered: NewOwnerKey.offered(record), accepted: SetupAcceptance.accepted(id, settings: model.settings))
+        else { return }
+        if model.connection?.scooterID == id { model.dropConnection() }
+        try? model.keys.remove(for: id)
+        _ = try? records.write(NewOwnerKey.key(id.uuidString), nil)
+        MadeKeyPromptHost.accepted(id, settings: model.settings)
+        session.madeKeylessID = nil
     }
 
     /// A scooter another saved profile claims: setup gives it no new scooter entry (keyUpdate, or refused for a made

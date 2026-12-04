@@ -970,6 +970,86 @@ final class SetupScreensTests: XCTestCase {
         XCTAssertEqual(m.store.scooter(first.id)?.hardwareAddress, sighting.address?.text)
     }
 
+    // MARK: - #785 r1 follow-ups: the restored scooter's made key goes to one scooter only
+
+    /// F6: a made key given to restored scooter A, offered there (reply lost: tied to A), is refused for scooter B
+    /// after Continue reuses it.
+    func testARestoredScootersOfferedMadeKeyNeverGoesToAnotherScooter() throws {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let restored = restoredKeyless(m, at: sighting)
+        let session = SetupSession()
+        session.unownedTicked = true
+        session.makeKey()
+        let made = session.key!
+        m.makeTransport = { [sighting] _, scheduler in
+            let t = SetupTransport(scheduler: scheduler as! ManualScheduler, owner: made, peripheral: sighting.id, address: sighting.address)
+            t.dropOwnerCheckReply = true
+            return t
+        }
+        XCTAssertEqual(SetupConnectView.add(sighting, model: m, session: session)?.id, restored.id)
+        clock.advance(3_000)
+        XCTAssertEqual(records.get(NewOwnerKey.key(restored.id.uuidString)), sighting.address!.text, "tied to A")
+        session.scooterID = nil
+        XCTAssertEqual(SetupNewKeyView.earlierMadeKey(model: m, session: session), made)
+        XCTAssertTrue(SetupConnectView.tiedElsewhere(sightingB, model: m, session: session))
+        XCTAssertNil(SetupConnectView.add(sightingB, model: m, session: session))
+        XCTAssertEqual(session.error, TextCatalog.string("ble_failed_new_key_elsewhere"))
+        XCTAssertEqual(m.saved.count, 1)
+        XCTAssertEqual(m.keys.keyText(for: restored.id), made, "A keeps it")
+    }
+
+    /// F6: a made key given to restored scooter A but never offered goes back when B is picked: A is keyless again, and
+    /// only B's new entry holds the key.
+    func testARestoredScootersUnofferedMadeKeyMovesToTheNewPick() throws {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let restored = restoredKeyless(m, at: sighting)
+        let session = SetupSession()
+        session.unownedTicked = true
+        session.makeKey()
+        let made = session.key!
+        _ = setupTransport(m, owner: made)
+        XCTAssertEqual(SetupConnectView.add(sighting, model: m, session: session)?.id, restored.id)
+        XCTAssertEqual(records.get(NewOwnerKey.key(restored.id.uuidString)), NewOwnerKey.MADE, "not offered yet")
+        session.scooterID = nil
+        let b = try XCTUnwrap(SetupConnectView.add(sightingB, model: m, session: session))
+        XCTAssertNotEqual(b.id, restored.id)
+        XCTAssertNil(m.keys.keyText(for: restored.id), "A keyless again")
+        XCTAssertNil(records.get(NewOwnerKey.key(restored.id.uuidString)))
+        XCTAssertEqual(m.keys.keyText(for: b.id), made)
+        XCTAssertNil(session.madeKeylessID)
+    }
+
+    /// F4: the restored scooter's made key isn't retried while another key waits for it (the owner check would send
+    /// that one): refused with the saved-scooter words instead.
+    func testARestoredScootersMadeKeyIsntRetriedOverAWaitingKey() throws {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let restored = restoredKeyless(m, at: sighting)
+        let session = SetupSession()
+        session.unownedTicked = true
+        session.makeKey()
+        _ = setupTransport(m, owner: "860012345678") // refuses the made key
+        XCTAssertEqual(SetupConnectView.add(sighting, model: m, session: session)?.id, restored.id)
+        clock.advance(3_000)
+        try m.keys.savePending("860012345678", for: restored.id) // a typed key, its attempt left unfinished
+        session.scooterID = nil
+        XCTAssertNil(SetupConnectView.add(sighting, model: m, session: session))
+        XCTAssertEqual(session.error, SetupText.pickSaved)
+        XCTAssertEqual(m.keys.pendingKeyText(for: restored.id), "860012345678", "the waiting key stays")
+    }
+
+    /// F1: accepting a made key that waited (MadeKeyPromptHost.accepted) tells the popup host to check at once.
+    func testAMadeKeysAcceptanceTellsThePopupHost() {
+        let id = UUID()
+        MadeKeyPromptHost.newKey(id, settings: settings)
+        let told = expectation(forNotification: MadeKeyPromptHost.acceptedNotice, object: nil)
+        MadeKeyPromptHost.accepted(id, settings: settings)
+        wait(for: [told], timeout: 1)
+        XCTAssertFalse((settings.stringArray(forKey: MadeKeyPromptHost.awaitingKey) ?? []).contains(id.uuidString))
+    }
+
     /// Advance until the owner check passed (the session is opening: serial and status not read yet), then drop the link.
     private func dropAfterOwnerCheck(_ m: AppModel, _ clock: ManualScheduler, _ transport: () -> SetupTransport?) {
         for _ in 0..<5_000 where m.connection?.phase != .opening { clock.advance(1) }
