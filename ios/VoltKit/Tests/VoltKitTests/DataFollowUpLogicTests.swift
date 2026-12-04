@@ -74,4 +74,39 @@ final class DataFollowUpLogicTests: XCTestCase {
                        "kept from an earlier session: no age (never a time since the phone started)")
         XCTAssertEqual(StatsDiagnosticsExport.fields([metric("battery_percent", "80", updatedMs: 4_000)], nowMs: 9_000).map(\.ageMs), [5_000])
     }
+
+    // MARK: #779 r1 F04/F11: each kept reading's own time
+
+    func testKeptReadingsKeepTheirOwnTimes() throws {
+        let t = Telemetry()
+        t.accept(cmd: 0x70, dataWithStatus: [0, 1, 2, 3], elapsedMs: 5)
+        let kept = LastKnownReadings(telemetry: t, capturedWallMs: 1_800_000_000_000,
+                                     wallOf: { $0.key == "response_70" ? 1_799_999_990_000 : 0 })
+        let response = try XCTUnwrap(kept.entries.first { $0.key == "response_70" })
+        XCTAssertEqual(response.capturedWallMs, 1_799_999_990_000)
+        XCTAssertEqual(kept.times["response_70"], 1_799_999_990_000)
+        XCTAssertTrue(kept.entries.filter { $0.key != "response_70" }.allSatisfy { $0.capturedWallMs == nil }, "no shown time: none kept")
+        // Written before the field existed: decoded with no times (the snapshot's then); written now: round-trips.
+        let old = #"{"capturedWallMs":1800000000000,"entries":[{"key":"battery_percent","value":"41 %","number":41,"sourceCmd":114}]}"#
+        let decoded = try JSONDecoder().decode(LastKnownReadings.self, from: Data(old.utf8))
+        XCTAssertNil(decoded.entries[0].capturedWallMs)
+        XCTAssertEqual(decoded.times, [:])
+        XCTAssertEqual(try JSONDecoder().decode(LastKnownReadings.self, from: JSONEncoder().encode(kept)), kept)
+        // merged keeps each entry's own time.
+        let older = LastKnownReadings(capturedWallMs: 1_700_000_000_000, entries: [
+            .init(key: "battery_percent", value: "41 %", number: 41, sourceCmd: 0x72, capturedWallMs: 1_699_999_000_000)])
+        XCTAssertEqual(kept.merged(over: older).times["battery_percent"], 1_699_999_000_000)
+        // The history's latest snapshot: each reading by its own capture time.
+        var readings = OrderedMap<HistoryReading>()
+        readings.put("battery_percent", HistoryReading(key: "battery_percent", label: "Battery", group: "Battery", value: "58 %", unit: "%",
+                                                       number: 58, capturedWallMs: 1_764_699_000_000, live: true))
+        readings.put("voltage_v", HistoryReading(key: "voltage_v", label: "Voltage", group: "Battery", value: "50 V", unit: "V",
+                                                 number: 50, capturedWallMs: 0, live: true))
+        let seeded = try XCTUnwrap(LastKnownReadings(history: HistorySnapshot(readings: readings, features: OrderedMap(), capturedWallMs: 1_764_700_000_000)))
+        XCTAssertEqual(seeded.times, ["battery_percent": 1_764_699_000_000], "a reading with no time of its own: the snapshot's")
+        XCTAssertEqual(StatsDisplayReadings.make(metrics: seeded.telemetry().metrics.filter { $0.value != nil }, liveKeys: [], sessionNowMs: 0,
+                                                 wallNow: 1_764_700_000_000, lastSeenWallMs: 1_764_700_000_000, keptWallMs: 1_764_700_000_000,
+                                                 keptWallByKey: seeded.times).values.map(\.capturedWallMs).sorted(),
+                       [1_764_699_000_000, 1_764_700_000_000])
+    }
 }

@@ -64,6 +64,7 @@ final class AppModel: ObservableObject {
     /// Charge recording, Charge history and what the saved charges teach (ChargeRecordingController; AppModel+Charging).
     private(set) lazy var charges = makeCharges()
     private(set) lazy var chargeLive = ChargeLiveHub(model: self, defaults: settings) // Live charging (Charging/ChargeLiveHub.swift)
+    private(set) lazy var usableEnergy = UsableEnergyHub(model: self) // Usable ride energy (Charging/UsableEnergyHub.swift)
     private(set) lazy var notices: Notices = makeNotices() // notifications (Notifications/NoticeWiring.swift)
     private(set) lazy var restoration = RestorationHost(model: self) // Bluetooth state restoration (Connection/Restoration.swift)
     private var refreshTimer: Timer?
@@ -470,6 +471,8 @@ final class AppModel: ObservableObject {
 
     func use(_ c: ScooterConnection) {
         connection = c
+        // The charge recording's part in the charger in effect and in a charger choice (AppModel+Charging).
+        wireCharging(c)
         // The scooter list shows the connection's state.
         connectionWatch = c.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
@@ -597,6 +600,7 @@ final class AppModel: ObservableObject {
 
     /// Android's applyWorkPolicy(false) after a reason or the setting changed.
     func applyWorkPolicy() {
+        stopCheckForRecording()
         switch backgroundStop.reconsider(nowMs: policyClock.nowMs, reasons: workReasons, backgroundConnection: policyBackgroundConnection) {
         case .keep: cancelBackgroundStop()
         case .stop: pauseInBackground()

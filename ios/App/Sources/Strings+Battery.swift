@@ -81,6 +81,9 @@ extension L {
     static var chargerStock: String { TextCatalog.string("main_row_stock") }
     static var chargerHighSpeed: String { TextCatalog.string("main_row_high_speed") }
     static var chargerDetected: String { TextCatalog.string("main_row_detected") }
+    /// The Charger row while a recording the owner labelled records (MainActivity's chargerLine sub-lines).
+    static var chargerRecordingLabel: String { TextCatalog.string("main_row_recording_label") }
+    static var chargerStopRecording: String { TextCatalog.string("main_row_stop_recording") }
     static var chargerIntro: String { TextCatalog.string("main_charger_intro") }
     static var chargerNote: String { TextCatalog.string("main_charger_note") }
 

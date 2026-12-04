@@ -238,7 +238,20 @@ struct TestRow: View {
 /// only can change it (the simulation's charger is its scene's).
 struct ChargerRow: View {
     @ObservedObject var connection: ScooterConnection
+    @EnvironmentObject private var model: AppModel
     @State private var choosing = false
+
+    /// MainActivity's chargerLine: the family and its detail line. Locked only for a recording label the owner chose
+    /// (chargerChoosable); an automatic recording's detected label reads as detected; "Auto ·" only under a saved Auto.
+    static func shown(effective: ChargeSessionStore.Charger?, basis: ChargeEstimator.Basis, savedAuto: Bool,
+                      locked: Bool) -> (value: String, sub: String?) {
+        let family = effective == .highSpeed ? L.chargerHighSpeed : L.chargerStock
+        let detected = basis == .detected || basis == .recording && !locked
+        let value = effective == nil ? L.chargerAutomatic : detected && savedAuto ? L.chargerAutoFamily(family) : family
+        let sub: String? = basis == .recording && locked ? L.chargerRecordingLabel : detected ? L.chargerDetected
+            : locked ? L.chargerStopRecording : nil
+        return (value, sub)
+    }
 
     static func offered(_ c: ScooterConnection) -> Bool {
         guard let d = c.session?.descriptor else { return false }
@@ -247,24 +260,28 @@ struct ChargerRow: View {
 
     var body: some View {
         let chosen = connection.chosenCharger
-        let effective = chosen ?? connection.chargeEstimator?.charger(connection.nowMs)
-        let family = effective == .highSpeed ? L.chargerHighSpeed : L.chargerStock
-        let detected = chosen == nil && effective != nil
-        let value = effective == nil ? L.chargerAutomatic : detected ? L.chargerAutoFamily(family) : family
-        let editable = !connection.isSimulated && connection.scooterID != nil
+        let now = connection.nowMs
+        // The family estimates use (effectiveChargeCharger: a running recording's label first) and why.
+        let effective = connection.chargeEstimator?.charger(now) ?? chosen
+        let basis: ChargeEstimator.Basis = connection.chargeEstimator?.basis(now) ?? (chosen != nil ? .manual : .unknown)
+        let locked = !model.charges.chargerChoosable(profile: connection.scooterID?.uuidString)
+        let (value, sub) = Self.shown(effective: effective, basis: basis, savedAuto: chosen == nil, locked: locked)
+        let editable = !connection.isSimulated && connection.scooterID != nil && !locked
         Button { if editable { choosing = true } } label: {
             ScheduleRowLayout(symbol: "powerplug", title: L.chargerRow, muted: !editable) {
                 VStack(alignment: .trailing, spacing: 2) {
                     Text(value).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.muted)
-                    if detected { Text(L.chargerDetected).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted) }
+                    if let sub { Text(sub).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).multilineTextAlignment(.trailing) }
                 }
                 Image(systemName: "chevron.right").voltSymbol(13, weight: .semibold).foregroundStyle(VoltPalette.muted)
                     .accessibilityHidden(true)
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(L.labelValue(L.chargerRow, value))
+        .accessibilityLabel(L.labelValue(L.chargerRow, sub.map { value + ", " + $0 } ?? value))
         .sheet(isPresented: $choosing) { ChargerSheet(connection: connection) }
+        // A recording the owner labels starting while the choice is open: it can't save, so it closes.
+        .onChange(of: locked) { _, now in if now { choosing = false } }
     }
 }
 

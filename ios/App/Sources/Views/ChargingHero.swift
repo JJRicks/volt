@@ -291,15 +291,20 @@ struct ChargingHero: View {
     }
 
     /// The pair stays side by side at any text size (ChargingFit.PAIR_DP) unless a caption's longest word couldn't fit
-    /// a paired tile even at its least size (ChargingFit.TILE_LABEL_MIN_SCALE): then the pair stacks rather than break
-    /// a word (#760 r1 F02; never mid-word breaks).
+    /// a paired tile: then the pair stacks rather than break a word (#760 r1 F02; never mid-word breaks). The caption
+    /// never shrinks, so its words are measured at full size, and the time tile's beside its dots (#786 P3).
     private var captionsFitPaired: Bool {
         let inner = (width - VoltMetrics.chargeTileGap) / 2 - 2 * VoltMetrics.chargeTilePaddingHorizontal
         let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
         let size = UIFontMetrics(forTextStyle: .subheadline).scaledValue(for: VoltType.chargeTileLabel.size * VoltTextScale.factor(for: .subheadline),
                                                                          compatibleWith: traits)
-        let words = [ChargingText.chargingPowerCompact] + display.readings.map { $0.labels[2] }
-        return Self.wordsFit(words, width: inner, size: size * CGFloat(ChargingFit.TILE_LABEL_MIN_SCALE))
+        return Self.captionsFit(power: [ChargingText.chargingPowerCompact], time: display.readings.map { $0.labels[2] },
+                                inner: inner, dots: display.two, size: size)
+    }
+
+    /// Whether the power tile's and the time tile's captions fit paired tiles `inner` points wide without a word breaking.
+    static func captionsFit(power: [String], time: [String], inner: CGFloat, dots: Bool, size: CGFloat) -> Bool {
+        wordsFit(power, width: inner, size: size) && wordsFit(time, width: inner - TimeCaptionLayout.room(dots: dots), size: size)
     }
 
     /// Whether every word of these captions fits `width` points in Saira at `size`.
@@ -335,11 +340,8 @@ struct ChargingHero: View {
     /// The time tile's face: its name, the dots, the time and its state pill.
     private func timeFace(_ reading: ChargeTimeReading) -> some View {
         HeroTile {
-            HStack(alignment: .top, spacing: 6) {
-                Caption(full: reading.labels[0], short: reading.labels[1], compact: reading.labels[2])
-                Spacer(minLength: 0)
-                if display.two { Dots(count: 2, current: shown).padding(.top, 8) }
-            }
+            TimeCaptionRow(caption: Caption(full: reading.labels[0], short: reading.labels[1], compact: reading.labels[2]),
+                           dots: display.two, current: shown)
             HStack(alignment: .center, spacing: 8) {
                 // A time takes its narrow rung only where the full one doesn't fit; a state steps down the same way.
                 ViewThatFits(in: .horizontal) {
@@ -453,14 +455,38 @@ private struct Caption: View {
     private func line(_ s: String) -> some View { Text(s).lineLimit(1).fixedSize() }
 }
 
+/// The time tile's caption row's sizes, which both the row and captionsFit use, so the caption's measured room is the
+/// laid-out one.
+enum TimeCaptionLayout {
+    static let gap: CGFloat = 6, dotSize: CGFloat = 7, dotGap: CGFloat = 5
+    /// The row's width the caption can't have: the stack's gap on both sides of its collapsed spacer, and the dots
+    /// (#790 r1 P3); with one reading, the one gap before the spacer.
+    static func room(dots: Bool) -> CGFloat { dots ? 2 * gap + 2 * dotSize + dotGap : gap }
+}
+
+/// The time tile's name and, with two readings, its dots at the far end.
+struct TimeCaptionRow<C: View>: View {
+    let caption: C
+    let dots: Bool
+    let current: Int
+    var body: some View {
+        HStack(alignment: .top, spacing: TimeCaptionLayout.gap) {
+            caption
+            Spacer(minLength: 0)
+            if dots { Dots(count: 2, current: current).padding(.top, 8) }
+        }
+    }
+}
+
 /// The time tile's two dots: which reading is shown.
 private struct Dots: View {
     let count: Int
     let current: Int
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: TimeCaptionLayout.dotGap) {
             ForEach(0..<count, id: \.self) { i in
-                Circle().fill(i == current ? VoltPalette.text : VoltPalette.muted.opacity(0.5)).frame(width: 7, height: 7)
+                Circle().fill(i == current ? VoltPalette.text : VoltPalette.muted.opacity(0.5))
+                    .frame(width: TimeCaptionLayout.dotSize, height: TimeCaptionLayout.dotSize)
             }
         }
         .accessibilityHidden(true)
