@@ -1456,9 +1456,13 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         }
     }
 
+    /// How many times this scooter's readings history was cleared: Home's charts drop their points with it.
+    @Published private(set) var historyClears = 0
+
     /// Clear readings history (Android drops the scooter's display cache): the readings kept from before go, and with no
     /// link up so do the last session's, so Home shows none until the scooter reports again.
     func historyCleared() {
+        historyClears += 1
         keptTelemetry = nil
         keptWallMs = nil
         keptWallByKey = [:]

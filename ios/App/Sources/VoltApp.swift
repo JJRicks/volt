@@ -128,6 +128,8 @@ struct RootView: View {
             }
             .background(VoltPalette.background.ignoresSafeArea())
             .modifier(AppSettingsRoot())
+            // Email to Volt's prepared email, presented wherever Volt is (ChargeEmailHost).
+            .modifier(ChargeEmailHost())
             // Find it nearby counts only failed attempts within one stay on Home (Connection/AppModel+FindNearby.swift).
             .modifier(HomeStayWatch(path: router.path))
         ))

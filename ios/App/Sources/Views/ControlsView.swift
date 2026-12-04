@@ -191,7 +191,9 @@ extension ControlsView {
         let snapshot = controls.shown(units: UnitPreferences.unitsDefault)
         let rows = snapshot.sections.filter { $0.page == HubPages.lights }.flatMap(\.rows)
         let shown = Set(snapshot.sections.flatMap { s in s.rows.map(\.key) })
-        return cards(HubPages.lights, rows: rows, shown: shown).contains { card in
+        // The clock row too, as body passes it: where it is the Headlight row's only companion (a real scooter not yet
+        // identified), the page still draws the Headlight row (#807 focused round F03).
+        return cards(HubPages.lights, rows: rows, shown: shown, clock: snapshot.clock).contains { card in
             card.contains { if case .headlight = $0 { return true } else { return false } }
         }
     }

@@ -82,14 +82,16 @@ extension AppModel {
             if !editor.editing, widgetsState.modelTiles[profile] != tiles {
                 widgetsState.modelTiles[profile] = tiles
                 editor.config.setModelTiles(tiles)
-                if editor.config.adaptSettingTiles(tiles, ModelTiles.previousSettingTiles(homeDescriptor)) { editor.config.save() }
+                if editor.config.adaptSettingTiles(tiles, ModelTiles.previousSettingTiles(homeDescriptor)) {
+                    DashboardRestoreUndo.saveMovingAlong(editor.config)
+                }
             }
             return editor
         }
         let store: DashboardStore = c.isSimulated ? widgetsState.simulationStore : UserDefaultsDashboardStore(settings)
         let config = DashboardConfig(store: store, profileId: profile, expanded: false, modelTiles: tiles)
         // A model learned since the defaults were made: Setting tiles still on the release pair become the model's own.
-        if config.adaptSettingTiles(tiles, ModelTiles.previousSettingTiles(homeDescriptor)) { config.save() }
+        if config.adaptSettingTiles(tiles, ModelTiles.previousSettingTiles(homeDescriptor)) { DashboardRestoreUndo.saveMovingAlong(config) }
         // Editing stays on across launches as Android's dashboard_editing (app_settings, this device only) keeps it.
         let key = PrefsRegistry.App.dashboardEditing.name
         let state = widgetsState

@@ -39,6 +39,8 @@ final class UsableEnergyHub {
     }
 
     private func nowMono() -> Int64 { monoSource?() ?? SessionClock.continuousMs() }
+    /// The monotonic clock the cache keeps its 10 s by (the capacity card's own 10 s between asks reads it too).
+    func nowMs() -> Int64 { nowMono() }
     private func nowWall() -> Int64 { model?.rides.wallClock() ?? RideController.wallMs() }
     /// Both counts only grow, so their sum changes whenever either does.
     private var generation: Int { (model?.rides.rangeGeneration ?? 0) &+ epoch }

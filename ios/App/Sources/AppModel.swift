@@ -63,6 +63,8 @@ final class AppModel: ObservableObject {
     /// Scheduled charging and Charge done by (the Battery & charging page): one controller, a record per scooter.
     private(set) lazy var chargeSchedule = ChargeScheduleHub(model: self, defaults: settings)
     private(set) lazy var estimateTips = EstimateTips(model: self) // Home's estimate tips (Charging/EstimateTips.swift)
+    /// Email to Volt's mailbox (Views/Battery/ChargeEmailViews.swift): the prepared email waits for the app's root.
+    let chargeEmails = ChargeEmailPost()
     private(set) lazy var chargeAlerts = ChargeAlertHub(model: self, defaults: settings) // battery alerts (Views/Battery/ChargeAlertHub.swift)
     private(set) lazy var keepOn = KeepOnHub(model: self, defaults: settings) // keep on while charging (Views/Battery/KeepOnHub.swift)
     /// Charge recording, Charge history and what the saved charges teach (ChargeRecordingController; AppModel+Charging).
