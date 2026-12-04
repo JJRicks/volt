@@ -276,7 +276,10 @@ final class AppModel: ObservableObject {
         c.onOpened = { [weak c] serial, candidate, pid in
             SetupAcceptance.record(id, settings: settings)
             // The owner check passed: a new key from Add becomes the saved one.
+            let promoting = keys.pendingKeyText(for: id)
             keys.promotePending(for: id)
+            // An account number's key gets its route word now that it's the saved key (AccountKeyOffers.pendingRoute).
+            if let promoting { AccountKeyOffers.promoted(defaults: settings, id, key: promoting) }
             // A profile restored as a shared user's is its owner's from here (Replace everything then guards its key).
             AppBackupStorage.ownerKeyAccepted(defaults: settings, id)
             store.record(id, peripheralID: candidate?.peripheralID, address: candidate?.hardwareAddress, advertisedPid: pid, serial: serial)

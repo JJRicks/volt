@@ -220,6 +220,26 @@ extension AccountNumberKeyTests {
     }
 }
 
+extension AccountNumberKeyTests {
+    /// #773 r3 (6): a pending account key's route word is saved only when that very key is promoted; the entry holds a
+    /// fingerprint, never the key.
+    func testPendingRouteWaitsForPromotion() {
+        let suite = "volt-pending-route-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { UserDefaults().removePersistentDomain(forName: suite) }
+        let id = UUID(), key = AccountNumberKey.key("12345678").key!
+        AccountKeyOffers.pendingRoute(defaults: defaults, id, key: key, route: KeyRoute.ACCOUNT_ID)
+        XCTAssertNil(AppBackupStorage.keyRoute(defaults: defaults, id))
+        XCTAssertFalse("\(defaults.dictionaryRepresentation())".contains(key), "no key text stored")
+        AccountKeyOffers.promoted(defaults: defaults, id, key: "860012345678")
+        XCTAssertNil(AppBackupStorage.keyRoute(defaults: defaults, id), "another key was promoted")
+        AccountKeyOffers.pendingRoute(defaults: defaults, id, key: key, route: KeyRoute.ACCOUNT_ID)
+        AccountKeyOffers.promoted(defaults: defaults, id, key: key)
+        XCTAssertEqual(AppBackupStorage.keyRoute(defaults: defaults, id), KeyRoute.ACCOUNT_ID)
+        XCTAssertNil((defaults.dictionary(forKey: AccountKeyOffers.PENDING_ROUTES) as? [String: String])?[id.uuidString])
+    }
+}
+
 /// A small seeded generator for synthetic numbers (SplitMix64).
 private struct SplitMix {
     var state: UInt64

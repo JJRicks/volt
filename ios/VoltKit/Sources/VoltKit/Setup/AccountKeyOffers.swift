@@ -27,6 +27,28 @@ public enum AccountKeyOffers {
         private func all() -> [String: String] { (defaults.dictionary(forKey: AccountKeyOffers.STORE) as? [String: String]) ?? [:] }
     }
 
+    /// #773 r3 (6): an account key waiting for its owner check (a pending key) gets its route word only once it is the
+    /// saved key, so a refused one never labels the earlier key. The entry holds the word and the key's fingerprint
+    /// (KeyBackups'), never the key.
+    public static let PENDING_ROUTES = "setup_pending_key_routes"
+
+    public static func pendingRoute(defaults: UserDefaults, _ id: UUID, key: String, route: String) {
+        var all = (defaults.dictionary(forKey: PENDING_ROUTES) as? [String: String]) ?? [:]
+        all[id.uuidString] = route + " " + KeyBackups.fingerprint(id.uuidString, key)
+        defaults.set(all, forKey: PENDING_ROUTES)
+    }
+
+    /// The pending key `key` became the saved one: its route word is saved if it was recorded for this very key. The
+    /// entry goes either way.
+    public static func promoted(defaults: UserDefaults, _ id: UUID, key: String) {
+        var all = (defaults.dictionary(forKey: PENDING_ROUTES) as? [String: String]) ?? [:]
+        guard let entry = all.removeValue(forKey: id.uuidString) else { return }
+        defaults.set(all, forKey: PENDING_ROUTES)
+        let parts = entry.split(separator: " ", maxSplits: 1).map(String.init)
+        guard parts.count == 2, parts[1] == KeyBackups.fingerprint(id.uuidString, key) else { return }
+        AppBackupStorage.keyRouteSaved(defaults: defaults, id, route: parts[0])
+    }
+
     /// Whether setup may release (delete) its unaccepted scooter holding an account key with this record: never offered,
     /// or untied (every scooter it was offered to refused it). Never while it is tied: that scooter may hold it.
     public static func releasable(_ record: String?) -> Bool { NewOwnerKey.tie(record).isEmpty }

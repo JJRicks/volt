@@ -76,7 +76,14 @@ struct SetupConnectView: View {
             pendingAtRisk = (s, pending)
             return
         }
-        guard SetupConnectView.add(s, model: model, session: session) != nil else { return }
+        guard SetupConnectView.add(s, model: model, session: session) != nil else {
+            // #773 r3 (11): a key update found a key waiting only once this setup's own scooter was set aside (it was
+            // left out of the check above): the same confirmation, not a silent stop.
+            if session.error == nil, let key = session.key, !session.made, let pending = model.pendingKeyAtRisk(s, keyText: key) {
+                pendingAtRisk = (s, pending)
+            }
+            return
+        }
         hub.stopScan()
     }
 
@@ -126,6 +133,12 @@ struct SetupConnectView: View {
             model.connect(reused.id, addPick: s.id, fresh: true)
             return reused
         }
+        // #773 r3 (1, 12): this setup's own scooter was set aside but kept (a key it went to may be on the scooter) and is
+        // the one picked: it is a saved scooter now, decided as one above (the account pick, keyUpdate), never adopted
+        // again as this setup's own, so no later pick can release it. createdID is nil by now, so this runs once.
+        if session.createdID == nil, savedElsewhere(s, model: model, session: session) {
+            return add(s, model: model, session: session, pendingKeySaved: pendingKeySaved)
+        }
         let id = UUID()
         // A made key's record, or an account key's (AccountKeyOffers), before the scooter exists: the connection ties it
         // to the scooter before the owner check, so a retry knows whether that scooter may hold it.
@@ -141,6 +154,14 @@ struct SetupConnectView: View {
             if recorded { _ = try? records.write(NewOwnerKey.key(id.uuidString), nil) }
             session.error = L.saveFailed
             return nil
+        }
+        // model.add matched a saved scooter after all: it took the key the pending way. It isn't this setup's own, and
+        // the record written for the unused ID goes.
+        if scooter.id != id {
+            if recorded { _ = try? records.write(NewOwnerKey.key(id.uuidString), nil) }
+            session.scooterID = scooter.id
+            model.connect(scooter.id, addPick: s.id, fresh: true)
+            return scooter
         }
         // How the key reached Volt (KeyRoute), for backups: only the account number route saves one on the iPhone so far.
         if session.fromAccount { AppBackupStorage.keyRouteSaved(defaults: model.settings, scooter.id, route: KeyRoute.ACCOUNT_ID) }
@@ -290,7 +311,8 @@ struct SetupConnectView: View {
     /// This setup's account key would go to a scooter other than the one it is tied to: the same key re-picked for
     /// another scooter (reuse would point the profile there) while the first may hold it.
     static func accountTiedElsewhere(_ s: ScanSighting, key: String, model: AppModel, session: SetupSession) -> Bool {
-        guard session.fromAccount, let created = unaccepted(session.createdID, model: model),
+        // Any route (#773 r3, 13): the official app's QR code carries the same account key.
+        guard let created = unaccepted(session.createdID, model: model),
               model.keys.keyText(for: created.id) == OwnerKeyText.normalize(key) else { return false }
         let tie = NewOwnerKey.tie(AccountKeyOffers.Records(model.settings).get(NewOwnerKey.key(created.id.uuidString)))
         let address = s.address?.text ?? NewOwnerKey.peripheralAddress(s.id.uuidString)
@@ -421,6 +443,8 @@ struct SetupConnectAttempt: View {
     /// The stop's words: a refused made key says the scooter has an owner; a refused key from an account number says
     /// nothing changed on the scooter and to check the number; anything else as the connection says it.
     static func stoppedText(_ why: String, made: Bool, fromAccount: Bool) -> String {
+        // A refused pending key on the account route: the earlier key never passed either (#773 r3, 9).
+        if fromAccount && why == L.keptPreviousKey { return SetupText.accountRefused }
         guard why == L.failure(.ownerRejected(1)) else { return why }
         if made { return SetupText.newRefused }
         return fromAccount ? SetupText.accountRefused : why

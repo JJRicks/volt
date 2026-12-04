@@ -203,19 +203,39 @@ enum AccountKeyPick {
 
     struct Refusal: Error, Equatable { let text: String }
 
+    /// The picked scooter is one Volt has this key for: its identifier, address and model ID as picked (#773 r3, 3: a
+    /// scooter seen under a new identifier is sought there), and a waiting key the owner confirmed saving goes (8).
+    static func samePicked(_ s: ScanSighting, _ saved: SavedScooter, model: AppModel, pendingKeySaved: Bool) {
+        model.store.record(saved.id, peripheralID: s.id, address: s.address, advertisedPid: s.advertisedPid)
+        if pendingKeySaved { model.keys.discardPending(for: saved.id) }
+    }
+
+    /// The route word, once the account's key is the scooter's saved key (#773 r3, 6): saved now, or when the pending
+    /// key is promoted (AccountKeyOffers.pendingRoute), never while it waits, which would label the earlier key.
+    static func route(_ id: UUID, key: String, model: AppModel) {
+        let k = OwnerKeyText.normalize(key)
+        if model.keys.keyText(for: id) == k {
+            AppBackupStorage.keyRouteSaved(defaults: model.settings, id, route: KeyRoute.ACCOUNT_ID)
+        } else if let k, model.keys.pendingKeyText(for: id) == k {
+            AccountKeyOffers.pendingRoute(defaults: model.settings, id, key: k, route: KeyRoute.ACCOUNT_ID)
+        }
+    }
+
     /// Add a scooter's save with the key (AppModel.add, its pending rule for a saved scooter), then the route word. The
     /// same key Volt has is no change; a different accepted key is refused, nothing saved.
     static func add(_ s: ScanSighting, key: String, name: String, model: AppModel, excluding: UUID? = nil) -> Result<SavedScooter, Refusal> {
         if let why = model.scooterChangeUnavailable() { return .failure(Refusal(text: why)) }
         let pick = of(s, key: key, model: model, excluding: excluding)
         switch pick {
-        case .same(let saved)?: return .success(saved)
+        case .same(let saved)?:
+            samePicked(s, saved, model: model, pendingKeySaved: false)
+            return .success(saved)
         case .different(let saved)?: return .failure(Refusal(text: SetupText.accountOtherKey(model.displayName(saved))))
         case .unfinished?, nil: break
         }
         do {
             let scooter = try model.add(s, keyText: key, name: name)
-            AppBackupStorage.keyRouteSaved(defaults: model.settings, scooter.id, route: KeyRoute.ACCOUNT_ID)
+            route(scooter.id, key: key, model: model)
             return .success(scooter)
         } catch AppModel.AddError.changeUnavailable(let why) {
             return .failure(Refusal(text: why))
@@ -239,6 +259,7 @@ extension SetupConnectView {
         switch pick {
         case .same(let saved):
             release(model: model, session: session)
+            AccountKeyPick.samePicked(s, saved, model: model, pendingKeySaved: pendingKeySaved)
             session.notice = SetupText.accountAlready(model.displayName(saved))
             session.scooterID = saved.id
             model.connect(saved.id, addPick: s.id, fresh: true)
@@ -248,7 +269,7 @@ extension SetupConnectView {
             return nil
         case .unfinished:
             guard let scooter = keyUpdate(s, key: key, model: model, session: session, pendingKeySaved: pendingKeySaved) else { return nil }
-            AppBackupStorage.keyRouteSaved(defaults: model.settings, scooter.id, route: KeyRoute.ACCOUNT_ID)
+            AccountKeyPick.route(scooter.id, key: key, model: model)
             return scooter
         }
     }
