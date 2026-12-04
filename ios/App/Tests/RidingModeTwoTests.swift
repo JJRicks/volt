@@ -127,6 +127,15 @@ final class RidingModeTwoTests: XCTestCase {
         XCTAssertEqual(app.connection?.phase, .ready)
     }
 
+    /// Waits for the ride library's first open, which runs on the rides queue and lands on the main thread: a start
+    /// before it says noStorage. settle() was too short on GitHub's slower runner (#807's app job, Dec 4), as it was
+    /// for RidingScreenTests (#753). Real time only bounds a hang; nothing here is timed.
+    private func awaitLibrary() {
+        let deadline = Date().addingTimeInterval(30)
+        while !app.rides.storageReady && Date() < deadline { app.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertTrue(app.rides.storageReady, "the ride library opened")
+    }
+
     private func open(wall: Int64 = 1_783_000_000_000, zone: TimeZone = TimeZone(identifier: "America/Boise")!) -> RidingModel {
         let m = RidingModel(app: app, clock: clock, settings: settings, phone: owner, wall: { [unowned self] in wall + self.clock.nowMs },
                             zone: { zone })
@@ -366,6 +375,7 @@ final class RidingModeTwoTests: XCTestCase {
         let m = open()
         standStill(m)
         XCTAssertEqual(center.prompts, 0)
+        awaitLibrary()
         m.recordTap(); settle()
         XCTAssertTrue(app.rides.recording)
         XCTAssertEqual(center.prompts, 1, "iOS's prompt, from the tap")
@@ -790,6 +800,7 @@ final class RidingModeTwoTests: XCTestCase {
         host.makeControls = { nil }
         host.keepAwakeForRecording(app, active: true)
         XCTAssertFalse(phone.idle, "nothing recording")
+        awaitLibrary()
         XCTAssertEqual(app.rides.start(), .started)
         settle()
         host.keepAwakeForRecording(app, active: true)
@@ -819,6 +830,7 @@ final class RidingModeTwoTests: XCTestCase {
         host.watch(app)
         host.keepAwakeForRecording(app, active: true)
         XCTAssertFalse(phone.idle, "nothing recording")
+        awaitLibrary()
         XCTAssertEqual(app.rides.start(), .started)
         XCTAssertTrue(phone.idle, "the recording's start, at once")
         settings.set(false, forKey: KeepScreenOn.SETTING_KEY)
