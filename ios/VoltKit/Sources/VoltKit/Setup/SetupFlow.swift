@@ -70,23 +70,21 @@ public enum SetupFlow {
         case clear
     }
 
-    public static func edit(from old: String, to new: String) -> Edit {
-        let a = JavaChars.units(old), b = JavaChars.units(new)
+    /// One edit as the text field reports it: `old` with the UTF-16 units at `offset..<offset + length` replaced by
+    /// `replacement`. The field's own range, not a comparison of the texts before and after (#823 r1 F03): selecting all
+    /// and pasting the same text less one character is a paste, never a Backspace.
+    public static func edit(_ old: String, offset: Int, length: Int, replacement: String) -> Edit {
+        let a = JavaChars.units(old), r = JavaChars.units(replacement)
+        guard offset >= 0, length >= 0, offset + length <= a.count else { return .take }
         let wasTyping = OwnerIdentityParser.identityStep(old).typing
-        if b.count == a.count + 1, let c = inserted(a, b) {
-            guard wasTyping, !OwnerIdentityParser.identityStep(new).typing else { return .take }
-            let separator = JavaChars.isSpace(c) || c == 0x3A || c == 0x2D
+        if length == 0 && r.count == 1 {
+            let new = Array(a[..<offset]) + r + Array(a[offset...])
+            guard wasTyping, !OwnerIdentityParser.identityStep(String(decoding: new, as: UTF16.self)).typing else { return .take }
+            let c = r[0], separator = JavaChars.isSpace(c) || c == 0x3A || c == 0x2D
             return .refuse(hexOnly: !(JavaChars.isHex(c) || separator))
         }
-        if !wasTyping, a.count == b.count + 1, inserted(b, a) != nil { return .clear }
+        if !wasTyping && length == 1 && r.isEmpty { return .clear }
         return .take
-    }
-
-    /// The one unit `longer` has that `shorter` lacks, when `longer` is `shorter` with one unit put in; else nil.
-    private static func inserted(_ shorter: [UInt16], _ longer: [UInt16]) -> UInt16? {
-        var i = 0
-        while i < shorter.count && shorter[i] == longer[i] { i += 1 }
-        return shorter[i...] == longer[(i + 1)...] ? longer[i] : nil
     }
 
     /// A QR code's text, read by the camera: it goes into the identity step exactly as typed or pasted text does,

@@ -91,6 +91,12 @@ final class ReachTransport: ConnectionTransport {
         silent?.session = mode == .silentOwnerCheck ? session : nil
     }
 
+    /// didConnect now, on whatever attempt is pending (CoreBluetooth's connect finally answering).
+    func linkNow() {
+        mtu = 185
+        events?.transportLinked()
+    }
+
     /// The scooter goes away from a working link (switched off): the link drops with no error.
     func drop() {
         generation += 1
@@ -326,6 +332,46 @@ final class FindNearbyHomeTests: XCTestCase {
         XCTAssertFalse(reasons.contains(.NATIVE_DISCONNECT), "the drop the deadline caused isn't another event: \(reasons)")
         XCTAssertEqual(model.findTimeouts.count(id), timeouts, "each attempt counted once")
         XCTAssertTrue(model.findTimeouts.stuckOnHome(id))
+    }
+
+    /// #809 r2: a link that comes up during the retry delay is still up when the next window opens, so its drop
+    /// before ready is no failed attempt (Android's mtuRequested stays set for that link).
+    func testALinkThatCameUpDuringTheRetryDelayIsRemembered() {
+        mode = .pending
+        model.homeShown(true)
+        model.connect(scooter.id)
+        settle(18_200)
+        XCTAssertEqual(model.findTimeouts.count(id), 1, "the first window timed out")
+        transport.linkNow() // inside the 1 s retry delay
+        settle(1_000)
+        transport.drop()
+        settle(300)
+        XCTAssertEqual(model.findTimeouts.count(id), 1, "the drop of a link that came up isn't a failed attempt")
+    }
+
+    /// #809 r2: a window that times out over a link that came up records that attempt once; the link's later drop is
+    /// not a second failure (the report would otherwise be due after a single link).
+    func testATimeoutThenTheLinksDropIsOneFailure() {
+        mode = .pending
+        model.connect(scooter.id)
+        settle(17_000)
+        transport.linkNow()
+        settle(1_500)
+        let before = model.connectJournal.records(id).map(\.reason)
+        XCTAssertEqual(before.filter { $0 == .CONNECT_TIMEOUT }.count, 1, "\(before)")
+        transport.drop()
+        settle(300)
+        let after = model.connectJournal.records(id)
+        XCTAssertEqual(ConnectionReport.failedAttempts(after), 1, "\(after.map(\.reason))")
+    }
+
+    /// #809 r2: discovery failures carry CoreBluetooth's code into the event (status_code).
+    func testDiscoveryFailuresKeepTheirCode() {
+        XCTAssertEqual(BluetoothTransport.lossReason(.serviceMissing(3), wasReady: false), .SERVICE_DISCOVERY_FAILED)
+        XCTAssertEqual(BluetoothTransport.lossCode(.serviceMissing(3)), 3)
+        XCTAssertEqual(BluetoothTransport.lossCode(.serviceMissing(-1)), -1, "no error: no code")
+        XCTAssertEqual(BluetoothTransport.lossCode(.notificationsFailed(14)), 14)
+        XCTAssertEqual(BluetoothTransport.lossCode(nil), -1)
     }
 
     /// #809 r1 F01: the card's recording rule is BleController's flag: a charge recording hides it too.

@@ -400,7 +400,53 @@ final class WidgetsHomeTests: XCTestCase {
         XCTAssertEqual(WidgetReadings.cardLabel("driving_mode"), L.driveMode)
     }
 
+    /// drawChart's caption: the reading and window; the window alone under a title that is the reading's own name; the
+    /// scooter's range in its own words; the simulation's sample line.
+    func testChartCaptions() {
+        let chart = DashboardConfig.Widget(id: "c", type: "live")
+        chart.metric = "power_w"
+        chart.windowMs = 30 * 60_000
+        let rungs = WidgetChartWidget.caption(chart, key: "power_w", simulating: false)
+        XCTAssertEqual(rungs.first, VoltDashboard.cardLabel("power_w") + " · 30 minutes")
+        chart.title = "Battery power"
+        XCTAssertTrue(WidgetChartWidget.caption(chart, key: "power_w", simulating: false).contains("30 minutes"), "named: the window alone")
+        chart.metric = "remaining_range_km"
+        XCTAssertEqual(WidgetChartWidget.caption(chart, key: "remaining_range_km", simulating: false).first,
+                       TextCatalog.string("dashboard_range_reported") + " · 30 minutes")
+        let sample = WidgetChartWidget.caption(chart, key: "power_w", simulating: true)
+        XCTAssertEqual(sample.dropLast().last, "Sample · 30 minutes")
+        // #819 r1 F02: the window alone is the last word rung (the reading's icon follows it in WidgetLabel).
+        XCTAssertEqual(sample.last, "30 minutes")
+        chart.title = ""
+        XCTAssertEqual(WidgetChartWidget.caption(chart, key: "power_w", simulating: false).last, "30 minutes")
+        XCTAssertEqual(WidgetChartWidget.englishLabel("power_w"), "Battery power")
+        // #819 r1 F06: Reported health's detail stacks under 220 pt times the text scale (layoutHealth).
+        XCTAssertTrue(WidgetHealthTop.stacks(width: 175, textScale: 1))
+        XCTAssertFalse(WidgetHealthTop.stacks(width: 361, textScale: 1))
+        XCTAssertTrue(WidgetHealthTop.stacks(width: 300, textScale: 1.5))
+        XCTAssertFalse(WidgetHealthTop.stacks(width: 230, textScale: 0.8), "a smaller text scale never narrows the rule")
+        // #819 r1 F01: the charts' heights leave the plot room (PlotFrame's 40 pt top and 35 pt bottom).
+        for type in ["live", "history", "health"] {
+            XCTAssertTrue(DataChartCanvas.PlotFrame(size: CGSize(width: 175, height: WidgetChartWidget.chartHeight(type))).valid, type)
+        }
+    }
+
     /// #813 r1 F11: a Lock tile reads the lock bar, never a control row; F07: each colour draws differently.
+    /// #819 r1 F05: clearing this scooter's history tells its connection, whose charts drop their points.
+    func testClearingHistoryReachesTheCharts() throws {
+        let scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382")
+        model.store.put(scooter)
+        model.showIdle(scooter.id)
+        let c = try XCTUnwrap(model.connection)
+        XCTAssertEqual(c.historyClears, 0)
+        model.clearHistory(UUID().uuidString) {}
+        XCTAssertEqual(c.historyClears, 0, "another scooter's history")
+        model.clearHistory(scooter.id.uuidString) {}
+        XCTAssertEqual(c.historyClears, 1)
+        model.clearHistory(nil) {}
+        XCTAssertEqual(c.historyClears, 2, "every scooter's")
+    }
+
     func testLockTileAndColours() {
         let c = model.startSimulation(charge: SimulationScene.Charge(startPercent: 78, limit: 100))
         clock.advance(3_000)

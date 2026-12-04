@@ -25,6 +25,8 @@ struct ChargingHero: View {
     var screen: CGSize = .zero
     /// The view is on screen while charging: the picture's pulses and the glow's breathing run.
     var animates: Bool = false
+    /// Home's own charging view (not its measuring copy): the track's mark can be dragged (ChargeBarTrack).
+    var interactive = false
     /// Plug in's moment (PlugIn.Look): each part's opacity and movement while the change between parked and charging
     /// plays; at rest, everything in place.
     var look = PlugIn.Look.rest
@@ -155,10 +157,13 @@ struct ChargingHero: View {
     /// The view at its natural height (the percentage at full size, the readings' gap closed): Home's least top area.
     private var natural: some View {
         VStack(spacing: 0) {
-            pill
+            // Widgets' takeover (ChargeTransition.WidgetsParts): the pill and the readings rise in on their shares.
+            pill.opacity(look.line).offset(y: look.lineOffset)
             Color.clear.frame(height: CGFloat(ChargingFit.LINE_GAP_DP + PercentFont.height(percentFull)) + Self.under
                               + CGFloat(ChargingFit.READINGS_GAP_MIN_DP))
-            tiles
+            tiles.opacity(look.rows).offset(y: look.rowsOffset)
+            // Widgets: Keep the scooter on's line and the estimate tip under the readings (Clean's measuring copy has none).
+            if let below { below(look.rows > 0).opacity(look.rows).offset(y: look.rowsOffset) }
         }
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -223,7 +228,14 @@ struct ChargingHero: View {
                     .frame(width: width)
                     .offset(y: s.percentTop)
             }
-            if plan.track {
+            if plan.track && interactive {
+                // The draggable mark's track (ChargeBarViews): its band centred on the track's line; it comes in with the
+                // floor glow (ChargeTransition's glowIn).
+                ChargeBarTrack(level: display.level, limit: display.limit, dark: dark)
+                    .frame(width: width, height: ChargeBarTrack.band)
+                    .offset(y: s.trackFoot - Self.track / 2 - Self.tick - ChargeBarTrack.floor)
+                    .opacity(look.glow)
+            } else if plan.track {
                 // Clean's track comes in with the floor glow (ChargeTransition's glowIn).
                 CleanChargeTrack(level: display.level, limit: display.limit, dark: dark)
                     .frame(width: width, height: Self.track + 2 * Self.tick)

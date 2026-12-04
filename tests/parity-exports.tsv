@@ -16,6 +16,7 @@ connection	ParityExportConnection.connection
 controls	ParityExportControls.controls
 controls-ui	ParityExportControlsUi.build
 dashboard	ParityExportDashboard.build
+dashboard-transfer	ParityExportDashboardTransfer.build
 data-tabs	ParityExportDataTabs.build
 diagnostics	ParityExportDiagnostics.build
 frames	ParityExport.frames
@@ -40,5 +41,6 @@ route-map	ParityExportRouteMap.build
 security	ParityExportSecurity.build
 settings	ParityExportSettings.build
 setup	ParityExportSetup.build
+test-journal	ParityExportTestJournal.build
 text	ParityExportText.build
 units	ParityExportUnits.units

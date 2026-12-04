@@ -67,7 +67,12 @@ private struct BatteryContent: View {
                 ChargingCard(limit: [], rest: [], connection: nil, scheduleShown: BatteryContent.scheduleShown(hub, nil),
                              alerts: model.chargeAlerts, keepOn: model.keepOn) { scheduleRows }
                 BatteryHistory(model: model)
-                groupCard { RangeEstimateRow(); BatteryLinkCardTail(links: BatteryLinks.shown(modes: false, estimates: false)) }
+                groupCard {
+                    RangeEstimateRow()
+                    Rectangle().fill(VoltPalette.outline).frame(height: 1)
+                    UsableEnergyRow()
+                    BatteryLinkCardTail(links: BatteryLinks.shown(modes: false, estimates: false))
+                }
             }
         }
         // Android's Battery & charging rows have no icon tiles (ControlsPages.iconTiles); sheets opened here keep theirs.
@@ -242,9 +247,12 @@ private struct PanelSections<Schedule: View>: View {
         // The Layout Plan's HISTORY card stands alone between the CHARGING rows and the rest.
         BatteryHistory(model: model)
         // ControlsPages' card under HISTORY: Range estimate, always shown (MainActivity.offered), opening the Range source
-        // sheet; then the sub-pages' links.
+        // sheet; Usable ride energy; then the sub-pages' links.
         groupCard {
             RangeEstimateRow()
+            // Usable ride energy (ControlsPages.USABLE_ENERGY), after Range estimate: it opens Estimates & charger.
+            Rectangle().fill(VoltPalette.outline).frame(height: 1)
+            UsableEnergyRow()
             BatteryLinkCardTail(links: BatteryLinks.shown(modes: !modes.isEmpty,
                                                           estimates: ChargerRow.offered(connection) || hub.testOffered))
         }

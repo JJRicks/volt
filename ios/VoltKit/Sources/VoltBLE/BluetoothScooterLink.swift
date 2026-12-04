@@ -36,7 +36,7 @@ public final class BluetoothScooterLink: NSObject, ScooterLink {
         case bluetoothOff, bluetoothUnauthorized, bluetoothUnsupported
         /// The connect failed (didFailToConnect), the link dropped (didDisconnect with an error), notifications
         /// failed: each with CoreBluetooth's error code (CBError or CBATTError), -1 without one.
-        case connectFailed(Int), disconnected(Int), serviceMissing, notificationsFailed(Int), writeRefused
+        case connectFailed(Int), disconnected(Int), serviceMissing(Int), notificationsFailed(Int), writeRefused
 
         /// The error's code, for the connection log's status_code (Android's GATT status).
         public static func code(_ error: Error?) -> Int { error.map { ($0 as NSError).code } ?? -1 }
@@ -124,14 +124,18 @@ public final class BluetoothScooterLink: NSObject, ScooterLink {
         switch step {
         case .connect: central.connect(target, options: nil)
         case .discoverServices:
+            mtu = target.maximumWriteValueLength(for: .withoutResponse) + 3
             onConnected?()
             target.discoverServices([ScooterGATT.service])
         case .discoverCharacteristics:
+            mtu = target.maximumWriteValueLength(for: .withoutResponse) + 3
             onConnected?()
             if let service { target.discoverCharacteristics([ScooterGATT.command, ScooterGATT.status], for: service) }
         case .subscribe, .ready:
             command = cmd
             statusCharacteristic = status
+            // A restored link still connected has its MTU already (#809 r2: a restored subscribed link had none).
+            mtu = target.maximumWriteValueLength(for: .withoutResponse) + 3
             onConnected?()
             if step == .ready {
                 queue.async { [weak self] in self?.onReady?() }
@@ -249,7 +253,7 @@ extension BluetoothScooterLink: CBPeripheralDelegate {
     public func peripheral(_ p: CBPeripheral, didDiscoverServices error: Error?) {
         guard p == peripheral else { return } // a restored peripheral the app hasn't taken back
         guard let service = p.services?.first(where: { $0.uuid == ScooterGATT.service }) else {
-            onLost?(.serviceMissing); close(); return
+            onLost?(.serviceMissing(LinkError.code(error))); close(); return
         }
         p.discoverCharacteristics([ScooterGATT.command, ScooterGATT.status], for: service)
     }
@@ -258,7 +262,7 @@ extension BluetoothScooterLink: CBPeripheralDelegate {
         guard p == peripheral else { return }
         command = service.characteristics?.first { $0.uuid == ScooterGATT.command }
         statusCharacteristic = service.characteristics?.first { $0.uuid == ScooterGATT.status }
-        guard command != nil, let statusCharacteristic else { onLost?(.serviceMissing); close(); return }
+        guard command != nil, let statusCharacteristic else { onLost?(.serviceMissing(LinkError.code(error))); close(); return }
         p.setNotifyValue(true, for: statusCharacteristic)
     }
 

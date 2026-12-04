@@ -386,6 +386,8 @@ struct WidgetActions {
     var descriptor: DeviceDescriptor? = nil
     /// Settings › Home style's two readings, which an overview card with the stock pair shows (overviewKeys).
     var homeReadings: [String] = HomeReadings.defaults
+    /// A card changed its own widget's settings (Usable ride energy's Set reference): the dashboard is saved.
+    var widgetsChanged: () -> Void = {}
 }
 
 /// Grid.scrollFrame: while a lifted card is held within 64 pt of the page's visible top or bottom, the page scrolls 9 pt

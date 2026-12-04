@@ -620,44 +620,6 @@ struct BatteryWidget: View {
     }
 }
 
-// MARK: Usable ride energy (the capacity card): the simulation's sample; real rides' estimate in the next pull request.
-
-struct CapacityWidget: View {
-    let widget: DashboardConfig.Widget
-    let simulated: Bool
-    var body: some View {
-        let advertised: Double? = widget.advertisedWh > 0 ? widget.advertisedWh : nil
-        let sample: Double = advertised.map { $0 * 0.95 } ?? 610
-        let wh = TextCatalog.string("units_watt_hour")
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                WidgetGlyph(key: "lab", size: 18).foregroundStyle(VoltPalette.accentText)
-                ViewThatFits(in: .horizontal) {
-                    WordWrapText(text: DashboardConfig.displayTitle(widget))
-                    Text(DashboardConfig.displayTitle(widget)).lineLimit(1)
-                }
-                .font(VoltTypeSpec(.regular, 14, .subheadline).font).foregroundStyle(VoltPalette.muted)
-            }
-            if simulated {
-                Text(TextCatalog.string("dashboard_sample")).font(VoltType.tag.font).foregroundStyle(VoltPalette.muted)
-                    .padding(.horizontal, 10).padding(.vertical, 4).background(Capsule().fill(VoltPalette.raised))
-                Text(TextCatalog.string("dashboard_approx_energy", JavaFormat.fixed(sample, 0), wh))
-                    .font(VoltTypeSpec(.bold, 34, .title).font).foregroundStyle(VoltPalette.text).lineLimit(1).minimumScaleFactor(16 / 34)
-                    .padding(.top, 2)
-                // The range never breaks at its hyphen (a word joiner after it); the line wraps between words.
-                Text(TextCatalog.string("dashboard_sample_rides", JavaFormat.fixed(sample * 0.96, 0), JavaFormat.fixed(sample * 1.04, 0), wh)
-                    .replacingOccurrences(of: "-", with: "-\u{2060}"))
-                    .font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
-            } else {
-                Text(TextCatalog.string("dashboard_processing")).font(VoltTypeSpec(.bold, 24, .title).font).foregroundStyle(VoltPalette.muted)
-                    .padding(.top, 8)
-                Text(TextCatalog.string("dashboard_checking_rides")).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
-}
-
 // MARK: Charging: the charge's readings while charging, else the battery's state.
 
 struct ChargingWidget: View {
@@ -692,13 +654,4 @@ struct ChargingWidget: View {
         .accessibilityLabel(name)
         .accessibilityValue(value ?? L.noReading)
     }
-}
-
-/// Live trend, History chart and Reported health until their charts land: the reading the chart follows, as Single
-/// reading draws it (work/ios-port/widgets-home-STATE.md).
-struct ChartPendingWidget: View {
-    let value: WidgetReadings.Value
-    let label: String
-    var rungs: [String] = []
-    var body: some View { MetricWidget(value: value, label: label, rungs: rungs) }
 }

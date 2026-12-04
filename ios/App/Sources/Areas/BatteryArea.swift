@@ -68,6 +68,17 @@ final class BatteryArea: VoltArea {
             try? FileManager.default.removeItem(at: chargesRoot)
             return AreaRegistry.ModelOptions(ridesRoot: chargesRoot)
         }) { s, model, router in ChargeRenders.prepare(s, model: model, router: router) }
+        // Usable ride energy (UsableEnergyViews): the Battery page's row scrolled into sight, or Estimates & charger's panel,
+        // for a saved scooter answered by the simulated one with three synthetic rides (not yet enough: the progress bar).
+        r.scene(["usable-energy-row", "usable-energy-panel"], savedScooters: true,
+                options: { _ in AreaRegistry.ModelOptions(ridesRoot: RangeSourceRenders.ridesRoot) }) { s, model, router in
+            guard let saved = model.activeScooter, let peripheral = saved.peripheralID else { return }
+            RangeSourceRenders.seedRides(profile: saved.id.uuidString)
+            model.rides.open()
+            model.makeTransport = { _, scheduler in RenderSimulatedTransport(scheduler: scheduler, peripheral: peripheral) }
+            model.connect(saved.id)
+            router.path = s == "usable-energy-row" ? [.battery] : [.battery, Route(HubPages.batteryEstimates)]
+        }
         // Range source (RangeSourceViews): rides kept in a temporary root, never the app's own folder.
         r.scene(RangeSourceRenders.scenes, savedScooters: true, options: { _ in AreaRegistry.ModelOptions(ridesRoot: RangeSourceRenders.ridesRoot) }) {
             s, model, router in RangeSourceRenders.prepare(s, model: model, router: router)

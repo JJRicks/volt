@@ -27,13 +27,13 @@ A capture app works through a local VPN on your iPhone and a certificate of its 
 
 ## What Volt does with the number
 
-- It takes the account's user ID from the sign-in response, usually 8 digits. The 13-digit **NAVEE ID** shown in the NAVEE app's Settings is not the account number. Volt refuses it (any number of 1099511627776, 2^40, or more), because no ordinary account ID is that large and its key would never match the scooter's.
+- It takes the account's user ID from the sign-in response, usually 8 digits. The 13-digit **NAVEE ID** shown in the NAVEE app's Settings is not the account number. Volt refuses it (any number of 13 digits or more), because no account's user ID is that long and its key would never match the scooter's.
 - It turns the number into the owner key, the way the NAVEE app does: the number as six bytes, highest first, with the first byte set to `88` when the number leaves it empty (every ordinary account number does). The made-up number `12345678` becomes the key `880000BC614E`.
 - It keeps only the key, in the iPhone's Keychain like any owner key. The number itself isn't saved, logged, or put in backups or diagnostics. Backups record only that the key came this way (`account_id`).
 - The key goes to the scooter only in the owner check, as any key does. A wrong number makes a key the scooter refuses: Volt says so, and nothing changes on the scooter. Check the number and try again.
 - If Volt already has this key for the scooter you pick, it says so ("Volt already has this key for …") and connects it, without saving a second copy. If it has a different key for that scooter, it says so and saves nothing.
 
-The number takes digits only. Spaces between groups of digits are fine; a sign, a decimal point or other characters are refused, and so is 0, a number the size of a NAVEE ID (2^40 or more), or a number too large for six bytes.
+The number takes digits only. Spaces between groups of digits are fine; a sign, a decimal point or other characters are refused, and so is 0, a number the length of a NAVEE ID (13 digits or more), or a number too large for six bytes.
 
 ## Why the iPhone has this and Android doesn't
 
