@@ -203,6 +203,10 @@ final class RideController: ObservableObject {
     var loading_: Bool { loading }
     /// An open was asked for and none has succeeded yet (still opening, or failed): scooter changes wait.
     var awaitingLibrary: Bool { openAsked && !storageReady }
+    /// An open is under way and hasn't finished (it may still recover and resume a ride). Unlike awaitingLibrary, a
+    /// failed open ends it: the Compatibility check waits only for this (#788 r1 P3), so storage that won't open
+    /// never refuses it for good.
+    var openingLibrary: Bool { opening && !storageReady }
     private var openAsked = false
     /// A recent-rides load asked for while the library was opening without one (F05).
     private var recentAsked = false

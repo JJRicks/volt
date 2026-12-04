@@ -146,6 +146,22 @@ final class CompatibilityAppTests: XCTestCase {
         XCTAssertEqual(model.connection?.checking, true)
     }
 
+    /// #788 r1 P3: a ride library that fails to open doesn't refuse the check for good. Only an open under way holds
+    /// it; scooter changes still wait for a library that hasn't opened (awaitingLibrary), as before.
+    func testAFailedLibraryOpenDoesntHoldTheCheck() throws {
+        try Data([0]).write(to: folder.appendingPathComponent("rides"))
+        connect(waitForRides: false)
+        model.rides.open()
+        let deadline = Date().addingTimeInterval(60)
+        while !model.rides.storageFailed && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertTrue(model.rides.storageFailed, "a file where the rides folder goes: the open fails")
+        XCTAssertFalse(model.rides.openingLibrary)
+        XCTAssertTrue(model.rides.awaitingLibrary, "scooter changes still wait for the library")
+        XCTAssertTrue(model.compatibilityCheckAllowed)
+        XCTAssertNil(model.startCompatibilityCheck())
+        XCTAssertEqual(model.connection?.checking, true)
+    }
+
     /// The offer never opens during setup, over a sheet or riding mode, or with Volt out of sight (MainActivity's
     /// maybeInviteReport: onboarding, dialogs, resumed). #778 r1 F05, F04.
     func testTheOfferWaitsForAClearScreen() {
