@@ -309,14 +309,29 @@ public final class AppBackupStorage: BackupRestoreStorage {
         guard let data = defaults.data(forKey: Self.CARRIED) else { return BackupPrefs() }
         return try BackupPreferences.decode([UInt8](data), subset: true)
     }
-    /// The owner check passed with this scooter's owner key: a profile restored as a shared user's (role 1) is an owner
-    /// profile from now on, so Replace everything guards its key (BackupPlanner.guarded) like any owner scooter's.
-    public static func ownerKeyAccepted(defaults: UserDefaults, _ id: UUID) {
+    /// The scooter's role, ScooterProfiles.Profile.role: 1 for a shared rider's key, 0 (the owner) otherwise. Kept with
+    /// Android's other profile fields (EXTRAS), which a restore writes and every backup writes back (profileItems), so a
+    /// restored shared rider stays one and a profile without the field is the owner's, as Android's optInt("role", 0).
+    /// Android never changes a profile's role (not at the owner check either): neither does the iPhone.
+    public static func profileRole(defaults: UserDefaults, _ id: UUID) -> Int {
+        let extras = (defaults.dictionary(forKey: EXTRAS) as? [String: String]) ?? [:]
+        guard let raw = extras[id.uuidString], let parsed = try? BackupJson.parse(raw, 8), case let .object(more) = parsed,
+              let role = more["role"]?.number else { return 0 }
+        return role == 1 ? 1 : 0
+    }
+
+    /// A scooter setup just saved with a shared rider's key (ScooterProfiles.create's role). Only for a new scooter's
+    /// record: nothing turns an owner's scooter into a shared rider's.
+    public static func setNewProfileRole(defaults: UserDefaults, _ id: UUID, role: Int) {
+        guard role == 1 else { return }
         var extras = (defaults.dictionary(forKey: EXTRAS) as? [String: String]) ?? [:]
-        guard let raw = extras[id.uuidString], let parsed = try? BackupJson.parse(raw, 8), case var .object(more) = parsed,
-              more.contains("role") else { return }
-        if case .long(0)? = more["role"] { return }
-        more.put("role", .long(0))
+        var more = OrderedMap<BackupJsonValue>()
+        if let raw = extras[id.uuidString], let parsed = try? BackupJson.parse(raw, 8), case let .object(kept) = parsed {
+            // An owner's record is never demoted.
+            if let kept = kept["role"]?.number, kept == 0 { return }
+            more = kept
+        }
+        more.put("role", .long(1))
         extras[id.uuidString] = MaintenanceJson.write(.object(more))
         defaults.set(extras, forKey: EXTRAS)
     }

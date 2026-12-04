@@ -159,18 +159,28 @@ final class BackupLaunchTests: XCTestCase {
         XCTAssertTrue(model.forget(lone, pendingKeySaved: true))
     }
 
-    /// #724 review 3: a profile restored as a shared user's (role 1) becomes an owner profile once its owner key passes
-    /// the owner check, so a later backup writes role 0 and Replace everything guards the key.
-    func testASharedProfileBecomesTheOwnersWhenItsKeyIsAccepted() throws {
-        let id = UUID(uuidString: "C0000000-0000-4000-8000-00000000000C")!
-        settings.set([id.uuidString: "{\"role\":1,\"firmware_seen\":\"1.2\"}"], forKey: "volt.backup.profileExtras.v1")
-        AppBackupStorage.ownerKeyAccepted(defaults: settings, id)
-        let extras = try XCTUnwrap(settings.dictionary(forKey: "volt.backup.profileExtras.v1") as? [String: String])
-        XCTAssertEqual(extras[id.uuidString], "{\"role\":0,\"firmware_seen\":\"1.2\"}")
-        // An owner profile, or one with no kept fields, is left as it is.
-        AppBackupStorage.ownerKeyAccepted(defaults: settings, id)
-        AppBackupStorage.ownerKeyAccepted(defaults: settings, UUID())
-        XCTAssertEqual(settings.dictionary(forKey: "volt.backup.profileExtras.v1") as? [String: String], extras)
+    /// A profile's role as Android keeps it (ScooterProfiles.Profile.role, optInt("role", 0)): read from the kept profile
+    /// fields; never changed by an owner check (#724 r3's flip to 0 is gone: the iPhone now checks in with the role);
+    /// set to 1 only for a new scooter, never over an owner's.
+    func testAProfilesRoleIsKeptAsAndroidKeepsIt() throws {
+        let key = "volt.backup.profileExtras.v1"
+        let shared = UUID(uuidString: "C0000000-0000-4000-8000-00000000000C")!
+        let owner = UUID(uuidString: "C0000000-0000-4000-8000-00000000000D")!
+        let old = UUID(uuidString: "C0000000-0000-4000-8000-00000000000E")!
+        settings.set([shared.uuidString: "{\"role\":1,\"firmware_seen\":\"1.2\"}", owner.uuidString: "{\"role\":0}",
+                      old.uuidString: "{\"firmware_seen\":\"1.2\"}"], forKey: key)
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, shared), 1)
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, owner), 0)
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, old), 0, "an old backup's profile without a role is the owner's")
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, UUID()), 0, "a scooter set up as the owner's")
+        // Never demoted: an owner's record keeps role 0; a role-0 setup writes nothing.
+        AppBackupStorage.setNewProfileRole(defaults: settings, owner, role: 1)
+        AppBackupStorage.setNewProfileRole(defaults: settings, old, role: 0)
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, owner), 0)
+        XCTAssertEqual((settings.dictionary(forKey: key) as? [String: String])?[old.uuidString], "{\"firmware_seen\":\"1.2\"}")
+        let fresh = UUID()
+        AppBackupStorage.setNewProfileRole(defaults: settings, fresh, role: 1)
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, fresh), 1)
     }
 
     /// #724 review 5 and 8: closing the page runs launch recovery again before the model is rebuilt, and recovery removes

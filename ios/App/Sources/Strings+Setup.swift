@@ -36,6 +36,7 @@ enum SetupText {
     static var hexOnly: String { t("onboarding_identity_hex_only") }
     static var backupOwner: String { t("onboarding_identity_backup_owner") }
     static var sharedUnsupported: String { t("ios_setup_shared_unsupported") }
+    static var backupShared: String { t("onboarding_identity_backup_shared") }
     static var nameLabel: String { t("onboarding_name_label") }
     static var nameHint: String { t("onboarding_name_hint") }
     static var saveContinue: String { t("onboarding_save_continue") }

@@ -458,12 +458,10 @@ final class AppBackupStoresTests: XCTestCase {
             XCTAssertEqual(try roleOfA(q), 1, "round \(round)")
             XCTAssertEqual(AppBackup.backedUpAt(q.storage, UUID(uuidString: A)!), 0, "no record of a backup saved on this phone")
         }
-        // The shared scooter turned the owner's here: a backup holding it only as a shared user's no longer keeps its key.
-        AppBackupStorage.ownerKeyAccepted(defaults: q.defaults, UUID(uuidString: A)!)
-        XCTAssertEqual(try roleOfA(q), 0)
-        XCTAssertThrowsError(try AppBackup.plan(q.storage, try AppBackup.stage(q.storage, file: file, password: "a long backup password"), BackupArchive.CATEGORIES, replace: true, chosen: nil)) {
-            XCTAssertEqual(($0 as? BackupError)?.key, "backup_engine_replace_owner_key_unsaved")
-        }
+        // Android never changes a profile's role (an owner check as role 1 leaves it 1): the restored shared rider stays one,
+        // the connection checks in as role 1, and the next backup writes role 1 again.
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: q.defaults, UUID(uuidString: A)!), 1)
+        XCTAssertEqual(try roleOfA(q), 1)
     }
 
     /// A pending key that differs from the saved one is in no backup: Replace everything is refused with Android's words

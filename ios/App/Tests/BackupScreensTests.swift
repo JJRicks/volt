@@ -433,7 +433,7 @@ final class BackupScreensTests: XCTestCase {
         XCTAssertEqual(f.reviewNotes.filter { n in noAddress.contains { n.hasPrefix($0) } }.count, noAddress.count, "\(f.reviewNotes)")
         let shared = staged.profiles.filter { $0.role == 1 }
         XCTAssertEqual(shared.count, 1)
-        XCTAssertTrue(f.reviewNotes.contains(L.backupSharedUser(shared[0].name)), "\(f.reviewNotes)")
+        XCTAssertFalse(f.reviewNotes.contains { $0.contains(shared[0].name) }, "a shared user's scooter connects as Android's: \(f.reviewNotes)")
     }
 
     /// Every backup and restore runs off the main thread (BackupFlow's worker): staging, planning and applying never touch

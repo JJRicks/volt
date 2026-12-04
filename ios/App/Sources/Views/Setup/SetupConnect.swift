@@ -90,6 +90,8 @@ struct SetupConnectView: View {
             session.error = L.saveFailed
             return nil
         }
+        // A shared rider's key is saved as role 1 (ScooterProfiles.create(name, identity, role)), before the connection.
+        AppBackupStorage.setNewProfileRole(defaults: model.settings, scooter.id, role: session.role)
         session.createdID = scooter.id
         session.scooterID = scooter.id
         model.connect(scooter.id, addPick: s.id, fresh: true)
@@ -120,7 +122,9 @@ struct SetupConnectView: View {
         guard let created = unaccepted(session.createdID, model: model) else { return nil }
         if model.connection?.scooterID == created.id { model.dropConnection() }
         var p = created
-        if model.keys.keyText(for: created.id) == OwnerKeyText.normalize(key) {
+        // saveIdentity reuses it only for the same key in the same role.
+        if model.keys.keyText(for: created.id) == OwnerKeyText.normalize(key),
+           AppBackupStorage.profileRole(defaults: model.settings, created.id) == session.role {
             p.peripheralID = s.id
             p.hardwareAddress = s.address?.text
             if !session.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { p.name = session.name }

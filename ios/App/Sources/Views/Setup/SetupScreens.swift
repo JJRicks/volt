@@ -55,6 +55,9 @@ final class SetupSession: ObservableObject {
     /// The key the connect step adds the picked scooter with.
     var key: String? { madeKey ?? SetupFlow.identity(identityText).key }
 
+    /// The key's role: a made key is the owner's; typed or pasted text says (a shared rider's backup is role 1).
+    var role: Int { madeKey != nil ? 0 : SetupFlow.identity(identityText).role }
+
     func makeKey() { madeKey = NewOwnerKey.generate() }
 
     /// Make a new owner key again in the same setup: the key this setup made already (Android's generatedProfile).
@@ -268,7 +271,7 @@ struct SetupIdentityView: View {
         switch status {
         case .none: return nil
         case .backupOwner: return (SetupText.backupOwner, true)
-        case .sharedUnsupported: return (SetupText.sharedUnsupported, false)
+        case .backupShared: return (SetupText.backupShared, true)
         case .hexOnly: return (SetupText.hexOnly, false)
         }
     }

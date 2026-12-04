@@ -262,6 +262,8 @@ final class AppModel: ObservableObject {
                                   keyFor: { keys.keyForOwnerCheck(id) },
                                   keyUnreadable: { keys.keyStateForOwnerCheck(id) == .unreadable }, addPick: addPick, findPick: findAt)
         c.madeKeys = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(settings))) // setup screens: the made-key tie
+        // A shared rider's scooter checks in as role 1 (ScooterProfiles.Profile.role, AppBackupStorage.profileRole).
+        c.roleFor = { AppBackupStorage.profileRole(defaults: settings, id) == 1 ? .sharedUser : .owner }
         // Setup's recovery never removes or strips a scooter whose key passed an owner check (SetupAcceptance).
         c.onOwnerAccepted = { SetupAcceptance.record(id, settings: settings) }
         c.onFindRefused = { serial, candidate in
@@ -272,8 +274,6 @@ final class AppModel: ObservableObject {
             SetupAcceptance.record(id, settings: settings)
             // The owner check passed: a new key from Add becomes the saved one.
             keys.promotePending(for: id)
-            // A profile restored as a shared user's is its owner's from here (Replace everything then guards its key).
-            AppBackupStorage.ownerKeyAccepted(defaults: settings, id)
             store.record(id, peripheralID: candidate?.peripheralID, address: candidate?.hardwareAddress, advertisedPid: pid, serial: serial)
             // Find it nearby: the saved serial answered at the new address, which replaces the old (Views/Setup).
             if c?.findPick != nil { FindNearbyModel.saveFound(id, serial: serial, candidate: candidate, store: store) }
