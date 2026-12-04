@@ -73,6 +73,7 @@ final class BackgroundConnectionTests: XCTestCase {
     private func makeModel() -> AppModel {
         let m = AppModel(storage: storage, secrets: secrets, settings: settings,
                          makeScheduler: { [unowned self] in self.clock }, policyClock: clock)
+        historyOffIfListed(m)
         m.makeTransport = { [unowned self] _, _ in
             let t = SimScooterTransport(scheduler: self.clock, candidate: ScooterCandidate(peripheralID: self.scooter.peripheralID!))
             self.transport = t
