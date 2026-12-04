@@ -53,7 +53,7 @@ struct LastSeenBannerHost: View {
     static func connect(_ model: AppModel, _ router: Router) {
         // Bluetooth not allowed: a retry fails at once, so Connect opens Volt's Settings, as Home's Allow Bluetooth does.
         if case .waitingForBluetooth(.unauthorized)? = model.connection?.phase {
-            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+            if let url = URL(string: UIApplication.openSettingsURLString) { SubPageAway.shared.opened(url) }
             return
         }
         if let c = model.connection, let id = c.scooterID, AppModel.disconnected(c.phase) || isWaiting(c.phase) {

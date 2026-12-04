@@ -40,6 +40,9 @@ targets:
       # cut-outs (ChargePicture: *_charge.webp for the animated wire, *_folded.webp for the folded stills).
       - path: ../../res/drawable-nodpi
         buildPhase: resources
+      # The iPhone's release notes: Home's one-time What's new sheet shows the installed version's (Areas/WhatsNewArea.swift).
+      - path: ../RELEASE-NOTES.md
+        buildPhase: resources
     dependencies:
       - package: VoltPackage
         product: VoltKit
