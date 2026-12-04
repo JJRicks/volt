@@ -111,11 +111,12 @@ final class RidingScreenTests: XCTestCase {
 
     /// The rides' work and the learned-range replay done, and their answers delivered on the main thread: riding
     /// mode asks for Range at this pace's starting point on rides.rangeQueue when it opens, and a slow runner could read
-    /// the chip before that answer landed (#776's CI). As RangeSourceAppTests waits for it.
-    private func settle() {
+    /// the chip before that answer landed (#776's CI). As RangeSourceAppTests waits for it. `range: false` while a test
+    /// holds the replay's queue (suspended), which a wait on it would never get past.
+    private func settle(range: Bool = true) {
         for _ in 0..<5 {
             app.rides.drain()
-            app.rides.rangeQueue.sync {}
+            if range { app.rides.rangeQueue.sync {} }
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
         }
     }
@@ -665,7 +666,7 @@ final class RidingScreenTests: XCTestCase {
         XCTAssertFalse(m.session.priorSet, "the replay is held")
         let began = Date()
         XCTAssertEqual(app.rides.start(), .started, "the recorder's queue is free")
-        settle()
+        settle(range: false)
         XCTAssertLessThan(Date().timeIntervalSince(began), 2, "no wait on the replay")
         XCTAssertTrue(app.rides.recording)
         app.rides.rangeQueue.resume()
