@@ -80,6 +80,8 @@ private struct ChargeLiveRowContent: View {
             .accessibilityLabel(sub.map { L.labelValueDetail(L.chargeLiveRow, value, $0) } ?? L.labelValue(L.chargeLiveRow, value))
             .accessibilityAddTraits(.isButton)
             .accessibilityIdentifier("charge_live_row")
+            // Live charging's search result lands here (charge_live, MainActivity's view tag).
+            .searchAnchor(HubSearchTables.rowChargeLive)
         }
         .sheet(isPresented: $sheet) { ChargeLiveSheet(hub: hub) }
         #if DEBUG

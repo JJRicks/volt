@@ -18,6 +18,8 @@ struct VoltDashboard: View {
     /// Home's header (CleanHomeScreen): the name switches scooter (My scooters), the gear opens Settings.
     var openScooters: (() -> Void)? = nil
     var openSettings: (() -> Void)? = nil
+    /// Home's search button (CleanHomeScreen's, before Settings): opens Search with its field focused.
+    var openSearch: (() -> Void)? = nil
     /// Clean Home's four quick actions (CleanHomeQuick), built over the connection.
     var quickActions: AnyView? = nil
     /// The connection the status line's details describe (MainActivity.showConnectionDetails), and Allow Bluetooth.
@@ -224,7 +226,21 @@ struct VoltDashboard: View {
                 } else {
                     name.frame(maxWidth: .infinity, alignment: .leading)
                 }
-                // Android's search button sits before the gear; the iPhone has no Search page yet (nav-STATE.md).
+                // Android's search button sits before the gear, the same round button.
+                if let openSearch {
+                    Button(action: openSearch) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 20, weight: .regular))
+                            .foregroundStyle(VoltPalette.text)
+                            .frame(width: 44, height: 44)
+                            .background(Circle().fill(VoltPalette.surface))
+                            .frame(width: 48, height: 48)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(HubSearch.fieldDescription)
+                    .accessibilityIdentifier("home-search")
+                }
                 if let openSettings {
                     Button(action: openSettings) {
                         // A fixed-size icon in its 48 pt target, as Android's header buttons (they don't grow with text).

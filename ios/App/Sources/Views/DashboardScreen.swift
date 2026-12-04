@@ -194,6 +194,7 @@ struct DashboardContent: View {
                                   cancel: { model.disconnect() }, dismissNote: { connection.dismissNote() },
                                   openScooters: { router.path = [.settings, .scooters] },
                                   openSettings: { router.path = [.settings] },
+                                  openSearch: { router.path = [.search] },
                                   quickActions: AnyView(CleanHomeQuick(connection: connection, rides: model.rides, schedule: model.chargeSchedule)),
                                   connection: connection, allowBluetooth: openSettings)
         case .ios: IOSDashboard(state: state, retry: retry, dismissNote: { connection.dismissNote() })

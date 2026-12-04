@@ -24,9 +24,9 @@ struct ChargeAlertRowsContent: View {
         if hub.offered {
             VoltCard(padding: 0) {
                 VStack(spacing: 0) {
-                    row(low: false)
+                    row(low: false).searchAnchor(HubSearchTables.rowChargeAlert)
                     Rectangle().fill(VoltPalette.outline).frame(height: 1)
-                    row(low: true)
+                    row(low: true).searchAnchor(HubSearchTables.rowLowAlert)
                 }
                 .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
                 .padding(.vertical, VoltMetrics.groupCardPaddingVertical)

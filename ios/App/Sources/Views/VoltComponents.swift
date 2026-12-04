@@ -16,6 +16,8 @@ struct VoltPage<Content: View, Bottom: View>: View {
     @ViewBuilder let bottom: Bottom
 
     var body: some View {
+        // A search result's row is brought on screen and flashed (SearchLanding).
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
                 VStack(alignment: .leading, spacing: 6) {
@@ -38,6 +40,8 @@ struct VoltPage<Content: View, Bottom: View>: View {
             }
             .padding(.horizontal, VoltMetrics.pageSide)
             .padding(.bottom, 24)
+        }
+        .modifier(SearchLandingScroll(proxy: proxy))
         }
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom) {

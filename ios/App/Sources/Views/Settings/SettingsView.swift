@@ -42,6 +42,7 @@ struct SettingsView: View {
                 SettingsLinkRow(title: L.scooters, subtitle: scootersSubtitle, route: .scooters)
                 SettingsDivider()
                 SettingsActionRow(title: L.backupAndRestore, identifier: "data-backup") { AppSession.current?.askBackup() }
+                    .searchAnchor(HubSearchTables.settingBackup)
             }
             SettingsLabel(text: L.settingsSectionAbout)
             aboutGroup
@@ -58,18 +59,22 @@ struct SettingsView: View {
             SettingsGroup {
                 SettingsActionRow(title: L.appearance, value: Appearance.value(theme), identifier: "preference-appearance") { router.settingsSheet = .appearance }
                 SettingsDivider()
-                SettingsLinkRow(title: L.unitsRow, value: unitsValue, route: .units)
+                SettingsLinkRow(title: L.unitsRow, value: unitsValue, route: .units).searchAnchor(HubSearchTables.settingUnits)
                 SettingsDivider()
                 // Android's Home style page (HubPages.SETTINGS_HOME): Clean's quick actions, overview readings and moments.
                 SettingsLinkRow(title: TextCatalog.string("home_style_title"), value: TextCatalog.string("home_style_clean"),
                                 route: Route(HubPages.settingsHome))
+                    .searchAnchor(HubSearchTables.settingHomeStyle)
                 SettingsDivider()
                 SettingsActionRow(title: L.textSize, value: TextSize.percent(Float(textScale)), identifier: "preference-text-size") { router.settingsSheet = .textSize }
+                    .searchAnchor(HubSearchTables.settingDisplay)
                 SettingsDivider()
                 SettingsActionRow(title: L.language, value: languageValue, identifier: "preference_language") { router.settingsSheet = .language }
+                    .searchAnchor(HubSearchTables.settingLanguage)
                 SettingsDivider()
                 SettingsToggleRow(title: L.hapticFeedback, isOn: $haptics)
                     .accessibilityIdentifier("setting-haptics")
+                    .searchAnchor(HubSearchTables.settingHaptics)
             }
     }
 
@@ -80,6 +85,7 @@ struct SettingsView: View {
                 SettingsLinkRow(title: L.aboutSection, route: .about)
                 SettingsDivider()
                 SettingsLinkRow(title: L.developerOptions, value: developerValue, valueColor: VoltPalette.lab, route: .developer)
+                    .searchAnchor(HubSearchTables.settingDeveloper)
             }
     }
 

@@ -231,7 +231,9 @@ struct RideSwitchRows: View {
     var body: some View {
         Divider().overlay(VoltPalette.outline).padding(.leading, 18)
         SettingsToggleRow(title: L.rideAutoStop, subtitle: L.rideAutoStopSub, isOn: $autoStop)
+            .searchAnchor(HubSearchTables.settingRideAutoStop)
         Divider().overlay(VoltPalette.outline).padding(.leading, 18)
         SettingsToggleRow(title: L.rideAutoRecord, subtitle: L.rideAutoRecordSub, isOn: $autoRecord)
+            .searchAnchor(HubSearchTables.settingRidingAutoRecord)
     }
 }

@@ -97,6 +97,7 @@ private struct RidePageBody: View {
                     .accessibilityIdentifier("ride-riding-settings")
                 SettingsDivider()
                 SettingsActionRow(title: L.ridesBackups, identifier: "ride-backups-menu") { AppSession.current?.askBackup(preselect: "rides") }
+                    .searchAnchor(HubSearchTables.settingRideBackups)
             }
         }
         .navigationTitle("")

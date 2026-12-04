@@ -126,6 +126,7 @@ The build goes to `/tmp/build` inside the container, so it never touches the Mac
 | `Connection/` | `WorkReasons` (every answer), `ScooterService`'s ten-second background stop (`applyVisibility`, `backgroundStop`, `applyWorkPolicy`'s stop) as `BackgroundStop`, the `background_connection` and `auto_connect` settings' names, defaults and words (`ConnectionSettings`, `ConnectionWords`) |
 | `App/LastKnownReadings.swift` | `TelemetryHistory`'s "latest" snapshot as Home uses it: the last readings per saved scooter, kept every five seconds while connected and when the link ends, shown dimmed after a restart |
 | `Rides/` (range and rides) | `PowerSign`, `LiveRangeEstimator`, `RangeReadout`, `LearnedRangeEstimate`, `RangeSource`, `RangeFollowPolicy`, `RangeFigure` (numbers), `RideText`, `RideStore`'s summary maths and keep rule, the journal file (`RideJournal`, byte for byte) and the store on disk (`RideLibrary`, with `RideHold`'s Undo and `RideSummaryStore`'s saved summaries), `RideRecorder` (ScooterService's ride paths), `AutoStartPolicy`, `RideAutoStopPolicy`, `RideChargeRule`, `RideAutoEnds`, `RideTotals`, `RideTotalsLadder`, `RideAverages`, `ChartScale`, `RideChartData` (the scooter's series) |
+| `Search/` | `HubSearch` (matching, ranking, groups, the index's sources and the search page's layout rules; not the tabletop pane), `HubSearchTables`, `SearchFold`, `NaveeModels.displayFold` and `StatsLabels.matchesShown` (as `SearchFold.displayFold` and `matchesShown`) |
 | `Prefs/` | `BackupRegistry`: every preference key and per-scooter prefix Android classifies (`PrefsRegistry`, in its order, by namespace), with Android's type, backup category, default and valid values; `Prefs` reads and writes them over `PrefStorage` (UserDefaults: app_settings keys under their own names, other namespaces as `<namespace>.<key>`; memory in tests). Not backups themselves. |
 
 ### Not ported yet
@@ -196,6 +197,15 @@ and refuses every such frame.
 - **Last-known readings are kept in the app's settings** (one entry per saved scooter), not a Stats history database;
   the iPhone has no Stats history yet. Each save merges key by key over the kept ones, as Android's does; a damaged
   value (not finite, beyond a four-byte field (2^32), a percentage outside 0...100) is dropped on restore.
+- **Search lists only what the iPhone draws.** Its index is Android's (HubSearch and HubSearchTables), gated by the
+  iPhone's own pages: controls from its ControlPanel snapshot, pages it registers, and rows it draws. A result for a
+  row the iPhone doesn't have yet (the update checks, Map settings, ride auto-save, Service › Reports, Keep on while
+  charging, the headlight and clock rows) is left out (`SearchDestination.notOnPhone`, which SearchTests checks is
+  still missing); Battery modes and Estimates & charger are sections of Battery & charging on the iPhone, so their
+  results land there; End rides automatically and Record rides automatically land where the iPhone has them, in My
+  scooters' Connection & recording card. A reading opens Data at its row (flashed) rather than Readings with that row alone, and a
+  saved reading has no "Last seen" line of its own (the page's connection line says it). Swift has no Unicode script
+  property, so `displayFold` names the Latin, Greek and Cyrillic blocks whose accents it strips.
 - **The advertised model ID comes from the manufacturer data**, which iOS hands over already parsed. Android's fallback
   to raw scan-record bytes has no counterpart.
 

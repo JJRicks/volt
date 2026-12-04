@@ -47,7 +47,7 @@ struct VoltSectionLabel: View {
     }
 }
 
-private struct ReadingsList: View {
+struct ReadingsList: View {
     @ObservedObject var connection: ScooterConnection
     let exitSimulation: () -> Void
     @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
@@ -85,6 +85,7 @@ private struct ReadingsList: View {
                         if index > 0 { Rectangle().fill(VoltPalette.outline).frame(height: 1).padding(.leading, VoltMetrics.cardPadding) }
                         row(metric, live: connection.readings.liveKeys.contains(metric.key),
                             signed: connection.readings.currentSigned, units: units, temperature: temperature)
+                            .searchAnchor(metric.key)
                     }
                 }
             }

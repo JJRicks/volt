@@ -66,7 +66,9 @@ private struct ControlsList: View {
             }
         }
         ForEach(snapshot.sections.filter { $0.page == page }) { section in
-            ForEach(section.rows.filter { $0.kind == .topSpeed }) { row in TopSpeedCard(row: row, live: snapshot.live, units: units, pick: pick) }
+            ForEach(section.rows.filter { $0.kind == .topSpeed }) { row in
+                TopSpeedCard(row: row, live: snapshot.live, units: units, pick: pick).searchAnchor(HubSearchTables.rowTopSpeed)
+            }
             let rows = section.rows.filter { $0.kind != .topSpeed }
             if !rows.isEmpty {
                 // Ui.groupCard (Ui.java:307-310): 12 dp sides, 2 dp above and below, a full-width rule between rows.
@@ -271,6 +273,8 @@ struct ControlRowView: View {
             // The confirmation counter, as the lock bar's: success says nothing in the note (Android's resultChip).
             .voltSensoryFeedback(.success, trigger: row.confirmations)
             .voltSensoryFeedback(.warning, trigger: row.note, condition: ControlRowView.warns)
+            // A search result for this control lands here (its feature key, Android's row tag).
+            .searchAnchor(row.key)
     }
 
     /// Kept apart so the compiler type-checks each piece quickly.
