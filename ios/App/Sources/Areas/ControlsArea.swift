@@ -50,6 +50,18 @@ final class ControlsArea: VoltArea {
                 c.change(arg, to: value)
             }
         }
+        r.scene(["controls-identify"]) { _, model, router in
+            // A saved scooter of a model Volt can't tell (serial family 3990, no advertised model ID), answered by a
+            // simulated one: the "Limited controls on this model" banner with Identify (synthetic serial only).
+            let saved = SavedScooter(name: "Commuter", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01",
+                                     advertisedPid: "", serial: "N3990000US0000001")
+            model.store.put(saved)
+            model.select(saved.id)
+            try? model.keys.save(SimulationScene.ownerKey, for: saved.id)
+            model.makeTransport = { _, scheduler in UnknownModelRenderTransport(scheduler: scheduler, peripheral: saved.peripheralID!) }
+            router.path = [.controls]
+            model.connect(saved.id)
+        }
         #endif
     }
 }
@@ -58,5 +70,25 @@ final class ControlsArea: VoltArea {
 /// Renders: the row whose sheet opens by itself (controls-sheet@<key>).
 enum ControlRenders {
     static var sheetKey: String?
+}
+
+/// Renders only: a saved scooter of an unidentified model answered by a simulated one, as if over Bluetooth.
+private final class UnknownModelRenderTransport: ConnectionTransport {
+    weak var events: TransportEvents?
+    private let scheduler: SessionScheduler
+    private let peripheral: UUID
+    private var scooter: SimulatedScooter?
+    init(scheduler: SessionScheduler, peripheral: UUID) { self.scheduler = scheduler; self.peripheral = peripheral }
+    var link: ScooterLink { scooter! }
+    var isSimulated: Bool { false }
+    var candidate: ScooterCandidate? { ScooterCandidate(peripheralID: peripheral) }
+    var advertisedPid: String? { nil }
+    func open() {
+        scooter = SimulatedScooter(owner: SimulationScene.ownerKey, style: .aes, serial: "N3990000US0000001", scheduler: scheduler)
+        events?.transportConnecting()
+        scheduler.after(300) { [weak self] in self?.events?.transportReady() }
+    }
+    func attach(_ session: Session) { scooter?.session = session }
+    func shutdown() { scooter?.close() }
 }
 #endif
