@@ -28,7 +28,7 @@ enum AppBackupHost {
     /// (AppBackup.ANDROID_VERSION_CODE), never the iPhone's build number.
     static func makeStorage(root: URL = root(), defaults: UserDefaults = .standard, secrets: SecretBackend = KeychainSecretBackend()) throws -> AppBackupStorage {
         try AppBackupStorage(root: root, defaults: defaults, scooters: SavedScooterStore(storage: UserDefaultsScooterListStorage(defaults: defaults)),
-                             secrets: secrets, versionCode: AppBackup.ANDROID_VERSION_CODE, history: SQLiteHistoryDatabase(), layouts: RefusingLayoutReader())
+                             secrets: secrets, versionCode: AppBackup.ANDROID_VERSION_CODE, history: SQLiteHistoryDatabase(), layouts: DashboardTransferLayoutReader())
     }
 
     /// The first call at launch.

@@ -56,10 +56,5 @@ public enum BackupScreenText {
     }
 }
 
-/// Layout files until DashboardLayout's checks (DashboardConfig.parseTransfer, validateTransferWidgets, readWidgets) are
-/// ported: refused with Android's words for a layout it won't take, so nothing unchecked replaces a saved dashboard.
-/// (Layouts inside a backup's settings travel as Android wrote them.)
-public struct RefusingLayoutReader: DashboardLayoutReader {
-    public init() {}
     public func layout(_ json: String) throws -> [String?]? { throw BackupError("backup_engine_not_dashboard_layout_file") }
 }

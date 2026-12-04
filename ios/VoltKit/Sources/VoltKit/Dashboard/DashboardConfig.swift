@@ -5,7 +5,8 @@
 // in Android's exact text (AndroidJSON), so a restored Android backup's layouts open unchanged and a backup made here
 // opens on Android. Widget ids and a slot's time come from injected sources (random and the clock in the app).
 // Parity: ios/Parity/dashboard-v1.json ("types", "modelTiles", "configs", "slotNames").
-// Not here yet: layout files (exportLayouts / importLayouts / transferValues) and the save dialog's slotNameToSave.
+// Layout files (exportLayouts / inspectLayouts / transferValues / importLayouts) are in DashboardLayoutTransfer.swift.
+// Not here yet: the save dialog's slotNameToSave.
 
 import Foundation
 
