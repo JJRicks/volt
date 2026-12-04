@@ -413,13 +413,22 @@ final class WidgetsHomeTests: XCTestCase {
         chart.metric = "remaining_range_km"
         XCTAssertEqual(WidgetChartWidget.caption(chart, key: "remaining_range_km", simulating: false).first,
                        TextCatalog.string("dashboard_range_reported") + " · 30 minutes")
-        let sample = WidgetChartWidget.caption(chart, key: "power_w", simulating: true)
-        XCTAssertEqual(sample.dropLast().last, "Sample · 30 minutes")
-        // #819 r1 F02: the window alone is the last word rung (the reading's icon follows it in WidgetLabel).
-        XCTAssertEqual(sample.last, "30 minutes")
+        XCTAssertEqual(WidgetChartWidget.caption(chart, key: "power_w", simulating: true).last, "Sample · 30 minutes")
+        // #819 r2 F03: an unnamed chart's words always name the reading; past them WidgetLabel shows its icon with the
+        // window, then the icon alone, never the window alone.
         chart.title = ""
-        XCTAssertEqual(WidgetChartWidget.caption(chart, key: "power_w", simulating: false).last, "30 minutes")
+        chart.metric = "power_w"
+        let unnamed = WidgetChartWidget.caption(chart, key: "power_w", simulating: false)
+        XCTAssertFalse(unnamed.contains("30 minutes"))
+        XCTAssertTrue(unnamed.allSatisfy { $0.hasSuffix(" · 30 minutes") })
         XCTAssertEqual(WidgetChartWidget.englishLabel("power_w"), "Battery power")
+        // #819 r2 F02: the chart's refresh task follows its reading and window, not only its id (restoreSlot keeps ids).
+        let before = WidgetChartWidget.tickKey(chart)
+        chart.metric = "speed_kmh"
+        XCTAssertNotEqual(WidgetChartWidget.tickKey(chart), before)
+        let reading = WidgetChartWidget.tickKey(chart)
+        chart.windowMs = 60 * 60_000
+        XCTAssertNotEqual(WidgetChartWidget.tickKey(chart), reading)
         // #819 r1 F06: Reported health's detail stacks under 220 pt times the text scale (layoutHealth).
         XCTAssertTrue(WidgetHealthTop.stacks(width: 175, textScale: 1))
         XCTAssertFalse(WidgetHealthTop.stacks(width: 361, textScale: 1))
