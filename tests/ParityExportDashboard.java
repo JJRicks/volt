@@ -879,15 +879,19 @@ final class ParityExportDashboard {
             out.open('{').key("name").str(c.name).key("profile").str(c.profile).key("initial").str(c.initial);
             out.key("ops").open('[');
             // The stored values after an operation that left them as they were are written "=" (the file stays small).
-            String previous = c.initial;
+            // "As they were" compares the written (normalized) form too: two saves a millisecond apart differ only in
+            // the raw savedAt, which the file writes as the case's fixed time, so the output never depends on timing.
+            String previous = c.initial, previousShown = null;
             for (String[] row : c.ops) {
                 out.open('[');
                 for (int i = 0; i < row.length; i++) {
                     String v = row[i] == null ? null : stable(row[i], c.ids, c.inputIds);
                     if (i == row.length - 1) {
                         String raw = row[i];
-                        if (raw.equals(previous)) v = "=";
+                        boolean same = raw.equals(previous) || (v != null && v.equals(previousShown));
                         previous = raw;
+                        previousShown = v;
+                        if (same) v = "=";
                     }
                     if (v == null) out.nul(); else out.str(v);
                 }
