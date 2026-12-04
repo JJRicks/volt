@@ -245,7 +245,7 @@ struct VoltDashboard: View {
                 .accessibilityHidden(true)
             ChargingHero(display: charging ?? .layoutStandIn(), preferred: state.chargeTimePreferred, switchTime: switchChargeTime,
                          area: area, photoKey: ModelRegistry.photo(model.homeDescriptor), photo: photo,
-                         screen: window, animates: charging != nil && scenePhase == .active,
+                         screen: window, animates: charging != nil && scenePhase == .active, interactive: charging != nil,
                          look: plug?.look ?? .rest, placed: { heroPlaces = $0 },
                          below: keepOnLines(charging))
                 .frame(height: area, alignment: .top)

@@ -13,8 +13,9 @@ final class AccountNumberKeyTests: XCTestCase {
     func testRangeEnds() {
         XCTAssertEqual(refusal("0"), .zero)
         XCTAssertEqual(key("1"), "880000000001")
-        // 2^40 - 1: the top byte is still zero, so it takes the marker.
-        XCTAssertEqual(key("1099511627775"), "88FFFFFFFFFF")
+        // The largest 12-digit number makes a key; 2^40 - 1 (13 digits) is refused as a NAVEE ID, though the rule
+        // would still give it the marker.
+        XCTAssertEqual(key("999999999999"), "88E8D4A50FFF")
         // 2^40 up to 2^48 - 1: the top byte isn't zero. No ordinary account ID is that large: it's the NAVEE ID from the
         // NAVEE app's Settings, refused with its own words.
         XCTAssertEqual(refusal("1099511627776"), .naveeID)
@@ -89,7 +90,10 @@ final class AccountNumberKeyTests: XCTestCase {
             XCTAssertEqual(refusal(text), .naveeID, text)
         }
         XCTAssertEqual(refusal("12345678901234567"), .tooLong, "2^48 and over stays too long")
-        XCTAssertEqual(key("1099511627775"), "88FFFFFFFFFF", "13 digits below 2^40 still fit the rule")
+        XCTAssertEqual(refusal("1099511627775"), .naveeID, "every 13-digit number, below 2^40 too (#823 r1 F01)")
+        XCTAssertEqual(refusal("1000000000000"), .naveeID, "10^12, the smallest")
+        XCTAssertEqual(key("999999999999"), AccountNumberKey.key(number: 999_999_999_999), "12 digits still make a key")
+        XCTAssertEqual(AccountNumberKey.key(number: (1 << 40) - 1), "88FFFFFFFFFF", "the rule itself is unchanged")
         XCTAssertEqual(key("12345678"), "880000BC614E", "an 8-digit user ID")
         XCTAssertEqual(AccountNumberKey.Refusal.naveeID.textKey, "ios_setup_account_navee_id")
     }
@@ -105,8 +109,8 @@ final class AccountNumberKeyTests: XCTestCase {
 
     func testRoundTripThroughTheKeyParsers() throws {
         var rng = SplitMix(seed: 48)
-        var numbers: [UInt64] = [1, 255, 256, 12345678, 99999999, (1 << 40) - 1]
-        for _ in 0..<500 { numbers.append(1 + rng.next() % ((1 << 40) - 1)) }
+        var numbers: [UInt64] = [1, 255, 256, 12345678, 99999999, 999_999_999_999]
+        for _ in 0..<500 { numbers.append(1 + rng.next() % 999_999_999_999) }
         for n in numbers {
             let k = try XCTUnwrap(AccountNumberKey.key(String(n)).key)
             XCTAssertEqual(OwnerKeyText.normalize(k), k, "the twelve-digit form Volt stores")
