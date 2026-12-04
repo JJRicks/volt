@@ -88,6 +88,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     @Published private(set) var phase: Phase = .idle {
         didSet {
             guard phase != oldValue else { return }
+            // An earlier Home tap's note goes with the link (a tap still waiting says why it went back instead).
+            if oldValue == .ready && !homeLockQueue.waiting { homeLockNote = nil }
             // Readings are live only while the session is open: leaving .ready dims them at once.
             if phase == .ready || oldValue == .ready { refresh() }
             if phase == .checkingOwner { armOwnerCheckDeadline() }
@@ -147,6 +149,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// first scooter offered it, on disk before the owner check, and goes to no other until that one refuses it. Nil:
     /// no made-key rule (tests that don't need it).
     var madeKeys: NewOwnerKey.Records?
+    /// Whether the key this connection offers is a pending one (a key update), not the profile's saved key: the made-key
+    /// tie and its refusal (NewOwnerKey) are about the saved made key only.
+    var offeringPending: () -> Bool = { false }
 
     /// How long an owner check may wait for the scooter's answer once its frame is written (the write itself has
     /// Session.writeTimeoutMs). Then the attempt fails and reconnects, as a lost link does.
@@ -489,7 +494,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// for a key that must not go to this scooter, else nil. The scan's address saved by Add is no accepted address
     /// (NewOwnerKey.acceptedAddress), so the first offer still ties the key.
     private func madeKeyRefusal() -> String? {
-        guard let records = madeKeys, let mine = saved() else { return nil }
+        guard let records = madeKeys, let mine = saved(), !offeringPending() else { return nil }
         let accepted = NewOwnerKey.acceptedAddress(saved: mine.hardwareAddress, serial: mine.serial)
         switch NewOwnerKey.offerTo(records, profileId: mine.id.uuidString, savedMac: accepted, address: offerAddress()) {
         case .ELSEWHERE: return TextCatalog.string("ble_failed_new_key_elsewhere")
@@ -636,7 +641,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
                 if transport.isSimulated { session = nil; transport.open() }
             default:
                 // The scooter refused the owner key: a made key tied to it is untied (OnboardingScreen.keyRefused).
-                if case .ownerRejected = failure, let records = madeKeys, let mine = saved(), !transport.isSimulated {
+                if case .ownerRejected = failure, let records = madeKeys, let mine = saved(), !transport.isSimulated, !offeringPending() {
                     _ = NewOwnerKey.refusedBy(records, profileId: mine.id.uuidString, address: offerAddress())
                 }
                 stop(L.failure(failure), failure: failure)
@@ -743,6 +748,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// Lock (true) or unlock (false): Session.lock, so the gate decides and the readback confirms.
     @discardableResult
     func lock(_ locked: Bool) -> ChangeRequest {
+        // Any newer lock change (Controls' bar, or Home's own queued tap going out) has its own result: an earlier Home
+        // tap's note goes.
+        homeLockNote = nil
         let request = panel.lock(locked)
         logRefusal(request, "lock", locked ? 1 : 0)
         publishControls()
@@ -777,6 +785,72 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         if next != controls { controls = next }
         let shown = securityState()
         if shown != security { security = shown }
+        // A waiting Home tap looks again at every change of the connection (MainActivity.pumpLockQueue).
+        pumpHomeLock()
+    }
+
+    // MARK: Home's lock taps (MainActivity's lockQueue for Home's LockControl)
+
+    /// Home's Lock bar taps: a tap while the scooter can't take a write yet (its first status or motion report after
+    /// connecting, another setting's write in flight) waits up to LockTapQueue.holdMs, the bar showing the requested
+    /// side, then goes out once through `lock` (the gate decides and the readback confirms) or goes back with the words.
+    let homeLockQueue = LockTapQueue()
+    /// Why the last Home tap went back (Android's toast), until the next tap.
+    @Published private(set) var homeLockNote: String?
+    private var pumpingHomeLock = false
+
+    /// The rider's tap on Home's Lock bar, toward `locked`.
+    func homeLockTap(_ locked: Bool) {
+        homeLockNote = nil
+        guard homeLockQueue.request(confirmed: lockConfirmed, target: locked, now: scheduler.nowMs) else { return }
+        objectWillChange.send()
+        pumpHomeLock()
+        // The hold's end: a tap still waiting then goes back, readings or not.
+        scheduler.after(LockTapQueue.holdMs + 100) { [weak self] in self?.pumpHomeLock() }
+    }
+
+    /// The bar as Home shows it: a waiting tap's side, Updating, until the readback settles it.
+    var homeLockBar: ControlPanel.LockBar { controls.lock.holding(homeLockQueue.requestedTarget) }
+
+    private var lockConfirmed: Bool? {
+        switch controls.lock.state {
+        case .locked: return true
+        case .unlocked: return false
+        default: return nil
+        }
+    }
+
+    private func pumpHomeLock() {
+        guard homeLockQueue.waiting, !pumpingHomeLock else { return }
+        pumpingHomeLock = true
+        defer { pumpingHomeLock = false; if !homeLockQueue.waiting { objectWillChange.send() } }
+        let s = session
+        let ready = phase == .ready && s != nil
+        var gate = LockTapQueue.Gate.wait
+        if let s {
+            // The gate every write passes, judged as if the scooter were idle and for the direction tapped
+            // (BleController.decisionOnceIdle): behind another write the tap waits; a real refusal there is given now.
+            var idle = s.runtime
+            idle.busy = false
+            let d = CapabilityResolver.admit("lock", homeLockQueue.requestedTarget == true ? 1 : 0, s.descriptor, s.status, idle)
+            let pending = s.pendingChange?.request.feature
+            let otherWrite = pending != nil && pending != "lock"
+            gate = LockTapQueue.gate(availableOnceIdle: d.available, reasonOnceIdle: d.reason, switchedOff: d.switchedOff, otherWritePending: otherWrite)
+            if gate == .refuse && otherWrite && homeLockQueue.reject(d.reasonText) == .revert { homeLockNote = homeLockQueue.takeFailure(); return }
+        }
+        switch homeLockQueue.step(now: scheduler.nowMs, ready: ready, confirmed: lockConfirmed, lockPending: controls.lock.pending, gate: gate) {
+        case .send:
+            let target = homeLockQueue.requestedTarget ?? false
+            homeLockQueue.sending(true)
+            homeLockQueue.sent()
+            let request = lock(target)
+            homeLockQueue.sending(false)
+            if case .refused = request { homeLockQueue.refused() } else if case .invalid = request { homeLockQueue.refused() }
+        case .revert:
+            homeLockNote = homeLockQueue.takeFailure()
+        default:
+            break
+        }
     }
 
     #if DEBUG
@@ -944,7 +1018,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// ScooterService.dashboardReadings: with Learned chosen, the learned remaining range at this battery reading in
     /// place of the scooter's own, dated (live or last known) as the battery reading is; never while simulating.
     private func learned(_ r: DashboardReadings, _ t: Telemetry) -> DashboardReadings {
-        guard let learnedRangeKm, !isSimulated, let percent = t.number("battery_percent"), percent.isFinite,
+        // The battery reading Home shows (the session's over the kept ones), so a learned figure shows from the
+        // reconnect's first moment, as the kept battery level does (#750 r1 F01).
+        guard let learnedRangeKm, !isSimulated, let percent = Self.shownBattery(t, kept: keptTelemetry), percent.isFinite,
               let km = learnedRangeKm(percent) else { return r }
         var out = r
         out.range = ReadingValue(number: JavaFormat.fixed(km, 0), unit: UnitWords.km, raw: km, live: r.batteryLive)
@@ -1024,6 +1100,12 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             readings = .empty
         }
         refresh()
+    }
+
+    /// The battery level Home shows: the session's, else the kept one (the learned range reads it; #750 r1 F01).
+    static func shownBattery(_ t: Telemetry, kept: Telemetry?) -> Double? {
+        guard let kept, kept !== t else { return t.number("battery_percent") }
+        return t.displayMerging(kept).number("battery_percent")
     }
 
     /// What Home shows: the session's readings over the kept ones (displayMerging), never the other way round.

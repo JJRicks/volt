@@ -42,6 +42,26 @@ final class RideCardLayoutTests: XCTestCase {
         }
     }
 
+    func testLiveChartBreaksAfterThreeAndAHalfSeconds() {
+        // ChartView: live mode breaks the line where two points are more than 3.5 s apart; history mode only at marked gaps.
+        let points = [StatsChartPoint(wallMs: 0, value: 1, gapBefore: false), StatsChartPoint(wallMs: 3500, value: 2, gapBefore: false),
+                      StatsChartPoint(wallMs: 7001, value: 3, gapBefore: false), StatsChartPoint(wallMs: 8000, value: 4, gapBefore: true)]
+        XCTAssertEqual(points.indices.map { DataChartCanvas.breaks(points, $0, live: true) }, [true, false, true, true])
+        XCTAssertEqual(points.indices.map { DataChartCanvas.breaks(points, $0, live: false) }, [true, false, false, true])
+    }
+
+    func testLiveChartAsLaidOut() {
+        // The chips (48 dp choices in a 4 dp track: 56) over ChartView's 180 dp, at every width.
+        for phone: CGFloat in [375, 393, 440] {
+            let chart = height(RideLiveChartView(trend: [], units: "mi"), width: phone - 36 - 32)
+            XCTAssertEqual(chart, 56 + 180, accuracy: 1, "at \(phone)")
+        }
+        XCTAssertEqual(RideLiveChartView.color("voltage_v"), RideColors.blue)
+        XCTAssertEqual(RideLiveChartView.color("speed_kmh"), RideColors.orange)
+        XCTAssertEqual(RideLiveChartView.color("power_w"), VoltPalette.accent)
+        XCTAssertEqual(RideLiveChartView.color("battery_percent"), VoltPalette.accent)
+    }
+
     func testRidingDiscGlyphSizes() {
         // RidingScreen: back 26 dp, tune 24 dp; RidingNight.Moon 26 dp; RidingDisplay.Sign 24 dp.
         XCTAssertEqual(RidingDiscGlyph.back.size, 26)

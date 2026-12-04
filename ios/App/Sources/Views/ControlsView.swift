@@ -43,7 +43,6 @@ private struct ControlsList: View {
     var body: some View {
         let snapshot = connection.controls.shown(units: units)
         VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
-            if connection.isSimulated { SimulationBanner(exit: exitSimulation) }
             LastSeenBannerHost(page: page)
             // Connected to a model outside the UT5 MAX layer: one banner, with Identify while the model can't be told
             // (MainActivity.ControlsScreen's readOnlyBanner and identifyAction, after the Last seen banner).
