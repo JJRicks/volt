@@ -133,4 +133,29 @@ final class RenderScenesTests: XCTestCase {
         XCTAssertEqual(ControlRenders.caution("traction_control")?.words, ControlsText.cautionTractionControl(ControlsText.cautionAsks))
         for key in ["maximum_speed", "speed_limit", "charge_limit", "cruise_control"] { XCTAssertNil(ControlRenders.caution(key), key) }
     }
+
+    /// #923 r2 F02: on the render's simulated scooter, energy recovery's and start speed's cautions open over their choice
+    /// or slider sheet (as a tap there asks them), a switch's over the page; the sheet takes its caution once.
+    func testChoiceAndSliderCautionsOpenOverTheirSheet() throws {
+        let settings = UserDefaults(suiteName: "volt-test-render-caution")!
+        settings.removePersistentDomain(forName: "volt-test-render-caution")
+        let clock = ManualScheduler()
+        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
+                             makeScheduler: { clock },
+                             ridesRoot: FileManager.default.temporaryDirectory.appendingPathComponent("volt-test-render-caution"))
+        let c = model.startSimulation()
+        clock.advance(4_000)
+        let rows = c.controls.sections.flatMap(\.rows)
+        for key in ["energy_recovery", "start_speed"] {
+            let row = try XCTUnwrap(rows.first { $0.key == key }, key)
+            XCTAssertTrue(ControlRenders.cautionOverSheet(row.kind), key)
+        }
+        let traction = try XCTUnwrap(rows.first { $0.key == "traction_control" })
+        XCTAssertFalse(ControlRenders.cautionOverSheet(traction.kind), "a switch asks over the page")
+        ControlRenders.sheetCautionKey = "start_speed"
+        XCTAssertNil(ControlRenders.takeSheetCaution("energy_recovery"), "another sheet asks nothing")
+        XCTAssertEqual(ControlRenders.takeSheetCaution("start_speed")?.value, 2)
+        XCTAssertNil(ControlRenders.takeSheetCaution("start_speed"), "once")
+        c.close()
+    }
 }

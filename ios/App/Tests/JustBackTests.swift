@@ -20,6 +20,8 @@ final class JustBackTests: XCTestCase {
     private var root: URL!
     private var odometer = 12_000
     private let base: Int64 = 1_790_000_000_000
+    /// The phone's clock set back (or forward) by this much: the scripted wall clock is base + the session clock + shift.
+    private var shift: Int64 = 0
 
     override func setUp() {
         suite = "volt-just-back-tests-\(UUID().uuidString)"
@@ -30,7 +32,7 @@ final class JustBackTests: XCTestCase {
                          makeScheduler: { [unowned self] in self.clock }, policyClock: clock, ridesRoot: root)
         model.rides.timerTicks = false
         model.rides.autoStartPolicy = AutoStartPolicy()
-        model.rides.wallClock = { [unowned self] in self.base + self.clock.nowMs }
+        model.rides.wallClock = { [unowned self] in self.base + self.clock.nowMs + self.shift }
         scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382")
         model.makeTransport = { [unowned self] _, _ in
             let t = RideScooterTransport(scheduler: self.clock, candidate: ScooterCandidate(peripheralID: self.scooter.peripheralID!))
@@ -46,7 +48,7 @@ final class JustBackTests: XCTestCase {
         try? FileManager.default.removeItem(at: root)
     }
 
-    private var wall: Int64 { base + clock.nowMs }
+    private var wall: Int64 { base + clock.nowMs + shift }
 
     /// Runs the rides queue dry, then the main queue up to everything posted to it; real time only bounds a hang.
     private func settle(_ until: () -> Bool = { true }) {
@@ -108,6 +110,45 @@ final class JustBackTests: XCTestCase {
         let end = try XCTUnwrap(back.1?.shownEndWallMs)
         XCTAssertEqual(next(keeper, at: end + HomeMoment.justBackMs - 1_000).0, .justBack, "just under the hour")
         XCTAssertEqual(next(keeper, at: end + HomeMoment.justBackMs + 1_000).0, .parked, "the hour is up")
+    }
+
+    /// #918 F01: the clock goes back during ride A (its start after its end), its Just back is closed, then the clock goes
+    /// back again and ride B is recorded, ending 15 s before A's end (within the 60 s margin). B gets its Just back: the
+    /// closed backwards ride no longer wins outright, the near-tie (the newest start) decides.
+    func testASecondRollbackGivesTheNewRideItsJustBack() throws {
+        model.appVisible(true)
+        clock.advance(3_000)
+        settle { self.model.rides.storageReady && self.model.rides.history == .loaded }
+        let keeper = HomeMomentKeeper()
+        XCTAssertEqual(model.rides.start(), .started)
+        let a = try XCTUnwrap(model.rides.active?.id)
+        ride(seconds: 45)
+        shift -= 120_000
+        ride(seconds: 45)
+        XCTAssertEqual(model.rides.stop(), .stopped)
+        settle { self.model.rides.rides.contains { $0.id == a } }
+        let first = try XCTUnwrap(model.rides.rides.first { $0.id == a })
+        XCTAssertGreaterThan(first.startWallMs, first.shownEndWallMs, "A's start is after its end")
+        clock.advance(HomeMoment.handoffMs)
+        XCTAssertEqual(next(keeper).1?.id, a, "A is Just back")
+        XCTAssertEqual(next(keeper, dismissed: a).0, .parked, "and its X closes it")
+        // The clock goes back again: B runs 90 s and ends 15 s before A's end.
+        shift -= wall - (first.shownEndWallMs - 105_000)
+        XCTAssertEqual(model.rides.start(), .started)
+        let b = try XCTUnwrap(model.rides.active?.id)
+        ride(seconds: 90)
+        XCTAssertEqual(model.rides.stop(), .stopped)
+        settle { self.model.rides.rides.contains { $0.id == b } }
+        let second = try XCTUnwrap(model.rides.rides.first { $0.id == b })
+        XCTAssertLessThan(second.startWallMs, second.shownEndWallMs)
+        XCTAssertLessThan(second.shownEndWallMs, first.shownEndWallMs, "B ends before A")
+        XCTAssertGreaterThanOrEqual(second.shownEndWallMs, first.shownEndWallMs - AppModel.futureEndMarginMs, "within the margin")
+        XCTAssertLessThanOrEqual(first.shownEndWallMs, wall + AppModel.futureEndMarginMs, "A's end is still shown")
+        let shown = next(keeper, dismissed: a)
+        XCTAssertEqual(shown.0, .justBack)
+        XCTAssertEqual(shown.1?.id, b, "B's Just back, not the closed A")
+        // A not closed: it still stays (#904 r1).
+        XCTAssertEqual(next(HomeMomentKeeper()).1?.id, a)
     }
 
     /// Back long after a stop (Home not looking meanwhile): nothing is held, past the hand-off's five seconds.

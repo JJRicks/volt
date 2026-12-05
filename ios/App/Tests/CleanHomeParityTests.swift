@@ -254,6 +254,11 @@ final class CleanHomeParityTests: XCTestCase {
         let jumpedBack: [R] = [("clock went back", false, now - 2_000, now - 10_000), ("older, near", false, now - 600_000, now - 30_000)]
         XCTAssertEqual(AppModel.endedLast(jumpedBack, active: { $0.active }, end: { $0.end }, now: now, start: { $0.start })?.id,
                        "clock went back")
+        // #918 F01: closed (its Just back dismissed), it no longer wins outright: the near-tie picks the newer ride.
+        XCTAssertEqual(AppModel.endedLast(jumpedBack, active: { $0.active }, end: { $0.end }, now: now, start: { $0.start },
+                                          dismissed: { $0.id == "clock went back" })?.id, "older, near")
+        XCTAssertEqual(AppModel.endedLast(jumpedBack, active: { $0.active }, end: { $0.end }, now: now, start: { $0.start },
+                                          dismissed: { $0.id == "older, near" })?.id, "clock went back", "another ride closed: as before")
         let damaged: [R] = [("damaged", false, now, Int64.max)]
         XCTAssertEqual(AppModel.endedLast(damaged, active: { $0.active }, end: { $0.end }, now: now, start: { $0.start })?.id, "damaged",
                        "the only one still counts")
