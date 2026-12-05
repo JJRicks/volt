@@ -468,6 +468,44 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(secrets.accounts.isEmpty)
     }
 
+    /// #851 round 1: About › Connection activity outlives a fresh connect. The events are one list for the app's life
+    /// (BleController.events); the results are kept for the same scooter (Find it nearby, setup, a restore all make a new
+    /// connection) and cleared for another scooter or by simulation starting or stopping (loadResults, setSimulation).
+    func testConnectionActivityOutlivesAFreshConnect() {
+        let clock = ManualScheduler()
+        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), makeScheduler: { clock })
+        let a = SavedScooter(hardwareAddress: "11:22:33:44:55:66"), b = SavedScooter(hardwareAddress: "11:22:33:44:55:77")
+        model.store.put(a)
+        model.store.put(b)
+        model.makeTransport = { _, scheduler in FakeTransport(scheduler: scheduler as! ManualScheduler, candidate: nil) }
+        let first = model.makeConnection(a.id, addPick: nil)
+        model.use(first)
+        first.noteEvent("first connection's line")
+        first.panel.recordResult("cruise_control", CommandEvidence.confirmed)
+        // A fresh connection to the same scooter (Find it nearby, a key flow, a restore): both stay.
+        let again = model.makeConnection(a.id, addPick: nil, findAt: UUID())
+        model.use(again)
+        XCTAssertFalse(again === first)
+        XCTAssertEqual(again.panel.commandResults.map(\.key), ["cruise_control"])
+        XCTAssertTrue(again.events.lines.contains { $0.hasSuffix("  first connection's line") })
+        XCTAssertEqual(model.activity.results.map(\.token), [CommandEvidence.confirmed], "what About shows")
+        // Another scooter: its results start clean, the events stay.
+        let other = model.makeConnection(b.id, addPick: nil)
+        model.use(other)
+        XCTAssertTrue(model.activity.results.isEmpty)
+        XCTAssertTrue(model.activity.events.lines.contains { $0.hasSuffix("  first connection's line") })
+        other.panel.recordResult("lock", CommandEvidence.confirmed)
+        // Simulation starting, then stopping, clears the results (setSimulation); the events still stay.
+        let sim = model.startSimulation()
+        XCTAssertTrue(model.activity.results.isEmpty, "simulation starts with no results")
+        sim.panel.recordResult("lock", CommandEvidence.confirmed)
+        XCTAssertEqual(model.activity.results.count, 1)
+        model.dropConnection()
+        XCTAssertTrue(model.activity.results.isEmpty, "the simulation's results go with it")
+        XCTAssertTrue(model.activity.events.lines.contains { $0.hasSuffix("  first connection's line") })
+        XCTAssertNil(model.connection)
+    }
+
     func testForgetWithoutAKeyNeedsNoConfirmation() {
         let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), makeScheduler: { ManualScheduler() })
         let s = SavedScooter(hardwareAddress: "11:22:33:44:55:66")

@@ -81,7 +81,7 @@ struct AboutView: View {
         .navigationTitle("")
         .sheet(isPresented: $licenses) { LicensesSheet() }
         .sheet(isPresented: $activity) {
-            ConnectionActivitySheet(results: model.connection?.panel.commandResults ?? [], events: model.connection?.events.lines ?? [])
+            ConnectionActivitySheet(results: model.activity.results, events: model.activity.events.lines)
         }
         .onAppear { permissions.refresh() }
         .onReceive(model.bluetooth.$availability) { availability in
