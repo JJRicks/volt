@@ -256,9 +256,12 @@ public enum HubSearch {
         var entries: [Entry] = []
         for row in HubSearchTables.rows {
             guard let page = HubSearchTables.rowPage(row), let key = controlRowTitleKey(row), gates.row(row) else { continue }
+            // Usable ride energy is an Experimental row: its result carries the badge as its value, shown and spoken, as an
+            // Experimental control's does (#828 r1).
+            let badge: (() -> String?)? = row == HubSearchTables.rowUsableEnergy ? { experimentalBadge } : nil
             entries.append(Entry(kind: .setting, page: page, english: english(key) + " " + (HubSearchTables.rowWords(row) ?? ""),
                                  shown: TextCatalog.string(key), words: gates.words(row), anchor: HubSearchTables.rowAnchor(row), target: .page,
-                                 key: row))
+                                 value: badge, key: row))
         }
         return entries
     }

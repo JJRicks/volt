@@ -41,6 +41,7 @@ extension AppModel {
                                       rideId: { [weak self] in self?.rides.active?.id },
                                       defaults: settings)
         notices.rides = rideNotices
+        wireAutoSave(notices)
         rides.onCountdown = { [weak rideNotices] wall, reason in rideNotices?.countdown(wall, reason: reason) }
         rides.onStopped = { [weak rideNotices] outcome in rideNotices?.stopped(outcome) }
         rides.announcedEnd = { [weak rideNotices] ride in rideNotices?.announcedEnd(ride) }

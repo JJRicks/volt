@@ -552,10 +552,14 @@ struct RecordChargeSheet: View {
     private func start() {
         guard let selected else { return }
         dismiss()
-        // An open question never starts another scooter's recording.
-        guard let opened = profileAtOpen, opened == model.activeScooter?.id.uuidString else { return }
+        // An open question never starts another scooter's recording; it says so (MoreScreen's moreDevScooterChanged toast).
+        if Self.scooterChanged(opened: profileAtOpen, active: model.activeScooter?.id.uuidString) { refused?(L.scooterChangedReopen); return }
+        // A recording already running refuses with the status line's words, as Android's question does (#853 r1).
         if !charges.start(charger: selected) { refused?(charges.statusText) }
     }
+
+    /// MoreScreen's check at Start: no scooter, or another one than when the question opened.
+    static func scooterChanged(opened: String?, active: String?) -> Bool { opened == nil || opened != active }
 }
 
 // MARK: the charge list (ChargeHistoryDialog's list)

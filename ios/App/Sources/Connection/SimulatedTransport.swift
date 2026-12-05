@@ -20,22 +20,26 @@ final class SimulatedTransport: ConnectionTransport {
         didSet { if let sceneChoice { scene.scene = sceneChoice } }
     }
 
-    init(scheduler: SessionScheduler, charge: SimulationScene.Charge = SimulationScene.Charge()) {
+    /// Developer options › Simulated model: the model each scene answers as (nil: the UT5 MAX simulator).
+    let model: SimulatorModels.Entry?
+
+    init(scheduler: SessionScheduler, charge: SimulationScene.Charge = SimulationScene.Charge(), model: SimulatorModels.Entry? = nil) {
         self.scheduler = scheduler
         self.charge = charge
-        scene = SimulationScene(scheduler: scheduler, charge: charge)
+        self.model = model
+        scene = SimulationScene(scheduler: scheduler, charge: charge, model: model)
     }
 
     var link: ScooterLink { scene.scooter }
     var isSimulated: Bool { true }
     var candidate: ScooterCandidate? { nil }
-    var advertisedPid: String? { SimulationScene.advertisedPid }
+    var advertisedPid: String? { scene.advertisedPid }
 
     func open() {
         generation += 1
         running = true
         if scene.scooter.closed {
-            scene = SimulationScene(scheduler: scheduler, charge: charge)
+            scene = SimulationScene(scheduler: scheduler, charge: charge, model: model)
             sceneChoice = nil
         }
         let g = generation

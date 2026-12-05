@@ -41,15 +41,18 @@ final class ReleaseCommandLogTests: XCTestCase {
     private var transport: ReleaseLogTransport!
     private var model: AppModel!
     private var scooter: SavedScooter!
-    /// The app's command log is a real file shared across tests: only this test's release events count.
+    /// This test's own rides, history and diagnostics folders (the command log among them), removed afterwards.
+    private var root: URL!
+    /// Only this test's release events count.
     private var startWallMs: Int64 = 0
 
     override func setUp() {
         suite = "volt-release-log-tests-\(UUID().uuidString)"
         settings = UserDefaults(suiteName: suite)!
         clock = ManualScheduler()
+        root = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
         model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
-                         makeScheduler: { [unowned self] in self.clock }, policyClock: clock)
+                         makeScheduler: { [unowned self] in self.clock }, policyClock: clock, ridesRoot: root)
         model.makeTransport = { [unowned self] _, _ in
             if let t = self.transport { return t }
             let t = ReleaseLogTransport(scheduler: self.clock, candidate: ScooterCandidate(peripheralID: self.scooter.peripheralID!))
@@ -62,7 +65,10 @@ final class ReleaseCommandLogTests: XCTestCase {
         startWallMs = Int64(Date().timeIntervalSince1970 * 1000) - 1
     }
 
-    override func tearDown() { settings.removePersistentDomain(forName: suite) }
+    override func tearDown() {
+        settings.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: root)
+    }
 
     private func connect() throws -> ScooterConnection {
         model.appVisible(true)
