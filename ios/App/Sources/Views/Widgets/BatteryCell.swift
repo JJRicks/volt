@@ -90,15 +90,28 @@ enum BatteryCellLook {
         return [UnitWords.about(figure), UnitWords.about(first), first]
     }
 
-    /// The range line's narrow-label ladder (#874 r1): each rung with the last-known clock (`clock` wide, 0 for none),
-    /// then the shortest rung without it, then that rung scaled down to fit. Never a cut inside the number.
-    static func rangeLine(_ rungs: [String], clock: CGFloat, room: CGFloat,
+    /// The smallest share of its size the range line is drawn at: Android's line never goes under 10 sp of its 12
+    /// (BatteryCell: lineSize = max(min(12 sp, 12 sp × fit), 10 sp)).
+    static let rangeLineFloor: CGFloat = 10.0 / 12
+
+    /// The share of the line's drawn size that is 10 pt times the text size (Android's 10 sp floor, in absolute terms):
+    /// a line already fitted down to that size gets no smaller (#900 r1).
+    static func rangeLineFloor(lineSize: CGFloat, textScale: CGFloat) -> CGFloat {
+        min(1, 10 * textScale / max(1, lineSize))
+    }
+
+    /// The range line's narrow-label ladder (#874 r1, r2): each rung with the last-known clock (`clock` wide, 0 for
+    /// none), then each rung without it ("about" kept where it fits without the clock), then the shortest rung scaled
+    /// down to fit, no smaller than `floor` of its size (the cell passes 10 pt times the text size over the line's own
+    /// size, so the drawn line is never under 10 pt times the text size, #900 r1). Below that, no line (the range stays in what VoiceOver and the
+    /// tooltip say). Never a cut inside the number.
+    static func rangeLine(_ rungs: [String], clock: CGFloat, room: CGFloat, floor: CGFloat = rangeLineFloor,
                           measure: (String) -> CGFloat) -> (text: String, clock: Bool, scale: CGFloat) {
         guard let last = rungs.last else { return ("", false, 1) }
-        if let rung = rungs.first(where: { clock + measure($0) <= room }) { return (rung, clock > 0, 1) }
-        let width = measure(last)
-        if width <= room { return (last, false, 1) }
-        return (last, false, max(0.01, room / max(1, width)))
+        if clock > 0, let rung = rungs.first(where: { clock + measure($0) <= room }) { return (rung, true, 1) }
+        if let rung = rungs.first(where: { measure($0) <= room }) { return (rung, false, 1) }
+        let scale = room / max(1, measure(last))
+        return scale >= floor ? (last, false, scale) : ("", false, 1)
     }
 
     /// Ui.java's colours (hex) for the cell, light or dark.
@@ -246,9 +259,11 @@ struct BatteryCellView: View {
             // The range's ladder (the clock goes before the number is ever cut); Charging is one rung.
             let rungs: [String] = charging ? [line] : detail
             let pick = BatteryCellLook.rangeLine(rungs, clock: aged && fits ? (lineSize + 3).rounded() : 0, room: available,
+                                                 floor: BatteryCellLook.rangeLineFloor(lineSize: lineSize, textScale: scale),
                                                  measure: measure)
             let clock: CGFloat = pick.clock ? (lineSize + 3).rounded() : 0
-            let lineInk: Color = aged && !fits ? color(BatteryCellLook.Colors.of(dark: scheme == .dark).muted) : ink
+            // Muted wherever no clock marks it as aged: above the fill, and inside it once the clock gives way (#874 r2).
+            let lineInk: Color = aged && !pick.clock ? color(BatteryCellLook.Colors.of(dark: scheme == .dark).muted) : ink
             let lineY = baseline + gap + lineHeight * 0.9
             if clock > 0 {
                 var mark = context.resolve(Image(systemName: "clock"))

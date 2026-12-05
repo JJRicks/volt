@@ -493,7 +493,11 @@ final class WidgetsHomeTests: XCTestCase {
         XCTAssertTrue(WidgetTooltip.rung(long, short: "Ø km/h", room: 290, width: width) == (long, 1))
         XCTAssertTrue(WidgetTooltip.rung(long, short: "Ø km/h", room: 250, width: width) == (long, WidgetTooltip.smallest), "scaled first")
         XCTAssertTrue(WidgetTooltip.rung(long, short: "Ø km/h", room: 200, width: width) == ("Ø km/h", 1), "then the short name")
-        XCTAssertTrue(WidgetTooltip.rung(long, short: nil, room: 200, width: width) == (long, WidgetTooltip.smallest), "no short name")
+        // #874 r2: no short name (a not-reported sentence): smaller than 80% until the word fits, never under half.
+        let squeezed = WidgetTooltip.rung(long, short: nil, room: 200, width: width)
+        XCTAssertEqual(squeezed.text, long)
+        XCTAssertEqual(squeezed.scale, 200.0 / 280, accuracy: 0.001, "no short name: the word fits whole")
+        XCTAssertTrue(WidgetTooltip.rung(long, short: nil, room: 100, width: width) == (long, 0.5), "never under half")
         XCTAssertTrue(WidgetTooltip.rung(long, short: String(repeating: "x", count: 22), room: 200, width: width)
                       == (String(repeating: "x", count: 22), WidgetTooltip.smallest), "a long short name scaled too")
     }
@@ -677,10 +681,14 @@ final class WidgetsHomeTests: XCTestCase {
                       "about goes before the clock")
         XCTAssertTrue(BatteryCellLook.rangeLine(rungs, clock: 15, room: width(short), measure: width) == (short, false, 1),
                       "then the clock")
-        let squeezed = BatteryCellLook.rangeLine(rungs, clock: 15, room: width(short) / 2, measure: width)
+        let squeezed = BatteryCellLook.rangeLine(rungs, clock: 15, room: width(short) * 0.9, measure: width)
         XCTAssertEqual(squeezed.text, short, "then scaled, never cut")
         XCTAssertFalse(squeezed.clock)
-        XCTAssertEqual(squeezed.scale, 0.5, accuracy: 0.001)
+        XCTAssertEqual(squeezed.scale, 0.9, accuracy: 0.001)
+        // #874 r2: no smaller than Android's 10 of 12 sp; below it, no line rather than tiny text.
+        XCTAssertTrue(BatteryCellLook.rangeLine(rungs, clock: 15, room: width(short) / 2, measure: width) == ("", false, 1))
+        // #874 r2 F01: "about" without the clock comes before the bare figure (a clock wider than "about ").
+        XCTAssertTrue(BatteryCellLook.rangeLine(rungs, clock: 40, room: width(rungs[1]), measure: width) == (rungs[1], false, 1))
         XCTAssertTrue(BatteryCellLook.rangeLine(rungs, clock: 0, room: width(short), measure: width) == (short, false, 1))
     }
 
@@ -700,6 +708,7 @@ final class WidgetsHomeTests: XCTestCase {
             let clock = (size + 3).rounded()
             let pick = BatteryCellLook.rangeLine(rungs, clock: clock, room: room, measure: measure)
             XCTAssertTrue(pick.text.contains("120"), "\(type): \(pick.text)")
+            XCTAssertGreaterThanOrEqual(pick.scale, BatteryCellLook.rangeLineFloor, "\(type)")
             XCTAssertFalse(pick.text.contains("…"), "\(type)")
             XCTAssertLessThanOrEqual((pick.clock ? clock : 0) + measure(pick.text) * pick.scale, room + 0.5, "\(type)")
         }
@@ -769,6 +778,24 @@ final class WidgetsHomeTests: XCTestCase {
         XCTAssertEqual(WidgetInfoCell.fit(width: 200, textScale: 1).insetDp, 12)
         XCTAssertFalse(WidgetInfoCell.fit(width: 160, textScale: 1).icon)
         XCTAssertEqual(WidgetInfoCell.fit(width: 160, textScale: 1).insetDp, 6)
+    }
+
+    /// #891 r1 F01: offline, a saved scooter's model decides the time's name: a GT3 Max (no charge limit of its own) says
+    /// time to full, a UT5 MAX (a limit unknown while offline) Android's "if uncapped" name.
+    func testOfflineChargingCardNamesTheModelsTime() throws {
+        var gt3 = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "24182")
+        gt3.serial = "N2418000US0000001"
+        model.store.put(gt3)
+        let c = model.makeConnection(gt3.id, addPick: nil)
+        XCTAssertTrue(c.chargeLimitless)
+        XCTAssertEqual(c.chargingCard.time.labels.first, ChargingTiles.widgetLabels(nil, noChargeLimit: true).first, "time to full")
+        c.close()
+        let ut5 = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:02", advertisedPid: "25382")
+        model.store.put(ut5)
+        let other = model.makeConnection(ut5.id, addPick: nil)
+        XCTAssertFalse(other.chargeLimitless)
+        XCTAssertEqual(other.chargingCard.time.labels.first, ChargingTiles.widgetLabels(nil, noChargeLimit: false).first, "if uncapped")
+        other.close()
     }
 
     func testBatteryCardChargingStrip() throws {

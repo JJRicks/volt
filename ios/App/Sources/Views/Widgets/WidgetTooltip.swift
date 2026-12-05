@@ -26,10 +26,17 @@ struct WidgetTooltip: ViewModifier {
     static func rung(_ text: String, short: String?, room: CGFloat = room,
                      width: (String, CGFloat) -> CGFloat) -> (text: String, scale: CGFloat) {
         func fits(_ s: String, _ scale: CGFloat) -> Bool { width(WordWrapText.longestWord(s), scale) <= room }
+        /// Past 80%, as small as its longest word needs (#874 r2: a not-reported sentence has no short form, and at
+        /// about 1.87× text a German reading name broke inside the word). Only the largest text sizes get here, where
+        /// even half the size is larger than the default.
+        func squeezed(_ s: String) -> (text: String, scale: CGFloat) {
+            (s, max(0.5, min(smallest, room / max(1, width(WordWrapText.longestWord(s), 1)))))
+        }
         if fits(text, 1) { return (text, 1) }
         if fits(text, smallest) { return (text, smallest) }
-        guard let short, short != text else { return (text, smallest) }
-        return (short, fits(short, 1) ? 1 : smallest)
+        guard let short, short != text else { return squeezed(text) }
+        if fits(short, 1) { return (short, 1) }
+        return fits(short, smallest) ? (short, smallest) : squeezed(short)
     }
 
     /// The popover's height for its text: all of it, up to `tallest`, past which it scrolls.
