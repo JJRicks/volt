@@ -24,6 +24,15 @@ struct VoltApp: App {
     /// rebuilt after Back up & restore uses the same.
     static let bluetooth = BluetoothHub()
 
+    /// A render (DEBUG's RenderSetup) is running: its demo model writes no widget snapshot.
+    static var rendering: Bool {
+        #if DEBUG
+        return RenderSetup.current != nil
+        #else
+        return false
+        #endif
+    }
+
     /// The app's model; made again after Back up & restore closes (AppSession.restart).
     static func makeModel() -> AppModel {
         let model: AppModel
@@ -40,6 +49,17 @@ struct VoltApp: App {
         model = AppModel(storage: UserDefaultsScooterListStorage(), secrets: KeychainSecretBackend(), bluetooth: VoltApp.bluetooth)
         #endif
         AppBackupHost.register(model)
+        // The home-screen widgets follow the real app's model (none under test or in a render). Renders of the widgets
+        // themselves write a fixture instead (DEBUG's -voltWidgetFixture).
+        var fixture = false
+        #if DEBUG
+        if let name = HomeWidgetFixtures.requested { HomeWidgetFixtures.run(name, model: model); fixture = true }
+        #endif
+        if !fixture, NSClassFromString("XCTestCase") == nil, !VoltApp.rendering, let folder = VoltWidgetStore.container() {
+            let widgets = HomeWidgets(model: model, folder: folder)
+            model.homeWidgets = widgets
+            widgets.watch()
+        }
         // A model rebuilt after Back up & restore (AppSession.restart) keeps the unlock watch for a waiting owner check;
         // the first one's is made with the central at launch (VoltAppDelegate's didFinishLaunching).
         if VoltAppDelegate.model != nil { _ = model.restoration }
@@ -134,6 +154,8 @@ struct RootView: View {
             .modifier(HomeStayWatch(path: router.path))
         ))
         .environmentObject(router)
+        // Volt's own links (VoltLinks: the Lock bar widget's tap) only navigate.
+        .onReceive(VoltLinks.shared.$request) { request in if let request { VoltLinks.follow(request.place, router: router) } }
         // Volt in front or not (Android's onResume/onPause: ScooterService.applyVisibility). Opening the app connects to
         // the active scooter when auto_connect is on (connectLast while visible and disconnected); leaving it with no
         // work and Background connection off ends the connection after ten seconds. Renders never connect on their own.
