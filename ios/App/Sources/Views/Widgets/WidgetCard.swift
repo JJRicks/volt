@@ -45,6 +45,11 @@ struct WidgetCard: View {
                     content.frame(maxWidth: .infinity, minHeight: centred || fills ? viewport : 0, alignment: .leading)
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewport = $0 }
+                // Where a note shows: its tap target while editing stays inside (WidgetNoteTarget, #932 F02). Added to
+                // the note's own anchor from inside, never in its place.
+                .transformAnchorPreference(key: WidgetNoteTarget.self, value: .bounds) { (value: inout WidgetNoteTarget.Value, bounds: Anchor<CGRect>) in
+                    value.viewport = bounds
+                }
                     .scrollBounceBehavior(.basedOnSize)
                     // Android keeps a card's scrollbar shown; the iPhone flashes it so more below is seen.
                     .scrollIndicatorsFlash(onAppear: true)
