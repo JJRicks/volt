@@ -108,6 +108,8 @@ final class LiveChargingTests: XCTestCase {
         AppModel.makeLiveActivityCenter = { [unowned self] in self.activities }
         activities.sentAt = { [unowned self] in self.date(self.wall) }
         scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:05", advertisedPid: pid)
+        // Range following off (as Android's validations set it): these tests count every write the scooter receives.
+        settings.set(false, forKey: "range_follow_mode_" + scooter.id.uuidString)
         makeModel()
         model.store.put(scooter)
         try? model.keys.save(SimulationScene.ownerKey, for: scooter.id)

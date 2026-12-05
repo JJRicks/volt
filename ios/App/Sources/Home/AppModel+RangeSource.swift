@@ -3,7 +3,7 @@
 // Android's key (range_source_<id>, backed up with the scooter's preferences). With Learned, every glanceable range that
 // takes the connection's readings (Home's battery card, Battery & charging's summary, the recording moment) shows the
 // learned figure at the current battery reading, falling back to the scooter's own as RangeSource.learnedKm does.
-// A local choice: nothing here writes to the scooter.
+// A local choice: nothing here writes to the scooter. (Follow riding mode's writes are RangeFollowHub's.)
 
 import Foundation
 import ObjectiveC
@@ -47,11 +47,12 @@ extension AppModel {
         return Prefs(UserDefaultsPrefStorage(settings)).get(pref) ?? true
     }
 
-    /// ScooterService.followRidingMode's stored choice. The follower that would write the scooter's range mode for each
-    /// drive mode (RangeFollowPolicy) isn't wired on the iPhone yet; only the preference is kept, as Android keeps it.
+    /// ScooterService.followRidingMode: stores the choice, forgets what the follower tried (RangeFollowPolicy.reset) and
+    /// lets it look at once (changed()): on, a parked UT5 MAX's range estimate follows its drive mode (RangeFollowHub).
     func followRidingMode(_ on: Bool) {
         guard let id = activeScooter?.id.uuidString, let pref = PrefsRegistry.App.rangeFollowMode(id) else { return }
         _ = Prefs(UserDefaultsPrefStorage(settings)).set(pref, on)
+        rangeFollow.choiceChanged()
     }
 
     /// Whether "Volt's estimate" has been explained once (MainActivity's range_learned_intro_seen).

@@ -89,6 +89,8 @@ final class AppModel: ObservableObject {
     let chargeEmails = ChargeEmailPost()
     private(set) lazy var chargeAlerts = ChargeAlertHub(model: self, defaults: settings) // battery alerts (Views/Battery/ChargeAlertHub.swift)
     private(set) lazy var keepOn = KeepOnHub(model: self, defaults: settings) // keep on while charging (Views/Battery/KeepOnHub.swift)
+    /// Range follows the drive mode (Home/RangeFollowHub.swift: ScooterService.followRangeMode).
+    private(set) lazy var rangeFollow = RangeFollowHub(model: self)
     /// Charge recording, Charge history and what the saved charges teach (ChargeRecordingController; AppModel+Charging).
     private(set) lazy var charges = makeCharges()
     private(set) lazy var chargeLive = ChargeLiveHub(model: self, defaults: settings) // Live charging (Charging/ChargeLiveHub.swift)
@@ -147,6 +149,7 @@ final class AppModel: ObservableObject {
         charges.open() // Android opens its charge store when its service starts: an interrupted recording is closed now
         _ = notices // the launch replan and a tap that opened Volt (Notifications/NoticeWiring.swift)
         _ = keepOn // follows every connection from launch: a restore owed from an earlier run goes at the next connection
+        _ = rangeFollow // follows every connection from launch, as Android's service does (followRangeMode)
         recoverTests() // an Experimental controls try cut short by the last run waits for review (BleController.recoverTests)
     }
 
@@ -550,6 +553,7 @@ final class AppModel: ObservableObject {
         if let connection, refuseScooterChange() { return connection }
         dropConnection()
         keepOn.forget(KeepOnHub.simulationScope) // a simulation starts with no keep-on note (ScooterService.setSimulation)
+        rangeFollow.simulationToggled() // the simulator's range-follow tries start over (ScooterService.setSimulation)
         let scheduler = makeScheduler()
         let c = ScooterConnection(scooterID: nil, title: L.simulatedScooter, transport: SimulatedTransport(scheduler: scheduler, charge: charge, model: simulatedModel),
                                   scheduler: scheduler, saved: { nil },
@@ -617,6 +621,7 @@ final class AppModel: ObservableObject {
         if simulationEnds {
             keepOn.forget(KeepOnHub.simulationScope)
             chargeAlerts.simulationEnded() // the simulation's alert choices end with it, also on a model switch
+            rangeFollow.simulationToggled() // and its range-follow tries (ScooterService.setSimulation)
         }
         // Simulation stopping clears the results it made (setSimulation's commandResults.clear()); the events stay.
         if simulationEnds { activity.clearResults() }

@@ -100,6 +100,8 @@ final class KeepOnTests: XCTestCase {
         AppModel.makeNoticeCenter = { FakeNoticeCenter() }
         AppModel.makeLiveActivityCenter = { FakeLiveActivityCenter() }
         scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:05", advertisedPid: SimulationScene.advertisedPid)
+        // Range following off (as Android's GuidedTestValidation sets it): these tests count the lock duration's writes only.
+        settings.set(false, forKey: "range_follow_mode_" + scooter.id.uuidString)
         makeModel()
     }
 

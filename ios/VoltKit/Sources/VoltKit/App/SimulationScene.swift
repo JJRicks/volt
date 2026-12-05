@@ -92,11 +92,14 @@ public final class SimulationScene {
         // One notification per frame: pushes and poll replies sent at the same moment must not interleave their chunks.
         scooter.chunkSize = 255
         // A UT5 MAX's usual settings (US): top speed 50 km/h, energy recovery Low, traction control on, kick-start 3 km/h,
-        // dual motor, tail light on. The rest stay 0 (off), as SimulatedScooter's status has them.
+        // dual motor, tail light on, and the range estimate D with the E/D/S set offered (ScooterSimulation's
+        // choose("range_algorithm", 2) and its range_algorithm_mode 2), so following the drive mode works in the simulator
+        // as on Android. The rest stay 0 (off), as SimulatedScooter's status has them.
         if var status = scooter.replies[.vehicle] {
             if status.count > 32 { status[32] = UInt8(max(0, min(100, charge.limit))) }
+            if d == nil, status.count > 16 { status[16] = 2 } // the range estimate set: E/D/S (ScooterCommands.choiceValues)
             for (key, value) in [("maximum_speed", 50), ("energy_recovery", 30), ("traction_control", 1), ("start_speed", 3),
-                                 ("dual_drive", 1), ("headlight", 1)] {
+                                 ("dual_drive", 1), ("headlight", 1), ("range_algorithm", 2)] {
                 guard let f = ScooterCommands.feature(key), f.payloadOffset + 1 < status.count else { continue }
                 let at = f.payloadOffset + 1
                 status[at] = UInt8((Int(status[at]) & ~f.readbackMask) | ((value << f.readbackShift) & f.readbackMask))
