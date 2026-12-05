@@ -182,6 +182,62 @@ final class CleanHomeParityTests: XCTestCase {
         XCTAssertTrue(none.lastSeen && none.dimmed)
     }
 
+    /// #949 F02: Clean Home marks an unreadable Maximum speed (the top speed card's own row kind, a reading outside its
+    /// four speeds) as the Widgets tile does: no value, said ", unreadable value".
+    func testAnUnreadableTopSpeedIsMarkedOnClean() throws {
+        let clock = ManualScheduler()
+        let model = makeModel(clock)
+        let c = model.startSimulation()
+        clock.advance(4_000)
+        XCTAssertEqual(c.phase, .ready)
+        let scene = try XCTUnwrap(c.simulationScene)
+        scene.scooter.replies[.vehicle]?[ScooterCommands.feature("maximum_speed")!.payloadOffset + 1] = 0
+        clock.advance(3_000)
+        let row = try XCTUnwrap(CleanHomeQuickLogic.row(c, "maximum_speed"))
+        XCTAssertEqual(row.kind, .topSpeed)
+        XCTAssertEqual(row.current, 0)
+        XCTAssertFalse(row.options.contains { $0.value == 0 })
+        let entry = try XCTUnwrap(QuickAccessActions.find("feature:maximum_speed"))
+        let item = CleanHomeQuickLogic.item(entry.id, entry, connection: c, recording: false)
+        XCTAssertTrue(item.unreadable)
+        XCTAssertEqual(item.spokenName, entry.label + TextCatalog.string("dashboard_model_tile_desc_unreadable"))
+        XCTAssertTrue(SettingTile.controlLook(row, c.controls, units: UnitPreferences.unitsDefault,
+                                              variant: c.controlVariant("maximum_speed")).unreadable, "as the tile")
+        c.close()
+    }
+
+    /// #941 F04: a Widgets Shortcuts square for an on/off control is lit only while its status is within the 7 s window,
+    /// as the setting tile and Clean Home's circle: past it the square has no state, is drawn at 65% and says last seen.
+    func testAShortcutsSquareFollowsTheStatusWindow() throws {
+        let clock = ManualScheduler()
+        func flush() { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        let model = makeModel(clock)
+        let c = model.startSimulation()
+        clock.advance(4_000); flush()
+        XCTAssertEqual(c.phase, .ready)
+        let rows = c.controls.sections.flatMap(\.rows)
+        let row = try XCTUnwrap(rows.first { $0.kind == .toggle && $0.current != nil && QuickAccessActions.find("feature:" + $0.key) != nil })
+        let entry = try XCTUnwrap(QuickAccessActions.find("feature:" + row.key))
+        XCTAssertEqual(ShortcutsWidget.switchedOn(entry, c), row.current == row.onValue, row.key)
+        XCTAssertFalse(ShortcutsWidget.stale(entry, c))
+        let scene = try XCTUnwrap(c.simulationScene)
+        scene.scooter.silent = true
+        let observed = try XCTUnwrap(c.session?.status.observedMs)
+        clock.advance(observed + CapabilityResolver.statusMaxAgeMs - clock.nowMs); flush()
+        XCTAssertNotNil(ShortcutsWidget.switchedOn(entry, c), "still within the window")
+        clock.advance(1); flush()
+        XCTAssertEqual(c.session?.state, .ready)
+        XCTAssertNil(ShortcutsWidget.switchedOn(entry, c), "no state past the window")
+        XCTAssertTrue(ShortcutsWidget.stale(entry, c))
+        XCTAssertFalse(SettingTile.controlLook(CleanHomeQuickLogic.row(c, row.key), c.controls, units: UnitPreferences.unitsDefault).live,
+                       "with the tile")
+        scene.scooter.silent = false
+        clock.advance(3_000); flush()
+        XCTAssertNotNil(ShortcutsWidget.switchedOn(entry, c))
+        XCTAssertFalse(ShortcutsWidget.stale(entry, c))
+        c.close()
+    }
+
     /// #933 F02: a readback outside the offered choices with a label of its own (the charge limit's unset 0, "Default
     /// (80%)") is said on Clean Home, as the Widgets tile shows it, and said as last known once its status is past the
     /// 7 s window.
@@ -213,6 +269,67 @@ final class CleanHomeParityTests: XCTestCase {
         XCTAssertFalse(CleanHomeQuickLogic.statusLive(c.controls))
         XCTAssertEqual(CleanHomeQuickLogic.item(entry.id, entry, connection: c, recording: false).spokenState,
                        ControlsText.lastKnownValue(words))
+        XCTAssertFalse(CleanHomeQuickLogic.item(entry.id, entry, connection: c, recording: false).unreadable, "a labelled sentinel")
+        // #949 F01: the link closes; the last known value keeps its label from the model's rules, not the gone session.
+        c.close()
+        XCTAssertNil(c.session)
+        let kept = try XCTUnwrap(CleanHomeQuickLogic.row(c, "charge_limit"))
+        XCTAssertEqual(kept.current, 0)
+        let item = CleanHomeQuickLogic.item(entry.id, entry, connection: c, recording: false)
+        XCTAssertFalse(item.unreadable, "still the label after the disconnect")
+        XCTAssertEqual(item.spokenState, ControlsText.lastKnownValue(words))
+        let look = SettingTile.controlLook(kept, c.controls, units: UnitPreferences.unitsDefault,
+                                           variant: c.controlVariant("charge_limit"))
+        XCTAssertEqual(look.value, words, "the tile keeps its label")
+        XCTAssertFalse(look.unreadable)
+        XCTAssertFalse(look.live)
+    }
+
+    /// #941 F02: a readback with no label at all (the OEM charge limit reading 87, between its 5% steps, which Controls
+    /// marks value unknown) is no value on Clean Home's circle and the Widgets tile, and VoiceOver says ", unreadable
+    /// value" after the name, never "87"; live or past the window alike (QuickAccessGrid's unreadable).
+    func testAnUnlabelledReadbackIsSaidAsUnreadable() throws {
+        let clock = ManualScheduler()
+        let model = makeModel(clock)
+        let oem = try XCTUnwrap(SimulatorModels.entries.first {
+            CapabilityResolver.decide("charge_limit", $0.descriptor, nil, nil).variant?.id == "charge_limit.oem"
+        })
+        model.chooseSimulatedModel(oem)
+        let c = model.startSimulation()
+        clock.advance(4_000)
+        XCTAssertEqual(c.phase, .ready)
+        let variant = try XCTUnwrap(c.session?.decision("charge_limit").variant)
+        let scene = try XCTUnwrap(c.simulationScene)
+        scene.scooter.replies[.vehicle]?[variant.offset + 1] = 87
+        clock.advance(3_000)
+        let row = try XCTUnwrap(CleanHomeQuickLogic.row(c, "charge_limit"))
+        XCTAssertEqual(row.current, 87)
+        XCTAssertFalse(row.options.contains { $0.value == 87 })
+        XCTAssertEqual(c.session?.decision("charge_limit").reason, .valueUnknown, "Controls marks it unknown")
+        XCTAssertTrue(CleanHomeQuickLogic.unreadable(row, variant))
+        let entry = try XCTUnwrap(QuickAccessActions.find("feature:charge_limit"))
+        let unread = TextCatalog.string("dashboard_model_tile_desc_unreadable")
+        for _ in 0..<2 {
+            let item = CleanHomeQuickLogic.item(entry.id, entry, connection: c, recording: false)
+            XCTAssertNil(item.spokenState, "never the bare number")
+            XCTAssertTrue(item.unreadable)
+            XCTAssertEqual(item.spokenName, entry.label + unread)
+            XCTAssertEqual(item.state, QuickActionLayout.setting(nil, off: nil, live: CleanHomeQuickLogic.valueLive(row, c.controls)))
+            let look = SettingTile.controlLook(CleanHomeQuickLogic.row(c, "charge_limit"), c.controls, units: UnitPreferences.unitsDefault,
+                                               variant: variant)
+            XCTAssertEqual(look.value, L.noReading, "the tile's dash")
+            XCTAssertNil(look.short)
+            XCTAssertTrue(look.unreadable)
+            scene.scooter.silent = true
+            clock.advance(8_000)
+        }
+        // A value it offers is said again.
+        scene.scooter.silent = false
+        scene.scooter.replies[.vehicle]?[variant.offset + 1] = UInt8(try XCTUnwrap(row.options.first).value)
+        clock.advance(3_000)
+        let back = CleanHomeQuickLogic.item(entry.id, entry, connection: c, recording: false)
+        XCTAssertFalse(back.unreadable)
+        XCTAssertEqual(back.spokenState, row.options.first?.label)
         c.close()
     }
 

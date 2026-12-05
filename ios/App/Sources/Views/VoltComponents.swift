@@ -90,7 +90,11 @@ enum VoltPageColumn {
 
     static func textScale(_ typeSize: DynamicTypeSize) -> Float {
         let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
-        let system = Float(UIFontMetrics(forTextStyle: .body).scaledValue(for: 1, compatibleWith: traits))
+        // The body font's size against its default (17 pt): 19/17 at xLarge, 21/17 at xxLarge. Not scaledValue(for: 1),
+        // which rounds to the display's pixels (1 at xLarge, 1.33 at xxLarge).
+        let body: CGFloat = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits).pointSize
+        let base: CGFloat = UIFont.preferredFont(forTextStyle: .body, compatibleWith: UITraitCollection(preferredContentSizeCategory: .large)).pointSize
+        let system = Float(body / max(1, base))
         return TextScale.combined(voltTextSize: Float(VoltTextScale.factor), systemScale: system)
     }
 }

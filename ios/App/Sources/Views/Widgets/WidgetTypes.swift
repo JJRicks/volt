@@ -147,6 +147,9 @@ struct SettingTile: View {
     let tap: () -> Void
     @EnvironmentObject private var model: AppModel
     @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// The tile's own width, for its cue (SettingTile.showsCue).
+    @State private var width: CGFloat = 0
     /// Each tile's last drawn value by id, for the tests (as LimitedModelBanner.appearances).
     nonisolated(unsafe) static var drawn: [String: String] = [:]
     static func note(_ id: String, _ value: String) { drawn[id] = value }
@@ -168,6 +171,8 @@ struct SettingTile: View {
         var value: String; var live: Bool; var toggle: Bool; var on: Bool; var available: Bool
         /// The shorter whole value the tile falls back to when the full one doesn't fit even at its smallest size.
         var short: String? = nil
+        /// Its readback has no words: VoiceOver hears ", unreadable value" after its name (#941 F02).
+        var unreadable = false
     }
 
     private func look() -> Look {
@@ -181,18 +186,25 @@ struct SettingTile: View {
             return Look(value: words, live: live, toggle: kind == .manual, on: plan?.manualEnabled == true, available: live)
         }
         if let own = ownLook() { return own }
-        return SettingTile.controlLook(CleanHomeQuickLogic.row(connection, entry.featureKey), connection.controls, units: units)
+        let variant = entry.featureKey.flatMap { connection.controlVariant($0) }
+        return SettingTile.controlLook(CleanHomeQuickLogic.row(connection, entry.featureKey), connection.controls, units: units,
+                                       variant: variant)
     }
 
     /// A control tile's look: live by Clean Home's own rule (CleanHomeQuickLogic.valueLive: QuickAccessGrid's
     /// featureLive, so a status past its 7 s window dims the tile and its circle together; #933 F04).
-    static func controlLook(_ row: ControlPanel.Row?, _ controls: ControlPanel.Snapshot, units: String) -> Look {
+    /// An unreadable readback (CleanHomeQuickLogic.unreadable) shows no value, a dash, as Android's tile does (#941 F02).
+    static func controlLook(_ row: ControlPanel.Row?, _ controls: ControlPanel.Snapshot, units: String,
+                            variant: FeatureVariant? = nil) -> Look {
         let live = CleanHomeQuickLogic.valueLive(row, controls)
-        let value = SettingTile.valueText(row, units: units)
-        let short = SettingTile.shortValueText(row, units: units)
+        let unknown = CleanHomeQuickLogic.unreadable(row, variant) && row?.pending != true
+        let value = unknown ? L.noReading : SettingTile.valueText(row, units: units)
+        let short = unknown ? nil : SettingTile.shortValueText(row, units: units)
         let toggle = row?.kind == .toggle
         let on = toggle && row?.current != nil && row?.current == row?.onValue
-        return Look(value: value, live: live, toggle: toggle, on: on, available: live && row?.pending == false, short: short)
+        var look = Look(value: value, live: live, toggle: toggle, on: on, available: live && row?.pending == false, short: short)
+        look.unreadable = unknown
+        return look
     }
 
     /// What VoiceOver says of a tile's value: the value, or that it's the last known one.
@@ -210,8 +222,20 @@ struct SettingTile: View {
         return shown.options.first { $0.value == current }?.label ?? shown.currentText ?? L.noReading
     }
 
-    /// The value's sizes, largest first (Android's 18 sp down to its 12 sp floor, at the tile's 19 pt).
-    static let valueSizes: [CGFloat] = [19, 17.5, 16, 14.5, 13.5]
+    /// The value's sizes, largest first: Android's 18 sp down to its 12 sp floor, at the tile's 19 pt (12 sp is 12.67 pt
+    /// here; #941 F03: a value such as "Dual motor" gets that last step before anything is cut).
+    static let valueSizes: [CGFloat] = [19, 17.5, 16, 14.5, 13.5, 19 * 12 / 18]
+
+    /// QuickAccessGrid.measureTile: a toggle tile's power cue gives way when its value (full, else short) doesn't fit at
+    /// the floor size beside it, so the words get the room before an ellipsis does (#941 F03). Other tiles keep their
+    /// chevron. `width` is the tile's own width (0 before it's measured: the cue stays).
+    static func showsCue(width: CGFloat, toggle: Bool, full: String, short: String?, type: DynamicTypeSize) -> Bool {
+        guard toggle, width > 0 else { return true }
+        let font = VoltTypeSpec(.bold, valueSizes.last!, .title3).uiFont(type)
+        let room = width - 2 * 14 - 28 - 8
+        let words = [full] + (short.map { [$0] } ?? [])
+        return words.contains { ceil(($0 as NSString).size(withAttributes: [.font: font]).width) <= room }
+    }
     struct Rung: Hashable { let words: String; let size: CGFloat }
     /// Every size of the full value, then every size of the short one.
     static func rungs(_ full: String, _ short: String?) -> [Rung] {
@@ -266,16 +290,17 @@ struct SettingTile: View {
                     SettingTileValue(full: l.value, short: l.short).foregroundStyle(ink)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if l.toggle {
+                if l.toggle && SettingTile.showsCue(width: width, toggle: true, full: l.value, short: l.short, type: typeSize) {
                     Image(systemName: "power").font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(l.on && l.available ? VoltPalette.accentText : VoltPalette.muted)
                         .frame(width: 28, height: 28).overlay(Circle().strokeBorder(VoltPalette.muted.opacity(0.6), lineWidth: 1))
-                } else {
+                } else if !l.toggle {
                     Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(ink)
                 }
             }
             .padding(.horizontal, 14).padding(.vertical, 8)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .background(RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .fill(highlight ? Color(red: 0.72, green: 0.09, blue: 0.12) : l.on ? VoltPalette.accent.opacity(0.10) : VoltPalette.surface))
             .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(l.on && !highlight ? VoltPalette.accent.opacity(0.4) : .clear, lineWidth: 1))
@@ -283,15 +308,15 @@ struct SettingTile: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(SettingTile.spokenName(entry))
+        .accessibilityLabel(SettingTile.spokenName(entry) + (l.unreadable ? TextCatalog.string("dashboard_model_tile_desc_unreadable") : ""))
         .accessibilityValue(SettingTile.spokenValue(l))
         .accessibilityAddTraits(.isButton)
     }
 }
 
-/// A setting tile's value line (QuickAccessGrid.measureTile): the full value shrinks to fit (19 down to 13.5 pt), then
-/// the shorter whole value. Past that the last rung stays at its 13.5 pt floor and ends in an ellipsis, as Android's
-/// floor size with TruncateAt.END: never tiny text (#933 F05).
+/// A setting tile's value line (QuickAccessGrid.measureTile): the full value shrinks to fit (19 down to the 12.67 pt
+/// floor, Android's 12 sp), then the shorter whole value. Past that the last rung stays at its floor and ends in an
+/// ellipsis, as Android's floor size with TruncateAt.END: never tiny text (#933 F05).
 struct SettingTileValue: View {
     let full: String
     let short: String?
@@ -360,15 +385,32 @@ struct ShortcutsWidget: View {
     }
 
     /// A toggle shortcut's state (QuickAccessGrid.refresh): on while its control is live and switched on; nil for the rest.
-    private func switchedOn(_ entry: QuickAccessActions.Entry) -> Bool? {
+    /// Live by Clean Home's rule (CleanHomeQuickLogic.valueLive: a status within its 7 s window), as the setting tiles and
+    /// circles beside it (#941 F04).
+    static func switchedOn(_ entry: QuickAccessActions.Entry, _ connection: ScooterConnection) -> Bool? {
         guard let row = CleanHomeQuickLogic.row(connection, entry.featureKey), row.kind == .toggle else { return nil }
         // Only a live, reported value is a state; otherwise there's none to show or say (never Off by default).
-        guard connection.controls.live, !row.lastKnown, let current = row.current else { return nil }
+        guard CleanHomeQuickLogic.valueLive(row, connection.controls), let current = row.current else { return nil }
         return current == row.onValue
     }
 
+    /// QuickAccessGrid's square for a control with no live value (not connected, never read, last known, a status past
+    /// its window): drawn at 65%, and VoiceOver hears ", last seen" after its name (feature != null && !featureLive;
+    /// #941 F04). The lock by its bar's own live look. A page or menu shortcut, Range estimate (Volt's own source) and the
+    /// charge controls (Volt's schedule, its own blocked rule) keep full strength here.
+    static func stale(_ entry: QuickAccessActions.Entry, _ connection: ScooterConnection) -> Bool {
+        guard let key = entry.featureKey, key != "range_algorithm", HomeChargeQuick.kind(entry.id) == nil else { return false }
+        if key == "lock" { return !connection.controls.lock.live }
+        // Proximity unlock has no Controls row: the security reading, as Clean's circle (#949 F04).
+        if key == "proximity_key" {
+            return !CleanHomeQuickLogic.proximityLive(connection.security, fresh: CleanHomeQuickLogic.statusLive(connection.controls))
+        }
+        return !CleanHomeQuickLogic.controlLive(connection, key)
+    }
+
     private func cell(_ entry: QuickAccessActions.Entry, iconsOnly: Bool, stacked: Bool) -> some View {
-        let on = switchedOn(entry)
+        let on = ShortcutsWidget.switchedOn(entry, connection)
+        let stale = ShortcutsWidget.stale(entry, connection)
         return Button { actions.quick(entry.id) } label: {
             Group {
                 if iconsOnly {
@@ -393,7 +435,8 @@ struct ShortcutsWidget: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(entry.label)
+        .opacity(stale ? 0.65 : 1)
+        .accessibilityLabel(entry.label + (stale ? TextCatalog.string("dashboard_model_tile_desc_last_seen") : ""))
         .accessibilityValue(on.map { $0 ? L.on : L.off } ?? "")
     }
 
