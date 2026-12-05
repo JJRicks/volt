@@ -130,7 +130,8 @@ struct SettingsView: View {
         let subtitle: String
 
         var body: some View {
-            if SetupChecklist.bluetoothRefused(hub.availability) {
+            // While simulating, My scooters opens as it does offline: profiles and preferences need no radio (#886 r1).
+            if SetupChecklist.bluetoothRefused(hub.availability, simulating: model.connection?.isSimulated == true) {
                 SettingsActionRow(title: L.scooters, subtitle: L.allowBluetooth, style: .index, identifier: "my-scooters-menu",
                                   dimmed: true) { SetupChecklist.allowBluetooth(model) }
             } else {

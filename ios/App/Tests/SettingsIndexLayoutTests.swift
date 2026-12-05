@@ -115,6 +115,10 @@ final class SettingsIndexLayoutTests: XCTestCase {
         XCTAssertFalse(SetupChecklist.bluetoothRefused(.unknown, authorization: .notDetermined))
         XCTAssertFalse(SetupChecklist.bluetoothRefused(.ready, authorization: .allowedAlways))
         XCTAssertFalse(SetupChecklist.bluetoothRefused(.off, authorization: .allowedAlways), "off is the hint, not Allow")
+        // #886 r1: My scooters and About's Connect, while simulating: nothing refused (the simulation has no radio).
+        XCTAssertFalse(SetupChecklist.bluetoothRefused(.unauthorized, simulating: true, authorization: .denied))
+        XCTAssertTrue(SetupChecklist.bluetoothRefused(.unknown, simulating: false, authorization: .denied))
+        XCTAssertFalse(SetupChecklist.bluetoothRefused(.ready, simulating: false, authorization: .allowedAlways))
     }
 
     func testFullNoticesAreTheBundledLicences() {
