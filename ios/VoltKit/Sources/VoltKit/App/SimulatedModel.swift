@@ -14,9 +14,10 @@ public enum SimulatedModel {
     /// The advertised model ID the scene sends for an entry: the UT5 MAX simulator's for "", else the entry's own.
     public static func advertisedPid(_ entry: SimulatorModels.Entry) -> String { entry.pid.isEmpty ? ut5Pid : entry.pid }
 
-    /// A made-up serial (no real scooter's) with the entry's serial region at characters 8-9 (US when it has none): the
+    /// A made-up serial (no real scooter's) with the entry's serial region at characters 8-9 (US when it has none; the
+    /// session judges by the entry's own rules, SimulatedScooter.simulatedRules, so a region-less entry stays so): the
     /// UT5 MAX simulator's "N2538…" for the UT5 MAX entries; for any other model one whose characters 1-4 aren't digits,
-    /// so the serial names no model and the advertised ID decides it (DeviceDescriptor.simulated's serialPid "").
+    /// so the serial names no model (DeviceDescriptor.simulated's serialPid "").
     public static func serial(_ entry: SimulatorModels.Entry) -> String {
         let region = entry.region ?? "US"
         return entry.pid.isEmpty ? "N2538000" + region + "0000001" : "NSIMU000" + region + "0000001"

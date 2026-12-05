@@ -11,6 +11,10 @@ public final class SimulatedScooter: ScooterLink {
     public private(set) var closed = false
     /// Replies by read opcode: the data with its status byte first. A missing opcode gets no reply.
     public var replies: [ReadCommand: [UInt8]]
+    /// Developer options › Simulated model: the chosen model's rules (SimulationScene sets them), which the session judges
+    /// by in place of the serial, advertised ID and firmware it reads, as Android's simulated descriptor. nil: the UT5
+    /// MAX simulator as it always was.
+    public var simulatedRules: DeviceDescriptor?
     /// Write-without-response pacing: how long a write takes before the transport reports it done.
     public var writeDelayMs: Int64 = 5
     public var replyDelayMs: Int64 = 20

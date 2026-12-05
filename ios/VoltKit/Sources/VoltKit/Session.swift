@@ -16,6 +16,14 @@ public protocol ScooterLink: AnyObject {
     func write(_ frame: OutboundFrame)
     /// Ends the link. The session sends nothing after this.
     func close()
+    /// The rules a simulated scooter with a chosen model answers by (Developer options › Simulated model: Android's
+    /// BleController.descriptor while simulating, DeviceDescriptor.simulated), or nil: a real scooter, or the UT5 MAX
+    /// simulator as it always was, is judged by what it reports.
+    var simulatedRules: DeviceDescriptor? { get }
+}
+
+extension ScooterLink {
+    public var simulatedRules: DeviceDescriptor? { nil }
 }
 
 /// Time and deferred work for a session, and work to run on the session's queue.
@@ -482,6 +490,7 @@ public final class Session {
     public var powerJudged: Bool { ScooterPowerState.armed(ModelRegistry.ut5Max(descriptor), pushesSeen) }
 
     public var descriptor: DeviceDescriptor {
+        if let rules = link.simulatedRules { return rules }
         let meter = telemetry.metric("meter_version")
         let inputs = DescriptorInputs(serial: serial, advertisedPid: identity.advertisedPid, transport: identity.transport, role: role.rawValue,
                                       meter: meter?.value, controller: telemetry.metric("controller_version")?.value,

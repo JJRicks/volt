@@ -109,6 +109,10 @@ public final class SimulationScene {
             }
             scooter.replies[.vehicle] = status
         }
+        // A chosen model reports no firmware, as Android's simulated descriptor has none (Firmware.none): the UT5 MAX
+        // simulator's versions would be judged against that model's firmware rules.
+        if model != nil { scooter.replies[.firmware] = nil }
+        scooter.simulatedRules = d
         pluggedIn = charge.pluggedIn
         refreshReplies()
         if !charge.locked { locked = false }
@@ -365,6 +369,7 @@ public final class SimulationScene {
         // (ScooterSimulation.signState), so a ride's draw reads positive and its regen negative (sign bit 31).
         // A model that doesn't sign its current answers it with 254 (the GT3 Max: PowerSign).
         replies[.batteryExtra] = [0, 0, signedCurrent ? (charging ? 1 : 0) : 254]
+        if model != nil { replies[.firmware] = nil }
         scooter.replies = replies
     }
 

@@ -108,8 +108,9 @@ final class SimulatedModelTests: XCTestCase {
         }
     }
 
-    /// The UT5 MAX simulator as it always was: no model chosen changes nothing, and conforming a UT5 MAX status to the
-    /// UT5 MAX's own rules leaves every byte.
+    /// The UT5 MAX simulator as it always was: no model chosen changes nothing (the plain scene never conforms), and
+    /// conforming its status to the UT5 MAX's own rules would move only the lock duration, which it holds at 0 where the
+    /// row offers 1-3 (Android's simulation starts at 3).
     func testTheUt5MaxSimulatorIsUnchanged() {
         let plain = SimulationScene(scheduler: ManualScheduler(), charge: .start)
         XCTAssertEqual(plain.advertisedPid, SimulationScene.advertisedPid)
@@ -119,7 +120,10 @@ final class SimulatedModelTests: XCTestCase {
         let before = status
         SimulatedModel.conform(&status, DeviceDescriptor.of(serial: SimulationScene.serial, advertisedPid: SimulationScene.advertisedPid,
                                                              advertisedWallMs: 1))
-        XCTAssertEqual(status, before)
+        let moved = (0..<status.count).filter { status[$0] != before[$0] }
+        XCTAssertEqual(moved, [ScooterCommands.feature("lock_expiry")!.payloadOffset + 1])
+        XCTAssertEqual(plain.scooter.replies[.vehicle], before, "the plain scene's own status is untouched")
+        XCTAssertNotNil(plain.scooter.replies[.firmware], "the UT5 MAX simulator still reports its firmware")
         XCTAssertEqual(String(SimulatedModel.serial(SimulatorModels.find(nil, nil)).prefix(8)), "N2538000")
     }
 
@@ -128,6 +132,8 @@ final class SimulatedModelTests: XCTestCase {
         for e in SimulatorModels.entries {
             let rig = open(e)
             XCTAssertEqual(SimulatorModels.signature(rig.session.descriptor), SimulatorModels.signature(e.descriptor), e.label)
+            XCTAssertEqual(rig.session.descriptor.region, e.descriptor.region, e.label)
+            XCTAssertNil(rig.session.descriptor.firmware.meter, e.label + " reports no firmware (DeviceDescriptor.simulated's none)")
             for f in ScooterCommands.catalog() + ScooterCommands.oemOnly() {
                 guard let v = SimulatedModel.ordinaryVariant(f.key, e.descriptor) ?? SimulatedModel.tryVariant(f.key, e.descriptor),
                       v.readable, let read = v.read(rig.session.status) else { continue }
