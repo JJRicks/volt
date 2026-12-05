@@ -110,6 +110,8 @@ final class AppSession: ObservableObject {
     /// A file handed to Volt (Open in Volt from Files, Mail or a share sheet): the Restore page with that file, as if
     /// chosen there. Refused with the reason while a ride is recording or another backup page is open.
     func open(_ url: URL) {
+        // Volt's own links (the Lock bar widget's tap) only navigate; any other link that isn't a file is ignored.
+        if VoltLinks.shared.open(url) { return }
         guard url.isFileURL else { return }
         if let flow {
             if flow.mode == .restore && flow.page == .restore && !flow.running { flow.picked(url); return }

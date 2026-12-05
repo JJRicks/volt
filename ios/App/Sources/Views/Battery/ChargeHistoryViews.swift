@@ -380,19 +380,36 @@ struct AutoRecordRow: View {
     var identifier = ChargeAutoRecordPolicy.KEY
     @Environment(\.dynamicTypeSize) private var typeSize
     var body: some View {
-        Toggle(isOn: Binding(get: { charges.autoEnabled }, set: { charges.autoEnabled = $0 })) {
-            HStack(spacing: VoltMetrics.rowIconGap) {
-                if !typeSize.isAccessibilitySize { VoltIconSquare(symbol: "record.circle") }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(L.autoRecord).font(VoltType.rowTitle.font).foregroundStyle(VoltPalette.text)
-                    Text(L.autoRecordSub).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+        let on = Binding(get: { charges.autoEnabled }, set: { charges.autoEnabled = $0 })
+        Group {
+            if typeSize.isAccessibilitySize {
+                // The largest text: the words get the row's whole width (never a word broken mid-way), the switch under
+                // them, as SettingsToggleRow.
+                VStack(alignment: .leading, spacing: 8) {
+                    words
+                    Toggle(L.autoRecord, isOn: on).labelsHidden()
                 }
-                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+            } else {
+                Toggle(isOn: on) {
+                    HStack(spacing: VoltMetrics.rowIconGap) {
+                        VoltIconSquare(symbol: "record.circle")
+                        words
+                    }
+                }
             }
         }
         .tint(VoltPalette.accent)
         .padding(.vertical, VoltMetrics.rowPaddingVertical)
         .accessibilityIdentifier(identifier)
+    }
+
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            WholeWordText(text: L.autoRecord).font(VoltType.rowTitle.font).foregroundStyle(VoltPalette.text)
+            WholeWordText(text: L.autoRecordSub).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+        }
     }
 }
 

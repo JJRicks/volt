@@ -432,8 +432,8 @@ struct MetricWidget: View {
     let spoken: String
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            WidgetValueText(value: value, size: 34, minimum: 14)
-            WidgetLabel(rungs: rungs.isEmpty ? [label] : rungs, glyph: nil)
+            WidgetValueText(value: value, size: 34, minimum: 14, lines: 2)
+            WidgetLabel(rungs: rungs.isEmpty ? [label] : rungs, glyph: nil, lines: 2)
         }
         .frame(maxHeight: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
@@ -469,7 +469,7 @@ struct GaugeWidget: View {
             }
             .frame(maxWidth: 140, maxHeight: 140)
             .padding(6)
-            WidgetLabel(rungs: rungs.isEmpty ? [label] : rungs, glyph: nil, alignment: .center)
+            WidgetLabel(rungs: rungs.isEmpty ? [label] : rungs, glyph: nil, alignment: .center, lines: 2)
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .ignore)
@@ -477,47 +477,128 @@ struct GaugeWidget: View {
     }
 }
 
-/// Readings (InfoTiles): two columns of name over value, on raised cells.
+/// Readings (InfoTiles, DashboardScreen's "readings" card): InfoCells of the chosen readings, two to a row from 280 pt
+/// times the text size, else one; a lone last tile takes the row. Each is its icon and name's ladder over the value
+/// (FittedValue 12–26). Rows taller than the card drop the values' 48 pt minimum (fitHeight); past that it scrolls.
 struct InfoTilesWidget: View {
     let readings: WidgetReadings
     let keys: [String]
+    /// The card's viewport height (0 before it is measured: no fitting).
+    var budget: CGFloat = 0
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var width: CGFloat = 0
+
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8)], spacing: 8) {
-            ForEach(keys, id: \.self) { key in
-                let value = readings.value(key)
-                VStack(alignment: .leading, spacing: 2) {
-                    WidgetLabel(rungs: readings.rungs(key), glyph: WidgetReadings.glyph(key))
-                    WidgetValueText(value: value, size: 19)
+        let columns = WidgetInfoTilesLayout.columns(width: width, textScale: WidgetsGrid.textScale(typeSize))
+        FitHeightLayout(budget: budget) {
+            ViewThatFits(in: .vertical) {
+                tiles(columns, tight: false)
+                tiles(columns, tight: true)
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+
+    /// InfoTiles.addReading's caption: ScooterReadingLabels' short name, then its compact one (the full name is what
+    /// VoiceOver and the tooltip say, as Android's DashboardCaption keeps it for the description).
+    static func rungs(_ readings: WidgetReadings, _ key: String) -> [String] {
+        let normal = ScooterReadingLabels.label(key, fallback: readings.label(key))
+        let compact = ScooterReadingLabels.compact(key, fallback: normal)
+        return compact == normal ? [normal] : [normal, compact]
+    }
+
+    private func tiles(_ columns: Int, tight: Bool) -> some View {
+        let rows: [[String]] = stride(from: 0, to: keys.count, by: columns).map { Array(keys[$0..<min($0 + columns, keys.count)]) }
+        return VStack(spacing: 8) {
+            ForEach(rows, id: \.self) { row in
+                HStack(alignment: .top, spacing: 8) {
+                    ForEach(row, id: \.self) { key in cell(key, tight: tight) }
                 }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(VoltPalette.raised))
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(readings.label(key) + ", " + value.spoken)
             }
         }
     }
+
+    private func cell(_ key: String, tight: Bool) -> some View {
+        let value = readings.value(key)
+        return WidgetInfoCell(icon: WidgetReadings.glyph(key), rungs: InfoTilesWidget.rungs(readings, key), values: [value.text],
+                              ink: value.live || !value.has ? VoltPalette.text : VoltPalette.stale, tag: nil,
+                              spoken: readings.label(key) + ", " + value.spoken, tight: tight)
+    }
 }
 
-/// Trip overview (IconReadingStrip.STATS): speed, trip distance, trip time, top speed and odometer.
+/// Trip overview (IconReadingStrip.STATS): speed, trip distance, trip time, top speed and odometer. Cells of 92 pt times
+/// the text size, at most three to a row, each its value (12–20 pt on up to two lines) over its name. Where the rows
+/// are taller than the card, the cells close up (fitHeight's 1 pt insets); past that it scrolls.
 struct TripWidget: View {
     let readings: WidgetReadings
+    /// The card's viewport height (0 before it is measured: no fitting).
+    var budget: CGFloat = 0
     static let keys = ["speed_kmh", "trip_km", "trip_minutes", "maximum_speed_kmh", "odometer_km"]
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var width: CGFloat = 0
+
+    /// IconReadingStrip.onMeasure (STATS): as many 92 pt × text-size cells as fit, at most three and no more than the
+    /// readings; four readings never stand three over one.
+    static func columns(width: CGFloat, textScale: CGFloat, count: Int) -> Int {
+        let fit = max(1, Int(width / max(1, 92 * textScale)))
+        let next = min(min(3, count), fit)
+        return count == 4 && next == 3 ? 2 : next
+    }
+
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 8)], alignment: .leading, spacing: 10) {
-            ForEach(TripWidget.keys, id: \.self) { key in
-                let value = readings.value(key)
-                VStack(alignment: .leading, spacing: 2) {
-                    WidgetLabel(rungs: readings.rungs(key), glyph: WidgetReadings.glyph(key))
-                    WidgetValueText(value: value, size: 18)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(readings.label(key) + ", " + value.spoken)
-                // IconReadingStrip's caption keeps the full name as its tooltip (#839 r1).
-                .widgetTooltip(readings.tooltip(key), short: readings.rungs(key).last)
+        let columns = TripWidget.columns(width: width, textScale: WidgetsGrid.textScale(typeSize), count: TripWidget.keys.count)
+        FitHeightLayout(budget: budget) {
+            ViewThatFits(in: .vertical) {
+                strip(columns, tight: false)
+                strip(columns, tight: true)
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+
+    /// Rows of `columns` equal cells, top-aligned; a short last row keeps the cells' width.
+    private func strip(_ columns: Int, tight: Bool) -> some View {
+        let rows: [[String]] = stride(from: 0, to: TripWidget.keys.count, by: columns).map {
+            Array(TripWidget.keys[$0..<min($0 + columns, TripWidget.keys.count)])
+        }
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(rows, id: \.self) { row in
+                HStack(alignment: .top, spacing: 0) {
+                    ForEach(row, id: \.self) { key in cell(key, tight: tight) }
+                    ForEach(row.count..<columns, id: \.self) { _ in Color.clear.frame(maxWidth: .infinity, maxHeight: 1) }
+                }
+            }
+        }
+    }
+
+    private func cell(_ key: String, tight: Bool) -> some View {
+        let value = readings.value(key)
+        return VStack(alignment: .leading, spacing: 0) {
+            WidgetValueText(value: value, size: 20, minimum: 12, lines: 2)
+            WidgetLabel(rungs: readings.rungs(key), glyph: WidgetReadings.glyph(key), lines: 2)
+        }
+        .padding(.top, tight ? 1 : 4).padding(.bottom, tight ? 1 : 4).padding(.trailing, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(readings.label(key) + ", " + value.spoken)
+        // IconReadingStrip's caption keeps the full name as its tooltip (#839 r1).
+        .widgetTooltip(readings.tooltip(key), short: readings.rungs(key).last)
+    }
+}
+
+/// Proposes the card's viewport height to its content, so a ViewThatFits(in: .vertical) inside can pick the arrangement
+/// that fits the card (DashboardScreen's fitHeight budget), while reporting the content's own height so a taller one
+/// still scrolls. No budget yet (0): no height is proposed.
+struct FitHeightLayout: Layout {
+    let budget: CGFloat
+    private func proposal(_ width: CGFloat?) -> ProposedViewSize { ProposedViewSize(width: width, height: budget > 0 ? budget : nil) }
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let content = subviews.first else { return .zero }
+        let size = content.sizeThatFits(self.proposal(proposal.width))
+        return CGSize(width: proposal.width ?? size.width, height: size.height)
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: self.proposal(bounds.width))
     }
 }
 
@@ -527,6 +608,25 @@ struct ScooterWidget: View {
     let readings: WidgetReadings
     let keys: [String]
     let descriptor: DeviceDescriptor?
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var width: CGFloat = 0
+
+    /// DashboardScreen.arrangeScooter: the photo only where 36 pt of it, the 10 pt gap and a 106 pt column of readings
+    /// (times the text size) fit, at most 45% of the card and never eating the readings' column; the readings in two
+    /// columns where more than two have 180 pt (times the text size) beside the photo.
+    struct Arrangement: Equatable {
+        let photoWidth: CGFloat?
+        let columns: Int
+    }
+
+    static func arrangement(width: CGFloat, textScale: CGFloat, count: Int) -> Arrangement {
+        let scale = max(1, textScale)
+        let showPhoto = width >= (36 + 10 + 106) * scale
+        let photo = max(36, min((width * 0.45).rounded(), width - 10 - 106 * scale))
+        let available = showPhoto ? width - photo - 10 : width
+        return Arrangement(photoWidth: showPhoto ? photo : nil, columns: count > 2 && available >= 180 * scale ? 2 : 1)
+    }
+
     /// The picture as said (DashboardScreen's scooter card): the model's photo as ScooterPhotos names it ("NAVEE UT5 MAX
     /// scooter"), or without one the scooter glyph.
     static func pictureSpoken(photo: Bool, _ descriptor: DeviceDescriptor?) -> String {
@@ -534,31 +634,50 @@ struct ScooterWidget: View {
     }
 
     var body: some View {
+        let shape = ScooterWidget.arrangement(width: width, textScale: WidgetsGrid.textScale(typeSize), count: keys.count)
         HStack(alignment: .center, spacing: 10) {
-            Group {
-                if let image = ParkedPhoto.image(for: descriptor) {
-                    Image(uiImage: image).resizable().scaledToFit()
-                } else {
-                    WidgetGlyph(key: "scooter", size: 40).foregroundStyle(VoltPalette.muted)
-                }
-            }
-            .frame(width: 88, height: 100)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(ScooterWidget.pictureSpoken(photo: ParkedPhoto.image(for: descriptor) != nil, descriptor))
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(keys, id: \.self) { key in
-                    let value = readings.value(key)
-                    VStack(alignment: .leading, spacing: 1) {
-                        WidgetLabel(rungs: readings.rungs(key), glyph: WidgetReadings.glyph(key))
-                        WidgetValueText(value: value, size: keys.count <= 2 ? 32 : 28, minimum: 14, accent: key == "driving_mode")
+            if let photoWidth = shape.photoWidth {
+                Group {
+                    if let image = ParkedPhoto.image(for: descriptor) {
+                        Image(uiImage: image).resizable().scaledToFit()
+                    } else {
+                        WidgetGlyph(key: "scooter", size: 40).foregroundStyle(VoltPalette.muted)
                     }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(readings.spoken(key))
-                    .widgetTooltip(readings.tooltip(key), short: readings.rungs(key).last)
+                }
+                .frame(width: photoWidth, height: 100)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(ScooterWidget.pictureSpoken(photo: ParkedPhoto.image(for: descriptor) != nil, descriptor))
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(rows(shape.columns), id: \.self) { row in
+                    HStack(alignment: .top, spacing: 0) {
+                        ForEach(row, id: \.self) { key in item(key) }
+                        if row.count < shape.columns { Color.clear.frame(maxWidth: .infinity, maxHeight: 1) }
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+
+    private func rows(_ columns: Int) -> [[String]] {
+        stride(from: 0, to: keys.count, by: columns).map { Array(keys[$0..<min($0 + columns, keys.count)]) }
+    }
+
+    /// A reading: its name over its value (14–32 pt, or 28 with more than two readings, on two lines; drive mode one).
+    private func item(_ key: String) -> some View {
+        let value = readings.value(key)
+        return VStack(alignment: .leading, spacing: 1) {
+            WidgetLabel(rungs: readings.rungs(key), glyph: WidgetReadings.glyph(key), lines: 2)
+            WidgetValueText(value: value, size: keys.count <= 2 ? 32 : 28, minimum: 14, accent: key == "driving_mode",
+                            lines: key == "driving_mode" ? 1 : 2)
+        }
+        .padding(.trailing, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(readings.spoken(key))
+        .widgetTooltip(readings.tooltip(key), short: readings.rungs(key).last)
     }
 }
 

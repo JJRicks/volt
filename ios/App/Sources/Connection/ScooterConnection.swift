@@ -259,7 +259,17 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     private(set) var shownEstimate: ChargingEstimate.Result?
 
     /// Widgets Home's Charging card (refreshCharging): Charging power and the charge time, also while not charging.
-    var chargingCard: ChargingTiles { ChargingTiles.make(shownEstimate, noChargeLimit: noChargeLimit) }
+    var chargingCard: ChargingTiles { ChargingTiles.make(shownEstimate, noChargeLimit: chargeLimitless) }
+
+    /// A model with no charge limit of its own: the open session's descriptor, or before one (an offline saved
+    /// scooter) the saved serial and Model ID, so a saved GT3 Max's card says "Time to full (est.)" rather than "Time to
+    /// 100% if uncapped" (#891 r1 F01).
+    var chargeLimitless: Bool {
+        if noChargeLimit { return true }
+        guard let mine = saved() else { return false }
+        return ModelRegistry.noChargeLimit(DeviceDescriptor.of(serial: mine.serial, advertisedPid: mine.advertisedPid,
+                                                               advertisedWallMs: mine.advertisedPid.isEmpty ? 0 : 1))
+    }
     /// Hears every finished change of this connection's sessions (the charge schedule's driver).
     var onChangeFinished: ((Session, ChangeOutcome) -> Void)?
     /// The report diagnostics' feeds (AppModel+Diagnostics): a connection event (BleController.recordDiagnostic's
@@ -602,8 +612,20 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         // A pending key on offer (a key update) is never the profile's made or account key: no tie (#785).
         guard let mine = saved(), !offeringPending() else { return nil }
         let accepted = NewOwnerKey.acceptedAddress(saved: mine.hardwareAddress, serial: mine.serial)
+        let stores = [madeKeys, accountKeys].compactMap({ $0 })
+        // A tie about to be written has its identifier and address beside it first: a stop between the record and these
+        // would leave an older scooter's beside the new tie, and refuse the scooter it names (#881 r1). Only when no
+        // store's tie names another scooter (the one entry per profile is every tie's).
+        if let defaults = tieDefaults, let peripheral = transport.candidate?.peripheralID {
+            let ties = stores.map { (records: $0, tie: NewOwnerKey.tie($0.get(NewOwnerKey.key(mine.id.uuidString)))) }
+            let untied = ties.contains { $0.tie.isEmpty && $0.records.get(NewOwnerKey.key(mine.id.uuidString)) != nil }
+            if untied, ties.allSatisfy({ $0.tie.isEmpty || $0.tie == offerAddress($0.records) }) {
+                KeyTie.setTiedPeripheral(defaults: defaults, mine.id.uuidString, peripheral,
+                                         address: transport.candidate?.hardwareAddress?.text)
+            }
+        }
         // A key with no record in a store is sent as it is (offerTo: SEND, nothing written).
-        for records in [madeKeys, accountKeys].compactMap({ $0 }) {
+        for records in stores {
             let address = offerAddress(records)
             switch NewOwnerKey.offerTo(records, profileId: mine.id.uuidString, savedMac: accepted, address: address) {
             case .ELSEWHERE: return TextCatalog.string("ble_failed_new_key_elsewhere")
