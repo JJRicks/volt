@@ -270,6 +270,8 @@ struct WidgetEditSquareLook: View {
         Image(systemName: symbol).font(.system(size: 14, weight: .semibold)).foregroundStyle(ink)
             .frame(width: 30, height: 30)
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(VoltPalette.text))
+            // The drawn square: over a note's text only it keeps the tap (WidgetNoteTarget, #927 r1 F01).
+            .anchorPreference(key: WidgetNoteTarget.self, value: .bounds) { WidgetNoteTarget.Value(drawn: [$0]) }
             .frame(width: target, height: target).contentShape(Rectangle())
     }
 }
@@ -295,6 +297,7 @@ struct WidgetCornerHandle: View {
         Image(systemName: "arrow.down.right").font(.system(size: 13, weight: .bold)).foregroundStyle(VoltPalette.surface)
             .frame(width: 26, height: 26)
             .background(Circle().fill(VoltPalette.text))
+            .anchorPreference(key: WidgetNoteTarget.self, value: .bounds) { WidgetNoteTarget.Value(drawn: [$0]) }
             .frame(width: 48, height: 48).contentShape(Rectangle())
     }
 }
