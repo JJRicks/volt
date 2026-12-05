@@ -122,6 +122,13 @@ public final class OwnerKeyStore {
         return OwnerKeyText.normalize(String(decoding: data, as: UTF8.self))
     }
 
+    /// The saved key's text, nil when none is saved; throws when it can't be read now (a locked Keychain), unlike
+    /// keyText, so a caller can tell "no key" from "not known".
+    public func readKeyText(for scooter: UUID) throws -> String? {
+        guard let data = try backend.read(account: scooter.uuidString) else { return nil }
+        return OwnerKeyText.normalize(String(decoding: data, as: UTF8.self))
+    }
+
     // MARK: a new key for a scooter that already has one
 
     // Re-adding a saved scooter with a new key must not lose the old key to a typo: the new key waits here until it

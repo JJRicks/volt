@@ -18,11 +18,14 @@ public enum HubSearchTables {
     /// Keep the scooter on while charging (MainActivity.KEEP_ON_ROW); found by its name alone.
     public static let rowKeepOn = "keep_on_charging_row"
     public static let keepOnWords = ""
+    /// Usable ride energy on Battery & charging (ControlsPages.usableEnergy): an iPhone addition, Android's table doesn't
+    /// list it yet (#826 round 1 follow-up). Its result lands on the row, which opens Estimates & charger.
+    public static let rowUsableEnergy = ControlsPages.usableEnergy
 
     /// Every hand-built row search lists, in the menu's order.
     public static let rows = [
         rowHeadlightInfo, rowClockSync, rowScheduleTest, rowChargeDoneBy, rowCharger, rowChargeAlert, rowLowAlert, rowKeepOn,
-        rowChargeLive, rowSecurityLink, rowScooterName, rowMaintenance, rowTopSpeed,
+        rowUsableEnergy, rowChargeLive, rowSecurityLink, rowScooterName, rowMaintenance, rowTopSpeed,
     ]
 
     // Settings rows, by the view tag each carries on Android.
@@ -81,6 +84,7 @@ public enum HubSearchTables {
         case rowScheduleTest: return "test scheduled charging check scooter clock schedule resume"
         case rowChargeDoneBy: return "charge done by finish charging deadline time"
         case rowCharger: return "charger for estimates automatic auto stock high speed charging time remaining"
+        case rowUsableEnergy: return "usable ride energy battery capacity health wear estimate experimental"
         case rowChargeAlert: return "charge alert battery alerts level reached full charged notify notification alarm sound"
         case rowLowAlert: return "low battery alert battery alerts notify notification alarm sound"
         case rowChargeLive: return "live charging lock screen notification card live update status bar chip finish time"

@@ -112,7 +112,11 @@ enum CleanHomeQuickLogic {
             let spoken: String? = label.map { current ? $0 : ControlsText.lastKnownValue($0) }
             return CleanQuickItem(id: id, entry: entry, state: state, pending: r.pending, spokenState: spoken)
         }
-        return CleanQuickItem(id: id, entry: entry, state: nil, pending: false, spokenState: nil)
+        // QuickAccessGrid: a control's circle with no live value (not connected, never read, a last known one) is drawn at
+        // 65%, as Cruise is while disconnected; a page or Home's own action (Ride) keeps full strength.
+        let liveRow = row(connection, entry.featureKey).map { live && !$0.lastKnown && $0.current != nil } ?? false
+        return CleanQuickItem(id: id, entry: entry, state: nil, pending: false, spokenState: nil,
+                              dimmed: entry.featureKey != nil && !liveRow)
     }
 
     /// Battery alerts' circle and what VoiceOver says of it (QuickAccessGrid: the charge alert's level while it is on,

@@ -1,6 +1,6 @@
 // Settings (HubPages.SETTINGS) as Android lays it out (MoreScreen's index): one card of app-wide choices (Home style,
 // Appearance, Units, Text size, Language, Haptic feedback), "Scooters & data" (My scooters with its line, Back up &
-// restore), "About" (About & permissions, Developer options), then the version footer. Every row is an index row
+// restore), "About" (About & permissions, Developer options), then the version footer and Report an issue. Every row is an index row
 // (MoreScreen.indexRow: 48 dp at least, 8 dp above and below, no icon tile), with its value beside its name. The
 // Language row shows only once a language other than English is finished (LanguageSheet.offered); English is the
 // iPhone's only one today, so there is no row. Rows the iPhone doesn't have yet are left out
@@ -55,6 +55,9 @@ struct SettingsView: View {
             SettingsLabel(text: L.settingsSectionAbout)
             aboutGroup
             footer
+            // MoreScreen's index ends with Report an issue under the version footer (reportLink, 8 dp below it).
+            IssueReportLink()
+                .padding(.bottom, 8)
         }
         .navigationTitle("")
         #if DEBUG

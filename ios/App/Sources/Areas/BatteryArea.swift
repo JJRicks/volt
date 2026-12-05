@@ -22,6 +22,24 @@ extension Route {
     }
 }
 
+extension Router {
+    /// Charge history's Record this charge question (the charger), open over the whole app, so a rebuilt page stack (the
+    /// phone's text size, Language) never loses it (#825 r1).
+    var chargeRecordAsking: Bool {
+        get { sheets["battery-record"] != nil }
+        set { sheets["battery-record"] = newValue ? AnyHashable(true) : nil }
+    }
+}
+
+private struct ChargeRecordRootSheet: View {
+    let content: AnyView
+    @EnvironmentObject private var router: Router
+    @EnvironmentObject private var model: AppModel
+    var body: some View {
+        content.sheet(isPresented: $router.chargeRecordAsking) { RecordChargeSheet(model: model, charges: model.charges) }
+    }
+}
+
 /// The recordings a details route was opened with, by id (a route carries the id only).
 enum ChargeRecordingRoutes {
     nonisolated(unsafe) static var sessions: [String: ChargeSessionStore.HistorySession] = [:]
@@ -56,6 +74,7 @@ final class BatteryArea: VoltArea {
         r.subject(HubPages.battery, opens: .battery, summary: { $0.batterySummary() })
         // A missed scheduled start, on whichever page Volt is showing (MainActivity.maybeShowMissedStart).
         r.root { content in MissedStartRoot(content: content) }
+        r.root { content in ChargeRecordRootSheet(content: content) }
         #if DEBUG
         r.scene(where: { $0.hasPrefix("battery") && !BatteryRenders.inviteScenes.contains($0) }) { s, model, router in
             BatteryRenders.prepare(s, model: model, router: router)

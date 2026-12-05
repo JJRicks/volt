@@ -14,9 +14,9 @@ public enum AccountNumberKey {
 
     /// The largest account number six bytes hold: 2^48 - 1.
     public static let maxNumber: UInt64 = 0xFFFF_FFFF_FFFF
-    /// The smallest number whose top byte isn't zero, 2^40: from here a typed number is refused as the NAVEE ID
-    /// (Refusal.naveeID). key(number:) still follows NAVEE's rule for every six-byte number.
-    public static let naveeIDFloor: UInt64 = 1 << 40
+    /// The smallest 13-digit number, 10^12: from here a typed number is refused as the NAVEE ID (Refusal.naveeID).
+    /// key(number:) still follows NAVEE's rule for every six-byte number.
+    public static let naveeIDFloor: UInt64 = 1_000_000_000_000
 
     /// Why a typed number makes no key.
     public enum Refusal: String, Error, CaseIterable, Sendable {
@@ -28,9 +28,10 @@ public enum AccountNumberKey {
         case zero
         /// More than six bytes hold (2^48 or more).
         case tooLong = "too_long"
-        /// 2^40 up to 2^48 - 1: the top byte isn't zero, and no ordinary account ID is that large. The NAVEE app's
-        /// Settings show a 13-digit "NAVEE ID" in plain view, with a Copy button, which isn't the account's user ID the
-        /// key is made from (the owner's hardware test, Dec 4): every rider tries it first, so it gets its own words.
+        /// 13 digits or more (10^12 up to 2^48 - 1): no account's user ID is that long (they're about 8 digits). The
+        /// NAVEE app's Settings show a 13-digit "NAVEE ID" in plain view, with a Copy button, which isn't the account's
+        /// user ID the key is made from (the owner's hardware test, Dec 4): every rider tries it first, so it gets its
+        /// own words. 10^12, not 2^40, so every 13-digit number is refused (#823 r1 F01).
         case naveeID = "navee_id"
 
         /// The text catalog key a screen shows for it.

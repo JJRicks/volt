@@ -218,22 +218,43 @@ final class ChargeBarTests: XCTestCase {
         XCTAssertEqual(bar.confirms, 0)
     }
 
-    /// P3: a limit write that times out while the charging view is away still says "Not confirmed" when the bar returns.
-    func testAWriteThatFailsWhileTheBarIsAwayStillSaysSo() {
+    /// #796 r2 F02/F03: the connection says a limit write's failure when the change ends, whatever is on screen: the bar
+    /// gone (charging view left, scooter unplugged) and never coming back still hears it, once, in the control's words.
+    func testAWriteThatFailsAfterTheBarWentStillSaysSo() {
         charging()
+        model.connection?.onChangeWords = { [unowned self] in self.said.append($0) }
         model.connection?.simulationScene?.scooter.acknowledgesChanges = false
         touch(from: x(80) + 2, to: x(90) + 2)
         bar.lifted()
         XCTAssertTrue(bar.pending)
         bar.reset()
-        XCTAssertEqual(model.chargeBarWrite?.value, 90, "handed to the model")
         XCTAssertTrue(said.isEmpty)
-        run(9_000)
-        XCTAssertNil(model.chargeBarWrite)
-        XCTAssertFalse(bar.pending)
-        XCTAssertEqual(bar.drawn, 80)
+        // The bar never returns: only the connection runs.
+        var left: Int64 = 9_000
+        while left > 0 { clock.advance(250); left -= 250; RunLoop.main.run(until: Date().addingTimeInterval(0.001)) }
+        XCTAssertEqual(said, [ControlsText.chipNotConfirmed], "said once, by the connection")
+        // A bar that comes back says nothing more.
+        run(1_000)
         XCTAssertEqual(said.count, 1, "\(said)")
-        XCTAssertTrue(said.first == ControlsText.chipNotConfirmed || said.first == bar.facts.chip, "\(said)")
+    }
+
+    /// #796 r2 F02: a bar write that held says nothing, and a later change from elsewhere (Battery & charging's row) is
+    /// never judged as the bar's: no "Not confirmed" when the bar returns.
+    func testAWriteThatHeldIsNeverCalledNotConfirmedLater() {
+        charging()
+        model.connection?.onChangeWords = { [unowned self] in self.said.append($0) }
+        touch(from: x(80) + 2, to: x(90) + 2)
+        bar.lifted()
+        bar.reset()
+        var left: Int64 = 4_000
+        while left > 0 { clock.advance(250); left -= 250; RunLoop.main.run(until: Date().addingTimeInterval(0.001)) }
+        model.connection?.refresh()
+        XCTAssertEqual(facts().value, 90, "the bar's write held")
+        _ = model.connection?.change(ChargeBarFacts.key, to: 100)
+        run(4_000)
+        run(1_000)
+        XCTAssertEqual(bar.drawn, 100)
+        XCTAssertTrue(said.isEmpty, "\(said)")
     }
 
     /// P3: the percent goes through the catalog, and VoiceOver says a limit the scooter stopped reporting is last known.
@@ -245,5 +266,9 @@ final class ChargeBarTests: XCTestCase {
         stale.lastKnown = true
         bar.update(stale)
         XCTAssertEqual(bar.spokenValue, ControlsText.lastKnownValue(ChargingText.percent("80")))
+        // #796 r2 F01: another write pending (Battery & charging's row) doesn't hide it; the Controls row says it too.
+        stale.otherPending = true
+        bar.update(stale)
+        XCTAssertTrue(bar.spokenValue.hasPrefix(ControlsText.lastKnownValue(ChargingText.percent("80"))), bar.spokenValue)
     }
 }
