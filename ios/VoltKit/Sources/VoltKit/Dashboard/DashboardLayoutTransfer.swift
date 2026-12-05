@@ -11,6 +11,14 @@ import Foundation
 extension DashboardConfig {
     /// MAX_TRANSFER_BYTES: a layout file's limit, in UTF-16 units and in UTF-8 bytes.
     public static let maxTransferBytes = 1024 * 1024
+
+    /// A picked layout file's text: at most maxTransferBytes, and strictly UTF-8, as the restore path reads a layout
+    /// file (JavaText.strictUTF8); nil otherwise, so a file with malformed bytes is refused whole (an iPhone difference:
+    /// Android's picker reads such bytes as U+FFFD, whose count Java's and Swift's decoders don't always agree on).
+    public static func transferText<C: Collection>(_ bytes: C) -> String? where C.Element == UInt8 {
+        guard bytes.count <= maxTransferBytes else { return nil }
+        return JavaText.strictUTF8(bytes)
+    }
     static let transferFormat = "volt-dashboard-layouts"
 
     /// The consent preview (LayoutTransfer): no live readings, owner identity or scooter identifier.
@@ -233,5 +241,40 @@ public struct DashboardTransferLayoutReader: DashboardLayoutReader {
     public init() {}
     public func layout(_ json: String) throws -> [String?]? {
         do { return try DashboardConfig.transferValues(json) } catch { throw BackupError("backup_engine_not_dashboard_layout_file") }
+    }
+}
+
+extension WidgetOptions {
+    /// Android's InputFilter.LengthFilter on a widget's title or note, for one edit from `old` to `new`: only what the
+    /// edit inserted is limited (keep = limit less the text that stays, in UTF-16 units, Java's length), never the text
+    /// already there. An untouched title longer than the limit (an earlier build's) stays whole; a deletion always
+    /// goes through; typing at the limit is refused, whatever the caret's place; a paste is cut to the room left, never
+    /// inside a character outside the Basic Multilingual Plane.
+    public static func lengthFiltered(old: String, new: String, limit: Int) -> String {
+        if old == new { return new }
+        let a = Array(old.unicodeScalars), b = Array(new.unicodeScalars)
+        // The edit: what new kept of old at its start and end, and what it put between them.
+        var prefix = 0
+        while prefix < a.count && prefix < b.count && a[prefix] == b[prefix] { prefix += 1 }
+        var suffix = 0
+        while suffix < a.count - prefix && suffix < b.count - prefix && a[a.count - 1 - suffix] == b[b.count - 1 - suffix] { suffix += 1 }
+        let inserted = b[prefix..<(b.count - suffix)]
+        let replaced = a[prefix..<(a.count - suffix)]
+        func units<S: Sequence>(_ s: S) -> Int where S.Element == Unicode.Scalar { s.reduce(0) { $0 + $1.utf16.count } }
+        let keep = limit - (units(a) - units(replaced))
+        var kept = String.UnicodeScalarView()
+        if keep >= units(inserted) {
+            return new
+        } else if keep > 0 {
+            var used = 0
+            for scalar in inserted {
+                if used + scalar.utf16.count > keep { break }
+                kept.append(scalar); used += scalar.utf16.count
+            }
+        }
+        var out = String.UnicodeScalarView(a[..<prefix])
+        out.append(contentsOf: kept)
+        out.append(contentsOf: a[(a.count - suffix)...])
+        return String(out)
     }
 }

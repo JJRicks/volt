@@ -207,7 +207,8 @@ struct ChargeHistoryPage: View {
             VoltPage(title: L.chargeHistoryPageTitle) {
                 // Asked once per opening, held by the router: a rebuilt page stack (Text size, Language) never asks again.
                 ChargeHistoryContent(charges: model.charges, model: model, scroll: scroll,
-                                     takeRecordAsk: { [router, recordOnOpen] in recordOnOpen && router.once(.batteryHistoryRecord) })
+                                     takeRecordAsk: { [router, recordOnOpen] in recordOnOpen && router.once(.batteryHistoryRecord) },
+                                     asking: $router.chargeRecordAsking)
             }
         }
         .navigationTitle("")
@@ -229,9 +230,10 @@ private struct ChargeHistoryContent: View {
     var scroll: ScrollViewProxy?
     /// Whether the invite's Record this charge is still to run for this opening (it then counts as run).
     var takeRecordAsk: () -> Bool = { false }
+    /// Record this charge's question, open over the whole app (the router's), so a rebuilt page keeps it open.
+    @Binding var asking: Bool
     @State private var flashing = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var asking = false
     @State private var clearing = false
     @State private var message: String?
     /// The invite's Record this charge couldn't start: why, under the row it brought on screen (#780 r2), until the
@@ -265,7 +267,6 @@ private struct ChargeHistoryContent: View {
             if let message { MessageCard(text: message) }
         }
         .onAppear { if takeRecordAsk() { DispatchQueue.main.async { openRecord() } } }
-        .sheet(isPresented: $asking) { RecordChargeSheet(model: model, charges: charges) }
         .renderOpens(ChargeRenderFlags.list) { ChargeRecordingsView(charges: charges, profile: model.activeScooter?.id.uuidString ?? "") }
         .onAppear { if ChargeRenderFlags.recordSheet { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { asking = true } } }
         .sheet(item: $shared, onDismiss: { ChargeRecordingController.removeExport(shared?.url) }) { file in
@@ -551,10 +552,14 @@ struct RecordChargeSheet: View {
     private func start() {
         guard let selected else { return }
         dismiss()
-        // An open question never starts another scooter's recording.
-        guard let opened = profileAtOpen, opened == model.activeScooter?.id.uuidString else { return }
+        // An open question never starts another scooter's recording; it says so (MoreScreen's moreDevScooterChanged toast).
+        if Self.scooterChanged(opened: profileAtOpen, active: model.activeScooter?.id.uuidString) { refused?(L.scooterChangedReopen); return }
+        // A recording already running refuses with the status line's words, as Android's question does (#853 r1).
         if !charges.start(charger: selected) { refused?(charges.statusText) }
     }
+
+    /// MoreScreen's check at Start: no scooter, or another one than when the question opened.
+    static func scooterChanged(opened: String?, active: String?) -> Bool { opened == nil || opened != active }
 }
 
 // MARK: the charge list (ChargeHistoryDialog's list)
@@ -1070,7 +1075,7 @@ private struct ChargeChart: View {
 }
 
 /// The readings at the cursor (Panel.inspect): each chosen series' value and time, and under an estimate its provenance.
-private struct ReadingsAtCursor: View {
+struct ReadingsAtCursor: View {
     let series: [ChargeChartData.Series]
     let history: [ChargeEstimateHistory.Point]
     let time: Int64
@@ -1086,9 +1091,12 @@ private struct ReadingsAtCursor: View {
                         guard s.key.hasPrefix("estimated_") || s.key.hasPrefix("limit_"), let e = estimate(at: v.time) else { return nil }
                         return provenance(e, limit: s.key.hasPrefix("limit_"))
                     }
-                    cell(mark: chargeSeriesMark(s.chart.index) + s.legend, reading: Self.reading(s, value),
-                         stamp: value?.value == nil ? "—" : TextCatalog.string("stats_charge_sample_at", RideFormat.clock(value!.time)), detail: detail)
-                        .accessibilityElement(children: .combine)
+                    let reading = Self.reading(s, value)
+                    let stamp = value?.value == nil ? "—" : TextCatalog.string("stats_charge_sample_at", RideFormat.clock(value!.time))
+                    cell(mark: chargeSeriesMark(s.chart.index) + s.legend, reading: reading, stamp: stamp, detail: detail)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(Self.cellSpoken(s.legend, reading: reading, stamp: stamp))
+                        .accessibilityValue(detail ?? "")
                 }
             }
         }
@@ -1134,6 +1142,12 @@ private struct ReadingsAtCursor: View {
             }
         }
         return out
+    }
+
+    /// One cell as said (ChargeHistoryDialog's statsChargeCellDescription): the line's name without its pattern mark, its
+    /// value and when it was taken, "Voltage: 41.2 V, At 12:03"; an estimate's detail line follows as the value.
+    static func cellSpoken(_ legend: String, reading: String, stamp: String) -> String {
+        TextCatalog.string("stats_charge_cell_description", legend, reading, stamp)
     }
 
     /// What VoiceOver says after stepping to a sample: its time, then each chosen line's value there.

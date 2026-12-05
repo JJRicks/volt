@@ -61,9 +61,7 @@ struct SetupKeyField: UIViewRepresentable {
         init(_ parent: SetupKeyField) { self.parent = parent }
 
         func textField(_ field: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String) -> Bool {
-            let old = field.text ?? ""
-            guard let r = Range(range, in: old) else { return true }
-            switch SetupFlow.edit(from: old, to: old.replacingCharacters(in: r, with: string)) {
+            switch SetupFlow.edit(field.text ?? "", offset: range.location, length: range.length, replacement: string) {
             case .take:
                 parent.hexRefused = false
                 return true

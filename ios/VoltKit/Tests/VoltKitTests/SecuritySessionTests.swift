@@ -329,6 +329,128 @@ final class SecuritySessionTests: XCTestCase {
         XCTAssertEqual(recorder.outcomes.last, .release(.NOT_SENT, sentMs: nil))
     }
 
+    // MARK: Release in the command log (BleController.logMutation and refused: OwnerRelease.KEY and the outcome only)
+
+    /// The finished release's command event, as the app's diagnostics build it (AppModel+Diagnostics' onCommand).
+    private func logged(_ session: Session, _ recorder: Recorder) -> CommandLog.Command? {
+        guard let outcome = recorder.outcomes.last else { return nil }
+        return CommandLog.command(for: outcome, wallMs: 1_000, release: session.releaseEnd)
+    }
+
+    private func assertReleaseEvent(_ c: CommandLog.Command?, _ outcome: CommandLog.Outcome, code: Int = -1,
+                                    reason: CapabilityResolver.Reason? = nil, sent: Bool, file: StaticString = #filePath, line: UInt = #line) {
+        guard let c else { return XCTFail("no command event", file: file, line: line) }
+        XCTAssertEqual(c.kind, .SET, file: file, line: line)
+        XCTAssertEqual(c.origin, .user, file: file, line: line)
+        XCTAssertEqual(c.key, OwnerRelease.KEY, file: file, line: line)
+        XCTAssertEqual(c.outcome, outcome, file: file, line: line)
+        XCTAssertEqual(c.code, code, file: file, line: line)
+        XCTAssertEqual(c.reason, reason, file: file, line: line)
+        XCTAssertNil(c.value, "a release never carries a value", file: file, line: line)
+        XCTAssertNil(c.read, file: file, line: line)
+        XCTAssertNil(c.time, file: file, line: line)
+        if sent { XCTAssertGreaterThanOrEqual(c.elapsedMs, 0, file: file, line: line) } else { XCTAssertEqual(c.elapsedMs, -1, file: file, line: line) }
+    }
+
+    func testEachWayAReleaseEndsIsLoggedAsJavaLogsIt() {
+        // Status 0: the scooter's ACK (CommandLog.reply), with the time since the send.
+        var (session, scooter, recorder, clock) = open()
+        parked(scooter, clock)
+        guard case .sent = session.releaseOwner() else { return XCTFail("release refused") }
+        clock.advance(500)
+        assertReleaseEvent(logged(session, recorder), .ACK, sent: true)
+        XCTAssertLessThanOrEqual(logged(session, recorder)!.elapsedMs, 500)
+        // Another status: REJECTED with that status as its code.
+        (session, scooter, recorder, clock) = open()
+        parked(scooter, clock)
+        scooter.releaseStatus = 3
+        guard case .sent = session.releaseOwner() else { return XCTFail("release refused") }
+        clock.advance(500)
+        assertReleaseEvent(logged(session, recorder), .REJECTED, code: 3, sent: true)
+        // No reply in the window: TIMEOUT (BleController.releaseTimeout), about the window after the send.
+        (session, scooter, recorder, clock) = open()
+        parked(scooter, clock)
+        scooter.releaseStatus = nil
+        guard case .sent = session.releaseOwner() else { return XCTFail("release refused") }
+        clock.advance(Session.changeTimeoutMs + 100)
+        assertReleaseEvent(logged(session, recorder), .TIMEOUT, sent: true)
+        XCTAssertGreaterThanOrEqual(logged(session, recorder)!.elapsedMs, Session.changeTimeoutMs - 500)
+        // The link lost after the send: INTERRUPTED (CommandLog.closed, sent with no ACK), as releaseQuickDrop logs it too.
+        (session, scooter, recorder, clock) = open()
+        parked(scooter, clock)
+        scooter.releaseStatus = nil
+        scooter.onRelease = { [weak session] in session?.linkLost() }
+        guard case .sent = session.releaseOwner() else { return XCTFail("release refused") }
+        clock.advance(100)
+        assertReleaseEvent(logged(session, recorder), .INTERRUPTED, sent: true)
+        // Queued behind a read, then the scooter moves: refused by the re-check with its reason, never sent.
+        (session, scooter, recorder, clock) = open()
+        parked(scooter, clock)
+        scooter.writeDelayMs = 300
+        session.readStatusNow()
+        guard case .sent = session.releaseOwner() else { return XCTFail("release refused") }
+        scooter.push(0x92, [0, 0, 1, 40, 0])
+        clock.advance(1_000)
+        assertReleaseEvent(logged(session, recorder), .REFUSED, reason: .moving, sent: false)
+        // Queued, then the session closes: CANCELLED, never sent.
+        (session, scooter, recorder, clock) = open()
+        parked(scooter, clock)
+        scooter.writeDelayMs = 300
+        session.readStatusNow()
+        guard case .sent = session.releaseOwner() else { return XCTFail("release refused") }
+        session.close()
+        XCTAssertEqual(recorder.outcomes.last, .release(.NOT_SENT, sentMs: nil))
+        assertReleaseEvent(logged(session, recorder), .CANCELLED, sent: false)
+    }
+
+    func testARefusedReleaseIsLoggedWithTheGatesReason() {
+        let (session, scooter, _, clock) = open()
+        scooter.push(0x92, [0, 0, 1, 40, 0]); clock.advance(100)
+        XCTAssertEqual(session.releaseOwner(), .notice(t("ble_stop_scooter_first")))
+        let d = session.releaseDecision
+        XCTAssertFalse(d.available)
+        assertReleaseEvent(CommandLog.release(.notSent(reason: d.reason), wallMs: 1_000), .REFUSED, reason: .moving, sent: false)
+    }
+
+    /// The release's log entry holds its key name and outcome only: neither the owner key nor the frame's bytes reach the
+    /// stored log or the diagnostics file, whatever way it ended.
+    func testAReleaseLogEntryCarriesNoKeyAndNoFrame() throws {
+        var events: [CommandLog.Command] = []
+        var frameBytes: [UInt8] = []
+        for status: Int? in [0, 3, nil] {
+            let (session, scooter, recorder, clock) = open()
+            parked(scooter, clock)
+            scooter.releaseStatus = status
+            guard case .sent(let frame) = session.releaseOwner() else { return XCTFail("release refused") }
+            frameBytes = frame.bytes
+            clock.advance(Session.changeTimeoutMs + 100)
+            events.append(try XCTUnwrap(logged(session, recorder)))
+        }
+        XCTAssertEqual(events.map(\.outcome), [.ACK, .REJECTED, .TIMEOUT])
+        let keyBytes = try XCTUnwrap(Hex.bytes(testOwner))
+        func contains(_ hay: [UInt8], _ needle: [UInt8]) -> Bool {
+            hay.count >= needle.count && (0...(hay.count - needle.count)).contains { Array(hay[$0..<$0 + needle.count]) == needle }
+        }
+        // The stored log: no frame bytes (whole, or the release's command and payload), no owner key as bytes or text.
+        let stored = try CommandLog.encode(events.map { .command($0) }, 1 << 16)
+        XCTAssertFalse(contains(stored, frameBytes))
+        XCTAssertFalse(contains(stored, Array(frameBytes[3...5])), "0x50 01 01: the release's command and data")
+        XCTAssertFalse(contains(stored, keyBytes))
+        let storedText = String(decoding: stored, as: UTF8.self).uppercased()
+        for text in [testOwner, Hex.string(frameBytes), Hex.string(Array(frameBytes[3...5]))] {
+            XCTAssertFalse(storedText.contains(text.uppercased()), text)
+            XCTAssertFalse(storedText.replacingOccurrences(of: " ", with: "").contains(text.uppercased().replacingOccurrences(of: " ", with: "")), text)
+        }
+        // The diagnostics file: built (no identity found in it), with the key's name and the outcomes, and no frame hex.
+        let file = try XCTUnwrap(DiagnosticsBundle(appVersion: "2.0.7", createdWallMs: 2_000, simulated: false)
+            .commands(events.map { .command($0) }, loaded: true, healthy: true).json(identities: [testOwner]))
+        XCTAssertTrue(file.contains("\"owner_release\""))
+        XCTAssertTrue(file.contains("\"rejected\""))
+        let flat = file.uppercased().replacingOccurrences(of: " ", with: "")
+        XCTAssertFalse(flat.contains(Hex.string(frameBytes).uppercased().replacingOccurrences(of: " ", with: "")))
+        XCTAssertFalse(flat.contains(testOwner.uppercased()))
+    }
+
     /// Nothing but the Security functions reaches these opcodes: settings, the lock and the generic writer never do.
     func testOnlyTheSecurityFunctionsBuildTheirOpcodes() {
         let (session, scooter, _, clock) = open()

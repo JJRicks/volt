@@ -72,4 +72,56 @@ final class ChargeInviteTests: XCTestCase {
         router.path = [.batteryHistoryRecord]
         XCTAssertTrue(router.once(.batteryHistoryRecord), "a new opening asks again")
     }
+
+    /// #825 r1: Record this charge's question is the router's, over the whole app, so a rebuilt page stack (the phone's
+    /// text size, Language) keeps it open; it counts as a sheet up for the away rule and What's new.
+    func testRecordThisChargesQuestionIsTheRouters() {
+        let router = Router()
+        XCTAssertFalse(router.chargeRecordAsking)
+        router.chargeRecordAsking = true
+        XCTAssertTrue(router.chargeRecordAsking)
+        XCTAssertFalse(router.sheets.isEmpty)
+        router.path = [.batteryHistory]
+        router.path = [.batteryHistory]
+        XCTAssertTrue(router.chargeRecordAsking, "the page stack set again keeps it")
+        router.chargeRecordAsking = false
+        XCTAssertTrue(router.sheets.isEmpty)
+    }
+
+    /// #835 r1: the question over the whole app says a refused or failed start on the app's message line, as Home's
+    /// does, since Charge history's status line may be gone or off screen by then.
+    @MainActor func testRecordThisChargesRootQuestionSaysARefusalOnTheMessageLine() {
+        let suite = "charge-question-\(UUID().uuidString)"
+        let settings = UserDefaults(suiteName: suite)!
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
+        defer { settings.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings, ridesRoot: root)
+        ChargeRecordRootSheet.refused(model)("Connect your scooter")
+        XCTAssertEqual(model.rides.message?.text, "Connect your scooter")
+    }
+
+    /// #853 r1: Home's estimate tip opens the same question over the whole app (the router's), so a notice's route
+    /// closes it too; Charge history follows the tip as before.
+    func testHomesTipOpensTheQuestionOverTheWholeApp() {
+        let router = Router()
+        var hidden: [ChargeEstimateTip.Tip] = []
+        EstimateTipAfter.record.follow(router: router) { hidden.append($0) }
+        XCTAssertTrue(router.chargeRecordAsking)
+        XCTAssertEqual(router.path, [])
+        router.chargeRecordAsking = false
+        EstimateTipAfter.history.follow(router: router) { hidden.append($0) }
+        XCTAssertEqual(router.path, [.batteryHistory])
+        XCTAssertFalse(router.chargeRecordAsking)
+        XCTAssertTrue(hidden.isEmpty)
+    }
+
+    /// #853 r1: Start with another scooter (or none) than when the question opened says so, as MoreScreen's
+    /// moreDevScooterChanged toast does, and starts nothing.
+    func testTheQuestionSaysTheScooterChanged() {
+        XCTAssertFalse(RecordChargeSheet.scooterChanged(opened: "a", active: "a"))
+        XCTAssertTrue(RecordChargeSheet.scooterChanged(opened: "a", active: "b"))
+        XCTAssertTrue(RecordChargeSheet.scooterChanged(opened: "a", active: nil))
+        XCTAssertTrue(RecordChargeSheet.scooterChanged(opened: nil, active: "a"))
+        XCTAssertEqual(L.scooterChangedReopen, TextCatalog.string("more_dev_scooter_changed"))
+    }
 }

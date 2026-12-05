@@ -8,6 +8,7 @@
 //   -voltRender charging-early | charging-mid | charging-top    the dashboard while charging: 22% to 100%, 55% to an
 //                                                               80% limit, 96.5% to 100% in the tapering finish
 //   -voltRender charging-mid-note                              charging-mid with the time tile's long-press note open
+//   -voltBarHold <percent>                                     with a charging scene: the track's mark held at that value
 //   -voltRender home-plug-in | home-plug-out | home-plug-in-photo   Plug in: the charger plugged in on the parked
 //                                                               simulation at 4 s (or pulled out while it charges);
 //                                                               -voltPlugAt 0.5 holds the change half way (with
@@ -38,6 +39,8 @@
 //   -voltRender phone-sensors-on | phone-sensors-off | phone-sensors-refused | phone-sensors-recording
 //                                                               Ride › Recording settings' Phone sensors (RidesArea; a
 //                                                               stand-in for the phone's sensors, no real location)
+//   -voltRender auto-save-off | auto-save-choose | auto-save-saving | auto-save-folder | auto-save-save
+//                                                               Recording settings' Ride auto-save in each row state
 //   -voltRender service | service-off | maintenance | maintenance-off | maintenance-detail | maintenance-done |
 //               maintenance-add | maintenance-add-manual        Service and Maintenance with made-up reminders
 //   -voltRender maintenance-manual                            Maintenance on with no reminders: the manual's intervals

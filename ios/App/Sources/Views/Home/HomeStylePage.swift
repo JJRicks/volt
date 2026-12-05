@@ -88,19 +88,38 @@ struct HomeStylePage: View {
     }
 }
 
-/// HomeStylePicker: Clean and Widgets side by side (stacked where they don't fit), each card its name with the radio at
-/// its right, the chosen one outlined in red; under them the chosen style's line and that switching keeps the widget
-/// layout. A pick is stored at once as the owner's choice. (Android's cards also hold a drawing of each Home.)
+/// HomeStylePicker: Clean and Widgets side by side (stacked where a half is too narrow or the text very large:
+/// HomeStyleChoice.pickerSideBySide), each card its drawing (HomeStylePreview) over its name with the radio at the
+/// name's right, or beside them when stacked, both cards the same height, the chosen one outlined in red; under them the
+/// chosen style's line and that switching keeps the widget layout. Settings › Home style stores a pick at once; setup's
+/// last step holds it until setup ends.
 struct HomeStylePicker: View {
     let widgets: Bool
     let pick: (Bool) -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    /// The stacked card's drawing width (HomeStylePicker: 104 dp).
+    static let stackedPreviewWidth: CGFloat = 104
 
     var body: some View {
+        let window = UIScreen.main.bounds.size
+        let sideBySide = HomeStyleChoice.pickerSideBySide(width: Double(window.width), textScale: Double(WidgetsGrid.textScale(typeSize)))
         VStack(alignment: .leading, spacing: 10) {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: 10) { card(false); card(true) }
-                VStack(spacing: 10) { card(false); card(true) }
+            Group {
+                if sideBySide {
+                    HStack(alignment: .top, spacing: 10) { card(false, stacked: false, window: window); card(true, stacked: false, window: window) }
+                } else {
+                    // Each drawing beside its name while both names fit there whole; else both names under their
+                    // drawings (the narrow-label ladder: "Widgets" never breaks inside the word, as at the largest text
+                    // on 375 pt). Both cards alike.
+                    ViewThatFits(in: .horizontal) {
+                        VStack(spacing: 10) { card(false, stacked: true, beside: true, window: window); card(true, stacked: true, beside: true, window: window) }
+                        VStack(spacing: 10) { card(false, stacked: true, beside: false, window: window); card(true, stacked: true, beside: false, window: window) }
+                    }
+                }
             }
+            // EqualHeights: both cards as tall as the taller one.
+            .fixedSize(horizontal: false, vertical: true)
             Text(TextCatalog.string(widgets ? "home_style_widgets_sub" : "home_style_clean_sub") + " " + TextCatalog.string("home_style_keeps_layout"))
                 .font(VoltTypeSpec(.regular, 13.5, .footnote).font)
                 .foregroundStyle(VoltPalette.muted)
@@ -110,24 +129,47 @@ struct HomeStylePicker: View {
         .padding(.bottom, 12 - VoltMetrics.cardGap)
     }
 
-    private func card(_ isWidgets: Bool) -> some View {
+    private func card(_ isWidgets: Bool, stacked: Bool, beside: Bool = true, window: CGSize) -> some View {
         let selected = isWidgets == widgets
         let name = TextCatalog.string(isWidgets ? "home_style_widgets" : "home_style_clean")
-        return Button { if !selected { pick(isWidgets) } } label: {
+        let cap = min(HomeStylePreview.maxHeight, (window.height * HomeStylePreview.windowShare).rounded())
+        /// The name and the radio at its right; `whole`: the name on one line, never wrapped (to measure whether it fits
+        /// beside the drawing).
+        func title(whole: Bool) -> some View {
             HStack(spacing: 8) {
                 Text(name).font(VoltTypeSpec(.semibold, 15.5, .body).font).foregroundStyle(VoltPalette.text)
-                    .lineLimit(1).fixedSize()
+                    .lineLimit(whole ? 1 : nil)
+                    .fixedSize(horizontal: whole, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: selected ? "largecircle.fill.circle" : "circle")
                     .font(.system(size: 18)).foregroundStyle(selected ? VoltPalette.accent : VoltPalette.muted)
             }
+        }
+        let stackedPreview = HomeStylePreview(clean: !isWidgets)
+            .frame(width: Self.stackedPreviewWidth, height: HomeStylePreview.height(width: Self.stackedPreviewWidth, window: window.height))
+        return Button { if !selected { pick(isWidgets) } } label: {
+            Group {
+                if stacked && beside {
+                    HStack(alignment: .center, spacing: 12) { stackedPreview; title(whole: true) }
+                } else if stacked {
+                    VStack(alignment: .leading, spacing: 10) { stackedPreview; title(whole: false) }
+                } else {
+                    VStack(spacing: 10) {
+                        HomeStylePreview(clean: !isWidgets)
+                            .aspectRatio(HomeStylePreview.virtualWidth / HomeStylePreview.virtualHeight, contentMode: .fit)
+                            .frame(maxWidth: .infinity, maxHeight: cap)
+                        title(whole: false)
+                    }
+                }
+            }
             .padding(12)
-            .frame(maxWidth: .infinity, minHeight: 48)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(VoltPalette.surface))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(selected ? VoltPalette.accent : VoltPalette.outline, lineWidth: selected ? 2 : 1))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(VoltPalette.surface))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(selected ? VoltPalette.accent : VoltPalette.outline, lineWidth: selected ? 2 : 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(name)
         .accessibilityValue(TextCatalog.string(isWidgets ? "home_style_widgets_sub" : "home_style_clean_sub"))
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)

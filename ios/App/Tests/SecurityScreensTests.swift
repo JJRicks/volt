@@ -349,6 +349,39 @@ extension SecurityScreensTests {
         XCTAssertEqual(c.securityMessage, TextCatalog.string("ios_security_proximity_confirmed_off"))
     }
 
+    /// The "reconnecting" result names the scooter's own Bluetooth restart only for a native drop of this link, after
+    /// the change went out (Release's drop.atMs >= sentMs, #851 round 1): an earlier link's drop says nothing.
+    func testTheReconnectingResultReadsOnlyThisLinksDrop() throws {
+        func token(native: Bool) -> String {
+            CommandEvidence.closedToken(ProximityFollowUp.closedResult(key: ProximityFollowUp.KEY, sent: true, guided: false,
+                                                                       reconnecting: true, nativeDrop: native), read: nil)
+        }
+        XCTAssertNotEqual(token(native: true), token(native: false))
+        var status = SimulatedScooter.standardReplies(serial: "N2538000US0000001")[.vehicle]!
+        status[14] = 1
+        let c = try connect()
+        transport.scooter.replies[.vehicle] = status
+        clock.advance(2_100); parked()
+        func dropAfterSending(_ dropAtMs: (Int64) -> Int64) -> String? {
+            transport.scooter.acknowledgesChanges = false
+            c.setProximity(c.security.proximity != 1)
+            clock.advance(50)
+            guard let sentMs = c.proximitySent?.ms else { XCTFail("not sent"); return nil }
+            transport.drop = LinkDrop(native: true, code: 19, adapterOn: true, atMs: dropAtMs(sentMs))
+            transport.events?.transportLost()
+            let result = model.activity.results.first { $0.key == ProximityFollowUp.KEY }?.token
+            clock.advance(3_000)
+            XCTAssertEqual(c.phase, .ready)
+            transport.scooter.acknowledgesChanges = true
+            parked()
+            return result
+        }
+        // A native drop left from an earlier link: not this change's.
+        XCTAssertEqual(dropAfterSending { $0 - 1_000 }, token(native: false))
+        // This link's own native drop, after the send: the scooter's restart.
+        XCTAssertEqual(dropAfterSending { $0 + 10 }, token(native: true))
+    }
+
     // MARK: a PIN or proximity change that doesn't go through (#744 review F06)
 
     /// Connected, parked, the PIN read as set and on (1234, made up).
@@ -591,6 +624,50 @@ extension SecurityScreensTests {
             XCTAssertNotNil(held)
             XCTAssertNotEqual(held, SecurityText.releasing, "the refusal, not the progress")
         }
+    }
+
+    /// #825 r1: a "Releasing…" already up comes down when the answer comes, rather than staying over it for its 3.5 s.
+    @MainActor
+    func testAShownReleasingComesDownWithTheAnswer() throws {
+        _ = try connect()
+        parked()
+        AppBackup.recordSaved(settings: settings, keys: model.keys, scooter.id)
+        let held = HeldSecurityNotice.shared
+        held.presenting = { false }
+        defer { held.presenting = HeldSecurityNotice.defaultPresenting }
+        var outcome: OwnerRelease.Outcome?
+        model.release(scooter.id) { outcome = $0 }
+        XCTAssertEqual(model.rides.message?.text, SecurityText.releasing, "no sheet: shown at once")
+        clock.advance(500); flushMain()
+        XCTAssertEqual(outcome, .RELEASED)
+        XCTAssertNotEqual(model.rides.message?.text, SecurityText.releasing, "taken down with the answer")
+    }
+
+    /// #825 r1: progress never replaces an outcome waiting behind a sheet (one slot: the newest waiting is shown), while
+    /// an outcome still replaces waiting progress.
+    @MainActor
+    func testProgressNeverReplacesAWaitingOutcome() {
+        let held = HeldSecurityNotice.shared
+        var sheet = true
+        held.presenting = { sheet }
+        held.poll = 0.05
+        defer { held.presenting = HeldSecurityNotice.defaultPresenting; held.poll = 0.5 }
+        var shown: [String] = []
+        let pinWords = t("ble_pin_connect_owner")
+        held.show(pinWords) { shown.append($0) }
+        held.show(SecurityText.releasing) { shown.append($0) }
+        XCTAssertEqual(held.held, pinWords, "the outcome keeps its place")
+        held.show(SecurityText.releaseRefused) { shown.append($0) }
+        XCTAssertEqual(held.held, SecurityText.releaseRefused, "a newer outcome replaces it")
+        held.withdraw(SecurityText.releaseRefused)
+        held.show(SecurityText.releasing) { shown.append($0) }
+        held.show(pinWords) { shown.append($0) }
+        XCTAssertEqual(held.held, pinWords, "an outcome replaces waiting progress")
+        sheet = false
+        let end = Date().addingTimeInterval(3)
+        while held.held != nil && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        XCTAssertFalse(shown.contains(SecurityText.releasing))
+        XCTAssertEqual(shown.last, pinWords)
     }
 
     @MainActor

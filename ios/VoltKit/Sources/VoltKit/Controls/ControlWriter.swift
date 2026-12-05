@@ -37,6 +37,10 @@ public struct MutationFrame: Equatable, Sendable, CustomStringConvertible {
 }
 
 public enum ControlWriter {
+    /// The origins a plain change may carry (admit).
+    static let plainOrigins: Set<MutationGate.Origin> = [.user, .automaticKeepOn, .guidedTest, .guidedRestore, .experimental]
+    /// The origins of an Experimental controls try and its Set back.
+    static let tryOrigins: Set<MutationGate.Origin> = [.guidedTest, .guidedRestore, .experimental]
     public enum Outcome: Equatable, Sendable {
         case admitted(MutationFrame)
         /// The gate's refusal: its reason, and the words a row shows for it.
@@ -45,11 +49,17 @@ public enum ControlWriter {
         case invalid(String)
     }
 
-    /// A plain change of one control to one value (lock 1/0 included). Origins: the owner's tap (USER), or Keep the
-    /// scooter on while charging (AUTOMATIC_KEEP_ON, the lock duration only); MutationGate refuses anything else here.
+    /// A plain change of one control to one value (lock 1/0 included). Origins: the owner's tap (USER), Keep the scooter
+    /// on while charging (AUTOMATIC_KEEP_ON, the lock duration only), an Experimental controls try (GUIDED_TEST, and
+    /// GUIDED_RESTORE for its Set back; EXPERIMENTAL only while simulating). MutationGate decides each by its own rule and
+    /// refuses anything else here.
     static func admit(_ feature: String, _ value: Int, origin: MutationGate.Origin = .user, descriptor d: DeviceDescriptor?,
                       status s: StatusFields, runtime rt: CapabilityResolver.Runtime) -> Outcome {
-        guard origin == .user || origin == .automaticKeepOn else { return .refused(.modelExcluded, ControlsText.reasonModelExcluded) }
+        guard ControlWriter.plainOrigins.contains(origin) else { return .refused(.modelExcluded, ControlsText.reasonModelExcluded) }
+        // A try never writes top speed, the drive-mode limit or overspeed control from the iPhone (neverTriedOnPhone).
+        if ControlWriter.tryOrigins.contains(origin) && CapabilityResolver.neverTriedOnPhone.contains(feature) {
+            return .refused(.modelExcluded, ControlsText.reasonModelExcluded)
+        }
         guard ScooterCommands.known(feature) else { return .refused(.modelExcluded, ControlsText.reasonModelExcluded) }
         let request = MutationGate.Request(.set, feature, value, origin)
         let decision = MutationGate.check(request, d, s, rt)

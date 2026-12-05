@@ -88,6 +88,13 @@ extension EditHomeSheet {
 /// already in another slot is shown but can't be chosen (Android disables it). A widget's picker (`own` false) has no
 /// Clean actions of its own, as Android's chooseQuickAction gives a widget none.
 struct QuickActionPicker: View {
+    /// A Widgets Quick settings card's choice as said (DashboardScreen.quickChoice): its name and group, "toggle" for a
+    /// control flipped in place, "selected" for one already on the card.
+    static func spoken(_ name: String, group: String, selected: Bool, toggle: Bool) -> String {
+        if selected { return TextCatalog.string("dashboard_shortcut_selected", name, group) }
+        return TextCatalog.string(toggle ? "dashboard_shortcut_toggle" : "dashboard_shortcut", name, group)
+    }
+
     let current: String
     let used: Set<String>
     var own = true
@@ -144,7 +151,11 @@ struct QuickActionPicker: View {
                             .buttonStyle(.plain)
                             .disabled(used.contains(entry.id))
                             .opacity(used.contains(entry.id) ? 0.4 : 1)
-                            .accessibilityAddTraits(entry.id == current ? .isSelected : [])
+                            .modifier(QuickPickSpoken(words: own ? nil : Self.spoken(EditHomeSheet.fullName(entry), group: group.0,
+                                                                                    selected: used.contains(entry.id) || entry.id == current,
+                                                                                    toggle: entry.directToggle)))
+                            // The Widgets sentence already ends "selected".
+                            .accessibilityAddTraits(own && entry.id == current ? .isSelected : [])
                             .accessibilityIdentifier("quick-pick:" + entry.id)
                         }
                     }
@@ -154,5 +165,13 @@ struct QuickActionPicker: View {
             .padding(.bottom, 24)
         }
         .background(VoltPalette.background.ignoresSafeArea())
+    }
+}
+
+/// The Widgets picker's sentence for a choice (QuickActionPicker.spoken); Home style's own picker keeps the visible name.
+private struct QuickPickSpoken: ViewModifier {
+    let words: String?
+    func body(content: Content) -> some View {
+        if let words { content.accessibilityLabel(words) } else { content }
     }
 }

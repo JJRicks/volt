@@ -199,7 +199,10 @@ private struct OverlayContent: View {
                     .overlay(Capsule().strokeBorder(VoltPalette.outline, lineWidth: 1))
                     .accessibilityAddTraits(.updatesFrequently)
                     .accessibilityIdentifier("ride-message")
-                    .onAppear { UIAccessibility.post(notification: .announcement, argument: message.text) }
+                    // Each message is its own view, so one replacing another while it shows (a control's failure over a
+                    // ride refusal) appears, and is announced, too (#844 r1 F03).
+                    .onAppear { RideMessageVoice.post(message.text) }
+                    .id(message.serial)
             }
             // An offer made out of sight waits (ten minutes) for Volt to come back; its ~8 s start then.
             if parts != .messages, let offer = rides.undoOffer, offer.onScreen {
@@ -214,6 +217,11 @@ private struct OverlayContent: View {
         .animation(.easeOut(duration: 0.2), value: rides.undoOffer)
         .animation(.easeOut(duration: 0.2), value: rides.message)
     }
+}
+
+/// How a ride message is announced to VoiceOver (tests listen in).
+enum RideMessageVoice {
+    @MainActor static var post: (String) -> Void = { UIAccessibility.post(notification: .announcement, argument: $0) }
 }
 
 /// ShortRideUndoBar's sizes (dp): at most 560 wide, 12 from the window's edges, 16 of travel in and out.

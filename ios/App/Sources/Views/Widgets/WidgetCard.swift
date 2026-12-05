@@ -36,12 +36,14 @@ struct WidgetCard: View {
                 if !WidgetCard.untitled(widget.type) { heading.padding(.bottom, 6) }
                 // Tile's viewport fills the card; the lock, a reading, a gauge and the recorder sit centred in it.
                 ScrollView(.vertical) {
-                    content.frame(maxWidth: .infinity, minHeight: centred ? viewport : 0, alignment: .leading)
+                    content.frame(maxWidth: .infinity, minHeight: centred || fills ? viewport : 0, alignment: .leading)
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewport = $0 }
                     .scrollBounceBehavior(.basedOnSize)
                     // Android keeps a card's scrollbar shown; the iPhone flashes it so more below is seen.
                     .scrollIndicatorsFlash(onAppear: true)
+                // The stale-age footer (Tile's footer) at the card's foot, under its scrolling body.
+                footer
             }
             .padding(.horizontal, tight ? 8 : 14)
             .padding(.vertical, tight ? 8 : 12)
@@ -51,9 +53,50 @@ struct WidgetCard: View {
         }
     }
 
+    /// The footer ages on its own while Home sits idle: a tick each minute of the oldest reading's own age, so "5 min"
+    /// becomes "6 min" the moment it is six (#858 r1), never a clock minute up to 59 s later (#849 r1: no 1 s redraw).
+    private var footer: some View {
+        let start: Date = WidgetCard.footerStart(widget, connection) ?? Date()
+        return TimelineView(.periodic(from: start, by: 60)) { tick in
+            if let age = WidgetCard.age(widget, connection, state, now: WidgetCard.footerNow(tick.date)) {
+                WidgetAgeFooterLine(shown: age.shown, spoken: age.spoken)
+            }
+        }
+    }
+
+    /// When the footer's age started: the oldest last-known reading the card shows (nil: no footer to age).
+    static func footerStart(_ widget: DashboardConfig.Widget, _ connection: ScooterConnection) -> Date? {
+        WidgetAgeFooter.oldestStale(WidgetAgeFooter.keys(widget), footerReading(connection))
+            .map { Date(timeIntervalSince1970: Double($0) / 1000) }
+    }
+
+    /// The readings the footer dates: Data's, with a range on Volt's learned estimate dated by the battery reading it
+    /// follows (#849 r1).
+    static func footerReading(_ connection: ScooterConnection) -> (String) -> HistoryReading? {
+        let readings = DataReadings(connection)
+        let learned = connection.rangeLearned
+        return { key in learned && key == "remaining_range_km" ? readings["battery_percent"] : readings[key] }
+    }
+
+    /// The time the footer is aged to: a tick only says when to look again. Its date is when it was due, which can be
+    /// behind the clock (a late or first tick), and would show "4 h" for a reading five hours old, so the clock's own time
+    /// when later.
+    static func footerNow(_ tick: Date, clock: Date = Date()) -> Date { max(tick, clock) }
+
+    /// The footer for this card at `now` (WidgetAgeFooter), against the header's "last seen" only while the header shows
+    /// it: not live and not connecting (Android's headerSeenMs is 0 while connecting; #849 r1). A range on Volt's learned
+    /// estimate is dated by the battery reading it follows (#849 r1).
+    static func age(_ widget: DashboardConfig.Widget, _ connection: ScooterConnection, _ state: DashboardState, now: Date = Date())
+        -> (shown: String, spoken: String)? {
+        WidgetAgeFooter.text(widget, reading: footerReading(connection), headerSeen: state.live || state.busy ? nil : state.lastSeen,
+                                    charging: state.charging != nil, now: now)
+    }
+
     @State private var viewport: CGFloat = 0
     /// Tile's body gravity: centred vertically for the lock, a reading, a gauge and the recorder.
     private var centred: Bool { ["lock", "lockbar", "metric", "gauge", "ride"].contains(widget.type) }
+    /// The battery card's cell fills the card above its readings (DashboardScreen's battery measure).
+    private var fills: Bool { widget.type == "battery" }
 
     /// The recorder's card is tinted while a ride records (Tile.chrome).
     private var recording: Bool { widget.type == "ride" && actions.recording }
@@ -149,8 +192,10 @@ struct WidgetCard: View {
             ShortcutsWidget(ids: DashboardConfig.normalizeShortcuts(widget.quickActions, 2, 8), connection: connection, actions: actions)
         case "ride": RecorderWidget(actions: actions, live: state.live, busy: state.busy, width: size.width)
         case "note": NoteWidget(widget: widget)
-        case "metric": MetricWidget(value: readings.value(widget.metric), label: readings.label(widget.metric), rungs: readings.rungs(widget.metric))
-        case "gauge": GaugeWidget(widget: widget, value: readings.value(widget.metric), label: readings.label(widget.metric), rungs: readings.rungs(widget.metric))
+        case "metric": MetricWidget(value: readings.value(widget.metric), label: readings.label(widget.metric), rungs: readings.rungs(widget.metric),
+                                    spoken: readings.spoken(widget.metric))
+        case "gauge": GaugeWidget(widget: widget, value: readings.value(widget.metric), label: readings.label(widget.metric), rungs: readings.rungs(widget.metric),
+                                  spoken: readings.spoken(widget.metric))
         case "readings": InfoTilesWidget(readings: readings, keys: widget.keys)
         case "trip": TripWidget(readings: readings)
         case "scooter": ScooterWidget(readings: readings, keys: widget.keys, descriptor: actions.descriptor)
@@ -229,6 +274,33 @@ struct WidgetReadings {
                      metric: metric.numericValue)
     }
 
+    /// When a last-known reading was read (DataReadings' time, as the age footer dates it), or nil while it's live, absent
+    /// or undated.
+    func seenMs(_ key: String) -> Int64? { Self.seenMs(DataReadings(connection)[key]) }
+
+    static func seenMs(_ r: HistoryReading?) -> Int64? {
+        guard let r, r.value != nil, !r.live, DisplayTime.shows(r.capturedWallMs) else { return nil }
+        return r.capturedWallMs
+    }
+
+    /// A Single reading or Gauge card as VoiceOver hears it (DashboardScreen's big.setContentDescription).
+    func spoken(_ key: String) -> String {
+        WidgetReadings.sentence(key, label: label(key), value: value(key), seen: seenMs(key).map(DataTime.recent))
+    }
+
+    /// "Speed, 12 mph", or "Speed, 12 mph, last seen 9:41 AM" for a last-known reading (dashboard_reading(_seen)); the drive
+    /// mode as "Drive mode, Sport" (dashboard_drive_mode_reading(_seen)). A last-known reading with no time of its own
+    /// keeps "last known" in the value.
+    static func sentence(_ key: String, label: String, value: Value, seen: String?) -> String {
+        let dated = value.has && !value.live ? seen : nil
+        if key == "driving_mode" {
+            if let dated { return TextCatalog.string("dashboard_drive_mode_reading_seen", value.text, dated) }
+            return TextCatalog.string("dashboard_drive_mode_reading", value.spoken)
+        }
+        if let dated { return TextCatalog.string("dashboard_reading_seen", label, value.text, dated) }
+        return TextCatalog.string("dashboard_reading", label, value.spoken)
+    }
+
     private func text(_ s: String?, live: Bool) -> Value {
         Value(shown: ShownValue(number: s ?? L.noReading, unit: ""), text: s ?? L.noReading, live: live, has: s != nil)
     }
@@ -240,6 +312,13 @@ struct WidgetReadings {
         // DashboardScreen.readingCaption over cardLabel, as Home's overview (#795 r1): no direction text on Home.
         if connection.readings.groups.lazy.flatMap(\.metrics).contains(where: { $0.key == key }) { return VoltDashboard.cardLabel(key) }
         return HomeStylePage.name(key)
+    }
+
+    /// The reading's tooltip: Android's label(key), cardLabel's full name from the reading's template, also for a reading
+    /// not supplied yet (#839 r1), where `label` falls back to the short name.
+    func tooltip(_ key: String) -> String {
+        let full = VoltDashboard.cardLabel(key)
+        return full == key ? label(key) : full
     }
 
     /// DashboardScreen.cardLabel, for a reading not read yet too (the options' Parameter row).
@@ -324,13 +403,20 @@ struct WidgetLabel: View {
     let rungs: [String]
     let glyph: String?
     var alignment: Alignment = .leading
+    /// Words kept beside the icon on a rung before the icon alone (a chart's window: the icon names the reading).
+    var glyphText: String? = nil
 
     init(text: String, glyph: String?) { rungs = [text]; self.glyph = glyph }
-    init(rungs: [String], glyph: String?, alignment: Alignment = .leading) { self.rungs = rungs; self.glyph = glyph; self.alignment = alignment }
+    init(rungs: [String], glyph: String?, alignment: Alignment = .leading, glyphText: String? = nil) {
+        self.rungs = rungs; self.glyph = glyph; self.alignment = alignment; self.glyphText = glyphText
+    }
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
             ForEach(Array(rungs.enumerated()), id: \.offset) { _, rung in Text(rung).lineLimit(1).fixedSize() }
+            if let glyph, let glyphText {
+                HStack(spacing: 4) { WidgetGlyph(key: glyph, size: 15); Text(glyphText).lineLimit(1).fixedSize() }
+            }
             if let glyph { WidgetGlyph(key: glyph, size: 15) } else { Text(rungs.last ?? "").lineLimit(1).fixedSize() }
         }
         .font(VoltTypeSpec(.regular, 12.5, .subheadline).font)

@@ -28,8 +28,26 @@ final class AppModel: ObservableObject {
     /// a backup): Application Support/diagnostics/. AppModel+Diagnostics feeds them.
     let connectionLog: ConnectionEventLog
     let commandLog: CommandLog
+    /// Experimental controls tries' journal (TestJournal): every try's write is recorded here before it goes out, and an
+    /// unfinished one stays for review across launches.
+    let testJournal: TestJournal
     /// This app session's attempts on the scooter connected last (ConnectionReport.Journal), for lane P8's offer.
     let connectJournal = ConnectionReport.Journal()
+    /// BleController's events and commandResults for the app's life (Data › Diagnostics, About › Connection activity):
+    /// every connection this model makes writes here, so a fresh connect keeps them. AppSession.restart hands it to the
+    /// next model (Android's process lives on through Back up & restore's page; only Close Volt ends it).
+    var activity = ConnectionActivityRecord()
+    private var simulationNoted = false
+
+    /// BleController.setSimulation's notice: "Simulation on" or "Simulation off" in the event list, in English as every
+    /// event line is (ConnectionText.english), so a simulation's lines are bracketed in the app's one list.
+    private func noteSimulation(_ on: Bool) {
+        // Once each way: an "off" only ends an "on" (the model may drop a simulation that already closed).
+        guard on != simulationNoted else { return }
+        simulationNoted = on
+        objectWillChange.send()
+        activity.notice(on ? "ble_simulation_on" : "ble_simulation_off", wallMs: Int64(Date().timeIntervalSince1970 * 1000))
+    }
     /// Find it nearby's tally (BleController's FindNearby.Timeouts, in memory only): failed attempts at the saved address,
     /// and those in this stay on Home. Connection/AppModel+FindNearby.swift feeds it.
     @Published var findTimeouts = FindNearby.Timeouts()
@@ -73,6 +91,8 @@ final class AppModel: ObservableObject {
     private(set) lazy var usableEnergy = UsableEnergyHub(model: self) // Usable ride energy (Charging/UsableEnergyHub.swift)
     private(set) lazy var notices: Notices = makeNotices() // notifications (Notifications/NoticeWiring.swift)
     private(set) lazy var restoration = RestorationHost(model: self) // Bluetooth state restoration (Connection/Restoration.swift)
+    /// A control's failure words waiting until they can be seen (no sheet up, Volt in front; #844 r1).
+    @MainActor lazy var controlNotices = HeldSecurityNotice.controls()
     private(set) lazy var releaseHolds = makeReleaseHolds() // unconfirmed releases (Connection/AppModel+Release.swift)
     private var refreshTimer: Timer?
     private let log = Logger(subsystem: "com.jjricks.volt", category: "app")
@@ -99,14 +119,12 @@ final class AppModel: ObservableObject {
         AppModel.prepareDiagnosticsFolder(diagnostics)
         connectionLog = ConnectionEventLog.open(diagnostics.appendingPathComponent(ConnectionEventLog.FILE_NAME))
         commandLog = CommandLog.open(diagnostics.appendingPathComponent(CommandLog.FILE_NAME))
+        // Android's no-backup files/compat-tests: the tries' journal, this phone only (TestJournal.file: synced, renamed
+        // into place, kept out of device backups).
+        testJournal = TestJournal(TestJournal.file(AppModel.testJournalURL(ridesRoot)))
         store = SavedScooterStore(storage: storage)
         keys = OwnerKeyStore(backend: secrets)
-        AppBackupStorage.finishPromotions(defaults: settings, promoted: { [keys] id in
-            // Promoted: a copy still waiting is the saved key's bytes, so it goes (its role with it, once it's gone).
-            let done = keys.promoted(id)
-            if done == true { keys.discardPending(for: id) }
-            return done
-        }, pendingGone: { [keys] in keys.pendingGone($0) })
+        AppModel.finishPromotions(keys: keys, settings: settings)
         self.bluetooth = bluetooth
         self.makeScheduler = makeScheduler
         saved = store.scooters
@@ -120,6 +138,7 @@ final class AppModel: ObservableObject {
         rides.onRecovered = { [weak self] _, _ in self?.stopCheckForRecording() }
         rides.backgroundTime = { [weak self] in self?.holdBackgroundTime }
         rides.onAutoEnded = { [weak self] in self?.rideEndedAutomatically($0) }
+        wirePhoneSaving() // a phone ride's save is one of the work reasons (AppModel+Rides.swift)
         _ = chargeSchedule // follows every connection from launch (observe only: it never writes at connect)
         charges.open() // Android opens its charge store when its service starts: an interrupted recording is closed now
         _ = notices // the launch replan and a tap that opened Volt (Notifications/NoticeWiring.swift)
@@ -181,12 +200,34 @@ final class AppModel: ObservableObject {
     /// owner check, so a mistyped key never replaces the one that works. A key already waiting is replaced or dropped
     /// only once the owner confirms they've saved it (pendingKeyAtRisk); otherwise this throws pendingKeyNotSaved.
     @discardableResult
+    /// Finishes promotions a stop or a locked Keychain left open (AppBackupStorage.PROMOTING): at launch, when the
+    /// Keychain becomes readable (Restoration), before a backup reads roles (AppBackupHost's pause), and before a key
+    /// edit or Forget, so nothing reads a new key with the old role or puts the journal's role on another key (#789 r4).
+    func finishPromotions() { AppModel.finishPromotions(keys: keys, settings: settings) }
+
+    /// The steps after a promotion that onOpened takes, for each one finished here: a copy still waiting is the saved
+    /// key's bytes, so it goes (its role with it, once it's gone); the profile's made-key record goes with the key it
+    /// replaced (MadeKeyPromptHost.retired); an account number's key gets its route word (AccountKeyOffers.promoted).
+    static func finishPromotions(keys: OwnerKeyStore, settings: UserDefaults) {
+        guard AppBackupStorage.promotionsOpen(defaults: settings) else { return }
+        AppBackupStorage.finishPromotions(defaults: settings, promoted: { id in
+            let done = keys.promoted(id)
+            if done == true { keys.discardPending(for: id) }
+            return done
+        }, savedKey: { try keys.readKeyText(for: $0) }, pendingGone: { keys.pendingGone($0) }, finished: { id, key in
+            // Before the journal goes (#829 r1 F01): a stop here finishes them at the next launch.
+            MadeKeyPromptHost.retired(id, settings: settings)
+            AccountKeyOffers.promoted(defaults: settings, id, key: key)
+        })
+    }
+
     /// `role`: the key's role when the rider gave one (a backup line's); nil for a bare key, which is the owner's,
     /// except the saved key typed again, which keeps its saved role (and a waiting key typed again, its own).
     func add(_ sighting: ScanSighting, keyText: String, name: String, pendingKeySaved: Bool = false, id: UUID? = nil,
              role: Int? = nil) throws -> SavedScooter {
         // MoreScreen.canChangeScooter first: nothing is saved and the active scooter stays while a ride records.
         if let why = scooterChangeUnavailable() { throw AddError.changeUnavailable(why) }
+        finishPromotions() // a promotion left open finishes before keys or roles change
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let added = try addScooter(sighting, keyText: keyText, trimmedName: trimmedName, pendingKeySaved: pendingKeySaved, id: id,
                                    given: role.map { $0 == 1 ? 1 : 0 })
@@ -283,6 +324,7 @@ final class AppModel: ObservableObject {
     /// it (pendingKeySaved): no path drops an owner key without a saved copy.
     @discardableResult
     func forget(_ id: UUID, pendingKeySaved: Bool = false) -> Bool {
+        finishPromotions() // a promotion left open finishes before keys or roles change
         guard AppBackup.mayForget(hasKey: keys.hasKey(for: id), backedUp: backupHoldsKeys(id)) else { return false }
         guard !pendingKeyAtRisk(id) || pendingKeySaved else { return false }
         if refuseScooterChange() { return false }
@@ -358,8 +400,11 @@ final class AppModel: ObservableObject {
                                   saved: { store.scooter(id) }, allSaved: { store.scooters },
                                   keyFor: { keys.keyForOwnerCheck(id) },
                                   keyUnreadable: { keys.keyStateForOwnerCheck(id) == .unreadable }, addPick: addPick, findPick: findAt)
+        c.activity = activity // the app's one event list and results (this scooter's kept, another's cleared)
         c.madeKeys = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(settings))) // setup screens: the made-key tie
-        c.accountKeys = AccountKeyOffers.Records(settings) // and an account number's key (#773)
+        c.accountKeys = AccountKeyOffers.Records(settings) // and any other key setup gave (#773, #823 r1 F02)
+        c.testJournal = testJournal // Experimental controls tries, journalled before every write
+        c.tieDefaults = settings // each tie's peripheral identifier beside it (KeyTie, #831 r2)
         // The role of the key being offered (BleController.authenticate's Protocol.auth(identity, 1, role)): a new key
         // waiting for its check goes with its own role, else the profile's (ScooterProfiles.Profile.role).
         c.roleFor = {
@@ -391,7 +436,7 @@ final class AppModel: ObservableObject {
                 // The waiting key's text, read before its promotion: an account number's key gets its route word once
                 // it is the saved key (AccountKeyOffers.pendingRoute, #773).
                 let promoting = keys.pendingKeyText(for: id)
-                AppBackupStorage.setPromoting(defaults: settings, id, role: role)
+                AppBackupStorage.setPromoting(defaults: settings, id, role: role, key: promoting)
                 keys.promotePending(for: id)
                 // Not known (a key couldn't be read): the journal stays, and the next launch finishes it (#789 r2).
                 if let done = keys.promoted(id) {
@@ -441,6 +486,7 @@ final class AppModel: ObservableObject {
         wireFindTally(c, id) // Connection/AppModel+FindNearby.swift
         // Telemetry refresh, read at every poll tick (BleController.pollTick): BleController's recording flag is
         // isRecording() || isChargeRecording() || holding() (ScooterService.bleVisibility's argument).
+        c.recordingNow = { [weak self] in self?.checkBlockedByRecording ?? false }
         c.batteryReadIntervalMs = { [weak self] in
             let r = self?.workReasons ?? .none
             return ConnectionSettings.batteryReadIntervalMs(storedMs: ConnectionSettings.refreshMs(settings),
@@ -456,7 +502,11 @@ final class AppModel: ObservableObject {
             // The key goes first, then its role: a key that survives a failed removal keeps the role it is sent with.
             keys.discardPending(for: id)
             if !keys.hasPending(for: id) { AppBackupStorage.setPendingRole(defaults: settings, id, role: nil) }
-            return keys.hasKey(for: id) ? L.keptPreviousKey : nil
+            // "Volt kept the key that worked before" only when it did work: setup saw the saved key pass an owner check
+            // (SetupAcceptance). Otherwise the stop says the scooter refused this key (#831 r1 F01).
+            // A saved serial isn't proof: a restored profile's serial can be older than the key saved since (#831 r2).
+            let worked = SetupAcceptance.accepted(id, settings: settings)
+            return keys.hasKey(for: id) && worked ? L.keptPreviousKey : nil
         }
         return c
     }
@@ -498,12 +548,14 @@ final class AppModel: ObservableObject {
         let c = ScooterConnection(scooterID: nil, title: L.simulatedScooter, transport: SimulatedTransport(scheduler: scheduler, charge: charge, model: simulatedModel),
                                   scheduler: scheduler, saved: { nil },
                                   keyFor: { OwnerIdentity(hex: SimulationScene.ownerKey) })
+        c.activity = activity // the app's one event list; a simulation starts with no results (setSimulation)
         // The simulated ride counts on the active scooter's simulation scope, in memory only (Android's maintenanceScope).
         let scope = MaintenanceBook.scope(active: activeScooter?.id, simulating: true)
         c.onOdometer = { [weak maintenance] km, bits in maintenance?.observe(scope, km: km, bits: bits) }
         wireDiagnostics(c, nil)
         use(c)
         c.start()
+        noteSimulation(true)
         // The queued auto start reads the link as last published: publish the simulation now.
         rides.linkChanged()
         return c
@@ -554,12 +606,16 @@ final class AppModel: ObservableObject {
     func dropConnection() {
         if stoppedForBackup { return }
         // The simulator's keep-on note never outlives its session (ScooterService.setSimulation).
-        if connection?.isSimulated == true {
+        let simulationEnds = connection?.isSimulated == true
+        if simulationEnds {
             keepOn.forget(KeepOnHub.simulationScope)
             chargeAlerts.simulationEnded() // the simulation's alert choices end with it, also on a model switch
         }
+        // Simulation stopping clears the results it made (setSimulation's commandResults.clear()); the events stay.
+        if simulationEnds { activity.clearResults() }
         maintenance.flush()
         connection?.close(.replaced)
+        if simulationEnds { noteSimulation(false) }
         connection = nil
         connectionWatch = nil
         refreshTimer?.invalidate()
@@ -570,6 +626,14 @@ final class AppModel: ObservableObject {
         connection = c
         // The charge recording's part in the charger in effect and in a charger choice (AppModel+Charging).
         wireCharging(c)
+        // A change's failure said wherever Volt is (Home's charge bar: ScooterConnection.change's announce), held while a
+        // sheet is up or Volt isn't in front, then shown once (HeldSecurityNotice.controls; #844 r1 F01/F02). The
+        // connection reports on the main thread.
+        c.onChangeWords = { [weak self] words in
+            MainActor.assumeIsolated {
+                self?.controlNotices.show(words) { [weak self] shown in AppModel.live(self)?.rides.notify(shown) }
+            }
+        }
         // The scooter list shows the connection's state.
         connectionWatch = c.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
@@ -650,11 +714,12 @@ final class AppModel: ObservableObject {
         if let workReasonsSource { return workReasonsSource() }
         return WorkReasons(recording: rides.recording, // isRecording(): ride recording
                     chargeRecording: charges.recording, // isChargeRecording(): charge recording
-                    // holding(): Charge done by measuring, a schedule test, a charge that just ended the ride (no keep-on yet)
+                    // holding(): Charge done by measuring, a schedule test, a charge that just ended the ride. Keep-on isn't a
+                    // reason, as on Android: its restore defers the stop itself (keepOnDefersStop).
                     holding: chargeSchedule.holding || rides.chargeEndHolds(nowMs: policyClock.nowMs, chargeRecording: charges.recording),
                     chargeAlertHold: chargeAlerts.hold,  // chargeAlertHold(): a watched charge alert or its alarm
                     chargeLiveHold: chargeLive.holding, // chargeLiveHold(): Live charging
-                    phoneSaving: false)      // phoneSaving(): a phone ride being saved
+                    phoneSaving: phone.isSaving) // phoneSaving(): a phone ride's stop still writing
     }
 
     /// The Background connection as the policy sees it. DEBUG: a hardware sweep's connection is kept out of sight too,
@@ -679,7 +744,7 @@ final class AppModel: ObservableObject {
         // Android opens its ride store and warms the ride list when its service starts: here when Volt first comes up.
         if visible { rides.open(); rides.cameOnScreen(); phone.cameOnScreen() } else { rides.wentOffScreen() }
         // Volt opened again: every off-reconnect hold ends (BleController.visibility).
-        if visible { offHold.releaseAll() }
+        if visible { offHoldVoltOpened() }
         let shown = backgroundStop.setVisible(visible, nowMs: policyClock.nowMs, reasons: workReasons,
                                               backgroundConnection: policyBackgroundConnection)
         switch shown {
@@ -697,6 +762,8 @@ final class AppModel: ObservableObject {
 
     /// Android's applyWorkPolicy(false) after a reason or the setting changed.
     func applyWorkPolicy() {
+        // BleController.visibility: the recording flag the gate refuses tries, Set back and Release by.
+        connection?.syncRecording()
         stopCheckForRecording()
         switch backgroundStop.reconsider(nowMs: policyClock.nowMs, reasons: workReasons, backgroundConnection: policyBackgroundConnection) {
         case .keep: cancelBackgroundStop()

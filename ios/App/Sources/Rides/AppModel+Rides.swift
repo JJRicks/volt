@@ -60,8 +60,28 @@ extension AppModel {
     /// belongs to the scooter it was recording), then "stop the recording first" while a ride records; nil when allowed.
     func scooterChangeUnavailable() -> String? {
         if rides.awaitingLibrary { return L.serviceStarting }
-        return rides.recording || charges.recording ? L.stopRecordingFirst : nil
+        if rides.recording || charges.recording { return L.stopRecordingFirst }
+        // Android's next check, measuring, has no counterpart here; then a phone ride's stop still writing.
+        return phone.isSaving ? L.waitRideSaving : nil
     }
+
+    /// ScooterService.phoneSaving(): a phone ride's stop still writing keeps Volt's work going (WorkReasons.phoneSaving),
+    /// under iOS's background time while it runs, and the policy runs again when it's done, so a ten-second stop that
+    /// waited for it goes ahead then. Its end looks at the link again (auto-record held while it ran starts now).
+    func wirePhoneSaving() {
+        // A cold launch straight into the Live Activity's Stop can save before the scene installs holdBackgroundTime
+        // (RootView, RestorationHost): the save then takes iOS's time itself (#854 r1).
+        phone.backgroundTime = { [weak self] in self?.holdBackgroundTime ?? AppModel.phoneSavingTime }
+        phone.onSavingChanged = { [weak self] in
+            guard let self else { return }
+            self.objectWillChange.send()
+            self.applyWorkPolicy()
+            if !self.phone.isSaving { self.rides.linkChanged() }
+        }
+    }
+
+    /// The save's own background time when the app's hold isn't installed yet (tests replace it).
+    static var phoneSavingTime: ((_ expired: @escaping () -> Void) -> (() -> Void)?)? = VoltApp.holdBackgroundTime
 
     /// BleController.connected(): the transport's link is up (the owner check may still run).
     static func linkUp(_ phase: ScooterConnection.Phase) -> Bool {

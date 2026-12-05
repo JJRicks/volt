@@ -210,6 +210,7 @@ private struct PinRow: View {
                     .labelsHidden()
                     .tint(VoltPalette.accent)
                     .disabled(!state.pinSwitchEnabled)
+                    .modifier(SwitchStateNotReported(unknown: state.pinSwitch == nil))
                     .accessibilityIdentifier("security-pin-switch")
             }
         }
@@ -261,6 +262,7 @@ private struct ProximityRow: View {
                     .tint(VoltPalette.accent)
                     .disabled(!state.proximitySwitchEnabled)
                     .accessibilityLabel(state.proximityReason.map { SecurityText.proximityDescription(SecurityText.proximityLabel, $0) } ?? SecurityText.proximityLabel)
+                    .modifier(SwitchStateNotReported(unknown: state.proximity == nil))
                     .accessibilityIdentifier("security-proximity-switch")
             }
         }
@@ -303,3 +305,13 @@ enum SecurityRenders {
     static var keepsMessage: Bool { ProcessInfo.processInfo.arguments.contains("-voltRender") }
 }
 #endif
+
+/// A switch whose state the scooter hasn't reported: drawn off, but said as "Not reported" (MoreScreen.describeSwitch),
+/// never as Off. A reported state keeps the switch's own On or Off.
+struct SwitchStateNotReported: ViewModifier {
+    let unknown: Bool
+    static var words: String { TextCatalog.string("common_not_reported") }
+    func body(content: Content) -> some View {
+        if unknown { content.accessibilityValue(Self.words) } else { content }
+    }
+}

@@ -113,7 +113,7 @@ struct SetupConnectView: View {
             session.error = TextCatalog.string("ble_failed_new_key_elsewhere")
             return nil
         }
-        // The same for an account number's key tied to the scooter it went to (AccountKeyOffers), on any route.
+        // The same for any other key of this setup tied to the scooter it went to (AccountKeyOffers), on any route.
         if accountTiedElsewhere(s, key: key, model: model, session: session) {
             session.error = TextCatalog.string("ble_failed_new_key_elsewhere")
             return nil
@@ -135,25 +135,26 @@ struct SetupConnectView: View {
         // saved scooter like any other, on the key-update path, never a second entry for the same scooter.
         if case .handled(let scooter) = toSaved(s, key: key, model: model, session: session, pendingKeySaved: pendingKeySaved) { return scooter }
         let id = UUID()
-        // A made key's record, or an account key's (AccountKeyOffers), before the scooter exists: the connection ties it
-        // to the scooter before the owner check, so a retry knows whether that scooter may hold it.
+        // Every key's record before the scooter exists: a made key's in its own store, any other key's (typed, pasted,
+        // scanned, from a file or an account number) in AccountKeyOffers'. The connection ties it to the scooter before
+        // the owner check, so a correction or retry knows whether that scooter may hold it: an unowned scooter takes the
+        // first owner key it hears, and a mistyped key it took is one the rider doesn't know (#823 r1 F02).
         let records: NewOwnerKey.Records = session.made ? NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(model.settings)))
             : AccountKeyOffers.Records(model.settings)
-        let recorded = session.made || session.fromAccount
-        if recorded, !NewOwnerKey.recordNew(records, profileId: id.uuidString) {
+        if !NewOwnerKey.recordNew(records, profileId: id.uuidString) {
             session.error = SetupText.newSaveFailed
             return nil
         }
         let scooter: SavedScooter
         do { scooter = try model.add(s, keyText: key, name: session.name, id: id, role: session.givenRole) } catch {
-            if recorded { _ = try? records.write(NewOwnerKey.key(id.uuidString), nil) }
+            _ = try? records.write(NewOwnerKey.key(id.uuidString), nil)
             session.error = L.saveFailed
             return nil
         }
         // model.add matched a saved scooter after all: it took the key the pending way. It isn't this setup's own, and
         // the record written for the unused ID goes.
         if scooter.id != id {
-            if recorded { _ = try? records.write(NewOwnerKey.key(id.uuidString), nil) }
+            _ = try? records.write(NewOwnerKey.key(id.uuidString), nil)
             session.scooterID = scooter.id
             model.connect(scooter.id, addPick: s.id, fresh: true)
             return scooter
@@ -277,13 +278,21 @@ struct SetupConnectView: View {
     static func tiedElsewhere(_ s: ScanSighting, model: AppModel, session: SetupSession) -> Bool {
         guard session.made, let key = session.key else { return false }
         let records = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(model.settings)))
-        let address = s.address?.text ?? NewOwnerKey.peripheralAddress(s.id.uuidString)
         let holders = [unaccepted(session.createdID, model: model)?.id, session.madeKeylessID].compactMap { $0 }
         return holders.contains { id in
             guard model.keys.keyText(for: id) == key else { return false }
-            let tie = NewOwnerKey.tie(records.get(NewOwnerKey.key(id.uuidString)))
-            return !tie.isEmpty && !FindNearby.sameAddress(tie, address)
+            return tieElsewhere(records.get(NewOwnerKey.key(id.uuidString)), holder: id, s, model: model)
         }
+    }
+
+    /// Whether a key tied by `record` (the holder profile's) would go to a scooter other than the pick, by either form of
+    /// the scooter (KeyTie: address or this phone's identifier, #831 r2): a tied scooter rescanned with no address, or
+    /// tied by identifier and its address learned since, is still itself.
+    static func tieElsewhere(_ record: String?, holder: UUID, _ s: ScanSighting, model: AppModel) -> Bool {
+        let p = model.store.scooter(holder)
+        let seen = KeyTie.Seen(advertised: s.address?.text, peripheral: s.id, savedPeripheral: p?.peripheralID, savedAddress: p?.hardwareAddress)
+        return KeyTie.elsewhere(record: record, seen, tiedPeripheral: KeyTie.tiedPeripheral(defaults: model.settings, holder.uuidString),
+                                tiedAddress: KeyTie.tiedAddress(defaults: model.settings, holder.uuidString))
     }
 
     /// The restored scooter this setup gave its made key to, when the pick is another scooter: a key never offered goes
@@ -338,8 +347,9 @@ struct SetupConnectView: View {
         // saveIdentity reuses it only for the same key in the same role.
         if model.keys.keyText(for: created.id) == OwnerKeyText.normalize(key),
            AppBackupStorage.profileRole(defaults: model.settings, created.id) == session.role {
+            // A rescan of the same peripheral that heard no address keeps the address the profile saved (#831 r2).
+            if s.address != nil || p.peripheralID != s.id { p.hardwareAddress = s.address?.text }
             p.peripheralID = s.id
-            p.hardwareAddress = s.address?.text
             if !session.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { p.name = session.name }
             model.store.put(p)
             return p
@@ -358,9 +368,10 @@ struct SetupConnectView: View {
         var p = created
         let records = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(model.settings)))
         let record = records.get(NewOwnerKey.key(created.id.uuidString))
-        // A key from an account number (AccountKeyOffers): tied to the scooter it went to, with no answer, that scooter
-        // may hold it (an unowned one takes the first owner key it hears), so the scooter stays whole, key, identifier
-        // and address, and Volt can still reach it; never offered, or refused by every scooter it went to, it goes.
+        // A key that isn't a made one (AccountKeyOffers: typed, pasted, scanned, from a file or an account number): tied
+        // to the scooter it went to, with no answer, that scooter may hold it (an unowned one takes the first owner key
+        // it hears), so the scooter stays whole, key, identifier and address, and Volt can still reach it; never
+        // offered, or refused by every scooter it went to, it goes (#823 r1 F02: a typed key too).
         let accountRecords = AccountKeyOffers.Records(model.settings)
         let accountRecord = accountRecords.get(NewOwnerKey.key(created.id.uuidString))
         if accountRecord != nil {
@@ -385,15 +396,14 @@ struct SetupConnectView: View {
         session.createdID = nil
     }
 
-    /// This setup's account key would go to a scooter other than the one it is tied to: the same key re-picked for
-    /// another scooter (reuse would point the profile there) while the first may hold it.
+    /// This setup's key (not a made one) would go to a scooter other than the one it is tied to: the same key re-picked
+    /// for another scooter (reuse would point the profile there) while the first may hold it.
     static func accountTiedElsewhere(_ s: ScanSighting, key: String, model: AppModel, session: SetupSession) -> Bool {
         // Any route (#773 r3, 13): the official app's QR code carries the same account key.
         guard let created = unaccepted(session.createdID, model: model),
               model.keys.keyText(for: created.id) == OwnerKeyText.normalize(key) else { return false }
-        let tie = NewOwnerKey.tie(AccountKeyOffers.Records(model.settings).get(NewOwnerKey.key(created.id.uuidString)))
-        let address = s.address?.text ?? NewOwnerKey.peripheralAddress(s.id.uuidString)
-        return !tie.isEmpty && !FindNearby.sameAddress(tie, address)
+        return tieElsewhere(AccountKeyOffers.Records(model.settings).get(NewOwnerKey.key(created.id.uuidString)), holder: created.id,
+                            s, model: model)
     }
 
     private func retry() { Self.tryAgain(model: model, session: session) }
@@ -654,12 +664,12 @@ struct SetupDoneView: View {
                     .padding(.top, SetupLayout.madeNoteTop)
                     .accessibilityIdentifier("setup-made-key-note")
             }
-            // Android's Home style choice (homeStyleChoice) comes here once the iPhone has the Widgets style (PHASE39).
+            homeStyleChoice
         } bottom: {
             if place == .footer {
                 backup.padding(.top, SetupLayout.madeNoteBelow).padding(.bottom, SetupLayout.backupBelow)
             }
-            Button(SetupText.goHome) { SetupBack.finish(router: router, session: session) }
+            Button(SetupText.goHome) { Self.goHome(style: shownStyle, model: model, router: router, session: session) }
                 .buttonStyle(SetupPrimaryButtonStyle())
                 .accessibilityIdentifier("setup-go-home")
         }
@@ -668,9 +678,59 @@ struct SetupDoneView: View {
         .navigationBarBackButtonHidden(true)
     }
 
+    /// The style this step shows (OnboardingScreen.homeStyle): the one picked here, else the current one on a rerun or
+    /// a style already stored (an earlier owner's, restored during setup), else Clean. A new iPhone installation has
+    /// Clean stored by the launch seed (HomeStyleChoice.seed), so it shows Clean too.
+    private var shownStyle: String {
+        HomeStyleChoice.setupChoice(pending: session.homeStylePick, rerun: session.rerun,
+                                    stored: model.settings.string(forKey: HomeStyleChoice.key))
+    }
+
+    /// homeStyleChoice(): the title, one line and the two styles, 24 above and 8 below. A pick is held until Go to Home.
+    private var homeStyleChoice: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(TextCatalog.string("home_setup_style_title"))
+                .font(VoltTypeSpec(.bold, 20, .title3).font)
+                .foregroundStyle(VoltPalette.text)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            Text(TextCatalog.string("home_setup_style_body"))
+                .font(VoltTypeSpec(.regular, 13.5, .footnote).font)
+                .foregroundStyle(VoltPalette.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 6).padding(.bottom, 12)
+            HomeStylePicker(widgets: shownStyle == HomeStyleChoice.widgets) { widgets in
+                session.homeStylePick = widgets ? HomeStyleChoice.widgets : HomeStyleChoice.clean
+            }
+        }
+        .padding(.top, 24).padding(.bottom, 8)
+        .accessibilityIdentifier("onboarding-home-style")
+    }
+
+    /// Go to Home (OnboardingScreen.finish(false)): finishing is an explicit Home style choice, the one this step shows
+    /// (HomeStylePrefs.markChosen: the style, chosen, and the origin when none is stored). Skip chooses nothing.
+    /// Back up Volt from this page, once the backup page opens. On Android setup waits behind the backup screen and comes
+    /// back to this step with its pick; here closing the backup reopens the app on Home, so a style picked on this page
+    /// is stored as the backup starts, as the owner's choice. With nothing picked, nothing is stored (as Skip); a
+    /// cancelled prompt stores nothing.
+    static func beforeBackup(model: AppModel, session: SetupSession) {
+        guard let pick = session.homeStylePick else { return }
+        model.setWidgetsHome(pick == HomeStyleChoice.widgets)
+    }
+
+    static func goHome(style: String, model: AppModel, router: Router, session: SetupSession) {
+        model.setWidgetsHome(style == HomeStyleChoice.widgets)
+        SetupBack.finish(router: router, session: session)
+    }
+
     /// Back up Volt (Ui.secondaryButton with the shield): the backup screens' Back up, nothing chosen ahead.
     private var backup: some View {
-        Button(SetupText.backupVolt) { AppSession.current?.askBackup(restore: false) }
+        Button(SetupText.backupVolt) {
+            // Stored only once the backup page opens (Continue), never on Cancel.
+            AppSession.current?.askBackup(restore: false) { [model, session] in Self.beforeBackup(model: model, session: session) }
+        }
             .buttonStyle(SetupSecondaryButtonStyle(icon: "shield", minHeight: CGFloat(SetupLayout.backupMinHeight)))
             .accessibilityLabel(SetupText.backupVoltSpoken)
             .accessibilityIdentifier("onboarding-create-backup")
