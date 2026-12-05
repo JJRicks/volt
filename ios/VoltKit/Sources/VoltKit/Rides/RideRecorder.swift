@@ -220,7 +220,9 @@ public final class RideRecorder {
         repairBeforeStop = false
         let discarded = library.lastStopDiscarded
         if discarded { undoOffer = id; undoOfferedAt = monoMs }
-        library.hold.purge(nowWallMs: wallMs)
+        // A stop at a time no phone could have written (a stale recovery's last row) purges nothing: its age would
+        // overflow, or clear every held ride (#867 r1). The next open or stop purges.
+        if DisplayTime.shows(wallMs) { library.hold.purge(nowWallMs: wallMs) }
         return StopOutcome(rideId: id, reason: reason, summary: summary, discarded: discarded, profile: ended?.profile,
                            seenOffWhileLinked: ended?.seenOffWhileLinked ?? false)
     }
