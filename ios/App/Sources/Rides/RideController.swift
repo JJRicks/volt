@@ -476,7 +476,8 @@ final class RideController: ObservableObject {
                                               transport: f.transport, riderDisconnects: f.riderDisconnects, ownPause: f.ownPause,
                                               speedRaw: f.speedRaw, speedSampleMs: f.speedMs, profile: f.profile, liveCharging: f.liveCharging,
                                               movingFast: f.movingFast, enabled: enabled, canStart: f.ready && f.profile != nil && !releaseWaiting(),
-                                              chargeRecording: f.chargeRecording, simulating: f.simulating)
+                                              chargeRecording: f.chargeRecording, simulating: f.simulating,
+                                              phoneSaving: phone?.isSaving ?? false)
         let label = defaultName(f)
         let zone = timeZone().identifier
         let wall = wallClock()

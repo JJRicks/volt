@@ -115,6 +115,7 @@ final class AppModel: ObservableObject {
         rides.onRecovered = { [weak self] _, _ in self?.stopCheckForRecording() }
         rides.backgroundTime = { [weak self] in self?.holdBackgroundTime }
         rides.onAutoEnded = { [weak self] in self?.rideEndedAutomatically($0) }
+        wirePhoneSaving() // a phone ride's save is one of the work reasons (AppModel+Rides.swift)
         _ = chargeSchedule // follows every connection from launch (observe only: it never writes at connect)
         charges.open() // Android opens its charge store when its service starts: an interrupted recording is closed now
         _ = notices // the launch replan and a tap that opened Volt (Notifications/NoticeWiring.swift)
@@ -378,6 +379,7 @@ final class AppModel: ObservableObject {
                                   keyUnreadable: { keys.keyStateForOwnerCheck(id) == .unreadable }, addPick: addPick, findPick: findAt)
         c.madeKeys = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(settings))) // setup screens: the made-key tie
         c.accountKeys = AccountKeyOffers.Records(settings) // and any other key setup gave (#773, #823 r1 F02)
+        c.tieDefaults = settings // each tie's peripheral identifier beside it (KeyTie, #831 r2)
         // The role of the key being offered (BleController.authenticate's Protocol.auth(identity, 1, role)): a new key
         // waiting for its check goes with its own role, else the profile's (ScooterProfiles.Profile.role).
         c.roleFor = {
@@ -474,9 +476,10 @@ final class AppModel: ObservableObject {
             // The key goes first, then its role: a key that survives a failed removal keeps the role it is sent with.
             keys.discardPending(for: id)
             if !keys.hasPending(for: id) { AppBackupStorage.setPendingRole(defaults: settings, id, role: nil) }
-            // "Volt kept the key that worked before" only when it did work: the saved key passed an owner check (setup
-            // saw it, or a serial was saved). Otherwise the stop says the scooter refused this key (#831 r1 F01).
-            let worked = SetupAcceptance.accepted(id, settings: settings) || !(store.scooter(id)?.serial ?? "").isEmpty
+            // "Volt kept the key that worked before" only when it did work: setup saw the saved key pass an owner check
+            // (SetupAcceptance). Otherwise the stop says the scooter refused this key (#831 r1 F01).
+            // A saved serial isn't proof: a restored profile's serial can be older than the key saved since (#831 r2).
+            let worked = SetupAcceptance.accepted(id, settings: settings)
             return keys.hasKey(for: id) && worked ? L.keptPreviousKey : nil
         }
         return c
@@ -492,6 +495,23 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Developer options › Simulated model (BleController.simulationModel and simulationRegion): the model the next
+    /// simulation answers as; nil is the UT5 MAX simulator. Memory only; it never reaches a saved scooter.
+    private(set) var simulatedModel: SimulatorModels.Entry?
+
+    /// A picker entry's model (BleController.setSimulationModel): a running simulation starts again as that model, so
+    /// its session, its rows and any check's results are the new model's; nothing is saved.
+    func chooseSimulatedModel(_ entry: SimulatorModels.Entry) {
+        guard entry != (simulatedModel ?? SimulatorModels.find(nil, nil)) else { return }
+        simulatedModel = entry
+        objectWillChange.send()
+        guard let c = connection, c.isSimulated, c.phase != .closed else { return }
+        let scene = c.simulatedScene
+        dropConnection()
+        let next = startSimulation(charge: .start)
+        if let scene { next.setSimulatedScene(scene) }
+    }
+
     @discardableResult
     func startSimulation(charge: SimulationScene.Charge = SimulationScene.Charge()) -> ScooterConnection {
         if let connection, connection.isSimulated, connection.phase != .closed { return connection }
@@ -499,7 +519,7 @@ final class AppModel: ObservableObject {
         dropConnection()
         keepOn.forget(KeepOnHub.simulationScope) // a simulation starts with no keep-on note (ScooterService.setSimulation)
         let scheduler = makeScheduler()
-        let c = ScooterConnection(scooterID: nil, title: L.simulatedScooter, transport: SimulatedTransport(scheduler: scheduler, charge: charge),
+        let c = ScooterConnection(scooterID: nil, title: L.simulatedScooter, transport: SimulatedTransport(scheduler: scheduler, charge: charge, model: simulatedModel),
                                   scheduler: scheduler, saved: { nil },
                                   keyFor: { OwnerIdentity(hex: SimulationScene.ownerKey) })
         // The simulated ride counts on the active scooter's simulation scope, in memory only (Android's maintenanceScope).
@@ -653,11 +673,12 @@ final class AppModel: ObservableObject {
         if let workReasonsSource { return workReasonsSource() }
         return WorkReasons(recording: rides.recording, // isRecording(): ride recording
                     chargeRecording: charges.recording, // isChargeRecording(): charge recording
-                    // holding(): Charge done by measuring, a schedule test, a charge that just ended the ride (no keep-on yet)
+                    // holding(): Charge done by measuring, a schedule test, a charge that just ended the ride. Keep-on isn't a
+                    // reason, as on Android: its restore defers the stop itself (keepOnDefersStop).
                     holding: chargeSchedule.holding || rides.chargeEndHolds(nowMs: policyClock.nowMs, chargeRecording: charges.recording),
                     chargeAlertHold: chargeAlerts.hold,  // chargeAlertHold(): a watched charge alert or its alarm
                     chargeLiveHold: chargeLive.holding, // chargeLiveHold(): Live charging
-                    phoneSaving: false)      // phoneSaving(): a phone ride being saved
+                    phoneSaving: phone.isSaving) // phoneSaving(): a phone ride's stop still writing
     }
 
     /// The Background connection as the policy sees it. DEBUG: a hardware sweep's connection is kept out of sight too,
@@ -682,7 +703,7 @@ final class AppModel: ObservableObject {
         // Android opens its ride store and warms the ride list when its service starts: here when Volt first comes up.
         if visible { rides.open(); rides.cameOnScreen(); phone.cameOnScreen() } else { rides.wentOffScreen() }
         // Volt opened again: every off-reconnect hold ends (BleController.visibility).
-        if visible { offHold.releaseAll() }
+        if visible { offHoldVoltOpened() }
         let shown = backgroundStop.setVisible(visible, nowMs: policyClock.nowMs, reasons: workReasons,
                                               backgroundConnection: policyBackgroundConnection)
         switch shown {

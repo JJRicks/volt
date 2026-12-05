@@ -30,6 +30,17 @@ final class SettingsIndexLayoutTests: XCTestCase {
         XCTAssertEqual(SettingsRowStyle.setting.minHeight, 56)
     }
 
+    /// P9 docket row 9: MoreScreen.reportLink under Settings' version footer (and on Service › Issue reports), 13.5 sp
+    /// medium in the accent, at least 48 dp tall with 16 dp at each side: one line at every width is the 48.
+    func testReportAnIssueLinkIsAndroids() {
+        XCTAssertEqual(IssueReportLink.type, VoltTypeSpec(.medium, 13.5, .footnote))
+        XCTAssertEqual(IssueReportLink.minHeight, 48)
+        XCTAssertEqual(IssueReportLink.sidePadding, 16)
+        for width: CGFloat in [375, 393, 440] {
+            XCTAssertEqual(height(IssueReportLink(), width: width), 48, accuracy: 0.5, "Report an issue at \(width)")
+        }
+    }
+
     func testRowHeightsAsLaidOut() {
         // Android at text scale 1: a one-line row is its minimum (the words and padding are shorter), at every width.
         for width: CGFloat in [375, 393, 440] {
