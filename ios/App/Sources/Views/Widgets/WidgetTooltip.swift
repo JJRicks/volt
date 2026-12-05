@@ -25,12 +25,16 @@ struct WidgetTooltip: ViewModifier {
     /// measures a word at the tooltip's type times `scale`.
     static func rung(_ text: String, short: String?, room: CGFloat = room,
                      width: (String, CGFloat) -> CGFloat) -> (text: String, scale: CGFloat) {
-        func fits(_ s: String, _ scale: CGFloat) -> Bool { width(WordWrapText.longestWord(s), scale) <= room }
+        // The widest word measured, each word in turn (a letter count misjudges it: #907 r1 F03).
+        func widest(_ s: String, _ scale: CGFloat) -> CGFloat {
+            (WholeWordText.words(s).isEmpty ? [s] : WholeWordText.words(s)).map { width($0, scale) }.max() ?? 0
+        }
+        func fits(_ s: String, _ scale: CGFloat) -> Bool { widest(s, scale) <= room }
         /// Past 80%, as small as its longest word needs (#874 r2: a not-reported sentence has no short form, and at
         /// about 1.87× text a German reading name broke inside the word). Only the largest text sizes get here, where
         /// even half the size is larger than the default.
         func squeezed(_ s: String) -> (text: String, scale: CGFloat) {
-            (s, max(0.5, min(smallest, room / max(1, width(WordWrapText.longestWord(s), 1)))))
+            (s, max(0.5, min(smallest, room / max(1, widest(s, 1)))))
         }
         if fits(text, 1) { return (text, 1) }
         if fits(text, smallest) { return (text, smallest) }
