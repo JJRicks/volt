@@ -359,7 +359,8 @@ struct RecorderWidget: View {
 
     var body: some View {
         let recording = actions.recording
-        let enabled = recording || live
+        // refreshRecorder: (recording || ready) && !saving; while saving a tap does nothing (not even connect).
+        let enabled = (recording || live) && !actions.saving
         let title: String = recording ? TextCatalog.string("dashboard_recording_clock", actions.recordingClock ?? "0:00") : TextCatalog.string("dashboard_record_ride")
         let brief: String = recording ? (actions.recordingClock ?? "0:00") : TextCatalog.string("dashboard_record_short")
         Button(action: actions.record) {
@@ -384,7 +385,8 @@ struct RecorderWidget: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(recording ? title : DashboardRecorderWords.idle(ready: live, connecting: busy))
+        .disabled(actions.saving && !recording)
+        .accessibilityLabel(recording ? title : DashboardRecorderWords.idle(saving: actions.saving, ready: live, connecting: busy))
         .accessibilityIdentifier("widget-recorder")
     }
 }
@@ -398,8 +400,9 @@ enum DashboardRecorderWords {
         return String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
 
-    static func idle(ready: Bool, connecting: Bool) -> String {
-        TextCatalog.string(ready ? "dashboard_start_recording" : connecting ? "dashboard_record_connecting" : "dashboard_record_connect")
+    static func idle(saving: Bool = false, ready: Bool, connecting: Bool) -> String {
+        TextCatalog.string(saving ? "dashboard_record_saving" : ready ? "dashboard_start_recording"
+                           : connecting ? "dashboard_record_connecting" : "dashboard_record_connect")
     }
 }
 
@@ -624,9 +627,10 @@ struct ScooterWidget: View {
         return Arrangement(photoWidth: showPhoto ? photo : nil, columns: count > 2 && available >= 180 * scale ? 2 : 1)
     }
 
-    /// The picture as said (DashboardScreen's scooter card): the model's photo, or without one the scooter glyph.
-    static func pictureSpoken(photo: Bool) -> String {
-        TextCatalog.string(photo ? "ui_photo_scooter" : "dashboard_scooter")
+    /// The picture as said (DashboardScreen's scooter card): the model's photo as ScooterPhotos names it ("NAVEE UT5 MAX
+    /// scooter"), or without one the scooter glyph.
+    static func pictureSpoken(photo: Bool, _ descriptor: DeviceDescriptor?) -> String {
+        photo ? ParkedPhoto.label(for: descriptor) : TextCatalog.string("dashboard_scooter")
     }
 
     var body: some View {
@@ -642,7 +646,7 @@ struct ScooterWidget: View {
                 }
                 .frame(width: photoWidth, height: 100)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(ScooterWidget.pictureSpoken(photo: ParkedPhoto.image(for: descriptor) != nil))
+                .accessibilityLabel(ScooterWidget.pictureSpoken(photo: ParkedPhoto.image(for: descriptor) != nil, descriptor))
             }
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(rows(shape.columns), id: \.self) { row in
@@ -672,7 +676,7 @@ struct ScooterWidget: View {
         .padding(.trailing, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(readings.label(key) + ", " + value.spoken)
+        .accessibilityLabel(readings.spoken(key))
         .widgetTooltip(readings.tooltip(key), short: readings.rungs(key).last)
     }
 }

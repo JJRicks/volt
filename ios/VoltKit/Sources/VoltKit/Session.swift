@@ -491,7 +491,10 @@ public final class Session {
         if f.cmd == 0x7a || f.cmd == 0x63 { return }
         // As BleController.feed: before every 0x70, whether this model's settings byte 1 is its acceleration setting
         // rather than the drive mode (ModelRegistry.settingsByteIsAcceleration).
-        if f.cmd == 0x70 { telemetry.setSettingsByteIsAcceleration(ModelRegistry.settingsByteIsAcceleration(descriptor)) }
+        if f.cmd == 0x70 {
+            telemetry.setSettingsByteIsAcceleration(ModelRegistry.settingsByteIsAcceleration(descriptor))
+            telemetry.setNoChargeLimitReading(link.simulatedRules.map { !SimulatorModels.facts($0)[0] } ?? false)
+        }
         telemetry.accept(cmd: f.cmd, dataWithStatus: f.data, elapsedMs: scheduler.nowMs)
     }
 
@@ -794,11 +797,15 @@ public final class Session {
         if value == pending.frame.target { finishChange(.confirmed(feature: request.feature, value: pending.frame.target)) }
     }
 
-    private func finishChange(_ outcome: ChangeOutcome) {
+    /// `origin`: the finished request's (nil: the pending mutation's), told to the delegate as finishingOrigin.
+    private func finishChange(_ outcome: ChangeOutcome, origin: MutationGate.Origin? = nil) {
         if var pin = mutation?.desiredPin { for i in pin.indices { pin[i] = "0" } }
+        let asked = origin ?? mutation?.frame.request.origin ?? .user
         mutation = nil
         event("Change finished: \(outcome)")
+        finishingOrigin = asked
         delegate?.sessionChangeFinished(self, outcome)
+        finishingOrigin = nil
     }
 
     private func changeTimedOut(_ token: Int) {
@@ -819,10 +826,11 @@ public final class Session {
         let outcome: ChangeOutcome = pending.ack && missing ? .acceptedUnreadable(feature: feature)
             : .notConfirmed(feature: feature, lastRead: pending.lastRead,
                             logged: CommandLog.expired(ack: pending.ack, readable: !missing, lastRead: pending.lastRead, target: pending.frame.target))
-        // Terminal first, then the outcome, so nothing started from the callback reaches the scooter.
+        // Terminal first, then the outcome, so nothing started from the callback reaches the scooter. The request's own
+        // origin goes with it (the pending mutation is gone by then): a timed-out try stays a TRY, a Set back a RESTORE.
         mutation = nil
         fail(.changeNotConfirmed)
-        finishChange(outcome)
+        finishChange(outcome, origin: pending.frame.request.origin)
     }
 
     /// BleController.observePower: the switched-off verdict logged once, and a switch-on only when it ends that (a push
@@ -1328,7 +1336,7 @@ public final class Session {
         if pending.frame.request.kind == .release {
             releaseEnd = .closed(sent: pending.sent, ack: pending.ack, elapsedMs: sinceSent(pending))
         }
-        finishChange(Session.ended(pending))
+        finishChange(Session.ended(pending), origin: pending.frame.request.origin)
     }
 
     /// A sent change's milliseconds since it went out (BleController.logMutation's elapsed), or -1 when it never did.
@@ -1354,9 +1362,10 @@ public final class Session {
     public var profileId: String?
     /// The running or last try, while its card shows (BleController.test).
     public private(set) var test: GuidedTest?
-    /// True while a guided write's end is reported (sessionChangeFinished): the command log keeps tries apart from the
-    /// owner's own changes (Android's CommandLog.fromTest, not ported yet), so it doesn't log them as USER/SET.
-    public private(set) var finishingGuided = false
+    /// The origin of the change whose end is being reported (during sessionChangeFinished only, else nil), so the
+    /// command log records a try as TRY / GUIDED_TEST and a Set back as RESTORE / GUIDED_RESTORE, as Android's
+    /// BleController.commandKind does, on every way it ends (readback, rejection, timeout, re-check, session end).
+    public private(set) var finishingOrigin: MutationGate.Origin?
     /// The owner ticked "Scooter is parked" in the try sheet (no motion report this session): the gate's parkedConfirmed.
     public var testParked = false
     /// Status reads sent and not yet answered (BleController.outstandingStatusReads): a new try waits for them to drain.
@@ -1487,9 +1496,7 @@ public final class Session {
             else { event("Try approved") }
         }
         if let pending = mutation, Session.guided(pending), !test.awaitingWrite {
-            finishingGuided = true
             finishChange(Session.guidedOutcome(test, pending))
-            finishingGuided = false
         }
         if test.wantsRead && authenticated && !state.isTerminal { send(.read(.vehicle)) }
         if let value = test.writeNow() { guidedWrite(value) }

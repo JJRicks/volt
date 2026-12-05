@@ -27,8 +27,14 @@ final class RideController: ObservableObject {
     /// The library couldn't be opened: the Ride page says storage is unavailable.
     @Published private(set) var storageFailed = false
     /// A ride is recording (ScooterService.isRecording), and its summary as of the last tick.
-    @Published private(set) var active: RideStore.Summary?
+    @Published private(set) var active: RideStore.Summary? {
+        // Every start or end of a recording, a recovered ride's included (it has no start): BleController's recording
+        // flag follows at once (AppModel syncs Session.recording).
+        didSet { if (oldValue == nil) != (active == nil) { onRecordingFlag?() } }
+    }
     var recording: Bool { active != nil }
+    /// A recording began or ended (any path); see active.
+    var onRecordingFlag: (() -> Void)?
     /// The latest preview point's power, for the live card (RidesScreen.refreshActive's trend's last point).
     @Published private(set) var latestPoint: RideStore.Point?
     /// The recording's preview points (RideStore.trend, up to 600), for the live card's chart (refreshActive's trend).
@@ -219,6 +225,10 @@ final class RideController: ObservableObject {
     /// Waits until every queued task has run (tests; and Back up & restore's pause, off the main thread, so its second
     /// busy check sees a ride start caught midway: AppBackupHost.register).
     func drain() { queue.sync {} }
+
+    /// Runs `then` on the main thread once the work queued so far (an auto-record look, say) has run and handed its
+    /// answer back to the main thread.
+    func afterQueuedWork(_ then: @escaping () -> Void) { queue.async { DispatchQueue.main.async(execute: then) } }
 
     // MARK: Start and Stop (RideRecordingControl)
 

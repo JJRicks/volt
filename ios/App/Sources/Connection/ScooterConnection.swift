@@ -312,6 +312,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     var onOdometerReading: ((_ km: Double, _ bits: Int, _ extended: Bool, _ frame: Int64) -> Void)?
     /// The odometer Home shows for a raw reading (live or kept, its bits, extended, when it was seen).
     var odometerShown: ((_ raw: Double, _ live: Bool, _ bits: Int, _ extended: Bool, _ capturedWallMs: Int64) -> Double)?
+    /// When the odometer Home shows was read: a held number's own time (OdometerCarry.shownWallMs), for VoiceOver's
+    /// "last seen".
+    var odometerShownWall: ((_ raw: Double, _ live: Bool, _ capturedWallMs: Int64) -> Int64)?
     /// The range Home's glanceable readings show for a battery reading (ScooterService.dashboardReadings with
     /// RangeSource): Volt's learned figure in km where the scooter's choice is Learned and one is known, else nil
     /// (the scooter's own reading stays). Real scooters only.

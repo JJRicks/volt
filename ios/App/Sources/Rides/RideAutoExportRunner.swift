@@ -80,9 +80,13 @@ final class RideAutoExportRunner: ObservableObject {
     var problem: RideAutoExport.Problem { RideAutoExport.Problem.of(settings.string(forKey: RideAutoExport.problem) ?? "") }
     var pending: [String] { RideAutoExport.parse(settings.string(forKey: RideAutoExport.pending) ?? "") }
 
-    /// Once at start: the retired Route CSV switch on becomes the switch on.
+    /// Once at start: the retired Route CSV switch on becomes the switch on, and a folder an earlier build kept as raw
+    /// Data is kept as text, so a restore (which keeps this phone's String) can't drop it.
     private func migrate() {
         locked {
+            if settings.string(forKey: RideAutoExport.folder) == nil, let raw = settings.data(forKey: RideAutoExport.folder) {
+                storeBookmark(raw)
+            }
             guard settings.bool(forKey: RideAutoExport.legacyRouteCsv) else { return }
             settings.set(true, forKey: RideAutoExport.on); settings.set(false, forKey: RideAutoExport.legacyRouteCsv)
         }
@@ -337,9 +341,11 @@ final class DirectoryFolder: RideAutoExport.Folder {
 extension RideController {
     /// RideAutoExport.stores: the sheet's Everything export of a ride from the stores the recording wrote, into a
     /// staging folder in the caches; nil for a ride without an analysis (deleted). Only reads the stores.
-    /// `written`: tests only, called once the file is written and before the ride is checked again.
+    /// `written`: tests only, called once the file is written and before the ride is checked again (a throw there stands
+    /// for the check's own). A ride id the library can never read (not a ride id at all) finishes as a deleted ride, never
+    /// waiting for ever; any error once the staging folder exists removes it.
     func autoExportSource(cache: URL = RideController.exportCache, zone: @escaping () -> TimeZone = { .current },
-                          written: @escaping (String) -> Void = { _ in }) -> RideAutoExport.Source {
+                          written: @escaping (String) throws -> Void = { _ in }) -> RideAutoExport.Source {
         let phoneDir = phoneDirectory
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         return { [weak self] id in
@@ -350,7 +356,7 @@ extension RideController {
             let (summary, journal) = try self.queue.sync { () throws -> (RideStore.Summary?, URL?) in
                 guard let library = self.library else { throw CocoaError(.fileReadUnknown) }
                 self.phone?.drain()
-                return (try library.get(id), try? library.journal(id))
+                do { return (try library.get(id), try? library.journal(id)) } catch RideJournal.Failure.invalidRideId { return (nil, nil) }
             }
             guard let summary else { return nil }
             let raw = phoneDir.appendingPathComponent(id + "-phone.csv"), motion = phoneDir.appendingPathComponent(id + "-motion.csv")
@@ -364,15 +370,15 @@ extension RideController {
                 try RideExportFiles.write(.EVERYTHING_JSON, rideId: id, summary: summary,
                                           sources: RideExportFiles.Sources(journal: journal, phoneRaw: hasRaw ? raw : nil, motion: hasMotion ? motion : nil),
                                           track: track, appVersion: version, zone: zone(), to: file)
+                try written(id)
+                // Deleted while the file was being written: what was written may be partial, so nothing is saved and the
+                // ride finishes as a deleted one does.
+                let still = try self.queue.sync { () throws -> Bool in
+                    guard let library = self.library else { throw CocoaError(.fileReadUnknown) }
+                    return try library.get(id) != nil
+                }
+                guard still else { RideExportFiles.remove(staging); return nil }
             } catch { RideExportFiles.remove(staging); throw error }
-            written(id)
-            // Deleted while the file was being written: what was written may be partial, so nothing is saved and the ride
-            // finishes as a deleted one does.
-            let still = try self.queue.sync { () throws -> Bool in
-                guard let library = self.library else { throw CocoaError(.fileReadUnknown) }
-                return try library.get(id) != nil
-            }
-            guard still else { RideExportFiles.remove(staging); return nil }
             return RideAutoExport.Output(name: name, file: file, owned: staging)
         }
     }

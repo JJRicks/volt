@@ -21,11 +21,23 @@ extension VoltType {
     static let activityHeading = VoltTypeSpec(.bold, 16, .title3)
 }
 
-/// Volt's version as Android's AppVersion.name gives it: the installed version, "unknown" when there is none.
+/// Volt's version as Android's AppVersion.name gives it, its versionName: "0.1.0" for a release build, else a development
+/// build of that version with its commit, "0.1.0-dev+abc1234" ("-dirty" with uncommitted changes, "0.1.0-dev" from a
+/// source archive). Set at build time (Config/version-name.sh writes voltVersionName); "unknown" when there is none.
 enum AppVersionName {
-    static var name: String {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-        return version.isEmpty ? "unknown" : version
+    static var name: String { name(Bundle.main.infoDictionary ?? [:]) }
+
+    /// The build's voltVersionName, else the bundle's own version (CFBundleShortVersionString), else "unknown".
+    static func name(_ info: [String: Any]) -> String {
+        for key in ["voltVersionName", "CFBundleShortVersionString"] {
+            if let text = info[key] as? String, !text.isEmpty, !text.contains("$(") { return text }
+        }
+        return "unknown"
+    }
+
+    /// The form build.sh's navee_version_name gives Android's versionName (Config/version-name.sh gives the iPhone's).
+    static func wellFormed(_ name: String) -> Bool {
+        name.range(of: #"^[0-9]{1,4}(\.[0-9]{1,4}){1,3}(-dev(\+[0-9a-f]{7,12}(-dirty)?)?)?$"#, options: .regularExpression) != nil
     }
 }
 
@@ -118,7 +130,7 @@ struct SettingsView: View {
         let subtitle: String
 
         var body: some View {
-            if hub.availability == .unauthorized {
+            if SetupChecklist.bluetoothRefused(hub.availability) {
                 SettingsActionRow(title: L.scooters, subtitle: L.allowBluetooth, style: .index, identifier: "my-scooters-menu",
                                   dimmed: true) { SetupChecklist.allowBluetooth(model) }
             } else {

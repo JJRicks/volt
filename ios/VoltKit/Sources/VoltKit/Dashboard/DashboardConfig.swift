@@ -322,6 +322,19 @@ public final class DashboardConfig {
         return changed
     }
 
+    /// The simulation's model changed (Developer options › Simulated model): shortcut tiles still on the last model's own
+    /// pick, or on the release pair, become the new model's, the release pair included (adaptSettingTiles never moves
+    /// tiles to the release pair).
+    public func followModelTiles(_ tiles: [String], from previous: [String]) -> Bool {
+        guard previous != tiles else { return false }
+        var changed = false
+        for w in widgets where w.type == "shortcuts" && (w.quickActions == previous || w.quickActions == ModelTiles.defaultTiles) {
+            w.quickActions = tiles
+            changed = true
+        }
+        return changed
+    }
+
     public func save() { save(false) }
 
     /// The stored column choice, or -1 when none is stored.

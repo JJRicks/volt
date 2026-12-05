@@ -13,7 +13,10 @@
 // identifier this phone also keeps the address the tied scooter advertised, when one was heard (ADDRESSES): a
 // "peripheral <id>" tie then refuses its identifier advertising another address, and follows the scooter to a new
 // identifier advertising that address, without leaning on the profile, which Add and setup's reuse rewrite first
-// (#843 r2).
+// (#843 r2). Both stores are written only when a connection's scooter is the tie's (and at the tie's first write), so
+// they always describe the tied scooter: when it follows to a new identifier J, J and its address move beside the tie,
+// and J is then the tie's scooter as much as the tie's own identifier I is. I advertising another address stays refused,
+// and J seen again (with that address or none) still matches (#869 r1). Forget and a confirmed release clear both.
 import Foundation
 
 public enum KeyTie {
@@ -47,20 +50,23 @@ public enum KeyTie {
     }
 
     /// Whether `tie` is the scooter `seen`. An address tie with an address seen: the addresses alone. An address tie
-    /// with none seen: the identifier recorded beside the tie. A "peripheral <id>" tie: that identifier, unless it
-    /// advertises an address other than the one known for it; or the same scooter under a new identifier advertising
-    /// the address known for the tied one. `tiedAddress`: the address kept beside `tiedPeripheral` (ADDRESSES).
+    /// with none seen: the identifier recorded beside the tie. A "peripheral <id>" tie: that identifier or the one
+    /// recorded beside the tie, unless it advertises an address other than the one known for the tied scooter; or the
+    /// same scooter under another new identifier advertising that address. `tiedAddress`: the address kept beside
+    /// `tiedPeripheral` (ADDRESSES).
     public static func matches(_ tie: String, _ seen: Seen, tiedPeripheral: String?, tiedAddress: String? = nil) -> Bool {
         guard !tie.isEmpty else { return false }
         if let tied = identifier(tie) {
-            let known = knownAddress(tied, seen, tiedPeripheral: tiedPeripheral, tiedAddress: tiedAddress)
-            if let peripheral = seen.peripheral, JavaText.equalsIgnoreCase(tied, peripheral.uuidString) {
-                // Its identifier advertising another address than the one known for it is another scooter (#843 r2).
+            let ids = [tied, tiedPeripheral].compactMap { $0 }
+            let known = knownAddress(ids, seen, tiedAddress: tiedAddress)
+            if let peripheral = seen.peripheral, ids.contains(where: { JavaText.equalsIgnoreCase($0, peripheral.uuidString) }) {
+                // The tied scooter's identifier advertising another address than the one known for it is another
+                // scooter (#843 r2), under the tie's own identifier and under the one it followed to (#869 r1).
                 guard let advertised = seen.advertised, let known else { return true }
                 return FindNearby.sameAddress(advertised, known)
             }
             // iOS gave the scooter a new identifier (a reset phone, restored settings): its own advertised address is
-            // the one known for the tied identifier (#843 r1 P3, r2).
+            // the one known for the tied scooter (#843 r1 P3, r2).
             guard let advertised = seen.advertised, let known else { return false }
             return FindNearby.sameAddress(advertised, known)
         }
@@ -70,12 +76,12 @@ public enum KeyTie {
         return JavaText.equalsIgnoreCase(tiedPeripheral, peripheral.uuidString)
     }
 
-    /// The address known for the tied identifier: kept beside it on this phone, else the saved profile's when the
-    /// profile still holds that identifier. Nil when neither knows one.
-    static func knownAddress(_ tied: String, _ seen: Seen, tiedPeripheral: String?, tiedAddress: String?) -> String? {
-        if let tiedPeripheral, let tiedAddress, JavaText.equalsIgnoreCase(tied, tiedPeripheral) { return tiedAddress }
+    /// The address known for the tied scooter: kept beside the tie on this phone (written only for the tied scooter),
+    /// else the saved profile's when the profile holds one of the tied scooter's identifiers. Nil when neither knows one.
+    static func knownAddress(_ ids: [String], _ seen: Seen, tiedAddress: String?) -> String? {
+        if let tiedAddress, !tiedAddress.isEmpty { return tiedAddress }
         if let savedPeripheral = seen.savedPeripheral, let savedAddress = seen.savedAddress,
-           JavaText.equalsIgnoreCase(tied, savedPeripheral.uuidString) { return savedAddress }
+           ids.contains(where: { JavaText.equalsIgnoreCase($0, savedPeripheral.uuidString) }) { return savedAddress }
         return nil
     }
 
@@ -116,6 +122,12 @@ public enum KeyTie {
         let kept = address.flatMap { $0.isEmpty ? nil : $0 } ?? (same ? tiedAddress(defaults: defaults, profileId) : nil)
         put(defaults, PERIPHERALS, profileId, peripheral?.uuidString)
         put(defaults, ADDRESSES, profileId, peripheral == nil ? nil : kept)
+    }
+
+    /// Forgets what this phone kept beside the profile's tie (both stores): Forget and a confirmed release.
+    public static func forget(defaults: UserDefaults, _ profileId: String) {
+        put(defaults, PERIPHERALS, profileId, nil)
+        put(defaults, ADDRESSES, profileId, nil)
     }
 
     private static func put(_ defaults: UserDefaults, _ key: String, _ profileId: String, _ value: String?) {

@@ -18,7 +18,9 @@ struct AllRidesView: View {
 
     private var content: some View {
         let f = model.rideFacts()
-        return AllRidesContent(rides: model.rides, model: model, ready: f.ready, simulating: f.simulating, linkUp: f.link.connected)
+        // The phone's save as a value too: its end publishes AppModel alone, which the content doesn't watch (#885 r1 F03).
+        return AllRidesContent(rides: model.rides, model: model, ready: f.ready, simulating: f.simulating, linkUp: f.link.connected,
+                               saving: model.phone.isSaving)
     }
 }
 
@@ -28,11 +30,14 @@ private struct AllRidesContent: View {
     let ready: Bool
     let simulating: Bool
     let linkUp: Bool
+    let saving: Bool
     @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
     /// RidesScreen.visibleHistory: twenty, then twenty more with each Show more.
     @State private var visible = 20
     @State private var choosing = false
-    @State private var comparing: [RideStore.Summary]?
+    /// The compared rides' ids: the pair is read from the saved list each time, so a rename shows at once and a deleted
+    /// ride closes the comparison (#889 r1 F01).
+    @State private var comparing: [String]?
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -45,7 +50,7 @@ private struct AllRidesContent: View {
                              disconnected: !linkUp, end: { rides.stop() },
                              reconnect: { if let id = model.activeScooter?.id { model.connect(id) } })
             }
-            AllRidesRecordCard(rides: rides, model: model, ready: ready, simulating: simulating)
+            AllRidesRecordCard(rides: rides, model: model, ready: ready, simulating: simulating, saving: saving)
             SettingsGroup { compareRow(stopped) }
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .lastTextBaseline) {
@@ -95,7 +100,7 @@ private struct AllRidesContent: View {
                 RenderRides.openComparison = false
                 let ids = rides.comparisonChoice
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                    comparing = ids.compactMap { id in rides.rides.first { $0.id == id } }
+                    comparing = ids
                 }
             }
             #endif
@@ -103,11 +108,14 @@ private struct AllRidesContent: View {
         .sheet(isPresented: $choosing) {
             CompareChooser(rides: stopped, units: units, picked: rides.comparisonChoice.filter { id in stopped.contains { $0.id == id } }) { picked in
                 rides.comparisonChoice = picked
-                comparing = picked.compactMap { id in stopped.first { $0.id == id } }
+                comparing = picked
             }
         }
-        .sheet(item: Binding(get: { comparing.flatMap(ComparisonPair.init) }, set: { if $0 == nil { comparing = nil } })) { pair in
+        .sheet(item: Binding(get: { ComparisonPair(comparing, in: stopped) }, set: { if $0 == nil { comparing = nil } })) { pair in
             ComparisonSheet(a: pair.a, b: pair.b, units: units)
+        }
+        .onChange(of: stopped.map(\.id)) { _, ids in
+            if let chosen = comparing, !chosen.allSatisfy(ids.contains) { comparing = nil }
         }
     }
 
@@ -158,12 +166,14 @@ private struct AllRidesContent: View {
     private var shownIDs: [String] { rides.history == .loaded ? rides.rides.prefix(visible).map(\.id) : [] }
 }
 
-private struct ComparisonPair: Identifiable {
+struct ComparisonPair: Identifiable {
     let a, b: RideStore.Summary
     var id: String { a.id + "|" + b.id }
-    init?(_ rides: [RideStore.Summary]) {
-        guard rides.count == 2 else { return nil }
-        a = rides[0]; b = rides[1]
+    /// The two rides by id from the saved list as it is now; nil unless both are still saved.
+    init?(_ ids: [String]?, in saved: [RideStore.Summary]) {
+        guard let ids, ids.count == 2,
+              let a = saved.first(where: { $0.id == ids[0] }), let b = saved.first(where: { $0.id == ids[1] }) else { return nil }
+        self.a = a; self.b = b
     }
 }
 
@@ -323,8 +333,10 @@ struct ComparisonSheet: View {
             }
             .background(VoltPalette.background.ignoresSafeArea())
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L.done) { dismiss() } } }
-            .overlay(alignment: .bottom) { RideOverlay() }
         }
+        // On the stack, not its root page, so a ride's details pushed from View first or View second show the messages
+        // and the Undo bar too (#889 r1 F03).
+        .overlay(alignment: .bottom) { RideOverlay() }
         .accessibilityIdentifier("ride-compare")
     }
 

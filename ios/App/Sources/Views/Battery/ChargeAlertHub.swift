@@ -188,6 +188,14 @@ final class ChargeAlertHub: ObservableObject {
         return true
     }
 
+    /// The simulation ended or changed model: its in-memory choices go with it (a new model starts from the selected
+    /// scooter's, as ChargeBar's simulatedAlert is cleared when simulation stops).
+    func simulationEnded() {
+        guard simulatedSettings != nil else { return }
+        simulatedSettings = nil
+        update()
+    }
+
     /// skipChargeAlert: no charge alert for the rest of this charge; the alert stays on for the next one.
     func skip() {
         ensurePolicy()

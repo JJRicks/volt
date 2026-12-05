@@ -138,8 +138,6 @@ public enum ControlsText {
     public static var rowUnconfirmed: String { TextCatalog.string("main_row_unconfirmed") }
     /// hub_experimental_badge
     public static var experimentalBadge: String { TextCatalog.string("hub_experimental_badge") }
-    /// The iPhone has no Experimental controls yet (Android tries them as journalled guided tests).
-    public static var experimentalNotOnPhone: String { TextCatalog.string("ios_controls_experimental_not_on_phone") }
     /// The page for a model Volt can't map: readings and lock only.
     public static var noControlsForModel: String { TextCatalog.string("ios_controls_unknown_model") }
     public static var controlsNotConnected: String { TextCatalog.string("ios_controls_not_connected") }

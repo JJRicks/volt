@@ -214,6 +214,8 @@ final class SecurityScreensTests: XCTestCase {
         parked()
         AppBackup.recordSaved(settings: settings, keys: model.keys, scooter.id)
         XCTAssertTrue(model.releaseKeySafe(scooter.id))
+        // What this phone kept beside the key's tie goes with the scooter (#869 r1).
+        KeyTie.setTiedPeripheral(defaults: settings, scooter.id.uuidString, UUID(), address: "02:00:00:00:00:21")
         var outcome: OwnerRelease.Outcome?
         model.release(scooter.id) { outcome = $0 }
         XCTAssertEqual(c.securityMessage, SecurityText.releasing)
@@ -224,6 +226,8 @@ final class SecurityScreensTests: XCTestCase {
         XCTAssertEqual(securityFrames(), [[0x55, 0xaa, 0x00, 0x50, 0x01, 0x01, 0x51, 0xfe, 0xfd]])
         XCTAssertNil(model.store.scooter(scooter.id))
         XCTAssertFalse(model.keys.hasKey(for: scooter.id))
+        XCTAssertNil(KeyTie.tiedPeripheral(defaults: settings, scooter.id.uuidString))
+        XCTAssertNil(KeyTie.tiedAddress(defaults: settings, scooter.id.uuidString))
         let opens = transport.opens
         clock.advance(60_000)
         XCTAssertEqual(transport.opens, opens, "nothing reconnects with a key the scooter no longer knows")
