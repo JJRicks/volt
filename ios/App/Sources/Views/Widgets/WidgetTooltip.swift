@@ -1,7 +1,8 @@
 // Android's tooltips on Widgets Home (View.setTooltipText): a long press on a reading (the scooter card's items, the
 // Scooter overview's readings, each Reading tile, a Single reading's, Gauge's and chart's caption) shows its full name in
-// a small popover, as Charging's time tile does on the iPhone; Reported health's title, value and chart say the
-// controller reports it. Cards take no touches while the dashboard is edited, so the long press never meets the grid's
+// a small popover, as Charging's time tile does on the iPhone; Reported health's title and value say the controller
+// reports it (its chart doesn't: Android's ChartView shows no tooltip on touch, and a long press there would end a held
+// scrub; #921 r1 F02). Cards take no touches while the dashboard is edited, so the long press never meets the grid's
 // drag; the editor's own controls (Undo, Redo, Add widget, the editor bar's squares) take a tap and a long press as one
 // view's two gestures (WidgetTooltipControl).
 
@@ -12,8 +13,6 @@ struct WidgetTooltip: ViewModifier {
     let text: String
     /// A shorter name for when a word of `text` can't fit the popover even scaled (the narrow-label ladder; #856 r1).
     var short: String? = nil
-    /// The long press alongside the view's own touches (a chart's scrub).
-    var simultaneous = false
     @State private var shown = false
 
     /// The popover's tallest: a long tooltip (the charging time's whole estimate status at accessibility sizes on an
@@ -61,24 +60,10 @@ struct WidgetTooltip: ViewModifier {
     func body(content: Content) -> some View {
         content
             .contentShape(Rectangle())
-            .modifier(WidgetLongPress(simultaneous: simultaneous) { shown = true })
+            .onLongPressGesture { shown = true }
             .popover(isPresented: $shown, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
                 WidgetTooltipBubble(text: text, short: short)
             }
-    }
-}
-
-/// The long press that shows a tooltip: its own gesture, or (`simultaneous`, over a chart's scrub) alongside the view's
-/// own touches, so holding still on the chart names it while a drag still scrubs.
-private struct WidgetLongPress: ViewModifier {
-    let simultaneous: Bool
-    let action: () -> Void
-    func body(content: Content) -> some View {
-        if simultaneous {
-            content.simultaneousGesture(LongPressGesture().onEnded { _ in action() })
-        } else {
-            content.onLongPressGesture(perform: action)
-        }
     }
 }
 
@@ -142,13 +127,13 @@ struct WidgetTooltipControl: ViewModifier {
 
 extension View {
     /// The reading's name on a long press (Android's tooltip).
-    func widgetTooltip(_ text: String, short: String? = nil, simultaneous: Bool = false) -> some View {
-        modifier(WidgetTooltip(text: text, short: short, simultaneous: simultaneous))
+    func widgetTooltip(_ text: String, short: String? = nil) -> some View {
+        modifier(WidgetTooltip(text: text, short: short))
     }
 
     /// `text` on a long press where there is one, else the view as it is.
-    @ViewBuilder func widgetTooltip(optional text: String?, short: String? = nil, simultaneous: Bool = false) -> some View {
-        if let text { widgetTooltip(text, short: short, simultaneous: simultaneous) } else { self }
+    @ViewBuilder func widgetTooltip(optional text: String?, short: String? = nil) -> some View {
+        if let text { widgetTooltip(text, short: short) } else { self }
     }
 
     /// A tap that acts and a long press that shows `tooltip` (WidgetTooltipControl).

@@ -10,6 +10,37 @@ import VoltKit
 
 // MARK: header
 
+/// Widgets Home's header while editing (DashboardScreen's toolbar.onMeasure): under 520 pt times the text size it stacks,
+/// the name (and its pencil) over Undo, Redo and Done, so neither squeezes the name. Android scales the 520 dp by Volt's
+/// text size; the iPhone by Volt's times Dynamic Type (WidgetsGrid.textScale), as Android's sp sizes grow with both.
+enum WidgetsHeaderLayout {
+    static func stacked(editing: Bool, width: CGFloat, textScale: CGFloat) -> Bool {
+        editing && width > 0 && width < 520 * textScale
+    }
+}
+
+/// The rename pencil after the scooter's name while editing (DashboardScreen's renameControl: roundAction("pencil", 24 dp
+/// disc, 12 dp glyph) in a 48 dp target; the disc is the surface in dark, the raised grey in light).
+struct WidgetsRenamePencil: View {
+    let action: () -> Void
+
+    /// renameControl's visibility: editing, with a saved scooter, outside the simulation.
+    static func shown(editing: Bool, saved: Bool, simulating: Bool) -> Bool { editing && saved && !simulating }
+
+    static let disc = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: VoltPalette.surfaceHex.dark) : UIColor(hex: 0xECECE8) })
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "pencil").font(.system(size: 12, weight: .semibold)).foregroundStyle(VoltPalette.text)
+                .frame(width: 24, height: 24).background(Circle().fill(WidgetsRenamePencil.disc))
+                .frame(width: 48, height: 48).contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(TextCatalog.string("dashboard_rename_scooter"))
+        .accessibilityIdentifier("widgets-rename")
+    }
+}
+
 /// The header's edit controls: the round pencil while viewing; Undo, Redo and Done while editing (RIDE steps aside).
 struct WidgetsHeaderActions: View {
     @ObservedObject var editor: WidgetsEditor

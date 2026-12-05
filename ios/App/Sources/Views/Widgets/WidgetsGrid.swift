@@ -30,6 +30,8 @@ struct WidgetsGrid: View {
     /// Grid.scrollFrame: the page scrolls while a lifted card is held near its top or bottom edge.
     @State private var edge = WidgetEdgeScroll()
     @State private var optionsFor: DashboardConfig.Widget?
+    /// The note card whose note a tap opened while editing (DashboardScreen: the note's subtitle opens editText).
+    @State private var noteFor: DashboardConfig.Widget?
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -131,7 +133,9 @@ struct WidgetsGrid: View {
         let sizingRef = Binding<WidgetRef?>(get: { sizing.map(WidgetRef.init) }, set: { sizing = $0?.widget })
         let placingRef = Binding<WidgetRef?>(get: { placing.map(WidgetRef.init) }, set: { placing = $0?.widget })
         let optionsRef = Binding<WidgetRef?>(get: { optionsFor.map(WidgetRef.init) }, set: { optionsFor = $0?.widget })
+        let noteRef = Binding<WidgetRef?>(get: { noteFor.map(WidgetRef.init) }, set: { noteFor = $0?.widget })
         return grid
+            .sheet(item: noteRef) { (ref: WidgetRef) in WidgetTextSheet.note(ref.widget, editor: editor) }
             .sheet(item: sizingRef) { (ref: WidgetRef) in WidgetSizeSheet(editor: editor, widget: ref.widget) }
             .sheet(item: placingRef) { (ref: WidgetRef) in WidgetPositionSheet(editor: editor, widget: ref.widget) }
             .sheet(item: optionsRef) { (ref: WidgetRef) in WidgetOptionsSheet(editor: editor, widget: ref.widget, adding: false) }
@@ -148,8 +152,13 @@ struct WidgetsGrid: View {
     }
 
     #if DEBUG
-    /// Renders (-voltRender widgets-edit-options@<type>): that type's options open.
+    /// Renders (-voltRender widgets-edit-options@<type>): that type's options open; widgets-named-edit-note: the note's
+    /// editor, as a tap on the note opens it.
     private func openRenderOptions() {
+        if RenderSetup.current?.screen == "widgets-named-edit-note" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { noteFor = editor.config.widgets.first { $0.type == "note" } }
+            return
+        }
         guard let screen = RenderSetup.current?.screen, screen.hasPrefix("widgets-edit-options@") else { return }
         let type = String(screen.dropFirst("widgets-edit-options@".count))
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { optionsFor = editor.config.widgets.first { $0.type == type } }
@@ -184,6 +193,8 @@ struct WidgetsGrid: View {
             .disabled(editor.editing)
             .frame(width: frame.width, height: frame.height)
             .background { if editor.editing { editChrome(widget, lifted: editor.gesture?.id == widget.id) } }
+            // A note's own tap target over it, under the editor bar and corner (which Android draws over the body).
+            .overlayPreferenceValue(WidgetNoteTarget.self) { (anchor: Anchor<CGRect>?) in noteTarget(widget, anchor) }
             .overlay { if editor.editing { editControls(widget, frame: frame, measure: measure) } }
             .scaleEffect(moving ? 1.03 : 1)
             .shadow(color: .black.opacity(moving ? 0.25 : 0), radius: 12, y: 4)
@@ -198,6 +209,30 @@ struct WidgetsGrid: View {
     private func fingerFrame(_ frame: CGRect) -> CGRect {
         guard let finger else { return frame }
         return CGRect(x: finger.x - anchor.width, y: finger.y - anchor.height, width: frame.width, height: frame.height)
+    }
+
+    /// While editing, a tap on a note card's note opens its editor (the note's subtitle, tagged EDIT_ACTION, stays on when
+    /// Tile.disableInputs turns the rest off). The card takes no touches then, so this target lies over it, on the note's
+    /// place within the card's bounds; VoiceOver hears "<note>. Edit note".
+    @ViewBuilder
+    private func noteTarget(_ widget: DashboardConfig.Widget, _ anchor: Anchor<CGRect>?) -> some View {
+        if editor.editing, widget.type == "note", let anchor {
+            GeometryReader { (proxy: GeometryProxy) in
+                let place: CGRect = proxy[anchor].intersection(CGRect(origin: .zero, size: proxy.size))
+                if !place.isNull, !place.isEmpty {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .frame(width: place.width, height: place.height)
+                        .onTapGesture { noteFor = widget }
+                        .accessibilityElement()
+                        .accessibilityLabel(NoteWidget.editSpoken(widget))
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction { noteFor = widget }
+                        .position(x: place.midX, y: place.midY)
+                        .accessibilityIdentifier("widget-note-edit")
+                }
+            }
+        }
     }
 
     /// Volt card while editing (Tile.chrome): surface, 20 pt corners, a faint edge; red while lifted.
