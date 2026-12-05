@@ -469,18 +469,19 @@ public final class ControlPanel {
         if id == "maximum_speed" && topSpeed { return Placed(key: id, placement: .topSpeed) }
         if ControlsPages.rowOffered(id, d) { return Placed(key: id, placement: .ordinary) }
         if ControlsPages.labOffered(id, d, lab: lab) {
-            // The iPhone never offers these as tries (CapabilityResolver.neverTriedOnPhone, an iPhone difference): no
-            // Scooter row, Home tile or Search entry points at a try that doesn't exist.
-            if CapabilityResolver.neverTriedOnPhone.contains(id) { return nil }
+            // A control the iPhone refuses as a try here (CapabilityResolver.refusedOnPhone): no Scooter row, Home tile or
+            // Search entry points at a try that doesn't exist.
+            if CapabilityResolver.refusedOnPhone(id, d) { return nil }
             return Placed(key: id, placement: .experimental)
         }
         return nil
     }
 
-    /// A control Android shows only as an Experimental try that the iPhone never offers (neverTriedOnPhone): nothing on
+    /// A control Android shows only as an Experimental try that the iPhone refuses (refusedOnPhone; none since the UT5 MAX
+    /// branch matches Android, kept as a guard): nothing on
     /// the iPhone opens or changes it (Home's tile picker leaves it out).
     public static func triedOnAndroidOnly(_ key: String, _ d: DeviceDescriptor) -> Bool {
-        guard CapabilityResolver.neverTriedOnPhone.contains(key) else { return false }
+        guard CapabilityResolver.refusedOnPhone(key, d) else { return false }
         let lab = ModelRegistry.experimental(d)
         return lab.contains(key) && placement(key, d, topSpeed: ControlsPages.topSpeedCard(d), lab: lab) == nil
     }
