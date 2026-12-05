@@ -220,6 +220,9 @@ extension ScooterConnection {
     /// else "Cancelled before sending"). The session has already forgotten the PIN state after a refused PIN write or
     /// its own end, so the page shows the PIN as not read rather than as it was.
     func securityChangeEnded(_ outcome: ChangeOutcome) {
+        // Its "Applying …" still waiting to be seen would now come after the answer (confirmed says nothing): it goes
+        // (#888 r1 F01).
+        if let feature = Self.feature(outcome), Self.securityFeatures.contains(feature) { onSecurityProgressEnded?(applying(feature)) }
         let words: String?
         switch outcome {
         case .rejected(let feature, _) where ScooterConnection.securityFeatures.contains(feature):

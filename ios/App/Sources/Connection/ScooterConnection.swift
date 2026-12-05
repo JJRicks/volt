@@ -984,6 +984,10 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     var onChangeWords: ((_ feature: String, _ words: String) -> Void)?
     /// A change of a feature was sent (any origin): its earlier failure words still waiting are withdrawn (#852 r1).
     var onChangeRequested: ((String) -> Void)?
+    /// A Security change (PIN, proximity) ended: its "Applying …" words, still waiting to be seen, are withdrawn.
+    var onSecurityProgressEnded: ((String) -> Void)?
+    /// Failure words said so far, by feature: a change that ended inside its own send has said its own (#888 r1 F03).
+    private var wordsSaid: [String: Int] = [:]
 
     #if DEBUG
     /// Tests: called as a change goes to the session, where a test can finish it at once as a readmit cancel does.
@@ -1000,7 +1004,10 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     private func announceEnded(_ s: Session, _ outcome: ChangeOutcome) {
         guard let feature = Self.feature(outcome), let watched = announced[feature], watched.session === s else { return }
         announced[feature] = nil
-        if let words = Self.failureWords(outcome) { onChangeWords?(feature, words) }
+        if let words = Self.failureWords(outcome) {
+            wordsSaid[feature, default: 0] += 1
+            onChangeWords?(feature, words)
+        }
     }
 
     /// The feature an outcome is about (nil: the clock, a release).
@@ -1047,13 +1054,16 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         // (Android reports a change's outcome from the controller, not the view that started it); a success says nothing.
         // Watched before it goes to the session, which may finish it at once (a readmit cancel; #844 r1 F05).
         if announce, let session { announced[feature] = Announced(session: session, value: value) }
+        let said = wordsSaid[feature, default: 0]
         #if DEBUG
         willSendChange?(feature)
         #endif
         let request = panel.change(feature, to: value, origin: origin)
         // Not sent (refused, or already set): nothing to watch; its caller says the refusal. Sent: an earlier change's
-        // failure words still waiting to be seen are now old (#852 r1).
-        if case .sent = request { onChangeRequested?(feature) } else { announced[feature] = nil }
+        // failure words still waiting to be seen are now old (#852 r1). A change the session ended inside its own send
+        // (a readmit cancel in begin's pump) has said its own words, which already replaced the older ones: they stay
+        // (#888 r1 F03).
+        if case .sent = request { if wordsSaid[feature, default: 0] == said { onChangeRequested?(feature) } } else { announced[feature] = nil }
         logRefusal(request, feature, value, origin: origin)
         if origin == .user { switch request { case .sent, .alreadySet: onRiderChange?(feature); default: break } }
         publishControls()
