@@ -18,7 +18,9 @@ struct AllRidesView: View {
 
     private var content: some View {
         let f = model.rideFacts()
-        return AllRidesContent(rides: model.rides, model: model, ready: f.ready, simulating: f.simulating, linkUp: f.link.connected)
+        // The phone's save as a value too: its end publishes AppModel alone, which the content doesn't watch (#885 r1 F03).
+        return AllRidesContent(rides: model.rides, model: model, ready: f.ready, simulating: f.simulating, linkUp: f.link.connected,
+                               saving: model.phone.isSaving)
     }
 }
 
@@ -28,6 +30,7 @@ private struct AllRidesContent: View {
     let ready: Bool
     let simulating: Bool
     let linkUp: Bool
+    let saving: Bool
     @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
     /// RidesScreen.visibleHistory: twenty, then twenty more with each Show more.
     @State private var visible = 20
@@ -45,7 +48,7 @@ private struct AllRidesContent: View {
                              disconnected: !linkUp, end: { rides.stop() },
                              reconnect: { if let id = model.activeScooter?.id { model.connect(id) } })
             }
-            AllRidesRecordCard(rides: rides, model: model, ready: ready, simulating: simulating)
+            AllRidesRecordCard(rides: rides, model: model, ready: ready, simulating: simulating, saving: saving)
             SettingsGroup { compareRow(stopped) }
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .lastTextBaseline) {

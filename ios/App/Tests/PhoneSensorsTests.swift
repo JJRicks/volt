@@ -5,6 +5,8 @@
 // journal after a GAP, storage that can't be written, the rider's tap asking for location once, and the Recording
 // settings' names and defaults. Synthetic data only (open ocean near 0.5 N, 160 W).
 
+import Combine
+import SwiftUI
 import XCTest
 import VoltKit
 @testable import Volt
@@ -611,6 +613,48 @@ final class PhoneSensorsTests: XCTestCase {
 
     /// #866 r1: out of sight with Background connection off, the save's end lets auto-record's look start the ride
     /// before the work policy runs, so the started ride keeps the connection (it never pauses first).
+    /// #885 r1 F03: the Ride page's Record tile and All rides' Start recording follow the phone's save through their
+    /// parents, which watch AppModel: the save's end publishes AppModel alone (no rides change), and both redraw ready
+    /// to start. Read inside the children, the value went stale: SwiftUI skipped them, their inputs unchanged.
+    func testTheRecordTileAndCardFollowTheSaveWithNoRidesPublish() throws {
+        try openAndConnect()
+        var looks: [RideRecordLook] = [], cards: [Bool] = []
+        RecordTile.drawn = { looks.append($0) }
+        AllRidesRecordCard.drawn = { cards.append($0) }
+        defer { RecordTile.drawn = nil; AllRidesRecordCard.drawn = nil }
+        // Only AppModel publishes the save's changes here (AppModel+Rides.wirePhoneSaving also runs the policy and the
+        // link look, which may publish rides).
+        model.phone.onSavingChanged = { [unowned self] in self.model.objectWillChange.send() }
+        var windows: [UIWindow] = []
+        defer { windows.forEach { $0.isHidden = true; $0.rootViewController = nil } }
+        for page in [AnyView(RidePageView()), AnyView(AllRidesView())] {
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
+            window.rootViewController = UIHostingController(rootView: page.environmentObject(model).environmentObject(RidingHost())
+                .environmentObject(Router()))
+            window.makeKeyAndVisible()
+            windows.append(window)
+        }
+        pump(until: { looks.last == .start && cards.last == true })
+        XCTAssertEqual(looks.last, .start)
+        XCTAssertEqual(cards.last, true, "connected, storage ready: Start recording")
+        phoneRecording("tile-save")
+        let gate = holdPhoneQueue()
+        model.phone.rideStopped(discarded: nil)
+        XCTAssertTrue(model.phone.isSaving)
+        pump(until: { looks.last == .saving && cards.last == false })
+        XCTAssertEqual(looks.last, .saving, "dim, Saving phone sensors…")
+        XCTAssertEqual(cards.last, false)
+        var ridesPublished = 0
+        let watch = model.rides.objectWillChange.sink { _ in ridesPublished += 1 }
+        defer { watch.cancel() }
+        gate.signal()
+        pump(until: { !self.model.phone.isSaving && looks.last == .start && cards.last == true })
+        XCTAssertFalse(model.phone.isSaving)
+        XCTAssertEqual(ridesPublished, 0, "the rides published nothing: AppModel alone")
+        XCTAssertEqual(looks.last, .start, "the tile is ready to start again")
+        XCTAssertEqual(cards.last, true, "and so is All rides' Start recording")
+    }
+
     func testOutOfSightTheSavesEndStartsTheRideBeforeAnyStop() throws {
         settings.set(true, forKey: PrefsRegistry.App.autoRecordRides.name)
         settings.set(true, forKey: PrefsRegistry.App.autoRecordBackground.name)

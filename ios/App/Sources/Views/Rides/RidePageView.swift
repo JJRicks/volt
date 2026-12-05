@@ -56,10 +56,12 @@ extension RidePageContent {
         }
     }
 
-    /// The link's facts as values, so the page body redraws when they change.
+    /// The link's facts and the phone's save as values, so the page body redraws when they change: the save's end
+    /// publishes AppModel alone, which the body doesn't watch (#885 r1 F03).
     private var page: some View {
         let f = model.rideFacts()
-        return RidePageBody(rides: rides, units: units, model: model, ready: f.ready, simulating: f.simulating, linkUp: f.link.connected)
+        return RidePageBody(rides: rides, units: units, model: model, ready: f.ready, simulating: f.simulating, linkUp: f.link.connected,
+                            saving: model.phone.isSaving)
     }
 }
 
@@ -77,6 +79,8 @@ private struct RidePageBody: View {
     let ready: Bool
     let simulating: Bool
     let linkUp: Bool
+    /// The last ride's phone files are still being written (PhoneSensors.isSaving, read by the parent).
+    let saving: Bool
     @State private var notesFor: NotesTarget?
 
     var body: some View {
@@ -90,7 +94,7 @@ private struct RidePageBody: View {
             // The two equal tiles, 8 dp apart, as tall as the taller one.
             HStack(alignment: .top, spacing: 8) {
                 RidingModeTile()
-                RecordTile(look: RideRecordLook.of(recording: rides.recording, simulating: simulating, saving: model.phone.isSaving),
+                RecordTile(look: RideRecordLook.of(recording: rides.recording, simulating: simulating, saving: saving),
                            storage: rides.storageReady, ready: ready, tap: tapRecord)
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -149,8 +153,15 @@ struct RecordTile: View {
     let storage: Bool
     let ready: Bool
     let tap: () -> Void
+    #if DEBUG
+    /// Tests: the look of each draw (#885 r1 F03).
+    nonisolated(unsafe) static var drawn: ((RideRecordLook) -> Void)?
+    #endif
 
     var body: some View {
+        #if DEBUG
+        let _ = RecordTile.drawn?(look)
+        #endif
         let dim = look.dim(storage: storage, ready: ready)
         let ink: Color = dim ? RidingColors.dim : look == .simulating ? VoltPalette.muted : VoltPalette.text
         Button(action: { if look.taps(storage: storage, ready: ready) { tap() } }) {

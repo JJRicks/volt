@@ -65,11 +65,18 @@ struct AllRidesRecordCard: View {
     let model: AppModel
     let ready: Bool
     let simulating: Bool
+    /// The last ride's phone files are still being written (PhoneSensors.isSaving, read by the parent: #885 r1 F03).
+    let saving: Bool
     @ObservedObject var bluetooth: BluetoothHub
     @State private var showingBluetoothHint = false
+    #if DEBUG
+    /// Tests: whether each draw's Start recording is enabled (#885 r1 F03).
+    nonisolated(unsafe) static var drawn: ((Bool) -> Void)?
+    #endif
 
-    init(rides: RideController, model: AppModel, ready: Bool, simulating: Bool) {
-        self.rides = rides; self.model = model; self.ready = ready; self.simulating = simulating; bluetooth = model.bluetooth
+    init(rides: RideController, model: AppModel, ready: Bool, simulating: Bool, saving: Bool) {
+        self.rides = rides; self.model = model; self.ready = ready; self.simulating = simulating; self.saving = saving
+        bluetooth = model.bluetooth
     }
 
     /// What Connect to record does (#775 r1 F02), as Android's host.connect and the iPhone's connection details: with
@@ -93,6 +100,10 @@ struct AllRidesRecordCard: View {
     }
 
     var body: some View {
+        #if DEBUG
+        let _ = AllRidesRecordCard.drawn?(AllRidesRecordCard.enabled(simulating: simulating, storage: rides.storageReady, ready: ready,
+                                                                     saving: saving))
+        #endif
         if !rides.recording {
             VStack(spacing: 0) {
                 Button(action: { RidePageContent.recordTapped(model) }) {
@@ -129,7 +140,6 @@ struct AllRidesRecordCard: View {
         simulating || (storage && !saving && ready)
     }
 
-    private var saving: Bool { model.phone.isSaving }
 }
 
 /// Ui.button for Start recording: the accent fill and white words; raised and muted while disabled, and while simulating
