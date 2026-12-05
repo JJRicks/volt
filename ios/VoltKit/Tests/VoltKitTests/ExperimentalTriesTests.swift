@@ -264,6 +264,13 @@ final class ExperimentalTriesTests: XCTestCase {
         XCTAssertEqual(kickStart(rig), 3)
         // Never-tried controls and values outside the try stay refused on the simulator too.
         let before = rig.changes.count
+        for key in CapabilityResolver.neverTriedOnPhone {
+            var rt = rig.session.runtime(for: key)
+            rt.simulation = true
+            XCTAssertFalse(CapabilityResolver.decideTry(key, rig.session.descriptor, rig.session.status, rt).available, key)
+            XCTAssertFalse(CapabilityResolver.admitExperimental(key, 0, rig.session.descriptor, rig.session.status, rt).available, key)
+            guard case .refused = rig.session.change(key, to: 0, origin: .experimental) else { return XCTFail("\(key) admitted") }
+        }
         for (key, value) in [("maximum_speed", 40), ("drive_speed_limit", 10), ("overspeed_control", 0), ("start_speed", 5)] {
             XCTAssertFalse(panel.tryValue(key, to: value, wallMs: 1_006_000), key)
         }
@@ -367,6 +374,17 @@ final class ExperimentalTriesTests: XCTestCase {
             for f in ScooterCommands.catalog() + ScooterCommands.oemOnly() where CapabilityResolver.decideExperimental(f.key, d, nil, nil).experimental {
                 XCTAssertTrue(allowed.contains(f.key) || ut5 && ut5Lab.contains(f.key), "\(e.label) \(f.key)")
                 XCTAssertFalse(CapabilityResolver.neverTriedOnPhone.contains(f.key), "\(e.label) \(f.key)")
+            }
+            // A UT5 MAX's tries are exactly Android's (ModelRegistry.experimental: its catalogue Lab controls, plus the lower
+            // kick-start outside the official low-start region) less the never-tried set.
+            if ut5 {
+                let tries = Set(ScooterCommands.catalog().map(\.key).filter { CapabilityResolver.decideExperimental($0, d, nil, nil).experimental })
+                let android = Set(ModelRegistry.experimental(d))
+                XCTAssertEqual(tries, android.subtracting(CapabilityResolver.neverTriedOnPhone), e.label)
+                // The EU serial region holds kick-start to 3-5 km/h, so its try offers 0-3 (version 19).
+                let lowStart: Set<String> = e.label == "UT5 MAX (EU)" ? ["start_speed"] : []
+                XCTAssertEqual(tries, Set(["acceleration", "speed_limit", "dual_drive", "long_range_mode", "prompt_tone"]).union(lowStart), e.label)
+                XCTAssertTrue(android.isSuperset(of: ["drive_speed_limit", "overspeed_control"]), "Android's UT5 MAX list has them; the iPhone refuses them")
             }
             for f in ScooterCommands.catalog() where CapabilityResolver.decideVerify(f.key, d, nil, nil).support == .knownEncoding {
                 XCTAssertTrue(ModelRegistry.testable.contains(f.key), "\(e.label) \(f.key)")
