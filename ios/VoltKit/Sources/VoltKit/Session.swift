@@ -300,11 +300,20 @@ public final class Session {
     private var wakePollFrames: [OutboundFrame] = [], wakeInPoll = false, wakeQuietEndMs: Int64 = -1
     #endif
 
+    /// This session talks to Volt's simulated scooter (BleController.simulating): its power is never judged in the event
+    /// log, and its changes leave no result but a never-confirmed one (CommandEvidence).
+    public var simulated = false
+    private var invalidFrameNoted = false, checksumNoted = false
+    /// BleController.offLogged: the switched-off verdict is in the event log (observePower).
+    private var offLogged = false
+
     public func linkReceived(_ bytes: [UInt8]) {
         guard !state.isTerminal else { return }
         let invalid = decoder.invalidFrames
         let frames = decoder.feed(bytes)
-        if decoder.invalidFrames > invalid { event("Ignored a scooter reply that failed its checks") }
+        // BleController.handleBytes: each note once per link (invalidFrameNoted, checksumNoted).
+        if decoder.invalidFrames > invalid && !invalidFrameNoted { invalidFrameNoted = true; event("Ignored a scooter reply that failed its checks") }
+        if !checksumNoted && decoder.checksum == .afterHeader { checksumNoted = true; event("Scooter replies use the header-free checksum") }
         for frame in frames {
             guard !state.isTerminal else { return }
             #if DEBUG
@@ -718,7 +727,7 @@ public final class Session {
         }
         // Motion while a held change is still unsent closes it for good: stopping again before it goes out never reopens it.
         if f.cmd == 0x91 || f.cmd == 0x92 { lookAtHeldChange() }
-        if f.error == 0 && ScooterPowerState.pushes.contains(f.cmd) { lastPushNowMs = now }
+        if f.error == 0 && ScooterPowerState.pushes.contains(f.cmd) { lastPushNowMs = now; observePower(pushedNow: true) }
         if f.error == 0 && power.frame(f.cmd, scheduler.awakeMs) && !pushesSeen {
             pushesSeen = true
             event("Scooter pushes its own reports: judged for being switched off from now on")
@@ -799,6 +808,17 @@ public final class Session {
         finishChange(outcome)
     }
 
+    /// BleController.observePower: the switched-off verdict logged once, and a switch-on only when it ends that (a push
+    /// ends it whatever the verdict). The simulator is never judged (pollTick returns while simulating).
+    private func observePower(pushedNow: Bool = false) {
+        guard !simulated else { return }
+        let logged = ScooterPowerState.logged(offLogged, powerVerdict(), pushedNow: pushedNow)
+        if logged == .none { return }
+        offLogged = logged == .switchedOff
+        if logged == .switchedOff { event("Scooter seems switched off: it answers, but no live data for 10 s") }
+        else if logged == .switchedOn { event("Scooter switched on: live data again") }
+    }
+
     private func powerVerdict() -> ScooterPowerState.Result {
         let now = scheduler.nowMs, awake = scheduler.awakeMs
         func age(_ key: String) -> Int64 { telemetry.metric(key).map { $0.updatedMs < 0 ? -1 : now - $0.updatedMs } ?? -1 }
@@ -869,6 +889,7 @@ public final class Session {
         if now - frameFrom > Session.silenceLimitMs || (statusFrom > 0 && now - statusFrom > Session.silenceLimitMs) {
             fail(.signalLost); return
         }
+        observePower()
         let policy = currentPolicy()
         policy.tick(nowMs: now)
         send(.read(.vehicle))

@@ -527,6 +527,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         let s = Session(owner: owner, role: roleFor(), expectedSerial: saved()?.serial, advertisedPid: liveModelId(),
                         link: transport.link, scheduler: scheduler)
         s.delegate = self
+        s.simulated = transport.isSimulated
         s.batteryReadIntervalMs = batteryReadIntervalMs
         session = s
         panel.attach(s)
@@ -726,6 +727,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             let pid = transport.advertisedPid.flatMap {
                 FindNearby.captureModelId($0, marker: transport.advertisedMarker, serial: s.serial) ? $0 : nil
             }
+            // BleController's capture at the serial check: its line in the event log.
+            if pid != nil, s.serial != nil, !s.simulated { noteEvent("Model ID captured") }
             if let serial = s.serial { onOpened?(serial, transport.candidate, pid) }
             if let identified { onIdentified?(identified) }
             confirmRecheck(s)
@@ -903,12 +906,21 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         onChangeFinished?(s, outcome)
         onKeepOnFinished?(s, outcome)
         if case .release(let result, let sentMs) = outcome { return releaseEnded(s, result, sentMs: sentMs) }
+        let recheckBefore = recheck
         if case .notConfirmed("proximity_key", _, _) = outcome { proximityDropped(s) }
         if case .confirmed("proximity_key", _) = outcome { proximitySent = nil }
         securityChangeEnded(outcome)
         // The panel's session, even when this connection already let it go (a change ends with its session).
         guard s === panel.session else { return }
+        let rechecking = recheck.flatMap { $0 === recheckBefore ? nil : $0 }
         panel.finished(outcome, session: s)
+        // BleController.failed's dropResult: a sent proximity change whose link dropped with a reconnect coming says so
+        // (closedResult's reconnecting words, the scooter's own Bluetooth restart when the drop was native).
+        if case .notConfirmed(ProximityFollowUp.KEY, _, _) = outcome, rechecking != nil, !s.simulated {
+            let closed = ProximityFollowUp.closedResult(key: ProximityFollowUp.KEY, sent: true, guided: false, reconnecting: true,
+                                                        nativeDrop: transport.lastDrop?.native == true)
+            panel.recordResult(ProximityFollowUp.KEY, CommandEvidence.closedToken(closed, read: nil))
+        }
         publishControls()
     }
 
@@ -1518,10 +1530,23 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// How many times this scooter's readings history was cleared: Home's charts drop their points with it.
     @Published private(set) var historyClears = 0
 
+    /// The session clock (`nowMs`) at this scooter's last history clear, nil before any. Taken where the clear happens and
+    /// monotonic, as HistoryObserver's cutoff is, and kept on the connection, so every Live trend, also one made after the
+    /// clear, leaves out the readings reported before it (#841 r1).
+    private(set) var historyClearedMs: Int64?
+
+    /// Whether `key`'s reading was reported after the last history clear (always, with none).
+    func reportedSinceClear(_ key: String) -> Bool {
+        guard let cut = historyClearedMs else { return true }
+        guard let m = readings.groups.lazy.flatMap(\.metrics).first(where: { $0.key == key }) else { return false }
+        return m.updatedMs > cut
+    }
+
     /// Clear readings history (Android drops the scooter's display cache): the readings kept from before go, and with no
     /// link up so do the last session's, so Home shows none until the scooter reports again.
     func historyCleared() {
         historyClears += 1
+        historyClearedMs = max(historyClearedMs ?? nowMs, nowMs)
         keptTelemetry = nil
         keptWallMs = nil
         keptWallByKey = [:]

@@ -120,6 +120,7 @@ final class AppModel: ObservableObject {
         rides.onRecovered = { [weak self] _, _ in self?.stopCheckForRecording() }
         rides.backgroundTime = { [weak self] in self?.holdBackgroundTime }
         rides.onAutoEnded = { [weak self] in self?.rideEndedAutomatically($0) }
+        wirePhoneSaving() // a phone ride's save is one of the work reasons (AppModel+Rides.swift)
         _ = chargeSchedule // follows every connection from launch (observe only: it never writes at connect)
         charges.open() // Android opens its charge store when its service starts: an interrupted recording is closed now
         _ = notices // the launch replan and a tap that opened Volt (Notifications/NoticeWiring.swift)
@@ -659,11 +660,12 @@ final class AppModel: ObservableObject {
         if let workReasonsSource { return workReasonsSource() }
         return WorkReasons(recording: rides.recording, // isRecording(): ride recording
                     chargeRecording: charges.recording, // isChargeRecording(): charge recording
-                    // holding(): Charge done by measuring, a schedule test, a charge that just ended the ride (no keep-on yet)
+                    // holding(): Charge done by measuring, a schedule test, a charge that just ended the ride. Keep-on isn't a
+                    // reason, as on Android: its restore defers the stop itself (keepOnDefersStop).
                     holding: chargeSchedule.holding || rides.chargeEndHolds(nowMs: policyClock.nowMs, chargeRecording: charges.recording),
                     chargeAlertHold: chargeAlerts.hold,  // chargeAlertHold(): a watched charge alert or its alarm
                     chargeLiveHold: chargeLive.holding, // chargeLiveHold(): Live charging
-                    phoneSaving: false)      // phoneSaving(): a phone ride being saved
+                    phoneSaving: phone.isSaving) // phoneSaving(): a phone ride's stop still writing
     }
 
     /// The Background connection as the policy sees it. DEBUG: a hardware sweep's connection is kept out of sight too,
@@ -688,7 +690,7 @@ final class AppModel: ObservableObject {
         // Android opens its ride store and warms the ride list when its service starts: here when Volt first comes up.
         if visible { rides.open(); rides.cameOnScreen(); phone.cameOnScreen() } else { rides.wentOffScreen() }
         // Volt opened again: every off-reconnect hold ends (BleController.visibility).
-        if visible { offHold.releaseAll() }
+        if visible { offHoldVoltOpened() }
         let shown = backgroundStop.setVisible(visible, nowMs: policyClock.nowMs, reasons: workReasons,
                                               backgroundConnection: policyBackgroundConnection)
         switch shown {

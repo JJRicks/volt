@@ -254,6 +254,13 @@ struct WidgetReadings {
         return HomeStylePage.name(key)
     }
 
+    /// The reading's tooltip: Android's label(key), cardLabel's full name from the reading's template, also for a reading
+    /// not supplied yet (#839 r1), where `label` falls back to the short name.
+    func tooltip(_ key: String) -> String {
+        let full = VoltDashboard.cardLabel(key)
+        return full == key ? label(key) : full
+    }
+
     /// DashboardScreen.cardLabel, for a reading not read yet too (the options' Parameter row).
     static func cardLabel(_ key: String) -> String { VoltDashboard.cardLabel(key) }
 
