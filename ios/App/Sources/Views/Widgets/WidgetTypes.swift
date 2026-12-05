@@ -576,14 +576,17 @@ struct BatteryWidget: View {
             let value = readings.value(key), label = readings.label(key)
             return BatteryReadingStrip.Cell(id: key, icon: WidgetReadings.glyph(key), value: value.text, live: value.live,
                                             spoken: value.has ? label + ", " + value.spoken : TextCatalog.string("dashboard_not_reported_named", label),
-                                            tint: key == "power_w" ? BatteryWidget.powerTint(live: value.live, watts: value.metric) : nil)
+                                            tint: key == "power_w" ? BatteryWidget.powerTint(live: value.live, watts: value.metric,
+                                                                                               signed: readings.connection.readings.currentSigned) : nil)
         }
     }
 
-    /// The card's live Power by direction (DashboardScreen: green while it charges the battery, red while it draws).
+    /// The card's live Power by direction (DashboardScreen: green while it charges the battery, red while it draws),
+    /// only when the scooter's current carries its direction (`signed`): an unsigned one (a GT3 Max's sign state 254)
+    /// says nothing about it (#850 r1).
     enum Tint { case ok, danger }
-    static func powerTint(live: Bool, watts: Double?) -> Tint? {
-        guard live, let watts else { return nil }
+    static func powerTint(live: Bool, watts: Double?, signed: Bool) -> Tint? {
+        guard live, signed, let watts else { return nil }
         return watts < 0 ? .ok : watts > 0 ? .danger : nil
     }
 

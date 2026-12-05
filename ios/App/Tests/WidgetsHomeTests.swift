@@ -564,15 +564,20 @@ final class WidgetsHomeTests: XCTestCase {
         XCTAssertEqual(BatteryCellLook.rangeRungs(both), [UnitWords.about(both), UnitWords.about("20 mi")])
         XCTAssertEqual(BatteryCellLook.rangeRungs("20 mi"), [UnitWords.about("20 mi")])
         // F06: a live Power reading is green charging the battery, red drawing from it; never a stale one.
-        XCTAssertEqual(BatteryWidget.powerTint(live: true, watts: -120), .ok)
-        XCTAssertEqual(BatteryWidget.powerTint(live: true, watts: 300), .danger)
-        XCTAssertNil(BatteryWidget.powerTint(live: true, watts: 0))
-        XCTAssertNil(BatteryWidget.powerTint(live: false, watts: 300))
-        XCTAssertNil(BatteryWidget.powerTint(live: true, watts: nil))
+        XCTAssertEqual(BatteryWidget.powerTint(live: true, watts: -120, signed: true), .ok)
+        XCTAssertEqual(BatteryWidget.powerTint(live: true, watts: 300, signed: true), .danger)
+        XCTAssertNil(BatteryWidget.powerTint(live: true, watts: 0, signed: true))
+        XCTAssertNil(BatteryWidget.powerTint(live: false, watts: 300, signed: true))
+        XCTAssertNil(BatteryWidget.powerTint(live: true, watts: nil, signed: true))
+        // #850 r1: an unsigned current (a GT3 Max's sign state 254) gives Power no direction, so no colour.
+        XCTAssertNil(BatteryWidget.powerTint(live: true, watts: 300, signed: false))
+        XCTAssertNil(BatteryWidget.powerTint(live: true, watts: -120, signed: false))
         // F09: a last-known range is said as last known even while the level is live; a live one plainly.
-        XCTAssertEqual(BatteryCellView.spokenDetail(["about 20 mi"], live: true), "about 20 mi")
-        XCTAssertEqual(BatteryCellView.spokenDetail(["about 20 mi"], live: false), "about 20 mi, " + L.lastKnown)
-        XCTAssertEqual(BatteryCellView.spokenDetail([], live: false), "")
+        XCTAssertEqual(BatteryCellView.spokenDetail(["about 20 mi"], live: true, levelLive: true), "about 20 mi")
+        XCTAssertEqual(BatteryCellView.spokenDetail(["about 20 mi"], live: false, levelLive: true), "about 20 mi, " + L.lastKnown)
+        XCTAssertEqual(BatteryCellView.spokenDetail([], live: false, levelLive: true), "")
+        // #850 r1: with the level old too, the sentence says last seen once; the range isn't qualified again.
+        XCTAssertEqual(BatteryCellView.spokenDetail(["about 20 mi"], live: false, levelLive: false), "about 20 mi")
     }
 
     /// While the scooter charges, the battery card's strip is charging power, the time and the battery temperature.
