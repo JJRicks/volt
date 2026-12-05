@@ -35,7 +35,16 @@ struct LockBarView: View {
     /// shown, so nothing carries over to the next gesture.
     @GestureState(resetTransaction: Transaction(animation: .timingCurve(0.2, 0, 0, 1, duration: 0.18)))
     private var drag = LockDrag()
-    private var dragPosition: Float? { drag.position }
+    /// A finger is down on the bar as a drag (past the touch slop), slide or not; false again at its end or cancel.
+    @GestureState private var touching = false
+    /// This touch across a turn or a fold (LockSlideTouch): void from the turn to the finger's lift.
+    @State private var touch = LockSlideTouch()
+    /// The bar in the window, as last measured (its width is what a turn changes).
+    @State private var barFrame: LockSlideTouch.Frame?
+    /// The window (VoltWindowReader; zero where nothing measured it).
+    @Environment(\.voltWindow) private var measuredWindow
+    /// The knob's place while a finger slides it; nil at rest and once a turn has voided the touch (the knob goes back).
+    private var dragPosition: Float? { touch.voided ? nil : drag.position }
     @State private var settleWindow = LockSettle()
     /// The knob grows with the text, up to a size that leaves the word room on one line.
     private var knob: CGFloat { min(scaledKnob, 68) }
@@ -92,7 +101,28 @@ struct LockBarView: View {
             .gesture(slide(geometry: geometry, width: width))
             .onTapGesture { tapped() }
             // A haptic tick as a slide crosses the middle, as Android's.
-            .onChange(of: drag.position.map { $0 > 0.5 }) { old, new in if old != nil, new != nil, old != new { ticks += 1 } }
+            .onChange(of: dragPosition.map { $0 > 0.5 }) { old, new in if old != nil, new != nil, old != new { ticks += 1 } }
+        }
+        // A turn or a fold mid-slide: the finger's place no longer means the side it meant, so the slide ends with
+        // nothing asked and the knob goes back, as #950 ends the charge bar's and the widgets' gestures. Seen here as
+        // the bar's width or the window changing (LockSlideTouch decides; the bar's position alone never counts: riding
+        // mode's burn-in drift moves it every second), and at each drag event and the lift as the scene's window size
+        // or orientation differing from the slide's start (a half turn changes neither width).
+        .onGeometryChange(for: LockSlideTouch.Frame.self) { proxy -> LockSlideTouch.Frame in
+            LockSlideTouch.Frame(proxy.frame(in: .global))
+        } action: { (frame: LockSlideTouch.Frame) in barFrame = frame }
+        .onChange(of: barFrame) { (old: LockSlideTouch.Frame?, new: LockSlideTouch.Frame?) in
+            guard let old, let new else { return }
+            VoltMotion.animate(reduce: reduceMotion, .timingCurve(0.2, 0, 0, 1, duration: 0.18)) {
+                touch.barChanged(from: old, to: new, touching: touching)
+            }
+        }
+        .onChange(of: measuredWindow) { (_: CGSize, _: CGSize) in
+            VoltMotion.animate(reduce: reduceMotion, .timingCurve(0.2, 0, 0, 1, duration: 0.18)) { touch.windowChanged(touching: touching) }
+        }
+        // The drag went away (lifted, or cancelled by the system with no end): the next touch starts fresh.
+        .onChange(of: touching) { _, now in
+            if !now { DispatchQueue.main.async { touch.gone() } }
         }
         .frame(height: compact ? compactHeight : knob + 2 * VoltMetrics.lockKnobInset)
         // VoiceOver: a button whose label is the state and whose hint is the action (Lock / Unlock), as TalkBack's
@@ -155,19 +185,23 @@ struct LockBarView: View {
     /// Android's LockControl.onTouchEvent: past the touch slop and more sideways than up or down, the gesture is a slide
     /// and the knob follows the finger; on release a slide asks for the side it ends on (LockBarGesture.dragEnd, judged
     /// from this gesture alone); a cancel or an interrupted drag settles back (the GestureState reset). Anything that
-    /// isn't a slide asks for nothing here (a tap goes to tapped()).
+    /// isn't a slide asks for nothing here (a tap goes to tapped()), nor does a touch a turn has voided (LockSlideTouch).
     private func slide(geometry: LockSliderGeometry, width: Float) -> some Gesture {
         DragGesture(minimumDistance: CGFloat(LockDrag.touchSlop))
+            .updating($touching) { _, down, _ in down = true }
             .updating($drag) { value, state, _ in
-                guard !settling else { return }
+                guard !settling, touch.follows(in: .current()) else { return }
                 state.move(dx: Float(value.translation.width), dy: Float(value.translation.height), x: Float(value.location.x),
                            geometry: geometry, bar: bar)
             }
+            .onChanged { _ in
+                VoltMotion.animate(reduce: reduceMotion, .timingCurve(0.2, 0, 0, 1, duration: 0.18)) { touch.dragged(in: .current()) }
+            }
             .onEnded { value in
-                guard !settling else { return }
-                let target = LockBarGesture.dragEnd(bar, dx: Float(value.translation.width), dy: Float(value.translation.height),
-                                                    x: Float(value.location.x), width: width)
-                if let target { settle { request(target) } }
+                let target = touch.lifted(bar, dx: Float(value.translation.width), dy: Float(value.translation.height),
+                                          x: Float(value.location.x), width: width, in: .current())
+                guard !settling, let target else { return }
+                settle { request(target) }
             }
     }
 
@@ -421,4 +455,72 @@ struct LockSettle {
     private(set) var until: Date?
     mutating func begin(at now: Date = Date()) { until = now.addingTimeInterval(Self.seconds) }
     func settling(at now: Date = Date()) -> Bool { until.map { now < $0 } ?? false }
+}
+
+/// One lock-bar touch across a turn or a fold (#948 r1 F02, r2 F01/F03). The release is judged from the finger's place
+/// in the bar as it is at the lift (LockBarGesture.dragEnd), so a bar that turned under a held finger would read a slide
+/// that never crossed the middle as crossed, and ask for Lock or Unlock. When the window turns, folds or flips while a
+/// drag is in progress, that touch is void: the knob goes back to the side shown, the rest of the touch moves nothing,
+/// and its lift asks for nothing. The next touch slides as ever. Android ends a touch on a fold the same way.
+///
+/// What counts as a turn: the bar's own width changing, the measured window changing, or the scene's window size or
+/// interface orientation differing from the slide's first drag event (a half turn, sideways to sideways, changes no
+/// width). The bar's position alone never does: riding mode's burn-in drift moves the whole screen every second, and a
+/// scroll or a card growing above moves it too, none of which moves the finger along the bar.
+struct LockSlideTouch {
+    /// The window a slide happens in: its size (VoltScene's window) and the scene's interface orientation.
+    struct Place: Equatable {
+        var window: CGSize
+        var orientation: UIInterfaceOrientation
+
+        static func current() -> Place {
+            let orientation = VoltScene.front()?.effectiveGeometry.interfaceOrientation ?? .unknown
+            return Place(window: VoltScene.windowSize(), orientation: orientation)
+        }
+    }
+
+    /// The bar in the window, as measured: where it starts across and how wide it is.
+    struct Frame: Equatable {
+        var minX: CGFloat
+        var width: CGFloat
+        init(minX: CGFloat, width: CGFloat) { self.minX = minX; self.width = width }
+        init(_ rect: CGRect) { self.init(minX: rect.minX, width: rect.width) }
+    }
+
+    /// This touch's slide was ended by a turn: it shows the resting knob and asks for nothing at its lift.
+    private(set) var voided = false
+    /// The window at the slide's first drag event.
+    private(set) var start: Place?
+
+    /// The bar was measured again; `touching`: a drag is in progress on it. Only a new width voids it.
+    mutating func barChanged(from old: Frame, to new: Frame, touching: Bool) {
+        if touching, old.width != new.width { voided = true }
+    }
+
+    /// The measured window changed size while a drag is in progress (`touching`).
+    mutating func windowChanged(touching: Bool) {
+        if touching { voided = true }
+    }
+
+    /// Whether the knob may follow the finger now: not after a turn, nor in a window other than the slide's start.
+    func follows(in place: Place) -> Bool {
+        !voided && (start == nil || start == place)
+    }
+
+    /// A drag event: the first one records the window; any later one in another window size or orientation voids it.
+    mutating func dragged(in place: Place) {
+        guard let start else { self.start = place; return }
+        if start != place { voided = true }
+    }
+
+    /// The finger's lift: the side this slide asks for (LockBarGesture.dragEnd's rule), or nil; nothing for a void
+    /// touch, or one lifted in another window size or orientation than it started in. The next touch starts fresh.
+    mutating func lifted(_ bar: ControlPanel.LockBar, dx: Float, dy: Float, x: Float, width: Float, in place: Place) -> Bool? {
+        defer { voided = false; start = nil }
+        guard follows(in: place) else { return nil }
+        return LockBarGesture.dragEnd(bar, dx: dx, dy: dy, x: x, width: width)
+    }
+
+    /// The drag went away with no lift (the system cancelled it): the next touch starts fresh.
+    mutating func gone() { voided = false; start = nil }
 }
