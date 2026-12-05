@@ -175,6 +175,8 @@ final class HomeArea: VoltArea {
             model.store.put(s)
             try? model.keys.save(RenderSetup.demoKey, for: s.id)
             model.select(s.id)
+            // A ride recorded inside the render reads the phone's stand-in, never its real location or motion (#938 F01).
+            model.phone.useRenderHardware(RenderPhoneHardware(refused: false))
             model.bluetooth.showDemoSightings()
             // Connect answers from the render's simulated scooter on the first demo sighting (the one -voltFindConfirm YES
             // picks), as the other connect scenes do: never a real Bluetooth search (#923 r2 F01).

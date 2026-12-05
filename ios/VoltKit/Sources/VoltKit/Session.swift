@@ -206,6 +206,9 @@ public final class Session {
     /// How long the battery reads wait after the last ones (ConnectionSettings.batteryReadIntervalMs: Telemetry refresh,
     /// 2 s while recording), read at every poll tick as BleController.pollTick reads poll_interval_ms. Nil: every tick.
     public var batteryReadIntervalMs: (() -> Int64)?
+    /// Each status read accepted while the session still verifies (the owner and serial checks), at once, before any
+    /// later status can replace it: ControlPanel keeps what each one read apart (#941 F05). Read-only: it sends nothing.
+    public var statusAcceptedWhileVerifying: ((Session) -> Void)?
     public let telemetry = Telemetry()
     public private(set) var state: SessionState = .idle
     /// The scooter's serial, once read after the owner check.
@@ -453,7 +456,10 @@ public final class Session {
             lastStatusMs = scheduler.awakeMs
             statusMs = scheduler.nowMs
             statusFrame = f
-            if state != .ready { pendingStatus = f }
+            if state != .ready {
+                pendingStatus = f
+                statusAcceptedWhileVerifying?(self)
+            }
         }
         if state != .ready {
             if serial != nil && statusSeen {

@@ -443,6 +443,7 @@ final class TestReviewAppTests: XCTestCase {
 
     /// #933 F01/F04: Clean Home's circle and the Widgets setting tile go last known at the same moment, the first one
     /// past the status's own 7 s window; Home's refreshes in between (every 3 s, with no new status) don't push it later.
+    /// #941 F04: the Widgets Shortcuts square goes with them (no state, 65%, ", last seen").
     func testTheTileAndTheCircleDimTogetherOnTheStatusWindow() throws {
         let (c, _) = connect()
         let osc = ScooterCommands.feature("overspeed_control")!.payloadOffset + 1
@@ -470,6 +471,8 @@ final class TestReviewAppTests: XCTestCase {
         XCTAssertTrue(c.controls.statusFresh, "still within its window")
         XCTAssertTrue(tile().live)
         XCTAssertEqual(circle().state, QuickActionLayout.setting(1, off: 0, live: true))
+        XCTAssertEqual(ShortcutsWidget.switchedOn(entry, c), true, "the square is lit")
+        XCTAssertFalse(ShortcutsWidget.stale(entry, c))
         clock.advance(1); flushMain()
         XCTAssertEqual(c.session?.status.observedMs, observed, "no newer status came")
         XCTAssertEqual(c.session?.state, .ready, "still open")
@@ -480,10 +483,47 @@ final class TestReviewAppTests: XCTestCase {
         XCTAssertEqual(SettingTile.spokenValue(look), ControlsText.lastKnownValue(look.value))
         XCTAssertEqual(item.state, QuickActionLayout.setting(1, off: 0, live: false))
         XCTAssertEqual(item.spokenState, ControlsText.lastKnownValue(look.value), "the same words on both")
+        XCTAssertNil(ShortcutsWidget.switchedOn(entry, c), "the square has no state, as the tile beside it")
+        XCTAssertTrue(ShortcutsWidget.stale(entry, c), "drawn at 65% and said last seen")
         transport.scooter!.silent = false
         clock.advance(3_000); flushMain()
         XCTAssertTrue(tile().live)
         XCTAssertEqual(circle().state, QuickActionLayout.setting(1, off: 0, live: true))
+        XCTAssertEqual(ShortcutsWidget.switchedOn(entry, c), true)
+        XCTAssertFalse(ShortcutsWidget.stale(entry, c))
+        // A page shortcut never dims; the lock follows its bar.
+        let page = try XCTUnwrap(QuickAccessActions.catalog().first { $0.featureKey == nil })
+        XCTAssertFalse(ShortcutsWidget.stale(page, c))
+    }
+
+    /// #941 F01: a lock push that comes after the status is looked at again when its own 7 s window ends. With the
+    /// scooter's status silent, a 0x90 push 3 s after the status keeps the lock bar live past the status's window, and
+    /// the bar goes last known at the first moment past the push's own, with no refresh between.
+    func testALaterLockPushDimsTheLockBarOnItsOwnWindow() throws {
+        let (c, _) = connect()
+        transport.scooter!.silent = true
+        clock.advance(500); flushMain()
+        let observed = try XCTUnwrap(c.session?.status.observedMs)
+        let window = CapabilityResolver.statusMaxAgeMs
+        clock.advance(observed + 3_000 - clock.nowMs); flushMain()
+        var home = [UInt8](repeating: 0, count: 19)
+        home[2] = 3; home[3] = 80; home[7] = 30; home[8] = 1 // Sport, 80%, 30 km, unlocked
+        transport.scooter!.push(0x90, home)
+        clock.advance(100); flushMain()
+        let pushed = try XCTUnwrap(c.session?.telemetry.metric("lock_status")?.updatedMs)
+        XCTAssertGreaterThan(pushed, observed)
+        XCTAssertTrue(c.controls.lock.live)
+        clock.advance(observed + window + 1 - clock.nowMs); flushMain()
+        XCTAssertFalse(c.controls.statusFresh, "the status's window has ended")
+        XCTAssertTrue(c.controls.lock.live, "the push is still within its own")
+        clock.advance(pushed + window - clock.nowMs); flushMain()
+        XCTAssertTrue(c.controls.lock.live)
+        clock.advance(1); flushMain()
+        XCTAssertEqual(c.session?.state, .ready, "still open")
+        XCTAssertFalse(c.controls.lock.live, "republished the first moment past the push's window")
+        XCTAssertTrue(ShortcutsWidget.stale(try XCTUnwrap(QuickAccessActions.find("feature:lock")), c))
+        let deadline = ScooterConnection.freshDeadline(c.controls, statusMs: observed, lockMs: pushed)
+        XCTAssertNil(deadline, "nothing live is left to look at")
     }
 
     /// #929 r1 F03/F04: Clean Home says a speed in the rider's units, as the Widgets tile shows it; with both units the
@@ -508,7 +548,7 @@ final class TestReviewAppTests: XCTestCase {
         let rungs = SettingTile.rungs("31.1 mph / 50 km/h", "31.1 mph")
         XCTAssertEqual(rungs.first, SettingTile.Rung(words: "31.1 mph / 50 km/h", size: 19))
         XCTAssertEqual(rungs.last, SettingTile.Rung(words: "31.1 mph", size: SettingTile.valueSizes.last!))
-        XCTAssertGreaterThanOrEqual(SettingTile.valueSizes.last!, 13.5, "never tiny text")
+        XCTAssertGreaterThanOrEqual(SettingTile.valueSizes.last!, 19 * 12 / 18, "never under Android's 12 sp floor (tiny text)")
     }
 
     /// Experimental controls' Review on an unfinished try's row is usable (it opens the review).

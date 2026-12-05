@@ -1190,13 +1190,25 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         // controls dim on time (Android's grid refreshes with ble.ready()'s 7 s window; #929 r1 F01). Timed from the
         // status's own reading, so publishes in between (Home's refreshes, other reports) never push the dim later
         // (#933 F01).
-        if next.statusFresh, let observed = session?.status.observedMs {
-            scheduleFreshCheck(due: observed + CapabilityResolver.statusMaxAgeMs + 1)
+        // The lock bar is live on its own newest report (a 0x90 push can come after the status): its window ending looks
+        // again too, the earlier of the two first; that look's publish sets the later one (#941 F01).
+        if let due = ScooterConnection.freshDeadline(next, statusMs: session?.status.observedMs,
+                                                     lockMs: session?.telemetry.metric("lock_status")?.updatedMs) {
+            scheduleFreshCheck(due: due)
         }
         let shown = securityState()
         if shown != security { security = shown }
         // A waiting Home tap looks again at every change of the connection (MainActivity.pumpLockQueue).
         pumpHomeLock()
+    }
+
+    /// The session clock's first moment past the earliest live window shown: the status's (Home's controls) or the lock
+    /// report's (the lock bar); nil when neither is live.
+    static func freshDeadline(_ shown: ControlPanel.Snapshot, statusMs: Int64?, lockMs: Int64?) -> Int64? {
+        var ends: [Int64] = []
+        if shown.statusFresh, let statusMs { ends.append(statusMs + CapabilityResolver.statusMaxAgeMs + 1) }
+        if shown.lock.live, let lockMs, lockMs >= 0 { ends.append(lockMs + CapabilityResolver.statusMaxAgeMs + 1) }
+        return ends.min()
     }
 
     /// One look at `due` (the session clock's first moment past the status's window); a look already set for that moment

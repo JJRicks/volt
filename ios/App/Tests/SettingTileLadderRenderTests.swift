@@ -54,21 +54,45 @@ final class SettingTileLadderRenderTests: XCTestCase {
         c.close()
     }
 
-    /// #933 F05: the ladder's last rung never draws under its 13.5 pt floor. A value too long for its line even there
-    /// draws its first letters ("Kilomet", the first 60 pt, before any cut) as tall as the floor size does with room to
-    /// spare; the old last rung
-    /// (scaled down to 0.9 of the floor) draws them visibly shorter, so the check can tell the two apart.
+    /// #933 F05: the ladder's last rung never draws under its floor, Android's 12 sp (12.67 pt at the tile's 19 pt;
+    /// #941 F03). A value too long for its line even there draws its first letters ("Kilomet", the first 60 pt, before
+    /// any cut) as tall as the floor size does with room to spare; a rung scaled down to 0.8 of the floor draws them
+    /// visibly shorter, so the check can tell the two apart.
     @MainActor
     func testTheLastRungKeepsItsFloorSize() throws {
         let words = "Kilometers per hour, then more words than any tile holds"
         let floor = try XCTUnwrap(SettingTile.valueSizes.last)
-        XCTAssertEqual(floor, 13.5)
+        XCTAssertEqual(floor, 19 * 12 / 18, accuracy: 0.001)
         let font = VoltTypeSpec(.bold, floor, .title3).font
         let narrow = try XCTUnwrap(try pixels(SettingTileValue(full: words, short: nil), width: 90).inkHeight(columns: 120))
         let roomy = try XCTUnwrap(try pixels(Text(words).font(font).lineLimit(1).fixedSize(), width: 900).inkHeight(columns: 120))
-        let scaled = try XCTUnwrap(try pixels(Text(words).font(font).lineLimit(1).minimumScaleFactor(0.9), width: 90).inkHeight(columns: 120))
+        let scaled = try XCTUnwrap(try pixels(Text(words).font(font).lineLimit(1).minimumScaleFactor(0.8), width: 90).inkHeight(columns: 120))
         XCTAssertLessThanOrEqual(abs(narrow - roomy), 1, "the floor size: \(narrow) px against \(roomy) px")
         XCTAssertGreaterThanOrEqual(roomy - scaled, 2, "the check sees a scaled rung: \(scaled) px against \(roomy) px")
+    }
+
+    /// #941 F03: "Dual motor" in a toggle tile too narrow for it beside the power cue at the floor size. The cue gives
+    /// way (QuickAccessGrid.measureTile), and in the room that leaves the value draws whole: as wide as with room to
+    /// spare, never "Dual mo…". A tile with room for both keeps its cue; a chevron tile always keeps its chevron.
+    @MainActor
+    func testATogglesCueGivesWayBeforeItsValueIsCut() throws {
+        let words = "Dual motor"
+        let font = VoltTypeSpec(.bold, try XCTUnwrap(SettingTile.valueSizes.last), .title3).uiFont(.large)
+        let need = ceil((words as NSString).size(withAttributes: [.font: font]).width)
+        // With the cue the line has need - 26 pt (too little); without it, need + 10.
+        let tile = need + 2 * 14 + 10
+        XCTAssertFalse(SettingTile.showsCue(width: tile, toggle: true, full: words, short: nil, type: .large))
+        XCTAssertTrue(SettingTile.showsCue(width: tile + 36, toggle: true, full: words, short: nil, type: .large))
+        XCTAssertTrue(SettingTile.showsCue(width: tile, toggle: false, full: words, short: nil, type: .large))
+        XCTAssertTrue(SettingTile.showsCue(width: 0, toggle: true, full: words, short: nil, type: .large), "not yet measured")
+        let room = tile - 2 * 14
+        let fitted = try XCTUnwrap(try pixels(SettingTileValue(full: words, short: nil), width: room).inkWidth())
+        let whole = try XCTUnwrap(try pixels(Text(words).font(VoltTypeSpec(.bold, SettingTile.valueSizes.last!, .title3).font)
+            .lineLimit(1).fixedSize(), width: 400).inkWidth())
+        XCTAssertLessThanOrEqual(abs(fitted - whole), 1, "drawn whole: \(fitted) px against \(whole) px")
+        // The control: beside the cue (need - 26 pt) the same value is cut, so the check can tell the two apart.
+        let cut = try XCTUnwrap(try pixels(SettingTileValue(full: words, short: nil), width: room - 36).inkWidth())
+        XCTAssertGreaterThanOrEqual(abs(whole - cut), 4, "the check sees a cut value: \(cut) px against \(whole) px")
     }
 
     private struct Pixels {
@@ -80,6 +104,12 @@ final class SettingTileLadderRenderTests: XCTestCase {
             let rows: [Int] = (0..<height).filter { (y: Int) -> Bool in (0..<span).contains { alpha($0, y) > 40 } }
             guard let top = rows.first, let bottom = rows.last else { return nil }
             return bottom - top + 1
+        }
+        /// The columns from the first to the last with any ink, nil when nothing is drawn.
+        func inkWidth() -> Int? {
+            let columns: [Int] = (0..<width).filter { (x: Int) -> Bool in (0..<height).contains { alpha(x, $0) > 40 } }
+            guard let first = columns.first, let last = columns.last else { return nil }
+            return last - first + 1
         }
     }
 

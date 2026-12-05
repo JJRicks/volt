@@ -84,11 +84,31 @@ enum CleanHomeQuickLogic {
         return statusLive(controls) && !row.lastKnown
     }
 
+    /// QuickAccessGrid's featureLive for a control shown by its name alone (a Clean circle with no state of its own, a
+    /// Widgets Shortcuts square): its row's value is live by valueLive and reported; false with no row or no key.
+    static func controlLive(_ connection: ScooterConnection, _ key: String?) -> Bool {
+        row(connection, key).map { valueLive($0, connection.controls) && $0.current != nil } ?? false
+    }
+
     /// The words a control row's value is said with (VoiceOver): its option's name, else the readback's own label (a
-    /// value outside the offered choices, such as the charge limit's unset "Default (80%)"; #933 F02); nil with no value.
-    static func valueWords(_ row: ControlPanel.Row) -> String? {
-        guard let current = row.current else { return nil }
+    /// value outside the offered choices, such as the charge limit's unset "Default (80%)"; #933 F02); nil with no value
+    /// or an unreadable one (#941 F02).
+    static func valueWords(_ row: ControlPanel.Row, _ variant: FeatureVariant? = nil) -> String? {
+        guard let current = row.current, !unreadable(row, variant) else { return nil }
         return row.options.first { $0.value == current }?.label ?? row.currentText
+    }
+
+    /// QuickAccessGrid's unreadable: a choice's readback outside the offered choices with no label of its own, neither
+    /// the variant's sentinel ("Default (80%)") nor a value it shows but never offers (a charge limit of 87 on 24431,
+    /// which Controls marks value unknown). Shown as no value and said ", unreadable value", never as a bare number
+    /// (#941 F02). Labelled sentinels stay said (the iPhone's reading of #933 F02; Android converges in 2.0.8).
+    static func unreadable(_ row: ControlPanel.Row?, _ variant: FeatureVariant?) -> Bool {
+        // QuickAccessGrid.offers: a choice control (by its command's type, as Android judges it) whose offered values don't
+        // include the reading; with no values offered there is nothing to judge it by.
+        guard let row, ScooterCommands.feature(row.key)?.type == .choice, let current = row.current, !row.options.isEmpty,
+              !row.options.contains(where: { $0.value == current }) else { return false }
+        if let variant, variant.shows(current) || (variant.sentinel >= 0 && current == variant.sentinel) { return false }
+        return true
     }
 
     /// `learnedRange`: the active scooter's Range source (true: Learned), nil with no saved scooter.
@@ -141,10 +161,13 @@ enum CleanHomeQuickLogic {
             // feature's own, so a choice last reported Off still draws as off.
             let off: Int? = r.kind == .toggle ? r.options.first?.value : CleanHomeQuickLogic.offValue(r.key, decision: connection.session?.decision(r.key))
             let current = valueLive(r, connection.controls)
-            let state = QuickActionLayout.setting(r.current, off: off, live: current)
+            let variant = connection.session?.decision(r.key).variant
+            // An unreadable readback is no value (QuickAccessGrid: value = null), and VoiceOver says why.
+            let unknown = unreadable(r, variant)
+            let state = QuickActionLayout.setting(unknown ? nil : r.current, off: off, live: current)
             // A dimmed circle is a last-known value, and VoiceOver says so, as the Controls row does.
-            let spoken: String? = valueWords(r).map { current ? $0 : ControlsText.lastKnownValue($0) }
-            return CleanQuickItem(id: id, entry: entry, state: state, pending: r.pending, spokenState: spoken)
+            let spoken: String? = valueWords(r, variant).map { current ? $0 : ControlsText.lastKnownValue($0) }
+            return CleanQuickItem(id: id, entry: entry, state: state, pending: r.pending, spokenState: spoken, unreadable: unknown)
         }
         if let r = row(connection, entry.featureKey)?.shown(units: units), r.kind == .experimental, let value = r.current {
             // An Experimental try with its model's own value (a UT5 MAX Lab control): QuickAccessGrid draws it as any
@@ -162,8 +185,7 @@ enum CleanHomeQuickLogic {
         // QuickAccessGrid: a control's circle with no live value (not connected, never read, a last known one) is drawn at
         // 65%, as Cruise is while disconnected; a page or Home's own action (Ride) keeps full strength.
         // VoiceOver hears why: ", last seen" after its name (QuickAccessGrid: feature != null && !featureLive).
-        let liveRow = row(connection, entry.featureKey).map { valueLive($0, connection.controls) && $0.current != nil } ?? false
-        let stale = entry.featureKey != nil && !liveRow
+        let stale = entry.featureKey != nil && !controlLive(connection, entry.featureKey)
         return CleanQuickItem(id: id, entry: entry, state: nil, pending: false, spokenState: nil, dimmed: stale, lastSeen: stale)
     }
 

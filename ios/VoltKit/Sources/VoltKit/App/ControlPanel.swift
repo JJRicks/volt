@@ -249,7 +249,11 @@ public final class ControlPanel {
     /// (shownResult), never sooner; the last lock state stays, shown as last known.
     public func attach(_ session: Session?) {
         // The simulator's Set back values belong to one connection (BleController clears them with the model).
-        if session !== self.session { experimentBaselines = [:]; unverified = [:] }
+        if session !== self.session {
+            experimentBaselines = [:]; unverified = [:]
+            self.session?.statusAcceptedWhileVerifying = nil
+            session?.statusAcceptedWhileVerifying = { [weak self] s in self?.noteVerifying(s) }
+        }
         self.session = session
         keyLastKnown(session)
     }
@@ -265,6 +269,22 @@ public final class ControlPanel {
             lastKnown.merge(unverified) { _, read in read }
         }
         unverified = [:]
+    }
+
+    /// Every status the current session accepts while it verifies, as it arrives (Session.statusAcceptedWhileVerifying):
+    /// each control's reading goes apart into unverified by remember's own rule, so a full status followed by a short one
+    /// before ready keeps the full one's values even when no snapshot ran between them (#941 F05).
+    private func noteVerifying(_ s: Session) {
+        guard s === session, s.state == .checkingOwner || s.state == .opening else { return }
+        let inputs = Inputs(s)
+        for plan in pageLayout(inputs.descriptor) {
+            for item in plan.rows {
+                let d = inputs.decision(item.key)
+                // As row and experimentalRow read it.
+                let reported = item.placement != .experimental || d.support == .knownEncoding ? d.current : nil
+                remember(item.key, reported, s)
+            }
+        }
     }
 
     /// Keeps a reported value as the last known one, only from a ready session of the verified serial; one read while
