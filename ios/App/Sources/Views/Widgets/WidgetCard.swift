@@ -54,10 +54,11 @@ struct WidgetCard: View {
     }
 
     /// The footer ages on its own while Home sits idle: a tick each minute of the oldest reading's own age, so "5 min"
-    /// becomes "6 min" the moment it is six (#858 r1), never a clock minute up to 59 s later (#849 r1: no 1 s redraw).
+    /// becomes "6 min" the moment it is six (#858 r1), never a clock minute up to 59 s later (#849 r1: no 1 s redraw),
+    /// and one at each midnight, so the spoken "last seen" gains its date when the day changes (#884 r1).
     private var footer: some View {
         let start: Date = WidgetCard.footerStart(widget, connection) ?? Date()
-        return TimelineView(.periodic(from: start, by: 60)) { tick in
+        return TimelineView(WidgetFooterSchedule(start: start)) { tick in
             if let age = WidgetCard.age(widget, connection, state, now: WidgetCard.footerNow(tick.date)) {
                 WidgetAgeFooterLine(shown: age.shown, spoken: age.spoken)
             }
@@ -496,6 +497,32 @@ struct WidgetCardTitle: View {
         .font(VoltTypeSpec(.medium, 13, .subheadline).font)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(text)
+    }
+}
+
+/// The age footer's ticks: each whole minute of the oldest reading's age (from `start`, the latest at or before the
+/// view's first date, so it draws at once), merged with each local midnight after it.
+struct WidgetFooterSchedule: TimelineSchedule {
+    let start: Date
+    var calendar = Calendar.current
+
+    func entries(from: Date, mode: TimelineScheduleMode) -> AnyIterator<Date> {
+        let whole = max(0, (from.timeIntervalSince(start) / 60).rounded(.down))
+        var minute = start.addingTimeInterval(whole * 60)
+        var midnight = nextMidnight(after: from)
+        return AnyIterator {
+            if midnight < minute {
+                defer { midnight = nextMidnight(after: midnight) }
+                return midnight
+            }
+            defer { minute = minute.addingTimeInterval(60) }
+            return minute
+        }
+    }
+
+    private func nextMidnight(after date: Date) -> Date {
+        calendar.nextDate(after: date, matching: DateComponents(hour: 0, minute: 0, second: 0), matchingPolicy: .nextTime)
+            ?? .distantFuture
     }
 }
 
