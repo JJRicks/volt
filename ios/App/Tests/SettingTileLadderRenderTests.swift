@@ -55,7 +55,8 @@ final class SettingTileLadderRenderTests: XCTestCase {
     }
 
     /// #933 F05: the ladder's last rung never draws under its 13.5 pt floor. A value too long for its line even there
-    /// draws its letters as tall as the floor size does with room to spare (only cut at its end); the old last rung
+    /// draws its first letters ("Kilomet", the first 60 pt, before any cut) as tall as the floor size does with room to
+    /// spare; the old last rung
     /// (scaled down to 0.9 of the floor) draws them visibly shorter, so the check can tell the two apart.
     @MainActor
     func testTheLastRungKeepsItsFloorSize() throws {
@@ -63,9 +64,9 @@ final class SettingTileLadderRenderTests: XCTestCase {
         let floor = try XCTUnwrap(SettingTile.valueSizes.last)
         XCTAssertEqual(floor, 13.5)
         let font = VoltTypeSpec(.bold, floor, .title3).font
-        let narrow = try XCTUnwrap(try pixels(SettingTileValue(full: words, short: nil), width: 90).inkHeight())
-        let roomy = try XCTUnwrap(try pixels(Text(words).font(font).lineLimit(1).fixedSize(), width: 900).inkHeight())
-        let scaled = try XCTUnwrap(try pixels(Text(words).font(font).lineLimit(1).minimumScaleFactor(0.9), width: 90).inkHeight())
+        let narrow = try XCTUnwrap(try pixels(SettingTileValue(full: words, short: nil), width: 90).inkHeight(columns: 120))
+        let roomy = try XCTUnwrap(try pixels(Text(words).font(font).lineLimit(1).fixedSize(), width: 900).inkHeight(columns: 120))
+        let scaled = try XCTUnwrap(try pixels(Text(words).font(font).lineLimit(1).minimumScaleFactor(0.9), width: 90).inkHeight(columns: 120))
         XCTAssertLessThanOrEqual(abs(narrow - roomy), 1, "the floor size: \(narrow) px against \(roomy) px")
         XCTAssertGreaterThanOrEqual(roomy - scaled, 2, "the check sees a scaled rung: \(scaled) px against \(roomy) px")
     }
@@ -73,9 +74,10 @@ final class SettingTileLadderRenderTests: XCTestCase {
     private struct Pixels {
         let width: Int, height: Int, bytes: [UInt8]
         func alpha(_ x: Int, _ y: Int) -> UInt8 { bytes[(y * width + x) * 4 + 3] }
-        /// The rows from the first to the last with any ink (px), nil when nothing is drawn.
-        func inkHeight() -> Int? {
-            let rows: [Int] = (0..<height).filter { (y: Int) -> Bool in (0..<width).contains { alpha($0, y) > 40 } }
+        /// The rows from the first to the last with any ink in the first `columns` px, nil when nothing is drawn there.
+        func inkHeight(columns: Int) -> Int? {
+            let span: Int = min(columns, width)
+            let rows: [Int] = (0..<height).filter { (y: Int) -> Bool in (0..<span).contains { alpha($0, y) > 40 } }
             guard let top = rows.first, let bottom = rows.last else { return nil }
             return bottom - top + 1
         }
