@@ -13,6 +13,10 @@ final class RenderScenesTests: XCTestCase {
                         "data-storage-clear", "charging-page-clear", "lab-clear", "maintenance-delete", "maintenance-snooze",
                         "maintenance-edit"]
 
+    // #938 F04: no model made here posts to, or withdraws from, the device's real notices.
+    override func setUp() { AppModel.makeNoticeCenter = { FakeNoticeCenter() } }
+    override func tearDown() { AppModel.makeNoticeCenter = { SystemNoticeCenter() } }
+
     func testEveryAddedSceneOpensOneScene() {
         // AreaRegistry.scene(named:) stops on a name two scenes take.
         for name in Self.added { XCTAssertNotNil(AreaRegistry.shared.scene(named: name), name) }
@@ -65,10 +69,17 @@ final class RenderScenesTests: XCTestCase {
         let saved = try XCTUnwrap(model.activeScooter)
         let picked = try XCTUnwrap(model.bluetooth.sightings.first)
         XCTAssertTrue(model.makeTransport?(saved.id, clock) is RenderSimulatedTransport, "never BluetoothTransport")
+        // #938 F01: a ride recorded in the render reads the phone's stand-in, never the real sensors.
+        XCTAssertTrue(model.phone.hardware is RenderPhoneHardware)
+        XCTAssertTrue(model.renderFindCard("home-find-nearby-sheet"), "the card before the scooter connects")
         let c = try XCTUnwrap(model.connect(saved.id, fresh: true, findAt: picked.id))
         XCTAssertFalse(c.transport is BluetoothTransport)
         for _ in 0..<40 where c.phase != .ready { clock.advance(250); RunLoop.main.run(until: Date().addingTimeInterval(0.005)) }
         XCTAssertEqual(c.phase, .ready, "connected to the render's scooter")
+        // #938 F03: once it is connected the card is gone, as the app's own card goes.
+        XCTAssertFalse(model.renderFindCard("home-find-nearby-sheet"), "no card once connected")
+        XCTAssertFalse(model.renderFindCard("home-find-nearby"))
+        XCTAssertFalse(model.renderFindCard("home"), "another scene never shows it")
         c.close()
     }
 

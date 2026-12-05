@@ -179,6 +179,26 @@ final class SecurityScreensTests: XCTestCase {
         XCTAssertEqual(securityFrames().last.map { Array($0[3...5]) }, [0x61, 1, 0])
     }
 
+    /// #949 F04: a Widgets Shortcuts square for Proximity unlock is judged by the security reading, as Clean's circle:
+    /// live and reported, full strength with no ", last seen"; past the status's 7 s window, dimmed and said last seen.
+    func testTheProximitySquareIsLiveWhileItsReadingIs() throws {
+        var status = SimulatedScooter.standardReplies(serial: "N2538000US0000001")[.vehicle]!
+        status[14] = 1 // proximity unlock on (status byte 13 bit 0)
+        let c = try connect()
+        transport.scooter.replies[.vehicle] = status
+        clock.advance(2_100); parked(); flushMain()
+        XCTAssertTrue(c.security.proximityMapped)
+        XCTAssertEqual(c.security.proximity, 1)
+        let entry = try XCTUnwrap(QuickAccessActions.find("feature:proximity_key"))
+        XCTAssertFalse(ShortcutsWidget.stale(entry, c), "live and reported: full strength")
+        XCTAssertFalse(CleanHomeQuickLogic.proximityItem(entry.id, entry, c.security, fresh: true).lastSeen)
+        transport.scooter.silent = true
+        let observed = try XCTUnwrap(c.session?.status.observedMs)
+        clock.advance(observed + CapabilityResolver.statusMaxAgeMs + 1 - clock.nowMs); flushMain()
+        XCTAssertEqual(c.session?.state, .ready)
+        XCTAssertTrue(ShortcutsWidget.stale(entry, c), "past the window: dimmed, last seen")
+    }
+
     func testTheSimulationRefusesEverySecurityTapWithAndroidsWords() throws {
         let c = model.startSimulation()
         clock.advance(3_000)

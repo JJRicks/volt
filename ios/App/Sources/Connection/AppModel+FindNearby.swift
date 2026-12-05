@@ -66,6 +66,19 @@ extension AppModel {
     }
 }
 
+#if DEBUG
+extension AppModel {
+    /// The find renders' card (home-find-nearby, home-find-nearby-sheet): shown from the scene's name for the saved
+    /// scooter until the render's own scooter is connected, then gone, as the app's card goes (connectedForFind;
+    /// #938 F03).
+    func renderFindCard(_ screen: String?) -> Bool {
+        guard screen == "home-find-nearby" || screen == "home-find-nearby-sheet", activeScooter != nil else { return false }
+        guard let c = connection else { return true }
+        return !AppModel.connectedForFind(linkIsUp: c.linkIsUp, phase: c.phase, findPick: c.findPick)
+    }
+}
+#endif
+
 /// MainActivity.watchHome: Home is the page shown (nothing pushed over it, no riding mode, a saved scooter's Home rather
 /// than setup's Welcome) while Volt is in front. Any change of that starts a new stay.
 struct HomeStayWatch: ViewModifier {
