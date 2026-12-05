@@ -36,7 +36,7 @@ struct WidgetCard: View {
                 if !WidgetCard.untitled(widget.type) { heading.padding(.bottom, 6) }
                 // Tile's viewport fills the card; the lock, a reading, a gauge and the recorder sit centred in it.
                 ScrollView(.vertical) {
-                    content.frame(maxWidth: .infinity, minHeight: centred ? viewport : 0, alignment: .leading)
+                    content.frame(maxWidth: .infinity, minHeight: centred || fills ? viewport : 0, alignment: .leading)
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewport = $0 }
                     .scrollBounceBehavior(.basedOnSize)
@@ -54,6 +54,8 @@ struct WidgetCard: View {
     @State private var viewport: CGFloat = 0
     /// Tile's body gravity: centred vertically for the lock, a reading, a gauge and the recorder.
     private var centred: Bool { ["lock", "lockbar", "metric", "gauge", "ride"].contains(widget.type) }
+    /// The battery card's cell fills the card above its readings (DashboardScreen's battery measure).
+    private var fills: Bool { widget.type == "battery" }
 
     /// The recorder's card is tinted while a ride records (Tile.chrome).
     private var recording: Bool { widget.type == "ride" && actions.recording }
@@ -324,13 +326,20 @@ struct WidgetLabel: View {
     let rungs: [String]
     let glyph: String?
     var alignment: Alignment = .leading
+    /// Words kept beside the icon on a rung before the icon alone (a chart's window: the icon names the reading).
+    var glyphText: String? = nil
 
     init(text: String, glyph: String?) { rungs = [text]; self.glyph = glyph }
-    init(rungs: [String], glyph: String?, alignment: Alignment = .leading) { self.rungs = rungs; self.glyph = glyph; self.alignment = alignment }
+    init(rungs: [String], glyph: String?, alignment: Alignment = .leading, glyphText: String? = nil) {
+        self.rungs = rungs; self.glyph = glyph; self.alignment = alignment; self.glyphText = glyphText
+    }
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
             ForEach(Array(rungs.enumerated()), id: \.offset) { _, rung in Text(rung).lineLimit(1).fixedSize() }
+            if let glyph, let glyphText {
+                HStack(spacing: 4) { WidgetGlyph(key: glyph, size: 15); Text(glyphText).lineLimit(1).fixedSize() }
+            }
             if let glyph { WidgetGlyph(key: glyph, size: 15) } else { Text(rungs.last ?? "").lineLimit(1).fixedSize() }
         }
         .font(VoltTypeSpec(.regular, 12.5, .subheadline).font)

@@ -47,22 +47,33 @@ final class SetupFlowTests: XCTestCase {
     // iPhone only: a typed character that would spoil a key being typed is put back, with "Only 0–9 and A–F." for one
     // that isn't hex; the next key typed is taken (the owner's hardware test: the field seemed stuck after the error).
     func testATypedCharacterThatIsntHexIsPutBack() {
-        XCTAssertEqual(SetupFlow.edit(from: "86", to: "86G"), .refuse(hexOnly: true))
-        XCTAssertEqual(SetupFlow.edit(from: "", to: "O"), .refuse(hexOnly: true))
-        XCTAssertEqual(SetupFlow.edit(from: "8600 12", to: "8600 1Z2"), .refuse(hexOnly: true), "in the middle too")
-        XCTAssertEqual(SetupFlow.edit(from: "86", to: "860"), .take)
-        XCTAssertEqual(SetupFlow.edit(from: "86", to: "86 "), .take, "a separator")
-        XCTAssertEqual(SetupFlow.edit(from: "86", to: "86a"), .take, "lower-case hex")
-        XCTAssertEqual(SetupFlow.edit(from: key, to: key + "9"), .refuse(hexOnly: false), "a thirteenth digit, silently")
-        XCTAssertEqual(SetupFlow.edit(from: "86", to: "8"), .take, "a deletion")
+        // As the field reports them: a key typed at the end, one put in at a place, a deletion, a paste over a range.
+        func type(_ old: String, _ c: String) -> SetupFlow.Edit {
+            SetupFlow.edit(old, offset: old.utf16.count, length: 0, replacement: c)
+        }
+        func backspace(_ old: String) -> SetupFlow.Edit { SetupFlow.edit(old, offset: old.utf16.count - 1, length: 1, replacement: "") }
+        XCTAssertEqual(type("86", "G"), .refuse(hexOnly: true))
+        XCTAssertEqual(type("", "O"), .refuse(hexOnly: true))
+        XCTAssertEqual(SetupFlow.edit("8600 12", offset: 6, length: 0, replacement: "Z"), .refuse(hexOnly: true), "in the middle too")
+        XCTAssertEqual(type("86", "0"), .take)
+        XCTAssertEqual(type("86", " "), .take, "a separator")
+        XCTAssertEqual(type("86", "a"), .take, "lower-case hex")
+        XCTAssertEqual(type(key, "9"), .refuse(hexOnly: false), "a thirteenth digit, silently")
+        XCTAssertEqual(backspace("86"), .take, "a deletion")
         // A paste (more than one character) goes in as on Android: a backup's text, or anything else.
         let backup = "{\"identity\": \"" + key + "\", \"role\": 1}"
-        XCTAssertEqual(SetupFlow.edit(from: "", to: backup), .take)
-        XCTAssertEqual(SetupFlow.edit(from: "86", to: "86 not a key"), .take)
-        // Text the boxes don't show as typed: one deletion clears it, since the rider can't see what is left.
-        XCTAssertEqual(SetupFlow.edit(from: "86 not a key", to: "86 not a ke"), .clear)
-        XCTAssertEqual(SetupFlow.edit(from: backup, to: String(backup.dropLast())), .clear)
-        XCTAssertEqual(SetupFlow.edit(from: "86 not a key", to: "86 not a keyz"), .take, "typing on after a paste")
+        XCTAssertEqual(type("", backup), .take)
+        XCTAssertEqual(type("86", " not a key"), .take)
+        // Text the boxes don't show as typed: one Backspace clears it, since the rider can't see what is left.
+        XCTAssertEqual(backspace("86 not a key"), .clear)
+        XCTAssertEqual(backspace(backup), .clear)
+        XCTAssertEqual(type("86 not a key", "z"), .take, "typing on after a paste")
+        // #823 r1 F03: select all and paste the same text less one character is a paste, never a Backspace.
+        let shorter = String(backup.dropLast())
+        XCTAssertEqual(SetupFlow.edit(backup, offset: 0, length: backup.utf16.count, replacement: shorter), .take)
+        XCTAssertEqual(SetupFlow.edit("86 not a key", offset: 0, length: 12, replacement: "86 not a ke"), .take)
+        // A range past the text (never from UIKit) changes nothing in the rule.
+        XCTAssertEqual(SetupFlow.edit("86", offset: 5, length: 1, replacement: ""), .take)
     }
 
     // A QR code's text goes through the identity step exactly as typed or pasted text.

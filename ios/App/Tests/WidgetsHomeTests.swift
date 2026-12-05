@@ -413,13 +413,22 @@ final class WidgetsHomeTests: XCTestCase {
         chart.metric = "remaining_range_km"
         XCTAssertEqual(WidgetChartWidget.caption(chart, key: "remaining_range_km", simulating: false).first,
                        TextCatalog.string("dashboard_range_reported") + " · 30 minutes")
-        let sample = WidgetChartWidget.caption(chart, key: "power_w", simulating: true)
-        XCTAssertEqual(sample.dropLast().last, "Sample · 30 minutes")
-        // #819 r1 F02: the window alone is the last word rung (the reading's icon follows it in WidgetLabel).
-        XCTAssertEqual(sample.last, "30 minutes")
+        XCTAssertEqual(WidgetChartWidget.caption(chart, key: "power_w", simulating: true).last, "Sample · 30 minutes")
+        // #819 r2 F03: an unnamed chart's words always name the reading; past them WidgetLabel shows its icon with the
+        // window, then the icon alone, never the window alone.
         chart.title = ""
-        XCTAssertEqual(WidgetChartWidget.caption(chart, key: "power_w", simulating: false).last, "30 minutes")
+        chart.metric = "power_w"
+        let unnamed = WidgetChartWidget.caption(chart, key: "power_w", simulating: false)
+        XCTAssertFalse(unnamed.contains("30 minutes"))
+        XCTAssertTrue(unnamed.allSatisfy { $0.hasSuffix(" · 30 minutes") })
         XCTAssertEqual(WidgetChartWidget.englishLabel("power_w"), "Battery power")
+        // #819 r2 F02: the chart's refresh task follows its reading and window, not only its id (restoreSlot keeps ids).
+        let before = WidgetChartWidget.tickKey(chart)
+        chart.metric = "speed_kmh"
+        XCTAssertNotEqual(WidgetChartWidget.tickKey(chart), before)
+        let reading = WidgetChartWidget.tickKey(chart)
+        chart.windowMs = 60 * 60_000
+        XCTAssertNotEqual(WidgetChartWidget.tickKey(chart), reading)
         // #819 r1 F06: Reported health's detail stacks under 220 pt times the text scale (layoutHealth).
         XCTAssertTrue(WidgetHealthTop.stacks(width: 175, textScale: 1))
         XCTAssertFalse(WidgetHealthTop.stacks(width: 361, textScale: 1))
@@ -511,6 +520,58 @@ final class WidgetsHomeTests: XCTestCase {
         SettingTile.drawn = [:]
         WidgetsHomeTests.host(SettingTile(entry: entry, lead: false, connection: c, alerts: model.chargeAlerts, tap: {}), model)
         XCTAssertEqual(SettingTile.drawn[entry.id], TextCatalog.string("dashboard_model_tile_range_learned"))
+    }
+
+    /// The Battery overview card's cell (BatteryCell) and its readings strip, as Android draws and says them.
+    func testBatteryCellAsAndroids() {
+        XCTAssertEqual(BatteryCellLook.spoken(42, detail: "", charging: false, live: true),
+                       TextCatalog.plural("dashboard_cell_percent_count", 42, "42"))
+        XCTAssertEqual(BatteryCellLook.spoken(42.5, detail: "about 20 mi", charging: true, live: false),
+                       TextCatalog.plural("dashboard_cell_percent_line_charging_stale_count", 43, "43", "about 20 mi"), "half up")
+        XCTAssertEqual(BatteryCellLook.spoken(nil, detail: "", charging: false, live: true), TextCatalog.string("dashboard_cell_not_reported"))
+        XCTAssertEqual(BatteryCellLook.spoken(140, detail: "x", charging: true, live: true),
+                       TextCatalog.string("dashboard_cell_not_reported_line_charging", "x"), "out of range: not reported")
+        XCTAssertEqual(BatteryCellLook.line(charging: true, detail: "about 20 mi"), TextCatalog.string("dashboard_charging"))
+        XCTAssertEqual(BatteryCellLook.line(charging: false, detail: "about 20 mi"), "about 20 mi")
+        // Orange under 15% unless charging; the stale fill is muted, never the accent.
+        XCTAssertTrue(BatteryCellLook.low(14, charging: false))
+        XCTAssertFalse(BatteryCellLook.low(14, charging: true))
+        XCTAssertFalse(BatteryCellLook.low(15, charging: false))
+        XCTAssertFalse(BatteryCellLook.low(nil, charging: false))
+        let light = BatteryCellLook.Colors.of(dark: false)
+        XCTAssertEqual(BatteryCellLook.paints(10, charging: false, live: true, dark: false).fill, light.orange)
+        XCTAssertEqual(BatteryCellLook.paints(60, charging: false, live: true, dark: false).fill, light.accent)
+        XCTAssertNotEqual(BatteryCellLook.paints(60, charging: false, live: false, dark: false).fill, light.accent)
+        XCTAssertEqual(BatteryCellLook.paints(nil, charging: false, live: true, dark: false).track, light.raised, "unknown: a neutral track")
+        XCTAssertEqual(BatteryCellLook.blend(0x000000, 0xFFFFFF, 0.5), 0x808080)
+        let parts = BatteryCellLook.percentParts(50)
+        XCTAssertEqual(parts.amount, "50")
+        XCTAssertEqual(parts.before + parts.unit, "%")
+        // IconReadingStrip.READINGS: up to four columns of 62 pt, four in two rows rather than three and one.
+        XCTAssertEqual(BatteryReadingStrip.columns(count: 3, width: 300, textScale: 1), 3)
+        XCTAssertEqual(BatteryReadingStrip.columns(count: 4, width: 200, textScale: 1), 2)
+        XCTAssertEqual(BatteryReadingStrip.columns(count: 4, width: 300, textScale: 1), 4)
+        XCTAssertEqual(BatteryReadingStrip.columns(count: 3, width: 100, textScale: 1), 1)
+        XCTAssertEqual(BatteryReadingStrip.columns(count: 3, width: 300, textScale: 2), 2)
+        XCTAssertGreaterThanOrEqual(BatteryCellLook.minimumHeight(textScale: 1, hasLine: false), 48)
+        XCTAssertGreaterThan(BatteryCellLook.minimumHeight(textScale: 1, hasLine: true), BatteryCellLook.minimumHeight(textScale: 1, hasLine: false))
+    }
+
+    /// While the scooter charges, the battery card's strip is charging power, the time and the battery temperature.
+    func testBatteryCardChargingStrip() throws {
+        let c = model.startSimulation(charge: SimulationScene.Charge(startPercent: 41.5, limit: 100))
+        clock.advance(6_000)
+        let state = DashboardState(c)
+        let charging = try XCTUnwrap(state.charging, "the simulation charges")
+        let readings = WidgetReadings(connection: c, state: state)
+        let cells = BatteryWidget.chargingCells(charging, readings: readings)
+        XCTAssertEqual(cells.map(\.id), ["power", "time", "temperature"])
+        XCTAssertEqual(cells[0].ok, charging.watts != nil)
+        XCTAssertTrue(cells[0].spoken.hasPrefix(TextCatalog.string("dashboard_charging_power")))
+        XCTAssertTrue(cells[2].spoken.hasPrefix(TextCatalog.string("dashboard_battery_temperature")))
+        // Not charging: the chosen readings without the range, which the cell says.
+        let plain = BatteryWidget.readingCells(["remaining_range_km", "voltage_v", "temperature_c"], readings)
+        XCTAssertEqual(plain.map(\.id), ["voltage_v", "temperature_c"])
     }
 
     /// A view on screen in a window for a moment, so it draws and follows what it observes.

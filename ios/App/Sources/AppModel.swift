@@ -74,6 +74,9 @@ final class AppModel: ObservableObject {
     private(set) lazy var notices: Notices = makeNotices() // notifications (Notifications/NoticeWiring.swift)
     private(set) lazy var restoration = RestorationHost(model: self) // Bluetooth state restoration (Connection/Restoration.swift)
     private(set) lazy var releaseHolds = makeReleaseHolds() // unconfirmed releases (Connection/AppModel+Release.swift)
+    /// A charge limit write Home's bar was waiting on when it went away (its value and scooter): the bar watches it again
+    /// when it returns, so a change that didn't hold still says so (Views/Home/ChargeBarViews.swift).
+    var chargeBarWrite: (value: Int, scooter: String)?
     private var refreshTimer: Timer?
     private let log = Logger(subsystem: "com.jjricks.volt", category: "app")
 
@@ -101,12 +104,7 @@ final class AppModel: ObservableObject {
         commandLog = CommandLog.open(diagnostics.appendingPathComponent(CommandLog.FILE_NAME))
         store = SavedScooterStore(storage: storage)
         keys = OwnerKeyStore(backend: secrets)
-        AppBackupStorage.finishPromotions(defaults: settings, promoted: { [keys] id in
-            // Promoted: a copy still waiting is the saved key's bytes, so it goes (its role with it, once it's gone).
-            let done = keys.promoted(id)
-            if done == true { keys.discardPending(for: id) }
-            return done
-        }, pendingGone: { [keys] in keys.pendingGone($0) })
+        AppModel.finishPromotions(keys: keys, settings: settings)
         self.bluetooth = bluetooth
         self.makeScheduler = makeScheduler
         saved = store.scooters
@@ -181,12 +179,34 @@ final class AppModel: ObservableObject {
     /// owner check, so a mistyped key never replaces the one that works. A key already waiting is replaced or dropped
     /// only once the owner confirms they've saved it (pendingKeyAtRisk); otherwise this throws pendingKeyNotSaved.
     @discardableResult
+    /// Finishes promotions a stop or a locked Keychain left open (AppBackupStorage.PROMOTING): at launch, when the
+    /// Keychain becomes readable (Restoration), before a backup reads roles (AppBackupHost's pause), and before a key
+    /// edit or Forget, so nothing reads a new key with the old role or puts the journal's role on another key (#789 r4).
+    func finishPromotions() { AppModel.finishPromotions(keys: keys, settings: settings) }
+
+    /// The steps after a promotion that onOpened takes, for each one finished here: a copy still waiting is the saved
+    /// key's bytes, so it goes (its role with it, once it's gone); the profile's made-key record goes with the key it
+    /// replaced (MadeKeyPromptHost.retired); an account number's key gets its route word (AccountKeyOffers.promoted).
+    static func finishPromotions(keys: OwnerKeyStore, settings: UserDefaults) {
+        guard AppBackupStorage.promotionsOpen(defaults: settings) else { return }
+        AppBackupStorage.finishPromotions(defaults: settings, promoted: { id in
+            let done = keys.promoted(id)
+            if done == true { keys.discardPending(for: id) }
+            return done
+        }, savedKey: { try keys.readKeyText(for: $0) }, pendingGone: { keys.pendingGone($0) }, finished: { id, key in
+            // Before the journal goes (#829 r1 F01): a stop here finishes them at the next launch.
+            MadeKeyPromptHost.retired(id, settings: settings)
+            AccountKeyOffers.promoted(defaults: settings, id, key: key)
+        })
+    }
+
     /// `role`: the key's role when the rider gave one (a backup line's); nil for a bare key, which is the owner's,
     /// except the saved key typed again, which keeps its saved role (and a waiting key typed again, its own).
     func add(_ sighting: ScanSighting, keyText: String, name: String, pendingKeySaved: Bool = false, id: UUID? = nil,
              role: Int? = nil) throws -> SavedScooter {
         // MoreScreen.canChangeScooter first: nothing is saved and the active scooter stays while a ride records.
         if let why = scooterChangeUnavailable() { throw AddError.changeUnavailable(why) }
+        finishPromotions() // a promotion left open finishes before keys or roles change
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let added = try addScooter(sighting, keyText: keyText, trimmedName: trimmedName, pendingKeySaved: pendingKeySaved, id: id,
                                    given: role.map { $0 == 1 ? 1 : 0 })
@@ -283,6 +303,7 @@ final class AppModel: ObservableObject {
     /// it (pendingKeySaved): no path drops an owner key without a saved copy.
     @discardableResult
     func forget(_ id: UUID, pendingKeySaved: Bool = false) -> Bool {
+        finishPromotions() // a promotion left open finishes before keys or roles change
         guard AppBackup.mayForget(hasKey: keys.hasKey(for: id), backedUp: backupHoldsKeys(id)) else { return false }
         guard !pendingKeyAtRisk(id) || pendingKeySaved else { return false }
         if refuseScooterChange() { return false }
@@ -359,7 +380,7 @@ final class AppModel: ObservableObject {
                                   keyFor: { keys.keyForOwnerCheck(id) },
                                   keyUnreadable: { keys.keyStateForOwnerCheck(id) == .unreadable }, addPick: addPick, findPick: findAt)
         c.madeKeys = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(settings))) // setup screens: the made-key tie
-        c.accountKeys = AccountKeyOffers.Records(settings) // and an account number's key (#773)
+        c.accountKeys = AccountKeyOffers.Records(settings) // and any other key setup gave (#773, #823 r1 F02)
         // The role of the key being offered (BleController.authenticate's Protocol.auth(identity, 1, role)): a new key
         // waiting for its check goes with its own role, else the profile's (ScooterProfiles.Profile.role).
         c.roleFor = {
@@ -391,7 +412,7 @@ final class AppModel: ObservableObject {
                 // The waiting key's text, read before its promotion: an account number's key gets its route word once
                 // it is the saved key (AccountKeyOffers.pendingRoute, #773).
                 let promoting = keys.pendingKeyText(for: id)
-                AppBackupStorage.setPromoting(defaults: settings, id, role: role)
+                AppBackupStorage.setPromoting(defaults: settings, id, role: role, key: promoting)
                 keys.promotePending(for: id)
                 // Not known (a key couldn't be read): the journal stays, and the next launch finishes it (#789 r2).
                 if let done = keys.promoted(id) {
@@ -456,7 +477,10 @@ final class AppModel: ObservableObject {
             // The key goes first, then its role: a key that survives a failed removal keeps the role it is sent with.
             keys.discardPending(for: id)
             if !keys.hasPending(for: id) { AppBackupStorage.setPendingRole(defaults: settings, id, role: nil) }
-            return keys.hasKey(for: id) ? L.keptPreviousKey : nil
+            // "Volt kept the key that worked before" only when it did work: the saved key passed an owner check (setup
+            // saw it, or a serial was saved). Otherwise the stop says the scooter refused this key (#831 r1 F01).
+            let worked = SetupAcceptance.accepted(id, settings: settings) || !(store.scooter(id)?.serial ?? "").isEmpty
+            return keys.hasKey(for: id) && worked ? L.keptPreviousKey : nil
         }
         return c
     }
