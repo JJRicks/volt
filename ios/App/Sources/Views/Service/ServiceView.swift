@@ -80,12 +80,14 @@ struct ServiceDiagnosticsRow: View {
 
     /// MainActivity.openDiagnostics: a deliberate shortcut wins over Data's expired return, so the away clock is judged
     /// and cleared first (expireStatsSection(true), markStatsActive) and Diagnostics stored after it; then Data opens
-    /// above Service (HubNav.open: a Data already in the stack closes the pages above it instead).
+    /// above Service (HubNav.open: a Data already in the stack closes the pages above it instead, and shows from its top).
     static func open(_ settings: UserDefaults, _ router: Router) {
         DataChoices.expireSection(settings, retainActive: true)
         DataChoices.markActive(settings)
         _ = Prefs(UserDefaultsPrefStorage(settings)).set(PrefsRegistry.App.statsSection, StatsKeys.diagnostics)
         if let at = router.path.firstIndex(of: .moreReadings) {
+            // Android resets Data's scroll first (scrollPositions.put(DATA, 0)): the Data brought back shows its top.
+            PageTop.shared.ask(HubPages.data)
             router.path.removeSubrange((at + 1)...)
         } else {
             router.path.append(.moreReadings)

@@ -14,6 +14,8 @@ struct VoltPage<Content: View, Bottom: View>: View {
     var page: String? = nil
     @ViewBuilder let content: Content
     @ViewBuilder let bottom: Bottom
+    @Environment(\.searchPage) private var shownPage
+    @State private var fresh = 0
 
     var body: some View {
         // A search result's row is brought on screen and flashed (SearchLanding).
@@ -43,6 +45,9 @@ struct VoltPage<Content: View, Bottom: View>: View {
         }
         .modifier(SearchLandingScroll(proxy: proxy))
         }
+        // Asked to show from its top (PageTop): the scroll view is drawn afresh, at its top.
+        .id(fresh)
+        .onAppear { if PageTop.shared.take(shownPage) { fresh += 1 } }
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom) {
             bottom

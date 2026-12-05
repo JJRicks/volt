@@ -1,6 +1,8 @@
 // Service's Diagnostics & connection activity row (HubSubjects.DIAGNOSTICS, MainActivity.openDiagnostics): it opens Data
 // on its Diagnostics section above Service, even after a long time away from Data, and Hub search finds it under Service
 // by its name (HubText.pageRowTitles).
+import SwiftUI
+import UIKit
 import XCTest
 import VoltKit
 @testable import Volt
@@ -33,6 +35,7 @@ final class ServiceDiagnosticsRowTests: XCTestCase {
         router.path = [.service]
         ServiceDiagnosticsRow.open(settings, router)
         XCTAssertEqual(router.path, [.service, .moreReadings], "Data opens above Service, so Back returns to Service")
+        XCTAssertFalse(PageTop.shared.take(HubPages.data), "a new Data starts at its top anyway: nothing asked")
         XCTAssertEqual(prefs.get(PrefsRegistry.App.statsSection), StatsKeys.diagnostics)
         XCTAssertEqual(StatsKeys.diagnostics, "Diagnostics", "StatsScreen.SECTIONS' stored id")
         XCTAssertEqual(prefs.get(PrefsRegistry.App.statsAwayElapsed), -1, "the away clock is cleared")
@@ -48,6 +51,66 @@ final class ServiceDiagnosticsRowTests: XCTestCase {
         ServiceDiagnosticsRow.open(settings, router)
         XCTAssertEqual(router.path, [.moreReadings])
         XCTAssertEqual(Prefs(UserDefaultsPrefStorage(settings)).get(PrefsRegistry.App.statsSection), "Diagnostics")
+        // #879 r1 P3: Android resets Data's scroll first (MainActivity.openDiagnostics), so the Data brought back asks
+        // to show from its top; the ask is taken once.
+        XCTAssertTrue(PageTop.shared.take(HubPages.data))
+        XCTAssertFalse(PageTop.shared.take(HubPages.data))
+    }
+
+    /// A page brought back from under another (Back, or a link to a page already in the stack) keeps its scroll; asked
+    /// for its top (PageTop), it shows from its top, as Android's open(DATA) after scrollPositions.put(DATA, 0).
+    func testAPageBroughtBackAskedForItsTopShowsIt() throws {
+        final class Stack: ObservableObject { @Published var path: [String] = [] }
+        struct Host: View {
+            @ObservedObject var stack: Stack
+            var body: some View {
+                NavigationStack(path: $stack.path) {
+                    Text("root").navigationDestination(for: String.self) { page in
+                        VoltPage(title: page, page: nil) {
+                            ForEach(0..<80, id: \.self) { Text("Row \($0)").frame(height: 44).searchAnchor($0 == 79 ? "audit-last-row" : nil) }
+                        }
+                        .environment(\.searchPage, page)
+                    }
+                }
+            }
+        }
+        let stack = Stack()
+        let host = UIHostingController(rootView: Host(stack: stack))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        func spin(_ s: Double) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
+        func scrollers(_ v: UIView) -> [UIScrollView] {
+            ((v as? UIScrollView).map { $0.contentSize.height > 1000 && $0.window != nil ? [$0] : [] } ?? []) + v.subviews.flatMap(scrollers)
+        }
+        func allScrolls(_ v: UIView) -> [String] { ((v as? UIScrollView).map { ["\(type(of: $0)) \($0.contentSize.height) w\($0.window != nil)"] } ?? []) + v.subviews.flatMap(allScrolls) }
+        /// The visible page's scroll, measured from its top (0 at the top).
+        func down() -> CGFloat { scrollers(window).last.map { $0.contentOffset.y + $0.adjustedContentInset.top } ?? .nan }
+        func wait(_ done: () -> Bool) { let end = Date().addingTimeInterval(5); while Date() < end && !done() { spin(0.05) } }
+        defer { window.isHidden = true; window.rootViewController = nil }
+        host.view.layoutIfNeeded()
+        spin(0.5)
+        // Data, scrolled to its last row the way SwiftUI scrolls (a search landing).
+        SearchLanding.shared.ask(page: HubPages.data, anchor: "audit-last-row")
+        stack.path = [HubPages.data]
+        spin(1)
+        if !(down() > 1000) { print("PAGETOP-DEBUG scrollers", scrollers(window).map { "\($0.contentSize.height):\($0.contentOffset.y)" }, "all", allScrolls(window)) }
+        wait { down() > 1000 }
+        XCTAssertGreaterThan(down(), 1000, "Data scrolled down")
+        // Service over it, then Back: Data keeps its scroll.
+        stack.path = [HubPages.data, HubPages.service]
+        spin(1)
+        stack.path = [HubPages.data]
+        spin(1)
+        XCTAssertGreaterThan(down(), 1000, "Back keeps Data's scroll")
+        // Service over it again, then the row's way back (asked for its top): Data shows its top.
+        stack.path = [HubPages.data, HubPages.service]
+        spin(1)
+        PageTop.shared.ask(HubPages.data)
+        stack.path = [HubPages.data]
+        wait { down() < 10 }
+        XCTAssertLessThan(down(), 10, "back at Data's top")
+        XCTAssertFalse(PageTop.shared.take(HubPages.data), "taken as Data showed")
     }
 
     /// Hub search finds the row by its name under Service (Android's page entry with HubText.pageRowTitles' words), and
