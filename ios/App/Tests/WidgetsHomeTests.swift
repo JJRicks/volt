@@ -515,6 +515,19 @@ final class WidgetsHomeTests: XCTestCase {
                       == (String(repeating: "x", count: 22), WidgetTooltip.smallest), "a long short name scaled too")
     }
 
+    /// Gap items 10, 13 and 14: Reported health's controller caveat; Duplicate's tooltip says why it's off (one lock card,
+    /// the widget limit), else names it (EditorBar).
+    func testEditorAndHealthTooltips() {
+        XCTAssertEqual(WidgetCard.healthTooltip("health"), TextCatalog.string("dashboard_controller_reported"))
+        XCTAssertNil(WidgetCard.healthTooltip("history"))
+        let limit = DashboardEdits.widgetLimit
+        XCTAssertEqual(WidgetEditBar<EmptyView>.duplicateTooltip(type: "metric", count: 2), TextCatalog.string("dashboard_duplicate_widget"))
+        XCTAssertEqual(WidgetEditBar<EmptyView>.duplicateTooltip(type: "lockbar", count: 2), TextCatalog.string("dashboard_one_lock_widget"))
+        XCTAssertEqual(WidgetEditBar<EmptyView>.duplicateTooltip(type: "metric", count: limit), TextCatalog.string("dashboard_widget_limit"))
+        XCTAssertEqual(WidgetEditBar<EmptyView>.duplicateTooltip(type: "lock", count: limit), TextCatalog.string("dashboard_one_lock_widget"),
+                       "a lock card says so first")
+    }
+
     func testClearingHistoryReachesTheCharts() throws {
         let scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382")
         model.store.put(scooter)

@@ -6,6 +6,7 @@
 // connection double only.
 
 import XCTest
+import UIKit
 import VoltKit
 @testable import Volt
 
@@ -117,8 +118,12 @@ final class HomeWidgetsTests: XCTestCase {
         XCTAssertNil(down.freshUntil, "not drawn as current for another 15 minutes")
         XCTAssertFalse(down.seenRungs(at: down.written).isEmpty, "last seen")
         XCTAssertEqual(down.name, real.name)
-        XCTAssertEqual(down.battery, real.battery)
         XCTAssertEqual(down.lock, real.lock)
+        // The same level; no longer charging as far as Volt knows (#913 r1 F04): the parked view's words.
+        XCTAssertEqual(down.battery.amount, real.battery.amount)
+        XCTAssertEqual(down.battery.percent, real.battery.percent)
+        XCTAssertNil(down.charging)
+        XCTAssertFalse(down.battery.line.contains(BatteryCellLook.line(charging: true, detail: "")))
         XCTAssertEqual(reloads, 2)
         let after = try Data(contentsOf: snapshotURL)
         widgets.refresh(force: true)
@@ -270,6 +275,91 @@ final class HomeWidgetsTests: XCTestCase {
         let s = try XCTUnwrap(VoltWidgetStore.read(folder))
         let fresh = try XCTUnwrap(s.freshUntil)
         XCTAssertEqual(fresh.timeIntervalSince(s.written), Double(HomeWidgets.backgroundFreshMs) / 1000, accuracy: 0.01)
+    }
+
+    /// #913 r1 F05: the write as Volt leaves (willResignActive, where UIKit still says active) lasts as the background's
+    /// do, so the readings stay current until the background's next beat instead of showing "Last seen" from minute 15.
+    func testTheWriteAsVoltLeavesLastsUntilTheBackgroundsNextBeat() throws {
+        let widgets = try connected()
+        widgets.reload = {}
+        widgets.inFront = { true } // what UIKit reports during willResignActive
+        let center = NotificationCenter()
+        widgets.notifications = center
+        widgets.watch()
+        settle(500)
+        let before = try XCTUnwrap(VoltWidgetStore.read(folder))
+        XCTAssertEqual(try XCTUnwrap(before.freshUntil).timeIntervalSince(before.written), Double(HomeWidgets.freshMs) / 1000, accuracy: 0.01)
+        center.post(name: UIApplication.willResignActiveNotification, object: nil)
+        settle(500)
+        let left = try XCTUnwrap(VoltWidgetStore.read(folder))
+        let fresh = try XCTUnwrap(left.freshUntil).timeIntervalSince(left.written)
+        XCTAssertEqual(fresh, Double(HomeWidgets.backgroundFreshMs) / 1000, accuracy: 0.01)
+        XCTAssertGreaterThan(fresh * 1000, Double(HomeWidgets.backgroundGapMs), "current past the background's next beat")
+        // The lock's own freshness is shorter than the readings', yet past that beat too.
+        let lock = try XCTUnwrap(left.lockFreshUntil).timeIntervalSince(left.written)
+        XCTAssertLessThan(lock, fresh)
+        XCTAssertGreaterThan(lock * 1000, Double(HomeWidgets.backgroundGapMs))
+        widgets.stop()
+    }
+
+    /// #913 r1 F07: the charging time's name changing ("Time to 80%" → "Time to full") writes at once.
+    func testTheChargingTimesNameIsState() throws {
+        let display = ChargingDisplay.layoutStandIn()
+        var base = try XCTUnwrap(sample())
+        base.charging = HomeWidgets.chargingPart(display, preferred: ChargeTimeReadings.LIMIT, spoken: "")
+        var other = base
+        other.charging = HomeWidgets.chargingPart(display, preferred: ChargeTimeReadings.FULL, spoken: "")
+        XCTAssertNotEqual(base.charging?.timeLabel.first, other.charging?.timeLabel.first)
+        XCTAssertEqual(HomeWidgets.due(base, other, sinceMs: 1, inFront: false), .state)
+    }
+
+    /// #913 r1 F04: the dropped link's last-seen copy is the parked view, not Charging, as Home shows a lost link.
+    func testTheLastSeenCopyIsParked() throws {
+        var s = try XCTUnwrap(sample())
+        let c = try XCTUnwrap(model.connection)
+        let state = DashboardState(c)
+        let parked = HomeWidgets.batteryPart(state, rawPercent: HomeWidgets.rawPercent(c), charging: false)
+        s.charging = HomeWidgets.chargingPart(ChargingDisplay.layoutStandIn(), preferred: ChargeTimeReadings.LIMIT, spoken: "")
+        s.battery = HomeWidgets.batteryPart(state, rawPercent: HomeWidgets.rawPercent(c), charging: true)
+        let later = s.written.addingTimeInterval(60)
+        let down = HomeWidgets.lastSeen(s, parked: parked, at: later)
+        XCTAssertNil(down.charging)
+        XCTAssertEqual(down.battery, parked)
+        XCTAssertNil(down.freshUntil)
+        XCTAssertNil(down.lockFreshUntil)
+        XCTAssertEqual(down.written, later)
+        XCTAssertFalse(down.seenRungs(at: later).isEmpty)
+        XCTAssertEqual(down.lock, s.lock)
+    }
+
+    /// #913 r1 F03 and F02: the lock turns last seen at its own (shorter) time, with "last seen" under it; a kept lock is
+    /// last known with no time; the timeline changes at the lock's time; VoiceOver's "last known" travels with it.
+    /// #913 r1 F01: a kept level's charging words are the last-known ones.
+    func testTheLockTurnsLastSeenOnItsOwnTimeAndKeptValuesSaySo() throws {
+        var s = try XCTUnwrap(sample())
+        let now = s.written
+        s.freshUntil = now.addingTimeInterval(Double(HomeWidgets.backgroundFreshMs) / 1000)
+        s.lockFreshUntil = now.addingTimeInterval(Double(HomeWidgets.lockFreshMs) / 1000)
+        s.seen = HomeWidgets.seenParts(now, now: now)
+        let before = VoltWidgetMoment(date: now.addingTimeInterval(60), snapshot: s)
+        XCTAssertTrue(before.lockFresh)
+        XCTAssertEqual(before.lockSeen, [])
+        let after = VoltWidgetMoment(date: now.addingTimeInterval(Double(HomeWidgets.lockFreshMs) / 1000 + 30), snapshot: s)
+        XCTAssertTrue(after.fresh, "the readings are still current")
+        XCTAssertFalse(after.lockFresh)
+        XCTAssertEqual(after.lockSeen, s.seen.first?.rungs)
+        XCTAssertTrue(VoltWidgetTimeline.moments(s, now: now).map(\.date).contains(try XCTUnwrap(s.lockFreshUntil)))
+        var kept = s
+        kept.lock.live = false
+        let keptMoment = VoltWidgetMoment(date: now.addingTimeInterval(60), snapshot: kept)
+        XCTAssertFalse(keptMoment.lockFresh)
+        XCTAssertEqual(keptMoment.lockSeen, [], "a kept state's time isn't known")
+        XCTAssertEqual(s.words.lastKnown, L.lastKnown)
+        let battery = s.battery
+        let charging = HomeWidgets.chargingPart(ChargingDisplay.layoutStandIn(), preferred: ChargeTimeReadings.LIMIT,
+                                                spoken: battery.spoken, spokenStale: battery.spokenStale)
+        XCTAssertTrue(try XCTUnwrap(charging.spokenStale).hasSuffix(battery.spokenStale))
+        XCTAssertTrue(charging.spoken.hasSuffix(battery.spoken))
     }
 
     // MARK: what each value says

@@ -1197,6 +1197,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// Why the last Home tap went back (Android's toast), until the next tap.
     @Published private(set) var homeLockNote: String?
     private var pumpingHomeLock = false
+    /// The end of range following's write a waiting tap last scheduled a look for.
+    private var homeLockLookAt: Int64?
 
     /// The rider's tap on Home's Lock bar, toward `locked`.
     func homeLockTap(_ locked: Bool) {
@@ -1238,7 +1240,15 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             gate = LockTapQueue.gate(availableOnceIdle: d.available, reasonOnceIdle: d.reason, switchedOff: d.switchedOff, otherWritePending: otherWrite)
             if gate == .refuse && otherWrite && homeLockQueue.reject(d.reasonText) == .revert { homeLockNote = homeLockQueue.takeFailure(); return }
         }
-        switch homeLockQueue.step(now: scheduler.nowMs, ready: ready, confirmed: lockConfirmed, lockPending: controls.lock.pending, gate: gate) {
+        // Behind range following's write (iPhone only, #878 r1): the tap waits for that write's end, its change timeout at
+        // the latest, and looks again then.
+        let holdUntil = s?.automaticWriteEndsMs
+        if let holdUntil, holdUntil != homeLockLookAt {
+            homeLockLookAt = holdUntil
+            scheduler.after(max(0, holdUntil - scheduler.nowMs) + 100) { [weak self] in self?.pumpHomeLock() }
+        }
+        switch homeLockQueue.step(now: scheduler.nowMs, ready: ready, confirmed: lockConfirmed, lockPending: controls.lock.pending, gate: gate,
+                                  holdUntil: holdUntil) {
         case .send:
             let target = homeLockQueue.requestedTarget ?? false
             homeLockQueue.sending(true)

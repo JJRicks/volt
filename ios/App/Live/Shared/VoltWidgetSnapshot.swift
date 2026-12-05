@@ -28,6 +28,9 @@ struct VoltWidgetSnapshot: Codable, Equatable {
     var photoLabel: String
     /// The fixed words the widgets draw, in Volt's language.
     var words: Words
+    /// Until when the lock state is drawn as current: sooner than the readings in the background, so a Volt the system
+    /// ended can't show a lock state as current for long. Nil: as `freshUntil` (older snapshots, or the link down).
+    var lockFreshUntil: Date? = nil
 
     struct Battery: Codable, Equatable {
         /// The reported level, unrounded; nil when not reported.
@@ -70,6 +73,8 @@ struct VoltWidgetSnapshot: Codable, Equatable {
         /// The time's state chip beside the dash (Low current), as Home's time tile shows it; nil for none.
         var timeTag: String? = nil
         var spoken: String
+        /// What VoiceOver says for a kept level (the battery's last-known words); nil: `spoken`.
+        var spokenStale: String? = nil
     }
 
     struct Lock: Codable, Equatable {
@@ -94,6 +99,8 @@ struct VoltWidgetSnapshot: Codable, Equatable {
         var lockOpens: String
         /// The no-reading dash.
         var none: String
+        /// "Last known", spoken after a kept value (the lock).
+        var lastKnown: String? = nil
     }
 
     /// The "last seen" rungs at `date`, or none while the readings are current.
@@ -113,8 +120,19 @@ struct VoltWidgetMoment: Equatable {
     var fresh: Bool { snapshot?.fresh(at: date) ?? false }
     /// The level drawn as current: the snapshot is, and the level was heard on this connection.
     var batteryFresh: Bool { fresh && snapshot?.battery.live != false }
-    /// The lock state drawn as current, likewise.
-    var lockFresh: Bool { fresh && snapshot?.lock.live != false }
+    /// The lock state drawn as current, likewise, and only until its own (shorter) freshness ends.
+    var lockFresh: Bool {
+        guard fresh, let s = snapshot, s.lock.live != false else { return false }
+        return s.lockFreshUntil.map { date < $0 } ?? true
+    }
+    /// The lock's "last seen": the snapshot's once the lock isn't current for its time running out (a kept lock state,
+    /// whose time isn't known, has none while the readings are current).
+    var lockSeen: [String] {
+        guard let s = snapshot, !lockFresh else { return [] }
+        if !fresh { return seen }
+        if s.lock.live == false { return [] }
+        return s.seen.last { $0.from <= date }?.rungs ?? s.seen.first?.rungs ?? []
+    }
     var seen: [String] { snapshot?.seenRungs(at: date) ?? [] }
 }
 
@@ -125,6 +143,7 @@ enum VoltWidgetTimeline {
         guard let snapshot else { return [VoltWidgetMoment(date: now, snapshot: nil)] }
         var dates: [Date] = [now]
         if let fresh = snapshot.freshUntil, fresh > now { dates.append(fresh) }
+        if let lock = snapshot.lockFreshUntil, lock > now { dates.append(lock) }
         dates += snapshot.seen.map(\.from).filter { $0 > now }
         return Array(Set(dates)).sorted().map { VoltWidgetMoment(date: $0, snapshot: snapshot) }
     }

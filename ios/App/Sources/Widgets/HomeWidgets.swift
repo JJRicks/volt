@@ -29,17 +29,25 @@ final class HomeWidgets {
     /// In the background: readings and the heartbeat at most every 20 minutes, each current for 25.
     static let backgroundGapMs: Int64 = 1_200_000
     static let backgroundFreshMs: Int64 = 1_500_000
+    /// The lock state's own freshness: a minute past the background heartbeat (so it doesn't flip to last seen between
+    /// beats), not the readings' 25, and never longer than theirs (15 in front).
+    static let lockFreshMs: Int64 = backgroundGapMs + 60_000
 
     let folder: URL
     private weak var model: AppModel?
     /// Tests: the clock, and the reloads asked for.
     var now: () -> Date = { Date() }
     var reload: () -> Void = { WidgetCenter.shared.reloadAllTimelines() }
+    /// Where willResignActive comes from (tests: their own center, so the rest of the app never hears their post).
+    var notifications: NotificationCenter = .default
     /// Whether Volt is in front (reloads then don't count against iOS's budget).
     var inFront: () -> Bool = { UIApplication.shared.applicationState == .active }
     private(set) var written: VoltWidgetSnapshot?
     private var writtenMs: Int64 = 0
     private var writtenFor: UUID?
+    /// The battery as the parked view draws it, kept with each write: a dropped link's last-seen copy shows it (not
+    /// Charging), as Home does once the link is gone.
+    private var writtenParked: VoltWidgetSnapshot.Battery?
     private var photoKey: String?
     private var watches: [AnyCancellable] = []
     private var queued = false
@@ -57,8 +65,8 @@ final class HomeWidgets {
         watches = [model.objectWillChange.sink { [weak self] _ in self?.changed() },
                    model.$connection.map { $0?.objectWillChange.map { _ in () }.eraseToAnyPublisher() ?? Empty().eraseToAnyPublisher() }
                        .switchToLatest().sink { [weak self] in self?.changed() },
-                   NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)
-                       .sink { [weak self] _ in self?.refresh(force: true) }]
+                   notifications.publisher(for: UIApplication.willResignActiveNotification)
+                       .sink { [weak self] _ in self?.refresh(force: true, leaving: true) }]
         changed()
     }
 
@@ -75,8 +83,10 @@ final class HomeWidgets {
         DispatchQueue.main.async { [weak self] in self?.queued = false; self?.refresh() }
     }
 
-    /// Writes what the widgets should show, when it differs enough from what they show (or `force`).
-    func refresh(force: Bool = false) {
+    /// Writes what the widgets should show, when it differs enough from what they show (or `force`). `leaving`: Volt is
+    /// going to the background (willResignActive, where UIKit still says active): the write lasts as the background's do,
+    /// since the next one waits the background's heartbeat.
+    func refresh(force: Bool = false, leaving: Bool = false) {
         guard let model, !stopped else { return }
         let active = model.activeScooter
         // Another scooter (or none): the old one's snapshot goes first, so a widget never shows one scooter as another.
@@ -89,21 +99,35 @@ final class HomeWidgets {
         let nowMs = Int64(date.timeIntervalSince1970 * 1000)
         guard let c = model.connection, c.scooterID == active.id, !c.isSimulated else {
             // The real link is gone (a simulation or Back up & restore dropped it): what was current is last seen now.
-            if var down = written, down.freshUntil != nil {
-                down.freshUntil = nil
-                down.written = date
-                down.seen = HomeWidgets.seenParts(date, now: date)
-                write(down, nowMs: nowMs)
+            if let last = written, last.freshUntil != nil {
+                write(HomeWidgets.lastSeen(last, parked: writtenParked, at: date), nowMs: nowMs)
             }
             return
         }
-        let front = inFront()
-        let next = HomeWidgets.snapshot(DashboardState(c, profileLastConnectedMs: model.profileLastConnectedMs(c)),
-                                        name: model.displayName(active), rawPercent: HomeWidgets.rawPercent(c),
+        let front = !leaving && inFront()
+        let state = DashboardState(c, profileLastConnectedMs: model.profileLastConnectedMs(c))
+        let raw = HomeWidgets.rawPercent(c)
+        let next = HomeWidgets.snapshot(state, name: model.displayName(active), rawPercent: raw,
                                         photo: photo(for: active), photoLabel: HomeWidgets.photoLabel(active), now: date,
                                         freshForMs: front ? HomeWidgets.freshMs : HomeWidgets.backgroundFreshMs)
         if HomeWidgets.due(written, next, sinceMs: nowMs - writtenMs, inFront: front) == .none && !force { return }
+        writtenParked = HomeWidgets.batteryPart(state, rawPercent: raw, charging: false)
         write(next, nowMs: nowMs)
+    }
+
+    /// The last current snapshot once the link is gone: last seen at `date`, and not charging as far as Volt knows (the
+    /// parked view, `parked`, as Home shows a lost link).
+    static func lastSeen(_ last: VoltWidgetSnapshot, parked: VoltWidgetSnapshot.Battery?, at date: Date) -> VoltWidgetSnapshot {
+        var down = last
+        down.freshUntil = nil
+        down.lockFreshUntil = nil
+        down.written = date
+        if down.charging != nil {
+            down.charging = nil
+            if let parked { down.battery = parked }
+        }
+        down.seen = seenParts(date, now: date)
+        return down
     }
 
     enum Due: Equatable { case none, readings, state }
@@ -124,7 +148,7 @@ final class HomeWidgets {
     /// which would be a write (and a reload) every minute.
     private static func stateKey(_ s: VoltWidgetSnapshot) -> [String] {
         [s.name, s.freshUntil == nil ? "down" : "up", s.charging == nil ? "parked" : "charging", s.charging?.pill.first ?? "",
-         s.charging?.timeTag ?? "", s.lock.state.rawValue, s.lock.words, s.lock.live == false ? "kept" : "",
+         s.charging?.timeTag ?? "", s.charging?.timeLabel.first ?? "", s.lock.state.rawValue, s.lock.words, s.lock.live == false ? "kept" : "",
          s.words.battery, s.photo ? "photo" : "", s.freshUntil == nil ? (s.seen.first?.rungs.first ?? "") : "",
          s.battery.amount == "—" ? "none" : "level", s.battery.live == false ? "kept" : ""]
     }
@@ -203,24 +227,7 @@ final class HomeWidgets {
     /// lock bar's words, and "last seen" as Home says it, ahead to the day it changes.
     static func snapshot(_ state: DashboardState, name: String, rawPercent: Double?, photo: Bool, photoLabel: String,
                          now: Date, freshForMs: Int64 = freshMs) -> VoltWidgetSnapshot {
-        let r = state.r
-        let percent: Double? = r.batteryPercent == nil ? nil : (rawPercent ?? r.batteryPercent.map(Double.init))
-        let charging = r.charging == true
-        let range = r.range.text.map(BatteryCellLook.rangeRungs) ?? []
-        let level = BatteryCellLook.level(percent)
-        let parts = level.map { BatteryCellLook.percentParts(BatteryCellLook.rounded($0)) } ?? (before: "", amount: L.noReading, unit: "")
-        func paints(_ live: Bool, dark: Bool) -> VoltWidgetSnapshot.Paints {
-            let p = BatteryCellLook.paints(percent, charging: charging, live: live, dark: dark)
-            return VoltWidgetSnapshot.Paints(track: p.track, texture: p.texture, fill: p.fill, border: p.border, inkInside: p.inkInside, inkAbove: p.inkAbove)
-        }
-        let battery = VoltWidgetSnapshot.Battery(
-            percent: level, before: parts.before, amount: parts.amount, unit: parts.unit,
-            line: charging ? [BatteryCellLook.line(charging: true, detail: "")] : range,
-            light: paints(true, dark: false), dark: paints(true, dark: true),
-            lightStale: paints(false, dark: false), darkStale: paints(false, dark: true),
-            spoken: BatteryCellLook.spoken(percent, detail: range.first ?? "", charging: charging, live: true),
-            spokenStale: BatteryCellLook.spoken(percent, detail: range.first ?? "", charging: charging, live: false),
-            live: r.batteryLive)
+        let battery = batteryPart(state, rawPercent: rawPercent, charging: state.r.charging == true)
         let live = state.live
         // Heard now while the link is up; else when Volt last heard it (Home's own last seen).
         let heard: Date? = live ? now : state.lastSeen
@@ -228,7 +235,8 @@ final class HomeWidgets {
             written: now,
             freshUntil: live ? now.addingTimeInterval(Double(freshForMs) / 1000) : nil,
             name: name, battery: battery,
-            charging: state.charging.map { chargingPart($0, preferred: state.chargeTimePreferred, spoken: battery.spoken) },
+            charging: state.charging.map { chargingPart($0, preferred: state.chargeTimePreferred, spoken: battery.spoken,
+                                                        spokenStale: battery.spokenStale) },
             lock: lockPart(state.lockBar),
             seen: heard.map { seenParts($0, now: now) } ?? [],
             photo: photo, photoLabel: photoLabel,
@@ -236,18 +244,42 @@ final class HomeWidgets {
                                             charging: TextCatalog.string("dashboard_charging"),
                                             lock: TextCatalog.string("dashboard_model_type_lockbar"),
                                             lockOpens: TextCatalog.string("dashboard_model_type_lockbar"),
-                                            none: L.noReading))
+                                            none: L.noReading, lastKnown: L.lastKnown),
+            lockFreshUntil: live ? now.addingTimeInterval(Double(min(freshForMs, lockFreshMs)) / 1000) : nil)
+    }
+
+    /// The battery cell's part (BatteryWidget): the level, its words and colours, charging or `charging: false` (the
+    /// parked view's range).
+    static func batteryPart(_ state: DashboardState, rawPercent: Double?, charging: Bool) -> VoltWidgetSnapshot.Battery {
+        let r = state.r
+        let percent: Double? = r.batteryPercent == nil ? nil : (rawPercent ?? r.batteryPercent.map(Double.init))
+        let range = r.range.text.map(BatteryCellLook.rangeRungs) ?? []
+        let level = BatteryCellLook.level(percent)
+        let parts = level.map { BatteryCellLook.percentParts(BatteryCellLook.rounded($0)) } ?? (before: "", amount: L.noReading, unit: "")
+        func paints(_ live: Bool, dark: Bool) -> VoltWidgetSnapshot.Paints {
+            let p = BatteryCellLook.paints(percent, charging: charging, live: live, dark: dark)
+            return VoltWidgetSnapshot.Paints(track: p.track, texture: p.texture, fill: p.fill, border: p.border, inkInside: p.inkInside, inkAbove: p.inkAbove)
+        }
+        return VoltWidgetSnapshot.Battery(
+            percent: level, before: parts.before, amount: parts.amount, unit: parts.unit,
+            line: charging ? [BatteryCellLook.line(charging: true, detail: "")] : range,
+            light: paints(true, dark: false), dark: paints(true, dark: true),
+            lightStale: paints(false, dark: false), darkStale: paints(false, dark: true),
+            spoken: BatteryCellLook.spoken(percent, detail: range.first ?? "", charging: charging, live: true),
+            spokenStale: BatteryCellLook.spoken(percent, detail: range.first ?? "", charging: charging, live: false),
+            live: r.batteryLive)
     }
 
     /// The charging view's part, with the time Home shows (its chosen reading, ChargingHero's shownIndex) and that
     /// time's chip (Low current).
-    static func chargingPart(_ d: ChargingDisplay, preferred: Int, spoken: String) -> VoltWidgetSnapshot.Charging {
+    static func chargingPart(_ d: ChargingDisplay, preferred: Int, spoken: String, spokenStale: String? = nil) -> VoltWidgetSnapshot.Charging {
         let time = d.readings.isEmpty ? nil : d.readings[min(d.shownIndex(preferred: preferred), d.readings.count - 1)]
         let words = [d.pillRungs.first, time.map { ($0.labels.first ?? "") + " " + $0.value }, time?.tag].compactMap { $0 }
         return VoltWidgetSnapshot.Charging(pill: d.pillRungs, pillKind: d.pill.rawValue, level: d.level, limit: d.limit,
                                            timeLabel: time?.labels ?? [], timeValue: time.map { $0.valueRungs.isEmpty ? [$0.value] : $0.valueRungs } ?? [],
                                            timeMuted: time?.muted ?? false, timeTag: time?.tag,
-                                           spoken: (words + [spoken]).filter { !$0.isEmpty }.joined(separator: ", "))
+                                           spoken: (words + [spoken]).filter { !$0.isEmpty }.joined(separator: ", "),
+                                           spokenStale: spokenStale.map { (words + [$0]).filter { !$0.isEmpty }.joined(separator: ", ") })
     }
 
     /// The lock bar's state as last known: Locked, Unlocked, or the dash (never guessed; SettingTileWords.lock).

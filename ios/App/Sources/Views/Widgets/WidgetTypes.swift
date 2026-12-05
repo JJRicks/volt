@@ -399,10 +399,13 @@ struct MetricWidget: View {
     var rungs: [String] = []
     /// WidgetReadings.spoken: the card's sentence.
     let spoken: String
+    /// The caption's tooltip: the reading's full name (readingCaption: DashboardCaption.setLabels).
+    var tooltip: String? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             WidgetValueText(value: value, size: 34, minimum: 14, lines: 2)
             WidgetLabel(rungs: rungs.isEmpty ? [label] : rungs, glyph: nil, lines: 2)
+                .widgetTooltip(optional: tooltip)
         }
         .frame(maxHeight: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
@@ -425,6 +428,8 @@ struct GaugeWidget: View {
     var rungs: [String] = []
     /// WidgetReadings.spoken: the card's sentence.
     let spoken: String
+    /// The caption's tooltip: the reading's full name (readingCaption).
+    var tooltip: String? = nil
 
     var body: some View {
         let fraction = GaugeWidget.fraction(value.has ? value.metric : nil, minimum: widget.minimum, maximum: widget.maximum)
@@ -439,6 +444,7 @@ struct GaugeWidget: View {
             .frame(maxWidth: 140, maxHeight: 140)
             .padding(6)
             WidgetLabel(rungs: rungs.isEmpty ? [label] : rungs, glyph: nil, alignment: .center, lines: 2)
+                .widgetTooltip(optional: tooltip)
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .ignore)

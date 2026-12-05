@@ -165,7 +165,10 @@ final class RidingModel: ObservableObject {
         // setting's write the tap waits for it; a real refusal behind it is given at once (MainActivity.pumpLockQueue).
         let gate = lockGate(s)
         if gate.gate == .refuse && gate.otherWrite && lockQueue.reject(gate.why) == .revert { lockNote = lockQueue.takeFailure(); return }
-        switch lockQueue.step(now: now, ready: ready, confirmed: lockConfirmed(), lockPending: bar.pending, gate: gate.gate) {
+        // Behind range following's write (iPhone only, #878 r1): the tap waits for that write's end, its change timeout at
+        // the latest, on this clock.
+        let holdUntil = s?.automaticWriteEndsMs.map { $0 - c.nowMs + now }
+        switch lockQueue.step(now: now, ready: ready, confirmed: lockConfirmed(), lockPending: bar.pending, gate: gate.gate, holdUntil: holdUntil) {
         case .send:
             let target = lockQueue.requestedTarget ?? false
             lockQueue.sending(true)

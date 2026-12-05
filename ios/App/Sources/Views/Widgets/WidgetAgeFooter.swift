@@ -47,12 +47,15 @@ enum WidgetAgeFooter {
     /// time isn't the header's own "last seen" (shown while the link isn't live).
     /// `charging`: the Battery card shows its charging strip, and no footer under it (Tile.refresh hides it with
     /// chargingData; #849 r1).
+    /// `zone` and `use24Hour`: the clock the "last seen" times are written in (the iPhone's, unless a test pins one).
     static func text(_ widget: DashboardConfig.Widget, reading: (String) -> HistoryReading?, headerSeen: Date?, charging: Bool = false,
-                     now: Date = Date()) -> (shown: String, spoken: String)? {
+                     now: Date = Date(), zone: TimeZone = .current,
+                     use24Hour: Bool = AppSettingsState.use24Hour) -> (shown: String, spoken: String)? {
         if charging && widget.type == "battery" { return nil }
         guard !newHome(widget.type), let oldest = oldestStale(keys(widget), reading) else { return nil }
-        let when = DashboardState.lastSeenText(Date(timeIntervalSince1970: Double(oldest) / 1000), now: now)
-        if let headerSeen, !when.isEmpty, DashboardState.lastSeenText(headerSeen, now: now) == when { return nil }
+        let when = DashboardState.lastSeenText(Date(timeIntervalSince1970: Double(oldest) / 1000), now: now, zone: zone, use24Hour: use24Hour)
+        if let headerSeen, !when.isEmpty,
+           DashboardState.lastSeenText(headerSeen, now: now, zone: zone, use24Hour: use24Hour) == when { return nil }
         let nowMs = Int64((now.timeIntervalSince1970 * 1000).rounded(.down))
         return (shortAge(oldest, nowMs: nowMs), when.isEmpty ? shortAge(oldest, nowMs: nowMs) : TextCatalog.string("dashboard_last_seen", when))
     }

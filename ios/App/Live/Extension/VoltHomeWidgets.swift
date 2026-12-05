@@ -209,7 +209,10 @@ struct VoltBatteryWidgetView: View {
                 if !moment.seen.isEmpty { VoltRungs(rungs: moment.seen, icon: "clock", font: .caption) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .combine)
+            // A kept level is said as last known, as the cell says it.
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel([s.name, moment.batteryFresh ? s.battery.spoken : s.battery.spokenStale, moment.seen.first ?? ""]
+                .filter { !$0.isEmpty }.joined(separator: ", "))
         } else {
             Image(systemName: "battery.0percent").font(.title3)
         }
@@ -450,7 +453,7 @@ struct VoltChargingWidgetView: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(c.spoken)
+        .accessibilityLabel(moment.batteryFresh ? c.spoken : (c.spokenStale ?? c.spoken))
     }
 
     /// The time row: its name (or the clock), the time, and its chip (Low current) as Home's time tile has it.
@@ -547,23 +550,34 @@ struct VoltLockWidgetView: View {
         let dark = scheme == .dark
         Group {
             if let s = moment.snapshot {
+                let current = moment.lockFresh
                 VStack(alignment: .leading, spacing: 6) {
                     VoltNameLine(name: s.name, dark: dark)
                     Spacer(minLength: 0)
-                    Image(systemName: symbol(s.lock.state))
-                        .font(.system(size: 30, weight: .semibold))
-                        .foregroundStyle(moment.lockFresh && s.lock.state != .unknown ? VoltWidgetPalette.accent(dark) : VoltWidgetPalette.muted(dark))
-                        .widgetAccentable()
-                        .accessibilityHidden(true)
-                    Text(s.lock.words)
-                        .font(VoltLiveStyle.saira(20, "Saira-SemiBold", relativeTo: .title3))
-                        .foregroundStyle(moment.lockFresh ? VoltWidgetPalette.text(dark) : VoltWidgetPalette.muted(dark))
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                    VoltSeenLine(moment: moment, dark: dark)
+                    // Not current: dimmed as well as muted, so it still shows in tinted and clear (one colour there).
+                    Group {
+                        Image(systemName: symbol(s.lock.state))
+                            .font(.system(size: 30, weight: .semibold))
+                            .foregroundStyle(current && s.lock.state != .unknown ? VoltWidgetPalette.accent(dark) : VoltWidgetPalette.muted(dark))
+                            .widgetAccentable()
+                            .accessibilityHidden(true)
+                        Text(s.lock.words)
+                            .font(VoltLiveStyle.saira(20, "Saira-SemiBold", relativeTo: .title3))
+                            .foregroundStyle(current ? VoltWidgetPalette.text(dark) : VoltWidgetPalette.muted(dark))
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .opacity(current || s.lock.state == .unknown ? 1 : 0.6)
+                    if !moment.lockSeen.isEmpty {
+                        VoltRungs(rungs: moment.lockSeen, icon: "clock", font: VoltLiveStyle.saira(12, "Saira-Regular", relativeTo: .caption))
+                            .foregroundStyle(VoltWidgetPalette.muted(dark))
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                .accessibilityElement(children: .combine)
+                // "Locked, last known" for a state that isn't current, then when it was seen.
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel([s.name, s.lock.words, current || s.lock.state == .unknown ? "" : (s.words.lastKnown ?? ""),
+                                     moment.lockSeen.first ?? ""].filter { !$0.isEmpty }.joined(separator: ", "))
             } else {
                 VoltEmptyWidget(symbol: "lock", dark: dark)
             }

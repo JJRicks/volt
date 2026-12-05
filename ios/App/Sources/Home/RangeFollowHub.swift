@@ -18,9 +18,12 @@
 // is ever written. The simulator's tries have their own key (RangeFollowPolicy.simulationKey), forgotten whenever a
 // simulation starts or ends, so neither side's try carries into the other.
 //
-// iPhone difference (IOS-ANDROID-DIFFERENCES.md): "Parked" is the session's motion report for the
+// iPhone differences (IOS-ANDROID-DIFFERENCES.md): "Parked" is the session's motion report for the
 // simulation too (Android's simulation always counts as parked), as the gate itself judges it: a simulated ride waits
-// until it stops, and isn't counted as a try meanwhile.
+// until it stops, and isn't counted as a try meanwhile. And (#878 r1) the rider's lock tap goes first: nothing is asked
+// for while one waits; a write queued behind a read in flight goes out only while the scooter is still parked and no
+// lock tap waits, else it is cancelled unsent and not counted as the try (Session.holdUnsent); and a tap behind a write
+// already out waits for that write's end (its 6.5 s change timeout at the latest; LockTapQueue's holdUntil).
 
 import Combine
 import Foundation
@@ -76,6 +79,8 @@ final class RangeFollowHub {
         let c = model.connection, s = c?.session
         // A running compatibility check or guided test holds every automatic write (MutationGate refuses them too).
         if selecting || s?.discovering == true || s.map({ testingSource?($0) ?? $0.testing }) == true { return }
+        // The rider's lock tap waiting to go out goes first (iPhone only, #878 r1).
+        if lockTapWaiting() { return }
         let simulating = c?.isSimulated == true
         let profile = model.activeScooter
         // ble.profile(): the scooter the link is bound to (the simulation stands in for the one Home shows).
@@ -110,6 +115,31 @@ final class RangeFollowHub {
         selecting = true
         defer { selecting = false }
         log.append(target)
-        _ = changeSource?(c, target) ?? c.change(Self.feature, to: target, origin: .automaticRangeFollow)
+        let request = changeSource?(c, target) ?? c.change(Self.feature, to: target, origin: .automaticRangeFollow)
+        // The parked look above is the request's; a frame queued behind a read in flight goes out later. It goes out only
+        // while the scooter is still parked and no lock tap waits; otherwise it is cancelled unsent, and as nothing
+        // reached the scooter the try doesn't count (#878 r1; iPhone only, Android sends it as queued).
+        // Which closed it is kept from the look that found it closed (the hold latches): moving reports MOVING; giving way
+        // to the rider's lock tap is a plain cancel, no refusal and no row message (#914 r1).
+        if case .sent = request, let s {
+            let why = HoldReason()
+            s.holdUnsent(Self.feature, condition: { [weak self, weak s] in
+                let parked = s?.stationary == true, tap = self?.lockTapWaiting() == true
+                if parked && !tap { return true }
+                // Real movement is always MOVING; a lock tap waiting while not moving (parked, or a motion report merely
+                // gone stale) is the plain cancel (#914 r2).
+                why.reason = s?.moving == true || !tap ? .moving : nil
+                return false
+            }, closed: { [weak self] in self?.policy.forgetUnsent(profile: attempts) }, reason: { why.reason })
+        }
+    }
+
+    /// Why a held write's condition closed: the scooter moved (MOVING), or nil for the rider's lock tap.
+    private final class HoldReason { var reason: CapabilityResolver.Reason? = .moving }
+
+    /// A lock tap waiting to go out, Home's or riding mode's (iPhone only, #878 r1): the rider's tap goes before range
+    /// following's write, which neither starts nor leaves the phone meanwhile.
+    func lockTapWaiting() -> Bool {
+        model?.connection?.homeLockQueue.waiting == true || RidingHost.shared.model?.lockQueue.waiting == true
     }
 }

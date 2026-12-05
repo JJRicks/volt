@@ -347,4 +347,140 @@ final class RangeFollowTests: XCTestCase {
         XCTAssertEqual(writes(s), [3], "the try over: followed, once")
         _ = c
     }
+
+    // MARK: #878 r1 F03, F04, F06 (iPhone only)
+
+    /// The range estimate's values sent so far (other writes, the rider's lock, left out).
+    private func rangeChanges(_ s: SimulationScene) -> [Int] {
+        s.scooter.changes.filter { $0.request.feature == Self.feature }.map {
+            XCTAssertEqual($0.request.origin, .automaticRangeFollow)
+            return $0.request.value
+        }
+    }
+
+    /// Eco read and fresh while a stand-in try holds following, then following let go at a moment a read is on its way
+    /// out (each frame taking 1 s): the Eco estimate is asked for and queued behind it, not yet sent.
+    private func queuedEcoWrite(_ c: ScooterConnection, _ s: SimulationScene) throws -> Int {
+        var holding = true
+        hub.testingSource = { _ in holding }
+        let ecoEstimate = try eco(c)
+        c.setSimulatedDriveMode(2)
+        run(3_000)
+        XCTAssertEqual(hub.log, [], "held meanwhile")
+        s.scooter.writeDelayMs = 1_000
+        let before = s.scooter.written.count
+        var waited: Int64 = 0
+        while s.scooter.written.count == before, waited < 5_000 { clock.advance(10); waited += 10 }
+        XCTAssertGreaterThan(s.scooter.written.count, before, "a read on its way out")
+        holding = false
+        hub.observe()
+        XCTAssertEqual(hub.log, [ecoEstimate], "asked for while parked")
+        XCTAssertEqual(rangeChanges(s), [], "queued behind the read, not sent")
+        XCTAssertNotNil(c.session?.pendingChange)
+        return ecoEstimate
+    }
+
+    /// F03: the parked look is the request's. A frame still queued when the scooter starts moving never goes out; as it
+    /// reached nothing, it doesn't count as the try, and once parked again following tries once more.
+    func testAQueuedWriteNeverGoesOutOnceMoving() throws {
+        let since = wallNow()
+        let (c, s) = try simulate(holding: 3)
+        let ecoEstimate = try queuedEcoWrite(c, s)
+        s.locked = false
+        s.scene = .riding
+        run(4_000)
+        XCTAssertEqual(rangeChanges(s), [], "moving before it went out: never sent")
+        XCTAssertNil(c.session?.pendingChange, "cancelled")
+        let ended = rangeEvents(since: since)
+        XCTAssertEqual(ended.map(\.outcome), [.REFUSED], "\(ended)")
+        XCTAssertEqual(ended.first?.reason, .moving, "moving: refused as moving")
+        XCTAssertEqual(hub.log, [ecoEstimate], "nothing asked for while moving")
+        s.scooter.writeDelayMs = 5
+        s.scene = .parked
+        run(8_000)
+        XCTAssertEqual(rangeChanges(s), [ecoEstimate], "parked again: tried again, sent once")
+        XCTAssertEqual(held(s), ecoEstimate)
+        XCTAssertEqual(hub.log, [ecoEstimate, ecoEstimate])
+    }
+
+    /// F04: the rider's lock tap goes first. A range write still queued when the tap comes is cancelled unsent; no new one
+    /// is asked for while the tap waits; the tap goes out at once; following catches up afterwards.
+    func testAWaitingLockTapGoesFirst() throws {
+        let since = wallNow()
+        let (c, s) = try simulate(holding: 3)
+        let ecoEstimate = try queuedEcoWrite(c, s)
+        let locking = c.controls.lock.state != .locked
+        c.homeLockTap(locking)
+        XCTAssertTrue(c.homeLockQueue.waiting, "behind the queued range write")
+        // The read ahead of it finishes: the range write gives way, unsent.
+        var waited: Int64 = 0
+        while c.session?.pendingChange?.request.feature == Self.feature, waited < 3_000 { clock.advance(10); waited += 10 }
+        drainMain()
+        XCTAssertEqual(rangeChanges(s), [], "cancelled unsent")
+        // #914 r1 F02: giving way is a plain cancel: not refused as moving in the log, and nothing on the Range row.
+        let ended = rangeEvents(since: since)
+        XCTAssertEqual(ended.map(\.outcome), [.CANCELLED], "\(ended)")
+        XCTAssertEqual(ended.map(\.origin), [.automaticRangeFollow])
+        XCTAssertNil(ended.first?.reason, "not MOVING: the scooter is parked")
+        let row = try XCTUnwrap(c.controls.sections.flatMap(\.rows).first { $0.key == Self.feature }, "the Range row")
+        XCTAssertNil(row.dropped, "no \"stop first\" words while parked")
+        XCTAssertNil(row.chip, "no Not confirmed pill for a write that never went out")
+        s.scooter.writeDelayMs = 5
+        run(3_000)
+        XCTAssertEqual(s.scooter.changes.first?.request.feature, "lock", "the rider's tap went first: \(s.scooter.changes.map(\.request.feature))")
+        XCTAssertEqual(s.scooter.changes.first?.request.origin, .user)
+        XCTAssertNil(c.homeLockNote)
+        XCTAssertFalse(c.homeLockQueue.waiting)
+        run(5_000)
+        XCTAssertEqual(rangeChanges(s), [ecoEstimate], "then following, once")
+        XCTAssertEqual(held(s), ecoEstimate)
+    }
+
+    /// F04: a tap behind range following's write that the scooter applies late (after the tap's 5 s hold, inside the
+    /// write's 6.5 s change timeout) still goes out once that write is confirmed, instead of going back as not ready.
+    func testALockTapWaitsOutRangeFollowingsSlowWrite() throws {
+        let (c, s) = try simulate(holding: 3)
+        let ecoEstimate = try eco(c)
+        s.scooter.appliesChanges = false // acknowledged, not applied: the readback keeps the old value for now
+        c.setSimulatedDriveMode(2)
+        var waited: Int64 = 0
+        while rangeChanges(s).isEmpty, waited < 6_000 { run(100, step: 100); waited += 100 }
+        XCTAssertEqual(rangeChanges(s), [ecoEstimate])
+        let sent = clock.nowMs
+        XCTAssertEqual(c.session?.automaticWriteEndsMs, sent + Session.changeTimeoutMs, "range following's write is out")
+        run(200, step: 100)
+        let locking = c.controls.lock.state != .locked
+        c.homeLockTap(locking)
+        let tapped = clock.nowMs
+        while clock.nowMs < sent + 5_300 { run(100, step: 100) }
+        XCTAssertTrue(c.homeLockQueue.waiting, "past the 5 s hold, still waiting behind range following's write")
+        XCTAssertNil(c.homeLockNote)
+        setHeld(s, ecoEstimate) // the scooter applies it late
+        var lockAt: Int64?
+        while lockAt == nil, clock.nowMs < sent + 7_000 {
+            run(100, step: 100)
+            if s.scooter.changes.contains(where: { $0.request.feature == "lock" }) { lockAt = clock.nowMs }
+        }
+        let at = try XCTUnwrap(lockAt, "the tap went once the write was confirmed (note: \(String(describing: c.homeLockNote)))")
+        XCTAssertGreaterThan(at, tapped + LockTapQueue.holdMs, "after the tap's own hold")
+        XCTAssertEqual(c.phase, .ready, "confirmed inside the change timeout: the link stayed up")
+        XCTAssertNil(c.homeLockNote)
+    }
+
+    /// F06: a UT5 MAX picked from Developer options › Simulated model (after another model; picking the default first is
+    /// no change) offers the E/D/S estimates, as the UT5 MAX simulator does, so following works on it too.
+    func testAUt5MaxPickedFromTheModelListFollows() throws {
+        let ut5 = try XCTUnwrap(SimulatorModels.entries.first { $0.pid.isEmpty })
+        let other = try XCTUnwrap(SimulatorModels.entries.first { !$0.pid.isEmpty })
+        model.chooseSimulatedModel(other)
+        model.chooseSimulatedModel(ut5)
+        let c = model.startSimulation()
+        let s = try scene(c)
+        XCTAssertEqual(s.model, ut5, "the picked entry, not the plain simulator")
+        run(4_000)
+        XCTAssertEqual(c.phase, .ready)
+        XCTAssertEqual(c.session?.decision(Self.feature).values.sorted(), [2, 3, 4])
+        XCTAssertEqual(s.driveMode, 3)
+        XCTAssertEqual(writes(s), [3], "Sport: the Sport estimate, once")
+    }
 }
