@@ -89,14 +89,71 @@ public enum CommandEvidence {
         var out: [String] = []
         for (key, token) in results {
             if key == "clock_sync" { out.append(TextCatalog.string("more_lab_evidence_clock", display(token))); continue }
-            guard let feature = ScooterCommands.feature(key) else { continue }
-            let name = ControlsText.featureLabels[key] ?? feature.label
+            guard let name = name(key) else { continue }
             out.append(TextCatalog.string("more_lab_evidence_line", name, display(token)))
         }
         return out
     }
 
+    /// A control's name in the current language (Android's feature.label(), a Msg resolved when shown): the catalogue's
+    /// label is made once, so a light zone's pattern and colours (ScooterCommands.lights) are named again here from the
+    /// zone's own name. nil: a key the catalogue doesn't know.
+    static func name(_ key: String) -> String? {
+        guard let feature = ScooterCommands.feature(key) else { return nil }
+        if let name = ControlsText.featureLabels[key] { return name }
+        for zone in ["line", "star"] where key.hasPrefix(zone + "_") {
+            guard let lights = ControlsText.featureLabels[zone + "_lights"] else { break }
+            switch key.dropFirst(zone.count + 1) {
+            case "light": return lights
+            case "pattern": return ControlsText.lightPattern(lights)
+            case "color": return ControlsText.lightColor(lights)
+            case "boost_color": return ControlsText.lightBoostColor(lights)
+            default: break
+            }
+        }
+        return feature.label
+    }
+
     /// The dialog's Activity: the last 35 event lines, oldest first, as one block.
     public static let activityLines = 35
     public static func activity(_ events: [String]) -> [String] { Array(events.suffix(activityLines)) }
+}
+
+/// BleController's events and commandResults, kept for the app's life rather than one connection's (AppModel holds the
+/// one record and gives it to each connection): a fresh connect (Find it nearby, setup or key flows, a restore, a
+/// reconnect) keeps both. The events are one process-wide list (the last 180); the results are cleared only when a
+/// connection to another scooter starts (loadResults) or simulation starts or stops (setSimulation).
+public final class ConnectionActivityRecord {
+    public private(set) var events = DiagnosticsEventLog()
+    /// BleController.resultsProfileId: the scooter the results are about.
+    public private(set) var resultsProfile: String?
+    private var keys: [String] = []
+    private var tokens: [String: String] = [:]
+
+    public init() {}
+
+    /// BleController.event: one line, "HH:mm:ss  text".
+    public func event(_ text: String, wallMs: Int64, zone: TimeZone = .current) { events.add(text, wallMs: wallMs, zone: zone) }
+
+    /// commandResults: each control's latest token, in the order each control first had one.
+    public var results: [(key: String, token: String)] { keys.compactMap { k in tokens[k].map { (k, $0) } } }
+
+    /// BleController.result: a control's latest token (a re-put keeps the control's place).
+    public func result(_ key: String, _ token: String) {
+        if tokens[key] == nil { keys.append(key) }
+        tokens[key] = token
+    }
+
+    /// BleController.loadResults: a connection to the same scooter keeps its results; another scooter starts clean.
+    public func loadResults(_ profileId: String?) {
+        if let profileId, profileId == resultsProfile { return }
+        clearResults()
+        resultsProfile = profileId
+    }
+
+    /// setSimulation's commandResults.clear(): simulation starting or stopping (the scooter they're about is kept).
+    public func clearResults() {
+        keys = []
+        tokens = [:]
+    }
 }

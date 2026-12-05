@@ -147,4 +147,25 @@ final class RideAutoExportParityTests: XCTestCase {
         }
         XCTAssertEqual(count, 11)
     }
+
+    /// The auto-save folder's bookmark is this phone's own (Android: "Never backed up"): no backup category and no
+    /// unassigned entry carries it, and a restore keeps this phone's value, whatever a backup holds.
+    func testTheFolderIsNeverBackedUpAndARestoreKeepsThisPhones() {
+        func prefs(_ folder: String) -> BackupPrefs {
+            var all = BackupPrefs()
+            for name in BackupPreferences.namespaces { all.put(name, OrderedMap()) }
+            var app = OrderedMap<BackupValue>()
+            app.put(RideAutoExport.folder, .string(folder))
+            app.put(RideAutoExport.on, .boolean(true))
+            all.put("app_settings", app)
+            return all
+        }
+        let mine = prefs("bWluZQ=="), theirs = prefs("dGhlaXJz")
+        for category in PrefCategory.allCases {
+            XCTAssertNil(BackupArchive.subset(mine, category.rawValue)["app_settings"]?[RideAutoExport.folder], category.rawValue)
+        }
+        XCTAssertNil(BackupArchive.unassigned(mine)["app_settings"]?[RideAutoExport.folder])
+        XCTAssertEqual(BackupArchive.subset(mine, "preferences")["app_settings"]?[RideAutoExport.on], .boolean(true), "the switch is backed up")
+        XCTAssertEqual(BackupArchive.replacement(mine, theirs)["app_settings"]?[RideAutoExport.folder], BackupValue.string("bWluZQ=="))
+    }
 }

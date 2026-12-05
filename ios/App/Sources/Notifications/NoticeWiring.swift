@@ -96,6 +96,8 @@ extension AppModel {
                 maintenanceNotices?.plan()
             },
         ]
+        // Ride auto-save after the observers: its front-of-screen retry joins them, so stopForBackup removes it too.
+        wireAutoSave(notices)
 
         // The daily check's background refresh: registered before launch ends (iOS requires it), iOS's center only.
         if notices.center is SystemNoticeCenter {
