@@ -65,6 +65,7 @@ struct ControlRowView: View {
     let row: ControlPanel.Row
     @ObservedObject var connection: ScooterConnection
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var router: Router
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.voltBareRows) private var bare
     @State private var asking: ControlAsk?
@@ -144,7 +145,10 @@ struct ControlRowView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .accessibilityElement(children: row.kind == .experimental ? .combine : .contain)
+        .accessibilityElement(children: row.kind == .experimental ? .ignore : .contain)
+        // MainActivity.labEntry: "Cruise control, experimental. Opens its test in Experimental controls."
+        .accessibilityLabel(row.kind == .experimental ? TextCatalog.string("hub_experimental_row_description", row.rowName) : "")
+        .accessibilityAddTraits(row.kind == .experimental ? .isButton : [])
     }
 
     /// ControlsScreen.emphasizeLimit: on Battery & charging (no icon tiles) the charge limit's value is semibold, in the
@@ -179,7 +183,7 @@ struct ControlRowView: View {
     @ViewBuilder private var control: some View {
         switch row.kind {
         case .experimental:
-            EmptyView()
+            VoltLineIcon(key: "chevron", size: 15).foregroundStyle(VoltPalette.muted).accessibilityHidden(true)
         case .toggle:
             if row.waiting {
                 ProgressView().controlSize(.small).tint(VoltPalette.accent).frame(width: 20, height: 20)
@@ -237,6 +241,8 @@ struct ControlRowView: View {
     /// The row's line (Android's row.line click): a parked or switched-off row says why; a switch flips; a choice or a
     /// number opens its sheet.
     private func lineTapped() {
+        // An Experimental entry opens its control's try (MainActivity.labEntry's chevron).
+        if row.kind == .experimental { ExperimentalRoute.open(row.key, router); return }
         if let why = refusal() { model.rides.notify(why); return }
         guard row.enabled else { return }
         switch row.kind {

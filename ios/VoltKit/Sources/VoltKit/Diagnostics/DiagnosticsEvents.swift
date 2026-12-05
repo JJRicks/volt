@@ -24,31 +24,33 @@ public extension CommandLog {
     /// release: how a release ended (Session.releaseEnd), which ChangeOutcome.release doesn't carry.
     static func command(for outcome: ChangeOutcome, wallMs: Int64, origin: MutationGate.Origin = .user,
                         release: ReleaseEnd? = nil) -> Command? {
+        // BleController.commandKind: a guided write is a TRY or a RESTORE, anything else a SET.
+        let kind: Kind = origin == .guidedTest ? .TRY : origin == .guidedRestore ? .RESTORE : .SET
         switch outcome {
         case .confirmed(let feature, let value):
             let v = loggable(feature, value)
-            return Command(wallMs: wallMs, kind: .SET, origin: origin, key: feature, value: v, outcome: .READBACK_SAME, code: -1, reason: nil,
+            return Command(wallMs: wallMs, kind: kind, origin: origin, key: feature, value: v, outcome: .READBACK_SAME, code: -1, reason: nil,
                            read: v, elapsedMs: -1)
         case .clockAccepted:
-            return Command(wallMs: wallMs, kind: .SET, origin: origin, key: "clock_sync", value: nil, outcome: .ACK, code: -1, reason: nil,
+            return Command(wallMs: wallMs, kind: kind, origin: origin, key: "clock_sync", value: nil, outcome: .ACK, code: -1, reason: nil,
                            read: nil, elapsedMs: -1)
         case .rejected(let feature, let status):
-            return Command(wallMs: wallMs, kind: .SET, origin: origin, key: feature, value: nil, outcome: .REJECTED, code: max(0, min(255, status)),
+            return Command(wallMs: wallMs, kind: kind, origin: origin, key: feature, value: nil, outcome: .REJECTED, code: max(0, min(255, status)),
                            reason: nil, read: nil, elapsedMs: -1)
         case .acceptedUnreadable(let feature):
-            return Command(wallMs: wallMs, kind: .SET, origin: origin, key: feature, value: nil, outcome: .UNCONFIRMED, code: -1, reason: nil,
+            return Command(wallMs: wallMs, kind: kind, origin: origin, key: feature, value: nil, outcome: .UNCONFIRMED, code: -1, reason: nil,
                            read: nil, elapsedMs: -1)
         case .notConfirmed(let feature, let lastRead, let logged):
             // The value it last read back goes with "read back another value" only.
             let read = logged == .READBACK_OTHER ? lastRead.flatMap { loggable(feature, $0) } : nil
-            return Command(wallMs: wallMs, kind: .SET, origin: origin, key: feature, value: nil, outcome: logged,
+            return Command(wallMs: wallMs, kind: kind, origin: origin, key: feature, value: nil, outcome: logged,
                            code: -1, reason: nil, read: read, elapsedMs: -1)
         case .cancelled(let feature, let reason):
             if let reason, reason != .none {
-                return Command(wallMs: wallMs, kind: .SET, origin: origin, key: feature, value: nil, outcome: .REFUSED, code: -1, reason: reason,
+                return Command(wallMs: wallMs, kind: kind, origin: origin, key: feature, value: nil, outcome: .REFUSED, code: -1, reason: reason,
                                read: nil, elapsedMs: -1)
             }
-            return Command(wallMs: wallMs, kind: .SET, origin: origin, key: feature, value: nil, outcome: .CANCELLED, code: -1, reason: nil,
+            return Command(wallMs: wallMs, kind: kind, origin: origin, key: feature, value: nil, outcome: .CANCELLED, code: -1, reason: nil,
                            read: nil, elapsedMs: -1)
         // Releasing the scooter: by OwnerRelease.KEY and how it ended only, never a value or a frame (CommandLog.control,
         // valued). How it ended is the session's (release), as BleController.logMutation logs the pending release.

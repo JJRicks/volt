@@ -223,7 +223,11 @@ enum CleanHomeQuickLogic {
         if entry.featureKey == "range_algorithm", let rangeSource { rangeSource(); return }
         if let feature = entry.feature {
             let r = row(connection, feature.key)
-            if let page = HubRoutes.forFeature(feature, lab: r?.kind == .experimental) { open(page); return }
+            if let page = HubRoutes.forFeature(feature, lab: r?.kind == .experimental) {
+                // A Lab try opens with its sheet (HubNav.Args.inspect).
+                if page == HubPages.serviceExperimental { MainActor.assumeIsolated { SearchLanding.shared.askInspect(feature.key) } }
+                open(page); return
+            }
             if feature.key == "lock" {
                 let bar = connection.controls.lock
                 // A refusal says why (another change in flight, moving), as a control tile's does (ControlsView.pick:

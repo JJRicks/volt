@@ -116,6 +116,56 @@ final class ExperimentalTriesAppTests: XCTestCase {
         XCTAssertEqual(s.tryDecision("start_speed").current, 3)
     }
 
+    /// A ride the library's open recovers (no start, so no onRecordingChanged) refuses a try at once: the recording
+    /// flag follows every recording that starts or ends, by any path.
+    func testARecoveredRideRefusesATryAtOnce() throws {
+        let rides = folder.appendingPathComponent("rides")
+        try Data([0]).write(to: rides) // the first open fails, so the recovery lands after the session is made
+        let (c, s, _) = connect()
+        let deadline = Date().addingTimeInterval(60)
+        while (!model.rides.storageFailed || model.rides.openingLibrary) && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertFalse(s.recording)
+        // The folder comes back holding a ride that was recording when Volt last went away.
+        try FileManager.default.removeItem(at: rides)
+        do {
+            let library = try RideLibrary(directory: rides, heldDirectory: folder.appendingPathComponent("rides-held"))
+            _ = try library.start(scooterId: scooter.id.uuidString, label: "Ride", wallMs: Int64(Date().timeIntervalSince1970 * 1000), monoMs: 1_000)
+        }
+        model.rides.open()
+        while !model.rides.storageReady && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertTrue(model.rides.recording, "the unfinished ride is recovered and resumed")
+        XCTAssertTrue(s.recording, "the flag follows the recovery at once")
+        let written = changes
+        XCTAssertEqual(s.tryDecision("start_speed").reason, .recording)
+        XCTAssertFalse(c.panel.tryValue("start_speed", to: 1, wallMs: 1_000_000))
+        clock.advance(1_000)
+        XCTAssertEqual(changes, written)
+        model.rides.stop()
+        while model.rides.recording && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertFalse(s.recording, "and follows its end")
+    }
+
+    /// Clear try results while simulating clears nothing: the simulation journals no tries and is no saved scooter, so
+    /// the saved scooter's finished tries (and their Set back) survive (#887 r1 F07). Back on the scooter, they clear.
+    func testClearingWhileSimulatingKeepsTheSavedScootersTries() throws {
+        let (c, s, _) = connect()
+        XCTAssertTrue(c.panel.tryValue("start_speed", to: 1, wallMs: 1_000_000))
+        clock.advance(1_000)
+        s.testEffect(true)
+        s.closeTest()
+        let profile = scooter.id.uuidString
+        XCTAssertEqual(model.testJournal.latestTry(profile, "start_speed")?.resolution, "kept")
+        let sim = model.startSimulation()
+        clock.advance(4_000)
+        XCTAssertTrue(sim.isSimulated)
+        XCTAssertEqual(model.clearTries(), 0)
+        XCTAssertNotNil(model.testJournal.latestTry(profile, "start_speed"), "the saved scooter's try survives")
+        model.exitSimulation()
+        flushMain()
+        XCTAssertEqual(model.clearTries(), 1, "the saved scooter's own Clear")
+        XCTAssertNil(model.testJournal.latestTry(profile, "start_speed"))
+    }
+
     /// A session opened while something records starts with the flag set.
     func testANewSessionStartsWithTheRecordingFlag() {
         model.workReasonsSource = { WorkReasons(chargeRecording: true) }
