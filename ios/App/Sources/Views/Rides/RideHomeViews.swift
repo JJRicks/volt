@@ -201,7 +201,7 @@ private struct OverlayContent: View {
                     .accessibilityIdentifier("ride-message")
                     // Each message is its own view, so one replacing another while it shows (a control's failure over a
                     // ride refusal) appears, and is announced, too (#844 r1 F03).
-                    .onAppear { RideMessageVoice.post(message.text) }
+                    .onAppear { RideMessageVoice.announce(message, from: rides) }
                     .id(message.serial)
             }
             // An offer made out of sight waits (ten minutes) for Volt to come back; its ~8 s start then.
@@ -219,9 +219,19 @@ private struct OverlayContent: View {
     }
 }
 
-/// How a ride message is announced to VoiceOver (tests listen in).
+/// How a ride message is announced to VoiceOver (tests listen in): once, however many overlays draw it (the app's and a
+/// sheet's; #852 r1).
+@MainActor
 enum RideMessageVoice {
-    @MainActor static var post: (String) -> Void = { UIAccessibility.post(notification: .announcement, argument: $0) }
+    static var post: (String) -> Void = { UIAccessibility.post(notification: .announcement, argument: $0) }
+    private static var last: (rides: ObjectIdentifier, serial: Int)?
+
+    static func announce(_ message: RideController.Message, from rides: RideController) {
+        let key = (rides: ObjectIdentifier(rides), serial: message.serial)
+        if let last, last.rides == key.rides && last.serial == key.serial { return }
+        last = key
+        post(message.text)
+    }
 }
 
 /// ShortRideUndoBar's sizes (dp): at most 560 wide, 12 from the window's edges, 16 of travel in and out.
