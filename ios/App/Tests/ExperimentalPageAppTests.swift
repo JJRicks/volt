@@ -72,7 +72,7 @@ final class ExperimentalPageAppTests: XCTestCase {
         clock.advance(1_000)
         XCTAssertEqual(s.tryDecision("acceleration").current, other)
         XCTAssertEqual(c.panel.setBackValue("acceleration"), before)
-        let page = ExperimentalPage.page(experimentalInputs(c, units: "km"))
+        let page = ExperimentalPage.page(experimentalInputs(c, model: model, units: "km"))
         XCTAssertEqual(page.tryRows.first { $0.key == "acceleration" }?.action, .setBack)
         XCTAssertTrue(c.setBack("acceleration"))
         clock.advance(1_000)
@@ -106,7 +106,7 @@ final class ExperimentalPageAppTests: XCTestCase {
             XCTAssertTrue(rows.contains { $0.key == key && $0.kind == .experimental }, key)
         }
         XCTAssertFalse(rows.contains { $0.key == "maximum_speed" && $0.kind == .experimental })
-        let page = ExperimentalPage.page(experimentalInputs(c, units: "mi"))
+        let page = ExperimentalPage.page(experimentalInputs(c, model: model, units: "mi"))
         XCTAssertTrue(page.tryRows.contains { $0.key == "drive_speed_limit" })
         XCTAssertFalse(page.tryRows.contains { $0.key == "maximum_speed" })
         c.close()

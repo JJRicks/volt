@@ -144,6 +144,11 @@ extension AppModel {
         if homeConnection?.isSimulated == true {
             return DeviceDescriptor.of(serial: nil, advertisedPid: SimulationScene.advertisedPid, advertisedWallMs: 1)
         }
+        return activeScooterDescriptor
+    }
+
+    /// The saved active scooter's model as its profile records it (BleController.descriptor offline), or nil with none.
+    var activeScooterDescriptor: DeviceDescriptor? {
         guard let saved = activeScooter else { return nil }
         let pid = saved.advertisedPid
         return DeviceDescriptor.of(serial: saved.serial, advertisedPid: pid, advertisedWallMs: pid.isEmpty ? 0 : 1)

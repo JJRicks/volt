@@ -64,6 +64,13 @@ extension AppModel {
         return pid
     }
 
+    /// BleController.markReported: the journal entries a sent (or saved) report included keep their results but may now
+    /// be pruned; an entry changed since the report was built stays unreported. A failure leaves them unreported.
+    func markReported(_ report: CompatibilityReport?) {
+        guard let report, !report.included.isEmpty else { return }
+        try? testJournal.markReported(report.included, wallMs: Int64(Date().timeIntervalSince1970 * 1000))
+    }
+
     /// The owner's answer to the offer for this Model ID: "never", "sent" or ReportInvite.later(now).
     func answerReportInvite(_ pid: String, _ answer: String) {
         guard !pid.isEmpty else { return }
@@ -77,6 +84,8 @@ extension AppModel {
         let pid = flow.model
         var draft = ReportDraft(subject: ReportInvite.subject(pid), body: ReportInvite.body(report, model: choice, modelId: pid),
                                 file: diagnosticsFile(report: report)) { [weak self] in
+            // Its tries now travel with a report the owner is sending (MainActivity's onSent: markReported).
+            self?.markReported(report)
             self?.answerReportInvite(pid, "sent")
             self?.rides.notify(TextCatalog.string("main_report_thanks_report"))
         }

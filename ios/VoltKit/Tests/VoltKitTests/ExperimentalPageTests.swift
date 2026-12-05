@@ -104,8 +104,32 @@ final class ExperimentalPageTests: XCTestCase {
         XCTAssertTrue(page.connect)
         XCTAssertNil(page.notice)
         XCTAssertTrue(page.tryRows.isEmpty)
+        // With no saved scooter there is no model to name: no Help verify, main's Connect state (#908 r1 F03). The shared
+        // layer would list display units (ModelRegistry.verifiable(nil)), which no owner's model is known to need.
+        XCTAssertEqual(ModelRegistry.verifiable(nil), ["display_units"])
+        XCTAssertTrue(page.verifyRows.isEmpty)
         XCTAssertEqual(page.title, TextCatalog.string("more_lab_nothing"))
         XCTAssertEqual(page.intro, TextCatalog.string("more_lab_empty_connect"))
+    }
+
+    /// #908 r1 F03: disconnected, the saved scooter's model decides the page (BleController.descriptor offline is the
+    /// profile's, java:535-544): a saved UT5 MAX lists its own tries and, display units being verified there, no Help
+    /// verify; nothing is usable until it connects.
+    func testDisconnectedTheSavedScootersModelDecidesThePage() throws {
+        let ut5 = DeviceDescriptor.of(serial: "N2538000EU0000001", advertisedPid: "25382", advertisedWallMs: 1)
+        let offline = ExperimentalPage.Inputs.Offline(descriptor: ut5, journal: nil, profileId: nil)
+        let page = ExperimentalPage.page(ExperimentalPage.Inputs(session: nil, panel: ControlPanel(), units: "km", offline: offline))
+        XCTAssertTrue(page.connect)
+        XCTAssertNil(page.notice)
+        XCTAssertFalse(ModelRegistry.verifiable(ut5).contains("display_units"))
+        XCTAssertFalse(page.verifyRows.contains { $0.key == "display_units" })
+        XCTAssertEqual(page.tryRows.map(\.key), ModelRegistry.experimental(ut5).filter {
+            CapabilityResolver.decidePhoneTry($0, ut5, nil, nil).experimental
+        })
+        XCTAssertFalse(page.tryRows.isEmpty)
+        XCTAssertFalse(page.tryRows.contains { $0.actionEnabled })
+        XCTAssertEqual(page.title, TextCatalog.string("more_lab_untested"))
+        XCTAssertEqual(page.intro, TextCatalog.string("more_lab_intro_untested", ExperimentalPage.modelWords(ut5)))
     }
 
     func testAKeptTryShowsItsResultAndSetBack() throws {
