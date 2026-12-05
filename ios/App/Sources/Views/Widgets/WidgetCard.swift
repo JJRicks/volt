@@ -42,9 +42,12 @@ struct WidgetCard: View {
                     .scrollBounceBehavior(.basedOnSize)
                     // Android keeps a card's scrollbar shown; the iPhone flashes it so more below is seen.
                     .scrollIndicatorsFlash(onAppear: true)
-                // The stale-age footer (Tile's footer) at the card's foot, under its scrolling body.
-                if let age = WidgetCard.age(widget, connection, state) {
-                    WidgetAgeFooterLine(shown: age.shown, spoken: age.spoken)
+                // The stale-age footer (Tile's footer) at the card's foot, under its scrolling body. It ages on its own
+                // while Home sits idle, once a minute (the short ages change no faster; #849 r1).
+                TimelineView(.everyMinute) { tick in
+                    if let age = WidgetCard.age(widget, connection, state, now: WidgetCard.footerNow(tick.date)) {
+                        WidgetAgeFooterLine(shown: age.shown, spoken: age.spoken)
+                    }
                 }
             }
             .padding(.horizontal, tight ? 8 : 14)
@@ -55,10 +58,22 @@ struct WidgetCard: View {
         }
     }
 
-    /// The footer for this card now (WidgetAgeFooter), against the header's "last seen" while the link isn't live.
-    static func age(_ widget: DashboardConfig.Widget, _ connection: ScooterConnection, _ state: DashboardState) -> (shown: String, spoken: String)? {
+    /// The time the footer is aged to: the minute tick only says when to look again. Its date is the minute's start, up
+    /// to 59 s behind, which would show "4 h" for a reading five hours old, so the clock's own time when later.
+    static func footerNow(_ tick: Date, clock: Date = Date()) -> Date { max(tick, clock) }
+
+    /// The footer for this card at `now` (WidgetAgeFooter), against the header's "last seen" only while the header shows
+    /// it: not live and not connecting (Android's headerSeenMs is 0 while connecting; #849 r1). A range on Volt's learned
+    /// estimate is dated by the battery reading it follows (#849 r1).
+    static func age(_ widget: DashboardConfig.Widget, _ connection: ScooterConnection, _ state: DashboardState, now: Date = Date())
+        -> (shown: String, spoken: String)? {
         let readings = DataReadings(connection)
-        return WidgetAgeFooter.text(widget, reading: { readings[$0] }, headerSeen: state.live ? nil : state.lastSeen)
+        let learned = connection.rangeLearned
+        let reading: (String) -> HistoryReading? = { key in
+            learned && key == "remaining_range_km" ? readings["battery_percent"] : readings[key]
+        }
+        return WidgetAgeFooter.text(widget, reading: reading, headerSeen: state.live || state.busy ? nil : state.lastSeen,
+                                    charging: state.charging != nil, now: now)
     }
 
     @State private var viewport: CGFloat = 0
