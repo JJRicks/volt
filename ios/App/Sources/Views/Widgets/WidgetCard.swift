@@ -531,7 +531,8 @@ struct WordWrapLayout: Layout {
 /// as Android's does (#900 r1). Only where a single word is wider than the card (a long word at the largest text sizes
 /// on a half-width card, where Android would cut the word) does it fall to the card type's icon (DashboardScreen
 /// .widgetIcon) at the text size, the title kept for VoiceOver and as the icon's long-press tooltip. A heading with an
-/// icon of its own (a note's, a single reading's) keeps its title instead, cut at the end: it is never left empty.
+/// icon of its own (a note's, a single reading's) keeps its title instead, on one line cut at the end: never empty, and
+/// never a line broken inside a word.
 struct WidgetCardTitle: View {
     let text: String
     /// The type's icon, or nil where the heading has its own.
@@ -544,7 +545,8 @@ struct WidgetCardTitle: View {
             if let icon {
                 WidgetGlyph(key: icon, size: 15 * WidgetsGrid.textScale(typeSize)).widgetTooltip(text)
             } else {
-                Text(text).lineLimit(2)
+                // One line ending in "…": never a line broken inside a word ("Weekl / y ch…").
+                Text(text).lineLimit(1)
             }
         }
         .font(VoltTypeSpec(.medium, 13, .subheadline).font)
