@@ -3,6 +3,7 @@
 // views either goes through it, reads Reduce Motion where it runs, or is listed below with what keeps it still.
 import SwiftUI
 import XCTest
+import VoltKit
 @testable import Volt
 
 final class ReduceMotionTests: XCTestCase {
@@ -32,9 +33,11 @@ final class ReduceMotionTests: XCTestCase {
         ("Battery/ChargeHistoryViews.swift", "withAnimation(.easeInOut(duration: 0.45)) { flashing = false }",
          "after `guard !reduceMotion`"),
         ("Widgets/WidgetsGrid.swift", ".animation(motion, value: editor.revision)", "motion is nil with Reduce Motion"),
+        ("LockBar.swift", "@GestureState(resetTransaction: Transaction(animation: .timingCurve(0.2, 0, 0, 1, duration: 0.18)))",
+         "the bar's .transaction drops the animation with Reduce Motion (#883 r1 F02)"),
     ]
 
-    /// Every withAnimation and .animation(_:value:) in the views reads Reduce Motion: on its own line (reduceMotion,
+    /// Every withAnimation, .animation(_:value:) and Transaction(animation:) in the views reads Reduce Motion: on its own line (reduceMotion,
     /// VoltMotion, voltAnimation) or by a check listed in gatedElsewhere. A new animation that moves things has to
     /// choose, so no gap creeps back (TimelineView(.animation) schedules are paused by their own flags).
     func testEveryAnimationInTheViewsReadsReduceMotion() throws {
@@ -49,7 +52,7 @@ final class ReduceMotionTests: XCTestCase {
             guard let relative = file.path.components(separatedBy: "/Sources/Views/").last else { continue }
             let lines = try String(contentsOf: file, encoding: .utf8).components(separatedBy: "\n")
             for (n, line) in lines.enumerated() {
-                guard line.contains("withAnimation") || line.contains(".animation(") else { continue }
+                guard line.contains("withAnimation") || line.contains(".animation(") || line.contains("Transaction(animation:") else { continue }
                 if line.contains("TimelineView(.animation") || line.contains("reduceMotion") || line.contains("VoltMotion")
                     || line.trimmingCharacters(in: .whitespaces).hasPrefix("//") || line.trimmingCharacters(in: .whitespaces).hasPrefix("///") {
                     continue
@@ -73,7 +76,8 @@ final class ReduceMotionTests: XCTestCase {
             ("Rides/RideHomeViews.swift", ".voltAnimation(.easeOut(duration: 0.2), value: rides.undoOffer)"),
             ("Rides/RideHomeViews.swift", ".voltAnimation(.easeOut(duration: 0.2), value: rides.message)"),
             ("LockBar.swift", "VoltMotion.animate(reduce: reduceMotion, .timingCurve(0.2, 0, 0, 1, duration: 0.18))"),
-            ("LockBar.swift", "settlingUntil = reduceMotion ? nil :"),
+            ("LockBar.swift", ".transaction { if reduceMotion { $0.animation = nil } }"),
+            ("LockBar.swift", "settleWindow.begin()"),
             ("ControlSheetViews.swift", "VoltMotion.animate(reduce: reduceMotion, .spring(duration: 0.26)) { check = true }"),
             ("Security/SetPinSheet.swift", "if !reduceMotion { withAnimation(.linear(duration: 0.32)) { shake += 1 } }"),
             ("Data/DataPage.swift", "VoltMotion.animate(reduce: reduceMotion, .easeInOut(duration: 0.18)) { selection = id }"),
@@ -89,5 +93,36 @@ final class ReduceMotionTests: XCTestCase {
             let text = try String(contentsOf: views.appendingPathComponent(file), encoding: .utf8)
             XCTAssertTrue(text.contains(snippet), file + ": " + snippet)
         }
+    }
+
+    /// #883 r1 F02: with Reduce Motion on, a touch right after a slide to lock is still ignored for Android's 180 ms
+    /// settle, so it can't ask for the other side and drop the lock queued behind another setting's write.
+    @MainActor func testASecondTouchCannotDropAQueuedLock() {
+        let clock = ManualScheduler()
+        let c = ScooterConnection(scooterID: nil, title: L.simulatedScooter, transport: SimulatedTransport(scheduler: clock),
+                                  scheduler: clock, saved: { nil }, keyFor: { OwnerIdentity(hex: SimulationScene.ownerKey) })
+        c.start()
+        clock.advance(4_000)
+        XCTAssertEqual(c.phase, .ready)
+        // Unlocked first.
+        c.homeLockTap(false)
+        for _ in 0..<20 where c.controls.lock.state != .unlocked || c.controls.lock.pending { clock.advance(500) }
+        XCTAssertEqual(c.controls.lock.state, .unlocked)
+        // Another setting's write in flight, then the slide to lock: held behind it.
+        guard case .sent = c.change("charge_limit", to: 90) else { return XCTFail("charge limit refused") }
+        var window = LockSettle()
+        let released = Date()
+        c.homeLockTap(true)
+        window.begin(at: released)
+        XCTAssertEqual(c.homeLockQueue.requestedTarget, true, "the lock waits behind the other write")
+        // A second touch 100 ms later: a tap would ask to unlock (LockBarGesture.tap), but the window ignores it.
+        let bar = c.homeLockBar
+        XCTAssertEqual(LockBarGesture.tap(bar), false, "without the window, that tap would ask to unlock and replace the lock")
+        if !window.settling(at: released.addingTimeInterval(0.1)), let other = LockBarGesture.tap(bar) { c.homeLockTap(other) }
+        XCTAssertEqual(c.homeLockQueue.requestedTarget, true, "the queued lock stands")
+        XCTAssertFalse(window.settling(at: released.addingTimeInterval(LockSettle.seconds + 0.01)), "touches count again after 180 ms")
+        // The lock goes out once the other write settles.
+        for _ in 0..<20 where c.controls.lock.state != .locked || c.controls.lock.pending { clock.advance(500) }
+        XCTAssertEqual(c.controls.lock.state, .locked, "the scooter ends locked")
     }
 }
