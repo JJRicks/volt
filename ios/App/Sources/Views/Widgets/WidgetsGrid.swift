@@ -115,7 +115,9 @@ struct WidgetsGrid: View {
         let height: CGFloat = max(100, (CGFloat(g.rows) * g.measure.rowHeight).rounded())
         let motion: Animation? = reduceMotion ? nil : .easeOut(duration: 0.15)
         return grid
-            .frame(maxWidth: .infinity, minHeight: height, alignment: .topLeading)
+            // minWidth 0: the cards are placed from `width`, so the grid takes the width it's offered, never theirs, or a
+            // window that narrows while Volt runs keeps the old width (the iPhone Duo turned upright when open).
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: height, alignment: .topLeading)
             .coordinateSpace(name: WidgetsGrid.space)
             .onGeometryChange(for: CGFloat.self) { (p: GeometryProxy) -> CGFloat in p.size.width } action: { (w: CGFloat) in width = w }
             .animation(motion, value: editor.revision)
