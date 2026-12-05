@@ -85,6 +85,7 @@ private struct BatteryContent: View {
             clearLater()
             #if DEBUG
             if BatteryRenders.opensDoneBySheet { DispatchQueue.main.asyncAfter(deadline: .now() + 5) { doneBySheet = true } }
+            if BatteryRenders.offersMeasure { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { asking = .measureOffer } }
             #endif
         }
         .onDisappear { onPage = false; seenRun += 1 }
