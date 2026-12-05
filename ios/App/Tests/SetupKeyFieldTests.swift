@@ -89,6 +89,19 @@ final class SetupKeyFieldTests: XCTestCase {
         XCTAssertEqual(status, .none)
     }
 
+    /// #823 r1 F03: select all, then paste the same text less one character: a paste, taken whole, never a Backspace
+    /// that clears.
+    func testSelectAllAndPasteIsNeverReadAsBackspace() {
+        let backup = "{\"identity\": \"" + key + "\", \"role\": 1}"
+        type(backup)
+        let shorter = String(backup.dropLast())
+        let all = NSRange(location: 0, length: backup.utf16.count)
+        XCTAssertTrue(coordinator.textField(field, shouldChangeCharactersIn: all, replacementString: shorter))
+        field.text = shorter
+        coordinator.edited(field)
+        XCTAssertEqual(text, shorter, "taken as pasted, not cleared")
+    }
+
     func testFocusFollowsTheField() {
         coordinator.textFieldDidBeginEditing(field)
         XCTAssertTrue(focused)

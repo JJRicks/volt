@@ -30,6 +30,20 @@ final class SetupArea: VoltArea {
         r.root { content in content.modifier(MadeKeyPromptHost()) }
         #if DEBUG
         r.scene(where: { $0.hasPrefix("setup-") }) { s, model, router in SetupRenders.prepare(s, model: model, router: router) }
+        // Setup's last step scrolled to its Home style choice: onboarding-style (a new installation: Clean), and
+        // onboarding-style-widgets (Widgets picked on the step).
+        r.scene(["onboarding-style", "onboarding-style-widgets"]) { s, model, router in
+            let session = SetupSession.shared
+            session.reset()
+            let scooter = SavedScooter(name: "Commuter", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01",
+                                       advertisedPid: "25382", serial: "N2538000US0000001")
+            model.store.put(scooter)
+            try? model.keys.save(RenderSetup.demoKey, for: scooter.id)
+            model.select(scooter.id)
+            session.scooterID = scooter.id
+            SetupHomeStyle.pending = s == "onboarding-style-widgets" ? HomeStyleChoice.widgets : nil
+            router.path = [.setup(.done)]
+        }
         #endif
     }
 }
