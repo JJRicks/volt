@@ -359,7 +359,8 @@ struct RecorderWidget: View {
 
     var body: some View {
         let recording = actions.recording
-        let enabled = recording || live
+        // refreshRecorder: (recording || ready) && !saving; while saving a tap does nothing (not even connect).
+        let enabled = (recording || live) && !actions.saving
         let title: String = recording ? TextCatalog.string("dashboard_recording_clock", actions.recordingClock ?? "0:00") : TextCatalog.string("dashboard_record_ride")
         let brief: String = recording ? (actions.recordingClock ?? "0:00") : TextCatalog.string("dashboard_record_short")
         Button(action: actions.record) {
@@ -384,7 +385,8 @@ struct RecorderWidget: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(recording ? title : DashboardRecorderWords.idle(ready: live, connecting: busy))
+        .disabled(actions.saving && !recording)
+        .accessibilityLabel(recording ? title : DashboardRecorderWords.idle(saving: actions.saving, ready: live, connecting: busy))
         .accessibilityIdentifier("widget-recorder")
     }
 }
@@ -398,8 +400,9 @@ enum DashboardRecorderWords {
         return String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
 
-    static func idle(ready: Bool, connecting: Bool) -> String {
-        TextCatalog.string(ready ? "dashboard_start_recording" : connecting ? "dashboard_record_connecting" : "dashboard_record_connect")
+    static func idle(saving: Bool = false, ready: Bool, connecting: Bool) -> String {
+        TextCatalog.string(saving ? "dashboard_record_saving" : ready ? "dashboard_start_recording"
+                           : connecting ? "dashboard_record_connecting" : "dashboard_record_connect")
     }
 }
 
