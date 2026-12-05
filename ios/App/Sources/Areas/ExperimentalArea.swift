@@ -21,13 +21,16 @@ final class ExperimentalArea: VoltArea {
             let c = model.startSimulation()
             if s == "lab-tried" { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { _ = c.tryValue("acceleration", to: 5) } }
         }
-        r.scene(["lab-verify", "lab-verify-sheet"]) { s, model, router in
+        r.scene(["verify-page", "verify-sheet"]) { s, model, router in
             // Help verify on the simulator answering as the first model whose official app offers a control Volt hasn't
             // verified there (no scooter is involved): the page, and that control's try sheet.
-            guard let entry = SimulatorModels.entries.first(where: { !ModelRegistry.verifiable($0.descriptor).isEmpty
-                && ModelRegistry.resolve($0.descriptor).layer == .oemGroup }) else { return }
+            // Preferably one with few tries, so the Help verify group shows on the first screen.
+            let candidates = SimulatorModels.entries.filter { !ModelRegistry.verifiable($0.descriptor).isEmpty
+                && ModelRegistry.resolve($0.descriptor).layer == .oemGroup }
+            guard let entry = candidates.min(by: { ModelRegistry.experimental($0.descriptor).count < ModelRegistry.experimental($1.descriptor).count })
+            else { return }
             model.chooseSimulatedModel(entry)
-            if s == "lab-verify-sheet", let key = ModelRegistry.verifiable(entry.descriptor).first {
+            if s == "verify-sheet", let key = ModelRegistry.verifiable(entry.descriptor).first {
                 MainActor.assumeIsolated { SearchLanding.shared.askInspect(key) }
             }
             router.path = [.service, .experimental]
