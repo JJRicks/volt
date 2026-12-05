@@ -524,9 +524,10 @@ struct ScooterWidget: View {
     let readings: WidgetReadings
     let keys: [String]
     let descriptor: DeviceDescriptor?
-    /// The picture as said (DashboardScreen's scooter card): the model's photo, or without one the scooter glyph.
-    static func pictureSpoken(photo: Bool) -> String {
-        TextCatalog.string(photo ? "ui_photo_scooter" : "dashboard_scooter")
+    /// The picture as said (DashboardScreen's scooter card): the model's photo as ScooterPhotos names it ("NAVEE UT5 MAX
+    /// scooter"), or without one the scooter glyph.
+    static func pictureSpoken(photo: Bool, _ descriptor: DeviceDescriptor?) -> String {
+        photo ? ParkedPhoto.label(for: descriptor) : TextCatalog.string("dashboard_scooter")
     }
 
     var body: some View {
@@ -540,7 +541,7 @@ struct ScooterWidget: View {
             }
             .frame(width: 88, height: 100)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(ScooterWidget.pictureSpoken(photo: ParkedPhoto.image(for: descriptor) != nil))
+            .accessibilityLabel(ScooterWidget.pictureSpoken(photo: ParkedPhoto.image(for: descriptor) != nil, descriptor))
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(keys, id: \.self) { key in
                     let value = readings.value(key)
@@ -549,7 +550,7 @@ struct ScooterWidget: View {
                         WidgetValueText(value: value, size: keys.count <= 2 ? 32 : 28, minimum: 14, accent: key == "driving_mode")
                     }
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(readings.label(key) + ", " + value.spoken)
+                    .accessibilityLabel(readings.spoken(key))
                     .widgetTooltip(readings.tooltip(key), short: readings.rungs(key).last)
                 }
             }
