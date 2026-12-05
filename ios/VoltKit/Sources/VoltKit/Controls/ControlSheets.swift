@@ -29,6 +29,20 @@ public enum ChoiceSheetRule {
     public static func choosable(compact: Bool, enabled: Bool, current: Int?, lastKnown: Bool) -> Bool {
         compact ? enabled && current != nil && !lastKnown : enabled
     }
+
+    /// How a sheet greys choices that can't be taken now, once (#943 F01). A compact control fades as a whole to 0.5, its
+    /// rows (the accessibility sizes' stand-in for the segmented control) drawn in their own ink inside that one fade,
+    /// as the greyed segmented control is; a radio list mutes each row's words and dot instead, with no fade.
+    public struct Greying: Equatable, Sendable {
+        /// The whole set of choices at half strength.
+        public let faded: Bool
+        /// Each row's words and dot in the muted colour.
+        public let mutedRows: Bool
+    }
+
+    public static func greying(compact: Bool, choosable: Bool) -> Greying {
+        Greying(faded: compact && !choosable, mutedRows: !compact && !choosable)
+    }
 }
 
 extension ControlPanel {

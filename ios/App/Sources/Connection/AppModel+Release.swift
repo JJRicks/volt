@@ -64,6 +64,20 @@ extension AppModel {
         }
     }
 
+    /// MoreScreen.releaseEnded's toast: Released, Refused or Not sent on the app's message line, a short message as
+    /// Android's toast. It goes through HeldSecurityNotice as every other Security message does, so a sheet opened while
+    /// the scooter answers can't hide it (#943 F05); NOT_CONFIRMED says nothing here (the held sheet speaks for it).
+    func announceRelease(_ outcome: OwnerRelease.Outcome) {
+        guard let words = AppModel.releaseWords(outcome) else { return }
+        // The sheet's callback runs on the main thread (ReleaseSheet's own outcome, posted there).
+        MainActor.assumeIsolated {
+            HeldSecurityNotice.shared.show(words) { [weak self] shown in
+                // Found when shown: a backup's restart may have replaced the model meanwhile (#761 r2 F01).
+                AppModel.live(self)?.rides.notify(shown)
+            }
+        }
+    }
+
     /// MoreScreen.releaseEnded's words for an outcome (the held sheet speaks for NOT_CONFIRMED).
     static func releaseWords(_ outcome: OwnerRelease.Outcome) -> String? {
         switch outcome {
