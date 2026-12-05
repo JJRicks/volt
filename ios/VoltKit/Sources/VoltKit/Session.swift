@@ -1359,7 +1359,7 @@ public final class Session {
 
     /// This control's Experimental controls decision now (BleController.tryDecision): the try rule, never the row's.
     public func tryDecision(_ feature: String) -> CapabilityResolver.Decision {
-        CapabilityResolver.decideTry(feature, descriptor, status, runtime(for: feature))
+        CapabilityResolver.decidePhoneTry(feature, descriptor, status, runtime(for: feature))
     }
 
     /// The latest try of this control on this scooter (journalled, so it survives restarts), or nil.
@@ -1388,7 +1388,7 @@ public final class Session {
         guard let profileId, !profileId.isEmpty, state == .ready else { notice(TextCatalog.string("ble_connect_first")); return false }
         guard let journal = testJournal, journal.healthy else { notice(TextCatalog.string("ble_test_records_unavailable")); return false }
         if !journal.unresolved(profileId).isEmpty || !journal.canStart { notice(TextCatalog.string("ble_review_try")); return false }
-        let d = CapabilityResolver.admitTry(feature, target, descriptor, status, runtime(for: feature))
+        let d = CapabilityResolver.admitPhoneTry(feature, target, descriptor, status, runtime(for: feature))
         guard d.available, let variant = d.variant else { notice(d.reasonText); return false }
         guard let current = d.current else { notice(TextCatalog.string("ble_not_available_now")); return false }
         if current == target { notice(TextCatalog.string("ble_already_set", ScooterCommands.find(feature).label)); return false }
@@ -1416,7 +1416,7 @@ public final class Session {
         guard let e = journal.latestTry(profileId, feature), e.resolved, e.resolution == "kept" else {
             notice(TextCatalog.string("ble_nothing_to_set_back")); return false
         }
-        let d = CapabilityResolver.admitTry(feature, Int(e.baseline), descriptor, status, runtime(for: feature))
+        let d = CapabilityResolver.admitPhoneTry(feature, Int(e.baseline), descriptor, status, runtime(for: feature))
         guard d.available else { notice(d.reasonText); return false }
         guard let t = try? GuidedTest.restoreFrom(journal, e, variant: d.variant, descriptor: descriptor, status: status,
                                                   nowMs: scheduler.nowMs, wallMs: wallMs) else {
@@ -1467,7 +1467,7 @@ public final class Session {
         // The Try tap was the owner's consent: once the fresh baseline matches what the sheet showed, approve it under the
         // try rule, as it stands now.
         if test.keeps && test.phase == .baseline {
-            let d = CapabilityResolver.admitTry(test.feature, test.target, descriptor, status, runtime(for: test.feature))
+            let d = CapabilityResolver.admitPhoneTry(test.feature, test.target, descriptor, status, runtime(for: test.feature))
             if !d.available { test.cancel(); notice(d.reasonText) }
             else if !test.approve(now) { notice(test.note.text) }
             else { event("Try approved") }
