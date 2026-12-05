@@ -28,6 +28,9 @@ final class AppModel: ObservableObject {
     /// a backup): Application Support/diagnostics/. AppModel+Diagnostics feeds them.
     let connectionLog: ConnectionEventLog
     let commandLog: CommandLog
+    /// Experimental controls tries' journal (TestJournal): every try's write is recorded here before it goes out, and an
+    /// unfinished one stays for review across launches.
+    let testJournal: TestJournal
     /// This app session's attempts on the scooter connected last (ConnectionReport.Journal), for lane P8's offer.
     let connectJournal = ConnectionReport.Journal()
     /// Find it nearby's tally (BleController's FindNearby.Timeouts, in memory only): failed attempts at the saved address,
@@ -99,6 +102,8 @@ final class AppModel: ObservableObject {
         AppModel.prepareDiagnosticsFolder(diagnostics)
         connectionLog = ConnectionEventLog.open(diagnostics.appendingPathComponent(ConnectionEventLog.FILE_NAME))
         commandLog = CommandLog.open(diagnostics.appendingPathComponent(CommandLog.FILE_NAME))
+        // Android's no-backup files/compat-tests: the tries' journal, this phone only.
+        testJournal = TestJournal(TestJournalFile(diagnostics.appendingPathComponent("compat-tests")))
         store = SavedScooterStore(storage: storage)
         keys = OwnerKeyStore(backend: secrets)
         AppModel.finishPromotions(keys: keys, settings: settings)
@@ -378,6 +383,7 @@ final class AppModel: ObservableObject {
                                   keyUnreadable: { keys.keyStateForOwnerCheck(id) == .unreadable }, addPick: addPick, findPick: findAt)
         c.madeKeys = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(settings))) // setup screens: the made-key tie
         c.accountKeys = AccountKeyOffers.Records(settings) // and any other key setup gave (#773, #823 r1 F02)
+        c.testJournal = testJournal // Experimental controls tries, journalled before every write
         // The role of the key being offered (BleController.authenticate's Protocol.auth(identity, 1, role)): a new key
         // waiting for its check goes with its own role, else the profile's (ScooterProfiles.Profile.role).
         c.roleFor = {

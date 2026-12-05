@@ -175,6 +175,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// The same rule for any other key setup gave (AccountKeyOffers: typed, scanned, from a file or an account number),
     /// in its own store.
     var accountKeys: NewOwnerKey.Records?
+    /// The device-local record of Experimental controls tries (AppModel's TestJournal), given to each session. Nil: no
+    /// try can start (tests that don't need it, and the simulation, whose tries are plain changes).
+    var testJournal: TestJournal?
     /// Whether the key this connection offers is a pending one (a key update), not the profile's saved key: the made-key
     /// tie and its refusal (NewOwnerKey) are about the saved made key only.
     var offeringPending: () -> Bool = { false }
@@ -529,6 +532,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         panel.attach(s)
         // The last readings stay (dimmed) until this session opens and publishes its own: see adopt(_:).
         transport.attach(s)
+        // Experimental controls tries are journalled before every write, per scooter (BleController's testJournal).
+        s.testJournal = testJournal
+        s.profileId = scooterID?.uuidString
         #if DEBUG
         ScooterConnection.debugSessionStarted?(s, self)
         #endif

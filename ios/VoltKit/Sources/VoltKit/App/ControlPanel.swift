@@ -235,6 +235,9 @@ public final class ControlPanel {
     /// (shownResult), never sooner; the last lock state stays, shown as last known.
     public func attach(_ session: Session?) { self.session = session }
 
+    /// A control's Experimental controls decision (Session.tryDecision), nil with no session.
+    public func tryDecision(_ feature: String) -> CapabilityResolver.Decision? { session?.tryDecision(feature) }
+
     // MARK: changes
 
     /// Lock (true) or unlock (false) through Session.lock: the gate's refusal is kept as the bar's note.
