@@ -4,7 +4,7 @@
 
 import Foundation
 
-public struct ChargingCard: Equatable, Sendable {
+public struct ChargingTiles: Equatable, Sendable {
     /// "104 W", or nil for the muted dash (refreshCharging: green when known).
     public let watts: String?
     /// The time tile: chargeTimeLabels' widget names, the time to the limit (else to 100%) or the estimate's state,
@@ -12,7 +12,7 @@ public struct ChargingCard: Equatable, Sendable {
     public let time: ChargeTimeReading
 
     /// refreshCharging for this estimate (nil: no readings yet, which the estimate calls waiting for data).
-    public static func make(_ estimate: ChargingEstimate.Result?, noChargeLimit: Bool) -> ChargingCard {
+    public static func make(_ estimate: ChargingEstimate.Result?, noChargeLimit: Bool) -> ChargingTiles {
         let e = estimate ?? ChargingEstimate.calculate(nil, nil, nil, nil, nil, nil)
         let limit = e.targetPercent.map { $0 < 100 } ?? false
         // spokenStatus; only while charging. The status is diagnostic English, and the state shown (Not charging, Waiting
@@ -20,7 +20,7 @@ public struct ChargingCard: Equatable, Sendable {
         let status = e.charging ? (noChargeLimit ? ChargingEstimate.knownFullCutoff(e.status) : e.status) : nil
         let time = ChargingDisplay.reading(widgetLabels(e.targetPercent, noChargeLimit: noChargeLimit), e,
                                            limit ? e.remainingMinutesToLimit : e.remainingMinutesToFull, status)
-        return ChargingCard(watts: e.inputWatts.map { ChargingText.watts(JavaFormat.fixed($0, 0)) }, time: time)
+        return ChargingTiles(watts: e.inputWatts.map { ChargingText.watts(JavaFormat.fixed($0, 0)) }, time: time)
     }
 
     /// chargeTimeLabels(…, widget: true): full, short and compact. A limit below 100% is "To 80% limit"; otherwise the

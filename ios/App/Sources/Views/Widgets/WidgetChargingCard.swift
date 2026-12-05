@@ -14,7 +14,7 @@ struct ChargingWidget: View {
     @State private var width: CGFloat = 0
 
     var body: some View {
-        let card: ChargingCard = readings.connection.chargingCard
+        let card: ChargingTiles = readings.connection.chargingCard
         let scale: CGFloat = WidgetsGrid.textScale(typeSize)
         WidgetInfoTiles(columns: WidgetInfoTiles.columns(width: width, textScale: scale)) {
             WidgetInfoCell(icon: "bolt", rungs: [ChargingText.chargingPower, ChargingText.chargingPower, ChargingText.chargingPowerCompact],
