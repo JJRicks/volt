@@ -3,6 +3,7 @@
 // the age footer's ticks. What they draw is checked in ValueFitRenderTests.
 
 import SwiftUI
+import UIKit
 import XCTest
 @testable import Volt
 
@@ -47,6 +48,27 @@ final class ValueFitTests: XCTestCase {
         let ticks = Array(WidgetFooterSchedule(start: start, calendar: calendar).entries(from: from, mode: .normal).prefix(4))
         XCTAssertEqual(ticks, [midnight.addingTimeInterval(-145), midnight.addingTimeInterval(-85),
                                midnight.addingTimeInterval(-25), midnight], "the reading's minutes, then midnight between them")
+    }
+
+    /// #900 r1: a long custom title whose words fit a narrow card keeps two lines (ending in "…"), at the default size:
+    /// on a note (no type icon to fall to) and on a card that has one. A 2-column card in a 5-column grid at 375 pt
+    /// leaves about 104 pt for it.
+    @MainActor
+    func testALongTitleKeepsTwoLinesOnANarrowCard() {
+        let title = "Weekly charging checklist for the commute"
+        for icon in [nil, "list"] as [String?] {
+            let host = UIHostingController(rootView: WidgetCardTitle(text: title, icon: icon).environment(\.dynamicTypeSize, .large))
+            let size = host.sizeThatFits(in: CGSize(width: 104, height: 1_000))
+            XCTAssertGreaterThan(size.height, 26, "two lines of 13 pt, not empty or the icon alone (icon \(icon ?? "none"))")
+            XCTAssertLessThan(size.height, 50, "no third line")
+        }
+    }
+
+    /// #900 r1: the range line's floor is 10 pt times the text size in absolute terms.
+    func testRangeLineFloorIsAbsolute() {
+        XCTAssertEqual(BatteryCellLook.rangeLineFloor(lineSize: 12, textScale: 1), 10.0 / 12, accuracy: 0.0001)
+        XCTAssertEqual(BatteryCellLook.rangeLineFloor(lineSize: 10, textScale: 1), 1, "already fitted down to 10 pt: no smaller")
+        XCTAssertEqual(BatteryCellLook.rangeLineFloor(lineSize: 30, textScale: 2.5), 25.0 / 30, accuracy: 0.0001)
     }
 
     /// The title's ladder is its words, then the type's icon (no smaller type): the icon is the palette's.

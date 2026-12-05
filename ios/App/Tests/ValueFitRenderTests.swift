@@ -32,10 +32,14 @@ final class ValueFitRenderTests: XCTestCase {
     private func widgets() -> [(String, DashboardConfig.Widget)] {
         var metric = DashboardConfig.Widget(id: "metric", type: "metric")
         metric.metric = "remaining_range_km"
+        // #900 r1: a long custom title on a note (rendered at 375 half too: two lines with "…", never empty).
+        let note = DashboardConfig.Widget(id: "note", type: "note")
+        note.title = "Weekly charging checklist for the commute"
+        note.note = "Tyres, lights, brakes"
         return [("trip", DashboardConfig.Widget(id: "trip", type: "trip")), ("metric", metric),
                 ("scooter", DashboardConfig.Widget(id: "scooter", type: "scooter")),
                 ("charging", DashboardConfig.Widget(id: "charging", type: "charging")),
-                ("readings", DashboardConfig.Widget(id: "readings", type: "readings"))]
+                ("readings", DashboardConfig.Widget(id: "readings", type: "readings")), ("note", note)]
     }
 
     @MainActor

@@ -526,12 +526,12 @@ struct WordWrapLayout: Layout {
     }
 }
 
-/// A card's title (Tile's title: 13 pt medium, up to two lines, DashboardScreen.java:4142-4146), broken only between
-/// words. Android never draws it smaller; where a word of it is wider than the card (a long word at the largest text
-/// sizes on a half-width card) Android ends it in an ellipsis, which cuts the word. Here, by the narrow-label ladder, it
-/// falls to the card type's icon (DashboardScreen.widgetIcon) at the text size, the title kept for VoiceOver and as the
-/// icon's long-press tooltip. Where the heading already shows an icon (a note's, a single reading's) the title just
-/// gives way to it.
+/// A card's title (Tile's title: 13 pt medium, up to two lines, DashboardScreen.java:4142-4146, maxLines 2 with an end
+/// ellipsis), broken only between words. A title whose words fit but run past two lines keeps two lines ending in "…",
+/// as Android's does (#900 r1). Only where a single word is wider than the card (a long word at the largest text sizes
+/// on a half-width card, where Android would cut the word) does it fall to the card type's icon (DashboardScreen
+/// .widgetIcon) at the text size, the title kept for VoiceOver and as the icon's long-press tooltip. A heading with an
+/// icon of its own (a note's, a single reading's) keeps its title instead, cut at the end: it is never left empty.
 struct WidgetCardTitle: View {
     let text: String
     /// The type's icon, or nil where the heading has its own.
@@ -540,42 +540,16 @@ struct WidgetCardTitle: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            WordWrapText(text: text, lines: 2)
+            WordWrapText(text: text, lines: 2, measuresLines: false)
             if let icon {
                 WidgetGlyph(key: icon, size: 15 * WidgetsGrid.textScale(typeSize)).widgetTooltip(text)
             } else {
-                Color.clear.frame(width: 0, height: 0)
+                Text(text).lineLimit(2)
             }
         }
         .font(VoltTypeSpec(.medium, 13, .subheadline).font)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(text)
-    }
-}
-
-/// The age footer's ticks: each whole minute of the oldest reading's age (from `start`, the latest at or before the
-/// view's first date, so it draws at once), merged with each local midnight after it.
-struct WidgetFooterSchedule: TimelineSchedule {
-    let start: Date
-    var calendar = Calendar.current
-
-    func entries(from: Date, mode: TimelineScheduleMode) -> AnyIterator<Date> {
-        let whole = max(0, (from.timeIntervalSince(start) / 60).rounded(.down))
-        var minute = start.addingTimeInterval(whole * 60)
-        var midnight = nextMidnight(after: from)
-        return AnyIterator {
-            if midnight < minute {
-                defer { midnight = nextMidnight(after: midnight) }
-                return midnight
-            }
-            defer { minute = minute.addingTimeInterval(60) }
-            return minute
-        }
-    }
-
-    private func nextMidnight(after date: Date) -> Date {
-        calendar.nextDate(after: date, matching: DateComponents(hour: 0, minute: 0, second: 0), matchingPolicy: .nextTime)
-            ?? .distantFuture
     }
 }
 
@@ -593,13 +567,16 @@ struct WordWrapText: View {
 
     var lines: Int? = nil
     var alignment: TextAlignment = .leading
+    /// With `lines`, a text needing more lines is passed over by a ViewThatFits (the next rung takes it). Off, it keeps
+    /// `lines` lines ending in "…" whenever its words fit (a card title, as Android's maxLines with an end ellipsis).
+    var measuresLines = true
 
     var body: some View {
         let longest = WordWrapText.longestWord(text)
         WordWrapLayout(lines: lines) {
             Text(longest).lineLimit(1).fixedSize().hidden()
             Text(text).lineLimit(lines).multilineTextAlignment(alignment).fixedSize(horizontal: false, vertical: true)
-            if lines != nil { Text(text).lineLimit(nil).multilineTextAlignment(alignment).hidden() }
+            if lines != nil && measuresLines { Text(text).lineLimit(nil).multilineTextAlignment(alignment).hidden() }
         }
     }
 }
