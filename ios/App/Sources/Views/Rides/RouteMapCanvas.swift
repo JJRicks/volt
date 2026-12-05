@@ -42,6 +42,11 @@ final class RouteMapCanvas: UIView {
         isAccessibilityElement = true
         accessibilityLabel = TextCatalog.string("maps_route_description")
         accessibilityIdentifier = "route-map"
+        // Light or dark, contrast and text size change the drawing's colours and sizes: drawn again (UIKit's trait
+        // registration; traitCollectionDidChange is deprecated from iOS 17).
+        registerForTraitChanges(UITraitCollection.systemTraitsAffectingColorAppearance + [UITraitPreferredContentSizeCategory.self]) {
+            (canvas: RouteMapCanvas, _: UITraitCollection) in canvas.setNeedsDisplay()
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -62,11 +67,6 @@ final class RouteMapCanvas: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         model.setSize(width: Double(bounds.width), height: Double(bounds.height))
-    }
-
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        setNeedsDisplay()
     }
 
     // MARK: colours (Ui.java and RouteMapView's constants)
