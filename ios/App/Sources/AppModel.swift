@@ -35,7 +35,8 @@ final class AppModel: ObservableObject {
     let connectJournal = ConnectionReport.Journal()
     /// BleController's events and commandResults for the app's life (Data › Diagnostics, About › Connection activity):
     /// every connection this model makes writes here, so a fresh connect keeps them. AppSession.restart hands it to the
-    /// next model (Android's process lives on through Back up & restore's page; only Close Volt ends it).
+    /// next model: an iPhone difference, since Android ends its process on every way out of Back up & restore
+    /// (closeProcess), events and results with it, while the iPhone keeps its process (IOS-ANDROID-DIFFERENCES).
     var activity = ConnectionActivityRecord()
     private var simulationNoted = false
 
@@ -146,6 +147,7 @@ final class AppModel: ObservableObject {
         _ = notices // the launch replan and a tap that opened Volt (Notifications/NoticeWiring.swift)
         _ = keepOn // follows every connection from launch: a restore owed from an earlier run goes at the next connection
         _ = rangeFollow // follows every connection from launch, as Android's service does (followRangeMode)
+        recoverTests() // an Experimental controls try cut short by the last run waits for review (BleController.recoverTests)
     }
 
     #if DEBUG
@@ -334,6 +336,7 @@ final class AppModel: ObservableObject {
         if connection?.scooterID == id { dropConnection() }
         try? keys.remove(for: id)
         LastKnownStore(defaults: settings).remove(id)
+        KeyTie.forget(defaults: settings, id.uuidString) // the identifier and address kept beside its key's tie (#869 r1)
         maintenance.forget(id)
         keepOn.forget(id.uuidString) // its pending lock-duration restore goes with it (ScooterService.forget)
         // Its odometer record goes, kept by serial so setting the same scooter up again still carries a reset over.
@@ -558,8 +561,9 @@ final class AppModel: ObservableObject {
         c.onOdometer = { [weak maintenance] km, bits in maintenance?.observe(scope, km: km, bits: bits) }
         wireDiagnostics(c, nil)
         use(c)
-        c.start()
+        // "Simulation on" before the simulation's own lines ("Connecting"), as setSimulation's notice comes first.
         noteSimulation(true)
+        c.start()
         // The queued auto start reads the link as last published: publish the simulation now.
         rides.linkChanged()
         return c
@@ -610,12 +614,13 @@ final class AppModel: ObservableObject {
     func dropConnection() {
         if stoppedForBackup { return }
         // The simulator's keep-on note never outlives its session (ScooterService.setSimulation).
-        if connection?.isSimulated == true {
+        let simulationEnds = connection?.isSimulated == true
+        if simulationEnds {
             keepOn.forget(KeepOnHub.simulationScope)
+            chargeAlerts.simulationEnded() // the simulation's alert choices end with it, also on a model switch
             rangeFollow.simulationToggled() // and its range-follow tries (ScooterService.setSimulation)
         }
         // Simulation stopping clears the results it made (setSimulation's commandResults.clear()); the events stay.
-        let simulationEnds = connection?.isSimulated == true
         if simulationEnds { activity.clearResults() }
         maintenance.flush()
         connection?.close(.replaced)

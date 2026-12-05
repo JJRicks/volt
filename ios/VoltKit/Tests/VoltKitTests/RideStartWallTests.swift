@@ -168,4 +168,27 @@ final class RideStartWallTests: XCTestCase {
         XCTAssertEqual(TextCatalog.withLanguage("de") { DisplayUnits.featureValueText(speed, 0, units: "km") },
                        TextCatalog.withLanguage("de") { OptionText.shown("Off") }, "a speed cap's Off translates too")
     }
+
+    // MARK: #895 r1
+
+    /// An unset START, then a reboot: the elapsed time misses an interval of unknown length, so the ride is never judged
+    /// too short (held for Undo or deleted); it is kept. Without the reboot, or with a real START, the rule is as before.
+    func testAnUnknownIntervalIsNeverTooShort() throws {
+        func ride(_ startWall: Int64, reboot: Bool) throws -> RideStore.Accumulator {
+            var text = RideJournal.csvRow(["1", "START", "", String(startWall), "100000", "", "scooter", "", "", "", "", "", "", "", ""])
+            if reboot { text += RideJournal.csvRow(["1", "HEARTBEAT", "", String(Self.real), "50", "", "", "", "", "", "", "", "", "", ""]) }
+            let stopMono = reboot ? "5050" : "105000"
+            text += RideJournal.csvRow(["1", "STOP", "", String(Self.real + 5_000), stopMono, "", "", "", "", "", "", "", "", "", ""])
+            return try XCTUnwrap(try RideJournal.replay(text, id: "r"))
+        }
+        let unknown = try ride(Int64.max, reboot: true)
+        XCTAssertTrue(unknown.unknownInterval)
+        XCTAssertFalse(RideStore.tooShort(unknown, phoneKm: nil), "an unknown interval: kept")
+        let short = try ride(Int64.max, reboot: false)
+        XCTAssertFalse(short.unknownInterval)
+        XCTAssertTrue(RideStore.tooShort(short, phoneKm: nil), "5 s with nothing unknown: too short, as before")
+        let real = try ride(Self.real - 3_000, reboot: true)
+        XCTAssertFalse(real.unknownInterval, "a real START measures the reboot by wall time")
+        XCTAssertTrue(RideStore.tooShort(real, phoneKm: nil))
+    }
 }

@@ -10,6 +10,8 @@ import VoltKit
 struct ExperimentalTrySheet: View {
     let key: String
     @ObservedObject var connection: ScooterConnection
+    /// The unfinished try's Review (MoreScreen.reviewTry): the sheet closes and the review opens.
+    var review: () -> Void = {}
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
@@ -37,6 +39,8 @@ struct ExperimentalTrySheet: View {
                     Text(TextCatalog.string("more_lab_unfinished_text")).font(VoltTypeSpec(.regular, 14, .body).font)
                         .foregroundStyle(VoltPalette.text).fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 4).padding(.top, 12).accessibilityIdentifier("lab-unfinished")
+                    Button(TextCatalog.string("more_lab_review")) { review() }
+                        .buttonStyle(VoltPrimaryButtonStyle()).padding(.top, 4).accessibilityIdentifier("lab-review")
                 }
                 if sheet.controls { controls(sheet) }
                 caption(TextCatalog.string("more_lab_sheet_note")).padding(.top, 8)

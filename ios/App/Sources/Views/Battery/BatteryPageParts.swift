@@ -110,6 +110,7 @@ private struct BatteryEstimatesContent: View {
             LastSeenBannerHost(page: HubPages.batteryEstimates)
             // ControlsScreen's "Limited controls on this model" banner, after its Last seen banner.
             if let connection { LimitedModelNotice(connection: connection) }
+            TestReviewBannerHost()
             if let message = hub.pageMessage { MessageCard(text: message) }
             if let connection {
                 EstimatesCard(connection: connection, hub: hub, testTap: { asking = ScheduleTestAsk.tap(hub, connection) })

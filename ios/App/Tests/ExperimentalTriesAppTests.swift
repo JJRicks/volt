@@ -155,6 +155,9 @@ final class ExperimentalTriesAppTests: XCTestCase {
         s.closeTest()
         let profile = scooter.id.uuidString
         XCTAssertEqual(model.testJournal.latestTry(profile, "start_speed")?.resolution, "kept")
+        // A scooter change waits for the ride library's first open (scooterChangeUnavailable): let it finish first.
+        let deadline = Date().addingTimeInterval(60)
+        while model.rides.awaitingLibrary && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
         let sim = model.startSimulation()
         clock.advance(4_000)
         XCTAssertTrue(sim.isSimulated)

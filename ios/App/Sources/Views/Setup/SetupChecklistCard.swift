@@ -30,6 +30,13 @@ enum SetupChecklist {
         availability == .unauthorized || authorization == .denied || authorization == .restricted
     }
 
+    /// The same for a row that works offline while simulating (My scooters, About's Connect): the simulation has no
+    /// radio, so nothing is refused then (#875 r1, #886 r1).
+    static func bluetoothRefused(_ availability: BluetoothAvailability, simulating: Bool,
+                                 authorization: CBManagerAuthorization = CBManager.authorization) -> Bool {
+        !simulating && bluetoothRefused(availability, authorization: authorization)
+    }
+
     /// Allow Bluetooth: asked once by iOS's own prompt (the central's first start), then only the Settings app can
     /// change it.
     @MainActor static func allowBluetooth(_ model: AppModel) {

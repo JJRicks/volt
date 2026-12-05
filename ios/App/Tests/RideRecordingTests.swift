@@ -317,12 +317,13 @@ final class RideRecordingTests: XCTestCase {
             settle()
         }
         XCTAssertFalse(model.rides.recording)
+        // The wall clock as the hold was kept, read before the save's wait: a slow save mustn't move it (#890 r1 F02).
+        let wall = model.rides.wallClock()
         // The stop's phone save holds the link too (#854's work reason): over before the hold's minute is timed.
         model.awaitPhoneSaved()
         XCTAssertEqual(try XCTUnwrap(try savedRides().first).stopReason, RideStore.stopCharging)
         XCTAssertTrue(model.workReasons.holding || model.charges.recording, "chargeEndHolds (or the charge recording it waits for)")
         let kept = (settings.object(forKey: RideController.chargeEndKeepKey) as? NSNumber)?.int64Value
-        let wall = model.rides.wallClock()
         XCTAssertTrue((wall + RideController.chargeEndKeepMs - 2_000...wall + RideController.chargeEndKeepMs).contains(kept ?? 0),
                       "the hold's end kept for a relaunch (#742 F04)")
         XCTAssertEqual(c.phase, .ready, "the link stays after the ride's stop")

@@ -13,7 +13,11 @@ extension AppModel {
     func awaitPhoneSaved(timeout: TimeInterval = 30, file: StaticString = #filePath, line: UInt = #line) {
         let end = Date().addingTimeInterval(timeout)
         while phone.isSaving && Date() < end {
-            phone.drain()
+            // The phone queue's work so far, waited for no longer than the deadline (a stalled write never hangs the
+            // test past it: #890 r1 F01).
+            let drained = DispatchSemaphore(value: 0)
+            phone.queue.async { drained.signal() }
+            _ = drained.wait(timeout: .now() + max(0, min(1, end.timeIntervalSinceNow)))
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
         }
         XCTAssertFalse(phone.isSaving, "the last stop's phone save never ended", file: file, line: line)

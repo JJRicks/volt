@@ -21,6 +21,19 @@ final class ExperimentalArea: VoltArea {
             let c = model.startSimulation()
             if s == "lab-tried" { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { _ = c.tryValue("acceleration", to: 5) } }
         }
+        r.scene(where: { $0.hasPrefix("review-") }, savedScooters: true) { s, model, router in
+            // The review of an unfinished try, offline (no scooter involved): "review-banner" the Scooter page's banner,
+            // "review-page" the review route with the unfinished try's card, "review-none" the route with nothing left.
+            // The entry is synthetic: a kick-start try of 3 → 1 km/h cut short, in the render's own temporary journal.
+            guard s != "review-none", let saved = model.activeScooter else { router.path = [.service, .compatibilityReview]; return }
+            var e = TestJournal.Entry()
+            e.testId = "0123456789abcdef"; e.profileId = saved.id.uuidString; e.feature = "start_speed"; e.kind = TestJournal.experimental
+            e.variantId = "start_speed.render"; e.pidPrefix = "2538"; e.pidSource = "advertised"; e.phase = GuidedTest.Phase.outstanding.rawValue
+            e.baseline = 3; e.target = 1; e.outcomes = [GuidedTest.Outcome.interrupted.token(0)]; e.elapsedMs = [800]
+            e.createdWall = Int64(Date().timeIntervalSince1970 * 1000) - 60_000; e.updatedWall = e.createdWall
+            try? model.testJournal.commit(e)
+            router.path = s == "review-banner" ? [.controls] : [.service, .compatibilityReview]
+        }
         #endif
     }
 }

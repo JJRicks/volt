@@ -27,6 +27,12 @@ extension VoltType {
 enum AppVersionName {
     static var name: String { name(Bundle.main.infoDictionary ?? [:]) }
 
+    /// The bundle's numeric version (CFBundleShortVersionString), as release notes' headings name it; "unknown" without.
+    static var number: String {
+        let text = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        return text.isEmpty ? "unknown" : text
+    }
+
     /// The build's voltVersionName, else the bundle's own version (CFBundleShortVersionString), else "unknown".
     static func name(_ info: [String: Any]) -> String {
         for key in ["voltVersionName", "CFBundleShortVersionString"] {
@@ -130,7 +136,8 @@ struct SettingsView: View {
         let subtitle: String
 
         var body: some View {
-            if SetupChecklist.bluetoothRefused(hub.availability) {
+            // While simulating, My scooters opens as it does offline: profiles and preferences need no radio (#886 r1).
+            if SetupChecklist.bluetoothRefused(hub.availability, simulating: model.connection?.isSimulated == true) {
                 SettingsActionRow(title: L.scooters, subtitle: L.allowBluetooth, style: .index, identifier: "my-scooters-menu",
                                   dimmed: true) { SetupChecklist.allowBluetooth(model) }
             } else {

@@ -131,7 +131,7 @@ final class ExperimentalPageTests: XCTestCase {
         XCTAssertEqual(sheet.backTitle, TextCatalog.string("more_lab_set_back_to", "3 km/h"))
     }
 
-    func testAnUnfinishedTryShowsUnfinishedAndItsActionWaitsForReview() throws {
+    func testAnUnfinishedTryShowsUnfinishedAndItsActionOpensTheReview() throws {
         let rig = open()
         rig.scooter.acknowledgesChanges = false
         XCTAssertTrue(rig.panel.tryValue("start_speed", to: 1, wallMs: 1_000_000))
@@ -144,7 +144,7 @@ final class ExperimentalPageTests: XCTestCase {
         let r = try XCTUnwrap(ExperimentalPage.page(inputs).tryRows.first { $0.key == "start_speed" })
         XCTAssertEqual(r.status?.rungs.first, TextCatalog.string("more_lab_status_unfinished"))
         XCTAssertEqual(r.action, .review)
-        XCTAssertFalse(r.actionEnabled, "Review comes with the next part")
+        XCTAssertTrue(r.actionEnabled, "Review always opens the review (MoreScreen.java:2241)")
         let sheet = try XCTUnwrap(ExperimentalPage.sheet(inputs, "start_speed", selected: nil))
         XCTAssertTrue(sheet.unfinished)
         XCTAssertFalse(sheet.controls)

@@ -274,9 +274,27 @@ struct WidgetReadings {
                      metric: metric.numericValue)
     }
 
-    /// When a last-known reading was read (DataReadings' time, as the age footer dates it), or nil while it's live, absent
-    /// or undated.
-    func seenMs(_ key: String) -> Int64? { Self.seenMs(DataReadings(connection)[key]) }
+    /// When a last-known reading was read, or nil while it's live, absent or undated. The time it is said to have been read, as the age footer dates it (footerReading: a learned range by the battery
+    /// reading it follows), and the odometer at the time of the number it shows (a held one: OdometerCarry.shownWallMs).
+    /// None for a kept reading with no time of its own (an older cache entry, dated only by its snapshot): "last known".
+    func seenMs(_ key: String) -> Int64? {
+        let source = connection.rangeLearned && key == "remaining_range_km" ? "battery_percent" : key
+        guard Self.ownTime(source, connection),
+              let r = WidgetCard.footerReading(connection)(key), let wall = Self.seenMs(r) else { return nil }
+        if key == HomeReadings.odometer, let raw = r.number, let held = connection.odometerShownWall {
+            let shown = held(raw, r.live, wall)
+            return DisplayTime.shows(shown) ? shown : nil
+        }
+        return wall
+    }
+
+    /// Whether a reading carries its own read time: this session's, or one kept with its own time (Telemetry.lastKnown's
+    /// times); an older cache entry has only its snapshot's (StatsDisplayReadings.wallMs).
+    static func ownTime(_ key: String, _ connection: ScooterConnection) -> Bool {
+        let metric = connection.readings.groups.lazy.flatMap(\.metrics).first { $0.key == key }
+        return Self.ownTime(updatedMs: metric?.updatedMs ?? 0, keptOwn: connection.keptWallByKey[key] != nil)
+    }
+    static func ownTime(updatedMs: Int64, keptOwn: Bool) -> Bool { updatedMs > 0 || keptOwn }
 
     static func seenMs(_ r: HistoryReading?) -> Int64? {
         guard let r, r.value != nil, !r.live, DisplayTime.shows(r.capturedWallMs) else { return nil }

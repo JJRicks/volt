@@ -48,8 +48,13 @@ final class WidgetAgeFooterRenderTests: XCTestCase {
         model.history.drain()
         model.showIdle(scooter.id)
         let c = try XCTUnwrap(model.connection)
-        let end = Date().addingTimeInterval(2)
+        // The kept readings come from the history's latest snapshot, read on its worker and handed to the main queue
+        // (AppModel.seedFromHistory). Wait for the read itself, then for its hand-off: a fixed two seconds ran out on a
+        // loaded GitHub runner (run 47481304130: no readings, so no footer at all; neither the clock nor the zone).
+        model.history.drain()
+        let end = Date().addingTimeInterval(30)
         while Date() < end && c.readings.batteryPercent == nil { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        XCTAssertNotNil(c.readings.batteryPercent, "the history's kept readings never arrived")
         return c
     }
 
@@ -105,6 +110,25 @@ final class WidgetAgeFooterRenderTests: XCTestCase {
         XCTAssertEqual(changes, [true], "published once, not on every refresh")
         watch.cancel()
         XCTAssertNil(WidgetCard.age(range, c, DashboardState(c)), "dated by the battery reading")
+    }
+
+    /// The rule across the day's change, in whatever zone the run has (GitHub's UTC, this Mac's Boise): a reading five
+    /// hours old against a header three hours old keeps its footer at every hour around midnight, when one or both
+    /// times gain their date ("04 DEC · 11:57 PM" against "1:57 AM"); only the same shown time hides it.
+    func testTheFooterHoldsAcrossMidnight() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let midnight = calendar.startOfDay(for: Date())
+        let list = DashboardConfig.Widget(id: "r", type: "readings")
+        list.keys = ["temperature_c"]
+        for hours in [-3.0, -0.5, 0, 0.5, 1, 2, 3, 4.95, 5, 5.5, 6] {
+            let now = midnight.addingTimeInterval(hours * 3_600)
+            let reading = HistoryReading(key: "temperature_c", label: "temperature_c", group: "Battery", value: "18.0 °C", unit: "°C",
+                                         number: 18, capturedWallMs: Int64(now.timeIntervalSince1970 * 1000) - 5 * 3_600_000, live: false)
+            let footer = WidgetAgeFooter.text(list, reading: { $0 == "temperature_c" ? reading : nil },
+                                              headerSeen: now.addingTimeInterval(-3 * 3_600), now: now)
+            XCTAssertEqual(footer?.shown, TextCatalog.string("dashboard_age_hours", "5"), "\(hours) h from midnight")
+        }
     }
 
     @MainActor

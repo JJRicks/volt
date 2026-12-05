@@ -418,6 +418,63 @@ final class ChargeBarTests: XCTestCase {
         XCTAssertNil(held.held)
     }
 
+    // MARK: #888 round 1
+
+    /// F02: a notice released after another's turn waits while the line shows a newer message the holder didn't put
+    /// there (a Security row's explanation, said at once), rather than cutting it short; it shows once the line is free.
+    func testAReleasedNoticeWaitsForANewerMessageOnTheLine() {
+        let held = HeldSecurityNotice.shared
+        var hidden = true
+        var line: Int?
+        var serial = 0
+        let savedLine = held.lineSerial
+        held.presenting = { hidden }
+        held.poll = 0.02
+        held.spacing = 0.2
+        held.lineSerial = { line }
+        defer { held.presenting = HeldSecurityNotice.defaultPresenting; held.poll = 0.5; held.spacing = nil; held.lineSerial = savedLine }
+        var shown: [String] = []
+        func say(_ text: String) { shown.append(text); serial += 1; line = serial }
+        held.show("security words") { say($0) }
+        held.show(control: ChargeBarFacts.key, ControlsText.chipNotConfirmed) { say($0) }
+        hidden = false
+        let first = Date().addingTimeInterval(2)
+        while shown.isEmpty && Date() < first { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertEqual(shown, ["security words"])
+        // The Security row's explanation, said at once while the next notice waits its turn.
+        say("explanation")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+        XCTAssertEqual(shown, ["security words", "explanation"], "the waiting notice doesn't cut the newer message short")
+        XCTAssertEqual(held.held, ControlsText.chipNotConfirmed)
+        line = nil // the explanation's time is over
+        let end = Date().addingTimeInterval(2)
+        while shown.count < 3 && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertEqual(shown, ["security words", "explanation", ControlsText.chipNotConfirmed], "then it shows")
+        XCTAssertNil(held.held)
+    }
+
+    /// F03: a change the session ends inside its own send (a readmit cancel in begin's pump) keeps its own failure words
+    /// waiting: the same change's request withdraws only older words.
+    func testAChangeEndedInsideItsOwnSendKeepsItsFailureWaiting() throws {
+        charging()
+        let held = HeldSecurityNotice.shared
+        var hidden = true
+        held.presenting = { hidden }
+        held.poll = 0.02
+        defer { held.presenting = HeldSecurityNotice.defaultPresenting; held.poll = 0.5 }
+        let c = try XCTUnwrap(model.connection)
+        let session = try XCTUnwrap(c.session)
+        c.willSendChange = { feature in c.sessionChangeFinished(session, .cancelled(feature: feature, reason: nil)) }
+        let request = c.change(ChargeBarFacts.key, to: 90, announce: true)
+        c.willSendChange = nil
+        guard case .sent = request else { return XCTFail("\(request)") }
+        XCTAssertEqual(held.held, ControlsText.chipNotConfirmed, "its own failure still waits")
+        hidden = false
+        let end = Date().addingTimeInterval(2)
+        while model.rides.message == nil && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertEqual(model.rides.message?.text, ControlsText.chipNotConfirmed, "and is seen")
+    }
+
     /// A message drawn by two overlays at once (the app's and a sheet's) is announced once; a new one is announced too.
     func testAMessageDrawnTwiceIsAnnouncedOnce() {
         var spoken: [String] = []
