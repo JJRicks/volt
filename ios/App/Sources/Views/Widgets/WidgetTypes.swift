@@ -636,38 +636,3 @@ struct BatteryWidget: View {
     }
 }
 
-// MARK: Charging: the charge's readings while charging, else the battery's state.
-
-struct ChargingWidget: View {
-    let state: DashboardState
-    let readings: WidgetReadings
-    var body: some View {
-        let r = state.r
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                BatteryPercentText(percent: r.batteryPercent, live: r.batteryLive, size: 40)
-                Text(state.chargingText).font(VoltType.cardHeading.font)
-                    .foregroundStyle(r.charging == true ? VoltPalette.ok : VoltPalette.muted).lineLimit(1)
-            }
-            WidgetBar(fraction: Double(r.batteryPercent ?? 0) / 100, live: r.batteryLive)
-            if let charging = state.charging {
-                HStack(spacing: 12) {
-                    chargeTile(TextCatalog.string("dashboard_charging_power"), charging.watts)
-                    chargeTile(charging.readings.first?.labels.first ?? TextCatalog.string("dashboard_time_to_full"), charging.readings.first?.value)
-                }
-            }
-        }
-    }
-
-    private func chargeTile(_ name: String, _ value: String?) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            WidgetLabel(text: name, glyph: nil)
-            Text(value ?? L.noReading).font(VoltTypeSpec(.bold, 19, .title2).font).foregroundStyle(VoltPalette.text).lineLimit(1).minimumScaleFactor(0.6)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        // The name is read with its value (the label alone is hidden from VoiceOver).
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(name)
-        .accessibilityValue(value ?? L.noReading)
-    }
-}
