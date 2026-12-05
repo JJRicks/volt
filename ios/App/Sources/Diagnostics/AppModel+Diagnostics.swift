@@ -160,12 +160,19 @@ extension AppModel {
         return s
     }
 
+    /// The report's font scale (Android's Configuration.fontScale): the iPhone's text size exactly, as the page column
+    /// reads it (VoltPageColumn.systemScale: 19/17 at xLarge), not UIFontMetrics' value rounded to the display's pixels.
+    /// An unspecified size counts as the default.
+    static func diagnosticsFontScale(_ category: UIContentSizeCategory) -> Float {
+        Float(VoltPageColumn.systemScale(DynamicTypeSize(category) ?? .large))
+    }
+
     private func diagnosticsDevice() -> DiagnosticsBundle.Device {
         var d = DiagnosticsBundle.Device()
         d.phoneLocale = Locale.preferredLanguages.first
         d.appLocale = Bundle.main.preferredLocalizations.first
-        d.fontScale = Float(UIFontMetrics(forTextStyle: .body).scaledValue(for: 100) / 100)
         let traits = UITraitCollection.current
+        d.fontScale = AppModel.diagnosticsFontScale(traits.preferredContentSizeCategory)
         d.dark = traits.userInterfaceStyle == .dark
         let bounds = UIScreen.main.bounds
         d.widthPt = Int(bounds.width.rounded()); d.heightPt = Int(bounds.height.rounded()); d.scale = Int(UIScreen.main.scale.rounded())

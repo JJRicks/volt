@@ -21,6 +21,7 @@ struct SecuritySection: View {
             VoltSectionLabel(text: SecurityText.pinHandlebar)
             SettingsGroup {
                 PinRow(state: st, toggle: { connection.enablePin($0) }, read: { connection.readPin() })
+                    .searchAnchor("pin")
                 SecurityDivider()
                 SecurityActionRow(symbol: "pencil", title: SecurityText.pinSetRow, enabled: st.owner && !st.busy, identifier: "security-set-pin") {
                     // MoreScreen.setPin: the owner, connected, or Android's words.
@@ -37,6 +38,7 @@ struct SecuritySection: View {
                 }
                 SecurityDivider()
                 ProximityRow(state: st, toggle: { connection.setProximity($0) }, explain: { say($0) })
+                    .searchAnchor("proximity_key")
             }
             if let note = st.footnote {
                 Text(note)
