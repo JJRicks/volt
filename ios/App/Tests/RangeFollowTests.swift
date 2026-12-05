@@ -449,10 +449,12 @@ final class RangeFollowTests: XCTestCase {
         XCTAssertNil(c.homeLockNote)
     }
 
-    /// F06: a UT5 MAX picked from Developer options › Simulated model offers the E/D/S estimates, as the UT5 MAX
-    /// simulator does, so following works on it too.
+    /// F06: a UT5 MAX picked from Developer options › Simulated model (after another model; picking the default first is
+    /// no change) offers the E/D/S estimates, as the UT5 MAX simulator does, so following works on it too.
     func testAUt5MaxPickedFromTheModelListFollows() throws {
         let ut5 = try XCTUnwrap(SimulatorModels.entries.first { $0.pid.isEmpty })
+        let other = try XCTUnwrap(SimulatorModels.entries.first { !$0.pid.isEmpty })
+        model.chooseSimulatedModel(other)
         model.chooseSimulatedModel(ut5)
         let c = model.startSimulation()
         let s = try scene(c)
