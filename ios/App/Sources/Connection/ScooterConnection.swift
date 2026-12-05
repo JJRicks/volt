@@ -491,8 +491,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         if first { activity(ConnectionReport.mtuLine(mtu)) }
     }
     /// The link is up now (from didConnect until it ends): an attempt that begins over it (a window opened during the
-    /// retry delay) starts with the link already up (#809 r2).
-    private var linkIsUp = false
+    /// retry delay) starts with the link already up (#809 r2). Find it nearby reads it as BleController.answeringAt.
+    private(set) var linkIsUp = false
     /// Each link's negotiated MTU, for the Couldn't connect report (kept with the scooter's journal, so a fresh
     /// connection from Try again doesn't lose it).
     var onLinkMtu: ((Int) -> Void)?
