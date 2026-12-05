@@ -179,6 +179,12 @@ final class WholeWordTests: XCTestCase {
     /// The Record tile while recording (RidesScreen.recordRungs): "Recording", then the riding screen's "Rec.", before
     /// the icon alone; never a piece of a word.
     func testRecordTileRecording() {
+        // English pinned: the rung asserted below is English's at each size; a longer translation correctly falls back to
+        // the short rung sooner (Italian's "Registrazione in corso"; #926 F01).
+        let chosen = TextCatalog.chosenLanguage
+        TextCatalog.chosenLanguage = "en"
+        defer { TextCatalog.chosenLanguage = chosen }
+        XCTAssertEqual(TextCatalog.language, "en")
         for width in widths { for (tag, size) in sizes {
             let half = (width - 2 * VoltMetrics.pageSide - 10) / 2
             // A name is drawn, not the glyph alone: the tile stands taller than the same tile with no name (80 pt at least

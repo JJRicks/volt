@@ -153,9 +153,10 @@ struct WidgetsGrid: View {
 
     #if DEBUG
     /// Renders (-voltRender widgets-edit-options@<type>): that type's options open; widgets-named-edit-note: the note's
-    /// editor, as a tap on the note opens it; widgets-edit-actions@<type>: that card's actions (Move, Edit, Duplicate,
-    /// Remove), as its grip's tap offers them where the grip is all its bar holds: the card is made one cell first (only
-    /// Shortcuts, "quick", is ever that narrow; #923 r1 F07).
+    /// editor, as a tap on the note opens it; widgets-edit-actions@<type>: what that card's grip's tap opens, on a
+    /// five-column grid where the width allows one, the card made as small as it may be: its actions (Move, Edit,
+    /// Duplicate, Remove) where the grip is all its bar holds (the Ride recorder at 393 pt), else the position picker, as in
+    /// the app. Shortcuts never gets the grip-only bar (#923 r2 F05).
     private func openRenderOptions() {
         guard let screen = RenderSetup.current?.screen else { return }
         if screen == "widgets-named-edit-note" {
@@ -169,12 +170,29 @@ struct WidgetsGrid: View {
         if screen.hasPrefix("widgets-edit-actions@") {
             let type = String(screen.dropFirst("widgets-edit-actions@".count))
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
-                if let widget = editor.config.widgets.first(where: { $0.type == type }) { editor.resize(widget, w: 1, h: 1) }
+                guard let widget = editor.config.widgets.first(where: { $0.type == type }) else { return }
+                if DashboardLayout.maximumColumns(Float(width)) >= 5 { editor.chooseColumns(5) }
+                editor.resize(widget, w: 1, h: 1)
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) { actionsFor = editor.config.widgets.first { $0.type == type } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) {
+                guard let widget = editor.config.widgets.first(where: { $0.type == type }) else { return }
+                let columns = WidgetsGrid.columns(requested: max(0, editor.config.columnPreference()), width: width)
+                let single = WidgetsGrid.gripOnly(editor.config, widget, columns: columns, width: width, scale: WidgetsGrid.textScale(typeSize))
+                if single { actionsFor = widget } else { placing = widget }
+            }
         }
     }
     #endif
+
+    /// Whether a card's bar is the grip alone at this grid (WidgetEditBar.rule's single, on the card's drawn frame), so
+    /// its grip's tap opens the actions rather than the position picker (moveGesture's release).
+    static func gripOnly(_ config: DashboardConfig, _ widget: DashboardConfig.Widget, columns: Int, width: CGFloat, scale: CGFloat) -> Bool {
+        let shown: [DashboardLayout.Cell] = config.layout(columns, nil, availableWidthDp: Float(width), gapDp: Float(gap), textScale: Float(scale))
+        guard let cell = shown.first(where: { $0.id == widget.id }) else { return false }
+        let columnWidth: CGFloat = max(1, (width + gap) / CGFloat(columns))
+        let frame: CGRect = WidgetsGrid.frame(cell, columnWidth: columnWidth, rowHeight: 64 * max(1, scale))
+        return WidgetEditBar<EmptyView>.rule(width: frame.width, height: frame.height, type: widget.type).single
+    }
 
     private var actionsTitle: String { actionsFor.map { DashboardConfig.displayTitle($0) } ?? "" }
     private var actionsShown: Binding<Bool> { Binding(get: { actionsFor != nil }, set: { if !$0 { actionsFor = nil } }) }
