@@ -247,7 +247,7 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(SearchDestination.place(entry)?.route.page, HubPages.data)
         let savedQuery = settings.string(forKey: StatsKeys.query)
         SearchLanding.shared.askReading(key)
-        let rows = drawn(Route(HubPages.data))
+        let rows = drawn(Route(HubPages.data), expecting: [key])
         let readingKeys = Set(model.connection!.readings.groups.flatMap(\.metrics).map(\.key))
         XCTAssertEqual(rows.intersection(readingKeys), [key], "that row alone")
         XCTAssertNil(SearchLanding.shared.takeReading(), "taken once")
