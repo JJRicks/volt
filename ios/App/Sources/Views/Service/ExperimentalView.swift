@@ -63,6 +63,7 @@ private struct ExperimentalContent: View {
     @EnvironmentObject private var model: AppModel
     @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
     @State private var sheet: ExperimentalSheetItem?
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var clearing = false
     @State private var evidence = false
 
@@ -146,7 +147,10 @@ private struct ExperimentalContent: View {
 
     private func intro(_ page: ExperimentalPage.Page) -> some View {
         VoltCard {
-            HStack(alignment: .top, spacing: 14) {
+            // At the accessibility sizes the icon sits above the words, so they get the card's whole width.
+            let stack = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                : AnyLayout(HStackLayout(alignment: .top, spacing: 14))
+            stack {
                 Image(systemName: "flask").font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(RideColors.orange)
                     .frame(width: 34, height: 34)

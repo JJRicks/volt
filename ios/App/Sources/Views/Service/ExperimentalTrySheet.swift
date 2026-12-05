@@ -18,6 +18,7 @@ struct ExperimentalTrySheet: View {
     /// Why a Try or Set back didn't start (the session's notice), shown until the next tap.
     @State private var refusal: String?
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let inputs = experimentalInputs(connection, units: units)
@@ -60,7 +61,10 @@ struct ExperimentalTrySheet: View {
     }
 
     private func caution(_ sheet: ExperimentalPage.Sheet) -> some View {
-        HStack(alignment: .top, spacing: 12) {
+        // At the accessibility sizes the icon sits above the words, so they get the card's whole width.
+        let stack = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+        return stack {
             Image(systemName: "flask").font(.system(size: 18, weight: .semibold)).foregroundStyle(RideColors.orange)
                 .frame(width: 22, height: 22).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
