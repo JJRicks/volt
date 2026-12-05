@@ -32,7 +32,7 @@ struct ConnectionDetailsSheet: View {
     }
 
     var body: some View {
-        let state = DashboardState(connection)
+        let state = DashboardState(connection, profileLastConnectedMs: model.profileLastConnectedMs(connection))
         let link = ConnectionDetailsSheet.link(connection)
         let shown = ConnectionDetails.state(link, simulated: connection.isSimulated, scooterOff: state.scooterOff)
         let action = ConnectionDetails.action(link, savedScooter: connection.scooterID != nil, simulated: connection.isSimulated)

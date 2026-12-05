@@ -306,6 +306,7 @@ public enum HubSearch {
         case HubSearchTables.rowLowAlert: return "main_alert_low"
         case HubSearchTables.rowChargeLive: return "charge_live_row"
         case HubSearchTables.rowKeepOn: return "charging_keep_on_row"
+        case HubSearchTables.rowUsableEnergy: return "dashboard_usable_energy"
         case HubSearchTables.rowSecurityLink: return "main_row_security"
         case HubSearchTables.rowScooterName: return "main_rename_title"
         case HubSearchTables.rowMaintenance: return "maintenance_row"

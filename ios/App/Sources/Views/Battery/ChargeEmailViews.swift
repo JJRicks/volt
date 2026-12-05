@@ -143,7 +143,7 @@ struct ChargeSendCard: View {
 }
 
 /// Email to Volt's hand-over (ChargeSend.MAILBOX): a prepared email waits here for whichever screen shows Volt, so a page
-/// rebuilt or left while a large export was prepared (a text-size change, Back) never loses it; held two minutes at most.
+/// rebuilt or left while a large export was prepared (a text-size change, Back) never loses it, nor one riding mode covers.
 final class ChargeEmailPost: ObservableObject {
     let mailbox = ChargeSend.Mailbox()
     /// The email the app's root presents now (Mail, or the share sheet where Mail isn't set up).
@@ -158,18 +158,35 @@ final class ChargeEmailPost: ObservableObject {
 
     func deliver(_ export: ChargeSend.Export) { mailbox.deliver(export, now()) }
 
-    /// The root's own receiver: it presents what arrives now, and what waited for it if that is recent.
-    func register() {
-        let r = ChargeSend.Receiver { [weak self] export in DispatchQueue.main.async { self?.present(export) } }
-        receiver = r
-        mailbox.register(r, now())
+    /// The roots on screen now (a rebuild may show the new one before the old one goes) and the export that arrived with
+    /// none on screen: riding mode's full-screen cover hides the root for a whole ride, longer than the mailbox's two
+    /// minutes, so the post stays registered and keeps it itself until a root shows again (#826 round 1 follow-up).
+    private var shownRoots = 0
+    private(set) var waiting: ChargeSend.Export?
+
+    /// A root shows: register once (the post lives as long as the app), then present what waited for it.
+    func rootAppeared() {
+        if receiver == nil {
+            let r = ChargeSend.Receiver { [weak self] export in DispatchQueue.main.async { self?.arrived(export) } }
+            receiver = r
+            mailbox.register(r, now())
+        }
+        shownRoots += 1
+        // On the next turn: a cover going away finishes before a sheet can show.
+        if let w = waiting { waiting = nil; DispatchQueue.main.async { [weak self] in self?.arrived(w) } }
     }
 
-    /// The root is going: a rebuild keeps what arrives meanwhile (held for the next one).
-    func unregister() {
-        guard let r = receiver else { return }
-        receiver = nil
-        mailbox.unregister(r, true)
+    /// A root went (riding mode covered it, or a rebuild replaced it): what arrives now waits for the next one.
+    func rootGone() { shownRoots = max(0, shownRoots - 1) }
+
+    func arrived(_ export: ChargeSend.Export) {
+        guard shownRoots > 0 else {
+            // One at a time, as the mailbox holds: an older one waiting is dropped and its file deleted.
+            if let old = waiting, old !== export, old.file == nil || old.file != export.file { old.discard() }
+            waiting = export
+            return
+        }
+        present(export)
     }
 
     private func present(_ export: ChargeSend.Export) {
@@ -195,8 +212,8 @@ private struct ChargeEmailSheets: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onAppear { post.say = { [weak model] in model?.rides.notify($0) }; post.register() }
-            .onDisappear { post.unregister() }
+            .onAppear { post.say = { [weak model] in model?.rides.notify($0) }; post.rootAppeared() }
+            .onDisappear { post.rootGone() }
             .sheet(item: $post.mail, onDismiss: { ChargeRecordingController.removeExport(post.mail?.file) }) { email in
                 ChargeMailDraft(email: email) { sent in finished(email, sent); post.mail = nil }.ignoresSafeArea()
             }

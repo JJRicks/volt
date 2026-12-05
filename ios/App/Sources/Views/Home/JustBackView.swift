@@ -234,6 +234,9 @@ struct JustBackBody: View {
             Spacer(minLength: 0)
         }
         .frame(width: width, height: area, alignment: .top)
+        // The route panel can leave the card (too little room, a larger text size): its map's credit goes with it, so
+        // that corner takes the card's taps again (#822 r1).
+        .onChange(of: split[1] > 0) { _, shown in if !shown { mapCredit = [] } }
         .contentShape(Rectangle())
         .coordinateSpace(name: JustBackBody.space)
         .gesture(SpatialTapGesture(coordinateSpace: .named(JustBackBody.space)).onEnded { tap in
@@ -350,7 +353,8 @@ struct JustBackTiles: View {
             Cell(name: L.justBackRideTime, full: duration, shorter: nil, spoken: ride.shownElapsedMs > 0 ? L.justBackRideTimeSpoken(ride.shownElapsedMs) : nil),
             Cell(name: L.justBackAvgSpeed, full: average.map { RideText.speed($0, units: units) },
                  shorter: average.flatMap { units == "dual" ? RideText.speed($0, units: "mi") : nil }, spoken: average.map { RideText.speed($0, units: units).text }),
-            Cell(name: L.justBackBattery, full: change.map { RideFormatted.whole(L.percentText($0)) }, shorter: nil,
+            // JustBackView: Fmt.percent(Fmt.number(change)), the percent sign at the units' ratio.
+            Cell(name: L.justBackBattery, full: change.map { RideFormatted.percent($0) }, shorter: nil,
                  spoken: change.map { L.percentText($0) })]
         cells = made
         let rowWidth = width
