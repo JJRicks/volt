@@ -106,6 +106,21 @@ final class SettingsIndexLayoutTests: XCTestCase {
         XCTAssertNil(AboutPermissions.bluetoothWords(.unknown))
     }
 
+    /// #875 r1: Bluetooth is refused when the hub says so, or when iOS does and the hub never started (a relaunch with
+    /// no saved scooter leaves it unknown); the rows and the Allow card read this one rule.
+    func testBluetoothRefusedReadsTheHubOrIOS() {
+        XCTAssertTrue(SetupChecklist.bluetoothRefused(.unauthorized, authorization: .allowedAlways))
+        XCTAssertTrue(SetupChecklist.bluetoothRefused(.unknown, authorization: .denied))
+        XCTAssertTrue(SetupChecklist.bluetoothRefused(.unknown, authorization: .restricted))
+        XCTAssertFalse(SetupChecklist.bluetoothRefused(.unknown, authorization: .notDetermined))
+        XCTAssertFalse(SetupChecklist.bluetoothRefused(.ready, authorization: .allowedAlways))
+        XCTAssertFalse(SetupChecklist.bluetoothRefused(.off, authorization: .allowedAlways), "off is the hint, not Allow")
+        // #886 r1: My scooters and About's Connect, while simulating: nothing refused (the simulation has no radio).
+        XCTAssertFalse(SetupChecklist.bluetoothRefused(.unauthorized, simulating: true, authorization: .denied))
+        XCTAssertTrue(SetupChecklist.bluetoothRefused(.unknown, simulating: false, authorization: .denied))
+        XCTAssertFalse(SetupChecklist.bluetoothRefused(.ready, simulating: false, authorization: .allowedAlways))
+    }
+
     func testFullNoticesAreTheBundledLicences() {
         let files = FullNoticesView.files()
         XCTAssertEqual(files.map(\.name), ["Saira OFL"])

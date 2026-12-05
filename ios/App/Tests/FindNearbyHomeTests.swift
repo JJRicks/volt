@@ -3,6 +3,7 @@
 // DashboardScreen.refresh shows it (BleController.findNearbyOffered). Synthetic fixtures only: the simulated scooter's
 // own test identity, a made-up address and the simulation's serial.
 
+import Combine
 import XCTest
 import VoltKit
 @testable import Volt
@@ -184,6 +185,66 @@ final class FindNearbyHomeTests: XCTestCase {
         XCTAssertTrue(model.homeFindOffered())
         XCTAssertEqual(transport.opens, 1, "the pending connect stays; only the attempt windows end")
         XCTAssertTrue(ScooterConnection.trying(model.connection!.phase), "still trying")
+    }
+
+    /// BleController.answeringAt: once the link is up at the saved address (didConnect), the card goes, while its
+    /// services are still being discovered and before the owner check (#834 r1).
+    func testALinkThatCameUpWithDiscoveryPendingTakesTheCardAway() {
+        model.homeShown(true)
+        model.connect(scooter.id)
+        settle(37_500)
+        XCTAssertTrue(model.findTimeouts.stuckOnHome(id))
+        XCTAssertTrue(model.homeFindOffered())
+        transport.linkNow()
+        XCTAssertEqual(model.connection?.phase, .connecting, "linked, discovery pending: not checking the owner yet")
+        XCTAssertFalse(model.homeFindOffered(), "a link at the saved address is answering")
+        transport.drop()
+        XCTAssertFalse(model.connection?.linkIsUp ?? true, "the link ended")
+    }
+
+    /// #863 r1: the link coming up is published, so Home redraws and the card goes at once rather than staying with a
+    /// tap that does nothing.
+    func testTheLinkComingUpRedrawsHome() throws {
+        model.homeShown(true)
+        model.connect(scooter.id)
+        settle(37_500)
+        XCTAssertTrue(model.homeFindOffered())
+        let c = try XCTUnwrap(model.connection)
+        var changes = 0
+        let watch = c.objectWillChange.sink { changes += 1 }
+        defer { watch.cancel() }
+        transport.linkNow()
+        XCTAssertTrue(c.linkIsUp)
+        XCTAssertGreaterThan(changes, 0, "Home hears the link come up")
+        XCTAssertFalse(model.homeFindOffered())
+    }
+
+    /// #863 r1, BleController.answeringAt(p.mac): only a link at the saved address answers; Find it nearby's pick at a
+    /// new address doesn't.
+    func testOnlyALinkAtTheSavedAddressAnswers() {
+        for phase in [ScooterConnection.Phase.connecting, .checkingOwner] {
+            XCTAssertTrue(AppModel.answeringAtSaved(linkIsUp: true, phase: phase, findPick: nil), "\(phase)")
+            XCTAssertFalse(AppModel.answeringAtSaved(linkIsUp: true, phase: phase, findPick: UUID()), "\(phase): a find pick")
+        }
+        XCTAssertTrue(AppModel.answeringAtSaved(linkIsUp: false, phase: .checkingOwner, findPick: nil))
+        XCTAssertFalse(AppModel.answeringAtSaved(linkIsUp: false, phase: .connecting, findPick: nil))
+        XCTAssertFalse(AppModel.answeringAtSaved(linkIsUp: false, phase: .searching, findPick: nil))
+    }
+
+    /// #873 r1, BleController.connected() (gatt != null && authenticated, at any address): a find pick that passed the
+    /// owner check (opening) or is ready counts as connected, so Home never offers Find again in that window; before
+    /// the owner check, a pick's link still doesn't.
+    func testAnAuthenticatedFindPickCountsAsConnected() {
+        let pick = UUID()
+        XCTAssertTrue(AppModel.connectedForFind(linkIsUp: true, phase: .opening, findPick: pick), "the pick's opening")
+        XCTAssertTrue(AppModel.connectedForFind(linkIsUp: true, phase: .ready, findPick: pick))
+        XCTAssertFalse(AppModel.connectedForFind(linkIsUp: true, phase: .checkingOwner, findPick: pick), "not yet authenticated")
+        XCTAssertFalse(AppModel.connectedForFind(linkIsUp: true, phase: .connecting, findPick: pick))
+        // At the saved address, as before.
+        for phase in [ScooterConnection.Phase.connecting, .checkingOwner, .opening, .ready] {
+            XCTAssertTrue(AppModel.connectedForFind(linkIsUp: true, phase: phase, findPick: nil), "\(phase)")
+        }
+        XCTAssertFalse(AppModel.connectedForFind(linkIsUp: false, phase: .connecting, findPick: nil))
     }
 
     /// Android's retry delay after each failed attempt: 1 s, doubling to 60 s.

@@ -20,6 +20,8 @@ struct ChargingHero: View {
     /// The model's photo key (ModelRegistry.photo) and its photo: the charging picture, or the photo, in the stage.
     var photoKey: String? = nil
     var photo: UIImage? = nil
+    /// The photo's spoken description: the model's own (ParkedPhoto.label, ScooterPhotos.show's), as Android (#828 r1).
+    var photoLabel: String? = nil
     /// The screen's size (the wire picture's cable runs off its right edge; the picture rests while it's scrolled off
     /// screen); zero when unknown.
     var screen: CGSize = .zero
@@ -198,7 +200,7 @@ struct ChargingHero: View {
                     .frame(width: width, height: s.photoHeight)
                     .offset(y: s.height - WidgetsStage.photoBottom - s.photoHeight)
                     .opacity(look.images)
-                    .accessibilityLabel(TextCatalog.string("dashboard_hero_photo"))
+                    .accessibilityLabel(photoLabel ?? TextCatalog.string("dashboard_hero_photo"))
             }
             if kind != nil {
                 if s.shade != ChargePercentShade.NONE && percentWidth > 0 {
@@ -297,7 +299,7 @@ struct ChargingHero: View {
                     .offset(x: (width - s.photoSide) / 2, y: s.photoTop)
                     .opacity(look.images)
                     .plugInMove(scale: look.imageScale, shift: look.imageShift)
-                    .accessibilityLabel(TextCatalog.string("dashboard_hero_photo"))
+                    .accessibilityLabel(photoLabel ?? TextCatalog.string("dashboard_hero_photo"))
             }
             if plan.percent && s.shade != ChargePercentShade.NONE && percentWidth > 0 {
                 ChargePercentShadeView(kind: s.shade, left: left, right: left + percentWidth, baseline: baseline, size: s.percentSize,
@@ -513,7 +515,7 @@ struct ChargingHero: View {
     private func liveTime(_ reading: ChargeTimeReading) -> some View {
         timeFace(reading)
             .contentShape(Rectangle())
-        .onTapGesture { if display.two { withAnimation(.easeInOut(duration: 0.2)) { switchTime() } } }
+        .onTapGesture { if display.two { VoltMotion.animate(reduce: reduceMotion, .easeInOut(duration: 0.2)) { switchTime() } } }
         // Android's tooltip: a long press shows the time in full words, its state pill and the estimate's status.
         .onLongPressGesture { showingTimeNote = true }
         .popover(isPresented: $showingTimeNote, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
@@ -688,6 +690,9 @@ struct WidgetsStage {
     var glow: StageLayout.Glow?
 
     static let photoSide: CGFloat = 196, photoBottom: CGFloat = 20, lineFromFoot: CGFloat = 18
+    /// The stage's least height with the photo (DashboardScreen's stage.setMinimumHeight(236)): the photo stands on its
+    /// 20 pt above the foot, 20 pt of room over it (#828 r1).
+    static let photoStage: CGFloat = 236
 
     /// ChargeBar.onMeasure: the stage's least height decides the bar's (48 to 96 pt).
     static func barHeight(_ stage: CGFloat) -> CGFloat { max(48, min(96, stage)) }
@@ -717,7 +722,7 @@ struct WidgetsStage {
         var out = WidgetsStage()
         guard photo else { out.height = barHeight(0); return out }
         out.photoHeight = photoSide
-        out.height = photoSide + photoBottom
+        out.height = photoStage
         // A soft glow on the floor under the wheels, on the bar's line (0.42 of the width, 34 pt tall).
         if width > 0 {
             out.glow = StageLayout.Glow(centre: CGPoint(x: width / 2, y: out.height - lineFromFoot), rx: width * 0.42, ry: 34, picture: false)

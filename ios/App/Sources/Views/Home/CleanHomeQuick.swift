@@ -101,6 +101,9 @@ enum CleanHomeQuickLogic {
             return CleanQuickItem(id: id, entry: entry, state: QuickActionLayout.lock(value, live: bar.live), pending: bar.pending,
                                   spokenState: bar.word)
         }
+        if entry.featureKey == "proximity_key" {
+            return proximityItem(id, entry, connection.security)
+        }
         if let r = row(connection, entry.featureKey), r.kind == .toggle || r.kind == .choice {
             // QuickAccessGrid.offValue: the decision's Off (its English choice), never a translated label; offline, the
             // feature's own, so a choice last reported Off still draws as off.
@@ -118,6 +121,22 @@ enum CleanHomeQuickLogic {
         let liveRow = row(connection, entry.featureKey).map { live && !$0.lastKnown && $0.current != nil } ?? false
         let stale = entry.featureKey != nil && !liveRow
         return CleanQuickItem(id: id, entry: entry, state: nil, pending: false, spokenState: nil, dimmed: stale, lastSeen: stale)
+    }
+
+    /// Proximity unlock's circle (QuickAccessGrid: a TOGGLE that isn't a direct toggle, so QuickActionLayout.setting with
+    /// its Off, 0): it has no Controls row, so its value is the Security page's (#846 r1), said as its On or Off in the
+    /// shown language (Feature.valueText, as Android's feature.valueText; #867 r2), a last known one so (#867 r1). Only
+    /// where the model's rules map proximity (ShortcutPicker.unmapped: no value, never live); between full status reads
+    /// the last value read stays, as the last known one (QuickAccessGrid's saved values). With no value it is drawn at
+    /// 65% and VoiceOver hears ", last seen", as any control without a live value.
+    static func proximityItem(_ id: String, _ entry: QuickAccessActions.Entry, _ security: SecurityState) -> CleanQuickItem {
+        let value = security.proximityMapped ? security.proximity ?? security.proximityKept : nil
+        let current = security.proximityMapped && security.live && security.proximity != nil
+        let state = QuickActionLayout.setting(value, off: 0, live: current)
+        let label: String? = value.flatMap { v in ScooterCommands.feature("proximity_key").map { $0.valueText(v) } }
+        let spoken: String? = label.map { current ? $0 : ControlsText.lastKnownValue($0) }
+        return CleanQuickItem(id: id, entry: entry, state: state, pending: security.proximityPending, spokenState: spoken,
+                              dimmed: value == nil, lastSeen: value == nil)
     }
 
     /// Battery alerts' circle and what VoiceOver says of it (QuickAccessGrid: the charge alert's level while it is on,

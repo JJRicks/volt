@@ -501,7 +501,9 @@ struct RidingTrace: View {
 
 /// Trace's chart (TraceView.onDraw): the key across the top (each entry only while it fits whole), the last minute of
 /// speed and power between, each unbroken run a line and a gap left as a gap, and the time axis along the bottom.
+/// VoiceOver hears what it shows (TraceView's riding_trace_description), whichever lines it draws.
 struct RidingChart: View {
+    static var spoken: String { TextCatalog.string("riding_trace_description") }
     let snapshot: RidingSnapshot
     let content: String
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -594,6 +596,7 @@ struct RidingChart: View {
             }
         }
         .background(RoundedRectangle(cornerRadius: 20).fill(VoltPalette.surface))
-        .accessibilityHidden(true)
+        .accessibilityElement()
+        .accessibilityLabel(Self.spoken)
     }
 }

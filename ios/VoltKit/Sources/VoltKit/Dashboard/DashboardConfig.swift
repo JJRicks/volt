@@ -322,6 +322,19 @@ public final class DashboardConfig {
         return changed
     }
 
+    /// The simulation's model changed (Developer options › Simulated model): shortcut tiles still on the last model's own
+    /// pick, or on the release pair, become the new model's, the release pair included (adaptSettingTiles never moves
+    /// tiles to the release pair).
+    public func followModelTiles(_ tiles: [String], from previous: [String]) -> Bool {
+        guard previous != tiles else { return false }
+        var changed = false
+        for w in widgets where w.type == "shortcuts" && (w.quickActions == previous || w.quickActions == ModelTiles.defaultTiles) {
+            w.quickActions = tiles
+            changed = true
+        }
+        return changed
+    }
+
     public func save() { save(false) }
 
     /// The stored column choice, or -1 when none is stored.
@@ -683,6 +696,14 @@ public enum ModelTiles {
 
     public static func settingTiles(_ d: DeviceDescriptor?) -> [String] {
         guard let d, identified(d) else { return defaultTiles }
+        return pick(d, false)
+    }
+
+    /// The simulation's own dashboard with a model chosen (Developer options › Simulated model): that model's tiles, as
+    /// its rules offer them. Android's simulation shows the selected scooter's dashboard, so it never asks; the iPhone's
+    /// simulation has its own, and a simulated descriptor is never "identified".
+    public static func simulationSettingTiles(_ d: DeviceDescriptor?) -> [String] {
+        guard let d, d.simulated, d.pidSource != .none, !ModelRegistry.resolve(d).conflict else { return settingTiles(d) }
         return pick(d, false)
     }
 

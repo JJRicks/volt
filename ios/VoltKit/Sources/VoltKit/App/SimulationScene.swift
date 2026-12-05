@@ -105,8 +105,16 @@ public final class SimulationScene {
             // (ScooterSimulation.conform), and its Sport (else its last code) as the drive mode (setDriveModes).
             if let d {
                 SimulatedModel.conform(&status, d)
-                if status.count > 2 { status[2] = UInt8(driveModes.contains(Self.sport) ? Self.sport : driveModes.last ?? Self.sport) }
+                // A model with no charge limit of its own reports none (ScooterSimulation puts no charge-limit reading).
+                if !chargeLimitModel, status.count > 32 { status[32] = 0 }
             }
+            scooter.replies[.vehicle] = status
+        }
+        // The drive mode: Sport, else the model's last code (setDriveModes). The UT5 MAX's settings byte 1 carries it too.
+        modeCode = model == nil ? (scooter.replies[.vehicle].map { $0.count > 2 ? Int($0[2]) : Self.sport } ?? Self.sport)
+            : driveModes.contains(Self.sport) ? Self.sport : driveModes.last ?? Self.sport
+        if model.map({ $0.pid.isEmpty }) ?? true, var status = scooter.replies[.vehicle], status.count > 2 {
+            status[2] = UInt8(modeCode)
             scooter.replies[.vehicle] = status
         }
         // A chosen model reports no firmware, as Android's simulated descriptor has none (Firmware.none): the UT5 MAX
@@ -181,13 +189,20 @@ public final class SimulationScene {
     /// The handlebar's drive mode, which no command sets (status byte 1): Developer options › Drive mode sets it, one the
     /// model offers.
     public var driveMode: Int {
-        get { scooter.replies[.vehicle].map { $0.count > 2 ? Int($0[2]) : Self.sport } ?? Self.sport }
+        get { modeCode }
         set {
-            guard driveModes.contains(newValue), var status = scooter.replies[.vehicle], status.count > 2 else { return }
+            guard driveModes.contains(newValue) else { return }
+            modeCode = newValue
+            // Kept apart from the settings (ScooterSimulation.driveMode): status byte 1 is the drive mode only on the UT5
+            // MAX layer; on another model it can be another control (the Acceleration byte on the UT3 and K group).
+            guard settingsByteIsMode, var status = scooter.replies[.vehicle], status.count > 2 else { return }
             status[2] = UInt8(newValue)
             scooter.replies[.vehicle] = status
         }
     }
+    private var modeCode = SimulationScene.sport
+    /// The UT5 MAX simulator, or a UT5 MAX entry: its settings byte 1 is the drive mode.
+    private var settingsByteIsMode: Bool { model.map { $0.pid.isEmpty } ?? true }
     /// The cruise speed (km/h): Sport's 27 (the scene's drive mode), under the top speed the scooter holds
     /// (ScooterSimulation.cruise).
     var cruiseKmh: Double {
@@ -330,8 +345,9 @@ public final class SimulationScene {
             let loop = (at.truncatingRemainder(dividingBy: Self.loopSeconds) + Self.loopSeconds).truncatingRemainder(dividingBy: Self.loopSeconds)
             switch key {
             case "speed_kmh": return rideSpeed(loop)
-            case "power_w": return ridePower(loop)
-            case "current_a": return ridePower(loop) / restVolts
+            // A model that doesn't sign its current reports magnitudes (ScooterSimulation's history: Math.abs).
+            case "power_w": return signedCurrent ? ridePower(loop) : abs(ridePower(loop))
+            case "current_a": return (signedCurrent ? ridePower(loop) : abs(ridePower(loop))) / restVolts
             // Battery and distance count back at the loop's average draw (about a third of its peak) and speed.
             case "battery_percent": return min(100, base + 140 * hours / (Self.ratedAh * Self.nominalVolts) * 100)
             case "odometer_km", "trip_km": return max(0, base - 0.6 * cruiseKmh * hours)

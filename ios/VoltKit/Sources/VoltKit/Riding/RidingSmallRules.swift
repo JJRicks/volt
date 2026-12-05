@@ -156,8 +156,10 @@ public enum RecordingPill {
         return off && look == .RECORDING ? .RECORDING_PROBLEM : look
     }
 
+    /// An unset start (0, as the replay reads an impossible one) is unknown: the recorded time alone (#867 r2).
     public static func elapsedMs(recordedElapsedMs: Int64, startWallMs: Int64, wallNowMs: Int64) -> Int64 {
-        max(0, max(recordedElapsedMs, wallNowMs &- startWallMs))
+        guard DisplayTime.shows(startWallMs) else { return max(0, recordedElapsedMs) }
+        return max(0, max(recordedElapsedMs, wallNowMs &- startWallMs))
     }
 
     /// The half of the 6 s cycle that shows the recording time instead of the problem (Java's floorMod(now / 3000, 2)).

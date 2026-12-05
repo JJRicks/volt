@@ -26,6 +26,8 @@ final class RouteMapCanvas: UIView {
     var keepClear: [CGRect] = [] { didSet { if keepClear != oldValue { setNeedsDisplay() } } }
     /// The route, markers included, while a point is inspected: a scrub redraws only the point and its popup.
     private var routeImage: (key: RouteKey, image: CGImage)?
+    /// Tests: how many times the route itself has been drawn (drawRoute), to check a scrub's work rather than its time.
+    private(set) var routeDrawCount = 0
 
     init(model: RouteMapModel) {
         self.model = model
@@ -40,6 +42,11 @@ final class RouteMapCanvas: UIView {
         isAccessibilityElement = true
         accessibilityLabel = TextCatalog.string("maps_route_description")
         accessibilityIdentifier = "route-map"
+        // Light or dark, contrast and text size change the drawing's colours and sizes: drawn again (UIKit's trait
+        // registration; traitCollectionDidChange is deprecated from iOS 17).
+        registerForTraitChanges(UITraitCollection.systemTraitsAffectingColorAppearance + [UITraitPreferredContentSizeCategory.self]) {
+            (canvas: RouteMapCanvas, _: UITraitCollection) in canvas.setNeedsDisplay()
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -60,11 +67,6 @@ final class RouteMapCanvas: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         model.setSize(width: Double(bounds.width), height: Double(bounds.height))
-    }
-
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        setNeedsDisplay()
     }
 
     // MARK: colours (Ui.java and RouteMapView's constants)
@@ -183,6 +185,7 @@ final class RouteMapCanvas: UIView {
     /// Batched (#793 review): the casing is one path, each run of one colour one path (round joins keep the per-segment
     /// look), fixes under a stroke's width apart merged, and a segment wholly off screen skipped.
     func drawRoute(_ context: CGContext) {
+        routeDrawCount += 1
         let points = model.points
         guard points.count > 1 else { return }
         context.setLineCap(.round)

@@ -475,8 +475,11 @@ final class RidingModel: ObservableObject {
         lookAgainAt(session.stoppedGate.hideAtMs(), now: now)
         let recording = app.rides.recording
         next.recording = recording
-        next.recordEnabled = RidingFrames.recordEnabled(recording: recording, ready: ready, saving: app.phone.isSaving)
+        // A phone save holds a new start, never the Stop of a ride recording (#854 r1; Android's disc also greys Stop).
+        let saving = app.phone.isSaving
+        next.recordEnabled = recording || RidingFrames.recordEnabled(recording: false, ready: ready, saving: saving)
         next.recordSpoken = recording ? TextCatalog.string("rides_end_description")
+            : saving ? TextCatalog.string("dashboard_record_saving")
             : ready ? TextCatalog.string("dashboard_record_ride") : TextCatalog.string("dashboard_record_connect")
         if picker.update(speedKmh: ready ? live : nil) { message = nil }
         // Night: the schedule for the place the rules give, the moon's override until the next switch.
