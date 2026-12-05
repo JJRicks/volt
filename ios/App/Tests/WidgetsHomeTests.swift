@@ -620,6 +620,17 @@ final class WidgetsHomeTests: XCTestCase {
         XCTAssertTrue(roundTakes(disc.maxX - 2, disc.maxY - 2), "the square's other corner: the note's")
         XCTAssertFalse(roundTakes(135, 38), "the trash's drawn square is still the trash's")
         XCTAssertTrue(roundTakes(112, 38), "beside it, the note's")
+        // Every half point over the disc's square: Size's inside the circle, the note's outside it (0.6 pt either side of
+        // the rim and the place's own edge left out). The iPhone's Path.contains once gave a plain ellipse's centre row
+        // to the note (WidgetNoteTarget.discOutline).
+        var wrong: [String] = []
+        for yi in 0...52 { for xi in 0...52 {
+            let x: CGFloat = disc.minX + CGFloat(xi) / 2, y: CGFloat = disc.minY + CGFloat(yi) / 2
+            let d: CGFloat = hypot(x - disc.midX, y - disc.midY)
+            if abs(d - 13) < 0.6 || y > place.maxY - 0.6 { continue }
+            if roundTakes(x, y) != (d > 13) { wrong.append("(\(x), \(y))") }
+        } }
+        XCTAssertEqual(wrong, [], "taps over the disc")
 
         // #932 F02: a long note's target stays in the card's scrolling body: never over the padding around it (where the
         // controls' margins reach) or lines scrolled out of sight.
