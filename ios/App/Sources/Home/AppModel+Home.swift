@@ -94,7 +94,8 @@ extension AppModel {
         let floor = latest.subtractingReportingOverflow(futureEndMarginMs)
         let near = floor.overflow ? Int64.min : floor.partialValue
         var newest: T?
-        for ride in rides where !active(ride) && bounded(ride) >= near {
+        // A start later than its own end is no evidence of a newer ride: it never wins the tie (#895 r1).
+        for ride in rides where !active(ride) && bounded(ride) >= near && start(ride) <= end(ride) {
             if let n = newest, start(ride) <= start(n) { continue }
             newest = ride
         }

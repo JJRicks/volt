@@ -43,18 +43,25 @@ extension AppModel {
     /// recording is BleController's flag: a ride, a charge recording or a measuring hold). A link that came up counts as
     /// connected (BleController.answeringAt: the link at the saved address, MTU asked for, while its services are still
     /// being discovered too), so a card drawn before the scooter answered is stale.
-    /// BleController.answeringAt(p.mac): a link up (or the owner check, the opening) at the saved address. Find it nearby's
-    /// pick is a link at another address, so it never counts (#863 r1).
+    /// BleController.answeringAt(p.mac): a link up (or the owner check) at the saved address. Find it nearby's pick is a
+    /// link at another address, so it never counts (#863 r1).
     static func answeringAtSaved(linkIsUp: Bool, phase: ScooterConnection.Phase, findPick: UUID?) -> Bool {
-        findPick == nil && (linkIsUp || phase == .checkingOwner || phase == .opening)
+        findPick == nil && (linkIsUp || phase == .checkingOwner)
+    }
+
+    /// The card's `connected() || answeringAt(p.mac)`: BleController.connected() is an authenticated link at any address
+    /// (gatt != null && authenticated), so ready and the opening count for a find pick too (#873 r1); only the link and
+    /// the owner check before it are tied to the saved address.
+    static func connectedForFind(linkIsUp: Bool, phase: ScooterConnection.Phase, findPick: UUID?) -> Bool {
+        phase == .ready || phase == .opening || answeringAtSaved(linkIsUp: linkIsUp, phase: phase, findPick: findPick)
     }
 
     func homeFindOffered() -> Bool {
         guard let s = activeScooter, let c = connection, c.scooterID == s.id else { return false }
         let wanted = ScooterConnection.trying(c.phase)
-        let answering = AppModel.answeringAtSaved(linkIsUp: c.linkIsUp, phase: c.phase, findPick: c.findPick)
+        let connected = AppModel.connectedForFind(linkIsUp: c.linkIsUp, phase: c.phase, findPick: c.findPick)
         return FindNearby.offerHome(savedMac: s.hardwareAddress, savedSerial: s.serial, wanted: wanted,
-                                    stuck: findTimeouts.stuckOnHome(s.id.uuidString), connected: c.phase == .ready || answering,
+                                    stuck: findTimeouts.stuckOnHome(s.id.uuidString), connected: connected,
                                     simulating: c.isSimulated, recording: checkBlockedByRecording, pending: c.session?.pendingChange != nil)
     }
 }

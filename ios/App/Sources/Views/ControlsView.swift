@@ -26,6 +26,7 @@ struct ControlsView: View {
                 if page == HubPages.security { SecuritySection(connection: c) }
             } else {
                 LastSeenBannerHost(page: page)
+                TestReviewBannerHost() // an unfinished try, offline too (MainActivity's testBanner)
                 if page == HubPages.security { SecurityLockBar(connection: nil).searchAnchor("lock") }
             }
         }
@@ -47,6 +48,8 @@ private struct ControlsList: View {
             LastSeenBannerHost(page: page)
             // After the Last seen banner, as Android's ControlsScreen: the limited-controls banner (LimitedModelNotice).
             LimitedModelNotice(connection: connection)
+            // Then the unfinished or running try's banner (MainActivity's testBanner, after readOnlyBanner).
+            TestReviewBannerHost()
             if page == HubPages.security { SecurityLockBar(connection: connection).searchAnchor("lock") }
             if !snapshot.hasControls && snapshot.live {
                 VoltCard {

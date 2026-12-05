@@ -41,7 +41,10 @@ extension AppModel {
             f.labelDetected = estimator.labelDetectedCharger(now, setting: f.setting)
         }
         f.baselineModel = !ChargerDetection.supports(ModelRegistry.chargeReferenceProduct(s.descriptor))
+        // Never in the middle of a try (or its restore), while an unfinished try may still be restored, or during a
+        // compatibility check (ScooterService.java:853, ChargeAutoRecordPolicy.waits); and not during a schedule test.
         f.waits = chargeSchedule.controller.testing()
+            || ChargeAutoRecordPolicy.waits(s.testing, !c.isSimulated && s.restoreOutstanding, c.checking)
         f.estimate = ChargingEstimate.recordingSnapshot(c.planningEstimate)
         return f
     }
@@ -96,6 +99,8 @@ extension AppModel {
             self.estimateTips.observe(f)
             return f
         }
+        // Every charge recording that starts or ends sets the gate's recording flag at once (BleController's).
+        controller.onRecordingFlag = { [weak self] in self?.connection?.syncRecording() }
         controller.onRecordingChanged = { [weak self] in
             self?.objectWillChange.send(); self?.applyWorkPolicy()
             if let self { self.rides.chargeRecordingChanged(self.charges.recording) }
