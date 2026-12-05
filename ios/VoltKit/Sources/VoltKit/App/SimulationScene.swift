@@ -97,7 +97,9 @@ public final class SimulationScene {
         // as on Android. The rest stay 0 (off), as SimulatedScooter's status has them.
         if var status = scooter.replies[.vehicle] {
             if status.count > 32 { status[32] = UInt8(max(0, min(100, charge.limit))) }
-            if d == nil, status.count > 16 { status[16] = 2 } // the range estimate set: E/D/S (ScooterCommands.choiceValues)
+            // The range estimate set: E/D/S (ScooterCommands.choiceValues), for the UT5 MAX simulator and a UT5 MAX picked
+            // from Developer options › Simulated model alike (#878 r1), so following works on either.
+            if model.map({ $0.pid.isEmpty }) ?? true, status.count > 16 { status[16] = 2 }
             for (key, value) in [("maximum_speed", 50), ("energy_recovery", 30), ("traction_control", 1), ("start_speed", 3),
                                  ("dual_drive", 1), ("headlight", 1), ("range_algorithm", 2)] {
                 guard let f = ScooterCommands.feature(key), f.payloadOffset + 1 < status.count else { continue }

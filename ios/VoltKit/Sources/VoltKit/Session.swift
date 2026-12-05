@@ -613,6 +613,14 @@ public final class Session {
     }
     /// The change in flight, if any.
     public var pendingChange: MutationFrame? { mutation?.frame }
+    /// iPhone only (#878 r1): when range following's write, already sent, ends at the latest: its change timeout
+    /// (changeTimeoutMs, 6.5 s, longer than a lock tap's 5 s hold). Nil with no such write out. A lock tap waiting behind
+    /// it waits for that end (LockTapQueue.step's holdUntil), so a write the rider never asked for doesn't use up the
+    /// rider's tap.
+    public var automaticWriteEndsMs: Int64? {
+        guard let pending = mutation, pending.sent, pending.frame.request.origin == .automaticRangeFollow else { return nil }
+        return pending.sentMs + Session.changeTimeoutMs
+    }
 
     /// Lock (true) or unlock (false). Unlocking follows the recovery rule: no motion or warning check.
     @discardableResult

@@ -19,6 +19,8 @@ public final class LockTapQueue {
     private var sentFlag = false
     private var sendingFlag = false
     private var stoppedOnlyFlag = false
+    /// iPhone only (#878 r1): the latest end seen of range following's write this tap waits behind (0: none).
+    private var heldUntil: Int64 = 0
     /// The reason to show: one of Android's lock messages (by kind), or a gate's own words (refused).
     private var failure: (Failure, String?)?
 
@@ -63,13 +65,19 @@ public final class LockTapQueue {
     }
 
     /// One look at the connection: what to do with a waiting or sent tap. lockPending: this lock change in flight.
-    public func step(now: Int64, ready: Bool, confirmed: Bool?, lockPending: Bool, gate: Gate) -> Action {
+    /// holdUntil (iPhone only, #878 r1): the tap waits behind range following's write, which can take up to its change
+    /// timeout (Session.automaticWriteEndsMs, beyond HOLD_MS), so the hold lasts until then too; nil adds nothing, so
+    /// Android's hold is unchanged wherever no such write is out.
+    public func step(now: Int64, ready: Bool, confirmed: Bool?, lockPending: Bool, gate: Gate, holdUntil: Int64? = nil) -> Action {
         guard let target, !sendingFlag else { return .none }
         if !ready { return revert(.connectionLost, nil) }
         if target == confirmed { clear(); return .none }
         if sentFlag { return lockPending ? .none : revert(.notConfirmed, nil) }
-        // Expiry comes before any gate: a tap is never sent late.
-        if now - requested > LockTapQueue.holdMs { return revert(.notReady, nil) }
+        // Kept once seen, so the tap still goes at the look that finds that write ended (it reports no end by then).
+        if let holdUntil { heldUntil = max(heldUntil, holdUntil) }
+        // Expiry comes before any gate: a tap is never sent late (on the iPhone, never after range following's write's
+        // own end either: at most its 6.5 s change timeout after the tap).
+        if now - requested > LockTapQueue.holdMs && now > heldUntil { return revert(.notReady, nil) }
         return gate == .wait ? .none : .send
     }
 
@@ -93,5 +101,5 @@ public final class LockTapQueue {
         clear(); failure = kind == .refused && why == nil ? nil : (kind, why); return .revert
     }
 
-    private func clear() { target = nil; sentFlag = false; sendingFlag = false; stoppedOnlyFlag = false; requested = 0 }
+    private func clear() { target = nil; sentFlag = false; sendingFlag = false; stoppedOnlyFlag = false; requested = 0; heldUntil = 0 }
 }
