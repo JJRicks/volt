@@ -85,17 +85,28 @@ extension AppModel {
                 applied = true
                 self?.applyWorkPolicy()
             }
-            // iOS gives no time, or ends it before the rides' queue answers: Volt may be suspended any moment, so the
-            // policy runs now, as the background stop's own time does (armBackgroundStop) (#885 r1 F01).
+            // iOS ends its time before the rides' queue answers: Volt may be suspended any moment, so the policy runs
+            // now, as the background stop's own time does (armBackgroundStop) (#885 r1 F01).
             let release = (self.holdBackgroundTime ?? AppModel.phoneSavingTime)?({ apply() })
-            guard release != nil else { apply(); self.rides.linkChanged(); return }
             self.rides.linkChanged()
+            guard release != nil else {
+                // No time at all: the policy runs now too, unless auto-record's look is under way with the scooter moving,
+                // when it waits for that look, so the ride it starts keeps the link (#907 r1 F01).
+                if self.rides.autoStartLikely { self.rides.whenNoAutoStartUnderWay { apply() } } else { apply() }
+                return
+            }
             // Two hops: a movement look queued right after the first (a new reading as the save ended) may start a ride
             // whose start reaches the main thread after the first hop's answer; the second waits for it (#885 r1 F02).
+            // Then any automatic start still under way (queued later) is waited for too: a ride it starts is published
+            // before the policy runs (#907 r1 F02).
             self.rides.afterQueuedWork { [weak self] in
-                self?.rides.afterQueuedWork {
-                    apply()
-                    release?()
+                guard let self else { release?(); return }
+                self.rides.afterQueuedWork { [weak self] in
+                    guard let self else { release?(); return }
+                    self.rides.whenNoAutoStartUnderWay {
+                        apply()
+                        release?()
+                    }
                 }
             }
         }
