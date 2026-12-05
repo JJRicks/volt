@@ -612,6 +612,12 @@ final class WidgetsHomeTests: XCTestCase {
         // Not charging: the chosen readings without the range, which the cell says.
         let plain = BatteryWidget.readingCells(["remaining_range_km", "voltage_v", "temperature_c"], readings)
         XCTAssertEqual(plain.map(\.id), ["voltage_v", "temperature_c"])
+        // Each cell's long-press tooltip is the reading's name (IconReadingStrip.addReading): the full name for a chosen
+        // reading, the charging strip's own names while charging.
+        XCTAssertEqual(plain.map(\.name), [WidgetReadings.cardLabel("voltage_v"), WidgetReadings.cardLabel("temperature_c")])
+        XCTAssertEqual(cells.first?.name, TextCatalog.string("dashboard_charging_power"))
+        XCTAssertEqual(cells.last?.name, TextCatalog.string("dashboard_battery_temperature"))
+        XCTAssertFalse(cells.contains { $0.name.isEmpty })
     }
 
     /// A view on screen in a window for a moment, so it draws and follows what it observes.

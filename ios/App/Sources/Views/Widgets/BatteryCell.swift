@@ -257,6 +257,8 @@ struct BatteryReadingStrip: View {
         let live: Bool
         let spoken: String
         var tint: BatteryWidget.Tint? = nil
+        /// The reading's name, the cell's long-press tooltip (IconReadingStrip.addReading's setTooltipText).
+        var name = ""
     }
     let cells: [Cell]
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -295,6 +297,7 @@ struct BatteryReadingStrip: View {
         .frame(maxWidth: .infinity, alignment: inline ? .leading : .center)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(cell.spoken)
+        .widgetTooltip(cell.name)
     }
 
     private func valueText(_ cell: Cell, inline: Bool) -> some View {
