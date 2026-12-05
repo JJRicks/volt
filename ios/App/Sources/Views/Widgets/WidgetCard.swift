@@ -189,8 +189,10 @@ struct WidgetCard: View {
             ShortcutsWidget(ids: DashboardConfig.normalizeShortcuts(widget.quickActions, 2, 8), connection: connection, actions: actions)
         case "ride": RecorderWidget(actions: actions, live: state.live, busy: state.busy, width: size.width)
         case "note": NoteWidget(widget: widget)
-        case "metric": MetricWidget(value: readings.value(widget.metric), label: readings.label(widget.metric), rungs: readings.rungs(widget.metric))
-        case "gauge": GaugeWidget(widget: widget, value: readings.value(widget.metric), label: readings.label(widget.metric), rungs: readings.rungs(widget.metric))
+        case "metric": MetricWidget(value: readings.value(widget.metric), label: readings.label(widget.metric), rungs: readings.rungs(widget.metric),
+                                    spoken: readings.spoken(widget.metric))
+        case "gauge": GaugeWidget(widget: widget, value: readings.value(widget.metric), label: readings.label(widget.metric), rungs: readings.rungs(widget.metric),
+                                  spoken: readings.spoken(widget.metric))
         case "readings": InfoTilesWidget(readings: readings, keys: widget.keys)
         case "trip": TripWidget(readings: readings, budget: viewport)
         case "scooter": ScooterWidget(readings: readings, keys: widget.keys, descriptor: actions.descriptor)
@@ -267,6 +269,33 @@ struct WidgetReadings {
         let words = VoltDashboard.readingValue(metric, signed: readings.currentSigned)
         return Value(shown: ShownValue.gauge(words), text: words, live: readings.liveKeys.contains(key), has: words != L.noReading,
                      metric: metric.numericValue)
+    }
+
+    /// When a last-known reading was read (DataReadings' time, as the age footer dates it), or nil while it's live, absent
+    /// or undated.
+    func seenMs(_ key: String) -> Int64? { Self.seenMs(DataReadings(connection)[key]) }
+
+    static func seenMs(_ r: HistoryReading?) -> Int64? {
+        guard let r, r.value != nil, !r.live, DisplayTime.shows(r.capturedWallMs) else { return nil }
+        return r.capturedWallMs
+    }
+
+    /// A Single reading or Gauge card as VoiceOver hears it (DashboardScreen's big.setContentDescription).
+    func spoken(_ key: String) -> String {
+        WidgetReadings.sentence(key, label: label(key), value: value(key), seen: seenMs(key).map(DataTime.recent))
+    }
+
+    /// "Speed, 12 mph", or "Speed, 12 mph, last seen 9:41 AM" for a last-known reading (dashboard_reading(_seen)); the drive
+    /// mode as "Drive mode, Sport" (dashboard_drive_mode_reading(_seen)). A last-known reading with no time of its own
+    /// keeps "last known" in the value.
+    static func sentence(_ key: String, label: String, value: Value, seen: String?) -> String {
+        let dated = value.has && !value.live ? seen : nil
+        if key == "driving_mode" {
+            if let dated { return TextCatalog.string("dashboard_drive_mode_reading_seen", value.text, dated) }
+            return TextCatalog.string("dashboard_drive_mode_reading", value.spoken)
+        }
+        if let dated { return TextCatalog.string("dashboard_reading_seen", label, value.text, dated) }
+        return TextCatalog.string("dashboard_reading", label, value.spoken)
     }
 
     private func text(_ s: String?, live: Bool) -> Value {

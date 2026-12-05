@@ -425,6 +425,8 @@ struct MetricWidget: View {
     let value: WidgetReadings.Value
     let label: String
     var rungs: [String] = []
+    /// WidgetReadings.spoken: the card's sentence.
+    let spoken: String
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             WidgetValueText(value: value, size: 34, minimum: 14, lines: 2)
@@ -432,7 +434,7 @@ struct MetricWidget: View {
         }
         .frame(maxHeight: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(label + ", " + value.spoken)
+        .accessibilityLabel(spoken)
     }
 }
 
@@ -449,6 +451,8 @@ struct GaugeWidget: View {
     let value: WidgetReadings.Value
     let label: String
     var rungs: [String] = []
+    /// WidgetReadings.spoken: the card's sentence.
+    let spoken: String
 
     var body: some View {
         let fraction = GaugeWidget.fraction(value.has ? value.metric : nil, minimum: widget.minimum, maximum: widget.maximum)
@@ -466,7 +470,7 @@ struct GaugeWidget: View {
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(label + ", " + value.spoken)
+        .accessibilityLabel(spoken)
     }
 }
 
@@ -593,6 +597,11 @@ struct ScooterWidget: View {
         return Arrangement(photoWidth: showPhoto ? photo : nil, columns: count > 2 && available >= 180 * scale ? 2 : 1)
     }
 
+    /// The picture as said (DashboardScreen's scooter card): the model's photo, or without one the scooter glyph.
+    static func pictureSpoken(photo: Bool) -> String {
+        TextCatalog.string(photo ? "ui_photo_scooter" : "dashboard_scooter")
+    }
+
     var body: some View {
         let shape = ScooterWidget.arrangement(width: width, textScale: WidgetsGrid.textScale(typeSize), count: keys.count)
         HStack(alignment: .center, spacing: 10) {
@@ -605,7 +614,8 @@ struct ScooterWidget: View {
                     }
                 }
                 .frame(width: photoWidth, height: 100)
-                .accessibilityHidden(true)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(ScooterWidget.pictureSpoken(photo: ParkedPhoto.image(for: descriptor) != nil))
             }
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(rows(shape.columns), id: \.self) { row in
