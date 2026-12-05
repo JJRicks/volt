@@ -240,6 +240,60 @@ final class HelpVerifyTests: XCTestCase {
     }
 
     /// A Help verify control outside its decision's values is refused with nothing written.
+    /// #908 r2 F04: GuidedTest ends a try before writing when its starting value can't be set back (the rule doesn't
+    /// offer it now: N65i (US) range_algorithm on the simulated scooter) or isn't one the rule knows, with no frame sent
+    /// at all (GuidedTest.capture). The try is never journalled as written.
+    func testATryWhoseStartingValueCantBeSetBackEndsBeforeWriting() throws {
+        let e = try XCTUnwrap(SimulatorModels.entries.first { $0.label == "N65i (US)" })
+        let rig = open(e, simulated: false)
+        let key = "range_algorithm"
+        XCTAssertTrue(ExperimentalPage.page(rig.inputs()).verifyRows.contains { $0.key == key })
+        let d = rig.session.tryDecision(key)
+        let v = try XCTUnwrap(d.variant)
+        let current = try XCTUnwrap(d.current)
+        XCTAssertTrue(v.allows(current) && !d.allows(current) && !v.shows(current), "the rule doesn't offer \(current) now")
+        let target = try XCTUnwrap(d.values.first { $0 != current })
+        let before = rig.scene.scooter.written.count
+        XCTAssertTrue(rig.session.startTry(key, to: target, wallMs: 1_000_000))
+        rig.run(2)
+        let t = try XCTUnwrap(rig.session.test)
+        XCTAssertTrue(t.terminal)
+        XCTAssertEqual(t.note.key, "compat_note_cannot_set_back")
+        XCTAssertTrue(rig.changes.isEmpty, "no change frame")
+        XCTAssertFalse(rig.scene.scooter.written.dropFirst(before).contains { if case .change = $0.kind { return true }; return false },
+                       "nothing but reads after the tap")
+    }
+
+    /// #908 r2 F04: a starting value the rule doesn't know at all (a byte outside its domain, found by the try's own fresh
+    /// status read after the tap; the tap's decision refuses one it already knows of) ends the try the same way, as
+    /// value_unknown, with no change frame.
+    func testATryFromAnUnknownValueEndsBeforeWriting() throws {
+        var checked = 0
+        for e in verifyModels where checked == 0 {
+            let rig = open(e, simulated: false)
+            for key in ExperimentalPage.page(rig.inputs()).verifyRows.map(\.key) {
+                let d = rig.session.tryDecision(key)
+                guard d.available, let v = d.variant, v.offset >= 0, v.valueMask == 255, let current = d.current, d.allows(current),
+                      let target = d.values.first(where: { $0 != current }),
+                      let unknown = (0...255).reversed().first(where: { !v.allows($0) && !v.shows($0) }),
+                      var status = rig.scene.scooter.replies[.vehicle], v.offset + 1 < status.count else { continue }
+                // The scooter's setting moves to a value Volt doesn't know just before the tap: the tap is judged on the
+                // last status Volt read, and the try's own fresh read then finds the unknown one.
+                status[v.offset + 1] = UInt8(unknown)
+                rig.scene.scooter.replies[.vehicle] = status
+                XCTAssertTrue(rig.session.startTry(key, to: target, wallMs: 1_000_000), "\(e.label) \(key)")
+                rig.run(3)
+                let t = try XCTUnwrap(rig.session.test)
+                XCTAssertTrue(t.terminal, "\(e.label) \(key)")
+                XCTAssertEqual(t.note.key, "compat_note_value_unknown", "\(e.label) \(key)")
+                XCTAssertTrue(rig.changes.isEmpty, "\(e.label) \(key): no change frame")
+                checked += 1
+                break
+            }
+        }
+        XCTAssertGreaterThan(checked, 0, "some Help verify control read an unknown value")
+    }
+
     func testAValueTheVerifyRuleDoesntOfferIsRefused() throws {
         let e = try XCTUnwrap(verifyModels.first)
         let rig = open(e, simulated: false)

@@ -59,7 +59,7 @@ struct CleanHomeQuick: View {
            alerts: model.chargeAlerts, rangeSource: {
             // No saved scooter: Android's "Choose a scooter first", as the Battery row says it.
             if model.activeScooter == nil { rides.notify(L.alertChooseScooter) } else { choosingRange = true }
-        })
+        }, descriptor: model.homeDescriptor)
     }
 }
 
@@ -211,7 +211,8 @@ enum CleanHomeQuickLogic {
     /// - Parameter alerts: the battery alerts, whose sheet the Alerts action opens (MainActivity.chargeAlertsShortcut).
     static func perform(_ id: String, connection: ScooterConnection, rides: RideController, open: (String) -> Void,
                         ask: (Ask) -> Void = { _ in }, caution: ((String, Int) -> String?)? = nil,
-                        askNotifications: @escaping () -> Void = {}, alerts: ChargeAlertHub? = nil, rangeSource: (() -> Void)? = nil) {
+                        askNotifications: @escaping () -> Void = {}, alerts: ChargeAlertHub? = nil, rangeSource: (() -> Void)? = nil,
+                        descriptor: DeviceDescriptor? = nil) {
         // Battery alerts: the sheet over Home, or why not in Android's words (no scooter, a model with its own limit).
         if id == QuickAccessActions.chargeAlertsId, let alerts {
             if let why = alerts.showSheet() { rides.notify(why) }
@@ -236,7 +237,11 @@ enum CleanHomeQuickLogic {
         if entry.featureKey == "range_algorithm", let rangeSource { rangeSource(); return }
         if let feature = entry.feature {
             let r = row(connection, feature.key)
-            if let page = HubRoutes.forFeature(feature, lab: r?.kind == .experimental) {
+            // Before a connection has published its rows, the saved scooter's model decides whether this is an
+            // Experimental try (Android's quickAction judges ble.decision on the profile's descriptor offline too).
+            let lab = r.map { $0.kind == .experimental }
+                ?? descriptor.map { ControlPanel.experimentalKeys($0).contains(feature.key) } ?? false
+            if let page = HubRoutes.forFeature(feature, lab: lab) {
                 // A Lab try opens with its sheet (HubNav.Args.inspect).
                 if page == HubPages.serviceExperimental { MainActor.assumeIsolated { SearchLanding.shared.askInspect(feature.key) } }
                 open(page); return

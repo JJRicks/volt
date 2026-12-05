@@ -299,6 +299,76 @@ final class TestReviewAppTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(model.testJournal.find(e.testId)).reported)
     }
 
+    /// #908 r2 F02: with Bluetooth off or missing, the page's Connect shows (the wait isn't connecting) and its tap says
+    /// why and tries again, as the last-seen banner's does, instead of nothing.
+    func testConnectWithBluetoothOffOrMissingSaysWhy() throws {
+        let (c, _) = connect()
+        for why in [BluetoothAvailability.off, .unsupported] {
+            c.transportUnavailable(why)
+            XCTAssertEqual(c.phase, .waitingForBluetooth(why))
+            XCTAssertTrue(ExperimentalPage.page(experimentalInputs(c, model: model, units: "km")).connect, "\(why)")
+            XCTAssertEqual(ExperimentalConnect.tap(model, Router()), ScooterRow.status(.waitingForBluetooth(why)), "\(why)")
+            flushMain(); clock.advance(3_000); flushMain()
+        }
+        XCTAssertNotEqual(ScooterRow.status(.waitingForBluetooth(.off)), ScooterRow.status(.waitingForBluetooth(.unsupported)))
+    }
+
+    /// #908 r2 F01: a report preview built before a review resolved a try is outdated (BleController.reportOutdated);
+    /// the report shown and shared is rebuilt with the try as it is now.
+    func testAReportBuiltBeforeAReviewIsRebuilt() throws {
+        let e = try interruptedTry()
+        let (c, _) = connect()
+        let deadline = Date().addingTimeInterval(60)
+        while !model.rides.storageReady && Date() < deadline { flushMain() }
+        XCTAssertNil(model.startCompatibilityCheck())
+        for _ in 0..<120 where c.checking { clock.advance(500); flushMain() }
+        XCTAssertFalse(c.checking)
+        let before = try XCTUnwrap(c.compatibilityReport())
+        let tries = try XCTUnwrap(before.tree["experimental"]?.list)
+        XCTAssertEqual(tries.first?.map?["restoration"], .string("outstanding"))
+        XCTAssertFalse(c.reportOutdated(before))
+        XCTAssertTrue(c.currentReport(before) === before, "an up-to-date report stays")
+        // The review card resolves the try (Dismiss writes nothing): the preview's report no longer says how it ended.
+        XCTAssertNil(model.reviewAction(.dismiss, e.testId))
+        XCTAssertTrue(c.reportOutdated(before))
+        let now = c.currentReport(before)
+        XCTAssertFalse(now === before)
+        XCTAssertFalse(c.reportOutdated(now))
+        XCTAssertEqual(now.tree["experimental"]?.list?.first?.map?["restoration"], .string("declined"))
+    }
+
+    /// #887 r1 F01 / #894 r1 F01: before a connection has published its rows, a Home shortcut to a UT5 MAX try opens
+    /// Experimental controls on that try, judged on the saved scooter's model (Android's quickAction offline), never
+    /// Speed limits.
+    func testAnOfflineShortcutToATryOpensExperimentalControls() throws {
+        let saved = scooter!
+        let idle = ScooterConnection(scooterID: saved.id, title: "Idle", transport: transport, scheduler: clock, saved: { saved },
+                                     allSaved: { [saved] }, keyFor: { OwnerIdentity(hex: testKey) })
+        XCTAssertTrue(idle.controls.sections.isEmpty, "no rows yet")
+        let d = try XCTUnwrap(model.activeScooterDescriptor)
+        for key in ["drive_speed_limit", "overspeed_control"] {
+            XCTAssertTrue(ControlPanel.experimentalKeys(d).contains(key), key)
+            var opened: [String] = []
+            CleanHomeQuickLogic.perform("feature:" + key, connection: idle, rides: model.rides, open: { opened.append($0) }, descriptor: d)
+            XCTAssertEqual(opened, [HubPages.serviceExperimental], key)
+            XCTAssertEqual(SearchLanding.shared.takeInspect(), key)
+        }
+    }
+
+    /// #894 r1 F03: connected, a Home setting tile for a UT5 MAX try reads its value from the Experimental row (the
+    /// model's own mapping), as Android's tile does, not the no-reading dash; the row stays a try (no options).
+    func testAHomeTileForAUt5TryHasItsValue() throws {
+        let (c, s) = connect()
+        for key in ["drive_speed_limit", "overspeed_control"] {
+            let row = try XCTUnwrap(CleanHomeQuickLogic.row(c, key), key)
+            XCTAssertEqual(row.kind, .experimental, key)
+            XCTAssertTrue(row.options.isEmpty, key)
+            XCTAssertEqual(row.current, s.decision(key).current, key)
+            XCTAssertNotNil(row.current, key)
+            XCTAssertNotNil(row.currentText, key)
+        }
+    }
+
     /// Experimental controls' Review on an unfinished try's row is usable (it opens the review).
     func testTheUnfinishedRowsReviewIsUsable() throws {
         _ = try interruptedTry()

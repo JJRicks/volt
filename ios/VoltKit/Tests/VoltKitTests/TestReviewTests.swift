@@ -307,7 +307,8 @@ final class TestReviewTests: XCTestCase {
         let screen = TestReviewPage.screen(sim, recovery: true, parked: false)
         XCTAssertTrue(screen.cards.isEmpty)
         XCTAssertFalse(screen.connect)
-        XCTAssertEqual(screen.notes, [TextCatalog.plural("compat_tests_elsewhere", 2, 2)])
+        // #897 r2 F02: never "another scooter. Select it to review" for the selected scooter's own try: exit first.
+        XCTAssertEqual(screen.notes, [TextCatalog.string("main_scan_exit_simulation")])
         for id in [e.testId, orphan.testId] {
             XCTAssertFalse(TestReviewPage.decline(sim, id, kept: false, wallMs: 1_100_000))
             XCTAssertFalse(TestReviewPage.decline(sim, id, kept: true, wallMs: 1_100_000))

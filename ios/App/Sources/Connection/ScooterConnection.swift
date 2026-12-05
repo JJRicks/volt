@@ -1127,6 +1127,18 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// The session that ran this connection's last check, so its results stay after a reconnect (BleController keeps
     /// the last check for the active scooter for the app session; another scooter is another connection).
     private(set) var checkSession: Session?
+
+    /// BleController.reportOutdated: the journal changed since this report was built (an entry of its scooter gained
+    /// evidence, was resolved, added or cleared), so a preview rebuilds before it is shown or shared.
+    func reportOutdated(_ report: CompatibilityReport?) -> Bool {
+        guard let report, let id = checkSession?.discoveryProfileId, let journal = testJournal else { return false }
+        return Set(report.included) != Set(journal.revisions(id))
+    }
+
+    /// The report as it should be shown or shared now: a fresh one when the journal moved on, else this one.
+    func currentReport(_ report: CompatibilityReport) -> CompatibilityReport {
+        reportOutdated(report) ? compatibilityReport() ?? report : report
+    }
     var check: DiscoveryCoordinator? { checkSession?.discovery }
     var checking: Bool { checkSession?.discovering == true }
     /// The check ended: interrupted (Stop, the lock, a lost link) or finished. AppModel shows the notice.
