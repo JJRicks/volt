@@ -47,13 +47,23 @@ struct WholeWordWrap: View {
 
     var body: some View {
         WordWrapLayout {
-            ZStack {
-                ForEach(Array(WholeWordText.words(text).enumerated()), id: \.offset) { _, word in
-                    Text(word).lineLimit(1).fixedSize()
-                }
-            }
-            .hidden()
+            WidestWord(text: text)
             Text(text).multilineTextAlignment(alignment).fixedSize(horizontal: false, vertical: true)
         }
+    }
+}
+
+/// Every word of `text` laid over one another, unseen: exactly as wide as its widest word in the font it's drawn in
+/// (WholeWordWrap's measure, which WordWrapText and the widgets' values share; a letter count misjudges it).
+struct WidestWord: View {
+    let text: String
+
+    var body: some View {
+        ZStack {
+            ForEach(Array(WholeWordText.words(text).enumerated()), id: \.offset) { _, word in
+                Text(word).lineLimit(1).fixedSize()
+            }
+        }
+        .hidden()
     }
 }

@@ -442,10 +442,9 @@ struct WidgetValueText: View {
     /// The widest word at this size: a line break never falls inside it.
     private func widestWord(_ points: CGFloat) -> some View {
         ZStack {
-            Text(WordWrapText.longestWord(value.shown.number)).font(numberFont(points))
-            if !value.shown.unit.isEmpty { Text(WordWrapText.longestWord(value.shown.unit)).font(unitFont(points)) }
+            WidestWord(text: value.shown.number).font(numberFont(points))
+            if !value.shown.unit.isEmpty { WidestWord(text: value.shown.unit).font(unitFont(points)) }
         }
-        .lineLimit(1).fixedSize().hidden()
     }
 
     /// Up to `lines` lines at this size, broken only between words (passed over where a word doesn't fit).
@@ -610,15 +609,6 @@ struct WidgetFooterSchedule: TimelineSchedule {
 struct WordWrapText: View {
     let text: String
 
-    /// The widest word by letters (a line break never falls inside one).
-    static func longestWord(_ text: String) -> String {
-        let words: [Substring] = text.split(separator: " ")
-        var best: Substring = Substring(text)
-        var bestCount = -1
-        for word in words where word.count > bestCount { best = word; bestCount = word.count }
-        return String(best)
-    }
-
     var lines: Int? = nil
     var alignment: TextAlignment = .leading
     /// With `lines`, a text needing more lines is passed over by a ViewThatFits (the next rung takes it). Off, it keeps
@@ -626,9 +616,10 @@ struct WordWrapText: View {
     var measuresLines = true
 
     var body: some View {
-        let longest = WordWrapText.longestWord(text)
+        // Its widest word measured in the font (WholeWordWrap's measure), so a line break never falls inside it: by letter
+        // count, French "Finalisation" passed for wider than "téléphone…" (#907 r1 F03, #900 r2 F01).
         WordWrapLayout(lines: lines) {
-            Text(longest).lineLimit(1).fixedSize().hidden()
+            WidestWord(text: text)
             Text(text).lineLimit(lines).multilineTextAlignment(alignment).fixedSize(horizontal: false, vertical: true)
             if lines != nil && measuresLines { Text(text).lineLimit(nil).multilineTextAlignment(alignment).hidden() }
         }

@@ -75,6 +75,5 @@ final class ValueFitTests: XCTestCase {
     func testTitleFallsToTheTypesIcon() {
         XCTAssertEqual(WidgetsPaletteSheet.icon("charging"), "bolt")
         XCTAssertEqual(WidgetsPaletteSheet.icon("trip"), "rides")
-        XCTAssertEqual(WordWrapText.longestWord("Charging power"), "Charging")
     }
 }

@@ -167,7 +167,7 @@ struct VoltBatteryWidgetView: View {
         if let s = moment.snapshot {
             VStack(alignment: .leading, spacing: 6) {
                 VoltNameLine(name: s.name, dark: dark)
-                VoltBatteryCell(battery: s.battery, fresh: moment.fresh, dark: dark, accented: mode != .fullColor)
+                VoltBatteryCell(battery: s.battery, fresh: moment.batteryFresh, dark: dark, accented: mode != .fullColor)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 VoltSeenLine(moment: moment, dark: dark)
             }
@@ -178,16 +178,20 @@ struct VoltBatteryWidgetView: View {
 
     private var level: Double? { moment.snapshot?.battery.percent }
 
+    /// A last-known level on the Lock Screen: the gauge dimmed, with the clock for its symbol (the inline form leads
+    /// with the clock; the rectangular one says "Last seen").
     @ViewBuilder private var circular: some View {
         if let s = moment.snapshot {
+            let fresh = moment.batteryFresh
             Gauge(value: (level ?? 0) / 100) {
-                Image(systemName: s.charging != nil ? "bolt.fill" : "battery.75percent")
+                Image(systemName: !fresh ? "clock" : s.charging != nil ? "bolt.fill" : "battery.75percent")
             } currentValueLabel: {
                 Text(s.battery.amount).font(.system(.body, design: .rounded).weight(.semibold))
             }
             .gaugeStyle(.accessoryCircularCapacity)
             .widgetAccentable()
-            .accessibilityLabel(moment.fresh ? s.battery.spoken : s.battery.spokenStale)
+            .opacity(fresh ? 1 : 0.55)
+            .accessibilityLabel(fresh ? s.battery.spoken : s.battery.spokenStale)
         } else {
             Image(systemName: "battery.0percent").font(.title3)
         }
@@ -201,6 +205,7 @@ struct VoltBatteryWidgetView: View {
                     Text(s.battery.before + s.battery.amount + s.battery.unit).font(.body.weight(.semibold)).lineLimit(1).fixedSize()
                     VoltRungs(rungs: s.battery.line, font: .body)
                 }
+                .opacity(moment.batteryFresh ? 1 : 0.6)
                 if !moment.seen.isEmpty { VoltRungs(rungs: moment.seen, icon: "clock", font: .caption) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -212,9 +217,17 @@ struct VoltBatteryWidgetView: View {
 
     @ViewBuilder private var inline: some View {
         if let s = moment.snapshot {
-            ViewThatFits {
-                Text(s.name + " " + s.battery.before + s.battery.amount + s.battery.unit)
-                Text(s.battery.before + s.battery.amount + s.battery.unit)
+            let level = s.battery.before + s.battery.amount + s.battery.unit
+            if moment.batteryFresh {
+                ViewThatFits {
+                    Text(s.name + " " + level)
+                    Text(level)
+                }
+            } else {
+                ViewThatFits {
+                    Label(s.name + " " + level, systemImage: "clock")
+                    Label(level, systemImage: "clock")
+                }
             }
         } else {
             Image(systemName: "battery.0percent")
@@ -242,7 +255,7 @@ struct VoltBatteryCell: View {
         let scale = max(1, min(VoltWidgetScale.of(typeSize), 1.6))
         ZStack {
             Canvas { context, size in drawTank(&context, size) }
-            Canvas { context, size in drawFill(&context, size) }.widgetAccentable()
+            Canvas { context, size in drawFill(&context, size, scale) }.widgetAccentable()
             Canvas { context, size in drawText(&context, size, scale) }
         }
         .accessibilityElement()
@@ -279,7 +292,7 @@ struct VoltBatteryCell: View {
         context.stroke(inner(size), with: .color(accented ? Color.white.opacity(0.35) : color(p.border)), lineWidth: edge)
     }
 
-    private func drawFill(_ context: inout GraphicsContext, _ size: CGSize) {
+    private func drawFill(_ context: inout GraphicsContext, _ size: CGSize, _ scale: CGFloat) {
         let w = size.width, h = size.height
         guard w > 0, h > 0 else { return }
         let t = top(h)
@@ -287,38 +300,70 @@ struct VoltBatteryCell: View {
         var inside = context
         inside.clip(to: inner(size))
         if accented {
-            inside.fill(Path(CGRect(x: 0, y: t - 1.5, width: w, height: 3)), with: .color(Color.white.opacity(fresh ? 1 : 0.5)))
+            // The level's edge, broken under the words so it never strikes through them, and softer than the words.
+            let words = layout(context, size, scale)
+            var edge = inside
+            for gap in words.boxes { edge.clip(to: Path(gap.insetBy(dx: -4, dy: -2)), options: .inverse) }
+            edge.fill(Path(CGRect(x: 0, y: t - 1, width: w, height: 2)), with: .color(Color.white.opacity(fresh ? 0.8 : 0.45)))
         } else {
             inside.fill(Path(CGRect(x: 0, y: t, width: w, height: h - t)), with: .color(color(paints.fill)))
         }
+    }
+
+    /// Where the words go: the percentage's row and the line under it, inside the fill when it has room, else above.
+    private struct Words {
+        var line = "", fits = false, baseline: CGFloat = 0, gap: CGFloat = 0, lineHeight: CGFloat = 0
+        var beforeWidth: CGFloat = 0, amountWidth: CGFloat = 0, unitWidth: CGFloat = 0, x: CGFloat = 0, lineX: CGFloat = 0
+        var amountSize: CGFloat = 0, unitSize: CGFloat = 0, lineSize: CGFloat = 0, lineWidth: CGFloat = 0, capHeight: CGFloat = 0
+        /// The boxes the words cover (the level's edge breaks under them).
+        var boxes: [CGRect] {
+            var out = [CGRect(x: x, y: baseline - capHeight, width: beforeWidth + amountWidth + unitWidth, height: capHeight + amountSize * 0.12)]
+            if !line.isEmpty { out.append(CGRect(x: lineX, y: baseline + gap, width: lineWidth, height: lineHeight * 1.1)) }
+            return out
+        }
+    }
+
+    private let bold = "Saira-Bold", medium = "Saira-Medium", pad: CGFloat = 12
+
+    private func layout(_ context: GraphicsContext, _ size: CGSize, _ scale: CGFloat) -> Words {
+        let w = size.width, h = size.height, t = top(h)
+        let available = max(1, w - 2 * pad)
+        var o = Words()
+        o.amountSize = 34 * scale; o.unitSize = 17 * scale; o.lineSize = 12 * scale
+        func width(_ s: String, _ font: String, _ size: CGFloat) -> CGFloat {
+            s.isEmpty ? 0 : context.resolve(Text(s).font(.custom(font, fixedSize: size))).measure(in: CGSize(width: 10_000, height: 10_000)).width
+        }
+        o.line = battery.line.first { width($0, medium, o.lineSize) <= available } ?? ""
+        o.capHeight = o.amountSize * 0.7
+        o.gap = o.line.isEmpty ? 0 : 5
+        o.lineHeight = o.line.isEmpty ? 0 : o.lineSize
+        let block = o.capHeight + o.gap + o.lineHeight
+        let fillHeight = h - t
+        o.fits = fillHeight >= block + 18
+        let blockTop = o.fits ? t + (fillHeight - block) / 2 : max(pad, t - 10 - block)
+        o.baseline = blockTop + o.capHeight
+        o.beforeWidth = battery.before.isEmpty ? 0 : width(battery.before, bold, o.unitSize) + 2
+        o.amountWidth = width(battery.amount, bold, o.amountSize)
+        o.unitWidth = battery.unit.isEmpty ? 0 : width(battery.unit, bold, o.unitSize) + 2
+        o.lineWidth = width(o.line, medium, o.lineSize)
+        let rtl = direction == .rightToLeft
+        o.x = rtl ? w - pad - (o.beforeWidth + o.amountWidth + o.unitWidth) : pad
+        o.lineX = rtl ? w - pad - o.lineWidth : pad
+        return o
     }
 
     private func drawText(_ context: inout GraphicsContext, _ size: CGSize, _ scale: CGFloat) {
         let w = size.width, h = size.height
         guard w > 0, h > 0 else { return }
         let p = paints
-        let t = top(h)
-        let pad: CGFloat = 12, available = max(1, w - 2 * pad)
-        let amountSize = 34 * scale, unitSize = 17 * scale, lineSize = 12 * scale
-        let bold = "Saira-Bold", medium = "Saira-Medium"
-        func width(_ s: String, _ font: String, _ size: CGFloat) -> CGFloat {
-            s.isEmpty ? 0 : context.resolve(Text(s).font(.custom(font, fixedSize: size))).measure(in: CGSize(width: 10_000, height: 10_000)).width
-        }
-        let line = battery.line.first { width($0, medium, lineSize) <= available } ?? ""
-        let capHeight = amountSize * 0.7
-        let gap: CGFloat = line.isEmpty ? 0 : 5, lineHeight: CGFloat = line.isEmpty ? 0 : lineSize
-        let block = capHeight + gap + lineHeight
-        let fillHeight = h - t
-        let fits = fillHeight >= block + 18
-        let blockTop = fits ? t + (fillHeight - block) / 2 : max(pad, t - 10 - block)
+        let o = layout(context, size, scale)
+        let line = o.line, baseline = o.baseline, gap = o.gap, lineHeight = o.lineHeight
+        let beforeWidth = o.beforeWidth, amountWidth = o.amountWidth
+        let amountSize = o.amountSize, unitSize = o.unitSize, lineSize = o.lineSize
         // Tinted and clear: the words are white over the faint fill, as the widget's own name is over the glass.
-        let ink: Color = accented ? .white : color(fits ? p.inkInside : p.inkAbove)
-        let baseline = blockTop + capHeight
-        let beforeWidth = battery.before.isEmpty ? 0 : width(battery.before, bold, unitSize) + 2
-        let amountWidth = width(battery.amount, bold, amountSize)
-        let unitWidth = battery.unit.isEmpty ? 0 : width(battery.unit, bold, unitSize) + 2
+        let ink: Color = accented ? .white : color(o.fits ? p.inkInside : p.inkAbove)
         let rtl = direction == .rightToLeft
-        var x = rtl ? w - pad - (beforeWidth + amountWidth + unitWidth) : pad
+        var x = o.x
         func put(_ s: String, _ size: CGFloat) {
             guard !s.isEmpty else { return }
             context.draw(context.resolve(Text(s).font(.custom(bold, fixedSize: size)).foregroundStyle(ink)),
@@ -380,7 +425,7 @@ struct VoltChargingWidgetView: View {
 
     /// Clean Home's charging view: the pill, the percentage, the bar with the limit's mark, the time tile.
     @ViewBuilder private func charging(_ c: VoltWidgetSnapshot.Charging, _ s: VoltWidgetSnapshot, _ dark: Bool, pill: Bool, bar: Bool) -> some View {
-        let fresh = moment.fresh
+        let fresh = moment.batteryFresh
         VStack(alignment: .leading, spacing: 6) {
             if pill { HStack(spacing: 5) {
                 Image(systemName: "bolt.fill").font(.caption.weight(.bold))
@@ -399,6 +444,8 @@ struct VoltChargingWidgetView: View {
                 ViewThatFits(in: .horizontal) {
                     ForEach(Array(c.timeLabel.enumerated()), id: \.offset) { _, label in timeRow(label, c, dark) }
                     timeRow(nil, c, dark)
+                    // With a chip (Low current) and no room: the clock and the chip, the dash left out.
+                    if c.timeTag != nil { timeRow(nil, c, dark, value: false) }
                 }
             }
         }
@@ -406,7 +453,8 @@ struct VoltChargingWidgetView: View {
         .accessibilityLabel(c.spoken)
     }
 
-    private func timeRow(_ label: String?, _ c: VoltWidgetSnapshot.Charging, _ dark: Bool) -> some View {
+    /// The time row: its name (or the clock), the time, and its chip (Low current) as Home's time tile has it.
+    private func timeRow(_ label: String?, _ c: VoltWidgetSnapshot.Charging, _ dark: Bool, value: Bool = true) -> some View {
         HStack(spacing: 6) {
             if let label {
                 Text(label).font(VoltLiveStyle.saira(13, "Saira-Regular", relativeTo: .footnote)).foregroundStyle(VoltWidgetPalette.muted(dark))
@@ -414,14 +462,24 @@ struct VoltChargingWidgetView: View {
             } else {
                 Image(systemName: "clock").font(.footnote).foregroundStyle(VoltWidgetPalette.muted(dark))
             }
-            VoltRungs(rungs: c.timeValue, font: VoltLiveStyle.saira(13, "Saira-SemiBold", relativeTo: .footnote))
-                .foregroundStyle(c.timeMuted || !moment.fresh ? VoltWidgetPalette.muted(dark) : VoltWidgetPalette.text(dark))
+            if value {
+                VoltRungs(rungs: c.timeValue, font: VoltLiveStyle.saira(13, "Saira-SemiBold", relativeTo: .footnote))
+                    .foregroundStyle(c.timeMuted || !moment.fresh ? VoltWidgetPalette.muted(dark) : VoltWidgetPalette.text(dark))
+            }
+            if let tag = c.timeTag {
+                Text(tag)
+                    .font(VoltLiveStyle.saira(11, "Saira-SemiBold", relativeTo: .caption2))
+                    .lineLimit(1).fixedSize()
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .foregroundStyle(VoltWidgetPalette.muted(dark))
+                    .background(Capsule().fill(VoltWidgetPalette.raised(dark)))
+            }
         }
     }
 
     /// Clean Home's parked battery view: the percentage and the range, with the photo beside them.
     @ViewBuilder private func parked(_ s: VoltWidgetSnapshot, _ dark: Bool, bar: Bool) -> some View {
-        let fresh = moment.fresh
+        let fresh = moment.batteryFresh
         VStack(alignment: .leading, spacing: 4) {
             Text(s.battery.before + s.battery.amount + s.battery.unit)
                 .font(VoltLiveStyle.saira(30, "Saira-Bold", relativeTo: .title))
@@ -494,12 +552,12 @@ struct VoltLockWidgetView: View {
                     Spacer(minLength: 0)
                     Image(systemName: symbol(s.lock.state))
                         .font(.system(size: 30, weight: .semibold))
-                        .foregroundStyle(moment.fresh && s.lock.state != .unknown ? VoltWidgetPalette.accent(dark) : VoltWidgetPalette.muted(dark))
+                        .foregroundStyle(moment.lockFresh && s.lock.state != .unknown ? VoltWidgetPalette.accent(dark) : VoltWidgetPalette.muted(dark))
                         .widgetAccentable()
                         .accessibilityHidden(true)
                     Text(s.lock.words)
                         .font(VoltLiveStyle.saira(20, "Saira-SemiBold", relativeTo: .title3))
-                        .foregroundStyle(moment.fresh ? VoltWidgetPalette.text(dark) : VoltWidgetPalette.muted(dark))
+                        .foregroundStyle(moment.lockFresh ? VoltWidgetPalette.text(dark) : VoltWidgetPalette.muted(dark))
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                     VoltSeenLine(moment: moment, dark: dark)

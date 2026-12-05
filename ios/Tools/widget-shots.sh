@@ -2,7 +2,7 @@
 # The home-screen widgets as SpringBoard draws them, for the owner page (ios/App/WidgetShots). Per phone width: one
 # fresh simulator; the widgets are added once through SpringBoard (Edit › Add Widget), then for each appearance, text
 # size and fixture Volt writes the fixture snapshot and the screen is taken. The simulator is deleted by its UDID.
-# usage: widget-shots.sh <out dir>   (run in a heavy slot; DEVICES, LOOKS, SIZES, FIXTURES, STYLES, RUNTIME override)
+# usage: widget-shots.sh <out dir>   (run in a heavy slot; DEVICES, LOOKS, SIZES, FIXTURES, STYLES, LOCK_FIXTURES, RUNTIME override)
 set -uo pipefail
 OUT=${1:?usage: widget-shots.sh <out dir>}
 mkdir -p "$OUT"
@@ -63,7 +63,9 @@ for device in "${DEVICES[@]}"; do
       xcrun simctl ui "$UDID" appearance "$look"
       for size in "${SIZES[@]}"; do
         xcrun simctl ui "$UDID" content_size "$size"
-        run "$short-lock-$look-$size" parked 0 testLockScreenAccessories || echo "widget-shots: $device lock $look $size failed"
+        for fixture in ${LOCK_FIXTURES:-parked stale}; do
+          run "$short-lock-$look-$size" "$fixture" 0 testLockScreenAccessories || echo "widget-shots: $device lock $look $size $fixture failed"
+        done
       done
     done
   fi

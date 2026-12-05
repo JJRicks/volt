@@ -38,7 +38,11 @@ final class AppSession: ObservableObject {
     /// What the prompt asked last (askBackup's onOpen) runs when its page opens.
     private var onOpen: (() -> Void)?
 
-    func restart() {
+    /// - Parameter restored: a restore was applied, so the home-screen widgets' snapshot (another scooter's, perhaps)
+    ///   goes with the old data; the new model writes them again from what was restored once it connects.
+    func restart(restored: Bool = false) {
+        // The old model's widget writer stops first: nothing of the old data is written after this.
+        model?.homeWidgets?.stop()
         model?.dropConnection()
         model?.history.close()
         // The connection activity outlives the page, as the iPhone's process does (Android's closeProcess ends both;
@@ -47,6 +51,9 @@ final class AppSession: ObservableObject {
         recover()
         model = AppBackupHost.recoveryError == nil ? make() : nil
         if let activity { model?.activity = activity }
+        if restored {
+            if let widgets = model?.homeWidgets { widgets.clear() } else { HomeWidgets.clearContainer() }
+        }
         // A failed recovery leaves no model: the delegate doesn't keep the stopped one (#724 r2 F02).
         if model == nil { VoltAppDelegate.model = nil }
         generation += 1
@@ -95,7 +102,7 @@ final class AppSession: ObservableObject {
         opened.onClose = { [weak self, weak opened] in
             guard let self, let opened, self.flow === opened else { return }
             self.flow = nil
-            self.restart()
+            self.restart(restored: opened.restored)
         }
         // A file opened in Volt isn't the prompt's page: an earlier, cancelled prompt's step never runs for it.
         if file == nil { opening?() }
