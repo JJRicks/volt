@@ -491,7 +491,10 @@ public final class Session {
         if f.cmd == 0x7a || f.cmd == 0x63 { return }
         // As BleController.feed: before every 0x70, whether this model's settings byte 1 is its acceleration setting
         // rather than the drive mode (ModelRegistry.settingsByteIsAcceleration).
-        if f.cmd == 0x70 { telemetry.setSettingsByteIsAcceleration(ModelRegistry.settingsByteIsAcceleration(descriptor)) }
+        if f.cmd == 0x70 {
+            telemetry.setSettingsByteIsAcceleration(ModelRegistry.settingsByteIsAcceleration(descriptor))
+            telemetry.setNoChargeLimitReading(link.simulatedRules.map { !SimulatorModels.facts($0)[0] } ?? false)
+        }
         telemetry.accept(cmd: f.cmd, dataWithStatus: f.data, elapsedMs: scheduler.nowMs)
     }
 

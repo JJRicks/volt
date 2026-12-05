@@ -609,9 +609,12 @@ final class AppModel: ObservableObject {
     func dropConnection() {
         if stoppedForBackup { return }
         // The simulator's keep-on note never outlives its session (ScooterService.setSimulation).
-        if connection?.isSimulated == true { keepOn.forget(KeepOnHub.simulationScope) }
-        // Simulation stopping clears the results it made (setSimulation's commandResults.clear()); the events stay.
         let simulationEnds = connection?.isSimulated == true
+        if simulationEnds {
+            keepOn.forget(KeepOnHub.simulationScope)
+            chargeAlerts.simulationEnded() // the simulation's alert choices end with it, also on a model switch
+        }
+        // Simulation stopping clears the results it made (setSimulation's commandResults.clear()); the events stay.
         if simulationEnds { activity.clearResults() }
         maintenance.flush()
         connection?.close(.replaced)
