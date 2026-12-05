@@ -37,6 +37,12 @@ final class SearchLanding: ObservableObject {
 
     func ask(page: String, anchor: String?) { pending = anchor.map { Landing(page: page, anchor: $0) } }
 
+    /// The control whose try sheet Experimental controls opens once it is on screen (HubNav.Args.inspect: a Scooter
+    /// page's Experimental entry, a Home tile, a search result); taken once.
+    private(set) var inspect: String?
+    func askInspect(_ key: String) { inspect = key }
+    func takeInspect() -> String? { defer { inspect = nil }; return inspect }
+
     /// A reading result's key, for Data to show that row alone (HubNav.Args.reading); taken once.
     private(set) var reading: String?
     func askReading(_ key: String) { reading = key }

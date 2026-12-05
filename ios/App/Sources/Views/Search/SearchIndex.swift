@@ -153,7 +153,7 @@ enum SearchDestination {
         switch entry.target {
         case .ride: return entry.anchor.map { Place(route: .rideDetail($0), anchor: nil) }
         case .reading: return has(HubPages.data) ? Place(route: Route(HubPages.data), anchor: entry.anchor) : nil
-        // A Lab try in Service › Experimental controls: the iPhone has no such page.
+        // A Lab try in Service › Experimental controls: the page opens its try sheet (SearchLanding.askInspect).
         case .inspect: return has(entry.page) ? Place(route: Route(entry.page), anchor: entry.anchor) : nil
         case .page:
             if let anchor = entry.anchor, let moved = movedOnPhone[anchor], has(moved) { return Place(route: Route(moved), anchor: anchor) }

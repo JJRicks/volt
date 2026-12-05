@@ -102,6 +102,8 @@ struct QuickActionPicker: View {
         if !own.isEmpty { out.append((TextCatalog.string("hub_subject_ride"), own)) }
         for entry in QuickAccessActions.catalog() where !(own.contains { $0.id == entry.id }) {
             if let key = entry.featureKey, let d, !HomeQuickActions.offered(d, key) { continue }
+            // A control the iPhone never offers as a try (ControlPanel.triedOnAndroidOnly) has no tile either.
+            if let key = entry.featureKey, let d, ControlPanel.triedOnAndroidOnly(key, d) { continue }
             // A shortcut to a page the iPhone doesn't have yet (Search, Experimental controls, Data storage) isn't offered.
             if let page = HubRoutes.pageFor(entry.id), !AreaRegistry.shared.hasPage(page) { continue }
             // A control that opens a page the iPhone doesn't have yet (an Experimental control's Service › Experimental
