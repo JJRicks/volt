@@ -582,6 +582,72 @@ final class PhoneSensorsTests: XCTestCase {
         XCTAssertEqual(model.connection?.phase, .closed, "then it ran")
     }
 
+    /// #907 r1 F02: after its two hops the save-end policy waits for any automatic start still under way (queued later),
+    /// so a ride it starts is published before the policy looks; with none under way it runs then.
+    func testTheSavesEndPolicyWaitsForAnAutomaticStartUnderWay() throws {
+        model.holdBackgroundTime = { _ in {} }
+        try openAndConnect()
+        phoneRecording("phone-save-14")
+        model.appVisible(false)
+        let gate = holdPhoneQueue()
+        defer { gate.signal() }
+        model.phone.rideStopped(discarded: nil)
+        clock.advance(20_000)
+        let ridesHeld = DispatchSemaphore(value: 0)
+        model.rides.queue.async { _ = ridesHeld.wait(timeout: .now() + 10) }
+        defer { ridesHeld.signal() }
+        gate.signal()
+        pump { !self.model.phone.isSaving }
+        // A look that could start a ride, queued after the save's end and not yet answered.
+        model.rides.autoStartsUnderWay += 1
+        ridesHeld.signal()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertEqual(model.connection?.phase, .ready, "the policy waits for the automatic start")
+        model.rides.autoStartsUnderWay -= 1 // answered, no ride
+        pump { self.model.connection?.phase == .closed }
+        XCTAssertEqual(model.connection?.phase, .closed, "then it runs")
+    }
+
+    /// #907 r1 F01: iOS gives the save's end no time while auto-record's look is under way with the scooter moving: the
+    /// policy waits for that look rather than pausing the link first, and the ride it starts keeps the link.
+    func testNoTimeAtTheSavesEndStillLetsAMovingScooterStartItsRide() throws {
+        settings.set(true, forKey: PrefsRegistry.App.autoRecordRides.name)
+        settings.set(true, forKey: PrefsRegistry.App.autoRecordBackground.name)
+        var deny = false
+        model.holdBackgroundTime = { _ in deny ? nil : {} }
+        try openAndConnect(visible: false)
+        XCTAssertFalse(model.backgroundConnection)
+        model.phone.rideStarted("phone-save-15", visible: false, simulating: false)
+        settle { self.hardware.started != nil }
+        let gate = holdPhoneQueue()
+        defer { gate.signal() }
+        model.phone.rideStopped(discarded: nil)
+        for _ in 0..<8 {
+            odometer += 1
+            transport.ride(speedTenths: 150, odometerTenths: odometer)
+            clock.advance(1_000)
+            model.rides.linkChanged()
+            model.rides.drain()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        clock.advance(20_000)
+        XCTAssertEqual(model.connection?.phase, .ready, "the save kept it")
+        XCTAssertFalse(model.rides.recording)
+        // Still riding as the save ends (a fresh reading), and iOS gives the save's end no time.
+        odometer += 1
+        transport.ride(speedTenths: 150, odometerTenths: odometer)
+        clock.advance(500)
+        deny = true
+        gate.signal()
+        pump { !self.model.phone.isSaving }
+        pump { self.model.rides.drain(); return self.model.rides.recording }
+        XCTAssertTrue(model.rides.recording, "the save end's look started the ride")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertEqual(model.connection?.phase, .ready, "no pause before it: the ride keeps the link")
+        XCTAssertEqual(model.rides.stop(), .stopped)
+        settle()
+    }
+
     func testTheSaveAlwaysEndsWhateverItsWriteDoes() throws {
         var holds = 0, released = 0
         model.holdBackgroundTime = { _ in holds += 1; return { released += 1 } }
