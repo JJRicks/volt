@@ -126,16 +126,21 @@ final class RangeFollowHub {
             s.holdUnsent(Self.feature, condition: { [weak self, weak s] in
                 let parked = s?.stationary == true, tap = self?.lockTapWaiting() == true
                 if parked && !tap { return true }
-                // Real movement is always MOVING; a lock tap waiting while not moving (parked, or a motion report merely
-                // gone stale) is the plain cancel (#914 r2).
-                why.reason = s?.moving == true || !tap ? .moving : nil
+                why.reason = Self.closedReason(moving: s?.moving == true)
                 return false
             }, closed: { [weak self] in self?.policy.forgetUnsent(profile: attempts) }, reason: { why.reason })
         }
     }
 
-    /// Why a held write's condition closed: the scooter moved (MOVING), or nil for the rider's lock tap.
+    /// Why a held write's condition closed: the scooter moved (MOVING), or nil for a plain cancel.
     private final class HoldReason { var reason: CapabilityResolver.Reason? = .moving }
+
+    /// What a held write's cancel reports when its condition closes (iPhone only; Android sends it as queued): MOVING
+    /// only for real movement (Session.moving: a fresh motion report showing speed or a driving state). Anything else,
+    /// a motion report merely gone stale or the rider's lock tap waiting, is a plain cancel (nil): logged CANCELLED with
+    /// no refusal and nothing on the Range row, as nothing reached the scooter and following tries again once parked
+    /// (#914 r1, r2, r3).
+    static func closedReason(moving: Bool) -> CapabilityResolver.Reason? { moving ? .moving : nil }
 
     /// A lock tap waiting to go out, Home's or riding mode's (iPhone only, #878 r1): the rider's tap goes before range
     /// following's write, which neither starts nor leaves the phone meanwhile.

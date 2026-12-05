@@ -483,4 +483,20 @@ final class RangeFollowTests: XCTestCase {
         XCTAssertEqual(s.driveMode, 3)
         XCTAssertEqual(writes(s), [3], "Sport: the Sport estimate, once")
     }
+
+    /// #914 r3: a held range write's cancel reports MOVING only for real movement (a fresh motion report showing speed
+    /// or a driving state). A motion report merely gone stale, or the rider's lock tap, is a plain cancel: CANCELLED, no
+    /// refusal, nothing on the Range row. Whether a lock tap waits doesn't change it.
+    func testOnlyRealMovementCancelsAsMoving() {
+        XCTAssertEqual(RangeFollowHub.closedReason(moving: true), .moving, "moving (with or without a lock tap waiting)")
+        XCTAssertNil(RangeFollowHub.closedReason(moving: false), "a stale motion report, or a lock tap while parked")
+        let stale = CommandLog.command(for: .cancelled(feature: Self.feature, reason: RangeFollowHub.closedReason(moving: false)),
+                                       wallMs: 1, origin: .automaticRangeFollow)
+        XCTAssertEqual(stale?.outcome, .CANCELLED)
+        XCTAssertNil(stale?.reason, "not MOVING")
+        let moving = CommandLog.command(for: .cancelled(feature: Self.feature, reason: RangeFollowHub.closedReason(moving: true)),
+                                        wallMs: 1, origin: .automaticRangeFollow)
+        XCTAssertEqual(moving?.outcome, .REFUSED)
+        XCTAssertEqual(moving?.reason, .moving)
+    }
 }
