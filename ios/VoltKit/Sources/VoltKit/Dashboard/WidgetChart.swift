@@ -25,10 +25,9 @@ public enum WidgetChart {
         public private(set) var wasLive = false
         public init() {}
 
-        /// `clearedWall`: when the scooter's history was last cleared; a reading captured then or before never joins the
-        /// tail (#819 r2 F01).
-        public mutating func update(_ reading: HistoryReading?, windowMs: Int64, wallNow: Int64, clearedWall: Int64 = 0) {
-            let reading = reading.flatMap { $0.capturedWallMs > clearedWall ? $0 : nil }
+        /// A reading from before the scooter's last history clear is left out by the caller (ScooterConnection
+        /// .reportedSinceClear, on the session's monotonic clock).
+        public mutating func update(_ reading: HistoryReading?, windowMs: Int64, wallNow: Int64) {
             let live = reading.map { $0.live && $0.number != nil } ?? false
             if live, let r = reading, let number = r.number, points.last.map({ r.capturedWallMs > $0.wallMs }) ?? true {
                 let gap = !wasLive || (points.last.map { r.capturedWallMs - $0.wallMs > WidgetChart.liveGapMs } ?? false)

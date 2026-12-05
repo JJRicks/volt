@@ -456,6 +456,27 @@ final class WidgetsHomeTests: XCTestCase {
         XCTAssertEqual(readings.tooltip("no_such_key"), readings.label("no_such_key"))
     }
 
+    /// #841 r1: the clear's cutoff is the connection's own session clock, taken at the clear: a reading reported before it
+    /// stays out of every Live trend (one made after the clear too) until the scooter reports it again; never moved back.
+    func testLiveTrendClearCutoffIsMonotonic() throws {
+        let c = model.startSimulation()
+        clock.advance(3_000)
+        XCTAssertTrue(c.reportedSinceClear("battery_percent"), "no clear yet")
+        let before = try XCTUnwrap(c.readings.groups.flatMap(\.metrics).first { $0.key == "battery_percent" }?.updatedMs)
+        c.historyCleared()
+        let cut = try XCTUnwrap(c.historyClearedMs)
+        XCTAssertGreaterThanOrEqual(cut, before)
+        XCTAssertFalse(c.reportedSinceClear("battery_percent"), "reported before the clear")
+        XCTAssertFalse(c.reportedSinceClear("no_such_key"))
+        clock.advance(6_000)
+        let after = try XCTUnwrap(c.readings.groups.flatMap(\.metrics).first { $0.key == "battery_percent" }?.updatedMs)
+        XCTAssertGreaterThan(after, cut, "the simulation reported again")
+        XCTAssertTrue(c.reportedSinceClear("battery_percent"))
+        // A later clear moves the cutoff on, never back.
+        c.historyCleared()
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(c.historyClearedMs), cut)
+    }
+
     func testClearingHistoryReachesTheCharts() throws {
         let scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382")
         model.store.put(scooter)
