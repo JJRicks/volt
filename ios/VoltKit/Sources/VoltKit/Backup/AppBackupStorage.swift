@@ -411,22 +411,44 @@ public final class AppBackupStorage: BackupRestoreStorage {
     /// cleared after the profile took the role, so a stop between the two is finished at the next launch
     /// (finishPromotions) and the old key is never labelled with the new key's role.
     public static let PROMOTING = "volt.app.promotingKeyRole.v1"
+    /// The journalled key's fingerprint (KeyBackups'), never the key: recovery applies the role only to that very key
+    /// (#789 r4). A journal from before it has none and is finished as before.
+    public static let PROMOTING_KEYS = "volt.app.promotingKeyFingerprint.v1"
 
-    public static func setPromoting(defaults: UserDefaults, _ id: UUID, role: Int?) {
+    /// Journals a promotion (`role` and the waiting key's text), or ends it (role nil).
+    public static func setPromoting(defaults: UserDefaults, _ id: UUID, role: Int?, key: String? = nil) {
         var roles = (defaults.dictionary(forKey: PROMOTING) as? [String: Int]) ?? [:]
+        var keys = (defaults.dictionary(forKey: PROMOTING_KEYS) as? [String: String]) ?? [:]
         roles[id.uuidString] = role
+        keys[id.uuidString] = role == nil ? nil : key.map { KeyBackups.fingerprint(id.uuidString, $0) }
+        if keys.isEmpty { defaults.removeObject(forKey: PROMOTING_KEYS) } else { defaults.set(keys, forKey: PROMOTING_KEYS) }
         if roles.isEmpty { defaults.removeObject(forKey: PROMOTING) } else { defaults.set(roles, forKey: PROMOTING) }
     }
 
-    /// At launch: a promotion a stop interrupted. Promoted (no key waiting, or the saved key already is the waiting one:
-    /// the write went through and only the delete failed), the profile takes the journalled role. Never promoted,
-    /// nothing changes. Not known (a key couldn't be read), the journal stays for the next launch (#789 r2).
-    public static func finishPromotions(defaults: UserDefaults, promoted: (UUID) -> Bool?, pendingGone: (UUID) -> Bool) {
+    /// Whether any promotion is journalled and not finished yet.
+    public static func promotionsOpen(defaults: UserDefaults) -> Bool { defaults.dictionary(forKey: PROMOTING)?.isEmpty == false }
+
+    /// A promotion a stop interrupted, or one a locked Keychain left open. Promoted (no key waiting, or the saved key
+    /// already is the waiting one: the write went through and only the delete failed), the profile takes the
+    /// journalled role, if the saved key is still the one journalled (another key saved since has its own role), and
+    /// `finished` takes onOpened's other steps with the promoted key's text before the journal goes. Never promoted, or
+    /// no saved key at all, nothing changes and the journal goes. Not known (a key couldn't be read: `promoted` nil, or
+    /// `savedKey` throwing), the journal stays, fingerprint and all, for later (#789 r2; #829 r1 F03).
+    public static func finishPromotions(defaults: UserDefaults, promoted: (UUID) -> Bool?, savedKey: (UUID) throws -> String?,
+                                        pendingGone: (UUID) -> Bool, finished: (UUID, String) -> Void) {
         let roles = (defaults.dictionary(forKey: PROMOTING) as? [String: Int]) ?? [:]
+        let keys = (defaults.dictionary(forKey: PROMOTING_KEYS) as? [String: String]) ?? [:]
         for (key, role) in roles {
             guard let id = UUID(uuidString: key) else { setPromotingRaw(defaults, key); continue }
             guard let done = promoted(id) else { continue }
-            if done { finishPromotion(defaults: defaults, id, role: role, pendingGone: pendingGone(id)) }
+            if done {
+                let saved: String?
+                do { saved = try savedKey(id) } catch { continue }
+                if let saved, keys[key].map({ $0 == KeyBackups.fingerprint(key, saved) }) ?? true {
+                    finishPromotion(defaults: defaults, id, role: role, pendingGone: pendingGone(id))
+                    finished(id, saved)
+                }
+            }
             setPromoting(defaults: defaults, id, role: nil)
         }
     }
@@ -440,7 +462,10 @@ public final class AppBackupStorage: BackupRestoreStorage {
 
     private static func setPromotingRaw(_ defaults: UserDefaults, _ key: String) {
         var roles = (defaults.dictionary(forKey: PROMOTING) as? [String: Int]) ?? [:]
+        var keys = (defaults.dictionary(forKey: PROMOTING_KEYS) as? [String: String]) ?? [:]
         roles[key] = nil
+        keys[key] = nil
+        if keys.isEmpty { defaults.removeObject(forKey: PROMOTING_KEYS) } else { defaults.set(keys, forKey: PROMOTING_KEYS) }
         if roles.isEmpty { defaults.removeObject(forKey: PROMOTING) } else { defaults.set(roles, forKey: PROMOTING) }
     }
 

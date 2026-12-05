@@ -976,6 +976,8 @@ final class RideController: ObservableObject {
     func notify(_ text: String) { say(text) }
     /// The same, for Android's long toast (3.5 s).
     func notifyLong(_ text: String) { say(text, long: true) }
+    /// Takes down `text` if it is the message up now (a progress line whose answer has come).
+    func withdrawMessage(_ text: String) { if message?.text == text { message = nil } }
 
     private func say(_ text: String, long: Bool = false) {
         messageSerial += 1

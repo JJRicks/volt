@@ -172,7 +172,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// first scooter offered it, on disk before the owner check, and goes to no other until that one refuses it. Nil:
     /// no made-key rule (tests that don't need it).
     var madeKeys: NewOwnerKey.Records?
-    /// The same rule for a key setup made from an account number (AccountKeyOffers), in its own store.
+    /// The same rule for any other key setup gave (AccountKeyOffers: typed, scanned, from a file or an account number),
+    /// in its own store.
     var accountKeys: NewOwnerKey.Records?
     /// Whether the key this connection offers is a pending one (a key update), not the profile's saved key: the made-key
     /// tie and its refusal (NewOwnerKey) are about the saved made key only.
@@ -382,6 +383,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         identifying = true
         identifyToken += 1
         let token = identifyToken
+        // Identify closes the link before it searches: the search's attempt starts with no link up (#816 r1).
+        linkIsUp = false
         phase = .searching
         transport.identify()
         scheduler.after(IdentifyModel.scanMs) { [weak self] in
@@ -450,7 +453,11 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         transport.endFind(found: opened)
     }
 
-    func transportSearching() { if !userClosed, !isStopped { phase = .searching } }
+    func transportSearching() {
+        // A search means no link is up (#816 r1): the attempt it begins starts unlinked.
+        linkIsUp = false
+        if !userClosed, !isStopped { phase = .searching }
+    }
 
     func transportConnecting() {
         linkIsUp = false
@@ -588,7 +595,15 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// identifier for the scooter.
     private func offerAddress() -> String? {
         guard let candidate = transport.candidate else { return nil }
-        return candidate.hardwareAddress?.text ?? NewOwnerKey.peripheralAddress(candidate.peripheralID.uuidString)
+        if let advertised = candidate.hardwareAddress?.text { return advertised }
+        // No advertisement (a reconnect by the saved identifier after a relaunch): the profile saved its identifier and
+        // address from one sighting, so this very peripheral is the scooter at that address. Its tie is that address,
+        // never "peripheral <id>", which would read as another scooter and refuse the one that took the key (#831 r1
+        // F03; made, account and typed keys alike).
+        if let mine = saved(), mine.peripheralID == candidate.peripheralID, let address = mine.hardwareAddress, !address.isEmpty {
+            return address
+        }
+        return NewOwnerKey.peripheralAddress(candidate.peripheralID.uuidString)
     }
 
     /// The phone was unlocked (protected data available): an owner check that waited for the key goes out now.
@@ -696,6 +711,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
                 : nil
             identifying = false
             opened = true
+            // A link the 18 s window timed out over that reached ready after all: its later ending is a new event (#816 r1).
+            lossRecorded = false
             adopt(s)
             diagnostic(.AUTHENTICATED_READY)
             phase = .ready

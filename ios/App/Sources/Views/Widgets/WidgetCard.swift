@@ -326,13 +326,20 @@ struct WidgetLabel: View {
     let rungs: [String]
     let glyph: String?
     var alignment: Alignment = .leading
+    /// Words kept beside the icon on a rung before the icon alone (a chart's window: the icon names the reading).
+    var glyphText: String? = nil
 
     init(text: String, glyph: String?) { rungs = [text]; self.glyph = glyph }
-    init(rungs: [String], glyph: String?, alignment: Alignment = .leading) { self.rungs = rungs; self.glyph = glyph; self.alignment = alignment }
+    init(rungs: [String], glyph: String?, alignment: Alignment = .leading, glyphText: String? = nil) {
+        self.rungs = rungs; self.glyph = glyph; self.alignment = alignment; self.glyphText = glyphText
+    }
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
             ForEach(Array(rungs.enumerated()), id: \.offset) { _, rung in Text(rung).lineLimit(1).fixedSize() }
+            if let glyph, let glyphText {
+                HStack(spacing: 4) { WidgetGlyph(key: glyph, size: 15); Text(glyphText).lineLimit(1).fixedSize() }
+            }
             if let glyph { WidgetGlyph(key: glyph, size: 15) } else { Text(rungs.last ?? "").lineLimit(1).fixedSize() }
         }
         .font(VoltTypeSpec(.regular, 12.5, .subheadline).font)

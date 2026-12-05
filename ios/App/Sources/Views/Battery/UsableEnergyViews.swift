@@ -35,14 +35,18 @@ struct UsableEnergyRow: View {
         .accessibilityLabel(TextCatalog.string("hub_experimental_row_description", name))
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("battery-usable-energy-row")
+        .searchAnchor(HubSearchTables.rowUsableEnergy)
         #if DEBUG
         .background { if RenderSetup.current?.screen == "usable-energy-row" { RenderScrollIntoSight() } }
         #endif
     }
 }
 
-/// The Experimental tag (Ui.experimentalTag): amber capitals on an amber tint.
+/// The Experimental tag (Ui.experimentalTag): amber capitals on an amber tint. Silent where its row's label already says
+/// experimental; spoken where it is the only Experimental marking (the panel, #826 round 1 follow-up).
 struct ExperimentalTag: View {
+    var spoken = false
+
     var body: some View {
         Text(ControlsText.experimentalBadge.uppercased())
             .font(VoltType.tag.font)
@@ -50,7 +54,8 @@ struct ExperimentalTag: View {
             .foregroundStyle(VoltPalette.lab)
             .padding(.horizontal, VoltMetrics.tagPaddingHorizontal).padding(.vertical, VoltMetrics.tagPaddingVertical)
             .background(RoundedRectangle(cornerRadius: VoltMetrics.tagRadius, style: .continuous).fill(VoltPalette.lab.opacity(0.16)))
-            .accessibilityHidden(true)
+            .accessibilityLabel(ControlsText.experimentalBadge)
+            .accessibilityHidden(!spoken)
     }
 }
 
@@ -63,7 +68,7 @@ struct UsableEnergyPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ExperimentalTag()
+            ExperimentalTag(spoken: true)
                 .padding(.leading, 4).padding(.top, 14).padding(.bottom, 8)
                 .accessibilityIdentifier("battery-usable-energy-label")
             VoltCard {
