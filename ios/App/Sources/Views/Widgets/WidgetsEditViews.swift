@@ -297,7 +297,8 @@ struct WidgetCornerHandle: View {
         Image(systemName: "arrow.down.right").font(.system(size: 13, weight: .bold)).foregroundStyle(VoltPalette.surface)
             .frame(width: 26, height: 26)
             .background(Circle().fill(VoltPalette.text))
-            .anchorPreference(key: WidgetNoteTarget.self, value: .bounds) { WidgetNoteTarget.Value(drawn: [$0]) }
+            // The drawn disc: over a note's text only it keeps the tap, as a circle (WidgetNoteTarget, #932 F01).
+            .anchorPreference(key: WidgetNoteTarget.self, value: .bounds) { WidgetNoteTarget.Value(round: [$0]) }
             .frame(width: 48, height: 48).contentShape(Rectangle())
     }
 }

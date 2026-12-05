@@ -231,11 +231,13 @@ struct WidgetsGrid: View {
     private func noteTarget(_ widget: DashboardConfig.Widget, _ value: WidgetNoteTarget.Value) -> some View {
         if editor.editing, widget.type == "note", let anchor = value.note {
             GeometryReader { (proxy: GeometryProxy) in
-                let place: CGRect = WidgetNoteTarget.place(proxy[anchor], card: CGRect(origin: .zero, size: proxy.size))
+                let viewport: CGRect? = value.viewport.map { proxy[$0] }
+                let place: CGRect = WidgetNoteTarget.place(proxy[anchor], card: CGRect(origin: .zero, size: proxy.size), viewport: viewport)
                 let drawn: [CGRect] = value.drawn.map { proxy[$0] }
+                let round: [CGRect] = value.round.map { proxy[$0] }
                 if !place.isNull, !place.isEmpty {
                     Color.clear
-                        .contentShape(WidgetNoteTarget.shape(place: place, drawn: drawn), eoFill: true)
+                        .contentShape(WidgetNoteTarget.shape(place: place, drawn: drawn, round: round), eoFill: true)
                         .frame(width: place.width, height: place.height)
                         .onTapGesture { noteFor = widget }
                         .accessibilityElement()
