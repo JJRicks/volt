@@ -185,10 +185,12 @@ struct WidgetsGrid: View {
         if let widget = actionsFor {
             Button(TextCatalog.string("dashboard_move_widget")) { placing = widget }
             Button(TextCatalog.string("dashboard_edit_widget")) { optionsFor = widget }
-            // Duplicate stays in its place, greyed where it can't be done (one lock card, the widget limit), as Android's
-            // menu item is disabled rather than gone; Remove in the danger colour (destructive).
-            Button(TextCatalog.string("dashboard_duplicate_widget")) { editor.duplicate(widget) }
-                .disabled(!DashboardEdits.canDuplicate(editor.config, widget))
+            // Duplicate only where it can be done (one lock card, the widget limit). Android's menu greys it instead, but
+            // iOS's dialog drops a disabled action altogether (rendered on iOS 26, #943 F07), so it's left out on purpose,
+            // as before. Remove in the danger colour (destructive).
+            if DashboardEdits.canDuplicate(editor.config, widget) {
+                Button(TextCatalog.string("dashboard_duplicate_widget")) { editor.duplicate(widget) }
+            }
             Button(TextCatalog.string("dashboard_remove_widget"), role: .destructive) { editor.remove(widget) }
         }
     }
