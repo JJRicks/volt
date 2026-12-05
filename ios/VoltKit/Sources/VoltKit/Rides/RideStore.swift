@@ -177,6 +177,9 @@ public enum RideStore {
         /// An unset START (0: RideJournal.replayStartWall) gives no previous wall time: the first row that has one does
         /// (#867 r2), so a reboot's wall-time coverage is never measured from 1970.
         private var lastWallKnown = true
+        /// A reboot (the monotonic clock went back) with no previous wall time to measure it by: the elapsed time is
+        /// missing an interval of unknown length, so the keep rule never calls this ride too short (#895 r1).
+        public private(set) var unknownInterval = false
 
         /// A live recording (the future recorder): starts as a START row would.
         public convenience init(id: String, scooterId: String, label: String, wallMs: Int64, monoMs: Int64, direction: CurrentDirection) {
@@ -220,6 +223,7 @@ public enum RideStore {
             if mono < lastMono { clockDiscontinuities &+= 1; gaps &+= 1; breakAnchor(); gapBegins() }
             // On a reboot use wall time only for the missing coverage, never for energy.
             if mono < lastMono && lastWallKnown && wall > lastWall { dt = wall &- lastWall }
+            if mono < lastMono && !lastWallKnown { unknownInterval = true }
             elapsed &+= dt; lastWall = wall; lastWallKnown = true; lastMono = mono; return dt
         }
         func gap(_ wall: Int64, _ mono: Int64) { advance(wall, mono); gaps += 1; breakAnchor(); openGapSwitchedOff = false; gapBegins() }
@@ -411,6 +415,9 @@ public enum RideStore {
     }
     /// RideStore.stop with discardShort, for a stopped ride: whether it is too short to keep.
     public static func tooShort(_ a: Accumulator, phoneKm: (() -> Double?)?) -> Bool {
+        // An elapsed time missing an interval of unknown length (an unset START, then a reboot) can't show the ride
+        // was short: it is kept, never held for Undo or deleted (#895 r1; iPhone-only, as the unset START is).
+        if a.unknownInterval { return false }
         let result = Summary(a), end = endKind(result)
         let atMotion = end == .afterWait && a.motionElapsed >= 0
         let skipped = a.linkGap() || (end != .afterWait ? a.speedSkipped : atMotion && a.skippedAtMotion)
