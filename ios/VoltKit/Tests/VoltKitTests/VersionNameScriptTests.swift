@@ -52,7 +52,7 @@ final class VersionNameScriptTests: XCTestCase {
         try write(dir, "ios/App/Sources/App.swift", "let app = 1\n")
         try write(dir, "ios/VoltKit/Sources/VoltKit/Kit.swift", "let kit = 1\n")
         try write(dir, "res/drawable-nodpi/photo.webp", "image")
-        try write(dir, "README.md", "volt\n")
+        try write(dir, "about.txt", "volt\n")
     }
     /// The name the script gives this tree, or "FAIL" when it refuses.
     private func name(_ dir: URL, _ env: [String: String] = [:]) throws -> String {
@@ -80,10 +80,10 @@ final class VersionNameScriptTests: XCTestCase {
         XCTAssertEqual(try name(own, ["MARKETING_VERSION": "x"]), "FAIL", "a non-numeric version is refused")
 
         // A modified file, then an untracked one.
-        try write(own, "README.md", "edited\n")
+        try write(own, "about.txt", "edited\n")
         XCTAssertEqual(try name(own), "0.1.0-dev+" + s + "-dirty")
         XCTAssertEqual(try name(own, ["VOLT_RELEASE": "1"]), "FAIL", "a release build refuses modified files")
-        try git(own, "checkout", "-q", "--", "README.md")
+        try git(own, "checkout", "-q", "--", "about.txt")
         try write(own, "notes.txt", "x")
         XCTAssertEqual(try name(own), "0.1.0-dev+" + s + "-dirty", "untracked files")
         try FileManager.default.removeItem(at: own.appendingPathComponent("notes.txt"))
