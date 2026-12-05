@@ -475,7 +475,7 @@ final class RidingModel: ObservableObject {
         lookAgainAt(session.stoppedGate.hideAtMs(), now: now)
         let recording = app.rides.recording
         next.recording = recording
-        next.recordEnabled = RidingFrames.recordEnabled(recording: recording, ready: ready, saving: false)
+        next.recordEnabled = RidingFrames.recordEnabled(recording: recording, ready: ready, saving: app.phone.isSaving)
         next.recordSpoken = recording ? TextCatalog.string("rides_end_description")
             : ready ? TextCatalog.string("dashboard_record_ride") : TextCatalog.string("dashboard_record_connect")
         if picker.update(speedKmh: ready ? live : nil) { message = nil }

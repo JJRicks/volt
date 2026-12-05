@@ -59,7 +59,9 @@ struct HomeStylePreview: View {
             let descriptor = model.homeDescriptor
             // The stand-in only before a model is known: a known model with no bundled photo shows none, as on Home.
             photo = descriptor == nil ? HomeStylePreview.fallbackPhoto : ParkedPhoto.image(for: descriptor)
-            name = model.activeScooter.map { model.displayName($0) } ?? ""
+            // The name Home's header shows (DashboardScreen.headerName): the simulated scooter's while simulating.
+            if let connection = model.homeConnection, connection.isSimulated { name = connection.title }
+            else { name = model.activeScooter.map { model.displayName($0) } ?? "" }
             samples = HomeStylePreviewSamples(units: UnitPreferences.units(model.settings),
                                               temperature: UnitPreferences.temperature(model.settings))
             quick = model.homeQuickIDs().compactMap { id in
@@ -307,13 +309,18 @@ private struct Drawing {
         let unbounded = CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
         let whole = resolve(value)
         if whole.measure(in: unbounded).width <= width { return whole }
-        var chars = Array(value)
-        while !chars.isEmpty {
-            chars.removeLast()
-            let candidate = resolve(String(chars) + "…")
-            if candidate.measure(in: unbounded).width <= width { return candidate }
+        // The longest start of the name that fits with "…": a binary search over its characters (a pasted name tens of
+        // thousands long takes about 16 measurements, not one per character), starting no longer than the width could
+        // hold at a tenth of the font size per character.
+        let chars = Array(value)
+        var low = 0, high = min(chars.count - 1, Int(width / max(1, size * 0.1)))
+        var best = resolve("")
+        while low <= high {
+            let mid = (low + high) / 2
+            let candidate = resolve(String(chars[..<mid]) + "…")
+            if candidate.measure(in: unbounded).width <= width { best = candidate; low = mid + 1 } else { high = mid - 1 }
         }
-        return resolve("")
+        return best
     }
 
     private func text(_ c: inout GraphicsContext, _ value: String, _ x: CGFloat, _ baseline: CGFloat, _ width: CGFloat, _ size: CGFloat,

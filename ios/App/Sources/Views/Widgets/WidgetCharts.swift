@@ -19,9 +19,6 @@ final class WidgetChartState: ObservableObject {
     private(set) var generation = 0
     /// The reading and window the points are for: a change starts again.
     var shape = ""
-    /// When this scooter's history was last cleared (wall ms): a reading captured before it never joins the live tail,
-    /// as the history no longer holds it (#819 r2 F01).
-    var clearedWall: Int64 = 0
 
     func reset() {
         generation += 1
@@ -64,7 +61,6 @@ struct WidgetChartWidget: View {
             // This scooter's history cleared: the live tail and the saved window go with it (#819 r1 F05).
             .onChange(of: connection.historyClears) { (_: Int, _: Int) in
                 data.reset()
-                data.clearedWall = Int64(Date().timeIntervalSince1970 * 1000)
                 update(context)
             }
             // While shown, the window moves on its own, as refreshChart's every-10-s ask does, so points age out even when
@@ -126,7 +122,12 @@ struct WidgetChartWidget: View {
         let wall = Int64(Date().timeIntervalSince1970 * 1000)
         let reading = context.readings[key]
         if context.readings.simulating { return }
-        if widget.type == "live" { data.tail.update(reading, windowMs: widget.windowMs, wallNow: wall, clearedWall: data.clearedWall) }
+        // A reading reported before this scooter's last history clear never joins the tail, as the history no longer
+        // holds it (#819 r2 F01; the connection's own monotonic clear time, #841 r1).
+        if widget.type == "live" {
+            let since: HistoryReading? = connection.reportedSinceClear(key) ? reading : nil
+            data.tail.update(since, windowMs: widget.windowMs, wallNow: wall)
+        }
         guard let profile = context.profile else { data.loaded = true; return }
         let now = Int64(ProcessInfo.processInfo.systemUptime * 1000)
         guard !data.querying, now - data.queriedAt >= WidgetChart.queryEveryMs else { return }
