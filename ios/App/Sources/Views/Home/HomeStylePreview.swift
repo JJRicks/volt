@@ -19,6 +19,7 @@ struct HomeStylePreview: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.voltWindow) private var measuredWindow
 
     /// HomeStylePreview.VIRTUAL_WIDTH and VIRTUAL_HEIGHT: the phone-sized canvas, in points.
     static let virtualWidth: CGFloat = 320, virtualHeight: CGFloat = 568
@@ -31,7 +32,7 @@ struct HomeStylePreview: View {
     }
 
     var body: some View {
-        let parts = Parts(model: model, typeSize: typeSize, window: UIScreen.main.bounds.size)
+        let parts = Parts(model: model, typeSize: typeSize, window: VoltScene.window(measuredWindow))
         let dark = scheme == .dark
         GeometryReader { geo in
             Canvas { context, size in

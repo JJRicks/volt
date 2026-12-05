@@ -182,6 +182,8 @@ struct AppSessionRoot: View {
             #if DEBUG
             .onAppear { session.openRender() }
             #endif
+            // The window, for the rules that read it (VoltWindow.swift), the backup page's cover and every sheet included.
+            .modifier(VoltWindowReader())
     }
 }
 

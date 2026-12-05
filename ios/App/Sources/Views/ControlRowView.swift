@@ -89,6 +89,12 @@ struct ControlRowView: View {
             .controlCaution($asking, connection: connection) { _, request in say(request) }
             #if DEBUG
             .onAppear {
+                if ControlRenders.cautionKey == row.key, ControlRenders.caution(row.key) != nil, ControlRenders.cautionOverSheet(row.kind) {
+                    // Its sheet opens, and the caution over it, where a tap asks it (#923 r2 F02).
+                    ControlRenders.cautionKey = nil
+                    ControlRenders.sheetCautionKey = row.key
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { choosing = true }
+                }
                 if ControlRenders.cautionKey == row.key, let ask = ControlRenders.caution(row.key) {
                     ControlRenders.cautionKey = nil
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
