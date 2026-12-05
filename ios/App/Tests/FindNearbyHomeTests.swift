@@ -222,13 +222,29 @@ final class FindNearbyHomeTests: XCTestCase {
     /// #863 r1, BleController.answeringAt(p.mac): only a link at the saved address answers; Find it nearby's pick at a
     /// new address doesn't.
     func testOnlyALinkAtTheSavedAddressAnswers() {
-        for phase in [ScooterConnection.Phase.connecting, .checkingOwner, .opening] {
+        for phase in [ScooterConnection.Phase.connecting, .checkingOwner] {
             XCTAssertTrue(AppModel.answeringAtSaved(linkIsUp: true, phase: phase, findPick: nil), "\(phase)")
             XCTAssertFalse(AppModel.answeringAtSaved(linkIsUp: true, phase: phase, findPick: UUID()), "\(phase): a find pick")
         }
         XCTAssertTrue(AppModel.answeringAtSaved(linkIsUp: false, phase: .checkingOwner, findPick: nil))
         XCTAssertFalse(AppModel.answeringAtSaved(linkIsUp: false, phase: .connecting, findPick: nil))
         XCTAssertFalse(AppModel.answeringAtSaved(linkIsUp: false, phase: .searching, findPick: nil))
+    }
+
+    /// #873 r1, BleController.connected() (gatt != null && authenticated, at any address): a find pick that passed the
+    /// owner check (opening) or is ready counts as connected, so Home never offers Find again in that window; before
+    /// the owner check, a pick's link still doesn't.
+    func testAnAuthenticatedFindPickCountsAsConnected() {
+        let pick = UUID()
+        XCTAssertTrue(AppModel.connectedForFind(linkIsUp: true, phase: .opening, findPick: pick), "the pick's opening")
+        XCTAssertTrue(AppModel.connectedForFind(linkIsUp: true, phase: .ready, findPick: pick))
+        XCTAssertFalse(AppModel.connectedForFind(linkIsUp: true, phase: .checkingOwner, findPick: pick), "not yet authenticated")
+        XCTAssertFalse(AppModel.connectedForFind(linkIsUp: true, phase: .connecting, findPick: pick))
+        // At the saved address, as before.
+        for phase in [ScooterConnection.Phase.connecting, .checkingOwner, .opening, .ready] {
+            XCTAssertTrue(AppModel.connectedForFind(linkIsUp: true, phase: phase, findPick: nil), "\(phase)")
+        }
+        XCTAssertFalse(AppModel.connectedForFind(linkIsUp: false, phase: .connecting, findPick: nil))
     }
 
     /// Android's retry delay after each failed attempt: 1 s, doubling to 60 s.
