@@ -38,6 +38,7 @@ public enum ChoiceSheetRule {
         public let faded: Bool
         /// Each row's words and dot in the muted colour.
         public let mutedRows: Bool
+        public init(faded: Bool, mutedRows: Bool) { self.faded = faded; self.mutedRows = mutedRows }
     }
 
     public static func greying(compact: Bool, choosable: Bool) -> Greying {
