@@ -383,6 +383,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         identifying = true
         identifyToken += 1
         let token = identifyToken
+        // Identify closes the link before it searches: the search's attempt starts with no link up (#816 r1).
+        linkIsUp = false
         phase = .searching
         transport.identify()
         scheduler.after(IdentifyModel.scanMs) { [weak self] in
@@ -451,7 +453,11 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         transport.endFind(found: opened)
     }
 
-    func transportSearching() { if !userClosed, !isStopped { phase = .searching } }
+    func transportSearching() {
+        // A search means no link is up (#816 r1): the attempt it begins starts unlinked.
+        linkIsUp = false
+        if !userClosed, !isStopped { phase = .searching }
+    }
 
     func transportConnecting() {
         linkIsUp = false
@@ -704,6 +710,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
                 : nil
             identifying = false
             opened = true
+            // A link the 18 s window timed out over that reached ready after all: its later ending is a new event (#816 r1).
+            lossRecorded = false
             adopt(s)
             diagnostic(.AUTHENTICATED_READY)
             phase = .ready
