@@ -263,4 +263,67 @@ final class RangeFollowTests: XCTestCase {
         XCTAssertEqual(hub.policy.next(profile: simulated, pid: 2538, mode: 3, offered: [2, 3, 4], current: 0, connected: true, ready: true,
                                        busy: false, fresh: true, enabled: true), 3, "the simulator's is forgotten")
     }
+
+    // MARK: #878 r1 F05: the command log names the origin; #877: a guided test holds following
+
+    /// This test's range-estimate events in the app's command log, from `since` on.
+    private func rangeEvents(since: Int64) -> [CommandLog.Command] {
+        model.commandLog.snapshot().compactMap { record -> CommandLog.Command? in
+            guard case .command(let c) = record, c.key == Self.feature, c.wallMs >= since else { return nil }
+            return c
+        }
+    }
+    private func wallNow() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
+
+    /// Every end of an automatic write is logged as AUTOMATIC_RANGE_FOLLOW (BleController.logMutation logs the request's
+    /// origin): confirmed by readback, acknowledged and never applied (not confirmed), and rejected by the scooter.
+    func testTheCommandLogNamesRangeFollowing() throws {
+        // Confirmed.
+        let since = wallNow()
+        let (c, s) = try simulate()
+        XCTAssertEqual(writes(s), [3])
+        let confirmed = rangeEvents(since: since)
+        XCTAssertEqual(confirmed.map(\.origin), [.automaticRangeFollow], "\(confirmed)")
+        XCTAssertEqual(confirmed.first?.outcome, .READBACK_SAME)
+        // Acknowledged, never applied: not confirmed at the change timeout.
+        s.scooter.appliesChanges = false
+        let before = rangeEvents(since: since).count
+        c.setSimulatedDriveMode(2)
+        run(12_000)
+        let unconfirmed = Array(rangeEvents(since: since).dropFirst(before))
+        XCTAssertEqual(unconfirmed.count, 1, "\(unconfirmed)")
+        XCTAssertEqual(unconfirmed.first?.origin, .automaticRangeFollow)
+        XCTAssertNotEqual(unconfirmed.first?.outcome, .READBACK_SAME)
+        // Rejected by the scooter: Walk wants the Eco estimate too, a new try (the scooter still holds Sport's).
+        XCTAssertTrue(s.driveModes.contains(11))
+        s.scooter.refusesChanges = 3
+        let more = rangeEvents(since: since).count
+        c.setSimulatedDriveMode(11)
+        run(4_000)
+        let rejected = Array(rangeEvents(since: since).dropFirst(more))
+        XCTAssertEqual(rejected.map(\.origin), [.automaticRangeFollow], "\(rejected)")
+        XCTAssertEqual(rejected.first?.outcome, .REJECTED)
+        // The rider's own change of the same control still logs as USER.
+        s.scooter.refusesChanges = nil; s.scooter.appliesChanges = true
+        model.followRidingMode(false)
+        let mine = rangeEvents(since: since).count
+        guard case .sent = c.change(Self.feature, to: 4) else { return XCTFail("the rider's change goes out") }
+        run(3_000)
+        XCTAssertEqual(Array(rangeEvents(since: since).dropFirst(mine)).map(\.origin), [.user])
+    }
+
+    /// A running Experimental controls try (Session.testing, Android's ble.testing()) holds following: nothing is asked
+    /// for while it runs, and nothing counts as a try; once it ends, the change is followed.
+    func testAGuidedTestHoldsFollowing() throws {
+        var running = true
+        hub.testingSource = { _ in running }
+        let (c, s) = try simulate(holding: 2)
+        run(6_000)
+        XCTAssertEqual(hub.log, [], "Sport while a try runs: held")
+        XCTAssertEqual(writes(s), [])
+        running = false
+        run(3_000)
+        XCTAssertEqual(writes(s), [3], "the try over: followed, once")
+        _ = c
+    }
 }

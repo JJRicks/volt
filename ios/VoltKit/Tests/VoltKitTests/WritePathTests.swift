@@ -171,8 +171,11 @@ final class WritePathTests: XCTestCase {
         if case .admitted = ControlWriter.admit("range_algorithm", 3, origin: .automaticRangeFollow, descriptor: ut5, status: status, runtime: checking) {
             XCTFail("admitted during a compatibility check")
         }
-        if case .admitted = ControlWriter.admit("range_algorithm", 3, origin: .experimental, descriptor: ut5, status: status, runtime: rt) {
-            XCTFail("another automatic origin still refused here")
+        XCTAssertTrue(ControlWriter.plainOrigins.contains(.automaticRangeFollow))
+        XCTAssertFalse(ControlWriter.tryOrigins.contains(.automaticRangeFollow), "never a try")
+        var testing = rt; testing.test = true
+        if case .admitted = ControlWriter.admit("range_algorithm", 3, origin: .automaticRangeFollow, descriptor: ut5, status: status, runtime: testing) {
+            XCTFail("admitted during a guided test")
         }
     }
 

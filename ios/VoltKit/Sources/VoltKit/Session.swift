@@ -796,10 +796,17 @@ public final class Session {
 
     private func finishChange(_ outcome: ChangeOutcome) {
         if var pin = mutation?.desiredPin { for i in pin.indices { pin[i] = "0" } }
+        // The ending change's own origin, while its end is reported (BleController.logMutation logs m.request.origin).
+        let origin = mutation?.frame.request.origin
         mutation = nil
         event("Change finished: \(outcome)")
+        finishingOrigin = origin
+        defer { finishingOrigin = nil }
         delegate?.sessionChangeFinished(self, outcome)
     }
+    /// While a change's end is reported (sessionChangeFinished): the origin it was admitted with, nil otherwise (#878 r1
+    /// F05: the command log names range following's writes as such).
+    public private(set) var finishingOrigin: MutationGate.Origin?
 
     private func changeTimedOut(_ token: Int) {
         guard let pending = mutation, pending.token == token, !state.isTerminal else { return }

@@ -6,7 +6,8 @@
 //
 // The trigger: every change of the connection (its reports included, Android's changed()) and a once-a-second tick
 // (Android's service tick). The guards, in Android's order: Scheduled charging busy; Volt's own write of the range in
-// progress (selectingRange); a running compatibility check (ble.discovering()). Then RangeFollowPolicy.next decides on
+// progress (selectingRange); a running compatibility check (ble.discovering()) or Experimental controls try
+// (ble.testing(): Session.testing). Then RangeFollowPolicy.next decides on
 // the drive mode's reading being under 7 s old with a status under 7 s old, on the scooter Home shows (fresh); the
 // link up (connected); up, owner-checked and parked (ready && stationary); no change of any control in flight (busy);
 // and the choice (enabled).
@@ -17,8 +18,7 @@
 // is ever written. The simulator's tries have their own key (RangeFollowPolicy.simulationKey), forgotten whenever a
 // simulation starts or ends, so neither side's try carries into the other.
 //
-// iPhone differences (IOS-ANDROID-DIFFERENCES.md): no guided test runs on the iPhone yet, so Android's ble.testing()
-// guard has nothing to check here (the gate's own test rule stays). "Parked" is the session's motion report for the
+// iPhone difference (IOS-ANDROID-DIFFERENCES.md): "Parked" is the session's motion report for the
 // simulation too (Android's simulation always counts as parked), as the gate itself judges it: a simulated ride waits
 // until it stops, and isn't counted as a try meanwhile.
 
@@ -44,6 +44,8 @@ final class RangeFollowHub {
     private(set) var log: [Int] = []
     /// Tests: stands in for the connection's change (the range estimate's value asked for).
     var changeSource: ((ScooterConnection, Int) -> ChangeRequest)?
+    /// Tests: stands in for Session.testing (a try needs a saved scooter's journal, which the simulator has none of).
+    var testingSource: ((Session) -> Bool)?
 
     init(model: AppModel) {
         self.model = model
@@ -72,9 +74,8 @@ final class RangeFollowHub {
         guard let model, !model.stoppedForBackup else { return }
         if model.chargeSchedule.controller.busy() { return }
         let c = model.connection, s = c?.session
-        // A running compatibility check holds every automatic write (MutationGate refuses it too). ble.testing(): no
-        // guided test runs on the iPhone.
-        if selecting || s?.discovering == true { return }
+        // A running compatibility check or guided test holds every automatic write (MutationGate refuses them too).
+        if selecting || s?.discovering == true || s.map({ testingSource?($0) ?? $0.testing }) == true { return }
         let simulating = c?.isSimulated == true
         let profile = model.activeScooter
         // ble.profile(): the scooter the link is bound to (the simulation stands in for the one Home shows).
