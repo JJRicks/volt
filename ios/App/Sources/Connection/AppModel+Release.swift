@@ -91,6 +91,7 @@ extension AppModel {
         if connection?.scooterID == id { dropConnection() }
         try? keys.remove(for: id)
         LastKnownStore(defaults: settings).remove(id)
+        KeyTie.forget(defaults: settings, id.uuidString) // the identifier and address kept beside its key's tie (#869 r1)
         maintenance.forget(id)
         odometerCarry.forget(id.uuidString, serial: store.scooter(id)?.serial)
         store.remove(id)

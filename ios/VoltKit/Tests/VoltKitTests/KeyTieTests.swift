@@ -110,8 +110,65 @@ final class KeyTieTests: XCTestCase {
         let renamed = KeyTie.Seen(advertised: mac, peripheral: otherID, savedPeripheral: otherID, savedAddress: mac)
         XCTAssertTrue(KeyTie.matches(byID, renamed, tiedPeripheral: id.uuidString, tiedAddress: mac), "the same scooter, new identifier")
         XCTAssertFalse(KeyTie.matches(byID, renamed, tiedPeripheral: id.uuidString, tiedAddress: nil), "nothing known for I")
-        XCTAssertFalse(KeyTie.matches(byID, KeyTie.Seen(advertised: mac, peripheral: otherID), tiedPeripheral: otherID.uuidString,
-                                      tiedAddress: mac), "an address kept for another identifier says nothing about I")
+    }
+
+    /// #869 r1: the stores are written only for the tied scooter, so after a "peripheral I" tie follows it to J (J and
+    /// its address A kept beside the tie), J is the tie's scooter as much as I: J seen again matches, with A or with no
+    /// address (a relaunch reconnect), and I or J advertising another address is refused.
+    func testAnIdentifierTieKeepsItsScooterAfterFollowingItToANewIdentifier() {
+        let third = UUID()
+        let j = otherID.uuidString
+        XCTAssertTrue(KeyTie.matches(byID, KeyTie.Seen(advertised: mac, peripheral: otherID), tiedPeripheral: j, tiedAddress: mac))
+        XCTAssertTrue(KeyTie.matches(byID, KeyTie.Seen(advertised: nil, peripheral: otherID), tiedPeripheral: j, tiedAddress: mac))
+        XCTAssertFalse(KeyTie.matches(byID, KeyTie.Seen(advertised: otherMac, peripheral: otherID), tiedPeripheral: j, tiedAddress: mac))
+        XCTAssertFalse(KeyTie.matches(byID, KeyTie.Seen(advertised: otherMac, peripheral: id), tiedPeripheral: j, tiedAddress: mac),
+                       "I advertising another address is still another scooter")
+        XCTAssertTrue(KeyTie.matches(byID, KeyTie.Seen(advertised: nil, peripheral: id), tiedPeripheral: j, tiedAddress: mac))
+        XCTAssertTrue(KeyTie.matches(byID, KeyTie.Seen(advertised: mac, peripheral: third), tiedPeripheral: j, tiedAddress: mac),
+                      "yet another identifier advertising the known address")
+        XCTAssertFalse(KeyTie.matches(byID, KeyTie.Seen(advertised: otherMac, peripheral: third), tiedPeripheral: j, tiedAddress: mac))
+        XCTAssertFalse(KeyTie.matches(byID, KeyTie.Seen(advertised: nil, peripheral: third), tiedPeripheral: j, tiedAddress: mac))
+        // The profile saved J with its address (Add's rewrite) and nothing kept beside the tie's address: J's address is
+        // known through the profile, so J advertising another address is refused.
+        XCTAssertFalse(KeyTie.matches(byID, KeyTie.Seen(advertised: otherMac, peripheral: otherID, savedPeripheral: otherID, savedAddress: mac),
+                                      tiedPeripheral: j))
+    }
+
+    /// #869 r1, as the connection writes the stores: the tie matches J by I's address, J moves beside the tie with it,
+    /// and then a second J connection still matches while I advertising B is refused.
+    func testTheStoresAfterTheMoveKeepTheTiedScooter() {
+        let defaults = UserDefaults(suiteName: "KeyTieTests-\(UUID().uuidString)")!
+        KeyTie.setTiedPeripheral(defaults: defaults, "p", id, address: mac)
+        func matches(_ seen: KeyTie.Seen) -> Bool {
+            KeyTie.matches(byID, seen, tiedPeripheral: KeyTie.tiedPeripheral(defaults: defaults, "p"),
+                           tiedAddress: KeyTie.tiedAddress(defaults: defaults, "p"))
+        }
+        let moved = KeyTie.Seen(advertised: mac, peripheral: otherID)
+        XCTAssertTrue(matches(moved))
+        KeyTie.setTiedPeripheral(defaults: defaults, "p", otherID, address: mac) // ScooterConnection.madeKeyRefusal
+        XCTAssertEqual(KeyTie.tiedAddress(defaults: defaults, "p"), mac)
+        XCTAssertTrue(matches(moved), "a second J connection")
+        XCTAssertTrue(matches(KeyTie.Seen(advertised: nil, peripheral: otherID)), "J reconnecting with no address heard")
+        KeyTie.setTiedPeripheral(defaults: defaults, "p", otherID) // that reconnect keeps J's address
+        XCTAssertFalse(matches(KeyTie.Seen(advertised: otherMac, peripheral: id)), "I advertising B after the move")
+        XCTAssertTrue(KeyTie.elsewhere(record: byID, KeyTie.Seen(advertised: otherMac, peripheral: id),
+                                       tiedPeripheral: KeyTie.tiedPeripheral(defaults: defaults, "p"),
+                                       tiedAddress: KeyTie.tiedAddress(defaults: defaults, "p")))
+    }
+
+    /// Forget and a confirmed release: both stores lose the profile's entries, and only that profile's.
+    func testForgetClearsBothStoresForTheProfile() {
+        let defaults = UserDefaults(suiteName: "KeyTieTests-\(UUID().uuidString)")!
+        KeyTie.setTiedPeripheral(defaults: defaults, "p", id, address: mac)
+        KeyTie.setTiedPeripheral(defaults: defaults, "q", otherID, address: otherMac)
+        KeyTie.forget(defaults: defaults, "p")
+        XCTAssertNil(KeyTie.tiedPeripheral(defaults: defaults, "p"))
+        XCTAssertNil(KeyTie.tiedAddress(defaults: defaults, "p"))
+        XCTAssertEqual(KeyTie.tiedPeripheral(defaults: defaults, "q"), otherID.uuidString)
+        XCTAssertEqual(KeyTie.tiedAddress(defaults: defaults, "q"), otherMac)
+        KeyTie.forget(defaults: defaults, "q")
+        XCTAssertNil(defaults.object(forKey: KeyTie.PERIPHERALS))
+        XCTAssertNil(defaults.object(forKey: KeyTie.ADDRESSES))
     }
 
     func testTheAddressKeptBesideTheIdentifier() {

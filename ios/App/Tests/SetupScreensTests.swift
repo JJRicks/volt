@@ -1577,6 +1577,63 @@ final class SetupScreensTests: XCTestCase {
         XCTAssertEqual(AccountKeyOffers.Records(settings).get(k), NewOwnerKey.peripheralAddress(sighting.id.uuidString), "tie unchanged")
     }
 
+    /// #869 r1: a "peripheral I" tie follows its scooter to a new identifier J (advertising I's known address), and J
+    /// with that address moves beside the tie. The next unanswered retry under J is still the tied scooter, I
+    /// advertising another address is still refused, and a later J connection that answers is ready.
+    func testAnIdentifierTieThatFollowedItsScooterKeepsItAndStillRefusesAnother() {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let typo = "860012345679"
+        lostReply(m, owner: typo, address: nil)
+        let session = SetupSession()
+        session.identityText = typo
+        let first = SetupConnectView.add(sightingNoAddress, model: m, session: session)!
+        clock.advance(3_000)
+        let k = NewOwnerKey.key(first.id.uuidString), byID = NewOwnerKey.peripheralAddress(sighting.id.uuidString)
+        XCTAssertEqual(AccountKeyOffers.Records(settings).get(k), byID)
+        m.dropConnection()
+        m.store.record(first.id, peripheralID: sighting.id, address: sighting.address)
+        lostReply(m, owner: typo, address: sighting.address)
+        _ = m.connect(first.id, fresh: true)
+        clock.advance(3_000)
+        XCTAssertEqual(KeyTie.tiedAddress(defaults: settings, first.id.uuidString), sighting.address!.text)
+        m.dropConnection()
+        // iOS gives the same scooter a new identifier J; it advertises the address known for I.
+        let j = UUID()
+        func underJ(answers: Bool) {
+            m.makeTransport = { [sighting] _, scheduler in
+                let t = SetupTransport(scheduler: scheduler as! ManualScheduler, owner: typo, peripheral: j, address: sighting.address)
+                t.dropOwnerCheckReply = !answers
+                return t
+            }
+        }
+        for retry in 1...2 {
+            underJ(answers: false)
+            _ = m.connect(first.id, fresh: true)
+            clock.advance(3_000)
+            XCTAssertNotEqual(m.connection?.phase, .stopped(TextCatalog.string("ble_failed_new_key_elsewhere")), "J retry \(retry)")
+            XCTAssertEqual(KeyTie.tiedPeripheral(defaults: settings, first.id.uuidString), j.uuidString, "J beside the tie")
+            XCTAssertEqual(KeyTie.tiedAddress(defaults: settings, first.id.uuidString), sighting.address!.text, "with its address")
+            XCTAssertEqual(AccountKeyOffers.Records(settings).get(k), byID, "the record keeps its one form")
+            m.dropConnection()
+            // The profile now holds J too (Add or a reconnect records it): nothing about I is left but the tie itself.
+            m.store.record(first.id, peripheralID: j, address: sighting.address)
+        }
+        // I advertising another address after the move: another scooter, refused before anything is saved or sent.
+        let conflicting = ScanSighting(id: sighting.id, name: "NAVEE", rssi: -50, advertisedPid: "25382",
+                                       address: HardwareAddress(text: "02:00:00:00:00:7F"))
+        session.scooterID = nil
+        XCTAssertTrue(SetupConnectView.accountTiedElsewhere(conflicting, key: typo, model: m, session: session))
+        XCTAssertNil(SetupConnectView.add(conflicting, model: m, session: session))
+        XCTAssertEqual(session.error, TextCatalog.string("ble_failed_new_key_elsewhere"))
+        XCTAssertEqual(AccountKeyOffers.Records(settings).get(k), byID, "tie unchanged")
+        // J again, answering this time: the tied scooter, and the key passes.
+        underJ(answers: true)
+        _ = m.connect(first.id, fresh: true)
+        clock.advance(3_000)
+        XCTAssertEqual(m.connection?.phase, .ready)
+    }
+
     /// #843 r1: the tied scooter's identifier advertising another address is another scooter. It's refused before
     /// anything is saved or sent: the profile keeps its address and the key stays tied to the first scooter.
     func testTheTiedIdentifierAdvertisingAnotherAddressIsRefused() {
