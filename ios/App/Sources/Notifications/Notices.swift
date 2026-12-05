@@ -45,6 +45,8 @@ final class Notices: ObservableObject {
     /// The features' posters (NoticeWiring).
     var maintenance: MaintenanceNotices?
     var rides: RideNotices?
+    /// Ride auto-save's failure notice (AppModel+AutoSave).
+    var autoSave: RideAutoExportNotices?
     /// The ongoing notice as a Live Activity, and its watches.
     var live: LiveActivities?
     var liveWatches: [AnyCancellable] = []
@@ -240,6 +242,8 @@ final class Notices: ObservableObject {
                 if tagged { self.plannedIDs.insert(id) }
                 if tagged && delivered.contains(id) { self.deliveredPlanned.insert(id) }
                 // A ride's plan is left for recovery (RideNotices.recovered), which a background launch doesn't run.
+                // The automatic copy's notice is about the app, not a scooter: it stays until a copy succeeds.
+                if kind == .autoExport { continue }
                 if !saved.contains(MaintenanceKeeper.profileOf(scope)) { self.withdraw(kind, scope) }
                 else if tagged && kind == .maintenance && delivered.contains(id) { fired.insert(scope) }
                 // A maintenance plan from a build before tagged plans: withdrawn (the plan that follows makes it again,
