@@ -666,6 +666,35 @@ final class NotificationsTests: XCTestCase {
         XCTAssertEqual(router.path, [])
     }
 
+    /// #835 r1: a maintenance or schedule-test tap also closes Record this charge's question (a sheet over the whole
+    /// app), so the page it opens, and the schedule test's result dialog, aren't left behind it.
+    @MainActor func testANoticeRouteClosesRecordThisChargesQuestion() {
+        let model = makeModel(storage: InMemoryScooterListStorage())
+        let a = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:0A", advertisedPid: SimulationScene.advertisedPid)
+        model.store.put(a)
+        model.select(a.id)
+        let router = Router()
+        for (kind, page) in [(NoticeKind.maintenance, [Route.service, .maintenance]), (.scheduleTest, [Route.battery])] {
+            router.path = [.battery, .batteryHistory]
+            router.chargeRecordAsking = true
+            model.notices.post(NoticeRequest(kind: kind, scope: a.id.uuidString, title: "t", body: "b"))
+            center.tap(NoticeRequest.id(kind, a.id.uuidString))
+            NoticeTaps.route(model.notices.opened!, model: model, router: router)
+            model.notices.opened = nil
+            XCTAssertFalse(router.chargeRecordAsking, "\(kind): the question closed")
+            XCTAssertTrue(router.sheets.isEmpty, "\(kind)")
+            XCTAssertEqual(router.path, page, "\(kind)")
+        }
+        // Another scooter's maintenance notice routes nowhere, so the question stays.
+        let b = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:0B", advertisedPid: SimulationScene.advertisedPid)
+        model.store.put(b)
+        router.chargeRecordAsking = true
+        model.notices.post(NoticeRequest(kind: .maintenance, scope: b.id.uuidString, title: "t", body: "b"))
+        center.tap(NoticeRequest.id(.maintenance, b.id.uuidString))
+        NoticeTaps.route(model.notices.opened!, model: model, router: router)
+        XCTAssertTrue(router.chargeRecordAsking, "no route: the question stays")
+    }
+
     /// #798 r1: a notice's route beats an expired return (MainActivity.showMaintenanceFromNotice → clearAway). iOS hands
     /// the tap over before the scene is active again, so the route lands first and the return must not close it.
     @MainActor func testANoticeRouteBeatsAnExpiredReturn() {
