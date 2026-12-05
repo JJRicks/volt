@@ -341,7 +341,7 @@ extension RideController {
     func autoExportSource(cache: URL = RideController.exportCache, zone: @escaping () -> TimeZone = { .current },
                           written: @escaping (String) -> Void = { _ in }) -> RideAutoExport.Source {
         let phoneDir = phoneDirectory
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        let version: String? = AppVersionName.name
         return { [weak self] id in
             guard let self else { return nil }
             // A ride that can't be read now is a save problem (retried), never a deleted ride: only a library that answers

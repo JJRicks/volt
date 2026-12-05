@@ -62,7 +62,7 @@ final class WakeLogHook {
     /// DEBUG work reason. Tests call it without the notifications' timer.
     func start(state: WakeLog.AppState, notifications: Bool = true) {
         guard let model else { return }
-        let build = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?") + " ("
+        let build = AppVersionName.name + " ("
             + (Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?") + ")"
         let scooter = model.activeScooter
         log.header(build: build, model: scooter?.modelName ?? "", serial: scooter?.serial)

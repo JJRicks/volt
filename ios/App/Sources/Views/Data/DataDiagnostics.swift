@@ -90,7 +90,7 @@ struct DiagnosticsSection: View {
 
     /// ScooterService.snapshot on the iPhone.
     private func exportText() -> String {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+        let version = AppVersionName.name
         let fields = StatsDiagnosticsExport.fields(connection.diagnosticMetrics, nowMs: connection.sessionNowMs,
                                                   restored: connection.diagnosticRestored)
         let export = StatsDiagnosticsExport(appVersion: version, capturedAtMs: Int64(Date().timeIntervalSince1970 * 1000),

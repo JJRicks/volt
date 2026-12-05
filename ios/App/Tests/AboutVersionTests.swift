@@ -43,6 +43,17 @@ final class AboutVersionTests: XCTestCase {
         XCTAssertTrue(L.settingsFooter(name).contains(name))
     }
 
+    /// #893 r1: reports, diagnostics and exports carry the same name as About (Android's AppVersion.name everywhere);
+    /// the DEBUG What's new notes head their section with the numeric version, so the parser finds them for a dev build.
+    func testReportsAndTheWhatsNewFixtureUseTheRightVersion() throws {
+        XCTAssertEqual(AppModel.appVersion, AppVersionName.name)
+        XCTAssertEqual(CrashRecord.version(AppModel.appVersion), AppVersionName.name, "the crash record keeps it whole")
+        let number = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+        XCTAssertEqual(AppVersionName.number, number)
+        XCTAssertTrue(WhatsNewRenderNotes.text.hasPrefix("## " + number + " "))
+        XCTAssertNotNil(WhatsNewRenderNotes.notes, "a dev build still finds the fixture's notes")
+    }
+
     @MainActor
     func testRenders() throws {
         guard let dir = ProcessInfo.processInfo.environment["RENDER_DIR"] else { throw XCTSkip("RENDER_DIR not set") }

@@ -1,0 +1,141 @@
+// The iPhone's version name script (ios/App/Config/version-name.sh), as tests/build-version-test.sh checks Android's
+// build.sh: the dev marker and commit, the release flag, a dirty tree however git is told to hide it (untracked files
+// with status.showUntrackedFiles=no, ignored build inputs, assume-unchanged and skip-worktree), and trees that aren't
+// their own checkout. Temporary repositories only; no network. Runs wherever git and bash are (macOS, Linux).
+#if os(macOS) || os(Linux)
+import Foundation
+import XCTest
+
+final class VersionNameScriptTests: XCTestCase {
+    private var work: URL!
+    private let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .appendingPathComponent("../../../App/Config/version-name.sh").standardizedFileURL
+
+    override func setUpWithError() throws {
+        work = FileManager.default.temporaryDirectory.appendingPathComponent("volt-version-name-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        guard (try? run("/bin/bash", ["-c", "command -v git"], in: work))?.status == 0 else { throw XCTSkip("no git here") }
+    }
+    override func tearDownWithError() throws { try? FileManager.default.removeItem(at: work) }
+
+    @discardableResult
+    private func run(_ tool: String, _ args: [String], in dir: URL, env: [String: String] = [:]) throws -> (status: Int32, out: String) {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: tool)
+        p.arguments = args
+        p.currentDirectoryURL = dir
+        var environment = ProcessInfo.processInfo.environment
+        environment["GIT_CONFIG_NOSYSTEM"] = "1"
+        environment["HOME"] = work.path   // no global git config or excludes
+        for (k, v) in env { environment[k] = v }
+        p.environment = environment
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        try p.run()
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return (p.terminationStatus, String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+    private func git(_ dir: URL, _ args: String...) throws {
+        let r = try run("/usr/bin/env", ["git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false",
+                                         "-c", "core.hooksPath=/dev/null"] + args, in: dir)
+        XCTAssertEqual(r.status, 0, "git " + args.joined(separator: " "))
+    }
+    private func write(_ dir: URL, _ path: String, _ text: String) throws {
+        let file = dir.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: file)
+    }
+    /// A minimal Volt tree: an app source, a VoltKit source and a bundled resource.
+    private func tree(_ dir: URL) throws {
+        try write(dir, "ios/App/Sources/App.swift", "let app = 1\n")
+        try write(dir, "ios/VoltKit/Sources/VoltKit/Kit.swift", "let kit = 1\n")
+        try write(dir, "res/drawable-nodpi/photo.webp", "image")
+        try write(dir, "README.md", "volt\n")
+    }
+    /// The name the script gives this tree, or "FAIL" when it refuses.
+    private func name(_ dir: URL, _ env: [String: String] = [:]) throws -> String {
+        let r = try run("/bin/bash", [script.path, "--print"], in: dir,
+                        env: ["SRCROOT": dir.appendingPathComponent("ios/App").path, "MARKETING_VERSION": "0.1.0"].merging(env) { $1 })
+        return r.status == 0 ? r.out : "FAIL"
+    }
+    private func sha(_ dir: URL) throws -> String {
+        try run("/usr/bin/env", ["git", "rev-parse", "--short=7", "HEAD"], in: dir).out
+    }
+
+    func testTheScriptIsHere() {
+        XCTAssertTrue(FileManager.default.fileExists(atPath: script.path), script.path)
+    }
+
+    func testAnOwnCheckoutCleanAndDirty() throws {
+        let own = work.appendingPathComponent("own")
+        try tree(own)
+        try git(own, "init", "-q"); try git(own, "add", "-A"); try git(own, "commit", "-qm", "volt")
+        let s = try sha(own)
+        XCTAssertEqual(try name(own), "0.1.0-dev+" + s, "a clean checkout")
+        XCTAssertEqual(try name(own, ["VOLT_RELEASE": "0"]), "0.1.0-dev+" + s)
+        XCTAssertEqual(try name(own, ["VOLT_RELEASE": "1"]), "0.1.0", "a clean release build")
+        XCTAssertEqual(try name(own, ["VOLT_RELEASE": "yes"]), "FAIL", "other VOLT_RELEASE values are refused")
+        XCTAssertEqual(try name(own, ["MARKETING_VERSION": "x"]), "FAIL", "a non-numeric version is refused")
+
+        // A modified file, then an untracked one.
+        try write(own, "README.md", "edited\n")
+        XCTAssertEqual(try name(own), "0.1.0-dev+" + s + "-dirty")
+        XCTAssertEqual(try name(own, ["VOLT_RELEASE": "1"]), "FAIL", "a release build refuses modified files")
+        try git(own, "checkout", "-q", "--", "README.md")
+        try write(own, "notes.txt", "x")
+        XCTAssertEqual(try name(own), "0.1.0-dev+" + s + "-dirty", "untracked files")
+        try FileManager.default.removeItem(at: own.appendingPathComponent("notes.txt"))
+        XCTAssertEqual(try name(own, ["VOLT_RELEASE": "1"]), "0.1.0", "clean again")
+
+        // status.showUntrackedFiles=no hides an untracked source from a plain status, but the build still compiles it.
+        try git(own, "config", "status.showUntrackedFiles", "no")
+        try write(own, "ios/App/Sources/Untracked.swift", "let x = 1\n")
+        XCTAssertEqual(try name(own), "0.1.0-dev+" + s + "-dirty", "an untracked source with showUntrackedFiles=no")
+        try FileManager.default.removeItem(at: own.appendingPathComponent("ios/App/Sources/Untracked.swift"))
+        try git(own, "config", "--unset", "status.showUntrackedFiles")
+
+        // An ignored file the app is built from counts; an ignored file outside the build doesn't.
+        try write(own, ".git/info/exclude", "*.json\n")
+        try write(own, "ios/App/Sources/table.json", "{}")
+        XCTAssertEqual(try name(own), "0.1.0-dev+" + s + "-dirty", "an ignored build input")
+        XCTAssertEqual(try name(own, ["VOLT_RELEASE": "1"]), "FAIL")
+        try FileManager.default.removeItem(at: own.appendingPathComponent("ios/App/Sources/table.json"))
+        try write(own, "dist/report.json", "{}")
+        XCTAssertEqual(try name(own, ["VOLT_RELEASE": "1"]), "0.1.0", "an ignored file outside the build")
+        try FileManager.default.removeItem(at: own.appendingPathComponent("dist"))
+
+        // Index flags hide local edits from git status, but not from the input check.
+        try git(own, "update-index", "--assume-unchanged", "ios/VoltKit/Sources/VoltKit/Kit.swift")
+        try write(own, "ios/VoltKit/Sources/VoltKit/Kit.swift", "let kit = 2\n")
+        XCTAssertEqual(try name(own), "0.1.0-dev+" + s + "-dirty", "an assume-unchanged edit")
+        XCTAssertEqual(try name(own, ["VOLT_RELEASE": "1"]), "FAIL")
+        try git(own, "update-index", "--no-assume-unchanged", "ios/VoltKit/Sources/VoltKit/Kit.swift")
+        try git(own, "checkout", "-q", "--", "ios/VoltKit/Sources/VoltKit/Kit.swift")
+        try git(own, "update-index", "--skip-worktree", "res/drawable-nodpi/photo.webp")
+        try FileManager.default.removeItem(at: own.appendingPathComponent("res/drawable-nodpi/photo.webp"))
+        XCTAssertEqual(try name(own, ["VOLT_RELEASE": "1"]), "FAIL", "a skip-worktree deletion")
+        try git(own, "update-index", "--no-skip-worktree", "res/drawable-nodpi/photo.webp")
+        try git(own, "checkout", "-q", "--", "res/drawable-nodpi/photo.webp")
+        XCTAssertEqual(try name(own, ["VOLT_RELEASE": "1"]), "0.1.0", "clean once the flags are gone")
+    }
+
+    func testATreeThatIsntItsOwnCheckout() throws {
+        // A source archive unpacked inside an unrelated repository, tracked or not: never that repository's commit.
+        let outer = work.appendingPathComponent("outer")
+        try FileManager.default.createDirectory(at: outer, withIntermediateDirectories: true)
+        try git(outer, "init", "-q"); try git(outer, "commit", "-q", "--allow-empty", "-m", "outer")
+        let src = outer.appendingPathComponent("volt-src")
+        try tree(src)
+        XCTAssertEqual(try name(src), "0.1.0-dev")
+        XCTAssertEqual(try name(src, ["VOLT_RELEASE": "1"]), "0.1.0")
+        try git(outer, "add", "-A"); try git(outer, "commit", "-qm", "vendored")
+        XCTAssertEqual(try name(src), "0.1.0-dev", "vendored by another repository")
+        // No git repository at all.
+        let plain = work.appendingPathComponent("plain")
+        try tree(plain)
+        XCTAssertEqual(try name(plain, ["GIT_CEILING_DIRECTORIES": work.path]), "0.1.0-dev")
+    }
+}
+#endif
