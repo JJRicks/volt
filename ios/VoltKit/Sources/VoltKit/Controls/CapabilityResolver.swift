@@ -242,6 +242,23 @@ public enum CapabilityResolver {
         if !decision.available || decision.allows(value) { return decision }
         return withReason(decision, .modelExcluded)
     }
+    /// Never tried from the iPhone, on any model or layer (an iPhone difference, coordinator ruling December 4, 2026):
+    /// top speed, the drive-mode limit and overspeed control. Android's UT5 MAX layer offers its catalogue Lab copies of
+    /// the drive-mode limit and overspeed control as tries. The decisions above stay Android's (the parity cases pin
+    /// them); the iPhone's tries go through decidePhoneTry / admitPhoneTry, and ControlWriter refuses any try write.
+    public static let neverTriedOnPhone: Set<String> = ["maximum_speed", "drive_speed_limit", "overspeed_control"]
+    /// A try decision on the iPhone: Android's decideTry, refused for the never-tried controls.
+    public static func decidePhoneTry(_ feature: String, _ d: DeviceDescriptor?, _ s: StatusFields?, _ rt: Runtime?) -> Decision {
+        neverTriedOnPhone.contains(feature) ? neverTried(feature, d, s) : decideTry(feature, d, s, rt)
+    }
+    /// A try of one value on the iPhone: Android's admitTry, refused for the never-tried controls.
+    public static func admitPhoneTry(_ feature: String, _ value: Int, _ d: DeviceDescriptor?, _ s: StatusFields?, _ rt: Runtime?) -> Decision {
+        neverTriedOnPhone.contains(feature) ? neverTried(feature, d, s) : admitTry(feature, value, d, s, rt)
+    }
+    private static func neverTried(_ feature: String, _ d: DeviceDescriptor?, _ s: StatusFields?) -> Decision {
+        Decision(feature, ModelRegistry.resolve(d).layer, ModelRegistry.Rule(.incompatible, .modelExcluded, .none, "", [], nil), .modelExcluded,
+                 s ?? .empty, nil)
+    }
     public static func admitExperimental(_ feature: String, _ value: Int, _ d: DeviceDescriptor?, _ s: StatusFields?, _ rt: Runtime?) -> Decision {
         let decision = decideExperimental(feature, d, s, rt)
         if !decision.available || decision.allows(value) { return decision }
