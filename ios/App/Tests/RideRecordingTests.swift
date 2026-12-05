@@ -792,6 +792,8 @@ final class RideRecordingTests: XCTestCase {
         ride(seconds: 120)
         XCTAssertEqual(model.rides.stop(), .stopped)
         settle()
+        // The pause out of sight and the later automatic start both wait for the stop's phone save (#854, #866).
+        model.awaitPhoneSaved()
         XCTAssertFalse(model.rides.recording)
         // Held: moving again on the same link doesn't start one.
         for _ in 0..<6 {
