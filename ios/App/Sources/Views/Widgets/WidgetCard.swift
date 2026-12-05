@@ -42,6 +42,10 @@ struct WidgetCard: View {
                     .scrollBounceBehavior(.basedOnSize)
                     // Android keeps a card's scrollbar shown; the iPhone flashes it so more below is seen.
                     .scrollIndicatorsFlash(onAppear: true)
+                // The stale-age footer (Tile's footer) at the card's foot, under its scrolling body.
+                if let age = WidgetCard.age(widget, connection, state) {
+                    WidgetAgeFooterLine(shown: age.shown, spoken: age.spoken)
+                }
             }
             .padding(.horizontal, tight ? 8 : 14)
             .padding(.vertical, tight ? 8 : 12)
@@ -49,6 +53,12 @@ struct WidgetCard: View {
             .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(background))
             .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(stroke, lineWidth: 1))
         }
+    }
+
+    /// The footer for this card now (WidgetAgeFooter), against the header's "last seen" while the link isn't live.
+    static func age(_ widget: DashboardConfig.Widget, _ connection: ScooterConnection, _ state: DashboardState) -> (shown: String, spoken: String)? {
+        let readings = DataReadings(connection)
+        return WidgetAgeFooter.text(widget, reading: { readings[$0] }, headerSeen: state.live ? nil : state.lastSeen)
     }
 
     @State private var viewport: CGFloat = 0
@@ -326,13 +336,20 @@ struct WidgetLabel: View {
     let rungs: [String]
     let glyph: String?
     var alignment: Alignment = .leading
+    /// Words kept beside the icon on a rung before the icon alone (a chart's window: the icon names the reading).
+    var glyphText: String? = nil
 
     init(text: String, glyph: String?) { rungs = [text]; self.glyph = glyph }
-    init(rungs: [String], glyph: String?, alignment: Alignment = .leading) { self.rungs = rungs; self.glyph = glyph; self.alignment = alignment }
+    init(rungs: [String], glyph: String?, alignment: Alignment = .leading, glyphText: String? = nil) {
+        self.rungs = rungs; self.glyph = glyph; self.alignment = alignment; self.glyphText = glyphText
+    }
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
             ForEach(Array(rungs.enumerated()), id: \.offset) { _, rung in Text(rung).lineLimit(1).fixedSize() }
+            if let glyph, let glyphText {
+                HStack(spacing: 4) { WidgetGlyph(key: glyph, size: 15); Text(glyphText).lineLimit(1).fixedSize() }
+            }
             if let glyph { WidgetGlyph(key: glyph, size: 15) } else { Text(rungs.last ?? "").lineLimit(1).fixedSize() }
         }
         .font(VoltTypeSpec(.regular, 12.5, .subheadline).font)
