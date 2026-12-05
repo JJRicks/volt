@@ -912,8 +912,11 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// The changes whose failure is said app-wide when they end, by feature, each in the session that sent it, with the
     /// value it asked for.
     private var announced: [String: Announced] = [:]
-    /// Says a failed change's words wherever Volt is (AppModel: held until they can be seen, then the rides' message).
-    var onChangeWords: ((String) -> Void)?
+    /// Says a failed change's words, with its feature, wherever Volt is (AppModel: held until they can be seen, then the
+    /// rides' message).
+    var onChangeWords: ((_ feature: String, _ words: String) -> Void)?
+    /// A change of a feature was sent (any origin): its earlier failure words still waiting are withdrawn (#852 r1).
+    var onChangeRequested: ((String) -> Void)?
 
     #if DEBUG
     /// Tests: called as a change goes to the session, where a test can finish it at once as a readmit cancel does.
@@ -930,7 +933,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     private func announceEnded(_ s: Session, _ outcome: ChangeOutcome) {
         guard let feature = Self.feature(outcome), let watched = announced[feature], watched.session === s else { return }
         announced[feature] = nil
-        if let words = Self.failureWords(outcome) { onChangeWords?(words) }
+        if let words = Self.failureWords(outcome) { onChangeWords?(feature, words) }
     }
 
     /// The feature an outcome is about (nil: the clock, a release).
@@ -981,8 +984,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         willSendChange?(feature)
         #endif
         let request = panel.change(feature, to: value, origin: origin)
-        // Not sent (refused, or already set): nothing to watch; its caller says the refusal.
-        if case .sent = request {} else { announced[feature] = nil }
+        // Not sent (refused, or already set): nothing to watch; its caller says the refusal. Sent: an earlier change's
+        // failure words still waiting to be seen are now old (#852 r1).
+        if case .sent = request { onChangeRequested?(feature) } else { announced[feature] = nil }
         logRefusal(request, feature, value, origin: origin)
         if origin == .user { switch request { case .sent, .alreadySet: onRiderChange?(feature); default: break } }
         publishControls()

@@ -73,8 +73,6 @@ final class AppModel: ObservableObject {
     private(set) lazy var usableEnergy = UsableEnergyHub(model: self) // Usable ride energy (Charging/UsableEnergyHub.swift)
     private(set) lazy var notices: Notices = makeNotices() // notifications (Notifications/NoticeWiring.swift)
     private(set) lazy var restoration = RestorationHost(model: self) // Bluetooth state restoration (Connection/Restoration.swift)
-    /// A control's failure words waiting until they can be seen (no sheet up, Volt in front; #844 r1).
-    @MainActor lazy var controlNotices = HeldSecurityNotice.controls()
     private(set) lazy var releaseHolds = makeReleaseHolds() // unconfirmed releases (Connection/AppModel+Release.swift)
     private var refreshTimer: Timer?
     private let log = Logger(subsystem: "com.jjricks.volt", category: "app")
@@ -573,14 +571,16 @@ final class AppModel: ObservableObject {
         connection = c
         // The charge recording's part in the charger in effect and in a charger choice (AppModel+Charging).
         wireCharging(c)
-        // A change's failure said wherever Volt is (Home's charge bar: ScooterConnection.change's announce), held while a
-        // sheet is up or Volt isn't in front, then shown once (HeldSecurityNotice.controls; #844 r1 F01/F02). The
-        // connection reports on the main thread.
-        c.onChangeWords = { [weak self] words in
+        // A change's failure said wherever Volt is (Home's charge bar: ScooterConnection.change's announce), held with the
+        // Security notices while a sheet is up or Volt isn't in front, then shown once (HeldSecurityNotice; #844 r1,
+        // #852 r1); a newer change of the feature sent withdraws its words still waiting. The connection reports on the
+        // main thread.
+        c.onChangeWords = { [weak self] feature, words in
             MainActor.assumeIsolated {
-                self?.controlNotices.show(words) { [weak self] shown in AppModel.live(self)?.rides.notify(shown) }
+                HeldSecurityNotice.shared.show(control: feature, words) { [weak self] shown in AppModel.live(self)?.rides.notify(shown) }
             }
         }
+        c.onChangeRequested = { feature in MainActor.assumeIsolated { HeldSecurityNotice.shared.withdraw(control: feature) } }
         // The scooter list shows the connection's state.
         connectionWatch = c.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()

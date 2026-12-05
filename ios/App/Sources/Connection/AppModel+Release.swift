@@ -159,43 +159,94 @@ extension AppModel {
     }
 }
 
-/// A Security outcome that arrives while a sheet is up waits until none is (#761 r1 F01): the app's message line draws
-/// under presented sheets and clears after 3.5 s, so it would go unseen. The newest one waiting is the one shown, except
-/// that progress ("Releasing…") never replaces an outcome waiting; Release's outcome withdraws a "Releasing…" still
-/// waiting behind the closing Release sheet.
+/// The app's held notices: a Security outcome, or a control's failure words (Home's charge bar, ScooterConnection.change's
+/// announce), that arrive while they can't be seen wait until they can (#761 r1 F01, #844 r1): the app's message line
+/// draws under presented sheets and clears after a moment, so it would go unseen behind a sheet or with Volt not in front.
+/// One holder for both, so they never release over each other into the one line (#852 r1): what waited is shown in the
+/// order it came, each given its time on the line before the next. Security keeps one slot, the newest one waiting,
+/// except that progress ("Releasing…") never replaces an outcome waiting; Release's outcome withdraws a "Releasing…"
+/// still waiting behind the closing Release sheet. A control keeps one slot per feature, withdrawn when a newer change of
+/// it is sent (#852 r1). It lives with the app, not a model, so a backup's restart keeps what waits (#852 r1).
 @MainActor
 final class HeldSecurityNotice {
     static let shared = HeldSecurityNotice()
-    /// Whether a sheet is up over what shows the message line: over the app, or over riding mode's cover, which has its
-    /// own line (#761 r2 F02) but not under a sheet presented over it, such as its editor (#761 r3).
-    static let defaultPresenting: @MainActor () -> Bool = { HeldSecurityNotice.sheetUp(ridingCover: RidingHost.shared.model != nil) }
-    var presenting: @MainActor () -> Bool = HeldSecurityNotice.defaultPresenting
-
-    /// A control's failure words (Home's charge bar, ScooterConnection.change's announce): they wait while a sheet is up
-    /// (Edit Home, a choice sheet) or while Volt isn't in front, then show once, the newest one (#844 r1 F01/F02).
-    static func controls() -> HeldSecurityNotice {
-        let held = HeldSecurityNotice()
-        held.presenting = { HeldSecurityNotice.defaultPresenting() || UIApplication.shared.applicationState != .active }
-        return held
+    /// Whether the message line can't be seen now: a sheet up over what shows it (over the app, or over riding mode's
+    /// cover, which has its own line (#761 r2 F02) but not under a sheet presented over it, such as its editor (#761 r3)),
+    /// or Volt not in front.
+    static let defaultPresenting: @MainActor () -> Bool = {
+        HeldSecurityNotice.sheetUp(ridingCover: RidingHost.shared.model != nil) || UIApplication.shared.applicationState != .active
     }
+    var presenting: @MainActor () -> Bool = HeldSecurityNotice.defaultPresenting
     /// How often a held notice looks again.
     var poll: TimeInterval = 0.5
-    private(set) var held: String?
+    /// Tests: the time each released notice keeps the line before the next (nil: its own, a moment more than it shows).
+    var spacing: TimeInterval?
 
+    private struct Slot {
+        /// The control feature it is about; nil for a Security notice.
+        let control: String?
+        let text: String
+        /// How long its line shows (the message's own time).
+        let lasts: TimeInterval
+        let deliver: (String) -> Void
+    }
+    private var slots: [Slot] = []
+    private var waiting = false
+
+    /// The newest notice waiting, if any.
+    var held: String? { slots.last?.text }
+
+    /// A Security notice (shown for Android's long toast's 3.5 s).
     func show(_ text: String, _ deliver: @escaping (String) -> Void) {
-        guard presenting() else { held = nil; deliver(text); return }
-        let waiting = held != nil
-        // An outcome waiting (a missing PIN's words, say) outranks progress: the progress's own answer follows (#825 r1).
-        if let held, !Self.progress(held), Self.progress(text) { return }
-        held = text
-        if !waiting { wait(deliver) }
+        if let i = slots.firstIndex(where: { $0.control == nil }) {
+            // An outcome waiting (a missing PIN's words, say) outranks progress: the progress's own answer follows (#825 r1).
+            if !Self.progress(slots[i].text), Self.progress(text) { return }
+            slots.remove(at: i)
+        }
+        add(Slot(control: nil, text: text, lasts: 3.5, deliver: deliver))
+    }
+
+    /// A control's failure words for `feature` (shown for a short message's 2 s); an older one waiting for it goes.
+    func show(control feature: String, _ text: String, _ deliver: @escaping (String) -> Void) {
+        slots.removeAll { $0.control == feature }
+        add(Slot(control: feature, text: text, lasts: 2, deliver: deliver))
     }
 
     /// Words that say something is under way rather than how it ended.
     static func progress(_ text: String) -> Bool { text == SecurityText.releasing }
 
-    /// Drops `text` if it is the one waiting (a progress line whose outcome has come).
-    func withdraw(_ text: String) { if held == text { held = nil } }
+    /// Drops `text` if it is the Security notice waiting (a progress line whose outcome has come).
+    func withdraw(_ text: String) { slots.removeAll { $0.control == nil && $0.text == text } }
+
+    /// A newer change of `feature` was sent: an older one's failure words still waiting would now be wrong (#852 r1).
+    func withdraw(control feature: String) { slots.removeAll { $0.control == feature } }
+
+    private func add(_ slot: Slot) {
+        slots.append(slot)
+        guard !waiting else { return }
+        // Nothing waiting before this one: shown at once where it can be seen.
+        if presenting() { look(after: poll) } else { release() }
+    }
+
+    /// Shows the oldest notice waiting; any after it wait for its time on the line.
+    private func release() {
+        guard !slots.isEmpty else { return }
+        let slot = slots.removeFirst()
+        slot.deliver(slot.text)
+        if !slots.isEmpty { look(after: spacing ?? slot.lasts + 0.2) }
+    }
+
+    private func look(after delay: TimeInterval) {
+        waiting = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.waiting = false
+                guard !self.slots.isEmpty else { return }
+                if self.presenting() { self.look(after: self.poll) } else { self.release() }
+            }
+        }
+    }
 
     /// The deepest stack of view controllers presented over any of Volt's windows, against what counts as a sheet: any
     /// at all, or with riding mode up, one more than its full-screen cover.
@@ -213,14 +264,5 @@ final class HeldSecurityNotice {
         var next = first
         while let shown = next { depth += 1; next = shown.presentedViewController }
         return depth
-    }
-
-    private func wait(_ deliver: @escaping (String) -> Void) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + poll) { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, let text = self.held else { return }
-                if self.presenting() { self.wait(deliver) } else { self.held = nil; deliver(text) }
-            }
-        }
     }
 }
