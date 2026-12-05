@@ -8,6 +8,22 @@ import VoltKit
 
 @MainActor
 final class SheetFeaturesTests: XCTestCase {
+    // MARK: #934 r1 F03 (a compact choice's freshness, segmented or rows)
+
+    /// A compact control (Charge limit's five, drawn as rows from the accessibility sizes on) takes a tap only on a fresh
+    /// readback, as its segmented control does: not on a last-known value or none. The rule has no text size in it, so
+    /// the rows at AX3/AX5 and the segmented control at default text answer alike. A long radio list keeps `enabled`.
+    func testCompactChoicesNeedAFreshReadbackAtEverySize() {
+        XCTAssertTrue(ChoiceSheetRule.choosable(compact: true, enabled: true, current: 80, lastKnown: false))
+        XCTAssertFalse(ChoiceSheetRule.choosable(compact: true, enabled: true, current: 80, lastKnown: true), "last known")
+        XCTAssertFalse(ChoiceSheetRule.choosable(compact: true, enabled: true, current: nil, lastKnown: false), "no value")
+        XCTAssertFalse(ChoiceSheetRule.choosable(compact: true, enabled: false, current: 80, lastKnown: false), "busy or offline")
+        XCTAssertTrue(ChoiceSheetRule.choosable(compact: false, enabled: true, current: nil, lastKnown: true), "a radio list as before")
+        XCTAssertFalse(ChoiceSheetRule.choosable(compact: false, enabled: false, current: 3, lastKnown: false))
+        // Charge limit's labels are compact, so its AX rows follow the freshness rule.
+        XCTAssertTrue(ChoiceSheetRule.compact(key: "charge_limit", labels: ["80%", "85%", "90%", "95%", "100%"]))
+    }
+
     // MARK: G09 (StatsScreen.showMetricDetails)
 
     func testRawReadingsKeepTheirMarkerInTheDetails() {
