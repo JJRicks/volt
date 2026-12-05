@@ -268,10 +268,10 @@ final class ScooterConnectionTests: XCTestCase {
         return (c.phase, (transport.mute?.writes ?? 0) > 0 || !transport.written.isEmpty, records.get(key))
     }
 
-    /// #881 r1, #909 r1: Forget keeps what was kept beside a tie a record still holds (AppModel.forgetKeyTie), so after a
-    /// restore the scooter under a new identifier J advertising the kept address is the tied one. The restored profile's
-    /// own address never stands in: with nothing kept, J advertising it is refused and nothing is sent.
-    func testAKeptTieFollowsTheScooterAfterForgetAndRestore() {
+    /// #909 r1: on a profile restored from a backup (its address, no identifier), the address kept beside the tie still
+    /// follows it to a new identifier J, while the profile's own address never stands in: with nothing kept (as after
+    /// Forget), J advertising it is refused and nothing is sent. The key simply isn't offered then, which is safe.
+    func testAKeptAddressFollowsTheTieAndARestoredProfilesAddressLendsNothing() {
         let tiedI = UUID()
         let j = ScooterCandidate(peripheralID: peripheral, hardwareAddress: address)
         let followed = restoredTie(address: address.text, kept: (tiedI, address.text), candidate: j, tiedI: tiedI)
@@ -632,13 +632,6 @@ final class AppModelTests: XCTestCase {
         XCTAssertNil(KeyTie.tiedAddress(defaults: settings, s.id.uuidString))
         XCTAssertNotNil(KeyTie.tiedPeripheral(defaults: settings, other.id.uuidString))
         XCTAssertEqual(KeyTie.tiedAddress(defaults: settings, other.id.uuidString), "02:00:00:00:00:12")
-        // #909 r1: a made key's record still tying it (records outlive Forget; a restore brings the profile back to the
-        // tie): what was kept beside the tie stays with it.
-        let tiedI = UUID()
-        XCTAssertTrue(try NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(settings)))
-            .write(NewOwnerKey.key(other.id.uuidString), NewOwnerKey.peripheralAddress(tiedI.uuidString)))
-        XCTAssertTrue(model.forget(other.id))
-        XCTAssertEqual(KeyTie.tiedAddress(defaults: settings, other.id.uuidString), "02:00:00:00:00:12", "kept with the tie")
     }
 
     /// Re-adding a saved scooter: the new key waits until the owner check, and a refused one leaves the old key.

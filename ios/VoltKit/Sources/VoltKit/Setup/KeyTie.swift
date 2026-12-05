@@ -78,9 +78,6 @@ public enum KeyTie {
 
     /// The address known for the tied scooter: kept beside the tie on this phone (written only for the tied scooter),
     /// else the saved profile's when the profile holds one of the tied scooter's identifiers. Nil when neither knows one.
-    /// A profile with no identifier lends nothing: a restore drops the identifier whenever the backup's address differs
-    /// from this phone's, and keeps this phone's tie, so its address may be another scooter's (#909 r1). What follows a
-    /// tie across Forget is what was kept beside it (AppModel.forgetKeyTie).
     static func knownAddress(_ ids: [String], _ seen: Seen, tiedAddress: String?) -> String? {
         if let tiedAddress, !tiedAddress.isEmpty { return tiedAddress }
         if let savedPeripheral = seen.savedPeripheral, let savedAddress = seen.savedAddress,
