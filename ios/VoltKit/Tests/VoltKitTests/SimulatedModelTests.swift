@@ -1,0 +1,138 @@
+// Developer options › Simulated model on the protocol-level simulator: the scene answers as the chosen model (its
+// advertised ID and serial region), every setting where that model's variant reads it (ScooterSimulation.conform), a
+// change kept the same way, its drive modes named as Volt names them, and its current-sign fact. Over a real Session
+// (no radio), as the app connects to it.
+import XCTest
+@testable import VoltKit
+
+final class SimulatedModelTests: XCTestCase {
+    final class Forward: SessionDelegate {
+        let panel: ControlPanel
+        var outcomes: [ChangeOutcome] = []
+        init(_ panel: ControlPanel) { self.panel = panel }
+        func sessionStateChanged(_ session: Session) {}
+        func sessionChangeFinished(_ session: Session, _ outcome: ChangeOutcome) {
+            outcomes.append(outcome)
+            panel.finished(outcome, session: session)
+        }
+    }
+
+    struct Rig {
+        let clock: ManualScheduler
+        let scene: SimulationScene
+        let session: Session
+        let panel: ControlPanel
+        let forward: Forward
+        func run(_ seconds: Int) { for _ in 0..<seconds { scene.step(); clock.advance(1_000) } }
+        func row(_ key: String) -> ControlPanel.Row? { panel.snapshot().sections.flatMap(\.rows).first { $0.key == key } }
+    }
+
+    private func open(_ entry: SimulatorModels.Entry?) -> Rig {
+        let clock = ManualScheduler()
+        let scene = SimulationScene(scheduler: clock, charge: .start, model: entry)
+        let session = Session(owner: OwnerIdentity(hex: SimulationScene.ownerKey)!, advertisedPid: scene.advertisedPid,
+                              link: scene.scooter, scheduler: clock)
+        let panel = ControlPanel()
+        panel.attach(session)
+        let forward = Forward(panel)
+        session.delegate = forward
+        scene.scooter.session = session
+        session.linkReady()
+        let rig = Rig(clock: clock, scene: scene, session: session, panel: panel, forward: forward)
+        rig.run(3)
+        XCTAssertEqual(session.state, .ready)
+        return rig
+    }
+
+    private func entry(_ label: String) throws -> SimulatorModels.Entry {
+        try XCTUnwrap(SimulatorModels.entries.first { $0.label == label }, label)
+    }
+
+    /// The GT3 Max (US) end to end: the session takes the model's rules, every control it has reads a value it offers
+    /// from that model's own offsets, a change to one is confirmed by that readback, its four drive modes are Volt's
+    /// names, and its current reads unsigned (0x79 answers 254, as its owner's capture).
+    func testAGt3MaxAnswersAsAGt3MaxEndToEnd() throws {
+        let gt3 = try entry("GT3 Max (US)")
+        let rig = open(gt3)
+        XCTAssertEqual(rig.scene.advertisedPid, "24182")
+        XCTAssertEqual(SimulatorModels.signature(rig.session.descriptor), SimulatorModels.signature(gt3.descriptor),
+                       "the session resolves the model's own rules")
+        let d = gt3.descriptor
+        var ownOffsets: [String] = []
+        for f in ScooterCommands.catalog() + ScooterCommands.oemOnly() {
+            guard let v = SimulatedModel.ordinaryVariant(f.key, d) ?? SimulatedModel.tryVariant(f.key, d), v.readable else { continue }
+            let read = v.read(rig.session.status)
+            XCTAssertNotNil(read, f.key + " reads back")
+            if let read { XCTAssertTrue(v.allows(read), "\(f.key) reads \(read), which the GT3 Max offers") }
+            if v.decode != .ut5Feature { ownOffsets.append(f.key) }
+        }
+        XCTAssertFalse(ownOffsets.isEmpty, "the GT3 Max reads some control at its own offset")
+        // A change to one of them, then its readback.
+        let key = try XCTUnwrap(ownOffsets.first { k in
+            guard let row = rig.row(k), row.enabled, let current = row.current else { return false }
+            return row.options.contains { $0.value != current }
+        }, "a writable control at the model's own offset")
+        let row = try XCTUnwrap(rig.row(key))
+        let target = try XCTUnwrap(row.options.first { $0.value != row.current }).value
+        guard case .sent = rig.panel.change(key, to: target) else { return XCTFail("\(key) refused") }
+        rig.run(2)
+        XCTAssertEqual(rig.forward.outcomes.last, .confirmed(feature: key, value: target))
+        XCTAssertEqual(rig.row(key)?.current, target, "kept where the model reads it")
+        // Drive modes: Walk, the low mode, Sport and 5, named as Volt names the GT3 Max's codes; it starts in Sport.
+        XCTAssertEqual(rig.scene.driveModes, [11, 2, 3, 5])
+        XCTAssertEqual(rig.scene.driveMode, 3)
+        rig.scene.driveMode = 5
+        rig.run(2)
+        let product = ModelRegistry.driveModeLabelProduct(rig.session.descriptor)
+        XCTAssertEqual(rig.session.telemetry.number("driving_mode"), 5)
+        XCTAssertTrue(SimulatedModel.driveModeName(d, 5).hasPrefix(Telemetry.drivingModeLabel(productId: product, code: 5)),
+                      "the reading's own name for code 5 (with its code where another shares it)")
+        for code in rig.scene.driveModes {
+            let name = SimulatedModel.driveModeName(d, code)
+            XCTAssertFalse(name.isEmpty)
+            XCTAssertFalse(name.contains("raw"), "\(code) is named: \(name)")
+        }
+        rig.scene.driveMode = 7
+        XCTAssertEqual(rig.scene.driveMode, 5, "a code the model doesn't offer is refused")
+        // Unsigned current.
+        XCTAssertFalse(rig.scene.signedCurrent)
+        XCTAssertEqual(rig.scene.scooter.replies[.batteryExtra]?.last, 254)
+        XCTAssertEqual(rig.scene.currentField & 0x8000_0000, 0, "a magnitude only")
+    }
+
+    /// Two codes one name get the code too (MoreScreen.driveModeName), so the choices differ.
+    func testDriveModeNamesAreDistinct() throws {
+        for e in SimulatorModels.entries {
+            let names = SimulatorModels.driveModes(e.descriptor).map { SimulatedModel.driveModeName(e.descriptor, $0) }
+            XCTAssertEqual(Set(names).count, names.count, e.label + ": " + names.joined(separator: ", "))
+        }
+    }
+
+    /// The UT5 MAX simulator as it always was: no model chosen changes nothing, and conforming a UT5 MAX status to the
+    /// UT5 MAX's own rules leaves every byte.
+    func testTheUt5MaxSimulatorIsUnchanged() {
+        let plain = SimulationScene(scheduler: ManualScheduler(), charge: .start)
+        XCTAssertEqual(plain.advertisedPid, SimulationScene.advertisedPid)
+        XCTAssertNil(plain.model)
+        XCTAssertTrue(plain.signedCurrent)
+        var status = plain.scooter.replies[.vehicle]!
+        let before = status
+        SimulatedModel.conform(&status, DeviceDescriptor.of(serial: SimulationScene.serial, advertisedPid: SimulationScene.advertisedPid,
+                                                             advertisedWallMs: 1))
+        XCTAssertEqual(status, before)
+        XCTAssertEqual(String(SimulatedModel.serial(SimulatorModels.find(nil, nil)).prefix(8)), "N2538000")
+    }
+
+    /// Every entry opens a ready session whose rules are that entry's, with every control it has reading a value it offers.
+    func testEveryEntryOpensWithItsOwnRules() {
+        for e in SimulatorModels.entries {
+            let rig = open(e)
+            XCTAssertEqual(SimulatorModels.signature(rig.session.descriptor), SimulatorModels.signature(e.descriptor), e.label)
+            for f in ScooterCommands.catalog() + ScooterCommands.oemOnly() {
+                guard let v = SimulatedModel.ordinaryVariant(f.key, e.descriptor) ?? SimulatedModel.tryVariant(f.key, e.descriptor),
+                      v.readable, let read = v.read(rig.session.status) else { continue }
+                XCTAssertTrue(v.allows(read), "\(e.label) \(f.key) reads \(read)")
+            }
+        }
+    }
+}

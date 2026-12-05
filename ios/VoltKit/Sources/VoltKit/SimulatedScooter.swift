@@ -66,7 +66,7 @@ public final class SimulatedScooter: ScooterLink {
             if let refusesChanges, change.cmd != 0x50 { reply(change.cmd, [UInt8(refusesChanges)]); return }
             if security(change) { return }
             reply(change.cmd, [0])
-            if appliesChanges { apply(change.bytes) }
+            if appliesChanges { apply(change) }
         case .read(let command):
             guard !silent, let data = replies[command] else { return }
             reply(Int(command.rawValue), data, delayMs: readDelayMs[command])
@@ -118,9 +118,12 @@ public final class SimulatedScooter: ScooterLink {
     /// A scooter that answers every write (but a release) with this error status and applies nothing: a refused change.
     public var refusesChanges: Int?
 
-    /// Applies a write to the status reply as a UT5 MAX keeps it: the catalogue control with this opcode and selector.
-    private func apply(_ frame: [UInt8]) {
+    /// Applies a write to the status reply: another model's control where its variant reads it (SimulatedModel), else as
+    /// a UT5 MAX keeps it, the catalogue control with this opcode and selector.
+    private func apply(_ change: MutationFrame) {
         guard var status = replies[.vehicle] else { return }
+        if SimulatedModel.apply(&status, change) { replies[.vehicle] = status; return }
+        let frame = change.bytes
         let cmd = Int(frame[3]), payload = Array(frame[5..<(frame.count - 3)]).map(Int.init)
         if cmd == 0x6f && payload.count == 5 {
             if payload[0] == 3, status.count >= 32 { for i in 0..<4 { status[28 + i] = UInt8(payload[1 + i]) } }
