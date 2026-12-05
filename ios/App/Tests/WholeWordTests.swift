@@ -287,4 +287,39 @@ final class WholeWordTests: XCTestCase {
         XCTAssertEqual(WholeWordText.smaller(than: .accessibility5), [.accessibility4, .accessibility3, .accessibility2, .accessibility1, .xxxLarge])
         XCTAssertEqual(WholeWordText.smaller(than: .accessibility1), [.xxxLarge])
     }
+
+    /// #sheets G01: Connection details' "Last connected" (a row's label beside its date) and Add widget's "Lock &
+    /// connection" never break a word ("connect-ed", "connecti-on" at AX5 on a 393 pt phone); at default text each
+    /// stays on one line.
+    func testConnectionDetailsRows() {
+        for width in widths + [393] { for (tag, size) in sizes {
+            let rows = VStack(spacing: 0) {
+                ConnectionDetailRow(label: TextCatalog.string("main_connection_state"),
+                                    shown: Text(TextCatalog.string("main_connection_simulated")).font(VoltType.body.weight(.semibold).font))
+                ConnectionDetailRow(label: TextCatalog.string("main_connection_last_connected"),
+                                    shown: Text("Dec 5, 2026 \u{00B7} 04:34").font(VoltType.body.weight(.semibold).font))
+            }
+            let image = render(rows, width: width, size: size)
+            save(image, "connection-details-\(Int(width))-\(tag)")
+            assertWhole(image, [TextCatalog.string("main_connection_last_connected"), TextCatalog.string("main_connection_simulated")],
+                        "Connection details \(width) \(tag)")
+            if size == .large { assertOneLine(image, [TextCatalog.string("main_connection_last_connected")], "Connection details \(width)") }
+        } }
+    }
+
+    func testAddWidgetNames() throws {
+        let scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:02", advertisedPid: "")
+        model.store.put(scooter)
+        model.showIdle(scooter.id)
+        let editor = model.widgetsEditor(for: try XCTUnwrap(model.connection))
+        // The list's first rows, all in sight in the render (the long ones are lower down); "Single reading" is here so
+        // its "reading" counts as a word of its own, not a piece of "Readings".
+        let names = ["lock", "scooter", "battery", "metric", "readings"].map(DashboardConfig.typeName)
+        for width in widths + [393] { for (tag, size) in sizes {
+            let image = render(WidgetsPaletteSheet(editor: editor, pick: { _ in }), width: width, size: size, page: true)
+            save(image, "add-widget-\(Int(width))-\(tag)")
+            assertWhole(image, names, "Add widget \(width) \(tag)")
+            if size == .large { assertOneLine(image, names, "Add widget \(width)") }
+        } }
+    }
 }

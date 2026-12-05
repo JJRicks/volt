@@ -91,6 +91,9 @@ struct ConnectionDetailsSheet: View {
                 .font(VoltType.button.font)
                 .padding(.horizontal, 24)
                 .padding(.vertical, 12)
+                // The rows scroll under the buttons when they don't all fit (the largest sizes on a small phone): the bar
+                // keeps the sheet's own colour, so a row never shows through its words.
+                .background(VoltPalette.background)
             }
             .alert(TextCatalog.string("ios_connection_bluetooth_off_hint"), isPresented: $showingBluetoothHint) {
                 Button(TextCatalog.string("common_ok")) {}
@@ -164,16 +167,36 @@ struct ConnectionDetailsSheet: View {
     }
 
     private func row<V: View>(_ label: String, @ViewBuilder _ shown: () -> V) -> some View {
-        HStack {
-            Text(label).font(VoltType.body.font).foregroundStyle(VoltPalette.muted)
-            Spacer(minLength: 12)
-            shown()
-        }
-        .frame(minHeight: 40)
-        .accessibilityElement(children: .combine)
+        ConnectionDetailRow(label: label, shown: shown())
     }
 
     private func value(_ text: String) -> some View {
-        Text(text).font(VoltType.body.weight(.semibold).font).foregroundStyle(VoltPalette.text).multilineTextAlignment(.trailing)
+        // One line beside its label; under it, a plain Text wraps between the date's and time's words.
+        Text(text).font(VoltType.body.weight(.semibold).font).foregroundStyle(VoltPalette.text)
+    }
+}
+
+/// MainActivity.connectionRow: the label, then its value at the row's end. Where both don't fit on one line (the largest
+/// text sizes), the value goes under the label, which wraps only between words: "Last connected" never breaks as
+/// "connect-ed" (#sheets G01; the owner's narrow-label rule).
+struct ConnectionDetailRow<V: View>: View {
+    let label: String
+    let shown: V
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack {
+                Text(label).font(VoltType.body.font).foregroundStyle(VoltPalette.muted).lineLimit(1).fixedSize()
+                Spacer(minLength: 12)
+                shown.fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                WholeWordText(text: label).font(VoltType.body.font).foregroundStyle(VoltPalette.muted)
+                shown
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(minHeight: 40)
+        .accessibilityElement(children: .combine)
     }
 }
