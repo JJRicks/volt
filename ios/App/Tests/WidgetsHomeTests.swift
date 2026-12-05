@@ -609,6 +609,63 @@ final class WidgetsHomeTests: XCTestCase {
         XCTAssertTrue(takes(135, 50), "under the square, in its touch margin: the note's")
         XCTAssertTrue(takes(40, 60), "the note's text")
         XCTAssertTrue(takes(30, 88), "a square off the note leaves no hole in it")
+
+        // #932 F01: the corner's round 26 pt disc cuts a circle, not its square: its square's corners are the note's.
+        let disc = CGRect(x: 120, y: 64, width: 26, height: 26)
+        let round = WidgetNoteTarget.shape(place: place, drawn: [trash], round: [disc])
+        func roundTakes(_ x: CGFloat, _ y: CGFloat) -> Bool { round.contains(CGPoint(x: x - place.minX, y: y - place.minY), eoFill: true) }
+        XCTAssertFalse(roundTakes(disc.midX, disc.midY), "the disc's centre: Size's")
+        XCTAssertFalse(roundTakes(disc.midX + 10, disc.midY), "inside the circle: Size's")
+        XCTAssertTrue(roundTakes(disc.minX + 2, disc.minY + 2), "the square's corner, outside the circle: the note's")
+        XCTAssertTrue(roundTakes(disc.maxX - 2, disc.maxY - 2), "the square's other corner: the note's")
+        XCTAssertFalse(roundTakes(135, 38), "the trash's drawn square is still the trash's")
+        XCTAssertTrue(roundTakes(112, 38), "beside it, the note's")
+        // Every half point over the disc's square: Size's inside the circle, the note's outside it (0.6 pt either side of
+        // the rim and the place's own edge left out). The iPhone's Path.contains once gave a plain ellipse's centre row
+        // to the note (WidgetNoteTarget.discOutline).
+        var wrong: [String] = []
+        for yi in 0...52 { for xi in 0...52 {
+            let x: CGFloat = disc.minX + CGFloat(xi) / 2, y: CGFloat = disc.minY + CGFloat(yi) / 2
+            let d: CGFloat = hypot(x - disc.midX, y - disc.midY)
+            if abs(d - 13) < 0.6 || y > place.maxY - 0.6 { continue }
+            if roundTakes(x, y) != (d > 13) { wrong.append("(\(x), \(y))") }
+        } }
+        XCTAssertEqual(wrong, [], "taps over the disc")
+
+        // #932 F02: a long note's target stays in the card's scrolling body: never over the padding around it (where the
+        // controls' margins reach) or lines scrolled out of sight.
+        let viewport = CGRect(x: 14, y: 12, width: 142, height: 150)
+        let long = WidgetNoteTarget.place(CGRect(x: 14, y: 12, width: 142, height: 600), card: card, viewport: viewport)
+        XCTAssertEqual(long, viewport, "clipped to the body, not the card")
+        XCTAssertEqual(WidgetNoteTarget.place(CGRect(x: 14, y: -200, width: 142, height: 600), card: card, viewport: viewport), viewport,
+                       "scrolled: still only the body")
+        XCTAssertFalse(long.contains(CGPoint(x: 6, y: 80)), "the card's side padding")
+        XCTAssertFalse(long.contains(CGPoint(x: 80, y: 170)), "the card's foot")
+        XCTAssertEqual(WidgetNoteTarget.place(CGRect(x: 150, y: 60, width: 9, height: 48), card: card, viewport: viewport),
+                       CGRect(x: 108, y: 60, width: 48, height: 48), "48 pt wide, kept inside the body")
+    }
+
+    /// #932: a tap on the trash's drawn square over a long note is the trash's (the note's target leaves it): it removes
+    /// the card, and Undo brings it back with its note.
+    func testTheTrashOverANoteRemovesTheCardAndUndoRestoresIt() throws {
+        let (editor, _) = try savedEditor()
+        if !editor.editing { editor.toggleEditing() }
+        let note = try XCTUnwrap(editor.add("note"))
+        XCTAssertNil(WidgetTextSheet.note(note, editor: editor).apply(String(repeating: "Tyres at 50 psi. ", count: 30)))
+        let card = CGRect(x: 0, y: 0, width: 170, height: 182)
+        let place = WidgetNoteTarget.place(CGRect(x: 14, y: 12, width: 142, height: 600), card: card,
+                                           viewport: CGRect(x: 14, y: 12, width: 142, height: 150))
+        let trash = CGRect(x: 126, y: 12, width: 30, height: 30)
+        let shape = WidgetNoteTarget.shape(place: place, drawn: [trash], round: [CGRect(x: 138, y: 150, width: 26, height: 26)])
+        XCTAssertFalse(shape.contains(CGPoint(x: trash.midX - place.minX, y: trash.midY - place.minY), eoFill: true),
+                       "the trash's square is not the note's")
+        let ids = editor.config.widgets.map(\.id)
+        editor.remove(note)
+        XCTAssertFalse(editor.config.widgets.contains { $0.id == note.id }, "removed")
+        XCTAssertTrue(editor.canUndo)
+        editor.step(forward: false)
+        XCTAssertEqual(editor.config.widgets.map(\.id), ids, "Undo restores it")
+        XCTAssertEqual(editor.config.widgets.first { $0.id == note.id }?.note, note.note)
     }
 
     func testClearingHistoryReachesTheCharts() throws {
