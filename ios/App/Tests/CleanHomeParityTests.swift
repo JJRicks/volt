@@ -182,6 +182,38 @@ final class CleanHomeParityTests: XCTestCase {
         XCTAssertTrue(none.lastSeen && none.dimmed)
     }
 
+    /// #941 F04: a Widgets Shortcuts square for an on/off control is lit only while its status is within the 7 s window,
+    /// as the setting tile and Clean Home's circle: past it the square has no state, is drawn at 65% and says last seen.
+    func testAShortcutsSquareFollowsTheStatusWindow() throws {
+        let clock = ManualScheduler()
+        func flush() { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        let model = makeModel(clock)
+        let c = model.startSimulation()
+        clock.advance(4_000); flush()
+        XCTAssertEqual(c.phase, .ready)
+        let rows = c.controls.sections.flatMap(\.rows)
+        let row = try XCTUnwrap(rows.first { $0.kind == .toggle && $0.current != nil && QuickAccessActions.find("feature:" + $0.key) != nil })
+        let entry = try XCTUnwrap(QuickAccessActions.find("feature:" + row.key))
+        XCTAssertEqual(ShortcutsWidget.switchedOn(entry, c), row.current == row.onValue, row.key)
+        XCTAssertFalse(ShortcutsWidget.stale(entry, c))
+        let scene = try XCTUnwrap(c.simulationScene)
+        scene.scooter.silent = true
+        let observed = try XCTUnwrap(c.session?.status.observedMs)
+        clock.advance(observed + CapabilityResolver.statusMaxAgeMs - clock.nowMs); flush()
+        XCTAssertNotNil(ShortcutsWidget.switchedOn(entry, c), "still within the window")
+        clock.advance(1); flush()
+        XCTAssertEqual(c.session?.state, .ready)
+        XCTAssertNil(ShortcutsWidget.switchedOn(entry, c), "no state past the window")
+        XCTAssertTrue(ShortcutsWidget.stale(entry, c))
+        XCTAssertFalse(SettingTile.controlLook(CleanHomeQuickLogic.row(c, row.key), c.controls, units: UnitPreferences.unitsDefault).live,
+                       "with the tile")
+        scene.scooter.silent = false
+        clock.advance(3_000); flush()
+        XCTAssertNotNil(ShortcutsWidget.switchedOn(entry, c))
+        XCTAssertFalse(ShortcutsWidget.stale(entry, c))
+        c.close()
+    }
+
     /// #933 F02: a readback outside the offered choices with a label of its own (the charge limit's unset 0, "Default
     /// (80%)") is said on Clean Home, as the Widgets tile shows it, and said as last known once its status is past the
     /// 7 s window.
