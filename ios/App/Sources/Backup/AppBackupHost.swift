@@ -82,6 +82,8 @@ enum AppBackupHost {
     static func busy(_ model: AppModel) -> String? {
         if model.rides.awaitingLibrary { return "service_maintenance_in_progress" }
         if model.rides.recording || model.charges.recording { return "service_stop_recording_first" }
+        // rideAutoExportBusy: a ride's automatic copy is being written (it reads the ride stores a restore replaces).
+        if model.rides.autoExport.busy { return "service_wait_auto_save" }
         let schedule = model.chargeSchedule
         if model.charges.exporting { return "service_finish_charge_export" }
         if schedule.controller.busy() { return "service_wait_charging_schedule" }

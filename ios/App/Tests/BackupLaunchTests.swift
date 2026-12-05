@@ -47,6 +47,33 @@ final class BackupLaunchTests: XCTestCase {
         XCTAssertFalse(storage.writers.paused)
     }
 
+    /// ScooterService.dataMaintenanceUnavailable's rideAutoExportBusy: while a ride's automatic copy is being written, a
+    /// backup or restore waits for it, in Android's words; once the copy is done, nothing holds it.
+    func testABackupWaitsForARideCopyBeingWritten() throws {
+        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings, ridesRoot: folder)
+        let runner = model.rides.autoExport
+        runner.enabled = true
+        let picked = folder.appendingPathComponent("picked", isDirectory: true)
+        try FileManager.default.createDirectory(at: picked, withIntermediateDirectories: true)
+        try runner.keep(picked, turnOn: true)
+        // The copy holds on the worker until the test lets it go.
+        let writing = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+        runner.source = { _ in writing.signal(); release.wait(); return nil }
+        var finished = false
+        runner.done = { _, _, _ in finished = true }
+        runner.queue("00000000-0000-4000-8000-000000000000")
+        runner.start()
+        XCTAssertEqual(writing.wait(timeout: .now() + 30), .success)
+        XCTAssertTrue(runner.busy)
+        XCTAssertEqual(AppBackupHost.busy(model), "service_wait_auto_save")
+        XCTAssertEqual(TextCatalog.string("service_wait_auto_save"), "Wait for the ride copy to finish saving")
+        release.signal()
+        let end = Date().addingTimeInterval(30)
+        while !finished && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertFalse(runner.busy)
+        XCTAssertNil(AppBackupHost.busy(model))
+    }
+
     /// #733 F09: the pause waits for the phone recorder too, so a backup right after a ride's stop has its last batch.
     func testThePauseWaitsForThePhoneRecorder() throws {
         let storage = try XCTUnwrap(AppBackupHost.storage)
