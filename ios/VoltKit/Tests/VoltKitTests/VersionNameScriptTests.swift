@@ -126,6 +126,37 @@ final class VersionNameScriptTests: XCTestCase {
         XCTAssertEqual(try name(own, ["VOLT_RELEASE": "1"]), "0.1.0", "clean once the flags are gone")
     }
 
+    /// A committed checkout whose ls-tree goes through a stand-in git: one that refuses `--format` (git before 2.36), or
+    /// one whose ls-tree fails. Returns the checkout and the stand-in's PATH.
+    private func wrapped(refusing rule: String) throws -> (URL, [String: String]) {
+        let own = work.appendingPathComponent("own")
+        try tree(own)
+        // A resource with a non-ASCII name: ls-tree's path must read as find's.
+        try write(own, "res/drawable-nodpi/r\u{00FC}ck.webp", "image")
+        try git(own, "init", "-q"); try git(own, "add", "-A"); try git(own, "commit", "-qm", "volt")
+        let real = try run("/bin/bash", ["-c", "command -v git"], in: work).out
+        let bin = work.appendingPathComponent("bin", isDirectory: true)
+        try write(bin, "git", "#!/bin/bash\n" + rule + "\nexec '" + real + "' \"$@\"\n")
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bin.appendingPathComponent("git").path)
+        return (own, ["PATH": bin.path + ":" + (ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin")])
+    }
+
+    /// #906 r1 F01: the input check needs no git 2.36 (`ls-tree --format`): a clean tree reads clean with an older git.
+    func testAnOlderGitStillReadsACleanTreeClean() throws {
+        let (own, env) = try wrapped(refusing: "for a in \"$@\"; do case \"$a\" in --format*) echo \"unknown option\" >&2; exit 129;; esac; done")
+        let s = try sha(own)
+        XCTAssertEqual(try name(own, env), "0.1.0-dev+" + s)
+        XCTAssertEqual(try name(own, env.merging(["VOLT_RELEASE": "1"]) { $1 }), "0.1.0")
+    }
+
+    /// A listing that fails is a failed check: dirty, and a release build refuses it; never an empty list read as clean.
+    func testAFailedListingIsDirty() throws {
+        let (own, env) = try wrapped(refusing: "[ \"$1\" = -C ] && [ \"$4\" = ls-tree -o \"$5\" = ls-tree ] && exit 128")
+        let s = try sha(own)
+        XCTAssertEqual(try name(own, env), "0.1.0-dev+" + s + "-dirty")
+        XCTAssertEqual(try name(own, env.merging(["VOLT_RELEASE": "1"]) { $1 }), "FAIL")
+    }
+
     func testATreeThatIsntItsOwnCheckout() throws {
         // A source archive unpacked inside an unrelated repository, tracked or not: never that repository's commit.
         let outer = work.appendingPathComponent("outer")

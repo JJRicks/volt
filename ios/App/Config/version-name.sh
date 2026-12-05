@@ -33,10 +33,14 @@ worktree_inputs() {
     [ -n "$list" ] || return 0
     paste <(printf '%s\n' "$list" | (cd "$root" && git hash-object --stdin-paths)) <(printf '%s\n' "$list") | LC_ALL=C sort
 }
-# The same for HEAD's copies.
+# The same for HEAD's copies, from ls-tree's plain "<mode> <type> <blob><TAB><path>" lines (any git: --format needs 2.36),
+# paths unquoted as find gives them. A failed ls-tree fails here, never reads as an empty list.
 head_inputs() {
+    local listing
     # shellcheck disable=SC2086
-    git -C "$root" ls-tree -r --format='%(objectname)%x09%(path)' HEAD -- $INPUTS | grep -v '/\.DS_Store$' | LC_ALL=C sort
+    listing="$(git -C "$root" -c core.quotePath=false ls-tree -r HEAD -- $INPUTS)" || return 1
+    [ -n "$listing" ] || return 0
+    printf '%s\n' "$listing" | awk -F '\t' '{ split($1, f, " "); if ($2 !~ /(^|\/)\.DS_Store$/) print f[3] "\t" $2 }' | LC_ALL=C sort
 }
 # Prints nothing for a clean tree; fails when git can't answer.
 changes() {
