@@ -211,10 +211,19 @@ public enum CapabilityResolver {
         return withReason(decision, .modelExcluded)
     }
 
+    /// Never tried from the iPhone, on any model or layer (an iPhone difference, coordinator ruling December 4, 2026):
+    /// top speed, the drive-mode limit and overspeed control. Android's UT5 MAX layer offers its catalogue Lab copies of
+    /// the drive-mode limit and overspeed control as tries; the iPhone refuses them, here and in Help verify.
+    public static let neverTriedOnPhone: Set<String> = ["maximum_speed", "drive_speed_limit", "overspeed_control"]
+    private static func neverTried(_ feature: String, _ r: ModelRegistry.Resolution, _ status: StatusFields) -> Decision {
+        Decision(feature, r.layer, ModelRegistry.Rule(.incompatible, .modelExcluded, .none, "", [], nil), .modelExcluded, status, nil)
+    }
+
     /// Whether a control may be tried from Experimental controls now: only a Lab variant qualifies.
     public static func decideExperimental(_ feature: String, _ d: DeviceDescriptor?, _ s: StatusFields?, _ rt: Runtime?) -> Decision {
         let status = s ?? .empty
         let r = ModelRegistry.resolve(d)
+        if neverTriedOnPhone.contains(feature) { return neverTried(feature, r, status) }
         let rule = ModelRegistry.experimentalRule(feature, d, r, status)
         if rule.support != .knownEncoding || rule.reason != .none { return Decision(feature, r.layer, rule, rule.reason, status, nil) }
         guard let v = rule.variant, v.lab else {
@@ -226,6 +235,7 @@ public enum CapabilityResolver {
     public static func decideVerify(_ feature: String, _ d: DeviceDescriptor?, _ s: StatusFields?, _ rt: Runtime?) -> Decision {
         let status = s ?? .empty
         let r = ModelRegistry.resolve(d)
+        if neverTriedOnPhone.contains(feature) { return neverTried(feature, r, status) }
         let rule = ModelRegistry.verifyRule(feature, d, r, status)
         if rule.support != .knownEncoding || rule.reason != .none { return Decision(feature, r.layer, rule, rule.reason, status, nil) }
         return tryNow(feature, r, rule, status, rt)

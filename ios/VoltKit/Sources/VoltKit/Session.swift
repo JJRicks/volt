@@ -610,7 +610,11 @@ public final class Session {
     /// the scooter on while charging (AUTOMATIC_KEEP_ON: MutationGate admits only the lock duration for it).
     @discardableResult
     public func change(_ feature: String, to value: Int, origin: MutationGate.Origin = .user) -> ChangeRequest {
-        let d = descriptor, s = status, rt = runtime(for: feature)
+        let d = descriptor, s = status
+        var rt = runtime(for: feature)
+        // An Experimental controls try on the simulator is a plain change (BleController.setExperimental while
+        // simulating): the gate admits it through the experimental rule only there.
+        if origin == .experimental { rt.simulation = simulated }
         let current = ScooterCommands.known(feature) ? CapabilityResolver.decide(feature, d, s, rt) : nil
         switch ControlWriter.admit(feature, value, origin: origin, descriptor: d, status: s, runtime: rt) {
         case .refused(let reason, let words): return .refused(reason, words)
@@ -685,6 +689,7 @@ public final class Session {
         let r = pending.frame.request, d = descriptor, s = status
         var rt = runtime(for: r.feature)
         rt.busy = false
+        if r.origin == .experimental { rt.simulation = simulated }
         let outcome: ControlWriter.Outcome
         switch r.kind {
         case .set:
