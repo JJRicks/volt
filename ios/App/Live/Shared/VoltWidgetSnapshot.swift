@@ -46,6 +46,9 @@ struct VoltWidgetSnapshot: Codable, Equatable {
         /// What VoiceOver says, current and last known.
         var spoken: String
         var spokenStale: String
+        /// False when the level is a kept one (Home's batteryLive: heard before this connection's first status), drawn
+        /// as last known even while the link is up; nil (older snapshots) counts as current.
+        var live: Bool? = nil
     }
 
     struct Paints: Codable, Equatable {
@@ -64,6 +67,8 @@ struct VoltWidgetSnapshot: Codable, Equatable {
         var timeLabel: [String]
         var timeValue: [String]
         var timeMuted: Bool
+        /// The time's state chip beside the dash (Low current), as Home's time tile shows it; nil for none.
+        var timeTag: String? = nil
         var spoken: String
     }
 
@@ -72,6 +77,8 @@ struct VoltWidgetSnapshot: Codable, Equatable {
         var state: State
         /// Locked, Unlocked, or the no-reading dash.
         var words: String
+        /// False when the state is a kept one (the lock bar's live), drawn as last known even while the link is up.
+        var live: Bool? = nil
     }
 
     struct Seen: Codable, Equatable {
@@ -104,6 +111,10 @@ struct VoltWidgetMoment: Equatable {
     let date: Date
     let snapshot: VoltWidgetSnapshot?
     var fresh: Bool { snapshot?.fresh(at: date) ?? false }
+    /// The level drawn as current: the snapshot is, and the level was heard on this connection.
+    var batteryFresh: Bool { fresh && snapshot?.battery.live != false }
+    /// The lock state drawn as current, likewise.
+    var lockFresh: Bool { fresh && snapshot?.lock.live != false }
     var seen: [String] { snapshot?.seenRungs(at: date) ?? [] }
 }
 
