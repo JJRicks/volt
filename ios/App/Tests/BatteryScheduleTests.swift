@@ -90,6 +90,8 @@ final class BatteryScheduleTests: XCTestCase {
         let evening = calendar.date(from: DateComponents(year: 2026, month: 12, day: 2, hour: 18, minute: 10))!
         wallBase = Int64(evening.timeIntervalSince1970 * 1000)
         scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: SimulationScene.advertisedPid)
+        // Range following off (as Android's validations set it): these tests count every write the scooter receives.
+        settings.set(false, forKey: "range_follow_mode_" + scooter.id.uuidString)
         center = FakeNoticeCenter()
         center.permissionNow = .allowed
         AppModel.makeNoticeCenter = { [unowned self] in self.center }
@@ -534,6 +536,7 @@ final class BatteryScheduleTests: XCTestCase {
         // Scooter B is selected and connected: A's alert goes, and Turn off sends nothing to B.
         var b = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:02", advertisedPid: SimulationScene.advertisedPid)
         b.name = "B"
+        settings.set(false, forKey: "range_follow_mode_" + b.id.uuidString)
         model.store.put(b)
         try model.keys.save(SimulationScene.ownerKey, for: b.id)
         unplugged = false
@@ -575,6 +578,7 @@ final class BatteryScheduleTests: XCTestCase {
         let a = scooter.id
         var b = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:03", advertisedPid: SimulationScene.advertisedPid)
         b.name = "B"
+        settings.set(false, forKey: "range_follow_mode_" + b.id.uuidString)
         model.store.put(b)
         model.select(b.id); settle(1_000)
         XCTAssertNil(hub.missed)
@@ -592,6 +596,7 @@ final class BatteryScheduleTests: XCTestCase {
         XCTAssertEqual(hub.pageMessage, "said about A")
         var b = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:04", advertisedPid: SimulationScene.advertisedPid)
         b.name = "B"
+        settings.set(false, forKey: "range_follow_mode_" + b.id.uuidString)
         model.store.put(b)
         model.select(b.id)
         XCTAssertNil(hub.pageMessage, "never shown on another scooter's page")
@@ -746,6 +751,7 @@ final class BatteryScheduleTests: XCTestCase {
         guard center.delivered[id] != nil else { throw XCTSkip("the cancel came out clean: no notice to take back") }
         var b = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:09", advertisedPid: SimulationScene.advertisedPid)
         b.name = "B"
+        settings.set(false, forKey: "range_follow_mode_" + b.id.uuidString)
         model.store.put(b)
         model.select(b.id)
         XCTAssertNil(hub.testDialog, "A's result never shows on B's page")

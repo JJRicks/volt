@@ -196,7 +196,10 @@ final class RangeFollowTests: XCTestCase {
         XCTAssertEqual(writes(s), [], "no status under 7 s old: not fresh")
         s.scooter.silent = false
         run(10_000)
-        XCTAssertEqual(writes(s), [3])
+        // The silence may have ended the link: a reopened simulation is a fresh scene, written to there.
+        let now = try scene(try XCTUnwrap(model.connection))
+        XCTAssertEqual(hub.log, [3], "fresh again: one try")
+        XCTAssertEqual(writes(now), [3])
     }
 
     func testAnotherModelIsNeverWritten() throws {
