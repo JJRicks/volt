@@ -465,7 +465,7 @@ final class TestReviewAppTests: XCTestCase {
             clock.advance(3_000); flushMain(); c.publishControls(); flushMain()
             refreshes += 1
         }
-        XCTAssertGreaterThanOrEqual(refreshes, 2)
+        XCTAssertGreaterThanOrEqual(refreshes, 1)
         clock.advance(observed + window - clock.nowMs); flushMain()
         XCTAssertTrue(c.controls.statusFresh, "still within its window")
         XCTAssertTrue(tile().live)

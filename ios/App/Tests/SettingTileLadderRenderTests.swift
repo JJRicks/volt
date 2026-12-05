@@ -55,31 +55,30 @@ final class SettingTileLadderRenderTests: XCTestCase {
     }
 
     /// #933 F05: the ladder's last rung never draws under its 13.5 pt floor. A value too long for its line even there
-    /// draws its first words exactly as the floor size does with room to spare (only cut at its end), where a scaled
-    /// rung would draw them smaller.
+    /// draws its letters as tall as the floor size does with room to spare (only cut at its end); the old last rung
+    /// (scaled down to 0.9 of the floor) draws them visibly shorter, so the check can tell the two apart.
     @MainActor
     func testTheLastRungKeepsItsFloorSize() throws {
         let words = "Kilometers per hour, then more words than any tile holds"
         let floor = try XCTUnwrap(SettingTile.valueSizes.last)
         XCTAssertEqual(floor, 13.5)
-        let narrow = try pixels(SettingTileValue(full: words, short: nil), width: 90)
-        let roomy = try pixels(Text(words).font(VoltTypeSpec(.bold, floor, .title3).font).lineLimit(1).fixedSize(), width: 900)
-        // The first 60 pt (120 px at 2x), well before the narrow line's ellipsis.
-        var ink = 0, differ = 0
-        for y in 0..<narrow.height {
-            for x in 0..<120 {
-                let a = narrow.alpha(x, y), b = roomy.alpha(x, y)
-                if b > 0 { ink += 1 }
-                if abs(Int(a) - Int(b)) > 8 { differ += 1 }
-            }
-        }
-        XCTAssertGreaterThan(ink, 200, "the words are drawn there")
-        XCTAssertLessThan(differ, ink / 50, "the same glyphs at the same size: \(differ) of \(ink) differ")
+        let font = VoltTypeSpec(.bold, floor, .title3).font
+        let narrow = try XCTUnwrap(try pixels(SettingTileValue(full: words, short: nil), width: 90).inkHeight())
+        let roomy = try XCTUnwrap(try pixels(Text(words).font(font).lineLimit(1).fixedSize(), width: 900).inkHeight())
+        let scaled = try XCTUnwrap(try pixels(Text(words).font(font).lineLimit(1).minimumScaleFactor(0.9), width: 90).inkHeight())
+        XCTAssertLessThanOrEqual(abs(narrow - roomy), 1, "the floor size: \(narrow) px against \(roomy) px")
+        XCTAssertGreaterThanOrEqual(roomy - scaled, 2, "the check sees a scaled rung: \(scaled) px against \(roomy) px")
     }
 
     private struct Pixels {
         let width: Int, height: Int, bytes: [UInt8]
         func alpha(_ x: Int, _ y: Int) -> UInt8 { bytes[(y * width + x) * 4 + 3] }
+        /// The rows from the first to the last with any ink (px), nil when nothing is drawn.
+        func inkHeight() -> Int? {
+            let rows: [Int] = (0..<height).filter { (y: Int) -> Bool in (0..<width).contains { alpha($0, y) > 40 } }
+            guard let top = rows.first, let bottom = rows.last else { return nil }
+            return bottom - top + 1
+        }
     }
 
     /// A view's coverage at 2x on a clear background, leading-aligned in a line `width` pt wide and 40 pt high.
