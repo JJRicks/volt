@@ -75,13 +75,9 @@ extension AppModel {
             }
             if let refused { commands.record(refused) }
             // A release's own end (reply, timeout, closed, dropped unsent) is the session's: ChangeOutcome.release doesn't carry it.
-            // A try's write isn't the owner's USER/SET change: Android logs it from the test (CommandLog.fromTest, a
-            // follow-up on the iPhone), so it's left out here rather than logged under the wrong origin.
-            // Range following's writes keep their origin, AUTOMATIC_RANGE_FOLLOW, on every end (BleController.logMutation
-            // logs the request's origin; #878 r1 F05). Every other change logs as before.
-            let origin: MutationGate.Origin = session?.finishingOrigin == .automaticRangeFollow ? .automaticRangeFollow : .user
-            if let outcome, session?.finishingGuided != true,
-               let event = CommandLog.command(for: outcome, wallMs: wall, origin: origin, release: session?.releaseEnd) { commands.record(event) }
+            // The change's own origin: a try is TRY / GUIDED_TEST, a Set back RESTORE / GUIDED_RESTORE (commandKind).
+            if let outcome, let event = CommandLog.command(for: outcome, wallMs: wall, origin: session?.finishingOrigin ?? .user,
+                                                           release: session?.releaseEnd) { commands.record(event) }
         }
     }
 

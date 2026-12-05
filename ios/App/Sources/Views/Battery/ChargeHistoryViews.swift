@@ -1075,7 +1075,7 @@ private struct ChargeChart: View {
 }
 
 /// The readings at the cursor (Panel.inspect): each chosen series' value and time, and under an estimate its provenance.
-private struct ReadingsAtCursor: View {
+struct ReadingsAtCursor: View {
     let series: [ChargeChartData.Series]
     let history: [ChargeEstimateHistory.Point]
     let time: Int64
@@ -1091,9 +1091,12 @@ private struct ReadingsAtCursor: View {
                         guard s.key.hasPrefix("estimated_") || s.key.hasPrefix("limit_"), let e = estimate(at: v.time) else { return nil }
                         return provenance(e, limit: s.key.hasPrefix("limit_"))
                     }
-                    cell(mark: chargeSeriesMark(s.chart.index) + s.legend, reading: Self.reading(s, value),
-                         stamp: value?.value == nil ? "—" : TextCatalog.string("stats_charge_sample_at", RideFormat.clock(value!.time)), detail: detail)
-                        .accessibilityElement(children: .combine)
+                    let reading = Self.reading(s, value)
+                    let stamp = value?.value == nil ? "—" : TextCatalog.string("stats_charge_sample_at", RideFormat.clock(value!.time))
+                    cell(mark: chargeSeriesMark(s.chart.index) + s.legend, reading: reading, stamp: stamp, detail: detail)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(Self.cellSpoken(s.legend, reading: reading, stamp: stamp))
+                        .accessibilityValue(detail ?? "")
                 }
             }
         }
@@ -1139,6 +1142,12 @@ private struct ReadingsAtCursor: View {
             }
         }
         return out
+    }
+
+    /// One cell as said (ChargeHistoryDialog's statsChargeCellDescription): the line's name without its pattern mark, its
+    /// value and when it was taken, "Voltage: 41.2 V, At 12:03"; an estimate's detail line follows as the value.
+    static func cellSpoken(_ legend: String, reading: String, stamp: String) -> String {
+        TextCatalog.string("stats_charge_cell_description", legend, reading, stamp)
     }
 
     /// What VoiceOver says after stepping to a sample: its time, then each chosen line's value there.

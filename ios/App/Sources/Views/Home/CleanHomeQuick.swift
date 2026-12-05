@@ -124,14 +124,16 @@ enum CleanHomeQuickLogic {
     }
 
     /// Proximity unlock's circle (QuickAccessGrid: a TOGGLE that isn't a direct toggle, so QuickActionLayout.setting with
-    /// its Off, 0): it has no Controls row, so its value is the Security page's (#846 r1), said as its On or Off
-    /// (DisplayUnits.featureValueText), a last known one so (#867 r1). With no value it is drawn at 65% and VoiceOver
-    /// hears ", last seen", as any control without a live value.
+    /// its Off, 0): it has no Controls row, so its value is the Security page's (#846 r1), said as its On or Off in the
+    /// shown language (Feature.valueText, as Android's feature.valueText; #867 r2), a last known one so (#867 r1). Only
+    /// where the model's rules map proximity (ShortcutPicker.unmapped: no value, never live); between full status reads
+    /// the last value read stays, as the last known one (QuickAccessGrid's saved values). With no value it is drawn at
+    /// 65% and VoiceOver hears ", last seen", as any control without a live value.
     static func proximityItem(_ id: String, _ entry: QuickAccessActions.Entry, _ security: SecurityState) -> CleanQuickItem {
-        let value = security.proximity
-        let current = security.live && value != nil
+        let value = security.proximityMapped ? security.proximity ?? security.proximityKept : nil
+        let current = security.proximityMapped && security.live && security.proximity != nil
         let state = QuickActionLayout.setting(value, off: 0, live: current)
-        let label: String? = value.flatMap { v in ScooterCommands.feature("proximity_key").map { DisplayUnits.featureValueText($0, v, units: UnitPreferences.units()) } }
+        let label: String? = value.flatMap { v in ScooterCommands.feature("proximity_key").map { $0.valueText(v) } }
         let spoken: String? = label.map { current ? $0 : ControlsText.lastKnownValue($0) }
         return CleanQuickItem(id: id, entry: entry, state: state, pending: security.proximityPending, spokenState: spoken,
                               dimmed: value == nil, lastSeen: value == nil)
@@ -221,7 +223,11 @@ enum CleanHomeQuickLogic {
         if entry.featureKey == "range_algorithm", let rangeSource { rangeSource(); return }
         if let feature = entry.feature {
             let r = row(connection, feature.key)
-            if let page = HubRoutes.forFeature(feature, lab: r?.kind == .experimental) { open(page); return }
+            if let page = HubRoutes.forFeature(feature, lab: r?.kind == .experimental) {
+                // A Lab try opens with its sheet (HubNav.Args.inspect).
+                if page == HubPages.serviceExperimental { MainActor.assumeIsolated { SearchLanding.shared.askInspect(feature.key) } }
+                open(page); return
+            }
             if feature.key == "lock" {
                 let bar = connection.controls.lock
                 // A refusal says why (another change in flight, moving), as a control tile's does (ControlsView.pick:

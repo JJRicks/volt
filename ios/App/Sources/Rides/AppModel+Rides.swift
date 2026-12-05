@@ -75,8 +75,16 @@ extension AppModel {
         phone.onSavingChanged = { [weak self] in
             guard let self else { return }
             self.objectWillChange.send()
-            self.applyWorkPolicy()
-            if !self.phone.isSaving { self.rides.linkChanged() }
+            guard !self.phone.isSaving else { self.applyWorkPolicy(); return }
+            // The save is over. Auto-record held by it looks at the link first (#866 r1): that look is answered on the
+            // rides' queue, so the work policy runs after it, and a ride it starts keeps the connection; nothing
+            // started, the stop goes ahead then. iOS's time is held across that wait.
+            let release = (self.holdBackgroundTime ?? AppModel.phoneSavingTime)?({})
+            self.rides.linkChanged()
+            self.rides.afterQueuedWork { [weak self] in
+                self?.applyWorkPolicy()
+                release?()
+            }
         }
     }
 

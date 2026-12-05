@@ -263,6 +263,7 @@ private struct MarkDoneSheet: View {
     let scope: String
     let units: String
     @EnvironmentObject private var router: Router
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var earlier = false
     @State private var day = Date()
     /// Android keeps "now" until a day is picked.
@@ -280,7 +281,7 @@ private struct MarkDoneSheet: View {
                         .font(VoltType.body.font)
                         .foregroundStyle(VoltPalette.text)
                         .fixedSize(horizontal: false, vertical: true)
-                    MaintenancePill(title: L.maintenanceChange) { withAnimation { earlier = true } }
+                    MaintenancePill(title: L.maintenanceChange) { VoltMotion.animate(reduce: reduceMotion) { earlier = true } }
                         .accessibilityIdentifier("maintenance_change")
                 } else {
                     MaintenanceFieldLabel(text: L.maintenanceDate)

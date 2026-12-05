@@ -61,7 +61,8 @@ final class HomeMomentKeeper: ObservableObject {
         let recording = rides.recording
         // The finished ride that ended last, as the Ride row picks it (AppModel.endedLast; #846 r1), its end only when a
         // phone could have written it and it isn't later than now beyond the margin (#867 r1).
-        let ride = AppModel.endedLast(rides.rides, active: \.active, end: \.shownEndWallMs, now: now)
+        // Near-ties within the margin go to the newest start (#867 r2).
+        let ride = AppModel.endedLast(rides.rides, active: \.active, end: \.shownEndWallMs, now: now, start: \.startWallMs)
         let end = ride.map { AppModel.shownEnd($0.shownEndWallMs, now: now) ? $0.shownEndWallMs : 0 } ?? 0
         var next = HomeMoment.choose(chargingOn: chargingOn, charging: charging, recordingOn: recordingOn, rideOn: rideOn,
                                      recording: recording, lastRideId: ride?.id, lastRideEndWall: end,

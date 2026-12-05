@@ -794,21 +794,16 @@ public final class Session {
         if value == pending.frame.target { finishChange(.confirmed(feature: request.feature, value: pending.frame.target)) }
     }
 
-    /// `origin`: the ending change's own, given by the paths that clear the change before its end is reported (a timeout,
-    /// the link closing or failing); otherwise the change in hand's (#878 r2).
-    private func finishChange(_ outcome: ChangeOutcome, origin given: MutationGate.Origin? = nil) {
+    /// `origin`: the finished request's (nil: the pending mutation's), told to the delegate as finishingOrigin.
+    private func finishChange(_ outcome: ChangeOutcome, origin: MutationGate.Origin? = nil) {
         if var pin = mutation?.desiredPin { for i in pin.indices { pin[i] = "0" } }
-        // The ending change's own origin, while its end is reported (BleController.logMutation logs m.request.origin).
-        let origin = given ?? mutation?.frame.request.origin
+        let asked = origin ?? mutation?.frame.request.origin ?? .user
         mutation = nil
         event("Change finished: \(outcome)")
-        finishingOrigin = origin
-        defer { finishingOrigin = nil }
+        finishingOrigin = asked
         delegate?.sessionChangeFinished(self, outcome)
+        finishingOrigin = nil
     }
-    /// While a change's end is reported (sessionChangeFinished): the origin it was admitted with, nil otherwise (#878 r1
-    /// F05: the command log names range following's writes as such).
-    public private(set) var finishingOrigin: MutationGate.Origin?
 
     private func changeTimedOut(_ token: Int) {
         guard let pending = mutation, pending.token == token, !state.isTerminal else { return }
@@ -828,7 +823,8 @@ public final class Session {
         let outcome: ChangeOutcome = pending.ack && missing ? .acceptedUnreadable(feature: feature)
             : .notConfirmed(feature: feature, lastRead: pending.lastRead,
                             logged: CommandLog.expired(ack: pending.ack, readable: !missing, lastRead: pending.lastRead, target: pending.frame.target))
-        // Terminal first, then the outcome, so nothing started from the callback reaches the scooter.
+        // Terminal first, then the outcome, so nothing started from the callback reaches the scooter. The request's own
+        // origin goes with it (the pending mutation is gone by then): a timed-out try stays a TRY, a Set back a RESTORE.
         mutation = nil
         fail(.changeNotConfirmed)
         finishChange(outcome, origin: pending.frame.request.origin)
@@ -1363,9 +1359,10 @@ public final class Session {
     public var profileId: String?
     /// The running or last try, while its card shows (BleController.test).
     public private(set) var test: GuidedTest?
-    /// True while a guided write's end is reported (sessionChangeFinished): the command log keeps tries apart from the
-    /// owner's own changes (Android's CommandLog.fromTest, not ported yet), so it doesn't log them as USER/SET.
-    public private(set) var finishingGuided = false
+    /// The origin of the change whose end is being reported (during sessionChangeFinished only, else nil), so the
+    /// command log records a try as TRY / GUIDED_TEST and a Set back as RESTORE / GUIDED_RESTORE, as Android's
+    /// BleController.commandKind does, on every way it ends (readback, rejection, timeout, re-check, session end).
+    public private(set) var finishingOrigin: MutationGate.Origin?
     /// The owner ticked "Scooter is parked" in the try sheet (no motion report this session): the gate's parkedConfirmed.
     public var testParked = false
     /// Status reads sent and not yet answered (BleController.outstandingStatusReads): a new try waits for them to drain.
@@ -1496,9 +1493,7 @@ public final class Session {
             else { event("Try approved") }
         }
         if let pending = mutation, Session.guided(pending), !test.awaitingWrite {
-            finishingGuided = true
             finishChange(Session.guidedOutcome(test, pending))
-            finishingGuided = false
         }
         if test.wantsRead && authenticated && !state.isTerminal { send(.read(.vehicle)) }
         if let value = test.writeNow() { guidedWrite(value) }

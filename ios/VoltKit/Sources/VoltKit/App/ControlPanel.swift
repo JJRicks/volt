@@ -336,8 +336,12 @@ public final class ControlPanel {
 
     /// The session's delegate passes every finished change here.
     public func finished(_ outcome: ChangeOutcome, session from: Session) {
-        if let entry = CommandEvidence.token(outcome, timedOut: from.state == .failed(.changeNotConfirmed),
-                                             simulated: from.simulated) {
+        if from.finishingOrigin == .guidedTest || from.finishingOrigin == .guidedRestore, let test = from.test {
+            // A try's write (BleController.stepTest's result): its own last journalled outcome in English ("Readback
+            // unchanged, value 3"), or "Guided test" before it has one; never a disconnection's words.
+            recordResult(test.feature, test.outcomeTexts.last ?? CommandEvidence.guidedTest)
+        } else if let entry = CommandEvidence.token(outcome, timedOut: from.state == .failed(.changeNotConfirmed),
+                                                    simulated: from.simulated) {
             recordResult(entry.key, entry.token)
         }
         let result: Result
@@ -460,8 +464,21 @@ public final class ControlPanel {
               !ControlPanel.scheduleOwned.contains(id) else { return nil }
         if id == "maximum_speed" && topSpeed { return Placed(key: id, placement: .topSpeed) }
         if ControlsPages.rowOffered(id, d) { return Placed(key: id, placement: .ordinary) }
-        if ControlsPages.labOffered(id, d, lab: lab) { return Placed(key: id, placement: .experimental) }
+        if ControlsPages.labOffered(id, d, lab: lab) {
+            // The iPhone never offers these as tries (CapabilityResolver.neverTriedOnPhone, an iPhone difference): no
+            // Scooter row, Home tile or Search entry points at a try that doesn't exist.
+            if CapabilityResolver.neverTriedOnPhone.contains(id) { return nil }
+            return Placed(key: id, placement: .experimental)
+        }
         return nil
+    }
+
+    /// A control Android shows only as an Experimental try that the iPhone never offers (neverTriedOnPhone): nothing on
+    /// the iPhone opens or changes it (Home's tile picker leaves it out).
+    public static func triedOnAndroidOnly(_ key: String, _ d: DeviceDescriptor) -> Bool {
+        guard CapabilityResolver.neverTriedOnPhone.contains(key) else { return false }
+        let lab = ModelRegistry.experimental(d)
+        return lab.contains(key) && placement(key, d, topSpeed: ControlsPages.topSpeedCard(d), lab: lab) == nil
     }
 
     /// Which controls the model's pages show as Experimental rows, judged from the model alone (no live row needed), so
@@ -621,9 +638,11 @@ public final class ControlPanel {
         return nil
     }
 
+    /// MainActivity.labEntry: the name, the Experimental badge and a chevron that opens the control's try in Service ›
+    /// Experimental controls; no sub-line, and nothing changes here.
     private func experimentalRow(_ f: ScooterCommands.Feature, _ s: Session) -> Row {
         var row = Row(key: f.key, label: f.label, about: f.description, kind: .experimental, unit: f.unit, options: [], current: nil,
-                      currentText: nil, enabled: false, pendingValue: nil, note: ControlsText.experimentalNotOnPhone)
+                      currentText: nil, enabled: false, pendingValue: nil, note: nil)
         row.name = ControlRowWords.name(f.key, label: f.label)
         return row
     }

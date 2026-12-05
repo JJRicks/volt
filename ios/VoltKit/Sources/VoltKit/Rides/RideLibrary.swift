@@ -191,10 +191,12 @@ public final class RideLibrary {
     /// Stops at the given (current) time. With `discardShort`, a ride that is not kept (RideStore.kept) is held for Undo
     /// (or deleted without a hold) and lastStopDiscarded says so. `phoneKm` is the phone track's distance for the keep
     /// rule (asked only when needed); `discarding`, when given, is asked before the journal goes and returns whether it
-    /// noted what else is to remove: false keeps the ride.
+    /// noted what else is to remove: false keeps the ride. `heldAtWallMs`: the held entry's stamp when it isn't the stop's
+    /// own time (a stale recovery holds as of now, not the last row's time: #867 r2).
     @discardableResult
     public func stop(wallMs: Int64, monoMs: Int64, reason: String = "", discardShort: Bool = false,
-                     phoneKm: (() -> Double?)? = nil, discarding: ((String) -> Bool)? = nil) throws -> RideStore.Summary? {
+                     phoneKm: (() -> Double?)? = nil, discarding: ((String) -> Bool)? = nil,
+                     heldAtWallMs: Int64? = nil) throws -> RideStore.Summary? {
         guard let active else { return nil }
         let details = RideStore.stopDetails(reason: reason, lastReadingMono: active.readingElapsed >= 0 ? active.readingMono : -1)
         try write(file(active.id), RideJournal.row("STOP", wallMs, monoMs, details: details), append: true)
@@ -205,7 +207,7 @@ public final class RideLibrary {
         var tooShort = discardShort && RideStore.tooShort(active, phoneKm: phoneKm)
         if tooShort, let discarding, !discarding(result.id) { tooShort = false }
         let url = file(result.id)
-        lastStopDiscarded = tooShort && hold.hold(result.id, wallMs: wallMs, files: [url])
+        lastStopDiscarded = tooShort && hold.hold(result.id, wallMs: heldAtWallMs ?? wallMs, files: [url])
         if lastStopDiscarded { forget(result.id); index?.remove(result.id); return result }
         lastStopWallMs = wallMs
         lastStopAutomatic = result.endedByItself

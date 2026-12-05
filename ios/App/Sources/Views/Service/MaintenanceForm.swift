@@ -85,8 +85,8 @@ struct ReminderForm: View {
                 .padding(.top, 18)
                 .accessibilityIdentifier("maintenance_save")
         }
-        .animation(.default, value: mode)
-        .animation(.default, value: earlier)
+        .voltAnimation(.default, value: mode)
+        .voltAnimation(.default, value: earlier)
     }
 
     @ViewBuilder private func distanceBox(_ s: MaintenanceStore.Settings) -> some View {

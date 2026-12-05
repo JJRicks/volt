@@ -56,10 +56,12 @@ extension RidePageContent {
         }
     }
 
-    /// The link's facts as values, so the page body redraws when they change.
+    /// The link's facts and the phone's save as values, so the page body redraws when they change: the save's end
+    /// publishes AppModel alone, which the body doesn't watch (#885 r1 F03).
     private var page: some View {
         let f = model.rideFacts()
-        return RidePageBody(rides: rides, units: units, model: model, ready: f.ready, simulating: f.simulating, linkUp: f.link.connected)
+        return RidePageBody(rides: rides, units: units, model: model, ready: f.ready, simulating: f.simulating, linkUp: f.link.connected,
+                            saving: model.phone.isSaving)
     }
 }
 
@@ -77,6 +79,8 @@ private struct RidePageBody: View {
     let ready: Bool
     let simulating: Bool
     let linkUp: Bool
+    /// The last ride's phone files are still being written (PhoneSensors.isSaving, read by the parent).
+    let saving: Bool
     @State private var notesFor: NotesTarget?
 
     var body: some View {
@@ -90,7 +94,7 @@ private struct RidePageBody: View {
             // The two equal tiles, 8 dp apart, as tall as the taller one.
             HStack(alignment: .top, spacing: 8) {
                 RidingModeTile()
-                RecordTile(look: RideRecordLook.of(recording: rides.recording, simulating: simulating),
+                RecordTile(look: RideRecordLook.of(recording: rides.recording, simulating: simulating, saving: saving),
                            storage: rides.storageReady, ready: ready, tap: tapRecord)
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -128,14 +132,17 @@ private struct RidePageBody: View {
 
 /// RideRecordTile.Look.
 enum RideRecordLook: Equatable {
-    case start, simulating, recording
-    static func of(recording: Bool, simulating: Bool) -> RideRecordLook { recording ? .recording : simulating ? .simulating : .start }
+    case start, simulating, saving, recording
+    /// RideRecordTile.look: a recording ride, then the simulation, then the last ride's phone files still saving.
+    static func of(recording: Bool, simulating: Bool, saving: Bool = false) -> RideRecordLook {
+        recording ? .recording : simulating ? .simulating : saving ? .saving : .start
+    }
     /// RideRecordTile.taps.
     func taps(storage: Bool, ready: Bool) -> Bool {
-        switch self { case .simulating: return true; case .start: return storage && ready; case .recording: return false }
+        switch self { case .simulating: return true; case .start: return storage && ready; case .saving, .recording: return false }
     }
-    /// RideRecordTile.dim.
-    func dim(storage: Bool, ready: Bool) -> Bool { self == .start && !(storage && ready) }
+    /// RideRecordTile.dim: saving, and a start that can't happen yet.
+    func dim(storage: Bool, ready: Bool) -> Bool { self == .saving || (self == .start && !(storage && ready)) }
 }
 
 /// The Record ride tile (RidesScreen.rideTile on the surface): its record glyph in the accent and its name ("Record
@@ -146,8 +153,15 @@ struct RecordTile: View {
     let storage: Bool
     let ready: Bool
     let tap: () -> Void
+    #if DEBUG
+    /// Tests: the look of each draw (#885 r1 F03).
+    nonisolated(unsafe) static var drawn: ((RideRecordLook) -> Void)?
+    #endif
 
     var body: some View {
+        #if DEBUG
+        let _ = RecordTile.drawn?(look)
+        #endif
         let dim = look.dim(storage: storage, ready: ready)
         let ink: Color = dim ? RidingColors.dim : look == .simulating ? VoltPalette.muted : VoltPalette.text
         Button(action: { if look.taps(storage: storage, ready: ready) { tap() } }) {
@@ -173,6 +187,7 @@ struct RecordTile: View {
         case .start: return [L.recordRide, L.recordRideShort]
         case .recording: return [L.rideRecordingState]
         case .simulating: return [L.rideSimulatingExit, L.simulating]
+        case .saving: return [L.ridesSavingSensors]
         }
     }
     private var spoken: String {
@@ -180,6 +195,7 @@ struct RecordTile: View {
         case .start: return L.recordRide
         case .recording: return L.rideRecordingState
         case .simulating: return L.rideSimulatingExitSpoken
+        case .saving: return L.ridesSavingSensors
         }
     }
 }
@@ -240,7 +256,7 @@ struct LiveRideCard: View {
 
     private func card(nowWall: Int64) -> some View {
         let name = ride.label.isEmpty ? L.rideDefaultName : ride.label
-        let elapsed = max(ride.elapsedMs, AppModel.elapsedMs(now: nowWall, start: ride.startWallMs))
+        let elapsed = max(ride.elapsedMs, AppModel.elapsedMs(now: nowWall, start: ride.startWallMs, recorded: ride.elapsedMs))
         let distance = ride.distanceKm.map { RideText.distance($0, units: units) }
         let fresh = LiveRideCard.powerFresh(power: latest?.powerW, wallMs: latest?.wallMs ?? 0, nowWall: nowWall)
         let percent = L.percentText(String(Int((ride.electricalCoverage * 100).rounded())))
