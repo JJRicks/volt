@@ -27,10 +27,13 @@ final class RideAutoExportNotices {
 
     func finished(before: RideAutoExport.Problem, after: RideAutoExport.Problem) {
         let shown = visible()
-        let post = RideAutoExport.notifies(before: before, after: after, notified: notified, visible: shown)
-        notified = RideAutoExport.notifiedAfter(before: before, after: after, notified: notified, visible: shown)
+        let wanted = RideAutoExport.notifies(before: before, after: after, notified: notified, visible: shown)
+        // Marked notified only once actually posted: with notifications not allowed nothing is shown, so the kind counts
+        // as not posted (as while Volt is in front) and a later failure of it posts once they are.
+        let posted = wanted && notices.allowed
+        notified = RideAutoExport.notifiedAfter(before: before, after: after, notified: notified, visible: shown || (wanted && !posted))
         if after == .NONE { notices.withdraw(.autoExport, RideAutoExportNotices.scope) }
-        else if post { notices.post(RideAutoExportNotices.request(after)) }
+        else if posted { notices.post(RideAutoExportNotices.request(after)) }
     }
 
     /// ScooterService.showAutoExportNotice's words for a failure kind.
