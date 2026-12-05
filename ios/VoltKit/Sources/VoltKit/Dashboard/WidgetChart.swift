@@ -25,6 +25,8 @@ public enum WidgetChart {
         public private(set) var wasLive = false
         public init() {}
 
+        /// A reading from before the scooter's last history clear is left out by the caller (ScooterConnection
+        /// .reportedSinceClear, on the session's monotonic clock).
         public mutating func update(_ reading: HistoryReading?, windowMs: Int64, wallNow: Int64) {
             let live = reading.map { $0.live && $0.number != nil } ?? false
             if live, let r = reading, let number = r.number, points.last.map({ r.capturedWallMs > $0.wallMs }) ?? true {

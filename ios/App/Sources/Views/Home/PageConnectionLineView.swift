@@ -59,7 +59,7 @@ struct PageConnectionLineView: View {
         @State private var showingDetails = false
 
         var body: some View {
-            let state = DashboardState(connection)
+            let state = DashboardState(connection, profileLastConnectedMs: model.profileLastConnectedMs(connection))
             let shown = HubPages.headerConnectionLine(page, connected: state.live)
             VStack(alignment: .leading, spacing: 0) {
                 if shown {

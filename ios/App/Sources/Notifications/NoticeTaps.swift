@@ -34,6 +34,7 @@ struct NoticeTaps: ViewModifier {
                 MainActor.assumeIsolated { SubPageAway.shared.clearAway() }
                 router.maintenanceSheet = nil
                 router.settingsSheet = nil
+                router.chargeRecordAsking = false
                 router.path = [.service, .maintenance]
             case .other:
                 let profile = MaintenanceKeeper.profileOf(opened.scope)
@@ -43,12 +44,14 @@ struct NoticeTaps: ViewModifier {
                 break
             }
         case .scheduleTest:
-            // Its sheets cleared as the maintenance route clears them (#721 r1 gate 2); the result dialog comes from
+            // Its sheets cleared as the maintenance route clears them (#721 r1 gate 2; Record this charge's question,
+            // #835 r1, else the result dialog waits behind it); the result dialog comes from
             // this process's result, or from the notice's own words after iOS ended Volt (gate 3).
             if opened.scope == model.chargeSchedule.scope() {
                 MainActor.assumeIsolated { SubPageAway.shared.clearAway() }
                 router.maintenanceSheet = nil
                 router.settingsSheet = nil
+                router.chargeRecordAsking = false
                 model.chargeSchedule.testNoticeTapped(opened)
                 router.path = [.battery]
             }

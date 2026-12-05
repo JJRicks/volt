@@ -1,0 +1,100 @@
+// Renders of the stale-age footer: a saved scooter whose last readings come from its history, shown idle. The snapshot
+// (the header's "last seen") is three hours old; its temperature was last read five hours ago. The Readings card and a
+// Battery card showing the temperature say "5 h"; the Single reading card (charge, three hours: the header's own time)
+// and the Scooter overview (never) carry no footer. Light and dark. Written only when RENDER_DIR is set
+// (remote-test.sh --renders).
+
+import SwiftUI
+import UIKit
+import XCTest
+import VoltKit
+@testable import Volt
+
+final class WidgetAgeFooterRenderTests: XCTestCase {
+    private var suite: String!
+    private var root: URL!
+    private var model: AppModel!
+
+    override func setUp() {
+        suite = "volt-age-footer-renders-\(UUID().uuidString)"
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("volt-age-footer-" + UUID().uuidString, isDirectory: true)
+        let clock = ManualScheduler()
+        model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(),
+                         settings: UserDefaults(suiteName: suite)!, makeScheduler: { clock }, policyClock: clock, ridesRoot: root)
+    }
+
+    override func tearDown() {
+        model.connection?.close()
+        UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    @MainActor
+    func testRenders() throws {
+        guard let dir = ProcessInfo.processInfo.environment["RENDER_DIR"] else { throw XCTSkip("RENDER_DIR not set") }
+        let scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382")
+        model.store.put(scooter)
+        let wall = Int64(Date().timeIntervalSince1970 * 1000) - 3 * 3_600_000
+        var readings = OrderedMap<HistoryReading>()
+        for (key, number, unit, ago) in [("battery_percent", 64.0, "%", Int64(0)), ("voltage_v", 51.2, "V", 0),
+                                         ("temperature_c", 18.0, "°C", 2 * 3_600_000)] {
+            readings.put(key, HistoryReading(key: key, label: key, group: "Battery", value: JavaFormat.fixed(number, 1) + " " + unit,
+                                             unit: unit, number: number, capturedWallMs: wall - ago, live: true))
+        }
+        model.history.record(scooter.id.uuidString, HistorySnapshot(readings: readings, features: OrderedMap(), capturedWallMs: wall),
+                             session: 1, enabled: true)
+        model.history.drain()
+        model.showIdle(scooter.id)
+        let c = try XCTUnwrap(model.connection)
+        let end = Date().addingTimeInterval(2)
+        while Date() < end && c.readings.batteryPercent == nil { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        let metric = DashboardConfig.Widget(id: "m", type: "metric")
+        metric.metric = "battery_percent"
+        let list = DashboardConfig.Widget(id: "r", type: "readings")
+        list.keys = ["battery_percent", "voltage_v", "temperature_c"]
+        let overview = DashboardConfig.Widget(id: "o", type: "overview")
+        let battery = DashboardConfig.Widget(id: "b", type: "battery")
+        battery.keys = ["voltage_v", "temperature_c"]
+        let state = DashboardState(c)
+        XCTAssertEqual(WidgetCard.age(battery, c, state)?.shown, TextCatalog.string("dashboard_age_hours", "5"))
+        XCTAssertEqual(WidgetCard.age(list, c, state)?.shown, TextCatalog.string("dashboard_age_hours", "5"))
+        XCTAssertNil(WidgetCard.age(metric, c, state), "the header's own time")
+        XCTAssertNil(WidgetCard.age(overview, c, state), "the newer cards never carry it")
+        for (name, widget, size) in [("metric", metric, CGSize(width: 175, height: 182)), ("readings", list, CGSize(width: 361, height: 246)),
+                                     ("overview", overview, CGSize(width: 361, height: 246)),
+                                     ("battery", battery, CGSize(width: 361, height: 246))] {
+            for scheme in [ColorScheme.light, .dark] {
+                let image = render(widget, c, size: size, scheme: scheme)
+                try XCTUnwrap(image.pngData()).write(to: URL(fileURLWithPath: dir)
+                    .appendingPathComponent("age-footer-\(name)-\(scheme == .dark ? "dark" : "light").png"))
+            }
+        }
+    }
+
+    @MainActor
+    private func render(_ widget: DashboardConfig.Widget, _ c: ScooterConnection, size: CGSize, scheme: ColorScheme) -> UIImage {
+        let card = WidgetCard(widget: widget, state: DashboardState(c), connection: c, actions: WidgetActions(), size: size)
+            .frame(width: size.width, height: size.height)
+            .background(scheme == .dark ? Color(white: 0.07) : Color(white: 0.95))
+            .environmentObject(model)
+        let host = UIHostingController(rootView: card)
+        host.safeAreaRegions = []
+        host.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
+        let window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        window.overrideUserInterfaceStyle = host.overrideUserInterfaceStyle
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.frame = window.bounds
+        host.view.layoutIfNeeded()
+        let end = Date().addingTimeInterval(0.4)
+        while Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        let image = UIGraphicsImageRenderer(bounds: host.view.bounds, format: format).image { _ in
+            host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+        }
+        window.isHidden = true
+        window.rootViewController = nil
+        return image
+    }
+}

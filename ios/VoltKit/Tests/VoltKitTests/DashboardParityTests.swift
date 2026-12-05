@@ -209,6 +209,7 @@ final class DashboardParityTests: XCTestCase {
                     let changed = config.adaptSettingTiles(tiles, previous)
                     if changed { config.save() }
                     result = "\(changed) " + config.widgetsJson()
+                case "forceExample": result = String(config.forceExampleSlot())
                 case "columns": result = String(config.columnPreference())
                 case "failCommits": store.failCommits = a[1] == "on"
                 case "parse":

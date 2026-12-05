@@ -27,12 +27,25 @@ struct CleanSubjectsList: View {
     }
 
     var body: some View {
+        // The ride library publishes on its own (RideController), not through AppModel: the list watches it too, so Ride's
+        // "Last ride 2.8 mi · today" comes as soon as the rides are read (CleanHomeScreen.lookForRide), not at the next
+        // connection change.
+        SubjectsRows(rides: model.rides)
+    }
+}
+
+private struct SubjectsRows: View {
+    @ObservedObject var rides: RideController
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
         let shown: [(String, AreaRegistry.Subject)] = HubPages.subjects.compactMap { id in AreaRegistry.shared.subjects[id].map { (id, $0) } }
         VoltCard(padding: 0) {
             VStack(spacing: 0) {
                 ForEach(Array(shown.enumerated()), id: \.element.0) { index, item in
                     if index > 0 { Rectangle().fill(VoltPalette.outline).frame(height: 1) }
-                    SubjectRow(id: item.0, subject: item.1)
+                    let summary: String? = item.1.summary(model)
+                    SubjectRow(id: item.0, subject: item.1, summary: summary, dot: summary != nil && item.1.dot(model))
                 }
             }
             .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
@@ -45,12 +58,13 @@ struct CleanSubjectsList: View {
 struct SubjectRow: View {
     let id: String
     let subject: AreaRegistry.Subject
+    /// Its one-line summary and Service's due dot, worked out by the list (which watches the rides too).
+    let summary: String?
+    let dot: Bool
     @EnvironmentObject private var model: AppModel
     @ScaledMetric(relativeTo: .body) private var tile: CGFloat = 33
 
     var body: some View {
-        let summary: String? = subject.summary(model)
-        let dot: Bool = summary != nil && subject.dot(model)
         let title: String = HubPages.title(id) ?? id
         NavigationLink(value: subject.route) {
             HStack(spacing: 12) {
