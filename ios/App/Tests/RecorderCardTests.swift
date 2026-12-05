@@ -1,6 +1,7 @@
 // Widgets Home's Ride recorder card rules (DashboardScreen.buildRecorder, RecordLead, refreshRecorder, RecorderTap.card)
 // that need no window. What they draw is checked in RecorderCardRenderTests.
 
+import SwiftUI
 import XCTest
 import VoltKit
 @testable import Volt
