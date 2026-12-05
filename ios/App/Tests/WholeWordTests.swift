@@ -264,7 +264,9 @@ final class WholeWordTests: XCTestCase {
         model.store.put(scooter)
         model.showIdle(scooter.id)
         let editor = model.widgetsEditor(for: try XCTUnwrap(model.connection))
-        let names = ["lock", "scooter", "battery", "readings", "capacity"].map(DashboardConfig.typeName)
+        // The list's first rows, all in sight in the render (the long ones are lower down); "Single reading" is here so
+        // its "reading" counts as a word of its own, not a piece of "Readings".
+        let names = ["lock", "scooter", "battery", "metric", "readings"].map(DashboardConfig.typeName)
         for width in widths + [393] { for (tag, size) in sizes {
             let image = render(WidgetsPaletteSheet(editor: editor, pick: { _ in }), width: width, size: size, page: true)
             save(image, "add-widget-\(Int(width))-\(tag)")
