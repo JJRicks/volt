@@ -182,6 +182,10 @@ public final class Telemetry {
 
     /// Whether the connected model's settings byte 1 is its acceleration setting (ModelRegistry.settingsByteIsAcceleration).
     public func setSettingsByteIsAcceleration(_ acceleration: Bool) { settingsByteIsAcceleration = acceleration }
+    /// A simulated model with no charge limit of its own: its status's charge-limit byte is no reading (ScooterSimulation
+    /// puts no charge_limit_percent sample), never a supplied 0%.
+    private var noChargeLimitReading = false
+    public func setNoChargeLimitReading(_ none: Bool) { noChargeLimitReading = none }
 
     /// Accepts the status byte followed by only this response's data, not a whole wire frame.
     public func accept(cmd: Int, dataWithStatus: [UInt8]?, elapsedMs: Int64) {
@@ -251,7 +255,7 @@ public final class Telemetry {
             readings[key] = Metric(group: old.group, key: key, label: old.label, value: nil, numericValue: nil, sourceCmd: -1, updatedMs: -1)
         }
         rawFrames.removeAll(); responseStatuses.removeAll(); statusOrder.removeAll()
-        odometerBits = 0; odometerExtended = false; homeMode = false; settingsByteIsAcceleration = false
+        odometerBits = 0; odometerExtended = false; homeMode = false; settingsByteIsAcceleration = false; noChargeLimitReading = false
         rawVoltage = nil; rawCurrent = nil; rawTemperature = nil
         voltageCmd = -1; currentCmd = -1; temperatureCmd = -1
         voltageMs = -1; currentMs = -1; temperatureMs = -1
@@ -295,7 +299,7 @@ public final class Telemetry {
             }
         }
         if Telemetry.has(data, 27, 4) { raw("scheduled_charge_time_raw", Telemetry.unsigned(data, 27, 4, true), cmd, time) }
-        if Telemetry.has(data, 31, 1) { percent("charge_limit_percent", Int(data[31]), cmd, time) }
+        if !noChargeLimitReading && Telemetry.has(data, 31, 1) { percent("charge_limit_percent", Int(data[31]), cmd, time) }
         let extra = ["low_power", "timed_charging", "auto_lock_time", "speed_limit_eligibility", "weather", "slope_assist",
                      "long_range_mode", "overspeed_control", "overspeed_alert"]
         for (i, key) in extra.enumerated() where Telemetry.has(data, 32 + i, 1) { raw(key, Int64(data[32 + i]), cmd, time) }

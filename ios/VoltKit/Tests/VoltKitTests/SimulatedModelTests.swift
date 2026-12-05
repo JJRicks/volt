@@ -149,7 +149,9 @@ final class SimulatedModelTests: XCTestCase {
         XCTAssertFalse(rig.scene.chargeLimitModel)
         XCTAssertEqual(rig.scene.scooter.replies[.vehicle]?[32], 0)
         XCTAssertEqual(rig.scene.limit, 100)
-        XCTAssertNotEqual(rig.session.telemetry.number("charge_limit_percent"), 80)
+        // #865 round 1: no reading at all, never a supplied 0% (ScooterSimulation puts no charge_limit_percent sample).
+        XCTAssertNil(rig.session.telemetry.metric("charge_limit_percent")?.numericValue)
+        XCTAssertEqual(open(nil).session.telemetry.number("charge_limit_percent"), 80, "the UT5 MAX simulator still reads its limit")
         for e in SimulatorModels.entries {
             let scene = SimulationScene(scheduler: ManualScheduler(), charge: .start, model: e)
             if !scene.chargeLimitModel { XCTAssertEqual(scene.scooter.replies[.vehicle]?[32], 0, e.label) }
@@ -208,5 +210,24 @@ final class SimulatedModelTests: XCTestCase {
         XCTAssertEqual(ModelTiles.simulationSettingTiles(nil), ModelTiles.defaultTiles)
         let ut5 = DeviceDescriptor.of(serial: SimulationScene.serial, advertisedPid: SimulationScene.advertisedPid, advertisedWallMs: 1)
         XCTAssertEqual(ModelTiles.simulationSettingTiles(ut5), ModelTiles.settingTiles(ut5), "the UT5 MAX simulator as before")
+    }
+
+    /// #865 round 1: a simulated model switch moves tiles still on the last model's pick (or the release pair) to the new
+    /// model's, the release pair included; tiles the owner changed stay.
+    func testTheSimulationsTilesFollowAModelSwitch() {
+        let config = DashboardConfig(store: MemoryDashboardStore(), profileId: "simulation", expanded: false, modelTiles: ModelTiles.defaultTiles)
+        let shortcuts = config.widgets.filter { $0.type == "shortcuts" }
+        XCTAssertFalse(shortcuts.isEmpty)
+        let first = ["feature:cruise_control", "feature:headlight"], second = ["feature:energy_recovery", "feature:turn_sound"]
+        XCTAssertTrue(config.followModelTiles(first, from: ModelTiles.defaultTiles))
+        XCTAssertTrue(shortcuts.allSatisfy { $0.quickActions == first })
+        XCTAssertTrue(config.followModelTiles(second, from: first), "the last model's pick follows")
+        XCTAssertTrue(shortcuts.allSatisfy { $0.quickActions == second })
+        XCTAssertTrue(config.followModelTiles(ModelTiles.defaultTiles, from: second), "back to the release pair too")
+        XCTAssertTrue(shortcuts.allSatisfy { $0.quickActions == ModelTiles.defaultTiles })
+        shortcuts[0].quickActions = ["feature:display_units"]
+        XCTAssertFalse(config.followModelTiles(ModelTiles.defaultTiles, from: first), "no change of model, nothing moves")
+        _ = config.followModelTiles(first, from: ModelTiles.defaultTiles)
+        XCTAssertEqual(shortcuts[0].quickActions, ["feature:display_units"], "the owner's own tiles stay")
     }
 }

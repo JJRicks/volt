@@ -80,11 +80,15 @@ extension AppModel {
             // This scooter's model became known (or changed): its untouched default tiles follow, but never mid-edit
             // (DashboardScreen.refresh's reconcileModelTiles).
             if !editor.editing, widgetsState.modelTiles[profile] != tiles {
+                let before = widgetsState.modelTiles[profile]
                 widgetsState.modelTiles[profile] = tiles
                 editor.config.setModelTiles(tiles)
-                if editor.config.adaptSettingTiles(tiles, ModelTiles.previousSettingTiles(homeDescriptor)) {
-                    DashboardRestoreUndo.saveMovingAlong(editor.config)
-                }
+                // The simulation's model changed: its untouched tiles were the last model's own pick, and follow the new
+                // one (a simulated descriptor has no previousSettingTiles).
+                let moved = c.isSimulated
+                    ? before.map { editor.config.followModelTiles(tiles, from: $0) } ?? false
+                    : editor.config.adaptSettingTiles(tiles, ModelTiles.previousSettingTiles(homeDescriptor))
+                if moved { DashboardRestoreUndo.saveMovingAlong(editor.config) }
             }
             return editor
         }
