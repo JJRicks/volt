@@ -93,12 +93,7 @@ struct WidgetCard: View {
     private var heading: some View {
         HStack(spacing: 8) {
             if widget.type == "note" { VoltLineIcon(key: "note", size: 15, fallback: "note.text").foregroundStyle(VoltPalette.muted) }
-            // Up to two lines, broken only between words; a word wider than the card ends in an ellipsis (Android's last resort).
-            ViewThatFits(in: .horizontal) {
-                WordWrapText(text: DashboardConfig.displayTitle(widget), lines: 2)
-                Text(DashboardConfig.displayTitle(widget)).lineLimit(1)
-            }
-                .font(VoltTypeSpec(.medium, 13, .subheadline).font)
+            WidgetCardTitle(text: DashboardConfig.displayTitle(widget))
                 .foregroundStyle(VoltPalette.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if widget.type == "metric" {
@@ -179,7 +174,7 @@ struct WidgetCard: View {
         case "metric": MetricWidget(value: readings.value(widget.metric), label: readings.label(widget.metric), rungs: readings.rungs(widget.metric))
         case "gauge": GaugeWidget(widget: widget, value: readings.value(widget.metric), label: readings.label(widget.metric), rungs: readings.rungs(widget.metric))
         case "readings": InfoTilesWidget(readings: readings, keys: widget.keys)
-        case "trip": TripWidget(readings: readings)
+        case "trip": TripWidget(readings: readings, budget: viewport)
         case "scooter": ScooterWidget(readings: readings, keys: widget.keys, descriptor: actions.descriptor)
         case "battery": BatteryWidget(readings: readings, keys: widget.keys, state: state)
         case "capacity": CapacityWidget(widget: widget, saved: actions.widgetsChanged)
@@ -324,20 +319,23 @@ extension WidgetReadings.Value {
     }
 }
 
-/// A value drawn large with its unit small, muted while last known (Android's FittedValue: it fits its line between
-/// the two sizes, never wrapping).
+/// A value drawn large with its unit small, muted while last known (Android's FittedValue: it fits between the two
+/// sizes on at most `lines` lines). One line: it scales down on that line. Two: at its full size it may take a second
+/// line, broken only between words, before it scales down; at the smallest size it still breaks between words rather
+/// than inside one (FittedValue's floor wraps).
 struct WidgetValueText: View {
     let value: WidgetReadings.Value
     var size: CGFloat = 19
     var minimum: CGFloat = 12
     var accent = false
+    /// FittedValue's target lines (the single reading and the scooter card's readings 2, drive mode 1, the trip strip 2).
+    var lines = 1
 
     var body: some View {
         let color: Color = accent && value.live ? VoltPalette.accentText : value.live || !value.has ? VoltPalette.text : VoltPalette.stale
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text(value.shown.number).font(VoltTypeSpec(.bold, size, .title2).font)
-                if !value.shown.unit.isEmpty { Text(value.shown.unit).font(VoltTypeSpec(.semibold, max(10, size * 0.55), .footnote).font) }
+            Group {
+                if lines > 1 { fitted } else { oneLine(size) }
             }
             .foregroundStyle(color)
             // Both units: the metric reading on its own line under it (ReadingUnits.gaugeParts), as the Home tiles draw it.
@@ -349,6 +347,55 @@ struct WidgetValueText: View {
         .minimumScaleFactor(minimum / size)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(value.spoken)
+    }
+
+    private func numberFont(_ points: CGFloat) -> Font { VoltTypeSpec(.bold, points, .title2).font }
+    private func unitFont(_ points: CGFloat) -> Font { VoltTypeSpec(.semibold, max(10, points * 0.55), .footnote).font }
+
+    /// The number and its unit side by side on one line.
+    private func oneLine(_ points: CGFloat) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 3) {
+            Text(value.shown.number).font(numberFont(points))
+            if !value.shown.unit.isEmpty { Text(value.shown.unit).font(unitFont(points)) }
+        }
+    }
+
+    /// The number and unit as one text, so it can break between their words.
+    private func words(_ points: CGFloat) -> Text {
+        let unit = value.shown.unit.isEmpty ? Text("") : Text(" " + value.shown.unit).font(unitFont(points))
+        return Text(value.shown.number).font(numberFont(points)) + unit
+    }
+
+    /// The widest word at this size: a line break never falls inside it.
+    private func widestWord(_ points: CGFloat) -> some View {
+        ZStack {
+            Text(WordWrapText.longestWord(value.shown.number)).font(numberFont(points))
+            if !value.shown.unit.isEmpty { Text(WordWrapText.longestWord(value.shown.unit)).font(unitFont(points)) }
+        }
+        .lineLimit(1).fixedSize().hidden()
+    }
+
+    /// Up to `lines` lines at this size, broken only between words (passed over where a word doesn't fit).
+    private func wrapped(_ points: CGFloat, lines: Int?) -> some View {
+        WordWrapLayout {
+            widestWord(points)
+            words(points).lineLimit(lines).minimumScaleFactor(1).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// FittedValue's ladder: one line at full size; its lines at full size; one line scaled down no further than the
+    /// smallest size; the smallest size broken between words; last, one line scaled (a word wider than the card).
+    private var fitted: some View {
+        ViewThatFits(in: .horizontal) {
+            oneLine(size).lineLimit(1).fixedSize()
+            wrapped(size, lines: lines)
+            WordWrapLayout {
+                oneLine(minimum).lineLimit(1).fixedSize().hidden()
+                oneLine(size).lineLimit(1).minimumScaleFactor(minimum / size)
+            }
+            wrapped(minimum, lines: nil)
+            oneLine(size).lineLimit(1).minimumScaleFactor(minimum / size)
+        }
     }
 }
 
@@ -398,6 +445,23 @@ struct WordWrapLayout: Layout {
         guard subviews.count == 2 else { return }
         subviews[0].place(at: bounds.origin, proposal: .zero)
         subviews[1].place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+    }
+}
+
+/// A card's title: 13 pt medium on up to two lines, broken only between words. Where a word is wider than the card
+/// (a long word at the largest text sizes on a half-width card) it steps down to 11.5, then 10 pt, rather than cut the
+/// word; only a word wider than that ends in an ellipsis.
+struct WidgetCardTitle: View {
+    let text: String
+    static let sizes: [CGFloat] = [13, 11.5, 10]
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            ForEach(WidgetCardTitle.sizes, id: \.self) { points in
+                WordWrapText(text: text, lines: 2).font(VoltTypeSpec(.medium, points, .subheadline).font)
+            }
+            Text(text).lineLimit(1).font(VoltTypeSpec(.medium, WidgetCardTitle.sizes.last ?? 10, .subheadline).font)
+        }
     }
 }
 
