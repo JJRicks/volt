@@ -42,13 +42,8 @@ struct WidgetCard: View {
                     .scrollBounceBehavior(.basedOnSize)
                     // Android keeps a card's scrollbar shown; the iPhone flashes it so more below is seen.
                     .scrollIndicatorsFlash(onAppear: true)
-                // The stale-age footer (Tile's footer) at the card's foot, under its scrolling body. It ages on its own
-                // while Home sits idle, once a minute (the short ages change no faster; #849 r1).
-                TimelineView(.everyMinute) { tick in
-                    if let age = WidgetCard.age(widget, connection, state, now: WidgetCard.footerNow(tick.date)) {
-                        WidgetAgeFooterLine(shown: age.shown, spoken: age.spoken)
-                    }
-                }
+                // The stale-age footer (Tile's footer) at the card's foot, under its scrolling body.
+                footer
             }
             .padding(.horizontal, tight ? 8 : 14)
             .padding(.vertical, tight ? 8 : 12)
@@ -58,8 +53,34 @@ struct WidgetCard: View {
         }
     }
 
-    /// The time the footer is aged to: the minute tick only says when to look again. Its date is the minute's start, up
-    /// to 59 s behind, which would show "4 h" for a reading five hours old, so the clock's own time when later.
+    /// The footer ages on its own while Home sits idle: a tick each minute of the oldest reading's own age, so "5 min"
+    /// becomes "6 min" the moment it is six (#858 r1), never a clock minute up to 59 s later (#849 r1: no 1 s redraw).
+    private var footer: some View {
+        let start: Date = WidgetCard.footerStart(widget, connection) ?? Date()
+        return TimelineView(.periodic(from: start, by: 60)) { tick in
+            if let age = WidgetCard.age(widget, connection, state, now: WidgetCard.footerNow(tick.date)) {
+                WidgetAgeFooterLine(shown: age.shown, spoken: age.spoken)
+            }
+        }
+    }
+
+    /// When the footer's age started: the oldest last-known reading the card shows (nil: no footer to age).
+    static func footerStart(_ widget: DashboardConfig.Widget, _ connection: ScooterConnection) -> Date? {
+        WidgetAgeFooter.oldestStale(WidgetAgeFooter.keys(widget), footerReading(connection))
+            .map { Date(timeIntervalSince1970: Double($0) / 1000) }
+    }
+
+    /// The readings the footer dates: Data's, with a range on Volt's learned estimate dated by the battery reading it
+    /// follows (#849 r1).
+    static func footerReading(_ connection: ScooterConnection) -> (String) -> HistoryReading? {
+        let readings = DataReadings(connection)
+        let learned = connection.rangeLearned
+        return { key in learned && key == "remaining_range_km" ? readings["battery_percent"] : readings[key] }
+    }
+
+    /// The time the footer is aged to: a tick only says when to look again. Its date is when it was due, which can be
+    /// behind the clock (a late or first tick), and would show "4 h" for a reading five hours old, so the clock's own time
+    /// when later.
     static func footerNow(_ tick: Date, clock: Date = Date()) -> Date { max(tick, clock) }
 
     /// The footer for this card at `now` (WidgetAgeFooter), against the header's "last seen" only while the header shows
@@ -67,12 +88,7 @@ struct WidgetCard: View {
     /// estimate is dated by the battery reading it follows (#849 r1).
     static func age(_ widget: DashboardConfig.Widget, _ connection: ScooterConnection, _ state: DashboardState, now: Date = Date())
         -> (shown: String, spoken: String)? {
-        let readings = DataReadings(connection)
-        let learned = connection.rangeLearned
-        let reading: (String) -> HistoryReading? = { key in
-            learned && key == "remaining_range_km" ? readings["battery_percent"] : readings[key]
-        }
-        return WidgetAgeFooter.text(widget, reading: reading, headerSeen: state.live || state.busy ? nil : state.lastSeen,
+        WidgetAgeFooter.text(widget, reading: footerReading(connection), headerSeen: state.live || state.busy ? nil : state.lastSeen,
                                     charging: state.charging != nil, now: now)
     }
 

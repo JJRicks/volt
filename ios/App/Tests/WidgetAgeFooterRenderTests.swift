@@ -4,6 +4,7 @@
 // hours: the header's own time) and the Scooter overview (never) carry no footer. Renders light and dark, written only
 // when RENDER_DIR is set (remote-test.sh --renders).
 
+import Combine
 import SwiftUI
 import UIKit
 import XCTest
@@ -80,6 +81,10 @@ final class WidgetAgeFooterRenderTests: XCTestCase {
         let minuteStart = Date(timeIntervalSince1970: (clock.timeIntervalSince1970 / 60).rounded(.down) * 60)
         XCTAssertEqual(WidgetCard.footerNow(minuteStart, clock: clock), clock)
         XCTAssertEqual(WidgetCard.age(w.list, c, state, now: WidgetCard.footerNow(minuteStart.addingTimeInterval(-59)))?.shown, fiveHours)
+        // #858 r1: the footer ticks from the oldest reading's own minute: its start is that reading's capture time.
+        let temperatureWall = try XCTUnwrap(DataReadings(c)["temperature_c"]?.capturedWallMs)
+        XCTAssertEqual(WidgetCard.footerStart(w.list, c), Date(timeIntervalSince1970: Double(temperatureWall) / 1000))
+        XCTAssertNil(WidgetCard.footerStart(w.overview, c), "nothing to age")
         // An hour on, with Home untouched, the footer's clock says six hours.
         XCTAssertEqual(WidgetCard.age(w.list, c, state, now: Date().addingTimeInterval(3_600))?.shown,
                        TextCatalog.string("dashboard_age_hours", "6"))
@@ -89,9 +94,16 @@ final class WidgetAgeFooterRenderTests: XCTestCase {
         range.metric = "remaining_range_km"
         XCTAssertFalse(c.rangeLearned)
         XCTAssertEqual(WidgetCard.age(range, c, state)?.shown, fiveHours)
+        // #858 r1: rangeLearned is published, once per change, so the card redraws its date when the learned range
+        // takes over.
+        var changes: [Bool] = []
+        let watch = c.$rangeLearned.dropFirst().sink { changes.append($0) }
         c.learnedRangeKm = { _ in 30 }
         c.refresh()
+        c.refresh()
         XCTAssertTrue(c.rangeLearned)
+        XCTAssertEqual(changes, [true], "published once, not on every refresh")
+        watch.cancel()
         XCTAssertNil(WidgetCard.age(range, c, DashboardState(c)), "dated by the battery reading")
     }
 
