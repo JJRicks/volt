@@ -6,7 +6,6 @@
 // Continue anyway and Dismiss record the owner's decision and write nothing.
 import SwiftUI
 import VoltKit
-import os
 
 extension Route {
     /// Service › Compatibility test as the review only (Android's HubNav.Args.recovery()): Connect, the cards, nothing new.
@@ -41,8 +40,7 @@ extension AppModel {
     /// Launch (ScooterService.java:259, BleController.recoverTests): every unfinished try still mid-step becomes
     /// outstanding for review. Nothing is written.
     func recoverTests() {
-        let n = GuidedTest.recover(testJournal, wallMs: RideController.wallMs())
-        if n > 0 { Logger(subsystem: "com.jjricks.volt", category: "app").notice("Unfinished guided test found") }
+        GuidedTest.recover(testJournal, wallMs: RideController.wallMs())
     }
 
     /// One review card's action. Restore goes through the session (the journalled baseline, the try rule, GUIDED_RESTORE)
