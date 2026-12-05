@@ -171,6 +171,22 @@ final class KeyTieTests: XCTestCase {
         XCTAssertNil(defaults.object(forKey: KeyTie.ADDRESSES))
     }
 
+    /// #881 r1: after Forget (nothing kept beside the tie) a profile restored from a backup carries its address but no
+    /// identifier: that address is the tied scooter's, so it follows the "peripheral I" tie to a new identifier, and I
+    /// advertising another address is refused. A profile rewritten with a new sighting's identifier still lends nothing.
+    func testARestoredProfilesAddressIsKnownForAnIdentifierTie() {
+        let restoredJ = KeyTie.Seen(advertised: mac, peripheral: otherID, savedPeripheral: nil, savedAddress: mac)
+        XCTAssertTrue(KeyTie.matches(byID, restoredJ, tiedPeripheral: nil, tiedAddress: nil))
+        XCTAssertFalse(KeyTie.matches(byID, KeyTie.Seen(advertised: otherMac, peripheral: otherID, savedPeripheral: nil, savedAddress: mac),
+                                      tiedPeripheral: nil))
+        XCTAssertFalse(KeyTie.matches(byID, KeyTie.Seen(advertised: otherMac, peripheral: id, savedPeripheral: nil, savedAddress: mac),
+                                      tiedPeripheral: nil), "I advertising another address")
+        XCTAssertFalse(KeyTie.matches(byID, KeyTie.Seen(advertised: otherMac, peripheral: otherID, savedPeripheral: otherID,
+                                                        savedAddress: otherMac), tiedPeripheral: nil), "a rewritten profile lends nothing")
+        XCTAssertFalse(KeyTie.matches(byID, KeyTie.Seen(advertised: nil, peripheral: otherID, savedPeripheral: nil, savedAddress: mac),
+                                      tiedPeripheral: nil), "no address advertised: a new identifier proves nothing")
+    }
+
     func testTheAddressKeptBesideTheIdentifier() {
         let defaults = UserDefaults(suiteName: "KeyTieTests-\(UUID().uuidString)")!
         KeyTie.setTiedPeripheral(defaults: defaults, "p", id)
