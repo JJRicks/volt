@@ -28,7 +28,7 @@ final class Ut5LabTriesTests: XCTestCase {
 
     /// A UT5 MAX, unlocked and parked, its drive-mode limit and overspeed control set as given.
     private func open(serial: String = "N2538000EU0000001", pid: String = "25382", driveLimit: Int = 0, overspeed: Int = 1,
-                      simulated: Bool = false) -> Rig {
+                      simulated: Bool = false, storage: Memory = Memory()) -> Rig {
         let clock = ManualScheduler()
         let scooter = SimulatedScooter(owner: SimulationScene.ownerKey, style: .aes, serial: serial, scheduler: clock)
         if var status = scooter.replies[.vehicle] {
@@ -40,7 +40,7 @@ final class Ut5LabTriesTests: XCTestCase {
             scooter.replies[.vehicle] = status
         }
         let session = Session(owner: OwnerIdentity(hex: SimulationScene.ownerKey)!, advertisedPid: pid, link: scooter, scheduler: clock)
-        let journal = TestJournal(Memory())
+        let journal = TestJournal(storage)
         session.testJournal = journal
         session.profileId = "profile-A"
         session.simulated = simulated
@@ -226,6 +226,47 @@ final class Ut5LabTriesTests: XCTestCase {
         XCTAssertFalse(sim.panel.tryValue("drive_speed_limit", to: 25, wallMs: 1_006_000))
         XCTAssertFalse(sim.panel.tryValue("drive_speed_limit", to: 3, wallMs: 1_006_000))
         XCTAssertEqual(sim.changes.count, 2)
+    }
+
+    // MARK: an interrupted try, reviewed and set back to its exact baseline (#894 r1)
+
+    /// Each control's try cut off after the scooter applied it (no answer, then the link drops) is left unfinished; on
+    /// the next connection the review offers Restore to the journalled baseline, which writes exactly that value once
+    /// through GUIDED_RESTORE and reads it back.
+    func testAnInterruptedTryOfEachControlIsReviewedAndRestoredToItsExactBaseline() throws {
+        for (key, baseline, target) in [("drive_speed_limit", 0, 12), ("drive_speed_limit", 15, 5), ("overspeed_control", 1, 0),
+                                         ("overspeed_control", 0, 1)] {
+            let storage = Memory()
+            let first = key == "drive_speed_limit" ? open(driveLimit: baseline, storage: storage) : open(overspeed: baseline, storage: storage)
+            first.scooter.acknowledgesChanges = false
+            XCTAssertTrue(first.session.startTry(key, to: target, wallMs: 1_000_000), "\(key) \(baseline)→\(target)")
+            first.run(300)
+            XCTAssertEqual(first.changes.count, 1)
+            first.session.linkLost()
+            let entry = try XCTUnwrap(first.journal.latestTry("profile-A", key))
+            XCTAssertFalse(entry.resolved)
+            XCTAssertEqual(Int(entry.baseline), baseline)
+            // Reconnected: the scooter still holds the value tried.
+            let rig = key == "drive_speed_limit" ? open(driveLimit: target, storage: storage) : open(overspeed: target, storage: storage)
+            let review = try XCTUnwrap(rig.session.reviewTest(entry.testId))
+            XCTAssertEqual(review.state, .restoreNeeded, "\(key) \(review.message.english)")
+            XCTAssertTrue(review.restorable)
+            let inputs = TestReviewPage.Inputs(journal: rig.journal, profileId: "profile-A", savedProfiles: ["profile-A"], session: rig.session)
+            let card = try XCTUnwrap(TestReviewPage.screen(inputs, recovery: true, parked: false).cards.first)
+            XCTAssertEqual(card.actions.map(\.kind), [.restore, .keep, .dismiss])
+            let v = try XCTUnwrap(rig.session.tryDecision(key).variant)
+            XCTAssertEqual(card.actions[0].title, TextCatalog.string("compat_restore_to", v.text(baseline)))
+            XCTAssertTrue(card.actions[0].enabled)
+            XCTAssertTrue(rig.session.restoreTest(entry.testId, wallMs: 1_100_000))
+            rig.run(1_000)
+            XCTAssertEqual(rig.changes.count, 1, key)
+            XCTAssertEqual(rig.changes.first?.request.origin, .guidedRestore)
+            XCTAssertEqual(rig.changes.first?.request.value, baseline, "exactly the journalled baseline")
+            XCTAssertEqual(rig.value(key), baseline)
+            XCTAssertEqual(rig.journal.find(entry.testId)?.restoration, TestJournal.confirmed)
+            rig.run(10_000)
+            XCTAssertEqual(rig.changes.count, 1, "nothing more written by itself")
+        }
     }
 
     // MARK: Android's preconditions: parked with a motion report, the owner, unlocked, no scooter warning
