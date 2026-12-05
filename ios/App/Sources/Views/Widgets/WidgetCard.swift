@@ -190,7 +190,7 @@ struct WidgetCard: View {
             SettingTilesWidget(ids: DashboardConfig.normalizeShortcuts(widget.quickActions, 1, 4), connection: connection, actions: actions)
         case "quick":
             ShortcutsWidget(ids: DashboardConfig.normalizeShortcuts(widget.quickActions, 2, 8), connection: connection, actions: actions)
-        case "ride": RecorderWidget(actions: actions, live: state.live, busy: state.busy, width: size.width)
+        case "ride": RecorderWidget(actions: actions, live: state.live, busy: state.busy, size: size)
         case "note": NoteWidget(widget: widget)
         case "metric": MetricWidget(value: readings.value(widget.metric), label: readings.label(widget.metric), rungs: readings.rungs(widget.metric),
                                     spoken: readings.spoken(widget.metric))
