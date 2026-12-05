@@ -187,19 +187,22 @@ final class RangeFollowTests: XCTestCase {
         _ = c
     }
 
+    /// A status over 7 s old is stale: a drive mode change waits for a fresh one. The silence stays under the session's
+    /// 12 s silence limit (Session.silenceLimitMs), so the link stays up throughout.
     func testStaleReadingsWriteNothing() throws {
-        let c = model.startSimulation()
-        let s = try scene(c)
-        setHeld(s, 2)
-        s.scooter.silent = true // no status replies: the status goes stale
-        run(15_000)
-        XCTAssertEqual(writes(s), [], "no status under 7 s old: not fresh")
+        let (c, s) = try simulate(holding: 3)
+        XCTAssertEqual(writes(s), [], "Sport already: nothing")
+        let ecoEstimate = try eco(c)
+        s.scooter.silent = true // no status replies: the status goes stale; the pushes (the drive mode) go on
+        run(7_500)
+        c.setSimulatedDriveMode(2)
+        run(1_500)
+        XCTAssertEqual(c.phase, .ready, "the link is still up")
+        XCTAssertEqual(writes(s), [], "Eco, but no status under 7 s old: not fresh, nothing")
+        XCTAssertEqual(hub.log, [])
         s.scooter.silent = false
-        run(10_000)
-        // The silence may have ended the link: a reopened simulation is a fresh scene, written to there.
-        let now = try scene(try XCTUnwrap(model.connection))
-        XCTAssertEqual(hub.log, [3], "fresh again: one try")
-        XCTAssertEqual(writes(now), [3])
+        run(4_000)
+        XCTAssertEqual(writes(s), [ecoEstimate], "a fresh status again: one write")
     }
 
     func testAnotherModelIsNeverWritten() throws {
