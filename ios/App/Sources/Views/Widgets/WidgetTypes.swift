@@ -146,6 +146,7 @@ struct SettingTile: View {
     @ObservedObject var alerts: ChargeAlertHub
     let tap: () -> Void
     @EnvironmentObject private var model: AppModel
+    @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
     /// Each tile's last drawn value by id, for the tests (as LimitedModelBanner.appearances).
     nonisolated(unsafe) static var drawn: [String: String] = [:]
     static func note(_ id: String, _ value: String) { drawn[id] = value }
@@ -178,14 +179,22 @@ struct SettingTile: View {
         if let own = ownLook() { return own }
         let row: ControlPanel.Row? = CleanHomeQuickLogic.row(connection, entry.featureKey)
         let live = connection.controls.live && row != nil && row?.lastKnown == false
-        // No current value (a short status frame left it out): no state at all, never Off (QuickAccessGrid: value null).
-        // Otherwise the full option name (DisplayUnits.featureValueText, "6 hours"), not the phone row's short form.
-        let full: String? = row.flatMap { r in r.options.first { $0.value == r.current }?.label } ?? row?.currentText
-        let value: String = row?.pending == true ? TextCatalog.string("dashboard_model_tile_updating")
-            : row?.current == nil ? L.noReading : (full ?? L.noReading)
+        let value = SettingTile.valueText(row, units: units)
         let toggle = row?.kind == .toggle
         let on = toggle && row?.current != nil && row?.current == row?.onValue
         return Look(value: value, live: live, toggle: toggle, on: on, available: live && row?.pending == false)
+    }
+
+    /// A control tile's value: Updating while a change waits; no current value (a short status frame left it out) is
+    /// no state at all, never Off (QuickAccessGrid: value null); otherwise the full option name (DisplayUnits.
+    /// featureValueText, "6 hours"), not the phone row's short form, a speed in the rider's units (Row.shown: a UT5 MAX
+    /// speed cap reads mph with miles set, as Android's tile; #924 r1 F04).
+    static func valueText(_ row: ControlPanel.Row?, units: String) -> String {
+        guard let row else { return L.noReading }
+        if row.pending { return TextCatalog.string("dashboard_model_tile_updating") }
+        guard let current = row.current else { return L.noReading }
+        let shown = row.shown(units: units)
+        return shown.options.first { $0.value == current }?.label ?? shown.currentText ?? L.noReading
     }
 
     /// The tiles that aren't control rows (QuickAccessGrid): Lock from the lock bar (Locked or Unlocked, a dash when

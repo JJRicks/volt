@@ -649,11 +649,17 @@ public final class ControlPanel {
     /// (#894 r1 F03).
     private func experimentalRow(_ f: ScooterCommands.Feature, _ s: Session, _ inputs: Inputs) -> Row {
         let decision = inputs.decision(f.key)
-        let current = decision.support == .knownEncoding ? decision.current : nil
+        // The same last-known cache as an ordinary row: a short accepted status that leaves the field out keeps the last
+        // value read, greyed, rather than dropping to the dash (#924 r1 F02).
+        let reported = decision.support == .knownEncoding ? decision.current : nil
+        if let reported { lastKnown[f.key] = reported }
+        let remembered = reported == nil && decision.support == .knownEncoding && decision.variant?.readable == true ? lastKnown[f.key] : nil
+        let current = reported ?? remembered
         var row = Row(key: f.key, label: f.label, about: f.description, kind: .experimental, unit: decision.variant?.unit ?? f.unit,
                       options: [], current: current,
                       currentText: current.map { ControlRowWords.value(f.key, $0, label: ControlPanel.optionText(decision, $0)) },
                       enabled: false, pendingValue: nil, note: nil)
+        row.lastKnown = remembered != nil
         row.name = ControlRowWords.name(f.key, label: f.label)
         return row
     }

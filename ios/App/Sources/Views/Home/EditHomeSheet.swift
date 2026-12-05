@@ -128,6 +128,14 @@ struct QuickActionPicker: View {
         return out
     }
 
+    /// Whether a choice is said as flipped in place ("toggle"): a direct on/off control, never one this model offers only
+    /// as an Experimental try (K100 cruise opens its try; #924 r1 F01).
+    static func flips(_ entry: QuickAccessActions.Entry, _ d: DeviceDescriptor?) -> Bool {
+        guard entry.directToggle else { return false }
+        guard let key = entry.featureKey, let d else { return true }
+        return !ControlPanel.experimentalKeys(d).contains(key)
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
@@ -157,7 +165,7 @@ struct QuickActionPicker: View {
                             .opacity(used.contains(entry.id) ? 0.4 : 1)
                             .modifier(QuickPickSpoken(words: own ? nil : Self.spoken(EditHomeSheet.fullName(entry), group: group.0,
                                                                                     selected: used.contains(entry.id) || entry.id == current,
-                                                                                    toggle: entry.directToggle)))
+                                                                                    toggle: QuickActionPicker.flips(entry, model.homeDescriptor))))
                             // The Widgets sentence already ends "selected".
                             .accessibilityAddTraits(own && entry.id == current ? .isSelected : [])
                             .accessibilityIdentifier("quick-pick:" + entry.id)
