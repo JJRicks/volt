@@ -21,7 +21,7 @@ final class RecorderCardTests: XCTestCase {
         let tiny = RecorderCardLook.shape(width: 90, height: 120, textScale: 1, titleFits: true)
         XCTAssertTrue(tiny.stacked, "under 96: the arrow under the lead")
         XCTAssertTrue(tiny.iconOnly)
-        XCTAssertTrue(RecorderCardLook.shape(width: 404, height: 250, textScale: 2, titleFits: true).narrow, "twice the text: 340 pt of lead needed")
+        XCTAssertTrue(RecorderCardLook.shape(width: 380, height: 250, textScale: 2, titleFits: true).narrow, "twice the text: 332 pt of lead, 340 needed")
         let short = RecorderCardLook.shape(width: 343, height: 90, textScale: 1, titleFits: true)
         XCTAssertTrue(short.compact)
         XCTAssertEqual(short.disc, 28)
