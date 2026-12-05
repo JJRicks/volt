@@ -129,27 +129,24 @@ struct RecorderWidget: View {
         }
     }
 
+    /// The disc and its words as one control: a tap starts, stops or connects; a long press says what VoiceOver says
+    /// (RecordLead's tooltip; none while it's off). A tap and a long press on one view (WidgetTooltipControl): a Button
+    /// took the long press for itself, so the tooltip never showed.
     private func lead(_ shape: RecorderCardLook.Shape, _ on: Bool) -> some View {
-        Button(action: actions.record) {
-            Group {
-                if shape.iconOnly {
-                    disc(shape).frame(maxWidth: .infinity)
-                } else if shape.narrow {
-                    VStack(alignment: .leading, spacing: 8) { disc(shape); words(shape) }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                } else {
-                    HStack(spacing: 12) { disc(shape); words(shape) }.frame(maxWidth: .infinity, alignment: .leading)
-                }
+        Group {
+            if shape.iconOnly {
+                disc(shape).frame(maxWidth: .infinity)
+            } else if shape.narrow {
+                VStack(alignment: .leading, spacing: 8) { disc(shape); words(shape) }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                HStack(spacing: 12) { disc(shape); words(shape) }.frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.vertical, shape.compact ? 0 : 4).padding(.trailing, 4)
-            .frame(minHeight: shape.compact ? 48 : 56)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .disabled(!on)
-        .accessibilityLabel(spoken)
+        .padding(.vertical, shape.compact ? 0 : 4).padding(.trailing, 4)
+        .frame(minHeight: shape.compact ? 48 : 56)
+        .widgetTooltipControl(spoken, tooltip: on ? spoken : nil, enabled: on, action: actions.record)
         .accessibilityIdentifier("widget-recorder")
-        .widgetTooltip(spoken)
     }
 
     /// The red disc (raised and dim while it can't record) with the record or stop mark.

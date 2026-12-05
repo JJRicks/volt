@@ -27,6 +27,12 @@ struct WidgetCard: View {
 
     static func frameless(_ type: String) -> Bool { ["tiles", "shortcuts", "lockbar"].contains(type) }
 
+    /// Reported health's tooltip on its title and value (DashboardScreen: dashboard_controller_reported). Android sets it
+    /// on the chart too, but its ChartView never shows it on touch, so the iPhone's chart has none (#921 r1 F02).
+    static func healthTooltip(_ type: String) -> String? {
+        type == "health" ? TextCatalog.string("dashboard_controller_reported") : nil
+    }
+
     var body: some View {
         if WidgetCard.frameless(widget.type) {
             content
@@ -118,10 +124,14 @@ struct WidgetCard: View {
     private var heading: some View {
         HStack(spacing: 8) {
             if widget.type == "note" { VoltLineIcon(key: "note", size: 15, fallback: "note.text").foregroundStyle(VoltPalette.muted) }
+            // Reported health: the title says "Reported health"; the controller caveat stays on long press, also where a
+            // narrow card shows the type's icon for the title (#921 r1 F01).
             WidgetCardTitle(text: DashboardConfig.displayTitle(widget),
-                            icon: ["note", "metric"].contains(widget.type) ? nil : WidgetsPaletteSheet.icon(widget.type))
+                            icon: ["note", "metric"].contains(widget.type) ? nil : WidgetsPaletteSheet.icon(widget.type),
+                            tooltip: WidgetCard.healthTooltip(widget.type))
                 .foregroundStyle(VoltPalette.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .widgetTooltip(optional: WidgetCard.healthTooltip(widget.type))
             if widget.type == "metric" {
                 // headingIcon: the widget's colour while the reading is live, dim otherwise.
                 let live = WidgetReadings(connection: connection, state: state).value(widget.metric).live
@@ -198,9 +208,9 @@ struct WidgetCard: View {
         case "ride": RecorderWidget(actions: actions, live: state.live, busy: state.busy, size: size)
         case "note": NoteWidget(widget: widget)
         case "metric": MetricWidget(value: readings.value(widget.metric), label: readings.label(widget.metric), rungs: readings.rungs(widget.metric),
-                                    spoken: readings.spoken(widget.metric))
+                                    spoken: readings.spoken(widget.metric), tooltip: readings.tooltip(widget.metric))
         case "gauge": GaugeWidget(widget: widget, value: readings.value(widget.metric), label: readings.label(widget.metric), rungs: readings.rungs(widget.metric),
-                                  spoken: readings.spoken(widget.metric))
+                                  spoken: readings.spoken(widget.metric), tooltip: readings.tooltip(widget.metric))
         case "readings": InfoTilesWidget(readings: readings, keys: widget.keys, budget: viewport)
         case "trip": TripWidget(readings: readings, budget: viewport)
         case "scooter": ScooterWidget(readings: readings, keys: widget.keys, descriptor: actions.descriptor)
@@ -562,13 +572,19 @@ struct WidgetCardTitle: View {
     let text: String
     /// The type's icon, or nil where the heading has its own.
     let icon: String?
+    /// The title's own tooltip (Reported health's controller caveat), which the icon shows in place of the title's words.
+    var tooltip: String? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
+
+    /// What a long press on the title's icon shows: the title's own tooltip where it has one, else the title (#921 r1 F01).
+    static func iconTooltip(_ text: String, tooltip: String?) -> String { tooltip ?? text }
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
             WordWrapText(text: text, lines: 2, measuresLines: false)
             if let icon {
-                WidgetGlyph(key: icon, size: 15 * WidgetsGrid.textScale(typeSize)).widgetTooltip(text)
+                WidgetGlyph(key: icon, size: 15 * WidgetsGrid.textScale(typeSize))
+                    .widgetTooltip(WidgetCardTitle.iconTooltip(text, tooltip: tooltip))
             } else {
                 // One line ending in "…": never a line broken inside a word ("Weekl / y ch…").
                 Text(text).lineLimit(1)

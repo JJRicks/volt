@@ -25,13 +25,21 @@ struct CleanHomeQuick: View {
         let ids = model.homeQuickIDs()
         let items: [CleanQuickItem] = ids.compactMap { id in HomeQuickActions.entry(id).map { item(id, $0) } }
         CleanQuickActions(items: items, tap: perform, edit: { router.homeEdit = .slots })
-            .confirmationDialog(asking?.caution ?? "", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
-                                titleVisibility: .visible, presenting: asking) { ask in
-                Button(L.continueWord) { CleanHomeQuickLogic.send(ask.key, ask.value, connection: connection, say: rides.notify) }
-                Button(L.cancel, role: .cancel) {}
-            }
+            // The official app's caution (MainActivity.confirmChange): the same titled alert the Controls page and the charge
+            // bar show, the control's name over the caution, Cancel and Continue; the change goes only after Continue.
+            .controlCaution($asking, connection: connection) { _, request in CleanHomeQuickLogic.tell(request, say: rides.notify) }
             .onReceive(model.chargeAlerts.objectWillChange) { _ in DispatchQueue.main.async { alertsSeen &+= 1 } }
             .sheet(isPresented: $choosingRange) { RangeSourceSheetView() }
+            #if DEBUG
+            .onAppear {
+                guard RenderSetup.current?.screen == "home-quick-caution" else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                    let label = CleanHomeQuickLogic.row(connection, "traction_control")?.label ?? "traction_control"
+                    asking = CleanHomeQuickLogic.Ask(key: "traction_control", label: label, value: 0,
+                                                     caution: ControlsText.cautionTractionControl(ControlsText.cautionAsks))
+                }
+            }
+            #endif
     }
 
     private func row(_ key: String?) -> ControlPanel.Row? { CleanHomeQuickLogic.row(connection, key) }
@@ -51,7 +59,7 @@ struct CleanHomeQuick: View {
            alerts: model.chargeAlerts, rangeSource: {
             // No saved scooter: Android's "Choose a scooter first", as the Battery row says it.
             if model.activeScooter == nil { rides.notify(L.alertChooseScooter) } else { choosingRange = true }
-        })
+        }, descriptor: model.homeDescriptor)
     }
 }
 
@@ -173,8 +181,8 @@ enum CleanHomeQuickLogic {
         ControlsPages.specs.first { $0.includes(key) }?.page
     }
 
-    /// A change waiting for its confirmation (the official app's caution).
-    struct Ask: Identifiable, Equatable { let key: String; let value: Int; let caution: String; var id: String { "\(key)=\(value)" } }
+    /// A change waiting for its confirmation (the official app's caution), titled with the control's name as Controls' is.
+    typealias Ask = ControlAsk
 
     /// - Parameter caution: the official app's confirmation for a change (ScooterConnection.caution; tests pass their own).
     /// The page a shortcut opens: its own while the iPhone has it, else the nearest page above it that it has (Long
@@ -188,17 +196,23 @@ enum CleanHomeQuickLogic {
     @discardableResult
     static func send(_ key: String, _ value: Int, connection: ScooterConnection, say: (String) -> Void) -> ChangeRequest {
         let request = connection.change(key, to: value)
+        tell(request, say: say)
+        return request
+    }
+
+    /// A refused change says why (Android's toast), through the ride messages' line; a sent one says nothing.
+    static func tell(_ request: ChangeRequest, say: (String) -> Void) {
         switch request {
         case .refused(_, let words), .invalid(let words): say(words)
         case .sent, .alreadySet: break
         }
-        return request
     }
 
     /// - Parameter alerts: the battery alerts, whose sheet the Alerts action opens (MainActivity.chargeAlertsShortcut).
     static func perform(_ id: String, connection: ScooterConnection, rides: RideController, open: (String) -> Void,
                         ask: (Ask) -> Void = { _ in }, caution: ((String, Int) -> String?)? = nil,
-                        askNotifications: @escaping () -> Void = {}, alerts: ChargeAlertHub? = nil, rangeSource: (() -> Void)? = nil) {
+                        askNotifications: @escaping () -> Void = {}, alerts: ChargeAlertHub? = nil, rangeSource: (() -> Void)? = nil,
+                        descriptor: DeviceDescriptor? = nil) {
         // Battery alerts: the sheet over Home, or why not in Android's words (no scooter, a model with its own limit).
         if id == QuickAccessActions.chargeAlertsId, let alerts {
             if let why = alerts.showSheet() { rides.notify(why) }
@@ -223,7 +237,11 @@ enum CleanHomeQuickLogic {
         if entry.featureKey == "range_algorithm", let rangeSource { rangeSource(); return }
         if let feature = entry.feature {
             let r = row(connection, feature.key)
-            if let page = HubRoutes.forFeature(feature, lab: r?.kind == .experimental) {
+            // Before a connection has published its rows, the saved scooter's model decides whether this is an
+            // Experimental try (Android's quickAction judges ble.decision on the profile's descriptor offline too).
+            let lab = r.map { $0.kind == .experimental }
+                ?? descriptor.map { ControlPanel.experimentalKeys($0).contains(feature.key) } ?? false
+            if let page = HubRoutes.forFeature(feature, lab: lab) {
                 // A Lab try opens with its sheet (HubNav.Args.inspect).
                 if page == HubPages.serviceExperimental { MainActor.assumeIsolated { SearchLanding.shared.askInspect(feature.key) } }
                 open(page); return
@@ -244,7 +262,7 @@ enum CleanHomeQuickLogic {
                 // The official app's confirmation before some changes, as the Controls page asks it (ControlsView.pick;
                 // Android's confirmChange): the change goes only after Continue.
                 let words: String? = caution.map { $0(r.key, target) } ?? connection.caution(r.key, target)
-                if let words { ask(CleanHomeQuickLogic.Ask(key: r.key, value: target, caution: words)); return }
+                if let words { ask(CleanHomeQuickLogic.Ask(key: r.key, label: r.label, value: target, caution: words)); return }
                 send(r.key, target, connection: connection, say: rides.notify)
                 return
             }

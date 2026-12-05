@@ -356,7 +356,7 @@ struct DashboardContent: View {
                                         askNotifications: { model.notices.askFromTap() }, alerts: model.chargeAlerts, rangeSource: {
                 // No saved scooter: Android's "Choose a scooter first", as Clean and the Battery row say it.
                 if model.activeScooter == nil { rides.notify(L.alertChooseScooter) } else { choosingRange = true }
-            })
+            }, descriptor: model.homeDescriptor)
         }
         a.record = {
             if !rides.recording && !state.live && state.canConnect { retry(); return }

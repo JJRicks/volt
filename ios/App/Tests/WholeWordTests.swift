@@ -34,7 +34,7 @@ final class WholeWordTests: XCTestCase {
     private func spin(_ s: Double) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
 
     /// The view at this width and text size, light, at 2x.
-    private func render<V: View>(_ view: V, width: CGFloat, size: DynamicTypeSize, page: Bool = false) -> UIImage {
+    private func render<V: View>(_ view: V, width: CGFloat, size: DynamicTypeSize, page: Bool = false, height: CGFloat? = nil) -> UIImage {
         VoltTextScale.contentSize = UIContentSizeCategory(size)
         defer { VoltTextScale.contentSize = .large }
         let content = Group {
@@ -48,7 +48,7 @@ final class WholeWordTests: XCTestCase {
         let host = UIHostingController(rootView: content)
         host.overrideUserInterfaceStyle = .light
         // A page at default text fits in 1000 pt; a shorter render keeps its text large enough for Vision to read.
-        let bounds = CGRect(x: 0, y: 0, width: width, height: page ? (size.isAccessibilitySize ? 2600 : 1000) : 1400)
+        let bounds = CGRect(x: 0, y: 0, width: width, height: height ?? (page ? (size.isAccessibilitySize ? 2600 : 1000) : 1400))
         let window = UIWindow(frame: bounds)
         window.overrideUserInterfaceStyle = .light
         window.rootViewController = host
@@ -176,14 +176,29 @@ final class WholeWordTests: XCTestCase {
     func testRecordTileRecording() {
         for width in widths { for (tag, size) in sizes {
             let half = (width - 2 * VoltMetrics.pageSide - 10) / 2
+            // A name is drawn, not the glyph alone: the tile stands taller than the same tile with no name (80 pt at least
+            // either way; deterministic, where Vision on an iPhone 16e simulator reads nothing of a lone "Rec." on a
+            // 2600 pt page though it is drawn).
+            let named = tileHeight(RecordTile(look: .recording, storage: true, ready: true, tap: {}), width: half, size: size)
+            let bare = tileHeight(RideTile(glyph: "record", glyphColor: .primary, fill: .clear) { Color.clear.frame(width: 0, height: 0) },
+                                  width: half, size: size)
+            XCTAssertGreaterThan(named, bare + 1, "Record tile recording \(width) \(tag): a name, not the glyph alone")
+            // No word broken: read in the tile's own short frame, where even a lone "Rec." is large enough to read.
             let tile = RecordTile(look: .recording, storage: true, ready: true, tap: {}).frame(width: half, alignment: .leading)
-            let image = render(tile.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, VoltMetrics.pageSide), width: width, size: size, page: true)
+            let image = render(tile.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, VoltMetrics.pageSide), width: width,
+                               size: size, page: true, height: 400)
             save(image, "record-tile-recording-\(Int(width))-\(tag)")
             // "Rec." is a rung of its own, not a piece of "Recording".
             assertWhole(image, [L.rideRecordingState, RidingShownFormat.recordingRungs()[1]], whole: false, "Record tile recording \(width) \(tag)")
-            let read = words(image)
-            XCTAssertTrue(read.contains("recording") || read.contains("rec"), "Record tile recording \(width) \(tag): a name, not the icon alone, read \(read)")
         } }
+    }
+
+    /// A tile's height at this width and text size, as its row lays it out.
+    private func tileHeight<V: View>(_ view: V, width: CGFloat, size: DynamicTypeSize) -> CGFloat {
+        VoltTextScale.contentSize = UIContentSizeCategory(size)
+        defer { VoltTextScale.contentSize = .large }
+        let host = UIHostingController(rootView: view.environment(\.dynamicTypeSize, size).fixedSize(horizontal: false, vertical: true))
+        return host.sizeThatFits(in: CGSize(width: width, height: 2000)).height
     }
 
     func testAboutRows() {
@@ -286,5 +301,40 @@ final class WholeWordTests: XCTestCase {
         XCTAssertEqual(WholeWordText.smaller(than: .large), [])
         XCTAssertEqual(WholeWordText.smaller(than: .accessibility5), [.accessibility4, .accessibility3, .accessibility2, .accessibility1, .xxxLarge])
         XCTAssertEqual(WholeWordText.smaller(than: .accessibility1), [.xxxLarge])
+    }
+
+    /// #sheets G01: Connection details' "Last connected" (a row's label beside its date) and Add widget's "Lock &
+    /// connection" never break a word ("connect-ed", "connecti-on" at AX5 on a 393 pt phone); at default text each
+    /// stays on one line.
+    func testConnectionDetailsRows() {
+        for width in widths + [393] { for (tag, size) in sizes {
+            let rows = VStack(spacing: 0) {
+                ConnectionDetailRow(label: TextCatalog.string("main_connection_state"),
+                                    shown: Text(TextCatalog.string("main_connection_simulated")).font(VoltType.body.weight(.semibold).font))
+                ConnectionDetailRow(label: TextCatalog.string("main_connection_last_connected"),
+                                    shown: Text("Dec 5, 2026 \u{00B7} 04:34").font(VoltType.body.weight(.semibold).font))
+            }
+            let image = render(rows, width: width, size: size)
+            save(image, "connection-details-\(Int(width))-\(tag)")
+            assertWhole(image, [TextCatalog.string("main_connection_last_connected"), TextCatalog.string("main_connection_simulated")],
+                        "Connection details \(width) \(tag)")
+            if size == .large { assertOneLine(image, [TextCatalog.string("main_connection_last_connected")], "Connection details \(width)") }
+        } }
+    }
+
+    func testAddWidgetNames() throws {
+        let scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:02", advertisedPid: "")
+        model.store.put(scooter)
+        model.showIdle(scooter.id)
+        let editor = model.widgetsEditor(for: try XCTUnwrap(model.connection))
+        // The list's first rows, all in sight in the render (the long ones are lower down); "Single reading" is here so
+        // its "reading" counts as a word of its own, not a piece of "Readings".
+        let names = ["lock", "scooter", "battery", "metric", "readings"].map(DashboardConfig.typeName)
+        for width in widths + [393] { for (tag, size) in sizes {
+            let image = render(WidgetsPaletteSheet(editor: editor, pick: { _ in }), width: width, size: size, page: true)
+            save(image, "add-widget-\(Int(width))-\(tag)")
+            assertWhole(image, names, "Add widget \(width) \(tag)")
+            if size == .large { assertOneLine(image, names, "Add widget \(width)") }
+        } }
     }
 }

@@ -80,9 +80,15 @@ struct WidgetChartWidget: View {
             if widget.type == "health" { WidgetHealthTop(readings: readings, context: context) }
             DataChartCanvas(series: series, color: ink, empty: empty, loading: loading, height: height, name: rungs.first)
                 .frame(height: height)
+                // No tooltip on the chart itself (Reported health's caveat is on its title and value): Android's ChartView
+                // shows none on touch, and a long press would end a held scrub (#921 r1 F02).
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { WidgetChartWidget.laidOut[widget.id] = $0 }
             if widget.type != "health" {
                 WidgetLabel(rungs: rungs, glyph: WidgetReadings.glyph(key), glyphText: WidgetChart.windowName(widget.windowMs))
+                    // The caption's full first rung ("Battery power · 30 minutes"), as setLabels' tooltip; its short form
+                    // keeps the reading's name (#921 r1 F03).
+                    .widgetTooltip(optional: rungs.first,
+                                   short: WidgetChartWidget.tooltipShort(widget, key: key, simulating: context.readings.simulating))
             }
         }
     }
@@ -164,6 +170,18 @@ struct WidgetChartWidget: View {
         return WidgetChartWidget.distinct([metricLabel + " · " + window, normal, compact])
     }
 
+    /// The chart tooltip's short form, for where a word of the full caption can't fit the popover (WidgetTooltip.rung):
+    /// the reading's compact name with the window ("Batt. power · 30 minutes"; the simulation's "Sample · 30 minutes"
+    /// after it), never the window alone, which the caption's last rung is under a title that names the reading and in the
+    /// simulation (#921 r1 F03).
+    static func tooltipShort(_ widget: DashboardConfig.Widget, key: String, simulating: Bool) -> String {
+        let window = WidgetChart.windowName(widget.windowMs)
+        let reportedRange = key == "remaining_range_km"
+        let name = reportedRange ? TextCatalog.string("dashboard_scooter_range_compact")
+            : ScooterReadingLabels.compact(key, fallback: VoltDashboard.cardLabel(key))
+        return name + " · " + (simulating ? TextCatalog.string("dashboard_sample_window", window) : window)
+    }
+
     /// DashboardScreen.englishLabel: the English of the reading's card name, which a saved title is compared with.
     static func englishLabel(_ key: String) -> String {
         if key == "remaining_range_km" { return TextCatalog.render("dashboard_estimated_range", language: "en") }
@@ -196,12 +214,13 @@ struct WidgetHealthTop: View {
         Group {
             if stack {
                 VStack(alignment: .leading, spacing: 2) {
-                    WidgetValueText(value: value, size: 34, minimum: 14)
+                    WidgetValueText(value: value, size: 34, minimum: 14).widgetTooltip(optional: WidgetCard.healthTooltip("health"))
                     if !detail.isEmpty { detailText(detail, .leading) }
                 }
             } else {
                 HStack(alignment: .bottom, spacing: 8) {
-                    WidgetValueText(value: value, size: 34, minimum: 14).frame(maxWidth: .infinity, alignment: .leading)
+                    WidgetValueText(value: value, size: 34, minimum: 14).widgetTooltip(optional: WidgetCard.healthTooltip("health"))
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     if !detail.isEmpty {
                         detailText(detail, .trailing).frame(maxWidth: max(48, width * 0.5), alignment: .trailing).padding(.bottom, 4)
                     }

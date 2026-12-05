@@ -116,18 +116,24 @@ final class WidgetAgeFooterRenderTests: XCTestCase {
     /// hours old against a header three hours old keeps its footer at every hour around midnight, when one or both
     /// times gain their date ("04 DEC · 11:57 PM" against "1:57 AM"); only the same shown time hides it.
     func testTheFooterHoldsAcrossMidnight() {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = .current
-        let midnight = calendar.startOfDay(for: Date())
-        let list = DashboardConfig.Widget(id: "r", type: "readings")
-        list.keys = ["temperature_c"]
-        for hours in [-3.0, -0.5, 0, 0.5, 1, 2, 3, 4.95, 5, 5.5, 6] {
-            let now = midnight.addingTimeInterval(hours * 3_600)
-            let reading = HistoryReading(key: "temperature_c", label: "temperature_c", group: "Battery", value: "18.0 °C", unit: "°C",
-                                         number: 18, capturedWallMs: Int64(now.timeIntervalSince1970 * 1000) - 5 * 3_600_000, live: false)
-            let footer = WidgetAgeFooter.text(list, reading: { $0 == "temperature_c" ? reading : nil },
-                                              headerSeen: now.addingTimeInterval(-3 * 3_600), now: now)
-            XCTAssertEqual(footer?.shown, TextCatalog.string("dashboard_age_hours", "5"), "\(hours) h from midnight")
+        // A pinned zone and both clock styles (#905 r1 P3): the GitHub runner's UTC on a 12-hour clock, and a western zone
+        // on a 24-hour clock, so the hours around midnight are the same whatever the runner's own settings.
+        for (zoneName, use24Hour) in [("UTC", false), ("UTC", true), ("America/Denver", false), ("America/Denver", true)] {
+            let zone = TimeZone(identifier: zoneName)!
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = zone
+            let midnight = calendar.startOfDay(for: Date())
+            let list = DashboardConfig.Widget(id: "r", type: "readings")
+            list.keys = ["temperature_c"]
+            for hours in [-3.0, -0.5, 0, 0.5, 1, 2, 3, 4.95, 5, 5.5, 6] {
+                let now = midnight.addingTimeInterval(hours * 3_600)
+                let reading = HistoryReading(key: "temperature_c", label: "temperature_c", group: "Battery", value: "18.0 °C", unit: "°C",
+                                             number: 18, capturedWallMs: Int64(now.timeIntervalSince1970 * 1000) - 5 * 3_600_000, live: false)
+                let footer = WidgetAgeFooter.text(list, reading: { $0 == "temperature_c" ? reading : nil },
+                                                  headerSeen: now.addingTimeInterval(-3 * 3_600), now: now, zone: zone, use24Hour: use24Hour)
+                XCTAssertEqual(footer?.shown, TextCatalog.string("dashboard_age_hours", "5"),
+                               "\(hours) h from midnight, \(zoneName), \(use24Hour ? "24" : "12")-hour")
+            }
         }
     }
 
@@ -147,12 +153,44 @@ final class WidgetAgeFooterRenderTests: XCTestCase {
         }
     }
 
+    /// Item 8: a card too narrow for its age keeps the clock alone (Tile's footer through ui.statusRungs). The footer line
+    /// at narrowing widths, and a narrow Readings card, in English and German at the default and the largest text size.
+    @MainActor
+    func testNarrowFooterRenders() throws {
+        guard let dir = ProcessInfo.processInfo.environment["RENDER_DIR"] else { throw XCTSkip("RENDER_DIR not set") }
+        let c = try idleScooter()
+        let list = WidgetAgeFooterRenderTests.widgets().list
+        for language in ["en", "de"] {
+            let shown = TextCatalog.render("dashboard_age_minutes", language: language, args: [.text("45")])
+            let spoken = TextCatalog.render("dashboard_last_seen", language: language, args: [.text("9:41")])
+            for (tag, type) in [("default", DynamicTypeSize.large), ("ax5", DynamicTypeSize.accessibility5)] {
+                for width in [16, 24, 32, 40, 56, 80, 120] as [CGFloat] {
+                    let line = WidgetAgeFooterLine(shown: shown, spoken: spoken)
+                        .frame(width: width).frame(width: 140, height: 90, alignment: .topLeading)
+                        .environment(\.dynamicTypeSize, type)
+                    try XCTUnwrap(draw(line, size: CGSize(width: 140, height: 90), scheme: .dark).pngData()).write(to: URL(fileURLWithPath: dir)
+                        .appendingPathComponent("age-footer-line-\(Int(width))-\(language)-\(tag).png"))
+                }
+                let card = WidgetCard(widget: list, state: DashboardState(c), connection: c, actions: WidgetActions(), size: CGSize(width: 80, height: 182))
+                    .frame(width: 80, height: 182).environment(\.dynamicTypeSize, type).environmentObject(model)
+                try XCTUnwrap(draw(card, size: CGSize(width: 80, height: 182), scheme: .dark).pngData()).write(to: URL(fileURLWithPath: dir)
+                    .appendingPathComponent("age-footer-narrow-card-\(language)-\(tag).png"))
+            }
+        }
+    }
+
     @MainActor
     private func render(_ widget: DashboardConfig.Widget, _ c: ScooterConnection, size: CGSize, scheme: ColorScheme) -> UIImage {
         let card = WidgetCard(widget: widget, state: DashboardState(c), connection: c, actions: WidgetActions(), size: size)
             .frame(width: size.width, height: size.height)
-            .background(scheme == .dark ? Color(white: 0.07) : Color(white: 0.95))
             .environmentObject(model)
+        return draw(card, size: size, scheme: scheme)
+    }
+
+    @MainActor
+    private func draw<V: View>(_ view: V, size: CGSize, scheme: ColorScheme) -> UIImage {
+        let card = view
+            .background(scheme == .dark ? Color(white: 0.07) : Color(white: 0.95))
         let host = UIHostingController(rootView: card)
         host.safeAreaRegions = []
         host.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light

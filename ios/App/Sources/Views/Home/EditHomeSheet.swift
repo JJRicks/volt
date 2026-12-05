@@ -108,7 +108,9 @@ struct QuickActionPicker: View {
         let own = self.own ? HomeQuickActions.ownEntries(chargeAlertsOffered: d.map { ChargeAlertPolicy.offered($0) } ?? false) : []
         if !own.isEmpty { out.append((TextCatalog.string("hub_subject_ride"), own)) }
         for entry in QuickAccessActions.catalog() where !(own.contains { $0.id == entry.id }) {
-            if let key = entry.featureKey, let d, !HomeQuickActions.offered(d, key) { continue }
+            // A control the model offers only as an Experimental try (K100 cruise) stays: its shortcut opens the try,
+            // as Android's picker keeps every catalogue control (#887 r1 F02).
+            if let key = entry.featureKey, let d, !HomeQuickActions.offered(d, key), lab?.contains(key) != true { continue }
             // A control the iPhone never offers as a try (ControlPanel.triedOnAndroidOnly) has no tile either.
             if let key = entry.featureKey, let d, ControlPanel.triedOnAndroidOnly(key, d) { continue }
             // A shortcut to a page the iPhone doesn't have yet (Search, Experimental controls, Data storage) isn't offered.

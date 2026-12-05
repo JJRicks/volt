@@ -10,6 +10,37 @@ import VoltKit
 
 // MARK: header
 
+/// Widgets Home's header while editing (DashboardScreen's toolbar.onMeasure): under 520 pt times the text size it stacks,
+/// the name (and its pencil) over Undo, Redo and Done, so neither squeezes the name. Android scales the 520 dp by Volt's
+/// text size; the iPhone by Volt's times Dynamic Type (WidgetsGrid.textScale), as Android's sp sizes grow with both.
+enum WidgetsHeaderLayout {
+    static func stacked(editing: Bool, width: CGFloat, textScale: CGFloat) -> Bool {
+        editing && width > 0 && width < 520 * textScale
+    }
+}
+
+/// The rename pencil after the scooter's name while editing (DashboardScreen's renameControl: roundAction("pencil", 24 dp
+/// disc, 12 dp glyph) in a 48 dp target; the disc is the surface in dark, the raised grey in light).
+struct WidgetsRenamePencil: View {
+    let action: () -> Void
+
+    /// renameControl's visibility: editing, with a saved scooter, outside the simulation.
+    static func shown(editing: Bool, saved: Bool, simulating: Bool) -> Bool { editing && saved && !simulating }
+
+    static let disc = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: VoltPalette.surfaceHex.dark) : UIColor(hex: 0xECECE8) })
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "pencil").font(.system(size: 12, weight: .semibold)).foregroundStyle(VoltPalette.text)
+                .frame(width: 24, height: 24).background(Circle().fill(WidgetsRenamePencil.disc))
+                .frame(width: 48, height: 48).contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(TextCatalog.string("dashboard_rename_scooter"))
+        .accessibilityIdentifier("widgets-rename")
+    }
+}
+
 /// The header's edit controls: the round pencil while viewing; Undo, Redo and Done while editing (RIDE steps aside).
 struct WidgetsHeaderActions: View {
     @ObservedObject var editor: WidgetsEditor
@@ -20,9 +51,11 @@ struct WidgetsHeaderActions: View {
         HStack(spacing: 8) {
             if editor.editing {
                 HStack(spacing: 0) {
-                    historyButton("arrow.uturn.backward", TextCatalog.string("dashboard_undo_edit"), enabled: editor.canUndo) { editor.step(forward: false) }
+                    historyButton("arrow.uturn.backward", TextCatalog.string("dashboard_undo_edit"), tooltip: TextCatalog.string("dashboard_undo"), enabled: editor.canUndo) { editor.step(forward: false) }
+                        .accessibilityIdentifier("widgets-undo")
                     Rectangle().fill(VoltPalette.outline).frame(width: 1, height: 20)
-                    historyButton("arrow.uturn.forward", TextCatalog.string("dashboard_redo_edit"), enabled: editor.canRedo) { editor.step(forward: true) }
+                    historyButton("arrow.uturn.forward", TextCatalog.string("dashboard_redo_edit"), tooltip: TextCatalog.string("dashboard_redo"), enabled: editor.canRedo) { editor.step(forward: true) }
+                        .accessibilityIdentifier("widgets-redo")
                 }
                 .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(VoltPalette.surface))
                 .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(VoltPalette.outline, lineWidth: 1))
@@ -48,15 +81,13 @@ struct WidgetsHeaderActions: View {
         }
     }
 
-    private func historyButton(_ symbol: String, _ label: String, enabled: Bool, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 17, weight: .medium)).foregroundStyle(VoltPalette.text)
-                .frame(width: 48, height: 48).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.3)
-        .accessibilityLabel(label)
+    /// historyAction: a long press says "Undo" or "Redo" (its tooltip); off, neither a tap nor a long press does anything.
+    private func historyButton(_ symbol: String, _ label: String, tooltip: String, enabled: Bool,
+                               _ action: @escaping () -> Void) -> some View {
+        Image(systemName: symbol).font(.system(size: 17, weight: .medium)).foregroundStyle(VoltPalette.text)
+            .frame(width: 48, height: 48)
+            .opacity(enabled ? 1 : 0.3)
+            .widgetTooltipControl(label, tooltip: enabled ? tooltip : nil, enabled: enabled, action: action)
     }
 }
 
@@ -74,10 +105,15 @@ struct WidgetsEditTools: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            tool("plus", TextCatalog.string("dashboard_add_widget")) { adding = true }
+            // At the limit Add widget looks off and a tap (or a long press) shows the limit as its tooltip (DashboardScreen
+            // palette: performLongClick); VoiceOver hears the limit in its name.
+            toolLook("plus", TextCatalog.string("dashboard_add_widget"))
                 .opacity(editor.full ? 0.42 : 1)
-                .accessibilityLabel(editor.full ? TextCatalog.string("dashboard_add_widget_limit", TextCatalog.string("dashboard_widget_limit"))
-                                    : TextCatalog.string("dashboard_add_widget"))
+                .widgetTooltipControl(editor.full ? TextCatalog.string("dashboard_add_widget_limit", TextCatalog.string("dashboard_widget_limit"))
+                                      : TextCatalog.string("dashboard_add_widget"),
+                                      tooltip: editor.full ? TextCatalog.string("dashboard_widget_limit") : nil,
+                                      tapShowsTooltip: editor.full) { adding = true }
+                .accessibilityIdentifier("widgets-add")
             tool("square.grid.2x2", TextCatalog.string("dashboard_layout")) { arranging = true }
                 .accessibilityLabel(TextCatalog.string("dashboard_layout"))
         }
@@ -99,20 +135,21 @@ struct WidgetsEditTools: View {
     }
 
     private func tool(_ symbol: String, _ title: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: symbol).font(.system(size: 16, weight: .semibold)).foregroundStyle(VoltPalette.accentText)
-                ViewThatFits(in: .horizontal) {
-                    Text(title).lineLimit(1).fixedSize()
-                    Color.clear.frame(width: 0, height: 0)
-                }
-                .font(VoltTypeSpec(.medium, 15, .body).font).foregroundStyle(VoltPalette.text)
+        Button(action: action) { toolLook(symbol, title) }.buttonStyle(.plain)
+    }
+
+    private func toolLook(_ symbol: String, _ title: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol).font(.system(size: 16, weight: .semibold)).foregroundStyle(VoltPalette.accentText)
+            ViewThatFits(in: .horizontal) {
+                Text(title).lineLimit(1).fixedSize()
+                Color.clear.frame(width: 0, height: 0)
             }
-            .frame(maxWidth: .infinity, minHeight: 48)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(VoltPalette.surface))
-            .contentShape(Rectangle())
+            .font(VoltTypeSpec(.medium, 15, .body).font).foregroundStyle(VoltPalette.text)
         }
-        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity, minHeight: 48)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(VoltPalette.surface))
+        .contentShape(Rectangle())
     }
 }
 
@@ -152,15 +189,24 @@ struct WidgetEditBar<Grip: View>: View {
         return Rule(inset: inset, target: target, columns: columns, single: single, compact: compact, atEnd: atEnd)
     }
 
+    /// Duplicate's tooltip (EditorBar): why it's off (one lock card, the widget limit), else "Duplicate widget".
+    static func duplicateTooltip(type: String, count: Int) -> String {
+        if DashboardEdits.lockType(type) { return TextCatalog.string("dashboard_one_lock_widget") }
+        return count >= DashboardEdits.widgetLimit ? TextCatalog.string("dashboard_widget_limit")
+            : TextCatalog.string("dashboard_duplicate_widget")
+    }
+
     var body: some View {
         let name = DashboardConfig.displayTitle(widget)
         let canCopy = DashboardEdits.canDuplicate(editor.config, widget)
         let r = WidgetEditBar.rule(width: width, height: height, type: widget.type)
         let gear = WidgetEditSquare(symbol: "gearshape", ink: VoltPalette.surface,
                                     label: TextCatalog.string("dashboard_options_for", name), action: options)
+        // Off, Duplicate's tooltip says why: one lock card, or the widget limit (EditorBar).
         let copy = WidgetEditSquare(symbol: "plus.square.on.square", ink: VoltPalette.surface,
-                                    label: TextCatalog.string("dashboard_duplicate_named", name)) { editor.duplicate(widget) }
-            .disabled(!canCopy).opacity(canCopy ? 1 : 0.42)
+                                    label: TextCatalog.string("dashboard_duplicate_named", name),
+                                    tooltip: WidgetEditBar.duplicateTooltip(type: widget.type, count: editor.config.widgets.count), enabled: canCopy) { editor.duplicate(widget) }
+            .opacity(canCopy ? 1 : 0.42)
         let remove = WidgetEditSquare(symbol: "trash", ink: WidgetEditSquareLook.removeInk,
                                       label: TextCatalog.string("dashboard_remove_named", name)) { editor.remove(widget) }
         // The compact rail's gear: Edit, Duplicate and Remove by name (showActions).
@@ -228,15 +274,18 @@ struct WidgetEditSquareLook: View {
     }
 }
 
+/// One of the editor bar's squares (EditorBar.overlay): a tap acts; a long press shows its label (Android's tooltip), or
+/// `tooltip` when given (Duplicate's reason it's off).
 struct WidgetEditSquare: View {
     let symbol: String
     let ink: Color
     let label: String
+    var tooltip: String? = nil
+    var enabled = true
     let action: () -> Void
     var body: some View {
-        Button(action: action) { WidgetEditSquareLook(symbol: symbol, ink: ink) }
-            .buttonStyle(.plain)
-            .accessibilityLabel(label)
+        WidgetEditSquareLook(symbol: symbol, ink: ink)
+            .widgetTooltipControl(label, tooltip: tooltip ?? label, enabled: enabled, action: action)
     }
 }
 
@@ -340,6 +389,7 @@ struct WidgetsPaletteSheet: View {
     /// The new card, for its options (it joins Home at their Save).
     let pick: (DashboardConfig.Widget) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         NavigationStack {
@@ -375,22 +425,27 @@ struct WidgetsPaletteSheet: View {
             WidgetGlyph(key: WidgetsPaletteSheet.icon(type), size: 20).foregroundStyle(present ? VoltPalette.muted : VoltPalette.accentText)
                 .frame(width: 38, height: 38)
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(VoltPalette.raised))
-            HStack(spacing: 8) {
-                Text(DashboardConfig.typeName(type)).font(VoltTypeSpec(.medium, 15, .body).font)
-                    .foregroundStyle(present ? VoltPalette.muted : VoltPalette.text)
-                // Usable ride energy's Experimental chip (palette: tagChip, muted, 11 pt); its row's label says it too.
-                if type == "capacity" {
-                    Text(TextCatalog.string("dashboard_experimental")).font(VoltTypeSpec(.medium, 11, .caption2).font)
-                        .lineLimit(1).fixedSize()
-                        .foregroundStyle(VoltPalette.muted)
-                        .padding(.horizontal, 8).padding(.vertical, 3)
-                        .background(Capsule().fill(VoltPalette.muted.opacity(0.17)))
-                        .accessibilityHidden(true)
+            // The name wraps only between words ("Lock & connection" never as "connecti-on", #sheets G01); at the largest
+            // sizes the chip and "On Home" go under it, as Settings rows put their value (SettingsRow).
+            VStack(alignment: .leading, spacing: 4) {
+                if typeSize.isAccessibilitySize {
+                    WholeWordText(text: DashboardConfig.typeName(type)).font(VoltTypeSpec(.medium, 15, .body).font)
+                        .foregroundStyle(present ? VoltPalette.muted : VoltPalette.text)
+                    if type == "capacity" { experimentalChip }
+                    if present { onHome }
+                } else {
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            WholeWordText(text: DashboardConfig.typeName(type)).font(VoltTypeSpec(.medium, 15, .body).font)
+                                .foregroundStyle(present ? VoltPalette.muted : VoltPalette.text)
+                        }
+                        if type == "capacity" { experimentalChip }
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if present {
-                Text(TextCatalog.string("dashboard_on_home")).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+                if !typeSize.isAccessibilitySize { onHome }
             } else {
                 Image(systemName: "plus").font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
                     .frame(width: 34, height: 34).background(Circle().fill(VoltPalette.accent))
@@ -398,6 +453,20 @@ struct WidgetsPaletteSheet: View {
         }
         .frame(minHeight: 64)
         .contentShape(Rectangle())
+    }
+
+    /// Usable ride energy's Experimental chip (palette: tagChip, muted, 11 pt); its row's label says it too.
+    private var experimentalChip: some View {
+        Text(TextCatalog.string("dashboard_experimental")).font(VoltTypeSpec(.medium, 11, .caption2).font)
+            .lineLimit(1).fixedSize()
+            .foregroundStyle(VoltPalette.muted)
+            .padding(.horizontal, 8).padding(.vertical, 3)
+            .background(Capsule().fill(VoltPalette.muted.opacity(0.17)))
+            .accessibilityHidden(true)
+    }
+
+    private var onHome: some View {
+        Text(TextCatalog.string("dashboard_on_home")).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
     }
 
     /// The row's state (DashboardScreen's setStateDescription): the lock already on Home says so, as Android's row does.
@@ -524,28 +593,9 @@ struct WidgetsLayoutSheet: View {
     }
 
     private var columnChoices: some View {
-        let usable = DashboardLayout.maximumColumns(editor.grid.widthDp)
-        let selected = max(0, editor.config.columnPreference())
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(0...DashboardConfig.maxColumns, id: \.self) { choice in
-                    let available = choice == 0 || choice <= usable
-                    Button {
-                        if available { editor.chooseColumns(choice) } else { notice = TextCatalog.string("dashboard_needs_wider_screen") }
-                    } label: {
-                        Text(choice == 0 ? TextCatalog.string("dashboard_adaptive") : String(choice))
-                            .font(VoltTypeSpec(.bold, 13, .subheadline).font).lineLimit(1).fixedSize()
-                            .foregroundStyle(choice == selected ? Color.white : VoltPalette.text)
-                            .padding(.horizontal, 12).frame(minWidth: choice == 0 ? 90 : 48, minHeight: 48)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(choice == selected ? VoltPalette.accent : VoltPalette.raised))
-                    }
-                    .buttonStyle(.plain)
-                    .opacity(available ? 1 : 0.4)
-                    .accessibilityLabel(columnsLabel(choice, available))
-                    .accessibilityAddTraits(choice == selected ? .isSelected : [])
-                }
-            }
+        DashboardColumnChoices(usable: DashboardLayout.maximumColumns(editor.grid.widthDp),
+                               selected: max(0, editor.config.columnPreference())) { choice, available in
+            if available { editor.chooseColumns(choice) } else { notice = TextCatalog.string("dashboard_needs_wider_screen") }
         }
     }
 
@@ -556,7 +606,12 @@ struct WidgetsLayoutSheet: View {
         return TextCatalog.string("dashboard_restore_slot_named", n, DashboardConfig.displaySlotName(saved, index))
     }
 
-    private func columnsLabel(_ choice: Int, _ available: Bool) -> String {
+    /// What a restore says once done (DashboardScreen.restoreLayoutSlot's toast): Restored “name”.
+    static func restoredWords(_ saved: DashboardConfig.SavedSlot, _ index: Int) -> String {
+        TextCatalog.string("dashboard_restored", DashboardConfig.displaySlotName(saved, index))
+    }
+
+    static func columnsLabel(_ choice: Int, _ available: Bool) -> String {
         if choice == 0 { return TextCatalog.string("dashboard_adaptive_columns") }
         let count = TextCatalog.plural("dashboard_column_count", choice, choice)
         return available ? count : TextCatalog.string("dashboard_column_count_needs_wider", count)
@@ -751,10 +806,15 @@ struct WidgetsLayoutSheet: View {
 
     private func restore() {
         guard let index = restoring, let saved = editor.config.slot(index) else { return }
-        let name = DashboardConfig.displaySlotName(saved, index)
+        let words = WidgetsLayoutSheet.restoredWords(saved, index)
         restoring = nil
-        if editor.restoreSlot(index) { dismiss() } else { notice = TextCatalog.string("dashboard_restore_failed") }
-        _ = name
+        // DashboardScreen.restoreLayoutSlot: Restored “name” on Android's toast, here the app's message line over Home.
+        if editor.restoreSlot(index) {
+            model.rides.notify(words)
+            dismiss()
+        } else {
+            notice = TextCatalog.string("dashboard_restore_failed")
+        }
     }
 }
 
@@ -783,4 +843,57 @@ struct LayoutFileDocument: FileDocument {
 
 private extension Result {
     var isSuccess: Bool { if case .success = self { return true }; return false }
+}
+
+/// DashboardScreen.ColumnSelector: Adaptive and 1-6, every one in sight (#sheets G16). Android's 90/48 dp chips scroll
+/// sideways below ~420 dp, which cut the 5 and hid the 6 on a 393 pt iPhone; here the row steps down instead of
+/// scrolling: one row of narrower chips, then Adaptive over 1-6, then Adaptive over two rows of three (the narrow-label
+/// ladder: whole words, no smaller text, nothing cut). Too many columns for this screen: greyed; a tap explains.
+struct DashboardColumnChoices: View {
+    let usable: Int
+    let selected: Int
+    /// A tap: the choice and whether this screen has room for it.
+    let choose: (Int, Bool) -> Void
+
+    var body: some View {
+        let digits = Array(1...DashboardConfig.maxColumns)
+        let half = (digits.count + 1) / 2
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 4) {
+                chip(0)
+                ForEach(digits, id: \.self) { chip($0) }
+            }
+            VStack(spacing: 4) {
+                chip(0)
+                HStack(spacing: 4) { ForEach(digits, id: \.self) { chip($0) } }
+            }
+            VStack(spacing: 4) {
+                chip(0)
+                HStack(spacing: 4) { ForEach(digits.prefix(half), id: \.self) { chip($0) } }
+                HStack(spacing: 4) { ForEach(digits.dropFirst(half), id: \.self) { chip($0) } }
+            }
+        }
+        .padding(4)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(VoltPalette.background))
+    }
+
+    /// One choice: at least its word (Adaptive) or 32 pt (a digit; 48 tall) wide, sharing the row's width with the others.
+    private func chip(_ choice: Int) -> some View {
+        let available = choice == 0 || choice <= usable
+        return Button { choose(choice, available) } label: {
+            Text(choice == 0 ? TextCatalog.string("dashboard_adaptive") : String(choice))
+                .font(VoltTypeSpec(.bold, 13, .subheadline).font).lineLimit(1).fixedSize()
+                .foregroundStyle(choice == selected ? Color.white : VoltPalette.text)
+                .padding(.horizontal, choice == 0 ? 12 : 6)
+                .frame(minWidth: choice == 0 ? nil : 32, maxWidth: .infinity, minHeight: 48)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(choice == selected ? VoltPalette.accent : VoltPalette.raised))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(available ? 1 : 0.4)
+        .accessibilityLabel(WidgetsLayoutSheet.columnsLabel(choice, available))
+        .accessibilityAddTraits(choice == selected ? .isSelected : [])
+        .accessibilityIdentifier("dashboard-columns-\(choice)")
+    }
 }

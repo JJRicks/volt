@@ -241,9 +241,7 @@ struct WidgetOptionsSheet: View {
         case .rename:
             WidgetTextPage(title: TextCatalog.string("main_rename_title"), initial: model.activeScooter?.name ?? "", limit: 48,
                            multiline: false, save: TextCatalog.string("main_rename_save")) { typed in
-                let name = typed.trimmingCharacters(in: .whitespacesAndNewlines)
-                if name.isEmpty { return TextCatalog.string("main_rename_empty") }
-                if !model.renameActiveScooter(name) { return TextCatalog.string("main_rename_first") }
+                if let error = WidgetTextSheet.renamed(typed, model) { return error }
                 done()
                 return nil
             }
@@ -451,6 +449,62 @@ struct WidgetTextPage: View {
             }
         }
         .onAppear { focused = true }
+    }
+}
+
+/// A text page on its own sheet, with Cancel (Android's editText and renameScooter dialogs: a title, the field, Cancel and
+/// Save): the note a tap opens while editing, and the scooter's name from the header's pencil. `apply` returns an error
+/// to show under the field, or nil, and then the sheet closes.
+struct WidgetTextSheet: View {
+    let title: String
+    let initial: String
+    let limit: Int
+    let multiline: Bool
+    let save: String
+    let apply: (String) -> String?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            WidgetTextPage(title: title, initial: initial, limit: limit, multiline: multiline, save: save) { typed in
+                let error = apply(typed)
+                if error == nil { dismiss() }
+                return error
+            }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(TextCatalog.string("common_cancel")) { dismiss() }.accessibilityIdentifier("widget-text-cancel")
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    /// The note's editor (DashboardScreen.editText on a note): it edits as shown (the shipped example's note in the
+    /// current language), and a note left as shown keeps its saved text; Save saves the dashboard (changedWidget).
+    static func note(_ widget: DashboardConfig.Widget, editor: WidgetsEditor) -> WidgetTextSheet {
+        let shown = DashboardConfig.displayNote(widget)
+        return WidgetTextSheet(title: TextCatalog.string("dashboard_note"), initial: shown, limit: WidgetOptions.noteLimit,
+                               multiline: true, save: TextCatalog.string("dashboard_save")) { typed in
+            widget.note = WidgetOptions.noteToSave(typed, saved: widget.note, shown: shown)
+            editor.optionsChanged()
+            return nil
+        }
+    }
+
+    /// MainActivity.renameScooter: the saved name to edit, Save refuses an empty name (and a scooter that isn't saved).
+    static func rename(_ model: AppModel) -> WidgetTextSheet {
+        WidgetTextSheet(title: TextCatalog.string("main_rename_title"), initial: model.activeScooter?.name ?? "", limit: 48,
+                        multiline: false, save: TextCatalog.string("main_rename_save")) { typed in
+            WidgetTextSheet.renamed(typed, model)
+        }
+    }
+
+    /// The rename's Save (MainActivity.renameScooter's positive button): the trimmed name, or why it can't be saved.
+    static func renamed(_ typed: String, _ model: AppModel) -> String? {
+        let name = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty { return TextCatalog.string("main_rename_empty") }
+        return model.renameActiveScooter(name) ? nil : TextCatalog.string("main_rename_first")
     }
 }
 

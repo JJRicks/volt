@@ -51,6 +51,12 @@ final class HomeArea: VoltArea {
             model.startSimulation()
             router.path = [.settings, Route(HubPages.settingsHome)]
         }
+        // Home's quick-action caution (#sheets G02): the titled alert the Controls page shows, for Traction control off on a
+        // model whose official app asks first (the simulated UT5 MAX's own rules never ask; the alert is opened as such).
+        r.scene(["home-quick-caution"]) { _, model, router in
+            model.startSimulation()
+            router.path = []
+        }
         r.scene(["home-parked-low"]) { _, model, router in
             // Parked under 15%: the bar in orange (OverviewCard's Bar).
             model.startSimulation(charge: SimulationScene.Charge(startPercent: 12, limit: 100, pluggedIn: false))

@@ -1,6 +1,10 @@
-// Android's tooltips on Widgets Home's readings (View.setTooltipText: the scooter card's items, the Scooter overview's
-// readings, each Reading tile): a long press shows the reading's name in a small popover, as Charging's time tile does
-// on the iPhone. Cards take no touches while the dashboard is edited, so the long press never meets the grid's drag.
+// Android's tooltips on Widgets Home (View.setTooltipText): a long press on a reading (the scooter card's items, the
+// Scooter overview's readings, each Reading tile, a Single reading's, Gauge's and chart's caption) shows its full name in
+// a small popover, as Charging's time tile does on the iPhone; Reported health's title and value say the controller
+// reports it (its chart doesn't: Android's ChartView shows no tooltip on touch, and a long press there would end a held
+// scrub; #921 r1 F02). Cards take no touches while the dashboard is edited, so the long press never meets the grid's
+// drag; the editor's own controls (Undo, Redo, Add widget, the editor bar's squares) take a tap and a long press as one
+// view's two gestures (WidgetTooltipControl).
 
 import SwiftUI
 import UIKit
@@ -10,7 +14,6 @@ struct WidgetTooltip: ViewModifier {
     /// A shorter name for when a word of `text` can't fit the popover even scaled (the narrow-label ladder; #856 r1).
     var short: String? = nil
     @State private var shown = false
-    @State private var textHeight: CGFloat = 0
 
     /// The popover's tallest: a long tooltip (the charging time's whole estimate status at accessibility sizes on an
     /// SE-sized phone) scrolls within it (#874 r1).
@@ -59,26 +62,83 @@ struct WidgetTooltip: ViewModifier {
             .contentShape(Rectangle())
             .onLongPressGesture { shown = true }
             .popover(isPresented: $shown, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
-                let shownRung = WidgetTooltip.rung(text, short: short, width: WidgetTooltip.wordWidth)
-                ScrollView(.vertical) {
-                    Text(shownRung.text)
-                        // Volt's type spec, so the tooltip follows Settings › Text size as well as Dynamic Type (#839 r1).
-                        .font(VoltTypeSpec(VoltType.rowValue.weight, VoltType.rowValue.size * shownRung.scale, VoltType.rowValue.style).font)
-                        .foregroundStyle(VoltPalette.text)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: 290, alignment: .leading)
-                        .padding(16)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { textHeight = $0 }
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(height: WidgetTooltip.height(textHeight))
-                .presentationCompactAdaptation(.popover)
-                .accessibilityIdentifier("widget-tooltip")
+                WidgetTooltipBubble(text: text, short: short)
             }
+    }
+}
+
+/// The tooltip's popover: the text on the narrow-label ladder, Volt's type, scrolling past `WidgetTooltip.tallest`.
+struct WidgetTooltipBubble: View {
+    let text: String
+    var short: String? = nil
+    @State private var textHeight: CGFloat = 0
+
+    var body: some View {
+        let shownRung = WidgetTooltip.rung(text, short: short, width: WidgetTooltip.wordWidth)
+        ScrollView(.vertical) {
+            Text(shownRung.text)
+                // Volt's type spec, so the tooltip follows Settings › Text size as well as Dynamic Type (#839 r1).
+                .font(VoltTypeSpec(VoltType.rowValue.weight, VoltType.rowValue.size * shownRung.scale, VoltType.rowValue.style).font)
+                .foregroundStyle(VoltPalette.text)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 290, alignment: .leading)
+                .padding(16)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { textHeight = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(height: WidgetTooltip.height(textHeight))
+        .presentationCompactAdaptation(.popover)
+        .accessibilityIdentifier("widget-tooltip")
+    }
+}
+
+/// A control with Android's tooltip (a clickable View with setTooltipText): a tap acts, a long press shows `tooltip`
+/// (none: no long press). The tap and the long press are one view's two gestures, as Home's quick actions are
+/// (CleanQuickActions), rather than a Button carrying a long press of its own. VoiceOver hears a button named `label`,
+/// dimmed when off; a tap while off does nothing (`tapShowsTooltip`: it shows the tooltip, as Android's Add widget at the
+/// limit does).
+struct WidgetTooltipControl: ViewModifier {
+    let label: String
+    let tooltip: String?
+    var enabled = true
+    var tapShowsTooltip = false
+    let action: () -> Void
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(label)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { tap() }
+            .disabled(!enabled)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: tap)
+            .onLongPressGesture { if tooltip != nil { shown = true } }
+            .popover(isPresented: $shown, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+                WidgetTooltipBubble(text: tooltip ?? "")
+            }
+    }
+
+    private func tap() {
+        if tapShowsTooltip, tooltip != nil { shown = true } else if enabled { action() }
     }
 }
 
 extension View {
     /// The reading's name on a long press (Android's tooltip).
-    func widgetTooltip(_ text: String, short: String? = nil) -> some View { modifier(WidgetTooltip(text: text, short: short)) }
+    func widgetTooltip(_ text: String, short: String? = nil) -> some View {
+        modifier(WidgetTooltip(text: text, short: short))
+    }
+
+    /// `text` on a long press where there is one, else the view as it is.
+    @ViewBuilder func widgetTooltip(optional text: String?, short: String? = nil) -> some View {
+        if let text { widgetTooltip(text, short: short) } else { self }
+    }
+
+    /// A tap that acts and a long press that shows `tooltip` (WidgetTooltipControl).
+    func widgetTooltipControl(_ label: String, tooltip: String?, enabled: Bool = true, tapShowsTooltip: Bool = false,
+                              action: @escaping () -> Void) -> some View {
+        modifier(WidgetTooltipControl(label: label, tooltip: tooltip, enabled: enabled, tapShowsTooltip: tapShowsTooltip, action: action))
+    }
 }

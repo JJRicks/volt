@@ -515,6 +515,81 @@ final class WidgetsHomeTests: XCTestCase {
                       == (String(repeating: "x", count: 22), WidgetTooltip.smallest), "a long short name scaled too")
     }
 
+    /// Gap items 10, 13 and 14: Reported health's controller caveat; Duplicate's tooltip says why it's off (one lock card,
+    /// the widget limit), else names it (EditorBar).
+    func testEditorAndHealthTooltips() {
+        XCTAssertEqual(WidgetCard.healthTooltip("health"), TextCatalog.string("dashboard_controller_reported"))
+        XCTAssertNil(WidgetCard.healthTooltip("history"))
+        let limit = DashboardEdits.widgetLimit
+        XCTAssertEqual(WidgetEditBar<EmptyView>.duplicateTooltip(type: "metric", count: 2), TextCatalog.string("dashboard_duplicate_widget"))
+        XCTAssertEqual(WidgetEditBar<EmptyView>.duplicateTooltip(type: "lockbar", count: 2), TextCatalog.string("dashboard_one_lock_widget"))
+        XCTAssertEqual(WidgetEditBar<EmptyView>.duplicateTooltip(type: "metric", count: limit), TextCatalog.string("dashboard_widget_limit"))
+        XCTAssertEqual(WidgetEditBar<EmptyView>.duplicateTooltip(type: "lock", count: limit), TextCatalog.string("dashboard_one_lock_widget"),
+                       "a lock card says so first")
+    }
+
+    /// #921 r1: a narrow Reported health card's title icon shows the controller caveat, other icons their title (F01);
+    /// a chart tooltip's short form keeps the reading's name, also in the simulation and under a title naming the
+    /// reading, where the caption's last rung is the window alone (F03).
+    func testTooltipShortForms() {
+        let caveat = TextCatalog.string("dashboard_controller_reported")
+        XCTAssertEqual(WidgetCardTitle.iconTooltip("Reported health", tooltip: WidgetCard.healthTooltip("health")), caveat)
+        XCTAssertEqual(WidgetCardTitle.iconTooltip("Weekly chart", tooltip: WidgetCard.healthTooltip("history")), "Weekly chart")
+        let chart = DashboardConfig.Widget(id: "c", type: "live")
+        chart.metric = "power_w"
+        chart.windowMs = 30 * 60_000
+        let compact = ScooterReadingLabels.compact("power_w", fallback: VoltDashboard.cardLabel("power_w"))
+        XCTAssertEqual(WidgetChartWidget.tooltipShort(chart, key: "power_w", simulating: false), compact + " · 30 minutes")
+        XCTAssertEqual(WidgetChartWidget.tooltipShort(chart, key: "power_w", simulating: true),
+                       compact + " · " + TextCatalog.string("dashboard_sample_window", "30 minutes"))
+        XCTAssertEqual(WidgetChartWidget.caption(chart, key: "power_w", simulating: true).last, "Sample · 30 minutes",
+                       "the caption's last rung has no reading name in the simulation")
+        chart.title = "Battery power"
+        XCTAssertEqual(WidgetChartWidget.tooltipShort(chart, key: "power_w", simulating: false), compact + " · 30 minutes",
+                       "named by its title: the tooltip still names the reading")
+        XCTAssertEqual(WidgetChartWidget.tooltipShort(chart, key: "remaining_range_km", simulating: false),
+                       TextCatalog.string("dashboard_scooter_range_compact") + " · 30 minutes")
+    }
+
+    /// Item 5: the rename pencil shows while editing with a saved scooter, never in the simulation; its sheet saves a
+    /// trimmed name, refuses an empty one, and says so in the simulation (MainActivity.renameScooter). The header stacks
+    /// while editing under 520 pt times the text size (toolbar.onMeasure).
+    func testRenamePencilAndHeaderStacking() throws {
+        XCTAssertTrue(WidgetsRenamePencil.shown(editing: true, saved: true, simulating: false))
+        XCTAssertFalse(WidgetsRenamePencil.shown(editing: false, saved: true, simulating: false), "only while editing")
+        XCTAssertFalse(WidgetsRenamePencil.shown(editing: true, saved: false, simulating: false), "no scooter saved")
+        XCTAssertFalse(WidgetsRenamePencil.shown(editing: true, saved: true, simulating: true), "the simulation's isn't saved")
+        let (_, scooter) = try savedEditor()
+        XCTAssertEqual(WidgetTextSheet.renamed("   ", model), TextCatalog.string("main_rename_empty"))
+        XCTAssertNil(WidgetTextSheet.renamed("  Blue one ", model))
+        XCTAssertEqual(model.store.scooter(scooter.id)?.name, "Blue one")
+        _ = model.startSimulation(charge: SimulationScene.Charge(startPercent: 78, limit: 100))
+        XCTAssertEqual(WidgetTextSheet.renamed("Sim", model), TextCatalog.string("main_rename_first"))
+        XCTAssertTrue(WidgetsHeaderLayout.stacked(editing: true, width: 393, textScale: 1), "an iPhone 16 while editing")
+        XCTAssertFalse(WidgetsHeaderLayout.stacked(editing: false, width: 393, textScale: 1), "never while viewing")
+        XCTAssertFalse(WidgetsHeaderLayout.stacked(editing: true, width: 669, textScale: 1), "an open iPhone Duo")
+        XCTAssertTrue(WidgetsHeaderLayout.stacked(editing: true, width: 669, textScale: 2), "an open iPhone Duo, larger text")
+        XCTAssertFalse(WidgetsHeaderLayout.stacked(editing: true, width: 0, textScale: 1), "not measured yet")
+    }
+
+    /// Item 6: while editing, a note card's note says it opens its editor ("<note>. Edit note", the empty note's own
+    /// words), and the editor's Save keeps a saved note left as shown and saves the dashboard.
+    func testNoteEditWhileEditing() throws {
+        let (editor, _) = try savedEditor()
+        if !editor.editing { editor.toggleEditing() }
+        let note = try XCTUnwrap(editor.add("note"))
+        XCTAssertEqual(NoteWidget.editSpoken(note), TextCatalog.string("dashboard_empty_note_edit"))
+        let sheet = WidgetTextSheet.note(note, editor: editor)
+        XCTAssertEqual(sheet.title, TextCatalog.string("dashboard_note"))
+        XCTAssertEqual(sheet.save, TextCatalog.string("dashboard_save"))
+        XCTAssertEqual(sheet.limit, WidgetOptions.noteLimit)
+        XCTAssertNil(sheet.apply("Tyres at 50 psi"))
+        XCTAssertEqual(note.note, "Tyres at 50 psi")
+        XCTAssertEqual(NoteWidget.editSpoken(note), TextCatalog.string("dashboard_edit_note", "Tyres at 50 psi"))
+        let reread = DashboardConfig(store: UserDefaultsDashboardStore(model.settings), profileId: editor.config.profileId)
+        XCTAssertEqual(reread.widgets.first { $0.id == note.id }?.note, "Tyres at 50 psi", "saved at once (changedWidget)")
+    }
+
     func testClearingHistoryReachesTheCharts() throws {
         let scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382")
         model.store.put(scooter)

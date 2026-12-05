@@ -40,6 +40,10 @@ struct VoltDashboard: View {
     /// Widgets Home is being edited: the status line, the gear and RIDE step aside for Undo, Redo and Done.
     private var editing: Bool { widgets?.editing ?? false }
     @State private var showingDetails = false
+    /// The header's rename pencil opened the scooter's name (MainActivity.renameScooter).
+    @State private var renaming = false
+    /// The header's width, for its stacking while editing (WidgetsHeaderLayout).
+    @State private var headerWidth: CGFloat = 0
     @Environment(\.dynamicTypeSize) private var typeSize
     @EnvironmentObject private var model: AppModel
     @AppStorage(PrefsRegistry.App.homeMomentRecording.name) private var recordingMomentOn = true
@@ -125,6 +129,9 @@ struct VoltDashboard: View {
                 if let screen = RenderSetup.current?.screen, screen.hasPrefix("widgets-all@") || screen == "widgets-capacity-details" {
                     let type = screen.hasPrefix("widgets-all@") ? String(screen.dropFirst("widgets-all@".count)) : "capacity"
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { proxy.scrollTo("widget-type-" + type, anchor: UnitPoint(x: 0.5, y: 0.08)) }
+                }
+                if RenderSetup.current?.screen == "widgets-named-edit-rename" {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 4) { renaming = true }
                 }
                 if RenderSetup.current?.screen == "home-due" {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2) { proxy.scrollTo("home-subjects", anchor: .bottom) }
@@ -411,39 +418,86 @@ struct VoltDashboard: View {
             .sheet(isPresented: $showingDetails) {
                 if let connection { ConnectionDetailsSheet(connection: connection, connect: retry, allowBluetooth: allowBluetooth) }
             }
-            HStack(alignment: .center, spacing: 8) {
-                if let openScooters {
-                    Button(action: openScooters) { name.frame(maxWidth: .infinity, minHeight: VoltMetrics.buttonMinHeight, alignment: .leading).contentShape(Rectangle()) }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(L.switchScooterDescription(state.title))
-                } else {
-                    name.frame(maxWidth: .infinity, alignment: .leading)
+            if WidgetsHeaderLayout.stacked(editing: editing, width: headerWidth, textScale: WidgetsGrid.textScale(typeSize)) {
+                // Editing on a narrow screen, the toolbar stacks (DashboardScreen's toolbar.onMeasure: under 520 dp times
+                // the text size): the name and its pencil take the whole width, Undo, Redo and Done go under them at the end.
+                nameRow
+                if let widgets {
+                    WidgetsHeaderActions(editor: widgets, openRide: openRide, rideInline: !typeSize.isAccessibilitySize)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .padding(.top, 6)
                 }
-                // Widgets Home's header has the Ride button (DashboardScreen's header ride pill); at the largest text sizes
-                // it takes its own line under the name, so a long name never breaks inside a word.
-                // Widgets Home's pencil, or Undo, Redo and Done while editing (DashboardScreen's header actions).
-                if let widgets { WidgetsHeaderActions(editor: widgets, openRide: openRide, rideInline: !typeSize.isAccessibilitySize) }
-                // Android's Widgets header is the name, RIDE and the gear: Search is the first row of the dock's All sheet
-                // (HubDock.allSheet, WidgetsDock here), so the name keeps its room.
-                if let openSettings, !editing {
-                    Button(action: openSettings) {
-                        // A fixed-size icon in its 48 pt target, as Android's header buttons (they don't grow with text).
-                        Image(systemName: "gearshape")
-                            .font(.system(size: 20, weight: .regular))
-                            .foregroundStyle(VoltPalette.text)
-                            .frame(width: 44, height: 44)
-                            .background(Circle().fill(VoltPalette.surface))
-                            .frame(width: 48, height: 48)
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(L.settings)
-                }
+            } else {
+                headerRow
             }
             if widgets != nil, !editing, let openRide, typeSize.isAccessibilitySize { WidgetsRideButton(action: openRide).padding(.top, 6) }
         }
         .padding(.top, 4)
         .padding(.bottom, 4)
+        .onGeometryChange(for: CGFloat.self) { (p: GeometryProxy) -> CGFloat in p.size.width } action: { (w: CGFloat) in headerWidth = w }
+        .sheet(isPresented: $renaming) { WidgetTextSheet.rename(model) }
+    }
+
+    /// The header's one row: the name (with its pencil while editing), RIDE or the edit controls, and Settings.
+    private var headerRow: some View {
+        HStack(alignment: .center, spacing: 8) {
+            nameRow
+            // Widgets Home's header has the Ride button (DashboardScreen's header ride pill); at the largest text sizes
+            // it takes its own line under the name, so a long name never breaks inside a word.
+            // Widgets Home's pencil, or Undo, Redo and Done while editing (DashboardScreen's header actions).
+            if let widgets { WidgetsHeaderActions(editor: widgets, openRide: openRide, rideInline: !typeSize.isAccessibilitySize) }
+            // Android's Widgets header is the name, RIDE and the gear: Search is the first row of the dock's All sheet
+            // (HubDock.allSheet, WidgetsDock here), so the name keeps its room.
+            if let openSettings, !editing {
+                Button(action: openSettings) {
+                    // A fixed-size icon in its 48 pt target, as Android's header buttons (they don't grow with text).
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 20, weight: .regular))
+                        .foregroundStyle(VoltPalette.text)
+                        .frame(width: 44, height: 44)
+                        .background(Circle().fill(VoltPalette.surface))
+                        .frame(width: 48, height: 48)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L.settings)
+            }
+        }
+    }
+
+    /// The name, and while editing with a saved scooter the rename pencil right after it (DashboardScreen's nameRow),
+    /// never pushed off the edge: the name keeps what the pencil leaves.
+    @ViewBuilder private var nameRow: some View {
+        if showsRename {
+            HStack(spacing: 0) {
+                headerName(fill: false)
+                WidgetsRenamePencil { renaming = true }
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            headerName(fill: true)
+        }
+    }
+
+    /// DashboardScreen's renameControl: shown while editing with a scooter saved (profiles.active()). Not in the
+    /// simulation, whose scooter isn't a saved one, as the options' Scooter name row (#813 r1 F02).
+    private var showsRename: Bool {
+        WidgetsRenamePencil.shown(editing: editing, saved: model.activeScooter != nil, simulating: connection?.isSimulated == true)
+    }
+
+    /// The header's name: a button to My scooters where there is one; `fill` takes the row's width (else the pencil
+    /// follows it).
+    @ViewBuilder private func headerName(fill: Bool) -> some View {
+        if let openScooters {
+            Button(action: openScooters) {
+                name.frame(maxWidth: fill ? .infinity : nil, minHeight: VoltMetrics.buttonMinHeight, alignment: .leading).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L.switchScooterDescription(state.title))
+        } else {
+            name.frame(maxWidth: fill ? .infinity : nil, alignment: .leading)
+        }
     }
 
     private var name: some View {

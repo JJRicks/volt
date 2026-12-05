@@ -370,8 +370,21 @@ enum DashboardRecorderWords {
 
 struct NoteWidget: View {
     let widget: DashboardConfig.Widget
+    /// The note as it is now: the widget is a class changed in place, so the note is compared to know it changed.
+    let note: String
+    init(widget: DashboardConfig.Widget) {
+        self.widget = widget
+        note = widget.note
+    }
+
     var body: some View {
-        if widget.note.isEmpty {
+        text
+            // The note's place, for its tap target while editing (WidgetsGrid: the card itself takes no touches then).
+            .anchorPreference(key: WidgetNoteTarget.self, value: .bounds) { $0 }
+    }
+
+    @ViewBuilder private var text: some View {
+        if note.isEmpty {
             HStack(spacing: 8) {
                 WidgetGlyph(key: "note", size: 18)
                 Text(TextCatalog.string("dashboard_empty_note"))
@@ -382,6 +395,20 @@ struct NoteWidget: View {
                 .frame(minHeight: 48, alignment: .topLeading).fixedSize(horizontal: false, vertical: true)
         }
     }
+
+    /// The note's name while editing (its subtitle's content description in edit mode): "<note>. Edit note", the shipped
+    /// example's note as shown, or "Empty note. Edit note".
+    static func editSpoken(_ widget: DashboardConfig.Widget) -> String {
+        widget.note.isEmpty ? TextCatalog.string("dashboard_empty_note_edit")
+            : TextCatalog.string("dashboard_edit_note", DashboardConfig.displayNote(widget))
+    }
+}
+
+/// Where a note card's note is drawn (Android's subtitle, tagged EDIT_ACTION): while editing, a tap there opens the note's
+/// editor, the one control of a card's content that stays on (Tile.disableInputs).
+struct WidgetNoteTarget: PreferenceKey {
+    static let defaultValue: Anchor<CGRect>? = nil
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = value ?? nextValue() }
 }
 
 struct MetricWidget: View {
@@ -390,10 +417,14 @@ struct MetricWidget: View {
     var rungs: [String] = []
     /// WidgetReadings.spoken: the card's sentence.
     let spoken: String
+    /// The caption's tooltip: the reading's full name (readingCaption: DashboardCaption.setLabels).
+    var tooltip: String? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             WidgetValueText(value: value, size: 34, minimum: 14, lines: 2)
             WidgetLabel(rungs: rungs.isEmpty ? [label] : rungs, glyph: nil, lines: 2)
+                // The compact rung as the short form, as the reading tiles pass it (#921 r1 F04).
+                .widgetTooltip(optional: tooltip, short: rungs.last)
         }
         .frame(maxHeight: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
@@ -416,6 +447,8 @@ struct GaugeWidget: View {
     var rungs: [String] = []
     /// WidgetReadings.spoken: the card's sentence.
     let spoken: String
+    /// The caption's tooltip: the reading's full name (readingCaption).
+    var tooltip: String? = nil
 
     var body: some View {
         let fraction = GaugeWidget.fraction(value.has ? value.metric : nil, minimum: widget.minimum, maximum: widget.maximum)
@@ -430,6 +463,8 @@ struct GaugeWidget: View {
             .frame(maxWidth: 140, maxHeight: 140)
             .padding(6)
             WidgetLabel(rungs: rungs.isEmpty ? [label] : rungs, glyph: nil, alignment: .center, lines: 2)
+                // The compact rung as the short form, as the reading tiles pass it (#921 r1 F04).
+                .widgetTooltip(optional: tooltip, short: rungs.last)
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .ignore)

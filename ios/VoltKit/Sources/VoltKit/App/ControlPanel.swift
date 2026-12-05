@@ -526,7 +526,7 @@ public final class ControlPanel {
                 switch item.placement {
                 case .topSpeed: rows.append(row(f, s, inputs, kind: .topSpeed))
                 case .ordinary: rows.append(row(f, s, inputs, kind: nil))
-                case .experimental: rows.append(experimentalRow(f, s))
+                case .experimental: rows.append(experimentalRow(f, s, inputs))
                 }
             }
             out.append(Section(page: plan.page, title: ControlsText.pageTitles[plan.page] ?? plan.page, rows: rows))
@@ -643,10 +643,17 @@ public final class ControlPanel {
     }
 
     /// MainActivity.labEntry: the name, the Experimental badge and a chevron that opens the control's try in Service ›
-    /// Experimental controls; no sub-line, and nothing changes here.
-    private func experimentalRow(_ f: ScooterCommands.Feature, _ s: Session) -> Row {
-        var row = Row(key: f.key, label: f.label, about: f.description, kind: .experimental, unit: f.unit, options: [], current: nil,
-                      currentText: nil, enabled: false, pendingValue: nil, note: nil)
+    /// Experimental controls; no sub-line, and nothing changes here. The row shows no value, but it carries the one the
+    /// model's own mapping reads (a UT5 MAX Lab control's), so a Home tile shows it as QuickAccessGrid does
+    /// (ble.featureValue); a try only another model's Lab rule maps (K100 cruise) has none, Android's unmapped dash
+    /// (#894 r1 F03).
+    private func experimentalRow(_ f: ScooterCommands.Feature, _ s: Session, _ inputs: Inputs) -> Row {
+        let decision = inputs.decision(f.key)
+        let current = decision.support == .knownEncoding ? decision.current : nil
+        var row = Row(key: f.key, label: f.label, about: f.description, kind: .experimental, unit: decision.variant?.unit ?? f.unit,
+                      options: [], current: current,
+                      currentText: current.map { ControlRowWords.value(f.key, $0, label: ControlPanel.optionText(decision, $0)) },
+                      enabled: false, pendingValue: nil, note: nil)
         row.name = ControlRowWords.name(f.key, label: f.label)
         return row
     }

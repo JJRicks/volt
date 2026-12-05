@@ -23,6 +23,11 @@
 //   -voltRender widgets-capacity-details   the "All widgets" example at the capacity card, its Estimate details open
 //   -voltRender widgets-dock-open          the dock's All sheet open: Search and Settings, then the subjects
 //   -voltRender widgets-long-name          a saved scooter with a ten-letter name, not connected: the header's room
+//   -voltRender widgets-named-edit         a saved scooter, not connected, being edited, an empty note card moved to the
+//                                          top-left: the rename pencil after the name, the note's tap target
+//   -voltRender widgets-named-edit-long    the same with a long name (the pencil never pushed off)
+//   -voltRender widgets-named-edit-rename  the same, the pencil's Scooter name sheet open
+//   -voltRender widgets-named-edit-note    the same, the note's editor open (a tap on the note while editing)
 
 import SwiftUI
 import VoltKit
@@ -87,6 +92,24 @@ final class WidgetsArea: VoltArea {
             }
             if screen == "widgets-edit-undo" {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 3) { editor.move(tile, column: 0, row: 0) }
+            }
+        }
+        r.scene(where: { $0.hasPrefix("widgets-named-edit") }, options: { screen in
+            AreaRegistry.ModelOptions(prepareModel: { model in
+                let name = screen == "widgets-named-edit-long" ? "Wanderlust Commuter Express" : "Wanderlust"
+                let saved = SavedScooter(name: name, peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:05", advertisedPid: "25382")
+                model.store.put(saved)
+                model.settings.set(HomeStyleChoice.widgets, forKey: HomeStyleChoice.key)
+            })
+        }) { _, model, router in
+            router.path = []
+            // Once Home has made the scooter's (idle) connection: edit, with an empty note card at the top-left.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                guard let c = model.connection else { return }
+                let editor = model.widgetsEditor(for: c)
+                if !editor.editing { editor.toggleEditing() }
+                let note = editor.config.widgets.first { $0.type == "note" } ?? editor.add("note")
+                if let note { editor.move(note, column: 0, row: 0) }
             }
         }
         r.scene(["widgets-gt3", "widgets-long-name"], options: { screen in
