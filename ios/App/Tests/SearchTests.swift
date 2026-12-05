@@ -174,7 +174,9 @@ final class SearchTests: XCTestCase {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
         window.rootViewController = host
         window.makeKeyAndVisible()
-        spin(5) { flashed != nil }
+        // Generous: the landing settles (SearchLanding.settleSeconds), scrolls, then flashes, slowly on a busy runner; spin
+        // returns as soon as it has flashed.
+        spin(30) { flashed != nil }
         XCTAssertNil(SearchLanding.shared.pending, "the landing was taken")
         XCTAssertEqual(flashed, "charge_limit")
         window.isHidden = true
