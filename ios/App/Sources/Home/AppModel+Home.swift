@@ -91,6 +91,9 @@ extension AppModel {
             best = ride
         }
         guard let start, let latest = best.map(bounded), latest != Int64.min else { return best }
+        // The ride ending last started "after" its end (the clock went back during it): its start can't be compared, so
+        // no tie is broken against it and it stays, rather than an older ride ending just before it (#904 r1).
+        if let b = best, start(b) > end(b) { return b }
         let floor = latest.subtractingReportingOverflow(futureEndMarginMs)
         let near = floor.overflow ? Int64.min : floor.partialValue
         var newest: T?

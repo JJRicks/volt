@@ -191,9 +191,14 @@ final class CleanHomeParityTests: XCTestCase {
         let apart: [R] = [rides[0], ("short, newer", false, now - 300_000, now - 10_000 - AppModel.futureEndMarginMs - 1)]
         XCTAssertEqual(AppModel.endedLast(apart, active: { $0.active }, end: { $0.end }, now: now, start: { $0.start })?.id, "long, ends last",
                        "more than the margin apart: the end decides")
-        // #895 r1: a start later than its own end never wins the tie.
+        // #895 r1: a start later than its own end never wins the tie against the ride ending last.
         let backwards: [R] = [rides[0], ("starts after it ends", false, now - 5_000, now - 30_000)]
         XCTAssertEqual(AppModel.endedLast(backwards, active: { $0.active }, end: { $0.end }, now: now, start: { $0.start })?.id, "long, ends last")
+        // #904 r1: the clock went back during the ride that ends last (its start after its end): it stays Just back, not an
+        // older ride ending within the margin before it.
+        let jumpedBack: [R] = [("clock went back", false, now - 2_000, now - 10_000), ("older, near", false, now - 600_000, now - 30_000)]
+        XCTAssertEqual(AppModel.endedLast(jumpedBack, active: { $0.active }, end: { $0.end }, now: now, start: { $0.start })?.id,
+                       "clock went back")
         let damaged: [R] = [("damaged", false, now, Int64.max)]
         XCTAssertEqual(AppModel.endedLast(damaged, active: { $0.active }, end: { $0.end }, now: now, start: { $0.start })?.id, "damaged",
                        "the only one still counts")

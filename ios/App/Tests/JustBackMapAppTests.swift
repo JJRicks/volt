@@ -306,8 +306,18 @@ final class JustBackMapAppTests: XCTestCase {
         _ = agreedStore.set(.boolean(true), "app_settings", AppleMaps.explainedKey)
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 361, height: 300))
         defer { window.isHidden = true }
-        /// The panel's own maps made, once laid out; nil if the twin's map never came.
-        func panelMaps(expectingMap: Bool) -> Int? {
+        // Each map is counted for its own panel, by where it sits (the checked panel on top, the twin under it), so the
+        // twin's map can't stand in for the panel's (#904 r1); the maps made in all must match the ones found.
+        func hosts(_ v: UIView) -> [JustBackMapHost] {
+            if let h = v as? JustBackMapHost { return [h] }
+            return v.subviews.flatMap(hosts)
+        }
+        func found() -> (panel: Int, twin: Int) {
+            let mids = hosts(window).map { $0.convert(CGPoint(x: $0.bounds.midX, y: $0.bounds.midY), to: window).y }
+            return (mids.filter { $0 < 150 }.count, mids.filter { $0 >= 150 }.count)
+        }
+        /// The maps found in each panel once laid out (the twin's has come); nil if it never did.
+        func maps(expectingMap: Bool) -> (panel: Int, twin: Int, made: Int)? {
             let before = RouteBasemap.made
             let panel = JustBackRoute(route: r.outline, area: r.area, panel: .gray, dark: false, defaults: d)
             let twin = JustBackRoute(route: r.outline, area: r.area, panel: .gray, dark: false, defaults: agreedDefaults)
@@ -317,13 +327,23 @@ final class JustBackMapAppTests: XCTestCase {
             })
             window.isHidden = false
             window.layoutIfNeeded()
-            guard settle(5, { RouteBasemap.made >= before + (expectingMap ? 2 : 1) }) else { return nil }
-            return RouteBasemap.made - before - 1
+            guard settle(5, { let f = found(); return f.twin >= 1 && (!expectingMap || f.panel >= 1) }) else { return nil }
+            let f = found()
+            return (f.panel, f.twin, RouteBasemap.made - before)
         }
-        XCTAssertEqual(panelMaps(expectingMap: false), 0, "the iPhone's switch on, but no Apple consent: no MKMapView")
+        let unasked = maps(expectingMap: false)
+        XCTAssertEqual(unasked?.panel, 0, "the iPhone's switch on, but no Apple consent: no MKMapView")
+        XCTAssertEqual(unasked?.twin, 1)
+        XCTAssertEqual(unasked?.made, 1, "the twin's only")
         _ = store.set(.boolean(true), "app_settings", AppleMaps.explainedKey)
-        XCTAssertEqual(panelMaps(expectingMap: true), 1, "agreed: the card's map")
+        let agreed = maps(expectingMap: true)
+        XCTAssertEqual(agreed?.panel, 1, "agreed: the card's map")
+        XCTAssertEqual(agreed?.twin, 1)
+        XCTAssertEqual(agreed?.made, 2)
         _ = store.set(.boolean(false), "app_settings", AppleMaps.cardKey)
-        XCTAssertEqual(panelMaps(expectingMap: false), 0, "switched off: none made")
+        let off = maps(expectingMap: false)
+        XCTAssertEqual(off?.panel, 0, "switched off: none made")
+        XCTAssertEqual(off?.twin, 1)
+        XCTAssertEqual(off?.made, 1, "the twin's only")
     }
 }
