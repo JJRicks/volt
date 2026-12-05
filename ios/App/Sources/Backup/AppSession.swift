@@ -133,8 +133,13 @@ final class AppSession: ObservableObject {
 
 #if DEBUG
 extension AppSession {
-    /// Renders only: Back up & restore at one step (BackupRenders), over the app.
+    /// Renders only: Back up & restore at one step (BackupRenders), over the app; data-backup-ask: its first question
+    /// (Back up or Restore), as Settings' row asks it.
     func openRender() {
+        if RenderSetup.current?.screen == "data-backup-ask" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.prompt = .choose(preselect: nil) }
+            return
+        }
         guard flow == nil, let screen = RenderSetup.current?.screen, let rendered = BackupRenders.flow(screen) else { return }
         rendered.onClose = { [weak self] in self?.flow = nil }
         flow = rendered

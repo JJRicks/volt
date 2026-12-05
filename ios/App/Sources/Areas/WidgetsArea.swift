@@ -18,6 +18,9 @@
 //   -voltRender widgets-edit-layout-import the Layout sheet's import confirmation, for this dashboard's own export
 //   -voltRender widgets-edit-layout-refused the Layout sheet at Export and Import, a refused file's words under them
 //   -voltRender widgets-edit-options@<type> editing, the options of that type's card open (one added if none)
+//   -voltRender widgets-edit-actions@<type> editing, that type's card's actions (Move, Edit, Duplicate, Remove) open
+//   -voltRender widgets-edit-layout-restore the Layout sheet's Restore question for the first saved layout
+//   -voltRender widgets-capacity-details   the "All widgets" example at the capacity card, its Estimate details open
 //   -voltRender widgets-dock-open          the dock's All sheet open: Search and Settings, then the subjects
 //   -voltRender widgets-long-name          a saved scooter with a ten-letter name, not connected: the header's room
 
@@ -59,7 +62,8 @@ final class WidgetsArea: VoltArea {
             router.path = []
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { c.simulationScene?.pluggedIn = !out }
         }
-        r.scene(where: { $0.hasPrefix("widgets-all") }) { _, model, router in
+        // widgets-capacity-details: the same dashboard at the capacity card, its Estimate details open.
+        r.scene(where: { $0.hasPrefix("widgets-all") || $0 == "widgets-capacity-details" }) { _, model, router in
             model.settings.set(HomeStyleChoice.widgets, forKey: HomeStyleChoice.key)
             let c = model.startSimulation(charge: SimulationScene.Charge(startPercent: 78, limit: 100))
             c.simulationScene?.pluggedIn = false
@@ -73,8 +77,8 @@ final class WidgetsArea: VoltArea {
             let editor = model.widgetsEditor(for: c)
             if !editor.editing { editor.toggleEditing() }
             router.path = []
-            if screen.hasPrefix("widgets-edit-options@") {
-                let type = String(screen.dropFirst("widgets-edit-options@".count))
+            if let at = screen.firstIndex(of: "@"), screen.hasPrefix("widgets-edit-options@") || screen.hasPrefix("widgets-edit-actions@") {
+                let type = String(screen[screen.index(after: at)...])
                 if !editor.config.widgets.contains(where: { $0.type == type }) { editor.add(type) }
             }
             guard let tile = editor.config.widgets.first(where: { $0.type == "tiles" }) ?? editor.config.widgets.last else { return }

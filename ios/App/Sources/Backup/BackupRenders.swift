@@ -59,6 +59,8 @@ enum BackupRenders {
         }
         f.reviewChoices()
         if screen == "backup-review" { return f }
+        // backup-close: Close on the review step, nothing changed yet: its question.
+        if screen == "backup-close" { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { f.confirmingClose = true }; return f }
         if screen == "backup-done" { f.apply() }
         return f
     }

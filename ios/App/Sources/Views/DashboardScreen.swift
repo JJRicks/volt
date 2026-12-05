@@ -287,6 +287,10 @@ struct DashboardContent: View {
         .sheet(item: $findingHome, onDismiss: { if model.connection?.findPick != nil { router.path = [] } }) { target in
             FindNearbySheet(scooterID: target.id).environmentObject(model).environmentObject(model.bluetooth)
         }
+        #if DEBUG
+        // home-find-nearby-sheet: Find it nearby's sheet for the saved scooter, as the card's tap opens it.
+        .renderAsk("home-find-nearby-sheet", after: 2) { if let s = model.activeScooter { findingHome = FindTarget(id: s.id) } }
+        #endif
     }
 
     /// DashboardScreen.refresh's Find it nearby card: shown while Home offers it (AppModel.homeFindOffered), with the

@@ -119,11 +119,11 @@ struct VoltDashboard: View {
                 // Renders of the lock bar (and of the Bluetooth states' lock card with -voltScrollLock YES): bring it on screen
                 // once the readings (and the charging view above it) are in.
                 // Renders of Home's subjects (a check due: Service's dot) bring the list's foot on screen.
-                if RenderSetup.current?.screen == "home-odometer-carry-sheet" {
+                if RenderSetup.current?.screen == "home-odometer-carry-sheet" || RenderSetup.current?.screen == "home-odometer-carry-undo" {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 4.5) { showingCarry = true }
                 }
-                if let screen = RenderSetup.current?.screen, screen.hasPrefix("widgets-all@") {
-                    let type = String(screen.dropFirst("widgets-all@".count))
+                if let screen = RenderSetup.current?.screen, screen.hasPrefix("widgets-all@") || screen == "widgets-capacity-details" {
+                    let type = screen.hasPrefix("widgets-all@") ? String(screen.dropFirst("widgets-all@".count)) : "capacity"
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { proxy.scrollTo("widget-type-" + type, anchor: UnitPoint(x: 0.5, y: 0.08)) }
                 }
                 if RenderSetup.current?.screen == "home-due" {

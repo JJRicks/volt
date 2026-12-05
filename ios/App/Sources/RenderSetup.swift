@@ -54,10 +54,40 @@
 //   -voltRender home-edit | home-edit-picker | home-due | page@<HubPages id>   Edit Home, its picker, a check due, a page
 //   -voltRender home-find-nearby | connect-report-offer | connect-report-picker   Find it nearby's card, Couldn't connect
 //   -dashboardLook volt | ios                                 the dashboard's look (also the DEBUG switch's setting)
+//   Sheets and dialogs (Dec 5 2026, the sheets parity pass; each opens by itself over its page, nothing answered):
+//   -voltRender data-readings-details | widgets-edit-actions@<type> | widgets-capacity-details | widgets-edit-layout-restore
+//               home-find-nearby-sheet (-voltFindConfirm YES: its confirmation) | data-backup-ask | controls-caution@<key>
+//               battery-test-intro | battery-test-running | battery-measure-offer | battery-missed-start
+//               ride-delete | home-odometer-carry-undo | data-storage-clear | charging-page-clear | lab-clear
+//               maintenance-delete | maintenance-snooze | maintenance-edit | backup-close
 
 #if DEBUG
 import Foundation
+import SwiftUI
 import VoltKit
+
+extension View {
+    /// Renders only: when this launch's -voltRender is one of `screens`, `open` runs once, `after` seconds after the view
+    /// first shows (a sheet or a dialog opened as a tap would open it; nothing in it is answered).
+    func renderAsk(_ screens: String..., after: Double = 1.5, _ open: @escaping () -> Void) -> some View {
+        modifier(RenderAsk(screens: screens, after: after, open: open))
+    }
+}
+
+private struct RenderAsk: ViewModifier {
+    let screens: [String]
+    let after: Double
+    let open: () -> Void
+    @State private var asked = false
+
+    func body(content: Content) -> some View {
+        content.onAppear {
+            guard !asked, let screen = RenderSetup.current?.screen, screens.contains(screen) else { return }
+            asked = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + after, execute: open)
+        }
+    }
+}
 
 struct RenderSetup {
     let screen: String

@@ -76,6 +76,9 @@ private struct RideDetailContent: View {
                 RideChartFullView(id: id, ride: ride, preview: points, phone: phone, units: units, settings: rides.settings, rides: rides)
             }
         }
+        #if DEBUG
+        .renderAsk("ride-delete", after: 2) { deleting = true }
+        #endif
         .alert(L.rideDeleteTitle(ride?.label ?? ""), isPresented: $deleting) {
             Button(L.rideDeleteKeep, role: .cancel) {}
             Button(L.rideDeleteAction, role: .destructive) {

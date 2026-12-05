@@ -116,6 +116,9 @@ private struct EstimateTipLines: View {
     /// The suggestion is inside the scroll view's visible bounds (at least half of it).
     @State private var inView = false
     @State private var showing: ChargeEstimateTip.Tip?
+    #if DEBUG
+    @State private var renderOpened = false
+    #endif
 
     var body: some View {
         let back = hub.backToHours
@@ -156,9 +159,13 @@ private struct EstimateTipLines: View {
         .onChange(of: charges.loading) { refresh() }
         .onReceive(tips.objectWillChange) { DispatchQueue.main.async { refresh() } }
         #if DEBUG
-        .onAppear {
-            if shown && KeepOnRenders.showsTip { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { tips.sheet = .keepOn } }
-            if shown && KeepOnRenders.opensEstimateTip { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { if let showing { tips.open(showing) } } }
+        // The tip's sheet opens once the tip is shown (on appear it isn't yet: `shown` and the tip come a moment later).
+        .onChange(of: shown && showing != nil, initial: true) { _, ready in
+            guard ready, !renderOpened, KeepOnRenders.showsTip || KeepOnRenders.opensEstimateTip else { return }
+            renderOpened = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                if KeepOnRenders.showsTip { tips.sheet = .keepOn } else if let showing { tips.open(showing) }
+            }
         }
         #endif
     }

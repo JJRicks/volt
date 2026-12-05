@@ -89,6 +89,12 @@ struct ControlRowView: View {
             .controlCaution($asking, connection: connection) { _, request in say(request) }
             #if DEBUG
             .onAppear {
+                if ControlRenders.cautionKey == row.key, let ask = ControlRenders.caution(row.key) {
+                    ControlRenders.cautionKey = nil
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                        asking = ControlAsk(key: row.key, label: row.label, value: ask.value, caution: ask.words)
+                    }
+                }
                 guard ControlRenders.sheetKey == row.key else { return }
                 ControlRenders.sheetKey = nil
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { choosing = true }

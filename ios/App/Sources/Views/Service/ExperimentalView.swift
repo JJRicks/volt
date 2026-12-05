@@ -143,6 +143,9 @@ private struct ExperimentalContent: View {
         .sheet(isPresented: $evidence) {
             ConnectionActivitySheet(results: connection?.panel.commandResults ?? [], events: connection?.events.lines ?? [])
         }
+        #if DEBUG
+        .renderAsk("lab-clear", after: 3) { clearing = true }
+        #endif
         .alert(TextCatalog.string("more_lab_clear_title"), isPresented: $clearing) {
             Button(L.cancel, role: .cancel) {}
             Button(TextCatalog.string("more_clear"), role: .destructive) { clear() }

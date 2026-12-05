@@ -272,6 +272,9 @@ private struct ChargeHistoryContent: View {
         .sheet(item: $shared, onDismiss: { ChargeRecordingController.removeExport(shared?.url) }) { file in
             ChargeShareSheet(items: [file.url]) { ChargeRecordingController.removeExport(file.url) }
         }
+        #if DEBUG
+        .renderAsk("charging-page-clear", after: 2) { clearing = true }
+        #endif
         .alert(L.clearChargesTitle, isPresented: $clearing) {
             Button(L.cancel, role: .cancel) {}
             Button(L.clearRecordings, role: .destructive) { charges.clear(profile: profile) }

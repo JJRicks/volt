@@ -119,6 +119,9 @@ private struct BatteryEstimatesContent: View {
             UsableEnergyPanel().padding(.top, -VoltMetrics.cardGap)
         }
         .onAppear { onPage = true; hub.tick(); clearLater() }
+        #if DEBUG
+        .renderAsk("battery-test-intro", "battery-test-running", after: 5.5) { asking = ScheduleTestAsk.tap(hub, connection) }
+        #endif
         .onDisappear { onPage = false; seenRun += 1 }
         // As Battery & charging's: the page's answer shows about four seconds once seen (Android's long toast).
         .onChange(of: hub.message) { _, _ in clearLater() }

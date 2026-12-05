@@ -78,6 +78,9 @@ final class ServiceArea: VoltArea {
             if s == "maintenance-detail" { router.maintenanceSheet = .detail("brakes") }
             if s == "maintenance-done" { router.maintenanceSheet = .markDone("brakes") }
             if s == "maintenance-add" { router.maintenanceSheet = .add(nil) }
+            if s == "maintenance-delete" { router.maintenanceSheet = .delete("brakes") }
+            if s == "maintenance-snooze" { router.maintenanceSheet = .snooze("brakes") }
+            if s == "maintenance-edit" { router.maintenanceSheet = .edit("brakes") }
             if s == "maintenance-add-manual" { router.maintenanceSheet = .add(MaintenanceDefaults.brakes) }
         }
         #endif

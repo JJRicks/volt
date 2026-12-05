@@ -148,11 +148,17 @@ struct WidgetsGrid: View {
     }
 
     #if DEBUG
-    /// Renders (-voltRender widgets-edit-options@<type>): that type's options open.
+    /// Renders (-voltRender widgets-edit-options@<type>): that type's options open; widgets-edit-actions@<type>: that
+    /// card's actions (Move, Edit, Duplicate, Remove), as its grip's tap offers them.
     private func openRenderOptions() {
-        guard let screen = RenderSetup.current?.screen, screen.hasPrefix("widgets-edit-options@") else { return }
-        let type = String(screen.dropFirst("widgets-edit-options@".count))
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { optionsFor = editor.config.widgets.first { $0.type == type } }
+        guard let screen = RenderSetup.current?.screen else { return }
+        for (prefix, actions) in [("widgets-edit-options@", false), ("widgets-edit-actions@", true)] where screen.hasPrefix(prefix) {
+            let type = String(screen.dropFirst(prefix.count))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                let widget = editor.config.widgets.first { $0.type == type }
+                if actions { actionsFor = widget } else { optionsFor = widget }
+            }
+        }
     }
     #endif
 
