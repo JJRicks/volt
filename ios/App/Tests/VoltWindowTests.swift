@@ -48,15 +48,23 @@ final class VoltWindowTests: XCTestCase {
         XCTAssertGreaterThan(VoltScene.windowSize().width, 0)
     }
 
-    /// Riding brightness goes to the display Volt's scene is on.
-    func testBrightnessUsesTheScenesDisplay() {
+    private final class StandIn: RidingBrightnessScreen { var brightness: CGFloat = 0.5 }
+
+    /// #954 r1: riding brightness is UIScreen.main's (UIScreen.h: "Only supported by main screen"), and a level read on
+    /// one display is written back there even when the scene's display changes in between (a fold), never left raised.
+    func testBrightnessStaysOnTheScreenItWasReadFrom() {
+        XCTAssertTrue(UIKitRidingPhone().screen() === UIScreen.main, "the main screen, never the scene's")
+        let inner = StandIn(), outer = StandIn()
+        inner.brightness = 0.3
+        var now: RidingBrightnessScreen = inner
         let phone = UIKitRidingPhone()
-        XCTAssertNotNil(phone.screen())
-        XCTAssertTrue(phone.screen() === VoltScene.front()?.screen)
-        // A stand-in display is the one read and written.
-        var asked = 0
-        phone.screen = { asked += 1; return VoltScene.front()?.screen }
-        _ = phone.brightness
-        XCTAssertEqual(asked, 1)
+        phone.screen = { now }
+        let original = phone.brightness            // riding mode saves the level it found
+        XCTAssertEqual(original, 0.3, accuracy: 0.0001)
+        phone.brightness = 1                        // and raises it
+        now = outer                                 // the phone folds: the scene moves to the other display
+        phone.brightness = original                 // leaving riding mode puts it back
+        XCTAssertEqual(inner.brightness, 0.3, accuracy: 0.0001, "put back on the display it was read from")
+        XCTAssertEqual(outer.brightness, 0.5, accuracy: 0.0001, "the other display never touched")
     }
 }
