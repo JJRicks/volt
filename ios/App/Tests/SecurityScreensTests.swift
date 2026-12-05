@@ -610,7 +610,8 @@ extension SecurityScreensTests {
     }
 
     /// #761 r3: an answer that comes while "Releasing…" still waits withdraws it, so it never shows after the answer.
-    /// A confirmed release speaks only through the sheet's alert: nothing is left waiting.
+    /// A confirmed release speaks only through its own Released message (a toast since the sheets pass, G08): nothing is
+    /// left waiting.
     @MainActor
     func testAConfirmedReleaseWithdrawsAWaitingReleasing() throws {
         _ = try connect()

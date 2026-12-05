@@ -14,7 +14,6 @@ struct ScootersView: View {
     @State private var forgetting: ScooterRow?
     /// Release this scooter (Views/Security/ReleaseViews.swift), and the words for how a release ended or why it can't start.
     @State private var releasing: ScooterRow?
-    @State private var releaseNote: String?
     /// Find at a new address (Views/Setup/FindNearbySheet.swift).
     @State private var finding: FindTarget?
 
@@ -36,7 +35,8 @@ struct ScootersView: View {
 
     /// MoreScreen's Release tap: releaseReady first (connected to this scooter, parked, nothing waiting), else its words.
     private func startRelease(_ row: ScooterRow) {
-        if let why = model.releaseRefusal(row.id) { releaseNote = why; return }
+        // MoreScreen.releaseReady: a refusal is a toast (host.toast), as the outcome is.
+        if let why = model.releaseRefusal(row.id) { model.rides.notify(why); return }
         releasing = row
     }
 
@@ -120,11 +120,13 @@ struct ScootersView: View {
             FindNearbySheet(scooterID: target.id).environmentObject(model).environmentObject(model.bluetooth)
         }
         .sheet(item: $releasing) { row in
-            ReleaseSheet(row: row) { outcome in releaseNote = AppModel.releaseWords(outcome) }
+            // MoreScreen.releaseEnded: Released, Refused or Not sent as a toast (Volt's message line), not a dialog; a
+            // release sent but not confirmed says nothing here (the held release's sheet speaks for it).
+            ReleaseSheet(row: row) { outcome in
+                if let words = AppModel.releaseWords(outcome) { model.rides.notify(words) }
+            }
             .environmentObject(model)
         }
-        .alert(releaseNote ?? "", isPresented: Binding(get: { releaseNote != nil }, set: { if !$0 { releaseNote = nil } }),
-               actions: { Button(L.ok, role: .cancel) {} })
         .sheet(item: $forgetting) { row in
             ForgetSheet(row: row)
             // The sheet covers the window's overlay: "Stop the recording first" shows on the sheet itself.

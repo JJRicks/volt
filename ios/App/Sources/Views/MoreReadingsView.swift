@@ -194,17 +194,49 @@ private struct DataReadingDetails: ViewModifier {
         return ReadingsSection.label(m, signed: connection.readings.currentSigned, driveModeProduct: connection.driveModeProduct)
     }
 
-    /// StatsScreen.showMetricDetails: "92 % · Live 14:02" or "… · Last seen 14:02", with the health and energy notes.
+    /// StatsScreen.showMetricDetails: "92 % · Live 14:02" or "… · Last seen 14:02", with the health and energy notes; a raw
+    /// reading keeps its "(raw)" marker here ("0x1A2B (raw) · Live 14:02").
     private func detailText(_ key: String) -> String {
         guard let m = connection.readings.groups.flatMap(\.metrics).first(where: { $0.key == key }), m.value != nil else { return L.commonNotReported }
-        let value = ReadingsSection.value(m, signed: connection.readings.currentSigned, units: units, temperature: temperature, driveModeProduct: connection.driveModeProduct)
-        let when = DataTime.recent(connection.readingWallMs(m))
-        var text: String
-        if connection.readings.liveKeys.contains(key) { text = when.isEmpty ? L.statsDetailLive(value) : L.statsDetailLiveWhen(value, when) }
-        else { text = when.isEmpty ? L.statsDetailSeen(value) : L.statsDetailSeenWhen(value, when) }
+        let product = connection.driveModeProduct
+        let value = ReadingsSection.value(m, signed: connection.readings.currentSigned, units: units, temperature: temperature, driveModeProduct: product)
+        var text = DataReadingDetail.line(value: value, when: DataTime.recent(connection.readingWallMs(m)),
+                                          live: connection.readings.liveKeys.contains(key), raw: DataReadingDetail.raw(m, driveModeProduct: product))
         if key == "battery_health_percent" { text += L.statsDetailHealthNote }
         if key == "energy_throughput_wh" { text += L.statsDetailEnergyNote }
         return text
+    }
+}
+
+/// The details' first line (StatsScreen.showMetricDetails), apart from the view so it can be tested.
+enum DataReadingDetail {
+    /// StatsScreen.raw: a known drive mode is raw when its name is a raw code; anything else by Telemetry.rawReading.
+    static func raw(_ m: Metric, driveModeProduct: Int) -> Bool {
+        raw(key: m.key, label: m.label, value: m.value, number: m.numericValue, driveModeProduct: driveModeProduct)
+    }
+
+    static func raw(key: String, label: String, value: String?, number: Double?, driveModeProduct: Int) -> Bool {
+        guard value != nil else { return false }
+        if DataDriveMode.known(key, product: driveModeProduct), let number {
+            return Telemetry.rawReading(label: nil, value: Telemetry.drivingModeLabel(productId: driveModeProduct, code: number))
+        }
+        return Telemetry.rawReading(label: label, value: value)
+    }
+
+    /// The line for a reading's shown value. A raw value's own " (raw)" goes (Telemetry.displayValue drops it), so the
+    /// line's marker is the only one.
+    static func line(value shownValue: String, when: String, live: Bool, raw: Bool) -> String {
+        let value = raw && shownValue.hasSuffix(Telemetry.rawSuffix) ? String(shownValue.dropLast(Telemetry.rawSuffix.count)) : shownValue
+        switch (raw, live, when.isEmpty) {
+        case (true, true, true): return L.statsDetailRawLive(value)
+        case (true, true, false): return L.statsDetailRawLiveWhen(value, when)
+        case (true, false, true): return L.statsDetailRawSeen(value)
+        case (true, false, false): return L.statsDetailRawSeenWhen(value, when)
+        case (false, true, true): return L.statsDetailLive(value)
+        case (false, true, false): return L.statsDetailLiveWhen(value, when)
+        case (false, false, true): return L.statsDetailSeen(value)
+        case (false, false, false): return L.statsDetailSeenWhen(value, when)
+        }
     }
 }
 

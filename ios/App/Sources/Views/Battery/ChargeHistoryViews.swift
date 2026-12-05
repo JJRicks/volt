@@ -556,24 +556,10 @@ struct RecordChargeSheet: View {
     }
 
     private func chargerRow(_ charger: ChargeSessionStore.Charger, _ words: String) -> some View {
-        Button {
+        ChargerChoiceRow(words: words, selected: selected == charger) {
             if selected != charger { VoltHaptics.tick() }
             selected = charger
-        } label: {
-            HStack(spacing: 12) {
-                Text(words).font(VoltType.body.font).foregroundStyle(VoltPalette.text)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: selected == charger ? "largecircle.fill.circle" : "circle")
-                    .foregroundStyle(selected == charger ? VoltPalette.accent : VoltPalette.muted)
-                    .accessibilityHidden(true)
-            }
-            .padding(.horizontal, 16).padding(.vertical, 12)
-            .frame(minHeight: 48)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected == charger ? [.isSelected] : [])
     }
 
     /// Ui.secondaryButton: the page's raised colour, ink text.
@@ -1267,5 +1253,31 @@ enum ChargeChartMs {
         if x <= -9.223372036854775808e18 { return Int64.min }
         let floor = x.rounded(.down)
         return Int64(x - floor >= 0.5 ? floor + 1 : floor)
+    }
+}
+
+/// One charger in Which charger is attached? at the accessibility sizes: its name and a radio mark. Whole words (the
+/// narrow-label ladder, #934 r1 F01): German's one-word Originalladegerät and Schnellladegerät step down a size at AX5
+/// on a narrow phone rather than break mid-word.
+struct ChargerChoiceRow: View {
+    let words: String
+    let selected: Bool
+    let tap: () -> Void
+
+    var body: some View {
+        Button(action: tap) {
+            HStack(spacing: 12) {
+                WholeWordText(text: words).font(VoltType.body.font).foregroundStyle(VoltPalette.text)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+                    .foregroundStyle(selected ? VoltPalette.accent : VoltPalette.muted)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 12)
+            .frame(minHeight: 48)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 }

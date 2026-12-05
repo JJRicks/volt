@@ -35,7 +35,7 @@ public final class Telemetry {
     static let emptyResponse = "Empty response", missingStatus = "Missing response status", emptySerial = "Empty serial value"
     static let unknownFormat = "Unknown history format ", unknownFormatSeparator = "; "
     static let unknownFormatRecords = " records (raw bytes available in export)"
-    static let rawSuffix = " (raw)"
+    public static let rawSuffix = " (raw)"
 
     static let suffixVolt = " V", suffixAmp = " A", suffixWatt = " W", suffixCelsius = " °C", suffixWattHour = " Wh"
     static let suffixAmpHour = " Ah", suffixKmh = " km/h", suffixKm = " km", suffixMinute = " min"
@@ -278,6 +278,12 @@ public final class Telemetry {
         }
         let value = code == code.rounded(.toNearestOrEven) ? JavaFormat.fixed(code, 0) : JavaFormat.doubleToString(code)
         return value + Telemetry.rawSuffix
+    }
+
+    /// Telemetry.rawReading: a reading Volt couldn't decode, kept as its raw value (" (raw)" on the value, or "(raw" in
+    /// its stored name). Display only: the readings' details mark it "(raw)" (StatsScreen.showMetricDetails).
+    public static func rawReading(label: String?, value: String?) -> Bool {
+        (value?.hasSuffix(rawSuffix) ?? false) || (label?.contains("(raw") ?? false)
     }
 
     // MARK: decoding

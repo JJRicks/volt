@@ -140,8 +140,6 @@ struct JustBackMoment: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             if width > 0 {
                 TimelineView(.everyMinute) { context in
                     JustBackBody(ride: ride, area: area, width: width, textScale: textScale, units: units,
@@ -151,6 +149,10 @@ struct JustBackMoment: View {
                 }
             }
         }
+        // The width offered, never the card's own (drawn at `width`): minWidth 0, measured behind, so a window that narrows
+        // while Volt runs (the iPhone Duo turned upright when open) re-lays the card out at the new width.
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
+        .background { Color.clear.onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 } }
         .frame(height: area, alignment: .top)
         .task(id: ride.id) { await loadRoute(ride.id) }
     }

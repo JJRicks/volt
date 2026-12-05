@@ -58,7 +58,9 @@ struct CleanQuickActions: View {
                 RoundAction(item: item, name: names[index], circle: circle, nameSize: size, tap: { tap(item.id) }, edit: edit)
             }
         }
-        .frame(maxWidth: .infinity)
+        // minWidth 0: the row takes the width it's offered, never its names' (sized from `width`), so it narrows when the
+        // window does while Volt runs (the iPhone Duo turned upright when open; ChargingHero has the same note).
+        .frame(minWidth: 0, maxWidth: .infinity)
         .background(GeometryReader { g in Color.clear.onAppear { width = g.size.width }.onChange(of: g.size.width) { _, w in width = w } })
         .accessibilityIdentifier("home-quick-actions")
     }

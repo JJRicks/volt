@@ -70,7 +70,10 @@ struct ChargingHero: View {
         Group {
             if widgets { widgetsView } else if area > 0 { planned } else { natural }
         }
-        .frame(maxWidth: .infinity)
+        // minWidth 0: the hero takes the width it's offered, never its content's. The parts are framed at `width`, which
+        // `measures` reads from this frame, so without it a window that narrows while Volt runs (the iPhone Duo turned
+        // upright when open) kept the old, wider width forever and the page was cut off at both sides.
+        .frame(minWidth: 0, maxWidth: .infinity)
         .background(alignment: .top) { measures }
         .background { CoverProbe(watching: animates) { covered = $0 }.frame(width: 0, height: 0).accessibilityHidden(true) }
         .id("charging")

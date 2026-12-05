@@ -45,8 +45,6 @@ private struct MomentContent: View {
     var body: some View {
         if momentOn, let ride = rides.active ?? (held || leaving ? lastShown : nil) {
             ZStack(alignment: .topLeading) {
-                Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
                 if width > 0 {
                     // Ticks on the recording's second (RecordingFit.untilNextSecond: its start, plus the slack).
                     TimelineView(.periodic(from: RecordingMomentFacts.tick(ride.startWallMs), by: 1)) { context in
@@ -54,6 +52,10 @@ private struct MomentContent: View {
                     }
                 }
             }
+            // The width offered, never the moment's own (drawn at `width`): minWidth 0, measured behind, so a window that
+            // narrows while Volt runs (the iPhone Duo turned upright when open) re-lays the moment out at the new width.
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
+            .background { Color.clear.onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 } }
             .frame(height: area, alignment: .top)
             .task(id: ride.id) { await follow(ride.id) }
             .onReceive(rides.$active) { now in if let now { lastShown = now } }

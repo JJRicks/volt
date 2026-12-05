@@ -22,7 +22,7 @@ struct HomeStylePage: View {
                 // readings are null then): only the moments' switches show.
                 if HomeStylePage.showsScooterRows(model) {
                     SettingsActionRow(title: TextCatalog.string("home_edit_quick_actions"), value: quickNames, identifier: "home-style-quick") {
-                        router.homeEdit = .slots
+                        router.homeEdit = .quick
                     }
                     SettingsDivider()
                     // One row for the two (HomeReadingsEditor.Row): its title over their names, opening their sheet.

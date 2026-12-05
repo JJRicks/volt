@@ -115,7 +115,9 @@ struct WidgetsGrid: View {
         let height: CGFloat = max(100, (CGFloat(g.rows) * g.measure.rowHeight).rounded())
         let motion: Animation? = reduceMotion ? nil : .easeOut(duration: 0.15)
         return grid
-            .frame(maxWidth: .infinity, minHeight: height, alignment: .topLeading)
+            // minWidth 0: the cards are placed from `width`, so the grid takes the width it's offered, never theirs, or a
+            // window that narrows while Volt runs keeps the old width (the iPhone Duo turned upright when open).
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: height, alignment: .topLeading)
             .coordinateSpace(name: WidgetsGrid.space)
             .onGeometryChange(for: CGFloat.self) { (p: GeometryProxy) -> CGFloat in p.size.width } action: { (w: CGFloat) in width = w }
             .animation(motion, value: editor.revision)
@@ -183,9 +185,10 @@ struct WidgetsGrid: View {
         if let widget = actionsFor {
             Button(TextCatalog.string("dashboard_move_widget")) { placing = widget }
             Button(TextCatalog.string("dashboard_edit_widget")) { optionsFor = widget }
-            if DashboardEdits.canDuplicate(editor.config, widget) {
-                Button(TextCatalog.string("dashboard_duplicate_widget")) { editor.duplicate(widget) }
-            }
+            // Duplicate stays in its place, greyed where it can't be done (one lock card, the widget limit), as Android's
+            // menu item is disabled rather than gone; Remove in the danger colour (destructive).
+            Button(TextCatalog.string("dashboard_duplicate_widget")) { editor.duplicate(widget) }
+                .disabled(!DashboardEdits.canDuplicate(editor.config, widget))
             Button(TextCatalog.string("dashboard_remove_widget"), role: .destructive) { editor.remove(widget) }
         }
     }
