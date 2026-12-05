@@ -286,7 +286,9 @@ struct VoltDashboard: View {
         if let shown = state.charging ?? (moving ? takeover.lastCharging : nil) {
             let whole = moving ? parts?.whole ?? 1 : 1
             ChargingHero(display: shown, preferred: state.chargeTimePreferred, switchTime: switchChargeTime,
-                         look: WidgetsTakeoverKeeper.look(parts), below: keepOnLines(shown))
+                         photoKey: ModelRegistry.photo(model.homeDescriptor), photo: ParkedPhoto.image(for: model.homeDescriptor),
+                         screen: window, animates: state.charging != nil && scenePhase == .active,
+                         look: WidgetsTakeoverKeeper.look(parts), below: keepOnLines(shown), widgets: true)
                 .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { takeoverHeight = $0 }
                 .opacity(whole)
