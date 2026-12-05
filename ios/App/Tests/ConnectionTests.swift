@@ -494,7 +494,8 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(model.activity.events.lines.contains { $0.hasSuffix("  first connection's line") })
         XCTAssertNil(model.connection)
         // #862 round 1: the simulation's lines are bracketed by Android's notices (setSimulation), in English, once each.
-        let lines = model.activity.events.lines.map { String($0.split(separator: " ", maxSplits: 2).last ?? "") }
+        // Each line is "HH:mm:ss  text" (DiagnosticsEventLog): the text after the time and its two spaces.
+        let lines = model.activity.events.lines.map { String($0.dropFirst("HH:mm:ss  ".count)) }
         XCTAssertEqual(lines.filter { $0 == "Simulation on" }.count, 1, "\(lines)")
         XCTAssertEqual(lines.last, "Simulation off")
         model.dropConnection()
