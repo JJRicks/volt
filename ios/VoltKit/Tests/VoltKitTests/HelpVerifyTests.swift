@@ -1,0 +1,174 @@
+// Experimental controls' Help verify (Android's MoreScreen.refreshLab and buildLab, MoreScreen.java:2098-2150; the
+// try sheet's verify words and question, 2407-2416 and 2542): the controls the official app offers on this model that
+// Volt hasn't verified here (ModelRegistry.verifiable), listed after the tries and tried the same way (a journalled
+// guided write of kind "verify" on a scooter, a plain change on the simulator). At protocol level against the
+// simulated scooter answering as each simulator model: no radio, no real scooter.
+import XCTest
+@testable import VoltKit
+
+private final class Memory: TestJournalStorage {
+    var text: String?
+    func read() throws -> String? { text }
+    func writeAtomic(_ text: String) throws { self.text = text }
+}
+
+final class HelpVerifyTests: XCTestCase {
+    private final class Quiet: SessionDelegate {
+        weak var panel: ControlPanel?
+        func sessionStateChanged(_ session: Session) {}
+        func sessionChangeFinished(_ session: Session, _ outcome: ChangeOutcome) { panel?.finished(outcome, session: session) }
+    }
+
+    private struct Rig {
+        let clock: ManualScheduler, scene: SimulationScene, session: Session, panel: ControlPanel, journal: TestJournal, quiet: Quiet
+        func run(_ seconds: Int) { for _ in 0..<seconds { scene.step(); clock.advance(1_000) } }
+        func inputs(_ units: String = "km") -> ExperimentalPage.Inputs { ExperimentalPage.Inputs(session: session, panel: panel, units: units) }
+        var changes: [MutationFrame] { scene.scooter.changes }
+    }
+
+    /// A session on the simulated scooter answering as this model, unlocked and parked. `simulated` false: the session
+    /// judges it as a scooter (journalled guided writes), as the test transport does.
+    private func open(_ entry: SimulatorModels.Entry, simulated: Bool) -> Rig {
+        let clock = ManualScheduler()
+        let scene = SimulationScene(scheduler: clock, charge: .start, model: entry)
+        if var status = scene.scooter.replies[.vehicle] { status[3] = 0; scene.scooter.replies[.vehicle] = status }
+        let session = Session(owner: OwnerIdentity(hex: SimulationScene.ownerKey)!, advertisedPid: scene.advertisedPid,
+                              link: scene.scooter, scheduler: clock)
+        let journal = TestJournal(Memory())
+        session.testJournal = journal
+        session.profileId = "profile-A"
+        session.simulated = simulated
+        let panel = ControlPanel()
+        panel.attach(session)
+        let quiet = Quiet()
+        quiet.panel = panel
+        session.delegate = quiet
+        scene.scooter.session = session
+        session.linkReady()
+        let rig = Rig(clock: clock, scene: scene, session: session, panel: panel, journal: journal, quiet: quiet)
+        rig.run(3)
+        XCTAssertEqual(session.state, .ready, entry.label)
+        scene.scooter.push(0x92, [0, 0, 0, 0, 0])
+        clock.advance(100)
+        return rig
+    }
+
+    /// Models whose official app offers a guided-test control Volt hasn't verified there.
+    private var verifyModels: [SimulatorModels.Entry] { SimulatorModels.entries.filter { !ModelRegistry.verifiable($0.descriptor).isEmpty } }
+
+    // MARK: the page
+
+    /// On every simulator model the Help verify rows are exactly Android's: ModelRegistry.verifiable with a known
+    /// encoding, in the test table's order, never a try's key, never on the UT5 MAX layer's own rows.
+    func testHelpVerifyListsExactlyTheVerifiableControls() {
+        XCTAssertFalse(verifyModels.isEmpty, "some simulator model has Help verify controls")
+        for e in SimulatorModels.entries {
+            let d = e.descriptor
+            let inputs = ExperimentalPage.Inputs(descriptor: d, ready: false, disconnected: true, simulated: false, units: "km",
+                                                 decision: { CapabilityResolver.decidePhoneTry($0, d, nil, nil) })
+            let page = ExperimentalPage.page(inputs)
+            let expected = ModelRegistry.verifiable(d).filter { CapabilityResolver.decideVerify($0, d, nil, nil).support == .knownEncoding }
+            XCTAssertEqual(page.verifyRows.map(\.key), expected, e.label)
+            XCTAssertTrue(Set(page.verifyRows.map(\.key)).isDisjoint(with: page.tryRows.map(\.key)), e.label)
+            for key in page.verifyRows.map(\.key) {
+                XCTAssertTrue(ModelRegistry.testable.contains(key), "\(e.label) \(key)")
+                XCTAssertFalse(CapabilityResolver.neverTriedOnPhone.contains(key), "\(e.label) \(key)")
+            }
+            // Title, intro and footer (refreshLab): tries first, else Help verify, else nothing.
+            let experimental = !page.tryRows.isEmpty || page.absentRows.contains { ModelRegistry.experimental(d).contains($0.key) }
+            let rows = experimental || !page.verifyRows.isEmpty || !page.absentRows.isEmpty
+            XCTAssertEqual(page.title, TextCatalog.string(experimental ? "more_lab_untested" : rows ? "more_lab_help_verify" : "more_lab_nothing"), e.label)
+            if !experimental && rows {
+                XCTAssertEqual(page.intro, TextCatalog.string("more_lab_intro_verify", ExperimentalPage.modelWords(d)), e.label)
+            }
+            XCTAssertEqual(page.footer.hasSuffix(TextCatalog.string("more_lab_kept")), rows, e.label)
+        }
+    }
+
+    // MARK: the sheet
+
+    func testAHelpVerifySheetOpensWithItsOwnWordsAndTheTestsQuestion() throws {
+        let e = try XCTUnwrap(verifyModels.first)
+        let rig = open(e, simulated: false)
+        let key = try XCTUnwrap(ExperimentalPage.page(rig.inputs()).verifyRows.first?.key, e.label)
+        let d = rig.session.tryDecision(key)
+        XCTAssertFalse(d.experimental, "a Help verify control's try decision is the verify rule")
+        XCTAssertEqual(d.support, .knownEncoding)
+        XCTAssertTrue(ExperimentalPage.sheetOpens(rig.inputs(), key))
+        let sheet = try XCTUnwrap(ExperimentalPage.sheet(rig.inputs(), key, selected: nil))
+        XCTAssertEqual(sheet.cautionTitle, TextCatalog.string("more_lab_sheet_unverified", ExperimentalPage.modelWords(rig.session.descriptor)))
+        XCTAssertEqual(sheet.why, TextCatalog.string("more_lab_verify_why"))
+        XCTAssertNil(sheet.caution, "Android's experimentalCaution has none for the test table's controls")
+    }
+
+    // MARK: a try, as a try
+
+    /// On a scooter (not simulating): the same journalled try as an Experimental one, of kind "verify": one GUIDED_TEST
+    /// write, read back, the test's own question, kept, and Set back returns the exact value before it.
+    func testAHelpVerifyTryIsAJournalledGuidedWriteWithTheTestsQuestion() throws {
+        var tried = 0
+        for e in verifyModels {
+            let rig = open(e, simulated: false)
+            for key in ExperimentalPage.page(rig.inputs()).verifyRows.map(\.key) {
+                let d = rig.session.tryDecision(key)
+                guard d.available, let current = d.current, let target = d.values.first(where: { $0 != current }) else { continue }
+                let before = rig.changes.count
+                XCTAssertTrue(rig.session.startTry(key, to: target, wallMs: 1_000_000), "\(e.label) \(key)")
+                rig.run(2)
+                let test = try XCTUnwrap(rig.session.test)
+                XCTAssertEqual(test.phase, .observe, "\(e.label) \(key) \(test.note.english)")
+                XCTAssertEqual(rig.changes.count, before + 1)
+                XCTAssertEqual(rig.changes.last?.request.origin, .guidedTest)
+                XCTAssertEqual(rig.changes.last?.request.value, target)
+                let entry = try XCTUnwrap(rig.journal.latestTry("profile-A", key))
+                XCTAssertEqual(entry.kind, TestJournal.verify)
+                XCTAssertEqual(Int(entry.baseline), current)
+                let sheet = try XCTUnwrap(ExperimentalPage.sheet(rig.inputs(), key, selected: nil))
+                let f = ScooterCommands.find(key)
+                let id = d.oemLabel(target) ?? DisplayUnits.featureValue(f, target, units: "km")
+                XCTAssertEqual(sheet.question, TestReviewPage.question(key, id, ExperimentalPage.value(key, d, target, units: "km")))
+                rig.session.testEffect(true)
+                rig.session.closeTest()
+                XCTAssertEqual(rig.session.tryDecision(key).current, target)
+                XCTAssertEqual(rig.session.setBackValue(key), current)
+                XCTAssertTrue(rig.session.setBack(key, wallMs: 1_010_000))
+                rig.run(2)
+                XCTAssertEqual(rig.changes.last?.request.origin, .guidedRestore)
+                XCTAssertEqual(rig.changes.last?.request.value, current, "exactly the value before the try")
+                XCTAssertEqual(rig.session.tryDecision(key).current, current)
+                rig.session.closeTest()
+                tried += 1
+                break
+            }
+        }
+        XCTAssertGreaterThan(tried, 0, "some Help verify control was tried")
+    }
+
+    /// On the simulator a Help verify try is a plain Experimental change (the EXPERIMENTAL gate admits the try rule only
+    /// while simulating), as Android's setExperimental; nothing is journalled.
+    func testOnTheSimulatorAHelpVerifyTryIsAPlainChange() throws {
+        let e = try XCTUnwrap(verifyModels.first)
+        let rig = open(e, simulated: true)
+        let key = try XCTUnwrap(ExperimentalPage.page(rig.inputs()).verifyRows.first { rig.session.tryDecision($0.key).available }?.key, e.label)
+        let d = rig.session.tryDecision(key)
+        let current = try XCTUnwrap(d.current), target = try XCTUnwrap(d.values.first { $0 != current })
+        XCTAssertTrue(rig.panel.tryValue(key, to: target, wallMs: 1_000_000))
+        rig.run(2)
+        XCTAssertEqual(rig.changes.last?.request.origin, .experimental)
+        XCTAssertEqual(rig.session.tryDecision(key).current, target)
+        XCTAssertNil(rig.journal.latestTry("profile-A", key), "the simulator journals nothing")
+        XCTAssertEqual(rig.panel.setBackValue(key), current)
+    }
+
+    /// A Help verify control outside its decision's values is refused with nothing written.
+    func testAValueTheVerifyRuleDoesntOfferIsRefused() throws {
+        let e = try XCTUnwrap(verifyModels.first)
+        let rig = open(e, simulated: false)
+        let key = try XCTUnwrap(ExperimentalPage.page(rig.inputs()).verifyRows.first?.key)
+        let d = rig.session.tryDecision(key)
+        let outside = try XCTUnwrap((0...255).first { !d.allows($0) })
+        XCTAssertFalse(rig.session.startTry(key, to: outside, wallMs: 1_000_000))
+        rig.run(2)
+        XCTAssertTrue(rig.changes.isEmpty)
+    }
+}

@@ -104,8 +104,12 @@ final class ExperimentalPageTests: XCTestCase {
         XCTAssertTrue(page.connect)
         XCTAssertNil(page.notice)
         XCTAssertTrue(page.tryRows.isEmpty)
-        XCTAssertEqual(page.title, TextCatalog.string("more_lab_nothing"))
-        XCTAssertEqual(page.intro, TextCatalog.string("more_lab_empty_connect"))
+        // With no scooter the rules are the shared layer's, where the official app sends display units for every standard
+        // scooter (ModelRegistry.testRule): Android lists it under Help verify then too (refreshLab, MoreScreen.java:2109-2120).
+        XCTAssertEqual(page.verifyRows.map(\.key), ModelRegistry.verifiable(nil))
+        XCTAssertEqual(page.verifyRows.map(\.key), ["display_units"])
+        XCTAssertEqual(page.title, TextCatalog.string("more_lab_help_verify"))
+        XCTAssertEqual(page.intro, TextCatalog.string("more_lab_intro_verify", ExperimentalPage.modelWords(nil)))
     }
 
     func testAKeptTryShowsItsResultAndSetBack() throws {

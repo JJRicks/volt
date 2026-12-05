@@ -1379,6 +1379,18 @@ public final class Session {
         return d
     }
 
+    /// Help verify's decision now (BleController.verifyDecision): the guided-test table's rule for a control the official
+    /// app offers on this model and Volt hasn't verified here, judged as tryDecision judges a try (the simulator skips
+    /// the runtime checks; a running check holds the simulator's). Never-tried controls are refused as tries are.
+    public func verifyDecision(_ feature: String) -> CapabilityResolver.Decision {
+        var rt = runtime(for: feature)
+        rt.simulation = simulated
+        if CapabilityResolver.neverTriedOnPhone.contains(feature) { return CapabilityResolver.decidePhoneTry(feature, descriptor, status, rt) }
+        let d = CapabilityResolver.decideVerify(feature, descriptor, status, rt)
+        if discovering && simulated && d.available { return CapabilityResolver.withReason(d, .discoveryActive) }
+        return d
+    }
+
     /// The latest try of this control on this scooter (journalled, so it survives restarts), or nil.
     public func latestTry(_ feature: String) -> TestJournal.Entry? {
         guard let profileId, let testJournal else { return nil }

@@ -21,6 +21,18 @@ final class ExperimentalArea: VoltArea {
             let c = model.startSimulation()
             if s == "lab-tried" { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { _ = c.tryValue("acceleration", to: 5) } }
         }
+        r.scene(["lab-verify", "lab-verify-sheet"]) { s, model, router in
+            // Help verify on the simulator answering as the first model whose official app offers a control Volt hasn't
+            // verified there (no scooter is involved): the page, and that control's try sheet.
+            guard let entry = SimulatorModels.entries.first(where: { !ModelRegistry.verifiable($0.descriptor).isEmpty
+                && ModelRegistry.resolve($0.descriptor).layer == .oemGroup }) else { return }
+            model.chooseSimulatedModel(entry)
+            if s == "lab-verify-sheet", let key = ModelRegistry.verifiable(entry.descriptor).first {
+                MainActor.assumeIsolated { SearchLanding.shared.askInspect(key) }
+            }
+            router.path = [.service, .experimental]
+            _ = model.startSimulation()
+        }
         r.scene(where: { $0.hasPrefix("review-") }, savedScooters: true) { s, model, router in
             // The review of an unfinished try, offline (no scooter involved): "review-banner" the Scooter page's banner,
             // "review-page" the review route with the unfinished try's card, "review-none" the route with nothing left.

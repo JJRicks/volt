@@ -2,8 +2,8 @@
 // model, or why nothing can), Connect while disconnected, the one notice that holds every row (moving, locked,
 // stale…), the controls to try (each with its status, its value and Try or Set back), those this scooter doesn't
 // report, the footer, then Command evidence and Clear try results. A row opens its try sheet (ExperimentalTrySheet).
-// Drawn from ExperimentalPage (VoltKit), which tests pin. An unfinished try's Review opens the review (TestReviewViews);
-// Help verify comes with the next part.
+// Drawn from ExperimentalPage (VoltKit), which tests pin. Help verify lists the controls the official app offers on this
+// model that Volt hasn't verified here, tried the same way. An unfinished try's Review opens the review (TestReviewViews).
 import SwiftUI
 import VoltKit
 
@@ -93,6 +93,11 @@ private struct ExperimentalContent: View {
             if !page.tryRows.isEmpty {
                 VoltSectionLabel(text: TextCatalog.string("more_lab_try_here"))
                 SettingsGroup { rows(page.tryRows) }.accessibilityIdentifier("lab-try")
+            }
+            if !page.verifyRows.isEmpty {
+                VoltSectionLabel(text: TextCatalog.string("more_lab_help_verify"))
+                SettingsGroup { rows(page.verifyRows) }.accessibilityIdentifier("lab-verify")
+                footnote(TextCatalog.string("more_lab_verify_note"))
             }
             if !page.absentRows.isEmpty {
                 VoltSectionLabel(text: TextCatalog.string("more_lab_absent"))
