@@ -174,9 +174,11 @@ final class HeldSecurityNotice {
     /// cover, which has its own line (#761 r2 F02) but not under a sheet presented over it, such as its editor (#761 r3)),
     /// or Volt not in front.
     static let defaultPresenting: @MainActor () -> Bool = {
-        HeldSecurityNotice.sheetUp(ridingCover: RidingHost.shared.model != nil) || UIApplication.shared.applicationState != .active
+        HeldSecurityNotice.sheetUp(ridingCover: RidingHost.shared.model != nil) || !HeldSecurityNotice.shared.inFront
     }
     var presenting: @MainActor () -> Bool = HeldSecurityNotice.defaultPresenting
+    /// Volt is in front (not in the background, by the app's scene phase: RootView): while it isn't, what arrives waits.
+    var inFront = true
     /// How often a held notice looks again.
     var poll: TimeInterval = 0.5
     /// Tests: the time each released notice keeps the line before the next (nil: its own, a moment more than it shows).
@@ -220,6 +222,9 @@ final class HeldSecurityNotice {
 
     /// A newer change of `feature` was sent: an older one's failure words still waiting would now be wrong (#852 r1).
     func withdraw(control feature: String) { slots.removeAll { $0.control == feature } }
+
+    /// Tests: nothing waiting, as at launch.
+    func clear() { slots.removeAll() }
 
     private func add(_ slot: Slot) {
         slots.append(slot)

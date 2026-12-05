@@ -48,6 +48,7 @@ final class SecurityScreensTests: XCTestCase {
     private var scooter: SavedScooter!
 
     override func setUp() {
+        MainActor.assumeIsolated { HeldSecurityNotice.shared.clear() }
         suite = "volt-security-tests-\(UUID().uuidString)"
         settings = UserDefaults(suiteName: suite)!
         clock = ManualScheduler()

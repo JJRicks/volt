@@ -21,6 +21,7 @@ final class ChargeBarTests: XCTestCase {
     private let start: Float = 3, end: Float = 297, barY: Float = 30
 
     override func setUp() {
+        HeldSecurityNotice.shared.clear()
         suite = "volt-charge-bar-tests-\(UUID().uuidString)"
         settings = UserDefaults(suiteName: suite)!
         clock = ManualScheduler()
@@ -385,7 +386,7 @@ final class ChargeBarTests: XCTestCase {
         while left > 0 { clock.advance(250); left -= 250; RunLoop.main.run(until: Date().addingTimeInterval(0.001)) }
         XCTAssertEqual(held.held, ControlsText.chipNotConfirmed, "waiting")
         model.connection?.simulationScene?.scooter.acknowledgesChanges = true
-        model.connection?.refresh()
+        run(4_000)
         let request = try XCTUnwrap(model.connection).change(ChargeBarFacts.key, to: 100)
         guard case .sent = request else { return XCTFail("\(request)") }
         XCTAssertNil(held.held, "withdrawn by the newer change")
