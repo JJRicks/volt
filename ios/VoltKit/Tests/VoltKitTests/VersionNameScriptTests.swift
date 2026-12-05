@@ -19,7 +19,7 @@ final class VersionNameScriptTests: XCTestCase {
     override func tearDownWithError() throws { try? FileManager.default.removeItem(at: work) }
 
     @discardableResult
-    private func run(_ tool: String, _ args: [String], in dir: URL, env: [String: String] = [:]) throws -> (status: Int32, out: String) {
+    private func run(_ tool: String, _ args: [String], in dir: URL, env: [String: String] = [:], errors: Bool = false) throws -> (status: Int32, out: String) {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: tool)
         p.arguments = args
@@ -31,7 +31,7 @@ final class VersionNameScriptTests: XCTestCase {
         p.environment = environment
         let out = Pipe()
         p.standardOutput = out
-        p.standardError = FileHandle.nullDevice
+        p.standardError = errors ? out : FileHandle.nullDevice
         try p.run()
         let data = out.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
@@ -175,6 +175,94 @@ final class VersionNameScriptTests: XCTestCase {
         try FileManager.default.moveItem(at: dir.appendingPathComponent("app.swift"), to: dir.appendingPathComponent("tmp.swift"))
         try FileManager.default.moveItem(at: dir.appendingPathComponent("tmp.swift"), to: dir.appendingPathComponent("App.swift"))
         XCTAssertEqual(try name(own, ["VOLT_RELEASE": "1"]), "0.1.0", "clean once it's back")
+    }
+
+    /// Renames `from` to `to` through a third name, as a case-insensitive file system needs.
+    private func rename(_ dir: URL, _ from: String, _ to: String) throws {
+        let tmp = dir.appendingPathComponent("volt-rename-tmp")
+        try FileManager.default.moveItem(at: dir.appendingPathComponent(from), to: tmp)
+        try FileManager.default.moveItem(at: tmp, to: dir.appendingPathComponent(to))
+    }
+    /// What a refused release build prints (its error and the changes it found).
+    private func refusal(_ dir: URL) throws -> String {
+        try run("/bin/bash", [script.path, "--print"], in: dir,
+                env: ["SRCROOT": dir.appendingPathComponent("ios/App").path, "MARKETING_VERSION": "0.1.0", "VOLT_RELEASE": "1"],
+                errors: true).out
+    }
+
+    /// #937 F04: a release build refused for a case-only rename names the file, as git knows it and as it is on disk, and
+    /// says what fixes it (git mv, or renaming it back), since a commit can't.
+    func testARefusedCaseOnlyRenameNamesTheFile() throws {
+        let own = work.appendingPathComponent("own")
+        try tree(own)
+        try git(own, "init", "-q"); try git(own, "add", "-A"); try git(own, "commit", "-qm", "volt")
+        try git(own, "config", "core.ignorecase", "true")
+        try rename(own.appendingPathComponent("ios/App/Sources"), "App.swift", "app.swift")
+        let words = try refusal(own)
+        XCTAssertTrue(words.contains("ios/App/Sources/App.swift is renamed ios/App/Sources/app.swift on disk"), words)
+        XCTAssertTrue(words.contains("git mv 'ios/App/Sources/App.swift' 'ios/App/Sources/app.swift', or rename it back"), words)
+        XCTAssertTrue(words.contains("a case-only rename: git mv it, or rename it back"), words)
+        try rename(own.appendingPathComponent("ios/App/Sources"), "app.swift", "App.swift")
+        XCTAssertEqual(try name(own, ["VOLT_RELEASE": "1"]), "0.1.0")
+    }
+
+    /// #937 F02: a case-only rename of an input given to find by its own name (ios/App/project.yml) or of an input
+    /// directory (ios/App/Sources) is a change too: find reads the name from its directory, not as the script spells it.
+    func testACaseOnlyRenameOfAnInputRootIsDirty() throws {
+        let own = work.appendingPathComponent("own")
+        try tree(own)
+        try write(own, "ios/App/project.yml", "name: Volt\n")
+        try git(own, "init", "-q"); try git(own, "add", "-A"); try git(own, "commit", "-qm", "volt")
+        let s = try sha(own)
+        try git(own, "config", "core.ignorecase", "true")
+        XCTAssertEqual(try name(own, ["VOLT_RELEASE": "1"]), "0.1.0")
+        let app = own.appendingPathComponent("ios/App")
+        try rename(app, "project.yml", "Project.yml")
+        XCTAssertEqual(try name(own), "0.1.0-dev+" + s + "-dirty", "project.yml renamed Project.yml")
+        XCTAssertEqual(try name(own, ["VOLT_RELEASE": "1"]), "FAIL")
+        try rename(app, "Project.yml", "project.yml")
+        try rename(app, "Sources", "sources")
+        XCTAssertEqual(try name(own, ["VOLT_RELEASE": "1"]), "FAIL", "Sources renamed sources")
+        try rename(app, "sources", "Sources")
+        XCTAssertEqual(try name(own, ["VOLT_RELEASE": "1"]), "0.1.0", "clean once both are back")
+    }
+
+    /// #937 F03: a case-only rename of a non-ASCII name is a change, whether the new name is stored composed or
+    /// decomposed (as macOS's Finder may keep it) and whether the letter that changes is ASCII (R) or not (Ü); a name
+    /// only stored decomposed, the same letters, is not.
+    func testANonASCIICaseOnlyRenameIsDirty() throws {
+        guard try run("/bin/bash", ["-c", "perl -MUnicode::Normalize -Mfeature=fc -e 1"], in: work).status == 0 else {
+            throw XCTSkip("no perl Unicode::Normalize here: the script folds ASCII letters alone")
+        }
+        let own = work.appendingPathComponent("own")
+        try tree(own)
+        let composed = "r\u{00FC}ck.webp"
+        try write(own, "res/drawable-nodpi/" + composed, "image")
+        try git(own, "init", "-q"); try git(own, "add", "-A"); try git(own, "commit", "-qm", "volt")
+        let s = try sha(own)
+        try git(own, "config", "core.ignorecase", "true")
+        XCTAssertEqual(try name(own, ["VOLT_RELEASE": "1"]), "0.1.0")
+        let dir = own.appendingPathComponent("res/drawable-nodpi")
+        for renamed in ["Ru\u{0308}ck.webp", "r\u{00DC}ck.webp", "R\u{00FC}ck.webp"] {
+            try rename(dir, composed, renamed)
+            XCTAssertEqual(try name(own), "0.1.0-dev+" + s + "-dirty", renamed.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: " "))
+            XCTAssertEqual(try name(own, ["VOLT_RELEASE": "1"]), "FAIL")
+            try rename(dir, renamed, composed)
+            XCTAssertEqual(try name(own, ["VOLT_RELEASE": "1"]), "0.1.0", "clean once it's back")
+        }
+    }
+
+    /// #937 F01: a committed name ending in a carriage return is hashed as itself, so a clean checkout reads clean.
+    func testANameEndingInACarriageReturnReadsClean() throws {
+        let own = work.appendingPathComponent("own")
+        try tree(own)
+        try write(own, "res/drawable-nodpi/photo2.webp\r", "image")
+        try git(own, "init", "-q"); try git(own, "add", "-A"); try git(own, "commit", "-qm", "volt")
+        let s = try sha(own)
+        XCTAssertEqual(try name(own), "0.1.0-dev+" + s)
+        XCTAssertEqual(try name(own, ["VOLT_RELEASE": "1"]), "0.1.0")
+        try write(own, "res/drawable-nodpi/photo2.webp\r", "edited")
+        XCTAssertEqual(try name(own, ["VOLT_RELEASE": "1"]), "FAIL", "and its edit is still a change")
     }
 
     /// #912 r1 F03: .DS_Store is left out wherever it is, a directory whose name git would quote (a '"') included; the

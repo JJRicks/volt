@@ -73,6 +73,19 @@ final class ControlsArea: VoltArea {
 enum ControlRenders {
     static var sheetKey: String?
     static var cautionKey: String?
+    /// A choice or slider row's caution: asked over its sheet, as a tap there asks it (#923 r2 F02).
+    static var sheetCautionKey: String?
+
+    /// Where a row's caution opens: a choice or slider row's over its sheet (the sheet opens first), a switch's over the
+    /// page.
+    static func cautionOverSheet(_ kind: ControlPanel.Row.Kind) -> Bool { kind == .choice || kind == .slider }
+
+    /// The caution a sheet for `key` asks as it opens (once), or nil.
+    static func takeSheetCaution(_ key: String) -> (value: Int, words: String)? {
+        guard sheetCautionKey == key else { return nil }
+        sheetCautionKey = nil
+        return caution(key)
+    }
 
     /// The caution the official app shows for a value of this control on its mapped models (ModelRegistry.caution's
     /// words; the simulated UT5 MAX's layer asks none), or nil. Never a speed.

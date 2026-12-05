@@ -83,7 +83,7 @@ extension AppModel {
     /// (a clock set back, a damaged row: #867 r1). With `start` (Just back), ends within the margin of the latest are a
     /// near-tie that the newest start breaks (the first of equals), as Android's Just back takes the newest ride (#867 r2).
     static func endedLast<T>(_ rides: [T], active: (T) -> Bool, end: (T) -> Int64, now: Int64? = nil,
-                             start: ((T) -> Int64)? = nil) -> T? {
+                             start: ((T) -> Int64)? = nil, dismissed: ((T) -> Bool)? = nil) -> T? {
         func bounded(_ ride: T) -> Int64 { let e = end(ride); return shownEnd(e, now: now) ? e : Int64.min }
         var best: T?
         for ride in rides where !active(ride) {
@@ -92,8 +92,10 @@ extension AppModel {
         }
         guard let start, let latest = best.map(bounded), latest != Int64.min else { return best }
         // The ride ending last started "after" its end (the clock went back during it): its start can't be compared, so
-        // no tie is broken against it and it stays, rather than an older ride ending just before it (#904 r1).
-        if let b = best, start(b) > end(b) { return b }
+        // no tie is broken against it and it stays, rather than an older ride ending just before it (#904 r1). Unless
+        // its Just back was already closed: after the clock went back again, a ride just saved can end before it, within
+        // the margin, and then the near-tie decides, so the new ride gets its Just back (#918 F01).
+        if let b = best, start(b) > end(b), dismissed?(b) != true { return b }
         let floor = latest.subtractingReportingOverflow(futureEndMarginMs)
         let near = floor.overflow ? Int64.min : floor.partialValue
         var newest: T?
