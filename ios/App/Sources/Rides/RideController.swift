@@ -268,7 +268,7 @@ final class RideController: ObservableObject {
                     return try recorder.finishAnnouncedEnd(deadlineWallMs: announced.deadline, nowWallMs: Swift.max(wall, announced.deadline),
                                                            reason: announced.reason)
                 }
-                return asStale ? try recorder.finishRecoveredAsStale() : try recorder.stop(reason: "", wallMs: wall, monoMs: now, phoneKm: phoneSavedKm())
+                return asStale ? try recorder.finishRecoveredAsStale(nowWallMs: wall) : try recorder.stop(reason: "", wallMs: wall, monoMs: now, phoneKm: phoneSavedKm())
             }
             catch { recorder.repairBeforeStop = true; failed = true; return nil }
         }

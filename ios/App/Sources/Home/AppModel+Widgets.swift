@@ -75,7 +75,7 @@ extension AppModel {
     /// The dashboard with its editing session (WidgetsEditor), one per scooter.
     func widgetsEditor(for c: ScooterConnection) -> WidgetsEditor {
         let profile = c.isSimulated ? "simulation" : (c.scooterID?.uuidString ?? "unconfigured")
-        let tiles = ModelTiles.settingTiles(homeDescriptor)
+        let tiles = c.isSimulated ? ModelTiles.simulationSettingTiles(homeDescriptor) : ModelTiles.settingTiles(homeDescriptor)
         if let editor = widgetsState.editors[profile] {
             // This scooter's model became known (or changed): its untouched default tiles follow, but never mid-edit
             // (DashboardScreen.refresh's reconcileModelTiles).

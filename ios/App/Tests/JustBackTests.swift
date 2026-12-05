@@ -144,6 +144,7 @@ final class JustBackTests: XCTestCase {
         XCTAssertNotEqual(next(keeper).0, .recording, "no 'Ride saved' hold")
         XCTAssertFalse(keeper.held)
         settle()
+        model.awaitPhoneSaved() // the stop's phone save is over before the next start (#866's gate)
         // A kept ride: the stop is recorded, and the clock's one-second looks last the hand-off's five seconds.
         XCTAssertEqual(model.rides.start(), .started)
         ride(seconds: 90)
@@ -177,6 +178,7 @@ final class JustBackTests: XCTestCase {
         XCTAssertEqual(model.rides.stop(), .stopped)
         XCTAssertTrue(model.rides.stopRecent)
         settle()
+        model.awaitPhoneSaved() // the stop's phone save is over before the next start (#866's gate)
         XCTAssertEqual(model.rides.start(), .started)
         ride(seconds: 2)
         XCTAssertEqual(next(keeper).0, .recording)

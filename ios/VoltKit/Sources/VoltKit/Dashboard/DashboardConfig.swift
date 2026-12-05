@@ -686,6 +686,14 @@ public enum ModelTiles {
         return pick(d, false)
     }
 
+    /// The simulation's own dashboard with a model chosen (Developer options › Simulated model): that model's tiles, as
+    /// its rules offer them. Android's simulation shows the selected scooter's dashboard, so it never asks; the iPhone's
+    /// simulation has its own, and a simulated descriptor is never "identified".
+    public static func simulationSettingTiles(_ d: DeviceDescriptor?) -> [String] {
+        guard let d, d.simulated, d.pidSource != .none, !ModelRegistry.resolve(d).conflict else { return settingTiles(d) }
+        return pick(d, false)
+    }
+
     /// The tiles picked before registry version 17 (Top speed in every region), or nil when today's pick is the same.
     public static func previousSettingTiles(_ d: DeviceDescriptor?) -> [String]? {
         guard let d, identified(d), !offered("maximum_speed", d), ModelRegistry.topSpeedBeforeRegionRule(d) else { return nil }

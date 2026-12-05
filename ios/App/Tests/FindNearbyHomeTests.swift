@@ -3,6 +3,7 @@
 // DashboardScreen.refresh shows it (BleController.findNearbyOffered). Synthetic fixtures only: the simulated scooter's
 // own test identity, a made-up address and the simulation's serial.
 
+import Combine
 import XCTest
 import VoltKit
 @testable import Volt
@@ -199,6 +200,35 @@ final class FindNearbyHomeTests: XCTestCase {
         XCTAssertFalse(model.homeFindOffered(), "a link at the saved address is answering")
         transport.drop()
         XCTAssertFalse(model.connection?.linkIsUp ?? true, "the link ended")
+    }
+
+    /// #863 r1: the link coming up is published, so Home redraws and the card goes at once rather than staying with a
+    /// tap that does nothing.
+    func testTheLinkComingUpRedrawsHome() throws {
+        model.homeShown(true)
+        model.connect(scooter.id)
+        settle(37_500)
+        XCTAssertTrue(model.homeFindOffered())
+        let c = try XCTUnwrap(model.connection)
+        var changes = 0
+        let watch = c.objectWillChange.sink { changes += 1 }
+        defer { watch.cancel() }
+        transport.linkNow()
+        XCTAssertTrue(c.linkIsUp)
+        XCTAssertGreaterThan(changes, 0, "Home hears the link come up")
+        XCTAssertFalse(model.homeFindOffered())
+    }
+
+    /// #863 r1, BleController.answeringAt(p.mac): only a link at the saved address answers; Find it nearby's pick at a
+    /// new address doesn't.
+    func testOnlyALinkAtTheSavedAddressAnswers() {
+        for phase in [ScooterConnection.Phase.connecting, .checkingOwner, .opening] {
+            XCTAssertTrue(AppModel.answeringAtSaved(linkIsUp: true, phase: phase, findPick: nil), "\(phase)")
+            XCTAssertFalse(AppModel.answeringAtSaved(linkIsUp: true, phase: phase, findPick: UUID()), "\(phase): a find pick")
+        }
+        XCTAssertTrue(AppModel.answeringAtSaved(linkIsUp: false, phase: .checkingOwner, findPick: nil))
+        XCTAssertFalse(AppModel.answeringAtSaved(linkIsUp: false, phase: .connecting, findPick: nil))
+        XCTAssertFalse(AppModel.answeringAtSaved(linkIsUp: false, phase: .searching, findPick: nil))
     }
 
     /// Android's retry delay after each failed attempt: 1 s, doubling to 60 s.

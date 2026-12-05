@@ -172,7 +172,11 @@ public enum RideStore {
         init(id: String, scooterId: String, label: String, wall: Int64, mono: Int64) {
             self.id = id; self.scooterId = scooterId; self.label = label
             startWall = wall; lastWall = wall; startMono = mono; lastMono = mono
+            lastWallKnown = wall != 0
         }
+        /// An unset START (0: RideJournal.replayStartWall) gives no previous wall time: the first row that has one does
+        /// (#867 r2), so a reboot's wall-time coverage is never measured from 1970.
+        private var lastWallKnown = true
 
         /// A live recording (the future recorder): starts as a START row would.
         public convenience init(id: String, scooterId: String, label: String, wallMs: Int64, monoMs: Int64, direction: CurrentDirection) {
@@ -215,8 +219,8 @@ public enum RideStore {
             var dt = mono >= lastMono ? mono &- lastMono : 0
             if mono < lastMono { clockDiscontinuities &+= 1; gaps &+= 1; breakAnchor(); gapBegins() }
             // On a reboot use wall time only for the missing coverage, never for energy.
-            if mono < lastMono && wall > lastWall { dt = wall &- lastWall }
-            elapsed &+= dt; lastWall = wall; lastMono = mono; return dt
+            if mono < lastMono && lastWallKnown && wall > lastWall { dt = wall &- lastWall }
+            elapsed &+= dt; lastWall = wall; lastWallKnown = true; lastMono = mono; return dt
         }
         func gap(_ wall: Int64, _ mono: Int64) { advance(wall, mono); gaps += 1; breakAnchor(); openGapSwitchedOff = false; gapBegins() }
         func heartbeat(_ wall: Int64, _ mono: Int64) { advance(wall, mono); breakAnchor() }

@@ -753,6 +753,33 @@ final class WidgetsHomeTests: XCTestCase {
     }
 
     /// While the scooter charges, the battery card's strip is charging power, the time and the battery temperature.
+    /// Widgets Home's Charging card (buildCharging / refreshCharging): Charging power and the charge time from the
+    /// connection's estimate, to the limit's own name while charging to one; muted dashes and the state when parked.
+    func testChargingCard() throws {
+        let c = model.startSimulation(charge: SimulationScene.Charge(startPercent: 74, limit: 80))
+        clock.advance(6_000)
+        let charging = c.chargingCard
+        XCTAssertNotNil(charging.watts, "the simulation reports its charging power")
+        XCTAssertEqual(charging.time.labels[0], TextCatalog.string("dashboard_charge_to_limit", ChargingText.percent("80")))
+        XCTAssertTrue(charging.powerSpoken.hasPrefix(TextCatalog.string("dashboard_charging_power")))
+        XCTAssertTrue(charging.timeSpoken.hasPrefix(charging.time.labels[0]))
+        c.close()
+        let parked = model.startSimulation(charge: .start)
+        clock.advance(6_000)
+        let idle = parked.chargingCard
+        XCTAssertNil(idle.watts)
+        XCTAssertTrue(idle.time.muted)
+        XCTAssertNil(idle.time.status, "no diagnostic status while not charging")
+        // InfoTiles: two columns from 280 pt times the text size; a tile below 170 pt times it loses its icon and half its inset.
+        XCTAssertEqual(WidgetInfoTilesLayout.columns(width: 300, textScale: 1), 2)
+        XCTAssertEqual(WidgetInfoTilesLayout.columns(width: 279, textScale: 1), 1)
+        XCTAssertEqual(WidgetInfoTilesLayout.columns(width: 300, textScale: 1.2), 1)
+        XCTAssertTrue(WidgetInfoCell.fit(width: 200, textScale: 1).icon)
+        XCTAssertEqual(WidgetInfoCell.fit(width: 200, textScale: 1).insetDp, 12)
+        XCTAssertFalse(WidgetInfoCell.fit(width: 160, textScale: 1).icon)
+        XCTAssertEqual(WidgetInfoCell.fit(width: 160, textScale: 1).insetDp, 6)
+    }
+
     func testBatteryCardChargingStrip() throws {
         let c = model.startSimulation(charge: SimulationScene.Charge(startPercent: 41.5, limit: 100))
         clock.advance(6_000)

@@ -77,7 +77,7 @@ struct PageConnectionLineView: View {
                     .transition(.opacity)
                 }
             }
-            .animation(.easeInOut(duration: 0.22), value: shown)
+            .voltAnimation(.easeInOut(duration: 0.22), value: shown)
             .sheet(isPresented: $showingDetails) {
                 ConnectionDetailsSheet(connection: connection, connect: retry, allowBluetooth: openSettings)
             }
