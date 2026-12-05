@@ -77,22 +77,38 @@ final class ExperimentalPageAppTests: XCTestCase {
         XCTAssertTrue(c.setBack("acceleration"))
         clock.advance(1_000)
         XCTAssertEqual(s.tryDecision("acceleration").current, before)
-        // Never-tried controls are refused through the same path.
-        XCTAssertFalse(c.tryValue("overspeed_control", to: 0))
+        // Top speed (never tried) and a value outside the try are refused through the same path.
+        XCTAssertFalse(c.tryValue("maximum_speed", to: 40))
+        XCTAssertFalse(c.tryValue("drive_speed_limit", to: 25))
+        XCTAssertFalse(c.tryValue("drive_speed_limit", to: 3))
+        // The UT5 MAX's overspeed control is Android's try there: tried and set back through the connection too.
+        let osc = try XCTUnwrap(s.tryDecision("overspeed_control").current)
+        XCTAssertTrue(c.tryValue("overspeed_control", to: 1 - osc))
+        clock.advance(1_000)
+        XCTAssertEqual(s.tryDecision("overspeed_control").current, 1 - osc)
+        XCTAssertTrue(c.setBack("overspeed_control"))
+        clock.advance(1_000)
+        XCTAssertEqual(s.tryDecision("overspeed_control").current, osc)
         c.close()
     }
 
-    /// Home's tile picker leaves out the controls the iPhone never tries (Android's UT5 MAX lists them as tries).
-    func testNeverTriedControlsHaveNoHomeTile() throws {
+    /// The simulated UT5 MAX lists Android's drive-mode limit and overspeed control tries (owner, December 2026), and
+    /// never top speed as a try.
+    func testTheUt5MaxTriesAreListedAndTopSpeedIsNot() throws {
         let clock = ManualScheduler()
         let model = makeModel(clock)
         let c = model.startSimulation()
         clock.advance(4_000)
         let d = try XCTUnwrap(c.session?.descriptor)
+        let rows = c.controls.sections.flatMap(\.rows)
         for key in ["drive_speed_limit", "overspeed_control"] {
-            XCTAssertTrue(ControlPanel.triedOnAndroidOnly(key, d), key)
-            XCTAssertFalse(c.controls.sections.flatMap(\.rows).contains { $0.key == key }, key)
+            XCTAssertFalse(ControlPanel.triedOnAndroidOnly(key, d), key)
+            XCTAssertTrue(rows.contains { $0.key == key && $0.kind == .experimental }, key)
         }
+        XCTAssertFalse(rows.contains { $0.key == "maximum_speed" && $0.kind == .experimental })
+        let page = ExperimentalPage.page(experimentalInputs(c, units: "mi"))
+        XCTAssertTrue(page.tryRows.contains { $0.key == "drive_speed_limit" })
+        XCTAssertFalse(page.tryRows.contains { $0.key == "maximum_speed" })
         c.close()
     }
 }

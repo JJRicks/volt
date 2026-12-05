@@ -211,4 +211,9 @@
         <item quantity="one">%1$s · %2$s charge</item>
         <item quantity="other">%1$s · %2$s charges</item>
     </plurals>
+    <!-- iOS's widget gallery: the one-line description under each home-screen widget's name (the names are Android's
+         Add widget names: dashboard_model_type_battery, _charging, _lockbar). Widgets show what Volt last heard. -->
+    <string name="ios_widget_battery_description" volt:screen="iOS widget gallery" volt:purpose="description" volt:dnt="Volt">Your scooter\'s battery level and range, as Volt last saw them.</string>
+    <string name="ios_widget_charging_description" volt:screen="iOS widget gallery" volt:purpose="description" volt:safety="charge" volt:dnt="Volt">Your scooter\'s charge and time to full, as Volt last saw them.</string>
+    <string name="ios_widget_lock_description" volt:screen="iOS widget gallery" volt:purpose="description" volt:safety="lock" volt:dnt="Volt">Whether your scooter was locked when Volt last saw it. Tap to open the lock bar.</string>
 </resources>

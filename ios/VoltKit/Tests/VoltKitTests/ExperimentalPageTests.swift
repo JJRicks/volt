@@ -242,9 +242,9 @@ final class ExperimentalPageTests: XCTestCase {
                               .experimental, key)
             XCTAssertFalse(ControlPanel.experimentalKeys(d).contains(key), key)
         }
-        // Android's UT5 MAX lists drive_speed_limit and overspeed_control as tries; the iPhone shows nothing for them.
-        XCTAssertTrue(ControlPanel.triedOnAndroidOnly("drive_speed_limit", d))
-        XCTAssertTrue(ControlPanel.triedOnAndroidOnly("overspeed_control", d))
+        // Android's UT5 MAX tries drive_speed_limit and overspeed_control, and so does the iPhone (owner, December 2026).
+        XCTAssertFalse(ControlPanel.triedOnAndroidOnly("drive_speed_limit", d))
+        XCTAssertFalse(ControlPanel.triedOnAndroidOnly("overspeed_control", d))
         XCTAssertFalse(ControlPanel.triedOnAndroidOnly("speed_limit", d))
         XCTAssertFalse(rig.panel.snapshot().sections.flatMap(\.rows).contains { CapabilityResolver.neverTriedOnPhone.contains($0.key) && $0.kind == .experimental })
         // The US UT5 MAX's Top speed stays its ordinary card.

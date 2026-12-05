@@ -54,10 +54,11 @@ struct WidgetCard: View {
     }
 
     /// The footer ages on its own while Home sits idle: a tick each minute of the oldest reading's own age, so "5 min"
-    /// becomes "6 min" the moment it is six (#858 r1), never a clock minute up to 59 s later (#849 r1: no 1 s redraw).
+    /// becomes "6 min" the moment it is six (#858 r1), never a clock minute up to 59 s later (#849 r1: no 1 s redraw),
+    /// and one at each midnight, so the spoken "last seen" gains its date when the day changes (#884 r1).
     private var footer: some View {
         let start: Date = WidgetCard.footerStart(widget, connection) ?? Date()
-        return TimelineView(.periodic(from: start, by: 60)) { tick in
+        return TimelineView(WidgetFooterSchedule(start: start)) { tick in
             if let age = WidgetCard.age(widget, connection, state, now: WidgetCard.footerNow(tick.date)) {
                 WidgetAgeFooterLine(shown: age.shown, spoken: age.spoken)
             }
@@ -109,12 +110,8 @@ struct WidgetCard: View {
     private var heading: some View {
         HStack(spacing: 8) {
             if widget.type == "note" { VoltLineIcon(key: "note", size: 15, fallback: "note.text").foregroundStyle(VoltPalette.muted) }
-            // Up to two lines, broken only between words; a word wider than the card ends in an ellipsis (Android's last resort).
-            ViewThatFits(in: .horizontal) {
-                WordWrapText(text: DashboardConfig.displayTitle(widget), lines: 2)
-                Text(DashboardConfig.displayTitle(widget)).lineLimit(1)
-            }
-                .font(VoltTypeSpec(.medium, 13, .subheadline).font)
+            WidgetCardTitle(text: DashboardConfig.displayTitle(widget),
+                            icon: ["note", "metric"].contains(widget.type) ? nil : WidgetsPaletteSheet.icon(widget.type))
                 .foregroundStyle(VoltPalette.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if widget.type == "metric" {
@@ -196,8 +193,8 @@ struct WidgetCard: View {
                                     spoken: readings.spoken(widget.metric))
         case "gauge": GaugeWidget(widget: widget, value: readings.value(widget.metric), label: readings.label(widget.metric), rungs: readings.rungs(widget.metric),
                                   spoken: readings.spoken(widget.metric))
-        case "readings": InfoTilesWidget(readings: readings, keys: widget.keys)
-        case "trip": TripWidget(readings: readings)
+        case "readings": InfoTilesWidget(readings: readings, keys: widget.keys, budget: viewport)
+        case "trip": TripWidget(readings: readings, budget: viewport)
         case "scooter": ScooterWidget(readings: readings, keys: widget.keys, descriptor: actions.descriptor)
         case "battery": BatteryWidget(readings: readings, keys: widget.keys, state: state)
         case "capacity": CapacityWidget(widget: widget, saved: actions.widgetsChanged)
@@ -387,20 +384,23 @@ extension WidgetReadings.Value {
     }
 }
 
-/// A value drawn large with its unit small, muted while last known (Android's FittedValue: it fits its line between
-/// the two sizes, never wrapping).
+/// A value drawn large with its unit small, muted while last known (Android's FittedValue: it fits between the two
+/// sizes on at most `lines` lines). One line: it scales down on that line. Two: at its full size it may take a second
+/// line, broken only between words, before it scales down; at the smallest size it still breaks between words rather
+/// than inside one (FittedValue's floor wraps).
 struct WidgetValueText: View {
     let value: WidgetReadings.Value
     var size: CGFloat = 19
     var minimum: CGFloat = 12
     var accent = false
+    /// FittedValue's target lines (the single reading and the scooter card's readings 2, drive mode 1, the trip strip 2).
+    var lines = 1
 
     var body: some View {
         let color: Color = accent && value.live ? VoltPalette.accentText : value.live || !value.has ? VoltPalette.text : VoltPalette.stale
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text(value.shown.number).font(VoltTypeSpec(.bold, size, .title2).font)
-                if !value.shown.unit.isEmpty { Text(value.shown.unit).font(VoltTypeSpec(.semibold, max(10, size * 0.55), .footnote).font) }
+            Group {
+                if lines > 1 { fitted } else { oneLine(size) }
             }
             .foregroundStyle(color)
             // Both units: the metric reading on its own line under it (ReadingUnits.gaugeParts), as the Home tiles draw it.
@@ -413,6 +413,56 @@ struct WidgetValueText: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(value.spoken)
     }
+
+    private func numberFont(_ points: CGFloat) -> Font { VoltTypeSpec(.bold, points, .title2).font }
+    private func unitFont(_ points: CGFloat) -> Font { VoltTypeSpec(.semibold, max(10, points * 0.55), .footnote).font }
+
+    /// The number and its unit side by side on one line.
+    private func oneLine(_ points: CGFloat) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 3) {
+            Text(value.shown.number).font(numberFont(points))
+            if !value.shown.unit.isEmpty { Text(value.shown.unit).font(unitFont(points)) }
+        }
+    }
+
+    /// The number and unit as one text, so it can break between their words.
+    private func words(_ points: CGFloat) -> Text {
+        let unit = value.shown.unit.isEmpty ? Text("") : Text(" " + value.shown.unit).font(unitFont(points))
+        return Text(value.shown.number).font(numberFont(points)) + unit
+    }
+
+    /// The widest word at this size: a line break never falls inside it.
+    private func widestWord(_ points: CGFloat) -> some View {
+        ZStack {
+            Text(WordWrapText.longestWord(value.shown.number)).font(numberFont(points))
+            if !value.shown.unit.isEmpty { Text(WordWrapText.longestWord(value.shown.unit)).font(unitFont(points)) }
+        }
+        .lineLimit(1).fixedSize().hidden()
+    }
+
+    /// Up to `lines` lines at this size, broken only between words (passed over where a word doesn't fit).
+    private func wrapped(_ points: CGFloat, lines: Int?) -> some View {
+        WordWrapLayout(lines: lines) {
+            widestWord(points)
+            words(points).lineLimit(lines).minimumScaleFactor(1).fixedSize(horizontal: false, vertical: true)
+            if lines != nil { words(points).lineLimit(nil).minimumScaleFactor(1).hidden() }
+        }
+    }
+
+    /// FittedValue's ladder: one line at full size; its lines at full size; one line scaled down no further than the
+    /// smallest size; the smallest size broken between words; last, one line scaled (a word wider than the card).
+    private var fitted: some View {
+        ViewThatFits(in: .horizontal) {
+            oneLine(size).lineLimit(1).fixedSize()
+            wrapped(size, lines: lines)
+            WordWrapLayout {
+                oneLine(minimum).lineLimit(1).fixedSize().hidden()
+                oneLine(size).lineLimit(1).minimumScaleFactor(minimum / size)
+            }
+            wrapped(minimum, lines: nil)
+            oneLine(size).lineLimit(1).minimumScaleFactor(minimum / size)
+        }
+    }
 }
 
 /// A reading's name on one line, by DashboardScreen.readingCaption's ladder: the full name, the normal one, the compact
@@ -423,15 +473,22 @@ struct WidgetLabel: View {
     var alignment: Alignment = .leading
     /// Words kept beside the icon on a rung before the icon alone (a chart's window: the icon names the reading).
     var glyphText: String? = nil
+    /// DashboardCaption's lines: 2 (each name may take a second line, broken only between words, before the next
+    /// shorter one), or 1 where Android calls fitOneLine (the overview's and the reading tiles' names).
+    var lines = 1
 
     init(text: String, glyph: String?) { rungs = [text]; self.glyph = glyph }
-    init(rungs: [String], glyph: String?, alignment: Alignment = .leading, glyphText: String? = nil) {
-        self.rungs = rungs; self.glyph = glyph; self.alignment = alignment; self.glyphText = glyphText
+    init(rungs: [String], glyph: String?, alignment: Alignment = .leading, glyphText: String? = nil, lines: Int = 1) {
+        self.rungs = rungs; self.glyph = glyph; self.alignment = alignment; self.glyphText = glyphText; self.lines = lines
     }
 
     var body: some View {
+        let wrap: TextAlignment = alignment == .center ? .center : .leading
         ViewThatFits(in: .horizontal) {
-            ForEach(Array(rungs.enumerated()), id: \.offset) { _, rung in Text(rung).lineLimit(1).fixedSize() }
+            ForEach(Array(rungs.enumerated()), id: \.offset) { _, rung in
+                Text(rung).lineLimit(1).fixedSize()
+                if lines > 1 { WordWrapText(text: rung, lines: lines, alignment: wrap) }
+            }
             if let glyph, let glyphText {
                 HStack(spacing: 4) { WidgetGlyph(key: glyph, size: 15); Text(glyphText).lineLimit(1).fixedSize() }
             }
@@ -446,21 +503,99 @@ struct WidgetLabel: View {
 }
 
 /// Words that wrap only between words (the narrow-label rule: no mid-word breaks, no shrunk text). Its ideal width is
-/// its longest word's, so a ViewThatFits passes it over where even one word doesn't fit; there it is never chosen.
+/// its longest word's, so a ViewThatFits passes it over where even one word doesn't fit; there it is never chosen. With
+/// `lines` and a third, unlimited copy of the text to measure, its ideal width is also the narrowest at which the text
+/// takes no more than those lines, so a ViewThatFits passes it over rather than cut its last line short ("Current trip
+/// to…").
 struct WordWrapLayout: Layout {
+    var lines: Int? = nil
+
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        guard subviews.count == 2 else { return .zero }
+        guard subviews.count >= 2 else { return .zero }
         let word = subviews[0].sizeThatFits(.unspecified).width
         let full = subviews[1].sizeThatFits(.unspecified).width
-        let width = max(word, min(proposal.width ?? word, full))
+        var least = word
+        if let lines, subviews.count == 3 { least = max(word, WordWrapLayout.narrowest(subviews[2], lines: lines, from: word, to: full)) }
+        let width = max(least, min(proposal.width ?? least, full))
         let height = subviews[1].sizeThatFits(ProposedViewSize(width: width, height: nil)).height
         return CGSize(width: width, height: height)
     }
 
+    /// The narrowest width (between the longest word's and the whole text's) at which `text` takes at most `lines`.
+    static func narrowest(_ text: LayoutSubview, lines: Int, from: CGFloat, to: CGFloat) -> CGFloat {
+        let line = text.sizeThatFits(.unspecified).height
+        func fits(_ width: CGFloat) -> Bool {
+            text.sizeThatFits(ProposedViewSize(width: width, height: nil)).height <= line * (CGFloat(lines) + 0.5)
+        }
+        if to <= from || fits(from) { return from }
+        var low = from, high = to
+        for _ in 0..<12 {
+            let mid = (low + high) / 2
+            if fits(mid) { high = mid } else { low = mid }
+        }
+        return high.rounded(.up)
+    }
+
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        guard subviews.count == 2 else { return }
+        guard subviews.count >= 2 else { return }
         subviews[0].place(at: bounds.origin, proposal: .zero)
         subviews[1].place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+        if subviews.count == 3 { subviews[2].place(at: bounds.origin, proposal: .zero) }
+    }
+}
+
+/// A card's title (Tile's title: 13 pt medium, up to two lines, DashboardScreen.java:4142-4146, maxLines 2 with an end
+/// ellipsis), broken only between words. A title whose words fit but run past two lines keeps two lines ending in "…",
+/// as Android's does (#900 r1). Only where a single word is wider than the card (a long word at the largest text sizes
+/// on a half-width card, where Android would cut the word) does it fall to the card type's icon (DashboardScreen
+/// .widgetIcon) at the text size, the title kept for VoiceOver and as the icon's long-press tooltip. A heading with an
+/// icon of its own (a note's, a single reading's) keeps its title instead, on one line cut at the end: never empty, and
+/// never a line broken inside a word.
+struct WidgetCardTitle: View {
+    let text: String
+    /// The type's icon, or nil where the heading has its own.
+    let icon: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            WordWrapText(text: text, lines: 2, measuresLines: false)
+            if let icon {
+                WidgetGlyph(key: icon, size: 15 * WidgetsGrid.textScale(typeSize)).widgetTooltip(text)
+            } else {
+                // One line ending in "…": never a line broken inside a word ("Weekl / y ch…").
+                Text(text).lineLimit(1)
+            }
+        }
+        .font(VoltTypeSpec(.medium, 13, .subheadline).font)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(text)
+    }
+}
+
+/// The age footer's ticks: each whole minute of the oldest reading's age (from `start`, the latest at or before the
+/// view's first date, so it draws at once), merged with each local midnight after it.
+struct WidgetFooterSchedule: TimelineSchedule {
+    let start: Date
+    var calendar = Calendar.current
+
+    func entries(from: Date, mode: TimelineScheduleMode) -> AnyIterator<Date> {
+        let whole = max(0, (from.timeIntervalSince(start) / 60).rounded(.down))
+        var minute = start.addingTimeInterval(whole * 60)
+        var midnight = nextMidnight(after: from)
+        return AnyIterator {
+            if midnight < minute {
+                defer { midnight = nextMidnight(after: midnight) }
+                return midnight
+            }
+            defer { minute = minute.addingTimeInterval(60) }
+            return minute
+        }
+    }
+
+    private func nextMidnight(after date: Date) -> Date {
+        calendar.nextDate(after: date, matching: DateComponents(hour: 0, minute: 0, second: 0), matchingPolicy: .nextTime)
+            ?? .distantFuture
     }
 }
 
@@ -478,12 +613,16 @@ struct WordWrapText: View {
 
     var lines: Int? = nil
     var alignment: TextAlignment = .leading
+    /// With `lines`, a text needing more lines is passed over by a ViewThatFits (the next rung takes it). Off, it keeps
+    /// `lines` lines ending in "…" whenever its words fit (a card title, as Android's maxLines with an end ellipsis).
+    var measuresLines = true
 
     var body: some View {
         let longest = WordWrapText.longestWord(text)
-        WordWrapLayout {
+        WordWrapLayout(lines: lines) {
             Text(longest).lineLimit(1).fixedSize().hidden()
             Text(text).lineLimit(lines).multilineTextAlignment(alignment).fixedSize(horizontal: false, vertical: true)
+            if lines != nil && measuresLines { Text(text).lineLimit(nil).multilineTextAlignment(alignment).hidden() }
         }
     }
 }

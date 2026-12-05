@@ -60,6 +60,9 @@ struct WidgetInfoCell: View {
     let tag: String?
     /// What VoiceOver reads, and the long-press tooltip.
     let spoken: String
+    /// InfoTiles.fitHeight: rows taller than the card drop the value's 48 pt touch-size minimum (they are readings,
+    /// not targets).
+    var tight = false
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorScheme) private var scheme
     @State private var width: CGFloat = 0
@@ -75,7 +78,7 @@ struct WidgetInfoCell: View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 5) {
                 if fit.icon { WidgetGlyph(key: icon, size: 15).foregroundStyle(VoltPalette.muted) }
-                caption
+                caption(iconBeside: fit.icon)
             }
             valueLine(scale)
         }
@@ -88,11 +91,16 @@ struct WidgetInfoCell: View {
         .widgetTooltip(spoken)
     }
 
-    /// DashboardCaption: the first name that fits on one line, 12 pt in the muted colour.
-    private var caption: some View {
+    /// DashboardCaption (#891 r1 F03): each name on one line, then on two broken between words, then the shorter one;
+    /// past the last, the icon alone (the 18 pt fallback, or nothing where the tile's own icon already shows beside it).
+    /// Never a cut word.
+    private func caption(iconBeside: Bool) -> some View {
         ViewThatFits(in: .horizontal) {
-            ForEach(Array(rungs.enumerated()), id: \.offset) { _, rung in Text(rung).lineLimit(1).fixedSize() }
-            Text(rungs.last ?? "").lineLimit(1)
+            ForEach(Array(rungs.enumerated()), id: \.offset) { _, rung in
+                Text(rung).lineLimit(1).fixedSize()
+                WordWrapText(text: rung, lines: 2)
+            }
+            if iconBeside { Color.clear.frame(width: 0, height: 0) } else { WidgetGlyph(key: icon, size: 18) }
         }
         .font(VoltTypeSpec(.regular, 12, .subheadline).font)
         .foregroundStyle(VoltPalette.muted)
@@ -106,9 +114,9 @@ struct WidgetInfoCell: View {
                 HStack(spacing: 6) { value.frame(minWidth: values.first.map { $0.count <= 2 } == true ? nil : 96 * scale, alignment: .leading); chip(tag) }
                 VStack(alignment: .leading, spacing: 4) { value; chip(tag) }
             }
-            .frame(minHeight: 48 * scale, alignment: .leading)
+            .frame(minHeight: tight ? 0 : 48 * scale, alignment: .leading)
         } else {
-            value.frame(minHeight: 48 * scale, alignment: .leading)
+            value.frame(minHeight: tight ? 0 : 48 * scale, alignment: .leading)
         }
     }
 

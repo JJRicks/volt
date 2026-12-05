@@ -153,12 +153,13 @@ final class ExperimentalTriesTests: XCTestCase {
 
     func testOnlyTheTriesAndroidOffersCanStartAndNothingIsWrittenOtherwise() throws {
         let rig = open()
-        // Top speed, the drive-mode limit and overspeed control are never tried from the iPhone, on a UT5 MAX of either
-        // serial region too (CapabilityResolver.neverTriedOnPhone), whatever the value; nor the lock, PIN or charge limit.
+        // Top speed is never tried from the iPhone, on a UT5 MAX of either serial region too (neverTriedOnPhone), whatever
+        // the value; nor the lock, PIN or charge limit. (The UT5 MAX's drive-mode limit and overspeed control are Android's
+        // tries there: Ut5LabTriesTests.)
         let us = open(serial: SimulatedScooter.defaultSerial)
         for r in [rig, us] {
-            for (key, values) in [("maximum_speed", [25, 32, 40]), ("drive_speed_limit", [0, 5, 10, 20]), ("overspeed_control", [0, 1]),
-                                  ("lock", [0, 1]), ("pin", [0, 1]), ("charge_limit", [50, 100])] where ScooterCommands.known(key) {
+            for (key, values) in [("maximum_speed", [25, 32, 40]), ("lock", [0, 1]), ("pin", [0, 1]), ("charge_limit", [50, 100])]
+                where ScooterCommands.known(key) {
                 XCTAssertFalse(r.session.tryDecision(key).available, key)
                 for v in values { XCTAssertFalse(r.session.startTry(key, to: v, wallMs: 1_000_000), "\(key) \(v)") }
             }
@@ -323,7 +324,7 @@ final class ExperimentalTriesTests: XCTestCase {
             }
             guard case .refused = rig.session.change(key, to: 0, origin: .experimental) else { return XCTFail("\(key) admitted") }
         }
-        for (key, value) in [("maximum_speed", 40), ("drive_speed_limit", 10), ("overspeed_control", 0), ("start_speed", 5)] {
+        for (key, value) in [("maximum_speed", 40), ("drive_speed_limit", 25), ("drive_speed_limit", 3), ("start_speed", 5)] {
             XCTAssertFalse(panel.tryValue(key, to: value, wallMs: 1_006_000), key)
         }
         rig.run(1_000)
@@ -409,8 +410,8 @@ final class ExperimentalTriesTests: XCTestCase {
             "drive_speed_limit", "overspeed_control", "acceleration", "dual_drive", "charge_limit", "timed_charging", "charge_start",
             "low_power", "long_range_mode", "clock_sync", "energy_recovery", "display_units", "range_algorithm", "ambient_light_mode",
             "logo_light", "daytime_light"])
-        // On every simulator model and region: top speed, the drive-mode limit and overspeed control are never offered as
-        // a try (Experimental or Help verify). Every Experimental try is on Android's group list, or on a UT5 MAX one of
+        // On every simulator model and region: top speed is never offered as a try (Experimental or Help verify), and the
+        // drive-mode limit and overspeed control only on the UT5 MAX (CapabilityResolver.refusedOnPhone). Every Experimental try is on Android's group list, or on a UT5 MAX one of
         // Android's catalogue Lab controls (ScooterCommands' experimental flag); Help verify is Android's TESTABLE list.
         let allowed = Set(ModelRegistry.experimentalKeys)
         let ut5Lab = Set(ScooterCommands.catalog().filter(\.experimental).map(\.key))
@@ -426,6 +427,10 @@ final class ExperimentalTriesTests: XCTestCase {
             for f in ScooterCommands.catalog() + ScooterCommands.oemOnly() where CapabilityResolver.decidePhoneTry(f.key, d, nil, nil).experimental {
                 XCTAssertTrue(allowed.contains(f.key) || ut5 && ut5Lab.contains(f.key), "\(e.label) \(f.key)")
                 XCTAssertFalse(CapabilityResolver.neverTriedOnPhone.contains(f.key), "\(e.label) \(f.key)")
+                if !ut5 { XCTAssertFalse(CapabilityResolver.ut5MaxOnlyTries.contains(f.key), "\(e.label) \(f.key)") }
+            }
+            if !ut5 {
+                for key in CapabilityResolver.ut5MaxOnlyTries { XCTAssertTrue(CapabilityResolver.refusedOnPhone(key, d), "\(e.label) \(key)") }
             }
             // A UT5 MAX's tries are exactly Android's (ModelRegistry.experimental: its catalogue Lab controls, plus the lower
             // kick-start outside the official low-start region) less the never-tried set.
@@ -435,10 +440,9 @@ final class ExperimentalTriesTests: XCTestCase {
                 XCTAssertEqual(tries, android.subtracting(CapabilityResolver.neverTriedOnPhone), e.label)
                 // The EU serial region holds kick-start to 3-5 km/h, so its try offers 0-3 (version 19).
                 let lowStart: Set<String> = e.label == "UT5 MAX (EU)" ? ["start_speed"] : []
-                XCTAssertEqual(tries, Set(["acceleration", "speed_limit", "dual_drive", "long_range_mode", "prompt_tone"]).union(lowStart), e.label)
-                XCTAssertTrue(android.isSuperset(of: ["drive_speed_limit", "overspeed_control"]), "Android's UT5 MAX list has them; the iPhone refuses them")
-                // Android's own decision is unchanged (the parity cases pin it); only the iPhone's try path refuses.
-                XCTAssertTrue(CapabilityResolver.decideExperimental("drive_speed_limit", d, nil, nil).experimental, e.label)
+                XCTAssertEqual(tries, Set(["acceleration", "speed_limit", "dual_drive", "drive_speed_limit", "long_range_mode",
+                                           "overspeed_control", "prompt_tone"]).union(lowStart), e.label)
+                XCTAssertFalse(android.contains("maximum_speed"), "Android's UT5 MAX branch never offers top speed")
             }
             for f in ScooterCommands.catalog() where CapabilityResolver.decideVerify(f.key, d, nil, nil).support == .knownEncoding {
                 XCTAssertTrue(ModelRegistry.testable.contains(f.key), "\(e.label) \(f.key)")
