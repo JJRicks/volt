@@ -67,7 +67,7 @@ struct SettingsView: View {
             appGroup
             SettingsLabel(text: L.settingsSectionScooters)
             SettingsGroup {
-                ScootersIndexRow(hub: model.bluetooth, subtitle: scootersSubtitle)
+                ScootersIndexRow(hub: model.bluetooth, subtitle: scootersSubtitle, name: scootersName)
                 SettingsDivider()
                 SettingsActionRow(title: L.backupAndRestore, style: .index, identifier: "data-backup") { AppSession.current?.askBackup() }
                     .searchAnchor(HubSearchTables.settingBackup)
@@ -134,6 +134,8 @@ struct SettingsView: View {
         @EnvironmentObject private var model: AppModel
         @ObservedObject var hub: BluetoothHub
         let subtitle: String
+        /// The scooter's name in the line: the only part a too-long name's one-line cut shortens (#902 r2 F03).
+        var name: String? = nil
 
         var body: some View {
             // While simulating, My scooters opens as it does offline: profiles and preferences need no radio (#886 r1).
@@ -141,7 +143,7 @@ struct SettingsView: View {
                 SettingsActionRow(title: L.scooters, subtitle: L.allowBluetooth, style: .index, identifier: "my-scooters-menu",
                                   dimmed: true) { SetupChecklist.allowBluetooth(model) }
             } else {
-                SettingsLinkRow(title: L.scooters, subtitle: subtitle, style: .index, route: .scooters)
+                SettingsLinkRow(title: L.scooters, subtitle: subtitle, subtitleCuts: name, style: .index, route: .scooters)
             }
         }
     }
@@ -177,12 +179,20 @@ struct SettingsView: View {
     /// My scooters' line (MoreScreen.refreshProfiles): "UT5 MAX · connected" (· connecting, · not connected), the
     /// simulated model's name while simulating, or "Add a scooter to begin" with none saved.
     private var scootersSubtitle: String {
-        guard let active = model.activeScooter else { return ScootersIndexLine.text(none: true, name: "", link: .disconnected) }
-        let c = model.connection
-        // Android's one connection: the active scooter's, or the simulation that stands in for it.
-        let mine = c.flatMap { $0.isSimulated || $0.scooterID == active.id ? $0 : nil }
-        let name = mine?.isSimulated == true ? SimulatorModels.find("", nil).name : model.displayName(active)
-        return ScootersIndexLine.text(none: false, name: name, link: SettingsView.link(mine?.phase))
+        guard let name = scootersName else { return ScootersIndexLine.text(none: true, name: "", link: .disconnected) }
+        return ScootersIndexLine.text(none: false, name: name, link: SettingsView.link(scootersConnection?.phase))
+    }
+
+    /// Android's one connection: the active scooter's, or the simulation that stands in for it.
+    private var scootersConnection: ScooterConnection? {
+        guard let active = model.activeScooter else { return nil }
+        return model.connection.flatMap { $0.isSimulated || $0.scooterID == active.id ? $0 : nil }
+    }
+
+    /// The name My scooters' line shows: the simulated model's while simulating, else the active scooter's.
+    private var scootersName: String? {
+        guard let active = model.activeScooter else { return nil }
+        return scootersConnection?.isSimulated == true ? SimulatorModels.find("", nil).name : model.displayName(active)
     }
 
     /// BleController's state as My scooters' line names it: ready is connected; DISCONNECTED (no connection, idle,

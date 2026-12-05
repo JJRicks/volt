@@ -140,6 +140,10 @@ struct RideTileNames: View {
     let ink: Color
     var wrapsFirst = false
 
+    /// RideRecordTile.dotsLead: the space after each " · " no longer breaks, so a narrow tile wraps before the dot
+    /// ("Simulating" / "· Exit") and never leaves it at a line's end. Text without the dot is unchanged.
+    static func dotsLead(_ name: String) -> String { name.replacingOccurrences(of: " \u{00B7} ", with: " \u{00B7}\u{00A0}") }
+
     var body: some View {
         ViewThatFits(in: .horizontal) {
             if !wrapsFirst {
@@ -208,7 +212,7 @@ struct RecordTile: View {
         case .start: return [L.recordRide, L.recordRideShort]
         // The riding screen's abbreviation ("Rec.", "REC"), not its reading name (RidingScreen.recordingRungs()[1]).
         case .recording: return [L.rideRecordingState, RidingShownFormat.recordingRungs()[1]]
-        case .simulating: return [L.rideSimulatingExit, L.simulating]
+        case .simulating: return [RideTileNames.dotsLead(L.rideSimulatingExit), L.simulating]
         case .saving: return [L.ridesSavingSensors]
         }
     }

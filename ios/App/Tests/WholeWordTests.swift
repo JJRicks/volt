@@ -233,6 +233,54 @@ final class WholeWordTests: XCTestCase {
         } }
     }
 
+    /// #902 r2 F01 (RideRecordTile.dotsLead): the space after " · " joins, so "Simulating · Exit" wraps before the dot;
+    /// text without the dot is unchanged.
+    func testSimulatingWrapsBeforeTheDot() {
+        let led = RideTileNames.dotsLead("Simulating · Exit")
+        XCTAssertEqual(led, "Simulating ·\u{00A0}Exit")
+        XCTAssertEqual(WholeWordText.words(led), ["Simulating", "·\u{00A0}Exit"], "the dot travels with Exit")
+        XCTAssertEqual(RideTileNames.dotsLead("Record ride"), "Record ride")
+        // At a width where "Simulating ·" just fits and the whole name doesn't: as main drew it ("Simulating ·" /
+        // "Exit") and as Android's dotsLead draws it ("Simulating" / "· Exit"). Renders, read by eye.
+        let font = VoltType.rideTileName.font
+        let lead = UIHostingController(rootView: Text("Simulating ·").font(font).fixedSize()).sizeThatFits(in: CGSize(width: 1000, height: 1000)).width
+        let full = UIHostingController(rootView: Text("Simulating · Exit").font(font).fixedSize()).sizeThatFits(in: CGSize(width: 1000, height: 1000)).width
+        XCTAssertLessThan(lead + 4, full)
+        for (tag, name) in [("before", "Simulating · Exit"), ("after", led)] {
+            let names = RideTileNames(names: [name], ink: .primary, wrapsFirst: true).frame(width: lead + 4, alignment: .leading)
+            save(render(names.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, VoltMetrics.pageSide), width: 375,
+                        size: .large, page: true), "record-tile-dot-critical-\(tag)")
+        }
+        for width in widths { for (tag, size) in sizes {
+            let half = (width - 2 * VoltMetrics.pageSide - 10) / 2
+            let tile = RecordTile(look: .simulating, storage: true, ready: true, tap: {}).frame(width: half, alignment: .leading)
+            save(render(tile.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, VoltMetrics.pageSide), width: width,
+                        size: size, page: true), "record-tile-dot-\(Int(width))-\(tag)")
+        } }
+    }
+
+    /// #902 r2 F03: a one-word scooter name wider than the row is cut on its own; My scooters' "· connected" stays.
+    func testALongScooterNameKeepsTheStatus() {
+        let name = String(repeating: "Navee", count: 9) + "UT5"
+        XCTAssertEqual(name.count, 48)
+        let line = ScootersIndexLine.text(none: false, name: name, link: .connected)
+        let parts = WholeWordText.split(line, around: name)
+        XCTAssertEqual(parts?.before, "")
+        XCTAssertEqual(parts?.after, " · " + ScootersIndexLine.words(.connected))
+        XCTAssertNil(WholeWordText.split(line, around: nil))
+        XCTAssertNil(WholeWordText.split(line, around: "not in it"))
+        // The control, as main drew it: without the name marked, the cut falls at the line's end and takes the status.
+        let uncut = render(SettingsLinkRow(title: L.scooters, subtitle: line, style: .index, route: .scooters), width: 375, size: .large)
+        save(uncut, "my-scooters-long-name-before-375-default")
+        XCTAssertFalse(words(uncut).contains(ScootersIndexLine.words(.connected)), "control: the end cut hides the status")
+        for width in widths { for (tag, size) in sizes {
+            let row = SettingsLinkRow(title: L.scooters, subtitle: line, subtitleCuts: name, style: .index, route: .scooters)
+            let image = render(row, width: width, size: size)
+            save(image, "my-scooters-long-name-\(Int(width))-\(tag)")
+            XCTAssertTrue(words(image).contains(ScootersIndexLine.words(.connected)), "My scooters \(width) \(tag): status shown, read \(words(image))")
+        } }
+    }
+
     /// The step-down list: nothing below the accessibility sizes, then each smaller accessibility size and xxxLarge.
     func testWholeWordTextStepsDown() {
         XCTAssertEqual(WholeWordText.smaller(than: .large), [])
