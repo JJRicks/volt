@@ -12,6 +12,7 @@ extension AppModel {
         guard let profile = outcome.profile,
               OffReconnectHold.pauses(outcome.reason, judged: powerJudged(profile), seenOff: outcome.seenOffWhileLinked) else { return }
         offHold.hold(profile)
+        connection?.noteEvent("Ride ended with the scooter off or gone: reconnects paused until you connect or open Volt")
         // In sight the hold doesn't apply: leaving sight applies it (appVisible). Out of sight it applies now.
         applyOffHold()
     }
@@ -35,13 +36,17 @@ extension AppModel {
               offHold.held(id.uuidString, visible: backgroundStop.visible) else { return }
         switch OffReconnectHold.drop(gattOpen: AppModel.attemptOpen(c.phase), authenticated: AppModel.passedOwnerCheck(c.phase),
                                      waiting: AppModel.waitingToReconnect(c.phase)) {
-        case .closeAttempt, .stopWaiting: c.close(.offHold)
+        case .closeAttempt: c.noteEvent("Reconnect attempt closed"); c.close(.offHold)
+        case .stopWaiting: c.close(.offHold)
         case .none: break
         }
     }
 
     /// The rider connected: the hold on that scooter ends.
-    func offHoldReleased(_ id: UUID) { offHold.release(id.uuidString) }
+    func offHoldReleased(_ id: UUID) { if offHold.release(id.uuidString) { connection?.noteEvent("Reconnects resume") } }
+
+    /// Volt opened again: every hold ends (BleController.visibility's releaseAll, with its line).
+    func offHoldVoltOpened() { if offHold.releaseAll() { connection?.noteEvent("Volt opened: reconnects resume") } }
 
     /// The connection asks before it reopens a dropped link, and reports each push.
     func wireOffHold(_ c: ScooterConnection, _ id: UUID) {
@@ -49,7 +54,9 @@ extension AppModel {
             guard let self else { return true }
             return !self.offHold.held(id.uuidString, visible: self.backgroundStop.visible)
         }
-        c.onPush = { [weak self] in self?.offHold.release(id.uuidString) }
+        c.onPush = { [weak self, weak c] in
+            if self?.offHold.release(id.uuidString) == true { c?.noteEvent("Scooter pushing again: reconnects resume") }
+        }
     }
 
     /// Android's gatt != null: an attempt under way (connecting, the owner check, opening) or a ready link.

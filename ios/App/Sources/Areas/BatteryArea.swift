@@ -31,13 +31,19 @@ extension Router {
     }
 }
 
-private struct ChargeRecordRootSheet: View {
+struct ChargeRecordRootSheet: View {
     let content: AnyView
     @EnvironmentObject private var router: Router
     @EnvironmentObject private var model: AppModel
     var body: some View {
-        content.sheet(isPresented: $router.chargeRecordAsking) { RecordChargeSheet(model: model, charges: model.charges) }
+        content.sheet(isPresented: $router.chargeRecordAsking) {
+            RecordChargeSheet(model: model, charges: model.charges, refused: ChargeRecordRootSheet.refused(model))
+        }
     }
+
+    /// A refused or failed start, on the app's message line as Home's question says it: Charge history's status line
+    /// may be gone (a notice's route) or scrolled off (a rebuilt page) by then (#835 r1).
+    static func refused(_ model: AppModel) -> (String) -> Void { { [weak model] in model?.rides.notify($0) } }
 }
 
 /// The recordings a details route was opened with, by id (a route carries the id only).

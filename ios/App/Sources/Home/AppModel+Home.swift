@@ -67,13 +67,32 @@ extension AppModel {
         return AppBackupStorage.profileLastConnected(defaults: settings, id)
     }
 
+    /// A ride's time so far, never negative, saturating: a start no phone could have written never overflows Home's
+    /// refresh (#827 r1).
+    static func elapsedMs(now: Int64, start: Int64) -> Int64 {
+        let (difference, overflow) = now.subtractingReportingOverflow(start)
+        if overflow { return start < 0 ? Int64.max : 0 }
+        return max(0, difference)
+    }
+
+    /// CleanSubjects.scanRides: the finished ride that ended last (the greatest shownEndWallMs; the first of equals),
+    /// not the one that started last.
+    static func endedLast<T>(_ rides: [T], active: (T) -> Bool, end: (T) -> Int64) -> T? {
+        var best: T?
+        for ride in rides where !active(ride) {
+            if let b = best, end(ride) <= end(b) { continue }
+            best = ride
+        }
+        return best
+    }
+
     func rideSummary(now: Date = Date()) -> String? {
         if let active = rides.active {
-            let elapsed = max(0, Int64(now.timeIntervalSince1970 * 1000) - active.startWallMs)
+            let elapsed = AppModel.elapsedMs(now: Int64(now.timeIntervalSince1970 * 1000), start: active.startWallMs)
             return HubSummaryText.rideRecording(RideFormat.clock(elapsed))
         }
         guard rides.history == .loaded else { return nil }
-        guard let last = rides.rides.first else { return HubSummaryText.rideNone }
+        guard let last = AppModel.endedLast(rides.rides, active: \.active, end: \.shownEndWallMs) else { return HubSummaryText.rideNone }
         // CleanSubjects.rideSummary: no line for a ride with no distance; one decimal (the rides list has two).
         guard let km = last.distanceKm, km.isFinite else { return nil }
         let distance = RideText.distance(km, units: UnitPreferences.units(), decimals: 1).text

@@ -160,4 +160,29 @@ final class DashboardTransferTests: XCTestCase {
         // Reopened, the scooter reads the same dashboard back.
         XCTAssertEqual(DashboardConfig(store: other, profileId: "other").widgetsJson(), config.widgetsJson())
     }
+
+    /// A picked file's text (LayoutFileDocument): strictly UTF-8 and at most 1 MiB, as the restore path reads one.
+    func testAPickedFilesTextIsStrictUTF8() {
+        XCTAssertEqual(DashboardConfig.transferText(Array("{\"a\":\"é😀\"}".utf8)), "{\"a\":\"é😀\"}")
+        XCTAssertNil(DashboardConfig.transferText([0x7B, 0xFF, 0x7D]), "an invalid byte")
+        XCTAssertNil(DashboardConfig.transferText([0x22, 0xC3, 0x22]), "a sequence cut short")
+        XCTAssertNil(DashboardConfig.transferText([0xC0, 0xAF]), "an overlong form")
+        XCTAssertNil(DashboardConfig.transferText([0xED, 0xA0, 0x80]), "a surrogate")
+        XCTAssertEqual(DashboardConfig.transferText([UInt8](repeating: 0x20, count: DashboardConfig.maxTransferBytes))?.utf8.count,
+                       DashboardConfig.maxTransferBytes)
+        XCTAssertNil(DashboardConfig.transferText([UInt8](repeating: 0x20, count: DashboardConfig.maxTransferBytes + 1)), "past 1 MiB")
+    }
+
+    /// The editor's limit (InputFilter.LengthFilter): UTF-16 units, as the file's checks count a title or note.
+    func testTheEditorLimitsByUTF16() {
+        XCTAssertEqual(WidgetOptions.limited("Commute", 80), "Commute")
+        XCTAssertEqual(WidgetOptions.limited(String(repeating: "a", count: 81), 80), String(repeating: "a", count: 80))
+        let emoji = String(repeating: "😀", count: 41)   // 82 UTF-16 units, 41 characters
+        XCTAssertEqual(WidgetOptions.limited(emoji, 80), String(repeating: "😀", count: 40))
+        XCTAssertEqual(WidgetOptions.limited("a" + String(repeating: "😀", count: 40), 80), "a" + String(repeating: "😀", count: 39),
+                       "a pair the limit would split goes whole")
+        XCTAssertEqual(WidgetOptions.limited("e\u{301}" + String(repeating: "b", count: 79), 80).utf16.count, 80, "combining marks count as units")
+        let title = WidgetOptions.limited(emoji, WidgetOptions.titleLimit)
+        XCTAssertLessThanOrEqual(title.utf16.count, WidgetOptions.titleLimit)
+    }
 }

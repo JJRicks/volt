@@ -42,6 +42,13 @@ struct WidgetCard: View {
                     .scrollBounceBehavior(.basedOnSize)
                     // Android keeps a card's scrollbar shown; the iPhone flashes it so more below is seen.
                     .scrollIndicatorsFlash(onAppear: true)
+                // The stale-age footer (Tile's footer) at the card's foot, under its scrolling body. It ages on its own
+                // while Home sits idle, once a minute (the short ages change no faster; #849 r1).
+                TimelineView(.everyMinute) { tick in
+                    if let age = WidgetCard.age(widget, connection, state, now: WidgetCard.footerNow(tick.date)) {
+                        WidgetAgeFooterLine(shown: age.shown, spoken: age.spoken)
+                    }
+                }
             }
             .padding(.horizontal, tight ? 8 : 14)
             .padding(.vertical, tight ? 8 : 12)
@@ -49,6 +56,24 @@ struct WidgetCard: View {
             .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(background))
             .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(stroke, lineWidth: 1))
         }
+    }
+
+    /// The time the footer is aged to: the minute tick only says when to look again. Its date is the minute's start, up
+    /// to 59 s behind, which would show "4 h" for a reading five hours old, so the clock's own time when later.
+    static func footerNow(_ tick: Date, clock: Date = Date()) -> Date { max(tick, clock) }
+
+    /// The footer for this card at `now` (WidgetAgeFooter), against the header's "last seen" only while the header shows
+    /// it: not live and not connecting (Android's headerSeenMs is 0 while connecting; #849 r1). A range on Volt's learned
+    /// estimate is dated by the battery reading it follows (#849 r1).
+    static func age(_ widget: DashboardConfig.Widget, _ connection: ScooterConnection, _ state: DashboardState, now: Date = Date())
+        -> (shown: String, spoken: String)? {
+        let readings = DataReadings(connection)
+        let learned = connection.rangeLearned
+        let reading: (String) -> HistoryReading? = { key in
+            learned && key == "remaining_range_km" ? readings["battery_percent"] : readings[key]
+        }
+        return WidgetAgeFooter.text(widget, reading: reading, headerSeen: state.live || state.busy ? nil : state.lastSeen,
+                                    charging: state.charging != nil, now: now)
     }
 
     @State private var viewport: CGFloat = 0
@@ -242,6 +267,13 @@ struct WidgetReadings {
         // DashboardScreen.readingCaption over cardLabel, as Home's overview (#795 r1): no direction text on Home.
         if connection.readings.groups.lazy.flatMap(\.metrics).contains(where: { $0.key == key }) { return VoltDashboard.cardLabel(key) }
         return HomeStylePage.name(key)
+    }
+
+    /// The reading's tooltip: Android's label(key), cardLabel's full name from the reading's template, also for a reading
+    /// not supplied yet (#839 r1), where `label` falls back to the short name.
+    func tooltip(_ key: String) -> String {
+        let full = VoltDashboard.cardLabel(key)
+        return full == key ? label(key) : full
     }
 
     /// DashboardScreen.cardLabel, for a reading not read yet too (the options' Parameter row).

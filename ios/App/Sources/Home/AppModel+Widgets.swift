@@ -106,9 +106,16 @@ extension AppModel {
     }
 
     /// Developer options › Test layouts › slot 3 (MoreScreen.developerOptions): the active scooter's dashboard
-    /// (new DashboardConfig(settings, profile.id)) saves the example over slot 3. nil with no scooter saved (Android's
-    /// "choose a scooter" notice). An open dashboard's own config writes it, so its slots list reads the new slot.
+    /// (new DashboardConfig(settings, profile.id)) saves the example over slot 3, or the simulated dashboard's while
+    /// simulating. nil with no scooter saved and no simulation (Android's "choose a scooter" notice). An open
+    /// dashboard's own config writes it, so its slots list reads the new slot.
     func forceExampleSlot() -> Bool? {
+        // While simulating, the simulated dashboard Home shows (its own store), so the example lands where it's seen
+        // (#842 review); Android's row writes the active profile's.
+        if let c = connection, c.isSimulated, c.phase != .closed {
+            if let editor = widgetsState.editors["simulation"] { return editor.config.forceExampleSlot() }
+            return DashboardConfig(store: widgetsState.simulationStore, profileId: "simulation").forceExampleSlot()
+        }
         guard let scooter = activeScooter else { return nil }
         let profile = scooter.id.uuidString
         if let editor = widgetsState.editors[profile] { return editor.config.forceExampleSlot() }

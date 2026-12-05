@@ -64,9 +64,28 @@ public final class SimulationScene {
 
     /// The serial the scene's scooter reports: the UT5 MAX's, unless a test asks for another model's.
     public let scooterSerial: String
+    /// Developer options › Simulated model (SimulatorModels): the model the scene answers as, or nil for the UT5 MAX
+    /// simulator as it always was.
+    public let model: SimulatorModels.Entry?
+    /// The model's rules (its simulated descriptor), when one was chosen.
+    let modelDescriptor: DeviceDescriptor?
+    /// SimulatorModels.facts: the model has its own charge limit, signs its current, tells two chargers apart.
+    public let chargeLimitModel: Bool, signedCurrent: Bool, chargerFamilies: Bool
+    /// The drive-mode codes the model offers (SimulatorModels.driveModes), Walk first.
+    public let driveModes: [Int]
+    /// The advertised model ID the scene's scooter sends: the chosen model's, else the UT5 MAX simulator's.
+    public var advertisedPid: String { model.map(SimulatedModel.advertisedPid) ?? SimulationScene.advertisedPid }
 
-    public init(scheduler: SessionScheduler, charge: Charge = Charge(), serial: String = SimulationScene.serial) {
+    public init(scheduler: SessionScheduler, charge: Charge = Charge(), serial: String = SimulationScene.serial,
+                model: SimulatorModels.Entry? = nil) {
         self.charge = charge
+        self.model = model
+        let d = model?.descriptor
+        modelDescriptor = d
+        let facts = SimulatorModels.facts(d ?? DeviceDescriptor.simulated(nil))
+        chargeLimitModel = facts[0]; signedCurrent = facts[1]; chargerFamilies = facts[2]
+        driveModes = SimulatorModels.driveModes(d ?? DeviceDescriptor.simulated(nil))
+        let serial = model.map(SimulatedModel.serial) ?? serial
         scooterSerial = serial
         battery = max(0, min(100, charge.startPercent))
         scooter = SimulatedScooter(owner: SimulationScene.ownerKey, style: .aes, serial: serial, scheduler: scheduler)
@@ -82,8 +101,18 @@ public final class SimulationScene {
                 let at = f.payloadOffset + 1
                 status[at] = UInt8((Int(status[at]) & ~f.readbackMask) | ((value << f.readbackShift) & f.readbackMask))
             }
+            // Another model: every setting it has brought to a value it offers, where its variant reads it
+            // (ScooterSimulation.conform), and its Sport (else its last code) as the drive mode (setDriveModes).
+            if let d {
+                SimulatedModel.conform(&status, d)
+                if status.count > 2 { status[2] = UInt8(driveModes.contains(Self.sport) ? Self.sport : driveModes.last ?? Self.sport) }
+            }
             scooter.replies[.vehicle] = status
         }
+        // A chosen model reports no firmware, as Android's simulated descriptor has none (Firmware.none): the UT5 MAX
+        // simulator's versions would be judged against that model's firmware rules.
+        if model != nil { scooter.replies[.firmware] = nil }
+        scooter.simulatedRules = d
         pluggedIn = charge.pluggedIn
         refreshReplies()
         if !charge.locked { locked = false }
@@ -92,6 +121,12 @@ public final class SimulationScene {
     public var batteryPercent: Int { Int(battery.rounded(.down)) }
     /// The charge limit the simulated scooter holds now (status byte 31): the scene's, until Controls writes another.
     public var limit: Int {
+        // ScooterSimulation.chargeLimit: a model without its own limit charges to 100%; another model's limit is where
+        // its variant reads it.
+        if modelDescriptor != nil {
+            guard chargeLimitModel, let held = held("charge_limit"), held > 0, held <= 100 else { return 100 }
+            return held
+        }
         guard let status = scooter.replies[.vehicle], status.count > 32 else { return charge.limit }
         return Int(status[32])
     }
@@ -130,17 +165,36 @@ public final class SimulationScene {
     /// The pack's nominal voltage, for the energy a ride takes.
     static let nominalVolts = 46.8
 
-    /// A setting the simulated scooter holds (its status reply), or nil.
-    private func held(_ key: String) -> Int? {
-        guard let f = ScooterCommands.feature(key), let status = scooter.replies[.vehicle], f.payloadOffset + 1 < status.count
-        else { return nil }
+    /// A setting the simulated scooter holds (its status reply), or nil: read where the chosen model's variant reads it.
+    func held(_ key: String) -> Int? {
+        guard let status = scooter.replies[.vehicle] else { return nil }
+        if let d = modelDescriptor {
+            guard let v = SimulatedModel.ordinaryVariant(key, d) ?? SimulatedModel.tryVariant(key, d) else { return nil }
+            return v.read(StatusFields.of(Frame(cmd: 0x70, flag: 0, data: status, checksum: .standard), observedMs: 0))
+        }
+        guard let f = ScooterCommands.feature(key), f.payloadOffset + 1 < status.count else { return nil }
         return (Int(status[f.payloadOffset + 1]) & f.readbackMask) >> f.readbackShift
+    }
+
+    /// ScooterSimulation's drive-mode codes: Walk, the low mode and Sport.
+    static let walk = 11, lowMode = 2, sport = 3
+    /// The handlebar's drive mode, which no command sets (status byte 1): Developer options › Drive mode sets it, one the
+    /// model offers.
+    public var driveMode: Int {
+        get { scooter.replies[.vehicle].map { $0.count > 2 ? Int($0[2]) : Self.sport } ?? Self.sport }
+        set {
+            guard driveModes.contains(newValue), var status = scooter.replies[.vehicle], status.count > 2 else { return }
+            status[2] = UInt8(newValue)
+            scooter.replies[.vehicle] = status
+        }
     }
     /// The cruise speed (km/h): Sport's 27 (the scene's drive mode), under the top speed the scooter holds
     /// (ScooterSimulation.cruise).
     var cruiseKmh: Double {
-        guard let top = held("maximum_speed"), top > 2 else { return 27 }
-        return min(27, Double(top) - 1.5)
+        // ScooterSimulation.rideSpeed: Walk 6, the low mode 19, else Sport's 27.
+        let mode = driveMode, base: Double = mode == Self.walk ? 6 : mode == Self.lowMode ? 19 : 27
+        guard let top = held("maximum_speed"), top > 2 else { return base }
+        return min(base, Double(top) - 1.5)
     }
     /// Speed (km/h) at a time into the loop: pull away, cruise with a little wander, slow down, stand (rideSpeed).
     func rideSpeed(_ seconds: Double) -> Double {
@@ -172,10 +226,11 @@ public final class SimulationScene {
     var rideAmps: Double { riding ? ridePower(rideClock) / restVolts : 0 }
     /// The current field of the reports: magnitude in mA, sign bit 31 set for current into the pack (charging, regen).
     var currentField: UInt32 {
-        if charging { return 0x8000_0000 | UInt32(chargingMilliamps) }
+        // A model that doesn't sign its current reports a magnitude only (PowerSign).
+        if charging { return (signedCurrent ? 0x8000_0000 : 0) | UInt32(chargingMilliamps) }
         let amps = rideAmps
         let milliamps = UInt32(Int((abs(amps) * 1000).rounded()))
-        return amps < 0 ? 0x8000_0000 | milliamps : milliamps
+        return amps < 0 && signedCurrent ? 0x8000_0000 | milliamps : milliamps
     }
     /// Charging until the battery reaches the limit, while plugged in.
     public var charging: Bool { pluggedIn && battery < Double(limit) }
@@ -231,7 +286,7 @@ public final class SimulationScene {
     /// none, 1 unlocked, 2 locked), voltage mV and current mA (little-endian, sign bit 31 = negative), hide E9.
     func homeReport() -> [UInt8] {
         var d = [UInt8](repeating: 0, count: 19)
-        d[2] = 3
+        d[2] = UInt8(driveMode) // the drive mode (Sport, 3, unless Developer options › Drive mode chose another)
         d[3] = UInt8(batteryPercent)
         d[5] = charging ? 1 : 0
         d[7] = UInt8(rangeKm)
@@ -312,7 +367,9 @@ public final class SimulationScene {
         replies[.battery] = battery
         // The current's separate sign state (0x79's second byte): 1 while charging, else 0, as Android's simulation
         // (ScooterSimulation.signState), so a ride's draw reads positive and its regen negative (sign bit 31).
-        replies[.batteryExtra] = [0, 0, charging ? 1 : 0]
+        // A model that doesn't sign its current answers it with 254 (the GT3 Max: PowerSign).
+        replies[.batteryExtra] = [0, 0, signedCurrent ? (charging ? 1 : 0) : 254]
+        if model != nil { replies[.firmware] = nil }
         scooter.replies = replies
     }
 

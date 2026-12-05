@@ -81,6 +81,18 @@ final class PhoneSensors: ObservableObject, PhoneSensorSink {
     /// Recording, and the ride's id (main thread).
     @Published private(set) var running = false
     private var mainRideId: String?
+    /// Stops still writing their last batch and STOP (ScooterService.phoneSavingCount; main thread). Up in rideStopped
+    /// before its queue work, down on the main thread once that work is over, whatever happened in it (a failed write,
+    /// a ride with nothing to write), so it always comes back down. Read by the work reasons (phoneSaving), the scooter
+    /// change refusal, riding mode's Record and auto-record.
+    @Published private(set) var saving = 0
+    var isSaving: Bool { saving > 0 }
+    /// AppModel: `saving` changed, so the work policy runs again (a stop waiting for the save goes ahead once it's done).
+    var onSavingChanged: (() -> Void)?
+    /// iOS's background time while a save runs (AppModel.holdBackgroundTime, as a ride's countdown takes it), so a stop
+    /// made out of sight isn't suspended mid-write; let go when the last save ends, or when iOS ends it first.
+    var backgroundTime: () -> ((@escaping () -> Void) -> (() -> Void)?)? = { nil }
+    private var releaseBackgroundTime: (() -> Void)?
 
     init(root: URL, settings: UserDefaults, clock: SessionScheduler, hardware: PhoneSensorHardware) {
         self.clock = clock
@@ -140,7 +152,10 @@ final class PhoneSensors: ObservableObject, PhoneSensorSink {
         mainRideId = nil
         hardware.stop()
         let now = clock.nowMs, wall = wallClock()
+        savingStarted()
         queue.async { [self] in
+            // However this block ends, the save is over: the count comes back down on the main thread.
+            defer { DispatchQueue.main.async { [self] in savingEnded() } }
             stopFlushing()
             if let core, let journal, let id = rideId, core.active {
                 core.stopping()
@@ -154,6 +169,24 @@ final class PhoneSensors: ObservableObject, PhoneSensorSink {
             publish()
             rideId = nil
         }
+    }
+
+    private func savingStarted() {
+        saving += 1
+        if releaseBackgroundTime == nil, let hold = backgroundTime() {
+            // iOS ends the time itself after this handler (VoltApp.holdBackgroundTime); the write goes on when it can.
+            releaseBackgroundTime = hold { [weak self] in self?.releaseBackgroundTime = nil }
+        }
+        onSavingChanged?()
+    }
+
+    private func savingEnded() {
+        saving = max(0, saving - 1)
+        if saving == 0, let release = releaseBackgroundTime {
+            releaseBackgroundTime = nil
+            release()
+        }
+        onSavingChanged?()
     }
 
     /// A recording ride that started (or was recovered) out of sight, back on screen with GPS route on and location

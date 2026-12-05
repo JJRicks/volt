@@ -227,6 +227,7 @@ final class SearchTests: XCTestCase {
         let row = all.first { $0.key == HubSearchTables.rowUsableEnergy }
         let place = row.flatMap { SearchDestination.place($0) }
         XCTAssertEqual(place, SearchDestination.Place(route: Route(HubPages.battery), anchor: HubSearchTables.rowUsableEnergy))
+        XCTAssertEqual(row?.value?(), HubSearch.experimentalBadge, "marked Experimental, shown and spoken (#828 r1)")
         XCTAssertTrue(drawn(Route(HubPages.battery)).contains(HubSearchTables.rowUsableEnergy))
         XCTAssertTrue(all.contains { $0.kind == .page && $0.page == HubPages.batteryEstimates }, "Estimates & charger is listed")
     }
