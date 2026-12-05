@@ -21,8 +21,10 @@ struct WidgetsHeaderActions: View {
             if editor.editing {
                 HStack(spacing: 0) {
                     historyButton("arrow.uturn.backward", TextCatalog.string("dashboard_undo_edit"), tooltip: TextCatalog.string("dashboard_undo"), enabled: editor.canUndo) { editor.step(forward: false) }
+                        .accessibilityIdentifier("widgets-undo")
                     Rectangle().fill(VoltPalette.outline).frame(width: 1, height: 20)
                     historyButton("arrow.uturn.forward", TextCatalog.string("dashboard_redo_edit"), tooltip: TextCatalog.string("dashboard_redo"), enabled: editor.canRedo) { editor.step(forward: true) }
+                        .accessibilityIdentifier("widgets-redo")
                 }
                 .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(VoltPalette.surface))
                 .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(VoltPalette.outline, lineWidth: 1))

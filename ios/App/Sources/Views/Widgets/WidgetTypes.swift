@@ -428,10 +428,10 @@ struct MetricWidget: View {
     let value: WidgetReadings.Value
     let label: String
     var rungs: [String] = []
-    /// The caption's tooltip: the reading's full name (readingCaption: DashboardCaption.setLabels).
-    var tooltip: String? = nil
     /// WidgetReadings.spoken: the card's sentence.
     let spoken: String
+    /// The caption's tooltip: the reading's full name (readingCaption: DashboardCaption.setLabels).
+    var tooltip: String? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             WidgetValueText(value: value, size: 34, minimum: 14, lines: 2)
