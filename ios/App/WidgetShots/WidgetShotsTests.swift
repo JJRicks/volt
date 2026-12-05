@@ -96,25 +96,41 @@ final class WidgetShotsTests: XCTestCase {
             sleep(2)
             let lockScreen = springboard.buttons.matching(NSPredicate(format: "label CONTAINS 'Lock Screen'")).firstMatch
             if lockScreen.waitForExistence(timeout: 4) { lockScreen.tap(); sleep(2) }
-            // The widget row under the clock.
-            let row = springboard.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Add Widgets' OR label CONTAINS[c] 'widget'")).firstMatch
+            dump("lock-editing")
+            // The date line: the inline accessory, from its chooser ("Volt, Battery overview, …").
+            let dateLine = springboard.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'date' OR label CONTAINS[c] 'Dec' OR label CONTAINS[c] 'Fri' OR label CONTAINS[c] 'Sat'")).firstMatch
+            if dateLine.waitForExistence(timeout: 4) {
+                dateLine.tap()
+                sleep(2)
+                let voltInline = springboard.cells.matching(NSPredicate(format: "label BEGINSWITH 'Volt,'")).firstMatch
+                var tries = 0
+                while !voltInline.isHittable && tries < 8 { springboard.swipeUp(); tries += 1; usleep(600_000) }
+                if voltInline.exists { voltInline.tap(); sleep(1) } else { dump("lock-no-volt-inline") }
+                closeSheet()
+            } else { dump("lock-no-date-line") }
+            // The widget row under the clock: circular and rectangular, from Volt's gallery.
+            let row = springboard.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Add Widgets' OR label CONTAINS[c] 'widget area'")).firstMatch
             guard row.waitForExistence(timeout: 6) else { dump("lock-no-widget-row"); throw Skip.step("widget row") }
             row.tap()
             sleep(2)
+            dump("lock-gallery-open")
             let search = springboard.searchFields.firstMatch
-            if search.waitForExistence(timeout: 4) { search.tap(); search.typeText("Volt"); sleep(2) }
-            let volt = springboard.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Volt'")).firstMatch
-            let voltCell = springboard.cells.containing(.staticText, identifier: "Volt").firstMatch
-            if voltCell.waitForExistence(timeout: 4) { voltCell.tap() } else if volt.exists { volt.tap() } else { dump("lock-no-volt"); throw Skip.step("Volt") }
+            if search.waitForExistence(timeout: 3) { search.tap(); search.typeText("Volt"); sleep(2) }
+            let voltApp = springboard.cells.containing(.staticText, identifier: "Volt").firstMatch
+            let voltButton = springboard.buttons.matching(NSPredicate(format: "label ==[c] 'Volt'")).firstMatch
+            if voltApp.waitForExistence(timeout: 4) { voltApp.tap() } else if voltButton.exists { voltButton.tap() } else {
+                var tries = 0
+                while !voltButton.exists && tries < 8 { springboard.swipeUp(); tries += 1; usleep(600_000) }
+                if voltButton.exists { voltButton.tap() } else { dump("lock-no-volt"); throw Skip.step("Volt") }
+            }
             sleep(2)
             dump("lock-gallery")
             // Tap each Volt accessory offered (circular, then rectangular): each lands in the row.
-            let offered = springboard.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Volt, '"))
+            let offered = springboard.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Volt, ' OR label BEGINSWITH 'Battery overview'"))
             for i in 0..<min(2, offered.count) { offered.element(boundBy: i).tap(); sleep(1) }
             dump("lock-added")
             // Out of the gallery, then Done.
-            let close = springboard.buttons.matching(NSPredicate(format: "label ==[c] 'Close' OR label ==[c] 'close'")).firstMatch
-            if close.exists { close.tap(); sleep(1) }
+            closeSheet()
             let done = springboard.buttons["Done"]
             if done.waitForExistence(timeout: 4) { done.tap(); sleep(2) }
             XCUIDevice.shared.press(.home)
@@ -122,6 +138,13 @@ final class WidgetShotsTests: XCTestCase {
         }
         lock()
         shoot("\(tag)-\(fixture)")
+    }
+
+    /// The sheet over the Lock Screen's editor closed (its Close button, else a tap above it).
+    private func closeSheet() {
+        let close = springboard.buttons.matching(NSPredicate(format: "label ==[c] 'Close' OR label ==[c] 'close'")).firstMatch
+        if close.exists { close.tap() } else { springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap() }
+        sleep(1)
     }
 
     /// The screen locked, then woken on the Lock Screen (XCTest's own lock button; the Simulator has no other).
