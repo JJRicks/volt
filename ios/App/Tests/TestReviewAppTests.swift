@@ -235,11 +235,75 @@ final class TestReviewAppTests: XCTestCase {
         XCTAssertFalse(model.chargeFacts().waits)
     }
 
+    /// #908 r1 F03/F04/F05: disconnected, the page is the saved scooter's (Android's descriptor offline is the profile's):
+    /// a UT5 MAX's tries behind Connect, no Help verify (display units is verified there), and an interrupted try still
+    /// reads Unfinished with its Review, on the page and in the sheet, which opens with nothing to send.
+    func testDisconnectedThePageIsTheSavedScootersWithItsUnfinishedTry() throws {
+        XCTAssertNil(model.connection, "not connected this launch")
+        let never = ExperimentalPage.page(experimentalInputs(nil, model: model, units: "km"))
+        XCTAssertTrue(never.connect)
+        XCTAssertNil(never.notice)
+        XCTAssertEqual(never.title, TextCatalog.string("more_lab_untested"))
+        XCTAssertFalse(never.verifyRows.contains { $0.key == "display_units" }, "display units is verified on a UT5 MAX")
+        XCTAssertTrue(never.tryRows.contains { $0.key == "start_speed" })
+        XCTAssertFalse(never.tryRows.contains { $0.actionEnabled }, "nothing is tried without the scooter")
+
+        _ = try interruptedTry()
+        XCTAssertEqual(model.connection?.phase, .closed)
+        let inputs = experimentalInputs(model.connection, model: model, units: "km")
+        let page = ExperimentalPage.page(inputs)
+        XCTAssertTrue(page.connect)
+        let row = try XCTUnwrap(page.tryRows.first { $0.key == "start_speed" })
+        XCTAssertEqual(row.status?.spoken, TextCatalog.string("more_lab_status_unfinished"))
+        XCTAssertEqual(row.action, .review)
+        XCTAssertTrue(row.actionEnabled)
+        let sheet = try XCTUnwrap(ExperimentalPage.sheet(inputs, "start_speed", selected: nil))
+        XCTAssertTrue(sheet.unfinished)
+        XCTAssertFalse(sheet.controls)
+        XCTAssertFalse(sheet.goEnabled)
+        XCTAssertFalse(sheet.backEnabled)
+    }
+
+    /// #908 r1 F04: an idle connection (automatic connection off, nothing connecting) is disconnected: Connect, no
+    /// "Connecting" notice. No saved scooter: no Help verify for a model there is none of (main's Connect state).
+    func testAnIdleConnectionIsDisconnectedAndNoScooterHasNoHelpVerify() throws {
+        model.autoConnect = false
+        let saved = scooter!
+        let idle = ScooterConnection(scooterID: saved.id, title: "Idle", transport: transport, scheduler: clock, saved: { saved },
+                                     allSaved: { [saved] }, keyFor: { OwnerIdentity(hex: testKey) })
+        XCTAssertEqual(idle.phase, .idle)
+        let page = ExperimentalPage.page(experimentalInputs(idle, model: model, units: "km"))
+        XCTAssertTrue(page.connect)
+        XCTAssertNil(page.notice)
+        model.store.remove(scooter.id)
+        XCTAssertNil(model.activeScooter)
+        let none = ExperimentalPage.page(experimentalInputs(nil, model: model, units: "km"))
+        XCTAssertTrue(none.connect)
+        XCTAssertTrue(none.verifyRows.isEmpty)
+        XCTAssertTrue(none.tryRows.isEmpty)
+        XCTAssertEqual(none.intro, TextCatalog.string("more_lab_empty_connect"))
+    }
+
+    /// #908 r1 F02: a sent report marks the tries it carried reported (BleController.markReported); until then, and for
+    /// an entry changed since the report was built, they stay unreported.
+    func testASentReportMarksItsTriesReported() throws {
+        let e = try interruptedTry()
+        let id = scooter.id.uuidString
+        let report = try XCTUnwrap(CompatibilityReport.Builder(appVersion: "2.0.7", random: { _ in 7 }).tests(model.testJournal.all(id)).build())
+        XCTAssertEqual(report.tree["experimental"]?.list?.count, 1)
+        XCTAssertEqual(report.included, model.testJournal.revisions(id))
+        XCTAssertFalse(try XCTUnwrap(model.testJournal.find(e.testId)).reported, "nothing is reported before a send")
+        model.markReported(nil)
+        XCTAssertFalse(try XCTUnwrap(model.testJournal.find(e.testId)).reported)
+        model.markReported(report)
+        XCTAssertTrue(try XCTUnwrap(model.testJournal.find(e.testId)).reported)
+    }
+
     /// Experimental controls' Review on an unfinished try's row is usable (it opens the review).
     func testTheUnfinishedRowsReviewIsUsable() throws {
         _ = try interruptedTry()
         let (c, _) = connect()
-        let page = ExperimentalPage.page(experimentalInputs(c, units: "km"))
+        let page = ExperimentalPage.page(experimentalInputs(c, model: model, units: "km"))
         let row = try XCTUnwrap(page.tryRows.first { $0.key == "start_speed" })
         XCTAssertEqual(row.action, .review)
         XCTAssertTrue(row.actionEnabled)

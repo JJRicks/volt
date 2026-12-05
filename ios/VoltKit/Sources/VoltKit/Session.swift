@@ -1233,6 +1233,8 @@ public final class Session {
     public private(set) var discoveryStatus: StatusFields?
     public private(set) var discoveryDecisions: [CapabilityResolver.Decision]?
     private var discoveryAuth: String?
+    /// The saved scooter the check ran on (BleController.discoveryProfileId): its journal entries go in the report.
+    public private(set) var discoveryProfileId: String?
     private var discoveryToken = 0
 
     public enum DiscoveryStart: Equatable, Sendable { case started, notReady, changePending, alreadyRunning, testing }
@@ -1249,6 +1251,8 @@ public final class Session {
         guard state == .ready else { return .notReady }
         guard mutation == nil else { return .changePending }
         discoveryDescriptor = nil; discoveryStatus = nil; discoveryDecisions = nil; discoveryAuth = nil
+        // The simulator journals nothing and is no saved scooter: its report carries no tries.
+        discoveryProfileId = simulated ? nil : profileId
         discovery = DiscoveryCoordinator(startMs: scheduler.awakeMs, fullStatus: ModelRegistry.ut5Max(descriptor))
         discovering = true
         discoveryToken += 1
@@ -1305,7 +1309,7 @@ public final class Session {
             .reads(check.reads, passive: check.passive, startMs: check.startMs)
             .fields(discoveryStatus)
             .decisions(discoveryDecisions ?? [])
-            .noTests()
+            .tests(discoveryProfileId.flatMap { id in testJournal?.all(id) })
         return builder.build()
     }
 
@@ -1382,6 +1386,18 @@ public final class Session {
         rt.simulation = simulated
         let d = CapabilityResolver.decidePhoneTry(feature, descriptor, status, rt)
         if discovering && simulated && d.available && feature != "lock" { return CapabilityResolver.withReason(d, .discoveryActive) }
+        return d
+    }
+
+    /// Help verify's decision now (BleController.verifyDecision): the guided-test table's rule for a control the official
+    /// app offers on this model and Volt hasn't verified here, judged as tryDecision judges a try (the simulator skips
+    /// the runtime checks; a running check holds the simulator's). Never-tried controls are refused as tries are.
+    public func verifyDecision(_ feature: String) -> CapabilityResolver.Decision {
+        var rt = runtime(for: feature)
+        rt.simulation = simulated
+        if CapabilityResolver.neverTriedOnPhone.contains(feature) { return CapabilityResolver.decidePhoneTry(feature, descriptor, status, rt) }
+        let d = CapabilityResolver.decideVerify(feature, descriptor, status, rt)
+        if discovering && simulated && d.available { return CapabilityResolver.withReason(d, .discoveryActive) }
         return d
     }
 

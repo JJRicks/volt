@@ -1,10 +1,11 @@
 // Service › Experimental controls (Android's MoreScreen.lab, refreshLab, buildLab, labRow, refreshLabRow, labStatus and
 // LabSheet.refresh), as a pure model the page and its try sheet draw: the intro card, the one notice that holds every
 // row, the controls to try (ModelRegistry.experimental, most likely to work first) and those this scooter doesn't
-// report, each row's status, value and action, and one control's try sheet. An unfinished try's Review opens the review
-// (TestReviewPage: Restore, Keep, Dismiss); the journal refuses a new try meanwhile. Help verify comes with the next
-// part. Every write goes through ControlPanel.tryValue / setBack (Session's journalled guided write on a scooter, a
-// plain change on the simulator), never from here.
+// report, then Help verify (controls the official app offers on this model that Volt hasn't verified here:
+// ModelRegistry.verifiable, MoreScreen.java:2098-2150), each row's status, value and action, and one control's try
+// sheet. An unfinished try's Review opens the review (TestReviewPage: Restore, Keep, Dismiss); the journal refuses a new
+// try meanwhile. Every write goes through ControlPanel.tryValue / setBack (Session's journalled guided write on a
+// scooter, a plain change on the simulator), never from here.
 import Foundation
 
 public enum ExperimentalPage {
@@ -17,6 +18,9 @@ public enum ExperimentalPage {
         public let simulated: Bool
         public let units: String
         let decision: (String) -> CapabilityResolver.Decision
+        /// Help verify's decision (BleController.verifyDecision): the guided-test table's rule for a control the official
+        /// app offers here.
+        let verifyDecision: (String) -> CapabilityResolver.Decision
         let latestTry: (String) -> TestJournal.Entry?
         let triedBefore: (String) -> Bool
         let before: (String) -> Int?
@@ -25,16 +29,39 @@ public enum ExperimentalPage {
         public let pending: Bool
         public let testing: Bool
 
-        /// `disconnected`: no connection at all (nil: no session).
-        public init(session: Session?, panel: ControlPanel, units: String, disconnected: Bool? = nil) {
-            descriptor = session?.descriptor
+        /// With no session: the saved active scooter (Android's BleController.descriptor offline is the profile's,
+        /// java:535-544) and its journal, so the page names its model's tries and an unfinished one still reads so.
+        public struct Offline {
+            public let descriptor: DeviceDescriptor?
+            public let journal: TestJournal?
+            public let profileId: String?
+            public init(descriptor: DeviceDescriptor?, journal: TestJournal?, profileId: String?) {
+                self.descriptor = descriptor; self.journal = journal; self.profileId = profileId
+            }
+        }
+
+        /// `disconnected`: no connection at all (nil: no session). `offline`: the saved scooter, read when there is no
+        /// session.
+        public init(session: Session?, panel: ControlPanel, units: String, disconnected: Bool? = nil, offline: Offline? = nil) {
+            let saved = session == nil ? offline : nil
+            let d = session?.descriptor ?? saved?.descriptor
+            descriptor = d
             ready = session?.state == .ready
             self.disconnected = disconnected ?? (session == nil)
             simulated = session?.simulated ?? false
             self.units = units
-            decision = { key in session?.tryDecision(key) ?? CapabilityResolver.decidePhoneTry(key, nil, nil, nil) }
-            latestTry = { session?.latestTry($0) }
-            triedBefore = { session?.triedBefore($0) ?? false }
+            decision = { key in session?.tryDecision(key) ?? CapabilityResolver.decidePhoneTry(key, d, nil, nil) }
+            verifyDecision = { key in session?.verifyDecision(key) ?? CapabilityResolver.decideVerify(key, d, nil, nil) }
+            latestTry = { key in
+                if let session { return session.latestTry(key) }
+                guard let saved, let journal = saved.journal, let id = saved.profileId else { return nil }
+                return journal.latestTry(id, key)
+            }
+            triedBefore = { key in
+                if let session { return session.triedBefore(key) }
+                guard let saved, let journal = saved.journal, let id = saved.profileId else { return false }
+                return journal.triedBefore(id, key)
+            }
             before = { panel.setBackValue($0) }
             test = session?.test
             pending = session?.pendingChange != nil
@@ -45,8 +72,10 @@ public enum ExperimentalPage {
         init(descriptor: DeviceDescriptor?, ready: Bool, disconnected: Bool, simulated: Bool, units: String,
              decision: @escaping (String) -> CapabilityResolver.Decision, latestTry: @escaping (String) -> TestJournal.Entry? = { _ in nil },
              triedBefore: @escaping (String) -> Bool = { _ in false }, before: @escaping (String) -> Int? = { _ in nil },
-             test: GuidedTest? = nil, pending: Bool = false, testing: Bool = false) {
+             test: GuidedTest? = nil, pending: Bool = false, testing: Bool = false,
+             verifyDecision: ((String) -> CapabilityResolver.Decision)? = nil) {
             self.descriptor = descriptor; self.ready = ready; self.disconnected = disconnected; self.simulated = simulated
+            self.verifyDecision = verifyDecision ?? { CapabilityResolver.decideVerify($0, descriptor, nil, nil) }
             self.units = units; self.decision = decision; self.latestTry = latestTry; self.triedBefore = triedBefore
             self.before = before; self.test = test; self.pending = pending; self.testing = testing
         }
@@ -169,6 +198,8 @@ public enum ExperimentalPage {
         public let connect: Bool
         public let notice: String?
         public let tryRows: [Row]
+        /// Help verify's rows (MoreScreen.buildLab's "lab-verify" group).
+        public let verifyRows: [Row]
         public let absentRows: [Row]
         public let footer: String
     }
@@ -215,24 +246,35 @@ public enum ExperimentalPage {
         }
     }
 
-    /// The controls ModelRegistry.experimental lists for this model, split into those to try and those this scooter
-    /// doesn't report (refreshLab). A control whose try decision isn't experimental (the iPhone's never-tried ones
-    /// included) isn't listed.
+    /// The controls ModelRegistry.experimental lists for this model, then those ModelRegistry.verifiable lists (Help
+    /// verify), split into those to try, to help verify, and those this scooter doesn't report (refreshLab,
+    /// MoreScreen.java:2098-2135). A control whose try decision isn't experimental (the iPhone's never-tried ones
+    /// included) isn't listed as a try; a Help verify control needs a known encoding.
     public static func page(_ inputs: Inputs) -> Page {
         let d = inputs.descriptor
         let r = ModelRegistry.resolve(d)
-        var tryable: [String] = [], absent: [String] = []
-        for key in ModelRegistry.experimental(d) {
+        let labKeys = ModelRegistry.experimental(d)
+        var tryable: [String] = [], verify: [String] = [], absent: [String] = []
+        for key in labKeys {
             let decision = inputs.decision(key)
             guard decision.experimental else { continue }
             if inputs.ready && decision.reason == .fieldAbsent { absent.append(key) } else { tryable.append(key) }
         }
-        let experimental = !tryable.isEmpty || !absent.isEmpty
+        // Disconnected with no saved scooter there is no model to name: no Help verify (main's "Connect your scooter"
+        // state), never the shared layer's guess presented as "your model" (#908 r1 F03; Android lists it then).
+        let verifiable = d == nil && inputs.disconnected ? [] : ModelRegistry.verifiable(d)
+        for key in verifiable where !CapabilityResolver.neverTriedOnPhone.contains(key) {
+            let decision = inputs.verifyDecision(key)
+            guard decision.support == .knownEncoding else { continue }
+            if inputs.ready && decision.reason == .fieldAbsent { absent.append(key) } else { verify.append(key) }
+        }
+        let experimental = !tryable.isEmpty || absent.contains { labKeys.contains($0) }
+        let rows = experimental || !verify.isEmpty || !absent.isEmpty
         let footer = (r.layer == .oemGroup ? s("more_lab_foot_oem") : r.layer == .ut5Max ? s("more_lab_foot_elsewhere") : s("more_lab_foot"))
-            + (experimental ? s("more_lab_kept") : "")
+            + (rows ? s("more_lab_kept") : "")
         // Disconnected, the Connect button says it; while connecting, the notice does.
         var heldReason: CapabilityResolver.Reason?
-        for key in tryable where heldReason == nil {
+        for key in tryable + verify where heldReason == nil {
             let reason = inputs.decision(key).reason
             if held.contains(reason) { heldReason = reason }
         }
@@ -240,10 +282,11 @@ public enum ExperimentalPage {
             guard let reason = heldReason, !(reason == .notConnected && inputs.disconnected) else { return nil }
             return reason == .notConnected ? s("more_connecting") : heldWords(reason)
         }()
-        return Page(title: experimental ? s("more_lab_untested") : s("more_lab_nothing"),
-                    intro: experimental ? s("more_lab_intro_untested", modelWords(d)) : empty(d),
+        return Page(title: experimental ? s("more_lab_untested") : rows ? s("more_lab_help_verify") : s("more_lab_nothing"),
+                    intro: experimental ? s("more_lab_intro_untested", modelWords(d)) : rows ? s("more_lab_intro_verify", modelWords(d)) : empty(d),
                     connect: inputs.disconnected, notice: notice,
-                    tryRows: tryable.map { row(inputs, $0) }, absentRows: absent.map(absentRow), footer: footer)
+                    tryRows: tryable.map { row(inputs, $0) }, verifyRows: verify.map { row(inputs, $0) }, absentRows: absent.map(absentRow),
+                    footer: footer)
     }
 
     static func row(_ inputs: Inputs, _ key: String) -> Row {
@@ -275,11 +318,10 @@ public enum ExperimentalPage {
                    spoken: s("more_lab_absent_row", f.label))
     }
 
-    /// Whether a control's try sheet opens (inspectQuickFeature, and a refresh keeps it open): an Experimental try
-    /// decision with a known encoding. Help verify's controls open with the next part.
+    /// Whether a control's try sheet opens (inspectQuickFeature, and a refresh keeps it open): a try decision with a
+    /// known encoding, Experimental or Help verify (MoreScreen.java:2348, 2529).
     public static func sheetOpens(_ inputs: Inputs, _ key: String) -> Bool {
-        let d = inputs.decision(key)
-        return d.support == .knownEncoding && d.experimental
+        inputs.decision(key).support == .knownEncoding
     }
 
     // MARK: the try sheet
@@ -372,9 +414,17 @@ public enum ExperimentalPage {
         let source = v.map { v in
             String(format: "Command 0x%02X%@ · status byte %d", v.cmd, v.selector.isEmpty ? "" : ", selector \(v.selector[0])", v.offset)
         }
-        return Sheet(title: f.label, cautionTitle: s("more_lab_sheet_untested", modelWords(inputs.descriptor)), why: whyWords(key, inputs.descriptor),
+        // Help verify (a control the official app offers here, not verified by Volt): its own caution words, and the
+        // compatibility test's question for what to look for (MoreScreen.java:2407-2416, 2542).
+        let verify = !d.experimental
+        let question: String? = !asking ? nil : verify
+            ? TestReviewPage.question(key, d.oemLabel(live!.target) ?? DisplayUnits.featureValue(f, live!.target, units: units), shown(live!.target))
+            : s("more_lab_did_you_see")
+        return Sheet(title: f.label,
+                     cautionTitle: verify ? s("more_lab_sheet_unverified", modelWords(inputs.descriptor)) : s("more_lab_sheet_untested", modelWords(inputs.descriptor)),
+                     why: verify ? s("more_lab_verify_why") : whyWords(key, inputs.descriptor),
                      now: current.map(shown) ?? "—", status: status(inputs, key, sheet: true), refusedNote: refused && !held,
-                     progress: doing.isEmpty ? nil : doing, question: asking ? s("more_lab_did_you_see") : nil, unfinished: held,
+                     progress: doing.isEmpty ? nil : doing, question: question, unfinished: held,
                      controls: live == nil && !held, sliding: sliding,
                      options: values.map { Option(value: $0, label: shown($0), isNow: $0 == current, selected: $0 == selected) },
                      range: range, sliderText: selected.map(shown) ?? "—", selected: selected,

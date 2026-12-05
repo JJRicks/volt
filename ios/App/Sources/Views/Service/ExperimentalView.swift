@@ -2,8 +2,8 @@
 // model, or why nothing can), Connect while disconnected, the one notice that holds every row (moving, locked,
 // stale…), the controls to try (each with its status, its value and Try or Set back), those this scooter doesn't
 // report, the footer, then Command evidence and Clear try results. A row opens its try sheet (ExperimentalTrySheet).
-// Drawn from ExperimentalPage (VoltKit), which tests pin. An unfinished try's Review opens the review (TestReviewViews);
-// Help verify comes with the next part.
+// Drawn from ExperimentalPage (VoltKit), which tests pin. Help verify lists the controls the official app offers on this
+// model that Volt hasn't verified here, tried the same way. An unfinished try's Review opens the review (TestReviewViews).
 import SwiftUI
 import VoltKit
 
@@ -62,12 +62,25 @@ private struct ObservedExperimentalPage: View {
     var body: some View { ExperimentalContent(connection: connection) }
 }
 
-/// The page's inputs (ExperimentalPage.Inputs) from the connection, if any.
+/// The page's inputs (ExperimentalPage.Inputs) from the connection, if any. With none, or one that is closed, idle
+/// (automatic connection off: nothing is connecting), stopped (it needs the owner) or waiting on unusable Bluetooth, the
+/// page is Android's DISCONNECTED one, read from the saved active scooter's model and journal (BleController.descriptor
+/// offline; #908 r1 F03, F04, F05).
 @MainActor
-func experimentalInputs(_ connection: ScooterConnection?, units: String) -> ExperimentalPage.Inputs {
-    let closed = connection == nil || connection?.phase == .closed
+func experimentalInputs(_ connection: ScooterConnection?, model: AppModel, units: String) -> ExperimentalPage.Inputs {
+    let closed: Bool = {
+        guard let phase = connection?.phase else { return true }
+        switch phase {
+        case .closed, .idle, .stopped: return true
+        // Bluetooth off, not allowed or missing: nothing is connecting either (Android's connect fails to DISCONNECTED).
+        case .waitingForBluetooth(let availability): return availability != .unknown && availability != .ready
+        default: return false
+        }
+    }()
+    let offline = ExperimentalPage.Inputs.Offline(descriptor: model.activeScooterDescriptor, journal: model.testJournal,
+                                                  profileId: model.activeScooter?.id.uuidString)
     return ExperimentalPage.Inputs(session: closed ? nil : connection?.session, panel: connection?.panel ?? ControlPanel(),
-                                   units: units, disconnected: closed)
+                                   units: units, disconnected: closed, offline: offline)
 }
 
 private struct ExperimentalContent: View {
@@ -81,7 +94,7 @@ private struct ExperimentalContent: View {
     @State private var evidence = false
 
     var body: some View {
-        let inputs = experimentalInputs(connection, units: units)
+        let inputs = experimentalInputs(connection, model: model, units: units)
         let page = ExperimentalPage.page(inputs)
         VoltPage(title: L.experimentalTitle, page: HubPages.serviceExperimental) {
             intro(page)
@@ -93,6 +106,11 @@ private struct ExperimentalContent: View {
             if !page.tryRows.isEmpty {
                 VoltSectionLabel(text: TextCatalog.string("more_lab_try_here"))
                 SettingsGroup { rows(page.tryRows) }.accessibilityIdentifier("lab-try")
+            }
+            if !page.verifyRows.isEmpty {
+                VoltSectionLabel(text: TextCatalog.string("more_lab_help_verify"))
+                SettingsGroup { rows(page.verifyRows) }.accessibilityIdentifier("lab-verify")
+                footnote(TextCatalog.string("more_lab_verify_note"))
             }
             if !page.absentRows.isEmpty {
                 VoltSectionLabel(text: TextCatalog.string("more_lab_absent"))
@@ -117,9 +135,10 @@ private struct ExperimentalContent: View {
             }
         }
         .onAppear { openAsked(inputs) }
-        .onChange(of: inputs.ready) { _, _ in openAsked(experimentalInputs(connection, units: units)) }
+        .onChange(of: inputs.ready) { _, _ in openAsked(experimentalInputs(connection, model: model, units: units)) }
         .sheet(item: $sheet) { item in
-            if let connection { ExperimentalTrySheet(key: item.key, connection: connection, review: { sheet = nil; TestReviewRoute.open(router) }) }
+            // Disconnected the sheet still opens, read from the saved scooter (its why says to connect; #908 r1 F01).
+            ExperimentalTrySheet(key: item.key, connection: connection, review: { sheet = nil; TestReviewRoute.open(router) })
         }
         .sheet(isPresented: $evidence) {
             ConnectionActivitySheet(results: connection?.panel.commandResults ?? [], events: connection?.events.lines ?? [])

@@ -7,9 +7,27 @@
 import SwiftUI
 import VoltKit
 
+/// The sheet over a connection it follows, or (disconnected) over the saved scooter alone, where nothing can be sent.
 struct ExperimentalTrySheet: View {
     let key: String
+    let connection: ScooterConnection?
+    var review: () -> Void = {}
+    var body: some View {
+        if let connection { ObservedTrySheet(key: key, connection: connection, review: review) }
+        else { ExperimentalTrySheetContent(key: key, connection: nil, review: review) }
+    }
+}
+
+private struct ObservedTrySheet: View {
+    let key: String
     @ObservedObject var connection: ScooterConnection
+    let review: () -> Void
+    var body: some View { ExperimentalTrySheetContent(key: key, connection: connection, review: review) }
+}
+
+private struct ExperimentalTrySheetContent: View {
+    let key: String
+    let connection: ScooterConnection?
     /// The unfinished try's Review (MoreScreen.reviewTry): the sheet closes and the review opens.
     var review: () -> Void = {}
     @EnvironmentObject private var model: AppModel
@@ -23,7 +41,7 @@ struct ExperimentalTrySheet: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let inputs = experimentalInputs(connection, units: units)
+        let inputs = experimentalInputs(connection, model: model, units: units)
         if let sheet = ExperimentalPage.sheet(inputs, key, selected: picked) {
             ControlSheetFrame(title: sheet.title) {
                 caution(sheet)
@@ -51,7 +69,7 @@ struct ExperimentalTrySheet: View {
             }
             .onDisappear {
                 // Leaving the question unanswered counts as Skip, so the try doesn't hold every other change.
-                if let t = connection.session?.test, !t.terminal, t.keeps, t.feature == key, t.phase == .observe { connection.testEffect(nil) }
+                if let connection, let t = connection.session?.test, !t.terminal, t.keeps, t.feature == key, t.phase == .observe { connection.testEffect(nil) }
             }
         } else {
             // The control isn't an Experimental try now (the model or the rules changed): the sheet closes.
@@ -119,12 +137,12 @@ struct ExperimentalTrySheet: View {
                         .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("lab-question")
                     Text(TextCatalog.string("more_lab_look_hint")).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
                         .fixedSize(horizontal: false, vertical: true)
-                    Button(TextCatalog.string("more_yes")) { connection.testEffect(true) }
+                    Button(TextCatalog.string("more_yes")) { connection?.testEffect(true) }
                         .buttonStyle(VoltPrimaryButtonStyle()).accessibilityIdentifier("lab-observe-yes")
                     HStack(spacing: 12) {
-                        Button(TextCatalog.string("more_no")) { connection.testEffect(false) }
+                        Button(TextCatalog.string("more_no")) { connection?.testEffect(false) }
                             .buttonStyle(VoltSecondaryButtonStyle()).accessibilityIdentifier("lab-observe-no")
-                        Button(TextCatalog.string("more_skip")) { connection.testEffect(nil) }
+                        Button(TextCatalog.string("more_skip")) { connection?.testEffect(nil) }
                             .buttonStyle(VoltSecondaryButtonStyle()).accessibilityIdentifier("lab-observe-skip")
                     }
                 }
@@ -207,11 +225,11 @@ struct ExperimentalTrySheet: View {
 
     private func send(_ sheet: ExperimentalPage.Sheet) {
         guard let value = sheet.selected else { return }
-        refusal = connection.tryValue(key, to: value) ? nil : connection.securityMessage
+        refusal = connection?.tryValue(key, to: value) == true ? nil : connection?.securityMessage
     }
 
     private func setBack() {
-        refusal = connection.setBack(key) ? nil : connection.securityMessage
+        refusal = connection?.setBack(key) == true ? nil : connection?.securityMessage
     }
 }
 

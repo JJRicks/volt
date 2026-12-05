@@ -83,7 +83,14 @@ struct CompatibilityView: View {
             if !now && RenderSetup.current?.screen == "compat-preview", let r = c?.compatibilityReport() { expanded = []; preview = r }
             #endif
         }
-        .sheet(item: $sharing) { r in ShareTextSheet(text: r.summary() + "\n" + r.json(), subject: "Volt compatibility report") { sharing = nil } }
+        .sheet(item: $sharing) { r in
+            ShareTextSheet(text: r.summary() + "\n" + r.json(), subject: "Volt compatibility report") { completed in
+                // Its tries now travel with a report the owner sent: they keep their results but may be pruned. A cancelled
+                // share leaves them unreported (BleController.markReported).
+                if completed { model.markReported(r) }
+                sharing = nil
+            }
+        }
     }
 
     private func run() {
@@ -269,11 +276,12 @@ struct CompatibilityView: View {
 struct ShareTextSheet: UIViewControllerRepresentable {
     let text: String
     let subject: String
-    let done: () -> Void
+    /// Runs when the sheet closes: true only when the owner completed a share or save.
+    let done: (Bool) -> Void
     func makeUIViewController(context: Context) -> UIActivityViewController {
         let controller = UIActivityViewController(activityItems: [text], applicationActivities: nil)
         controller.setValue(subject, forKey: "subject")
-        controller.completionWithItemsHandler = { _, _, _, _ in done() }
+        controller.completionWithItemsHandler = { _, completed, _, error in done(completed && error == nil) }
         return controller
     }
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
