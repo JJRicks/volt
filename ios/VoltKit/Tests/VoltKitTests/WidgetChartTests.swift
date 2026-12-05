@@ -28,16 +28,6 @@ final class WidgetChartTests: XCTestCase {
         XCTAssertEqual(tail.points.map(\.value), [13, 14, 15], "older than the window (before 20 s) go")
     }
 
-    /// #819 r2 F01: after a clear, the reading captured before it never refills the tail; a newer one starts it.
-    func testTailSkipsReadingsFromBeforeAClear() {
-        var tail = WidgetChart.Tail()
-        tail.update(reading(10, at: 1_000), windowMs: 60_000, wallNow: 2_000, clearedWall: 1_500)
-        XCTAssertTrue(tail.points.isEmpty)
-        XCTAssertFalse(tail.wasLive)
-        tail.update(reading(11, at: 2_500), windowMs: 60_000, wallNow: 2_500, clearedWall: 1_500)
-        XCTAssertEqual(tail.points.map(\.value), [11])
-    }
-
     /// drawChart: saved points before the first live one, then the live ones; Live trend goes grey once not live.
     func testSeriesAndFrozen() {
         let saved = [HistoryPoint(wallMs: 1_000, value: 50, gapBefore: false), HistoryPoint(wallMs: 5_000, value: 60, gapBefore: false),

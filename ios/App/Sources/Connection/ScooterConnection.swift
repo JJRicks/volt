@@ -1512,10 +1512,23 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// How many times this scooter's readings history was cleared: Home's charts drop their points with it.
     @Published private(set) var historyClears = 0
 
+    /// The session clock (`nowMs`) at this scooter's last history clear, nil before any. Taken where the clear happens and
+    /// monotonic, as HistoryObserver's cutoff is, and kept on the connection, so every Live trend, also one made after the
+    /// clear, leaves out the readings reported before it (#841 r1).
+    private(set) var historyClearedMs: Int64?
+
+    /// Whether `key`'s reading was reported after the last history clear (always, with none).
+    func reportedSinceClear(_ key: String) -> Bool {
+        guard let cut = historyClearedMs else { return true }
+        guard let m = readings.groups.lazy.flatMap(\.metrics).first(where: { $0.key == key }) else { return false }
+        return m.updatedMs > cut
+    }
+
     /// Clear readings history (Android drops the scooter's display cache): the readings kept from before go, and with no
     /// link up so do the last session's, so Home shows none until the scooter reports again.
     func historyCleared() {
         historyClears += 1
+        historyClearedMs = max(historyClearedMs ?? nowMs, nowMs)
         keptTelemetry = nil
         keptWallMs = nil
         keptWallByKey = [:]
