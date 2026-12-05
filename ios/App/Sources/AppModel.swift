@@ -34,8 +34,20 @@ final class AppModel: ObservableObject {
     /// This app session's attempts on the scooter connected last (ConnectionReport.Journal), for lane P8's offer.
     let connectJournal = ConnectionReport.Journal()
     /// BleController's events and commandResults for the app's life (Data › Diagnostics, About › Connection activity):
-    /// every connection this model makes writes here, so a fresh connect keeps them.
-    let activity = ConnectionActivityRecord()
+    /// every connection this model makes writes here, so a fresh connect keeps them. AppSession.restart hands it to the
+    /// next model (Android's process lives on through Back up & restore's page; only Close Volt ends it).
+    var activity = ConnectionActivityRecord()
+    private var simulationNoted = false
+
+    /// BleController.setSimulation's notice: "Simulation on" or "Simulation off" in the event list, in English as every
+    /// event line is (ConnectionText.english), so a simulation's lines are bracketed in the app's one list.
+    private func noteSimulation(_ on: Bool) {
+        // Once each way: an "off" only ends an "on" (the model may drop a simulation that already closed).
+        guard on != simulationNoted else { return }
+        simulationNoted = on
+        objectWillChange.send()
+        activity.notice(on ? "ble_simulation_on" : "ble_simulation_off", wallMs: Int64(Date().timeIntervalSince1970 * 1000))
+    }
     /// Find it nearby's tally (BleController's FindNearby.Timeouts, in memory only): failed attempts at the saved address,
     /// and those in this stay on Home. Connection/AppModel+FindNearby.swift feeds it.
     @Published var findTimeouts = FindNearby.Timeouts()
@@ -543,6 +555,7 @@ final class AppModel: ObservableObject {
         wireDiagnostics(c, nil)
         use(c)
         c.start()
+        noteSimulation(true)
         // The queued auto start reads the link as last published: publish the simulation now.
         rides.linkChanged()
         return c
@@ -595,9 +608,11 @@ final class AppModel: ObservableObject {
         // The simulator's keep-on note never outlives its session (ScooterService.setSimulation).
         if connection?.isSimulated == true { keepOn.forget(KeepOnHub.simulationScope) }
         // Simulation stopping clears the results it made (setSimulation's commandResults.clear()); the events stay.
-        if connection?.isSimulated == true { activity.clearResults() }
+        let simulationEnds = connection?.isSimulated == true
+        if simulationEnds { activity.clearResults() }
         maintenance.flush()
         connection?.close(.replaced)
+        if simulationEnds { noteSimulation(false) }
         connection = nil
         connectionWatch = nil
         refreshTimer?.invalidate()

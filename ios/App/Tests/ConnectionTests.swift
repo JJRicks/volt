@@ -504,6 +504,13 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(model.activity.results.isEmpty, "the simulation's results go with it")
         XCTAssertTrue(model.activity.events.lines.contains { $0.hasSuffix("  first connection's line") })
         XCTAssertNil(model.connection)
+        // #862 round 1: the simulation's lines are bracketed by Android's notices (setSimulation), in English, once each.
+        // Each line is "HH:mm:ss  text" (DiagnosticsEventLog): the text after the time and its two spaces.
+        let lines = model.activity.events.lines.map { String($0.dropFirst("HH:mm:ss  ".count)) }
+        XCTAssertEqual(lines.filter { $0 == "Simulation on" }.count, 1, "\(lines)")
+        XCTAssertEqual(lines.last, "Simulation off")
+        model.dropConnection()
+        XCTAssertEqual(model.activity.events.lines.filter { $0.hasSuffix("  Simulation off") }.count, 1, "no second off")
     }
 
     func testForgetWithoutAKeyNeedsNoConfirmation() {

@@ -1618,11 +1618,21 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// clear, leaves out the readings reported before it (#841 r1).
     private(set) var historyClearedMs: Int64?
 
+    /// Each reading's report time when the history was last cleared, so a report in the clear's own millisecond can be
+    /// told from the one the clear left out (#856 r1).
+    private var clearStamps: [String: Int64] = [:]
+
     /// Whether `key`'s reading was reported after the last history clear (always, with none).
     func reportedSinceClear(_ key: String) -> Bool {
         guard let cut = historyClearedMs else { return true }
         guard let m = readings.groups.lazy.flatMap(\.metrics).first(where: { $0.key == key }) else { return false }
-        return m.updatedMs > cut
+        return ScooterConnection.reportedSince(m.updatedMs, cut: cut, atClear: clearStamps[key])
+    }
+
+    /// A report after the clear's millisecond counts; one in it counts unless it is the report the reading already
+    /// had at the clear (`atClear`), as whole milliseconds can't order the two.
+    static func reportedSince(_ updatedMs: Int64, cut: Int64, atClear: Int64?) -> Bool {
+        updatedMs > cut || (updatedMs == cut && atClear != cut)
     }
 
     /// Clear readings history (Android drops the scooter's display cache): the readings kept from before go, and with no
@@ -1630,6 +1640,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     func historyCleared() {
         historyClears += 1
         historyClearedMs = max(historyClearedMs ?? nowMs, nowMs)
+        clearStamps = Dictionary(readings.groups.flatMap(\.metrics).map { ($0.key, $0.updatedMs) }, uniquingKeysWith: max)
         keptTelemetry = nil
         keptWallMs = nil
         keptWallByKey = [:]
