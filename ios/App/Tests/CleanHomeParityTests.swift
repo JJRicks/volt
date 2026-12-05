@@ -104,4 +104,82 @@ final class CleanHomeParityTests: XCTestCase {
         XCTAssertEqual(pieces.map(\.text), ["\u{2212}13", "%"])
         XCTAssertEqual(pieces.map(\.number), [true, false])
     }
+
+    // MARK: #867 r1
+
+    /// Proximity unlock's circle is a setting's (QuickActionLayout.setting, Off 0) on the Security page's value, said as
+    /// On or Off; a last known one dimmed and said so; none at 65% with ", last seen".
+    func testProximityCarriesTheSecurityPagesValue() throws {
+        let entry = try XCTUnwrap(HomeQuickActions.entry("feature:proximity_key"))
+        var security = SecurityState()
+        security.live = true; security.proximity = 1
+        let on = CleanHomeQuickLogic.proximityItem("feature:proximity_key", entry, security)
+        XCTAssertEqual(on.state, QuickActionLayout.setting(1, off: 0, live: true))
+        XCTAssertEqual(on.state?.look, .on)
+        let feature = try XCTUnwrap(ScooterCommands.feature("proximity_key"))
+        let onWord = DisplayUnits.featureValueText(feature, 1, units: UnitPreferences.units())
+        XCTAssertEqual(on.spokenState, onWord)
+        XCTAssertFalse(on.lastSeen || on.dimmed)
+        security.proximity = 0
+        let off = CleanHomeQuickLogic.proximityItem("feature:proximity_key", entry, security)
+        XCTAssertEqual(off.state?.look, .off)
+        XCTAssertEqual(off.spokenState, DisplayUnits.featureValueText(feature, 0, units: UnitPreferences.units()))
+        security.live = false; security.proximity = 1
+        let kept = CleanHomeQuickLogic.proximityItem("feature:proximity_key", entry, security)
+        XCTAssertEqual(kept.state?.dimmed, true)
+        XCTAssertEqual(kept.spokenState, ControlsText.lastKnownValue(onWord))
+        security.proximity = nil
+        let none = CleanHomeQuickLogic.proximityItem("feature:proximity_key", entry, security)
+        XCTAssertNil(none.spokenState)
+        XCTAssertTrue(none.lastSeen && none.dimmed)
+        // The item builder routes the shortcut there (the simulation's Security state, whatever it reports).
+        let clock = ManualScheduler()
+        let c = makeModel(clock).startSimulation()
+        clock.advance(4_000)
+        let routed = CleanHomeQuickLogic.item("feature:proximity_key", entry, connection: c, recording: false)
+        let direct = CleanHomeQuickLogic.proximityItem("feature:proximity_key", entry, c.security)
+        XCTAssertEqual(routed.state, direct.state)
+        XCTAssertEqual(routed.spokenState, direct.spokenState)
+        c.close()
+    }
+
+    /// Just back and the Ride row ignore an end later than now by more than the margin (a clock set back, a damaged
+    /// row): it counts as the earliest, and has no time to show.
+    func testAnEndInTheFutureIsIgnored() {
+        let now: Int64 = 1_767_225_600_000
+        typealias R = (id: String, active: Bool, end: Int64)
+        let rides: [R] = [("future", false, now + AppModel.futureEndMarginMs + 1), ("real", false, now - 60_000),
+                          ("drift", false, now + AppModel.futureEndMarginMs)]
+        XCTAssertEqual(AppModel.endedLast(rides, active: { $0.active }, end: { $0.end }, now: now)?.id, "drift", "within the margin counts")
+        XCTAssertEqual(AppModel.endedLast(Array(rides.prefix(2)), active: { $0.active }, end: { $0.end }, now: now)?.id, "real")
+        XCTAssertEqual(AppModel.endedLast(Array(rides.prefix(2)), active: { $0.active }, end: { $0.end })?.id, "future", "without now: as before")
+        XCTAssertFalse(AppModel.shownEnd(now + AppModel.futureEndMarginMs + 1, now: now))
+        XCTAssertTrue(AppModel.shownEnd(now - 1, now: now))
+        XCTAssertTrue(AppModel.shownEnd(now, now: Int64.max), "no overflow at the edge")
+        XCTAssertFalse(AppModel.shownEnd(Int64.max, now: now))
+    }
+
+    /// The Live Activity's clock range never reverses (a start past distantFuture would trap) and the Ride page's power
+    /// age never overflows, whatever a damaged ride's times.
+    func testDamagedTimesNeverTrapTheClockOrTheAge() {
+        func state(_ start: Date?) -> VoltLiveAttributes.ContentState {
+            VoltLiveAttributes.ContentState(
+                kind: "ride", symbol: "s", title: "t", text: nil, clockStart: start, saving: false, reading: nil,
+                action: "a", actionLabel: nil, actionAccessibility: nil, staleTitle: "t", staleText: "", staleTextShort: nil,
+                staleKeeps: true, linkDown: false, plannedEnd: nil, endedTitle: nil, scooterName: "", accessibility: "", staleAccessibility: "")
+        }
+        for wall in [Int64.max, Int64.min] {
+            let start = Date(timeIntervalSince1970: Double(wall) / 1000)
+            let range = state(start).clockRange
+            if start > Date.distantFuture { XCTAssertNil(range) } else { XCTAssertEqual(range?.upperBound, Date.distantFuture) }
+        }
+        XCTAssertNil(state(nil).clockRange)
+        let now: Int64 = 1_767_225_600_000
+        func fresh(_ wall: Int64, now: Int64 = now) -> Bool { LiveRideCard.powerFresh(power: 100, wallMs: wall, nowWall: now) }
+        XCTAssertTrue(fresh(now - 4_000))
+        XCTAssertFalse(fresh(now - 6_000))
+        for wall in [Int64.min, Int64.max, 0] { XCTAssertFalse(fresh(wall), "\(wall)") }
+        XCTAssertFalse(fresh(Int64.max, now: Int64.min))
+        XCTAssertFalse(LiveRideCard.powerFresh(power: nil, wallMs: now, nowWall: now))
+    }
 }

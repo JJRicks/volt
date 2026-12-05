@@ -101,6 +101,9 @@ enum CleanHomeQuickLogic {
             return CleanQuickItem(id: id, entry: entry, state: QuickActionLayout.lock(value, live: bar.live), pending: bar.pending,
                                   spokenState: bar.word)
         }
+        if entry.featureKey == "proximity_key" {
+            return proximityItem(id, entry, connection.security)
+        }
         if let r = row(connection, entry.featureKey), r.kind == .toggle || r.kind == .choice {
             // QuickAccessGrid.offValue: the decision's Off (its English choice), never a translated label; offline, the
             // feature's own, so a choice last reported Off still draws as off.
@@ -115,12 +118,23 @@ enum CleanHomeQuickLogic {
         // QuickAccessGrid: a control's circle with no live value (not connected, never read, a last known one) is drawn at
         // 65%, as Cruise is while disconnected; a page or Home's own action (Ride) keeps full strength.
         // VoiceOver hears why: ", last seen" after its name (QuickAccessGrid: feature != null && !featureLive).
-        // Proximity unlock has no Controls row: its live value is the Security page's (#846 r1).
-        let liveRow = entry.featureKey == "proximity_key"
-            ? connection.security.live && connection.security.proximity != nil
-            : row(connection, entry.featureKey).map { live && !$0.lastKnown && $0.current != nil } ?? false
+        let liveRow = row(connection, entry.featureKey).map { live && !$0.lastKnown && $0.current != nil } ?? false
         let stale = entry.featureKey != nil && !liveRow
         return CleanQuickItem(id: id, entry: entry, state: nil, pending: false, spokenState: nil, dimmed: stale, lastSeen: stale)
+    }
+
+    /// Proximity unlock's circle (QuickAccessGrid: a TOGGLE that isn't a direct toggle, so QuickActionLayout.setting with
+    /// its Off, 0): it has no Controls row, so its value is the Security page's (#846 r1), said as its On or Off
+    /// (DisplayUnits.featureValueText), a last known one so (#867 r1). With no value it is drawn at 65% and VoiceOver
+    /// hears ", last seen", as any control without a live value.
+    static func proximityItem(_ id: String, _ entry: QuickAccessActions.Entry, _ security: SecurityState) -> CleanQuickItem {
+        let value = security.proximity
+        let current = security.live && value != nil
+        let state = QuickActionLayout.setting(value, off: 0, live: current)
+        let label: String? = value.flatMap { v in ScooterCommands.feature("proximity_key").map { DisplayUnits.featureValueText($0, v, units: UnitPreferences.units()) } }
+        let spoken: String? = label.map { current ? $0 : ControlsText.lastKnownValue($0) }
+        return CleanQuickItem(id: id, entry: entry, state: state, pending: security.proximityPending, spokenState: spoken,
+                              dimmed: value == nil, lastSeen: value == nil)
     }
 
     /// Battery alerts' circle and what VoiceOver says of it (QuickAccessGrid: the charge alert's level while it is on,

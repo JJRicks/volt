@@ -483,7 +483,11 @@ public enum BackupArchive {
                 if let s = summary, s.scooterId.isEmpty || s.scooterId.utf16.count > 160 { summary = nil }
             } catch { summary = nil }
             if let s = summary {
-                rides.append(BackupRecording(id: id, path: "rides/" + name, profile: s.scooterId, wall: s.startWallMs, mono: s.startMonotonicMs, readable: true, group: group))
+                // The journal's own START clocks, as the phone's rides are keyed (rideStart): the replay reads an
+                // out-of-range start as unset (RideJournal.replayStartWall), the identity keeps it raw.
+                let start = BackupArchive.rideStart(files.appendingPathComponent("rides/" + name))
+                rides.append(BackupRecording(id: id, path: "rides/" + name, profile: s.scooterId, wall: start?.wallMs ?? s.startWallMs,
+                                             mono: start?.monotonicMs ?? s.startMonotonicMs, readable: true, group: group))
             } else {
                 rides.append(BackupRecording(id: id, path: "rides/" + name, profile: "", wall: 0, mono: 0, readable: false, group: group))
             }

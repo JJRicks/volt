@@ -60,9 +60,9 @@ final class HomeMomentKeeper: ObservableObject {
               now: Int64) -> (moment: HomeMoment.Moment, ride: RideStore.Summary?) {
         let recording = rides.recording
         // The finished ride that ended last, as the Ride row picks it (AppModel.endedLast; #846 r1), its end only when a
-        // phone could have written it.
-        let ride = AppModel.endedLast(rides.rides, active: \.active, end: \.shownEndWallMs)
-        let end = ride.map { DisplayTime.shows($0.shownEndWallMs) ? $0.shownEndWallMs : 0 } ?? 0
+        // phone could have written it and it isn't later than now beyond the margin (#867 r1).
+        let ride = AppModel.endedLast(rides.rides, active: \.active, end: \.shownEndWallMs, now: now)
+        let end = ride.map { AppModel.shownEnd($0.shownEndWallMs, now: now) ? $0.shownEndWallMs : 0 } ?? 0
         var next = HomeMoment.choose(chargingOn: chargingOn, charging: charging, recordingOn: recordingOn, rideOn: rideOn,
                                      recording: recording, lastRideId: ride?.id, lastRideEndWall: end,
                                      dismissedId: dismissed, now: now)
