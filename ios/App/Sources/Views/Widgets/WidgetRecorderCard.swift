@@ -5,6 +5,7 @@
 // Connecting); a long press says what VoiceOver says (RecordLead's tooltip).
 
 import SwiftUI
+import UIKit
 import VoltKit
 
 /// RecordLead.onMeasure and buildRecorder's line, as pure rules.
@@ -12,7 +13,7 @@ enum RecorderCardLook {
     struct Shape: Equatable {
         /// A short card (under 100 pt times the text size): a 28 pt disc, one line, no detail.
         let compact: Bool
-        /// The arrow under the lead rather than beside it (the card under 96 pt).
+        /// The arrow under the lead rather than beside it (a card under 96 pt that isn't compact).
         let stacked: Bool
         /// The disc alone.
         let iconOnly: Bool
@@ -26,11 +27,22 @@ enum RecorderCardLook {
     static func shape(width: CGFloat, height: CGFloat, textScale: CGFloat, titleFits: Bool) -> Shape {
         let scale = max(1, textScale)
         let compact = height < 100 * scale
-        let stacked = width < 96
+        // A one-row card never stacks: its arrow stays beside the lead (#910 r1 F02).
+        let stacked = !compact && width < 96
         let lead = stacked ? width : width - 48
         let iconOnly = compact ? !titleFits : lead < 92 * scale
         let narrow = !compact && lead < 170 * scale
         return Shape(compact: compact, stacked: stacked, iconOnly: iconOnly, narrow: narrow)
+    }
+
+    /// RecordLead's compact measure: whether the title's shortest rung fits beside the 28 pt disc (12 pt gap, 4 pt end
+    /// padding, 1 for rounding) in `room`, at the title's size for this text size.
+    static func titleFits(_ brief: String, room: CGFloat, semibold: Bool, typeSize: DynamicTypeSize) -> Bool {
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
+        let size = UIFontMetrics(forTextStyle: .headline).scaledValue(for: 15 * VoltTextScale.factor(for: .headline), compatibleWith: traits)
+        let weight: Saira.Weight = semibold ? .semibold : .medium
+        let font = UIFont(name: weight.rawValue, size: size) ?? .systemFont(ofSize: size)
+        return ceil((brief as NSString).size(withAttributes: [.font: font]).width) <= room
     }
 
     /// refreshRecorder's detail: while recording the distance and the energy measured so far (or Measuring…), else
@@ -93,7 +105,8 @@ struct RecorderWidget: View {
 
     var body: some View {
         let scale = WidgetsGrid.textScale(typeSize)
-        let shape = RecorderCardLook.shape(width: width, height: size.height, textScale: scale, titleFits: true)
+        let shape = RecorderCardLook.shape(width: width, height: size.height, textScale: scale,
+                                           titleFits: RecorderCardLook.titleFits(brief, room: width - 48 - 44 - 1, semibold: recording, typeSize: typeSize))
         let leadOn = RecorderCardLook.leadEnabled(recording: recording, ready: live, saving: actions.saving, connecting: busy)
         Group {
             if shape.stacked {
@@ -103,10 +116,17 @@ struct RecorderWidget: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .contentShape(Rectangle())
-        // The card's own start target (RecorderTap.card): never a stop, nothing while the disc is off.
-        .onTapGesture { if RecorderCardLook.cardStarts(leadEnabled: leadOn, recording: recording) { actions.record() } }
+        // The rest of the card's start target is on the whole card, padding included (WidgetCard, RecorderWidget.cardTap).
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+
+    /// The card's own start target (RecorderTap.card, the whole card on Android: #910 r1 F03): never a stop, nothing
+    /// while the disc is off.
+    static func cardTap(actions: WidgetActions, live: Bool, busy: Bool) -> () -> Void {
+        {
+            let on = RecorderCardLook.leadEnabled(recording: actions.recording, ready: live, saving: actions.saving, connecting: busy)
+            if RecorderCardLook.cardStarts(leadEnabled: on, recording: actions.recording) { actions.record() }
+        }
     }
 
     private func lead(_ shape: RecorderCardLook.Shape, _ on: Bool) -> some View {
@@ -156,7 +176,13 @@ struct RecorderWidget: View {
                         Color.clear.frame(width: 0, height: 0) // the disc alone (RecordLead: no rung fits)
                     }
                 } else {
-                    WordWrapText(text: title)
+                    // The title on as many lines as it takes, broken between words; a word wider than the lead takes
+                    // the short title, then the disc alone (#910 r1 F06: "Enregistrement" in French).
+                    ViewThatFits(in: .horizontal) {
+                        WordWrapText(text: title)
+                        WordWrapText(text: brief)
+                        Color.clear.frame(width: 0, height: 0)
+                    }
                 }
             }
             .font(VoltTypeSpec(recording ? .semibold : .medium, 15, .headline).font)

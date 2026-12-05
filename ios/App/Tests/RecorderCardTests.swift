@@ -28,6 +28,34 @@ final class RecorderCardTests: XCTestCase {
         XCTAssertFalse(short.narrow, "a compact card keeps one row")
         XCTAssertTrue(RecorderCardLook.shape(width: 343, height: 90, textScale: 1, titleFits: false).iconOnly, "no rung beside the disc")
         XCTAssertTrue(RecorderCardLook.shape(width: 343, height: 150, textScale: 2, titleFits: true).compact, "under 200 pt at twice the text")
+        // #910 r1 F02: a one-row card keeps its arrow beside the lead, however narrow.
+        let oneRowNarrow = RecorderCardLook.shape(width: 90, height: 54, textScale: 1, titleFits: false)
+        XCTAssertFalse(oneRowNarrow.stacked)
+        XCTAssertTrue(oneRowNarrow.iconOnly)
+    }
+
+    /// #910 r1 F05: a one-row recorder card (54 pt: a 64 pt row less the grid's gap) holds the 48 pt lead at every text
+    /// size; other cards keep their padding.
+    func testOneRowCardHoldsTheLead() {
+        for type in [DynamicTypeSize.large, .xxxLarge, .accessibility1, .accessibility3, .accessibility5] {
+            let scale = WidgetsGrid.textScale(type)
+            let height = (64 * max(1, scale)).rounded() - WidgetsGrid.gap
+            let pad = WidgetCard.verticalPadding("ride", height: height, textScale: scale)
+            XCTAssertGreaterThanOrEqual(height - 2 * pad, 48, "\(type)")
+        }
+        XCTAssertEqual(WidgetCard.verticalPadding("ride", height: 182, textScale: 1), 12, "a two-row recorder")
+        XCTAssertEqual(WidgetCard.verticalPadding("metric", height: 54, textScale: 1), 12)
+        XCTAssertEqual(WidgetCard.verticalPadding("battery", height: 54, textScale: 1), 8)
+    }
+
+    /// #910 r1 F01: the compact title's measure, at the title's own size for the text size.
+    func testTitleFits() {
+        let brief = TextCatalog.string("dashboard_record_short")
+        XCTAssertTrue(RecorderCardLook.titleFits(brief, room: 343 - 48 - 44 - 1, semibold: false, typeSize: .large))
+        XCTAssertFalse(RecorderCardLook.titleFits(brief, room: 20, semibold: false, typeSize: .large))
+        XCTAssertFalse(RecorderCardLook.titleFits(brief, room: 165 - 48 - 44 - 1, semibold: false, typeSize: .accessibility5),
+                       "a half card at the largest text: the disc alone")
+        XCTAssertTrue(RecorderCardLook.titleFits("12:34", room: 165 - 48 - 44 - 1, semibold: true, typeSize: .large))
     }
 
     /// refreshRecorder's detail line and DashboardWords.recordingSpoken.
