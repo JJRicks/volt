@@ -78,6 +78,21 @@ final class CleanHomeParityTests: XCTestCase {
         XCTAssertEqual(AppModel.endedLast(rides, active: { $0.active }, end: { $0.end })?.id, "early start, late end",
                        "the greatest end, the first of equals, never the active one")
         XCTAssertNil(AppModel.endedLast([R](), active: { $0.active }, end: { $0.end }))
+        // #846 r1: an end no phone could have written counts as the earliest.
+        let damaged: [R] = [("damaged", false, Int64.max), ("real", false, 1_767_225_600_000), ("negative", false, -5)]
+        XCTAssertEqual(AppModel.endedLast(damaged, active: { $0.active }, end: { $0.end })?.id, "real")
+        XCTAssertEqual(AppModel.endedLast([damaged[0]], active: { $0.active }, end: { $0.end })?.id, "damaged", "the only one still counts")
+    }
+
+    /// #846 r1: a ride's start or end no phone could have written is shown as unknown, never a made-up date.
+    func testAnUnknownRideTimeShowsADash() {
+        for wall in [Int64.min, -1, 0, DisplayTime.maxWallMs + 1, Int64.max] {
+            XCTAssertEqual(RideFormat.longDate(wall, use24: true), "—", "\(wall)")
+            XCTAssertEqual(RideFormat.shortDate(wall, use24: false), "—")
+            XCTAssertEqual(RideFormat.monthDay(wall), "—")
+            XCTAssertEqual(RideFormat.timeOfDay(wall, use24: true), "—")
+        }
+        XCTAssertNotEqual(RideFormat.longDate(1_767_225_600_000, use24: true), "—")
     }
 
     /// "−13%": the number with its sign large, the percent sign set apart (drawn at the units' ratio).

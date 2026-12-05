@@ -76,11 +76,13 @@ extension AppModel {
     }
 
     /// CleanSubjects.scanRides: the finished ride that ended last (the greatest shownEndWallMs; the first of equals),
-    /// not the one that started last.
+    /// not the one that started last. An end no phone could have written counts as the earliest (#846 r1), so a damaged
+    /// ride never stands in for the last one.
     static func endedLast<T>(_ rides: [T], active: (T) -> Bool, end: (T) -> Int64) -> T? {
+        func bounded(_ ride: T) -> Int64 { let e = end(ride); return DisplayTime.shows(e) ? e : Int64.min }
         var best: T?
         for ride in rides where !active(ride) {
-            if let b = best, end(ride) <= end(b) { continue }
+            if let b = best, bounded(ride) <= bounded(b) { continue }
             best = ride
         }
         return best
@@ -95,6 +97,8 @@ extension AppModel {
         guard let last = AppModel.endedLast(rides.rides, active: \.active, end: \.shownEndWallMs) else { return HubSummaryText.rideNone }
         // CleanSubjects.rideSummary: no line for a ride with no distance; one decimal (the rides list has two).
         guard let km = last.distanceKm, km.isFinite else { return nil }
+        // An end no phone could have written has no day to say: no line (#846 r1).
+        guard DisplayTime.shows(last.shownEndWallMs) else { return nil }
         let distance = RideText.distance(km, units: UnitPreferences.units(), decimals: 1).text
         let end = Date(timeIntervalSince1970: Double(last.shownEndWallMs) / 1000)
         let calendar = Calendar.current
