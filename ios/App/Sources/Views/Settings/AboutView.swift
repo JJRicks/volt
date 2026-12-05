@@ -72,10 +72,12 @@ struct AboutView: View {
                 SettingsDivider()
                 // Connect selected scooter needs Bluetooth (MoreScreen.needsService): without it, drawn as off and a tap
                 // asks for it (serviceReady).
-                let refused = model.bluetooth.availability == .unauthorized
+                // While simulating, Connect leaves the simulation as it is (connectAnswer): no refusal (#875 r1).
+                let refused = SetupChecklist.bluetoothRefused(model.bluetooth.availability) && model.connection?.isSimulated != true
                 SettingsActionRow(title: L.aboutConnect, style: .more, icon: "bluetooth", identifier: "about-connect", dimmed: refused) {
                     if refused { SetupChecklist.allowBluetooth(model) } else { connect() }
                 }
+                .accessibilityHint(refused ? L.allowBluetooth : "")
             }
         }
         .navigationTitle("")

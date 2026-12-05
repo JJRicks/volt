@@ -116,7 +116,7 @@ struct SettingsView: View {
         let subtitle: String
 
         var body: some View {
-            if hub.availability == .unauthorized {
+            if SetupChecklist.bluetoothRefused(hub.availability) {
                 SettingsActionRow(title: L.scooters, subtitle: L.allowBluetooth, style: .index, identifier: "my-scooters-menu",
                                   dimmed: true) { SetupChecklist.allowBluetooth(model) }
             } else {
