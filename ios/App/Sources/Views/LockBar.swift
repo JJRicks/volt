@@ -276,13 +276,14 @@ struct LockBarView: View {
     }
 }
 
-/// The lock card's button outline: a capsule on one line; Ui.button's rounded rectangle when stacked, where it may wrap.
+/// The lock card's button outline: Ui.button's rounded rectangle (14 corners) on one line and stacked alike, as Android
+/// draws Connect beside "Lock state unknown" (no capsule).
 private struct ButtonShape: InsettableShape {
     let stacked: Bool
     var inset: CGFloat = 0
     func path(in rect: CGRect) -> Path {
         let r = rect.insetBy(dx: inset, dy: inset)
-        let radius = stacked ? VoltMetrics.buttonRadius : r.height / 2
+        let radius = min(VoltMetrics.buttonRadius, r.height / 2)
         return RoundedRectangle(cornerRadius: max(0, radius), style: .continuous).path(in: r)
     }
     func inset(by amount: CGFloat) -> ButtonShape { ButtonShape(stacked: stacked, inset: inset + amount) }

@@ -97,6 +97,13 @@ final class ReachTransport: ConnectionTransport {
         events?.transportLinked()
     }
 
+    /// The link reaches ready now: the scooter starts answering (and reporting).
+    func readyNow() {
+        mode = .answer
+        events?.transportReady()
+        tick(generation)
+    }
+
     /// The scooter goes away from a working link (switched off): the link drops with no error.
     func drop() {
         generation += 1
@@ -105,7 +112,7 @@ final class ReachTransport: ConnectionTransport {
     }
     func shutdown() { generation += 1; scene.scooter.close() }
 
-    private func tick(_ g: Int) {
+    func tick(_ g: Int) {
         scheduler.after(1_000) { [weak self] in
             guard let self, self.generation == g else { return }
             self.scene.step(); self.tick(g)
@@ -363,6 +370,40 @@ final class FindNearbyHomeTests: XCTestCase {
         settle(300)
         let after = model.connectJournal.records(id)
         XCTAssertEqual(ConnectionReport.failedAttempts(after), 1, "\(after.map(\.reason))")
+    }
+
+    /// #816 r1: Identify closes a working link and searches; the attempts that follow start with no link up, so their
+    /// windows keep opening and timing out (Find it nearby keeps counting).
+    func testIdentifysSearchStartsWithNoLinkUp() throws {
+        mode = .answer
+        model.homeShown(true)
+        model.connect(scooter.id)
+        settle(3_000)
+        let c = try XCTUnwrap(model.connection)
+        XCTAssertEqual(c.phase, .ready)
+        transport.mode = .pending
+        c.identify()
+        settle(40_000)
+        XCTAssertGreaterThanOrEqual(model.findTimeouts.count(id), 2, "the windows go on after Identify's search")
+    }
+
+    /// #816 r1: a link the 18 s window timed out over that then reaches ready has its later drop logged (the timeout's
+    /// "already recorded" goes at ready).
+    func testALinkReadyAfterItsTimeoutLogsItsDrop() throws {
+        mode = .pending
+        model.connect(scooter.id)
+        settle(17_000)
+        transport.linkNow()
+        settle(1_500)
+        XCTAssertEqual(model.connectJournal.records(id).filter { $0.reason == .CONNECT_TIMEOUT }.count, 1)
+        transport.readyNow()
+        settle(3_000)
+        XCTAssertEqual(model.connection?.phase, .ready)
+        transport.drop()
+        settle(300)
+        let reasons = model.connectJournal.records(id).map(\.reason)
+        let afterReady = reasons.split(separator: .AUTHENTICATED_READY, omittingEmptySubsequences: false).last ?? []
+        XCTAssertTrue(afterReady.contains(.NATIVE_DISCONNECT), "the drop after ready is logged: \(reasons)")
     }
 
     /// #809 r2: discovery failures carry CoreBluetooth's code into the event (status_code).
