@@ -144,6 +144,84 @@ final class HelpVerifyTests: XCTestCase {
         XCTAssertGreaterThan(tried, 0, "some Help verify control was tried")
     }
 
+    /// #908 r1 F02: a Help verify try and the owner's answer go in the next compatibility report, as Android's
+    /// (CompatibilityReport.Builder.tests, java:148-172, for the check's own scooter): group help_verify, the target,
+    /// the wire outcomes, the owner saw it change, the result. Through the report sanitizer, with no serial, owner key,
+    /// profile ID, test ID or wall time in the JSON or the text, and the report names the journal revisions it carries.
+    func testAHelpVerifyTryAndItsAnswerGoInTheNextReport() throws {
+        var checked = 0
+        for e in verifyModels {
+            let rig = open(e, simulated: false)
+            for key in ExperimentalPage.page(rig.inputs()).verifyRows.map(\.key) {
+                let d = rig.session.tryDecision(key)
+                guard d.available, let current = d.current, let target = d.values.first(where: { $0 != current }) else { continue }
+                XCTAssertTrue(rig.session.startTry(key, to: target, wallMs: 1_234_567_890_123), "\(e.label) \(key)")
+                rig.run(2)
+                rig.session.testEffect(true)
+                rig.session.closeTest()
+                let entry = try XCTUnwrap(rig.journal.latestTry("profile-A", key))
+                XCTAssertEqual(rig.session.startDiscovery(), .started)
+                for _ in 0..<60 where rig.session.discovering { rig.run(1) }
+                XCTAssertFalse(rig.session.discovering)
+                let report = try XCTUnwrap(rig.session.compatibilityReport(appVersion: "2.0.7", simulated: false, random: { _ in 7 }))
+                let tries = try XCTUnwrap(report.tree["experimental"]?.list, e.label)
+                XCTAssertEqual(tries.count, 1)
+                let t = try XCTUnwrap(tries.first?.map)
+                XCTAssertEqual(t["feature"], .string(key))
+                XCTAssertEqual(t["group"], .string("help_verify"))
+                XCTAssertEqual(t["baseline"], .long(Int64(current)))
+                XCTAssertEqual(t["target"], .long(Int64(target)))
+                XCTAssertEqual(t["owner_observation"]?.map?["effect"], .string("observed"))
+                XCTAssertEqual(t["result"], .string(CompatibilityReport.tryResult(entry.outcomes.compactMap { GuidedTest.Outcome.parse($0) }
+                    .filter { $0 != .effectObserved }.map(\.reportToken))))
+                XCTAssertEqual(t["kept"], .bool(entry.resolved && entry.resolution == "kept" && entry.restoration == TestJournal.declined))
+                XCTAssertFalse(t["packet_evidence"]?.map?["outcomes"]?.list?.isEmpty ?? true)
+                XCTAssertEqual(report.tree["tests"], .list([]))
+                XCTAssertEqual(report.included, rig.journal.revisions("profile-A"))
+                let json = report.json(), summary = report.summary()
+                XCTAssertTrue(summary.contains("Help verify"), summary)
+                for secret in [rig.scene.scooterSerial, String(rig.scene.scooterSerial.suffix(7)), SimulationScene.ownerKey, "profile-A",
+                               entry.testId, "1234567890", String(entry.createdWall)] {
+                    XCTAssertFalse(json.contains(secret) || summary.contains(secret), "\(e.label) \(secret)")
+                }
+                // Marking it reported after a send keeps it, flagged, until the record changes.
+                try rig.journal.markReported(report.included, wallMs: 1_234_567_990_000)
+                XCTAssertEqual(rig.journal.latestTry("profile-A", key)?.reported, true)
+                checked += 1
+                break
+            }
+        }
+        XCTAssertGreaterThan(checked, 0, "some Help verify try was reported")
+    }
+
+    /// A check while simulating says nothing about the saved scooter: even with that scooter's tries in the journal, its
+    /// report carries none.
+    func testASimulatedCheckReportsNoTries() throws {
+        var done = false
+        for e in verifyModels where !done {
+            let rig = open(e, simulated: false)
+            for key in ExperimentalPage.page(rig.inputs()).verifyRows.map(\.key) {
+                let d = rig.session.tryDecision(key)
+                guard d.available, let current = d.current, let target = d.values.first(where: { $0 != current }) else { continue }
+                XCTAssertTrue(rig.session.startTry(key, to: target, wallMs: 1_000_000))
+                rig.run(2)
+                rig.session.testEffect(nil)
+                rig.session.closeTest()
+                XCTAssertFalse(rig.journal.all("profile-A").isEmpty)
+                rig.session.simulated = true
+                XCTAssertEqual(rig.session.startDiscovery(), .started)
+                for _ in 0..<60 where rig.session.discovering { rig.run(1) }
+                let report = try XCTUnwrap(rig.session.compatibilityReport(appVersion: "2.0.7", simulated: true, random: { _ in 7 }))
+                XCTAssertNil(report.tree["experimental"])
+                XCTAssertEqual(report.tree["tests"], .list([]))
+                XCTAssertTrue(report.included.isEmpty)
+                done = true
+                break
+            }
+        }
+        XCTAssertTrue(done)
+    }
+
     /// On the simulator a Help verify try is a plain Experimental change (the EXPERIMENTAL gate admits the try rule only
     /// while simulating), as Android's setExperimental; nothing is journalled.
     func testOnTheSimulatorAHelpVerifyTryIsAPlainChange() throws {

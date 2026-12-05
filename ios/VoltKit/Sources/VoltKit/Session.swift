@@ -1233,6 +1233,8 @@ public final class Session {
     public private(set) var discoveryStatus: StatusFields?
     public private(set) var discoveryDecisions: [CapabilityResolver.Decision]?
     private var discoveryAuth: String?
+    /// The saved scooter the check ran on (BleController.discoveryProfileId): its journal entries go in the report.
+    public private(set) var discoveryProfileId: String?
     private var discoveryToken = 0
 
     public enum DiscoveryStart: Equatable, Sendable { case started, notReady, changePending, alreadyRunning, testing }
@@ -1249,6 +1251,8 @@ public final class Session {
         guard state == .ready else { return .notReady }
         guard mutation == nil else { return .changePending }
         discoveryDescriptor = nil; discoveryStatus = nil; discoveryDecisions = nil; discoveryAuth = nil
+        // The simulator journals nothing and is no saved scooter: its report carries no tries.
+        discoveryProfileId = simulated ? nil : profileId
         discovery = DiscoveryCoordinator(startMs: scheduler.awakeMs, fullStatus: ModelRegistry.ut5Max(descriptor))
         discovering = true
         discoveryToken += 1
@@ -1305,7 +1309,7 @@ public final class Session {
             .reads(check.reads, passive: check.passive, startMs: check.startMs)
             .fields(discoveryStatus)
             .decisions(discoveryDecisions ?? [])
-            .noTests()
+            .tests(discoveryProfileId.flatMap { id in testJournal?.all(id) })
         return builder.build()
     }
 

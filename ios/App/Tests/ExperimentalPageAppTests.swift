@@ -72,7 +72,7 @@ final class ExperimentalPageAppTests: XCTestCase {
         clock.advance(1_000)
         XCTAssertEqual(s.tryDecision("acceleration").current, other)
         XCTAssertEqual(c.panel.setBackValue("acceleration"), before)
-        let page = ExperimentalPage.page(experimentalInputs(c, units: "km"))
+        let page = ExperimentalPage.page(experimentalInputs(c, model: model, units: "km"))
         XCTAssertEqual(page.tryRows.first { $0.key == "acceleration" }?.action, .setBack)
         XCTAssertTrue(c.setBack("acceleration"))
         clock.advance(1_000)

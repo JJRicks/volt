@@ -2,8 +2,8 @@
 // Everything goes through one strict whitelist: each value is typed, bounded and from a fixed vocabulary or pattern, and
 // anything that fails is left out. The builder takes no serial, MAC, owner identity, PIN, name, location, ride or
 // payload bytes, so none can be written; an imported report is revalidated the same way. A report is evidence for a
-// reviewed registry update, never configuration. The iPhone runs no guided tests or Experimental tries, so its reports
-// carry an empty test list; the whitelist still checks both tables in an imported report, as Android's does.
+// reviewed registry update, never configuration. Experimental controls tries (and any older guided tests) come from the
+// device-local journal (Builder.tests); the whitelist checks both tables, as it does in an imported report.
 import Foundation
 
 public final class CompatibilityReport: Identifiable {
@@ -36,13 +36,16 @@ public final class CompatibilityReport: Identifiable {
     static let TESTABLE = ["display_units", "headlight", "turn_sound", "auto_sensor", "range_algorithm"]
 
     public let tree: DiagnosticsMap
-    private init(_ tree: DiagnosticsMap) { self.tree = tree }
+    /// The journal entry revisions this report included (never written into it), so sharing it can mark them reported.
+    public let included: [String]
+    private init(_ tree: DiagnosticsMap, _ included: [String] = []) { self.tree = tree; self.included = included }
 
     // MARK: builder
 
     public final class Builder {
         private var raw = DiagnosticsMap()
         private var layer = ModelLayer.shared
+        private var included: [String] = []
 
         /// random: a uniform draw below its bound (SecureRandom in the app, seeded in tests).
         public init(appVersion: String, random: (Int) -> Int) {
@@ -143,15 +146,53 @@ public final class CompatibilityReport: Identifiable {
             }))
             return self
         }
-        /// Guided tests from the device-local journal: none on the iPhone, so the table is empty (as Android's with an
-        /// empty journal).
+        /// Guided tests from the device-local journal: none, so the table is empty (as Android's with an empty journal).
         @discardableResult
         public func noTests() -> Builder { raw.put("tests", .list([])); return self }
+        /// Guided tests and Experimental controls tries from the device-local journal (CompatibilityReport.java:148-172),
+        /// semantic values only: feature, group, variant, layer, baseline, target, wire outcomes with times relative to
+        /// approval, the owner's observation, the restoration state, the try's result and whether it was kept. No profile,
+        /// test ID or wall time is copied; the sanitizer then checks every value as it does an imported report's.
+        @discardableResult
+        public func tests(_ entries: [TestJournal.Entry]?) -> Builder {
+            var out: [DiagnosticsValue] = [], tries: [DiagnosticsValue] = []
+            for t in entries ?? [] {
+                var m = DiagnosticsMap()
+                m.put("feature", .string(t.feature))
+                if t.isTry { m.put("group", .string(t.kind == TestJournal.verify ? "help_verify" : "experimental")) }
+                m.put("variant", .string(t.variantId))
+                if t.isTry && !t.layer.isEmpty { m.put("layer", .string(t.layer)) }
+                m.put("baseline", .long(Int64(t.baseline))); m.put("target", .long(Int64(t.target)))
+                var outcomes: [DiagnosticsValue] = [], times: [DiagnosticsValue] = [], values: [DiagnosticsValue] = []
+                var tokens: [String] = []
+                for (i, token) in t.outcomes.enumerated() {
+                    guard let o = GuidedTest.Outcome.parse(token), o != .effectObserved else { continue }
+                    outcomes.append(.string(o.reportToken)); tokens.append(o.reportToken)
+                    times.append(i < t.elapsedMs.count ? .long(t.elapsedMs[i]) : .null)
+                    let code = GuidedTest.Outcome.code(token)
+                    values.append(code >= 0 ? .long(Int64(code)) : .null)
+                }
+                if t.isTry { m.put("result", .string(CompatibilityReport.tryResult(tokens))) }
+                var packet = DiagnosticsMap()
+                packet.put("outcomes", .list(outcomes)); packet.put("elapsed_ms", .list(times)); packet.put("step_values", .list(values))
+                m.put("packet_evidence", .map(packet))
+                var owner = DiagnosticsMap()
+                owner.put("effect", .string(t.effect))
+                m.put("owner_observation", .map(owner))
+                m.put("restoration", .string(t.restoration))
+                if t.isTry { m.put("kept", .bool(t.resolved && t.resolution == "kept")) }
+                if t.isTry { tries.append(.map(m)) } else { out.append(.map(m)) }
+                included.append(TestJournal.revision(t))
+            }
+            raw.put("tests", .list(out))
+            if !tries.isEmpty { raw.put("experimental", .list(tries)) }
+            return self
+        }
         /// For tests and the parity file: an already-built raw table (the iPhone builds none itself).
         @discardableResult
         func rawEntry(_ key: String, _ value: DiagnosticsValue) -> Builder { raw.put(key, value); return self }
 
-        public func build() -> CompatibilityReport? { CompatibilityReport.sanitize(raw).map(CompatibilityReport.init) }
+        public func build() -> CompatibilityReport? { CompatibilityReport.sanitize(raw).map { CompatibilityReport($0, included) } }
     }
 
     /// A try's result from its report outcome tokens: its first wire outcome decides.

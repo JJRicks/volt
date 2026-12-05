@@ -39,16 +39,29 @@ final class ExperimentalArea: VoltArea {
         r.scene(where: { $0.hasPrefix("review-") }, savedScooters: true) { s, model, router in
             // The review of an unfinished try, offline (no scooter involved): "review-banner" the Scooter page's banner,
             // "review-page" the review route with the unfinished try's card, "review-none" the route with nothing left.
-            // The entry is synthetic: a kick-start try of 3 → 1 km/h cut short, in the render's own temporary journal.
             guard s != "review-none", let saved = model.activeScooter else { router.path = [.service, .compatibilityReview]; return }
-            var e = TestJournal.Entry()
-            e.testId = "0123456789abcdef"; e.profileId = saved.id.uuidString; e.feature = "start_speed"; e.kind = TestJournal.experimental
-            e.variantId = "start_speed.render"; e.pidPrefix = "2538"; e.pidSource = "advertised"; e.phase = GuidedTest.Phase.outstanding.rawValue
-            e.baseline = 3; e.target = 1; e.outcomes = [GuidedTest.Outcome.interrupted.token(0)]; e.elapsedMs = [800]
-            e.createdWall = Int64(Date().timeIntervalSince1970 * 1000) - 60_000; e.updatedWall = e.createdWall
-            try? model.testJournal.commit(e)
+            ExperimentalArea.unfinishedRenderTry(model, saved)
             router.path = s == "review-banner" ? [.controls] : [.service, .compatibilityReview]
+        }
+        r.scene(["verify-offline", "verify-offline-unfinished"], savedScooters: true) { s, model, router in
+            // Experimental controls disconnected with a saved UT5 MAX (no scooter involved, nothing connects): the page is
+            // that model's (#908 r1 F03), and "verify-offline-unfinished" has its kick-start try cut short (F05).
+            model.autoConnect = false
+            if s == "verify-offline-unfinished", let saved = model.activeScooter { ExperimentalArea.unfinishedRenderTry(model, saved) }
+            router.path = [.service, .experimental]
         }
         #endif
     }
+
+    #if DEBUG
+    /// A synthetic unfinished try for the renders: kick-start 3 → 1 km/h cut short, in the render's own temporary journal.
+    private static func unfinishedRenderTry(_ model: AppModel, _ saved: SavedScooter) {
+        var e = TestJournal.Entry()
+        e.testId = "0123456789abcdef"; e.profileId = saved.id.uuidString; e.feature = "start_speed"; e.kind = TestJournal.experimental
+        e.variantId = "start_speed.render"; e.pidPrefix = "2538"; e.pidSource = "advertised"; e.phase = GuidedTest.Phase.outstanding.rawValue
+        e.baseline = 3; e.target = 1; e.outcomes = [GuidedTest.Outcome.interrupted.token(0)]; e.elapsedMs = [800]
+        e.createdWall = Int64(Date().timeIntervalSince1970 * 1000) - 60_000; e.updatedWall = e.createdWall
+        try? model.testJournal.commit(e)
+    }
+    #endif
 }

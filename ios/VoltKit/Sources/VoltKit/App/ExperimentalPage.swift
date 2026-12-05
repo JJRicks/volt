@@ -29,17 +29,39 @@ public enum ExperimentalPage {
         public let pending: Bool
         public let testing: Bool
 
-        /// `disconnected`: no connection at all (nil: no session).
-        public init(session: Session?, panel: ControlPanel, units: String, disconnected: Bool? = nil) {
-            descriptor = session?.descriptor
+        /// With no session: the saved active scooter (Android's BleController.descriptor offline is the profile's,
+        /// java:535-544) and its journal, so the page names its model's tries and an unfinished one still reads so.
+        public struct Offline {
+            public let descriptor: DeviceDescriptor?
+            public let journal: TestJournal?
+            public let profileId: String?
+            public init(descriptor: DeviceDescriptor?, journal: TestJournal?, profileId: String?) {
+                self.descriptor = descriptor; self.journal = journal; self.profileId = profileId
+            }
+        }
+
+        /// `disconnected`: no connection at all (nil: no session). `offline`: the saved scooter, read when there is no
+        /// session.
+        public init(session: Session?, panel: ControlPanel, units: String, disconnected: Bool? = nil, offline: Offline? = nil) {
+            let saved = session == nil ? offline : nil
+            let d = session?.descriptor ?? saved?.descriptor
+            descriptor = d
             ready = session?.state == .ready
             self.disconnected = disconnected ?? (session == nil)
             simulated = session?.simulated ?? false
             self.units = units
-            decision = { key in session?.tryDecision(key) ?? CapabilityResolver.decidePhoneTry(key, nil, nil, nil) }
-            verifyDecision = { key in session?.verifyDecision(key) ?? CapabilityResolver.decideVerify(key, nil, nil, nil) }
-            latestTry = { session?.latestTry($0) }
-            triedBefore = { session?.triedBefore($0) ?? false }
+            decision = { key in session?.tryDecision(key) ?? CapabilityResolver.decidePhoneTry(key, d, nil, nil) }
+            verifyDecision = { key in session?.verifyDecision(key) ?? CapabilityResolver.decideVerify(key, d, nil, nil) }
+            latestTry = { key in
+                if let session { return session.latestTry(key) }
+                guard let saved, let journal = saved.journal, let id = saved.profileId else { return nil }
+                return journal.latestTry(id, key)
+            }
+            triedBefore = { key in
+                if let session { return session.triedBefore(key) }
+                guard let saved, let journal = saved.journal, let id = saved.profileId else { return false }
+                return journal.triedBefore(id, key)
+            }
             before = { panel.setBackValue($0) }
             test = session?.test
             pending = session?.pendingChange != nil
@@ -238,7 +260,10 @@ public enum ExperimentalPage {
             guard decision.experimental else { continue }
             if inputs.ready && decision.reason == .fieldAbsent { absent.append(key) } else { tryable.append(key) }
         }
-        for key in ModelRegistry.verifiable(d) where !CapabilityResolver.neverTriedOnPhone.contains(key) {
+        // Disconnected with no saved scooter there is no model to name: no Help verify (main's "Connect your scooter"
+        // state), never the shared layer's guess presented as "your model" (#908 r1 F03; Android lists it then).
+        let verifiable = d == nil && inputs.disconnected ? [] : ModelRegistry.verifiable(d)
+        for key in verifiable where !CapabilityResolver.neverTriedOnPhone.contains(key) {
             let decision = inputs.verifyDecision(key)
             guard decision.support == .knownEncoding else { continue }
             if inputs.ready && decision.reason == .fieldAbsent { absent.append(key) } else { verify.append(key) }
