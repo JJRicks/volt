@@ -153,15 +153,26 @@ struct WidgetsGrid: View {
 
     #if DEBUG
     /// Renders (-voltRender widgets-edit-options@<type>): that type's options open; widgets-named-edit-note: the note's
-    /// editor, as a tap on the note opens it.
+    /// editor, as a tap on the note opens it; widgets-edit-actions@<type>: that card's actions (Move, Edit, Duplicate,
+    /// Remove), as its grip's tap offers them where the grip is all its bar holds: the card is made one cell first (only
+    /// Shortcuts, "quick", is ever that narrow; #923 r1 F07).
     private func openRenderOptions() {
-        if RenderSetup.current?.screen == "widgets-named-edit-note" {
+        guard let screen = RenderSetup.current?.screen else { return }
+        if screen == "widgets-named-edit-note" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { noteFor = editor.config.widgets.first { $0.type == "note" } }
             return
         }
-        guard let screen = RenderSetup.current?.screen, screen.hasPrefix("widgets-edit-options@") else { return }
-        let type = String(screen.dropFirst("widgets-edit-options@".count))
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { optionsFor = editor.config.widgets.first { $0.type == type } }
+        if screen.hasPrefix("widgets-edit-options@") {
+            let type = String(screen.dropFirst("widgets-edit-options@".count))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { optionsFor = editor.config.widgets.first { $0.type == type } }
+        }
+        if screen.hasPrefix("widgets-edit-actions@") {
+            let type = String(screen.dropFirst("widgets-edit-actions@".count))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                if let widget = editor.config.widgets.first(where: { $0.type == type }) { editor.resize(widget, w: 1, h: 1) }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) { actionsFor = editor.config.widgets.first { $0.type == type } }
+        }
     }
     #endif
 

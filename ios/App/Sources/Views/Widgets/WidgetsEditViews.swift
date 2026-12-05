@@ -576,6 +576,11 @@ struct WidgetsLayoutSheet: View {
                 if RenderSetup.current?.screen == "widgets-edit-layout-import", let text = try? editor.exportLayouts() {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { pendingImport = (text: text, profile: editor.config.profileId) }
                 }
+                if RenderSetup.current?.screen == "widgets-edit-layout-restore" {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                        restoring = (0..<DashboardConfig.slotCount).first { editor.config.slot($0) != nil }
+                    }
+                }
             }
             #endif
             .alert(restoreTitle, isPresented: Binding(get: { restoring != nil }, set: { if !$0 { restoring = nil } })) {

@@ -138,7 +138,7 @@ final class HomeArea: VoltArea {
                 at(2) { transport?.peripheral = peripheral; model.connect(saved.id) }
             }
         }
-        r.scene(["home-odometer-carry", "home-odometer-carry-sheet"], savedScooters: true) { _, model, _ in
+        r.scene(["home-odometer-carry", "home-odometer-carry-sheet", "home-odometer-carry-undo"], savedScooters: true) { _, model, _ in
             // A saved scooter whose record last read 1,500 km two days ago, answered by a simulated one reading less:
             // its first two readings carry the difference over (synthetic numbers only).
             guard let saved = model.activeScooter, let peripheral = saved.peripheralID else { return }
@@ -158,6 +158,16 @@ final class HomeArea: VoltArea {
         r.scene(["home-offline"], savedScooters: true) { _, _, _ in }
         // Home's Find it nearby card on the saved scooter (DashboardContent.findCard shows it for this render).
         r.scene(["home-find-nearby"], savedScooters: true) { _, _, _ in }
+        // Its sheet over Home, with the demo sightings heard (-voltFindConfirm YES: the first picked, its confirmation open).
+        // As setup-find: the saved scooter's address (02:00:00:00:00:09) isn't among them, so picking one asks first
+        // (#923 r1 F02).
+        r.scene(["home-find-nearby-sheet"]) { _, model, _ in
+            let s = SavedScooter(name: "Commuter", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:09",
+                                 advertisedPid: "25382", serial: "N2538000US0000001")
+            model.store.put(s)
+            model.select(s.id)
+            model.bluetooth.showDemoSightings()
+        }
         r.scene(["home-connecting"], savedScooters: true) { _, model, _ in
             // Bluetooth in the Simulator never finds the scooter: the connection stays in its first, busy phase.
             if let id = model.activeScooter?.id { model.connect(id) }

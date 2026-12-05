@@ -327,6 +327,9 @@ struct CapacityWidget: View {
         }
         .onChange(of: model.connection?.isSimulated == true) { card.refresh(model, widget) }
         .onChange(of: model.activeScooter?.id) { card.refresh(model, widget) }
+        #if DEBUG
+        .renderAsk("widgets-capacity-details", after: 4) { details = true }
+        #endif
         .sheet(isPresented: $details) {
             CapacityDetailsSheet(widget: widget, card: card, temperature: UnitPreferences.temperature(model.settings))
         }

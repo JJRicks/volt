@@ -54,6 +54,10 @@ struct ReadingsSection: View {
             }
         }
         .dataReadingDetails($details, connection: connection, choices: choices)
+        #if DEBUG
+        // data-readings-details: the first reading's details, as its row's tap opens them.
+        .renderAsk("data-readings-details", after: 3) { details = connection.readings.groups.flatMap(\.metrics).first { $0.value != nil }?.key }
+        #endif
     }
 
     private var catalog: [String] { HistoryCatalog.metrics.map(\.key) }

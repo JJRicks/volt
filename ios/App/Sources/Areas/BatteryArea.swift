@@ -82,8 +82,12 @@ final class BatteryArea: VoltArea {
         r.root { content in MissedStartRoot(content: content) }
         r.root { content in ChargeRecordRootSheet(content: content) }
         #if DEBUG
-        r.scene(where: { $0.hasPrefix("battery") && !BatteryRenders.inviteScenes.contains($0) }) { s, model, router in
+        r.scene(where: { $0.hasPrefix("battery") && !BatteryRenders.inviteScenes.contains($0) && $0 != "battery-missed-start" }) { s, model, router in
             BatteryRenders.prepare(s, model: model, router: router)
+        }
+        r.scene(["battery-missed-start"]) { _, model, router in
+            BatteryRenders.seedMissedStart(model)
+            router.path = [.battery]
         }
         // The charge invite shows only with a scooter chosen: these scenes have the saved ones.
         r.scene(BatteryRenders.inviteScenes, savedScooters: true) { s, model, router in BatteryRenders.prepare(s, model: model, router: router) }

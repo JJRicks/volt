@@ -35,12 +35,14 @@ final class ControlsArea: VoltArea {
         // Lane P6's states: controls-off@<page> (the connection closed: the Last seen banner over the last values),
         // controls-wait@<key> (a change that hasn't confirmed: its spinner after a second), controls-sheet@<key> (that
         // row's choice or slider sheet open).
-        r.scene(where: { $0.hasPrefix("controls-off@") || $0.hasPrefix("controls-wait@") || $0.hasPrefix("controls-sheet@") }) { s, model, router in
+        // controls-caution@<key>: that row's caution open (ControlRenders.caution), as a model the official app asks on.
+        r.scene(where: { name in ["controls-off@", "controls-wait@", "controls-sheet@", "controls-caution@"].contains { name.hasPrefix($0) } }) { s, model, router in
             let c = model.startSimulation()
             let arg = String(s[s.index(after: s.firstIndex(of: "@")!)...])
             let page = s.hasPrefix("controls-off@") ? arg : ControlsPages.pageOf(arg) ?? HubPages.controls
             router.path = HubPages.path(page).dropFirst().filter { AreaRegistry.shared.hasPage($0) }.map { Route($0) }
             if s.hasPrefix("controls-sheet@") { ControlRenders.sheetKey = arg }
+            if s.hasPrefix("controls-caution@") { ControlRenders.cautionKey = arg }
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
                 if s.hasPrefix("controls-off@") { c.close(); return }
                 guard s.hasPrefix("controls-wait@"),
@@ -67,9 +69,23 @@ final class ControlsArea: VoltArea {
 }
 
 #if DEBUG
-/// Renders: the row whose sheet opens by itself (controls-sheet@<key>).
+/// Renders: the row whose sheet opens by itself (controls-sheet@<key>), and the row whose caution does (controls-caution@<key>).
 enum ControlRenders {
     static var sheetKey: String?
+    static var cautionKey: String?
+
+    /// The caution the official app shows for a value of this control on its mapped models (ModelRegistry.caution's
+    /// words; the simulated UT5 MAX's layer asks none), or nil. Never a speed.
+    static func caution(_ key: String) -> (value: Int, words: String)? {
+        switch key {
+        case "traction_control": return (0, ControlsText.cautionTractionControl(ControlsText.cautionAsks))
+        case "low_power": return (0, ControlsText.cautionLowPower(ControlsText.cautionAsks))
+        case "dual_drive": return (0, ControlsText.cautionDualDrive(ControlsText.cautionAsks))
+        case "energy_recovery": return (0, ControlsText.cautionEnergyRecovery(ControlsText.cautionShows))
+        case "start_speed": return (2, ControlsText.cautionStartSpeed(ControlsText.cautionShows))
+        default: return nil
+        }
+    }
 }
 
 /// Renders only: a saved scooter of an unidentified model answered by a simulated one, as if over Bluetooth.
