@@ -257,6 +257,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     private(set) var planningEstimate: ChargingEstimate.Result?
     /// The estimate every screen shows (held at plug-in), for Live charging's card (ScooterService.chargingEstimate).
     private(set) var shownEstimate: ChargingEstimate.Result?
+
+    /// Widgets Home's Charging card (refreshCharging): Charging power and the charge time, also while not charging.
+    var chargingCard: ChargingTiles { ChargingTiles.make(shownEstimate, noChargeLimit: noChargeLimit) }
     /// Hears every finished change of this connection's sessions (the charge schedule's driver).
     var onChangeFinished: ((Session, ChangeOutcome) -> Void)?
     /// The report diagnostics' feeds (AppModel+Diagnostics): a connection event (BleController.recordDiagnostic's
