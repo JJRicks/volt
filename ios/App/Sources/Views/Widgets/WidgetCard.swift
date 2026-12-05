@@ -193,7 +193,7 @@ struct WidgetCard: View {
                                     spoken: readings.spoken(widget.metric))
         case "gauge": GaugeWidget(widget: widget, value: readings.value(widget.metric), label: readings.label(widget.metric), rungs: readings.rungs(widget.metric),
                                   spoken: readings.spoken(widget.metric))
-        case "readings": InfoTilesWidget(readings: readings, keys: widget.keys)
+        case "readings": InfoTilesWidget(readings: readings, keys: widget.keys, budget: viewport)
         case "trip": TripWidget(readings: readings, budget: viewport)
         case "scooter": ScooterWidget(readings: readings, keys: widget.keys, descriptor: actions.descriptor)
         case "battery": BatteryWidget(readings: readings, keys: widget.keys, state: state)

@@ -1,6 +1,6 @@
 // Renders of the cards whose values fit as Android's FittedValue does (#891's batch 3): the Trip card's strip (92 pt
 // cells, at most three columns, value over name), a single reading and the scooter card (values on up to two lines),
-// and a long card title on a half-width card (the title's size ladder). The simulation's Parked scene, at
+// a long card title on a half-width card (the title's ladder) and the Readings card (InfoTiles). The simulation's Parked scene, at
 // full width and half, the default height and the minimum, light and dark, default and the largest text size. Written
 // only when RENDER_DIR is set (remote-test.sh --renders).
 
@@ -34,7 +34,8 @@ final class ValueFitRenderTests: XCTestCase {
         metric.metric = "remaining_range_km"
         return [("trip", DashboardConfig.Widget(id: "trip", type: "trip")), ("metric", metric),
                 ("scooter", DashboardConfig.Widget(id: "scooter", type: "scooter")),
-                ("charging", DashboardConfig.Widget(id: "charging", type: "charging"))]
+                ("charging", DashboardConfig.Widget(id: "charging", type: "charging")),
+                ("readings", DashboardConfig.Widget(id: "readings", type: "readings"))]
     }
 
     @MainActor

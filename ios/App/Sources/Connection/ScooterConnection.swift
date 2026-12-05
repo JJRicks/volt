@@ -259,7 +259,17 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     private(set) var shownEstimate: ChargingEstimate.Result?
 
     /// Widgets Home's Charging card (refreshCharging): Charging power and the charge time, also while not charging.
-    var chargingCard: ChargingTiles { ChargingTiles.make(shownEstimate, noChargeLimit: noChargeLimit) }
+    var chargingCard: ChargingTiles { ChargingTiles.make(shownEstimate, noChargeLimit: chargeLimitless) }
+
+    /// A model with no charge limit of its own: the open session's descriptor, or before one (an offline saved
+    /// scooter) the saved serial and Model ID, so a saved GT3 Max's card says "Time to full (est.)" rather than "Time to
+    /// 100% if uncapped" (#891 r1 F01).
+    var chargeLimitless: Bool {
+        if noChargeLimit { return true }
+        guard let mine = saved() else { return false }
+        return ModelRegistry.noChargeLimit(DeviceDescriptor.of(serial: mine.serial, advertisedPid: mine.advertisedPid,
+                                                               advertisedWallMs: mine.advertisedPid.isEmpty ? 0 : 1))
+    }
     /// Hears every finished change of this connection's sessions (the charge schedule's driver).
     var onChangeFinished: ((Session, ChangeOutcome) -> Void)?
     /// The report diagnostics' feeds (AppModel+Diagnostics): a connection event (BleController.recordDiagnostic's

@@ -474,25 +474,44 @@ struct GaugeWidget: View {
     }
 }
 
-/// Readings (InfoTiles): two columns of name over value, on raised cells.
+/// Readings (InfoTiles, DashboardScreen's "readings" card): InfoCells of the chosen readings, two to a row from 280 pt
+/// times the text size, else one; a lone last tile takes the row. Each is its icon and name's ladder over the value
+/// (FittedValue 12–26). Rows taller than the card drop the values' 48 pt minimum (fitHeight); past that it scrolls.
 struct InfoTilesWidget: View {
     let readings: WidgetReadings
     let keys: [String]
+    /// The card's viewport height (0 before it is measured: no fitting).
+    var budget: CGFloat = 0
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var width: CGFloat = 0
+
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8)], spacing: 8) {
-            ForEach(keys, id: \.self) { key in
-                let value = readings.value(key)
-                VStack(alignment: .leading, spacing: 2) {
-                    WidgetLabel(rungs: readings.rungs(key), glyph: WidgetReadings.glyph(key))
-                    WidgetValueText(value: value, size: 19)
-                }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(VoltPalette.raised))
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(readings.label(key) + ", " + value.spoken)
+        let columns = WidgetInfoTilesLayout.columns(width: width, textScale: WidgetsGrid.textScale(typeSize))
+        FitHeightLayout(budget: budget) {
+            ViewThatFits(in: .vertical) {
+                tiles(columns, tight: false)
+                tiles(columns, tight: true)
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+
+    private func tiles(_ columns: Int, tight: Bool) -> some View {
+        let rows: [[String]] = stride(from: 0, to: keys.count, by: columns).map { Array(keys[$0..<min($0 + columns, keys.count)]) }
+        return VStack(spacing: 8) {
+            ForEach(rows, id: \.self) { row in
+                HStack(alignment: .top, spacing: 8) {
+                    ForEach(row, id: \.self) { key in cell(key, tight: tight) }
+                }
+            }
+        }
+    }
+
+    private func cell(_ key: String, tight: Bool) -> some View {
+        let value = readings.value(key)
+        return WidgetInfoCell(icon: WidgetReadings.glyph(key), rungs: readings.rungs(key), values: [value.text],
+                              ink: value.live || !value.has ? VoltPalette.text : VoltPalette.stale, tag: nil,
+                              spoken: readings.label(key) + ", " + value.spoken, tight: tight)
     }
 }
 

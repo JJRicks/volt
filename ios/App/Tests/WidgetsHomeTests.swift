@@ -780,6 +780,24 @@ final class WidgetsHomeTests: XCTestCase {
         XCTAssertEqual(WidgetInfoCell.fit(width: 160, textScale: 1).insetDp, 6)
     }
 
+    /// #891 r1 F01: offline, a saved scooter's model decides the time's name: a GT3 Max (no charge limit of its own) says
+    /// time to full, a UT5 MAX (a limit unknown while offline) Android's "if uncapped" name.
+    func testOfflineChargingCardNamesTheModelsTime() throws {
+        var gt3 = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "24182")
+        gt3.serial = "N2418000US0000001"
+        model.store.put(gt3)
+        let c = model.makeConnection(gt3.id, addPick: nil)
+        XCTAssertTrue(c.chargeLimitless)
+        XCTAssertEqual(c.chargingCard.time.labels.first, ChargingTiles.widgetLabels(nil, noChargeLimit: true).first, "time to full")
+        c.close()
+        let ut5 = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:02", advertisedPid: "25382")
+        model.store.put(ut5)
+        let other = model.makeConnection(ut5.id, addPick: nil)
+        XCTAssertFalse(other.chargeLimitless)
+        XCTAssertEqual(other.chargingCard.time.labels.first, ChargingTiles.widgetLabels(nil, noChargeLimit: false).first, "if uncapped")
+        other.close()
+    }
+
     func testBatteryCardChargingStrip() throws {
         let c = model.startSimulation(charge: SimulationScene.Charge(startPercent: 41.5, limit: 100))
         clock.advance(6_000)
