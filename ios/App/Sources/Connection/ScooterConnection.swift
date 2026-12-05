@@ -1234,6 +1234,25 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// Developer options › Scene: the simulation's scene, or nil when this connection isn't the simulation.
     var simulatedScene: SimulationScene.Scene? { (transport as? SimulatedTransport)?.scene.scene }
 
+    /// Developer options › Drive mode: the simulated handlebar's mode and the codes the model offers, or nil when this
+    /// connection isn't the simulation.
+    var simulatedDriveMode: Int? { (transport as? SimulatedTransport)?.scene.driveMode }
+    var simulatedDriveModes: [Int] { (transport as? SimulatedTransport)?.scene.driveModes ?? [] }
+
+    /// Sets the simulated drive mode at once (BleController.setSimulationDriveMode): the next reports carry it.
+    func setSimulatedDriveMode(_ code: Int) {
+        guard let simulated = transport as? SimulatedTransport else { return }
+        simulated.scene.driveMode = code
+        objectWillChange.send()
+    }
+
+    /// The simulated model's charger: one it tells apart from another (the UT5 MAX's stock charger the scene plugs in),
+    /// else none, as Android's detection finds nothing on a model with one charger family (detectedFastCharger).
+    var simulatedCharger: ChargeSessionStore.Charger? {
+        guard let simulated = transport as? SimulatedTransport else { return nil }
+        return simulated.scene.chargerFamilies ? SimulationScene.charger : nil
+    }
+
     /// Switches the simulation to `scene` at once (BleController.setSimulationScene); nothing else is changed or saved.
     func setSimulatedScene(_ scene: SimulationScene.Scene) {
         guard let simulated = transport as? SimulatedTransport else { return }
@@ -1297,7 +1316,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         // is the owner's Charger for estimates (chosenCharger), else Automatic: detection, then the learned match (none yet on iPhone).
         let setup = ChargeEstimator.Setup(profile: chargeProfile, serial: s.serial ?? "",
                                           referenceProduct: ModelRegistry.chargeReferenceProduct(d), finishProduct: ModelRegistry.chargeFinishProduct(d),
-                                          chosenCharger: isSimulated ? SimulationScene.charger : chosenCharger)
+                                          chosenCharger: isSimulated ? simulatedCharger : chosenCharger)
         var made = learnedSetup(setup)
         made.recording = isSimulated ? nil : chargeRecordingLabel()
         return made

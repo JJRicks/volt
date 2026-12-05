@@ -493,6 +493,23 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Developer options › Simulated model (BleController.simulationModel and simulationRegion): the model the next
+    /// simulation answers as; nil is the UT5 MAX simulator. Memory only; it never reaches a saved scooter.
+    private(set) var simulatedModel: SimulatorModels.Entry?
+
+    /// A picker entry's model (BleController.setSimulationModel): a running simulation starts again as that model, so
+    /// its session, its rows and any check's results are the new model's; nothing is saved.
+    func chooseSimulatedModel(_ entry: SimulatorModels.Entry) {
+        guard entry != (simulatedModel ?? SimulatorModels.find(nil, nil)) else { return }
+        simulatedModel = entry
+        objectWillChange.send()
+        guard let c = connection, c.isSimulated, c.phase != .closed else { return }
+        let scene = c.simulatedScene
+        dropConnection()
+        let next = startSimulation(charge: .start)
+        if let scene { next.setSimulatedScene(scene) }
+    }
+
     @discardableResult
     func startSimulation(charge: SimulationScene.Charge = SimulationScene.Charge()) -> ScooterConnection {
         if let connection, connection.isSimulated, connection.phase != .closed { return connection }
@@ -500,7 +517,7 @@ final class AppModel: ObservableObject {
         dropConnection()
         keepOn.forget(KeepOnHub.simulationScope) // a simulation starts with no keep-on note (ScooterService.setSimulation)
         let scheduler = makeScheduler()
-        let c = ScooterConnection(scooterID: nil, title: L.simulatedScooter, transport: SimulatedTransport(scheduler: scheduler, charge: charge),
+        let c = ScooterConnection(scooterID: nil, title: L.simulatedScooter, transport: SimulatedTransport(scheduler: scheduler, charge: charge, model: simulatedModel),
                                   scheduler: scheduler, saved: { nil },
                                   keyFor: { OwnerIdentity(hex: SimulationScene.ownerKey) })
         // The simulated ride counts on the active scooter's simulation scope, in memory only (Android's maintenanceScope).
