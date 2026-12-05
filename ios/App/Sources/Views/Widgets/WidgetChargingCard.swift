@@ -5,6 +5,7 @@
 // what VoiceOver reads: its name, value and, for the time, the estimate's status.
 
 import SwiftUI
+import UIKit
 import VoltKit
 
 struct ChargingWidget: View {
@@ -16,7 +17,7 @@ struct ChargingWidget: View {
     var body: some View {
         let card: ChargingTiles = readings.connection.chargingCard
         let scale: CGFloat = WidgetsGrid.textScale(typeSize)
-        WidgetInfoTiles(columns: WidgetInfoTiles.columns(width: width, textScale: scale)) {
+        WidgetInfoTiles(columns: WidgetInfoTilesLayout.columns(width: width, textScale: scale)) {
             WidgetInfoCell(icon: "bolt", rungs: [ChargingText.chargingPower, ChargingText.chargingPower, ChargingText.chargingPowerCompact],
                            values: [card.watts ?? L.noReading], ink: card.watts == nil ? VoltPalette.muted : VoltPalette.ok,
                            tag: nil, spoken: card.powerSpoken)
@@ -28,12 +29,15 @@ struct ChargingWidget: View {
     }
 }
 
-/// InfoTiles: two columns from 280 pt times the text size (else one), 8 pt apart.
+/// InfoTiles' column rule: two columns from 280 pt times the text size, else one.
+enum WidgetInfoTilesLayout {
+    static func columns(width: CGFloat, textScale: CGFloat) -> Int { width >= 280 * textScale ? 2 : 1 }
+}
+
+/// InfoTiles: the tiles in its columns, 8 pt apart.
 struct WidgetInfoTiles<Content: View>: View {
     let columns: Int
     @ViewBuilder let content: Content
-
-    static func columns(width: CGFloat, textScale: CGFloat) -> Int { width >= 280 * textScale ? 2 : 1 }
 
     var body: some View {
         if columns >= 2 {

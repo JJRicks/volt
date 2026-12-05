@@ -690,9 +690,9 @@ final class WidgetsHomeTests: XCTestCase {
         XCTAssertTrue(idle.time.muted)
         XCTAssertNil(idle.time.status, "no diagnostic status while not charging")
         // InfoTiles: two columns from 280 pt times the text size; a tile below 170 pt times it loses its icon and half its inset.
-        XCTAssertEqual(WidgetInfoTiles<EmptyView>.columns(width: 300, textScale: 1), 2)
-        XCTAssertEqual(WidgetInfoTiles<EmptyView>.columns(width: 279, textScale: 1), 1)
-        XCTAssertEqual(WidgetInfoTiles<EmptyView>.columns(width: 300, textScale: 1.2), 1)
+        XCTAssertEqual(WidgetInfoTilesLayout.columns(width: 300, textScale: 1), 2)
+        XCTAssertEqual(WidgetInfoTilesLayout.columns(width: 279, textScale: 1), 1)
+        XCTAssertEqual(WidgetInfoTilesLayout.columns(width: 300, textScale: 1.2), 1)
         XCTAssertTrue(WidgetInfoCell.fit(width: 200, textScale: 1).icon)
         XCTAssertEqual(WidgetInfoCell.fit(width: 200, textScale: 1).insetDp, 12)
         XCTAssertFalse(WidgetInfoCell.fit(width: 160, textScale: 1).icon)
