@@ -731,15 +731,22 @@ final class RidingModel: ObservableObject {
         n.powerInferred = inferred
         if inferred {
             // RidingScreen.showInferredCaption: the full caption, the short cue, or the plain caption with the size alone.
-            var plain = shown
-            plain.main = String(RidingValues.round(RidingPowerCue.shownWatts(watts, p.direction, rung: RidingPowerCue.NONE)))
-            n.powerPlain = plain
+            n.powerPlain = RidingModel.plainPower(shown, watts: watts, direction: p.direction)
             n.powerCaptions = [TextCatalog.string("riding_power_unknown"), TextCatalog.string("rides_direction_chip_unconfirmed"), brief]
         } else {
             n.powerCaptions = [caption ?? brief, brief]
         }
         n.barWatts = watts
         n.barDirection = p.direction
+    }
+
+    /// The readout at RidingPowerCue's NONE rung: the size alone, drawn and heard unsigned, with the direction said to be
+    /// unknown (RidingScreen: heard as shown, "at every rung").
+    static func plainPower(_ shown: RidingShown, watts: Double, direction: RidingValues.Direction) -> RidingShown {
+        var plain = shown
+        plain.main = String(RidingValues.round(RidingPowerCue.shownWatts(watts, direction, rung: RidingPowerCue.NONE)))
+        plain.spoken = RidingPowerCue.spokenValue(plain.main + " W", note: TextCatalog.string("riding_power_unknown"))
+        return plain
     }
 
     struct PowerCaptions: RidingPowerCue.Captions {

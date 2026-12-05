@@ -38,4 +38,26 @@ final class HaloSidewaysTests: XCTestCase {
         XCTAssertEqual(RidingPowerCue.shownWatts(-310, .REGEN_INFERRED, rung: RidingPowerCue.NONE), 310)
         XCTAssertEqual(RidingPowerCue.shownWatts(-310, .REGEN_INFERRED, rung: RidingPowerCue.CUE), -310)
     }
+
+    /// #951 F01: at the NONE rung the readout is heard as drawn, the unsigned size with the direction unknown, never the
+    /// signed value the number doesn't show; at the other rungs, the reading as it is.
+    func testTheReadoutIsHeardAsDrawn() {
+        var signed = RidingShown()
+        signed.rungs = [TextCatalog.string("riding_label_power")]
+        signed.main = "-310"
+        signed.suffix = " W"
+        signed.spoken = RidingPowerCue.spokenValue("-310 W", note: TextCatalog.string("riding_power_unknown"))
+        let plain = RidingModel.plainPower(signed, watts: -310, direction: .REGEN_INFERRED)
+        XCTAssertEqual(plain.main, "310")
+        XCTAssertEqual(plain.spoken, RidingPowerCue.spokenValue("310 W", note: TextCatalog.string("riding_power_unknown")))
+        var s = RidingSnapshot()
+        s.power = signed
+        s.powerPlain = plain
+        s.powerInferred = true
+        XCTAssertEqual(RidingPowerReadout.drawn(s, rung: RidingPowerCue.NONE).spokenReading, plain.spokenReading)
+        XCTAssertFalse(RidingPowerReadout.drawn(s, rung: RidingPowerCue.NONE).spokenReading.contains("-310"))
+        XCTAssertEqual(RidingPowerReadout.drawn(s, rung: RidingPowerCue.CUE).spokenReading, signed.spokenReading)
+        s.powerInferred = false
+        XCTAssertEqual(RidingPowerReadout.drawn(s, rung: RidingPowerCue.NONE).spokenReading, signed.spokenReading, "only inferred power has a NONE rung")
+    }
 }

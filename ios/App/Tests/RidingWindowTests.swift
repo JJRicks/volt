@@ -58,6 +58,11 @@ final class RidingWindowTests: XCTestCase {
         XCTAssertEqual(VoltPageColumn.textScale(.xLarge), 19.0 / 17, accuracy: 0.0001)
         XCTAssertEqual(VoltPageColumn.textScale(.xxLarge), 21.0 / 17, accuracy: 0.0001)
         XCTAssertEqual(VoltPageColumn.textScale(.xxxLarge), 23.0 / 17, accuracy: 0.0001)
+        // The Widgets grid, Clean Home's top area and the lock bar read the same scale (text-scale PR).
+        for t: DynamicTypeSize in [.large, .xLarge, .xxLarge, .xxxLarge] {
+            XCTAssertEqual(WidgetsGrid.textScale(t), VoltPageColumn.systemScale(t) * VoltTextScale.factor(for: .body), accuracy: 0.0001)
+        }
+        XCTAssertEqual(WidgetsGrid.textScale(.xxLarge), 21.0 / 17, accuracy: 0.0001, "not the pixel-rounded 1.33")
     }
 
     func testEveryIPhoneKeepsItsOldShape() {

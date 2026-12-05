@@ -352,8 +352,7 @@ struct VoltDashboard: View {
 
     /// Volt's own text size times the system's (Android's ui.textScale times fontScale), as the body style scales.
     private var textScale: Float {
-        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
-        let scale: CGFloat = UIFontMetrics(forTextStyle: .body).scaledValue(for: 1, compatibleWith: traits) * VoltTextScale.factor(for: .body)
+        let scale: CGFloat = VoltPageColumn.systemScale(typeSize) * VoltTextScale.factor(for: .body)
         return Float(scale)
     }
 
