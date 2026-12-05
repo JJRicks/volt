@@ -71,23 +71,25 @@ struct VoltSheet<Content: View, Bottom: View>: View {
 
     /// Everything at its own height: the sheet asks for this much.
     private var wanted: CGFloat { headerHeight + contentHeight + bottomHeight }
-    /// More than the sheet can show: the footer follows the content.
+    /// More than the sheet can show: the title scrolls with the words, so it is never squeezed over them.
+    private var tight: Bool { VoltSheetFit.tight(wanted: wanted, available: available, safeBottom: safeBottom, pad: pad) }
+    /// ...and the footer follows the words too, unless the keyboard is up (VoltSheetFit.flows).
     private var flows: Bool { VoltSheetFit.flows(wanted: wanted, available: available, safeBottom: safeBottom, pad: pad) }
 
     var body: some View {
         VStack(spacing: 0) {
-            VoltSheetHeader(title: title, close: roundClose ? close ?? { dismiss() } : nil)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
+            if !tight { header.fixedSize(horizontal: false, vertical: true).layoutPriority(1) }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
+                    if tight { header }
                     VStack(alignment: .leading, spacing: VoltMetrics.cardGap) { content }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.top, 6)
                         .padding(.bottom, 14)
+                        .padding(.horizontal, VoltMetrics.pageSide)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
-                    if flows { footer }
+                    if flows { footer.padding(.horizontal, VoltMetrics.pageSide) }
                 }
-                .padding(.horizontal, VoltMetrics.pageSide)
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.interactively)
@@ -104,6 +106,11 @@ struct VoltSheet<Content: View, Bottom: View>: View {
         .background(VoltPalette.background.ignoresSafeArea())
         .presentationDetents([.height(wanted + pad), .large])
         .presentationDragIndicator(.visible)
+    }
+
+    private var header: some View {
+        VoltSheetHeader(title: title, close: roundClose ? close ?? { dismiss() } : nil)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
     }
 
     @ViewBuilder private var footer: some View {
@@ -136,6 +143,8 @@ extension VoltSheet where Bottom == EmptyView {
 /// - The footer: pinned to the sheet's foot while everything fits; it follows the content in the scroll only when the
 ///   sheet is short by more than that (the largest text, a short screen), so the buttons never sit over the words
 ///   (G12). With the keyboard up the buttons stay pinned above it: Set PIN's Next must stay in reach.
+/// - The title: short like that (keyboard or not), the title scrolls with the words too. A title that is five lines at
+///   the largest text on an iPhone SE was otherwise squeezed into what the scroll left it and drawn over the words.
 enum VoltSheetFit {
     /// A bottom inset taller than any phone's own (home indicator 34 pt, a floating sheet's foot 25): the keyboard.
     static let keyboardInset: CGFloat = 100
@@ -152,11 +161,16 @@ enum VoltSheetFit {
         return short > 1 && short <= footRoom(safeBottom) - pad ? pad + short : pad
     }
 
-    /// The footer follows the content: short by more than the foot can explain, and no keyboard.
-    static func flows(wanted: CGFloat, available: CGFloat, safeBottom: CGFloat, pad: CGFloat) -> Bool {
-        guard available > 0, !keyboardUp(safeBottom) else { return false }
+    /// Short by more than the foot can explain (keyboard or not): the title scrolls with the words.
+    static func tight(wanted: CGFloat, available: CGFloat, safeBottom: CGFloat, pad: CGFloat) -> Bool {
+        guard available > 0 else { return false }
         let short = wanted - available
-        return short > 1 && short > footRoom(safeBottom) - pad
+        return short > 1 && short > footRoom(min(safeBottom, keyboardInset)) - pad
+    }
+
+    /// The footer follows the content: tight, and no keyboard.
+    static func flows(wanted: CGFloat, available: CGFloat, safeBottom: CGFloat, pad: CGFloat) -> Bool {
+        !keyboardUp(safeBottom) && tight(wanted: wanted, available: available, safeBottom: safeBottom, pad: pad)
     }
 }
 

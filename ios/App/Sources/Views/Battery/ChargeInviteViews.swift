@@ -125,9 +125,9 @@ struct ChargeInviteSheet: View {
     let close: (ChargeInviteOpen?) -> Void
 
     var body: some View {
-        // Android's sheet: the title, the intro and its points, Record charges automatically, then its three buttons (Not
-        // now among them: no round close; a swipe down is Not now too).
-        VoltSheet(title: L.chargeInviteTitle, roundClose: false) {
+        // Android's sheet (ChargeInviteSheet: sheetContent): the title and its round close, the intro and its points,
+        // Record charges automatically, then its three buttons. The close, Not now and a swipe down all answer Not now.
+        VoltSheet(title: L.chargeInviteTitle, close: { close(nil) }) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(L.chargeInviteIntro)
                     .font(VoltType.body.font)

@@ -67,6 +67,20 @@ final class SheetLookTests: XCTestCase {
         XCTAssertFalse(VoltSheetFit.keyboardUp(34))
     }
 
+    /// The title scrolls with the words whenever the sheet is short by more than its foot, keyboard or not (the iPhone
+    /// SE at AX5: a five-line title was squeezed over the words); never while the sheet fits or is only waiting for its
+    /// foot.
+    func testTitleScrollsOnlyWhenTight() {
+        XCTAssertTrue(VoltSheetFit.tight(wanted: 1478, available: 759, safeBottom: 34, pad: 0))
+        XCTAssertTrue(VoltSheetFit.tight(wanted: 862, available: 350, safeBottom: 308, pad: 0), "number pad up, AX5")
+        XCTAssertFalse(VoltSheetFit.tight(wanted: 317, available: 485, safeBottom: 308, pad: 0), "number pad up, fits")
+        XCTAssertFalse(VoltSheetFit.tight(wanted: 131, available: 105, safeBottom: 25, pad: 0), "waiting for its foot")
+        XCTAssertFalse(VoltSheetFit.tight(wanted: 372, available: 372, safeBottom: 34, pad: 0))
+        XCTAssertFalse(VoltSheetFit.tight(wanted: 372, available: 0, safeBottom: 34, pad: 0), "not yet measured")
+        // Every footer that flows has its title scrolling too.
+        XCTAssertTrue(VoltSheetFit.flows(wanted: 1478, available: 759, safeBottom: 34, pad: 0))
+    }
+
     // MARK: The header (G04)
 
     private func header(_ title: String, close: Bool, _ size: DynamicTypeSize, width: CGFloat = 393) -> CGSize {
