@@ -36,73 +36,60 @@ struct ConnectionDetailsSheet: View {
         let link = ConnectionDetailsSheet.link(connection)
         let shown = ConnectionDetails.state(link, simulated: connection.isSimulated, scooterOff: state.scooterOff)
         let action = ConnectionDetails.action(link, savedScooter: connection.scooterID != nil, simulated: connection.isSimulated)
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    row(TextCatalog.string("main_connection_state")) {
-                        HStack(spacing: 8) {
-                            VoltLineIcon(key: link == .ready && !state.scooterOff ? "check" : "bluetooth", size: 16,
-                                         fallback: "dot.radiowaves.left.and.right")
-                                .foregroundStyle(color(shown.tone))
-                            Text(shown.word).font(VoltType.body.weight(.semibold).font)
-                                .foregroundStyle(link == .ready ? VoltPalette.text : VoltPalette.muted)
-                        }
-                    }
-                    if link == .ready && state.scooterOff {
-                        Text(TextCatalog.string("ble_scooter_off_detail")).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
-                            .padding(.top, 4).padding(.bottom, 6)
-                    }
-                    if let seen = state.lastSeen.map(ConnectionDetailsSheet.lastConnected), !seen.isEmpty {
-                        row(TextCatalog.string("main_connection_last_connected")) { value(seen) }
-                    }
-                    if !ConnectionDetails.active(link), let reason = state.stoppedReason {
-                        Text(reason).font(VoltType.body.font).foregroundStyle(VoltPalette.danger)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.top, 10).padding(.bottom, 2)
-                        if ConnectionDetailsSheet.ownerRefused(connection) {
-                            // OWNER_REJECTED: the owner-key link to My scooters.
-                            Button(TextCatalog.string("main_connection_check_owner")) {
-                                dismiss()
-                                router.path = [.settings, .scooters]
-                            }
-                            .font(VoltType.body.weight(.bold).font)
-                            .foregroundStyle(VoltPalette.accentText)
-                            .frame(minHeight: 48)
-                            .accessibilityIdentifier("connection-check-owner")
-                        }
+        // Android's dialog: the title, the rows, then its two buttons (no round close: Close is one of them).
+        VoltSheet(title: TextCatalog.string("main_connection_title"), roundClose: false) {
+            VStack(alignment: .leading, spacing: 0) {
+                row(TextCatalog.string("main_connection_state")) {
+                    HStack(spacing: 8) {
+                        VoltLineIcon(key: link == .ready && !state.scooterOff ? "check" : "bluetooth", size: 16,
+                                     fallback: "dot.radiowaves.left.and.right")
+                            .foregroundStyle(color(shown.tone))
+                        Text(shown.word).font(VoltType.body.weight(.semibold).font)
+                            .foregroundStyle(link == .ready ? VoltPalette.text : VoltPalette.muted)
                     }
                 }
-                .padding(.horizontal, 24)
-                .padding(.top, 4)
-            }
-            .safeAreaInset(edge: .bottom) {
-                // One line per button: side by side where both fit, else stacked, full width (never a word broken).
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) {
-                        mainButton(action, link: link, full: false)
-                        Spacer()
-                        closeButton(full: false)
-                    }
-                    VStack(spacing: 10) {
-                        mainButton(action, link: link, full: true)
-                        closeButton(full: true)
+                if link == .ready && state.scooterOff {
+                    Text(TextCatalog.string("ble_scooter_off_detail")).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+                        .padding(.top, 4).padding(.bottom, 6)
+                }
+                if let seen = state.lastSeen.map(ConnectionDetailsSheet.lastConnected), !seen.isEmpty {
+                    row(TextCatalog.string("main_connection_last_connected")) { value(seen) }
+                }
+                if !ConnectionDetails.active(link), let reason = state.stoppedReason {
+                    Text(reason).font(VoltType.body.font).foregroundStyle(VoltPalette.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 10).padding(.bottom, 2)
+                    if ConnectionDetailsSheet.ownerRefused(connection) {
+                        // OWNER_REJECTED: the owner-key link to My scooters.
+                        Button(TextCatalog.string("main_connection_check_owner")) {
+                            dismiss()
+                            router.path = [.settings, .scooters]
+                        }
+                        .font(VoltType.body.weight(.bold).font)
+                        .foregroundStyle(VoltPalette.accentText)
+                        .frame(minHeight: 48)
+                        .accessibilityIdentifier("connection-check-owner")
                     }
                 }
-                .font(VoltType.button.font)
-                .padding(.horizontal, 24)
-                .padding(.vertical, 12)
-                // The rows scroll under the buttons when they don't all fit (the largest sizes on a small phone): the bar
-                // keeps the sheet's own colour, so a row never shows through its words.
-                .background(VoltPalette.background)
             }
-            .alert(TextCatalog.string("ios_connection_bluetooth_off_hint"), isPresented: $showingBluetoothHint) {
-                Button(TextCatalog.string("common_ok")) {}
+        } bottom: {
+            // One line per button: side by side where both fit, else stacked, full width (never a word broken).
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    mainButton(action, link: link, full: false)
+                    Spacer()
+                    closeButton(full: false)
+                }
+                VStack(spacing: 10) {
+                    mainButton(action, link: link, full: true)
+                    closeButton(full: true)
+                }
             }
-            .navigationTitle(TextCatalog.string("main_connection_title"))
-            .navigationBarTitleDisplayMode(.inline)
-            .background(VoltPalette.background.ignoresSafeArea())
+            .font(VoltType.button.font)
         }
-        .presentationDetents([.medium, .large])
+        .alert(TextCatalog.string("ios_connection_bluetooth_off_hint"), isPresented: $showingBluetoothHint) {
+            Button(TextCatalog.string("common_ok")) {}
+        }
     }
 
     /// The dialog's negative button (styleDialog's primary when the link isn't active: red text; else the text colour).

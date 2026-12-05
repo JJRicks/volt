@@ -123,43 +123,34 @@ struct ChargeInviteSheet: View {
     @ObservedObject var charges: ChargeRecordingController
     /// Closes the sheet; nil is Not now.
     let close: (ChargeInviteOpen?) -> Void
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        ScrollView {
+        // Android's sheet: the title, the intro and its points, Record charges automatically, then its three buttons (Not
+        // now among them: no round close; a swipe down is Not now too).
+        VoltSheet(title: L.chargeInviteTitle, roundClose: false) {
             VStack(alignment: .leading, spacing: 0) {
-                Text(L.chargeInviteTitle)
-                    .font(VoltType.pageTitle.font)
-                    .foregroundStyle(VoltPalette.text)
-                    .accessibilityAddTraits(.isHeader)
-                    .fixedSize(horizontal: false, vertical: true)
                 Text(L.chargeInviteIntro)
                     .font(VoltType.body.font)
                     .foregroundStyle(VoltPalette.muted)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 8)
                     .padding(.bottom, 6)
                 ForEach(Array(L.chargeInviteSteps.enumerated()), id: \.offset) { _, step in ChargeInvitePoint(text: step) }
                 AutoRecordRow(charges: charges, identifier: "charge-invite-auto")
                     .padding(.top, 14)
+            }
+        } bottom: {
+            VStack(spacing: 8) {
                 Button(L.recordThisCharge) { close(.record) }
                     .buttonStyle(VoltPrimaryButtonStyle())
                     .accessibilityIdentifier("charge-invite-record")
-                    .padding(.top, 4)
                 Button(L.chargeHistoryPageTitle) { close(.history) }
                     .buttonStyle(VoltSecondaryButtonStyle())
                     .accessibilityIdentifier("charge-invite-open")
-                    .padding(.top, 8)
                 Button(L.notNow) { close(nil) }
                     .buttonStyle(VoltSecondaryButtonStyle())
                     .accessibilityIdentifier("charge-invite-not-now")
-                    .padding(.top, 8)
             }
-            .padding(22)
-            .padding(.top, 8)
         }
-        .background(VoltPalette.background.ignoresSafeArea())
-        .presentationDetents([.large])
         .accessibilityIdentifier("charge-invite-sheet")
     }
 }

@@ -366,10 +366,11 @@ struct CompatFlowSheet: View {
 
     private func nowMs() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 
+    /// Android's invite: the title, its words, then Check & share, Not now and Don't ask again (no round close: Not now
+    /// is the answer, and a swipe down asks again in three days).
     private var invite: some View {
-        ScrollView {
+        VoltSheet(title: L.reportInviteTitle, roundClose: false) {
             VStack(alignment: .leading, spacing: 12) {
-                Text(L.reportInviteTitle).font(VoltType.pageTitle.font).foregroundStyle(VoltPalette.text).accessibilityAddTraits(.isHeader)
                 Text(L.reportInviteBody(flow.model)).font(VoltType.body.font).foregroundStyle(VoltPalette.text).fixedSize(horizontal: false, vertical: true)
                 Text(L.reportTo(ReportDraft.to)).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).textSelection(.enabled)
                 Text(L.reportInvitePrivacy).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).fixedSize(horizontal: false, vertical: true)
@@ -377,13 +378,15 @@ struct CompatFlowSheet: View {
                     Text(status).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("report-invite-status")
                 }
+            }
+        } bottom: {
+            VStack(spacing: 10) {
                 Button(L.reportCheckShare) { checkAndShare() }.buttonStyle(VoltPrimaryButtonStyle()).accessibilityIdentifier("report-invite-check")
                 Button(L.reportNotNow) { model.answerReportInvite(flow.model, ReportInvite.later(nowMs())); finished = true; dismiss() }
                     .buttonStyle(VoltSecondaryButtonStyle())
                 Button(L.reportDontAsk) { model.answerReportInvite(flow.model, "never"); finished = true; dismiss() }
                     .buttonStyle(VoltSecondaryButtonStyle())
             }
-            .padding(20)
         }
     }
 

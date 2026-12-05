@@ -92,14 +92,17 @@ struct ConnectReportSheet: View {
 
     private func nowMs() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 
+    /// Android's offer: the title, its words, then Send details, Not now and Don't ask again (no round close: Not now
+    /// is the answer; a swipe down asks again next time Volt opens).
     private var offer: some View {
-        ScrollView {
+        VoltSheet(title: L.connectReportTitle, roundClose: false) {
             VStack(alignment: .leading, spacing: 12) {
-                Text(L.connectReportTitle).font(VoltType.pageTitle.font).foregroundStyle(VoltPalette.text).accessibilityAddTraits(.isHeader)
-                    .fixedSize(horizontal: false, vertical: true)
                 Text(L.connectReportBody).font(VoltType.body.font).foregroundStyle(VoltPalette.text).fixedSize(horizontal: false, vertical: true)
                 Text(L.reportTo(ReportDraft.to)).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).textSelection(.enabled)
                 Text(L.connectReportPrivacy).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).fixedSize(horizontal: false, vertical: true)
+            }
+        } bottom: {
+            VStack(spacing: 10) {
                 Button(L.connectReportSendDetails) { shown = .picker }
                     .buttonStyle(VoltPrimaryButtonStyle()).accessibilityIdentifier("connect-report-send-details")
                 Button(L.reportNotNow) { answer(ReportInvite.later(nowMs())) }
@@ -107,7 +110,6 @@ struct ConnectReportSheet: View {
                 Button(L.reportDontAsk) { answer("never") }
                     .buttonStyle(VoltSecondaryButtonStyle()).accessibilityIdentifier("connect-report-never")
             }
-            .padding(20)
         }
     }
 

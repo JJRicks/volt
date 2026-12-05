@@ -20,43 +20,41 @@ struct ReleaseSheet: View {
     var body: some View {
         let safe = model.releaseKeySafe(row.id)
         let saved = model.backupHeldAt(row.id)
-        NavigationStack {
-            VoltPage(title: SecurityText.releaseTitle(row.title)) {
-                Text(SecurityText.releaseBody)
-                    .font(VoltType.body.font)
-                    .foregroundStyle(VoltPalette.muted)
+        VoltSheet(title: SecurityText.releaseTitle(row.title), roundClose: false) {
+            Text(SecurityText.releaseBody)
+                .font(VoltType.body.font)
+                .foregroundStyle(VoltPalette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            if safe && saved > 0 {
+                note(L.forgetBackedUp(DisplayTime.dateTime(wallMs: saved, use24Hour: AppSettingsState.use24Hour, locale: AppSettingsState.displayLocale)),
+                     id: "release-backed-up")
+            } else if !safe {
+                note(TextCatalog.string("ios_security_release_backup_needed"), id: "release-backup-needed")
+            }
+            if let refusal {
+                Text(refusal)
+                    .font(VoltType.caption.font)
+                    .foregroundStyle(VoltPalette.accentText)
                     .fixedSize(horizontal: false, vertical: true)
-                if safe && saved > 0 {
-                    note(L.forgetBackedUp(DisplayTime.dateTime(wallMs: saved, use24Hour: AppSettingsState.use24Hour, locale: AppSettingsState.displayLocale)),
-                         id: "release-backed-up")
-                } else if !safe {
-                    note(TextCatalog.string("ios_security_release_backup_needed"), id: "release-backup-needed")
-                }
-                if let refusal {
-                    Text(refusal)
-                        .font(VoltType.caption.font)
-                        .foregroundStyle(VoltPalette.accentText)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("release-refusal")
-                }
-            } bottom: {
-                VStack(spacing: 10) {
-                    if safe {
-                        Button(SecurityText.releaseAction, action: release)
-                            .buttonStyle(VoltPrimaryButtonStyle())
-                            .accessibilityLabel(SecurityText.releaseNamed(row.title))
-                            .accessibilityIdentifier("release-confirm")
-                    } else {
-                        Button(L.saveBackupFirst) {
-                            dismiss()
-                            DispatchQueue.main.async { AppSession.current?.askBackup(restore: false, preselect: "scooters") }
-                        }
+                    .accessibilityIdentifier("release-refusal")
+            }
+        } bottom: {
+            VStack(spacing: 10) {
+                if safe {
+                    Button(SecurityText.releaseAction, action: release)
                         .buttonStyle(VoltPrimaryButtonStyle())
-                        .accessibilityIdentifier("release-save-backup")
+                        .accessibilityLabel(SecurityText.releaseNamed(row.title))
+                        .accessibilityIdentifier("release-confirm")
+                } else {
+                    Button(L.saveBackupFirst) {
+                        dismiss()
+                        DispatchQueue.main.async { AppSession.current?.askBackup(restore: false, preselect: "scooters") }
                     }
-                    Button(L.cancel) { dismiss() }
-                        .buttonStyle(VoltSecondaryButtonStyle())
+                    .buttonStyle(VoltPrimaryButtonStyle())
+                    .accessibilityIdentifier("release-save-backup")
                 }
+                Button(L.cancel) { dismiss() }
+                    .buttonStyle(VoltSecondaryButtonStyle())
             }
         }
     }
@@ -112,30 +110,27 @@ struct ReleaseHeldSheet: View {
 
     var body: some View {
         let name = model.rows().first { $0.id == id }?.title ?? ""
-        NavigationStack {
-            VoltPage(title: SecurityText.heldTitle(name)) {
-                Text(SecurityText.heldBody)
-                    .font(VoltType.body.font)
+        VoltSheet(title: SecurityText.heldTitle(name)) {
+            Text(SecurityText.heldBody)
+                .font(VoltType.body.font)
+                .foregroundStyle(VoltPalette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("release-held-body")
+        } bottom: {
+            VStack(spacing: 10) {
+                Button { dismiss(); remove() } label: { label(SecurityText.heldRemove, "trash") }
+                    .buttonStyle(VoltPrimaryButtonStyle())
+                    .accessibilityIdentifier("release-held-remove")
+                Button { dismiss(); reconnect() } label: { label(SecurityText.heldReconnect, "antenna.radiowaves.left.and.right") }
+                    .buttonStyle(VoltSecondaryButtonStyle())
+                    .accessibilityIdentifier("release-held-reconnect")
+                Text(SecurityText.heldReconnectNote)
+                    .font(VoltType.caption.font)
                     .foregroundStyle(VoltPalette.muted)
                     .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("release-held-body")
-            } bottom: {
-                VStack(spacing: 10) {
-                    Button { dismiss(); remove() } label: { label(SecurityText.heldRemove, "trash") }
-                        .buttonStyle(VoltPrimaryButtonStyle())
-                        .accessibilityIdentifier("release-held-remove")
-                    Button { dismiss(); reconnect() } label: { label(SecurityText.heldReconnect, "antenna.radiowaves.left.and.right") }
-                        .buttonStyle(VoltSecondaryButtonStyle())
-                        .accessibilityIdentifier("release-held-reconnect")
-                    Text(SecurityText.heldReconnectNote)
-                        .font(VoltType.caption.font)
-                        .foregroundStyle(VoltPalette.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
     }
 
     /// The narrow-label ladder: at the largest text sizes the words keep the room and the icon goes.
