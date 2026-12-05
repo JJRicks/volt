@@ -95,16 +95,28 @@ struct DataStorageView: View {
     private func tier(_ name: String, _ rows: Int64?, _ span: String, first: Bool) -> some View {
         VStack(spacing: 0) {
             if !first { Rectangle().fill(VoltPalette.outline).frame(height: 1) }
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(name).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.muted)
-                    if let rows { Text(L.historySamplesSaved(rows)).font(VoltType.caption.font).foregroundStyle(VoltPalette.staleSmall) }
+            // The span beside the name while both fit, else under it (MainActivity.SettingLine's rule), so no word breaks.
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline) {
+                    tierWords(name, rows).fixedSize()
+                    Spacer(minLength: 8)
+                    Text(L.historyUpTo(span)).font(VoltType.rowValue.weight(.bold).font).foregroundStyle(VoltPalette.text).lineLimit(1).fixedSize()
                 }
-                Spacer(minLength: 8)
-                Text(L.historyUpTo(span)).font(VoltType.rowValue.weight(.bold).font).foregroundStyle(VoltPalette.text)
+                VStack(alignment: .leading, spacing: 4) {
+                    tierWords(name, rows)
+                    WholeWordText(text: L.historyUpTo(span)).font(VoltType.rowValue.weight(.bold).font).foregroundStyle(VoltPalette.text)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.vertical, 8)
             .accessibilityElement(children: .combine)
+        }
+    }
+
+    private func tierWords(_ name: String, _ rows: Int64?) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            WholeWordText(text: name).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.muted)
+            if let rows { WholeWordText(text: L.historySamplesSaved(rows)).font(VoltType.caption.font).foregroundStyle(VoltPalette.staleSmall) }
         }
     }
 

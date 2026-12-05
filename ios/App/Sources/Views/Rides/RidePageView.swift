@@ -152,11 +152,16 @@ struct RecordTile: View {
         let ink: Color = dim ? RidingColors.dim : look == .simulating ? VoltPalette.muted : VoltPalette.text
         Button(action: { if look.taps(storage: storage, ready: ready) { tap() } }) {
             RideTile(glyph: "record", glyphColor: dim || look == .simulating ? ink : VoltPalette.accent, fill: VoltPalette.surface) {
+                // RideRecordTile.rung: a rung on one line, else a rung wrapped only between words, else the icon alone
+                // (the tile still says its full name to VoiceOver); a word is never broken or shrunk.
                 ViewThatFits(in: .horizontal) {
                     ForEach(names, id: \.self) { name in
-                        Text(name).font(VoltType.rideTileName.font).foregroundStyle(ink).lineLimit(1)
+                        Text(name).font(VoltType.rideTileName.font).foregroundStyle(ink).lineLimit(1).fixedSize()
                     }
-                    Text(names.last ?? "").font(VoltType.rideTileName.font).foregroundStyle(ink).fixedSize(horizontal: false, vertical: true)
+                    ForEach(Array(names.enumerated()), id: \.offset) { _, name in
+                        WordWrapText(text: name).font(VoltType.rideTileName.font).foregroundStyle(ink)
+                    }
+                    Color.clear.frame(width: 0, height: 0)
                 }
             }
         }
