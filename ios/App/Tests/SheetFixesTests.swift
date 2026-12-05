@@ -36,7 +36,7 @@ final class SheetFixesTests: XCTestCase {
     }
 
     /// G16: never wider than the room it's given (the ViewThatFits ladder's last rung would overflow), from a 320 pt
-    /// phone's list row to a Pro Max's, at default text and the largest; one row where the old chips were cut.
+    /// phone's list row to a Pro Max's, at default text and the largest; one row only where every digit keeps 48 pt.
     func testColumnChoicesFitEveryWidth() {
         for width: CGFloat in [240, 262, 280, 300, 313, 335, 353, 380] {
             for size: DynamicTypeSize in [.large, .xxxLarge, .accessibility3, .accessibility5] {
@@ -44,8 +44,17 @@ final class SheetFixesTests: XCTestCase {
                 XCTAssertLessThanOrEqual(fit.width, width + 0.5, "\(width) pt at \(size): \(fit)")
             }
         }
-        // At default text a 393 pt phone's list row (393 less the inset list's sides) holds all seven on one line.
-        XCTAssertLessThan(fitted(313, .large).height, 70, "one row at 393 pt")
+        // #919 r1 P3: digits keep 48 pt (selector targets), so a 393 pt phone's list row (393 less the inset list's
+        // sides) takes the next rung, Adaptive over the digits, rather than one row of narrower digits.
+        XCTAssertGreaterThanOrEqual(fitted(313, .large).height, 70, "two rows at 393 pt")
+        // Wherever it is one row, the row is wide enough for six 48 pt digits (with their 4 pt gaps and the 4 pt inset)
+        // beside Adaptive; the iPhone Duo open has the room.
+        let sixDigits: CGFloat = 6 * 48 + 6 * 4 + 2 * 4
+        for width in stride(from: CGFloat(300), through: 700, by: 20) {
+            let fit = fitted(width, .large)
+            if fit.height < 70 { XCTAssertGreaterThan(fit.width, sixDigits, "one row at \(width) pt: \(fit)") }
+        }
+        XCTAssertLessThan(fitted(620, .large).height, 70, "one row on the Duo open")
     }
 
     /// G07: a restore says Restored “name” (DashboardScreen.restoreLayoutSlot's toast), with the slot's shown name.

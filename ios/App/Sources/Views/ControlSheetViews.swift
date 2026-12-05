@@ -20,31 +20,16 @@ extension VoltType {
     static let sheetChoice = VoltTypeSpec(.regular, 15, .body)
 }
 
-/// The sheets' frame: Volt's background, the control's name as the title, and Close. Its height fits what it holds, as
-/// Android's bottom sheet wraps its content (showSheet: WRAP_CONTENT), up to the full height.
+/// The sheets' frame: Android's bottom sheet (VoltSheet): the control's name bold on the left, the round close, and a
+/// height that fits what it holds (showSheet: WRAP_CONTENT), up to the full height.
 struct ControlSheetFrame<Content: View>: View {
     let title: String
     @ViewBuilder let content: Content
-    @Environment(\.dismiss) private var dismiss
-    @State private var contentHeight: CGFloat = 240
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) { content }
-                    .padding(.horizontal, VoltMetrics.pageSide)
-                    .padding(.top, 8)
-                    .padding(.bottom, 18)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
-            }
-            .background(VoltPalette.background.ignoresSafeArea())
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(L.close) { dismiss() } } }
+        VoltSheet(title: title) {
+            VStack(alignment: .leading, spacing: 0) { content }.padding(.bottom, 4)
         }
-        // The navigation bar's room above the content (about 64 pt with the grabber).
-        .presentationDetents([.height(contentHeight + 64), .large])
-        .presentationDragIndicator(.visible)
     }
 }
 
@@ -61,6 +46,7 @@ struct ChoiceSheet: View {
     @State private var state = ChoiceSheetState()
     @State private var asking: ControlAsk?
     @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         if let found = controlRow(key, connection, units: units) {
@@ -100,7 +86,9 @@ struct ChoiceSheet: View {
 
     @ViewBuilder private func choices(_ row: ControlPanel.Row, _ snapshot: ControlPanel.Snapshot) -> some View {
         let enabled = state.enabled(row, live: snapshot.live, busy: snapshot.busy)
-        if ChoiceSheetRule.compact(key: row.key, labels: row.options.map(\.label)) {
+        // The segmented control keeps its small text at every size: from the accessibility sizes on, the rows instead (their
+        // words grow, as Android's chips do).
+        if ChoiceSheetRule.compact(key: row.key, labels: row.options.map(\.label)) && !typeSize.isAccessibilitySize {
             // The selector follows the readback (restoreSelection); a tap ticks and asks for the change.
             let fresh = enabled && row.current != nil && !row.lastKnown
             Picker(row.label, selection: Binding(get: { row.current ?? Int.min }, set: { value in

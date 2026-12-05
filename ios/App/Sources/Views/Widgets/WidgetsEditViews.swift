@@ -880,7 +880,9 @@ struct DashboardColumnChoices: View {
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(VoltPalette.background))
     }
 
-    /// One choice: at least its word (Adaptive) or 32 pt (a digit; 48 tall) wide, sharing the row's width with the others.
+    /// One choice: at least its word (Adaptive) or 48 pt (a digit; 48 tall) wide, sharing the row's width with the others.
+    /// 48 keeps a digit a whole target (docs/development-notes.md: selector targets at least 48 dp): where one row would
+    /// need narrower digits, the ladder takes its next rung.
     private func chip(_ choice: Int) -> some View {
         let available = choice == 0 || choice <= usable
         return Button { choose(choice, available) } label: {
@@ -888,7 +890,7 @@ struct DashboardColumnChoices: View {
                 .font(VoltTypeSpec(.bold, 13, .subheadline).font).lineLimit(1).fixedSize()
                 .foregroundStyle(choice == selected ? Color.white : VoltPalette.text)
                 .padding(.horizontal, choice == 0 ? 12 : 6)
-                .frame(minWidth: choice == 0 ? nil : 32, maxWidth: .infinity, minHeight: 48)
+                .frame(minWidth: choice == 0 ? nil : 48, maxWidth: .infinity, minHeight: 48)
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(choice == selected ? VoltPalette.accent : VoltPalette.raised))
                 .contentShape(Rectangle())
