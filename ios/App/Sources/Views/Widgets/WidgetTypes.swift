@@ -349,47 +349,7 @@ struct ShortcutsWidget: View {
     }
 }
 
-// MARK: Ride recorder (buildRecorder / refreshRecorder): the disc, "Record ride" or the clock, the chevron.
-
-struct RecorderWidget: View {
-    let actions: WidgetActions
-    let live: Bool
-    let busy: Bool
-    let width: CGFloat
-
-    var body: some View {
-        let recording = actions.recording
-        // refreshRecorder: (recording || ready) && !saving; while saving a tap does nothing (not even connect).
-        let enabled = (recording || live) && !actions.saving
-        let title: String = recording ? TextCatalog.string("dashboard_recording_clock", actions.recordingClock ?? "0:00") : TextCatalog.string("dashboard_record_ride")
-        let brief: String = recording ? (actions.recordingClock ?? "0:00") : TextCatalog.string("dashboard_record_short")
-        Button(action: actions.record) {
-            HStack(spacing: 14) {
-                ZStack {
-                    Circle().fill(enabled ? VoltPalette.accent : VoltPalette.raised)
-                    Image(systemName: recording ? "stop.fill" : "record.circle")
-                        .font(.system(size: 18, weight: .semibold)).foregroundStyle(enabled ? .white : VoltPalette.muted)
-                }
-                .frame(width: 32, height: 32)
-                ViewThatFits(in: .horizontal) {
-                    Text(title).lineLimit(1).fixedSize()
-                    Text(brief).lineLimit(1).fixedSize()
-                    Color.clear.frame(width: 0)
-                }
-                .font(VoltTypeSpec(recording ? .semibold : .medium, 17, .headline).font)
-                .foregroundStyle(recording ? VoltPalette.accentText : enabled ? VoltPalette.text : VoltPalette.muted)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(VoltPalette.muted)
-            }
-            .frame(maxHeight: .infinity)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(actions.saving && !recording)
-        .accessibilityLabel(recording ? title : DashboardRecorderWords.idle(saving: actions.saving, ready: live, connecting: busy))
-        .accessibilityIdentifier("widget-recorder")
-    }
-}
+// MARK: Ride recorder words (the card itself: WidgetRecorderCard.swift).
 
 /// DashboardScreen.recordIdleSpoken.
 enum DashboardRecorderWords {

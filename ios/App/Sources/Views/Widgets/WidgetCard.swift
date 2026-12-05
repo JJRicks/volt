@@ -46,10 +46,11 @@ struct WidgetCard: View {
                 footer
             }
             .padding(.horizontal, tight ? 8 : 14)
-            .padding(.vertical, tight ? 8 : 12)
+            .padding(.vertical, WidgetCard.verticalPadding(widget.type, height: size.height, textScale: WidgetsGrid.textScale(typeSize)))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(background))
             .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(stroke, lineWidth: 1))
+            .modifier(WidgetCardTap(action: widget.type == "ride" ? RecorderWidget.cardTap(actions: actions, live: state.live, busy: state.busy) : nil))
         }
     }
 
@@ -94,6 +95,13 @@ struct WidgetCard: View {
     }
 
     @State private var viewport: CGFloat = 0
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// The card's padding above and below: 8 for the battery card, else 12, but 2 for a compact recorder (DashboardScreen's
+    /// recorder measure: under 100 pt times the text size), so its 48 pt control fits a one-row 54 pt card (#910 r1 F05).
+    static func verticalPadding(_ type: String, height: CGFloat, textScale: CGFloat) -> CGFloat {
+        if type == "battery" { return 8 }
+        return type == "ride" && height < 100 * max(1, textScale) ? 2 : 12
+    }
     /// Tile's body gravity: centred vertically for the lock, a reading, a gauge and the recorder.
     private var centred: Bool { ["lock", "lockbar", "metric", "gauge", "ride"].contains(widget.type) }
     /// The battery card's cell fills the card above its readings (DashboardScreen's battery measure).
@@ -187,7 +195,7 @@ struct WidgetCard: View {
             SettingTilesWidget(ids: DashboardConfig.normalizeShortcuts(widget.quickActions, 1, 4), connection: connection, actions: actions)
         case "quick":
             ShortcutsWidget(ids: DashboardConfig.normalizeShortcuts(widget.quickActions, 2, 8), connection: connection, actions: actions)
-        case "ride": RecorderWidget(actions: actions, live: state.live, busy: state.busy, width: size.width)
+        case "ride": RecorderWidget(actions: actions, live: state.live, busy: state.busy, size: size)
         case "note": NoteWidget(widget: widget)
         case "metric": MetricWidget(value: readings.value(widget.metric), label: readings.label(widget.metric), rungs: readings.rungs(widget.metric),
                                     spoken: readings.spoken(widget.metric))
@@ -623,6 +631,19 @@ struct WordWrapText: View {
             Text(longest).lineLimit(1).fixedSize().hidden()
             Text(text).lineLimit(lines).multilineTextAlignment(alignment).fixedSize(horizontal: false, vertical: true)
             if lines != nil && measuresLines { Text(text).lineLimit(nil).multilineTextAlignment(alignment).hidden() }
+        }
+    }
+}
+
+/// A card-wide tap (the recorder's start target, RecorderTap.card), its padding and corners included; none for others.
+struct WidgetCardTap: ViewModifier {
+    let action: (() -> Void)?
+
+    func body(content: Content) -> some View {
+        if let action {
+            content.contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous)).onTapGesture(perform: action)
+        } else {
+            content
         }
     }
 }
