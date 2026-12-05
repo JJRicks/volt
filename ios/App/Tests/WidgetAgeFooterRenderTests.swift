@@ -116,18 +116,24 @@ final class WidgetAgeFooterRenderTests: XCTestCase {
     /// hours old against a header three hours old keeps its footer at every hour around midnight, when one or both
     /// times gain their date ("04 DEC · 11:57 PM" against "1:57 AM"); only the same shown time hides it.
     func testTheFooterHoldsAcrossMidnight() {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = .current
-        let midnight = calendar.startOfDay(for: Date())
-        let list = DashboardConfig.Widget(id: "r", type: "readings")
-        list.keys = ["temperature_c"]
-        for hours in [-3.0, -0.5, 0, 0.5, 1, 2, 3, 4.95, 5, 5.5, 6] {
-            let now = midnight.addingTimeInterval(hours * 3_600)
-            let reading = HistoryReading(key: "temperature_c", label: "temperature_c", group: "Battery", value: "18.0 °C", unit: "°C",
-                                         number: 18, capturedWallMs: Int64(now.timeIntervalSince1970 * 1000) - 5 * 3_600_000, live: false)
-            let footer = WidgetAgeFooter.text(list, reading: { $0 == "temperature_c" ? reading : nil },
-                                              headerSeen: now.addingTimeInterval(-3 * 3_600), now: now)
-            XCTAssertEqual(footer?.shown, TextCatalog.string("dashboard_age_hours", "5"), "\(hours) h from midnight")
+        // A pinned zone and both clock styles (#905 r1 P3): the GitHub runner's UTC on a 12-hour clock, and a western zone
+        // on a 24-hour clock, so the hours around midnight are the same whatever the runner's own settings.
+        for (zoneName, use24Hour) in [("UTC", false), ("UTC", true), ("America/Denver", false), ("America/Denver", true)] {
+            let zone = TimeZone(identifier: zoneName)!
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = zone
+            let midnight = calendar.startOfDay(for: Date())
+            let list = DashboardConfig.Widget(id: "r", type: "readings")
+            list.keys = ["temperature_c"]
+            for hours in [-3.0, -0.5, 0, 0.5, 1, 2, 3, 4.95, 5, 5.5, 6] {
+                let now = midnight.addingTimeInterval(hours * 3_600)
+                let reading = HistoryReading(key: "temperature_c", label: "temperature_c", group: "Battery", value: "18.0 °C", unit: "°C",
+                                             number: 18, capturedWallMs: Int64(now.timeIntervalSince1970 * 1000) - 5 * 3_600_000, live: false)
+                let footer = WidgetAgeFooter.text(list, reading: { $0 == "temperature_c" ? reading : nil },
+                                                  headerSeen: now.addingTimeInterval(-3 * 3_600), now: now, zone: zone, use24Hour: use24Hour)
+                XCTAssertEqual(footer?.shown, TextCatalog.string("dashboard_age_hours", "5"),
+                               "\(hours) h from midnight, \(zoneName), \(use24Hour ? "24" : "12")-hour")
+            }
         }
     }
 
