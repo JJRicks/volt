@@ -42,9 +42,8 @@ final class AppModel: ObservableObject {
         // Once each way: an "off" only ends an "on" (the model may drop a simulation that already closed).
         guard on != simulationNoted else { return }
         simulationNoted = on
-        let line = TextCatalog.withLanguage("en") { TextCatalog.string(on ? "ble_simulation_on" : "ble_simulation_off") }
         objectWillChange.send()
-        activity.event(line, wallMs: Int64(Date().timeIntervalSince1970 * 1000))
+        activity.notice(on ? "ble_simulation_on" : "ble_simulation_off", wallMs: Int64(Date().timeIntervalSince1970 * 1000))
     }
     /// Find it nearby's tally (BleController's FindNearby.Timeouts, in memory only): failed attempts at the saved address,
     /// and those in this stay on Home. Connection/AppModel+FindNearby.swift feeds it.

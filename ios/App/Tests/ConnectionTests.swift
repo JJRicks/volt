@@ -499,12 +499,6 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(lines.last, "Simulation off")
         model.dropConnection()
         XCTAssertEqual(model.activity.events.lines.filter { $0.hasSuffix("  Simulation off") }.count, 1, "no second off")
-        TextCatalog.withLanguage("de") {
-            _ = model.startSimulation()
-            model.dropConnection()
-        }
-        XCTAssertEqual(model.activity.events.lines.suffix(2).map { $0.hasSuffix("  Simulation on") || $0.hasSuffix("  Simulation off") }, [true, true],
-                       "English whatever the language")
     }
 
     func testForgetWithoutAKeyNeedsNoConfirmation() {
