@@ -670,14 +670,23 @@ final class PhoneSensorsTests: XCTestCase {
         XCTAssertTrue(model.rides.autoStartPolicy.recordHeld, "the rider's stop holds auto-record")
         clock.advance(20_000)
         XCTAssertEqual(model.connection?.phase, .ready, "the save keeps it")
+        // With no time, iOS suspends Volt as soon as the save end's turn is over: nothing queued for the main thread
+        // runs, the connection's own report of its pause included (AppModel.use's sink hop), before Volt is back in front
+        // and connecting again. So only the save end itself can show the rides Volt's own pause.
+        var pausedAtTheEnd: Bool?
+        let wired = model.phone.onSavingChanged
+        model.phone.onSavingChanged = { [unowned self] in
+            wired?()
+            guard !self.model.phone.isSaving, pausedAtTheEnd == nil else { return }
+            pausedAtTheEnd = self.model.connection?.pausedInBackground
+            deny = false
+            self.clock.advance(60_000)
+            self.model.appVisible(true)
+        }
         deny = true
         gate.signal()
-        pump { !self.model.phone.isSaving }
-        pump { self.model.connection?.pausedInBackground == true }
-        XCTAssertEqual(model.connection?.pausedInBackground, true, "no time, no likely start: the policy paused the link")
-        deny = false
-        clock.advance(60_000)
-        model.appVisible(true)
+        pump { pausedAtTheEnd != nil }
+        XCTAssertEqual(pausedAtTheEnd, true, "no time, no likely start: the policy paused the link")
         clock.advance(3_000)
         settle()
         XCTAssertEqual(model.connection?.phase, .ready)
@@ -816,6 +825,9 @@ final class PhoneSensorsTests: XCTestCase {
         // Only AppModel publishes the save's changes here (AppModel+Rides.wirePhoneSaving also runs the policy and the
         // link look, which may publish rides).
         model.phone.onSavingChanged = { [unowned self] in self.model.objectWillChange.send() }
+        var pageLoadStarted = false
+        let loadWatch = model.rides.$loadStartedMs.dropFirst().sink { if $0 >= 0 { pageLoadStarted = true } }
+        defer { loadWatch.cancel() }
         var windows: [UIWindow] = []
         defer { windows.forEach { $0.isHidden = true; $0.rootViewController = nil } }
         for page in [AnyView(RidePageView()), AnyView(AllRidesView())] {
@@ -828,6 +840,10 @@ final class PhoneSensorsTests: XCTestCase {
         pump(until: { looks.last == .start && cards.last == true })
         XCTAssertEqual(looks.last, .start)
         XCTAssertEqual(cards.last, true, "connected, storage ready: Start recording")
+        // All rides' own load (its onAppear: loadRecent, then measureStorage's count on the background-priority list
+        // queue) publishes the rides on its own schedule, late on a busy runner. It's let finish first, so the save end's
+        // window below holds nothing else that publishes the rides.
+        quietRides(after: { pageLoadStarted })
         phoneRecording("tile-save")
         let gate = holdPhoneQueue()
         model.phone.rideStopped(discarded: nil)
@@ -835,6 +851,7 @@ final class PhoneSensorsTests: XCTestCase {
         pump(until: { looks.last == .saving && cards.last == false })
         XCTAssertEqual(looks.last, .saving, "dim, Saving phone sensors…")
         XCTAssertEqual(cards.last, false)
+        quietRides()
         var ridesPublished = 0
         let watch = model.rides.objectWillChange.sink { _ in ridesPublished += 1 }
         defer { watch.cancel() }
@@ -844,6 +861,21 @@ final class PhoneSensorsTests: XCTestCase {
         XCTAssertEqual(ridesPublished, 0, "the rides published nothing: AppModel alone")
         XCTAssertEqual(looks.last, .start, "the tile is ready to start again")
         XCTAssertEqual(cards.last, true, "and so is All rides' Start recording")
+    }
+
+    /// Lets the rides' own background work finish and reach the main thread: a load once `started` says it has begun
+    /// (the rides list's), then the rides' queue and the list queue (the storage count, thumbnails), then one main-thread
+    /// hop behind whatever they handed back.
+    private func quietRides(after started: @escaping () -> Bool = { true }) {
+        pump(until: { started() && self.model.rides.loadStartedMs < 0 })
+        XCTAssertTrue(started(), "the rides list's load began")
+        XCTAssertLessThan(model.rides.loadStartedMs, 0, "and finished")
+        model.rides.drain()
+        RideController.listQueue.sync {}
+        var hopped = false
+        DispatchQueue.main.async { hopped = true }
+        pump(until: { hopped })
+        XCTAssertLessThan(model.rides.loadStartedMs, 0, "no load started again")
     }
 
     func testOutOfSightTheSavesEndStartsTheRideBeforeAnyStop() throws {
