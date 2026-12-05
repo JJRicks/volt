@@ -183,7 +183,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// first scooter offered it, on disk before the owner check, and goes to no other until that one refuses it. Nil:
     /// no made-key rule (tests that don't need it).
     var madeKeys: NewOwnerKey.Records?
-    /// The same rule for a key setup made from an account number (AccountKeyOffers), in its own store.
+    /// The same rule for any other key setup gave (AccountKeyOffers: typed, scanned, from a file or an account number),
+    /// in its own store.
     var accountKeys: NewOwnerKey.Records?
     /// Whether the key this connection offers is a pending one (a key update), not the profile's saved key: the made-key
     /// tie and its refusal (NewOwnerKey) are about the saved made key only.
@@ -394,6 +395,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         identifying = true
         identifyToken += 1
         let token = identifyToken
+        // Identify closes the link before it searches: the search's attempt starts with no link up (#816 r1).
+        linkIsUp = false
         phase = .searching
         transport.identify()
         scheduler.after(IdentifyModel.scanMs) { [weak self] in
@@ -462,7 +465,11 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         transport.endFind(found: opened)
     }
 
-    func transportSearching() { if !userClosed, !isStopped { phase = .searching } }
+    func transportSearching() {
+        // A search means no link is up (#816 r1): the attempt it begins starts unlinked.
+        linkIsUp = false
+        if !userClosed, !isStopped { phase = .searching }
+    }
 
     func transportConnecting() {
         linkIsUp = false
@@ -600,7 +607,15 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// identifier for the scooter.
     private func offerAddress() -> String? {
         guard let candidate = transport.candidate else { return nil }
-        return candidate.hardwareAddress?.text ?? NewOwnerKey.peripheralAddress(candidate.peripheralID.uuidString)
+        if let advertised = candidate.hardwareAddress?.text { return advertised }
+        // No advertisement (a reconnect by the saved identifier after a relaunch): the profile saved its identifier and
+        // address from one sighting, so this very peripheral is the scooter at that address. Its tie is that address,
+        // never "peripheral <id>", which would read as another scooter and refuse the one that took the key (#831 r1
+        // F03; made, account and typed keys alike).
+        if let mine = saved(), mine.peripheralID == candidate.peripheralID, let address = mine.hardwareAddress, !address.isEmpty {
+            return address
+        }
+        return NewOwnerKey.peripheralAddress(candidate.peripheralID.uuidString)
     }
 
     /// The phone was unlocked (protected data available): an owner check that waited for the key goes out now.
@@ -708,6 +723,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
                 : nil
             identifying = false
             opened = true
+            // A link the 18 s window timed out over that reached ready after all: its later ending is a new event (#816 r1).
+            lossRecorded = false
             adopt(s)
             diagnostic(.AUTHENTICATED_READY)
             phase = .ready
@@ -891,6 +908,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
 
     func sessionChangeFinished(_ s: Session, _ outcome: ChangeOutcome) {
         onCommand?(s, outcome, nil)
+        announceEnded(s, outcome)
         // The charge schedule's writes (ChargeScheduleHub) hear every outcome first; they match their own session.
         onChangeFinished?(s, outcome)
         onKeepOnFinished?(s, outcome)
@@ -916,6 +934,47 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         publishControls()
     }
 
+    // MARK: a change whose outcome is said wherever Volt is (Home's charge bar)
+
+    private struct Announced { weak var session: Session? }
+    /// The changes whose failure is said app-wide when they end, by feature, each in the session that sent it.
+    private var announced: [String: Announced] = [:]
+    /// Says a failed change's words wherever Volt is (AppModel: the rides' message, Android's toast).
+    var onChangeWords: ((String) -> Void)?
+
+    /// The change of `feature` just sent (Home's charge bar) has its failure said app-wide when it ends, whatever view is
+    /// on screen then (Android reports a change's outcome from the controller, not the view that started it). Only in
+    /// this session; a newer change of the feature takes over (change), and a success says nothing.
+    func announceOutcome(_ feature: String) {
+        guard let session else { return }
+        announced[feature] = Announced(session: session)
+    }
+
+    private func announceEnded(_ s: Session, _ outcome: ChangeOutcome) {
+        guard let feature = Self.feature(outcome), let watched = announced[feature], watched.session === s else { return }
+        announced[feature] = nil
+        if let words = Self.failureWords(outcome) { onChangeWords?(words) }
+    }
+
+    /// The feature an outcome is about (nil: the clock, a release).
+    static func feature(_ outcome: ChangeOutcome) -> String? {
+        switch outcome {
+        case .confirmed(let f, _), .rejected(let f, _), .acceptedUnreadable(let f), .notConfirmed(let f, _, _), .cancelled(let f, _):
+            return f
+        case .clockAccepted, .release: return nil
+        }
+    }
+
+    /// A control row's failure words for an outcome (ControlPanel's chip): "Rejected" when the scooter said so, else
+    /// "Not confirmed"; nil for a success.
+    static func failureWords(_ outcome: ChangeOutcome) -> String? {
+        switch outcome {
+        case .rejected: return ControlsText.chipRejected
+        case .notConfirmed, .acceptedUnreadable, .cancelled: return ControlsText.chipNotConfirmed
+        case .confirmed, .clockAccepted, .release: return nil
+        }
+    }
+
     // MARK: changes (the gated write path only)
 
     /// Lock (true) or unlock (false): Session.lock, so the gate decides and the readback confirms.
@@ -935,6 +994,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// (USER), or Keep the scooter on while charging's (AUTOMATIC_KEEP_ON, the lock duration only: BleController.setKeepOn).
     @discardableResult
     func change(_ feature: String, to value: Int, origin: MutationGate.Origin = .user) -> ChangeRequest {
+        // A newer change of the feature takes over: an earlier one's outcome is no longer said app-wide.
+        announced[feature] = nil
         let request = panel.change(feature, to: value, origin: origin)
         logRefusal(request, feature, value, origin: origin)
         if origin == .user { switch request { case .sent, .alreadySet: onRiderChange?(feature); default: break } }
@@ -1479,10 +1540,23 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// How many times this scooter's readings history was cleared: Home's charts drop their points with it.
     @Published private(set) var historyClears = 0
 
+    /// The session clock (`nowMs`) at this scooter's last history clear, nil before any. Taken where the clear happens and
+    /// monotonic, as HistoryObserver's cutoff is, and kept on the connection, so every Live trend, also one made after the
+    /// clear, leaves out the readings reported before it (#841 r1).
+    private(set) var historyClearedMs: Int64?
+
+    /// Whether `key`'s reading was reported after the last history clear (always, with none).
+    func reportedSinceClear(_ key: String) -> Bool {
+        guard let cut = historyClearedMs else { return true }
+        guard let m = readings.groups.lazy.flatMap(\.metrics).first(where: { $0.key == key }) else { return false }
+        return m.updatedMs > cut
+    }
+
     /// Clear readings history (Android drops the scooter's display cache): the readings kept from before go, and with no
     /// link up so do the last session's, so Home shows none until the scooter reports again.
     func historyCleared() {
         historyClears += 1
+        historyClearedMs = max(historyClearedMs ?? nowMs, nowMs)
         keptTelemetry = nil
         keptWallMs = nil
         keptWallByKey = [:]

@@ -16,16 +16,29 @@ extension ScooterConnection {
             DispatchQueue.main.async { done(.NOT_SENT) }
         }
         guard !isSimulated else { return notSent(SecurityText.releaseSimulation) }
-        guard let s = session, phase == .ready, releaseDone == nil else { return notSent(TextCatalog.string("ble_status_not_connected")) }
+        guard let s = session, phase == .ready, releaseDone == nil else {
+            // BleController.gate refuses it first: one release at a time (BUSY), else no connection (NOT_CONNECTED).
+            logReleaseRefused(session, releaseDone != nil ? .busy : .notConnected)
+            return notSent(TextCatalog.string("ble_status_not_connected"))
+        }
         switch s.releaseOwner() {
         case .sent:
             releaseDone = done
             securityMessage = SecurityText.releasing
-        case .notice(let words), .readingFirst(let words): notSent(words)
+        case .notice(let words), .readingFirst(let words):
+            // Refused by the gate (BleController.refused logs it with the decision's reason).
+            let decision = s.releaseDecision
+            if !decision.available { logReleaseRefused(s, decision.reason) }
+            notSent(words)
         case .reading, .nothing: notSent(nil)
         }
         publishControls()
         catchUp()
+    }
+
+    /// A release the gate refused, as its command event: OwnerRelease.KEY, REFUSED and the reason, nothing else.
+    private func logReleaseRefused(_ s: Session?, _ reason: CapabilityResolver.Reason) {
+        onCommand?(s, nil, CommandLog.release(.notSent(reason: reason), wallMs: Int64(Date().timeIntervalSince1970 * 1000)))
     }
 
     /// The session's word on the release (ChangeOutcome.release), judged once more for a link the scooter ended.

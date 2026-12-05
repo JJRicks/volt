@@ -198,13 +198,24 @@ final class ScooterConnectionTests: XCTestCase {
         XCTAssertGreaterThan(transport.mute?.writes ?? 0, 0, "the owner check went out")
         XCTAssertEqual(records.get(key), address.text, "tied before the frame")
         c.close()
-        // The same saved scooter in range with no advertised address: not the tied address, so nothing is sent.
+        // The same saved scooter with no advertised address (a reconnect by its saved identifier after a relaunch):
+        // the profile saved this identifier with the tied address, so it is the tied scooter and the owner check goes
+        // out (#831 r1 F03).
         let (c2, t2, clock2) = connection(saved: saved, candidate: ScooterCandidate(peripheralID: peripheral))
         c2.madeKeys = records
         c2.start()
         clock2.advance(3_000)
-        XCTAssertEqual(c2.phase, .stopped(TextCatalog.string("ble_failed_new_key_elsewhere")))
-        XCTAssertTrue(t2.written.isEmpty)
+        XCTAssertNotEqual(c2.phase, .stopped(TextCatalog.string("ble_failed_new_key_elsewhere")))
+        XCTAssertFalse(t2.written.isEmpty, "the owner check went out")
+        XCTAssertEqual(records.get(key), address.text)
+        c2.close()
+        // Another peripheral with no advertised address: not the tied scooter (nor the saved one), so nothing is sent.
+        let (c3, t3, clock3) = connection(saved: saved, candidate: ScooterCandidate(peripheralID: UUID()))
+        c3.madeKeys = records
+        c3.start()
+        clock3.advance(3_000)
+        guard case .stopped = c3.phase else { return XCTFail("stopped before any owner check") }
+        XCTAssertTrue(t3.written.isEmpty)
         XCTAssertEqual(records.get(key), address.text)
     }
 
@@ -513,6 +524,7 @@ final class AppModelTests: XCTestCase {
         let sighting = ScanSighting(id: peripheral, name: "NAVEE", rssi: -50, advertisedPid: "25382",
                                     address: HardwareAddress(text: "11:22:33:44:55:66"))
         let s = try model.add(sighting, keyText: testKey, name: "")
+        SetupAcceptance.record(s.id, settings: model.settings) // a saved scooter whose key worked before
         model.makeTransport = { _, scheduler in
             let t = FakeTransport(scheduler: scheduler as! ManualScheduler,
                                   candidate: ScooterCandidate(peripheralID: peripheral, hardwareAddress: sighting.address))

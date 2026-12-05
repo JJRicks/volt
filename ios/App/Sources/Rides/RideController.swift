@@ -476,7 +476,8 @@ final class RideController: ObservableObject {
                                               transport: f.transport, riderDisconnects: f.riderDisconnects, ownPause: f.ownPause,
                                               speedRaw: f.speedRaw, speedSampleMs: f.speedMs, profile: f.profile, liveCharging: f.liveCharging,
                                               movingFast: f.movingFast, enabled: enabled, canStart: f.ready && f.profile != nil && !releaseWaiting(),
-                                              chargeRecording: f.chargeRecording, simulating: f.simulating)
+                                              chargeRecording: f.chargeRecording, simulating: f.simulating,
+                                              phoneSaving: phone?.isSaving ?? false)
         let label = defaultName(f)
         let zone = timeZone().identifier
         let wall = wallClock()
@@ -976,6 +977,8 @@ final class RideController: ObservableObject {
     func notify(_ text: String) { say(text) }
     /// The same, for Android's long toast (3.5 s).
     func notifyLong(_ text: String) { say(text, long: true) }
+    /// Takes down `text` if it is the message up now (a progress line whose answer has come).
+    func withdrawMessage(_ text: String) { if message?.text == text { message = nil } }
 
     private func say(_ text: String, long: Bool = false) {
         messageSerial += 1

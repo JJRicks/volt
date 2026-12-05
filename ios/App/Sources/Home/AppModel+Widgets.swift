@@ -105,6 +105,16 @@ extension AppModel {
         return editor
     }
 
+    /// Developer options › Test layouts › slot 3 (MoreScreen.developerOptions): the active scooter's dashboard
+    /// (new DashboardConfig(settings, profile.id)) saves the example over slot 3. nil with no scooter saved (Android's
+    /// "choose a scooter" notice). An open dashboard's own config writes it, so its slots list reads the new slot.
+    func forceExampleSlot() -> Bool? {
+        guard let scooter = activeScooter else { return nil }
+        let profile = scooter.id.uuidString
+        if let editor = widgetsState.editors[profile] { return editor.config.forceExampleSlot() }
+        return DashboardConfig(store: UserDefaultsDashboardStore(settings), profileId: profile).forceExampleSlot()
+    }
+
     /// Widgets Home is being edited (DashboardScreen.busy): automatic riding mode waits until Done.
     var widgetsHomeEditing: Bool { widgetsHome && settings.bool(forKey: PrefsRegistry.App.dashboardEditing.name) }
 

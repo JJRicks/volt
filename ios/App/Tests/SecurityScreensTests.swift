@@ -626,6 +626,50 @@ extension SecurityScreensTests {
         }
     }
 
+    /// #825 r1: a "Releasing…" already up comes down when the answer comes, rather than staying over it for its 3.5 s.
+    @MainActor
+    func testAShownReleasingComesDownWithTheAnswer() throws {
+        _ = try connect()
+        parked()
+        AppBackup.recordSaved(settings: settings, keys: model.keys, scooter.id)
+        let held = HeldSecurityNotice.shared
+        held.presenting = { false }
+        defer { held.presenting = HeldSecurityNotice.defaultPresenting }
+        var outcome: OwnerRelease.Outcome?
+        model.release(scooter.id) { outcome = $0 }
+        XCTAssertEqual(model.rides.message?.text, SecurityText.releasing, "no sheet: shown at once")
+        clock.advance(500); flushMain()
+        XCTAssertEqual(outcome, .RELEASED)
+        XCTAssertNotEqual(model.rides.message?.text, SecurityText.releasing, "taken down with the answer")
+    }
+
+    /// #825 r1: progress never replaces an outcome waiting behind a sheet (one slot: the newest waiting is shown), while
+    /// an outcome still replaces waiting progress.
+    @MainActor
+    func testProgressNeverReplacesAWaitingOutcome() {
+        let held = HeldSecurityNotice.shared
+        var sheet = true
+        held.presenting = { sheet }
+        held.poll = 0.05
+        defer { held.presenting = HeldSecurityNotice.defaultPresenting; held.poll = 0.5 }
+        var shown: [String] = []
+        let pinWords = t("ble_pin_connect_owner")
+        held.show(pinWords) { shown.append($0) }
+        held.show(SecurityText.releasing) { shown.append($0) }
+        XCTAssertEqual(held.held, pinWords, "the outcome keeps its place")
+        held.show(SecurityText.releaseRefused) { shown.append($0) }
+        XCTAssertEqual(held.held, SecurityText.releaseRefused, "a newer outcome replaces it")
+        held.withdraw(SecurityText.releaseRefused)
+        held.show(SecurityText.releasing) { shown.append($0) }
+        held.show(pinWords) { shown.append($0) }
+        XCTAssertEqual(held.held, pinWords, "an outcome replaces waiting progress")
+        sheet = false
+        let end = Date().addingTimeInterval(3)
+        while held.held != nil && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        XCTAssertFalse(shown.contains(SecurityText.releasing))
+        XCTAssertEqual(shown.last, pinWords)
+    }
+
     @MainActor
     private func assertReleasingNeverShowsAfter(_ expected: OwnerRelease.Outcome, _ waiting: (String?) -> Void) throws {
         let held = HeldSecurityNotice.shared
