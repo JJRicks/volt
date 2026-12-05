@@ -49,7 +49,8 @@ final class SheetFixesTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(fitted(313, .large).height, 70, "two rows at 393 pt")
         // Wherever it is one row, the row is wide enough for six 48 pt digits (with their 4 pt gaps and the 4 pt inset)
         // beside Adaptive; the iPhone Duo open has the room.
-        let sixDigits: CGFloat = 6 * 48 + 6 * 4 + 2 * 4
+        // Int arithmetic, then one conversion: Xcode 16.4's type checker gave up on the CGFloat literal sum.
+        let sixDigits = CGFloat(6 * 48 + 6 * 4 + 2 * 4)
         for width in stride(from: CGFloat(300), through: 700, by: 20) {
             let fit = fitted(width, .large)
             if fit.height < 70 { XCTAssertGreaterThan(fit.width, sixDigits, "one row at \(width) pt: \(fit)") }
