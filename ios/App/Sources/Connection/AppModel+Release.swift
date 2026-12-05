@@ -11,6 +11,7 @@
 
 import Combine
 import Foundation
+import SwiftUI
 import UIKit
 import VoltKit
 
@@ -101,6 +102,7 @@ extension AppModel {
     /// it arrives, as Android's toast does, so one that lands after the rider left the Security page is still seen. The
     /// line draws under a sheet, so one that arrives while a sheet is up waits for it to close (HeldSecurityNotice).
     func wireSecurityNotices(_ c: ScooterConnection) {
+        c.onSecurityProgressEnded = { text in MainActor.assumeIsolated { HeldSecurityNotice.shared.withdraw(text) } }
         c.securityWatch = c.$securityMessage.compactMap { $0 }.sink { [weak self] text in
             // The connection publishes on the main thread (its words come from its own main-thread work).
             MainActor.assumeIsolated {
@@ -177,8 +179,17 @@ final class HeldSecurityNotice {
         HeldSecurityNotice.sheetUp(ridingCover: RidingHost.shared.model != nil) || !HeldSecurityNotice.shared.inFront
     }
     var presenting: @MainActor () -> Bool = HeldSecurityNotice.defaultPresenting
-    /// Volt is in front (not in the background, by the app's scene phase: RootView): while it isn't, what arrives waits.
+    /// Volt is in front (active, by the app's scene phase: RootView): while it isn't, what arrives waits.
     var inFront = true
+    /// Whether a scene phase counts as in front: active only. Inactive (Control Center, Notification Center, the app
+    /// switcher) covers the message line too, and a short message would clear under it unseen (#844 r1 F02, #888 r1 F05).
+    static func inFront(_ phase: ScenePhase) -> Bool { phase == .active }
+    /// The message on the app's line now, by its serial (nil: none). A notice released after another's turn waits while
+    /// the line shows a newer message the holder didn't put there (a Security row's explanation, said at once through
+    /// SecuritySection.announce), rather than cutting it short (#888 r1 F02).
+    var lineSerial: @MainActor () -> Int? = { AppSession.current?.model?.rides.message?.serial }
+    /// The line's message right after the holder's last delivery.
+    private var deliveredSerial: Int?
     /// How often a held notice looks again.
     var poll: TimeInterval = 0.5
     /// Tests: the time each released notice keeps the line before the next (nil: its own, a moment more than it shows).
@@ -224,7 +235,7 @@ final class HeldSecurityNotice {
     func withdraw(control feature: String) { slots.removeAll { $0.control == feature } }
 
     /// Tests: nothing waiting and Volt in front, as at launch (the test host's own scene may be in the background).
-    func clear() { slots.removeAll(); inFront = true }
+    func clear() { slots.removeAll(); inFront = true; deliveredSerial = nil }
 
     private func add(_ slot: Slot) {
         slots.append(slot)
@@ -238,7 +249,14 @@ final class HeldSecurityNotice {
         guard !slots.isEmpty else { return }
         let slot = slots.removeFirst()
         slot.deliver(slot.text)
+        deliveredSerial = lineSerial()
         if !slots.isEmpty { look(after: spacing ?? slot.lasts + 0.2) }
+    }
+
+    /// The line shows a message the holder didn't deliver, newer than its last (nothing showing: free).
+    private var lineTaken: Bool {
+        guard let now = lineSerial() else { return false }
+        return now != deliveredSerial
     }
 
     private func look(after delay: TimeInterval) {
@@ -248,7 +266,7 @@ final class HeldSecurityNotice {
                 guard let self else { return }
                 self.waiting = false
                 guard !self.slots.isEmpty else { return }
-                if self.presenting() { self.look(after: self.poll) } else { self.release() }
+                if self.presenting() || self.lineTaken { self.look(after: self.poll) } else { self.release() }
             }
         }
     }

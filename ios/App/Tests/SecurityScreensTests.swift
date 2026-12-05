@@ -4,6 +4,7 @@
 // another kind) with its hold, the held question, Reconnect, and the owner-key backup rule. No radio, synthetic keys and
 // PINs only.
 
+import SwiftUI
 import UIKit
 import XCTest
 import VoltBLE
@@ -687,6 +688,48 @@ extension SecurityScreensTests {
         sheet = false
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
         XCTAssertNotEqual(model.rides.message?.text, SecurityText.releasing, "never shown after the answer")
+    }
+
+    // MARK: #888 round 1
+
+    /// F05: only an active Volt is in front. Inactive (Control Center, Notification Center, the app switcher) covers the
+    /// message line, so what arrives waits, as in the background (#844 r1 F02).
+    @MainActor
+    func testOnlyAnActiveSceneIsInFront() {
+        XCTAssertTrue(HeldSecurityNotice.inFront(.active))
+        XCTAssertFalse(HeldSecurityNotice.inFront(.inactive), "Control Center covers the line")
+        XCTAssertFalse(HeldSecurityNotice.inFront(.background))
+        let held = HeldSecurityNotice.shared
+        defer { held.inFront = true }
+        held.inFront = HeldSecurityNotice.inFront(.inactive)
+        XCTAssertTrue(HeldSecurityNotice.defaultPresenting(), "inactive: held")
+        held.inFront = HeldSecurityNotice.inFront(.active)
+        XCTAssertFalse(HeldSecurityNotice.defaultPresenting(), "active, no sheet: shown")
+    }
+
+    /// F01: a proximity change's "Applying …" waiting behind a sheet goes when the change ends, so it never shows after
+    /// the scooter confirmed (a confirmation says nothing of its own).
+    @MainActor
+    func testAWaitingApplyingGoesWhenTheChangeConfirms() throws {
+        var status = SimulatedScooter.standardReplies(serial: "N2538000US0000001")[.vehicle]!
+        status[14] = 1 // proximity unlock on
+        let c = try connect()
+        transport.scooter.replies[.vehicle] = status
+        clock.advance(2_100); parked()
+        XCTAssertEqual(c.security.proximity, 1)
+        let held = HeldSecurityNotice.shared
+        var sheet = true
+        held.presenting = { sheet }
+        held.poll = 0.05
+        defer { held.presenting = HeldSecurityNotice.defaultPresenting; held.poll = 0.5 }
+        c.setProximity(false)
+        let applying = try XCTUnwrap(held.held, "Applying waits behind the sheet")
+        clock.advance(1_000)
+        XCTAssertEqual(c.security.proximity, 0, "confirmed")
+        XCTAssertNil(held.held, "withdrawn when the change ended")
+        sheet = false
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertNotEqual(model.rides.message?.text, applying, "never shown after the confirmation")
     }
 
     /// #761 r3: an outcome waits for a sheet presented over riding mode's cover (its editor), while riding mode alone,
