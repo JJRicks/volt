@@ -343,6 +343,63 @@ final class ControlPanelTests: XCTestCase {
         XCTAssertEqual(delegates.count, 3)
     }
 
+    /// #941 F05: what a verifying session read is kept as each status arrives, not only when a snapshot happens to run.
+    /// The same serial reconnects: a full status with Low Battery Mode on, then only statuses too short to carry it, all
+    /// before the serial, and nothing looks at the rows until the session is ready. The row still shows on, as last known.
+    func testWhatAVerifyingSessionReadIsKeptWithoutASnapshot() {
+        let clock = ManualScheduler()
+        let panel = ControlPanel()
+        let lowPower = ScooterCommands.feature("low_power")!.payloadOffset + 1
+        var delegates: [Forward] = []
+        func open(_ scene: SimulationScene) -> Session {
+            let s = Session(owner: OwnerIdentity(hex: SimulationScene.ownerKey)!, expectedSerial: SimulationScene.serial,
+                            advertisedPid: SimulationScene.advertisedPid, link: scene.scooter, scheduler: clock)
+            let forward = Forward(panel)
+            delegates.append(forward)
+            s.delegate = forward
+            scene.scooter.session = s
+            panel.attach(s)
+            s.linkReady()
+            return s
+        }
+        func row() -> ControlPanel.Row? { panel.snapshot().sections.flatMap(\.rows).first { $0.key == "low_power" } }
+
+        let last = SimulationScene(scheduler: clock)
+        last.scooter.replies[.vehicle]?[lowPower] = 0
+        let first = open(last)
+        for _ in 0..<4 { last.step(); clock.advance(1_000) }
+        XCTAssertEqual(first.state, .ready)
+        XCTAssertEqual(row()?.current, 0)
+        first.close()
+
+        let scene = SimulationScene(scheduler: clock)
+        guard let full = scene.scooter.replies[.vehicle] else { return XCTFail("no status reply") }
+        var on = full
+        on[lowPower] = 1
+        scene.scooter.replies[.vehicle] = on
+        scene.scooter.readDelayMs[.serial] = 2_000
+        let same = open(scene)
+        var early = false
+        for _ in 0..<60 where same.state != .ready {
+            clock.advance(100)
+            // Session.status is the session's own reading; no snapshot runs here.
+            if !early && same.status.accepted && same.serial == nil && same.status.u8(lowPower - 1) == 1 {
+                early = true
+                scene.scooter.replies[.vehicle] = Array(full.prefix(lowPower))
+            }
+        }
+        XCTAssertTrue(early, "the full status came before the serial")
+        XCTAssertEqual(same.state, .ready)
+        XCTAssertTrue(same.status.accepted)
+        XCTAssertNil(same.status.u8(lowPower - 1), "the status the session became ready with is a short one")
+        for _ in 0..<3 { scene.step(); clock.advance(1_000) }
+        XCTAssertEqual(same.state, .ready)
+        XCTAssertEqual(row()?.current, 1, "the full status read while verifying, though no snapshot saw it")
+        XCTAssertEqual(row()?.lastKnown, true)
+        same.close()
+        XCTAssertEqual(delegates.count, 2)
+    }
+
     func testAnotherScootersEarlyStatusNeverBecomesThisScootersLastKnown() {
         let clock = ManualScheduler()
         let panel = ControlPanel()

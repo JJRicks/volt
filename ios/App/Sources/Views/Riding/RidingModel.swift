@@ -42,7 +42,13 @@ struct RidingSnapshot: Equatable {
     var speedLast: String?
     /// The power readout and its bar.
     var power = RidingShown()
-    var powerCaption = ""
+    /// The readout's caption ladder (fit: the full caption while it fits, else the brief one). Inferred power's three:
+    /// "direction unknown", the short unconfirmed cue, then the plain brief caption with the size alone (powerPlain).
+    var powerCaptions: [String] = []
+    /// Inferred power (RidingPowerCue.applies): the ladder above is RidingPowerCue's FULL, CUE and NONE rungs.
+    var powerInferred = false
+    /// The readout at the NONE rung: the size alone, claiming no direction (RidingPowerCue.shownWatts).
+    var powerPlain = RidingShown()
     var barWatts: Double?
     /// The bar's direction: green only for regen the scooter confirmed, muted where the direction isn't known.
     var barDirection: RidingValues.Direction = .UNKNOWN
@@ -704,7 +710,8 @@ final class RidingModel: ObservableObject {
             shown.main = RidingShownFormat.noValue
             shown.tone = .dim; shown.unitTone = .dim; shown.missing = true
             n.power = shown
-            n.powerCaption = TextCatalog.string("riding_power_draw_peak_short")
+            n.powerCaptions = [TextCatalog.string("riding_power_draw_peak_short")]
+            n.powerInferred = false
             return
         }
         let regen = p.direction == .REGEN && watts < 0
@@ -721,7 +728,16 @@ final class RidingModel: ObservableObject {
         shown.spoken = RidingPowerCue.spokenValue(number + " W", note: RidingPowerCue.readoutNote(p.direction, unknown: TextCatalog.string("riding_power_unknown"),
                                                                                               caption: caption ?? brief))
         n.power = shown
-        n.powerCaption = inferred ? TextCatalog.string("riding_power_unknown") : caption ?? brief
+        n.powerInferred = inferred
+        if inferred {
+            // RidingScreen.showInferredCaption: the full caption, the short cue, or the plain caption with the size alone.
+            var plain = shown
+            plain.main = String(RidingValues.round(RidingPowerCue.shownWatts(watts, p.direction, rung: RidingPowerCue.NONE)))
+            n.powerPlain = plain
+            n.powerCaptions = [TextCatalog.string("riding_power_unknown"), TextCatalog.string("rides_direction_chip_unconfirmed"), brief]
+        } else {
+            n.powerCaptions = [caption ?? brief, brief]
+        }
         n.barWatts = watts
         n.barDirection = p.direction
     }
