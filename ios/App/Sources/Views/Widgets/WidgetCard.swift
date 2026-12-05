@@ -553,6 +553,32 @@ struct WidgetCardTitle: View {
     }
 }
 
+/// The age footer's ticks: each whole minute of the oldest reading's age (from `start`, the latest at or before the
+/// view's first date, so it draws at once), merged with each local midnight after it.
+struct WidgetFooterSchedule: TimelineSchedule {
+    let start: Date
+    var calendar = Calendar.current
+
+    func entries(from: Date, mode: TimelineScheduleMode) -> AnyIterator<Date> {
+        let whole = max(0, (from.timeIntervalSince(start) / 60).rounded(.down))
+        var minute = start.addingTimeInterval(whole * 60)
+        var midnight = nextMidnight(after: from)
+        return AnyIterator {
+            if midnight < minute {
+                defer { midnight = nextMidnight(after: midnight) }
+                return midnight
+            }
+            defer { minute = minute.addingTimeInterval(60) }
+            return minute
+        }
+    }
+
+    private func nextMidnight(after date: Date) -> Date {
+        calendar.nextDate(after: date, matching: DateComponents(hour: 0, minute: 0, second: 0), matchingPolicy: .nextTime)
+            ?? .distantFuture
+    }
+}
+
 struct WordWrapText: View {
     let text: String
 
