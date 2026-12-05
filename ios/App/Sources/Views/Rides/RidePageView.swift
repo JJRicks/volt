@@ -428,7 +428,9 @@ struct RideTotalsTiles: View {
                     .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            // minWidth 0: the tiles are sized from `width`, so the row must take the width it's offered, never theirs, or
+            // a window that narrows while Volt runs keeps the old width (the iPhone Duo turned upright when open).
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         }
     }
