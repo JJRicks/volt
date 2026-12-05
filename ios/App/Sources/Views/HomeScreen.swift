@@ -147,11 +147,15 @@ enum SettingsRowStyle {
 /// accent, on the page colour in dark mode and the raised colour in light.
 struct MoreRowIcon: View {
     let key: String
+    /// MoreScreen.Row.enabled: off, the glyph is Ui's dim (IconTile's !isEnabled()).
+    var enabled = true
     @Environment(\.colorScheme) private var scheme
+    /// Ui.dim.
+    static let dim = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0x878982) : UIColor(hex: 0x7A7C76) })
 
     var body: some View {
         VoltLineIcon(key: key, size: VoltMetrics.moreRowIcon * 0.54)
-            .foregroundStyle(VoltPalette.accent)
+            .foregroundStyle(enabled ? VoltPalette.accent : MoreRowIcon.dim)
             .frame(width: VoltMetrics.moreRowIcon, height: VoltMetrics.moreRowIcon)
             .background(RoundedRectangle(cornerRadius: VoltMetrics.rowIconRadius, style: .continuous)
                 .fill(scheme == .dark ? VoltPalette.background : VoltPalette.raised))
