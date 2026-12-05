@@ -26,14 +26,20 @@ enum BatteryCellLook {
     static func low(_ percent: Double?, charging: Bool) -> Bool { (level(percent).map { $0 < 15 } ?? false) && !charging }
 
     /// BatteryCell.describe: the level (or not reported), the detail line, charging, and "last seen" for a stale level.
-    static func spoken(_ percent: Double?, detail: String, charging: Bool, live: Bool) -> String {
+    /// `detailLive`: whether the range line is live. With no level, a last-known range takes Android's stale
+    /// not-reported sentence, so it is still said as old (#860 r1).
+    static func spoken(_ percent: Double?, detail: String, charging: Bool, live: Bool, detailLive: Bool = true) -> String {
         // No level at all was never seen: "not reported" alone, never the last-seen sentence (#838 r1 F01).
         guard let level = level(percent) else {
             if detail.isEmpty {
                 return TextCatalog.string(charging ? "dashboard_cell_not_reported_charging" : "dashboard_cell_not_reported")
             }
-            return charging ? TextCatalog.string("dashboard_cell_not_reported_line_charging", detail)
-                : TextCatalog.string("dashboard_cell_not_reported_line", detail)
+            switch (charging, detailLive) {
+            case (true, true): return TextCatalog.string("dashboard_cell_not_reported_line_charging", detail)
+            case (true, false): return TextCatalog.string("dashboard_cell_not_reported_line_charging_stale", detail)
+            case (false, true): return TextCatalog.string("dashboard_cell_not_reported_line", detail)
+            case (false, false): return TextCatalog.string("dashboard_cell_not_reported_line_stale", detail)
+            }
         }
         let n = rounded(level), number = String(n)
         if detail.isEmpty {
@@ -75,23 +81,24 @@ enum BatteryCellLook {
     static func rangeRungs(_ figure: String) -> [String] {
         let shaped = TextCatalog.string("fmt_dual", "\u{E000}", "\u{E001}")
         guard let a = shaped.range(of: "\u{E000}"), let b = shaped.range(of: "\u{E001}"), a.upperBound <= b.lowerBound else {
-            return [UnitWords.about(figure)]
+            return [UnitWords.about(figure), figure]
         }
         let separator = String(shaped[a.upperBound..<b.lowerBound])
-        guard !separator.isEmpty, let cut = figure.range(of: separator) else { return [UnitWords.about(figure)] }
-        return [UnitWords.about(figure), UnitWords.about(String(figure[..<cut.lowerBound]))]
+        guard !separator.isEmpty, let cut = figure.range(of: separator) else { return [UnitWords.about(figure), figure] }
+        let first = String(figure[..<cut.lowerBound])
+        // Last, the figure without "about" (#874 r1): the shortest form that still says the whole number.
+        return [UnitWords.about(figure), UnitWords.about(first), first]
     }
 
-    /// The words as wide as fits, ending in "…" when cut (TextUtils.ellipsize, TruncateAt.END).
-    static func ellipsized(_ words: String, width: CGFloat, measure: (String) -> CGFloat) -> String {
-        if measure(words) <= width { return words }
-        var cut = words
-        while !cut.isEmpty {
-            cut.removeLast()
-            let shown = cut.trimmingCharacters(in: .whitespaces) + "…"
-            if measure(shown) <= width { return shown }
-        }
-        return "…"
+    /// The range line's narrow-label ladder (#874 r1): each rung with the last-known clock (`clock` wide, 0 for none),
+    /// then the shortest rung without it, then that rung scaled down to fit. Never a cut inside the number.
+    static func rangeLine(_ rungs: [String], clock: CGFloat, room: CGFloat,
+                          measure: (String) -> CGFloat) -> (text: String, clock: Bool, scale: CGFloat) {
+        guard let last = rungs.last else { return ("", false, 1) }
+        if let rung = rungs.first(where: { clock + measure($0) <= room }) { return (rung, clock > 0, 1) }
+        let width = measure(last)
+        if width <= room { return (last, false, 1) }
+        return (last, false, max(0.01, room / max(1, width)))
     }
 
     /// Ui.java's colours (hex) for the cell, light or dark.
@@ -152,7 +159,8 @@ struct BatteryCellView: View {
         let paints = BatteryCellLook.paints(percent, charging: charging, live: live, dark: scheme == .dark)
         Canvas { context, size in draw(&context, size, paints, scale) }
             .accessibilityElement()
-            .accessibilityLabel(BatteryCellLook.spoken(percent, detail: spokenDetail, charging: charging, live: live))
+            .accessibilityLabel(BatteryCellLook.spoken(percent, detail: spokenDetail, charging: charging, live: live,
+                                                       detailLive: detailLive))
     }
 
     private var spokenDetail: String { BatteryCellView.spokenDetail(detail, live: detailLive, levelLive: live) }
@@ -232,17 +240,24 @@ struct BatteryCellView: View {
             func measure(_ s: String) -> CGFloat {
                 context.resolve(Text(s).font(.custom(medium, fixedSize: lineSize))).measure(in: CGSize(width: 10_000, height: 100)).width
             }
-            // The range's rungs, the first that fits; Charging is one rung.
+            // A last-known range beside a live level (#838 r1 F09): fainter above the fill; inside it, where fading fell to
+            // about 3:1 (#850 r1), full ink after a small clock, the footer's age mark (#860 r1).
+            let aged = !charging && !detailLive && live
+            // The range's ladder (the clock goes before the number is ever cut); Charging is one rung.
             let rungs: [String] = charging ? [line] : detail
-            let rung: String = rungs.first { measure($0) <= available } ?? (rungs.last ?? line)
-            // A last-known range beside a live level is fainter above the fill (#838 r1 F09). Inside the fill it keeps the
-            // full ink: faded there it fell to about 3:1 at 12 pt (#850 r1); its spoken form still says last known.
-            let faint = !charging && !detailLive && live && !fits
-            let lineInk: Color = faint ? color(BatteryCellLook.Colors.of(dark: scheme == .dark).muted) : ink
-            let shown = context.resolve(Text(BatteryCellLook.ellipsized(rung, width: available, measure: measure))
-                .font(.custom(medium, fixedSize: lineSize)).foregroundStyle(lineInk))
-            context.draw(shown, at: CGPoint(x: rtl ? w - pad : pad, y: baseline + gap + lineHeight * 0.9),
-                         anchor: UnitPoint(x: rtl ? 1 : 0, y: 0.78))
+            let pick = BatteryCellLook.rangeLine(rungs, clock: aged && fits ? (lineSize + 3).rounded() : 0, room: available,
+                                                 measure: measure)
+            let clock: CGFloat = pick.clock ? (lineSize + 3).rounded() : 0
+            let lineInk: Color = aged && !fits ? color(BatteryCellLook.Colors.of(dark: scheme == .dark).muted) : ink
+            let lineY = baseline + gap + lineHeight * 0.9
+            if clock > 0 {
+                var mark = context.resolve(Image(systemName: "clock"))
+                mark.shading = .color(lineInk)
+                let side = lineSize * 0.9
+                context.draw(mark, in: CGRect(x: rtl ? w - pad - side : pad, y: lineY - side * 0.78, width: side, height: side))
+            }
+            let shown = context.resolve(Text(pick.text).font(.custom(medium, fixedSize: lineSize * pick.scale)).foregroundStyle(lineInk))
+            context.draw(shown, at: CGPoint(x: rtl ? w - pad - clock : pad + clock, y: lineY), anchor: UnitPoint(x: rtl ? 1 : 0, y: 0.78))
         }
     }
 }
@@ -257,8 +272,6 @@ struct BatteryReadingStrip: View {
         let live: Bool
         let spoken: String
         var tint: BatteryWidget.Tint? = nil
-        /// The reading's name, the cell's long-press tooltip (IconReadingStrip.addReading's setTooltipText).
-        var name = ""
     }
     let cells: [Cell]
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -297,7 +310,9 @@ struct BatteryReadingStrip: View {
         .frame(maxWidth: .infinity, alignment: inline ? .leading : .center)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(cell.spoken)
-        .widgetTooltip(cell.name)
+        // The long press shows the sentence VoiceOver reads (Android sets each cell's description as its tooltip on
+        // refresh), so the charging time's tooltip carries the estimate's status (#860 r1).
+        .widgetTooltip(cell.spoken)
     }
 
     private func valueText(_ cell: Cell, inline: Bool) -> some View {

@@ -472,9 +472,30 @@ final class WidgetsHomeTests: XCTestCase {
         let after = try XCTUnwrap(c.readings.groups.flatMap(\.metrics).first { $0.key == "battery_percent" }?.updatedMs)
         XCTAssertGreaterThan(after, cut, "the simulation reported again")
         XCTAssertTrue(c.reportedSinceClear("battery_percent"))
+        // #856 r1: in the clear's own millisecond, a report counts unless it is the one the reading had at the clear.
+        XCTAssertTrue(ScooterConnection.reportedSince(5_000, cut: 5_000, atClear: 4_000), "reported again in that ms")
+        XCTAssertTrue(ScooterConnection.reportedSince(5_000, cut: 5_000, atClear: nil), "first reported in that ms")
+        XCTAssertFalse(ScooterConnection.reportedSince(5_000, cut: 5_000, atClear: 5_000), "the report the clear left out")
+        XCTAssertFalse(ScooterConnection.reportedSince(4_999, cut: 5_000, atClear: 4_999))
+        XCTAssertTrue(ScooterConnection.reportedSince(5_001, cut: 5_000, atClear: 5_000))
         // A later clear moves the cutoff on, never back.
         c.historyCleared()
         XCTAssertGreaterThanOrEqual(try XCTUnwrap(c.historyClearedMs), cut)
+    }
+
+    /// #856 r1: a tooltip whose longest word can't fit steps down the narrow-label ladder (scaled, then the short name),
+    /// never a mid-word break.
+    func testTooltipLadder() {
+        // 10 pt a letter at full size.
+        let width: (String, CGFloat) -> CGFloat = { word, scale in CGFloat(word.count) * 10 * scale }
+        let long = "Durchschnittsgeschwindigkeit"   // 28 letters: 280 at full size, 224 scaled
+        XCTAssertTrue(WidgetTooltip.rung("Average speed", short: "Avg speed", room: 290, width: width) == ("Average speed", 1))
+        XCTAssertTrue(WidgetTooltip.rung(long, short: "Ø km/h", room: 290, width: width) == (long, 1))
+        XCTAssertTrue(WidgetTooltip.rung(long, short: "Ø km/h", room: 250, width: width) == (long, WidgetTooltip.smallest), "scaled first")
+        XCTAssertTrue(WidgetTooltip.rung(long, short: "Ø km/h", room: 200, width: width) == ("Ø km/h", 1), "then the short name")
+        XCTAssertTrue(WidgetTooltip.rung(long, short: nil, room: 200, width: width) == (long, WidgetTooltip.smallest), "no short name")
+        XCTAssertTrue(WidgetTooltip.rung(long, short: String(repeating: "x", count: 22), room: 200, width: width)
+                      == (String(repeating: "x", count: 22), WidgetTooltip.smallest), "a long short name scaled too")
     }
 
     func testClearingHistoryReachesTheCharts() throws {
@@ -643,6 +664,47 @@ final class WidgetsHomeTests: XCTestCase {
         XCTAssertGreaterThan(BatteryCellLook.minimumHeight(textScale: 1, hasLine: true), BatteryCellLook.minimumHeight(textScale: 1, hasLine: false))
     }
 
+    /// #874 r1: the range line's ladder: "about" goes, then the clock, then the shortest rung is scaled; the number is
+    /// never cut.
+    func testRangeLineLadder() {
+        let width: (String) -> CGFloat = { CGFloat($0.count) * 6 }
+        let rungs = BatteryCellLook.rangeRungs(TextCatalog.string("fmt_dual", "120 km", "75 mi"))
+        let short = rungs.last!
+        XCTAssertEqual(short, "120 km")
+        XCTAssertTrue(BatteryCellLook.rangeLine(rungs, clock: 15, room: 500, measure: width) == (rungs[0], true, 1))
+        XCTAssertTrue(BatteryCellLook.rangeLine(rungs, clock: 15, room: 15 + width(rungs[1]), measure: width) == (rungs[1], true, 1))
+        XCTAssertTrue(BatteryCellLook.rangeLine(rungs, clock: 15, room: 15 + width(short), measure: width) == (short, true, 1),
+                      "about goes before the clock")
+        XCTAssertTrue(BatteryCellLook.rangeLine(rungs, clock: 15, room: width(short), measure: width) == (short, false, 1),
+                      "then the clock")
+        let squeezed = BatteryCellLook.rangeLine(rungs, clock: 15, room: width(short) / 2, measure: width)
+        XCTAssertEqual(squeezed.text, short, "then scaled, never cut")
+        XCTAssertFalse(squeezed.clock)
+        XCTAssertEqual(squeezed.scale, 0.5, accuracy: 0.001)
+        XCTAssertTrue(BatteryCellLook.rangeLine(rungs, clock: 0, room: width(short), measure: width) == (short, false, 1))
+    }
+
+    /// #874 r1: on a 375 pt phone, five columns, a two-column Battery card: a last-known 120 km range keeps its whole
+    /// number at the default and larger text sizes (the cell's line at its largest, 12 pt times the text scale).
+    func testRangeLineKeepsTheNumberOnTheNarrowestCard() throws {
+        let grid: CGFloat = 375 - 2 * VoltMetrics.pageSide
+        XCTAssertEqual(WidgetsGrid.columns(requested: 5, width: grid), 5)
+        let columnWidth = (grid + WidgetsGrid.gap) / 5
+        let card = WidgetsGrid.frame(DashboardLayout.Cell("b", 0, 0, 2, 3), columnWidth: columnWidth, rowHeight: 64)
+        let room = card.width - 24
+        let rungs = BatteryCellLook.rangeRungs(TextCatalog.string("fmt_dual", "120 km", "75 mi"))
+        for type in [DynamicTypeSize.large, .xxxLarge, .accessibility3] {
+            let size = 12 * max(0.5, WidgetsGrid.textScale(type))
+            let font = try XCTUnwrap(UIFont(name: Saira.Weight.medium.rawValue, size: size))
+            let measure: (String) -> CGFloat = { ($0 as NSString).size(withAttributes: [.font: font]).width }
+            let clock = (size + 3).rounded()
+            let pick = BatteryCellLook.rangeLine(rungs, clock: clock, room: room, measure: measure)
+            XCTAssertTrue(pick.text.contains("120"), "\(type): \(pick.text)")
+            XCTAssertFalse(pick.text.contains("…"), "\(type)")
+            XCTAssertLessThanOrEqual((pick.clock ? clock : 0) + measure(pick.text) * pick.scale, room + 0.5, "\(type)")
+        }
+    }
+
     /// #838 round 1 P3s: the dark-mode low fill's ink, the range's rungs, Power by direction.
     func testBatteryCardRoundOneFollowups() {
         // F02: dark mode's light orange carries dark text; light mode keeps white on its darker orange.
@@ -652,8 +714,8 @@ final class WidgetsHomeTests: XCTestCase {
         XCTAssertEqual(BatteryCellLook.paints(60, charging: false, live: true, dark: true).inkInside, 0xFFFFFF)
         // F03: a two-unit range steps down to its first unit before any ellipsis.
         let both = TextCatalog.string("fmt_dual", "20 mi", "32 km")
-        XCTAssertEqual(BatteryCellLook.rangeRungs(both), [UnitWords.about(both), UnitWords.about("20 mi")])
-        XCTAssertEqual(BatteryCellLook.rangeRungs("20 mi"), [UnitWords.about("20 mi")])
+        XCTAssertEqual(BatteryCellLook.rangeRungs(both), [UnitWords.about(both), UnitWords.about("20 mi"), "20 mi"])
+        XCTAssertEqual(BatteryCellLook.rangeRungs("20 mi"), [UnitWords.about("20 mi"), "20 mi"])
         // F06: a live Power reading is green charging the battery, red drawing from it; never a stale one.
         XCTAssertEqual(BatteryWidget.powerTint(live: true, watts: -120, signed: true), .ok)
         XCTAssertEqual(BatteryWidget.powerTint(live: true, watts: 300, signed: true), .danger)
@@ -663,6 +725,16 @@ final class WidgetsHomeTests: XCTestCase {
         // #850 r1: an unsigned current (a GT3 Max's sign state 254) gives Power no direction, so no colour.
         XCTAssertNil(BatteryWidget.powerTint(live: true, watts: 300, signed: false))
         XCTAssertNil(BatteryWidget.powerTint(live: true, watts: -120, signed: false))
+        // #860 r1: no level beside a last-known range takes Android's stale not-reported sentence; a live range or no range
+        // the plain one (a never-seen level is never said as last seen, #838 r1 F01).
+        XCTAssertEqual(BatteryCellLook.spoken(nil, detail: "about 20 mi", charging: false, live: false, detailLive: false),
+                       TextCatalog.string("dashboard_cell_not_reported_line_stale", "about 20 mi"))
+        XCTAssertEqual(BatteryCellLook.spoken(nil, detail: "about 20 mi", charging: true, live: false, detailLive: false),
+                       TextCatalog.string("dashboard_cell_not_reported_line_charging_stale", "about 20 mi"))
+        XCTAssertEqual(BatteryCellLook.spoken(nil, detail: "about 20 mi", charging: false, live: false, detailLive: true),
+                       TextCatalog.string("dashboard_cell_not_reported_line", "about 20 mi"))
+        XCTAssertEqual(BatteryCellLook.spoken(nil, detail: "", charging: false, live: false, detailLive: false),
+                       TextCatalog.string("dashboard_cell_not_reported"))
         // F09: a last-known range is said as last known even while the level is live; a live one plainly.
         XCTAssertEqual(BatteryCellView.spokenDetail(["about 20 mi"], live: true, levelLive: true), "about 20 mi")
         XCTAssertEqual(BatteryCellView.spokenDetail(["about 20 mi"], live: false, levelLive: true), "about 20 mi, " + L.lastKnown)
@@ -694,12 +766,18 @@ final class WidgetsHomeTests: XCTestCase {
         // Not charging: the chosen readings without the range, which the cell says.
         let plain = BatteryWidget.readingCells(["remaining_range_km", "voltage_v", "temperature_c"], readings)
         XCTAssertEqual(plain.map(\.id), ["voltage_v", "temperature_c"])
-        // Each cell's long-press tooltip is the reading's name (IconReadingStrip.addReading): the full name for a chosen
-        // reading, the charging strip's own names while charging.
-        XCTAssertEqual(plain.map(\.name), [WidgetReadings.cardLabel("voltage_v"), WidgetReadings.cardLabel("temperature_c")])
-        XCTAssertEqual(cells.first?.name, TextCatalog.string("dashboard_charging_power"))
-        XCTAssertEqual(cells.last?.name, TextCatalog.string("dashboard_battery_temperature"))
-        XCTAssertFalse(cells.contains { $0.name.isEmpty })
+        // #860 r1: each cell's tooltip is its spoken sentence (Android's description as tooltip), so the charging time's
+        // carries the estimate's status when it has one.
+        if let time = cells.first(where: { $0.id == "time" }), let status = BatteryWidget.chargeTime(charging)?.status {
+            XCTAssertTrue(time.spoken.contains(status))
+        }
+        XCTAssertFalse(cells.contains { $0.spoken.isEmpty })
+        // #874 r1: a reading the scooter hasn't supplied is said (and shown on a long press) with its full name, so two
+        // whose short names match stay apart.
+        let supplied = Set(c.readings.groups.flatMap(\.metrics).filter { $0.value != nil }.map(\.key))
+        let missing = try XCTUnwrap(Telemetry().metrics.map(\.key).first { !supplied.contains($0) && $0 != "remaining_range_km" })
+        let cell = try XCTUnwrap(BatteryWidget.readingCells([missing], readings).first)
+        XCTAssertEqual(cell.spoken, TextCatalog.string("dashboard_not_reported_named", readings.tooltip(missing)))
     }
 
     /// A view on screen in a window for a moment, so it draws and follows what it observes.
