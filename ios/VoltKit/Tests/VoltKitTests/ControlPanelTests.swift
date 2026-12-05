@@ -283,6 +283,8 @@ final class ControlPanelTests: XCTestCase {
 
         let other = SimulationScene(scheduler: clock, serial: "N2538000US0000099")
         if var status = other.scooter.replies[.vehicle] { status[lowPower] = 1; other.scooter.replies[.vehicle] = status }
+        // Its serial answers late: its status arrives first, while the session can't tell whose it is.
+        other.scooter.readDelayMs[.serial] = 2_000
         let wrong = Session(owner: OwnerIdentity(hex: SimulationScene.ownerKey)!, expectedSerial: SimulationScene.serial,
                             advertisedPid: SimulationScene.advertisedPid, link: other.scooter, scheduler: clock)
         let first = Forward(panel)
@@ -290,8 +292,13 @@ final class ControlPanelTests: XCTestCase {
         other.scooter.session = wrong
         panel.attach(wrong)
         wrong.linkReady()
-        var seen: [Int?] = []
-        for _ in 0..<6 { other.step(); clock.advance(500); seen.append(panel.snapshot().sections.flatMap(\.rows).first { $0.key == "low_power" }?.current) }
+        var seen: [Int?] = [], early = false
+        for _ in 0..<40 {
+            clock.advance(100)
+            early = early || wrong.status.accepted && wrong.serial == nil
+            seen.append(panel.snapshot().sections.flatMap(\.rows).first { $0.key == "low_power" }?.current)
+        }
+        XCTAssertTrue(early, "its status was read before its serial")
         XCTAssertNotEqual(wrong.state, .ready, "the other scooter never opens")
 
         let right = SimulationScene(scheduler: clock)
