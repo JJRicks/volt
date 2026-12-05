@@ -892,6 +892,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
 
     func sessionChangeFinished(_ s: Session, _ outcome: ChangeOutcome) {
         onCommand?(s, outcome, nil)
+        announceEnded(s, outcome)
         // The charge schedule's writes (ChargeScheduleHub) hear every outcome first; they match their own session.
         onChangeFinished?(s, outcome)
         onKeepOnFinished?(s, outcome)
@@ -903,6 +904,47 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         guard s === panel.session else { return }
         panel.finished(outcome, session: s)
         publishControls()
+    }
+
+    // MARK: a change whose outcome is said wherever Volt is (Home's charge bar)
+
+    private struct Announced { weak var session: Session? }
+    /// The changes whose failure is said app-wide when they end, by feature, each in the session that sent it.
+    private var announced: [String: Announced] = [:]
+    /// Says a failed change's words wherever Volt is (AppModel: the rides' message, Android's toast).
+    var onChangeWords: ((String) -> Void)?
+
+    /// The change of `feature` just sent (Home's charge bar) has its failure said app-wide when it ends, whatever view is
+    /// on screen then (Android reports a change's outcome from the controller, not the view that started it). Only in
+    /// this session; a newer change of the feature takes over (change), and a success says nothing.
+    func announceOutcome(_ feature: String) {
+        guard let session else { return }
+        announced[feature] = Announced(session: session)
+    }
+
+    private func announceEnded(_ s: Session, _ outcome: ChangeOutcome) {
+        guard let feature = Self.feature(outcome), let watched = announced[feature], watched.session === s else { return }
+        announced[feature] = nil
+        if let words = Self.failureWords(outcome) { onChangeWords?(words) }
+    }
+
+    /// The feature an outcome is about (nil: the clock, a release).
+    static func feature(_ outcome: ChangeOutcome) -> String? {
+        switch outcome {
+        case .confirmed(let f, _), .rejected(let f, _), .acceptedUnreadable(let f), .notConfirmed(let f, _, _), .cancelled(let f, _):
+            return f
+        case .clockAccepted, .release: return nil
+        }
+    }
+
+    /// A control row's failure words for an outcome (ControlPanel's chip): "Rejected" when the scooter said so, else
+    /// "Not confirmed"; nil for a success.
+    static func failureWords(_ outcome: ChangeOutcome) -> String? {
+        switch outcome {
+        case .rejected: return ControlsText.chipRejected
+        case .notConfirmed, .acceptedUnreadable, .cancelled: return ControlsText.chipNotConfirmed
+        case .confirmed, .clockAccepted, .release: return nil
+        }
     }
 
     // MARK: changes (the gated write path only)
@@ -924,6 +966,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// (USER), or Keep the scooter on while charging's (AUTOMATIC_KEEP_ON, the lock duration only: BleController.setKeepOn).
     @discardableResult
     func change(_ feature: String, to value: Int, origin: MutationGate.Origin = .user) -> ChangeRequest {
+        // A newer change of the feature takes over: an earlier one's outcome is no longer said app-wide.
+        announced[feature] = nil
         let request = panel.change(feature, to: value, origin: origin)
         logRefusal(request, feature, value, origin: origin)
         if origin == .user { switch request { case .sent, .alreadySet: onRiderChange?(feature); default: break } }

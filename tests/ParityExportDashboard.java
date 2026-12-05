@@ -422,6 +422,7 @@ final class ParityExportDashboard {
                     c.op(line, changed + " " + c.config.widgetsJson());
                     break;
                 }
+                case "forceExample": c.op(line, Boolean.toString(c.config.forceExampleSlot())); break;
                 case "columns": c.op(line, Integer.toString(c.config.columnPreference())); break;
                 case "failCommits": c.prefs.failCommits = a[1].equals("on"); c.op(line, null); break;
                 case "parse": {
@@ -773,6 +774,11 @@ final class ParityExportDashboard {
         run(example, "open", "slot 2", "restoreSlot 2", "layout 6 -", "layout 2 -", "layout 4 -", "saveSlot 2 All_widgets 6", "slot 2",
                 "saveSlot 2 Mine 6", "slot 2");
         out.add(example);
+        // Developer options › Test layouts › slot 3 (forceExampleSlot): the example over the owner's slot 3, and a failed save.
+        Case forced = new Case("example-forced", p);
+        run(forced, "open", "saveSlot 2 Mine 6", "slot 2", "forceExample", "slot 2", "restoreSlot 2", "failCommits on", "forceExample",
+                "failCommits off", "slot 2");
+        out.add(forced);
         Case kept = new Case("example-kept-empty", p);
         kept.put("dashboard_empty_example_v1_" + p, true);
         run(kept, "open", "slot 2");
