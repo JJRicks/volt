@@ -105,30 +105,33 @@ struct ChoiceSheet: View {
             .disabled(!fresh)
             .opacity(fresh ? 1 : 0.5)
         } else {
+            // Greyed once (#943 F01): a compact control's rows fade together as its segmented control does while there's
+            // no fresh readback, in their own ink; a radio list's rows mute one by one.
+            let greying = ChoiceSheetRule.greying(compact: compact, choosable: enabled)
             VoltCard(padding: 0) {
                 VStack(spacing: 0) {
                     ForEach(Array(row.options.enumerated()), id: \.element.id) { index, option in
                         if index > 0 { Rectangle().fill(VoltPalette.outline).frame(height: 1) }
-                        radioRow(option, on: state.shown(row) == option.value, enabled: enabled, row: row)
+                        radioRow(option, on: state.shown(row) == option.value, enabled: enabled, muted: greying.mutedRows, row: row)
                     }
                 }
                 .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
                 .padding(.vertical, VoltMetrics.groupCardPaddingVertical)
             }
-            // A compact control's rows grey as its segmented control does while there's no fresh readback.
-            .opacity(compact && !enabled ? 0.5 : 1)
+            .opacity(greying.faded ? 0.5 : 1)
         }
     }
 
-    private func radioRow(_ option: ControlPanel.Option, on: Bool, enabled: Bool, row: ControlPanel.Row) -> some View {
+    /// `enabled`: the row takes a tap; `muted`: its words and dot are drawn greyed.
+    private func radioRow(_ option: ControlPanel.Option, on: Bool, enabled: Bool, muted: Bool, row: ControlPanel.Row) -> some View {
         Button { choose(option.value, row) } label: {
             HStack(spacing: 10) {
                 // Whole words only (the narrow-label ladder): a long one-word choice steps down a size, never splits.
                 WholeWordText(text: option.label)
                     .font(on ? VoltTypeSpec(.bold, 15, .body).font : VoltType.sheetChoice.font)
-                    .foregroundStyle(enabled || on ? VoltPalette.text : VoltPalette.muted)
+                    .foregroundStyle(!muted || on ? VoltPalette.text : VoltPalette.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                RadioDot(checked: on, enabled: enabled)
+                RadioDot(checked: on, enabled: !muted)
             }
             // ChoiceSheet's option: 54 dp at least, 4 / 6 / 2 / 6 dp padding, a 22 dp dot 10 dp after the label.
             .padding(.leading, 4).padding(.trailing, 2).padding(.vertical, 6)
