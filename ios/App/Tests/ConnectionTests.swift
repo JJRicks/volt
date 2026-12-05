@@ -525,6 +525,26 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(model.saved.isEmpty)
     }
 
+    /// #869 r1: Forget clears the identifier and address this phone kept beside the scooter's key tie (KeyTie), and
+    /// only that scooter's.
+    func testForgetClearsWhatWasKeptBesideTheKeyTie() {
+        let suite = "ConnectionTests-tie-\(UUID().uuidString)"
+        let settings = UserDefaults(suiteName: suite)!
+        defer { settings.removePersistentDomain(forName: suite) }
+        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
+                             makeScheduler: { ManualScheduler() })
+        let s = SavedScooter(hardwareAddress: "02:00:00:00:00:11"), other = SavedScooter(hardwareAddress: "02:00:00:00:00:12")
+        model.store.put(s)
+        model.store.put(other)
+        KeyTie.setTiedPeripheral(defaults: settings, s.id.uuidString, UUID(), address: "02:00:00:00:00:11")
+        KeyTie.setTiedPeripheral(defaults: settings, other.id.uuidString, UUID(), address: "02:00:00:00:00:12")
+        XCTAssertTrue(model.forget(s.id))
+        XCTAssertNil(KeyTie.tiedPeripheral(defaults: settings, s.id.uuidString))
+        XCTAssertNil(KeyTie.tiedAddress(defaults: settings, s.id.uuidString))
+        XCTAssertNotNil(KeyTie.tiedPeripheral(defaults: settings, other.id.uuidString))
+        XCTAssertEqual(KeyTie.tiedAddress(defaults: settings, other.id.uuidString), "02:00:00:00:00:12")
+    }
+
     /// Re-adding a saved scooter: the new key waits until the owner check, and a refused one leaves the old key.
     private func readd(newKey: String, scooterKey: String) throws -> (AppModel, SavedScooter, ScooterConnection, ManualScheduler) {
         let secrets = InMemorySecretBackend()
