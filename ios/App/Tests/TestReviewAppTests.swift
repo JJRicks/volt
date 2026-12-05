@@ -239,7 +239,7 @@ final class TestReviewAppTests: XCTestCase {
     /// a UT5 MAX's tries behind Connect, no Help verify (display units is verified there), and an interrupted try still
     /// reads Unfinished with its Review, on the page and in the sheet, which opens with nothing to send.
     func testDisconnectedThePageIsTheSavedScootersWithItsUnfinishedTry() throws {
-        model.autoConnect = false
+        XCTAssertNil(model.connection, "not connected this launch")
         let never = ExperimentalPage.page(experimentalInputs(nil, model: model, units: "km"))
         XCTAssertTrue(never.connect)
         XCTAssertNil(never.notice)
