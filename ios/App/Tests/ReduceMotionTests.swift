@@ -45,7 +45,8 @@ final class ReduceMotionTests: XCTestCase {
         var ungated: [String] = []
         var listedSeen = Set<Int>()
         for file in files {
-            let relative = String(file.standardized.path.dropFirst(views.path.count + 1))
+            // By its path under Sources/Views (the enumerator may resolve /var to /private/var, so no prefix arithmetic).
+            guard let relative = file.path.components(separatedBy: "/Sources/Views/").last else { continue }
             let lines = try String(contentsOf: file, encoding: .utf8).components(separatedBy: "\n")
             for (n, line) in lines.enumerated() {
                 guard line.contains("withAnimation") || line.contains(".animation(") else { continue }
