@@ -369,6 +369,53 @@ final class TestReviewAppTests: XCTestCase {
         }
     }
 
+    /// #924 r1 F03/F04: Clean Home draws a UT5 MAX try with its value as any setting (overspeed control on or off, with
+    /// its words for VoiceOver), and a Widgets setting tile shows a speed cap in the rider's units.
+    func testUt5TryValuesOnCleanAndTheWidgetTile() throws {
+        let (c, _) = connect()
+        let speed = ScooterCommands.feature("drive_speed_limit")!.payloadOffset + 1
+        let osc = ScooterCommands.feature("overspeed_control")!.payloadOffset + 1
+        transport.scooter!.replies[.vehicle]![speed] = 128 | 12 // a 12 km/h cap
+        transport.scooter!.replies[.vehicle]![osc] = 1
+        clock.advance(3_000); flushMain()
+        let oscRow = try XCTUnwrap(CleanHomeQuickLogic.row(c, "overspeed_control"))
+        XCTAssertEqual(oscRow.kind, .experimental)
+        XCTAssertEqual(oscRow.current, 1)
+        let entry = try XCTUnwrap(QuickAccessActions.find("feature:overspeed_control"))
+        let item = CleanHomeQuickLogic.item("feature:overspeed_control", entry, connection: c, recording: false)
+        XCTAssertEqual(item.state, QuickActionLayout.setting(1, off: 0, live: true), "On reads On, never the plain (Off) circle")
+        XCTAssertEqual(item.spokenState, oscRow.currentText)
+        XCTAssertNotNil(item.spokenState)
+        XCTAssertFalse(item.lastSeen)
+
+        let capRow = try XCTUnwrap(CleanHomeQuickLogic.row(c, "drive_speed_limit"))
+        XCTAssertEqual(capRow.current, 12)
+        let miles = SettingTile.valueText(capRow, units: "mi"), km = SettingTile.valueText(capRow, units: "km")
+        XCTAssertTrue(miles.contains("mph"), miles)
+        XCTAssertTrue(km.contains("km/h"), km)
+        XCTAssertEqual(SettingTile.valueText(nil, units: "mi"), L.noReading)
+    }
+
+    /// #924 r1 F02: a short accepted status that leaves a UT5 MAX try's field out keeps its last value, marked last known,
+    /// as an ordinary row does, never the dash.
+    func testAUt5TryKeepsItsLastKnownValueThroughAShortStatus() throws {
+        let (c, _) = connect()
+        let osc = ScooterCommands.feature("overspeed_control")!.payloadOffset + 1
+        transport.scooter!.replies[.vehicle]![osc] = 1
+        clock.advance(3_000); flushMain()
+        XCTAssertEqual(CleanHomeQuickLogic.row(c, "overspeed_control")?.current, 1)
+        // A status frame that ends before byte 39 (still accepted): the field is absent.
+        transport.scooter!.replies[.vehicle] = Array(transport.scooter!.replies[.vehicle]!.prefix(osc))
+        clock.advance(3_000); flushMain()
+        let row = try XCTUnwrap(CleanHomeQuickLogic.row(c, "overspeed_control"))
+        XCTAssertEqual(row.current, 1, "the last value read stays")
+        XCTAssertTrue(row.lastKnown)
+        let entry = try XCTUnwrap(QuickAccessActions.find("feature:overspeed_control"))
+        let item = CleanHomeQuickLogic.item("feature:overspeed_control", entry, connection: c, recording: false)
+        XCTAssertEqual(item.state, QuickActionLayout.setting(1, off: 0, live: false), "a last known value is dimmed")
+        XCTAssertEqual(item.spokenState, row.currentText.map(ControlsText.lastKnownValue))
+    }
+
     /// Experimental controls' Review on an unfinished try's row is usable (it opens the review).
     func testTheUnfinishedRowsReviewIsUsable() throws {
         _ = try interruptedTry()

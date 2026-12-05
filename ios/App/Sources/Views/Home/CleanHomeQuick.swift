@@ -115,6 +115,19 @@ enum CleanHomeQuickLogic {
             let spoken: String? = label.map { current ? $0 : ControlsText.lastKnownValue($0) }
             return CleanQuickItem(id: id, entry: entry, state: state, pending: r.pending, spokenState: spoken)
         }
+        if let r = row(connection, entry.featureKey), r.kind == .experimental, let value = r.current {
+            // An Experimental try with its model's own value (a UT5 MAX Lab control): QuickAccessGrid draws it as any
+            // setting, a toggle or choice with an Off as on or off, a last known one dimmed, and says its value; a
+            // number with no Off keeps the plain circle (#924 r1 F03: no state read as Off).
+            let f = ScooterCommands.feature(r.key)
+            let current = live && !r.lastKnown
+            let off: Int? = f.map { $0.type == .toggle || $0.type == .choice } == true
+                ? CleanHomeQuickLogic.offValue(r.key, decision: connection.session?.decision(r.key)) : nil
+            let state = off.map { QuickActionLayout.setting(value, off: $0, live: current) }
+            let spoken: String? = r.currentText.map { current ? $0 : ControlsText.lastKnownValue($0) }
+            return CleanQuickItem(id: id, entry: entry, state: state, pending: r.pending, spokenState: spoken,
+                                  dimmed: state == nil && !current)
+        }
         // QuickAccessGrid: a control's circle with no live value (not connected, never read, a last known one) is drawn at
         // 65%, as Cruise is while disconnected; a page or Home's own action (Ride) keeps full strength.
         // VoiceOver hears why: ", last seen" after its name (QuickAccessGrid: feature != null && !featureLive).
