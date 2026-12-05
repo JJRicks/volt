@@ -94,8 +94,9 @@ final class SheetLookTests: XCTestCase {
     /// (never cut) at the largest size; a dialog's sheet has no close and gives the title the room.
     func testHeaderTargetAndTitleGrowth() {
         let plain = header("Charge limit", close: true, .large)
-        // The row and its edges as one Int sum, then the half-point tolerance (quick for an older type checker).
-        let row = CGFloat(48 + 14 + 4)
+        // The row and its edges as a typed Int sum, then the half-point tolerance (quick for Swift 6.1's type checker).
+        let edges: Int = 48 + 14 + 4
+        let row = CGFloat(edges)
         XCTAssertGreaterThanOrEqual(plain.height, row - 0.5, "the 48 pt row with its 14/4 pt edges")
         let big = header("Commuter didn't confirm the release", close: true, .accessibility5)
         XCTAssertGreaterThan(big.height, plain.height * 1.8, "the title grows and wraps at AX5: \(big)")
