@@ -240,7 +240,7 @@ struct LiveRideCard: View {
 
     private func card(nowWall: Int64) -> some View {
         let name = ride.label.isEmpty ? L.rideDefaultName : ride.label
-        let elapsed = max(ride.elapsedMs, AppModel.elapsedMs(now: nowWall, start: ride.startWallMs))
+        let elapsed = max(ride.elapsedMs, AppModel.elapsedMs(now: nowWall, start: ride.startWallMs, recorded: ride.elapsedMs))
         let distance = ride.distanceKm.map { RideText.distance($0, units: units) }
         let fresh = LiveRideCard.powerFresh(power: latest?.powerW, wallMs: latest?.wallMs ?? 0, nowWall: nowWall)
         let percent = L.percentText(String(Int((ride.electricalCoverage * 100).rounded())))

@@ -68,8 +68,10 @@ extension AppModel {
     }
 
     /// A ride's time so far, never negative, saturating: a start no phone could have written never overflows Home's
-    /// refresh (#827 r1).
-    static func elapsedMs(now: Int64, start: Int64) -> Int64 {
+    /// refresh (#827 r1). An unset start (0, as the replay reads an impossible one) is unknown: the time the recording
+    /// itself counted, `recorded`, stands instead (#867 r2).
+    static func elapsedMs(now: Int64, start: Int64, recorded: Int64 = 0) -> Int64 {
+        guard DisplayTime.shows(start) else { return max(0, recorded) }
         let (difference, overflow) = now.subtractingReportingOverflow(start)
         if overflow { return start < 0 ? Int64.max : 0 }
         return max(0, difference)
@@ -78,15 +80,25 @@ extension AppModel {
     /// CleanSubjects.scanRides: the finished ride that ended last (the greatest shownEndWallMs; the first of equals),
     /// not the one that started last. An end no phone could have written counts as the earliest (#846 r1), so a damaged
     /// ride never stands in for the last one. With `now`, so does an end later than now by more than futureEndMarginMs
-    /// (a clock set back, a damaged row: #867 r1).
-    static func endedLast<T>(_ rides: [T], active: (T) -> Bool, end: (T) -> Int64, now: Int64? = nil) -> T? {
+    /// (a clock set back, a damaged row: #867 r1). With `start` (Just back), ends within the margin of the latest are a
+    /// near-tie that the newest start breaks (the first of equals), as Android's Just back takes the newest ride (#867 r2).
+    static func endedLast<T>(_ rides: [T], active: (T) -> Bool, end: (T) -> Int64, now: Int64? = nil,
+                             start: ((T) -> Int64)? = nil) -> T? {
         func bounded(_ ride: T) -> Int64 { let e = end(ride); return shownEnd(e, now: now) ? e : Int64.min }
         var best: T?
         for ride in rides where !active(ride) {
             if let b = best, bounded(ride) <= bounded(b) { continue }
             best = ride
         }
-        return best
+        guard let start, let latest = best.map(bounded), latest != Int64.min else { return best }
+        let floor = latest.subtractingReportingOverflow(futureEndMarginMs)
+        let near = floor.overflow ? Int64.min : floor.partialValue
+        var newest: T?
+        for ride in rides where !active(ride) && bounded(ride) >= near {
+            if let n = newest, start(ride) <= start(n) { continue }
+            newest = ride
+        }
+        return newest ?? best
     }
 
     /// How far past now a ride's end may be and still count (a little clock drift between writing and reading).
@@ -103,7 +115,7 @@ extension AppModel {
 
     func rideSummary(now: Date = Date()) -> String? {
         if let active = rides.active {
-            let elapsed = AppModel.elapsedMs(now: Int64(now.timeIntervalSince1970 * 1000), start: active.startWallMs)
+            let elapsed = AppModel.elapsedMs(now: Int64(now.timeIntervalSince1970 * 1000), start: active.startWallMs, recorded: active.elapsedMs)
             return HubSummaryText.rideRecording(RideFormat.clock(elapsed))
         }
         guard rides.history == .loaded else { return nil }
