@@ -422,7 +422,7 @@ final class RangeFollowTests: XCTestCase {
         XCTAssertEqual(ended.map(\.outcome), [.CANCELLED], "\(ended)")
         XCTAssertEqual(ended.map(\.origin), [.automaticRangeFollow])
         XCTAssertNil(ended.first?.reason, "not MOVING: the scooter is parked")
-        let row = try XCTUnwrap(c.controls.rows.first { $0.key == Self.feature }, "the Range row")
+        let row = try XCTUnwrap(c.controls.sections.flatMap(\.rows).first { $0.key == Self.feature }, "the Range row")
         XCTAssertNil(row.dropped, "no \"stop first\" words while parked")
         XCTAssertNil(row.chip, "no Not confirmed pill for a write that never went out")
         s.scooter.writeDelayMs = 5
