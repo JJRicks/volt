@@ -2,7 +2,7 @@
 // dashboards' storage is Home/AppModel+Widgets.swift.
 //
 //   -voltRender widgets-default            the simulated UT5 MAX parked at 78%, the release's default dashboard
-//   -voltRender widgets-charging           the same while charging from 41%
+//   -voltRender widgets-charging           the same while charging from 41% (-76: from 76%; -limit: 74% to an 80% limit)
 //   -voltRender widgets-stale              the simulation's link ended: last-known readings
 //   -voltRender widgets-plug-in|-plug-out  the charging takeover opening or closing (-voltPlugAt holds it part way)
 //   -voltRender widgets-charging-tip       a saved scooter with no recording, charging: the estimate tip under the readings
@@ -16,6 +16,7 @@
 //   -voltRender widgets-edit-layout        editing, the Layout sheet open (Home style, columns, saved layouts, defaults)
 //   -voltRender widgets-edit-layout-files  the Layout sheet scrolled to Export and Import
 //   -voltRender widgets-edit-layout-import the Layout sheet's import confirmation, for this dashboard's own export
+//   -voltRender widgets-edit-layout-refused the Layout sheet at Export and Import, a refused file's words under them
 //   -voltRender widgets-edit-options@<type> editing, the options of that type's card open (one added if none)
 //   -voltRender widgets-dock-open          the dock's All sheet open: Search and Settings, then the subjects
 //   -voltRender widgets-long-name          a saved scooter with a ten-letter name, not connected: the header's room
@@ -26,12 +27,16 @@ import VoltKit
 final class WidgetsArea: VoltArea {
     override class func register(_ r: AreaRegistry) {
         #if DEBUG
-        r.scene(["widgets-default", "widgets-charging", "widgets-stale", "widgets-dock-all", "widgets-dock-open"]) { screen, model, router in
+        r.scene(["widgets-default", "widgets-charging", "widgets-stale", "widgets-dock-all", "widgets-dock-open", "widgets-charging-76",
+                 "widgets-charging-limit"]) { screen, model, router in
             model.settings.set(HomeStyleChoice.widgets, forKey: HomeStyleChoice.key)
+            // The parity shots' charges (ParityScreens' widgets group): 76% with no limit, 74% to an 80% limit.
             let charge = screen == "widgets-charging" ? SimulationScene.Charge(startPercent: 41.5, limit: 100)
+                : screen == "widgets-charging-76" ? SimulationScene.Charge(startPercent: 76, limit: 100)
+                : screen == "widgets-charging-limit" ? SimulationScene.Charge(startPercent: 74, limit: 80)
                 : SimulationScene.Charge(startPercent: 78, limit: 100)
             let c = model.startSimulation(charge: charge)
-            if screen != "widgets-charging" { c.simulationScene?.pluggedIn = false }
+            if !screen.hasPrefix("widgets-charging") { c.simulationScene?.pluggedIn = false }
             if screen == "widgets-stale" { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { c.close() } }
             router.path = []
         }

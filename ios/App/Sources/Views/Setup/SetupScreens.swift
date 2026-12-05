@@ -61,6 +61,9 @@ final class SetupSession: ObservableObject {
     /// Setup run again from My scooters' Add a scooter or Settings' checklist (Android's restart: KEY_RERUN): the path
     /// page says Cancel instead of Skip, and Cancel returns to `returnPath`.
     @Published var rerun = false
+    /// The Home style picked on the last step (Android's KEY_HOME_STYLE in setup's own preferences): held until setup
+    /// ends, forgotten when a run starts (reset), kept across the page being rebuilt.
+    @Published var homeStylePick: String?
     var returnPath: [Route] = []
     /// Import an owner setup file: the picked file once it holds a key (its text in memory only), and whether the last
     /// pick wasn't an owner file (onboarding_import_not_owner_file).
@@ -110,6 +113,7 @@ final class SetupSession: ObservableObject {
         path = .qr; identityText = ""; name = ""; unownedTicked = false; parkedTicked = false
         madeKey = nil; accountKey = nil; notice = nil; scooterID = nil; createdID = nil; error = nil; rerun = false; returnPath = []
         ownerFile = nil; ownerFileFailed = false; keyUpdatePick = nil; madeKeylessID = nil; madeKeylessPriorRole = 0; keyUpdateRole = nil
+        homeStylePick = nil
     }
 
     /// Opens the guide on its path page: from Welcome (first run, its stack replaced), or again over the page it was

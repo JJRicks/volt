@@ -25,6 +25,31 @@ final class SettingsTests: XCTestCase {
         AppSettingsState.applyScaleAndLanguage()
     }
 
+    /// Developer options › Test layouts › slot 3 (MoreScreen.developerOptions): no scooter saved, nothing is written
+    /// (Android's "Choose a scooter first"); with one, the example goes over the owner's own slot 3 of that scooter's
+    /// dashboard, and an open dashboard's slots list reads it at once.
+    func testDeveloperSlot3SavesTheExampleOverTheActiveScootersSlot() throws {
+        let name = "volt-developer-slot3-tests"
+        let settings = try XCTUnwrap(UserDefaults(suiteName: name))
+        settings.removePersistentDomain(forName: name)
+        defer { settings.removePersistentDomain(forName: name) }
+        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
+                             makeScheduler: { ManualScheduler() },
+                             ridesRoot: FileManager.default.temporaryDirectory.appendingPathComponent(name, isDirectory: true))
+        XCTAssertNil(model.forceExampleSlot(), "no scooter: nothing to save into")
+        let scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:0a", advertisedPid: "25382")
+        model.store.put(scooter)
+        model.select(scooter.id)
+        let config = DashboardConfig(store: UserDefaultsDashboardStore(settings), profileId: scooter.id.uuidString)
+        XCTAssertTrue(config.saveSlot(2, "Mine", 4))
+        XCTAssertEqual(config.slot(2)?.example, false, "the owner's slot 3")
+        XCTAssertEqual(model.forceExampleSlot(), true)
+        let after = DashboardConfig(store: UserDefaultsDashboardStore(settings), profileId: scooter.id.uuidString)
+        XCTAssertEqual(after.slot(2)?.example, true, "the example again")
+        XCTAssertEqual(after.slot(2)?.name, "All widgets", "EXAMPLE_SLOT_NAME")
+        XCTAssertEqual(after.slot(2)?.columns, AllWidgetsDashboard.columns)
+    }
+
     func testDefaultsAreAndroids() {
         let p = AppSettingsState.prefs
         XCTAssertEqual(p.get(Appearance.pref), "dark")

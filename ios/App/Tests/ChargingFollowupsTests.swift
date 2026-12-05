@@ -45,4 +45,33 @@ final class ChargingFollowupsTests: XCTestCase {
         XCTAssertNil(manual.sub)
         XCTAssertEqual(ChargerRow.shown(effective: nil, basis: .unknown, savedAuto: true, locked: false).value, L.chargerAutomatic)
     }
+
+    /// #826 round 1 follow-up: an email prepared while riding mode covers the root waits for the root, however long the
+    /// ride (past the mailbox's two minutes), and shows once it's back; an older one waiting is dropped with its file.
+    func testAnEmailPreparedUnderRidingModeWaitsForTheRoot() throws {
+        var now: Int64 = 1_000
+        let post = ChargeEmailPost(now: { now })
+        post.rootAppeared()
+        post.rootGone()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("volt-email-post-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let first = dir.appendingPathComponent("first.json"), second = dir.appendingPathComponent("second.json")
+        for f in [first, second] { try Data("{}".utf8).write(to: f) }
+        post.deliver(ChargeSend.Export(first, "UT5 MAX"))
+        post.deliver(ChargeSend.Export(second, "UT5 MAX"))
+        let settled = expectation(description: "delivered")
+        DispatchQueue.main.async { settled.fulfill() }
+        wait(for: [settled], timeout: 5)
+        XCTAssertNil(post.mail); XCTAssertNil(post.share)
+        XCTAssertEqual(post.waiting?.file, second, "the later one waits")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: first.path), "the older one's file went")
+        now += ChargeSend.Mailbox.HOLD_MS * 10
+        post.rootAppeared()
+        let shown = expectation(description: "shown")
+        DispatchQueue.main.async { DispatchQueue.main.async { shown.fulfill() } }
+        wait(for: [shown], timeout: 5)
+        XCTAssertNil(post.waiting)
+        XCTAssertEqual((post.mail ?? post.share)?.file, second, "shown when the root is back")
+    }
 }
