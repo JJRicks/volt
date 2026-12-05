@@ -162,7 +162,8 @@ final class Ut5LabTriesTests: XCTestCase {
         XCTAssertEqual(write.request.origin, .guidedTest)
         XCTAssertEqual(write.request.value, 12)
         // Android's builder (ScooterCommands.java:242): 0x6e [selector 3, km/h | 128].
-        XCTAssertEqual(Array(write.bytes[3...6]), [0x6e, write.bytes[4], 3, 12 | 128])
+        let expected: [UInt8] = [0x6e, write.bytes[4], 3, 12 | 128]
+        XCTAssertEqual(Array(write.bytes[3...6]), expected)
         // Android's readback (ScooterCommands.java:104): offset 42, (raw & 128) == 0 ? 0 : raw & 127.
         XCTAssertEqual(rig.value("drive_speed_limit"), 12)
         let entry = try XCTUnwrap(rig.journal.latestTry("profile-A", "drive_speed_limit"))
@@ -176,7 +177,8 @@ final class Ut5LabTriesTests: XCTestCase {
         XCTAssertEqual(rig.changes.count, 2)
         XCTAssertEqual(rig.changes.last?.request.origin, .guidedRestore)
         XCTAssertEqual(rig.changes.last?.request.value, 0, "the exact value before the try: Off")
-        XCTAssertEqual(Array(try XCTUnwrap(rig.changes.last).bytes[5...6]), [3, 0])
+        let off: [UInt8] = [3, 0]
+        XCTAssertEqual(Array(try XCTUnwrap(rig.changes.last).bytes[5...6]), off)
         XCTAssertEqual(rig.value("drive_speed_limit"), 0)
         XCTAssertEqual(rig.session.test?.outcomes.last, .restorationConfirmed)
     }
