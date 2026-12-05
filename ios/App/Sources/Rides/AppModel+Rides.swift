@@ -92,7 +92,14 @@ extension AppModel {
             guard release != nil else {
                 // No time at all: the policy runs now too, unless auto-record's look is under way with the scooter moving,
                 // when it waits for that look, so the ride it starts keeps the link (#907 r1 F01).
-                if self.rides.autoStartLikely { self.rides.whenNoAutoStartUnderWay { apply() } } else { apply() }
+                // Otherwise main's order: the policy, then a look at the link as it now stands, so Volt's own pause is
+                // seen at once and releases the rider's stop hold (#911 r1 F01).
+                if self.rides.autoStartLikely {
+                    self.rides.whenNoAutoStartUnderWay { apply() }
+                } else {
+                    apply()
+                    self.rides.linkChanged()
+                }
                 return
             }
             // Two hops: a movement look queued right after the first (a new reading as the save ended) may start a ride

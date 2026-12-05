@@ -550,12 +550,19 @@ final class RideController: ObservableObject {
         if autoStartsUnderWay == 0 { then() } else { afterAutoStarts.append(then) }
     }
 
-    /// An automatic start that could begin a ride is under way and the latest reading shows the scooter moving
-    /// (AutoStartPolicy.moving): a ride is likely to start (#907 r1 F01).
+    /// An automatic start that could begin a ride is under way and auto-record would start one now, as the look itself
+    /// decides (AutoStartPolicy.shouldRecord: on for where Volt is, moving, not held by the rider's stop or a failed
+    /// start, nothing recording, no simulation or phone save, a ready scooter): a ride is likely to start (#907 r1 F01,
+    /// #911 r1 F02).
     var autoStartLikely: Bool {
         guard autoStartUnderWay else { return false }
         let f = facts()
-        return AutoStartPolicy.moving(connected: f.link.connected, speedRaw: f.speedRaw, sampleMs: f.speedMs, nowMs: clock.nowMs)
+        let enabled = AutoStartPolicy.recordsNow(autoRecord: settingBool(PrefsRegistry.App.autoRecordRides),
+                                                 backgroundAllowed: settingBool(PrefsRegistry.App.autoRecordBackground), onScreen: f.visible)
+        let moving = AutoStartPolicy.moving(connected: f.link.connected, speedRaw: f.speedRaw, sampleMs: f.speedMs, nowMs: clock.nowMs)
+        return autoStartPolicy.shouldRecord(enabled: enabled, moving: moving, recording: recording, chargeRecording: f.chargeRecording,
+                                            simulating: f.simulating, phoneSaving: phone?.isSaving ?? false,
+                                            canStart: f.ready && f.profile != nil && !releaseWaiting())
     }
 
     /// A Release began or stopped waiting for the scooter's reply (AppModel+Release): an automatic start already queued sees it.

@@ -601,7 +601,11 @@ final class PhoneSensorsTests: XCTestCase {
         // A look that could start a ride, queued after the save's end and not yet answered.
         model.rides.autoStartsUnderWay += 1
         ridesHeld.signal()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        // Two hops of the test's own, queued after the save end's: once they've run, so have the save end's (#911 r1 F03).
+        var hopsDone = false
+        model.rides.afterQueuedWork { self.model.rides.afterQueuedWork { hopsDone = true } }
+        pump { hopsDone }
+        XCTAssertTrue(hopsDone)
         XCTAssertEqual(model.connection?.phase, .ready, "the policy waits for the automatic start")
         model.rides.autoStartsUnderWay -= 1 // answered, no ride
         pump { self.model.connection?.phase == .closed }
@@ -644,6 +648,47 @@ final class PhoneSensorsTests: XCTestCase {
         XCTAssertTrue(model.rides.recording, "the save end's look started the ride")
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
         XCTAssertEqual(model.connection?.phase, .ready, "no pause before it: the ride keeps the link")
+        XCTAssertEqual(model.rides.stop(), .stopped)
+        settle()
+    }
+
+    /// #911 r1 F01: iOS gives the save's end no time and no start is likely: the policy pauses the link, then the link is
+    /// looked at again (main's order), so Volt's own pause is seen, and riding off after it releases the rider's stop hold.
+    func testNoTimeAtTheSavesEndSeesVoltsOwnPauseAndReleasesTheStopHold() throws {
+        settings.set(true, forKey: PrefsRegistry.App.autoRecordRides.name)
+        settings.set(true, forKey: PrefsRegistry.App.autoRecordBackground.name)
+        var deny = false
+        model.holdBackgroundTime = { _ in deny ? nil : {} }
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        settle { self.hardware.started != nil }
+        ride(seconds: 30)
+        model.appVisible(false)
+        let gate = holdPhoneQueue()
+        defer { gate.signal() }
+        XCTAssertEqual(model.rides.stop(), .stopped)
+        XCTAssertTrue(model.rides.autoStartPolicy.recordHeld, "the rider's stop holds auto-record")
+        clock.advance(20_000)
+        XCTAssertEqual(model.connection?.phase, .ready, "the save keeps it")
+        deny = true
+        gate.signal()
+        pump { !self.model.phone.isSaving }
+        pump { self.model.connection?.pausedInBackground == true }
+        XCTAssertEqual(model.connection?.pausedInBackground, true, "no time, no likely start: the policy paused the link")
+        deny = false
+        clock.advance(60_000)
+        model.appVisible(true)
+        clock.advance(3_000)
+        settle()
+        XCTAssertEqual(model.connection?.phase, .ready)
+        for _ in 0..<12 where !model.rides.recording {
+            odometer += 1
+            transport.ride(speedTenths: 150, odometerTenths: odometer)
+            clock.advance(1_000)
+            model.rides.linkChanged()
+            settle()
+        }
+        XCTAssertTrue(model.rides.recording, "riding off after Volt's own pause ends the hold")
         XCTAssertEqual(model.rides.stop(), .stopped)
         settle()
     }
