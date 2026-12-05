@@ -35,6 +35,101 @@ final class WidgetShotsTests: XCTestCase {
         shoot("\(tag)-\(fixture)")
     }
 
+    /// The home screen's icon and widget look (iOS 18+: Edit › Customize › Tinted or Clear), then the same screen.
+    /// Run after testHomeScreenWidgets on the same simulator (WIDGET_SHOTS_ADD=0), WIDGET_SHOTS_STYLE=Tinted|Clear|Default.
+    func testHomeScreenStyle() throws {
+        let style = env["WIDGET_SHOTS_STYLE"] ?? "Tinted"
+        let fixture = env["WIDGET_FIXTURE"] ?? "charging"
+        let app = XCUIApplication()
+        app.launchArguments = ["-voltWidgetFixture", fixture]
+        app.launch()
+        sleep(7)
+        XCUIDevice.shared.press(.home)
+        sleep(2)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let empty = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.62))
+        empty.press(forDuration: 1.6)
+        sleep(1)
+        let edit = springboard.buttons["Edit"]
+        guard edit.waitForExistence(timeout: 5) else { dump("style-no-edit"); throw Skip.step("Edit") }
+        edit.tap()
+        let customize = springboard.buttons.matching(NSPredicate(format: "label CONTAINS 'Customize'")).firstMatch
+        guard customize.waitForExistence(timeout: 5) else { dump("style-no-customize"); throw Skip.step("Customize") }
+        customize.tap()
+        sleep(2)
+        let choice = springboard.buttons.matching(NSPredicate(format: "label ==[c] %@", style)).firstMatch
+        guard choice.waitForExistence(timeout: 5) else { dump("style-no-\(style)"); throw Skip.step(style) }
+        choice.tap()
+        sleep(2)
+        // Out of the sheet and out of editing.
+        springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+        sleep(1)
+        let done = springboard.buttons["Done"]
+        if done.waitForExistence(timeout: 3) { done.tap() } else { XCUIDevice.shared.press(.home) }
+        sleep(2)
+        // Back on the page the widgets were added to (the last).
+        springboard.swipeLeft()
+        sleep(2)
+        shoot("\(tag)-\(fixture)")
+    }
+
+    /// The Lock Screen accessories (Battery overview's circular, rectangular and inline forms): the screen locked (XCTest's
+    /// lock button), then Customize › Lock Screen › the widget row and the date line, from Volt's gallery. Steps that
+    /// can't be found are dumped beside the shots.
+    func testLockScreenAccessories() throws {
+        let fixture = env["WIDGET_FIXTURE"] ?? "parked"
+        let app = XCUIApplication()
+        app.launchArguments = ["-voltWidgetFixture", fixture]
+        app.launch()
+        sleep(7)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        if env["WIDGET_SHOTS_ADD"] != "0" {
+            lock()
+            let screen = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            screen.press(forDuration: 1.8)
+            sleep(2)
+            let customize = springboard.buttons.matching(NSPredicate(format: "label CONTAINS 'Customize'")).firstMatch
+            guard customize.waitForExistence(timeout: 6) else { dump("lock-no-customize"); throw Skip.step("Customize") }
+            customize.tap()
+            sleep(2)
+            let lockScreen = springboard.buttons.matching(NSPredicate(format: "label CONTAINS 'Lock Screen'")).firstMatch
+            if lockScreen.waitForExistence(timeout: 4) { lockScreen.tap(); sleep(2) }
+            // The widget row under the clock.
+            let row = springboard.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Add Widgets' OR label CONTAINS[c] 'widget'")).firstMatch
+            guard row.waitForExistence(timeout: 6) else { dump("lock-no-widget-row"); throw Skip.step("widget row") }
+            row.tap()
+            sleep(2)
+            let search = springboard.searchFields.firstMatch
+            if search.waitForExistence(timeout: 4) { search.tap(); search.typeText("Volt"); sleep(2) }
+            let volt = springboard.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Volt'")).firstMatch
+            let voltCell = springboard.cells.containing(.staticText, identifier: "Volt").firstMatch
+            if voltCell.waitForExistence(timeout: 4) { voltCell.tap() } else if volt.exists { volt.tap() } else { dump("lock-no-volt"); throw Skip.step("Volt") }
+            sleep(2)
+            dump("lock-gallery")
+            // Tap each Volt accessory offered (circular, then rectangular): each lands in the row.
+            let offered = springboard.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Volt, '"))
+            for i in 0..<min(2, offered.count) { offered.element(boundBy: i).tap(); sleep(1) }
+            dump("lock-added")
+            // Out of the gallery, then Done.
+            let close = springboard.buttons.matching(NSPredicate(format: "label ==[c] 'Close' OR label ==[c] 'close'")).firstMatch
+            if close.exists { close.tap(); sleep(1) }
+            let done = springboard.buttons["Done"]
+            if done.waitForExistence(timeout: 4) { done.tap(); sleep(2) }
+            XCUIDevice.shared.press(.home)
+            sleep(2)
+        }
+        lock()
+        shoot("\(tag)-\(fixture)")
+    }
+
+    /// The screen locked, then woken on the Lock Screen (XCTest's own lock button; the Simulator has no other).
+    private func lock() {
+        XCUIDevice.shared.perform(NSSelectorFromString("pressLockButton"))
+        sleep(2)
+        XCUIDevice.shared.perform(NSSelectorFromString("pressLockButton")) // woken, still locked
+        sleep(3)
+    }
+
     private func shoot(_ name: String) {
         let png = XCUIScreen.main.screenshot().pngRepresentation
         try? png.write(to: out.appendingPathComponent(name + ".png"))

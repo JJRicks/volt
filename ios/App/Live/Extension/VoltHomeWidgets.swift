@@ -29,7 +29,7 @@ struct VoltHomeProvider: TimelineProvider {
 struct VoltBatteryWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: VoltWidgetStore.batteryKind, provider: VoltHomeProvider()) { moment in
-            VoltBatteryWidgetView(moment: moment)
+            VoltBatteryWidgetView(moment: moment).dynamicTypeSize(...VoltWidgetText.largest)
         }
         .configurationDisplayName(Text("dashboard_model_type_battery", tableName: "Widgets"))
         .description(Text("ios_widget_battery_description", tableName: "Widgets"))
@@ -40,7 +40,7 @@ struct VoltBatteryWidget: Widget {
 struct VoltChargingWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: VoltWidgetStore.chargingKind, provider: VoltHomeProvider()) { moment in
-            VoltChargingWidgetView(moment: moment)
+            VoltChargingWidgetView(moment: moment).dynamicTypeSize(...VoltWidgetText.largest)
         }
         .configurationDisplayName(Text("dashboard_model_type_charging", tableName: "Widgets"))
         .description(Text("ios_widget_charging_description", tableName: "Widgets"))
@@ -51,7 +51,7 @@ struct VoltChargingWidget: Widget {
 struct VoltLockWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: VoltWidgetStore.lockKind, provider: VoltHomeProvider()) { moment in
-            VoltLockWidgetView(moment: moment)
+            VoltLockWidgetView(moment: moment).dynamicTypeSize(...VoltWidgetText.largest)
         }
         .configurationDisplayName(Text("dashboard_model_type_lockbar", tableName: "Widgets"))
         .description(Text("ios_widget_lock_description", tableName: "Widgets"))
@@ -62,6 +62,10 @@ struct VoltLockWidget: Widget {
 // MARK: Look
 
 /// Ui.java's colours (BatteryCellLook.Colors), light and dark.
+/// Widgets stop growing with the text size here, as iOS's own do: past it the essentials (the percentage, the state)
+/// would push out everything else.
+enum VoltWidgetText { static let largest = DynamicTypeSize.xxLarge }
+
 enum VoltWidgetPalette {
     static func color(_ hex: UInt32) -> Color {
         Color(red: Double((hex >> 16) & 255) / 255, green: Double((hex >> 8) & 255) / 255, blue: Double(hex & 255) / 255)
@@ -337,13 +341,15 @@ struct VoltChargingWidgetView: View {
                             .frame(maxWidth: 120, maxHeight: .infinity)
                             .accessibilityLabel(s.photoLabel)
                     }
-                    VStack(alignment: .leading, spacing: 6) {
-                        VoltNameLine(name: s.name, dark: dark)
-                        if let c = s.charging { charging(c, s, dark) } else { parked(s, dark) }
-                        Spacer(minLength: 0)
-                        VoltSeenLine(moment: moment, dark: dark)
+                    // The column's ladder at larger text: the name goes first, then the pill, then the bar; the
+                    // percentage, the time and "last seen" stay.
+                    ViewThatFits(in: .vertical) {
+                        column(s, dark, name: true, pill: true, bar: true)
+                        column(s, dark, name: false, pill: true, bar: true)
+                        column(s, dark, name: false, pill: false, bar: true)
+                        column(s, dark, name: false, pill: false, bar: false)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 }
             } else {
                 VoltEmptyWidget(symbol: "bolt.batteryblock", dark: dark)
@@ -352,23 +358,32 @@ struct VoltChargingWidgetView: View {
         .containerBackground(for: .widget) { VoltWidgetPalette.background(dark) }
     }
 
+    private func column(_ s: VoltWidgetSnapshot, _ dark: Bool, name: Bool, pill: Bool, bar: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if name { VoltNameLine(name: s.name, dark: dark) }
+            if let c = s.charging { charging(c, s, dark, pill: pill, bar: bar) } else { parked(s, dark, bar: bar) }
+            Spacer(minLength: 0)
+            VoltSeenLine(moment: moment, dark: dark)
+        }
+    }
+
     /// Clean Home's charging view: the pill, the percentage, the bar with the limit's mark, the time tile.
-    @ViewBuilder private func charging(_ c: VoltWidgetSnapshot.Charging, _ s: VoltWidgetSnapshot, _ dark: Bool) -> some View {
+    @ViewBuilder private func charging(_ c: VoltWidgetSnapshot.Charging, _ s: VoltWidgetSnapshot, _ dark: Bool, pill: Bool, bar: Bool) -> some View {
         let fresh = moment.fresh
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 5) {
+            if pill { HStack(spacing: 5) {
                 Image(systemName: "bolt.fill").font(.caption.weight(.bold))
                 VoltRungs(rungs: c.pill, font: VoltLiveStyle.saira(12, "Saira-SemiBold", relativeTo: .caption))
             }
             .padding(.horizontal, 9).padding(.vertical, 3)
             .foregroundStyle(fresh ? VoltWidgetPalette.accent(dark) : VoltWidgetPalette.muted(dark))
             .background(Capsule().fill(fresh ? VoltWidgetPalette.accent(dark).opacity(0.14) : VoltWidgetPalette.raised(dark)))
-            .widgetAccentable()
+            .widgetAccentable() }
             Text(s.battery.before + s.battery.amount + s.battery.unit)
                 .font(VoltLiveStyle.saira(30, "Saira-Bold", relativeTo: .title))
                 .foregroundStyle(fresh ? VoltWidgetPalette.text(dark) : VoltWidgetPalette.muted(dark))
                 .lineLimit(1).fixedSize()
-            VoltChargeBar(level: c.level, limit: c.limit, fresh: fresh, dark: dark).frame(height: 8)
+            if bar { VoltChargeBar(level: c.level, limit: c.limit, fresh: fresh, dark: dark).frame(height: 8) }
             if !c.timeValue.isEmpty {
                 ViewThatFits(in: .horizontal) {
                     ForEach(Array(c.timeLabel.enumerated()), id: \.offset) { _, label in timeRow(label, c, dark) }
@@ -394,14 +409,14 @@ struct VoltChargingWidgetView: View {
     }
 
     /// Clean Home's parked battery view: the percentage and the range, with the photo beside them.
-    @ViewBuilder private func parked(_ s: VoltWidgetSnapshot, _ dark: Bool) -> some View {
+    @ViewBuilder private func parked(_ s: VoltWidgetSnapshot, _ dark: Bool, bar: Bool) -> some View {
         let fresh = moment.fresh
         VStack(alignment: .leading, spacing: 4) {
             Text(s.battery.before + s.battery.amount + s.battery.unit)
                 .font(VoltLiveStyle.saira(30, "Saira-Bold", relativeTo: .title))
                 .foregroundStyle(fresh ? VoltWidgetPalette.text(dark) : VoltWidgetPalette.muted(dark))
                 .lineLimit(1).fixedSize()
-            VoltChargeBar(level: s.battery.percent, limit: nil, fresh: fresh, dark: dark).frame(height: 8)
+            if bar { VoltChargeBar(level: s.battery.percent, limit: nil, fresh: fresh, dark: dark).frame(height: 8) }
             VoltRungs(rungs: s.battery.line, font: VoltLiveStyle.saira(13, "Saira-Medium", relativeTo: .footnote))
                 .foregroundStyle(VoltWidgetPalette.muted(dark))
         }
