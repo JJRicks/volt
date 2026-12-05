@@ -39,6 +39,8 @@
 //   -voltRender phone-sensors-on | phone-sensors-off | phone-sensors-refused | phone-sensors-recording
 //                                                               Ride › Recording settings' Phone sensors (RidesArea; a
 //                                                               stand-in for the phone's sensors, no real location)
+//   -voltRender auto-save-off | auto-save-choose | auto-save-saving | auto-save-folder | auto-save-save
+//                                                               Recording settings' Ride auto-save in each row state
 //   -voltRender service | service-off | maintenance | maintenance-off | maintenance-detail | maintenance-done |
 //               maintenance-add | maintenance-add-manual        Service and Maintenance with made-up reminders
 //   -voltRender maintenance-manual                            Maintenance on with no reminders: the manual's intervals
