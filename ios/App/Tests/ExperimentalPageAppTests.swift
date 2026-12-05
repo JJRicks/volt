@@ -106,7 +106,7 @@ final class ExperimentalPageAppTests: XCTestCase {
             XCTAssertTrue(rows.contains { $0.key == key && $0.kind == .experimental }, key)
         }
         XCTAssertFalse(rows.contains { $0.key == "maximum_speed" && $0.kind == .experimental })
-        let page = ExperimentalPage.page(experimentalInputs(c, units: "mi"))
+        let page = ExperimentalPage.page(experimentalInputs(c, model: model, units: "mi"))
         XCTAssertTrue(page.tryRows.contains { $0.key == "drive_speed_limit" })
         XCTAssertFalse(page.tryRows.contains { $0.key == "maximum_speed" })
         c.close()

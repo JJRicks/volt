@@ -43,23 +43,29 @@ final class ExperimentalArea: VoltArea {
             ExperimentalArea.unfinishedRenderTry(model, saved)
             router.path = s == "review-banner" ? [.controls] : [.service, .compatibilityReview]
         }
-        r.scene(["verify-offline", "verify-offline-unfinished"], savedScooters: true) { s, model, router in
+        r.scene(["verify-offline", "verify-offline-unfinished", "verify-offline-sheet"], savedScooters: true) { s, model, router in
             // Experimental controls disconnected with a saved UT5 MAX (no scooter involved, nothing connects): the page is
-            // that model's (#908 r1 F03), and "verify-offline-unfinished" has its kick-start try cut short (F05).
+            // that model's (#908 r1 F03); "verify-offline-unfinished" has its prompt sound try (the first row) cut short
+            // (F05), and "verify-offline-sheet" opens that try's sheet, which opens with no connection (F01).
             model.autoConnect = false
-            if s == "verify-offline-unfinished", let saved = model.activeScooter { ExperimentalArea.unfinishedRenderTry(model, saved) }
+            if s != "verify-offline", let saved = model.activeScooter {
+                ExperimentalArea.unfinishedRenderTry(model, saved, feature: "prompt_tone", baseline: 1, target: 0)
+            }
+            if s == "verify-offline-sheet" { MainActor.assumeIsolated { SearchLanding.shared.askInspect("prompt_tone") } }
             router.path = [.service, .experimental]
         }
         #endif
     }
 
     #if DEBUG
-    /// A synthetic unfinished try for the renders: kick-start 3 → 1 km/h cut short, in the render's own temporary journal.
-    private static func unfinishedRenderTry(_ model: AppModel, _ saved: SavedScooter) {
+    /// A synthetic unfinished try for the renders (by default kick-start 3 → 1 km/h) cut short, in the render's own
+    /// temporary journal.
+    private static func unfinishedRenderTry(_ model: AppModel, _ saved: SavedScooter, feature: String = "start_speed",
+                                            baseline: Int32 = 3, target: Int32 = 1) {
         var e = TestJournal.Entry()
-        e.testId = "0123456789abcdef"; e.profileId = saved.id.uuidString; e.feature = "start_speed"; e.kind = TestJournal.experimental
-        e.variantId = "start_speed.render"; e.pidPrefix = "2538"; e.pidSource = "advertised"; e.phase = GuidedTest.Phase.outstanding.rawValue
-        e.baseline = 3; e.target = 1; e.outcomes = [GuidedTest.Outcome.interrupted.token(0)]; e.elapsedMs = [800]
+        e.testId = "0123456789abcdef"; e.profileId = saved.id.uuidString; e.feature = feature; e.kind = TestJournal.experimental
+        e.variantId = feature + ".render"; e.pidPrefix = "2538"; e.pidSource = "advertised"; e.phase = GuidedTest.Phase.outstanding.rawValue
+        e.baseline = baseline; e.target = target; e.outcomes = [GuidedTest.Outcome.interrupted.token(0)]; e.elapsedMs = [800]
         e.createdWall = Int64(Date().timeIntervalSince1970 * 1000) - 60_000; e.updatedWall = e.createdWall
         try? model.testJournal.commit(e)
     }

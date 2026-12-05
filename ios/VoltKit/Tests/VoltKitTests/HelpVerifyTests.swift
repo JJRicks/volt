@@ -111,7 +111,8 @@ final class HelpVerifyTests: XCTestCase {
             let rig = open(e, simulated: false)
             for key in ExperimentalPage.page(rig.inputs()).verifyRows.map(\.key) {
                 let d = rig.session.tryDecision(key)
-                guard d.available, let current = d.current, let target = d.values.first(where: { $0 != current }) else { continue }
+                // A current value the rule doesn't offer now can't be set back, so the try would end before writing.
+                guard d.available, let current = d.current, d.allows(current), let target = d.values.first(where: { $0 != current }) else { continue }
                 let before = rig.changes.count
                 XCTAssertTrue(rig.session.startTry(key, to: target, wallMs: 1_000_000), "\(e.label) \(key)")
                 rig.run(2)
@@ -154,7 +155,7 @@ final class HelpVerifyTests: XCTestCase {
             let rig = open(e, simulated: false)
             for key in ExperimentalPage.page(rig.inputs()).verifyRows.map(\.key) {
                 let d = rig.session.tryDecision(key)
-                guard d.available, let current = d.current, let target = d.values.first(where: { $0 != current }) else { continue }
+                guard d.available, let current = d.current, d.allows(current), let target = d.values.first(where: { $0 != current }) else { continue }
                 XCTAssertTrue(rig.session.startTry(key, to: target, wallMs: 1_234_567_890_123), "\(e.label) \(key)")
                 rig.run(2)
                 rig.session.testEffect(true)
@@ -202,7 +203,7 @@ final class HelpVerifyTests: XCTestCase {
             let rig = open(e, simulated: false)
             for key in ExperimentalPage.page(rig.inputs()).verifyRows.map(\.key) {
                 let d = rig.session.tryDecision(key)
-                guard d.available, let current = d.current, let target = d.values.first(where: { $0 != current }) else { continue }
+                guard d.available, let current = d.current, d.allows(current), let target = d.values.first(where: { $0 != current }) else { continue }
                 XCTAssertTrue(rig.session.startTry(key, to: target, wallMs: 1_000_000))
                 rig.run(2)
                 rig.session.testEffect(nil)
