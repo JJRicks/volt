@@ -32,7 +32,11 @@ final class RideSummaryStoreTests: XCTestCase {
         XCTAssertEqual(key.modified, (ride["modified"] as! NSNumber).int64Value, "the iPhone keeps the modified time to the millisecond")
         if let index, entry {
             try FileManager.default.createDirectory(at: index, withIntermediateDirectories: true)
-            try Data(base64Encoded: ride["entry"] as! String)!.write(to: index.appendingPathComponent(id + ".sum"))
+            let url = index.appendingPathComponent(id + ".sum")
+            try Data(base64Encoded: ride["entry"] as! String)!.write(to: url)
+            // Java's bytes, under the iPhone's own analysis version (IPHONE_ANALYSIS_REVISION folded in): the layout is
+            // the same; only the version the iPhone accepts differs.
+            try patchInt(url, at: 8, RideSummaryStore.writtenVersion)
         }
         return journal
     }
@@ -190,7 +194,7 @@ final class RideSummaryStoreTests: XCTestCase {
         let handle = try FileHandle(forWritingTo: longer)
         try handle.seekToEnd(); try handle.write(contentsOf: Data("1,RENAME,x,0,0,,,,,,,,,,Grown\n".utf8)); try handle.close()
         XCTAssertTrue(RideFileTime.setModified(longer, stamp1))
-        try patchInt(index.appendingPathComponent(recorded[2] + ".sum"), at: 8, RideSummaryStore.ANALYSIS_VERSION + 1)
+        try patchInt(index.appendingPathComponent(recorded[2] + ".sum"), at: 8, RideSummaryStore.writtenVersion + 1)
         let cold = try RideLibrary(directory: ridesDir, heldDirectory: try folder("held"), summaryDirectory: index)
         XCTAssertEqual(try cold.list().count, 4)
         XCTAssertEqual(cold.replays, 3, "a changed modified time, a changed length and another version each replay once")
@@ -199,6 +203,26 @@ final class RideSummaryStoreTests: XCTestCase {
         let again = try RideLibrary(directory: ridesDir, heldDirectory: try folder("held"), summaryDirectory: index)
         XCTAssertEqual(try again.list().count, 4)
         XCTAssertEqual(again.replays, 0, "the misses were saved again")
+    }
+
+    /// #895 r1: an entry written at Android's bare version (the iPhone's old combined value, before its own revision)
+    /// misses and is rebuilt from the journal once; ANALYSIS_VERSION itself stays Android's.
+    func testAnEntryFromBeforeTheIphoneRevisionIsRebuilt() throws {
+        XCTAssertEqual(RideSummaryStore.writtenVersion, RideSummaryStore.ANALYSIS_VERSION * 100 + RideSummaryStore.IPHONE_ANALYSIS_REVISION)
+        XCTAssertGreaterThan(RideSummaryStore.IPHONE_ANALYSIS_REVISION, 0)
+        let ridesDir = try folder("rides"), index = try folder("index")
+        let recorded = try record(ridesDir, index: index, count: 2, samples: 60)
+        try patchInt(index.appendingPathComponent(recorded[0] + ".sum"), at: 8, RideSummaryStore.ANALYSIS_VERSION)
+        let cold = try RideLibrary(directory: ridesDir, heldDirectory: try folder("held"), summaryDirectory: index)
+        XCTAssertEqual(try cold.list().count, 2)
+        XCTAssertEqual(cold.replays, 1, "the old-version entry replays; the current one is served")
+        cold.flushIndex()
+        var r = JavaDataInput([UInt8](try Data(contentsOf: index.appendingPathComponent(recorded[0] + ".sum"))))
+        _ = try r.int(); _ = try r.int()
+        XCTAssertEqual(try r.int(), RideSummaryStore.writtenVersion, "saved again at the iPhone's version")
+        let again = try RideLibrary(directory: ridesDir, heldDirectory: try folder("held"), summaryDirectory: index)
+        XCTAssertEqual(try again.list().count, 2)
+        XCTAssertEqual(again.replays, 0)
     }
 
     func testDamagedEntriesMissAndAreRebuilt() throws {

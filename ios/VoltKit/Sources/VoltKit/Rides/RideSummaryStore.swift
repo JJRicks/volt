@@ -25,6 +25,15 @@ import Glibc
 public final class RideSummaryStore: @unchecked Sendable {
     /// Android's RideSummaryStore.ANALYSIS_VERSION: bump with it, on any change to summary or preview maths.
     public static let ANALYSIS_VERSION: Int32 = 3
+    /// The iPhone's own summary maths on top of Android's (#867 / #895: an impossible START replays as unset, and the
+    /// previous wall time comes from the first row that has one). Bump this, never ANALYSIS_VERSION, for maths only the
+    /// iPhone has: the cache is this phone's own (no-backup, never read by Android), and ANALYSIS_VERSION stays Android's
+    /// for the parity check. Back to 0 when Android's version moves past these changes.
+    public static let IPHONE_ANALYSIS_REVISION: Int32 = 1
+    /// The analysis version the iPhone writes and accepts in an entry's header: Android's, with the iPhone's revision
+    /// folded in (ANALYSIS_VERSION × 100 + IPHONE_ANALYSIS_REVISION), so an entry made with older iPhone maths misses and is
+    /// rebuilt from its journal.
+    public static var writtenVersion: Int32 { ANALYSIS_VERSION &* 100 &+ IPHONE_ANALYSIS_REVISION }
     /// The file layout; bump with Android's when it changes.
     public static let FORMAT: Int32 = 1
     static let MAGIC: Int32 = 0x5652_5331 // "VRS1"
@@ -42,7 +51,7 @@ public final class RideSummaryStore: @unchecked Sendable {
     var entriesWritten: Int { lock.lock(); defer { lock.unlock() }; return written }
 
     public init(directory: URL, previewPoints: Int = RideStore.maxTrendPoints) {
-        self.directory = directory; self.previewPoints = Int32(truncatingIfNeeded: previewPoints); self.analysisVersion = Self.ANALYSIS_VERSION
+        self.directory = directory; self.previewPoints = Int32(truncatingIfNeeded: previewPoints); self.analysisVersion = Self.writtenVersion
     }
     /// Tests pass another analysis version to show that a bump misses every older entry.
     init(directory: URL, previewPoints: Int, analysisVersion: Int32) {
