@@ -35,7 +35,8 @@ final class AppModel: ObservableObject {
     let connectJournal = ConnectionReport.Journal()
     /// BleController's events and commandResults for the app's life (Data › Diagnostics, About › Connection activity):
     /// every connection this model makes writes here, so a fresh connect keeps them. AppSession.restart hands it to the
-    /// next model (Android's process lives on through Back up & restore's page; only Close Volt ends it).
+    /// next model: an iPhone difference, since Android ends its process on every way out of Back up & restore
+    /// (closeProcess), events and results with it, while the iPhone keeps its process (IOS-ANDROID-DIFFERENCES).
     var activity = ConnectionActivityRecord()
     private var simulationNoted = false
 
@@ -554,8 +555,9 @@ final class AppModel: ObservableObject {
         c.onOdometer = { [weak maintenance] km, bits in maintenance?.observe(scope, km: km, bits: bits) }
         wireDiagnostics(c, nil)
         use(c)
-        c.start()
+        // "Simulation on" before the simulation's own lines ("Connecting"), as setSimulation's notice comes first.
         noteSimulation(true)
+        c.start()
         // The queued auto start reads the link as last published: publish the simulation now.
         rides.linkChanged()
         return c
