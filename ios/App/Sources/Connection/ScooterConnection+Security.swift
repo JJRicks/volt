@@ -192,6 +192,7 @@ extension ScooterConnection {
                                                      completion: nil) else { return }
         recheck = next
         recheckToken += 1
+        noteEvent("Proximity change sent before the link dropped; confirming after reconnect")
         let token = recheckToken
         scheduler.after(ProximityFollowUp.RECHECK_WINDOW_MS + 250) { [weak self] in
             guard let self, self.recheck === next, self.recheckToken == token else { return }
@@ -240,6 +241,12 @@ extension ScooterConnection {
         guard let r = recheck else { return }
         recheck = nil
         recheckToken += 1
+        // endRecheck: the verdict's words on this scooter's row (Connection activity's results).
+        // Only while the results are still this scooter's (BleController: r.profileId.equals(resultsProfileId)).
+        if let result = r.result(v, read: read), r.profileId == activity.resultsProfile {
+            panel.recordResult(ProximityFollowUp.KEY, CommandEvidence.recheckToken(result))
+        }
+        noteEvent("Proximity change after reconnect: " + v.rawValue.lowercased().replacingOccurrences(of: "_", with: " "))
         switch r.notice(v) {
         case .confirmed(let on)?: securityMessage = TextCatalog.string(on ? "ios_security_proximity_confirmed_on" : "ios_security_proximity_confirmed_off")
         case .notConfirmed?: securityMessage = TextCatalog.string("ios_security_proximity_not_confirmed")

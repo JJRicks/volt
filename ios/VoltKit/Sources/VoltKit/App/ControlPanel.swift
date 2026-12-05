@@ -221,6 +221,9 @@ public final class ControlPanel {
     /// The wall clock (tests set it).
     public var wallNow: () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
     private var looks: [String: PendingControl] = [:]
+    /// BleController.commandResults and events (CommandEvidence): the app's one record (AppModel gives each connection's
+    /// panel the same one), so a fresh connect keeps them; a panel on its own (tests) has its own.
+    public var activity = ConnectionActivityRecord()
 
     public init() {}
 
@@ -283,8 +286,18 @@ public final class ControlPanel {
         return ModelRegistry.caution(session.decision(feature), value)
     }
 
+    /// About › Connection activity's results (BleController.commandResults), oldest first.
+    public var commandResults: [(key: String, token: String)] { activity.results }
+
+    /// BleController.result: a control's latest token (a re-put keeps the control's place).
+    public func recordResult(_ key: String, _ token: String) { activity.result(key, token) }
+
     /// The session's delegate passes every finished change here.
     public func finished(_ outcome: ChangeOutcome, session from: Session) {
+        if let entry = CommandEvidence.token(outcome, timedOut: from.state == .failed(.changeNotConfirmed),
+                                             simulated: from.simulated) {
+            recordResult(entry.key, entry.token)
+        }
         let result: Result
         let feature: String
         switch outcome {

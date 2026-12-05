@@ -223,7 +223,7 @@ final class RideController: ObservableObject {
     // MARK: Start and Stop (RideRecordingControl)
 
     /// What a start or stop did (RideRecordingControl's outcomes).
-    enum Outcome: Equatable { case started, notStarted, alreadyRecording, simulating, noStorage, notConnected, stopped, notStopped, notRecording }
+    enum Outcome: Equatable { case started, notStarted, alreadyRecording, simulating, finishing, noStorage, notConnected, stopped, notStopped, notRecording }
 
     /// Start: the checks in Android's order (already recording, simulating, storage, the connection), then the ride,
     /// named as it starts. A refusal says why in Android's words (recordingMessage), except "already recording".
@@ -236,6 +236,8 @@ final class RideController: ObservableObject {
         let outcome: Outcome
         if recording { outcome = .alreadyRecording }
         else if f.simulating { outcome = .simulating }
+        // startRide's next refusal: the last ride's phone files are still being written ("Finishing the previous ride").
+        else if phone?.isSaving == true { outcome = .finishing }
         else if !storageReady { outcome = .noStorage }
         else if !f.ready || f.profile == nil { outcome = .notConnected }
         else { outcome = begin(f, byHand: true) ? .started : .notStarted }
@@ -300,6 +302,7 @@ final class RideController: ObservableObject {
     static func words(_ outcome: Outcome) -> String? {
         switch outcome {
         case .simulating: return L.rideExitSimulation
+        case .finishing: return L.rideFinishing
         case .noStorage: return L.rideStorageUnavailableToast
         case .notConnected: return L.rideConnectFirst
         case .notStopped: return L.rideCouldNotStop
@@ -476,7 +479,8 @@ final class RideController: ObservableObject {
                                               transport: f.transport, riderDisconnects: f.riderDisconnects, ownPause: f.ownPause,
                                               speedRaw: f.speedRaw, speedSampleMs: f.speedMs, profile: f.profile, liveCharging: f.liveCharging,
                                               movingFast: f.movingFast, enabled: enabled, canStart: f.ready && f.profile != nil && !releaseWaiting(),
-                                              chargeRecording: f.chargeRecording, simulating: f.simulating)
+                                              chargeRecording: f.chargeRecording, simulating: f.simulating,
+                                              phoneSaving: phone?.isSaving ?? false)
         let label = defaultName(f)
         let zone = timeZone().identifier
         let wall = wallClock()

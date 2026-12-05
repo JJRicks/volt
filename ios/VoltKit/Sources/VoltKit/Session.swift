@@ -16,6 +16,14 @@ public protocol ScooterLink: AnyObject {
     func write(_ frame: OutboundFrame)
     /// Ends the link. The session sends nothing after this.
     func close()
+    /// The rules a simulated scooter with a chosen model answers by (Developer options › Simulated model: Android's
+    /// BleController.descriptor while simulating, DeviceDescriptor.simulated), or nil: a real scooter, or the UT5 MAX
+    /// simulator as it always was, is judged by what it reports.
+    var simulatedRules: DeviceDescriptor? { get }
+}
+
+extension ScooterLink {
+    public var simulatedRules: DeviceDescriptor? { nil }
 }
 
 /// Time and deferred work for a session, and work to run on the session's queue.
@@ -297,11 +305,20 @@ public final class Session {
     private var wakePollFrames: [OutboundFrame] = [], wakeInPoll = false, wakeQuietEndMs: Int64 = -1
     #endif
 
+    /// This session talks to Volt's simulated scooter (BleController.simulating): its power is never judged in the event
+    /// log, and its changes leave no result but a never-confirmed one (CommandEvidence).
+    public var simulated = false
+    private var invalidFrameNoted = false, checksumNoted = false
+    /// BleController.offLogged: the switched-off verdict is in the event log (observePower).
+    private var offLogged = false
+
     public func linkReceived(_ bytes: [UInt8]) {
         guard !state.isTerminal else { return }
         let invalid = decoder.invalidFrames
         let frames = decoder.feed(bytes)
-        if decoder.invalidFrames > invalid { event("Ignored a scooter reply that failed its checks") }
+        // BleController.handleBytes: each note once per link (invalidFrameNoted, checksumNoted).
+        if decoder.invalidFrames > invalid && !invalidFrameNoted { invalidFrameNoted = true; event("Ignored a scooter reply that failed its checks") }
+        if !checksumNoted && decoder.checksum == .afterHeader { checksumNoted = true; event("Scooter replies use the header-free checksum") }
         for frame in frames {
             guard !state.isTerminal else { return }
             #if DEBUG
@@ -485,6 +502,7 @@ public final class Session {
     public var powerJudged: Bool { ScooterPowerState.armed(ModelRegistry.ut5Max(descriptor), pushesSeen) }
 
     public var descriptor: DeviceDescriptor {
+        if let rules = link.simulatedRules { return rules }
         let meter = telemetry.metric("meter_version")
         let inputs = DescriptorInputs(serial: serial, advertisedPid: identity.advertisedPid, transport: identity.transport, role: role.rawValue,
                                       meter: meter?.value, controller: telemetry.metric("controller_version")?.value,
@@ -690,11 +708,14 @@ public final class Session {
         }
         // Motion while a held change is still unsent closes it for good: stopping again before it goes out never reopens it.
         if f.cmd == 0x91 || f.cmd == 0x92 { lookAtHeldChange() }
-        if f.error == 0 && ScooterPowerState.pushes.contains(f.cmd) { lastPushNowMs = now }
-        if f.error == 0 && power.frame(f.cmd, scheduler.awakeMs) && !pushesSeen {
+        let pushed = f.error == 0 && power.frame(f.cmd, scheduler.awakeMs)
+        if pushed && !pushesSeen {
             pushesSeen = true
             event("Scooter pushes its own reports: judged for being switched off from now on")
         }
+        // BleController.pushed() (only for a push power.frame took): the verdict is looked at once power.frame has the
+        // push, so a switch-on is logged by this push, not the next.
+        if pushed { lastPushNowMs = now; observePower(pushedNow: true) }
         guard var pending = mutation else { return }
         // Release this scooter's reply ends it here (BleController.releaseReply).
         if pending.frame.request.kind == .release && pending.sent && f.cmd == pending.frame.cmd { releaseReply(f.error); return }
@@ -769,6 +790,17 @@ public final class Session {
         finishChange(outcome)
     }
 
+    /// BleController.observePower: the switched-off verdict logged once, and a switch-on only when it ends that (a push
+    /// ends it whatever the verdict). The simulator is never judged (pollTick returns while simulating).
+    private func observePower(pushedNow: Bool = false) {
+        guard !simulated else { return }
+        let logged = ScooterPowerState.logged(offLogged, powerVerdict(), pushedNow: pushedNow)
+        if logged == .none { return }
+        offLogged = logged == .switchedOff
+        if logged == .switchedOff { event("Scooter seems switched off: it answers, but no live data for 10 s") }
+        else if logged == .switchedOn { event("Scooter switched on: live data again") }
+    }
+
     private func powerVerdict() -> ScooterPowerState.Result {
         let now = scheduler.nowMs, awake = scheduler.awakeMs
         func age(_ key: String) -> Int64 { telemetry.metric(key).map { $0.updatedMs < 0 ? -1 : now - $0.updatedMs } ?? -1 }
@@ -839,6 +871,7 @@ public final class Session {
         if now - frameFrom > Session.silenceLimitMs || (statusFrom > 0 && now - statusFrom > Session.silenceLimitMs) {
             fail(.signalLost); return
         }
+        observePower()
         let policy = currentPolicy()
         policy.tick(nowMs: now)
         send(.read(.vehicle))

@@ -20,6 +20,22 @@ final class ControlsTests: XCTestCase {
         c.controls.sections.flatMap(\.rows).first { $0.key == key }
     }
 
+    /// About › Connection activity on the simulator: as Android's, a change it applies leaves no result (slowSimulated
+    /// records only a change that never confirms), so the dialog says "No changes yet"; the event log has its lines, and
+    /// the dialog shows at most the last 35.
+    func testConnectionActivityOnTheSimulator() {
+        let (c, clock) = simulation()
+        guard case .sent = c.lock(false) else { return XCTFail("unlock refused") }
+        clock.advance(1_500)
+        XCTAssertEqual(c.controls.lock.state, .unlocked)
+        XCTAssertTrue(c.panel.commandResults.isEmpty, "the simulator records no result for a change it applies")
+        XCTAssertEqual(CommandEvidence.lines(c.panel.commandResults), [])
+        XCTAssertFalse(c.events.lines.isEmpty)
+        XCTAssertLessThanOrEqual(CommandEvidence.activity(c.events.lines).count, 35)
+        XCTAssertEqual(TextCatalog.string("more_lab_no_changes"), "No changes yet")
+        XCTAssertEqual(TextCatalog.string("more_about_activity"), "Connection activity")
+    }
+
     func testLockBarUnlocksAndLocksWithConfirmation() {
         let (c, clock) = simulation()
         XCTAssertEqual(c.controls.lock.state, .locked)

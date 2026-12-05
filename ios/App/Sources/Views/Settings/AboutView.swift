@@ -3,8 +3,9 @@
 // scooter. Every row is MoreScreen.row: 58 dp, its 34 dp icon tile. Android's permission rows open Android's own pages;
 // the iPhone's open Volt's page in the iPhone's Settings (Notifications its notification page). The iPhone names its
 // Bluetooth permission "Bluetooth" where Android says "Nearby devices", as each system's Settings does.
-// Your data's Online map opens Map settings (Apple's map on the iPhone). Not here yet (work/ios-port/parity-p7-STATE.md):
-// Connection activity (the iPhone keeps no command result log yet).
+// Your data's Online map opens Map settings (Apple's map on the iPhone). Connection activity opens MoreScreen.commandEvidence's
+// dialog: the controls' latest results and the connection's last 35 event lines. Android greys it (needsService) until its
+// Bluetooth service is bound; the iPhone has no such service to wait for, so it is always ready, as Connect beside it.
 
 import CoreBluetooth
 import CoreLocation
@@ -15,6 +16,7 @@ import VoltKit
 
 struct AboutView: View {
     @State private var licenses = false
+    @State private var activity = false
     /// A Connect tap while Bluetooth hadn't answered yet: its words come with the first answer (#754 review).
     @State private var awaitingBluetooth = false
     @StateObject private var permissions = AboutPermissions()
@@ -68,6 +70,9 @@ struct AboutView: View {
                 MapSettingsRow(title: L.aboutOnlineMap, defaults: model.settings, style: .more, icon: "map", identifier: "about-online-map")
             }
             SettingsGroup {
+                SettingsActionRow(title: TextCatalog.string("more_about_activity"), style: .more, icon: "stats",
+                                  identifier: "about-activity") { activity = true }
+                SettingsDivider()
                 SettingsActionRow(title: L.aboutLicenses, style: .more, icon: "copy", identifier: "about-licenses") { licenses = true }
                 SettingsDivider()
                 // Connect selected scooter needs Bluetooth (MoreScreen.needsService): without it, drawn as off and a tap
@@ -82,6 +87,9 @@ struct AboutView: View {
         }
         .navigationTitle("")
         .sheet(isPresented: $licenses) { LicensesSheet() }
+        .sheet(isPresented: $activity) {
+            ConnectionActivitySheet(results: model.activity.results, events: model.activity.events.lines)
+        }
         .onAppear { permissions.refresh() }
         .onReceive(model.bluetooth.$availability) { availability in
             permissions.refresh()
@@ -221,6 +229,58 @@ struct LicensesSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L.close) { dismiss() } } }
             .navigationDestination(isPresented: $notices) { FullNoticesView() }
+        }
+    }
+}
+
+/// MoreScreen.commandEvidence: "Command evidence" and its "PIN and auth bytes hidden" line, each control's latest result
+/// (or "No changes yet"), then "Connection activity" over the last 35 event lines (or "No connection activity yet."),
+/// selectable, and Close. The lines are the event log's own English, as Android's are.
+struct ConnectionActivitySheet: View {
+    let results: [(key: String, token: String)]
+    let events: [String]
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(TextCatalog.string("more_lab_evidence_hidden"))
+                        .font(VoltType.caption.font)
+                        .foregroundStyle(VoltPalette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    let lines = CommandEvidence.lines(results)
+                    ForEach(Array((lines.isEmpty ? [TextCatalog.string("more_lab_no_changes")] : lines).enumerated()), id: \.offset) { _, line in
+                        // MoreScreen.note: a caption with 7 dp above and below.
+                        Text(line)
+                            .font(VoltType.caption.font)
+                            .foregroundStyle(VoltPalette.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.vertical, 7)
+                            .accessibilityIdentifier("activity-result")
+                    }
+                    Text(TextCatalog.string("more_lab_activity"))
+                        .font(VoltType.activityHeading.font)
+                        .foregroundStyle(VoltPalette.text)
+                        .padding(.top, 14)
+                        .padding(.bottom, 4)
+                        .accessibilityAddTraits(.isHeader)
+                    let shown = CommandEvidence.activity(events)
+                    Text(shown.isEmpty ? TextCatalog.string("more_lab_no_activity") : shown.joined(separator: "\n") + "\n")
+                        .font(VoltType.caption.font)
+                        .foregroundStyle(VoltPalette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                        .accessibilityIdentifier("activity-lines")
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, VoltMetrics.pageSide)
+                .padding(.vertical, 12)
+            }
+            .background(VoltPalette.background.ignoresSafeArea())
+            .navigationTitle(TextCatalog.string("more_lab_evidence"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L.close) { dismiss() } } }
         }
     }
 }

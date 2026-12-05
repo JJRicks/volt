@@ -155,12 +155,13 @@ struct BatteryCellView: View {
             .accessibilityLabel(BatteryCellLook.spoken(percent, detail: spokenDetail, charging: charging, live: live))
     }
 
-    private var spokenDetail: String { BatteryCellView.spokenDetail(detail, live: detailLive) }
+    private var spokenDetail: String { BatteryCellView.spokenDetail(detail, live: detailLive, levelLive: live) }
 
-    /// The range as said: its fullest rung, with the last-known qualifier when the range itself is old (F09).
-    static func spokenDetail(_ detail: [String], live: Bool) -> String {
+    /// The range as said: its fullest rung, with the last-known qualifier when the range is old beside a live level (F09).
+    /// With the level old too, the sentence already says last seen once (#850 r1).
+    static func spokenDetail(_ detail: [String], live: Bool, levelLive: Bool) -> String {
         guard let full = detail.first else { return "" }
-        return live ? full : full + ", " + L.lastKnown
+        return live || !levelLive ? full : full + ", " + L.lastKnown
     }
 
     private func color(_ hex: UInt32) -> Color { Color(UIColor(hex: hex)) }
@@ -234,9 +235,10 @@ struct BatteryCellView: View {
             // The range's rungs, the first that fits; Charging is one rung.
             let rungs: [String] = charging ? [line] : detail
             let rung: String = rungs.first { measure($0) <= available } ?? (rungs.last ?? line)
-            // A last-known range beside a live level is fainter (#838 r1 F09).
-            let faint = !charging && !detailLive && live
-            let lineInk: Color = faint ? (fits ? ink.opacity(0.72) : color(BatteryCellLook.Colors.of(dark: scheme == .dark).muted)) : ink
+            // A last-known range beside a live level is fainter above the fill (#838 r1 F09). Inside the fill it keeps the
+            // full ink: faded there it fell to about 3:1 at 12 pt (#850 r1); its spoken form still says last known.
+            let faint = !charging && !detailLive && live && !fits
+            let lineInk: Color = faint ? color(BatteryCellLook.Colors.of(dark: scheme == .dark).muted) : ink
             let shown = context.resolve(Text(BatteryCellLook.ellipsized(rung, width: available, measure: measure))
                 .font(.custom(medium, fixedSize: lineSize)).foregroundStyle(lineInk))
             context.draw(shown, at: CGPoint(x: rtl ? w - pad : pad, y: baseline + gap + lineHeight * 0.9),
@@ -255,6 +257,8 @@ struct BatteryReadingStrip: View {
         let live: Bool
         let spoken: String
         var tint: BatteryWidget.Tint? = nil
+        /// The reading's name, the cell's long-press tooltip (IconReadingStrip.addReading's setTooltipText).
+        var name = ""
     }
     let cells: [Cell]
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -293,6 +297,7 @@ struct BatteryReadingStrip: View {
         .frame(maxWidth: .infinity, alignment: inline ? .leading : .center)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(cell.spoken)
+        .widgetTooltip(cell.name)
     }
 
     private func valueText(_ cell: Cell, inline: Bool) -> some View {
