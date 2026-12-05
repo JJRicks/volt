@@ -34,11 +34,45 @@ enum RidingMetrics {
     static let labelSize: CGFloat = 15
 }
 
+/// The window riding mode fills, and the shape rules RidingScreen takes from it (Configuration.screenWidthDp and
+/// screenHeightDp): side by side when the window is wider than tall, unless large text has a tall window, and "short"
+/// below RidingFocus.SHORT_HEIGHT_DP. The shape, never the size class: the iPhone Duo's open inner display is regular
+/// both ways, landscape or upright, and only its shape says which.
+enum RidingWindow {
+    /// Riding mode's large text (RidingFocus.largeText): Volt's Text size times the iPhone's text size, 1.3 or more, as
+    /// Android's ui.textScale × fontScale (#947 F03). The iPhone's alone was the rule before (.xxxLarge and up).
+    static func largeText(_ typeSize: DynamicTypeSize) -> Bool { RidingFocus.largeText(VoltPageColumn.textScale(typeSize)) }
+
+    static func side(_ window: CGSize, typeSize: DynamicTypeSize) -> Bool {
+        RidingFocus.sideBySide(widthDp: Int(window.width), heightDp: Int(window.height), largeText: largeText(typeSize))
+    }
+
+    /// A window this short sideways puts the speed's unit beside it and makes Trace's cards inline (side && short).
+    static func short(_ window: CGSize) -> Bool { Int(window.height) < RidingFocus.SHORT_HEIGHT_DP }
+
+    /// The whole window from a reader inside its safe area: the size plus the insets around it.
+    static func size(_ g: GeometryProxy) -> CGSize {
+        let i = g.safeAreaInsets
+        let width: CGFloat = g.size.width + i.leading + i.trailing
+        let height: CGFloat = g.size.height + i.top + i.bottom
+        return CGSize(width: width, height: height)
+    }
+}
+
+/// Reads the window riding mode fills and lays its content out for it. The reader takes what it's offered whatever its
+/// content measures, so a window that narrows or turns (a fold, a live rotation) is read again at once, never held at
+/// the old size by the content it sized (the width loop P6 fixed).
+struct RidingWindowReader<Content: View>: View {
+    @ViewBuilder let content: (CGSize) -> Content
+    var body: some View {
+        GeometryReader { g in content(RidingWindow.size(g)) }
+    }
+}
+
 struct RidingView: View {
     @ObservedObject var model: RidingModel
     let leave: () -> Void
     @State private var editorOpen = false
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var barWidth: CGFloat = 0
@@ -53,9 +87,26 @@ struct RidingView: View {
     }
 
     private var s: RidingSnapshot { model.snapshot }
-    private var side: Bool { verticalSizeClass == .compact }
 
     var body: some View {
+        RidingWindowReader { window in
+            screen(side: RidingWindow.side(window, typeSize: typeSize), short: RidingWindow.short(window))
+        }
+        .nightVision(amount: s.nightAmount)
+        // Riding mode is built dark whenever night vision shows, even in a Light app (RidingNight.palette).
+        .environment(\.colorScheme, s.night ? .dark : colorScheme)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(TextCatalog.string("riding_screen_description"))
+        .sheet(isPresented: $editorOpen, onDismiss: { model.pickerDismissed() }) {
+            RidingEditorSheet(model: model)
+        }
+        .onChange(of: model.picker.isOpen) { _, open in if !open { editorOpen = false } }
+        #if DEBUG
+        .onChange(of: model.editorRequested) { _, asked in if asked { editorOpen = true; model.editorRequested = false } }
+        #endif
+    }
+
+    private func screen(side: Bool, short: Bool) -> some View {
         ZStack {
             VoltPalette.background.ignoresSafeArea()
             VStack(spacing: 0) {
@@ -83,7 +134,7 @@ struct RidingView: View {
                         RidingPowerBar(watts: s.barWatts, direction: s.barDirection, drawW: s.scaleDrawW, regenW: s.scaleRegenW)
                             .frame(width: side ? 40 : 44)
                     }
-                    RidingFrameView(model: model, side: side)
+                    RidingFrameView(model: model, side: side, short: short)
                 }
                 if s.sliderShown { RidingBrightnessSlider(model: model) }
             }
@@ -92,18 +143,6 @@ struct RidingView: View {
             .padding(.bottom, 12)
             .offset(x: CGFloat(s.driftX), y: CGFloat(s.driftY))
         }
-        .nightVision(amount: s.nightAmount)
-        // Riding mode is built dark whenever night vision shows, even in a Light app (RidingNight.palette).
-        .environment(\.colorScheme, s.night ? .dark : colorScheme)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(TextCatalog.string("riding_screen_description"))
-        .sheet(isPresented: $editorOpen, onDismiss: { model.pickerDismissed() }) {
-            RidingEditorSheet(model: model)
-        }
-        .onChange(of: model.picker.isOpen) { _, open in if !open { editorOpen = false } }
-        #if DEBUG
-        .onChange(of: model.editorRequested) { _, asked in if asked { editorOpen = true; model.editorRequested = false } }
-        #endif
     }
 }
 

@@ -195,6 +195,25 @@ final class WidgetsHomeTests: XCTestCase {
         return (editor, scooter)
     }
 
+    /// #936 F03: an open Size or Position picker reads the card again from a new grid (the iPhone Duo folded under it),
+    /// so Apply never saves a size or place picked against the old one.
+    func testSizeAndPositionPickersReadANewGrid() throws {
+        let (editor, _) = try savedEditor()
+        editor.grid = DashboardEdits.GridContext(columns: 4, widthDp: 915, textScale: 1)
+        editor.displayed = editor.config.layout(4, nil, availableWidthDp: 915, gapDp: 10, textScale: 1)
+        let wide = try XCTUnwrap(editor.config.widgets.first { (editor.cell($0)?.w ?? 0) > 2 }, "a card wider than two columns")
+        XCTAssertGreaterThan(WidgetSizeSheet.values(editor, wide).w, 2)
+        editor.grid = DashboardEdits.GridContext(columns: 2, widthDp: 434, textScale: 1)
+        editor.displayed = editor.config.layout(2, nil, availableWidthDp: 434, gapDp: 10, textScale: 1)
+        let now = try XCTUnwrap(editor.cell(wide))
+        XCTAssertEqual(WidgetSizeSheet.values(editor, wide).w, now.w, "the new grid's width for the card")
+        XCTAssertLessThanOrEqual(WidgetSizeSheet.values(editor, wide).w, 2)
+        let place = WidgetPositionSheet.values(editor, wide)
+        XCTAssertEqual(place.column, now.x + 1)
+        XCTAssertEqual(place.row, now.y + 1)
+        XCTAssertLessThanOrEqual(place.column, 2)
+    }
+
     /// The pencil and Done: editing is kept under Android's dashboard_editing; each session's history starts empty.
     func testEditingIsKeptAndEachSessionStartsAFreshHistory() throws {
         let (editor, scooter) = try savedEditor()

@@ -7,11 +7,15 @@ import VoltKit
 @testable import Volt
 
 final class RenderScenesTests: XCTestCase {
-    static let added = ["data-readings-details", "widgets-edit-actions@quick", "widgets-capacity-details", "widgets-edit-layout-restore",
+    static let added = ["data-readings-details", "widgets-edit-actions@ride", "widgets-capacity-details", "widgets-edit-layout-restore",
                         "home-find-nearby-sheet", "data-backup-ask", "controls-caution@traction_control", "battery-test-intro",
                         "battery-test-running", "battery-measure-offer", "battery-missed-start", "ride-delete", "home-odometer-carry-undo",
                         "data-storage-clear", "charging-page-clear", "lab-clear", "maintenance-delete", "maintenance-snooze",
                         "maintenance-edit"]
+
+    // #938 F04: no model made here posts to, or withdraws from, the device's real notices.
+    override func setUp() { AppModel.makeNoticeCenter = { FakeNoticeCenter() } }
+    override func tearDown() { AppModel.makeNoticeCenter = { SystemNoticeCenter() } }
 
     func testEveryAddedSceneOpensOneScene() {
         // AreaRegistry.scene(named:) stops on a name two scenes take.
@@ -48,6 +52,67 @@ final class RenderScenesTests: XCTestCase {
         try Data("x".utf8).write(to: file)
         session.open(file)
         XCTAssertNil(session.flow, "a file opened in Volt opens nothing either")
+    }
+
+    /// #923 r2 F01: home-find-nearby-sheet's Connect answers from the render's simulated scooter, never a real Bluetooth
+    /// search: the confirmed demo sighting connects, owner-checked with the demo key.
+    @MainActor
+    func testTheFindRenderConnectsToItsSimulatedScooter() throws {
+        let settings = UserDefaults(suiteName: "volt-test-render-find")!
+        settings.removePersistentDomain(forName: "volt-test-render-find")
+        let clock = ManualScheduler()
+        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
+                             makeScheduler: { clock },
+                             ridesRoot: FileManager.default.temporaryDirectory.appendingPathComponent("volt-test-render-find"))
+        let scene = try XCTUnwrap(AreaRegistry.shared.scene(named: "home-find-nearby-sheet"))
+        scene.prepare("home-find-nearby-sheet", model, Router())
+        let saved = try XCTUnwrap(model.activeScooter)
+        let picked = try XCTUnwrap(model.bluetooth.sightings.first)
+        XCTAssertTrue(model.makeTransport?(saved.id, clock) is RenderSimulatedTransport, "never BluetoothTransport")
+        // #938 F01: a ride recorded in the render reads the phone's stand-in, never the real sensors.
+        XCTAssertTrue(model.phone.hardware is RenderPhoneHardware)
+        XCTAssertTrue(model.renderFindCard("home-find-nearby-sheet"), "the card before the scooter connects")
+        let c = try XCTUnwrap(model.connect(saved.id, fresh: true, findAt: picked.id))
+        XCTAssertFalse(c.transport is BluetoothTransport)
+        for _ in 0..<40 where c.phase != .ready { clock.advance(250); RunLoop.main.run(until: Date().addingTimeInterval(0.005)) }
+        XCTAssertEqual(c.phase, .ready, "connected to the render's scooter")
+        // #938 F03: once it is connected the card is gone, as the app's own card goes.
+        XCTAssertFalse(model.renderFindCard("home-find-nearby-sheet"), "no card once connected")
+        XCTAssertFalse(model.renderFindCard("home-find-nearby"))
+        XCTAssertFalse(model.renderFindCard("home"), "another scene never shows it")
+        c.close()
+    }
+
+    /// #923 r2 F05: widgets-edit-actions shows the actions menu only where the app's grip really opens it (the grip-only
+    /// bar): the Ride recorder at its smallest on a five-column grid at an iPhone's 361 pt. Shortcuts never gets that bar,
+    /// at any width, so its scene shows the position picker its grip opens instead.
+    @MainActor
+    func testTheActionsSceneShowsWhatTheGripReallyOpens() throws {
+        let settings = UserDefaults(suiteName: "volt-test-render-actions")!
+        settings.removePersistentDomain(forName: "volt-test-render-actions")
+        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
+                             ridesRoot: FileManager.default.temporaryDirectory.appendingPathComponent("volt-test-render-actions"))
+        let scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382")
+        model.store.put(scooter)
+        model.showIdle(scooter.id)
+        let editor = model.widgetsEditor(for: try XCTUnwrap(model.connection))
+        if !editor.editing { editor.toggleEditing() }
+        editor.grid = DashboardEdits.GridContext(columns: 5, widthDp: 361, textScale: 1)
+        editor.displayed = editor.config.layout(5, nil)
+        for type in ["ride", "quick"] where !editor.config.widgets.contains(where: { $0.type == type }) { editor.add(type) }
+        let ride = try XCTUnwrap(editor.config.widgets.first { $0.type == "ride" })
+        let quick = try XCTUnwrap(editor.config.widgets.first { $0.type == "quick" })
+        editor.resize(ride, w: 1, h: 1)
+        editor.displayed = editor.config.layout(5, nil)
+        editor.resize(quick, w: 1, h: 1)
+        XCTAssertTrue(WidgetsGrid.gripOnly(editor.config, ride, columns: 5, width: 361, scale: 1), "the recorder: the grip alone")
+        XCTAssertFalse(WidgetsGrid.gripOnly(editor.config, ride, columns: 2, width: 361, scale: 1), "not on two columns")
+        for width in [CGFloat(288), 320, 361, 408, 669] {
+            for columns in 1...DashboardLayout.maximumColumns(Float(width)) {
+                XCTAssertFalse(WidgetsGrid.gripOnly(editor.config, quick, columns: columns, width: width, scale: 1),
+                               "Shortcuts at \(Int(width)) pt, \(columns) columns")
+            }
+        }
     }
 
     func testTheMissedStartRecordLoadsAsAMissedStart() throws {

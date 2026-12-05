@@ -297,8 +297,10 @@ struct DashboardContent: View {
     /// scooter's name in its words. `recording` is read here so a ride starting redraws it away.
     private func findCard(recording: Bool) -> (text: String, find: () -> Void)? {
         #if DEBUG
-        if RenderSetup.current?.screen == "home-find-nearby" || RenderSetup.current?.screen == "home-find-nearby-sheet", let s = model.activeScooter {
-            return (L.findNearbyText(model.displayName(s)), {})
+        if model.renderFindCard(RenderSetup.current?.screen), let s = model.activeScooter {
+            // Behind the sheet the card opens it again once it's closed (#923 r2 F04); home-find-nearby's card is a picture.
+            let reopen: () -> Void = RenderSetup.current?.screen == "home-find-nearby-sheet" ? { findingHome = FindTarget(id: s.id) } : {}
+            return (L.findNearbyText(model.displayName(s)), reopen)
         }
         #endif
         guard !recording, model.homeFindOffered(), let s = model.activeScooter else { return nil }

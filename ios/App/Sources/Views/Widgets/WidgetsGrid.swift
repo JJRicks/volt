@@ -23,6 +23,8 @@ struct WidgetsGrid: View {
     @State private var pressed: String?
     @State private var lifted = false
     @State private var hold: DispatchWorkItem?
+    /// A touch on a grip or corner that a width change ended: the rest of it is ignored until it ends.
+    @State private var voided = false
     /// A touch on a grip or corner (reset by SwiftUI when the gesture ends or is cancelled): a cancel puts the card down.
     @GestureState private var touching = false
     /// The single-action grip's menu (EditorBar.showActions) and a card's options (DashboardScreen.options).
@@ -120,6 +122,13 @@ struct WidgetsGrid: View {
             .frame(minWidth: 0, maxWidth: .infinity, minHeight: height, alignment: .topLeading)
             .coordinateSpace(name: WidgetsGrid.space)
             .onGeometryChange(for: CGFloat.self) { (p: GeometryProxy) -> CGFloat in p.size.width } action: { (w: CGFloat) in width = w }
+            // A fold or a turn mid-gesture: the card goes back and nothing is saved, as Android ends gestures on a fold;
+            // the grid the finger was placing it in is gone.
+            .onChange(of: width) { (old: CGFloat, _: CGFloat) in
+                guard old > 0, pressed != nil else { return }
+                cancelTouch()
+                voided = true
+            }
             .animation(motion, value: editor.revision)
             // Haptics as Android's: a lift as a card is taken, a tick at each new cell (Haptics.lift, Haptics.tick).
             .voltSensoryFeedback(.impact(weight: .medium), trigger: editor.gesture?.id) { (_: String?, new: String?) -> Bool in new != nil }
@@ -136,17 +145,19 @@ struct WidgetsGrid: View {
         let placingRef = Binding<WidgetRef?>(get: { placing.map(WidgetRef.init) }, set: { placing = $0?.widget })
         let optionsRef = Binding<WidgetRef?>(get: { optionsFor.map(WidgetRef.init) }, set: { optionsFor = $0?.widget })
         let noteRef = Binding<WidgetRef?>(get: { noteFor.map(WidgetRef.init) }, set: { noteFor = $0?.widget })
+        // The grid now: the Size and Position pickers read their values again when it changes under them.
+        let now: DashboardEdits.GridContext = editor.grid
         return grid
             .sheet(item: noteRef) { (ref: WidgetRef) in WidgetTextSheet.note(ref.widget, editor: editor) }
-            .sheet(item: sizingRef) { (ref: WidgetRef) in WidgetSizeSheet(editor: editor, widget: ref.widget) }
-            .sheet(item: placingRef) { (ref: WidgetRef) in WidgetPositionSheet(editor: editor, widget: ref.widget) }
+            .sheet(item: sizingRef) { (ref: WidgetRef) in WidgetSizeSheet(editor: editor, widget: ref.widget, grid: now) }
+            .sheet(item: placingRef) { (ref: WidgetRef) in WidgetPositionSheet(editor: editor, widget: ref.widget, grid: now) }
             .sheet(item: optionsRef) { (ref: WidgetRef) in WidgetOptionsSheet(editor: editor, widget: ref.widget, adding: false) }
             // EditorBar.showActions: where the bar holds only the grip, its tap offers Move, Edit, Duplicate and Remove.
             .confirmationDialog(actionsTitle, isPresented: actionsShown, titleVisibility: .visible) { actionButtons }
             // A drag that ends without its end (a call, Control Center, the view rebuilt) puts the lifted card back.
             .onChange(of: touching) { (_: Bool, now: Bool) in
                 guard !now else { return }
-                DispatchQueue.main.async { if pressed != nil { cancelTouch() } }
+                DispatchQueue.main.async { voided = false; if pressed != nil { cancelTouch() } }
             }
             #if DEBUG
             .onAppear { openRenderOptions() }
@@ -155,9 +166,10 @@ struct WidgetsGrid: View {
 
     #if DEBUG
     /// Renders (-voltRender widgets-edit-options@<type>): that type's options open; widgets-named-edit-note: the note's
-    /// editor, as a tap on the note opens it; widgets-edit-actions@<type>: that card's actions (Move, Edit, Duplicate,
-    /// Remove), as its grip's tap offers them where the grip is all its bar holds: the card is made one cell first (only
-    /// Shortcuts, "quick", is ever that narrow; #923 r1 F07).
+    /// editor, as a tap on the note opens it; widgets-edit-actions@<type>: what that card's grip's tap opens, on a
+    /// five-column grid where the width allows one, the card made as small as it may be: its actions (Move, Edit,
+    /// Duplicate, Remove) where the grip is all its bar holds (the Ride recorder at 393 pt), else the position picker, as in
+    /// the app. Shortcuts never gets the grip-only bar (#923 r2 F05).
     private func openRenderOptions() {
         guard let screen = RenderSetup.current?.screen else { return }
         if screen == "widgets-named-edit-note" {
@@ -171,12 +183,29 @@ struct WidgetsGrid: View {
         if screen.hasPrefix("widgets-edit-actions@") {
             let type = String(screen.dropFirst("widgets-edit-actions@".count))
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
-                if let widget = editor.config.widgets.first(where: { $0.type == type }) { editor.resize(widget, w: 1, h: 1) }
+                guard let widget = editor.config.widgets.first(where: { $0.type == type }) else { return }
+                if DashboardLayout.maximumColumns(Float(width)) >= 5 { editor.chooseColumns(5) }
+                editor.resize(widget, w: 1, h: 1)
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) { actionsFor = editor.config.widgets.first { $0.type == type } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) {
+                guard let widget = editor.config.widgets.first(where: { $0.type == type }) else { return }
+                let columns = WidgetsGrid.columns(requested: max(0, editor.config.columnPreference()), width: width)
+                let single = WidgetsGrid.gripOnly(editor.config, widget, columns: columns, width: width, scale: WidgetsGrid.textScale(typeSize))
+                if single { actionsFor = widget } else { placing = widget }
+            }
         }
     }
     #endif
+
+    /// Whether a card's bar is the grip alone at this grid (WidgetEditBar.rule's single, on the card's drawn frame), so
+    /// its grip's tap opens the actions rather than the position picker (moveGesture's release).
+    static func gripOnly(_ config: DashboardConfig, _ widget: DashboardConfig.Widget, columns: Int, width: CGFloat, scale: CGFloat) -> Bool {
+        let shown: [DashboardLayout.Cell] = config.layout(columns, nil, availableWidthDp: Float(width), gapDp: Float(gap), textScale: Float(scale))
+        guard let cell = shown.first(where: { $0.id == widget.id }) else { return false }
+        let columnWidth: CGFloat = max(1, (width + gap) / CGFloat(columns))
+        let frame: CGRect = WidgetsGrid.frame(cell, columnWidth: columnWidth, rowHeight: 64 * max(1, scale))
+        return WidgetEditBar<EmptyView>.rule(width: frame.width, height: frame.height, type: widget.type).single
+    }
 
     private var actionsTitle: String { actionsFor.map { DashboardConfig.displayTitle($0) } ?? "" }
     private var actionsShown: Binding<Bool> { Binding(get: { actionsFor != nil }, set: { if !$0 { actionsFor = nil } }) }
@@ -185,10 +214,12 @@ struct WidgetsGrid: View {
         if let widget = actionsFor {
             Button(TextCatalog.string("dashboard_move_widget")) { placing = widget }
             Button(TextCatalog.string("dashboard_edit_widget")) { optionsFor = widget }
-            // Duplicate stays in its place, greyed where it can't be done (one lock card, the widget limit), as Android's
-            // menu item is disabled rather than gone; Remove in the danger colour (destructive).
-            Button(TextCatalog.string("dashboard_duplicate_widget")) { editor.duplicate(widget) }
-                .disabled(!DashboardEdits.canDuplicate(editor.config, widget))
+            // Duplicate only where it can be done (one lock card, the widget limit). Android's menu greys it instead, but
+            // iOS's dialog drops a disabled action altogether (rendered on iOS 26, #943 F07), so it's left out on purpose,
+            // as before. Remove in the danger colour (destructive).
+            if DashboardEdits.canDuplicate(editor.config, widget) {
+                Button(TextCatalog.string("dashboard_duplicate_widget")) { editor.duplicate(widget) }
+            }
             Button(TextCatalog.string("dashboard_remove_widget"), role: .destructive) { editor.remove(widget) }
         }
     }
@@ -319,6 +350,7 @@ struct WidgetsGrid: View {
         DragGesture(minimumDistance: 0, coordinateSpace: .named(WidgetsGrid.space))
             .updating($touching) { _, touching, _ in touching = true }
             .onChanged { value in
+                guard !voided else { return }
                 if pressed != widget.id {
                     press(widget)
                     anchor = CGSize(width: value.startLocation.x - frame.minX, height: value.startLocation.y - frame.minY)
@@ -332,6 +364,7 @@ struct WidgetsGrid: View {
                 edge.start { follow($0, measure: measure) }
             }
             .onEnded { _ in
+                guard !voided else { voided = false; return }
                 let single = WidgetEditBar<EmptyView>.rule(width: frame.width, height: frame.height, type: widget.type).single
                 release(widget) { if single { actionsFor = widget } else { placing = widget } }
             }
@@ -352,6 +385,7 @@ struct WidgetsGrid: View {
         DragGesture(minimumDistance: 0, coordinateSpace: .named(WidgetsGrid.space))
             .updating($touching) { _, touching, _ in touching = true }
             .onChanged { value in
+                guard !voided else { return }
                 if pressed != widget.id { press(widget) }
                 if !lifted, hypot(value.translation.width, value.translation.height) > WidgetsGrid.slop { lift(widget, resize: true) }
                 guard lifted else { return }
@@ -359,7 +393,10 @@ struct WidgetsGrid: View {
                 let dh = Int((value.translation.height / measure.rowHeight).rounded())
                 editor.stretch(dw: dw, dh: dh, minimumWidth: editor.minimumWidth(widget)) { editor.minimumHeight(widget, columnsWide: $0) }
             }
-            .onEnded { _ in release(widget) { sizing = widget } }
+            .onEnded { _ in
+                guard !voided else { voided = false; return }
+                release(widget) { sizing = widget }
+            }
     }
 
     /// The touch went without an end: a lifted card goes back where it was (finishGesture(false)); nothing is saved.

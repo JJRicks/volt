@@ -7,13 +7,15 @@ import VoltKit
 struct RidingFrameView: View {
     @ObservedObject var model: RidingModel
     let side: Bool
+    /// The window is under RidingFocus.SHORT_HEIGHT_DP tall (RidingWindow.short).
+    let short: Bool
     private var s: RidingSnapshot { model.snapshot }
 
     var body: some View {
         switch s.frame {
         case RidingLayout.HALO: RidingHalo(model: model, side: side)
-        case RidingLayout.TRACE: RidingTrace(model: model, side: side)
-        default: RidingFocusFrame(model: model, side: side)
+        case RidingLayout.TRACE: RidingTrace(model: model, side: side, short: short)
+        default: RidingFocusFrame(model: model, side: side, short: short)
         }
     }
 }
@@ -64,6 +66,11 @@ struct RidingNumber: View {
 /// Lock and Record over the power readout while stopped (StoppedControls), each 56 pt.
 struct RidingStoppedOver<Content: View>: View {
     @ObservedObject var model: RidingModel
+    /// stoppedOver(part, stacked): a column too narrow for a row (Halo's left one sideways) stacks Lock over Record at
+    /// its foot, Lock the column's width up to STOPPED_CONTROLS_STACKED_MAX_DP, so its word keeps its room.
+    var stacked = false
+    /// Tests: the lock bar's laid-out width.
+    var lockWidth: ((CGFloat) -> Void)? = nil
     @ViewBuilder let content: () -> Content
     private var s: RidingSnapshot { model.snapshot }
 
@@ -71,20 +78,41 @@ struct RidingStoppedOver<Content: View>: View {
         ZStack {
             content().opacity(s.stoppedShown ? 0 : 1)
             if s.stoppedShown {
-                VStack(spacing: 6) {
+                VStack(alignment: stacked ? .leading : .center, spacing: 6) {
                     if let note = model.lockNote, note != model.app?.connection?.controls.lock.note {
                         RidingLadder(rungs: [note], size: RidingMetrics.labelSize, weight: .medium, color: RidingColors.orange)
                     }
-                    HStack(spacing: 16) {
-                        if let connection = model.app?.connection { RidingLock(model: model, connection: connection) }
-                        RidingRecordDisc(model: model)
-                    }
+                    if stacked { column } else { row }
                 }
+                .frame(maxWidth: stacked ? CGFloat(RidingFrames.STOPPED_CONTROLS_STACKED_MAX_DP) : nil)
+                .frame(maxWidth: stacked ? .infinity : nil, maxHeight: stacked ? .infinity : nil, alignment: .bottomLeading)
                 .opacity(Double(s.chromeAlpha))
                 .transition(.scale.combined(with: .opacity))
             }
         }
         .animation(RidingModel.reduceMotion() ? nil : .easeInOut(duration: 0.25), value: s.stoppedShown)
+    }
+
+    private var row: some View {
+        HStack(spacing: 16) {
+            lock
+            RidingRecordDisc(model: model)
+        }
+    }
+
+    @ViewBuilder private var lock: some View {
+        if let connection = model.app?.connection {
+            RidingLock(model: model, connection: connection)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { lockWidth?($0) }
+        }
+    }
+
+    /// Lock the column's width, Record under it at its start, 8 pt between (stoppedOver's vertical StoppedControls).
+    private var column: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            lock
+            RidingRecordDisc(model: model)
+        }
     }
 }
 
@@ -128,15 +156,44 @@ struct RidingRecordDisc: View {
 struct RidingPowerReadout: View {
     let snapshot: RidingSnapshot
     var maxSize: CGFloat = 64
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// The caption's room: the readout's width (captionRung's wattsCaption width).
+    @State private var room: CGFloat = 0
+
     var body: some View {
+        let rung: Int = snapshot.powerInferred ? RidingPowerReadout.rung(snapshot.powerCaptions, room: room, typeSize: typeSize) : RidingPowerCue.FULL
         VStack(alignment: .leading, spacing: 2) {
-            RidingNumber(shown: snapshot.power, maxSize: maxSize)
+            RidingNumber(shown: rung == RidingPowerCue.NONE ? snapshot.powerPlain : snapshot.power, maxSize: maxSize)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            RidingLadder(rungs: [snapshot.powerCaption], size: RidingMetrics.labelSize, color: VoltPalette.muted)
+            caption(rung)
                 .opacity(Double(snapshot.chromeAlpha))
         }
+        // Measured at the width it's offered (min 0), never its parts' (the width loop).
+        .frame(minWidth: 0, maxWidth: .infinity)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { room = $0 }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(snapshot.power.spokenReading)
+    }
+
+    @ViewBuilder private func caption(_ rung: Int) -> some View {
+        let captions = snapshot.powerCaptions
+        if snapshot.powerInferred, captions.count == 3 {
+            // The rung decided from the room (the number goes with it), so the ladder shows that one caption.
+            Text(captions[Swift.min(rung, 2)]).font(RidingType.font(.regular, RidingMetrics.labelSize, typeSize))
+                .foregroundStyle(VoltPalette.muted).lineLimit(1)
+        } else {
+            RidingLadder(rungs: captions, size: RidingMetrics.labelSize, color: VoltPalette.muted)
+        }
+    }
+
+    /// RidingScreen.captionRung: the full "direction unknown" while it fits the room, else the short cue, else none (the
+    /// plain caption, and the size alone with no direction claimed).
+    static func rung(_ captions: [String], room: CGFloat, typeSize: DynamicTypeSize) -> Int {
+        guard captions.count == 3 else { return RidingPowerCue.FULL }
+        let font = RidingType.uiFont(.regular, RidingMetrics.labelSize, typeSize)
+        let full: Float = Float(ceil((captions[0] as NSString).size(withAttributes: [.font: font]).width))
+        let cue: Float = Float(ceil((captions[1] as NSString).size(withAttributes: [.font: font]).width))
+        return RidingPowerCue.rung(fullPx: full, cuePx: cue, room: Float(room))
     }
 }
 
@@ -149,14 +206,11 @@ struct RidingDivider: View {
 struct RidingFocusFrame: View {
     @ObservedObject var model: RidingModel
     let side: Bool
+    /// RidingFocus.SHORT_HEIGHT_DP: a window this short sideways puts the speed's unit beside it.
+    let short: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
     private var s: RidingSnapshot { model.snapshot }
-    private var large: Bool { typeSize >= .xxxLarge }
-    /// RidingFocus.SHORT_HEIGHT_DP: a window this short sideways puts the speed's unit beside it.
-    private var short: Bool {
-        let b = UIScreen.main.bounds
-        return Int(min(b.width, b.height)) < RidingFocus.SHORT_HEIGHT_DP
-    }
+    private var large: Bool { RidingWindow.largeText(typeSize) }
 
     private func shown(_ spot: String) -> RidingShown? { s.spots[spot].flatMap { s.readings[$0] } }
 
@@ -322,14 +376,18 @@ struct RidingHalo: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     private var s: RidingSnapshot { model.snapshot }
     private func shown(_ spot: String) -> RidingShown? { s.spots[spot].flatMap { s.readings[$0] } }
-    private var strip: [String] { RidingFrames.haloStrip(largeText: typeSize >= .xxxLarge && !side).filter { s.spots[$0].map(RidingLayout.shows) ?? false } }
+    private var strip: [String] { RidingFrames.haloStrip(largeText: RidingWindow.largeText(typeSize) && !side).filter { s.spots[$0].map(RidingLayout.shows) ?? false } }
 
     var body: some View {
         if side {
             RidingWeights(axis: .horizontal, spacing: 14) {
-                RidingWeights {
-                    Color.clear.ridingWeight(1.4)
-                    RidingStoppedOver(model: model) { RidingPowerReadout(snapshot: s) }.ridingWeight(1)
+                // The whole column is the stopped controls' slot: too narrow for a row, they stack at its foot, up over
+                // its empty top (RidingScreen.halo: stoppedOver(left, true)).
+                RidingStoppedOver(model: model, stacked: true) {
+                    RidingWeights {
+                        Color.clear.ridingWeight(1.4)
+                        RidingPowerReadout(snapshot: s).ridingWeight(1)
+                    }
                 }
                 .ridingWeight(0.62)
                 RidingWeights {
@@ -445,9 +503,10 @@ struct RidingArc: Shape {
 struct RidingTrace: View {
     @ObservedObject var model: RidingModel
     let side: Bool
+    /// The window is under RidingFocus.SHORT_HEIGHT_DP tall: sideways, the cards go inline.
+    let short: Bool
     private var s: RidingSnapshot { model.snapshot }
     private func shown(_ spot: String) -> RidingShown? { s.spots[spot].flatMap { s.readings[$0] } }
-    private var short: Bool { let b = UIScreen.main.bounds; return Int(min(b.width, b.height)) < RidingFocus.SHORT_HEIGHT_DP }
 
     private var head: some View {
         HStack(alignment: .top, spacing: 10) {

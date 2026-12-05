@@ -31,6 +31,7 @@ struct HubSearchScreen: View {
     /// offered key), and a live reading's value is written again.
     @State private var changes = 0
     @FocusState private var focused: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
     @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
     @AppStorage(UnitPreferences.temperatureKey) private var temperature = UnitPreferences.temperatureDefault
 
@@ -41,8 +42,11 @@ struct HubSearchScreen: View {
     var body: some View {
         let searching = !HubSearch.normalize(query).isEmpty
         let results = searching ? found : []
+        // Search keeps to the page column on a wide window, its field with it (PageColumn.capped: every page but Home and
+        // the paned ones); the scroll view and background keep the window.
+        let column = VoltPageColumn.maxWidth(page: HubPages.search, typeSize: typeSize)
         VStack(spacing: 0) {
-            top(count: searching ? results.count : nil)
+            top(count: searching ? results.count : nil).pageColumn(column)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     if !searching {
@@ -52,6 +56,7 @@ struct HubSearchScreen: View {
                     }
                 }
                 .padding(.horizontal, VoltMetrics.pageSide)
+                .pageColumn(column)
                 .padding(.bottom, 24)
             }
             // SearchFocus: touching the results puts the keyboard away.

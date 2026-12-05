@@ -3,6 +3,8 @@
 // Navigation, sheets, safe areas, Dynamic Type and permission prompts stay iOS's own.
 
 import SwiftUI
+import UIKit
+import VoltKit
 
 /// A scrolling page in Volt's colours with a big Saira title, and an optional pinned bottom button (Android's
 /// "Continue" / "Save and continue").
@@ -14,6 +16,14 @@ struct VoltPage<Content: View, Bottom: View>: View {
     var page: String? = nil
     @ViewBuilder let content: Content
     @ViewBuilder let bottom: Bottom
+    /// The routed page's id (AreaRegistry), for the column cap when `page` isn't given.
+    @Environment(\.searchPage) private var routedPage
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    /// PageColumn (hub layout plan 1.11): on a wide window a capped page keeps to a 640 pt column, grown with the text
+    /// (Volt's Text size times the iPhone's), centred with its title; Home, Data, All rides and Maintenance keep the window.
+    /// Nil: no cap. A phone is narrower than the column, so only the iPhone Duo open (and iPhone Mirroring) sees it.
+    private var columnMax: CGFloat? { VoltPageColumn.maxWidth(page: page ?? routedPage, typeSize: typeSize) }
 
     var body: some View {
         // A search result's row is brought on screen and flashed (SearchLanding).
@@ -39,6 +49,8 @@ struct VoltPage<Content: View, Bottom: View>: View {
                 content
             }
             .padding(.horizontal, VoltMetrics.pageSide)
+            // The content keeps to the column, centred; the scroll view and the page's background keep the window.
+            .pageColumn(columnMax)
             .padding(.bottom, 24)
         }
         .modifier(SearchLandingScroll(proxy: proxy))
@@ -47,6 +59,7 @@ struct VoltPage<Content: View, Bottom: View>: View {
         .safeAreaInset(edge: .bottom) {
             bottom
                 .padding(.horizontal, VoltMetrics.pageSide)
+                .pageColumn(columnMax)
                 .padding(.bottom, 8)
                 .background(VoltPalette.background.opacity(Bottom.self == EmptyView.self ? 0 : 1))
         }
@@ -63,6 +76,35 @@ extension VoltPage where Bottom == EmptyView {
         self.page = page
         self.content = content()
         self.bottom = EmptyView()
+    }
+}
+
+/// The text scale the page column grows with (Ui.wideLayout's textScale * fontScale): Volt's Text size times the
+/// iPhone's text size, read as Dynamic Type's body scale.
+enum VoltPageColumn {
+    /// The column's widest for a page (PageColumn.maxDp at the text scale), nil for a page that keeps the window.
+    static func maxWidth(page: String?, typeSize: DynamicTypeSize) -> CGFloat? {
+        guard PageColumn.capped(page) else { return nil }
+        return CGFloat(PageColumn.maxDp(textScale: textScale(typeSize)))
+    }
+
+    static func textScale(_ typeSize: DynamicTypeSize) -> Float {
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
+        // The body font's size against its default (17 pt): 19/17 at xLarge, 21/17 at xxLarge. Not scaledValue(for: 1),
+        // which rounds to the display's pixels (1 at xLarge, 1.33 at xxLarge).
+        let body: CGFloat = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits).pointSize
+        let base: CGFloat = UIFont.preferredFont(forTextStyle: .body, compatibleWith: UITraitCollection(preferredContentSizeCategory: .large)).pointSize
+        let system = Float(body / max(1, base))
+        return TextScale.combined(voltTextSize: Float(VoltTextScale.factor), systemScale: system)
+    }
+}
+
+extension View {
+    /// The page column (MainActivity's page side padding): this content keeps to `max`, centred, while the frame around
+    /// it takes the window, so the scroll view, its background and the gutters (which scroll the page) stay full width.
+    /// Nil: the window. On a phone, narrower than any column, nothing moves.
+    func pageColumn(_ max: CGFloat?) -> some View {
+        frame(maxWidth: max ?? .infinity).frame(maxWidth: .infinity)
     }
 }
 

@@ -22,6 +22,15 @@ struct CleanQuickItem: Identifiable {
     /// A control with no live value: its name ends ", last seen" for VoiceOver (QuickAccessGrid's
     /// dashboard_model_tile_desc_last_seen, as Search's saved rows say it).
     var lastSeen = false
+    /// Its readback has no words (CleanHomeQuickLogic.unreadable): its name ends ", unreadable value" for VoiceOver
+    /// (QuickAccessGrid's dashboard_model_tile_desc_unreadable).
+    var unreadable = false
+
+    /// What VoiceOver says as its name: the entry's, with why it shows no live value.
+    var spokenName: String {
+        entry.label + (unreadable ? TextCatalog.string("dashboard_model_tile_desc_unreadable")
+            : lastSeen ? TextCatalog.string("dashboard_model_tile_desc_last_seen") : "")
+    }
 }
 
 struct CleanQuickActions: View {
@@ -109,7 +118,7 @@ private struct RoundAction: View {
         .onTapGesture(perform: tap)
         .onLongPressGesture(minimumDuration: 0.5) { edit?() }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(item.entry.label + (item.lastSeen ? TextCatalog.string("dashboard_model_tile_desc_last_seen") : ""))
+        .accessibilityLabel(item.spokenName)
         .accessibilityValue(item.spokenState ?? "")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { tap() }

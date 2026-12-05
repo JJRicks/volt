@@ -171,6 +171,31 @@ final class RidingModeTwoTests: XCTestCase {
         return Int64(date.timeIntervalSince1970 * 1000)
     }
 
+    /// #947 F02: Halo's left column sideways (~170 pt) stacks Lock over Record, Lock the column's width (at most 320), so
+    /// its Locked/Unlocked word keeps its room; side by side in that column it had ~98 pt (RidingScreen.stoppedOver).
+    func testHalosNarrowColumnStacksTheLockFullWidth() {
+        connect()
+        let m = open()
+        standStill(m)
+        func lockWidth(stacked: Bool, column: CGFloat) -> CGFloat {
+            final class Box { var width: CGFloat = -1 }
+            let box = Box()
+            let view = RidingStoppedOver(model: m, stacked: stacked, lockWidth: { box.width = $0 }) { Color.clear }
+                .frame(width: column, height: 300)
+            let w = UIWindow(frame: CGRect(x: 0, y: 0, width: 500, height: 400))
+            w.rootViewController = UIHostingController(rootView: view)
+            w.makeKeyAndVisible()
+            for _ in 0..<50 where box.width < 0 { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+            for _ in 0..<5 { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+            w.isHidden = true
+            return box.width
+        }
+        XCTAssertEqual(lockWidth(stacked: true, column: 170), 170, accuracy: 0.5, "stacked: the column's width")
+        XCTAssertLessThan(lockWidth(stacked: false, column: 170), 110, "a row leaves it ~98 pt (what Halo had)")
+        XCTAssertEqual(lockWidth(stacked: true, column: 420), 320, accuracy: 0.5, "STOPPED_CONTROLS_STACKED_MAX_DP")
+        m.close()
+    }
+
     // MARK: #725 r1 P3s
 
     /// F22: inferred regen keeps its side of the bar but not the green; confirmed regen is green; an unknown direction is

@@ -173,8 +173,17 @@ final class HomeArea: VoltArea {
             let s = SavedScooter(name: "Commuter", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:09",
                                  advertisedPid: "25382", serial: "N2538000US0000001")
             model.store.put(s)
+            try? model.keys.save(RenderSetup.demoKey, for: s.id)
             model.select(s.id)
+            // A ride recorded inside the render reads the phone's stand-in, never its real location or motion (#938 F01).
+            model.phone.useRenderHardware(RenderPhoneHardware(refused: false))
             model.bluetooth.showDemoSightings()
+            // Connect answers from the render's simulated scooter on the first demo sighting (the one -voltFindConfirm YES
+            // picks), as the other connect scenes do: never a real Bluetooth search (#923 r2 F01).
+            let picked = model.bluetooth.sightings.first
+            model.makeTransport = { _, scheduler in
+                RenderSimulatedTransport(scheduler: scheduler, peripheral: picked?.id ?? UUID(), address: picked?.address)
+            }
         }
         r.scene(["home-connecting"], savedScooters: true) { _, model, _ in
             // Bluetooth in the Simulator never finds the scooter: the connection stays in its first, busy phase.

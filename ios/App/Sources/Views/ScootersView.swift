@@ -120,11 +120,9 @@ struct ScootersView: View {
             FindNearbySheet(scooterID: target.id).environmentObject(model).environmentObject(model.bluetooth)
         }
         .sheet(item: $releasing) { row in
-            // MoreScreen.releaseEnded: Released, Refused or Not sent as a toast (Volt's message line), not a dialog; a
-            // release sent but not confirmed says nothing here (the held release's sheet speaks for it).
-            ReleaseSheet(row: row) { outcome in
-                if let words = AppModel.releaseWords(outcome) { model.rides.notify(words) }
-            }
+            // MoreScreen.releaseEnded: Released, Refused or Not sent as a toast (Volt's message line), not a dialog, held
+            // while a sheet is up (AppModel.announceRelease); a release sent but not confirmed says nothing here.
+            ReleaseSheet(row: row) { outcome in model.announceRelease(outcome) }
             .environmentObject(model)
         }
         .sheet(item: $forgetting) { row in
