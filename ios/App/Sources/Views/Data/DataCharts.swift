@@ -48,6 +48,7 @@ private struct DataChartsBody: View {
     let context: DataChartContext
     @ObservedObject var choices: DataChoices
     @EnvironmentObject private var model: AppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var recorded: Set<String> = []
     @State private var discoveredFor: String?
     @State private var lastDiscovery: Int64 = -60_000
@@ -117,7 +118,7 @@ private struct DataChartsBody: View {
         return VoltCard(padding: 0) {
             VStack(alignment: .leading, spacing: 0) {
                 DataGroupHeader(title: L.group(name), open: open, spoken: L.statsChartGroupState(L.group(name), open: open)) {
-                    withAnimation { choices.toggleOpen("c:" + name) }
+                    VoltMotion.animate(reduce: reduceMotion) { choices.toggleOpen("c:" + name) }
                 }
                 if open {
                     LazyVStack(spacing: 0) {

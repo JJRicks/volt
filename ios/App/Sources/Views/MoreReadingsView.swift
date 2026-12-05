@@ -31,6 +31,7 @@ struct ReadingsSection: View {
     /// Data & history's Live Stats detail (StatsScreen.dense): dense rows are tighter, their text a size smaller.
     @AppStorage("stats_density") private var density = "comfortable"
     @State private var details: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var dense: Bool { density == "dense" }
 
     var body: some View {
@@ -79,7 +80,7 @@ struct ReadingsSection: View {
         return VoltCard(padding: 0) {
             VStack(alignment: .leading, spacing: 0) {
                 DataGroupHeader(title: L.group(name), open: open,
-                                spoken: L.statsGroupReadings(L.group(name))) { withAnimation { choices.toggleOpen("r:" + name) } }
+                                spoken: L.statsGroupReadings(L.group(name))) { VoltMotion.animate(reduce: reduceMotion) { choices.toggleOpen("r:" + name) } }
                 if open {
                     ForEach(Array(metrics.enumerated()), id: \.element.key) { index, metric in
                         if index > 0 { Rectangle().fill(VoltPalette.raised).frame(height: 1) }

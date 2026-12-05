@@ -214,8 +214,8 @@ private struct OverlayContent: View {
         .frame(maxWidth: CGFloat(ShortRideUndoLayout.maxWidth))
         .padding(.horizontal, CGFloat(ShortRideUndoLayout.margin))
         .padding(top ? .top : .bottom, CGFloat(ShortRideUndoLayout.margin))
-        .animation(.easeOut(duration: 0.2), value: rides.undoOffer)
-        .animation(.easeOut(duration: 0.2), value: rides.message)
+        .voltAnimation(.easeOut(duration: 0.2), value: rides.undoOffer)
+        .voltAnimation(.easeOut(duration: 0.2), value: rides.message)
     }
 }
 
