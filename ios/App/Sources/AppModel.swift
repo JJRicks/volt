@@ -385,6 +385,7 @@ final class AppModel: ObservableObject {
         c.madeKeys = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(settings))) // setup screens: the made-key tie
         c.accountKeys = AccountKeyOffers.Records(settings) // and any other key setup gave (#773, #823 r1 F02)
         c.testJournal = testJournal // Experimental controls tries, journalled before every write
+        c.tieDefaults = settings // each tie's peripheral identifier beside it (KeyTie, #831 r2)
         // The role of the key being offered (BleController.authenticate's Protocol.auth(identity, 1, role)): a new key
         // waiting for its check goes with its own role, else the profile's (ScooterProfiles.Profile.role).
         c.roleFor = {
@@ -481,9 +482,10 @@ final class AppModel: ObservableObject {
             // The key goes first, then its role: a key that survives a failed removal keeps the role it is sent with.
             keys.discardPending(for: id)
             if !keys.hasPending(for: id) { AppBackupStorage.setPendingRole(defaults: settings, id, role: nil) }
-            // "Volt kept the key that worked before" only when it did work: the saved key passed an owner check (setup
-            // saw it, or a serial was saved). Otherwise the stop says the scooter refused this key (#831 r1 F01).
-            let worked = SetupAcceptance.accepted(id, settings: settings) || !(store.scooter(id)?.serial ?? "").isEmpty
+            // "Volt kept the key that worked before" only when it did work: setup saw the saved key pass an owner check
+            // (SetupAcceptance). Otherwise the stop says the scooter refused this key (#831 r1 F01).
+            // A saved serial isn't proof: a restored profile's serial can be older than the key saved since (#831 r2).
+            let worked = SetupAcceptance.accepted(id, settings: settings)
             return keys.hasKey(for: id) && worked ? L.keptPreviousKey : nil
         }
         return c
