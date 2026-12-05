@@ -336,8 +336,12 @@ struct WidgetOptionsField: View {
         .frame(minHeight: 52)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(scheme == .dark ? VoltPalette.background : VoltPalette.surface))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(VoltPalette.outline, lineWidth: 1))
-        // Android's LengthFilter: the limit in UTF-16 units, as the layout file's checks count a title or note.
-        .onChange(of: text) { _, new in let kept = WidgetOptions.limited(new, limit); if kept != new { text = kept } }
+        // Android's LengthFilter: only what an edit inserts is limited, in UTF-16 units (as the layout file's checks
+        // count a title or note); text already there, an earlier build's longer title included, is never shortened.
+        .onChange(of: text) { old, new in
+            let kept = WidgetOptions.lengthFiltered(old: old, new: new, limit: limit)
+            if kept != new { text = kept }
+        }
     }
 }
 
