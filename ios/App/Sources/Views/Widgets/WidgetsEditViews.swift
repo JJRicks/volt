@@ -310,6 +310,9 @@ struct WidgetCornerHandle: View {
 struct WidgetSizeSheet: View {
     @ObservedObject var editor: WidgetsEditor
     let widget: DashboardConfig.Widget
+    /// The grid it was opened on; a new one (the iPhone Duo folded or unfolded) reads the card's size again from it, so
+    /// Apply never saves values picked against a grid that's gone.
+    var grid: DashboardEdits.GridContext? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var w = 1
     @State private var h = 1
@@ -336,11 +339,21 @@ struct WidgetSizeSheet: View {
             }
         }
         .presentationDetents([.medium])
-        .onAppear {
-            let cell = editor.cell(widget)
-            w = max(1, min(editor.grid.columns, cell?.w ?? 1))
-            h = max(editor.minimumHeight(widget, columnsWide: w), min(16, cell?.h ?? 1))
-        }
+        .onAppear { read() }
+        .onChange(of: grid) { _, _ in read() }
+    }
+
+    private func read() {
+        let v = WidgetSizeSheet.values(editor, widget)
+        w = v.w
+        h = v.h
+    }
+
+    /// What the picker starts at: the card's size now, within the grid's columns and the card's minimum height.
+    static func values(_ editor: WidgetsEditor, _ widget: DashboardConfig.Widget) -> (w: Int, h: Int) {
+        let cell = editor.cell(widget)
+        let w = max(1, min(editor.grid.columns, cell?.w ?? 1))
+        return (w, max(editor.minimumHeight(widget, columnsWide: w), min(16, cell?.h ?? 1)))
     }
 }
 
@@ -348,6 +361,8 @@ struct WidgetSizeSheet: View {
 struct WidgetPositionSheet: View {
     @ObservedObject var editor: WidgetsEditor
     let widget: DashboardConfig.Widget
+    /// The grid it was opened on; a new one reads the card's place again from it (as WidgetSizeSheet).
+    var grid: DashboardEdits.GridContext? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var column = 1
     @State private var row = 1
@@ -368,11 +383,20 @@ struct WidgetPositionSheet: View {
             }
         }
         .presentationDetents([.medium])
-        .onAppear {
-            let cell = editor.cell(widget)
-            column = max(1, min(editor.grid.columns, (cell?.x ?? 0) + 1))
-            row = max(1, min(301, (cell?.y ?? 0) + 1))
-        }
+        .onAppear { read() }
+        .onChange(of: grid) { _, _ in read() }
+    }
+
+    private func read() {
+        let v = WidgetPositionSheet.values(editor, widget)
+        column = v.column
+        row = v.row
+    }
+
+    /// What the picker starts at: the card's place now, within the grid's columns.
+    static func values(_ editor: WidgetsEditor, _ widget: DashboardConfig.Widget) -> (column: Int, row: Int) {
+        let cell = editor.cell(widget)
+        return (max(1, min(editor.grid.columns, (cell?.x ?? 0) + 1)), max(1, min(301, (cell?.y ?? 0) + 1)))
     }
 }
 

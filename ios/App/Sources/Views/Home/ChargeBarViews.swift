@@ -234,6 +234,13 @@ final class ChargeBarController: ObservableObject {
         cancel(fingerDown: false)
     }
 
+    /// The bar's width changed (the iPhone Duo folded or unfolded, the window turned): a drag in progress ends with
+    /// nothing committed, as Android's gestures end on a fold, since the finger's place no longer means the value it
+    /// meant. The rest of that touch is ignored until its lift; a new touch drags as ever.
+    func widthChanged() {
+        cancel(fingerDown: true)
+    }
+
     /// A finger down: taken only in the band around the track and near the mark (no tap-to-jump).
     @discardableResult
     func down(_ x: Float, _ y: Float, start: Float, end: Float, barY: Float, rtl: Bool) -> Bool {
@@ -401,6 +408,7 @@ struct ChargeBarTrack: View {
             .contentShape(GrabArea(x: markX, half: CGFloat(ChargeBarController.grabHalf)))
             .gesture(drag)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .onChange(of: width) { old, _ in if old > 0 { bar.widthChanged() } }
             .accessibilityElement()
             .accessibilityHidden(!bar.hasMark)
             .accessibilityLabel(f.name)
