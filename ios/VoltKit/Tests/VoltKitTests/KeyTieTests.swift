@@ -90,6 +90,46 @@ final class KeyTieTests: XCTestCase {
                        .ELSEWHERE)
     }
 
+    /// #843 r2: a "peripheral I" tie and its identifier advertising another address than the one known for I (kept
+    /// beside the tie, or the profile's while it still holds I) is another scooter; no address known, or the same one,
+    /// still matches.
+    func testAnIdentifierTieRefusesItsIdentifierAdvertisingAnotherAddress() {
+        XCTAssertFalse(KeyTie.matches(byID, KeyTie.Seen(advertised: otherMac, peripheral: id), tiedPeripheral: id.uuidString, tiedAddress: mac))
+        XCTAssertTrue(KeyTie.elsewhere(record: byID, KeyTie.Seen(advertised: otherMac, peripheral: id, savedPeripheral: id, savedAddress: mac),
+                                       tiedPeripheral: nil))
+        XCTAssertTrue(KeyTie.matches(byID, KeyTie.Seen(advertised: mac, peripheral: id), tiedPeripheral: id.uuidString, tiedAddress: mac))
+        XCTAssertTrue(KeyTie.matches(byID, KeyTie.Seen(advertised: otherMac, peripheral: id), tiedPeripheral: nil), "nothing known: F02")
+        XCTAssertTrue(KeyTie.matches(byID, KeyTie.Seen(advertised: nil, peripheral: id), tiedPeripheral: id.uuidString, tiedAddress: mac))
+    }
+
+    /// #843 r2: the I→J rule reads the address kept beside the tie, not the profile, which Add and setup's reuse rewrite
+    /// to the new sighting first: a stranger J saved into the profile with its own address never matches.
+    func testTheNewIdentifierRuleReadsTheAddressKeptBesideTheTie() {
+        let rewritten = KeyTie.Seen(advertised: otherMac, peripheral: otherID, savedPeripheral: otherID, savedAddress: otherMac)
+        XCTAssertTrue(KeyTie.elsewhere(record: byID, rewritten, tiedPeripheral: id.uuidString, tiedAddress: mac))
+        let renamed = KeyTie.Seen(advertised: mac, peripheral: otherID, savedPeripheral: otherID, savedAddress: mac)
+        XCTAssertTrue(KeyTie.matches(byID, renamed, tiedPeripheral: id.uuidString, tiedAddress: mac), "the same scooter, new identifier")
+        XCTAssertFalse(KeyTie.matches(byID, renamed, tiedPeripheral: id.uuidString, tiedAddress: nil), "nothing known for I")
+        XCTAssertFalse(KeyTie.matches(byID, KeyTie.Seen(advertised: mac, peripheral: otherID), tiedPeripheral: otherID.uuidString,
+                                      tiedAddress: mac), "an address kept for another identifier says nothing about I")
+    }
+
+    func testTheAddressKeptBesideTheIdentifier() {
+        let defaults = UserDefaults(suiteName: "KeyTieTests-\(UUID().uuidString)")!
+        KeyTie.setTiedPeripheral(defaults: defaults, "p", id)
+        XCTAssertNil(KeyTie.tiedAddress(defaults: defaults, "p"))
+        KeyTie.setTiedPeripheral(defaults: defaults, "p", id, address: mac)
+        XCTAssertEqual(KeyTie.tiedAddress(defaults: defaults, "p"), mac)
+        KeyTie.setTiedPeripheral(defaults: defaults, "p", id)
+        XCTAssertEqual(KeyTie.tiedAddress(defaults: defaults, "p"), mac, "none heard: the same identifier keeps it")
+        KeyTie.setTiedPeripheral(defaults: defaults, "p", otherID)
+        XCTAssertNil(KeyTie.tiedAddress(defaults: defaults, "p"), "a new identifier drops the old one's address")
+        KeyTie.setTiedPeripheral(defaults: defaults, "p", otherID, address: otherMac)
+        KeyTie.setTiedPeripheral(defaults: defaults, "p", nil)
+        XCTAssertNil(defaults.object(forKey: KeyTie.PERIPHERALS))
+        XCTAssertNil(defaults.object(forKey: KeyTie.ADDRESSES))
+    }
+
     func testTheIdentifierStore() {
         let defaults = UserDefaults(suiteName: "KeyTieTests-\(UUID().uuidString)")!
         XCTAssertNil(KeyTie.tiedPeripheral(defaults: defaults, "p"))

@@ -291,7 +291,8 @@ struct SetupConnectView: View {
     static func tieElsewhere(_ record: String?, holder: UUID, _ s: ScanSighting, model: AppModel) -> Bool {
         let p = model.store.scooter(holder)
         let seen = KeyTie.Seen(advertised: s.address?.text, peripheral: s.id, savedPeripheral: p?.peripheralID, savedAddress: p?.hardwareAddress)
-        return KeyTie.elsewhere(record: record, seen, tiedPeripheral: KeyTie.tiedPeripheral(defaults: model.settings, holder.uuidString))
+        return KeyTie.elsewhere(record: record, seen, tiedPeripheral: KeyTie.tiedPeripheral(defaults: model.settings, holder.uuidString),
+                                tiedAddress: KeyTie.tiedAddress(defaults: model.settings, holder.uuidString))
     }
 
     /// The restored scooter this setup gave its made key to, when the pick is another scooter: a key never offered goes
