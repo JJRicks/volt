@@ -83,8 +83,8 @@ final class RangeFollowTests: XCTestCase {
         }
     }
 
-    /// A simulation of the UT5 MAX, parked, holding the theoretical estimate (0), connected and reporting.
-    private func simulate(holding value: Int = 0) throws -> (ScooterConnection, SimulationScene) {
+    /// A simulation of the UT5 MAX, parked, holding the D estimate (2, the simulator's own), connected and reporting.
+    private func simulate(holding value: Int = 2) throws -> (ScooterConnection, SimulationScene) {
         let c = model.startSimulation()
         let s = try scene(c)
         setHeld(s, value)
@@ -104,6 +104,7 @@ final class RangeFollowTests: XCTestCase {
     func testSportFollowsOnceThroughTheGate() throws {
         XCTAssertTrue(model.followsRidingMode, "on unless turned off")
         let (c, s) = try simulate()
+        XCTAssertEqual(c.session?.decision(Self.feature).values.sorted(), [2, 3, 4], "the simulator offers E/D/S, as Android's")
         XCTAssertEqual(s.driveMode, 3)
         XCTAssertEqual(writes(s), [3], "Sport: the Sport estimate, once")
         XCTAssertEqual(held(s), 3)
@@ -152,7 +153,7 @@ final class RangeFollowTests: XCTestCase {
     func testARideWaitsUntilParked() throws {
         let c = model.startSimulation()
         let s = try scene(c)
-        setHeld(s, 0)
+        setHeld(s, 2)
         s.locked = false
         s.scene = .riding
         run(15_000)
@@ -177,11 +178,11 @@ final class RangeFollowTests: XCTestCase {
     func testAnUnconfirmedTryIsNeverRepeated() throws {
         let c = model.startSimulation()
         let s = try scene(c)
-        setHeld(s, 0)
+        setHeld(s, 2)
         s.scooter.appliesChanges = false // acknowledges, keeps its old value: never confirmed
         run(60_000)
         XCTAssertEqual(writes(s), [3], "one try for Sport, however long it reads back otherwise")
-        XCTAssertEqual(held(s), 0)
+        XCTAssertEqual(held(s), 2)
         XCTAssertEqual(hub.log, [3])
         _ = c
     }
@@ -189,7 +190,7 @@ final class RangeFollowTests: XCTestCase {
     func testStaleReadingsWriteNothing() throws {
         let c = model.startSimulation()
         let s = try scene(c)
-        setHeld(s, 0)
+        setHeld(s, 2)
         s.scooter.silent = true // no status replies: the status goes stale
         run(15_000)
         XCTAssertEqual(writes(s), [], "no status under 7 s old: not fresh")
@@ -213,7 +214,7 @@ final class RangeFollowTests: XCTestCase {
         XCTAssertNil(model.activeScooter)
         let c = model.startSimulation()
         let s = try scene(c)
-        setHeld(s, 0)
+        setHeld(s, 2)
         run(10_000)
         XCTAssertEqual(writes(s), [], "Android's attempts key is \"\" without a profile: nothing")
     }
