@@ -60,6 +60,13 @@ extension AppModel {
 
     func serviceDue() -> Bool { maintenance.summary(maintenanceScope)?.dot == true }
 
+    /// The connection's saved scooter's lastConnected (Home's last seen takes the newer of it and the readings' time); 0
+    /// for a simulation or none.
+    func profileLastConnectedMs(_ c: ScooterConnection) -> Int64 {
+        guard !c.isSimulated, let id = c.scooterID else { return 0 }
+        return AppBackupStorage.profileLastConnected(defaults: settings, id)
+    }
+
     func rideSummary(now: Date = Date()) -> String? {
         if let active = rides.active {
             let elapsed = max(0, Int64(now.timeIntervalSince1970 * 1000) - active.startWallMs)
