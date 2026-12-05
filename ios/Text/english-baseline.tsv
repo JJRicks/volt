@@ -52,7 +52,7 @@ ios/VoltKit/Sources/VoltKit/Charging/ChargingText.swift	5	alert watch line: Java
 ios/VoltKit/Sources/VoltKit/Compatibility/CompatibilityReport.swift	80	Java's own English: CompatibilityReport.java's summary, field labels and step wording (the report stays English, the panel says so)
 ios/VoltKit/Sources/VoltKit/Compatibility/GuidedTest.swift	13	to move into the catalog
 ios/VoltKit/Sources/VoltKit/Compatibility/OwnerNotes.swift	11	Java's own English: OwnerNotes.java and ReportInvite.java email lines (and the iPhone's line for an attached diagnostics file), DriveModeSurvey's mode ids (English in the email on Android too)
-ios/VoltKit/Sources/VoltKit/Compatibility/TestJournal.swift	15	TestJournal.java's error messages (its IOException and IllegalArgumentException texts) and the journal's own words in its file format, never shown
+ios/VoltKit/Sources/VoltKit/Compatibility/TestJournal.swift	12	TestJournal.java's error messages (its IOException and IllegalArgumentException texts) and the journal's own words in its file format, never shown
 ios/VoltKit/Sources/VoltKit/Controls/CapabilityResolver.swift	2	option data and diagnostics, as in Java
 ios/VoltKit/Sources/VoltKit/Controls/CommandEvidence.swift	17	BleController's RESULT_ tokens and ProximityFollowUp's result texts: English ids kept for reports, shown through displayResult's catalogue words (an OTHER token shows as it is, as on Android)
 ios/VoltKit/Sources/VoltKit/Controls/ControlRowWords.swift	6	the catalogue's English colour option ids matched for MainActivity.swatchColor (Red, Ice blue, Blue, Green, Purple, Rainbow), never shown
