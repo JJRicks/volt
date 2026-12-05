@@ -16,8 +16,12 @@ final class WholeWordTests: XCTestCase {
     private var settings: UserDefaults!
     private var root: URL!
     private var model: AppModel!
+    private var savedFactor: CGFloat = 1
 
     override func setUpWithError() throws {
+        // Volt's own text size at 100%: a kept 75% or 140% from another test would change every width here (#920 r1 F01).
+        savedFactor = VoltTextScale.factor
+        VoltTextScale.factor = 1
         suite = "volt-whole-words-\(UUID().uuidString)"
         settings = UserDefaults(suiteName: suite)!
         root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
@@ -26,6 +30,7 @@ final class WholeWordTests: XCTestCase {
     }
 
     override func tearDownWithError() throws {
+        VoltTextScale.factor = savedFactor
         model = nil
         settings.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: root)
@@ -183,14 +188,47 @@ final class WholeWordTests: XCTestCase {
             let bare = tileHeight(RideTile(glyph: "record", glyphColor: .primary, fill: .clear) { Color.clear.frame(width: 0, height: 0) },
                                   width: half, size: size)
             XCTAssertGreaterThan(named, bare + 1, "Record tile recording \(width) \(tag): a name, not the glyph alone")
-            // No word broken: read in the tile's own short frame, where even a lone "Rec." is large enough to read.
+            // The right name: the rung Android's ladder picks for this room (RideRecordTile.rung over RidesScreen.recordRungs:
+            // "Recording" on one line, else "Rec.", else the glyph alone), and the tile drawn pixel for pixel as a tile
+            // showing just that name (#920 r1 F02; deterministic, no text reader).
+            let rungs = [L.rideRecordingState, RidingShownFormat.recordingRungs()[1]]
+            let room = half - 2 * CGFloat(RideTile<EmptyView>.padDp)
+            let expected = rungs.first { lineWidth($0, size: size) <= room }
+            if width == 375 && size == .accessibility5 { XCTAssertEqual(expected, rungs[1], "375 AX5 exercises the short rung") }
+            if size == .large { XCTAssertEqual(expected, rungs[0], "default text: the full name") }
             let tile = RecordTile(look: .recording, storage: true, ready: true, tap: {}).frame(width: half, alignment: .leading)
             let image = render(tile.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, VoltMetrics.pageSide), width: width,
                                size: size, page: true, height: 400)
             save(image, "record-tile-recording-\(Int(width))-\(tag)")
+            func drawn(_ name: String?) -> UIImage {
+                // RecordTile's recording look: the accent glyph, the text colour, the surface fill, a plain button.
+                let shown = Button(action: {}) {
+                    RideTile(glyph: "record", glyphColor: VoltPalette.accent, fill: VoltPalette.surface) {
+                        if let name { RideTileNames(names: [name], ink: VoltPalette.text) } else { Color.clear.frame(width: 0, height: 0) }
+                    }
+                }
+                .buttonStyle(.plain).allowsHitTesting(false).frame(width: half, alignment: .leading)
+                return render(shown.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, VoltMetrics.pageSide), width: width,
+                              size: size, page: true, height: 400)
+            }
+            let reference = drawn(expected)
+            XCTAssertEqual(image.pngData(), reference.pngData(), "Record tile recording \(width) \(tag): drawn as «\(expected ?? "glyph alone")»")
+            XCTAssertNotNil(expected, "Record tile recording \(width) \(tag): a rung fits")
+            XCTAssertNotEqual(image.pngData(), drawn(nil).pngData(), "Record tile recording \(width) \(tag): not the glyph alone")
+            for other in rungs where other != expected {
+                XCTAssertNotEqual(image.pngData(), drawn(other).pngData(), "Record tile recording \(width) \(tag): not «\(other)»")
+            }
             // "Rec." is a rung of its own, not a piece of "Recording".
             assertWhole(image, [L.rideRecordingState, RidingShownFormat.recordingRungs()[1]], whole: false, "Record tile recording \(width) \(tag)")
         } }
+    }
+
+    /// A tile name's one-line width at this text size (RideRecordTile.rung's lines[i]).
+    private func lineWidth(_ name: String, size: DynamicTypeSize) -> CGFloat {
+        VoltTextScale.contentSize = UIContentSizeCategory(size)
+        defer { VoltTextScale.contentSize = .large }
+        let text = Text(name).font(VoltType.rideTileName.font).lineLimit(1).fixedSize().environment(\.dynamicTypeSize, size)
+        return UIHostingController(rootView: text).sizeThatFits(in: CGSize(width: 2000, height: 2000)).width
     }
 
     /// A tile's height at this width and text size, as its row lays it out.

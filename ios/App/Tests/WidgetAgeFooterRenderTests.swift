@@ -153,12 +153,44 @@ final class WidgetAgeFooterRenderTests: XCTestCase {
         }
     }
 
+    /// Item 8: a card too narrow for its age keeps the clock alone (Tile's footer through ui.statusRungs). The footer line
+    /// at narrowing widths, and a narrow Readings card, in English and German at the default and the largest text size.
+    @MainActor
+    func testNarrowFooterRenders() throws {
+        guard let dir = ProcessInfo.processInfo.environment["RENDER_DIR"] else { throw XCTSkip("RENDER_DIR not set") }
+        let c = try idleScooter()
+        let list = WidgetAgeFooterRenderTests.widgets().list
+        for language in ["en", "de"] {
+            let shown = TextCatalog.render("dashboard_age_minutes", language: language, args: [.text("45")])
+            let spoken = TextCatalog.render("dashboard_last_seen", language: language, args: [.text("9:41")])
+            for (tag, type) in [("default", DynamicTypeSize.large), ("ax5", DynamicTypeSize.accessibility5)] {
+                for width in [16, 24, 32, 40, 56, 80, 120] as [CGFloat] {
+                    let line = WidgetAgeFooterLine(shown: shown, spoken: spoken)
+                        .frame(width: width).frame(width: 140, height: 90, alignment: .topLeading)
+                        .environment(\.dynamicTypeSize, type)
+                    try XCTUnwrap(draw(line, size: CGSize(width: 140, height: 90), scheme: .dark).pngData()).write(to: URL(fileURLWithPath: dir)
+                        .appendingPathComponent("age-footer-line-\(Int(width))-\(language)-\(tag).png"))
+                }
+                let card = WidgetCard(widget: list, state: DashboardState(c), connection: c, actions: WidgetActions(), size: CGSize(width: 80, height: 182))
+                    .frame(width: 80, height: 182).environment(\.dynamicTypeSize, type).environmentObject(model)
+                try XCTUnwrap(draw(card, size: CGSize(width: 80, height: 182), scheme: .dark).pngData()).write(to: URL(fileURLWithPath: dir)
+                    .appendingPathComponent("age-footer-narrow-card-\(language)-\(tag).png"))
+            }
+        }
+    }
+
     @MainActor
     private func render(_ widget: DashboardConfig.Widget, _ c: ScooterConnection, size: CGSize, scheme: ColorScheme) -> UIImage {
         let card = WidgetCard(widget: widget, state: DashboardState(c), connection: c, actions: WidgetActions(), size: size)
             .frame(width: size.width, height: size.height)
-            .background(scheme == .dark ? Color(white: 0.07) : Color(white: 0.95))
             .environmentObject(model)
+        return draw(card, size: size, scheme: scheme)
+    }
+
+    @MainActor
+    private func draw<V: View>(_ view: V, size: CGSize, scheme: ColorScheme) -> UIImage {
+        let card = view
+            .background(scheme == .dark ? Color(white: 0.07) : Color(white: 0.95))
         let host = UIHostingController(rootView: card)
         host.safeAreaRegions = []
         host.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light

@@ -62,15 +62,20 @@ enum WidgetAgeFooter {
 }
 
 /// The footer line: a 13 pt clock and the age in the dim small-text colour (staleSmall, 4.5:1 at 12 pt; #849 r1), 4 pt
-/// under the card's body.
+/// under the card's body. A card too narrow for the age even at its smallest (80%) keeps the clock alone (Tile's footer:
+/// ui.statusRungs over the one rung, with the clock as its icon, DashboardScreen.java:6043); VoiceOver and the long press
+/// still say "Last seen <time>".
 struct WidgetAgeFooterLine: View {
     let shown: String
     let spoken: String
 
+    /// The age's smallest size, as a share of the caption's (its minimum scale).
+    static let smallest: CGFloat = 0.8
+
     var body: some View {
-        HStack(spacing: 4) {
-            WidgetGlyph(key: "clock", size: 13)
-            Text(shown).font(VoltType.caption.font).lineLimit(1).minimumScaleFactor(0.8)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 4) { clock; age }
+            clock
         }
         .foregroundStyle(VoltPalette.staleSmall)
         .padding(.top, 4)
@@ -79,5 +84,37 @@ struct WidgetAgeFooterLine: View {
         .accessibilityLabel(spoken)
         // Its long press shows the same "Last seen <time>" (Tile's footer.setTooltipText).
         .widgetTooltip(spoken)
+    }
+
+    private var clock: some View { WidgetGlyph(key: "clock", size: 13) }
+
+    /// The age, shrinking to 80% before the line gives way to the clock alone (WidgetAgeFit).
+    private var age: some View {
+        let caption = VoltType.caption
+        return WidgetAgeFit {
+            Text(shown).font(VoltTypeSpec(caption.weight, caption.size * WidgetAgeFooterLine.smallest, caption.style).font)
+                .lineLimit(1).fixedSize().hidden()
+            Text(shown).font(caption.font).lineLimit(1).minimumScaleFactor(WidgetAgeFooterLine.smallest)
+        }
+    }
+}
+
+/// The age's room: its ideal width (what ViewThatFits measures) is the first view's, the text at its smallest size, so
+/// the age is kept wherever it fits at 80%; laid out, the second view, the text itself, takes the room it's given (up to
+/// its full width) at its full height and draws at the largest size that fits. The first is only measured.
+struct WidgetAgeFit: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard subviews.count == 2 else { return .zero }
+        let least = subviews[0].sizeThatFits(.unspecified).width
+        let full = subviews[1].sizeThatFits(.unspecified)
+        let width = proposal.width.map { max(least, min($0, full.width)) } ?? least
+        return CGSize(width: width, height: full.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 2 else { return }
+        subviews[0].place(at: bounds.origin, proposal: .zero)
+        subviews[1].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading,
+                          proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
     }
 }
