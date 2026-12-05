@@ -76,6 +76,11 @@ struct CompatibilityView: View {
             // yet: it returns with them (IOS-ANDROID-DIFFERENCES.md).
           }
         }
+        // CompatibilityPanel.refresh: a preview whose tries changed (a review card resolved one, a try finished) is
+        // rebuilt, so it never shows or shares a stale try (#908 r2 F01).
+        .onChange(of: model.testJournal.revisions(model.connection?.checkSession?.discoveryProfileId ?? "")) { _, _ in
+            if let preview, let c = model.connection, c.reportOutdated(preview) { self.preview = c.currentReport(preview) }
+        }
         .onChange(of: running) { _, now in
             if now { preview = nil; refusal = nil }
             #if DEBUG
@@ -267,7 +272,11 @@ struct CompatibilityView: View {
             .font(VoltType.button.font).foregroundStyle(VoltPalette.accentText)
             .frame(maxWidth: .infinity, minHeight: 48)
             .accessibilityLabel(showJson ? L.compatShowSummaryDescription : L.compatShowJsonDescription)
-        Button(L.compatShare) { sharing = report }.buttonStyle(VoltPrimaryButtonStyle())
+        Button(L.compatShare) {
+            // Never the tries as they were: the report as it is now (BleController.reportOutdated).
+            let now = model.connection?.currentReport(report) ?? report
+            preview = now; sharing = now
+        }.buttonStyle(VoltPrimaryButtonStyle())
         Button(L.compatClosePreview) { preview = nil }.buttonStyle(VoltSecondaryButtonStyle())
     }
 }

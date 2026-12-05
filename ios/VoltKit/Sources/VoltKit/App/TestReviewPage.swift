@@ -168,7 +168,13 @@ public enum TestReviewPage {
         for e in inputs.unresolved { cards.append(unfinishedCard(inputs, e, parked: parked)) }
         var notes: [String] = []
         let elsewhere = inputs.elsewhere
-        if elsewhere > 0 { notes.append(elsewhere == 1 ? s("compat_test_elsewhere_one") : TextCatalog.plural("compat_tests_elsewhere", elsewhere, elsewhere)) }
+        // While simulating, the saved scooters' tries are reviewed after the simulation ends, not by selecting one (the
+        // selected scooter's own try would read "another scooter. Select it"): Android's "Exit simulation first"
+        // (#897 r2 F02).
+        if elsewhere > 0 {
+            notes.append(inputs.simulating ? s("main_scan_exit_simulation")
+                : elsewhere == 1 ? s("compat_test_elsewhere_one") : TextCatalog.plural("compat_tests_elsewhere", elsewhere, elsewhere))
+        }
         for e in inputs.orphaned { cards.append(orphanedCard(e)) }
         // An unreadable journal may hide an unfinished try, so say so whether or not a scooter is connected.
         if !inputs.healthy { notes.append(s("compat_test_records_unavailable")) }

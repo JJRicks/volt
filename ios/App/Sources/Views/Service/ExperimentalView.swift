@@ -37,6 +37,24 @@ enum ExperimentalRoute {
     }
 }
 
+/// The page's Connect (MoreScreen's labConnect → MainActivity.connect), as the last-seen banner's: Bluetooth not allowed
+/// opens Volt's Settings; Bluetooth off or missing says so and tries again; else the active scooter's connection (#908
+/// r2 F02: connectLast alone ignored a Bluetooth wait as already connecting).
+@MainActor
+enum ExperimentalConnect {
+    /// The words said for a Bluetooth wait (off or missing), or nil.
+    @discardableResult
+    static func tap(_ model: AppModel, _ router: Router) -> String? {
+        var words: String?
+        if let phase = model.connection?.phase, case .waitingForBluetooth(let why) = phase, why == .off || why == .unsupported {
+            words = ScooterRow.status(phase)
+            model.rides.notify(words!)
+        }
+        LastSeenBannerHost.connect(model, router)
+        return words
+    }
+}
+
 /// The sheet's control, as an Identifiable item.
 struct ExperimentalSheetItem: Identifiable, Hashable {
     let key: String
@@ -99,7 +117,7 @@ private struct ExperimentalContent: View {
         VoltPage(title: L.experimentalTitle, page: HubPages.serviceExperimental) {
             intro(page)
             if page.connect {
-                Button(TextCatalog.string("more_connect")) { _ = model.connectLast() }
+                Button(TextCatalog.string("more_connect")) { ExperimentalConnect.tap(model, router) }
                     .buttonStyle(VoltPrimaryButtonStyle()).accessibilityIdentifier("lab-connect")
             }
             if let notice = page.notice { noticeView(notice) }

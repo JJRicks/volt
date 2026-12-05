@@ -74,6 +74,10 @@ final class ExperimentalPageAppTests: XCTestCase {
         XCTAssertEqual(c.panel.setBackValue("acceleration"), before)
         let page = ExperimentalPage.page(experimentalInputs(c, model: model, units: "km"))
         XCTAssertEqual(page.tryRows.first { $0.key == "acceleration" }?.action, .setBack)
+        // #887 r1 F05: the sheet keeps the value tried as its pick, so it offers Set back alone, no next try.
+        let sheet = try XCTUnwrap(ExperimentalPage.sheet(experimentalInputs(c, model: model, units: "km"), "acceleration", selected: other))
+        XCTAssertTrue(sheet.backShown)
+        XCTAssertFalse(sheet.goShown)
         XCTAssertTrue(c.setBack("acceleration"))
         clock.advance(1_000)
         XCTAssertEqual(s.tryDecision("acceleration").current, before)

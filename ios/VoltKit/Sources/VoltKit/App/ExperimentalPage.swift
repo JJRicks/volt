@@ -260,9 +260,11 @@ public enum ExperimentalPage {
             guard decision.experimental else { continue }
             if inputs.ready && decision.reason == .fieldAbsent { absent.append(key) } else { tryable.append(key) }
         }
-        // Disconnected with no saved scooter there is no model to name: no Help verify (main's "Connect your scooter"
-        // state), never the shared layer's guess presented as "your model" (#908 r1 F03; Android lists it then).
-        let verifiable = d == nil && inputs.disconnected ? [] : ModelRegistry.verifiable(d)
+        // Disconnected with no saved scooter, or one saved with no identity yet (no serial, no Model ID), there is no
+        // model to name: no Help verify (main's "Connect your scooter" state), never the shared layer's guess presented
+        // as "your model" (#908 r1 F03, r2 F03; Android lists it then).
+        let anonymous = d.map { $0.pidSource == .none } ?? true
+        let verifiable = anonymous && inputs.disconnected ? [] : ModelRegistry.verifiable(d)
         for key in verifiable where !CapabilityResolver.neverTriedOnPhone.contains(key) {
             let decision = inputs.verifyDecision(key)
             guard decision.support == .knownEncoding else { continue }
