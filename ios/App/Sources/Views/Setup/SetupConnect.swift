@@ -711,9 +711,10 @@ struct SetupDoneView: View {
 
     /// Go to Home (OnboardingScreen.finish(false)): finishing is an explicit Home style choice, the one this step shows
     /// (HomeStylePrefs.markChosen: the style, chosen, and the origin when none is stored). Skip chooses nothing.
-    /// Back up Volt from this page. On Android setup waits behind the backup screen and comes back to this step with its
-    /// pick; here closing the backup reopens the app on Home, so a style picked on this page is stored first, as the
-    /// owner's choice. With nothing picked, nothing is stored (as Skip).
+    /// Back up Volt from this page, once the backup page opens. On Android setup waits behind the backup screen and comes
+    /// back to this step with its pick; here closing the backup reopens the app on Home, so a style picked on this page
+    /// is stored as the backup starts, as the owner's choice. With nothing picked, nothing is stored (as Skip); a
+    /// cancelled prompt stores nothing.
     static func beforeBackup(model: AppModel, session: SetupSession) {
         guard let pick = session.homeStylePick else { return }
         model.setWidgetsHome(pick == HomeStyleChoice.widgets)
@@ -727,8 +728,8 @@ struct SetupDoneView: View {
     /// Back up Volt (Ui.secondaryButton with the shield): the backup screens' Back up, nothing chosen ahead.
     private var backup: some View {
         Button(SetupText.backupVolt) {
-            Self.beforeBackup(model: model, session: session)
-            AppSession.current?.askBackup(restore: false)
+            // Stored only once the backup page opens (Continue), never on Cancel.
+            AppSession.current?.askBackup(restore: false) { [model, session] in Self.beforeBackup(model: model, session: session) }
         }
             .buttonStyle(SetupSecondaryButtonStyle(icon: "shield", minHeight: CGFloat(SetupLayout.backupMinHeight)))
             .accessibilityLabel(SetupText.backupVoltSpoken)
