@@ -493,6 +493,18 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(model.activity.results.isEmpty, "the simulation's results go with it")
         XCTAssertTrue(model.activity.events.lines.contains { $0.hasSuffix("  first connection's line") })
         XCTAssertNil(model.connection)
+        // #862 round 1: the simulation's lines are bracketed by Android's notices (setSimulation), in English, once each.
+        let lines = model.activity.events.lines.map { String($0.split(separator: " ", maxSplits: 2).last ?? "") }
+        XCTAssertEqual(lines.filter { $0 == "Simulation on" }.count, 1, "\(lines)")
+        XCTAssertEqual(lines.last, "Simulation off")
+        model.dropConnection()
+        XCTAssertEqual(model.activity.events.lines.filter { $0.hasSuffix("  Simulation off") }.count, 1, "no second off")
+        TextCatalog.withLanguage("de") {
+            _ = model.startSimulation()
+            model.dropConnection()
+        }
+        XCTAssertEqual(model.activity.events.lines.suffix(2).map { $0.hasSuffix("  Simulation on") || $0.hasSuffix("  Simulation off") }, [true, true],
+                       "English whatever the language")
     }
 
     func testForgetWithoutAKeyNeedsNoConfirmation() {

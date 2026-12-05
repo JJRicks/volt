@@ -38,8 +38,11 @@ final class AppSession: ObservableObject {
     func restart() {
         model?.dropConnection()
         model?.history.close()
+        // The connection activity outlives the page: Android's process (its BleController events and results) does.
+        let activity = model?.activity
         recover()
         model = AppBackupHost.recoveryError == nil ? make() : nil
+        if let activity { model?.activity = activity }
         // A failed recovery leaves no model: the delegate doesn't keep the stopped one (#724 r2 F02).
         if model == nil { VoltAppDelegate.model = nil }
         generation += 1

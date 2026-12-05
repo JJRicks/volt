@@ -134,6 +134,33 @@ final class BackupLaunchTests: XCTestCase {
         XCTAssertNil(VoltAppDelegate.model)
     }
 
+    /// #862 round 1: closing Back up & restore builds a new model, but the connection activity (BleController's events
+    /// and results, which live as long as Android's process) carries over to it.
+    func testTheConnectionActivityOutlivesTheBackupPage() throws {
+        let kept = VoltAppDelegate.model
+        defer {
+            VoltAppDelegate.model = kept
+            if let kept { AppBackupHost.register(kept) }
+        }
+        let session = AppSession(make: {
+            let m = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: self.settings, ridesRoot: self.folder)
+            VoltAppDelegate.model = m
+            return m
+        })
+        let before = try XCTUnwrap(session.model)
+        before.activity.event("Connected", wallMs: 0)
+        before.activity.loadResults("A")
+        before.activity.result("lock", CommandEvidence.confirmed)
+        before.stopForBackup()
+        session.recover = {}
+        session.restart()
+        let after = try XCTUnwrap(session.model)
+        XCTAssertFalse(after === before)
+        XCTAssertTrue(after.activity === before.activity)
+        XCTAssertEqual(after.activity.events.lines.count, 1)
+        XCTAssertEqual(after.activity.results.map(\.key), ["lock"])
+    }
+
     /// #724 review 1: a pending new key (typed on Add, waiting for its owner check) is in no backup, so a backup of the
     /// saved key doesn't cover it: Forget waits for the owner's word that it's saved. A pending key alone (no saved key
     /// left) asks the same.

@@ -192,7 +192,7 @@ struct MoreReadingsView: View {
 
     var body: some View {
         let choices = holder.choices ?? makeChoices()
-        DataPageBody(choices: choices, connection: model.connection, storedSize: storedSize,
+        DataPageBody(choices: choices, connection: model.connection, events: model.activity.events.lines, storedSize: storedSize,
                      exitSimulation: { model.exitSimulation(); router.path = [] })
             .onAppear {
                 refreshSize(); choices.returned()
@@ -223,6 +223,8 @@ struct MoreReadingsView: View {
 private struct DataPageBody: View {
     @ObservedObject var choices: DataChoices
     let connection: ScooterConnection?
+    /// The app's event list (AppModel.activity), for Diagnostics with no connection.
+    let events: [String]
     let storedSize: String?
     let exitSimulation: () -> Void
 
@@ -248,7 +250,14 @@ private struct DataPageBody: View {
         case "Charts":
             DataChartsSection(connection: connection, choices: choices)
         case "Diagnostics":
-            if let connection { DiagnosticsSection(connection: connection, choices: choices) } else { NoReadings() }
+            if let connection { DiagnosticsSection(connection: connection, choices: choices) } else {
+                // No connection: the app's recent events still show (StatsScreen.refreshEvents reads BleController's).
+                VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
+                    NoReadings()
+                    VoltSectionLabel(text: L.statsDiagnosticsEvents)
+                    DiagnosticsEventsCard(lines: events)
+                }
+            }
         default:
             if let connection { OverviewSection(connection: connection, choices: choices) } else { NoReadings() }
         }
