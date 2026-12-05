@@ -53,8 +53,11 @@ final class SearchTests: XCTestCase {
 
     private var index: [HubSearch.Entry] { model.searchIndex(units: "mi", temperature: "c") }
 
-    /// The anchors a page draws, hosted as the app hosts it (AreaRegistry, with its page id).
-    private func drawn(_ route: Route) -> Set<String> {
+    /// The anchors a page draws, hosted as the app hosts it (AreaRegistry, with its page id). With `expecting`, it waits
+    /// (generously: a busy runner is slow) until those anchors are drawn, and gives up only at the deadline, so a row drawn
+    /// elsewhere still fails; without, it looks after a short while (rows that mustn't be drawn). Then it waits for the
+    /// page's rows to report themselves gone.
+    private func drawn(_ route: Route, expecting: Set<String> = []) -> Set<String> {
         SearchLanding.shared.forgetDrawnForTests()
         let host = UIHostingController(rootView: NavigationStack { AreaRegistry.shared.view(for: route) }
             .environmentObject(model).environmentObject(Router()))
@@ -62,11 +65,14 @@ final class SearchTests: XCTestCase {
         window.rootViewController = host
         window.makeKeyAndVisible()
         host.view.layoutIfNeeded()
-        spin(0.6)
+        if expecting.isEmpty { spin(0.6) } else { spin(30) { expecting.isSubset(of: SearchLanding.shared.drawn[route.page] ?? []) } }
         let anchors = SearchLanding.shared.drawn[route.page] ?? []
         window.isHidden = true
         window.rootViewController = nil
-        spin(0.05)
+        // Its rows report themselves gone as it's taken down: wait for that, so a late report can't take a row off the next
+        // page hosted (the same page, say: line_color after line_pattern).
+        spin(30) { (SearchLanding.shared.drawn[route.page] ?? []).isEmpty }
+        XCTAssertEqual(SearchLanding.shared.drawn[route.page] ?? [], [], route.page + "'s rows gone with it")
         return anchors
     }
 
@@ -111,7 +117,7 @@ final class SearchTests: XCTestCase {
         XCTAssertFalse(wanted.isEmpty)
         var missing: [String] = []
         for (page, anchors) in wanted.sorted(by: { $0.key < $1.key }) {
-            let have = drawn(Route(page))
+            let have = drawn(Route(page), expecting: anchors)
             for anchor in anchors.sorted() where !have.contains(anchor) { missing.append(page + " › " + anchor) }
         }
         XCTAssertEqual(missing, [], "rows search lands on that their page doesn't draw")
@@ -137,13 +143,13 @@ final class SearchTests: XCTestCase {
         for (anchor, page) in expected {
             let place = all.first { $0.anchor == anchor }.flatMap { SearchDestination.place($0) }
             XCTAssertEqual(place, SearchDestination.Place(route: Route(page), anchor: anchor), anchor)
-            XCTAssertTrue(drawn(Route(page)).contains(anchor), anchor + " drawn on " + page)
+            XCTAssertTrue(drawn(Route(page), expecting: [anchor]).contains(anchor), anchor + " drawn on " + page)
         }
         let offered = model.connection?.controls.clock?.offered == true
         let clock = all.first { $0.anchor == HubSearchTables.rowClockSync }.flatMap { SearchDestination.place($0) }
         if offered {
             XCTAssertEqual(clock, SearchDestination.Place(route: Route(HubPages.lights), anchor: HubSearchTables.rowClockSync))
-            XCTAssertTrue(drawn(Route(HubPages.lights)).contains(HubSearchTables.rowClockSync))
+            XCTAssertTrue(drawn(Route(HubPages.lights), expecting: [HubSearchTables.rowClockSync]).contains(HubSearchTables.rowClockSync))
         } else {
             XCTAssertNil(clock, "no clock row drawn, so no result for it")
         }
@@ -214,7 +220,7 @@ final class SearchTests: XCTestCase {
         let lock = all.first { $0.key == "lock" }
         XCTAssertEqual(lock.flatMap { SearchDestination.place($0) }, SearchDestination.Place(route: Route(HubPages.security), anchor: "lock"),
                        "Security's lock bar shows without a connection too")
-        XCTAssertTrue(drawn(Route(HubPages.security)).contains("lock"))
+        XCTAssertTrue(drawn(Route(HubPages.security), expecting: ["lock"]).contains("lock"))
     }
 
     /// #826 round 1 follow-up: Usable ride energy is found by name with or without a scooter, lands on Battery & charging's
@@ -228,7 +234,7 @@ final class SearchTests: XCTestCase {
         let place = row.flatMap { SearchDestination.place($0) }
         XCTAssertEqual(place, SearchDestination.Place(route: Route(HubPages.battery), anchor: HubSearchTables.rowUsableEnergy))
         XCTAssertEqual(row?.value?(), HubSearch.experimentalBadge, "marked Experimental, shown and spoken (#828 r1)")
-        XCTAssertTrue(drawn(Route(HubPages.battery)).contains(HubSearchTables.rowUsableEnergy))
+        XCTAssertTrue(drawn(Route(HubPages.battery), expecting: [HubSearchTables.rowUsableEnergy]).contains(HubSearchTables.rowUsableEnergy))
         XCTAssertTrue(all.contains { $0.kind == .page && $0.page == HubPages.batteryEstimates }, "Estimates & charger is listed")
     }
 

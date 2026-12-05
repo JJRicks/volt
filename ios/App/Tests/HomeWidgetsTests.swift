@@ -364,6 +364,27 @@ final class HomeWidgetsTests: XCTestCase {
 
     // MARK: what each value says
 
+    /// #917 r1: the battery is said as Home's cell says it, the range with its own freshness: a kept range beside a
+    /// current level is "last known" (the rectangular accessory and the small cell speak these words).
+    func testAKeptRangeIsSaidAsLastKnownBesideACurrentLevel() {
+        let range = ["about 17 mi / 27 km", "about 17 mi"]
+        let fresh = HomeWidgets.spoken(67, range: range, rangeLive: true, charging: false, live: true)
+        let kept = HomeWidgets.spoken(67, range: range, rangeLive: false, charging: false, live: true)
+        XCTAssertFalse(fresh.contains(L.lastKnown))
+        XCTAssertTrue(kept.contains(range[0] + ", " + L.lastKnown), kept)
+        // Exactly Home's own words (BatteryCellView: spokenDetail, then BatteryCellLook.spoken with detailLive).
+        for (rangeLive, live, charging) in [(false, true, false), (false, false, false), (true, true, true), (false, true, true)] {
+            let home = BatteryCellLook.spoken(67, detail: BatteryCellView.spokenDetail(range, live: rangeLive, levelLive: live),
+                                              charging: charging, live: live, detailLive: rangeLive)
+            XCTAssertEqual(HomeWidgets.spoken(67, range: range, rangeLive: rangeLive, charging: charging, live: live), home)
+        }
+        // With the level old too, the sentence says last seen once, not "last known" again.
+        XCTAssertFalse(HomeWidgets.spoken(67, range: range, rangeLive: false, charging: false, live: false).contains(L.lastKnown))
+        // No level: a kept range takes the stale not-reported sentence.
+        XCTAssertNotEqual(HomeWidgets.spoken(nil, range: range, rangeLive: false, charging: false, live: true),
+                          HomeWidgets.spoken(nil, range: range, rangeLive: true, charging: false, live: true))
+    }
+
     /// Home's chosen time reading (#898 r1 F13), and kept values drawn as kept (F12).
     func testTheChargingTimeIsHomesChoiceAndKeptValuesAreDrawnAsKept() throws {
         let display = ChargingDisplay.layoutStandIn()

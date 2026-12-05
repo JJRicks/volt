@@ -195,7 +195,9 @@ private struct ExperimentalTrySheetContent: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(option.label)
-                .accessibilityValue(option.selected ? ControlsText.selected : ControlsText.notSelected)
+                // The current value's "Now" is said too, after its selected state (#887 r1 F04).
+                .accessibilityValue([option.selected ? ControlsText.selected : ControlsText.notSelected,
+                                     option.isNow ? TextCatalog.string("more_lab_now_label") : nil].compactMap { $0 }.joined(separator: ", "))
                 .accessibilityAddTraits(option.selected ? .isSelected : [])
                 .accessibilityIdentifier("lab-option-\(option.value)")
             }
@@ -225,6 +227,9 @@ private struct ExperimentalTrySheetContent: View {
 
     private func send(_ sheet: ExperimentalPage.Sheet) {
         guard let value = sheet.selected else { return }
+        // The pick stays the value tried: the default pick isn't worked out again from the new current value, so a kept
+        // try offers Set back alone, as Android's sheet keeps its selection (#887 r1 F05).
+        picked = value
         refusal = connection?.tryValue(key, to: value) == true ? nil : connection?.securityMessage
     }
 

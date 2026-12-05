@@ -112,6 +112,21 @@ final class ExperimentalPageTests: XCTestCase {
         XCTAssertEqual(page.intro, TextCatalog.string("more_lab_empty_connect"))
     }
 
+    /// #908 r2 F03: a saved scooter with no identity yet (no serial, no Model ID) is no model to name either: disconnected,
+    /// no Help verify and main's Connect state, as with no scooter. Connected, the session's own rules apply.
+    func testDisconnectedASavedScooterWithNoIdentityHasNoHelpVerify() {
+        let blank = DeviceDescriptor.of(serial: "", advertisedPid: "", advertisedWallMs: 0)
+        XCTAssertEqual(blank.pidSource, .none)
+        XCTAssertEqual(ModelRegistry.verifiable(blank), ["display_units"], "the shared layer would list it")
+        let offline = ExperimentalPage.Inputs.Offline(descriptor: blank, journal: nil, profileId: nil)
+        let page = ExperimentalPage.page(ExperimentalPage.Inputs(session: nil, panel: ControlPanel(), units: "km", offline: offline))
+        XCTAssertTrue(page.connect)
+        XCTAssertTrue(page.verifyRows.isEmpty)
+        XCTAssertTrue(page.tryRows.isEmpty)
+        XCTAssertEqual(page.title, TextCatalog.string("more_lab_nothing"))
+        XCTAssertEqual(page.intro, TextCatalog.string("more_lab_empty_connect"))
+    }
+
     /// #908 r1 F03: disconnected, the saved scooter's model decides the page (BleController.descriptor offline is the
     /// profile's, java:535-544): a saved UT5 MAX lists its own tries and, display units being verified there, no Help
     /// verify; nothing is usable until it connects.
