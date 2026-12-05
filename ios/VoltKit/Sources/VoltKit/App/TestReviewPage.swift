@@ -172,12 +172,15 @@ public enum TestReviewPage {
     }
 
     /// CompatibilityPanel.question: the observation question, a whole sentence per case.
+    /// value is the English label id (Decision.label), compared with ModelRules.offOn's ids as Android compares "On"/"Off";
+    /// display units has two labels, km/h and mph.
     static func question(_ feature: String, _ value: String, _ shown: String) -> String {
+        let off = ModelRules.offOn[0], on = ModelRules.offOn[1]
         switch feature {
-        case "display_units": return value.contains("mph") ? s("compat_question_units_mph") : s("compat_question_units_kmh")
-        case "headlight": return value == "On" ? s("compat_question_tail_light_on") : value == "Off" ? s("compat_question_tail_light_off") : s("compat_question_tail_light", shown)
-        case "turn_sound": return value == "On" ? s("compat_question_turn_sound_on") : value == "Off" ? s("compat_question_turn_sound_off") : s("compat_question_turn_sound", shown)
-        case "auto_sensor": return value == "On" ? s("compat_question_auto_lights_on") : value == "Off" ? s("compat_question_auto_lights_off") : s("compat_question_auto_lights", shown)
+        case "display_units": return value.contains("km") ? s("compat_question_units_kmh") : s("compat_question_units_mph")
+        case "headlight": return value == on ? s("compat_question_tail_light_on") : value == off ? s("compat_question_tail_light_off") : s("compat_question_tail_light", shown)
+        case "turn_sound": return value == on ? s("compat_question_turn_sound_on") : value == off ? s("compat_question_turn_sound_off") : s("compat_question_turn_sound", shown)
+        case "auto_sensor": return value == on ? s("compat_question_auto_lights_on") : value == off ? s("compat_question_auto_lights_off") : s("compat_question_auto_lights", shown)
         case "range_algorithm": return s("compat_question_range")
         default: return s("compat_question_default")
         }

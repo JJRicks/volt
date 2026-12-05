@@ -99,16 +99,16 @@ final class TestReviewAppTests: XCTestCase {
     }
     private var changes: [MutationFrame] { written + (transport.scooter?.changes ?? []) }
 
-    /// A try of kick-start 3 → 1 the scooter applied, cut off before its readback: unfinished, for review.
-    private func interruptedTry() throws -> TestJournal.Entry {
+    /// A try of kick-start (3 →) `to` the scooter applied, cut off before its readback: unfinished, for review.
+    private func interruptedTry(to: Int = 1) throws -> TestJournal.Entry {
         transport.acknowledges = false
         let (c, s) = connect()
-        XCTAssertTrue(c.tryValue("start_speed", to: 1))
+        XCTAssertTrue(c.tryValue("start_speed", to: to))
         clock.advance(300)
         XCTAssertEqual(transport.scooter?.changes.count, 1)
         drop()
-        // The scooter applied the write but never answered it (acknowledgesChanges off holds it back): it keeps 1.
-        transport.kickStart = 1
+        // The scooter applied the write but never answered it (acknowledgesChanges off holds it back): it keeps it.
+        transport.kickStart = to
         transport.acknowledges = true
         _ = s
         let e = try XCTUnwrap(model.testJournal.unresolved(scooter.id.uuidString).first)
@@ -172,7 +172,7 @@ final class TestReviewAppTests: XCTestCase {
         XCTAssertEqual(s.tryDecision("start_speed").current, 1)
         drop()
         // Another, dismissed while offline.
-        let dismissed = try interruptedTry()
+        let dismissed = try interruptedTry(to: 0)
         let count = changes.count
         XCTAssertNil(model.reviewAction(.dismiss, dismissed.testId))
         XCTAssertEqual(model.testJournal.find(dismissed.testId)?.resolution, "dismissed")
