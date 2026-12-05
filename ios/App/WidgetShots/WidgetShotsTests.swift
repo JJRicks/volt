@@ -109,30 +109,34 @@ final class WidgetShotsTests: XCTestCase {
                 closeSheet()
             } else { dump("lock-no-date-line") }
             // The widget row under the clock: circular and rectangular, from Volt's gallery.
-            let row = springboard.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Add Widgets' OR label CONTAINS[c] 'widget area'")).firstMatch
+            let row = springboard.buttons.matching(NSPredicate(format: "identifier == 'grouped-widgets-reticle-view' OR label CONTAINS[c] 'Add Widgets' OR label CONTAINS[c] 'widget area'")).firstMatch
             guard row.waitForExistence(timeout: 6) else { dump("lock-no-widget-row"); throw Skip.step("widget row") }
             row.tap()
             sleep(2)
             dump("lock-gallery-open")
             let search = springboard.searchFields.firstMatch
             if search.waitForExistence(timeout: 3) { search.tap(); search.typeText("Volt"); sleep(2) }
-            let voltApp = springboard.cells.containing(.staticText, identifier: "Volt").firstMatch
-            let voltButton = springboard.buttons.matching(NSPredicate(format: "label ==[c] 'Volt'")).firstMatch
-            if voltApp.waitForExistence(timeout: 4) { voltApp.tap() } else if voltButton.exists { voltButton.tap() } else {
-                var tries = 0
-                while !voltButton.exists && tries < 8 { springboard.swipeUp(); tries += 1; usleep(600_000) }
-                if voltButton.exists { voltButton.tap() } else { dump("lock-no-volt"); throw Skip.step("Volt") }
-            }
+            // The gallery lists apps as cells labelled with the app's name (no search field on the Lock Screen).
+            let voltApp = springboard.cells.matching(NSPredicate(format: "label ==[c] 'Volt'")).firstMatch
+            var tries = 0
+            while !(voltApp.exists && voltApp.isHittable) && tries < 8 { springboard.swipeUp(); tries += 1; usleep(600_000) }
+            if voltApp.exists { voltApp.tap() } else { dump("lock-no-volt"); throw Skip.step("Volt") }
             sleep(2)
             dump("lock-gallery")
             // Tap each Volt accessory offered (circular, then rectangular): each lands in the row.
             let offered = springboard.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Volt, ' OR label BEGINSWITH 'Battery overview'"))
             for i in 0..<min(2, offered.count) { offered.element(boundBy: i).tap(); sleep(1) }
             dump("lock-added")
-            // Out of the gallery, then Done.
-            closeSheet()
-            let done = springboard.buttons["Done"]
-            if done.waitForExistence(timeout: 4) { done.tap(); sleep(2) }
+            // Out of the gallery (Volt's page, then the app list under it), then the editor's Done.
+            var sheets = 0
+            while sheets < 3 && (springboard.buttons["Sheet Grabber"].exists
+                    || springboard.buttons.matching(NSPredicate(format: "label ==[c] 'close'")).firstMatch.exists) {
+                closeSheet(); sheets += 1
+            }
+            dump("lock-before-done")
+            let done = springboard.buttons.matching(NSPredicate(format: "identifier == 'editing-done' OR label == 'Done'")).firstMatch
+            if done.waitForExistence(timeout: 4) { done.tap(); sleep(3) } else { dump("lock-no-done") }
+            dump("lock-after-done")
             XCUIDevice.shared.press(.home)
             sleep(2)
         }
@@ -140,10 +144,15 @@ final class WidgetShotsTests: XCTestCase {
         shoot("\(tag)-\(fixture)")
     }
 
-    /// The sheet over the Lock Screen's editor closed (its Close button, else a tap above it).
+    /// The sheet over the Lock Screen's editor closed (its Close button, else its grabber dragged down, else a tap above it).
     private func closeSheet() {
         let close = springboard.buttons.matching(NSPredicate(format: "label ==[c] 'Close' OR label ==[c] 'close'")).firstMatch
-        if close.exists { close.tap() } else { springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap() }
+        let grabber = springboard.buttons["Sheet Grabber"]
+        if close.exists { close.tap() } else if grabber.exists {
+            // A half-screen sheet: dragged down by its grabber (a tap above it would land on the date line).
+            let from = grabber.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            from.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
+        } else { springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap() }
         sleep(1)
     }
 
