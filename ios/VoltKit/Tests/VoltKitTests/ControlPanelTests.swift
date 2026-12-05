@@ -276,6 +276,73 @@ final class ControlPanelTests: XCTestCase {
     /// #929 r1 F05: a status read from another scooter before its serial is checked (here a scooter whose serial isn't
     /// the one the session expects, so the session fails) never becomes this scooter's last known value: the right
     /// scooter's short status that lacks the field then shows no value at all, never the other scooter's.
+    /// #933 F06: a reconnect that verifies the same serial keeps the full status it read while verifying as the last known
+    /// value (newer than the last session's); a reconnect to a different serial never does, as #929 r1 F05 holds.
+    func testAVerifiedReconnectKeepsWhatItReadWhileVerifyingOnlyForTheSameSerial() {
+        let clock = ManualScheduler()
+        let panel = ControlPanel()
+        let lowPower = ScooterCommands.feature("low_power")!.payloadOffset + 1
+        var delegates: [Forward] = []
+        func open(_ scene: SimulationScene, _ serial: String) -> Session {
+            let s = Session(owner: OwnerIdentity(hex: SimulationScene.ownerKey)!, expectedSerial: serial,
+                            advertisedPid: SimulationScene.advertisedPid, link: scene.scooter, scheduler: clock)
+            let forward = Forward(panel)
+            delegates.append(forward)
+            s.delegate = forward
+            scene.scooter.session = s
+            panel.attach(s)
+            s.linkReady()
+            return s
+        }
+        func row() -> ControlPanel.Row? { panel.snapshot().sections.flatMap(\.rows).first { $0.key == "low_power" } }
+        /// Reads the full status with Low Battery Mode on before the serial answers, then only statuses too short to
+        /// carry it; looks at the rows every 100 ms, as each new reading publishes them.
+        func reconnect(_ scene: SimulationScene, _ serial: String) -> (Session, Bool) {
+            guard let full = scene.scooter.replies[.vehicle] else { return (open(scene, serial), false) }
+            var on = full
+            on[lowPower] = 1
+            scene.scooter.replies[.vehicle] = on
+            scene.scooter.readDelayMs[.serial] = 2_000
+            let s = open(scene, serial)
+            var early = false
+            for _ in 0..<60 where s.state != .ready {
+                clock.advance(100)
+                _ = row()
+                if s.status.accepted && s.serial == nil && s.status.u8(lowPower - 1) == 1 {
+                    early = true
+                    scene.scooter.replies[.vehicle] = Array(full.prefix(lowPower))
+                }
+            }
+            for _ in 0..<3 { scene.step(); clock.advance(1_000); _ = row() }
+            return (s, early)
+        }
+
+        // The last session: Low Battery Mode off.
+        let last = SimulationScene(scheduler: clock)
+        last.scooter.replies[.vehicle]?[lowPower] = 0
+        let first = open(last, SimulationScene.serial)
+        for _ in 0..<4 { last.step(); clock.advance(1_000) }
+        XCTAssertEqual(first.state, .ready)
+        XCTAssertEqual(row()?.current, 0)
+        first.close()
+
+        let (same, early) = reconnect(SimulationScene(scheduler: clock), SimulationScene.serial)
+        XCTAssertTrue(early, "the full status came before the serial")
+        XCTAssertEqual(same.state, .ready)
+        XCTAssertEqual(row()?.current, 1, "the newer value read while verifying, not the last session's Off")
+        XCTAssertEqual(row()?.lastKnown, true)
+        same.close()
+
+        let otherSerial = "N2538000US0000099"
+        let (other, otherEarly) = reconnect(SimulationScene(scheduler: clock, serial: otherSerial), otherSerial)
+        XCTAssertTrue(otherEarly)
+        XCTAssertEqual(other.state, .ready)
+        XCTAssertNil(row()?.current, "a different serial: nothing read while verifying becomes its last known value")
+        XCTAssertEqual(row()?.lastKnown, false)
+        other.close()
+        XCTAssertEqual(delegates.count, 3)
+    }
+
     func testAnotherScootersEarlyStatusNeverBecomesThisScootersLastKnown() {
         let clock = ManualScheduler()
         let panel = ControlPanel()
