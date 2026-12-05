@@ -41,8 +41,13 @@ enum RideFormat {
         return RideNames.is24Hour(timeFormat: settings.string(forKey: RideNames.timeFormatKey), phone24Hour: phone)
     }
 
+    /// A ride time no phone could have written (a damaged START or end: before 1970, past year 9999) is unknown: "—"
+    /// (#846 r1), as the header's last seen treats one.
+    static let unknown = RecordingFit.DASH
+
     /// DisplayTime.clock: "9:41 AM" or "21:41".
     static func timeOfDay(_ wallMs: Int64, use24: Bool) -> String {
+        guard DisplayTime.shows(wallMs) else { return unknown }
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = use24 ? "HH:mm" : "h:mm a"
@@ -51,6 +56,7 @@ enum RideFormat {
 
     /// RidesScreen.longDate: "Wed, Dec 2 · 9:41 AM" (English's legacy pattern, as Android keeps for English).
     static func longDate(_ wallMs: Int64, use24: Bool) -> String {
+        guard DisplayTime.shows(wallMs) else { return unknown }
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         // RIDE_DAY_DATE, "EEE, MMM d": pattern letters, not words.
@@ -61,11 +67,13 @@ enum RideFormat {
 
     /// RidesScreen.shortDate: "Dec 2 · 9:41 AM" (RIDE_DATE, "MMM d", English's legacy pattern).
     static func shortDate(_ wallMs: Int64, use24: Bool) -> String {
-        monthDay(wallMs) + " · " + timeOfDay(wallMs, use24: use24)
+        guard DisplayTime.shows(wallMs) else { return unknown }
+        return monthDay(wallMs) + " · " + timeOfDay(wallMs, use24: use24)
     }
 
     /// RIDE_DATE alone ("Dec 2"): the comparison's dates.
     static func monthDay(_ wallMs: Int64) -> String {
+        guard DisplayTime.shows(wallMs) else { return unknown }
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         let month = "MMM"

@@ -50,7 +50,8 @@ extension VoltLiveAttributes.ContentState {
     }
     /// The ride clock's range: it stops at a planned automatic end.
     var clockRange: ClosedRange<Date>? {
-        guard let start = clockStart else { return nil }
+        // A start past distantFuture would make a reversed range, which traps (#867 r1): no clock then.
+        guard let start = clockStart, start <= Date.distantFuture else { return nil }
         guard let end = plannedEnd, end > start else { return start...Date.distantFuture }
         return start...end
     }
