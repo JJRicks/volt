@@ -1,8 +1,8 @@
-// Renders of the stale-age footer: a saved scooter whose last readings come from its history, shown idle. The snapshot
-// (the header's "last seen") is three hours old; its temperature was last read five hours ago. The Readings card and a
-// Battery card showing the temperature say "5 h"; the Single reading card (charge, three hours: the header's own time)
-// and the Scooter overview (never) carry no footer. Light and dark. Written only when RENDER_DIR is set
-// (remote-test.sh --renders).
+// The stale-age footer on an idle scooter: which cards carry it (always run) and their renders. The scooter's history
+// snapshot (the header's "last seen") is three hours old; its temperature and its own range were last read five hours
+// ago. The Readings card and a Battery card showing the temperature say "5 h"; the Single reading card (charge, three
+// hours: the header's own time) and the Scooter overview (never) carry no footer. Renders light and dark, written only
+// when RENDER_DIR is set (remote-test.sh --renders).
 
 import SwiftUI
 import UIKit
@@ -29,15 +29,16 @@ final class WidgetAgeFooterRenderTests: XCTestCase {
         try? FileManager.default.removeItem(at: root)
     }
 
+    /// The idle scooter: its history snapshot (the header's "last seen") three hours old, the temperature and the
+    /// scooter's own range read five hours ago.
     @MainActor
-    func testRenders() throws {
-        guard let dir = ProcessInfo.processInfo.environment["RENDER_DIR"] else { throw XCTSkip("RENDER_DIR not set") }
+    private func idleScooter() throws -> ScooterConnection {
         let scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382")
         model.store.put(scooter)
         let wall = Int64(Date().timeIntervalSince1970 * 1000) - 3 * 3_600_000
         var readings = OrderedMap<HistoryReading>()
         for (key, number, unit, ago) in [("battery_percent", 64.0, "%", Int64(0)), ("voltage_v", 51.2, "V", 0),
-                                         ("temperature_c", 18.0, "°C", 2 * 3_600_000)] {
+                                         ("temperature_c", 18.0, "°C", 2 * 3_600_000), ("remaining_range_km", 20.0, "km", 2 * 3_600_000)] {
             readings.put(key, HistoryReading(key: key, label: key, group: "Battery", value: JavaFormat.fixed(number, 1) + " " + unit,
                                              unit: unit, number: number, capturedWallMs: wall - ago, live: true))
         }
@@ -48,21 +49,54 @@ final class WidgetAgeFooterRenderTests: XCTestCase {
         let c = try XCTUnwrap(model.connection)
         let end = Date().addingTimeInterval(2)
         while Date() < end && c.readings.batteryPercent == nil { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        return c
+    }
+
+    private static func widgets() -> (metric: DashboardConfig.Widget, list: DashboardConfig.Widget, overview: DashboardConfig.Widget,
+                                      battery: DashboardConfig.Widget) {
         let metric = DashboardConfig.Widget(id: "m", type: "metric")
         metric.metric = "battery_percent"
         let list = DashboardConfig.Widget(id: "r", type: "readings")
         list.keys = ["battery_percent", "voltage_v", "temperature_c"]
-        let overview = DashboardConfig.Widget(id: "o", type: "overview")
         let battery = DashboardConfig.Widget(id: "b", type: "battery")
         battery.keys = ["voltage_v", "temperature_c"]
+        return (metric, list, DashboardConfig.Widget(id: "o", type: "overview"), battery)
+    }
+
+    /// Which cards of an idle scooter carry the footer, and what it says; a learned range is dated by the battery reading.
+    @MainActor
+    func testFootersOnAnIdleScooter() throws {
+        let c = try idleScooter()
+        let w = WidgetAgeFooterRenderTests.widgets()
         let state = DashboardState(c)
-        XCTAssertEqual(WidgetCard.age(battery, c, state)?.shown, TextCatalog.string("dashboard_age_hours", "5"))
-        XCTAssertEqual(WidgetCard.age(list, c, state)?.shown, TextCatalog.string("dashboard_age_hours", "5"))
-        XCTAssertNil(WidgetCard.age(metric, c, state), "the header's own time")
-        XCTAssertNil(WidgetCard.age(overview, c, state), "the newer cards never carry it")
-        for (name, widget, size) in [("metric", metric, CGSize(width: 175, height: 182)), ("readings", list, CGSize(width: 361, height: 246)),
-                                     ("overview", overview, CGSize(width: 361, height: 246)),
-                                     ("battery", battery, CGSize(width: 361, height: 246))] {
+        let fiveHours = TextCatalog.string("dashboard_age_hours", "5")
+        XCTAssertEqual(WidgetCard.age(w.battery, c, state)?.shown, fiveHours)
+        XCTAssertEqual(WidgetCard.age(w.list, c, state)?.shown, fiveHours)
+        XCTAssertNil(WidgetCard.age(w.metric, c, state), "the header's own time")
+        XCTAssertNil(WidgetCard.age(w.overview, c, state), "the newer cards never carry it")
+        // An hour on, with Home untouched, the footer's clock says six hours.
+        XCTAssertEqual(WidgetCard.age(w.list, c, state, now: Date().addingTimeInterval(3_600))?.shown,
+                       TextCatalog.string("dashboard_age_hours", "6"))
+        // The scooter's own range, read five hours ago; Volt's learned range follows the battery reading (three hours,
+        // the header's time).
+        let range = DashboardConfig.Widget(id: "g", type: "metric")
+        range.metric = "remaining_range_km"
+        XCTAssertFalse(c.rangeLearned)
+        XCTAssertEqual(WidgetCard.age(range, c, state)?.shown, fiveHours)
+        c.learnedRangeKm = { _ in 30 }
+        c.refresh()
+        XCTAssertTrue(c.rangeLearned)
+        XCTAssertNil(WidgetCard.age(range, c, DashboardState(c)), "dated by the battery reading")
+    }
+
+    @MainActor
+    func testRenders() throws {
+        guard let dir = ProcessInfo.processInfo.environment["RENDER_DIR"] else { throw XCTSkip("RENDER_DIR not set") }
+        let c = try idleScooter()
+        let w = WidgetAgeFooterRenderTests.widgets()
+        for (name, widget, size) in [("metric", w.metric, CGSize(width: 175, height: 182)), ("readings", w.list, CGSize(width: 361, height: 246)),
+                                     ("overview", w.overview, CGSize(width: 361, height: 246)),
+                                     ("battery", w.battery, CGSize(width: 361, height: 246))] {
             for scheme in [ColorScheme.light, .dark] {
                 let image = render(widget, c, size: size, scheme: scheme)
                 try XCTUnwrap(image.pngData()).write(to: URL(fileURLWithPath: dir)

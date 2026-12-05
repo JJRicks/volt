@@ -547,6 +547,17 @@ final class WidgetsHomeTests: XCTestCase {
         XCTAssertEqual(WidgetAgeFooter.shortAge(nowMs - 20_000, nowMs: nowMs), TextCatalog.string("dashboard_age_now"))
         XCTAssertEqual(WidgetAgeFooter.shortAge(nowMs - 3 * 86_400_000, nowMs: nowMs), TextCatalog.string("dashboard_age_days", "3"))
         XCTAssertEqual(WidgetAgeFooter.keys(DashboardConfig.Widget(id: "l", type: "live")), [], "charts carry none")
+        // #849 r1: no footer under the Battery card's charging strip; other cards keep theirs while charging.
+        XCTAssertNotNil(WidgetAgeFooter.text(battery, reading: { reading($0, ageMinutes: 5, live: false) }, headerSeen: nil, now: now))
+        XCTAssertNil(WidgetAgeFooter.text(battery, reading: { reading($0, ageMinutes: 5, live: false) }, headerSeen: nil,
+                                          charging: true, now: now))
+        XCTAssertNotNil(WidgetAgeFooter.text(metric, reading: { reading($0, ageMinutes: 5, live: false) }, headerSeen: nil,
+                                             charging: true, now: now))
+        // #849 r1: a reading with no time to show (dated 0) never makes a "20,000 d" footer.
+        let undated = HistoryReading(key: "power_w", label: "power_w", group: "Battery", value: "1", unit: "", number: 1,
+                                     capturedWallMs: 0, live: false)
+        XCTAssertNil(WidgetAgeFooter.oldestStale(["power_w"]) { _ in undated })
+        XCTAssertNil(WidgetAgeFooter.text(metric, reading: { _ in undated }, headerSeen: nil, now: now))
     }
 
     /// The Battery overview card's cell (BatteryCell) and its readings strip, as Android draws and says them.

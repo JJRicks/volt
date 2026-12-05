@@ -23,11 +23,12 @@ enum WidgetAgeFooter {
     /// DashboardScreen.newHome: the newer cards keep their own last-known look and no footer.
     static func newHome(_ type: String) -> Bool { ["lockbar", "overview", "tiles", "shortcuts"].contains(type) }
 
-    /// The oldest last-known capture (wall ms) among `keys`, or nil when every shown reading is live or absent.
+    /// The oldest last-known capture (wall ms) among `keys`, or nil when every shown reading is live or absent. A
+    /// reading with no time to show (dated 0, or out of range) is left out, as the header leaves out such a time (#849 r1).
     static func oldestStale(_ keys: [String], _ reading: (String) -> HistoryReading?) -> Int64? {
         var oldest: Int64?
         for key in keys {
-            guard let r = reading(key), r.value != nil, !r.live else { continue }
+            guard let r = reading(key), r.value != nil, !r.live, DisplayTime.shows(r.capturedWallMs) else { continue }
             oldest = min(oldest ?? r.capturedWallMs, r.capturedWallMs)
         }
         return oldest
@@ -44,8 +45,11 @@ enum WidgetAgeFooter {
 
     /// The footer's words and its spoken sentence, or nil for none: a classic card with a last-known reading whose
     /// time isn't the header's own "last seen" (shown while the link isn't live).
-    static func text(_ widget: DashboardConfig.Widget, reading: (String) -> HistoryReading?, headerSeen: Date?, now: Date = Date())
-        -> (shown: String, spoken: String)? {
+    /// `charging`: the Battery card shows its charging strip, and no footer under it (Tile.refresh hides it with
+    /// chargingData; #849 r1).
+    static func text(_ widget: DashboardConfig.Widget, reading: (String) -> HistoryReading?, headerSeen: Date?, charging: Bool = false,
+                     now: Date = Date()) -> (shown: String, spoken: String)? {
+        if charging && widget.type == "battery" { return nil }
         guard !newHome(widget.type), let oldest = oldestStale(keys(widget), reading) else { return nil }
         let when = DashboardState.lastSeenText(Date(timeIntervalSince1970: Double(oldest) / 1000), now: now)
         if let headerSeen, !when.isEmpty, DashboardState.lastSeenText(headerSeen, now: now) == when { return nil }
@@ -54,7 +58,8 @@ enum WidgetAgeFooter {
     }
 }
 
-/// The footer line: a 13 pt clock and the age in the dim caption colour, 4 pt under the card's body.
+/// The footer line: a 13 pt clock and the age in the dim small-text colour (staleSmall, 4.5:1 at 12 pt; #849 r1), 4 pt
+/// under the card's body.
 struct WidgetAgeFooterLine: View {
     let shown: String
     let spoken: String
@@ -64,7 +69,7 @@ struct WidgetAgeFooterLine: View {
             WidgetGlyph(key: "clock", size: 13)
             Text(shown).font(VoltType.caption.font).lineLimit(1).minimumScaleFactor(0.8)
         }
-        .foregroundStyle(VoltPalette.stale)
+        .foregroundStyle(VoltPalette.staleSmall)
         .padding(.top, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)

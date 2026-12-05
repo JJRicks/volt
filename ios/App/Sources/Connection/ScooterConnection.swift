@@ -1345,13 +1345,18 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         return out
     }
 
+    /// Whether Home's range is Volt's learned estimate (learned below) rather than the scooter's own: the age footer dates
+    /// it by the battery reading it follows (#849 r1).
+    private(set) var rangeLearned = false
+
     /// ScooterService.dashboardReadings: with Learned chosen, the learned remaining range at this battery reading in
     /// place of the scooter's own, dated (live or last known) as the battery reading is; never while simulating.
     private func learned(_ r: DashboardReadings, _ t: Telemetry) -> DashboardReadings {
         // The battery reading Home shows (the session's over the kept ones), so a learned figure shows from the
         // reconnect's first moment, as the kept battery level does (#750 r1 F01).
         guard let learnedRangeKm, !isSimulated, let percent = Self.shownBattery(t, kept: keptTelemetry), percent.isFinite,
-              let km = learnedRangeKm(percent) else { return r }
+              let km = learnedRangeKm(percent) else { rangeLearned = false; return r }
+        rangeLearned = true
         var out = r
         out.range = ReadingValue(number: JavaFormat.fixed(km, 0), unit: UnitWords.km, raw: km, live: r.batteryLive)
         return out
