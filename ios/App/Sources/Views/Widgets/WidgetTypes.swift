@@ -455,12 +455,33 @@ struct WidgetNoteTarget: PreferenceKey {
     /// The target's shape in its own coordinates (`place`'s origin at zero): the whole place but the controls drawn over
     /// it, a square's hole square and a disc's round, so a tap on a drawn control goes to that control and any other tap
     /// on the note opens the note.
+    /// Drawn with the even-odd rule: each hole is cut to the place first, so no part of one lies outside it.
     static func shape(place: CGRect, drawn: [CGRect], round: [CGRect] = []) -> Path {
         let local = CGRect(origin: .zero, size: place.size)
-        var holes = Path()
-        for d in drawn { holes.addRect(d.offsetBy(dx: -place.minX, dy: -place.minY)) }
-        for d in round { holes.addEllipse(in: d.offsetBy(dx: -place.minX, dy: -place.minY)) }
-        return Path(local).subtracting(holes)
+        var path = Path(local)
+        for d in drawn {
+            let hole = d.offsetBy(dx: -place.minX, dy: -place.minY).intersection(local)
+            if !hole.isNull, !hole.isEmpty { path.addRect(hole) }
+        }
+        for d in round {
+            let disc = d.offsetBy(dx: -place.minX, dy: -place.minY)
+            let inside = disc.intersection(local)
+            guard !inside.isNull, inside.width > 0.5, inside.height > 0.5 else { continue }
+            path.addLines(discOutline(disc, within: local))
+            path.closeSubpath()
+        }
+        return path
+    }
+
+    /// The disc's outline as 64 points, each kept inside `bounds` (a convex outline held to a rectangle this way is
+    /// the part of it inside).
+    static func discOutline(_ disc: CGRect, within bounds: CGRect) -> [CGPoint] {
+        (0..<64).map { (i: Int) -> CGPoint in
+            let angle: CGFloat = CGFloat(i) / 64 * 2 * .pi
+            let x: CGFloat = disc.midX + disc.width / 2 * cos(angle)
+            let y: CGFloat = disc.midY + disc.height / 2 * sin(angle)
+            return CGPoint(x: min(max(x, bounds.minX), bounds.maxX), y: min(max(y, bounds.minY), bounds.maxY))
+        }
     }
 }
 
