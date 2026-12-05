@@ -317,6 +317,8 @@ final class RideRecordingTests: XCTestCase {
             settle()
         }
         XCTAssertFalse(model.rides.recording)
+        // The stop's phone save holds the link too (#854's work reason): over before the hold's minute is timed.
+        model.awaitPhoneSaved()
         XCTAssertEqual(try XCTUnwrap(try savedRides().first).stopReason, RideStore.stopCharging)
         XCTAssertTrue(model.workReasons.holding || model.charges.recording, "chargeEndHolds (or the charge recording it waits for)")
         let kept = (settings.object(forKey: RideController.chargeEndKeepKey) as? NSNumber)?.int64Value
