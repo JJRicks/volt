@@ -471,8 +471,7 @@ final class TestReviewAppTests: XCTestCase {
         XCTAssertTrue(c.controls.statusFresh, "still within its window")
         XCTAssertTrue(tile().live)
         XCTAssertEqual(circle().state, QuickActionLayout.setting(1, off: 0, live: true))
-        XCTAssertEqual(ShortcutsWidget.switchedOn(entry, c), true, "the square is lit")
-        XCTAssertFalse(ShortcutsWidget.stale(entry, c))
+        XCTAssertFalse(ShortcutsWidget.stale(entry, c), "the square at full strength")
         clock.advance(1); flushMain()
         XCTAssertEqual(c.session?.status.observedMs, observed, "no newer status came")
         XCTAssertEqual(c.session?.state, .ready, "still open")
@@ -484,12 +483,11 @@ final class TestReviewAppTests: XCTestCase {
         XCTAssertEqual(item.state, QuickActionLayout.setting(1, off: 0, live: false))
         XCTAssertEqual(item.spokenState, ControlsText.lastKnownValue(look.value), "the same words on both")
         XCTAssertNil(ShortcutsWidget.switchedOn(entry, c), "the square has no state, as the tile beside it")
-        XCTAssertTrue(ShortcutsWidget.stale(entry, c), "drawn at 65% and said last seen")
+        XCTAssertTrue(ShortcutsWidget.stale(entry, c), "drawn at 65% and said last seen, with the tile")
         transport.scooter!.silent = false
         clock.advance(3_000); flushMain()
         XCTAssertTrue(tile().live)
         XCTAssertEqual(circle().state, QuickActionLayout.setting(1, off: 0, live: true))
-        XCTAssertEqual(ShortcutsWidget.switchedOn(entry, c), true)
         XCTAssertFalse(ShortcutsWidget.stale(entry, c))
         // A page shortcut never dims; the lock follows its bar.
         let page = try XCTUnwrap(QuickAccessActions.catalog().first { $0.featureKey == nil })

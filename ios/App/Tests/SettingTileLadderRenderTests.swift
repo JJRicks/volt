@@ -55,7 +55,7 @@ final class SettingTileLadderRenderTests: XCTestCase {
     }
 
     /// #933 F05: the ladder's last rung never draws under its floor, Android's 12 sp (12.67 pt at the tile's 19 pt;
-    /// #941 F03). A value too long for its line even there draws its first letters ("Kilomet", the first 60 pt, before
+    /// #941 F03). A value too long for its line even there draws its first letters ("Kilom", the first 40 pt, before
     /// any cut) as tall as the floor size does with room to spare; a rung scaled down to 0.8 of the floor draws them
     /// visibly shorter, so the check can tell the two apart.
     @MainActor
@@ -64,9 +64,10 @@ final class SettingTileLadderRenderTests: XCTestCase {
         let floor = try XCTUnwrap(SettingTile.valueSizes.last)
         XCTAssertEqual(floor, 19 * 12 / 18, accuracy: 0.001)
         let font = VoltTypeSpec(.bold, floor, .title3).font
-        let narrow = try XCTUnwrap(try pixels(SettingTileValue(full: words, short: nil), width: 90).inkHeight(columns: 120))
-        let roomy = try XCTUnwrap(try pixels(Text(words).font(font).lineLimit(1).fixedSize(), width: 900).inkHeight(columns: 120))
-        let scaled = try XCTUnwrap(try pixels(Text(words).font(font).lineLimit(1).minimumScaleFactor(0.8), width: 90).inkHeight(columns: 120))
+        // The first 40 pt only: "Kilom" at the floor, a few more letters when scaled, never the descender of "per".
+        let narrow = try XCTUnwrap(try pixels(SettingTileValue(full: words, short: nil), width: 90).inkHeight(columns: 80))
+        let roomy = try XCTUnwrap(try pixels(Text(words).font(font).lineLimit(1).fixedSize(), width: 900).inkHeight(columns: 80))
+        let scaled = try XCTUnwrap(try pixels(Text(words).font(font).lineLimit(1).minimumScaleFactor(0.8), width: 90).inkHeight(columns: 80))
         XCTAssertLessThanOrEqual(abs(narrow - roomy), 1, "the floor size: \(narrow) px against \(roomy) px")
         XCTAssertGreaterThanOrEqual(roomy - scaled, 2, "the check sees a scaled rung: \(scaled) px against \(roomy) px")
     }
@@ -86,13 +87,17 @@ final class SettingTileLadderRenderTests: XCTestCase {
         XCTAssertTrue(SettingTile.showsCue(width: tile, toggle: false, full: words, short: nil, type: .large))
         XCTAssertTrue(SettingTile.showsCue(width: 0, toggle: true, full: words, short: nil, type: .large), "not yet measured")
         let room = tile - 2 * 14
+        // The value whole at each of the ladder's sizes; the ladder draws the largest that fits.
+        var wholes: [Int] = []
+        for size in SettingTile.valueSizes {
+            let text = Text(words).font(VoltTypeSpec(.bold, size, .title3).font).lineLimit(1).fixedSize()
+            wholes.append(try XCTUnwrap(try pixels(text, width: 400).inkWidth()))
+        }
         let fitted = try XCTUnwrap(try pixels(SettingTileValue(full: words, short: nil), width: room).inkWidth())
-        let whole = try XCTUnwrap(try pixels(Text(words).font(VoltTypeSpec(.bold, SettingTile.valueSizes.last!, .title3).font)
-            .lineLimit(1).fixedSize(), width: 400).inkWidth())
-        XCTAssertLessThanOrEqual(abs(fitted - whole), 1, "drawn whole: \(fitted) px against \(whole) px")
-        // The control: beside the cue (need - 26 pt) the same value is cut, so the check can tell the two apart.
+        XCTAssertTrue(wholes.contains { abs($0 - fitted) <= 1 }, "drawn whole: \(fitted) px, whole \(wholes)")
+        // The control: beside the cue (need - 26 pt) the same value is cut, narrower than it is whole at any size.
         let cut = try XCTUnwrap(try pixels(SettingTileValue(full: words, short: nil), width: room - 36).inkWidth())
-        XCTAssertGreaterThanOrEqual(abs(whole - cut), 4, "the check sees a cut value: \(cut) px against \(whole) px")
+        XCTAssertFalse(wholes.contains { abs($0 - cut) <= 1 }, "the check sees a cut value: \(cut) px, whole \(wholes)")
     }
 
     private struct Pixels {
