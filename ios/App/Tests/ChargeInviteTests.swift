@@ -72,4 +72,19 @@ final class ChargeInviteTests: XCTestCase {
         router.path = [.batteryHistoryRecord]
         XCTAssertTrue(router.once(.batteryHistoryRecord), "a new opening asks again")
     }
+
+    /// #825 r1: Record this charge's question is the router's, over the whole app, so a rebuilt page stack (the phone's
+    /// text size, Language) keeps it open; it counts as a sheet up for the away rule and What's new.
+    func testRecordThisChargesQuestionIsTheRouters() {
+        let router = Router()
+        XCTAssertFalse(router.chargeRecordAsking)
+        router.chargeRecordAsking = true
+        XCTAssertTrue(router.chargeRecordAsking)
+        XCTAssertFalse(router.sheets.isEmpty)
+        router.path = [.batteryHistory]
+        router.path = [.batteryHistory]
+        XCTAssertTrue(router.chargeRecordAsking, "the page stack set again keeps it")
+        router.chargeRecordAsking = false
+        XCTAssertTrue(router.sheets.isEmpty)
+    }
 }
