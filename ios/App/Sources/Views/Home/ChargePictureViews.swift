@@ -194,7 +194,8 @@ final class ChargePictureUIView: UIView {
             folded = nil
             rest.image = nil
         }
-        let scale = window?.screen.scale ?? UIScreen.main.scale
+        // The display this view is on (the iPhone Duo's inner or outer), never UIScreen.main, which is always the outer.
+        let scale = window?.windowScene?.screen.scale ?? traitCollection.displayScale
         switch kind {
         case .wire:
             guard let wire else { return }
@@ -336,6 +337,8 @@ final class ChargeWireDrawing: ChargeWireCometSink {
     private var byColumn: [[Int]] = []
     private var lit: [(image: CGImage, rect: CGRect)?] = []
     private var litScale: CGFloat = 0
+    /// The scale the resting picture was last baked at (the view's display's), for a context that gives none.
+    private var bakedScale: CGFloat = 2
     private static let RING: CGFloat = 2.2, STAMP_PX = 96
     /// Plug in's cable, dash and bay light (ChargeWireView.arrival); at rest, none.
     var arrival = ChargeArrival.rest
@@ -392,6 +395,7 @@ final class ChargeWireDrawing: ChargeWireCometSink {
     /// The resting picture as one image at the screen's scale: the cut-out, the dark panel, the unlit cells and the grey
     /// cable to its end, fading out there where it does not run off the screen.
     func bake(scale: CGFloat) -> Baked? {
+        if scale > 0 { bakedScale = scale }
         let place = placement
         let s = CGFloat(place.scale)
         guard s > 0 else { return nil }
@@ -615,7 +619,7 @@ final class ChargeWireDrawing: ChargeWireCometSink {
 
     /// Each lit column at its light (0 to 1), baked at the context's scale.
     private func drawColumns(_ ctx: CGContext, _ light: (Int) -> Float) {
-        let screen = ctx.ctm.a > 0 ? max(1, ctx.ctm.a) : UIScreen.main.scale
+        let screen = ctx.ctm.a > 0 ? max(1, ctx.ctm.a) : bakedScale
         if lit.isEmpty || litScale != screen { bakeLit(scale: screen) }
         for c in 0..<min(lit.count, ChargeWire.HALF_COLUMNS) {
             let level = light(c)

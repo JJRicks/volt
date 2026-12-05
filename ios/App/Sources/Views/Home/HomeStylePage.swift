@@ -97,12 +97,14 @@ struct HomeStylePicker: View {
     let widgets: Bool
     let pick: (Bool) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.voltWindow) private var measuredWindow
 
     /// The stacked card's drawing width (HomeStylePicker: 104 dp).
     static let stackedPreviewWidth: CGFloat = 104
 
     var body: some View {
-        let window = UIScreen.main.bounds.size
+        // Volt's window (HomeStyle.pickerSideBySide's screenWidthDp), not UIScreen.main: the Duo's outer display.
+        let window = VoltScene.window(measuredWindow)
         let sideBySide = HomeStyleChoice.pickerSideBySide(width: Double(window.width), textScale: Double(WidgetsGrid.textScale(typeSize)))
         VStack(alignment: .leading, spacing: 10) {
             Group {

@@ -35,9 +35,16 @@ extension VoltAppDelegate {
 final class UIKitRidingPhone: RidingPhoneControls, RidingPhoneMemory {
     private let memory = UserDefaults(suiteName: "volt.riding.phone")
 
+    /// The display Volt's scene is on, the one riding mode shows on: on the iPhone Duo open that's the inner display,
+    /// while UIScreen.main is always the outer one. The scene in front first; UIScreen.main only before any scene exists
+    /// (a brightness put back at launch).
+    var screen: () -> UIScreen? = VoltScene.screen
+
+    private var shown: UIScreen { screen() ?? UIScreen.main }
+
     var brightness: Double {
-        get { Double(UIScreen.main.brightness) }
-        set { UIScreen.main.brightness = CGFloat(newValue) }
+        get { Double(shown.brightness) }
+        set { shown.brightness = CGFloat(newValue) }
     }
 
     func setIdleTimerDisabled(_ disabled: Bool) { UIApplication.shared.isIdleTimerDisabled = disabled }
