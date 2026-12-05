@@ -45,14 +45,17 @@ final class RangeFollowWriteTests: XCTestCase {
     /// RidingModel.pumpLock's order: untilStill, then step with that write's end. The write only delays the send; the
     /// 5 s deadline for the stop stays Android's.
     private func ridingTap(stopAt: Int64, writeEnds: Int64 = 6_500) -> (sentAt: Int64?, failure: LockTapQueue.Failure?) {
+        ridingTap(looks: Array(stride(from: Int64(0), through: 8_000, by: 100)), still: { $0 >= stopAt }, writeEnds: writeEnds)
+    }
+
+    /// The same at the given looks (riding mode's are about 1 s apart), with the scooter still or not at each.
+    private func ridingTap(looks: [Int64], still: (Int64) -> Bool, writeEnds: Int64 = 6_500) -> (sentAt: Int64?, failure: LockTapQueue.Failure?) {
         let q = LockTapQueue()
         XCTAssertTrue(q.request(confirmed: false, target: true, now: 0, stoppedOnly: true))
-        var now: Int64 = 0
-        while now <= 8_000 {
-            let still = now >= stopAt
+        for now in looks {
             let writeOut = now < writeEnds
-            switch q.untilStill(now: now, still: still, "moving") {
-            case .hold: now += 100; continue
+            switch q.untilStill(now: now, still: still(now), "moving") {
+            case .hold: continue
             case .revert: return (nil, q.failureKind)
             default: break
             }
@@ -60,7 +63,7 @@ final class RangeFollowWriteTests: XCTestCase {
                           holdUntil: writeOut ? writeEnds : nil) {
             case .send: return (now, nil)
             case .revert: return (nil, q.failureKind)
-            default: now += 100
+            default: continue
             }
         }
         return (nil, nil)
@@ -78,6 +81,18 @@ final class RangeFollowWriteTests: XCTestCase {
         XCTAssertEqual(late.failure, .notReady)
         let noWrite = ridingTap(stopAt: 5_100, writeEnds: 0)
         XCTAssertNil(noWrite.sentAt, "the same without a write: Android's 5 s")
+    }
+
+    /// #914 r2: still at 0 s (the write's end taken), rolling from 1 s, first seen still at 5.05 s: no longer ready
+    /// since, so the write's end holds it no more; past 5 s it expires, nothing sent.
+    func testRidingModesTapThatRollsAgainLosesTheWritesEnd() {
+        let looks: [Int64] = [0, 1_000, 2_000, 3_000, 4_000, 5_050, 6_000, 6_500, 7_000]
+        let tap = ridingTap(looks: looks, still: { $0 == 0 || $0 >= 5_050 })
+        XCTAssertNil(tap.sentAt, "stopped again only after 5 s: never sent, though the write is still out")
+        XCTAssertEqual(tap.failure, .notReady)
+        // Rolling, then still again inside 5 s and at every look since: takes the end again, sent once the write ends.
+        let back = ridingTap(looks: looks, still: { $0 == 0 || $0 >= 4_000 })
+        XCTAssertEqual(back.sentAt, 6_500)
     }
 
     /// A rolling tap past 5 s goes back as moving (untilStill), with or without range following's write out.

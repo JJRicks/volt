@@ -61,6 +61,9 @@ public final class LockTapQueue {
 
     public func untilStill(now: Int64, still: Bool, _ why: String?) -> Action {
         if target == nil || !stoppedOnlyFlag || sentFlag || sendingFlag || still { return .none }
+        // Rolling again: no longer ready, so a range write's end taken earlier holds it no more (iPhone only, #914 r2);
+        // a later stop inside HOLD_MS may take it again, one first seen after expires at step.
+        heldUntil = 0
         return now - requested > LockTapQueue.holdMs ? revert(.refused, why) : .hold
     }
 

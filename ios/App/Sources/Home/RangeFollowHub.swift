@@ -124,9 +124,12 @@ final class RangeFollowHub {
         if case .sent = request, let s {
             let why = HoldReason()
             s.holdUnsent(Self.feature, condition: { [weak self, weak s] in
-                guard s?.stationary == true else { why.reason = .moving; return false }
-                guard self?.lockTapWaiting() == false else { why.reason = nil; return false }
-                return true
+                let parked = s?.stationary == true, tap = self?.lockTapWaiting() == true
+                if parked && !tap { return true }
+                // Real movement is always MOVING; a lock tap waiting while not moving (parked, or a motion report merely
+                // gone stale) is the plain cancel (#914 r2).
+                why.reason = s?.moving == true || !tap ? .moving : nil
+                return false
             }, closed: { [weak self] in self?.policy.forgetUnsent(profile: attempts) }, reason: { why.reason })
         }
     }
