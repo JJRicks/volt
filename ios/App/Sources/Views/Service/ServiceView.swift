@@ -1,7 +1,7 @@
 // Service (Android's HubPages.SERVICE, HubSubjects.service): its rows, off Home: Maintenance reminders, with its value
-// ("Off", "2 due", "3 reminders") and the due dot, then Compatibility test and Issue reports. Android's other rows
-// (Diagnostics & connection activity, which opens Data's Diagnostics tab; Experimental controls) open pages the iPhone
-// doesn't have yet, so they are left out (work/ios-port/service-STATE.md lists them).
+// ("Off", "2 due", "3 reminders") and the due dot, then Compatibility test, Issue reports and Experimental controls.
+// Android's Diagnostics & connection activity row (which opens Data's Diagnostics tab) is another lane's
+// (work/ios-port/service-STATE.md).
 
 import SwiftUI
 import VoltKit
@@ -32,6 +32,7 @@ private struct ServiceList: View {
                            route: .maintenance)
                 ServiceRow(title: L.compatTitle, symbol: "checkmark", value: "", dot: false, route: .compatibility)
                 ServiceRow(title: L.serviceReports, symbol: "square.and.arrow.up", value: "", dot: false, route: .reports)
+                ServiceRow(title: L.experimentalTitle, symbol: "flask", value: "", dot: false, route: .experimental)
             }
         }
     }

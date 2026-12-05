@@ -20,6 +20,7 @@ extension ScooterConnection {
     @discardableResult
     func tryValue(_ key: String, to value: Int) -> Bool {
         securityMessage = nil
+        syncRecording()
         let started = panel.tryValue(key, to: value, wallMs: RideController.wallMs())
         afterTry()
         return started
@@ -29,6 +30,7 @@ extension ScooterConnection {
     @discardableResult
     func setBack(_ key: String) -> Bool {
         securityMessage = nil
+        syncRecording()
         let started = panel.setBack(key, wallMs: RideController.wallMs())
         afterTry()
         return started

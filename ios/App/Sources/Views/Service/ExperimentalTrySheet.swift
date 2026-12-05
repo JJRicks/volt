@@ -1,0 +1,218 @@
+// One control's try sheet (Android's MoreScreen.LabSheet): the orange caution card (untested on this model, and where
+// the official app offers it instead), Now and Last try, the refusal note, what Volt is doing while a try runs, "Did
+// you see it change?" with Yes / No / Skip, the unfinished try's words, then the value radio rows (or a slider for a
+// range: the UT5 MAX speed caps), the per-value caution, why it can't be sent now, Try and Set back, the sheet's note
+// and its English source line. Drawn from ExperimentalPage.sheet; Try and Set back go through the connection
+// (ControlPanel.tryValue / setBack and the gate). Closing the sheet while it asks counts as Skip.
+import SwiftUI
+import VoltKit
+
+struct ExperimentalTrySheet: View {
+    let key: String
+    @ObservedObject var connection: ScooterConnection
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
+    /// The owner's pick (nil: the sheet's default, the first value other than the current one).
+    @State private var picked: Int?
+    /// Why a Try or Set back didn't start (the session's notice), shown until the next tap.
+    @State private var refusal: String?
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let inputs = experimentalInputs(connection, units: units)
+        if let sheet = ExperimentalPage.sheet(inputs, key, selected: picked) {
+            ControlSheetFrame(title: sheet.title) {
+                caution(sheet)
+                facts(sheet)
+                if sheet.refusedNote { caption(TextCatalog.string("more_lab_refused_note")).padding(.top, 10).accessibilityIdentifier("lab-refused") }
+                if let progress = sheet.progress {
+                    Text(progress).font(VoltTypeSpec(.regular, 14, .body).font).foregroundStyle(VoltPalette.muted)
+                        .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4).padding(.top, 12)
+                        .accessibilityIdentifier("lab-progress")
+                }
+                if let question = sheet.question { observe(question) }
+                if sheet.unfinished {
+                    Text(TextCatalog.string("more_lab_unfinished_text")).font(VoltTypeSpec(.regular, 14, .body).font)
+                        .foregroundStyle(VoltPalette.text).fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 4).padding(.top, 12).accessibilityIdentifier("lab-unfinished")
+                }
+                if sheet.controls { controls(sheet) }
+                caption(TextCatalog.string("more_lab_sheet_note")).padding(.top, 8)
+                if let source = sheet.source {
+                    Text(source).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted.opacity(0.75))
+                        .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4).padding(.top, 6)
+                }
+            }
+            .onDisappear {
+                // Leaving the question unanswered counts as Skip, so the try doesn't hold every other change.
+                if let t = connection.session?.test, !t.terminal, t.keeps, t.feature == key, t.phase == .observe { connection.testEffect(nil) }
+            }
+        } else {
+            // The control isn't an Experimental try now (the model or the rules changed): the sheet closes.
+            Color.clear.onAppear { dismiss() }
+        }
+    }
+
+    private func caption(_ text: String) -> some View {
+        Text(text).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+            .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
+    }
+
+    private func caution(_ sheet: ExperimentalPage.Sheet) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "flask").font(.system(size: 18, weight: .semibold)).foregroundStyle(RideColors.orange)
+                .frame(width: 22, height: 22).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(sheet.cautionTitle).font(VoltTypeSpec(.bold, 15, .headline).font).foregroundStyle(VoltPalette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(sheet.why).font(VoltTypeSpec(.regular, 13.5, .subheadline).font).foregroundStyle(VoltPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RideColors.orange.opacity(scheme == .dark ? 26.0 / 255 : 18.0 / 255)))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(RideColors.orange.opacity(scheme == .dark ? 80.0 / 255 : 70.0 / 255), lineWidth: 1))
+        .accessibilityElement(children: .combine)
+        .padding(.top, 6)
+    }
+
+    private func facts(_ sheet: ExperimentalPage.Sheet) -> some View {
+        SettingsGroup {
+            fact(TextCatalog.string("more_lab_now_label")) {
+                Text(sheet.now).font(VoltTypeSpec(.bold, 15, .body).font).foregroundStyle(VoltPalette.text)
+            }
+            Rectangle().fill(VoltPalette.outline).frame(height: 1).padding(.leading, VoltMetrics.groupCardPaddingHorizontal)
+            fact(TextCatalog.string("more_lab_last_try")) { ExperimentalStatusPill(status: sheet.status) }
+                .accessibilityValue(sheet.status.spoken)
+        }
+        .padding(.top, 12)
+    }
+
+    private func fact<V: View>(_ label: String, @ViewBuilder _ value: () -> V) -> some View {
+        HStack {
+            Text(label).font(VoltTypeSpec(.regular, 14, .body).font).foregroundStyle(VoltPalette.muted)
+            Spacer(minLength: 12)
+            value()
+        }
+        .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
+        .padding(.vertical, 8)
+        .frame(minHeight: 50)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func observe(_ question: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VoltSectionLabel(text: TextCatalog.string("more_lab_your_answer")).padding(.top, VoltMetrics.cardGap)
+            VoltCard {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(question).font(VoltTypeSpec(.bold, 16, .headline).font).foregroundStyle(VoltPalette.text)
+                        .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("lab-question")
+                    Text(TextCatalog.string("more_lab_look_hint")).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button(TextCatalog.string("more_yes")) { connection.testEffect(true) }
+                        .buttonStyle(VoltPrimaryButtonStyle()).accessibilityIdentifier("lab-observe-yes")
+                    HStack(spacing: 12) {
+                        Button(TextCatalog.string("more_no")) { connection.testEffect(false) }
+                            .buttonStyle(VoltSecondaryButtonStyle()).accessibilityIdentifier("lab-observe-no")
+                        Button(TextCatalog.string("more_skip")) { connection.testEffect(nil) }
+                            .buttonStyle(VoltSecondaryButtonStyle()).accessibilityIdentifier("lab-observe-skip")
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func controls(_ sheet: ExperimentalPage.Sheet) -> some View {
+        VoltSectionLabel(text: TextCatalog.string(sheet.sliding ? "more_lab_choose_limit" : "more_lab_choose_value")).padding(.top, VoltMetrics.cardGap)
+        if sheet.sliding { slider(sheet) } else { options(sheet) }
+        if let caution = sheet.caution {
+            Text(caution).font(VoltTypeSpec(.regular, 13.5, .subheadline).font).foregroundStyle(RideColors.orange)
+                .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4).padding(.top, 8)
+                .accessibilityIdentifier("lab-caution")
+        }
+        if let why = refusal ?? sheet.reason {
+            Text(why).font(VoltTypeSpec(.regular, 13.5, .subheadline).font).foregroundStyle(ControlColors.danger)
+                .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4).padding(.top, 4)
+                .accessibilityIdentifier("lab-reason")
+        }
+        VStack(spacing: 10) {
+            if sheet.goShown {
+                Button(sheet.goTitle) { send(sheet) }
+                    .buttonStyle(VoltPrimaryButtonStyle()).disabled(!sheet.goEnabled).accessibilityIdentifier("lab-try-button")
+            }
+            if sheet.backShown {
+                Button(sheet.backTitle) { setBack() }
+                    .buttonStyle(VoltSecondaryButtonStyle()).disabled(!sheet.backEnabled).accessibilityIdentifier("lab-back-button")
+            }
+        }
+        .padding(.top, 12)
+    }
+
+    private func options(_ sheet: ExperimentalPage.Sheet) -> some View {
+        SettingsGroup {
+            ForEach(Array(sheet.options.enumerated()), id: \.element.value) { index, option in
+                if index > 0 { Rectangle().fill(VoltPalette.outline).frame(height: 1).padding(.leading, VoltMetrics.groupCardPaddingHorizontal) }
+                Button { picked = option.value; refusal = nil } label: {
+                    HStack(spacing: 10) {
+                        Text(option.label).font(VoltTypeSpec(.regular, 16, .body).font).foregroundStyle(VoltPalette.text)
+                            .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                        if option.isNow {
+                            Text(TextCatalog.string("more_lab_now_label")).font(VoltTypeSpec(.regular, 12, .caption).font).foregroundStyle(VoltPalette.muted)
+                        }
+                        ExperimentalRadio(checked: option.selected).padding(.leading, 4)
+                    }
+                    .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal).padding(.vertical, 10)
+                    .frame(minHeight: 56)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(option.label)
+                .accessibilityValue(option.selected ? ControlsText.selected : ControlsText.notSelected)
+                .accessibilityAddTraits(option.selected ? .isSelected : [])
+                .accessibilityIdentifier("lab-option-\(option.value)")
+            }
+        }
+    }
+
+    private func slider(_ sheet: ExperimentalPage.Sheet) -> some View {
+        let range = sheet.range
+        let at = sheet.selected.flatMap { range.firstIndex(of: $0) } ?? 0
+        return VoltCard {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(sheet.sliderText).font(VoltTypeSpec(.bold, 16, .headline).font).foregroundStyle(VoltPalette.text)
+                    .accessibilityHidden(true)
+                // The slider moves over the allowed values only (Off or 8–32 km/h for a speed limit), never between them.
+                Slider(value: Binding(get: { Double(at) }, set: { n in
+                    let i = Int(n.rounded())
+                    if range.indices.contains(i) { picked = range[i]; refusal = nil }
+                }), in: 0...Double(Swift.max(1, range.count - 1)), step: 1)
+                .tint(VoltPalette.accent)
+                .frame(minHeight: 48)
+                .accessibilityLabel(sheet.title)
+                .accessibilityValue(sheet.sliderText)
+                .accessibilityIdentifier("lab-slider")
+            }
+        }
+    }
+
+    private func send(_ sheet: ExperimentalPage.Sheet) {
+        guard let value = sheet.selected else { return }
+        refusal = connection.tryValue(key, to: value) ? nil : connection.securityMessage
+    }
+
+    private func setBack() {
+        refusal = connection.setBack(key) ? nil : connection.securityMessage
+    }
+}
+
+/// Ui.RadioDot: a grey 2 pt ring, or a 5 pt red ring when chosen.
+private struct ExperimentalRadio: View {
+    let checked: Bool
+    var body: some View {
+        let width: CGFloat = checked ? 5 : 2
+        Circle().inset(by: width / 2).stroke(checked ? VoltPalette.accent : VoltPalette.muted, lineWidth: width)
+            .frame(width: 22, height: 22).accessibilityHidden(true)
+    }
+}

@@ -11,6 +11,10 @@ extension Route {
     static let experimental = Route(HubPages.serviceExperimental)
 }
 
+extension L {
+    static var experimentalTitle: String { TextCatalog.string("hub_page_service_experimental") }
+}
+
 /// Opening Experimental controls on one control's try (HubNav.Args.inspect): from a Scooter page's Experimental entry,
 /// a Home tile or a search result. The page opens the sheet once it is on screen.
 @MainActor
@@ -99,6 +103,7 @@ private struct ExperimentalContent: View {
             }
         }
         .onAppear { openAsked(inputs) }
+        .onChange(of: inputs.ready) { _, _ in openAsked(experimentalInputs(connection, units: units)) }
         .sheet(item: $sheet) { item in
             if let connection { ExperimentalTrySheet(key: item.key, connection: connection) }
         }
@@ -116,8 +121,14 @@ private struct ExperimentalContent: View {
     /// A Scooter page's Experimental entry, a Home tile or a search result names a control: its try opens once the page
     /// is on screen, only where it is an Experimental try now (inspectQuickFeature).
     private func openAsked(_ inputs: ExperimentalPage.Inputs) {
-        guard let key = SearchLanding.shared.takeInspect(), connection != nil else { return }
-        DispatchQueue.main.async { if ExperimentalPage.sheetOpens(inputs, key) { sheet = ExperimentalSheetItem(key: key) } }
+        guard let key = SearchLanding.shared.inspect else { return }
+        if ExperimentalPage.sheetOpens(inputs, key) {
+            _ = SearchLanding.shared.takeInspect()
+            DispatchQueue.main.async { sheet = ExperimentalSheetItem(key: key) }
+        } else if inputs.disconnected || inputs.ready {
+            // Not an Experimental try here now: nothing opens.
+            _ = SearchLanding.shared.takeInspect()
+        } // Still connecting: it opens once the connection is ready.
     }
 
     /// BleController.clearTries: this scooter's finished tries go (their results, report entries and Set back).
@@ -136,7 +147,7 @@ private struct ExperimentalContent: View {
     private func intro(_ page: ExperimentalPage.Page) -> some View {
         VoltCard {
             HStack(alignment: .top, spacing: 14) {
-                VoltLineIcon(key: "lab", size: 20)
+                Image(systemName: "flask").font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(RideColors.orange)
                     .frame(width: 34, height: 34)
                     .background(RoundedRectangle(cornerRadius: VoltMetrics.rowIconRadius, style: .continuous).fill(RideColors.orange.opacity(0.14)))
@@ -248,7 +259,7 @@ struct ExperimentalRowView: View {
             Text(row.action?.title ?? "")
                 .font(VoltTypeSpec(.semibold, 13, .subheadline).font)
                 .lineLimit(1)
-                .foregroundStyle(row.actionEnabled ? Color.white : LockBarColors.dim)
+                .foregroundStyle(row.actionEnabled ? Color.white : VoltPalette.muted)
                 .padding(.horizontal, 16)
                 .frame(minWidth: 64, minHeight: 34)
                 .background(Capsule().fill(row.actionEnabled ? VoltPalette.accent : VoltPalette.raised))
