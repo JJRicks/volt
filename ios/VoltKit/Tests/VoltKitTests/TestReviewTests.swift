@@ -292,6 +292,33 @@ final class TestReviewTests: XCTestCase {
         XCTAssertTrue(rig.changes.isEmpty)
     }
 
+    /// While a simulation runs the review is the simulation's own: a saved scooter's unfinished try shows no card and
+    /// can't be kept or dismissed from there (#897 r1); it is counted as another scooter's, and Connect doesn't show.
+    func testASimulationNeverResolvesASavedScootersRecord() throws {
+        let storage = Memory()
+        let e = try interrupted(storage)
+        let orphan = try interrupted(storage, profile: "profile-gone")
+        let journal = TestJournal(storage)
+        let sim = TestReviewPage.Inputs(journal: journal, profileId: "profile-A", savedProfiles: ["profile-A"], session: nil, simulating: true)
+        XCTAssertTrue(sim.unresolved.isEmpty)
+        XCTAssertTrue(sim.orphaned.isEmpty)
+        XCTAssertEqual(sim.elsewhere, 2)
+        XCTAssertEqual(TestReviewPage.banner(sim)?.text, TextCatalog.string("main_test_another"))
+        let screen = TestReviewPage.screen(sim, recovery: true, parked: false)
+        XCTAssertTrue(screen.cards.isEmpty)
+        XCTAssertFalse(screen.connect)
+        XCTAssertEqual(screen.notes, [TextCatalog.plural("compat_tests_elsewhere", 2, 2)])
+        for id in [e.testId, orphan.testId] {
+            XCTAssertFalse(TestReviewPage.decline(sim, id, kept: false, wallMs: 1_100_000))
+            XCTAssertFalse(TestReviewPage.decline(sim, id, kept: true, wallMs: 1_100_000))
+            XCTAssertEqual(journal.find(id)?.resolved, false, "the saved scooter's record stays unfinished")
+        }
+        // Back on the scooter (simulation over), its card and Dismiss are there again.
+        let real = TestReviewPage.Inputs(journal: journal, profileId: "profile-A", savedProfiles: ["profile-A"], session: nil)
+        XCTAssertEqual(real.unresolved.map(\.testId), [e.testId])
+        XCTAssertEqual(TestReviewPage.screen(real, recovery: true, parked: false).cards.first?.actions.map(\.kind), [.dismiss])
+    }
+
     // MARK: offline, other scooters, removed scooters, lost records
 
     func testOfflineOnlyDismissIsOfferedAndItWritesNothing() throws {

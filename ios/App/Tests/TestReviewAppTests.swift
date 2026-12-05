@@ -180,6 +180,35 @@ final class TestReviewAppTests: XCTestCase {
         XCTAssertNil(TestReviewPage.banner(model.testReviewInputs()))
     }
 
+    /// In a simulation nothing resolves the saved scooter's unfinished try (#897 r1): no card, Dismiss and Keep do
+    /// nothing, no Connect; after the simulation its card is back and Restore still works on the scooter.
+    func testASimulationNeverResolvesTheSavedScootersTry() throws {
+        let e = try interruptedTry()
+        let deadline = Date().addingTimeInterval(60)
+        while model.rides.awaitingLibrary && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        let sim = model.startSimulation()
+        clock.advance(4_000)
+        XCTAssertTrue(sim.isSimulated)
+        let inputs = model.testReviewInputs()
+        XCTAssertTrue(inputs.simulating)
+        let screen = TestReviewPage.screen(inputs, recovery: true, parked: false)
+        XCTAssertTrue(screen.cards.isEmpty)
+        XCTAssertFalse(screen.connect, "no Connect button that can't connect")
+        XCTAssertEqual(TestReviewPage.banner(inputs)?.text, TextCatalog.string("main_test_another"))
+        for kind in [TestReviewPage.ActionKind.dismiss, .keep, .restore, .markRestored] {
+            model.reviewAction(kind, e.testId)
+            XCTAssertEqual(model.testJournal.find(e.testId)?.resolved, false, "\(kind)")
+        }
+        model.exitSimulation()
+        flushMain()
+        let (_, s) = connect()
+        XCTAssertEqual(s.reviewTest(e.testId)?.state, .restoreNeeded)
+        let before = changes.count
+        XCTAssertNil(model.reviewAction(.restore, e.testId))
+        clock.advance(1_000)
+        XCTAssertEqual(Array(changes.dropFirst(before)).map(\.request.value), [3])
+    }
+
     /// A try the last run left mid-step (Volt was killed waiting for the readback) is outstanding after the next launch.
     func testTheNextLaunchRecoversATryCutShort() throws {
         transport.acknowledges = false

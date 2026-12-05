@@ -31,10 +31,12 @@ extension AppModel {
     }
 
     /// What the banner and the cards read (BleController with its active profile): the active saved scooter, every saved
-    /// scooter, and the live session when it is that scooter's.
+    /// scooter, and the live session when it is that scooter's. While a simulation runs, the simulation's own scope:
+    /// no saved scooter's record shows or can be resolved there (#897 r1).
     func testReviewInputs() -> TestReviewPage.Inputs {
-        TestReviewPage.Inputs(journal: testJournal, profileId: activeScooter?.id.uuidString,
-                              savedProfiles: Set(saved.map(\.id.uuidString)), session: reviewSession)
+        let simulating = connection.map { $0.isSimulated && $0.phase != .closed } ?? false
+        return TestReviewPage.Inputs(journal: testJournal, profileId: activeScooter?.id.uuidString,
+                                     savedProfiles: Set(saved.map(\.id.uuidString)), session: reviewSession, simulating: simulating)
     }
 
     /// Launch (ScooterService.java:259, BleController.recoverTests): every unfinished try still mid-step becomes
@@ -48,6 +50,8 @@ extension AppModel {
     @discardableResult
     func reviewAction(_ kind: TestReviewPage.ActionKind, _ testId: String) -> String? {
         let inputs = testReviewInputs(), wall = RideController.wallMs()
+        // A simulation shows no saved scooter's card, so nothing here may act on one.
+        if inputs.simulating { return nil }
         let c = connection
         c?.securityMessage = nil
         if inputs.session != nil { c?.syncRecording() }
