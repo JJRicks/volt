@@ -135,6 +135,12 @@ public final class ConnectionActivityRecord {
     /// BleController.event: one line, "HH:mm:ss  text".
     public func event(_ text: String, wallMs: Int64, zone: TimeZone = .current) { events.add(text, wallMs: wallMs, zone: zone) }
 
+    /// BleController.notice's line: a notice's catalogue words in English (ConnectionText.english), whatever the
+    /// app's language, as every event line is.
+    public func notice(_ key: String, wallMs: Int64, zone: TimeZone = .current) {
+        event(TextCatalog.withLanguage("en") { TextCatalog.string(key) }, wallMs: wallMs, zone: zone)
+    }
+
     /// commandResults: each control's latest token, in the order each control first had one.
     public var results: [(key: String, token: String)] { keys.compactMap { k in tokens[k].map { (k, $0) } } }
 

@@ -175,7 +175,14 @@ final class CommandEvidenceTests: XCTestCase {
         XCTAssertEqual(record.resultsProfile, "B", "simulation clears the results, not whose they are")
         record.loadResults(nil)
         XCTAssertNil(record.resultsProfile)
-        XCTAssertEqual(record.events.lines.count, 1, "the events stay through all of it")
+        // A notice's line is the catalogue's English, whatever the language (#862 round 1: "Simulation on").
+        TextCatalog.withLanguage("de") {
+            XCTAssertNotEqual(TextCatalog.string("ble_simulation_on"), "Simulation on")
+            record.notice("ble_simulation_on", wallMs: 0)
+        }
+        XCTAssertTrue(record.events.lines.last?.hasSuffix("  Simulation on") == true)
+        XCTAssertEqual(record.events.lines.count, 2)
+        XCTAssertEqual(record.events.lines.count, 2, "the events stay through all of it")
         // A panel writes to the record it is given.
         let panel = ControlPanel()
         panel.activity = record
