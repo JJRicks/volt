@@ -26,6 +26,7 @@ struct LockBarView: View {
     /// Android's knob: the bar's 58 dp less 5 dp each side (MainActivity.java:2410).
     @ScaledMetric(relativeTo: .title3) private var scaledKnob: CGFloat = VoltMetrics.lockBarHeight - 2 * VoltMetrics.lockKnobInset
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
     @State private var taps = 0
     @State private var ticks = 0
@@ -177,8 +178,9 @@ struct LockBarView: View {
 
     /// Android's settle: the knob moves to the side shown over 180 ms; touches that start meanwhile are ignored.
     private func settle(_ change: () -> Void) {
-        settlingUntil = Date().addingTimeInterval(0.18)
-        withAnimation(.timingCurve(0.2, 0, 0, 1, duration: 0.18)) { change() }
+        // With Reduce Motion on the knob is there at once (LockControl.settle), so no touches wait.
+        settlingUntil = reduceMotion ? nil : Date().addingTimeInterval(0.18)
+        VoltMotion.animate(reduce: reduceMotion, .timingCurve(0.2, 0, 0, 1, duration: 0.18)) { change() }
     }
     private var settling: Bool { settlingUntil.map { Date() < $0 } ?? false }
 

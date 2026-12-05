@@ -128,8 +128,8 @@ private struct EstimateTipLines: View {
                 .transition(.opacity)
             }
         }
-        .animation(.easeInOut(duration: 0.25), value: back)
-        .animation(.easeInOut(duration: 0.25), value: showing)
+        .voltAnimation(.easeInOut(duration: 0.25), value: back)
+        .voltAnimation(.easeInOut(duration: 0.25), value: showing)
         // Android's showTip runs with every refresh: the far-off run and the store's answer move without a publish, so
         // the slot looks again every two seconds as well as whenever what it reads changes.
         .background {

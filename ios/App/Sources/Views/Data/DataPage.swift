@@ -286,6 +286,7 @@ private struct DataTitleText: View {
 /// fit one row, balanced rows of two (never a name cut).
 struct DataSectionTabs: View {
     @Binding var selection: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -311,7 +312,7 @@ struct DataSectionTabs: View {
 
     private func tab(_ id: String) -> some View {
         let chosen = id == selection
-        return Button { withAnimation(.easeInOut(duration: 0.18)) { selection = id } } label: {
+        return Button { VoltMotion.animate(reduce: reduceMotion, .easeInOut(duration: 0.18)) { selection = id } } label: {
             Text(L.statsTab(id))
                 .font(VoltType.button.font)
                 .lineLimit(1)
