@@ -245,16 +245,36 @@ public struct DashboardTransferLayoutReader: DashboardLayoutReader {
 }
 
 extension WidgetOptions {
-    /// Android's InputFilter.LengthFilter on a widget's title or note: at most `limit` UTF-16 units (Java's length, which
-    /// the layout file's checks count too), never splitting a character outside the Basic Multilingual Plane.
-    public static func limited(_ text: String, _ limit: Int) -> String {
-        guard text.utf16.count > limit else { return text }
-        var kept = String.UnicodeScalarView(), units = 0
-        for scalar in text.unicodeScalars {
-            let width = scalar.utf16.count
-            if units + width > limit { break }
-            kept.append(scalar); units += width
+    /// Android's InputFilter.LengthFilter on a widget's title or note, for one edit from `old` to `new`: only what the
+    /// edit inserted is limited (keep = limit less the text that stays, in UTF-16 units, Java's length), never the text
+    /// already there. An untouched title longer than the limit (an earlier build's) stays whole; a deletion always
+    /// goes through; typing at the limit is refused, whatever the caret's place; a paste is cut to the room left, never
+    /// inside a character outside the Basic Multilingual Plane.
+    public static func lengthFiltered(old: String, new: String, limit: Int) -> String {
+        if old == new { return new }
+        let a = Array(old.unicodeScalars), b = Array(new.unicodeScalars)
+        // The edit: what new kept of old at its start and end, and what it put between them.
+        var prefix = 0
+        while prefix < a.count && prefix < b.count && a[prefix] == b[prefix] { prefix += 1 }
+        var suffix = 0
+        while suffix < a.count - prefix && suffix < b.count - prefix && a[a.count - 1 - suffix] == b[b.count - 1 - suffix] { suffix += 1 }
+        let inserted = b[prefix..<(b.count - suffix)]
+        let replaced = a[prefix..<(a.count - suffix)]
+        func units<S: Sequence>(_ s: S) -> Int where S.Element == Unicode.Scalar { s.reduce(0) { $0 + $1.utf16.count } }
+        let keep = limit - (units(a) - units(replaced))
+        var kept = String.UnicodeScalarView()
+        if keep >= units(inserted) {
+            return new
+        } else if keep > 0 {
+            var used = 0
+            for scalar in inserted {
+                if used + scalar.utf16.count > keep { break }
+                kept.append(scalar); used += scalar.utf16.count
+            }
         }
-        return String(kept)
+        var out = String.UnicodeScalarView(a[..<prefix])
+        out.append(contentsOf: kept)
+        out.append(contentsOf: a[(a.count - suffix)...])
+        return String(out)
     }
 }

@@ -63,12 +63,31 @@ final class BatteryCardRenderTests: XCTestCase {
             }
             c.close()
         }
+        // #860 r1: a last-known range beside a live level, inside the fill (78%) and above it (9%): full ink after a
+        // clock inside, muted above.
+        for (percent, tag) in [(78.0, "inside"), (9.0, "above")] {
+            for (width, widthTag) in [(CGFloat(361), "full"), (CGFloat(175), "half")] {
+                for scheme in [ColorScheme.light, .dark] {
+                    let cell = BatteryCellView(percent: percent, detail: [UnitWords.about("20 mi")], charging: false, live: true,
+                                               detailLive: false)
+                    let image = render(cell, size: CGSize(width: width, height: 150), type: .large, scheme: scheme)
+                    let name = "battery-cell-old-range-\(tag)-\(widthTag)-\(scheme == .dark ? "dark" : "light")"
+                    try XCTUnwrap(image.pngData()).write(to: URL(fileURLWithPath: dir).appendingPathComponent(name + ".png"))
+                }
+            }
+        }
     }
 
     @MainActor
     private func render(_ widget: DashboardConfig.Widget, _ c: ScooterConnection, size: CGSize, type: DynamicTypeSize,
                         scheme: ColorScheme) -> UIImage {
-        let card = WidgetCard(widget: widget, state: DashboardState(c), connection: c, actions: WidgetActions(), size: size)
+        render(WidgetCard(widget: widget, state: DashboardState(c), connection: c, actions: WidgetActions(), size: size),
+               size: size, type: type, scheme: scheme)
+    }
+
+    @MainActor
+    private func render<V: View>(_ view: V, size: CGSize, type: DynamicTypeSize, scheme: ColorScheme) -> UIImage {
+        let card = view
             .frame(width: size.width, height: size.height)
             .background(scheme == .dark ? Color(white: 0.07) : Color(white: 0.95))
             .environmentObject(model)

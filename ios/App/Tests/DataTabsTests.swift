@@ -1,5 +1,6 @@
 // Data's tabs (StatsScreen: Overview, Readings, Charts, Diagnostics) and #738's review leftovers: Home's last readings
 // from the history when the phone kept none (r1 F02), and every render keeping its files out of the install's (r2 F01).
+import SwiftUI
 import XCTest
 import VoltKit
 @testable import Volt
@@ -165,6 +166,31 @@ final class DataTabsTests: XCTestCase {
         XCTAssertFalse(json.contains(SimulationScene.ownerKey.uppercased()))
         c.close()
         XCTAssertNil(c.refreshDiagnostics(), "nothing is asked without an open session")
+    }
+
+    /// #862 round 1: with no connection (a simulation that ended, nothing connected yet), Diagnostics still has the app's
+    /// recent events, as Android's StatsScreen reads BleController.events whatever the link.
+    func testDiagnosticsShowsTheAppsEventsWithNoConnection() {
+        let clock = ManualScheduler()
+        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
+                             makeScheduler: { clock }, policyClock: clock, ridesRoot: root)
+        _ = model.startSimulation()
+        clock.advance(3_000)
+        model.dropConnection()
+        XCTAssertNil(model.connection)
+        XCTAssertTrue(model.activity.events.lines.contains { $0.hasSuffix("  Simulation off") })
+        XCTAssertFalse(StatsDiagnostics.shown(model.activity.events.lines).isEmpty, "what the card shows")
+        let choices = DataChoices(settings: settings)
+        choices.section = "Diagnostics"
+        let host = UIHostingController(rootView: NavigationStack { MoreReadingsView() }.environmentObject(model).environmentObject(Router()))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 812))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        window.isHidden = true
+        let card = UIHostingController(rootView: DiagnosticsEventsCard(lines: model.activity.events.lines))
+        XCTAssertGreaterThan(card.sizeThatFits(in: CGSize(width: 375, height: 2_000)).height, 48 * 2, "a row per event, not None yet")
     }
 
     #if DEBUG

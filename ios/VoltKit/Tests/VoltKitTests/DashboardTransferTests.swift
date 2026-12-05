@@ -173,16 +173,27 @@ final class DashboardTransferTests: XCTestCase {
         XCTAssertNil(DashboardConfig.transferText([UInt8](repeating: 0x20, count: DashboardConfig.maxTransferBytes + 1)), "past 1 MiB")
     }
 
-    /// The editor's limit (InputFilter.LengthFilter): UTF-16 units, as the file's checks count a title or note.
-    func testTheEditorLimitsByUTF16() {
-        XCTAssertEqual(WidgetOptions.limited("Commute", 80), "Commute")
-        XCTAssertEqual(WidgetOptions.limited(String(repeating: "a", count: 81), 80), String(repeating: "a", count: 80))
+    /// The editor's limit (InputFilter.LengthFilter): only what an edit inserts, in UTF-16 units (#840 review).
+    func testTheEditorLimitsOnlyWhatIsTyped() {
+        func f(_ old: String, _ new: String, _ limit: Int = 80) -> String { WidgetOptions.lengthFiltered(old: old, new: new, limit: limit) }
+        let a79 = String(repeating: "a", count: 79), a80 = a79 + "a", long = String(repeating: "b", count: 100)
+        XCTAssertEqual(f("Commute", "Commuter"), "Commuter", "room left: taken as typed")
+        XCTAssertEqual(f(a79, a79 + "x"), a79 + "x", "the 80th unit is taken")
+        XCTAssertEqual(f(a80, a80 + "x"), a80, "at the limit, typing at the end is refused")
+        XCTAssertEqual(f(a80, "x" + a80), a80, "and at the start: the title's last character stays")
+        XCTAssertEqual(f("ab" + String(repeating: "c", count: 78), "abX" + String(repeating: "c", count: 78)),
+                       "ab" + String(repeating: "c", count: 78), "and in the middle")
+        XCTAssertEqual(f(long, long + "x"), long, "an earlier build's longer title: typing refused, nothing cut")
+        XCTAssertEqual(f(long, String(long.dropLast())), String(long.dropLast()), "deleting from it goes through")
+        XCTAssertEqual(f("", String(repeating: "z", count: 90)), String(repeating: "z", count: 80), "a paste is cut to the room left")
         let emoji = String(repeating: "😀", count: 41)   // 82 UTF-16 units, 41 characters
-        XCTAssertEqual(WidgetOptions.limited(emoji, 80), String(repeating: "😀", count: 40))
-        XCTAssertEqual(WidgetOptions.limited("a" + String(repeating: "😀", count: 40), 80), "a" + String(repeating: "😀", count: 39),
-                       "a pair the limit would split goes whole")
-        XCTAssertEqual(WidgetOptions.limited("e\u{301}" + String(repeating: "b", count: 79), 80).utf16.count, 80, "combining marks count as units")
-        let title = WidgetOptions.limited(emoji, WidgetOptions.titleLimit)
-        XCTAssertLessThanOrEqual(title.utf16.count, WidgetOptions.titleLimit)
+        XCTAssertEqual(f("", emoji), String(repeating: "😀", count: 40))
+        XCTAssertEqual(f("a", "a" + String(repeating: "😀", count: 40)), "a" + String(repeating: "😀", count: 39),
+                       "a pair the room would split stays out whole")
+        XCTAssertEqual(f("hello world", "hello there world", 13), "hello thworld", "a paste in the middle is cut to the room, both sides kept")
+        XCTAssertEqual(f("abcdef", "abXYZef", 6), "abXYef", "a replaced selection frees its room")
+        XCTAssertEqual(f("e\u{301}" + a79, "e\u{301}" + a79 + "q"), "e\u{301}" + a79, "combining marks count as units (81 already)")
+        let a77 = String(repeating: "a", count: 77), a78 = a77 + "a"
+        XCTAssertEqual(f("e\u{301}" + a77, "e\u{301}" + a78), "e\u{301}" + a78, "the 80th unit after two for \"é\"")
     }
 }

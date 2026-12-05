@@ -41,7 +41,6 @@ extension AppModel {
                                       rideId: { [weak self] in self?.rides.active?.id },
                                       defaults: settings)
         notices.rides = rideNotices
-        wireAutoSave(notices)
         rides.onCountdown = { [weak rideNotices] wall, reason in rideNotices?.countdown(wall, reason: reason) }
         rides.onStopped = { [weak rideNotices] outcome in rideNotices?.stopped(outcome) }
         rides.announcedEnd = { [weak rideNotices] ride in rideNotices?.announcedEnd(ride) }
@@ -97,6 +96,8 @@ extension AppModel {
                 maintenanceNotices?.plan()
             },
         ]
+        // Ride auto-save after the observers: its front-of-screen retry joins them, so stopForBackup removes it too.
+        wireAutoSave(notices)
 
         // The daily check's background refresh: registered before launch ends (iOS requires it), iOS's center only.
         if notices.center is SystemNoticeCenter {

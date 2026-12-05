@@ -184,6 +184,7 @@ final class PhoneSensorsTests: XCTestCase {
         XCTAssertEqual(model.phone.statusNow(), "GPS off · barometer · experimental motion")
         XCTAssertEqual(model.rides.stop(), .stopped)
         settle()
+        model.awaitPhoneSaved() // the stop's phone save is over before the next start (#866's gate)
         // Location refused: no route, Android's words.
         model.appVisible(true)
         clock.advance(3_000)
@@ -197,6 +198,7 @@ final class PhoneSensorsTests: XCTestCase {
         XCTAssertEqual(model.phone.statusNow(), "Location permission not granted · barometer · experimental motion")
         XCTAssertEqual(model.rides.stop(), .stopped)
         settle()
+        model.awaitPhoneSaved() // the stop's phone save is over before the next start (#866's gate)
         // GPS route switched off; Motion sensors off; no barometer: Android's statuses.
         hardware.locationPermitted = true
         hardware.hasBarometer = false
@@ -209,6 +211,7 @@ final class PhoneSensorsTests: XCTestCase {
         XCTAssertEqual(model.phone.statusNow(), "GPS off")
         XCTAssertEqual(model.rides.stop(), .stopped)
         settle()
+        model.awaitPhoneSaved() // the stop's phone save is over before the next start (#866's gate)
         // Location services off on the phone.
         settings.set(true, forKey: PrefsRegistry.App.phoneGps.name)
         hardware.servicesOn = false
@@ -359,6 +362,7 @@ final class PhoneSensorsTests: XCTestCase {
             }
             XCTAssertEqual(model.rides.stop(), .stopped)
             settle()
+            model.awaitPhoneSaved() // the stop's phone save is over before the next start (#866's gate)
             return id
         }
         let without = try shortRide(gps: false)
@@ -381,6 +385,7 @@ final class PhoneSensorsTests: XCTestCase {
             ride(seconds: 25)
             XCTAssertEqual(model.rides.stop(), .stopped)
             settle()
+            model.awaitPhoneSaved() // the stop's phone save is over before the next start (#866's gate)
             XCTAssertNil(model.rides.undoOffer)
             return id
         }
@@ -680,6 +685,7 @@ final class PhoneSensorsTests: XCTestCase {
         CleanHomeQuickLogic.perform(HomeQuickActions.record, connection: try XCTUnwrap(model.connection), rides: model.rides, open: { _ in })
         settle()
         XCTAssertFalse(model.rides.recording, "the second tap stops, nothing asked")
+        model.awaitPhoneSaved() // the stop's phone save is over before the next start (#866's gate)
         XCTAssertEqual(hardware.asks, 1)
         // The Ride page's Start, location never asked again on this phone (another install's state).
         hardware.locationUndecided = true

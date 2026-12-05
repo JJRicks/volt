@@ -28,11 +28,26 @@ final class AppModel: ObservableObject {
     /// a backup): Application Support/diagnostics/. AppModel+Diagnostics feeds them.
     let connectionLog: ConnectionEventLog
     let commandLog: CommandLog
+    /// Experimental controls tries' journal (TestJournal): every try's write is recorded here before it goes out, and an
+    /// unfinished one stays for review across launches.
+    let testJournal: TestJournal
     /// This app session's attempts on the scooter connected last (ConnectionReport.Journal), for lane P8's offer.
     let connectJournal = ConnectionReport.Journal()
     /// BleController's events and commandResults for the app's life (Data › Diagnostics, About › Connection activity):
-    /// every connection this model makes writes here, so a fresh connect keeps them.
-    let activity = ConnectionActivityRecord()
+    /// every connection this model makes writes here, so a fresh connect keeps them. AppSession.restart hands it to the
+    /// next model (Android's process lives on through Back up & restore's page; only Close Volt ends it).
+    var activity = ConnectionActivityRecord()
+    private var simulationNoted = false
+
+    /// BleController.setSimulation's notice: "Simulation on" or "Simulation off" in the event list, in English as every
+    /// event line is (ConnectionText.english), so a simulation's lines are bracketed in the app's one list.
+    private func noteSimulation(_ on: Bool) {
+        // Once each way: an "off" only ends an "on" (the model may drop a simulation that already closed).
+        guard on != simulationNoted else { return }
+        simulationNoted = on
+        objectWillChange.send()
+        activity.notice(on ? "ble_simulation_on" : "ble_simulation_off", wallMs: Int64(Date().timeIntervalSince1970 * 1000))
+    }
     /// Find it nearby's tally (BleController's FindNearby.Timeouts, in memory only): failed attempts at the saved address,
     /// and those in this stay on Home. Connection/AppModel+FindNearby.swift feeds it.
     @Published var findTimeouts = FindNearby.Timeouts()
@@ -76,8 +91,6 @@ final class AppModel: ObservableObject {
     private(set) lazy var usableEnergy = UsableEnergyHub(model: self) // Usable ride energy (Charging/UsableEnergyHub.swift)
     private(set) lazy var notices: Notices = makeNotices() // notifications (Notifications/NoticeWiring.swift)
     private(set) lazy var restoration = RestorationHost(model: self) // Bluetooth state restoration (Connection/Restoration.swift)
-    /// A control's failure words waiting until they can be seen (no sheet up, Volt in front; #844 r1).
-    @MainActor lazy var controlNotices = HeldSecurityNotice.controls()
     private(set) lazy var releaseHolds = makeReleaseHolds() // unconfirmed releases (Connection/AppModel+Release.swift)
     private var refreshTimer: Timer?
     private let log = Logger(subsystem: "com.jjricks.volt", category: "app")
@@ -104,6 +117,9 @@ final class AppModel: ObservableObject {
         AppModel.prepareDiagnosticsFolder(diagnostics)
         connectionLog = ConnectionEventLog.open(diagnostics.appendingPathComponent(ConnectionEventLog.FILE_NAME))
         commandLog = CommandLog.open(diagnostics.appendingPathComponent(CommandLog.FILE_NAME))
+        // Android's no-backup files/compat-tests: the tries' journal, this phone only (TestJournal.file: synced, renamed
+        // into place, kept out of device backups).
+        testJournal = TestJournal(TestJournal.file(AppModel.testJournalURL(ridesRoot)))
         store = SavedScooterStore(storage: storage)
         keys = OwnerKeyStore(backend: secrets)
         AppModel.finishPromotions(keys: keys, settings: settings)
@@ -385,6 +401,7 @@ final class AppModel: ObservableObject {
         c.activity = activity // the app's one event list and results (this scooter's kept, another's cleared)
         c.madeKeys = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(settings))) // setup screens: the made-key tie
         c.accountKeys = AccountKeyOffers.Records(settings) // and any other key setup gave (#773, #823 r1 F02)
+        c.testJournal = testJournal // Experimental controls tries, journalled before every write
         c.tieDefaults = settings // each tie's peripheral identifier beside it (KeyTie, #831 r2)
         // The role of the key being offered (BleController.authenticate's Protocol.auth(identity, 1, role)): a new key
         // waiting for its check goes with its own role, else the profile's (ScooterProfiles.Profile.role).
@@ -467,6 +484,7 @@ final class AppModel: ObservableObject {
         wireFindTally(c, id) // Connection/AppModel+FindNearby.swift
         // Telemetry refresh, read at every poll tick (BleController.pollTick): BleController's recording flag is
         // isRecording() || isChargeRecording() || holding() (ScooterService.bleVisibility's argument).
+        c.recordingNow = { [weak self] in self?.checkBlockedByRecording ?? false }
         c.batteryReadIntervalMs = { [weak self] in
             let r = self?.workReasons ?? .none
             return ConnectionSettings.batteryReadIntervalMs(storedMs: ConnectionSettings.refreshMs(settings),
@@ -535,6 +553,7 @@ final class AppModel: ObservableObject {
         wireDiagnostics(c, nil)
         use(c)
         c.start()
+        noteSimulation(true)
         // The queued auto start reads the link as last published: publish the simulation now.
         rides.linkChanged()
         return c
@@ -587,9 +606,11 @@ final class AppModel: ObservableObject {
         // The simulator's keep-on note never outlives its session (ScooterService.setSimulation).
         if connection?.isSimulated == true { keepOn.forget(KeepOnHub.simulationScope) }
         // Simulation stopping clears the results it made (setSimulation's commandResults.clear()); the events stay.
-        if connection?.isSimulated == true { activity.clearResults() }
+        let simulationEnds = connection?.isSimulated == true
+        if simulationEnds { activity.clearResults() }
         maintenance.flush()
         connection?.close(.replaced)
+        if simulationEnds { noteSimulation(false) }
         connection = nil
         connectionWatch = nil
         refreshTimer?.invalidate()
@@ -600,14 +621,16 @@ final class AppModel: ObservableObject {
         connection = c
         // The charge recording's part in the charger in effect and in a charger choice (AppModel+Charging).
         wireCharging(c)
-        // A change's failure said wherever Volt is (Home's charge bar: ScooterConnection.change's announce), held while a
-        // sheet is up or Volt isn't in front, then shown once (HeldSecurityNotice.controls; #844 r1 F01/F02). The
-        // connection reports on the main thread.
-        c.onChangeWords = { [weak self] words in
+        // A change's failure said wherever Volt is (Home's charge bar: ScooterConnection.change's announce), held with the
+        // Security notices while a sheet is up or Volt isn't in front, then shown once (HeldSecurityNotice; #844 r1,
+        // #852 r1); a newer change of the feature sent withdraws its words still waiting. The connection reports on the
+        // main thread.
+        c.onChangeWords = { [weak self] feature, words in
             MainActor.assumeIsolated {
-                self?.controlNotices.show(words) { [weak self] shown in AppModel.live(self)?.rides.notify(shown) }
+                HeldSecurityNotice.shared.show(control: feature, words) { [weak self] shown in AppModel.live(self)?.rides.notify(shown) }
             }
         }
+        c.onChangeRequested = { feature in MainActor.assumeIsolated { HeldSecurityNotice.shared.withdraw(control: feature) } }
         // The scooter list shows the connection's state.
         connectionWatch = c.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
@@ -736,6 +759,8 @@ final class AppModel: ObservableObject {
 
     /// Android's applyWorkPolicy(false) after a reason or the setting changed.
     func applyWorkPolicy() {
+        // BleController.visibility: the recording flag the gate refuses tries, Set back and Release by.
+        connection?.syncRecording()
         stopCheckForRecording()
         switch backgroundStop.reconsider(nowMs: policyClock.nowMs, reasons: workReasons, backgroundConnection: policyBackgroundConnection) {
         case .keep: cancelBackgroundStop()
