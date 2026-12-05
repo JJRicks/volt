@@ -109,7 +109,13 @@ struct HomeStylePicker: View {
                 if sideBySide {
                     HStack(alignment: .top, spacing: 10) { card(false, stacked: false, window: window); card(true, stacked: false, window: window) }
                 } else {
-                    VStack(spacing: 10) { card(false, stacked: true, window: window); card(true, stacked: true, window: window) }
+                    // Each drawing beside its name while both names fit there whole; else both names under their
+                    // drawings (the narrow-label ladder: "Widgets" never breaks inside the word, as at the largest text
+                    // on 375 pt). Both cards alike.
+                    ViewThatFits(in: .horizontal) {
+                        VStack(spacing: 10) { card(false, stacked: true, beside: true, window: window); card(true, stacked: true, beside: true, window: window) }
+                        VStack(spacing: 10) { card(false, stacked: true, beside: false, window: window); card(true, stacked: true, beside: false, window: window) }
+                    }
                 }
             }
             // EqualHeights: both cards as tall as the taller one.
@@ -123,32 +129,36 @@ struct HomeStylePicker: View {
         .padding(.bottom, 12 - VoltMetrics.cardGap)
     }
 
-    private func card(_ isWidgets: Bool, stacked: Bool, window: CGSize) -> some View {
+    private func card(_ isWidgets: Bool, stacked: Bool, beside: Bool = true, window: CGSize) -> some View {
         let selected = isWidgets == widgets
         let name = TextCatalog.string(isWidgets ? "home_style_widgets" : "home_style_clean")
         let cap = min(HomeStylePreview.maxHeight, (window.height * HomeStylePreview.windowShare).rounded())
-        let title = HStack(spacing: 8) {
-            Text(name).font(VoltTypeSpec(.semibold, 15.5, .body).font).foregroundStyle(VoltPalette.text)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Image(systemName: selected ? "largecircle.fill.circle" : "circle")
-                .font(.system(size: 18)).foregroundStyle(selected ? VoltPalette.accent : VoltPalette.muted)
+        /// The name and the radio at its right; `whole`: the name on one line, never wrapped (to measure whether it fits
+        /// beside the drawing).
+        func title(whole: Bool) -> some View {
+            HStack(spacing: 8) {
+                Text(name).font(VoltTypeSpec(.semibold, 15.5, .body).font).foregroundStyle(VoltPalette.text)
+                    .lineLimit(whole ? 1 : nil)
+                    .fixedSize(horizontal: whole, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+                    .font(.system(size: 18)).foregroundStyle(selected ? VoltPalette.accent : VoltPalette.muted)
+            }
         }
+        let stackedPreview = HomeStylePreview(clean: !isWidgets)
+            .frame(width: Self.stackedPreviewWidth, height: HomeStylePreview.height(width: Self.stackedPreviewWidth, window: window.height))
         return Button { if !selected { pick(isWidgets) } } label: {
             Group {
-                if stacked {
-                    HStack(alignment: .center, spacing: 12) {
-                        HomeStylePreview(clean: !isWidgets)
-                            .frame(width: Self.stackedPreviewWidth,
-                                   height: HomeStylePreview.height(width: Self.stackedPreviewWidth, window: window.height))
-                        title
-                    }
+                if stacked && beside {
+                    HStack(alignment: .center, spacing: 12) { stackedPreview; title(whole: true) }
+                } else if stacked {
+                    VStack(alignment: .leading, spacing: 10) { stackedPreview; title(whole: false) }
                 } else {
                     VStack(spacing: 10) {
                         HomeStylePreview(clean: !isWidgets)
                             .aspectRatio(HomeStylePreview.virtualWidth / HomeStylePreview.virtualHeight, contentMode: .fit)
                             .frame(maxWidth: .infinity, maxHeight: cap)
-                        title
+                        title(whole: false)
                     }
                 }
             }

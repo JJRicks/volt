@@ -1,12 +1,14 @@
-// iPhone only: whether a key setup made from an account number went to a scooter (#773 r2). An unowned scooter takes the
-// first owner key it hears, so a key from a mistyped number may now be on one whose reply was lost: setup must keep that
-// key, whole, with the scooter's identifier and address, so Volt can still reach it. A key no scooter was offered, or
-// that every scooter it went to refused, holds nothing and is released as before.
+// iPhone only: whether a key setup gave a scooter went to one (#773 r2): any key that isn't a made one, typed, pasted,
+// scanned, from a file or from an account number (#823 r1 F02: first only an account number's). An unowned scooter takes
+// the first owner key it hears, so a mistyped key, or one from a mistyped number, may now be on one whose reply was
+// lost: setup must keep that key, whole, with the scooter's identifier and address, so Volt can still reach it. A key
+// no scooter was offered, or that every scooter it went to refused, holds nothing and is released as before.
 //
 // The record is NewOwnerKey's (made / tied to an address / offered and untied, NewOwnerKey.offerTo and refusedBy, which
-// the connection runs just before the owner check and on its refusal), kept in a store of its own: an account key is the
-// NAVEE app's own key, never a made one, so it gets no made-key popup and diagnostics never call it made. The store is
-// this phone's setup state, as SetupAcceptance's is: no backup carries it (it isn't a registered preference).
+// the connection runs just before the owner check and on its refusal), kept in a store of its own: these keys are the
+// rider's, never made ones, so they get no made-key popup and diagnostics never call them made. The store is this
+// phone's setup state, as SetupAcceptance's is: no backup carries it (it isn't a registered preference). The store's
+// name is kept from when it held account keys only.
 import Foundation
 
 public enum AccountKeyOffers {

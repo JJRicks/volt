@@ -59,10 +59,15 @@ struct WidgetChartWidget: View {
             .onChange(of: widget.windowMs) { (_: Int64, _: Int64) in update(context) }
             .onChange(of: widget.metric) { (_: String, _: String) in update(context) }
             // This scooter's history cleared: the live tail and the saved window go with it (#819 r1 F05).
-            .onChange(of: connection.historyClears) { (_: Int, _: Int) in data.reset(); update(context) }
+            .onChange(of: connection.historyClears) { (_: Int, _: Int) in
+                data.reset()
+                update(context)
+            }
             // While shown, the window moves on its own, as refreshChart's every-10-s ask does, so points age out even when
             // no reading arrives (a disconnect; #819 r1 F04).
-            .task(id: widget.id) { await tick() }
+            // Keyed on the reading and window too: a restored layout keeps a chart's id but may change its reading, and
+            // the tick must ask for the chart now shown (#819 r2 F02).
+            .task(id: WidgetChartWidget.tickKey(widget)) { await tick() }
     }
 
     /// DashboardScreen: the chart 140 dp tall (Reported health's 190) in the card's scrolling body, never squeezed below
@@ -76,12 +81,20 @@ struct WidgetChartWidget: View {
             DataChartCanvas(series: series, color: ink, empty: empty, loading: loading, height: height, name: rungs.first)
                 .frame(height: height)
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { WidgetChartWidget.laidOut[widget.id] = $0 }
-            if widget.type != "health" { WidgetLabel(rungs: rungs, glyph: WidgetReadings.glyph(key)) }
+            if widget.type != "health" {
+                WidgetLabel(rungs: rungs, glyph: WidgetReadings.glyph(key), glyphText: WidgetChart.windowName(widget.windowMs))
+            }
         }
     }
 
     /// Each chart's laid-out size by widget id, for the tests (as SettingTile.drawn).
     nonisolated(unsafe) static var laidOut: [String: CGSize] = [:]
+
+    /// The refresh task's identity: the chart's id, reading and window, so a chart restored under the same id with
+    /// another reading starts a new task for it (#819 r2 F02).
+    static func tickKey(_ widget: DashboardConfig.Widget) -> String {
+        widget.id + "|" + WidgetChart.key(widget) + "|" + String(widget.windowMs)
+    }
 
     /// DashboardScreen's chart heights: Live trend and History chart 140 dp, Reported health 190.
     static func chartHeight(_ type: String) -> CGFloat { type == "health" ? 190 : 140 }
@@ -109,7 +122,12 @@ struct WidgetChartWidget: View {
         let wall = Int64(Date().timeIntervalSince1970 * 1000)
         let reading = context.readings[key]
         if context.readings.simulating { return }
-        if widget.type == "live" { data.tail.update(reading, windowMs: widget.windowMs, wallNow: wall) }
+        // A reading reported before this scooter's last history clear never joins the tail, as the history no longer
+        // holds it (#819 r2 F01; the connection's own monotonic clear time, #841 r1).
+        if widget.type == "live" {
+            let since: HistoryReading? = connection.reportedSinceClear(key) ? reading : nil
+            data.tail.update(since, windowMs: widget.windowMs, wallNow: wall)
+        }
         guard let profile = context.profile else { data.loaded = true; return }
         let now = Int64(ProcessInfo.processInfo.systemUptime * 1000)
         guard !data.querying, now - data.queriedAt >= WidgetChart.queryEveryMs else { return }
@@ -132,7 +150,7 @@ struct WidgetChartWidget: View {
         let window = WidgetChart.windowName(widget.windowMs)
         if simulating {
             let sample = TextCatalog.string("dashboard_sample_window", window)
-            return WidgetChartWidget.distinct([VoltDashboard.cardLabel(key) + " · " + sample, sample, window])
+            return WidgetChartWidget.distinct([VoltDashboard.cardLabel(key) + " · " + sample, sample])
         }
         let reportedRange = key == "remaining_range_km"
         let metricLabel = reportedRange ? TextCatalog.string("dashboard_range_reported") : VoltDashboard.cardLabel(key)
@@ -141,8 +159,9 @@ struct WidgetChartWidget: View {
                                     : ScooterReadingLabels.label(key, fallback: metricLabel)) + " · ") + window
         let compact = (named ? "" : (reportedRange ? TextCatalog.string("dashboard_scooter_range_compact")
                                      : ScooterReadingLabels.compact(key, fallback: metricLabel)) + " · ") + window
-        // The window alone, then the reading's icon (WidgetLabel), where even the compact name doesn't fit (#819 r1 F02).
-        return WidgetChartWidget.distinct([metricLabel + " · " + window, normal, compact, window])
+        // Where even the compact name doesn't fit, WidgetLabel's icon with the window, then the icon alone: the reading
+        // stays named by its icon (#819 r1 F02, r2 F03).
+        return WidgetChartWidget.distinct([metricLabel + " · " + window, normal, compact])
     }
 
     /// DashboardScreen.englishLabel: the English of the reading's card name, which a saved title is compared with.

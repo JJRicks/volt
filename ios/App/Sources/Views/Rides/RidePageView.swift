@@ -215,6 +215,14 @@ struct LiveRideCard: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     let ride: RideStore.Summary
     let latest: RideStore.Point?
+
+    /// The newest sample's power is shown while that sample is within 5 s of now either way; a sample time that would
+    /// overflow the difference is never fresh (#867 r1).
+    static func powerFresh(power: Double?, wallMs: Int64, nowWall: Int64) -> Bool {
+        guard power != nil else { return false }
+        let age = nowWall.subtractingReportingOverflow(wallMs)
+        return !age.overflow && age.partialValue.magnitude <= 5000
+    }
     var trend: [RideStore.Point] = []
     let error: String?
     let units: String
@@ -232,9 +240,9 @@ struct LiveRideCard: View {
 
     private func card(nowWall: Int64) -> some View {
         let name = ride.label.isEmpty ? L.rideDefaultName : ride.label
-        let elapsed = max(ride.elapsedMs, nowWall - ride.startWallMs)
+        let elapsed = max(ride.elapsedMs, AppModel.elapsedMs(now: nowWall, start: ride.startWallMs))
         let distance = ride.distanceKm.map { RideText.distance($0, units: units) }
-        let fresh = latest?.powerW != nil && abs(nowWall - (latest?.wallMs ?? 0)) <= 5000
+        let fresh = LiveRideCard.powerFresh(power: latest?.powerW, wallMs: latest?.wallMs ?? 0, nowWall: nowWall)
         let percent = L.percentText(String(Int((ride.electricalCoverage * 100).rounded())))
         let title = error == nil ? L.rideLiveTitle(name) : L.rideLiveTitleAttention(name)
         let clock = Text(RideFormat.clock(elapsed))

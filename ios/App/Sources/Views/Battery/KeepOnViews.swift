@@ -92,7 +92,20 @@ enum EstimateTipSheet: Identifiable {
 
 /// What follows a tip's sheet once it has gone: Record this charge's charger question, Charge history & recordings, or
 /// the tip hidden.
-enum EstimateTipAfter: Equatable { case record, history, hide(ChargeEstimateTip.Tip) }
+enum EstimateTipAfter: Equatable {
+    case record, history, hide(ChargeEstimateTip.Tip)
+
+    /// What follows once the tip's sheet has gone. Record this charge's question is the one over the whole app
+    /// (ChargeRecordRootSheet), which a notice's route closes and which says a refused or failed start on the app's
+    /// message line, Android's toast (#853 r1).
+    func follow(router: Router, hide: (ChargeEstimateTip.Tip) -> Void) {
+        switch self {
+        case .record: router.chargeRecordAsking = true
+        case .history: router.path.append(Route.batteryHistory)
+        case let .hide(tip): hide(tip)
+        }
+    }
+}
 
 private struct EstimateTipLines: View {
     @ObservedObject var hub: KeepOnHub
@@ -185,7 +198,6 @@ private struct EstimateTipSheets: ViewModifier {
     @ObservedObject var charges: ChargeRecordingController
     let model: AppModel
     @EnvironmentObject private var router: Router
-    @State private var asking = false
 
     func body(content: Content) -> some View {
         content
@@ -200,8 +212,6 @@ private struct EstimateTipSheets: ViewModifier {
                                     close: { tips.after = $0; tips.sheet = nil })
                 }
             }
-            // Record this charge's question over Home; a refused or failed start is said on Home (Android's toast).
-            .sheet(isPresented: $asking) { RecordChargeSheet(model: model, charges: charges, refused: { model.rides.notify($0) }) }
     }
 
     /// DashboardScreen.chargerTipAction: the main button, as the sheet offered it when it opened. Nil closes the sheet
@@ -223,11 +233,7 @@ private struct EstimateTipSheets: ViewModifier {
     private func finish() {
         guard let next = tips.after else { return }
         tips.after = nil
-        switch next {
-        case .record: asking = true
-        case .history: router.path.append(Route.batteryHistory)
-        case let .hide(tip): tips.hide(tip)
-        }
+        next.follow(router: router, hide: tips.hide)
     }
 }
 

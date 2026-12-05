@@ -51,9 +51,12 @@ struct PhoneSearchGates: HubSearch.Gates {
     /// A sub-page shows when its link would (ControlsPages.linkShown, an Experimental entry counting) and the iPhone has it.
     func page(_ page: String) -> Bool {
         guard AreaRegistry.shared.hasPage(page) else { return false }
-        // Estimates & charger: Battery & charging links it only with its schedule test or charger row (BatteryLinks; its
-        // Range estimate row stands under History on the iPhone).
-        if page == HubPages.batteryEstimates { return handBuilt(HubSearchTables.rowScheduleTest) || handBuilt(HubSearchTables.rowCharger) }
+        // Estimates & charger: Battery & charging links it with its schedule test or charger row (BatteryLinks; its Range
+        // estimate row stands under History on the iPhone).
+        // Battery & charging's Usable ride energy row opens it too, and that row always shows (#826 round 1 follow-up).
+        if page == HubPages.batteryEstimates {
+            return handBuilt(HubSearchTables.rowUsableEnergy) || handBuilt(HubSearchTables.rowScheduleTest) || handBuilt(HubSearchTables.rowCharger)
+        }
         return ControlsPages.linkShown(page) { id in
             !ScooterCommands.known(id) || ordinary.contains(id) || experimental.contains(id) || id == "maximum_speed" && topSpeed
         }
@@ -104,6 +107,8 @@ struct PhoneSearchGates: HubSearch.Gates {
         case HubSearchTables.rowClockSync: return model.connection?.controls.clock?.offered ?? false
         // Android's Headlight row always heads Lights; the iPhone's heads it only beside another of its rows (ControlsView.cards).
         case HubSearchTables.rowHeadlightInfo: return model.connection.map { ControlsView.drawsHeadlight($0.controls) } ?? false
+        // Usable ride energy: Battery & charging always draws the row (UsableEnergyRow), scooter or not.
+        case HubSearchTables.rowUsableEnergy: return true
         default: return !SearchDestination.notOnPhone.contains(id)
         }
     }
@@ -125,8 +130,6 @@ enum SearchDestination {
     static let notOnPhone: Set<String> = [
         HubSearchTables.settingUpdateAuto,         // updates come from the App Store
         HubSearchTables.settingCheckUpdates,
-        HubSearchTables.settingAutoSave,           // ride auto-save isn't on the iPhone yet
-        HubSearchTables.settingAutoSaveFolder,
         HubSearchTables.settingMapStyle,           // Map settings is a sheet over Recording settings (#800): no row to land on
         HubSearchTables.settingJustBackMap,
         HubSearchTables.settingMapStorage,
@@ -208,7 +211,9 @@ extension AppModel {
         format.locale = DisplayLocale.locale(language: TextCatalog.language, current: .current)
         format.setLocalizedDateFormatFromTemplate("yMMMd")
         return rides.rides.filter { !$0.active }.map { ride in
-            let date = format.string(from: Date(timeIntervalSince1970: Double(ride.startWallMs) / 1000))
+            // An unset or impossible start says "—", as RideFormat's dates do (#867 r1).
+            let date = DisplayTime.shows(ride.startWallMs)
+                ? format.string(from: Date(timeIntervalSince1970: Double(ride.startWallMs) / 1000)) : RideFormat.unknown
             let distance: String? = ride.distanceKm.flatMap { $0.isFinite ? RideText.distance($0, units: units).text : nil }
             let value = distance.map { date + " · " + $0 } ?? date
             return HubSearch.ride(ride.id, english: ride.label + " " + date, shown: RideHistoryText.name(ride), value: { value })

@@ -152,7 +152,9 @@ final class ChargeBarController: ObservableObject {
         let f = facts
         let limit = f.kind == ChargeBarDrag.LIMIT
         var value = f.valueText(current)
-        if limit && f.lastKnown && !pending && !gesture.dragging { value = ControlsText.lastKnownValue(value) }
+        // Last known first, as the Controls row says it, whatever write is pending elsewhere; only this bar's own write in
+        // flight shows the value it asked for (#796 r2 F01).
+        if limit && f.lastKnown && !commit.pending && !gesture.dragging { value = ControlsText.lastKnownValue(value) }
         let note = limit ? f.note.map(ControlsText.stateNote) : nil
         return value + ChargeBarDrag.spokenState(pending: pending, confirming: ControlsText.confirmingPart, note: note)
     }
@@ -167,11 +169,11 @@ final class ChargeBarController: ObservableObject {
         if next.kind != facts.kind { reset() }
         if !(model?.connection?.isSimulated ?? false) { simulatedAlert = nil }
         facts = next
-        // A limit write the bar was waiting on when it went away (the charging view left while the link reconnected):
-        // watched again, so a change that didn't hold still says so (#796 r1).
-        if next.kind == ChargeBarDrag.LIMIT, !commit.pending, let left = model?.chargeBarWrite {
-            model?.chargeBarWrite = nil
-            if left.scooter == scooter { commit.ask(left.value); commit.accepted() }
+        // A bar rebuilt while its write is in flight (Home left and back): the value that write asked for is the one
+        // confirming, not the old one (#844 r1 F04). The connection says the write's outcome; this only places the mark.
+        if next.kind == ChargeBarDrag.LIMIT, !commit.pending, next.otherPending,
+           let target = model?.connection?.announcedTarget(ChargeBarFacts.key) {
+            commit.ask(target); commit.accepted()
         }
         // A drag on a limit that can't move any more (the scooter disconnected, a test began) ends; the mark returns, and
         // the rest of that touch is ignored, so it can't start again under the same finger (#796 r1).
@@ -181,31 +183,23 @@ final class ChargeBarController: ObservableObject {
         if gesture.phase != ChargeBarDrag.Gesture.DRAGGING { settle() }
     }
 
-    /// The choice sheet's ending of a write: kept, or its failure words, and the mark back to what the scooter says.
+    /// The write ended: the mark back to what the scooter says. Its failure is said by the connection when the change
+    /// ends, wherever Volt is then (ScooterConnection.change's announce; #796 r2 F02/F03), not by this bar, which may be
+    /// gone by then.
     private func resolve() {
-        let outcome = commit.resolve(inFlight: facts.otherPending, actual: facts.state.actual)
-        if outcome == ChargeBarDrag.Commit.FAILED { say(facts.chip ?? ControlsText.chipNotConfirmed) }
+        _ = commit.resolve(inFlight: facts.otherPending, actual: facts.state.actual)
     }
 
     private func settle() {
         drawn = (commit.shown ?? facts.value).map(Double.init)
     }
 
-    /// Which scooter the bar's write is for (a write left in flight is watched again only for the same one).
-    private var scooter: String? {
-        guard let model else { return nil }
-        return model.connection?.isSimulated == true ? "simulation" : model.activeScooter?.id.uuidString
-    }
-
-    /// Charging ended or the bar went away: any drag ends; a limit write in flight is handed to the model, to be watched
-    /// again when the bar returns.
+    /// Charging ended or the bar went away: any drag ends. A limit write in flight goes on; the connection says its
+    /// failure when it ends (change's announce), and a bar built while it runs shows its value (announcedTarget).
     func reset() {
         _ = gesture.cancel(fingerDown: false)
         touchStart = nil
         held = false
-        if commit.phase == ChargeBarDrag.Commit.IN_FLIGHT, let value = commit.target, let scooter {
-            model?.chargeBarWrite = (value, scooter)
-        }
         commit.refused()
         asking = nil
         drawn = nil
@@ -332,7 +326,7 @@ final class ChargeBarController: ObservableObject {
             asking = ControlAsk(key: ChargeBarFacts.key, label: facts.name, value: value, caution: caution)
             return
         }
-        sent(c.change(ChargeBarFacts.key, to: value))
+        sent(c.change(ChargeBarFacts.key, to: value, announce: true))
     }
 
     #if DEBUG
@@ -350,13 +344,14 @@ final class ChargeBarController: ObservableObject {
         asking = nil
         guard commit.phase == ChargeBarDrag.Commit.ASKING else { return }
         guard go, let ask, let c = model?.connection else { commit.refused(); settle(); return }
-        sent(c.change(ask.key, to: ask.value))
+        sent(c.change(ask.key, to: ask.value, announce: true))
     }
 
     private func sent(_ request: ChangeRequest) {
         switch request {
         case .sent:
-            // In flight: the next refresh reads the row's wait and its readback (resolve).
+            // In flight: the next refresh reads the row's wait and its readback (resolve); a failure is said app-wide when
+            // the change ends, by the connection that sent it (change's announce; Android reports it from the controller).
             commit.accepted()
         default:
             say(ControlPanel.tapWords(request))

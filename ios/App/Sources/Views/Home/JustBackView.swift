@@ -59,9 +59,12 @@ final class HomeMomentKeeper: ObservableObject {
     func next(chargingOn: Bool, charging: Bool, recordingOn: Bool, rideOn: Bool, rides: RideController, dismissed: String?,
               now: Int64) -> (moment: HomeMoment.Moment, ride: RideStore.Summary?) {
         let recording = rides.recording
-        let ride = rides.rides.first { !$0.active }
+        // The finished ride that ended last, as the Ride row picks it (AppModel.endedLast; #846 r1), its end only when a
+        // phone could have written it and it isn't later than now beyond the margin (#867 r1).
+        let ride = AppModel.endedLast(rides.rides, active: \.active, end: \.shownEndWallMs, now: now)
+        let end = ride.map { AppModel.shownEnd($0.shownEndWallMs, now: now) ? $0.shownEndWallMs : 0 } ?? 0
         var next = HomeMoment.choose(chargingOn: chargingOn, charging: charging, recordingOn: recordingOn, rideOn: rideOn,
-                                     recording: recording, lastRideId: ride?.id, lastRideEndWall: ride?.shownEndWallMs ?? 0,
+                                     recording: recording, lastRideId: ride?.id, lastRideEndWall: end,
                                      dismissedId: dismissed, now: now)
         if recording, let id = rides.active?.id { endedRide = id }
         // Only a kept ride's stop holds the moment: the hold follows the ride that stopped (#776 r2).
@@ -234,6 +237,9 @@ struct JustBackBody: View {
             Spacer(minLength: 0)
         }
         .frame(width: width, height: area, alignment: .top)
+        // The route panel can leave the card (too little room, a larger text size): its map's credit goes with it, so
+        // that corner takes the card's taps again (#822 r1).
+        .onChange(of: split[1] > 0) { _, shown in if !shown { mapCredit = [] } }
         .contentShape(Rectangle())
         .coordinateSpace(name: JustBackBody.space)
         .gesture(SpatialTapGesture(coordinateSpace: .named(JustBackBody.space)).onEnded { tap in
@@ -350,7 +356,8 @@ struct JustBackTiles: View {
             Cell(name: L.justBackRideTime, full: duration, shorter: nil, spoken: ride.shownElapsedMs > 0 ? L.justBackRideTimeSpoken(ride.shownElapsedMs) : nil),
             Cell(name: L.justBackAvgSpeed, full: average.map { RideText.speed($0, units: units) },
                  shorter: average.flatMap { units == "dual" ? RideText.speed($0, units: "mi") : nil }, spoken: average.map { RideText.speed($0, units: units).text }),
-            Cell(name: L.justBackBattery, full: change.map { RideFormatted.whole(L.percentText($0)) }, shorter: nil,
+            // JustBackView: Fmt.percent(Fmt.number(change)), the percent sign at the units' ratio.
+            Cell(name: L.justBackBattery, full: change.map { RideFormatted.percent($0) }, shorter: nil,
                  spoken: change.map { L.percentText($0) })]
         cells = made
         let rowWidth = width

@@ -46,6 +46,8 @@ public enum StatsKeys {
     public static let sections = ["Overview", "Readings", "Charts", "Diagnostics"]
     /// The first section, where a fresh start or a long absence opens Data (MainActivity.expireStatsSection).
     public static var overview: String { sections[0] }
+    /// The last section, where Service's Diagnostics & connection activity row opens Data (MainActivity.openDiagnostics).
+    public static var diagnostics: String { sections[3] }
     /// StatsScreen.validSection.
     public static func validSection(_ section: String?) -> String { sections.contains(section ?? "") ? section! : "Overview" }
 }

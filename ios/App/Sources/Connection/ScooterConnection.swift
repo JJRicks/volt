@@ -183,8 +183,14 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// first scooter offered it, on disk before the owner check, and goes to no other until that one refuses it. Nil:
     /// no made-key rule (tests that don't need it).
     var madeKeys: NewOwnerKey.Records?
-    /// The same rule for a key setup made from an account number (AccountKeyOffers), in its own store.
+    /// The same rule for any other key setup gave (AccountKeyOffers: typed, scanned, from a file or an account number),
+    /// in its own store.
     var accountKeys: NewOwnerKey.Records?
+    /// The device-local record of Experimental controls tries (AppModel's TestJournal), given to each session. Nil: no
+    /// try can start (tests that don't need it, and the simulation, whose tries are plain changes).
+    var testJournal: TestJournal?
+    /// Where this phone keeps each tie's peripheral identifier (KeyTie.PERIPHERALS); nil keeps none.
+    var tieDefaults: UserDefaults?
     /// Whether the key this connection offers is a pending one (a key update), not the profile's saved key: the made-key
     /// tie and its refusal (NewOwnerKey) are about the saved made key only.
     var offeringPending: () -> Bool = { false }
@@ -317,6 +323,10 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// The battery reads' interval for each session (Telemetry refresh: ConnectionSettings.batteryReadIntervalMs), read
     /// at every poll tick. Nil (the simulation, whose Android counterpart doesn't poll): every tick, as before.
     var batteryReadIntervalMs: (() -> Int64)?
+    /// BleController's recording flag as ScooterService passes it (isRecording() || isChargeRecording() || holding()),
+    /// false while simulating: the gate's RECORDING for tries, Set back and Release. AppModel sets it; syncRecording
+    /// copies it to the session on every change of those reasons.
+    var recordingNow: () -> Bool = { false }
     /// The battery alerts' level Home counts down to at this battery percentage (ChargeAlertPolicy.countdownLevel), or
     /// nil; set by ChargeAlertHub.
     var chargeAlertLevel: ((Double?) -> Int?)?
@@ -394,6 +404,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         identifying = true
         identifyToken += 1
         let token = identifyToken
+        // Identify closes the link before it searches: the search's attempt starts with no link up (#816 r1).
+        linkIsUp = false
         phase = .searching
         transport.identify()
         scheduler.after(IdentifyModel.scanMs) { [weak self] in
@@ -462,7 +474,11 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         transport.endFind(found: opened)
     }
 
-    func transportSearching() { if !userClosed, !isStopped { phase = .searching } }
+    func transportSearching() {
+        // A search means no link is up (#816 r1): the attempt it begins starts unlinked.
+        linkIsUp = false
+        if !userClosed, !isStopped { phase = .searching }
+    }
 
     func transportConnecting() {
         linkIsUp = false
@@ -494,8 +510,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         if first { activity(ConnectionReport.mtuLine(mtu)) }
     }
     /// The link is up now (from didConnect until it ends): an attempt that begins over it (a window opened during the
-    /// retry delay) starts with the link already up (#809 r2).
-    private var linkIsUp = false
+    /// retry delay) starts with the link already up (#809 r2). Find it nearby reads it as BleController.answeringAt.
+    private(set) var linkIsUp = false
     /// Each link's negotiated MTU, for the Couldn't connect report (kept with the scooter's journal, so a fresh
     /// connection from Try again doesn't lose it).
     var onLinkMtu: ((Int) -> Void)?
@@ -530,11 +546,15 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
                         link: transport.link, scheduler: scheduler)
         s.delegate = self
         s.simulated = transport.isSimulated
+        s.recording = !transport.isSimulated && recordingNow()
         s.batteryReadIntervalMs = batteryReadIntervalMs
         session = s
         panel.attach(s)
         // The last readings stay (dimmed) until this session opens and publishes its own: see adopt(_:).
         transport.attach(s)
+        // Experimental controls tries are journalled before every write, per scooter (BleController's testJournal).
+        s.testJournal = testJournal
+        s.profileId = scooterID?.uuidString
         #if DEBUG
         ScooterConnection.debugSessionStarted?(s, self)
         #endif
@@ -574,7 +594,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         let accepted = NewOwnerKey.acceptedAddress(saved: mine.hardwareAddress, serial: mine.serial)
         // A key with no record in a store is sent as it is (offerTo: SEND, nothing written).
         for records in [madeKeys, accountKeys].compactMap({ $0 }) {
-            switch NewOwnerKey.offerTo(records, profileId: mine.id.uuidString, savedMac: accepted, address: offerAddress()) {
+            let address = offerAddress(records)
+            switch NewOwnerKey.offerTo(records, profileId: mine.id.uuidString, savedMac: accepted, address: address) {
             case .ELSEWHERE: return TextCatalog.string("ble_failed_new_key_elsewhere")
             case .UNSAVED: return TextCatalog.string("ble_failed_new_key_unsaved")
             case .TIE: continue
@@ -586,21 +607,44 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
                 // recorded first, as the tie it would have been, and nothing goes out if that can't be saved.
                 let k = NewOwnerKey.key(mine.id.uuidString)
                 guard let record = records.get(k), NewOwnerKey.tie(record).isEmpty else { continue }
-                let value = offerAddress() ?? NewOwnerKey.OFFERED
+                let value = address ?? NewOwnerKey.OFFERED
                 guard value != record else { continue }
                 if !NewOwnerKey.save(records, key: k, before: record, value: value) {
                     return TextCatalog.string("ble_failed_new_key_unsaved")
                 }
             }
         }
+        // The scooter's identifier goes beside each tie this connection holds (KeyTie.PERIPHERALS), so the same scooter
+        // seen the other way later (no address heard, or its address learned) is still that scooter (#831 r2).
+        if let defaults = tieDefaults, let peripheral = transport.candidate?.peripheralID {
+            for records in [madeKeys, accountKeys].compactMap({ $0 }) {
+                let tie = NewOwnerKey.tie(records.get(NewOwnerKey.key(mine.id.uuidString)))
+                if !tie.isEmpty && tie == offerAddress(records) {
+                    KeyTie.setTiedPeripheral(defaults: defaults, mine.id.uuidString, peripheral,
+                                             address: transport.candidate?.hardwareAddress?.text)
+                }
+            }
+        }
         return nil
     }
 
-    /// The address a made key is tied to: the advertised hardware address, else (none advertised) this phone's
-    /// identifier for the scooter.
-    private func offerAddress() -> String? {
-        guard let candidate = transport.candidate else { return nil }
-        return candidate.hardwareAddress?.text ?? NewOwnerKey.peripheralAddress(candidate.peripheralID.uuidString)
+    /// The scooter this connection reaches, as KeyTie compares it: the advertised address, else the saved profile's
+    /// address when the profile saved this very identifier with it (a relaunch reconnect hears none), and the identifier.
+    private func seen() -> KeyTie.Seen {
+        let candidate = transport.candidate, mine = saved()
+        return KeyTie.Seen(advertised: candidate?.hardwareAddress?.text, peripheral: candidate?.peripheralID,
+                           savedPeripheral: mine?.peripheralID, savedAddress: mine?.hardwareAddress)
+    }
+
+    /// The address a key's tie in `records` is written with or compared to (KeyTie.offerAddress): the tie itself when
+    /// it is this scooter by either form (address or identifier, #831 r2), else this sighting's own form.
+    private func offerAddress(_ records: NewOwnerKey.Records) -> String? {
+        guard transport.candidate != nil else { return nil }
+        let id = saved()?.id.uuidString
+        let record = id.flatMap { records.get(NewOwnerKey.key($0)) }
+        let tied = id.flatMap { id in tieDefaults.flatMap { KeyTie.tiedPeripheral(defaults: $0, id) } }
+        let address = id.flatMap { id in tieDefaults.flatMap { KeyTie.tiedAddress(defaults: $0, id) } }
+        return KeyTie.offerAddress(record: record, seen(), tiedPeripheral: tied, tiedAddress: address)
     }
 
     /// The phone was unlocked (protected data available): an owner check that waited for the key goes out now.
@@ -708,6 +752,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
                 : nil
             identifying = false
             opened = true
+            // A link the 18 s window timed out over that reached ready after all: its later ending is a new event (#816 r1).
+            lossRecorded = false
             adopt(s)
             diagnostic(.AUTHENTICATED_READY)
             phase = .ready
@@ -755,7 +801,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
                 // A refused pending key says nothing about the profile's own made or account key (#785): untouched.
                 if case .ownerRejected = failure, let mine = saved(), !transport.isSimulated, !offeringPending() {
                     for records in [madeKeys, accountKeys].compactMap({ $0 }) {
-                        _ = NewOwnerKey.refusedBy(records, profileId: mine.id.uuidString, address: offerAddress())
+                        _ = NewOwnerKey.refusedBy(records, profileId: mine.id.uuidString, address: offerAddress(records))
                     }
                 }
                 stop(L.failure(failure), failure: failure)
@@ -891,6 +937,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
 
     func sessionChangeFinished(_ s: Session, _ outcome: ChangeOutcome) {
         onCommand?(s, outcome, nil)
+        announceEnded(s, outcome)
         // The charge schedule's writes (ChargeScheduleHub) hear every outcome first; they match their own session.
         onChangeFinished?(s, outcome)
         onKeepOnFinished?(s, outcome)
@@ -916,6 +963,52 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         publishControls()
     }
 
+    // MARK: a change whose outcome is said wherever Volt is (Home's charge bar)
+
+    private struct Announced { weak var session: Session?; let value: Int }
+    /// The changes whose failure is said app-wide when they end, by feature, each in the session that sent it, with the
+    /// value it asked for.
+    private var announced: [String: Announced] = [:]
+    /// Says a failed change's words wherever Volt is (AppModel: held until they can be seen, then the rides' message).
+    var onChangeWords: ((String) -> Void)?
+
+    #if DEBUG
+    /// Tests: called as a change goes to the session, where a test can finish it at once as a readmit cancel does.
+    var willSendChange: ((String) -> Void)?
+    #endif
+
+    /// The value an announced change of `feature` still in flight in this session asked for (nil: none): a charge bar
+    /// rebuilt mid-write shows it, not the old value, as the one confirming (#844 r1 F04).
+    func announcedTarget(_ feature: String) -> Int? {
+        guard let watched = announced[feature], let s = watched.session, s === session else { return nil }
+        return watched.value
+    }
+
+    private func announceEnded(_ s: Session, _ outcome: ChangeOutcome) {
+        guard let feature = Self.feature(outcome), let watched = announced[feature], watched.session === s else { return }
+        announced[feature] = nil
+        if let words = Self.failureWords(outcome) { onChangeWords?(words) }
+    }
+
+    /// The feature an outcome is about (nil: the clock, a release).
+    static func feature(_ outcome: ChangeOutcome) -> String? {
+        switch outcome {
+        case .confirmed(let f, _), .rejected(let f, _), .acceptedUnreadable(let f), .notConfirmed(let f, _, _), .cancelled(let f, _):
+            return f
+        case .clockAccepted, .release: return nil
+        }
+    }
+
+    /// A control row's failure words for an outcome (ControlPanel's chip): "Rejected" when the scooter said so, else
+    /// "Not confirmed"; nil for a success.
+    static func failureWords(_ outcome: ChangeOutcome) -> String? {
+        switch outcome {
+        case .rejected: return ControlsText.chipRejected
+        case .notConfirmed, .acceptedUnreadable, .cancelled: return ControlsText.chipNotConfirmed
+        case .confirmed, .clockAccepted, .release: return nil
+        }
+    }
+
     // MARK: changes (the gated write path only)
 
     /// Lock (true) or unlock (false): Session.lock, so the gate decides and the readback confirms.
@@ -934,8 +1027,19 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// One control to one value the Controls page offers: Session.change, through the gate. `origin`: the owner's
     /// (USER), or Keep the scooter on while charging's (AUTOMATIC_KEEP_ON, the lock duration only: BleController.setKeepOn).
     @discardableResult
-    func change(_ feature: String, to value: Int, origin: MutationGate.Origin = .user) -> ChangeRequest {
+    func change(_ feature: String, to value: Int, origin: MutationGate.Origin = .user, announce: Bool = false) -> ChangeRequest {
+        // A newer change of the feature takes over: an earlier one's outcome is no longer said app-wide.
+        announced[feature] = nil
+        // `announce` (Home's charge bar): its failure is said app-wide when it ends, whatever view is on screen then
+        // (Android reports a change's outcome from the controller, not the view that started it); a success says nothing.
+        // Watched before it goes to the session, which may finish it at once (a readmit cancel; #844 r1 F05).
+        if announce, let session { announced[feature] = Announced(session: session, value: value) }
+        #if DEBUG
+        willSendChange?(feature)
+        #endif
         let request = panel.change(feature, to: value, origin: origin)
+        // Not sent (refused, or already set): nothing to watch; its caller says the refusal.
+        if case .sent = request {} else { announced[feature] = nil }
         logRefusal(request, feature, value, origin: origin)
         if origin == .user { switch request { case .sent, .alreadySet: onRiderChange?(feature); default: break } }
         publishControls()
@@ -996,6 +1100,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// to show when it can't start, or nil once it runs. recording: a ride, charge recording or measuring hold.
     func startCheck(recording: Bool) -> String? {
         if checking { return nil }
+        // BleController.startDiscovery: a running try or guided test is finished first.
+        if session?.testing == true { return TextCatalog.string("ble_finish_guided_test") }
         guard let s = session, phase == .ready else {
             return TextCatalog.string(isSimulated ? "ble_connect_simulated_first" : "ble_connect_first")
         }
@@ -1004,6 +1110,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         case .started, .alreadyRunning: checkSession = s; return nil
         case .notReady: return TextCatalog.string("ble_connect_first")
         case .changePending: return TextCatalog.string("ble_wait_current_change")
+        case .testing: return TextCatalog.string("ble_finish_guided_test")
         }
     }
     /// The owner's Stop: pending reads become Interrupted.
@@ -1063,8 +1170,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         var gate = LockTapQueue.Gate.wait
         if let s {
             // The gate every write passes, judged as if the scooter were idle and for the direction tapped
-            // (BleController.decisionOnceIdle): behind another write the tap waits; a real refusal there is given now.
-            var idle = s.runtime
+            // (BleController.decisionOnceIdle): behind another write the tap waits; a real refusal there is given now. The
+            // lock's own runtime (runtime(for: "lock")): a try or a compatibility check never holds it.
+            var idle = s.runtime(for: "lock")
             idle.busy = false
             let d = CapabilityResolver.admit("lock", homeLockQueue.requestedTarget == true ? 1 : 0, s.descriptor, s.status, idle)
             let pending = s.pendingChange?.request.feature
@@ -1189,6 +1297,25 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// Developer options › Scene: the simulation's scene, or nil when this connection isn't the simulation.
     var simulatedScene: SimulationScene.Scene? { (transport as? SimulatedTransport)?.scene.scene }
 
+    /// Developer options › Drive mode: the simulated handlebar's mode and the codes the model offers, or nil when this
+    /// connection isn't the simulation.
+    var simulatedDriveMode: Int? { (transport as? SimulatedTransport)?.scene.driveMode }
+    var simulatedDriveModes: [Int] { (transport as? SimulatedTransport)?.scene.driveModes ?? [] }
+
+    /// Sets the simulated drive mode at once (BleController.setSimulationDriveMode): the next reports carry it.
+    func setSimulatedDriveMode(_ code: Int) {
+        guard let simulated = transport as? SimulatedTransport else { return }
+        simulated.scene.driveMode = code
+        objectWillChange.send()
+    }
+
+    /// The simulated model's charger: one it tells apart from another (the UT5 MAX's stock charger the scene plugs in),
+    /// else none, as Android's detection finds nothing on a model with one charger family (detectedFastCharger).
+    var simulatedCharger: ChargeSessionStore.Charger? {
+        guard let simulated = transport as? SimulatedTransport else { return nil }
+        return simulated.scene.chargerFamilies ? SimulationScene.charger : nil
+    }
+
     /// Switches the simulation to `scene` at once (BleController.setSimulationScene); nothing else is changed or saved.
     func setSimulatedScene(_ scene: SimulationScene.Scene) {
         guard let simulated = transport as? SimulatedTransport else { return }
@@ -1252,7 +1379,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         // is the owner's Charger for estimates (chosenCharger), else Automatic: detection, then the learned match (none yet on iPhone).
         let setup = ChargeEstimator.Setup(profile: chargeProfile, serial: s.serial ?? "",
                                           referenceProduct: ModelRegistry.chargeReferenceProduct(d), finishProduct: ModelRegistry.chargeFinishProduct(d),
-                                          chosenCharger: isSimulated ? SimulationScene.charger : chosenCharger)
+                                          chosenCharger: isSimulated ? simulatedCharger : chosenCharger)
         var made = learnedSetup(setup)
         made.recording = isSimulated ? nil : chargeRecordingLabel()
         return made
@@ -1373,13 +1500,20 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         return out
     }
 
+    /// Whether Home's range is Volt's learned estimate (learned below) rather than the scooter's own: the age footer dates
+    /// it by the battery reading it follows (#849 r1).
+    /// Published (set only when it changes), so a card dated by it redraws the moment the learned range takes over, even
+    /// when its figure is the scooter's own (#858 r1).
+    @Published private(set) var rangeLearned = false
+
     /// ScooterService.dashboardReadings: with Learned chosen, the learned remaining range at this battery reading in
     /// place of the scooter's own, dated (live or last known) as the battery reading is; never while simulating.
     private func learned(_ r: DashboardReadings, _ t: Telemetry) -> DashboardReadings {
         // The battery reading Home shows (the session's over the kept ones), so a learned figure shows from the
         // reconnect's first moment, as the kept battery level does (#750 r1 F01).
         guard let learnedRangeKm, !isSimulated, let percent = Self.shownBattery(t, kept: keptTelemetry), percent.isFinite,
-              let km = learnedRangeKm(percent) else { return r }
+              let km = learnedRangeKm(percent) else { if rangeLearned { rangeLearned = false }; return r }
+        if !rangeLearned { rangeLearned = true }
         var out = r
         out.range = ReadingValue(number: JavaFormat.fixed(km, 0), unit: UnitWords.km, raw: km, live: r.batteryLive)
         return out
@@ -1479,10 +1613,23 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// How many times this scooter's readings history was cleared: Home's charts drop their points with it.
     @Published private(set) var historyClears = 0
 
+    /// The session clock (`nowMs`) at this scooter's last history clear, nil before any. Taken where the clear happens and
+    /// monotonic, as HistoryObserver's cutoff is, and kept on the connection, so every Live trend, also one made after the
+    /// clear, leaves out the readings reported before it (#841 r1).
+    private(set) var historyClearedMs: Int64?
+
+    /// Whether `key`'s reading was reported after the last history clear (always, with none).
+    func reportedSinceClear(_ key: String) -> Bool {
+        guard let cut = historyClearedMs else { return true }
+        guard let m = readings.groups.lazy.flatMap(\.metrics).first(where: { $0.key == key }) else { return false }
+        return m.updatedMs > cut
+    }
+
     /// Clear readings history (Android drops the scooter's display cache): the readings kept from before go, and with no
     /// link up so do the last session's, so Home shows none until the scooter reports again.
     func historyCleared() {
         historyClears += 1
+        historyClearedMs = max(historyClearedMs ?? nowMs, nowMs)
         keptTelemetry = nil
         keptWallMs = nil
         keptWallByKey = [:]

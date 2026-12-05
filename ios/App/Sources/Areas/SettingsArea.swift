@@ -68,6 +68,12 @@ final class SettingsArea: VoltArea {
         }
         r.scene(["settings"], savedScooters: true) { _, _, router in router.path = [.settings] }
         r.scene(["settings-about"]) { _, _, router in router.path = [.settings, .about] }
+        // Bluetooth refused (MoreScreen.lead, needsService): the Allow card leads, the rows that need it drawn as off.
+        r.scene(["settings-bt-denied", "settings-bt-denied-setup", "about-bt-denied"], savedScooters: true) { screen, model, router in
+            if screen == "settings-bt-denied-setup", let id = model.activeScooter?.id { try? model.keys.remove(for: id) }
+            model.bluetooth.standIn(.unauthorized)
+            router.path = screen == "about-bt-denied" ? [.settings, .about] : [.settings]
+        }
         r.scene(["settings-sim"], savedScooters: true) { _, model, router in
             model.startSimulation()
             router.path = [.settings]

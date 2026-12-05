@@ -326,6 +326,48 @@ final class RidingScreenTests: XCTestCase {
         m.close()
     }
 
+    /// #854 r1: a phone save holds a new start (greyed, "Saving the last ride"), never the Stop of a ride recording.
+    func testTheRecordDiscWaitsForAPhoneSaveButNeverHoldsStop() {
+        connect()
+        settle()
+        let m = open()
+        app.phone.rideStarted("riding-save-1", visible: true, simulating: false)
+        var gate = DispatchSemaphore(value: 0)
+        app.phone.queue.async { [gate] in gate.wait() }
+        app.phone.rideStopped(discarded: nil)
+        XCTAssertTrue(app.phone.isSaving)
+        clock.advance(1_000); settle()
+        XCTAssertFalse(m.snapshot.recordEnabled, "no new ride while the last one's files are written")
+        XCTAssertEqual(m.snapshot.recordSpoken, "Record ride. Saving the last ride")
+        gate.signal()
+        waitForSave()
+        clock.advance(1_000); settle()
+        XCTAssertTrue(m.snapshot.recordEnabled)
+        XCTAssertEqual(m.snapshot.recordSpoken, TextCatalog.string("dashboard_record_ride"))
+        // Recording, with a save running beside it: Stop stays.
+        standStill(m)
+        m.recordTap(); settle()
+        XCTAssertTrue(app.rides.recording)
+        gate = DispatchSemaphore(value: 0)
+        app.phone.queue.async { [gate] in gate.wait() }
+        app.phone.rideStopped(discarded: nil)
+        XCTAssertTrue(app.phone.isSaving)
+        clock.advance(1_000); settle()
+        XCTAssertTrue(m.snapshot.recordEnabled, "Stop is never held by a save")
+        XCTAssertEqual(m.snapshot.recordSpoken, TextCatalog.string("rides_end_description"))
+        gate.signal()
+        waitForSave()
+        m.recordTap(); settle()
+        XCTAssertFalse(app.rides.recording)
+        m.close()
+    }
+
+    private func waitForSave() {
+        let end = Date().addingTimeInterval(10)
+        while app.phone.isSaving && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertFalse(app.phone.isSaving)
+    }
+
     // MARK: every way out puts the phone back
 
     private func fixedBrightness() {

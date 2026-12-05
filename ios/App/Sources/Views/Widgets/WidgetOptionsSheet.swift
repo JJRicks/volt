@@ -15,14 +15,25 @@ struct WidgetOptionsSheet: View {
     let adding: Bool
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
-    @State private var title = ""
-    @State private var shownTitle = ""
+    /// The field and the title it opened with, seeded here rather than on appear: an assignment after the field is
+    /// drawn reads as typing, and the length filter would cut an earlier build's longer title (#855 r1 F01).
+    @State private var title: String
+    @State private var shownTitle: String
     @State private var page: WidgetOptionsPage?
     /// Bumped by every change, so the rows show the widget's new values (it is a class).
     @State private var tick = 0
     /// A new card's readings put Home style's two back to the stock pair: done at its Save, never if it's closed
     /// (#813 r1 F09).
     @State private var forgetHomeAtSave = false
+
+    init(editor: WidgetsEditor, widget: DashboardConfig.Widget, adding: Bool) {
+        self.editor = editor
+        self.widget = widget
+        self.adding = adding
+        let shown = DashboardConfig.displayTitle(widget)
+        _title = State(initialValue: shown)
+        _shownTitle = State(initialValue: shown)
+    }
 
     var body: some View {
         NavigationStack {
@@ -52,10 +63,6 @@ struct WidgetOptionsSheet: View {
                 }
             }
             .navigationDestination(item: $page) { destination($0) }
-        }
-        .onAppear {
-            shownTitle = DashboardConfig.displayTitle(widget)
-            title = shownTitle
         }
         // Closing keeps a typed title, as Android's sheet applies it on dismiss.
         .onDisappear { applyTitle() }
@@ -336,7 +343,12 @@ struct WidgetOptionsField: View {
         .frame(minHeight: 52)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(scheme == .dark ? VoltPalette.background : VoltPalette.surface))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(VoltPalette.outline, lineWidth: 1))
-        .onChange(of: text) { _, new in if new.count > limit { text = String(new.prefix(limit)) } }
+        // Android's LengthFilter: only what an edit inserts is limited, in UTF-16 units (as the layout file's checks
+        // count a title or note); text already there, an earlier build's longer title included, is never shortened.
+        .onChange(of: text) { old, new in
+            let kept = WidgetOptions.lengthFiltered(old: old, new: new, limit: limit)
+            if kept != new { text = kept }
+        }
     }
 }
 
@@ -402,9 +414,20 @@ struct WidgetTextPage: View {
     let multiline: Bool
     let save: String
     let apply: (String) -> String?
-    @State private var text = ""
+    /// Seeded with `initial` here, never on appear, so the length filter never cuts a longer saved note or name (#855 r1 F01).
+    @State private var text: String
     @State private var error: String?
     @FocusState private var focused: Bool
+
+    init(title: String, initial: String, limit: Int, multiline: Bool, save: String, apply: @escaping (String) -> String?) {
+        self.title = title
+        self.initial = initial
+        self.limit = limit
+        self.multiline = multiline
+        self.save = save
+        self.apply = apply
+        _text = State(initialValue: initial)
+    }
 
     var body: some View {
         ScrollView {
@@ -427,7 +450,7 @@ struct WidgetTextPage: View {
                 Button(save) { error = apply(text) }.accessibilityIdentifier("widget-options-text-save")
             }
         }
-        .onAppear { text = initial; focused = true }
+        .onAppear { focused = true }
     }
 }
 
