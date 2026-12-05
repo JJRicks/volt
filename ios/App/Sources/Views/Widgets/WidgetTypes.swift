@@ -455,23 +455,30 @@ struct WidgetNoteTarget: PreferenceKey {
     /// The target's shape in its own coordinates (`place`'s origin at zero): the whole place but the controls drawn over
     /// it, a square's hole square and a disc's round, so a tap on a drawn control goes to that control and any other tap
     /// on the note opens the note.
-    /// Drawn with the even-odd rule: each hole is cut to the place first, so no part of one lies outside it.
+    /// Drawn with the even-odd rule: each hole is cut to the place first, a hair inside its edge, so no part of one
+    /// lies outside it and no hole's edge lies on the place's own (an edge shared by two outlines is counted once or
+    /// twice depending on the platform's ray, which made a hole read as filled on the iPhone's simulator).
     static func shape(place: CGRect, drawn: [CGRect], round: [CGRect] = []) -> Path {
         let local = CGRect(origin: .zero, size: place.size)
+        let room = local.insetBy(dx: holeMargin, dy: holeMargin)
         var path = Path(local)
+        guard !room.isNull, !room.isEmpty else { return path }
         for d in drawn {
-            let hole = d.offsetBy(dx: -place.minX, dy: -place.minY).intersection(local)
+            let hole = d.offsetBy(dx: -place.minX, dy: -place.minY).intersection(room)
             if !hole.isNull, !hole.isEmpty { path.addRect(hole) }
         }
         for d in round {
             let disc = d.offsetBy(dx: -place.minX, dy: -place.minY)
-            let inside = disc.intersection(local)
+            let inside = disc.intersection(room)
             guard !inside.isNull, inside.width > 0.5, inside.height > 0.5 else { continue }
-            path.addLines(discOutline(disc, within: local))
+            path.addLines(discOutline(disc, within: room))
             path.closeSubpath()
         }
         return path
     }
+
+    /// How far inside the place's edge a hole stops (pt): far below a finger's size.
+    static let holeMargin: CGFloat = 0.25
 
     /// The disc's outline as 64 points, each kept inside `bounds` (a convex outline held to a rectangle this way is
     /// the part of it inside).
