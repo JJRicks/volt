@@ -223,8 +223,8 @@ final class HeldSecurityNotice {
     /// A newer change of `feature` was sent: an older one's failure words still waiting would now be wrong (#852 r1).
     func withdraw(control feature: String) { slots.removeAll { $0.control == feature } }
 
-    /// Tests: nothing waiting, as at launch.
-    func clear() { slots.removeAll() }
+    /// Tests: nothing waiting and Volt in front, as at launch (the test host's own scene may be in the background).
+    func clear() { slots.removeAll(); inFront = true }
 
     private func add(_ slot: Slot) {
         slots.append(slot)
