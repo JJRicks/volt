@@ -59,10 +59,17 @@ struct EditHomeSheet: View {
     /// the same one too; a new style rebuilds Home, which closes the sheet.
     private var stylePicker: some View {
         HomeStylePicker(widgets: model.widgetsHome) { widgets in
-            let changed = widgets != model.widgetsHome
-            model.setWidgetsHome(widgets)
-            if changed { dismiss() }
+            if EditHomeSheet.pickStyle(widgets, model) { dismiss() }
         }
+    }
+
+    /// A tap on a style card: always the owner's choice, the style already shown included (#943 F02); true when the style
+    /// changed, which rebuilds Home and closes the sheet.
+    @discardableResult
+    static func pickStyle(_ widgets: Bool, _ model: AppModel) -> Bool {
+        let changed = widgets != model.widgetsHome
+        model.setWidgetsHome(widgets)
+        return changed
     }
 
     /// HomeQuickEditor.fullName: the entry's own name, with the Widgets pill's capitals ("RIDE") read as the name Clean
@@ -166,11 +173,12 @@ struct QuickActionPicker: View {
         #endif
     }
 
-    /// DashboardScreen.chooseQuickAction's search: the matches flat, in the sections' order, each with its group; a name
-    /// or group matches in the shown language or as stored, folded (SearchFold).
+    /// DashboardScreen.chooseQuickAction's search: the matches flat, in the sections' order, each with its own group
+    /// (entry.groupLabel(): Battery alerts under Battery & charging, though it is listed with Clean's own under Ride;
+    /// #943 F04); a name or group matches in the shown language or as stored, folded (SearchFold).
     static func matches(_ groups: [(String, [QuickAccessActions.Entry])], query raw: String) -> [(group: String, entry: QuickAccessActions.Entry)] {
         let q = SearchFold.fold(raw).trimmingCharacters(in: .whitespacesAndNewlines)
-        return groups.flatMap { group in group.1.map { (group: group.0, entry: $0) } }.filter { item in
+        return groups.flatMap { group in group.1.map { (group: $0.group, entry: $0) } }.filter { item in
             SearchFold.holds(item.entry.label, group: item.entry.group, q)
                 || SearchFold.holds(EditHomeSheet.fullName(item.entry), group: item.group, q)
                 || SearchFold.holdsShown(EditHomeSheet.fullName(item.entry), group: item.group, q)
