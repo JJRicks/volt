@@ -55,6 +55,9 @@ public final class RangeFollowPolicy {
     }
 
     public func reset() { attempted.removeAll() }
+    /// iPhone only (#878 r1): a try cancelled before its frame left the phone (the scooter started moving, or the rider's
+    /// lock tap went first) reached nothing, so it doesn't count: the next parked look may try again.
+    public func forgetUnsent(profile: String) { attempted[profile] = nil }
     /// The key the developer simulator's attempts are kept under, apart from the real scooter's own.
     public static func simulationKey(_ profile: String) -> String { simulationPrefix + profile }
     /// Forgets the simulator's attempts only.

@@ -93,4 +93,22 @@ final class HeldChangeTests: XCTestCase {
         clock.advance(2_000)
         XCTAssertEqual(closed, 0)
     }
+    /// #914 r1: the caller may say what a closed hold's cancel reports: nil is a plain cancel (range following giving
+    /// way to the rider's lock tap), logged CANCELLED with no refusal; a given reason is reported as given.
+    func testAHeldChangeReportsItsCallersReason() {
+        var (session, scooter, recorder, clock) = open()
+        queuedUnlock(session, scooter, clock)
+        session.holdUnsent("lock", condition: { false }, closed: {}, reason: { nil })
+        clock.advance(2_000)
+        XCTAssertTrue(scooter.changes.isEmpty)
+        XCTAssertEqual(recorder.outcomes, [.cancelled(feature: "lock", reason: nil)])
+        let event = CommandLog.command(for: recorder.outcomes[0], wallMs: 1, origin: .automaticRangeFollow)
+        XCTAssertEqual(event?.outcome, .CANCELLED)
+        XCTAssertNil(event?.reason, "not MOVING")
+        (session, scooter, recorder, clock) = open()
+        queuedUnlock(session, scooter, clock)
+        session.holdUnsent("lock", condition: { false }, closed: {}, reason: { .busy })
+        clock.advance(2_000)
+        XCTAssertEqual(recorder.outcomes, [.cancelled(feature: "lock", reason: .busy)])
+    }
 }
