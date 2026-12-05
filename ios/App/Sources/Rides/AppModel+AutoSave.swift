@@ -17,13 +17,10 @@ final class RideAutoExportNotices {
     private let visible: () -> Bool
     /// The failure kind posted for the current stored failure (ScooterService.autoExportNotified), for this run of Volt.
     private(set) var notified: RideAutoExport.Problem = .NONE
-    var foreground: NSObjectProtocol?
 
     init(notices: Notices, visible: @escaping () -> Bool) {
         self.notices = notices; self.visible = visible
     }
-
-    deinit { if let foreground { NotificationCenter.default.removeObserver(foreground) } }
 
     func finished(before: RideAutoExport.Problem, after: RideAutoExport.Problem) {
         let shown = visible()
@@ -41,18 +38,20 @@ final class RideAutoExportNotices {
 }
 
 extension AppModel {
-    /// From makeNotices: the runner's notice, its library gate and the front-of-screen retry.
+    /// From makeNotices, after its observers: the runner's notice, its gate (the library open, and never once Back up &
+    /// restore has stopped this model: ScooterService.startRideAutoExport's dataMaintenance) and the front-of-screen
+    /// retry, kept with the notices' observers so stopForBackup removes it with them.
     func wireAutoSave(_ notices: Notices) {
         let autoSave = RideAutoExportNotices(notices: notices, visible: { [weak notices] in notices?.visibleSource() ?? false })
         notices.autoSave = autoSave
         let runner = rides.autoExport
-        runner.ready = { [weak rides] in rides?.storageReady == true }
+        runner.ready = { [weak self, weak rides] in rides?.storageReady == true && self?.stoppedForBackup == false }
         let earlier = runner.done
         runner.done = { [weak autoSave] before, after, again in
             earlier?(before, after, again)
             autoSave?.finished(before: before, after: after)
         }
-        autoSave.foreground = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil,
-                                                                     queue: .main) { [weak runner] _ in runner?.cameToFront() }
+        notices.observers.append(NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil,
+                                                                        queue: .main) { [weak runner] _ in runner?.cameToFront() })
     }
 }

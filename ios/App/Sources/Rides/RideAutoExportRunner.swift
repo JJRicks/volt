@@ -63,6 +63,8 @@ final class RideAutoExportRunner: ObservableObject {
     /// Main thread only.
     private(set) var busy = false
     private var again = false
+    /// Back up & restore's pause (the app writer's pause until its resume): no pass starts. Main thread only.
+    private(set) var pausedForBackup = false
     private var task: UIBackgroundTaskIdentifier?
 
     init(settings: UserDefaults, source: @escaping RideAutoExport.Source) {
@@ -181,7 +183,7 @@ final class RideAutoExportRunner: ObservableObject {
 
     /// Main thread. Starts a pass over the waiting rides, or asks for another after the running one.
     func start() {
-        guard enabled, ready(), waiting else { return }
+        guard enabled, !pausedForBackup, ready(), waiting else { return }
         if busy { again = true; return }
         busy = true
         let before = problem
@@ -198,6 +200,17 @@ final class RideAutoExportRunner: ObservableObject {
                 if !busy { endBackground() }
             }
         }
+    }
+
+    /// Back up & restore pauses the app's writers (ScooterService's dataMaintenance): from the main thread, no pass
+    /// starts; then, off it, the backup waits for a pass already on the worker (busy() refused one that was running, so
+    /// this only catches one that started in between).
+    func pauseForBackup() { pausedForBackup = true }
+    func waitForPass() { worker.sync {} }
+    /// The backup is done: passes may run again, and any waiting go now.
+    func resumeAfterBackup() {
+        pausedForBackup = false
+        start()
     }
 
     /// Gives iOS its background time back, once: when the passes end, or when iOS ends it first.
