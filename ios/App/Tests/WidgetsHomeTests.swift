@@ -529,6 +529,10 @@ final class WidgetsHomeTests: XCTestCase {
         XCTAssertEqual(BatteryCellLook.spoken(42.5, detail: "about 20 mi", charging: true, live: false),
                        TextCatalog.plural("dashboard_cell_percent_line_charging_stale_count", 43, "43", "about 20 mi"), "half up")
         XCTAssertEqual(BatteryCellLook.spoken(nil, detail: "", charging: false, live: true), TextCatalog.string("dashboard_cell_not_reported"))
+        // #838 r1 F01: no level was ever seen, so never the last-seen sentence.
+        XCTAssertEqual(BatteryCellLook.spoken(nil, detail: "", charging: false, live: false), TextCatalog.string("dashboard_cell_not_reported"))
+        XCTAssertEqual(BatteryCellLook.spoken(nil, detail: "y", charging: true, live: false),
+                       TextCatalog.string("dashboard_cell_not_reported_line_charging", "y"))
         XCTAssertEqual(BatteryCellLook.spoken(140, detail: "x", charging: true, live: true),
                        TextCatalog.string("dashboard_cell_not_reported_line_charging", "x"), "out of range: not reported")
         XCTAssertEqual(BatteryCellLook.line(charging: true, detail: "about 20 mi"), TextCatalog.string("dashboard_charging"))
@@ -557,6 +561,29 @@ final class WidgetsHomeTests: XCTestCase {
         XCTAssertGreaterThan(BatteryCellLook.minimumHeight(textScale: 1, hasLine: true), BatteryCellLook.minimumHeight(textScale: 1, hasLine: false))
     }
 
+    /// #838 round 1 P3s: the dark-mode low fill's ink, the range's rungs, Power by direction.
+    func testBatteryCardRoundOneFollowups() {
+        // F02: dark mode's light orange carries dark text; light mode keeps white on its darker orange.
+        let dark = BatteryCellLook.Colors.of(dark: true)
+        XCTAssertEqual(BatteryCellLook.paints(10, charging: false, live: true, dark: true).inkInside, dark.bg)
+        XCTAssertEqual(BatteryCellLook.paints(10, charging: false, live: true, dark: false).inkInside, 0xFFFFFF)
+        XCTAssertEqual(BatteryCellLook.paints(60, charging: false, live: true, dark: true).inkInside, 0xFFFFFF)
+        // F03: a two-unit range steps down to its first unit before any ellipsis.
+        let both = TextCatalog.string("fmt_dual", "20 mi", "32 km")
+        XCTAssertEqual(BatteryCellLook.rangeRungs(both), [UnitWords.about(both), UnitWords.about("20 mi")])
+        XCTAssertEqual(BatteryCellLook.rangeRungs("20 mi"), [UnitWords.about("20 mi")])
+        // F06: a live Power reading is green charging the battery, red drawing from it; never a stale one.
+        XCTAssertEqual(BatteryWidget.powerTint(live: true, watts: -120), .ok)
+        XCTAssertEqual(BatteryWidget.powerTint(live: true, watts: 300), .danger)
+        XCTAssertNil(BatteryWidget.powerTint(live: true, watts: 0))
+        XCTAssertNil(BatteryWidget.powerTint(live: false, watts: 300))
+        XCTAssertNil(BatteryWidget.powerTint(live: true, watts: nil))
+        // F09: a last-known range is said as last known even while the level is live; a live one plainly.
+        XCTAssertEqual(BatteryCellView.spokenDetail(["about 20 mi"], live: true), "about 20 mi")
+        XCTAssertEqual(BatteryCellView.spokenDetail(["about 20 mi"], live: false), "about 20 mi, " + L.lastKnown)
+        XCTAssertEqual(BatteryCellView.spokenDetail([], live: false), "")
+    }
+
     /// While the scooter charges, the battery card's strip is charging power, the time and the battery temperature.
     func testBatteryCardChargingStrip() throws {
         let c = model.startSimulation(charge: SimulationScene.Charge(startPercent: 41.5, limit: 100))
@@ -566,9 +593,17 @@ final class WidgetsHomeTests: XCTestCase {
         let readings = WidgetReadings(connection: c, state: state)
         let cells = BatteryWidget.chargingCells(charging, readings: readings)
         XCTAssertEqual(cells.map(\.id), ["power", "time", "temperature"])
-        XCTAssertEqual(cells[0].ok, charging.watts != nil)
+        XCTAssertEqual(cells[0].tint, charging.watts != nil ? .ok : nil)
+        // #838 r1 first: the clock is the time to the scooter's limit, else to full, never an alert's countdown.
+        XCTAssertEqual(BatteryWidget.chargeTime(charging), charging.limit != nil ? charging.readings.first : charging.readings.last)
         XCTAssertTrue(cells[0].spoken.hasPrefix(TextCatalog.string("dashboard_charging_power")))
         XCTAssertTrue(cells[2].spoken.hasPrefix(TextCatalog.string("dashboard_battery_temperature")))
+        // F11: the temperature is said with its own spoken form (its last-known qualifier when old).
+        XCTAssertTrue(cells[2].spoken.hasSuffix(readings.value("temperature_c").spoken))
+        // F08: the level reaches the cell unrounded (41.5 rounds half up to 42, as Android's card shows it).
+        if let raw = readings.number("battery_percent"), raw.truncatingRemainder(dividingBy: 1) >= 0.5 {
+            XCTAssertEqual(BatteryCellLook.rounded(raw), Int(raw) + 1)
+        }
         // Not charging: the chosen readings without the range, which the cell says.
         let plain = BatteryWidget.readingCells(["remaining_range_km", "voltage_v", "temperature_c"], readings)
         XCTAssertEqual(plain.map(\.id), ["voltage_v", "temperature_c"])
