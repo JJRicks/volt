@@ -261,6 +261,8 @@ public final class Session {
         /// Until the frame goes out, the condition the caller accepted it under (holdUnsent); nil for every other change.
         var sendCondition: LatchedCondition?
         var conditionClosed: (() -> Void)?
+        /// What a closed hold's cancel reports (holdUnsent's reason); nil: moving.
+        var closedReason: (() -> CapabilityResolver.Reason?)?
     }
     private var mutation: Pending?
     private var mutationSequence = 0
@@ -691,11 +693,14 @@ public final class Session {
 
     /// A change not yet handed to the link (a read still in flight ahead of it) goes out only while `condition` holds;
     /// from the first look that finds it closed it is cancelled and `closed` runs (BleController.holdUnsent: riding
-    /// mode's stopped-only lock tap stays held to the complete stop until its frame leaves the phone).
-    public func holdUnsent(_ feature: String, condition: @escaping () -> Bool, closed: @escaping () -> Void) {
+    /// mode's stopped-only lock tap stays held to the complete stop until its frame leaves the phone). `reason`, asked
+    /// once it is cancelled: what its end reports (moving by default; nil: cancelled, no refusal; iPhone only, #914 r1).
+    public func holdUnsent(_ feature: String, condition: @escaping () -> Bool, closed: @escaping () -> Void,
+                           reason: (() -> CapabilityResolver.Reason?)? = nil) {
         guard var pending = mutation, !pending.sent, pending.frame.request.feature == feature else { return }
         pending.sendCondition = LatchedCondition(condition)
         pending.conditionClosed = closed
+        pending.closedReason = reason
         mutation = pending
     }
 
@@ -962,10 +967,14 @@ public final class Session {
             // A change that became unsafe while queued is cancelled, never sent.
             guard let pending = mutation, pending.frame == change, !pending.sent else { event("Unadmitted queued write dropped"); pump(); return }
             let stillHeld = pending.sendCondition?.holds() ?? true
-            if let reason = readmit(pending) ?? (stillHeld ? nil : .moving) {
+            let refusal = readmit(pending)
+            if refusal != nil || !stillHeld {
+                // A closed hold's reason is its caller's: moving, unless the caller says otherwise (holdUnsent's reason;
+                // nil: cancelled with no refusal, #914 r1).
+                let reason = refusal ?? (pending.closedReason.map { $0() } ?? .moving)
                 // A release that never went out: NOT_SENT (BleController's completion with sent false), logged as
                 // refused by the re-check, else cancelled.
-                if change.request.kind == .release { releaseEnd = .notSent(reason: reason) }
+                if change.request.kind == .release { releaseEnd = .notSent(reason: reason ?? .moving) }
                 if Session.guided(pending), let test, !test.terminal { test.onWriteRefused(scheduler.nowMs) }
                 finishChange(change.request.kind == .release ? .release(.NOT_SENT, sentMs: nil)
                              : .cancelled(feature: change.request.feature, reason: reason))

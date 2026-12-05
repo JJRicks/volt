@@ -360,6 +360,9 @@ public final class ControlPanel {
         case .acceptedUnreadable(let f): feature = f; result = .acceptedUnreadable
         case .notConfirmed(let f, _, _): feature = f; result = .notConfirmed
         case .cancelled(let f, let reason):
+            // Range following's write giving way, unsent, to the rider's lock tap (no refusal; iPhone only, #914 r1): it
+            // reached nothing and following tries again, so its row says nothing about it.
+            if reason == nil, from.finishingOrigin == .automaticRangeFollow { return }
             feature = f
             result = reason.map { .dropped(CapabilityResolver.text($0)) } ?? .cancelled
         }

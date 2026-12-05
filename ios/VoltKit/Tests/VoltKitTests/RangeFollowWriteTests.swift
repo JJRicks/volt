@@ -21,6 +21,7 @@ final class RangeFollowWriteTests: XCTestCase {
         let q = LockTapQueue()
         XCTAssertTrue(q.request(confirmed: false, target: true, now: 1_000))
         let ends: Int64 = 7_000
+        XCTAssertEqual(q.step(now: 1_100, ready: true, confirmed: false, lockPending: false, gate: .wait, holdUntil: ends), .none)
         XCTAssertEqual(q.step(now: 6_900, ready: true, confirmed: false, lockPending: false, gate: .wait, holdUntil: ends), .none)
         XCTAssertEqual(q.step(now: 7_100, ready: true, confirmed: false, lockPending: false, gate: .open), .revert,
                        "past the hold and the write's end: never sent late")
@@ -38,6 +39,52 @@ final class RangeFollowWriteTests: XCTestCase {
         XCTAssertTrue(q.request(confirmed: false, target: true, now: 10_300))
         XCTAssertEqual(q.step(now: 15_301, ready: true, confirmed: false, lockPending: false, gate: .wait), .revert,
                        "a new tap starts with Android's hold: the earlier write's end isn't kept")
+    }
+
+    /// #914 r1 F03: riding mode's stopped-only tap, with range following's write out until 6.5 s. Each look is
+    /// RidingModel.pumpLock's order: untilStill, then step with that write's end. The write only delays the send; the
+    /// 5 s deadline for the stop stays Android's.
+    private func ridingTap(stopAt: Int64, writeEnds: Int64 = 6_500) -> (sentAt: Int64?, failure: LockTapQueue.Failure?) {
+        let q = LockTapQueue()
+        XCTAssertTrue(q.request(confirmed: false, target: true, now: 0, stoppedOnly: true))
+        var now: Int64 = 0
+        while now <= 8_000 {
+            let still = now >= stopAt
+            let writeOut = now < writeEnds
+            switch q.untilStill(now: now, still: still, "moving") {
+            case .hold: now += 100; continue
+            case .revert: return (nil, q.failureKind)
+            default: break
+            }
+            switch q.step(now: now, ready: true, confirmed: false, lockPending: false, gate: writeOut ? .wait : .open,
+                          holdUntil: writeOut ? writeEnds : nil) {
+            case .send: return (now, nil)
+            case .revert: return (nil, q.failureKind)
+            default: now += 100
+            }
+        }
+        return (nil, nil)
+    }
+
+    func testRidingModesStopIn49SecondsLocksOnceTheWriteEnds() {
+        let tap = ridingTap(stopAt: 4_900)
+        XCTAssertEqual(tap.sentAt, 6_500, "stopped inside 5 s: held for the write, sent at its end")
+        XCTAssertNil(tap.failure)
+    }
+
+    func testRidingModesStopIn51SecondsExpiresWriteOrNot() {
+        let late = ridingTap(stopAt: 5_100)
+        XCTAssertNil(late.sentAt, "stopped after 5 s: never sent, though the write is still out")
+        XCTAssertEqual(late.failure, .notReady)
+        let noWrite = ridingTap(stopAt: 5_100, writeEnds: 0)
+        XCTAssertNil(noWrite.sentAt, "the same without a write: Android's 5 s")
+    }
+
+    /// A rolling tap past 5 s goes back as moving (untilStill), with or without range following's write out.
+    func testRidingModesTapStillRollingAt5SecondsGoesBack() {
+        let tap = ridingTap(stopAt: .max)
+        XCTAssertNil(tap.sentAt)
+        XCTAssertEqual(tap.failure, .refused)
     }
 
     /// A try cancelled unsent is forgotten, so the next parked look tries again; a try that went out stays counted.

@@ -66,15 +66,18 @@ public final class LockTapQueue {
 
     /// One look at the connection: what to do with a waiting or sent tap. lockPending: this lock change in flight.
     /// holdUntil (iPhone only, #878 r1): the tap waits behind range following's write, which can take up to its change
-    /// timeout (Session.automaticWriteEndsMs, beyond HOLD_MS), so the hold lasts until then too; nil adds nothing, so
-    /// Android's hold is unchanged wherever no such write is out.
+    /// timeout (Session.automaticWriteEndsMs, beyond HOLD_MS). It only delays the send: a tap that reached this look
+    /// within HOLD_MS waits on until that write ends; the HOLD_MS deadline itself (riding mode's stop included) stays
+    /// Android's. nil adds nothing, so Android's hold is unchanged wherever no such write is out.
     public func step(now: Int64, ready: Bool, confirmed: Bool?, lockPending: Bool, gate: Gate, holdUntil: Int64? = nil) -> Action {
         guard let target, !sendingFlag else { return .none }
         if !ready { return revert(.connectionLost, nil) }
         if target == confirmed { clear(); return .none }
         if sentFlag { return lockPending ? .none : revert(.notConfirmed, nil) }
-        // Kept once seen, so the tap still goes at the look that finds that write ended (it reports no end by then).
-        if let holdUntil { heldUntil = max(heldUntil, holdUntil) }
+        // Taken only inside the tap's own HOLD_MS (#914 r1): a tap otherwise ready to go in time (riding mode's past its
+        // complete stop) waits on for that write; one that reaches this look later expires as on Android, write or not.
+        // Kept once taken, so the tap still goes at the look that finds the write ended (it reports no end by then).
+        if let holdUntil, now - requested <= LockTapQueue.holdMs { heldUntil = max(heldUntil, holdUntil) }
         // Expiry comes before any gate: a tap is never sent late (on the iPhone, never after range following's write's
         // own end either: at most its 6.5 s change timeout after the tap).
         if now - requested > LockTapQueue.holdMs && now > heldUntil { return revert(.notReady, nil) }

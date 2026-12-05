@@ -119,11 +119,20 @@ final class RangeFollowHub {
         // The parked look above is the request's; a frame queued behind a read in flight goes out later. It goes out only
         // while the scooter is still parked and no lock tap waits; otherwise it is cancelled unsent, and as nothing
         // reached the scooter the try doesn't count (#878 r1; iPhone only, Android sends it as queued).
+        // Which closed it is kept from the look that found it closed (the hold latches): moving reports MOVING; giving way
+        // to the rider's lock tap is a plain cancel, no refusal and no row message (#914 r1).
         if case .sent = request, let s {
-            s.holdUnsent(Self.feature, condition: { [weak self, weak s] in s?.stationary == true && self?.lockTapWaiting() == false },
-                         closed: { [weak self] in self?.policy.forgetUnsent(profile: attempts) })
+            let why = HoldReason()
+            s.holdUnsent(Self.feature, condition: { [weak self, weak s] in
+                guard s?.stationary == true else { why.reason = .moving; return false }
+                guard self?.lockTapWaiting() == false else { why.reason = nil; return false }
+                return true
+            }, closed: { [weak self] in self?.policy.forgetUnsent(profile: attempts) }, reason: { why.reason })
         }
     }
+
+    /// Why a held write's condition closed: the scooter moved (MOVING), or nil for the rider's lock tap.
+    private final class HoldReason { var reason: CapabilityResolver.Reason? = .moving }
 
     /// A lock tap waiting to go out, Home's or riding mode's (iPhone only, #878 r1): the rider's tap goes before range
     /// following's write, which neither starts nor leaves the phone meanwhile.

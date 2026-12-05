@@ -383,6 +383,7 @@ final class RangeFollowTests: XCTestCase {
     /// F03: the parked look is the request's. A frame still queued when the scooter starts moving never goes out; as it
     /// reached nothing, it doesn't count as the try, and once parked again following tries once more.
     func testAQueuedWriteNeverGoesOutOnceMoving() throws {
+        let since = wallNow()
         let (c, s) = try simulate(holding: 3)
         let ecoEstimate = try queuedEcoWrite(c, s)
         s.locked = false
@@ -390,6 +391,9 @@ final class RangeFollowTests: XCTestCase {
         run(4_000)
         XCTAssertEqual(rangeChanges(s), [], "moving before it went out: never sent")
         XCTAssertNil(c.session?.pendingChange, "cancelled")
+        let ended = rangeEvents(since: since)
+        XCTAssertEqual(ended.map(\.outcome), [.REFUSED], "\(ended)")
+        XCTAssertEqual(ended.first?.reason, .moving, "moving: refused as moving")
         XCTAssertEqual(hub.log, [ecoEstimate], "nothing asked for while moving")
         s.scooter.writeDelayMs = 5
         s.scene = .parked
@@ -402,11 +406,25 @@ final class RangeFollowTests: XCTestCase {
     /// F04: the rider's lock tap goes first. A range write still queued when the tap comes is cancelled unsent; no new one
     /// is asked for while the tap waits; the tap goes out at once; following catches up afterwards.
     func testAWaitingLockTapGoesFirst() throws {
+        let since = wallNow()
         let (c, s) = try simulate(holding: 3)
         let ecoEstimate = try queuedEcoWrite(c, s)
         let locking = c.controls.lock.state != .locked
         c.homeLockTap(locking)
         XCTAssertTrue(c.homeLockQueue.waiting, "behind the queued range write")
+        // The read ahead of it finishes: the range write gives way, unsent.
+        var waited: Int64 = 0
+        while c.session?.pendingChange?.request.feature == Self.feature, waited < 3_000 { clock.advance(10); waited += 10 }
+        drainMain()
+        XCTAssertEqual(rangeChanges(s), [], "cancelled unsent")
+        // #914 r1 F02: giving way is a plain cancel: not refused as moving in the log, and nothing on the Range row.
+        let ended = rangeEvents(since: since)
+        XCTAssertEqual(ended.map(\.outcome), [.CANCELLED], "\(ended)")
+        XCTAssertEqual(ended.map(\.origin), [.automaticRangeFollow])
+        XCTAssertNil(ended.first?.reason, "not MOVING: the scooter is parked")
+        let row = try XCTUnwrap(c.controls.rows.first { $0.key == Self.feature }, "the Range row")
+        XCTAssertNil(row.dropped, "no \"stop first\" words while parked")
+        XCTAssertNil(row.chip, "no Not confirmed pill for a write that never went out")
         s.scooter.writeDelayMs = 5
         run(3_000)
         XCTAssertEqual(s.scooter.changes.first?.request.feature, "lock", "the rider's tap went first: \(s.scooter.changes.map(\.request.feature))")
