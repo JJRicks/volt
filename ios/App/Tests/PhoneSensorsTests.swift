@@ -800,6 +800,9 @@ final class PhoneSensorsTests: XCTestCase {
         ours += 1
         model.phone.rideStopped(discarded: nil)
         ours -= 1
+        // Another model's save reaching the shared hook meanwhile, as on GitHub's loaded runner: not this save's hold.
+        let elsewhere = AppModel.phoneSavingTime?({})
+        elsewhere?()
         XCTAssertEqual(holds, 1, "its own background task")
         gate.signal()
         pump { !self.model.phone.isSaving && holds == released }
