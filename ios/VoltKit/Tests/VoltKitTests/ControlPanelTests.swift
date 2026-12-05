@@ -273,6 +273,43 @@ final class ControlPanelTests: XCTestCase {
         XCTAssertEqual(rig.row("charge_limit")?.current, 80, "the fields it has still read")
     }
 
+    /// #929 r1 F05: a status read from another scooter before its serial is checked (here a scooter whose serial isn't
+    /// the one the session expects, so the session fails) never becomes this scooter's last known value: the right
+    /// scooter's short status that lacks the field then shows no value at all, never the other scooter's.
+    func testAnotherScootersEarlyStatusNeverBecomesThisScootersLastKnown() {
+        let clock = ManualScheduler()
+        let panel = ControlPanel()
+        let lowPower = ScooterCommands.feature("low_power")!.payloadOffset + 1
+
+        let other = SimulationScene(scheduler: clock, serial: "N2538000US0000099")
+        if var status = other.scooter.replies[.vehicle] { status[lowPower] = 1; other.scooter.replies[.vehicle] = status }
+        let wrong = Session(owner: OwnerIdentity(hex: SimulationScene.ownerKey)!, expectedSerial: SimulationScene.serial,
+                            advertisedPid: SimulationScene.advertisedPid, link: other.scooter, scheduler: clock)
+        let first = Forward(panel)
+        wrong.delegate = first
+        other.scooter.session = wrong
+        panel.attach(wrong)
+        wrong.linkReady()
+        var seen: [Int?] = []
+        for _ in 0..<6 { other.step(); clock.advance(500); seen.append(panel.snapshot().sections.flatMap(\.rows).first { $0.key == "low_power" }?.current) }
+        XCTAssertNotEqual(wrong.state, .ready, "the other scooter never opens")
+
+        let right = SimulationScene(scheduler: clock)
+        if let status = right.scooter.replies[.vehicle] { right.scooter.replies[.vehicle] = Array(status.prefix(lowPower)) }
+        let session = Session(owner: OwnerIdentity(hex: SimulationScene.ownerKey)!, expectedSerial: SimulationScene.serial,
+                              advertisedPid: SimulationScene.advertisedPid, link: right.scooter, scheduler: clock)
+        let second = Forward(panel)
+        session.delegate = second
+        right.scooter.session = session
+        panel.attach(session)
+        session.linkReady()
+        for _ in 0..<4 { right.step(); clock.advance(1_000) }
+        XCTAssertEqual(session.state, .ready)
+        let row = panel.snapshot().sections.flatMap(\.rows).first { $0.key == "low_power" }
+        XCTAssertNil(row?.current, "never the other scooter's value (early reads: \(seen))")
+        XCTAssertEqual(row?.lastKnown, false)
+    }
+
     /// #693 r2: once a status lacks a field it reported before, the row shows the last known value, not a dash, and
     /// neither the row nor a tap can write it (Android: actual = live else displayFeatures(); available needs live).
     func testALaterStatusWithoutTheFieldKeepsItsLastKnownValueGreyed() {

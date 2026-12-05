@@ -164,7 +164,11 @@ struct SettingTile: View {
         entry.id == "feature:timed_charging" ? TextCatalog.string("dashboard_model_tile_charge_schedule") : entry.label
     }
 
-    private struct Look { var value: String; var live: Bool; var toggle: Bool; var on: Bool; var available: Bool }
+    private struct Look {
+        var value: String; var live: Bool; var toggle: Bool; var on: Bool; var available: Bool
+        /// The shorter whole value the tile falls back to when the full one doesn't fit even at its smallest size.
+        var short: String? = nil
+    }
 
     private func look() -> Look {
         if let kind = HomeChargeQuick.kind(entry.id) {
@@ -180,9 +184,10 @@ struct SettingTile: View {
         let row: ControlPanel.Row? = CleanHomeQuickLogic.row(connection, entry.featureKey)
         let live = connection.controls.live && row != nil && row?.lastKnown == false
         let value = SettingTile.valueText(row, units: units)
+        let short = SettingTile.shortValueText(row, units: units)
         let toggle = row?.kind == .toggle
         let on = toggle && row?.current != nil && row?.current == row?.onValue
-        return Look(value: value, live: live, toggle: toggle, on: on, available: live && row?.pending == false)
+        return Look(value: value, live: live, toggle: toggle, on: on, available: live && row?.pending == false, short: short)
     }
 
     /// A control tile's value: Updating while a change waits; no current value (a short status frame left it out) is
@@ -195,6 +200,22 @@ struct SettingTile: View {
         guard let current = row.current else { return L.noReading }
         let shown = row.shown(units: units)
         return shown.options.first { $0.value == current }?.label ?? shown.currentText ?? L.noReading
+    }
+
+    /// The value's sizes, largest first (Android's 18 sp down to its 12 sp floor, at the tile's 19 pt).
+    static let valueSizes: [CGFloat] = [19, 17.5, 16, 14.5, 13.5]
+    struct Rung: Hashable { let words: String; let size: CGFloat }
+    /// Every size of the full value, then every size of the short one.
+    static func rungs(_ full: String, _ short: String?) -> [Rung] {
+        valueSizes.map { Rung(words: full, size: $0) } + (short.map { s in valueSizes.map { Rung(words: s, size: $0) } } ?? [])
+    }
+
+    /// The narrow-label ladder's second rung for a speed in both units ("31.1 mph / 50 km/h"): the rider's first unit
+    /// alone ("31.1 mph"), never a cut word or tiny text; nil where there's no shorter whole value (#929 r1 F04).
+    static func shortValueText(_ row: ControlPanel.Row?, units: String) -> String? {
+        guard units == "dual", let row, !row.pending, row.current != nil else { return nil }
+        let first = valueText(row, units: "mi")
+        return first == valueText(row, units: units) ? nil : first
     }
 
     /// The tiles that aren't control rows (QuickAccessGrid): Lock from the lock bar (Locked or Unlocked, a dash when
@@ -234,7 +255,16 @@ struct SettingTile: View {
                     }
                     .font(VoltTypeSpec(.regular, 14, .subheadline).font)
                     .foregroundStyle(highlight ? Color.white.opacity(0.86) : VoltPalette.muted)
-                    Text(l.value).font(VoltTypeSpec(.bold, 19, .title3).font).foregroundStyle(ink).lineLimit(1).minimumScaleFactor(0.7)
+                    // QuickAccessGrid.measureTile: the full value shrinks to fit (19 down to about 13.5), then the
+                    // shorter whole value, never an ellipsis.
+                    ViewThatFits(in: .horizontal) {
+                        ForEach(SettingTile.rungs(l.value, l.short), id: \.self) { rung in
+                            Text(rung.words).font(VoltTypeSpec(.bold, rung.size, .title3).font).lineLimit(1).fixedSize()
+                        }
+                        Text(l.short ?? l.value).font(VoltTypeSpec(.bold, SettingTile.valueSizes.last!, .title3).font)
+                            .lineLimit(1).minimumScaleFactor(0.9)
+                    }
+                    .foregroundStyle(ink)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if l.toggle {

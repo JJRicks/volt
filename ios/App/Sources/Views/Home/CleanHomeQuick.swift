@@ -19,6 +19,7 @@ struct CleanHomeQuick: View {
     @State private var choosingRange = false
     /// Redraws when the battery alerts' choices change (the Alerts action shows them).
     @State private var alertsSeen = 0
+    @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
 
     var body: some View {
         let _ = alertsSeen
@@ -47,7 +48,8 @@ struct CleanHomeQuick: View {
     private func item(_ id: String, _ entry: QuickAccessActions.Entry) -> CleanQuickItem {
         CleanHomeQuickLogic.item(id, entry, connection: connection, recording: rides.recording,
                                  plan: schedule.view.map(HomeChargeQuick.Plan.init), measuring: schedule.measuring,
-                                 alerts: model.chargeAlerts, learnedRange: model.activeScooter == nil ? nil : model.usesLearnedRange)
+                                 alerts: model.chargeAlerts, learnedRange: model.activeScooter == nil ? nil : model.usesLearnedRange,
+                                 units: units)
     }
 
     private func perform(_ id: String) {
@@ -71,10 +73,14 @@ enum CleanHomeQuickLogic {
     }
 
     /// `learnedRange`: the active scooter's Range source (true: Learned), nil with no saved scooter.
+    /// `units`: the rider's units, for what VoiceOver says of a speed (Row.shown, as the Widgets tile shows it).
     static func item(_ id: String, _ entry: QuickAccessActions.Entry, connection: ScooterConnection, recording: Bool,
                      plan: HomeChargeQuick.Plan? = nil, measuring: Bool = false, alerts: ChargeAlertHub? = nil,
-                     learnedRange: Bool? = nil) -> CleanQuickItem {
+                     learnedRange: Bool? = nil, units: String = UnitPreferences.unitsDefault) -> CleanQuickItem {
         let live = connection.controls.live
+        // QuickAccessGrid's featureLive needs ble.ready(), which needs a status within 7 s: past it a control's value is a
+        // last seen one, dimmed and said so (#929 r1 F01).
+        let fresh = live && connection.controls.statusFresh
         if id == QuickAccessActions.chargeAlertsId, let alerts {
             let (state, spoken) = alertsState(offered: alerts.offered, alerts.settings)
             return CleanQuickItem(id: id, entry: entry, state: state, pending: false, spokenState: spoken)
@@ -112,23 +118,23 @@ enum CleanHomeQuickLogic {
         if entry.featureKey == "proximity_key" {
             return proximityItem(id, entry, connection.security)
         }
-        if let r = row(connection, entry.featureKey), r.kind == .toggle || r.kind == .choice {
+        if let r = row(connection, entry.featureKey)?.shown(units: units), r.kind == .toggle || r.kind == .choice {
             // QuickAccessGrid.offValue: the decision's Off (its English choice), never a translated label; offline, the
             // feature's own, so a choice last reported Off still draws as off.
             let off: Int? = r.kind == .toggle ? r.options.first?.value : CleanHomeQuickLogic.offValue(r.key, decision: connection.session?.decision(r.key))
-            let current = live && !r.lastKnown
+            let current = fresh && !r.lastKnown
             let state = QuickActionLayout.setting(r.current, off: off, live: current)
             let label: String? = r.current.flatMap { v in r.options.first { $0.value == v }?.label }
             // A dimmed circle is a last-known value, and VoiceOver says so, as the Controls row does.
             let spoken: String? = label.map { current ? $0 : ControlsText.lastKnownValue($0) }
             return CleanQuickItem(id: id, entry: entry, state: state, pending: r.pending, spokenState: spoken)
         }
-        if let r = row(connection, entry.featureKey), r.kind == .experimental, let value = r.current {
+        if let r = row(connection, entry.featureKey)?.shown(units: units), r.kind == .experimental, let value = r.current {
             // An Experimental try with its model's own value (a UT5 MAX Lab control): QuickAccessGrid draws it as any
             // setting, a toggle or choice with an Off as on or off, a last known one dimmed, and says its value; a
             // number with no Off keeps the plain circle (#924 r1 F03: no state read as Off).
             let f = ScooterCommands.feature(r.key)
-            let current = live && !r.lastKnown
+            let current = fresh && !r.lastKnown
             let off: Int? = f.map { $0.type == .toggle || $0.type == .choice } == true
                 ? CleanHomeQuickLogic.offValue(r.key, decision: connection.session?.decision(r.key)) : nil
             let state = off.map { QuickActionLayout.setting(value, off: $0, live: current) }
@@ -139,7 +145,7 @@ enum CleanHomeQuickLogic {
         // QuickAccessGrid: a control's circle with no live value (not connected, never read, a last known one) is drawn at
         // 65%, as Cruise is while disconnected; a page or Home's own action (Ride) keeps full strength.
         // VoiceOver hears why: ", last seen" after its name (QuickAccessGrid: feature != null && !featureLive).
-        let liveRow = row(connection, entry.featureKey).map { live && !$0.lastKnown && $0.current != nil } ?? false
+        let liveRow = row(connection, entry.featureKey).map { fresh && !$0.lastKnown && $0.current != nil } ?? false
         let stale = entry.featureKey != nil && !liveRow
         return CleanQuickItem(id: id, entry: entry, state: nil, pending: false, spokenState: nil, dimmed: stale, lastSeen: stale)
     }
