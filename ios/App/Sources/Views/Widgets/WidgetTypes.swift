@@ -359,7 +359,8 @@ struct RecorderWidget: View {
 
     var body: some View {
         let recording = actions.recording
-        let enabled = recording || live
+        // refreshRecorder: (recording || ready) && !saving; while saving a tap does nothing (not even connect).
+        let enabled = (recording || live) && !actions.saving
         let title: String = recording ? TextCatalog.string("dashboard_recording_clock", actions.recordingClock ?? "0:00") : TextCatalog.string("dashboard_record_ride")
         let brief: String = recording ? (actions.recordingClock ?? "0:00") : TextCatalog.string("dashboard_record_short")
         Button(action: actions.record) {
@@ -384,7 +385,8 @@ struct RecorderWidget: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(recording ? title : DashboardRecorderWords.idle(ready: live, connecting: busy))
+        .disabled(actions.saving && !recording)
+        .accessibilityLabel(recording ? title : DashboardRecorderWords.idle(saving: actions.saving, ready: live, connecting: busy))
         .accessibilityIdentifier("widget-recorder")
     }
 }
@@ -398,8 +400,9 @@ enum DashboardRecorderWords {
         return String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
 
-    static func idle(ready: Bool, connecting: Bool) -> String {
-        TextCatalog.string(ready ? "dashboard_start_recording" : connecting ? "dashboard_record_connecting" : "dashboard_record_connect")
+    static func idle(saving: Bool = false, ready: Bool, connecting: Bool) -> String {
+        TextCatalog.string(saving ? "dashboard_record_saving" : ready ? "dashboard_start_recording"
+                           : connecting ? "dashboard_record_connecting" : "dashboard_record_connect")
     }
 }
 
@@ -524,9 +527,10 @@ struct ScooterWidget: View {
     let readings: WidgetReadings
     let keys: [String]
     let descriptor: DeviceDescriptor?
-    /// The picture as said (DashboardScreen's scooter card): the model's photo, or without one the scooter glyph.
-    static func pictureSpoken(photo: Bool) -> String {
-        TextCatalog.string(photo ? "ui_photo_scooter" : "dashboard_scooter")
+    /// The picture as said (DashboardScreen's scooter card): the model's photo as ScooterPhotos names it ("NAVEE UT5 MAX
+    /// scooter"), or without one the scooter glyph.
+    static func pictureSpoken(photo: Bool, _ descriptor: DeviceDescriptor?) -> String {
+        photo ? ParkedPhoto.label(for: descriptor) : TextCatalog.string("dashboard_scooter")
     }
 
     var body: some View {
@@ -540,7 +544,7 @@ struct ScooterWidget: View {
             }
             .frame(width: 88, height: 100)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(ScooterWidget.pictureSpoken(photo: ParkedPhoto.image(for: descriptor) != nil))
+            .accessibilityLabel(ScooterWidget.pictureSpoken(photo: ParkedPhoto.image(for: descriptor) != nil, descriptor))
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(keys, id: \.self) { key in
                     let value = readings.value(key)
@@ -549,7 +553,7 @@ struct ScooterWidget: View {
                         WidgetValueText(value: value, size: keys.count <= 2 ? 32 : 28, minimum: 14, accent: key == "driving_mode")
                     }
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(readings.label(key) + ", " + value.spoken)
+                    .accessibilityLabel(readings.spoken(key))
                     .widgetTooltip(readings.tooltip(key), short: readings.rungs(key).last)
                 }
             }
@@ -639,38 +643,3 @@ struct BatteryWidget: View {
     }
 }
 
-// MARK: Charging: the charge's readings while charging, else the battery's state.
-
-struct ChargingWidget: View {
-    let state: DashboardState
-    let readings: WidgetReadings
-    var body: some View {
-        let r = state.r
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                BatteryPercentText(percent: r.batteryPercent, live: r.batteryLive, size: 40)
-                Text(state.chargingText).font(VoltType.cardHeading.font)
-                    .foregroundStyle(r.charging == true ? VoltPalette.ok : VoltPalette.muted).lineLimit(1)
-            }
-            WidgetBar(fraction: Double(r.batteryPercent ?? 0) / 100, live: r.batteryLive)
-            if let charging = state.charging {
-                HStack(spacing: 12) {
-                    chargeTile(TextCatalog.string("dashboard_charging_power"), charging.watts)
-                    chargeTile(charging.readings.first?.labels.first ?? TextCatalog.string("dashboard_time_to_full"), charging.readings.first?.value)
-                }
-            }
-        }
-    }
-
-    private func chargeTile(_ name: String, _ value: String?) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            WidgetLabel(text: name, glyph: nil)
-            Text(value ?? L.noReading).font(VoltTypeSpec(.bold, 19, .title2).font).foregroundStyle(VoltPalette.text).lineLimit(1).minimumScaleFactor(0.6)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        // The name is read with its value (the label alone is hidden from VoiceOver).
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(name)
-        .accessibilityValue(value ?? L.noReading)
-    }
-}

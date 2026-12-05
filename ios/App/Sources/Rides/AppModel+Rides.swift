@@ -75,8 +75,29 @@ extension AppModel {
         phone.onSavingChanged = { [weak self] in
             guard let self else { return }
             self.objectWillChange.send()
-            self.applyWorkPolicy()
-            if !self.phone.isSaving { self.rides.linkChanged() }
+            guard !self.phone.isSaving else { self.applyWorkPolicy(); return }
+            // The save is over. Auto-record held by it looks at the link first (#866 r1): that look is answered on the
+            // rides' queue, so the work policy runs after it, and a ride it starts keeps the connection; nothing
+            // started, the stop goes ahead then. iOS's time is held across that wait. The policy runs once.
+            var applied = false
+            let apply = { [weak self] in
+                guard !applied else { return }
+                applied = true
+                self?.applyWorkPolicy()
+            }
+            // iOS gives no time, or ends it before the rides' queue answers: Volt may be suspended any moment, so the
+            // policy runs now, as the background stop's own time does (armBackgroundStop) (#885 r1 F01).
+            let release = (self.holdBackgroundTime ?? AppModel.phoneSavingTime)?({ apply() })
+            guard release != nil else { apply(); self.rides.linkChanged(); return }
+            self.rides.linkChanged()
+            // Two hops: a movement look queued right after the first (a new reading as the save ended) may start a ride
+            // whose start reaches the main thread after the first hop's answer; the second waits for it (#885 r1 F02).
+            self.rides.afterQueuedWork { [weak self] in
+                self?.rides.afterQueuedWork {
+                    apply()
+                    release?()
+                }
+            }
         }
     }
 

@@ -104,12 +104,29 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(model.connection?.phase, .ready)
         let hub = model.chargeAlerts
         XCTAssertTrue(hub.offered, "the GT3 Max has no charge limit: alerts offered")
+        // The simulation's dashboard has the GT3 Max's own Setting tiles (#865).
+        func tiles() throws -> [String]? {
+            let c = try XCTUnwrap(model.connection)
+            return model.widgetsEditor(for: c).config.widgets.first { $0.type == "shortcuts" }?.quickActions
+        }
+        XCTAssertEqual(try tiles(), ModelTiles.simulationSettingTiles(model.connection?.session?.descriptor))
         XCTAssertNil(hub.showSheet())
         let chosen = ChargeAlertPolicy.Settings(true, 90, true, 15, true, false)
         XCTAssertTrue(hub.set(chosen))
         XCTAssertEqual(hub.settings, chosen, "the sheet shows what it set")
         let saved = { settings.dictionaryRepresentation().keys.filter { $0.contains("charge_alerts_") } }
         XCTAssertEqual(saved(), [], "nothing saved for the real scooter")
+        // #865 round 1: another simulated model starts from the scooter's own alerts, not the last model's choices.
+        let other = try XCTUnwrap(SimulatorModels.entries.first { $0.label != "GT3 Max (US)" && !$0.pid.isEmpty
+            && !SimulatorModels.facts($0.descriptor)[0] })
+        model.chooseSimulatedModel(other)
+        clock.advance(4_000)
+        XCTAssertEqual(model.connection?.phase, .ready)
+        hub.update()
+        XCTAssertEqual(hub.settings, .OFF, "\(other.label): the GT3 Max's choices went with it")
+        // #865 round 1: the untouched tiles follow the new model.
+        XCTAssertEqual(try tiles(), ModelTiles.simulationSettingTiles(model.connection?.session?.descriptor), other.label)
+        XCTAssertTrue(hub.set(chosen))
         model.exitSimulation()
         hub.update()
         XCTAssertEqual(hub.settings, .OFF, "the simulation's choices end with it")

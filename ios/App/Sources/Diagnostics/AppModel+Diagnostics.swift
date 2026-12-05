@@ -21,7 +21,7 @@ extension AppModel {
     }
     static var crashFile: URL { diagnosticsFolder(nil).appendingPathComponent(CrashRecord.FILE_NAME) }
 
-    static var appVersion: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown" }
+    static var appVersion: String { AppVersionName.name }
     static var buildNumber: Int64 { Int64(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") ?? 0 }
     static var iosVersion: String { UIDevice.current.systemVersion }
     /// The model identifier ("iPhone16,1"): the phone's kind, never its name.
@@ -75,10 +75,9 @@ extension AppModel {
             }
             if let refused { commands.record(refused) }
             // A release's own end (reply, timeout, closed, dropped unsent) is the session's: ChangeOutcome.release doesn't carry it.
-            // A try's write isn't the owner's USER/SET change: Android logs it from the test (CommandLog.fromTest, a
-            // follow-up on the iPhone), so it's left out here rather than logged under the wrong origin.
-            if let outcome, session?.finishingGuided != true,
-               let event = CommandLog.command(for: outcome, wallMs: wall, release: session?.releaseEnd) { commands.record(event) }
+            // The change's own origin: a try is TRY / GUIDED_TEST, a Set back RESTORE / GUIDED_RESTORE (commandKind).
+            if let outcome, let event = CommandLog.command(for: outcome, wallMs: wall, origin: session?.finishingOrigin ?? .user,
+                                                           release: session?.releaseEnd) { commands.record(event) }
         }
     }
 

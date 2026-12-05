@@ -3,7 +3,9 @@
 // read-only check (reads only: every change but the lock waits, and the lock stops it), lists its results and previews
 // the report; Email to Volt and the offer both ask "Which scooter is this?" from Volt's own list of models, then open
 // Report an issue's email sheet with the report. Nothing leaves the phone unless the owner sends it.
-// Not here: the guided tests' and Experimental tries' review cards (the iPhone runs neither yet), the Save file button
+// The running and unfinished Experimental controls tries' cards come after the check's buttons (TestReviewSection), and
+// the review-only route (recovery: the Scooter banner's and Experimental controls' Review) shows Connect and the cards
+// only (CompatibilityPanel.rebuild, java:69-76). Not here: the Save file button
 // (the share sheet saves to Files), and Android's optional drive-mode naming step before the email.
 import SwiftUI
 import UIKit
@@ -24,6 +26,8 @@ extension Router {
 // MARK: the page
 
 struct CompatibilityView: View {
+    /// The review-only route: no new check or report, only the tries to review (CompatibilityPanel.recoveryOnly).
+    var recovery = false
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var router: Router
     /// The result groups shown open (Android opens Reads and Controls).
@@ -42,18 +46,24 @@ struct CompatibilityView: View {
         let running = c?.checking == true
         let check = c?.check
         VoltPage(title: L.compatTitle, page: HubPages.serviceCompatibility) {
+          if recovery {
+            TestReviewSection(recovery: true)
+          } else {
             identity(c, ready: ready)
             if running, let check {
                 progressCard(check)
                 Button(L.compatStop) { c?.stopCheck() }.buttonStyle(VoltSecondaryButtonStyle()).accessibilityIdentifier("compat-stop")
-            } else if ready && !model.identifyOffered(c) {
+            } else if ready && !model.identifyOffered(c) && c?.session?.testing != true {
                 Button(check == nil ? L.compatRunCheck : L.compatRunAgain) { run() }
                     .buttonStyle(VoltPrimaryButtonStyle()).accessibilityIdentifier("compat-run")
             }
             if let refusal { note(refusal) }
-            if !running, let c, let check {
+            if !running, let c, check != nil {
                 // A finished check is one tap from Volt's inbox: "Which scooter is this?", then the email.
                 Button(L.compatEmail) { email(c) }.buttonStyle(VoltSecondaryButtonStyle()).accessibilityIdentifier("compatibility-email")
+            }
+            if !running { TestReviewSection(recovery: false) }
+            if !running, let c, let check {
                 results(c, check)
                 if let preview { previewSection(preview) } else {
                     Button(L.compatPreviewReport) {
@@ -64,6 +74,7 @@ struct CompatibilityView: View {
             }
             // Android's footer (compat_footer) sends tries to Service › Experimental controls, which the iPhone doesn't have
             // yet: it returns with them (IOS-ANDROID-DIFFERENCES.md).
+          }
         }
         .onChange(of: running) { _, now in
             if now { preview = nil; refusal = nil }

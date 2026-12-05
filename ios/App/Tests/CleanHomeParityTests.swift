@@ -70,8 +70,12 @@ final class CleanHomeParityTests: XCTestCase {
     func testRideSummaryRules() {
         XCTAssertEqual(AppModel.elapsedMs(now: 10_000, start: 4_000), 6_000)
         XCTAssertEqual(AppModel.elapsedMs(now: 4_000, start: 10_000), 0, "a start in the future: 0")
-        XCTAssertEqual(AppModel.elapsedMs(now: 1_767_225_600_000, start: Int64.min), Int64.max, "Int64.min: saturates")
+        // #867 r2: a start no phone could have written (the replay reads it as 0) is unknown: the recorded time stands.
+        XCTAssertEqual(AppModel.elapsedMs(now: 1_767_225_600_000, start: Int64.min), 0)
+        XCTAssertEqual(AppModel.elapsedMs(now: 1_767_225_600_000, start: 0, recorded: 90_000), 90_000, "unset: the recorded time")
+        XCTAssertEqual(AppModel.elapsedMs(now: 1_767_225_600_000, start: Int64.max, recorded: 5_000), 5_000)
         XCTAssertEqual(AppModel.elapsedMs(now: -5, start: Int64.max), 0)
+        XCTAssertEqual(AppModel.elapsedMs(now: Int64.min, start: 1_767_225_600_000), 0, "overflow below: 0")
         typealias R = (id: String, active: Bool, end: Int64)
         let rides: [R] = [("late start, early end", false, 2_000), ("early start, late end", false, 9_000),
                           ("recording", true, 99_000), ("tie", false, 9_000)]
@@ -112,7 +116,7 @@ final class CleanHomeParityTests: XCTestCase {
     func testProximityCarriesTheSecurityPagesValue() throws {
         let entry = try XCTUnwrap(HomeQuickActions.entry("feature:proximity_key"))
         var security = SecurityState()
-        security.live = true; security.proximity = 1
+        security.live = true; security.proximity = 1; security.proximityMapped = true
         let on = CleanHomeQuickLogic.proximityItem("feature:proximity_key", entry, security)
         XCTAssertEqual(on.state, QuickActionLayout.setting(1, off: 0, live: true))
         XCTAssertEqual(on.state?.look, .on)
@@ -132,6 +136,20 @@ final class CleanHomeParityTests: XCTestCase {
         let none = CleanHomeQuickLogic.proximityItem("feature:proximity_key", entry, security)
         XCTAssertNil(none.spokenState)
         XCTAssertTrue(none.lastSeen && none.dimmed)
+        // #867 r2: a status too short to carry the bit keeps the last one read, as a last-known value.
+        security.live = true; security.proximityKept = 1
+        let kept2 = CleanHomeQuickLogic.proximityItem("feature:proximity_key", entry, security)
+        XCTAssertEqual(kept2.state, QuickActionLayout.setting(1, off: 0, live: false))
+        XCTAssertEqual(kept2.spokenState, ControlsText.lastKnownValue(onWord))
+        XCTAssertFalse(kept2.lastSeen)
+        // A model whose rules don't map proximity shows none, whatever the status's catalogue bits read.
+        security.proximity = 1; security.proximityMapped = false
+        let unmapped = CleanHomeQuickLogic.proximityItem("feature:proximity_key", entry, security)
+        XCTAssertNil(unmapped.spokenState)
+        XCTAssertTrue(unmapped.lastSeen && unmapped.dimmed)
+        XCTAssertEqual(unmapped.state, QuickActionLayout.setting(nil, off: 0, live: false))
+        // The words are the shown language's (Feature.valueText), never the catalogue's English.
+        XCTAssertEqual(onWord, feature.valueText(1))
         // The item builder routes the shortcut there (the simulation's Security state, whatever it reports).
         let clock = ManualScheduler()
         let c = makeModel(clock).startSimulation()
@@ -157,6 +175,28 @@ final class CleanHomeParityTests: XCTestCase {
         XCTAssertTrue(AppModel.shownEnd(now - 1, now: now))
         XCTAssertTrue(AppModel.shownEnd(now, now: Int64.max), "no overflow at the edge")
         XCTAssertFalse(AppModel.shownEnd(Int64.max, now: now))
+    }
+
+    /// #867 r2: Just back breaks a near-tie (ends within the margin of the latest) by the newest start; the Ride row keeps
+    /// Android's greatest end.
+    func testJustBackBreaksANearTieByTheNewestStart() {
+        let now: Int64 = 1_767_225_600_000
+        typealias R = (id: String, active: Bool, start: Int64, end: Int64)
+        let rides: [R] = [("long, ends last", false, now - 3_600_000, now - 10_000),
+                          ("short, newer", false, now - 300_000, now - 40_000),
+                          ("old", false, now - 7_200_000, now - 3_000_000)]
+        XCTAssertEqual(AppModel.endedLast(rides, active: { $0.active }, end: { $0.end }, now: now)?.id, "long, ends last", "the Ride row")
+        XCTAssertEqual(AppModel.endedLast(rides, active: { $0.active }, end: { $0.end }, now: now, start: { $0.start })?.id, "short, newer",
+                       "Just back: within 60 s of the latest end, the newest start")
+        let apart: [R] = [rides[0], ("short, newer", false, now - 300_000, now - 10_000 - AppModel.futureEndMarginMs - 1)]
+        XCTAssertEqual(AppModel.endedLast(apart, active: { $0.active }, end: { $0.end }, now: now, start: { $0.start })?.id, "long, ends last",
+                       "more than the margin apart: the end decides")
+        // #895 r1: a start later than its own end never wins the tie.
+        let backwards: [R] = [rides[0], ("starts after it ends", false, now - 5_000, now - 30_000)]
+        XCTAssertEqual(AppModel.endedLast(backwards, active: { $0.active }, end: { $0.end }, now: now, start: { $0.start })?.id, "long, ends last")
+        let damaged: [R] = [("damaged", false, now, Int64.max)]
+        XCTAssertEqual(AppModel.endedLast(damaged, active: { $0.active }, end: { $0.end }, now: now, start: { $0.start })?.id, "damaged",
+                       "the only one still counts")
     }
 
     /// The Live Activity's clock range never reverses (a start past distantFuture would trap) and the Ride page's power

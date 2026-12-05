@@ -86,7 +86,7 @@ extension RideController {
     /// failure, or `job` cancelled (the page left), removes the folder and nothing reaches a share sheet or folder.
     func writeExport(_ ride: ExportRide, _ formats: [RideExportFiles.Format], cache: URL = RideController.exportCache,
                      job: ExportJob = ExportJob(), done: @escaping (Result<ExportFiles, ExportFailure>) -> Void) {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        let version: String? = AppVersionName.name
         let now = wallClock()
         let track = ride.phone?.track
         RideController.exportQueue.async {

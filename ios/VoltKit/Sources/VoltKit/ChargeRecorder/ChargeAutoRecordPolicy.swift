@@ -1,8 +1,7 @@
 // Port of ChargeAutoRecordPolicy.java: Record charges automatically (off by default, Android's "charge_auto_record"),
 // its start and end rules, how an automatic recording's charger label is chosen and followed, the keep rule for a
 // finished automatic recording, and the hold after a hand stop (stored under "charge_auto_record_hold"). Pure rules:
-// the caller supplies the readings, the setting and the saved holds. (testHolds, which reads a guided test's review
-// state, is not ported: the iPhone has no guided tests yet.)
+// the caller supplies the readings, the setting and the saved holds.
 import Foundation
 
 public enum ChargeAutoRecordPolicy {
@@ -89,6 +88,10 @@ public enum ChargeAutoRecordPolicy {
     }
 
     public static func clearsHold(_ fresh: Bool, _ chargingState: Double, _ heldOff: Bool) -> Bool { fresh && chargingState == 0 && !heldOff }
+
+    /// An unfinished try or test holds automatic recording while its review may still write its original value back:
+    /// every review state but ALREADY_RESTORED (ChargeAutoRecordPolicy.java:227).
+    public static func testHolds(_ review: GuidedTest.ReviewState) -> Bool { review != .alreadyRestored }
 
     public static func waits(_ guidedTest: Bool, _ restoreOutstanding: Bool, _ compatibilityCheck: Bool) -> Bool {
         guidedTest || restoreOutstanding || compatibilityCheck

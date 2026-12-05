@@ -384,6 +384,58 @@ final class RideAutoExportTests: XCTestCase {
         XCTAssertNotNil(settings.string(forKey: RideAutoExport.folder), "written as text at the next keep")
     }
 
+    // MARK: #872 round 1's follow-ups
+
+    /// A folder an earlier build kept as raw Data is text from the start (migrate), so a restore, which keeps this
+    /// phone's String, can't drop it; it still resolves.
+    func testAnEarlierBuildsDataBookmarkIsTextFromTheStart() throws {
+        let picked = try folder()
+        try runner.keep(picked, turnOn: true)
+        let data = try XCTUnwrap(runner.storedBookmark)
+        settings.set(data, forKey: RideAutoExport.folder)
+        XCTAssertNil(settings.string(forKey: RideAutoExport.folder), "kept as Data, as a #859 build did")
+        let next = RideAutoExportRunner(settings: settings, source: { _ in nil })
+        XCTAssertEqual(settings.string(forKey: RideAutoExport.folder), data.base64EncodedString())
+        XCTAssertEqual(next.storedBookmark, data)
+        XCTAssertNotNil(Prefs(UserDefaultsPrefStorage(settings)).get(PrefsRegistry.App.rideAutoExportFolder))
+        XCTAssertEqual(next.rowState, .SAVING)
+    }
+
+    /// A waiting id the library can never read (not a ride id) finishes as a deleted ride does: dropped, no problem,
+    /// nothing written. A real ride beside it is still copied.
+    func testAMalformedWaitingIdIsDropped() throws {
+        let id = try seed()
+        open()
+        let picked = try folder()
+        try runner.keep(picked, turnOn: true)
+        runner.queue("not-a-ride")
+        runner.queue("../" + id)
+        runner.queue(id)
+        pass()
+        XCTAssertEqual(runner.pending, [])
+        XCTAssertEqual(runner.problem, .NONE)
+        XCTAssertEqual(names(picked), [RideAutoExport.everythingName(id, 1_791_806_400_000, zone: TimeZone(identifier: "America/Denver")!)])
+    }
+
+    /// The check after the file is written failing (a throw from the hook stands for it): the staged copy goes from the
+    /// cache, nothing is saved, and the ride waits as a save problem.
+    func testAFailedCheckAfterWritingRemovesTheStagedCopy() throws {
+        let id = try seed()
+        open()
+        let picked = try folder()
+        try runner.keep(picked, turnOn: true)
+        let cache = root.appendingPathComponent("cache", isDirectory: true)
+        runner.source = rides.autoExportSource(cache: cache, zone: { TimeZone(identifier: "America/Denver")! }, written: { _ in
+            throw CocoaError(.fileReadUnknown)
+        })
+        runner.queue(id)
+        pass()
+        XCTAssertEqual(names(cache), [], "the staging folder removed")
+        XCTAssertEqual(names(picked), [])
+        XCTAssertEqual(runner.problem, .SAVE)
+        XCTAssertEqual(runner.pending, [id], "still waiting")
+    }
+
     /// The comparison runs inside the coordinated read: the same bytes, other bytes, no file.
     func testTheFolderComparesInsideItsRead() throws {
         let picked = try folder()

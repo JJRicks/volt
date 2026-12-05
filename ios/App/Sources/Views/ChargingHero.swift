@@ -515,7 +515,7 @@ struct ChargingHero: View {
     private func liveTime(_ reading: ChargeTimeReading) -> some View {
         timeFace(reading)
             .contentShape(Rectangle())
-        .onTapGesture { if display.two { withAnimation(.easeInOut(duration: 0.2)) { switchTime() } } }
+        .onTapGesture { if display.two { VoltMotion.animate(reduce: reduceMotion, .easeInOut(duration: 0.2)) { switchTime() } } }
         // Android's tooltip: a long press shows the time in full words, its state pill and the estimate's status.
         .onLongPressGesture { showingTimeNote = true }
         .popover(isPresented: $showingTimeNote, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {

@@ -72,7 +72,57 @@ final class VoiceOverGapTests: XCTestCase {
     }
 
     func testTheScooterCardsPictureIsNamed() {
-        XCTAssertEqual(ScooterWidget.pictureSpoken(photo: false), "Scooter")
-        XCTAssertEqual(ScooterWidget.pictureSpoken(photo: true), TextCatalog.string("ui_photo_scooter"))
+        XCTAssertEqual(ScooterWidget.pictureSpoken(photo: false, nil), "Scooter")
+        XCTAssertEqual(ScooterWidget.pictureSpoken(photo: true, nil), TextCatalog.string("ui_photo_scooter"))
+        // #882 r1 F05: a known model's photo is named as ScooterPhotos names it.
+        let ut5 = DeviceDescriptor.of(serial: nil, advertisedPid: "25382", advertisedWallMs: 1)
+        XCTAssertEqual(ScooterWidget.pictureSpoken(photo: true, ut5), ParkedPhoto.label(for: ut5))
+        XCTAssertNotEqual(ParkedPhoto.label(for: ut5), TextCatalog.string("ui_photo_scooter"), "the model is named")
+    }
+
+    // MARK: #882 round 1's follow-ups
+
+    /// A kept reading with its own time says "last seen" that time; an older cache entry with no time of its own (dated
+    /// only by its snapshot) says "last known"; the odometer goes through the carry record's time (wired for a saved
+    /// scooter); Volt's learned range is dated by the battery reading it follows. The Scooter card's readings say the
+    /// same sentences.
+    @MainActor
+    func testLastKnownReadingsAreDatedByTheirOwnTime() throws {
+        let suite = "volt-voiceover-seen-\(UUID().uuidString)"
+        let settings = UserDefaults(suiteName: suite)!
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
+        defer { settings.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings, ridesRoot: root)
+        let scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382")
+        model.store.put(scooter)
+        let snapshot: Int64 = 1_764_800_000_000, battery = snapshot - 60_000, temperature = snapshot - 120_000, odometer = snapshot - 180_000
+        let kept = LastKnownReadings(capturedWallMs: snapshot, entries: [
+            .init(key: "battery_percent", value: "64 %", number: 64, sourceCmd: 0x72, capturedWallMs: battery),
+            .init(key: "voltage_v", value: "51.2 V", number: 51.2, sourceCmd: 0x72),
+            .init(key: "temperature_c", value: "18 °C", number: 18, sourceCmd: 0x72, capturedWallMs: temperature),
+            .init(key: "odometer_km", value: "1234.5 km", number: 1234.5, sourceCmd: 0x91, capturedWallMs: odometer),
+            .init(key: "remaining_range_km", value: "20 km", number: 20, sourceCmd: 0x72, capturedWallMs: temperature),
+        ])
+        LastKnownStore(defaults: settings).save(kept, for: scooter.id)
+        let c = try XCTUnwrap(model.makeConnection(scooter.id, addPick: nil))
+        defer { c.close() }
+        let readings = WidgetReadings(connection: c, state: DashboardState(c))
+        XCTAssertEqual(readings.seenMs("battery_percent"), battery)
+        XCTAssertEqual(readings.seenMs("temperature_c"), temperature)
+        XCTAssertNil(readings.seenMs("voltage_v"), "no time of its own: never the snapshot's")
+        XCTAssertEqual(readings.spoken("voltage_v"), TextCatalog.string("dashboard_reading", readings.label("voltage_v"),
+                                                                        readings.value("voltage_v").spoken))
+        XCTAssertTrue(readings.spoken("voltage_v").hasSuffix(L.lastKnown))
+        XCTAssertNotNil(c.odometerShownWall, "a saved scooter's odometer goes through its carry record")
+        XCTAssertEqual(readings.seenMs("odometer_km"), odometer, "no carry: the reading's own time")
+        XCTAssertEqual(readings.seenMs("remaining_range_km"), temperature, "the scooter's own range")
+        c.learnedRangeKm = { _ in 30 }
+        c.refresh()
+        XCTAssertTrue(c.rangeLearned)
+        XCTAssertEqual(WidgetReadings(connection: c, state: DashboardState(c)).seenMs("remaining_range_km"), battery,
+                       "Volt's learned range: the battery reading's time")
+        XCTAssertTrue(WidgetReadings.ownTime(updatedMs: 5, keptOwn: false))
+        XCTAssertTrue(WidgetReadings.ownTime(updatedMs: 0, keptOwn: true))
+        XCTAssertFalse(WidgetReadings.ownTime(updatedMs: 0, keptOwn: false))
     }
 }
