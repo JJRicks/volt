@@ -102,13 +102,14 @@ final class BackupLaunchTests: XCTestCase {
         let (model, runner, reads) = try autoSaveModel()
         AppBackupHost.register(model)
         runner.queue("00000000-0000-4000-8000-000000000000")
-        final class Outcome: @unchecked Sendable { var startedInside = true; var error: Error? }
+        final class Outcome: @unchecked Sendable { var startedInside = true; var readsInside = -1; var error: Error? }
         let outcome = Outcome()
         let done = expectation(description: "paused and resumed off the main thread")
         BackupFlow.queue.async {
             do {
                 try storage.writers.whilePaused {
-                    DispatchQueue.main.sync { runner.start(); outcome.startedInside = runner.busy }
+                    // Checked inside the pause: once it ends, the resume may run the ride at any moment.
+                    DispatchQueue.main.sync { runner.start(); outcome.startedInside = runner.busy; outcome.readsInside = reads() }
                 }
             } catch { outcome.error = error }
             done.fulfill()
@@ -116,9 +117,49 @@ final class BackupLaunchTests: XCTestCase {
         wait(for: [done], timeout: 30)
         XCTAssertNil(outcome.error)
         XCTAssertFalse(outcome.startedInside, "no pass while the writers are paused")
-        XCTAssertEqual(reads(), 0)
+        XCTAssertEqual(outcome.readsInside, 0, "nothing read while paused")
         spinUntil { reads() > 0 && !runner.busy }
         XCTAssertEqual(reads(), 1, "the resume runs the waiting ride")
+        XCTAssertEqual(runner.pending, [])
+    }
+
+    /// #872 r1: a restore never overlaps a pass. Back up & restore's pause waits for a copy already being written, so the
+    /// pass's check after writing reads the rides as they were, never a restore's folder swap as a deleted ride; the
+    /// restore's work runs only after the pass has finished.
+    func testARestoreWaitsForACopyAlreadyBeingWritten() throws {
+        let storage = try XCTUnwrap(AppBackupHost.storage)
+        let kept = VoltAppDelegate.model
+        defer { if let kept { AppBackupHost.register(kept) } }
+        let (model, runner, _) = try autoSaveModel()
+        AppBackupHost.register(model)
+        final class Log: @unchecked Sendable {
+            private let lock = NSLock(); private var list: [String] = []
+            func add(_ e: String) { lock.lock(); list.append(e); lock.unlock() }
+            var events: [String] { lock.lock(); defer { lock.unlock() }; return list }
+        }
+        let log = Log()
+        // The copy holds on the worker, its file written, until the test lets it check the ride again.
+        let writing = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+        runner.source = { _ in writing.signal(); release.wait(); log.add("checked again"); return nil }
+        runner.queue("00000000-0000-4000-8000-000000000000")
+        runner.start()
+        XCTAssertEqual(writing.wait(timeout: .now() + 30), .success)
+        final class Outcome: @unchecked Sendable { var error: Error? }
+        let outcome = Outcome()
+        let done = expectation(description: "the restore's work ran")
+        BackupFlow.queue.async {
+            do { try storage.writers.whilePaused { log.add("restore") } } catch { outcome.error = error }
+            done.fulfill()
+        }
+        // The pause has been asked for and is waiting on the pass: the restore hasn't started.
+        spinUntil { runner.pausedForBackup }
+        XCTAssertTrue(runner.pausedForBackup)
+        XCTAssertEqual(log.events, [], "nothing of the restore while the copy is being written")
+        release.signal()
+        wait(for: [done], timeout: 30)
+        XCTAssertNil(outcome.error)
+        XCTAssertEqual(log.events, ["checked again", "restore"])
+        spinUntil { !runner.busy && !runner.pausedForBackup }
         XCTAssertEqual(runner.pending, [])
     }
 
