@@ -186,7 +186,7 @@ struct SettingTile: View {
             return Look(value: words, live: live, toggle: kind == .manual, on: plan?.manualEnabled == true, available: live)
         }
         if let own = ownLook() { return own }
-        let variant = entry.featureKey.flatMap { connection.session?.decision($0).variant }
+        let variant = entry.featureKey.flatMap { connection.controlVariant($0) }
         return SettingTile.controlLook(CleanHomeQuickLogic.row(connection, entry.featureKey), connection.controls, units: units,
                                        variant: variant)
     }
@@ -401,6 +401,10 @@ struct ShortcutsWidget: View {
     static func stale(_ entry: QuickAccessActions.Entry, _ connection: ScooterConnection) -> Bool {
         guard let key = entry.featureKey, key != "range_algorithm", HomeChargeQuick.kind(entry.id) == nil else { return false }
         if key == "lock" { return !connection.controls.lock.live }
+        // Proximity unlock has no Controls row: the security reading, as Clean's circle (#949 F04).
+        if key == "proximity_key" {
+            return !CleanHomeQuickLogic.proximityLive(connection.security, fresh: CleanHomeQuickLogic.statusLive(connection.controls))
+        }
         return !CleanHomeQuickLogic.controlLive(connection, key)
     }
 

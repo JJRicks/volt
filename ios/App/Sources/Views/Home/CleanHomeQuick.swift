@@ -161,7 +161,7 @@ enum CleanHomeQuickLogic {
             // feature's own, so a choice last reported Off still draws as off.
             let off: Int? = r.kind == .toggle ? r.options.first?.value : CleanHomeQuickLogic.offValue(r.key, decision: connection.session?.decision(r.key))
             let current = valueLive(r, connection.controls)
-            let variant = connection.session?.decision(r.key).variant
+            let variant = connection.controlVariant(r.key)
             // An unreadable readback is no value (QuickAccessGrid: value = null), and VoiceOver says why.
             let unknown = unreadable(r, variant)
             let state = QuickActionLayout.setting(unknown ? nil : r.current, off: off, live: current)
@@ -186,7 +186,17 @@ enum CleanHomeQuickLogic {
         // 65%, as Cruise is while disconnected; a page or Home's own action (Ride) keeps full strength.
         // VoiceOver hears why: ", last seen" after its name (QuickAccessGrid: feature != null && !featureLive).
         let stale = entry.featureKey != nil && !controlLive(connection, entry.featureKey)
-        return CleanQuickItem(id: id, entry: entry, state: nil, pending: false, spokenState: nil, dimmed: stale, lastSeen: stale)
+        // The UT5 MAX's Maximum speed card (its own row kind) is marked unreadable too, as its Widgets tile is (#949 F02).
+        let topSpeed = row(connection, entry.featureKey).flatMap { $0.kind == .topSpeed ? $0 : nil }
+        let unknown = topSpeed.map { unreadable($0, connection.controlVariant($0.key)) } ?? false
+        return CleanQuickItem(id: id, entry: entry, state: nil, pending: false, spokenState: nil, dimmed: stale || unknown,
+                              lastSeen: stale && !unknown, unreadable: unknown)
+    }
+
+    /// Proximity unlock's live value (QuickAccessGrid's featureLive for it): mapped by the model's rules, the link live,
+    /// the status within its window and a reported value; Clean's circle and the Widgets Shortcuts square both use it.
+    static func proximityLive(_ security: SecurityState, fresh: Bool) -> Bool {
+        security.proximityMapped && security.live && fresh && security.proximity != nil
     }
 
     /// Proximity unlock's circle (QuickAccessGrid: a TOGGLE that isn't a direct toggle, so QuickActionLayout.setting with
@@ -198,7 +208,7 @@ enum CleanHomeQuickLogic {
     /// its 7 s window makes the value a last known one, as every other circle's (#933 F03).
     static func proximityItem(_ id: String, _ entry: QuickAccessActions.Entry, _ security: SecurityState, fresh: Bool) -> CleanQuickItem {
         let value = security.proximityMapped ? security.proximity ?? security.proximityKept : nil
-        let current = security.proximityMapped && security.live && fresh && security.proximity != nil
+        let current = proximityLive(security, fresh: fresh)
         let state = QuickActionLayout.setting(value, off: 0, live: current)
         let label: String? = value.flatMap { v in ScooterCommands.feature("proximity_key").map { $0.valueText(v) } }
         let spoken: String? = label.map { current ? $0 : ControlsText.lastKnownValue($0) }

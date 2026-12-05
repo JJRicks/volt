@@ -290,6 +290,21 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     var nowMs: Int64 { scheduler.nowMs }
     /// The model facts the charging view needs, from the open session's descriptor.
     private var noChargeLimit = false, chargeAlertsOffered = false
+    /// The model of the last session this connection opened, kept after it closes: the last known values stay on Home,
+    /// and their words (a sentinel, a shown value) come from the model's rules (controlVariant).
+    private var lastDescriptor: DeviceDescriptor?
+
+    /// The model rules a control's value is read by (its variant: the sentinel's and the shown values' labels): the open
+    /// session's, else the last session's model, else the saved scooter's, so a last known "Default (80%)" stays
+    /// labelled after a disconnect (#949 F01). Nil with no model known.
+    func controlVariant(_ key: String) -> FeatureVariant? {
+        if let s = session { return s.decision(key).variant }
+        let mine = saved()
+        let d = lastDescriptor ?? mine.map {
+            DeviceDescriptor.of(serial: $0.serial, advertisedPid: $0.advertisedPid, advertisedWallMs: $0.advertisedPid.isEmpty ? 0 : 1)
+        }
+        return d.flatMap { CapabilityResolver.decide(key, $0, nil, nil).variant }
+    }
     /// Whether the estimator last saw the link up, so a drop is observed once (the observers' disconnected/linkLost).
     private var chargeLinked = false
     /// Android's preferences (VoltKit's Prefs) in the given UserDefaults.
@@ -1560,6 +1575,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         }
         noChargeLimit = ModelRegistry.noChargeLimit(s.descriptor)
         chargeAlertsOffered = ChargeAlertPolicy.offered(s.descriptor)
+        lastDescriptor = s.descriptor
         driveModeProduct = ModelNames.driveModeLabelProduct(s.identity)
         // PowerSign (Android's live displays): whether this scooter's current carries a direction.
         if let state = s.telemetry.metric("current_sign_state"), let n = state.numericValue, n.isFinite { powerSign.signState(n) }

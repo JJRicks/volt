@@ -182,6 +182,30 @@ final class CleanHomeParityTests: XCTestCase {
         XCTAssertTrue(none.lastSeen && none.dimmed)
     }
 
+    /// #949 F02: Clean Home marks an unreadable Maximum speed (the top speed card's own row kind, a reading outside its
+    /// four speeds) as the Widgets tile does: no value, said ", unreadable value".
+    func testAnUnreadableTopSpeedIsMarkedOnClean() throws {
+        let clock = ManualScheduler()
+        let model = makeModel(clock)
+        let c = model.startSimulation()
+        clock.advance(4_000)
+        XCTAssertEqual(c.phase, .ready)
+        let scene = try XCTUnwrap(c.simulationScene)
+        scene.scooter.replies[.vehicle]?[ScooterCommands.feature("maximum_speed")!.payloadOffset + 1] = 0
+        clock.advance(3_000)
+        let row = try XCTUnwrap(CleanHomeQuickLogic.row(c, "maximum_speed"))
+        XCTAssertEqual(row.kind, .topSpeed)
+        XCTAssertEqual(row.current, 0)
+        XCTAssertFalse(row.options.contains { $0.value == 0 })
+        let entry = try XCTUnwrap(QuickAccessActions.find("feature:maximum_speed"))
+        let item = CleanHomeQuickLogic.item(entry.id, entry, connection: c, recording: false)
+        XCTAssertTrue(item.unreadable)
+        XCTAssertEqual(item.spokenName, entry.label + TextCatalog.string("dashboard_model_tile_desc_unreadable"))
+        XCTAssertTrue(SettingTile.controlLook(row, c.controls, units: UnitPreferences.unitsDefault,
+                                              variant: c.controlVariant("maximum_speed")).unreadable, "as the tile")
+        c.close()
+    }
+
     /// #941 F04: a Widgets Shortcuts square for an on/off control is lit only while its status is within the 7 s window,
     /// as the setting tile and Clean Home's circle: past it the square has no state, is drawn at 65% and says last seen.
     func testAShortcutsSquareFollowsTheStatusWindow() throws {
@@ -246,7 +270,19 @@ final class CleanHomeParityTests: XCTestCase {
         XCTAssertEqual(CleanHomeQuickLogic.item(entry.id, entry, connection: c, recording: false).spokenState,
                        ControlsText.lastKnownValue(words))
         XCTAssertFalse(CleanHomeQuickLogic.item(entry.id, entry, connection: c, recording: false).unreadable, "a labelled sentinel")
+        // #949 F01: the link closes; the last known value keeps its label from the model's rules, not the gone session.
         c.close()
+        XCTAssertNil(c.session)
+        let kept = try XCTUnwrap(CleanHomeQuickLogic.row(c, "charge_limit"))
+        XCTAssertEqual(kept.current, 0)
+        let item = CleanHomeQuickLogic.item(entry.id, entry, connection: c, recording: false)
+        XCTAssertFalse(item.unreadable, "still the label after the disconnect")
+        XCTAssertEqual(item.spokenState, ControlsText.lastKnownValue(words))
+        let look = SettingTile.controlLook(kept, c.controls, units: UnitPreferences.unitsDefault,
+                                           variant: c.controlVariant("charge_limit"))
+        XCTAssertEqual(look.value, words, "the tile keeps its label")
+        XCTAssertFalse(look.unreadable)
+        XCTAssertFalse(look.live)
     }
 
     /// #941 F02: a readback with no label at all (the OEM charge limit reading 87, between its 5% steps, which Controls
