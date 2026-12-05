@@ -12,8 +12,10 @@ final class ExperimentalArea: VoltArea {
             // Experimental controls on the simulated UT5 MAX (no scooter is involved): "lab-page", "lab-tried" after a
             // simulated try of Acceleration (Set back shows), "lab-sheet-slider" (Speed limit's Off or 8–32 km/h) and
             // "lab-sheet-choice" (Acceleration's radio rows); "lab-offline" with no connection.
-            if s == "lab-sheet-slider" { SearchLanding.shared.askInspect("speed_limit") }
-            if s == "lab-sheet-choice" { SearchLanding.shared.askInspect("acceleration") }
+            MainActor.assumeIsolated {
+                if s == "lab-sheet-slider" { SearchLanding.shared.askInspect("speed_limit") }
+                if s == "lab-sheet-choice" { SearchLanding.shared.askInspect("acceleration") }
+            }
             router.path = [.service, .experimental]
             guard s != "lab-offline" else { return }
             let c = model.startSimulation()

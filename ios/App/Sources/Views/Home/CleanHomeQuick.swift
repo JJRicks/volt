@@ -206,7 +206,7 @@ enum CleanHomeQuickLogic {
             let r = row(connection, feature.key)
             if let page = HubRoutes.forFeature(feature, lab: r?.kind == .experimental) {
                 // A Lab try opens with its sheet (HubNav.Args.inspect).
-                if page == HubPages.serviceExperimental { SearchLanding.shared.askInspect(feature.key) }
+                if page == HubPages.serviceExperimental { MainActor.assumeIsolated { SearchLanding.shared.askInspect(feature.key) } }
                 open(page); return
             }
             if feature.key == "lock" {
