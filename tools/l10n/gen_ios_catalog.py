@@ -46,10 +46,14 @@ import gen_catalog  # noqa: E402
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CATALOG = os.path.join("ios", "VoltKit", "Sources", "VoltKit", "Text", "Volt.xcstrings.json")
 # The home-screen widgets' gallery words, for the VoltLive extension (which has no VoltKit, so no catalog): the same
-# entries, every language the catalog has, as a String Catalog Xcode compiles into the extension's Widgets table.
+# entries, in the languages the app has switched on, as a String Catalog Xcode compiles into the extension's Widgets table.
 WIDGET_TABLE = os.path.join("ios", "App", "Live", "Extension", "Widgets.xcstrings")
 WIDGET_KEYS = ["dashboard_model_type_battery", "dashboard_model_type_charging", "dashboard_model_type_lockbar",
                "ios_widget_battery_description", "ios_widget_charging_description", "ios_widget_lock_description"]
+# The languages the app has switched on (TextCatalog.enabledLanguages): the widget table carries only these, so the
+# gallery speaks the app's languages, and switching one on fails here until every widget key has it.
+TEXT_CATALOG_SWIFT = os.path.join("ios", "VoltKit", "Sources", "VoltKit", "Text", "TextCatalog.swift")
+ENABLED = re.compile(r"static let enabledLanguages: \[String\] = \[([^\]]*)\]")
 IOS_SOURCE = os.path.join("ios", "Text", "strings_ios.xml")
 IOS_PREFIX = "ios_"
 PLACEHOLDER = re.compile(r"%(?:(\d+)\$)?([-#+ 0,(]*)(\d+)?(?:\.(\d+))?([a-zA-Z%])")
@@ -217,6 +221,31 @@ def render(catalog):
     return "\n".join(lines) + "\n"
 
 
+def enabled_languages(path=None):
+    """TextCatalog.enabledLanguages, read from its Swift source."""
+    with open(path or os.path.join(ROOT, TEXT_CATALOG_SWIFT), encoding="utf-8") as f:
+        found = ENABLED.search(f.read())
+    if not found:
+        raise Problem("%s: enabledLanguages not found" % TEXT_CATALOG_SWIFT)
+    return re.findall(r'"([^"]+)"', found.group(1))
+
+
+def widget_table(catalog, enabled):
+    """The extension's Widgets table: WIDGET_KEYS in the switched-on languages only. A switched-on language that lacks
+    one of them is refused, so the widget gallery never mixes a language with English."""
+    strings = collections.OrderedDict()
+    for key in WIDGET_KEYS:
+        entry = json.loads(json.dumps(catalog["strings"][key]))
+        localizations = entry.get("localizations", {})
+        missing = [tag for tag in enabled if tag not in localizations]
+        if missing:
+            raise Problem("%s has no %s: the widget gallery would show English there; translate it before switching the "
+                          "language on (TextCatalog.enabledLanguages)" % (key, ", ".join(missing)))
+        entry["localizations"] = collections.OrderedDict((tag, localizations[tag]) for tag in localizations if tag in enabled)
+        strings[key] = entry
+    return collections.OrderedDict([("sourceLanguage", "en"), ("strings", strings), ("version", "1.0")])
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -226,13 +255,11 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         catalog, languages, ios_entries = build()
+        widget_catalog = widget_table(catalog, enabled_languages())
     except (Problem, gen_catalog.CatalogError) as error:
         print("gen_ios_catalog: %s" % error, file=sys.stderr)
         return 1
     text = render(catalog)
-    widget_catalog = collections.OrderedDict([("sourceLanguage", "en"),
-                                              ("strings", collections.OrderedDict((k, catalog["strings"][k]) for k in WIDGET_KEYS)),
-                                              ("version", "1.0")])
     widget_text = render(widget_catalog)
     widget_out = os.path.join(ROOT, WIDGET_TABLE)
     keys = len(catalog["strings"])
