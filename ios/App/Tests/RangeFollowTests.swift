@@ -276,40 +276,61 @@ final class RangeFollowTests: XCTestCase {
     private func wallNow() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 
     /// Every end of an automatic write is logged as AUTOMATIC_RANGE_FOLLOW (BleController.logMutation logs the request's
-    /// origin): confirmed by readback, acknowledged and never applied (not confirmed), and rejected by the scooter.
+    /// origin): confirmed by readback, rejected by the scooter, acknowledged and never applied (the change timeout, which
+    /// ends the link), and cut by the link closing. The rider's own change of the same control logs as USER.
     func testTheCommandLogNamesRangeFollowing() throws {
-        // Confirmed.
         let since = wallNow()
+        func events(after count: Int) -> [CommandLog.Command] { Array(rangeEvents(since: since).dropFirst(count)) }
+        // Confirmed.
         let (c, s) = try simulate()
         XCTAssertEqual(writes(s), [3])
         let confirmed = rangeEvents(since: since)
         XCTAssertEqual(confirmed.map(\.origin), [.automaticRangeFollow], "\(confirmed)")
         XCTAssertEqual(confirmed.first?.outcome, .READBACK_SAME)
-        // Acknowledged, never applied: not confirmed at the change timeout.
-        s.scooter.appliesChanges = false
-        let before = rangeEvents(since: since).count
-        c.setSimulatedDriveMode(2)
-        run(12_000)
-        let unconfirmed = Array(rangeEvents(since: since).dropFirst(before))
-        XCTAssertEqual(unconfirmed.count, 1, "\(unconfirmed)")
-        XCTAssertEqual(unconfirmed.first?.origin, .automaticRangeFollow)
-        XCTAssertNotEqual(unconfirmed.first?.outcome, .READBACK_SAME)
-        // Rejected by the scooter: Walk wants the Eco estimate too, a new try (the scooter still holds Sport's).
-        XCTAssertTrue(s.driveModes.contains(11))
+        // Rejected by the scooter (Eco's estimate).
         s.scooter.refusesChanges = 3
-        let more = rangeEvents(since: since).count
-        c.setSimulatedDriveMode(11)
-        run(4_000)
-        let rejected = Array(rangeEvents(since: since).dropFirst(more))
+        var count = rangeEvents(since: since).count
+        c.setSimulatedDriveMode(2)
+        run(3_000)
+        let rejected = events(after: count)
         XCTAssertEqual(rejected.map(\.origin), [.automaticRangeFollow], "\(rejected)")
         XCTAssertEqual(rejected.first?.outcome, .REJECTED)
+        // Acknowledged, never applied: the change timeout ends the link (Session.changeTimedOut).
+        s.scooter.refusesChanges = nil
+        s.scooter.appliesChanges = false
+        XCTAssertTrue(s.driveModes.contains(11))
+        count = rangeEvents(since: since).count
+        c.setSimulatedDriveMode(11) // Walk wants the Eco estimate: a new try
+        run(12_000)
+        let timedOut = events(after: count)
+        XCTAssertFalse(timedOut.isEmpty)
+        XCTAssertEqual(timedOut.first?.origin, .automaticRangeFollow, "the timed-out end: \(timedOut)")
+        XCTAssertNotEqual(timedOut.first?.outcome, .READBACK_SAME)
+        XCTAssertEqual(timedOut.map(\.origin).filter { $0 != .automaticRangeFollow }, [], "every end since: \(timedOut)")
+        // The link came back as a fresh simulated scooter (SimulatedTransport.open): its scene, not the retired one.
+        let again = try XCTUnwrap(model.connection)
+        XCTAssertEqual(again.phase, .ready)
+        let fresh = try scene(again)
+        XCTAssertFalse(fresh === s, "a fresh scene after the timeout")
+        // Cut by the link closing: a write the scooter never answers, then the connection closes.
+        fresh.scooter.acknowledgesChanges = false
+        count = rangeEvents(since: since).count
+        again.setSimulatedDriveMode(2)
+        run(1_500)
+        XCTAssertNotNil(again.session?.pendingChange, "the write is out, unanswered")
+        again.close()
+        drainMain()
+        let cut = events(after: count)
+        XCTAssertEqual(cut.map(\.origin), [.automaticRangeFollow], "the link's end: \(cut)")
         // The rider's own change of the same control still logs as USER.
-        s.scooter.refusesChanges = nil; s.scooter.appliesChanges = true
         model.followRidingMode(false)
-        let mine = rangeEvents(since: since).count
-        guard case .sent = c.change(Self.feature, to: 4) else { return XCTFail("the rider's change goes out") }
+        _ = model.startSimulation()
+        run(4_000)
+        let mine = try XCTUnwrap(model.connection)
+        count = rangeEvents(since: since).count
+        guard case .sent = mine.change(Self.feature, to: 4) else { return XCTFail("the rider's change goes out") }
         run(3_000)
-        XCTAssertEqual(Array(rangeEvents(since: since).dropFirst(mine)).map(\.origin), [.user])
+        XCTAssertEqual(events(after: count).map(\.origin), [.user])
     }
 
     /// A running Experimental controls try (Session.testing, Android's ble.testing()) holds following: nothing is asked

@@ -794,10 +794,12 @@ public final class Session {
         if value == pending.frame.target { finishChange(.confirmed(feature: request.feature, value: pending.frame.target)) }
     }
 
-    private func finishChange(_ outcome: ChangeOutcome) {
+    /// `origin`: the ending change's own, given by the paths that clear the change before its end is reported (a timeout,
+    /// the link closing or failing); otherwise the change in hand's (#878 r2).
+    private func finishChange(_ outcome: ChangeOutcome, origin given: MutationGate.Origin? = nil) {
         if var pin = mutation?.desiredPin { for i in pin.indices { pin[i] = "0" } }
         // The ending change's own origin, while its end is reported (BleController.logMutation logs m.request.origin).
-        let origin = mutation?.frame.request.origin
+        let origin = given ?? mutation?.frame.request.origin
         mutation = nil
         event("Change finished: \(outcome)")
         finishingOrigin = origin
@@ -829,7 +831,7 @@ public final class Session {
         // Terminal first, then the outcome, so nothing started from the callback reaches the scooter.
         mutation = nil
         fail(.changeNotConfirmed)
-        finishChange(outcome)
+        finishChange(outcome, origin: pending.frame.request.origin)
     }
 
     /// BleController.observePower: the switched-off verdict logged once, and a switch-on only when it ends that (a push
@@ -1335,7 +1337,7 @@ public final class Session {
         if pending.frame.request.kind == .release {
             releaseEnd = .closed(sent: pending.sent, ack: pending.ack, elapsedMs: sinceSent(pending))
         }
-        finishChange(Session.ended(pending))
+        finishChange(Session.ended(pending), origin: pending.frame.request.origin)
     }
 
     /// A sent change's milliseconds since it went out (BleController.logMutation's elapsed), or -1 when it never did.
