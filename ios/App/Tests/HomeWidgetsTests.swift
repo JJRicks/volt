@@ -125,6 +125,8 @@ final class HomeWidgetsTests: XCTestCase {
         try Data([1]).write(to: photoURL) // the photo, whether or not this model has one
         XCTAssertTrue(FileManager.default.fileExists(atPath: snapshotURL.path))
         model.dropConnection()
+        // The owner key is in a saved backup first (no owner-key lockout), as Forget requires.
+        AppBackup.recordSaved(settings: settings, keys: model.keys, scooter.id)
         XCTAssertTrue(model.forget(scooter.id))
         widgets.refresh()
         XCTAssertFalse(FileManager.default.fileExists(atPath: snapshotURL.path))
@@ -157,7 +159,7 @@ final class HomeWidgetsTests: XCTestCase {
         XCTAssertEqual(HomeWidgets.due(base, readings, sinceMs: HomeWidgets.readingsGapMs - 1), .none, "a reading alone waits")
         XCTAssertEqual(HomeWidgets.due(base, readings, sinceMs: HomeWidgets.readingsGapMs), .readings)
         var locked = base
-        locked.lock = .init(state: .locked, words: L.locked)
+        locked.lock = base.lock.state == .locked ? .init(state: .unlocked, words: L.unlocked) : .init(state: .locked, words: L.locked)
         XCTAssertEqual(HomeWidgets.due(base, locked, sinceMs: 1), .state, "the lock goes at once")
         var down = base
         down.freshUntil = nil

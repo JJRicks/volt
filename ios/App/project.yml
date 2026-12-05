@@ -97,7 +97,28 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: $(VOLT_BUNDLE_ID).tests
         TARGETED_DEVICE_FAMILY: "1"
+  # The owner page's SpringBoard shots of the home-screen widgets (tools/widget-shots.sh); not part of Volt's tests.
+  VoltWidgetShots:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [WidgetShots]
+    dependencies:
+      - target: Volt
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: $(VOLT_BUNDLE_ID).widgetshots
+        TEST_TARGET_NAME: Volt
+        TARGETED_DEVICE_FAMILY: "1"
 schemes:
+  VoltWidgetShots:
+    build:
+      targets:
+        Volt: all
+        VoltWidgetShots: [test]
+    test:
+      config: Debug
+      targets: [VoltWidgetShots]
   Volt:
     build:
       targets:

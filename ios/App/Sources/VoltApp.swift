@@ -49,8 +49,13 @@ struct VoltApp: App {
         model = AppModel(storage: UserDefaultsScooterListStorage(), secrets: KeychainSecretBackend(), bluetooth: VoltApp.bluetooth)
         #endif
         AppBackupHost.register(model)
-        // The home-screen widgets follow the real app's model (none under test or in a render).
-        if NSClassFromString("XCTestCase") == nil, !VoltApp.rendering, let folder = VoltWidgetStore.container() {
+        // The home-screen widgets follow the real app's model (none under test or in a render). Renders of the widgets
+        // themselves write a fixture instead (DEBUG's -voltWidgetFixture).
+        var fixture = false
+        #if DEBUG
+        if let name = HomeWidgetFixtures.requested { HomeWidgetFixtures.run(name, model: model); fixture = true }
+        #endif
+        if !fixture, NSClassFromString("XCTestCase") == nil, !VoltApp.rendering, let folder = VoltWidgetStore.container() {
             let widgets = HomeWidgets(model: model, folder: folder)
             model.homeWidgets = widgets
             widgets.watch()
