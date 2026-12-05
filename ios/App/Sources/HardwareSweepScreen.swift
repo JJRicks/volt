@@ -119,7 +119,7 @@ final class HardwareSweepController: ObservableObject, HardwareSweepHost {
             }
         }
         let info = Bundle.main.infoDictionary
-        let build = "\(info?["CFBundleShortVersionString"] as? String ?? "?") (\(info?["CFBundleVersion"] as? String ?? "?")) DEBUG"
+        let build = "\(AppVersionName.name) (\(info?["CFBundleVersion"] as? String ?? "?")) DEBUG"
         guard let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
             trouble = TextCatalog.string("ios_sweep_no_documents")
             verdict = TextCatalog.string("ios_sweep_nothing_run")
