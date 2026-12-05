@@ -97,13 +97,14 @@ struct DataStorageView: View {
             if !first { Rectangle().fill(VoltPalette.outline).frame(height: 1) }
             // The span beside the name while both fit, else under it (MainActivity.SettingLine's rule), so no word breaks.
             ViewThatFits(in: .horizontal) {
+                // One-line words here: WholeWordText under fixedSize would measure one word per line.
                 HStack(alignment: .firstTextBaseline) {
-                    tierWords(name, rows).fixedSize()
+                    tierWords(name, rows, oneLine: true).fixedSize()
                     Spacer(minLength: 8)
                     Text(L.historyUpTo(span)).font(VoltType.rowValue.weight(.bold).font).foregroundStyle(VoltPalette.text).lineLimit(1).fixedSize()
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    tierWords(name, rows)
+                    tierWords(name, rows, oneLine: false)
                     WholeWordText(text: L.historyUpTo(span)).font(VoltType.rowValue.weight(.bold).font).foregroundStyle(VoltPalette.text)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -113,11 +114,15 @@ struct DataStorageView: View {
         }
     }
 
-    private func tierWords(_ name: String, _ rows: Int64?) -> some View {
+    private func tierWords(_ name: String, _ rows: Int64?, oneLine: Bool) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            WholeWordText(text: name).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.muted)
-            if let rows { WholeWordText(text: L.historySamplesSaved(rows)).font(VoltType.caption.font).foregroundStyle(VoltPalette.staleSmall) }
+            tierLine(name, oneLine).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.muted)
+            if let rows { tierLine(L.historySamplesSaved(rows), oneLine).font(VoltType.caption.font).foregroundStyle(VoltPalette.staleSmall) }
         }
+    }
+
+    @ViewBuilder private func tierLine(_ text: String, _ oneLine: Bool) -> some View {
+        if oneLine { Text(text).lineLimit(1) } else { WholeWordText(text: text) }
     }
 
     /// MoreScreen.dangerRow: the action's name in red.

@@ -1,7 +1,8 @@
 // The large-text audit's six rows (census a11y-large-text, group A): at AX3 and AX5 on 375 and 440 pt phones no word
 // is broken mid-way. Each row is drawn as its page draws it and read back with Vision (no language correction, so a
 // split word stays split): every long word of its text is found whole, and no line holds a piece of one. The Record
-// tile may instead show its icon alone (RideRecordTile.rung). With RENDER_DIR set the renders are written there.
+// tile may instead show its icon alone (RideRecordTile.rung). At default text the short names sit on one line. With
+// RENDER_DIR set the renders are written there.
 import SwiftUI
 import UIKit
 import Vision
@@ -46,7 +47,8 @@ final class WholeWordTests: XCTestCase {
         .environment(\.dynamicTypeSize, size)
         let host = UIHostingController(rootView: content)
         host.overrideUserInterfaceStyle = .light
-        let bounds = CGRect(x: 0, y: 0, width: width, height: page ? 2600 : 1400)
+        // A page at default text fits in 1000 pt; a shorter render keeps its text large enough for Vision to read.
+        let bounds = CGRect(x: 0, y: 0, width: width, height: page ? (size.isAccessibilitySize ? 2600 : 1000) : 1400)
         let window = UIWindow(frame: bounds)
         window.overrideUserInterfaceStyle = .light
         window.rootViewController = host
@@ -76,10 +78,39 @@ final class WholeWordTests: XCTestCase {
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false
         request.recognitionLanguages = ["en-US"]
+        // Default-size text on a 2600 pt page is far under Vision's default floor (1/32 of the image's height).
+        request.minimumTextHeight = 0.003
         try? VNImageRequestHandler(cgImage: cg).perform([request])
         return (request.results ?? []).flatMap { o -> [String] in
             let line = (o.topCandidates(1).first?.string ?? "").lowercased().replacingOccurrences(of: "ı", with: "i")
             return line.components(separatedBy: CharacterSet.letters.inverted).filter { !$0.isEmpty }
+        }
+    }
+
+    /// Each line Vision reads, lowercased, its letters' words joined by single spaces.
+    private func lines(_ image: UIImage) -> [String] {
+        guard let cg = image.cgImage else { return [] }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        request.recognitionLanguages = ["en-US"]
+        // Default-size text on a 2600 pt page is far under Vision's default floor (1/32 of the image's height).
+        request.minimumTextHeight = 0.003
+        try? VNImageRequestHandler(cgImage: cg).perform([request])
+        return (request.results ?? []).map { Self.plain($0.topCandidates(1).first?.string ?? "") }
+    }
+
+    private static func plain(_ text: String) -> String {
+        text.lowercased().replacingOccurrences(of: "ı", with: "i").components(separatedBy: CharacterSet.letters.inverted)
+            .filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    /// At default text each of these names sits on one line, as Android's SettingLine draws it (a layout that measured
+    /// its words one per line would split them over several).
+    private func assertOneLine(_ image: UIImage, _ texts: [String], _ what: String) {
+        let read = lines(image)
+        for text in texts {
+            XCTAssertTrue(read.contains { $0.contains(Self.plain(text)) }, "\(what): «\(text)» on one line, read \(read)")
         }
     }
 
@@ -98,7 +129,7 @@ final class WholeWordTests: XCTestCase {
     }
 
     /// Every word of 6 letters or more in `text`: found whole (Vision may misread one letter), and no word read is a
-    /// piece of one (3 letters or more, at its start or end, shorter than it by two or more).
+    /// piece of one (3 letters or more, at its start or end, shorter than it).
     private func assertWhole(_ image: UIImage, _ text: [String], whole: Bool = true, _ what: String) {
         let read = words(image)
         let all = Set(text.flatMap { $0.lowercased().components(separatedBy: CharacterSet.letters.inverted) })
@@ -114,7 +145,7 @@ final class WholeWordTests: XCTestCase {
         }
     }
 
-    private let sizes: [(String, DynamicTypeSize)] = [("ax3", .accessibility3), ("ax5", .accessibility5)]
+    private let sizes: [(String, DynamicTypeSize)] = [("default", .large), ("ax3", .accessibility3), ("ax5", .accessibility5)]
     private let widths: [CGFloat] = [375, 440]
 
     func testLightsHeadlightRow() {
@@ -122,6 +153,9 @@ final class WholeWordTests: XCTestCase {
             let image = render(HeadlightInfoRow(), width: width, size: size)
             save(image, "headlight-\(Int(width))-\(tag)")
             assertWhole(image, [TextCatalog.string("main_row_headlight"), TextCatalog.string("main_row_headlight_value")], "Headlight \(width) \(tag)")
+            if size == .large {
+                assertOneLine(image, [TextCatalog.string("main_row_headlight"), TextCatalog.string("main_row_headlight_value")], "Headlight \(width)")
+            }
         } }
     }
 
@@ -137,6 +171,21 @@ final class WholeWordTests: XCTestCase {
         } }
     }
 
+    /// The Record tile while recording (RidesScreen.recordRungs): "Recording", then the riding screen's "Rec.", before
+    /// the icon alone; never a piece of a word.
+    func testRecordTileRecording() {
+        for width in widths { for (tag, size) in sizes {
+            let half = (width - 2 * VoltMetrics.pageSide - 10) / 2
+            let tile = RecordTile(look: .recording, storage: true, ready: true, tap: {}).frame(width: half, alignment: .leading)
+            let image = render(tile.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, VoltMetrics.pageSide), width: width, size: size, page: true)
+            save(image, "record-tile-recording-\(Int(width))-\(tag)")
+            // "Rec." is a rung of its own, not a piece of "Recording".
+            assertWhole(image, [L.rideRecordingState, RidingShownFormat.recordingRungs()[1]], whole: false, "Record tile recording \(width) \(tag)")
+            let read = words(image)
+            XCTAssertTrue(read.contains("recording") || read.contains("rec"), "Record tile recording \(width) \(tag): a name, not the icon alone, read \(read)")
+        } }
+    }
+
     func testAboutRows() {
         for width in widths { for (tag, size) in sizes {
             let rows = VStack(spacing: 0) {
@@ -146,6 +195,7 @@ final class WholeWordTests: XCTestCase {
             let image = render(rows, width: width, size: size)
             save(image, "about-\(Int(width))-\(tag)")
             assertWhole(image, [L.aboutNotifications, L.aboutNotificationsSubIos, TextCatalog.string("more_about_activity")], "About \(width) \(tag)")
+            if size == .large { assertOneLine(image, [L.aboutNotifications, TextCatalog.string("more_about_activity")], "About \(width)") }
         } }
     }
 
@@ -156,6 +206,7 @@ final class WholeWordTests: XCTestCase {
             let image = render(row, width: width, size: size)
             save(image, "developer-\(Int(width))-\(tag)")
             assertWhole(image, [TextCatalog.string("more_dev_compat"), TextCatalog.string("more_dev_compat_sub")], "Developer \(width) \(tag)")
+            if size == .large { assertOneLine(image, [TextCatalog.string("more_dev_compat")], "Developer \(width)") }
         } }
     }
 
@@ -163,7 +214,13 @@ final class WholeWordTests: XCTestCase {
         for width in widths { for (tag, size) in sizes {
             let image = render(DataStorageView(), width: width, size: size, page: true)
             save(image, "data-history-\(Int(width))-\(tag)")
-            assertWhole(image, [L.historyMinutes, TextCatalog.string("more_history_daily")], "Data & history \(width) \(tag)")
+            // "Detailed samples": Saira's "samples" is wider than "Detailed", though shorter in letters.
+            // "Live Stats detail" above them writes "detail" as a word of its own.
+            assertWhole(image, [L.historyDetailed, L.historyMinutes, L.historyDaily, L.statsDetail], "Data & history \(width) \(tag)")
+            if size == .large {
+                assertOneLine(image, [L.historyDetailed, L.historyMinutes, L.historyDaily, L.historyUpTo(L.history7Days),
+                                      L.historyUpTo(L.history30Days), L.historyUpTo(L.history2Years)], "Data & history \(width)")
+            }
         } }
     }
 

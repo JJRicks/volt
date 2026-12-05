@@ -152,14 +152,17 @@ struct RecordTile: View {
         let ink: Color = dim ? RidingColors.dim : look == .simulating ? VoltPalette.muted : VoltPalette.text
         Button(action: { if look.taps(storage: storage, ready: ready) { tap() } }) {
             RideTile(glyph: "record", glyphColor: dim || look == .simulating ? ink : VoltPalette.accent, fill: VoltPalette.surface) {
-                // RideRecordTile.rung: a rung on one line, else a rung wrapped only between words, else the icon alone
-                // (the tile still says its full name to VoiceOver); a word is never broken or shrunk.
+                // RideRecordTile.rung: a rung on one line, else a rung wrapped only between words (Simulating wraps its
+                // full name before the shorter rung, RidesScreen.recordWraps), else the icon alone (the tile still says
+                // its full name to VoiceOver); a word is never broken or shrunk.
                 ViewThatFits(in: .horizontal) {
-                    ForEach(names, id: \.self) { name in
-                        Text(name).font(VoltType.rideTileName.font).foregroundStyle(ink).lineLimit(1).fixedSize()
+                    if look != .simulating {
+                        ForEach(names, id: \.self) { name in
+                            Text(name).font(VoltType.rideTileName.font).foregroundStyle(ink).lineLimit(1).fixedSize()
+                        }
                     }
                     ForEach(Array(names.enumerated()), id: \.offset) { _, name in
-                        WordWrapText(text: name).font(VoltType.rideTileName.font).foregroundStyle(ink)
+                        WholeWordWrap(text: name).font(VoltType.rideTileName.font).foregroundStyle(ink)
                     }
                     Color.clear.frame(width: 0, height: 0)
                 }
@@ -176,7 +179,8 @@ struct RecordTile: View {
     private var names: [String] {
         switch look {
         case .start: return [L.recordRide, L.recordRideShort]
-        case .recording: return [L.rideRecordingState]
+        // The riding screen's abbreviation ("Rec.", "REC"), not its reading name (RidingScreen.recordingRungs()[1]).
+        case .recording: return [L.rideRecordingState, RidingShownFormat.recordingRungs()[1]]
         case .simulating: return [L.rideSimulatingExit, L.simulating]
         }
     }
