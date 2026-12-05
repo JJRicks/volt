@@ -67,18 +67,24 @@ final class RangeSourceAppTests: XCTestCase {
         XCTAssertEqual(c.phase, .ready)
         transport?.home(batteryPercent: 50, rangeKm: 40)
         clock.advance(500)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        // Generous (a busy runner is slow); it returns as soon as the report is in.
+        let reported = Date().addingTimeInterval(30)
+        repeat {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        } while (scooterRangeKm(c) == nil || batteryPercent(c) == nil) && Date() < reported
         c.refresh()
         return c
     }
 
-    /// The range estimate's replay answered and its refresh run.
-    private func settle(_ c: ScooterConnection) {
-        for _ in 0..<5 {
+    /// Runs the range estimate's replay, the main thread and the readings' refresh until `done` holds (checked after a
+    /// refresh): generously, as a busy runner replays slowly, returning as soon as it holds.
+    private func settle(_ c: ScooterConnection, until done: () -> Bool) {
+        let end = Date().addingTimeInterval(30)
+        repeat {
             model.rides.rangeQueue.sync {}
-            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
             c.refresh()
-        }
+        } while !done() && Date() < end
     }
 
     private func scooterRangeKm(_ c: ScooterConnection) -> Double? { c.session?.telemetry.number("remaining_range_km") }
@@ -94,7 +100,7 @@ final class RangeSourceAppTests: XCTestCase {
         // Volt's estimate: the learned 20 km per full battery at this battery reading, as live as the battery reading.
         model.useLearnedRange(true)
         XCTAssertEqual(settings.string(forKey: "range_source_" + scooter.id.uuidString), "learned", "Android's key and value")
-        settle(c)
+        settle(c) { c.rangeLearned }
         let percent = try XCTUnwrap(batteryPercent(c))
         let learned = try XCTUnwrap(c.readings.range.raw)
         XCTAssertNotEqual(learned, own)
@@ -116,11 +122,15 @@ final class RangeSourceAppTests: XCTestCase {
         let c = try connect()
         let own = try XCTUnwrap(scooterRangeKm(c))
         model.useLearnedRange(true)
-        settle(c)
+        // The replay Home's refresh asked for: a request now joins it (or is answered from what it kept).
+        var replayed = false
+        model.rides.learnedRange(profile: scooter.id.uuidString) { _, _ in replayed = true }
+        settle(c) { replayed }
+        XCTAssertTrue(replayed, "the replay answered")
         XCTAssertEqual(c.readings.range.raw, own, "no learned figure yet: the scooter's")
         var answer: LearnedRangeEstimate.Result?
         model.requestLearnedRange { answer = $0 }
-        settle(c)
+        settle(c) { answer != nil }
         XCTAssertEqual(answer?.status, .INSUFFICIENT)
     }
 
