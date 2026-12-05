@@ -143,11 +143,15 @@ final class RenderSimulatedTransport: ConnectionTransport {
     weak var events: TransportEvents?
     private let scheduler: SessionScheduler
     var peripheral: UUID
+    /// The address it advertises (Find it nearby's pick is judged by it), nil for none.
+    var address: HardwareAddress?
     private var scooter: SimulatedScooter?
-    init(scheduler: SessionScheduler, peripheral: UUID) { self.scheduler = scheduler; self.peripheral = peripheral }
+    init(scheduler: SessionScheduler, peripheral: UUID, address: HardwareAddress? = nil) {
+        self.scheduler = scheduler; self.peripheral = peripheral; self.address = address
+    }
     var link: ScooterLink { scooter! }
     var isSimulated: Bool { false }
-    var candidate: ScooterCandidate? { ScooterCandidate(peripheralID: peripheral) }
+    var candidate: ScooterCandidate? { ScooterCandidate(peripheralID: peripheral, hardwareAddress: address) }
     var advertisedPid: String? { "25382" }
     func open() {
         scooter = SimulatedScooter(owner: RenderSetup.demoKey.replacingOccurrences(of: " ", with: ""), style: .aes,

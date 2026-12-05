@@ -170,8 +170,10 @@ final class HomeArea: VoltArea {
             model.bluetooth.showDemoSightings()
             // Connect answers from the render's simulated scooter on the first demo sighting (the one -voltFindConfirm YES
             // picks), as the other connect scenes do: never a real Bluetooth search (#923 r2 F01).
-            let picked = model.bluetooth.sightings.first?.id ?? UUID()
-            model.makeTransport = { _, scheduler in RenderSimulatedTransport(scheduler: scheduler, peripheral: picked) }
+            let picked = model.bluetooth.sightings.first
+            model.makeTransport = { _, scheduler in
+                RenderSimulatedTransport(scheduler: scheduler, peripheral: picked?.id ?? UUID(), address: picked?.address)
+            }
         }
         r.scene(["home-connecting"], savedScooters: true) { _, model, _ in
             // Bluetooth in the Simulator never finds the scooter: the connection stays in its first, busy phase.
