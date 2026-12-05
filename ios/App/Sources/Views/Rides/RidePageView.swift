@@ -130,19 +130,26 @@ private struct RidePageBody: View {
     private func tapRecord() { RidePageContent.recordTapped(model) }
 }
 
-/// A Record tile's name on the narrow label ladder: each rung on one line, longest first; then the last wrapped between
-/// words, never inside one; then the glyph alone (the tile's spoken label keeps the words) (#885 r1 F04: German's
-/// "Telefonsensoren" is wider than the tile at 140% on a 344 pt phone).
+/// A Record tile's name on the narrow label ladder (RideRecordTile.rung): each rung on one line, longest first; then the
+/// first rung whose every word fits, wrapped between words, never inside one (its widest word measured in the font,
+/// WholeWordWrap); then the glyph alone (the tile's spoken label keeps the words) (#885 r1 F04: German's
+/// "Telefonsensoren" is wider than the tile at 140% on a 344 pt phone). wrapsFirst (RidesScreen.recordWraps): the
+/// one-line stage is skipped, so "Simulating · Exit" wraps before the dot rather than shortening to "Simulating".
 struct RideTileNames: View {
     let names: [String]
     let ink: Color
+    var wrapsFirst = false
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            ForEach(names, id: \.self) { name in
-                Text(name).font(VoltType.rideTileName.font).foregroundStyle(ink).lineLimit(1)
+            if !wrapsFirst {
+                ForEach(names, id: \.self) { name in
+                    Text(name).font(VoltType.rideTileName.font).foregroundStyle(ink).lineLimit(1)
+                }
             }
-            WordWrapText(text: names.last ?? "").font(VoltType.rideTileName.font).foregroundStyle(ink)
+            ForEach(Array(names.enumerated()), id: \.offset) { _, name in
+                WholeWordWrap(text: name).font(VoltType.rideTileName.font).foregroundStyle(ink)
+            }
             Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
         }
     }
@@ -184,7 +191,8 @@ struct RecordTile: View {
         let ink: Color = dim ? RidingColors.dim : look == .simulating ? VoltPalette.muted : VoltPalette.text
         Button(action: { if look.taps(storage: storage, ready: ready) { tap() } }) {
             RideTile(glyph: "record", glyphColor: dim || look == .simulating ? ink : VoltPalette.accent, fill: VoltPalette.surface) {
-                RideTileNames(names: names, ink: ink)
+                // RidesScreen.recordWraps: every look but Record ride and Recording wraps its full name first.
+                RideTileNames(names: names, ink: ink, wrapsFirst: look != .start && look != .recording)
             }
         }
         .buttonStyle(.plain)
@@ -198,7 +206,8 @@ struct RecordTile: View {
     private var names: [String] {
         switch look {
         case .start: return [L.recordRide, L.recordRideShort]
-        case .recording: return [L.rideRecordingState]
+        // The riding screen's abbreviation ("Rec.", "REC"), not its reading name (RidingScreen.recordingRungs()[1]).
+        case .recording: return [L.rideRecordingState, RidingShownFormat.recordingRungs()[1]]
         case .simulating: return [L.rideSimulatingExit, L.simulating]
         case .saving: return [L.ridesSavingSensors]
         }

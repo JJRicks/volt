@@ -279,11 +279,12 @@ struct SettingsLinkRow: View {
             HStack(spacing: VoltMetrics.rowIconGap) {
                 if let icon { MoreRowIcon(key: icon) }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
+                    // Never a word broken mid-way (Developer's "Compatibility checker" at the largest sizes).
+                    WholeWordText(text: title)
                         .font(VoltType.body.font)
                         .foregroundStyle(VoltPalette.text)
                     if let subtitle {
-                        Text(subtitle)
+                        WholeWordText(text: subtitle)
                             .font(VoltType.caption.font)
                             .foregroundStyle(VoltPalette.muted)
                     }
