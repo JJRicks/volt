@@ -326,15 +326,15 @@ final class ChargePictureTests: XCTestCase {
         XCTAssertEqual(small.percentSize, CGFloat(fit.text))
     }
 
-    /// No picture: the photo 196 pt tall with 20 under it and the glow on the bar's line (0.42 of the width, 34 tall); no
-    /// photo either: the bar's own least height.
+    /// No picture: the stage 236 pt (Android's least height), the photo 196 pt tall with 20 under it and the glow on the
+    /// bar's line (0.42 of the width, 34 tall); no photo either: the bar's own least height.
     func testWidgetsPhotoStage() throws {
         let s = WidgetsStage.photo(width: 361, photo: true)
         XCTAssertEqual(s.photoHeight, 196)
-        XCTAssertEqual(s.height, 216)
+        XCTAssertEqual(s.height, 236)
         let glow = try XCTUnwrap(s.glow)
         XCTAssertEqual(glow.centre.x, 180.5, accuracy: 0.01)
-        XCTAssertEqual(glow.centre.y, 216 - 18)
+        XCTAssertEqual(glow.centre.y, 236 - 18)
         XCTAssertEqual(glow.rx, 361 * 0.42, accuracy: 0.01)
         XCTAssertEqual(glow.ry, 34)
         let none = WidgetsStage.photo(width: 361, photo: false)
@@ -342,4 +342,41 @@ final class ChargePictureTests: XCTestCase {
         XCTAssertNil(none.glow)
         XCTAssertEqual(none.photoHeight, 0)
     }
+
+    /// #848 r1: the takeover's clip changing (its opening ending, editing starting or stopping) keeps the hero's identity:
+    /// its state lives on (nothing made again), and at rest the clip reaches past the frame while moving it is the frame.
+    @MainActor
+    func testTheTakeoverClipKeepsTheHeroAcrossItsChanges() {
+        let flag = ClipFlag()
+        ClipProbe.made = 0
+        let host = UIHostingController(rootView: ClipHolder(flag: flag))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 400))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertEqual(ClipProbe.made, 1)
+        for on in [false, true, false, true] {
+            flag.on = on
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        }
+        XCTAssertEqual(ClipProbe.made, 1, "the hero was never made again")
+        let rect = CGRect(x: 0, y: 0, width: 100, height: 50)
+        XCTAssertEqual(TakeoverClip.Bounds(bounded: true).path(in: rect).boundingRect, rect)
+        XCTAssertTrue(TakeoverClip.Bounds(bounded: false).path(in: rect).boundingRect.contains(CGRect(x: -5_000, y: -5_000, width: 10_000, height: 10_000)))
+    }
+}
+
+private final class ClipFlag: ObservableObject { @Published var on = true }
+private final class ClipProbe: ObservableObject {
+    @MainActor static var made = 0
+    @MainActor init() { ClipProbe.made += 1 }
+}
+private struct ClipProbeView: View {
+    @StateObject private var probe = ClipProbe()
+    var body: some View { Color.red.frame(height: 100) }
+}
+private struct ClipHolder: View {
+    @ObservedObject var flag: ClipFlag
+    var body: some View { ClipProbeView().modifier(TakeoverClip(on: flag.on)) }
 }

@@ -43,6 +43,7 @@ extension L {
 
     // MARK: messages (Android's toasts)
     static var rideExitSimulation: String { TextCatalog.string("rides_toast_exit_simulation") }
+    static var rideFinishing: String { TextCatalog.string("service_ride_finishing") }
     static var rideStorageUnavailableToast: String { TextCatalog.string("rides_toast_storage_unavailable") }
     static var rideConnectFirst: String { TextCatalog.string("rides_toast_connect_first") }
     static var rideCouldNotStop: String { TextCatalog.string("rides_toast_could_not_stop") }

@@ -99,4 +99,29 @@ final class ChargeInviteTests: XCTestCase {
         ChargeRecordRootSheet.refused(model)("Connect your scooter")
         XCTAssertEqual(model.rides.message?.text, "Connect your scooter")
     }
+
+    /// #853 r1: Home's estimate tip opens the same question over the whole app (the router's), so a notice's route
+    /// closes it too; Charge history follows the tip as before.
+    func testHomesTipOpensTheQuestionOverTheWholeApp() {
+        let router = Router()
+        var hidden: [ChargeEstimateTip.Tip] = []
+        EstimateTipAfter.record.follow(router: router) { hidden.append($0) }
+        XCTAssertTrue(router.chargeRecordAsking)
+        XCTAssertEqual(router.path, [])
+        router.chargeRecordAsking = false
+        EstimateTipAfter.history.follow(router: router) { hidden.append($0) }
+        XCTAssertEqual(router.path, [.batteryHistory])
+        XCTAssertFalse(router.chargeRecordAsking)
+        XCTAssertTrue(hidden.isEmpty)
+    }
+
+    /// #853 r1: Start with another scooter (or none) than when the question opened says so, as MoreScreen's
+    /// moreDevScooterChanged toast does, and starts nothing.
+    func testTheQuestionSaysTheScooterChanged() {
+        XCTAssertFalse(RecordChargeSheet.scooterChanged(opened: "a", active: "a"))
+        XCTAssertTrue(RecordChargeSheet.scooterChanged(opened: "a", active: "b"))
+        XCTAssertTrue(RecordChargeSheet.scooterChanged(opened: "a", active: nil))
+        XCTAssertTrue(RecordChargeSheet.scooterChanged(opened: nil, active: "a"))
+        XCTAssertEqual(L.scooterChangedReopen, TextCatalog.string("more_dev_scooter_changed"))
+    }
 }

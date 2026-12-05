@@ -186,6 +186,21 @@ final class FindNearbyHomeTests: XCTestCase {
         XCTAssertTrue(ScooterConnection.trying(model.connection!.phase), "still trying")
     }
 
+    /// BleController.answeringAt: once the link is up at the saved address (didConnect), the card goes, while its
+    /// services are still being discovered and before the owner check (#834 r1).
+    func testALinkThatCameUpWithDiscoveryPendingTakesTheCardAway() {
+        model.homeShown(true)
+        model.connect(scooter.id)
+        settle(37_500)
+        XCTAssertTrue(model.findTimeouts.stuckOnHome(id))
+        XCTAssertTrue(model.homeFindOffered())
+        transport.linkNow()
+        XCTAssertEqual(model.connection?.phase, .connecting, "linked, discovery pending: not checking the owner yet")
+        XCTAssertFalse(model.homeFindOffered(), "a link at the saved address is answering")
+        transport.drop()
+        XCTAssertFalse(model.connection?.linkIsUp ?? true, "the link ended")
+    }
+
     /// Android's retry delay after each failed attempt: 1 s, doubling to 60 s.
     func testTheRetryDelayDoublesToAMinute() {
         XCTAssertEqual((0...7).map(ScooterConnection.retryDelayMs), [1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000])
