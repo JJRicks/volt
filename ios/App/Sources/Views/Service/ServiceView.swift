@@ -1,7 +1,7 @@
 // Service (Android's HubPages.SERVICE, HubSubjects.service): its rows, off Home: Maintenance reminders, with its value
-// ("Off", "2 due", "3 reminders") and the due dot, then Compatibility test and Issue reports. Android's other rows
-// (Diagnostics & connection activity, which opens Data's Diagnostics tab; Experimental controls) open pages the iPhone
-// doesn't have yet, so they are left out (work/ios-port/service-STATE.md lists them).
+// ("Off", "2 due", "3 reminders") and the due dot, Diagnostics & connection activity (a link to Data's Diagnostics
+// section), then Compatibility test and Issue reports. Android's last row, Experimental controls, opens a page the iPhone
+// doesn't have yet, so it is left out (work/ios-port/service-STATE.md lists it).
 
 import SwiftUI
 import VoltKit
@@ -30,6 +30,7 @@ private struct ServiceList: View {
             SettingsGroup {
                 ServiceRow(title: L.maintenanceTitle, symbol: "gearshape", value: value, dot: summary?.dot == true,
                            route: .maintenance)
+                ServiceDiagnosticsRow()
                 ServiceRow(title: L.compatTitle, symbol: "checkmark", value: "", dot: false, route: .compatibility)
                 ServiceRow(title: L.serviceReports, symbol: "square.and.arrow.up", value: "", dot: false, route: .reports)
             }
@@ -57,6 +58,44 @@ struct ServiceRow: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier("service-row-" + (route.page.split(separator: ".").last.map(String.init) ?? route.page))
     }
+}
+
+/// HubSubjects' DIAGNOSTICS row: a link, not a page. Data is the one home of diagnostics and connection activity, so it
+/// opens Data on its Diagnostics section (MainActivity.openDiagnostics).
+struct ServiceDiagnosticsRow: View {
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var router: Router
+
+    var body: some View {
+        Button { ServiceDiagnosticsRow.open(model.settings, router) } label: {
+            ServiceLinkLabel(symbol: "chart.xyaxis.line", title: L.serviceDiagnostics, value: "", dot: false)
+                .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
+                .padding(.vertical, VoltMetrics.rowPaddingVertical)
+                .frame(minHeight: VoltMetrics.rowMinHeight)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("service-row-diagnostics")
+    }
+
+    /// MainActivity.openDiagnostics: a deliberate shortcut wins over Data's expired return, so the away clock is judged
+    /// and cleared first (expireStatsSection(true), markStatsActive) and Diagnostics stored after it; then Data opens
+    /// above Service (HubNav.open: a Data already in the stack closes the pages above it instead).
+    static func open(_ settings: UserDefaults, _ router: Router) {
+        DataChoices.expireSection(settings, retainActive: true)
+        DataChoices.markActive(settings)
+        _ = Prefs(UserDefaultsPrefStorage(settings)).set(PrefsRegistry.App.statsSection, StatsKeys.diagnostics)
+        if let at = router.path.firstIndex(of: .moreReadings) {
+            router.path.removeSubrange((at + 1)...)
+        } else {
+            router.path.append(.moreReadings)
+        }
+    }
+}
+
+extension L {
+    /// HubText.diagnosticsRow.
+    static var serviceDiagnostics: String { TextCatalog.string("hub_page_service_diagnostics") }
 }
 
 /// A link's icon, words, dot and chevron. At the accessibility sizes the icon, dot and chevron go on a line of their
