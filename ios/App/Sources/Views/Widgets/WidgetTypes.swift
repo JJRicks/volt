@@ -40,7 +40,7 @@ struct OverviewWidget: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(readings.label(key) + ", " + value.spoken)
-                        .widgetTooltip(readings.tooltip(key))
+                        .widgetTooltip(readings.tooltip(key), short: readings.rungs(key).last)
                     }
                 }
                 .padding(.top, 12)
@@ -104,7 +104,7 @@ struct ReadingTilesWidget: View {
                 .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(VoltPalette.surface))
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(readings.label(key) + ", " + value.spoken)
-                .widgetTooltip(readings.tooltip(key))
+                .widgetTooltip(readings.tooltip(key), short: readings.rungs(key).last)
             }
         }
     }
@@ -425,6 +425,8 @@ struct MetricWidget: View {
     let value: WidgetReadings.Value
     let label: String
     var rungs: [String] = []
+    /// WidgetReadings.spoken: the card's sentence.
+    let spoken: String
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             WidgetValueText(value: value, size: 34, minimum: 14)
@@ -432,7 +434,7 @@ struct MetricWidget: View {
         }
         .frame(maxHeight: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(label + ", " + value.spoken)
+        .accessibilityLabel(spoken)
     }
 }
 
@@ -449,6 +451,8 @@ struct GaugeWidget: View {
     let value: WidgetReadings.Value
     let label: String
     var rungs: [String] = []
+    /// WidgetReadings.spoken: the card's sentence.
+    let spoken: String
 
     var body: some View {
         let fraction = GaugeWidget.fraction(value.has ? value.metric : nil, minimum: widget.minimum, maximum: widget.maximum)
@@ -466,7 +470,7 @@ struct GaugeWidget: View {
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(label + ", " + value.spoken)
+        .accessibilityLabel(spoken)
     }
 }
 
@@ -508,7 +512,7 @@ struct TripWidget: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(readings.label(key) + ", " + value.spoken)
                 // IconReadingStrip's caption keeps the full name as its tooltip (#839 r1).
-                .widgetTooltip(readings.tooltip(key))
+                .widgetTooltip(readings.tooltip(key), short: readings.rungs(key).last)
             }
         }
     }
@@ -520,6 +524,11 @@ struct ScooterWidget: View {
     let readings: WidgetReadings
     let keys: [String]
     let descriptor: DeviceDescriptor?
+    /// The picture as said (DashboardScreen's scooter card): the model's photo, or without one the scooter glyph.
+    static func pictureSpoken(photo: Bool) -> String {
+        TextCatalog.string(photo ? "ui_photo_scooter" : "dashboard_scooter")
+    }
+
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
             Group {
@@ -530,7 +539,8 @@ struct ScooterWidget: View {
                 }
             }
             .frame(width: 88, height: 100)
-            .accessibilityHidden(true)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(ScooterWidget.pictureSpoken(photo: ParkedPhoto.image(for: descriptor) != nil))
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(keys, id: \.self) { key in
                     let value = readings.value(key)
@@ -540,7 +550,7 @@ struct ScooterWidget: View {
                     }
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(readings.label(key) + ", " + value.spoken)
-                    .widgetTooltip(readings.tooltip(key))
+                    .widgetTooltip(readings.tooltip(key), short: readings.rungs(key).last)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -580,15 +590,19 @@ struct BatteryWidget: View {
         keys.filter { $0 != "remaining_range_km" }.map { key in
             let value = readings.value(key), label = readings.label(key)
             return BatteryReadingStrip.Cell(id: key, icon: WidgetReadings.glyph(key), value: value.text, live: value.live,
-                                            spoken: value.has ? label + ", " + value.spoken : TextCatalog.string("dashboard_not_reported_named", label),
-                                            tint: key == "power_w" ? BatteryWidget.powerTint(live: value.live, watts: value.metric) : nil)
+                                            spoken: value.has ? label + ", " + value.spoken
+                                                : TextCatalog.string("dashboard_not_reported_named", readings.tooltip(key)),
+                                            tint: key == "power_w" ? BatteryWidget.powerTint(live: value.live, watts: value.metric,
+                                                                                               signed: readings.connection.readings.currentSigned) : nil)
         }
     }
 
-    /// The card's live Power by direction (DashboardScreen: green while it charges the battery, red while it draws).
+    /// The card's live Power by direction (DashboardScreen: green while it charges the battery, red while it draws),
+    /// only when the scooter's current carries its direction (`signed`): an unsigned one (a GT3 Max's sign state 254)
+    /// says nothing about it (#850 r1).
     enum Tint { case ok, danger }
-    static func powerTint(live: Bool, watts: Double?) -> Tint? {
-        guard live, let watts else { return nil }
+    static func powerTint(live: Bool, watts: Double?, signed: Bool) -> Tint? {
+        guard live, signed, let watts else { return nil }
         return watts < 0 ? .ok : watts > 0 ? .danger : nil
     }
 

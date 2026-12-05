@@ -137,4 +137,77 @@ final class CommandEvidenceTests: XCTestCase {
         log.add("Scooter switched on: live data again", wallMs: 0)
         XCTAssertEqual(log.lines.count, 1, "PIN lines are never kept")
     }
+
+    /// #851 round 1: a light zone's names follow the language when shown (Android's feature.label() is a Msg), not the
+    /// language the catalogue was first made in.
+    func testLightZoneNamesFollowTheLanguageWhenShown() {
+        let keys = ["line_light", "line_pattern", "line_color", "line_boost_color", "star_pattern", "headlight"]
+        let results = keys.map { (key: $0, token: CommandEvidence.confirmed) }
+        _ = CommandEvidence.lines(results) // the English catalogue made first
+        TextCatalog.withLanguage("de") {
+            let lights = ControlsText.featureLabels["line_lights"]!
+            XCTAssertEqual(lights, "Lichtleiste")
+            let names = [lights, ControlsText.lightPattern(lights), ControlsText.lightColor(lights), ControlsText.lightBoostColor(lights),
+                         ControlsText.lightPattern(ControlsText.featureLabels["star_lights"]!), ControlsText.featureLabels["headlight"]!]
+            XCTAssertEqual(CommandEvidence.lines(results),
+                           names.map { TextCatalog.string("more_lab_evidence_line", $0, ControlsText.resultConfirmed) })
+        }
+        // Every key the catalogue knows has a name; an unknown key none.
+        for f in ScooterCommands.catalog() + ScooterCommands.oemOnly() { XCTAssertNotNil(CommandEvidence.name(f.key), f.key) }
+        XCTAssertNil(CommandEvidence.name("no_such_control"))
+    }
+
+    /// BleController.loadResults: the same scooter's results stay across connects; another scooter, or simulation
+    /// starting or stopping, starts clean. The events are never cleared.
+    func testTheRecordKeepsResultsPerScooterAndEveryEvent() {
+        let record = ConnectionActivityRecord()
+        record.loadResults("A")
+        record.result("lock", CommandEvidence.confirmed)
+        record.event("Connected", wallMs: 0)
+        record.loadResults("A")
+        XCTAssertEqual(record.results.map(\.key), ["lock"], "a fresh connect to the same scooter keeps them")
+        record.loadResults("B")
+        XCTAssertTrue(record.results.isEmpty, "another scooter starts clean")
+        XCTAssertEqual(record.resultsProfile, "B")
+        record.result("cruise_control", CommandEvidence.notConfirmed)
+        record.clearResults()
+        XCTAssertTrue(record.results.isEmpty)
+        XCTAssertEqual(record.resultsProfile, "B", "simulation clears the results, not whose they are")
+        record.loadResults(nil)
+        XCTAssertNil(record.resultsProfile)
+        // A notice's line is the catalogue's English, whatever the language (#862 round 1: "Simulation on").
+        TextCatalog.withLanguage("de") {
+            XCTAssertNotEqual(TextCatalog.string("ble_simulation_on"), "Simulation on")
+            record.notice("ble_simulation_on", wallMs: 0)
+        }
+        XCTAssertTrue(record.events.lines.last?.hasSuffix("  Simulation on") == true)
+        XCTAssertEqual(record.events.lines.count, 2)
+        XCTAssertEqual(record.events.lines.count, 2, "the events stay through all of it")
+        // A panel writes to the record it is given.
+        let panel = ControlPanel()
+        panel.activity = record
+        panel.recordResult("lock", CommandEvidence.cancelled)
+        XCTAssertEqual(record.results.map(\.token), [CommandEvidence.cancelled])
+    }
+
+    /// BleController.pushed(): a push that ends a logged switched-off state logs the switch-on with that push, not the
+    /// next report (observePower after power.frame has it).
+    func testAPushThatEndsSwitchedOffLogsTheSwitchOnAtOnce() {
+        let clock = ManualScheduler()
+        let scooter = SimulatedScooter(owner: SimulationScene.ownerKey, style: .aes, serial: "N2543000US1234567", scheduler: clock)
+        scooter.replies[.battery] = nil; scooter.replies[.batteryExtra] = nil // not charging
+        let session = Session(owner: OwnerIdentity(hex: SimulationScene.ownerKey)!, advertisedPid: "25431", link: scooter, scheduler: clock)
+        let forward = Forward(ControlPanel())
+        session.delegate = forward
+        scooter.session = session
+        session.linkReady()
+        clock.advance(3_000)
+        for _ in 0..<3 { scooter.push(0x91, [0, 0, 0, 0]); clock.advance(1_000) }
+        clock.advance(12_000)
+        XCTAssertEqual(forward.events.last, "Scooter seems switched off: it answers, but no live data for 10 s")
+        scooter.push(0x91, [0, 0, 0, 0])
+        clock.advance(scooter.replyDelayMs + 5) // the push arrives (its reply delay); no status poll runs in between
+        XCTAssertEqual(forward.events.last, "Scooter switched on: live data again", "\(forward.events.suffix(3))")
+        XCTAssertEqual(forward.events.filter { $0.hasPrefix("Scooter seems switched off") }.count, 1, "no second off line")
+    }
 }

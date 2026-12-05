@@ -221,10 +221,9 @@ public final class ControlPanel {
     /// The wall clock (tests set it).
     public var wallNow: () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
     private var looks: [String: PendingControl] = [:]
-    /// BleController.commandResults (CommandEvidence): each control's latest token, in the order each control first had
-    /// one. A reconnect keeps them; another scooter's connection has its own panel (loadResults: another scooter starts clean).
-    private var evidenceKeys: [String] = []
-    private var evidence: [String: String] = [:]
+    /// BleController.commandResults and events (CommandEvidence): the app's one record (AppModel gives each connection's
+    /// panel the same one), so a fresh connect keeps them; a panel on its own (tests) has its own.
+    public var activity = ConnectionActivityRecord()
 
     public init() {}
 
@@ -237,7 +236,49 @@ public final class ControlPanel {
     /// The connection's current session (a new one after each reconnect). A note from an earlier session stays while
     /// the link is down (so "not confirmed" can be read), and the new session's statuses drop it by the same rule
     /// (shownResult), never sooner; the last lock state stays, shown as last known.
-    public func attach(_ session: Session?) { self.session = session }
+    public func attach(_ session: Session?) {
+        // The simulator's Set back values belong to one connection (BleController clears them with the model).
+        if session !== self.session { experimentBaselines = [:] }
+        self.session = session
+    }
+
+    /// A control's Experimental controls decision (Session.tryDecision), nil with no session.
+    public func tryDecision(_ feature: String) -> CapabilityResolver.Decision? { session?.tryDecision(feature) }
+
+    /// The simulator's Set back values, per control, for this connection only (BleController.experimentBaselines): each
+    /// control's value before its first try.
+    private var experimentBaselines: [String: Int] = [:]
+
+    /// A try from Experimental controls (BleController.setExperimental): on a scooter a journalled guided write
+    /// (Session.startTry); on the simulator a plain change through the experimental rule, remembering the value it
+    /// replaced for Set back. False when it didn't start (the session says why).
+    @discardableResult
+    public func tryValue(_ feature: String, to value: Int, wallMs: Int64) -> Bool {
+        guard let session else { return false }
+        guard session.simulated else { return session.startTry(feature, to: value, wallMs: wallMs) }
+        let before = session.tryDecision(feature).current
+        guard case .sent = record(feature, session.change(feature, to: value, origin: .experimental)) else { return false }
+        if let before, experimentBaselines[feature] == nil { experimentBaselines[feature] = before }
+        return true
+    }
+
+    /// The value Set back returns to, or nil (BleController.experimentBaseline): a kept try's value before it while
+    /// today's rule still offers it; the simulator's first value this connection.
+    public func setBackValue(_ feature: String) -> Int? {
+        guard let session else { return nil }
+        return session.simulated ? experimentBaselines[feature] : session.setBackValue(feature)
+    }
+
+    /// Set back (BleController.setBack): exactly the value before the try, through the same gate, or nothing when that
+    /// value isn't known.
+    @discardableResult
+    public func setBack(_ feature: String, wallMs: Int64) -> Bool {
+        guard let session else { return false }
+        guard session.simulated else { return session.setBack(feature, wallMs: wallMs) }
+        guard let before = experimentBaselines[feature] else { return false }
+        guard case .sent = record(feature, session.change(feature, to: before, origin: .experimental)) else { return false }
+        return true
+    }
 
     // MARK: changes
 
@@ -288,13 +329,10 @@ public final class ControlPanel {
     }
 
     /// About › Connection activity's results (BleController.commandResults), oldest first.
-    public var commandResults: [(key: String, token: String)] { evidenceKeys.compactMap { k in evidence[k].map { (k, $0) } } }
+    public var commandResults: [(key: String, token: String)] { activity.results }
 
     /// BleController.result: a control's latest token (a re-put keeps the control's place).
-    public func recordResult(_ key: String, _ token: String) {
-        if evidence[key] == nil { evidenceKeys.append(key) }
-        evidence[key] = token
-    }
+    public func recordResult(_ key: String, _ token: String) { activity.result(key, token) }
 
     /// The session's delegate passes every finished change here.
     public func finished(_ outcome: ChangeOutcome, session from: Session) {

@@ -13,6 +13,7 @@ import VoltKit
 struct SetPinSheet: View {
     @ObservedObject var connection: ScooterConnection
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var typed = ""
     @State private var first: String?
     @State private var error = ""
@@ -106,7 +107,8 @@ struct SetPinSheet: View {
         }
         let same = first == typed
         if !same {
-            withAnimation(.linear(duration: 0.32)) { shake += 1 }
+            // MoreScreen.shake: none with Reduce Motion on.
+            if !reduceMotion { withAnimation(.linear(duration: 0.32)) { shake += 1 } }
             error = SecurityText.pinMismatch
             self.first = nil
             typed = ""
@@ -137,7 +139,7 @@ private struct PinBox: View {
     }
 }
 
-/// MoreScreen.shake: a short sideways shake (skipped with Reduce Motion by SwiftUI's own animation setting).
+/// MoreScreen.shake: a short sideways shake (skipped with Reduce Motion, as Android skips it with animations off).
 private struct Shake: GeometryEffect {
     var amount: CGFloat
     var animatableData: CGFloat { get { amount } set { amount = newValue } }

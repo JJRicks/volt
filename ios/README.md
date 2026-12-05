@@ -204,7 +204,7 @@ and refuses every such frame.
   value (not finite, beyond a four-byte field (2^32), a percentage outside 0...100) is dropped on restore.
 - **Search lists only what the iPhone draws.** Its index is Android's (HubSearch and HubSearchTables), gated by the
   iPhone's own pages: controls from its ControlPanel snapshot, pages it registers, and rows it draws. A result for a
-  row the iPhone doesn't have yet (the update checks, Map settings' rows (a sheet on the iPhone), ride auto-save, the headlight and clock rows, the
+  row the iPhone doesn't have yet (the update checks, Map settings' rows (a sheet on the iPhone), the headlight and clock rows, the
   handlebar PIN, proximity unlock and their link while Security hides them,
   Scooter name until My scooters can rename) is left out (`SearchDestination.notOnPhone`, which SearchTests checks is
   still missing, and every result for a row must land on a row its page draws); Language is listed once Settings

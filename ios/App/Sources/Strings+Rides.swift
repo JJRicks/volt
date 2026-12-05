@@ -43,6 +43,7 @@ extension L {
 
     // MARK: messages (Android's toasts)
     static var rideExitSimulation: String { TextCatalog.string("rides_toast_exit_simulation") }
+    static var rideFinishing: String { TextCatalog.string("service_ride_finishing") }
     static var rideStorageUnavailableToast: String { TextCatalog.string("rides_toast_storage_unavailable") }
     static var rideConnectFirst: String { TextCatalog.string("rides_toast_connect_first") }
     static var rideCouldNotStop: String { TextCatalog.string("rides_toast_could_not_stop") }
@@ -178,6 +179,9 @@ extension L {
     static var compareNeedsTwo: String { TextCatalog.string("rides_toast_compare_needs_two") }
     static var compareSheetRides: String { TextCatalog.string("rides_compare_sheet_rides") }
     static var compareSheetTitle: String { TextCatalog.string("rides_compare_sheet_title") }
+    static var compareViewFirst: String { TextCatalog.string("rides_view_first") }
+    static var compareViewSecond: String { TextCatalog.string("rides_view_second") }
+    static func compareViewRouteOf(_ name: String) -> String { TextCatalog.string("rides_view_route_of", name) }
     static var selectTwo: String { TextCatalog.string("rides_toast_select_two") }
     static var showMore: String { TextCatalog.string("rides_show_more") }
     static var rideJourney: String { TextCatalog.string("rides_journey") }

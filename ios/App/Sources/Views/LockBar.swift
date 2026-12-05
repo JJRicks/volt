@@ -26,6 +26,7 @@ struct LockBarView: View {
     /// Android's knob: the bar's 58 dp less 5 dp each side (MainActivity.java:2410).
     @ScaledMetric(relativeTo: .title3) private var scaledKnob: CGFloat = VoltMetrics.lockBarHeight - 2 * VoltMetrics.lockKnobInset
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
     @State private var taps = 0
     @State private var ticks = 0
@@ -35,7 +36,7 @@ struct LockBarView: View {
     @GestureState(resetTransaction: Transaction(animation: .timingCurve(0.2, 0, 0, 1, duration: 0.18)))
     private var drag = LockDrag()
     private var dragPosition: Float? { drag.position }
-    @State private var settlingUntil: Date?
+    @State private var settleWindow = LockSettle()
     /// The knob grows with the text, up to a size that leaves the word room on one line.
     private var knob: CGFloat { min(scaledKnob, 68) }
 
@@ -85,6 +86,8 @@ struct LockBarView: View {
                         .position(x: CGFloat(geometry.centerFor(position)), y: proxy.size.height / 2)
                 }
             }
+            // Reduce Motion: the knob is where it goes at once, the drag's settle back included (its resetTransaction).
+            .transaction { if reduceMotion { $0.animation = nil } }
             .contentShape(RoundedRectangle(cornerRadius: compact ? min(20, proxy.size.height / 2) : proxy.size.height / 2))
             .gesture(slide(geometry: geometry, width: width))
             .onTapGesture { tapped() }
@@ -175,12 +178,13 @@ struct LockBarView: View {
         settle { request(target) }
     }
 
-    /// Android's settle: the knob moves to the side shown over 180 ms; touches that start meanwhile are ignored.
+    /// Android's settle: the knob moves to the side shown over 180 ms (at once with Reduce Motion); touches that start
+    /// meanwhile are ignored either way (LockSettle).
     private func settle(_ change: () -> Void) {
-        settlingUntil = Date().addingTimeInterval(0.18)
-        withAnimation(.timingCurve(0.2, 0, 0, 1, duration: 0.18)) { change() }
+        settleWindow.begin()
+        VoltMotion.animate(reduce: reduceMotion, .timingCurve(0.2, 0, 0, 1, duration: 0.18)) { change() }
     }
-    private var settling: Bool { settlingUntil.map { Date() < $0 } ?? false }
+    private var settling: Bool { settleWindow.settling() }
 
     private func request(_ target: Bool) {
         taps += 1
@@ -408,4 +412,14 @@ private struct HomeLockDrawing: View {
         }
         .accessibilityHidden(true)
     }
+}
+
+/// Android's settle window (LockControl): a change moves the knob to its side over 180 ms, and a touch that starts
+/// meanwhile does nothing. Kept with Reduce Motion on as well (#883 r1 F02): a second touch right after a slide can't
+/// ask for the other side and so drop a lock still queued behind another write (LockTapQueue.request).
+struct LockSettle {
+    static let seconds: TimeInterval = 0.18
+    private(set) var until: Date?
+    mutating func begin(at now: Date = Date()) { until = now.addingTimeInterval(Self.seconds) }
+    func settling(at now: Date = Date()) -> Bool { until.map { now < $0 } ?? false }
 }

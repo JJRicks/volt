@@ -1,5 +1,6 @@
 // Backups in the app: launch recovery runs before any store opens, the ride recorder is a writer a restore waits for,
 // and Forget on an owner scooter takes Android's evidence (a saved backup holding its key, KeyBackups).
+import UIKit
 import XCTest
 import VoltKit
 @testable import Volt
@@ -45,6 +46,101 @@ final class BackupLaunchTests: XCTestCase {
         XCTAssertNil(outcome.error)
         XCTAssertTrue(outcome.pausedInside)
         XCTAssertFalse(storage.writers.paused)
+    }
+
+    /// ScooterService.dataMaintenanceUnavailable's rideAutoExportBusy: while a ride's automatic copy is being written, a
+    /// backup or restore waits for it, in Android's words; once the copy is done, nothing holds it.
+    func testABackupWaitsForARideCopyBeingWritten() throws {
+        let (model, runner, _) = try autoSaveModel()
+        // The copy holds on the worker until the test lets it go.
+        let writing = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+        runner.source = { _ in writing.signal(); release.wait(); return nil }
+        var finished = false
+        runner.done = { _, _, _ in finished = true }
+        runner.queue("00000000-0000-4000-8000-000000000000")
+        runner.start()
+        XCTAssertEqual(writing.wait(timeout: .now() + 30), .success)
+        XCTAssertTrue(runner.busy)
+        XCTAssertEqual(AppBackupHost.busy(model), "service_wait_auto_save")
+        XCTAssertEqual(TextCatalog.string("service_wait_auto_save"), "Wait for the ride copy to finish saving")
+        release.signal()
+        let end = Date().addingTimeInterval(30)
+        while !finished && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertFalse(runner.busy)
+        XCTAssertNil(AppBackupHost.busy(model))
+    }
+
+    /// A model whose automatic copies run into a temporary folder, with one ride id waiting (a deleted one: nothing to
+    /// write, so a pass finishes at once) and the ride library open.
+    private func autoSaveModel() throws -> (AppModel, RideAutoExportRunner, () -> Int) {
+        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings, ridesRoot: folder)
+        model.rides.open()
+        let end = Date().addingTimeInterval(30)
+        while !model.rides.storageReady && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        let runner = model.rides.autoExport
+        runner.enabled = true
+        let picked = folder.appendingPathComponent("picked", isDirectory: true)
+        try FileManager.default.createDirectory(at: picked, withIntermediateDirectories: true)
+        try runner.keep(picked, turnOn: true)
+        final class Count { var n = 0 }
+        let reads = Count()
+        runner.source = { _ in reads.n += 1; return nil }
+        return (model, runner, { reads.n })
+    }
+
+    private func spinUntil(_ done: () -> Bool) {
+        let end = Date().addingTimeInterval(30)
+        while !done() && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    }
+
+    /// ScooterService.startRideAutoExport returns while dataMaintenance: Back up & restore's writer pause holds every
+    /// pass until its resume, then the waiting rides go.
+    func testTheBackupPauseHoldsRideCopiesUntilItsResume() throws {
+        let storage = try XCTUnwrap(AppBackupHost.storage)
+        let kept = VoltAppDelegate.model
+        defer { if let kept { AppBackupHost.register(kept) } }
+        let (model, runner, reads) = try autoSaveModel()
+        AppBackupHost.register(model)
+        runner.queue("00000000-0000-4000-8000-000000000000")
+        final class Outcome: @unchecked Sendable { var startedInside = true; var error: Error? }
+        let outcome = Outcome()
+        let done = expectation(description: "paused and resumed off the main thread")
+        BackupFlow.queue.async {
+            do {
+                try storage.writers.whilePaused {
+                    DispatchQueue.main.sync { runner.start(); outcome.startedInside = runner.busy }
+                }
+            } catch { outcome.error = error }
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 30)
+        XCTAssertNil(outcome.error)
+        XCTAssertFalse(outcome.startedInside, "no pass while the writers are paused")
+        XCTAssertEqual(reads(), 0)
+        spinUntil { reads() > 0 && !runner.busy }
+        XCTAssertEqual(reads(), 1, "the resume runs the waiting ride")
+        XCTAssertEqual(runner.pending, [])
+    }
+
+    /// Back up & restore stops the model (stopForBackup): the front-of-screen retry goes with the notices' observers and
+    /// nothing starts a pass any more.
+    func testStoppingForBackupEndsRideCopies() throws {
+        let (model, runner, reads) = try autoSaveModel()
+        runner.queue("00000000-0000-4000-8000-000000000000")
+        settings.set(RideAutoExport.Problem.SAVE.id, forKey: RideAutoExport.problem)
+        // Before: Volt coming to the front retries.
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        spinUntil { reads() > 0 && !runner.busy }
+        XCTAssertEqual(reads(), 1, "the retry ran")
+        runner.queue("00000000-0000-4000-8000-000000000001")
+        settings.set(RideAutoExport.Problem.SAVE.id, forKey: RideAutoExport.problem)
+        model.stopForBackup()
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        runner.start()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertFalse(runner.busy)
+        XCTAssertEqual(reads(), 1, "nothing starts once stopped for Back up & restore")
+        XCTAssertEqual(runner.pending, ["00000000-0000-4000-8000-000000000001"], "the ride waits for the next model")
     }
 
     /// #733 F09: the pause waits for the phone recorder too, so a backup right after a ride's stop has its last batch.
@@ -132,6 +228,33 @@ final class BackupLaunchTests: XCTestCase {
         session.restart()
         XCTAssertNil(session.model)
         XCTAssertNil(VoltAppDelegate.model)
+    }
+
+    /// #862 round 1: closing Back up & restore builds a new model, but the connection activity (BleController's events
+    /// and results, which live as long as Android's process) carries over to it.
+    func testTheConnectionActivityOutlivesTheBackupPage() throws {
+        let kept = VoltAppDelegate.model
+        defer {
+            VoltAppDelegate.model = kept
+            if let kept { AppBackupHost.register(kept) }
+        }
+        let session = AppSession(make: {
+            let m = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: self.settings, ridesRoot: self.folder)
+            VoltAppDelegate.model = m
+            return m
+        })
+        let before = try XCTUnwrap(session.model)
+        before.activity.event("Connected", wallMs: 0)
+        before.activity.loadResults("A")
+        before.activity.result("lock", CommandEvidence.confirmed)
+        before.stopForBackup()
+        session.recover = {}
+        session.restart()
+        let after = try XCTUnwrap(session.model)
+        XCTAssertFalse(after === before)
+        XCTAssertTrue(after.activity === before.activity)
+        XCTAssertEqual(after.activity.events.lines.count, 1)
+        XCTAssertEqual(after.activity.results.map(\.key), ["lock"])
     }
 
     /// #724 review 1: a pending new key (typed on Add, waiting for its owner check) is in no backup, so a backup of the

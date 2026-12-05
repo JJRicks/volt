@@ -184,6 +184,7 @@ final class PhoneSensorsTests: XCTestCase {
         XCTAssertEqual(model.phone.statusNow(), "GPS off · barometer · experimental motion")
         XCTAssertEqual(model.rides.stop(), .stopped)
         settle()
+        model.awaitPhoneSaved() // the stop's phone save is over before the next start (#866's gate)
         // Location refused: no route, Android's words.
         model.appVisible(true)
         clock.advance(3_000)
@@ -197,6 +198,7 @@ final class PhoneSensorsTests: XCTestCase {
         XCTAssertEqual(model.phone.statusNow(), "Location permission not granted · barometer · experimental motion")
         XCTAssertEqual(model.rides.stop(), .stopped)
         settle()
+        model.awaitPhoneSaved() // the stop's phone save is over before the next start (#866's gate)
         // GPS route switched off; Motion sensors off; no barometer: Android's statuses.
         hardware.locationPermitted = true
         hardware.hasBarometer = false
@@ -209,6 +211,7 @@ final class PhoneSensorsTests: XCTestCase {
         XCTAssertEqual(model.phone.statusNow(), "GPS off")
         XCTAssertEqual(model.rides.stop(), .stopped)
         settle()
+        model.awaitPhoneSaved() // the stop's phone save is over before the next start (#866's gate)
         // Location services off on the phone.
         settings.set(true, forKey: PrefsRegistry.App.phoneGps.name)
         hardware.servicesOn = false
@@ -359,6 +362,7 @@ final class PhoneSensorsTests: XCTestCase {
             }
             XCTAssertEqual(model.rides.stop(), .stopped)
             settle()
+            model.awaitPhoneSaved() // the stop's phone save is over before the next start (#866's gate)
             return id
         }
         let without = try shortRide(gps: false)
@@ -381,6 +385,7 @@ final class PhoneSensorsTests: XCTestCase {
             ride(seconds: 25)
             XCTAssertEqual(model.rides.stop(), .stopped)
             settle()
+            model.awaitPhoneSaved() // the stop's phone save is over before the next start (#866's gate)
             XCTAssertNil(model.rides.undoOffer)
             return id
         }
@@ -567,6 +572,67 @@ final class PhoneSensorsTests: XCTestCase {
         XCTAssertNil(model.scooterChangeUnavailable())
     }
 
+    /// #854 r1: a cold launch into the Live Activity's Stop saves before the scene installs holdBackgroundTime: the save
+    /// takes iOS's time itself.
+    func testASaveBeforeTheAppsHoldIsInstalledTakesItsOwnTime() throws {
+        var holds = 0, released = 0
+        let installed = AppModel.phoneSavingTime
+        defer { AppModel.phoneSavingTime = installed }
+        AppModel.phoneSavingTime = { _ in holds += 1; return { released += 1 } }
+        XCTAssertNil(model.holdBackgroundTime)
+        try openAndConnect()
+        phoneRecording("phone-save-7")
+        let gate = holdPhoneQueue()
+        defer { gate.signal() }
+        model.phone.rideStopped(discarded: nil)
+        XCTAssertEqual(holds, 1, "its own background task")
+        gate.signal()
+        pump { !self.model.phone.isSaving }
+        XCTAssertEqual(released, 1)
+    }
+
+    /// #854 r1: startRide refuses while the last ride's phone files are written, in Android's words.
+    func testARideStartWaitsForTheLastRidesSave() throws {
+        try openAndConnect()
+        phoneRecording("phone-save-8")
+        let gate = holdPhoneQueue()
+        defer { gate.signal() }
+        model.phone.rideStopped(discarded: nil)
+        XCTAssertEqual(model.rides.start(), .finishing)
+        XCTAssertFalse(model.rides.recording)
+        XCTAssertEqual(RideController.words(.finishing), "Finishing the previous ride")
+        gate.signal()
+        pump { !self.model.phone.isSaving }
+        XCTAssertEqual(model.rides.start(), .started)
+        XCTAssertEqual(model.rides.stop(), .stopped)
+        settle()
+    }
+
+    /// #854 r1: movement seen during the save starts the ride once it's done, without waiting for another reading.
+    func testAutoRecordHeldByTheSaveStartsWhenItEnds() throws {
+        settings.set(true, forKey: PrefsRegistry.App.autoRecordRides.name)
+        try openAndConnect()
+        phoneRecording("phone-save-9")
+        let gate = holdPhoneQueue()
+        defer { gate.signal() }
+        model.phone.rideStopped(discarded: nil)
+        for _ in 0..<8 {
+            odometer += 1
+            transport.ride(speedTenths: 150, odometerTenths: odometer)
+            clock.advance(1_000)
+            model.rides.linkChanged()
+            model.rides.drain()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        XCTAssertFalse(model.rides.recording, "the save holds auto-record (AutoStartPolicy: !phoneSaving)")
+        gate.signal()
+        pump { !self.model.phone.isSaving }
+        pump { self.model.rides.drain(); return self.model.rides.recording }
+        XCTAssertTrue(model.rides.recording, "the save's end looked at the link again")
+        XCTAssertEqual(model.rides.stop(), .stopped)
+        settle()
+    }
+
     // MARK: asking, settings
 
     /// #754 F03: About's Location row asks while iOS never has, even with the GPS route off (automatic recording never
@@ -619,6 +685,7 @@ final class PhoneSensorsTests: XCTestCase {
         CleanHomeQuickLogic.perform(HomeQuickActions.record, connection: try XCTUnwrap(model.connection), rides: model.rides, open: { _ in })
         settle()
         XCTAssertFalse(model.rides.recording, "the second tap stops, nothing asked")
+        model.awaitPhoneSaved() // the stop's phone save is over before the next start (#866's gate)
         XCTAssertEqual(hardware.asks, 1)
         // The Ride page's Start, location never asked again on this phone (another install's state).
         hardware.locationUndecided = true

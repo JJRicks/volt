@@ -243,6 +243,10 @@ final class RouteBasemapAppTests: XCTestCase {
 
     // MARK: - drawing cost (#793 review)
 
+    /// A scrub's work, not its time (#793 review; the CI timing comparison flaked): while a point is inspected the route is
+    /// drawn once into the kept image and every scrub frame after that draws only the point and its popup, while a frame
+    /// with nothing inspected (and a pan) draws the whole route each time. The times are printed, and checked only
+    /// against a ceiling loose enough for a slow shared runner.
     func testLongRidesDrawQuickly() {
         for (name, seconds) in [("1 h", 3600), ("2 h", 7200)] {
             let (view, window) = stack(loop(seconds), on: false)
@@ -258,28 +262,42 @@ final class RouteBasemapAppTests: XCTestCase {
                 return (CACurrentMediaTime() - start) * 1000
             }
             _ = frame()
+            var draws = canvas.routeDrawCount
             let full = (0..<10).map { _ in frame() }.sorted()[5]
-            // Panning: a new view each frame.
+            XCTAssertEqual(canvas.routeDrawCount, draws + 10, "\(name): nothing inspected, every frame draws the route")
+            // Panning: a new view each frame, the route drawn each time.
             var pan: [Double] = []
+            draws = canvas.routeDrawCount
             for i in 0..<10 {
                 model.restore(.init(zoom: model.zoom, centerX: model.centerX + Double(i) * 1e-7, centerY: model.centerY, fitted: true, metric: model.metric, selected: -1))
                 pan.append(frame())
             }
+            XCTAssertEqual(canvas.routeDrawCount, draws + 10, "\(name): each pan frame draws the route")
             // Scrubbing: a point inspected, moving along the route; the route itself kept.
             let p0 = model.points[seconds / 4]
             let down = RouteMapModel.Pointer(id: 0, x: model.screenX(p0), y: model.screenY(p0))
             XCTAssertTrue(model.down(down))
+            draws = canvas.routeDrawCount
             _ = frame()
+            XCTAssertEqual(canvas.routeDrawCount, draws + 1, "\(name): the first inspected frame draws the route once, into the kept image")
+            draws = canvas.routeDrawCount
             var scrub: [Double] = []
+            var inspected: Set<Int> = []
             for i in 1...10 {
                 let p = model.points[seconds / 4 + i * 3]
                 model.move([RouteMapModel.Pointer(id: 0, x: model.screenX(p), y: model.screenY(p))])
+                inspected.insert(model.selected)
                 scrub.append(frame())
             }
+            XCTAssertGreaterThan(inspected.count, 1, "\(name): the scrub moved the inspected point")
+            XCTAssertEqual(canvas.routeDrawCount, draws, "\(name): a scrub redraws only the point and its popup, never the route")
             model.up(down)
             let median: ([Double]) -> Double = { $0.sorted()[$0.count / 2] }
             print(String(format: "ROUTE-PERF %@ (%d fixes): full %.1f ms, pan %.1f ms, scrub %.1f ms (medians, 3x)", name, seconds, full, median(pan), median(scrub)))
-            XCTAssertLessThan(median(scrub), full, "a scrub redraws less than the whole route")
+            // A ceiling only: a 3x frame of a long ride well under half a second, even on a busy shared runner (~30 ms there).
+            for (what, ms) in [("full", full), ("pan", median(pan)), ("scrub", median(scrub))] {
+                XCTAssertLessThan(ms, 500, "\(name) \(what) frame")
+            }
         }
     }
 

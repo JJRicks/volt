@@ -356,6 +356,7 @@ struct WidgetsPaletteSheet: View {
                     .disabled(present || editor.full)
                     .accessibilityLabel(type == "capacity" ? TextCatalog.string("dashboard_add_type_experimental", DashboardConfig.typeName(type))
                                         : TextCatalog.string("dashboard_add_type", DashboardConfig.typeName(type)))
+                    .accessibilityValue(Self.state(present: present))
                     .accessibilityIdentifier("add-widget:" + type)
                 }
             }
@@ -398,6 +399,9 @@ struct WidgetsPaletteSheet: View {
         .frame(minHeight: 64)
         .contentShape(Rectangle())
     }
+
+    /// The row's state (DashboardScreen's setStateDescription): the lock already on Home says so, as Android's row does.
+    static func state(present: Bool) -> String { present ? TextCatalog.string("dashboard_already_on_home") : "" }
 
     /// DashboardScreen.widgetIcon.
     static func icon(_ type: String) -> String {
@@ -487,6 +491,7 @@ struct WidgetsLayoutSheet: View {
             }
             .alert(saveTitle, isPresented: Binding(get: { saving != nil }, set: { if !$0 { saving = nil } })) {
                 TextField(TextCatalog.string("dashboard_layout_name"), text: $typed)
+                    .accessibilityLabel(TextCatalog.string("dashboard_saved_layout_name"))
                 Button(TextCatalog.string("common_cancel"), role: .cancel) { saving = nil }
                 Button(saveButton) { save() }
             }
@@ -539,6 +544,13 @@ struct WidgetsLayoutSheet: View {
         }
     }
 
+    /// Restore's spoken name (DashboardScreen.slotRow): "Restore slot 2", with the slot's shown name once one is saved.
+    static func restoreSpoken(_ index: Int, _ saved: DashboardConfig.SavedSlot?) -> String {
+        let n = String(index + 1)
+        guard let saved else { return TextCatalog.string("dashboard_restore_slot", n) }
+        return TextCatalog.string("dashboard_restore_slot_named", n, DashboardConfig.displaySlotName(saved, index))
+    }
+
     private func columnsLabel(_ choice: Int, _ available: Bool) -> String {
         if choice == 0 { return TextCatalog.string("dashboard_adaptive_columns") }
         let count = TextCatalog.plural("dashboard_column_count", choice, choice)
@@ -576,6 +588,7 @@ struct WidgetsLayoutSheet: View {
         Button { restoring = index } label: { Text(TextCatalog.string("dashboard_restore")).fixedSize() }
             .buttonStyle(.borderedProminent).tint(VoltPalette.accent)
             .disabled(saved == nil)
+            .accessibilityLabel(Self.restoreSpoken(index, saved))
     }
 
     // MARK: layout files (MainActivity.exportDashboardLayouts / importDashboardLayouts)

@@ -176,6 +176,8 @@ public protocol SessionDelegate: AnyObject {
     func sessionNotice(_ session: Session, _ text: String)
     /// The compatibility check started, sent a read, heard a reply or ended.
     func sessionDiscoveryChanged(_ session: Session)
+    /// An Experimental controls try (the guided test) moved on: prepared, approved, written, read back, answered, ended.
+    func sessionTestChanged(_ session: Session)
 }
 
 public extension SessionDelegate {
@@ -186,6 +188,7 @@ public extension SessionDelegate {
     func sessionChangeSent(_ session: Session, _ frame: MutationFrame) {}
     func sessionNotice(_ session: Session, _ text: String) {}
     func sessionDiscoveryChanged(_ session: Session) {}
+    func sessionTestChanged(_ session: Session) {}
 }
 
 public final class Session {
@@ -358,6 +361,7 @@ public final class Session {
         mutation = nil
         power.reset()
         clearPin()
+        interruptTest()
         setState(.closed)
         link.close()
         // Only now, with the session terminal, does the delegate hear: a change started from its callback is refused.
@@ -415,6 +419,7 @@ public final class Session {
             return
         }
         guard authenticated else { return }
+        if f.cmd == 0x70 && outstandingStatusReads > 0 { outstandingStatusReads -= 1 }
         policy?.responded(cmd: f.cmd, status: f.error, dataLength: f.data.count - 1, nowMs: scheduler.awakeMs)
         if discovering, let check = discovery {
             check.onFrame(f.cmd, f.error, f.data.count - 1, scheduler.awakeMs)
@@ -467,7 +472,15 @@ public final class Session {
         if f.cmd == 0x91 || f.cmd == 0x92 { lookAtHeldChange() }
         feed(f)
         if f.cmd == 0x7a && role == .owner { pinReply(f) }
+        // The try sees every status reply (an unaccepted one is still an answer) and its own write's reply.
+        if f.cmd == 0x70, let test, !test.terminal {
+            test.onStatus(statusRead(f) ? StatusFields.of(f, observedMs: scheduler.nowMs) : nil, scheduler.nowMs)
+            stepTest()
+        }
+        let guidedReply = mutation.map { Session.guided($0) && $0.sent && f.cmd == $0.frame.cmd } == true && test != nil
+        if guidedReply { test?.onAck(f.cmd, f.error, scheduler.nowMs) }
         observe(f)
+        if guidedReply { stepTest() }
         delegate?.sessionReadingsChanged(self)
         // Driven by replies too: a status reply that arrives after the interval brings the next poll forward.
         if f.cmd == 0x70 && scheduler.awakeMs - lastPollMs >= Session.pollIntervalMs { pollTick(byReply: true) }
@@ -573,13 +586,18 @@ public final class Session {
         rt.recording = recording
         rt.nowMs = now
         rt.discovery = discovering
+        // A try holds every other change (BleController.runtime); the lock stays a normal decision (runtime(for:)).
+        rt.test = testing
+        rt.testFeature = test?.feature ?? ""
+        rt.parkedConfirmed = testParked
+        rt.testTry = test?.keeps == true
         return rt
     }
     /// The runtime one control is decided on (BleController.runtime(feature)): a running compatibility check refuses
     /// every change but the lock, which stops the check instead.
     public func runtime(for feature: String) -> CapabilityResolver.Runtime {
         var rt = runtime
-        if feature == "lock" { rt.discovery = false }
+        if feature == "lock" { rt.discovery = false; rt.test = false }
         return rt
     }
 
@@ -601,7 +619,11 @@ public final class Session {
     /// the scooter on while charging (AUTOMATIC_KEEP_ON: MutationGate admits only the lock duration for it).
     @discardableResult
     public func change(_ feature: String, to value: Int, origin: MutationGate.Origin = .user) -> ChangeRequest {
-        let d = descriptor, s = status, rt = runtime(for: feature)
+        let d = descriptor, s = status
+        var rt = runtime(for: feature)
+        // An Experimental controls try on the simulator is a plain change (BleController.setExperimental while
+        // simulating): the gate admits it through the experimental rule only there.
+        if origin == .experimental { rt.simulation = simulated }
         let current = ScooterCommands.known(feature) ? CapabilityResolver.decide(feature, d, s, rt) : nil
         switch ControlWriter.admit(feature, value, origin: origin, descriptor: d, status: s, runtime: rt) {
         case .refused(let reason, let words): return .refused(reason, words)
@@ -676,9 +698,17 @@ public final class Session {
         let r = pending.frame.request, d = descriptor, s = status
         var rt = runtime(for: r.feature)
         rt.busy = false
+        if r.origin == .experimental { rt.simulation = simulated }
         let outcome: ControlWriter.Outcome
         switch r.kind {
-        case .set: outcome = ControlWriter.admit(r.feature, r.value, origin: r.origin, descriptor: d, status: s, runtime: rt)
+        case .set:
+            // A try's own write goes out only while its test still waits for exactly this write, and the scooter still
+            // shows the value the test started from (BleController.admitQueuedMutation, GuidedTest.admitsQueuedWrite).
+            if Session.guided(pending) {
+                guard let test, !test.terminal, test.awaitingWrite, test.feature == r.feature, test.profileId == (profileId ?? ""),
+                      test.restoring == (r.origin == .guidedRestore) else { return .busy }
+            }
+            outcome = ControlWriter.admit(r.feature, r.value, origin: r.origin, descriptor: d, status: s, runtime: rt)
         case .chargeStart, .clock:
             let decision = MutationGate.check(r, d, s, rt)
             return decision.available ? nil : decision.reason
@@ -691,7 +721,10 @@ public final class Session {
             return nil
         }
         switch outcome {
-        case .admitted(let again): return again.bytes == pending.frame.bytes ? nil : .busy
+        case .admitted(let again):
+            guard again.bytes == pending.frame.bytes else { return .busy }
+            if Session.guided(pending), test?.admitsQueuedWrite(s, scheduler.nowMs) != true { return .busy }
+            return nil
         case .refused(let reason, _): return reason
         case .invalid: return .modelExcluded
         }
@@ -708,11 +741,14 @@ public final class Session {
         }
         // Motion while a held change is still unsent closes it for good: stopping again before it goes out never reopens it.
         if f.cmd == 0x91 || f.cmd == 0x92 { lookAtHeldChange() }
-        if f.error == 0 && ScooterPowerState.pushes.contains(f.cmd) { lastPushNowMs = now; observePower(pushedNow: true) }
-        if f.error == 0 && power.frame(f.cmd, scheduler.awakeMs) && !pushesSeen {
+        let pushed = f.error == 0 && power.frame(f.cmd, scheduler.awakeMs)
+        if pushed && !pushesSeen {
             pushesSeen = true
             event("Scooter pushes its own reports: judged for being switched off from now on")
         }
+        // BleController.pushed() (only for a push power.frame took): the verdict is looked at once power.frame has the
+        // push, so a switch-on is logged by this push, not the next.
+        if pushed { lastPushNowMs = now; observePower(pushedNow: true) }
         guard var pending = mutation else { return }
         // Release this scooter's reply ends it here (BleController.releaseReply).
         if pending.frame.request.kind == .release && pending.sent && f.cmd == pending.frame.cmd { releaseReply(f.error); return }
@@ -745,8 +781,8 @@ public final class Session {
     /// BleController.confirmMutation: the readback must show the target.
     private func confirm(_ f: Frame, _ pending: inout Pending) {
         let request = pending.frame.request
-        // The PIN is confirmed by its own read (pinReply), the release by its reply.
-        if request.feature == "pin" || request.kind == .release { return }
+        // The PIN is confirmed by its own read (pinReply), the release by its reply, a try by its test (stepTest).
+        if request.feature == "pin" || request.kind == .release || Session.guided(pending) { return }
         if let time = pending.frame.time {
             if ScooterCommands.timeReadback(f) == time { finishChange(.confirmed(feature: request.feature, value: request.value)) }
             return
@@ -777,6 +813,8 @@ public final class Session {
             finishChange(.release(.NOT_CONFIRMED, sentMs: pending.sentMs))
             return
         }
+        // A try's write: the timeout is its test's journalled outcome first.
+        if Session.guided(pending), let test { test.onMutationTimeout(ackSeen: pending.ack, scheduler.nowMs) }
         let missing = feature == "clock_sync" || statusFrame == nil || ScooterCommands.find(feature).payloadOffset >= statusFrame!.data.count - 1
         let outcome: ChangeOutcome = pending.ack && missing ? .acceptedUnreadable(feature: feature)
             : .notConfirmed(feature: feature, lastRead: pending.lastRead,
@@ -912,15 +950,24 @@ public final class Session {
                 // A release that never went out: NOT_SENT (BleController's completion with sent false), logged as
                 // refused by the re-check, else cancelled.
                 if change.request.kind == .release { releaseEnd = .notSent(reason: reason) }
+                if Session.guided(pending), let test, !test.terminal { test.onWriteRefused(scheduler.nowMs) }
                 finishChange(change.request.kind == .release ? .release(.NOT_SENT, sentMs: nil)
                              : .cancelled(feature: change.request.feature, reason: reason))
                 if !stillHeld { pending.conditionClosed?() }
+                if Session.guided(pending) { stepTest() }
                 pump(); return
             }
         }
         // Last line of defence: only reads, the owner check, its reply and the one admitted change reach the link.
         guard MutationGate.mayTransmit(frame.bytes, mutation?.frame.bytes) else { event("Unadmitted write dropped"); pump(); return }
-        if case .read(let command) = frame.kind { policy?.requested(command, nowMs: scheduler.awakeMs) }
+        if case .read(let command) = frame.kind {
+            policy?.requested(command, nowMs: scheduler.awakeMs)
+            // Every status read out is counted, so a try never takes an older poll's reply for its own (GuidedTest).
+            if command == .vehicle {
+                outstandingStatusReads += 1
+                if let test, !test.terminal { test.onReadRequested(0x70, scheduler.nowMs) }
+            }
+        }
         var sentChange: MutationFrame?
         if case .pinRead = frame.kind { pinReadSent() }
         if case .change(let change) = frame.kind, var pending = mutation {
@@ -1180,7 +1227,7 @@ public final class Session {
     private var discoveryAuth: String?
     private var discoveryToken = 0
 
-    public enum DiscoveryStart: Equatable, Sendable { case started, notReady, changePending, alreadyRunning }
+    public enum DiscoveryStart: Equatable, Sendable { case started, notReady, changePending, alreadyRunning, testing }
 
     /// Starts the read-only compatibility check from the owner's explicit tap (BleController.startDiscovery). It sends
     /// only the known reads in DiscoveryCoordinator.ORDER; while it runs every change except the owner's lock change is
@@ -1189,6 +1236,8 @@ public final class Session {
     @discardableResult
     public func startDiscovery() -> DiscoveryStart {
         if discovering { return .alreadyRunning }
+        // A try (or guided test) runs first: the check waits for it (BleController: bleFinishGuidedTest).
+        if testing { return .testing }
         guard state == .ready else { return .notReady }
         guard mutation == nil else { return .changePending }
         discoveryDescriptor = nil; discoveryStatus = nil; discoveryDecisions = nil; discoveryAuth = nil
@@ -1267,6 +1316,7 @@ public final class Session {
         mutation = nil
         power.reset()
         clearPin()
+        interruptTest()
         setState(.failed(failure))
         if closeLink { link.close() }
         // Terminal first (as above).
@@ -1293,6 +1343,195 @@ public final class Session {
         if pending.frame.request.kind == .release { return .release(OwnerRelease.unanswered(sent: pending.sent), sentMs: pending.sent ? pending.sentMs : nil) }
         return pending.sent ? .notConfirmed(feature: feature, lastRead: pending.lastRead, logged: CommandLog.closed(sent: true, ack: pending.ack))
             : .cancelled(feature: feature, reason: nil)
+    }
+
+    // MARK: Experimental controls tries (BleController's guided test: startTry, setBack, stepTest, guidedWrite)
+
+    /// The device-local record of tries (TestJournal, AppModel's): every try's write is journalled here before it goes
+    /// out. Without it no try starts.
+    public var testJournal: TestJournal?
+    /// The saved scooter this session is for (its profile id): a try and its journal entry belong to it.
+    public var profileId: String?
+    /// The running or last try, while its card shows (BleController.test).
+    public private(set) var test: GuidedTest?
+    /// True while a guided write's end is reported (sessionChangeFinished): the command log keeps tries apart from the
+    /// owner's own changes (Android's CommandLog.fromTest, not ported yet), so it doesn't log them as USER/SET.
+    public private(set) var finishingGuided = false
+    /// The owner ticked "Scooter is parked" in the try sheet (no motion report this session): the gate's parkedConfirmed.
+    public var testParked = false
+    /// Status reads sent and not yet answered (BleController.outstandingStatusReads): a new try waits for them to drain.
+    private var outstandingStatusReads = 0
+
+    /// A try is running (BleController.testing).
+    public var testing: Bool { test.map { !$0.terminal } ?? false }
+
+    /// This control's Experimental controls decision now (BleController.tryDecision): the try rule, never the row's.
+    public func tryDecision(_ feature: String) -> CapabilityResolver.Decision {
+        // BleController.runtime: the simulator's decisions skip the runtime checks (rt.simulation), as Session.change
+        // judges a simulated try; duringDiscovery: a running check still holds the simulator's tries.
+        var rt = runtime(for: feature)
+        rt.simulation = simulated
+        let d = CapabilityResolver.decidePhoneTry(feature, descriptor, status, rt)
+        if discovering && simulated && d.available && feature != "lock" { return CapabilityResolver.withReason(d, .discoveryActive) }
+        return d
+    }
+
+    /// The latest try of this control on this scooter (journalled, so it survives restarts), or nil.
+    public func latestTry(_ feature: String) -> TestJournal.Entry? {
+        guard let profileId, let testJournal else { return nil }
+        return testJournal.latestTry(profileId, feature)
+    }
+
+    /// Whether this control was tried on this scooter before its last try was pruned (TestJournal.triedBefore).
+    public func triedBefore(_ feature: String) -> Bool {
+        guard let profileId, let testJournal else { return false }
+        return testJournal.triedBefore(profileId, feature)
+    }
+
+    /// The value Set back returns to, or nil: a kept try's value before it, while today's try rule still offers it under
+    /// the same variant (BleController.experimentBaseline, GuidedTest.setBackValue).
+    public func setBackValue(_ feature: String) -> Int? { GuidedTest.setBackValue(latestTry(feature), tryDecision(feature).variant) }
+
+    /// An Experimental controls try of one value, from the value the owner saw (BleController.startTry): a journalled
+    /// guided write. It reads a fresh baseline, journals, writes once through the try rule (the gate's GUIDED_TEST),
+    /// reads it back and asks the owner; any interruption leaves it unfinished for review, and nothing is ever written
+    /// again by itself. False, with a notice, when it can't start.
+    @discardableResult
+    public func startTry(_ feature: String, to target: Int, wallMs: Int64) -> Bool {
+        if testing { notice(TextCatalog.string("ble_finish_try")); return false }
+        guard let profileId, !profileId.isEmpty, state == .ready else { notice(TextCatalog.string("ble_connect_first")); return false }
+        guard let journal = testJournal, journal.healthy else { notice(TextCatalog.string("ble_test_records_unavailable")); return false }
+        if !journal.unresolved(profileId).isEmpty || !journal.canStart { notice(TextCatalog.string("ble_review_try")); return false }
+        let d = CapabilityResolver.admitPhoneTry(feature, target, descriptor, status, runtime(for: feature))
+        guard d.available, let variant = d.variant else { notice(d.reasonText); return false }
+        guard let current = d.current else { notice(TextCatalog.string("ble_not_available_now")); return false }
+        if current == target { notice(TextCatalog.string("ble_already_set", ScooterCommands.find(feature).label)); return false }
+        let kind = d.experimental ? TestJournal.experimental : TestJournal.verify
+        guard let t = GuidedTest.trial(journal, profileId: profileId, descriptor: descriptor, variant: variant, kind: kind, target: target,
+                                       expectedBaseline: current, nowMs: scheduler.nowMs, wallMs: wallMs) else {
+            notice(TextCatalog.string("ble_not_available_now")); return false
+        }
+        t.inheritOutstandingReads(outstandingStatusReads)
+        test = t
+        event("Try prepared")
+        stepTest()
+        return true
+    }
+
+    /// Set back a kept try in one tap (BleController.setBack): reopened in the journal, then the earlier value is written
+    /// through the gate's GUIDED_RESTORE and read back. Only a kept try's journalled value is ever written: with none, or
+    /// one today's rules no longer offer, it refuses with a notice and writes nothing.
+    @discardableResult
+    public func setBack(_ feature: String, wallMs: Int64) -> Bool {
+        if testing { notice(TextCatalog.string("ble_finish_try")); return false }
+        guard let profileId, !profileId.isEmpty, state == .ready, let journal = testJournal else {
+            notice(TextCatalog.string("ble_connect_first")); return false
+        }
+        guard let e = journal.latestTry(profileId, feature), e.resolved, e.resolution == "kept" else {
+            notice(TextCatalog.string("ble_nothing_to_set_back")); return false
+        }
+        let d = CapabilityResolver.admitPhoneTry(feature, Int(e.baseline), descriptor, status, runtime(for: feature))
+        guard d.available else { notice(d.reasonText); return false }
+        guard let t = try? GuidedTest.restoreFrom(journal, e, variant: d.variant, descriptor: descriptor, status: status,
+                                                  nowMs: scheduler.nowMs, wallMs: wallMs) else {
+            notice(TextCatalog.string("ble_set_back_failed")); return false
+        }
+        t.inheritOutstandingReads(outstandingStatusReads)
+        test = t
+        event("Set back approved")
+        stepTest()
+        return true
+    }
+
+    /// Before approval only: the try ends with nothing written.
+    public func cancelTest() {
+        if test?.cancel() == true { event("Guided test cancelled"); delegate?.sessionTestChanged(self) }
+    }
+
+    /// The owner's answer to "Did you see it change?" (true, false, or nil for Skip); a try then keeps its value.
+    public func testEffect(_ observed: Bool?) {
+        guard let test, test.phase == .observe else { return }
+        test.ownerEffect(observed, scheduler.nowMs)
+        stepTest()
+    }
+
+    /// Hides a finished try's card; an unfinished one stays in the journal for review.
+    public func closeTest() {
+        if let test, test.terminal { self.test = nil; delegate?.sessionTestChanged(self) }
+    }
+
+    private static func guided(_ pending: Pending) -> Bool {
+        pending.frame.request.origin == .guidedTest || pending.frame.request.origin == .guidedRestore
+    }
+
+    /// The session ended under a running try: it is interrupted, its restoration outstanding (BleController.close).
+    private func interruptTest() {
+        guard let test, !test.terminal else { return }
+        test.onDisconnect(scheduler.nowMs)
+        event("Guided test interrupted")
+        delegate?.sessionTestChanged(self)
+    }
+
+    /// Feeds the try's outputs back (BleController.stepTest): its finished write releases the change, a read it wants
+    /// goes out, and a value from writeNow() (journalled already) goes through the gate.
+    private func stepTest() {
+        guard let test else { return }
+        let now = scheduler.nowMs
+        test.tick(now)
+        // The Try tap was the owner's consent: once the fresh baseline matches what the sheet showed, approve it under the
+        // try rule, as it stands now.
+        if test.keeps && test.phase == .baseline {
+            let d = CapabilityResolver.admitPhoneTry(test.feature, test.target, descriptor, status, runtime(for: test.feature))
+            if !d.available { test.cancel(); notice(d.reasonText) }
+            else if !test.approve(now) { notice(test.note.text) }
+            else { event("Try approved") }
+        }
+        if let pending = mutation, Session.guided(pending), !test.awaitingWrite {
+            finishingGuided = true
+            finishChange(Session.guidedOutcome(test, pending))
+            finishingGuided = false
+        }
+        if test.wantsRead && authenticated && !state.isTerminal { send(.read(.vehicle)) }
+        if let value = test.writeNow() { guidedWrite(value) }
+        delegate?.sessionTestChanged(self)
+    }
+
+    /// A guided write's end as a change outcome, from that write's own wire outcome: the target write's first one (an
+    /// unchanged or other readback is not confirmed, never "confirmed" because the restore check after it confirmed the
+    /// old value), Set back's last one.
+    private static func guidedOutcome(_ test: GuidedTest, _ pending: Pending) -> ChangeOutcome {
+        let feature = pending.frame.request.feature
+        let restore = pending.frame.request.origin == .guidedRestore
+        let tokens = (test.journalEntry?.outcomes ?? []).filter { GuidedTest.Outcome.parse($0) != .effectObserved }
+        guard let token = restore ? tokens.last : tokens.first, let outcome = GuidedTest.Outcome.parse(token) else {
+            return .notConfirmed(feature: feature, lastRead: nil)
+        }
+        let code = GuidedTest.Outcome.code(token)
+        switch outcome {
+        case .settingConfirmed where !restore, .restorationConfirmed where restore:
+            return .confirmed(feature: feature, value: pending.frame.target)
+        case .rejected: return .rejected(feature: feature, status: Swift.max(0, code))
+        case .readbackUnchanged, .readbackDifferent:
+            return .notConfirmed(feature: feature, lastRead: code >= 0 ? code : nil, logged: .READBACK_OTHER)
+        default: return .notConfirmed(feature: feature, lastRead: code >= 0 ? code : nil)
+        }
+    }
+
+    /// The try's one write (BleController.guidedWrite): the ordinary change path and its gate, origin GUIDED_TEST (the
+    /// target) or GUIDED_RESTORE (Set back). Refused or not sent, the try hears it and verifies nothing changed.
+    private func guidedWrite(_ value: Int) {
+        guard let test else { return }
+        let origin: MutationGate.Origin = test.restoring ? .guidedRestore : .guidedTest
+        let d = descriptor, s = status, rt = runtime(for: test.feature)
+        switch ControlWriter.admit(test.feature, value, origin: origin, descriptor: d, status: s, runtime: rt) {
+        case .admitted(let frame):
+            if case .sent = begin(frame) { return }
+            test.onWriteRefused(scheduler.nowMs)
+        case .refused(_, let words), .invalid(let words):
+            test.onWriteRefused(scheduler.nowMs)
+            notice(words)
+        }
+        stepTest()
     }
 
     private func setState(_ next: SessionState) {
