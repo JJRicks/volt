@@ -298,18 +298,10 @@ struct VoltDashboard: View {
                 .frame(height: moving ? takeoverHeight * (parts?.height ?? 1) : nil, alignment: .top)
                 // Clipped only while it opens or closes, or while editing: at rest the wire picture's cable runs off the
                 // screen's edge past the page margin (ChargePictureFit.atRest / unclipped; #828 r1).
-                .modifier(ClipWhile(on: moving || editing))
+                .modifier(TakeoverClip(on: moving || editing))
                 // Opening or closing it takes no touches; closing, VoiceOver skips it (ChargeTransition.quiet).
                 .allowsHitTesting(!moving)
                 .accessibilityHidden(moving && !takeover.run.arriving)
-        }
-    }
-
-    /// Clips its content only while `on` (the takeover moving, editing); otherwise the content may draw past its frame.
-    private struct ClipWhile: ViewModifier {
-        let on: Bool
-        func body(content: Content) -> some View {
-            if on { content.clipped() } else { content }
         }
     }
 
@@ -973,4 +965,17 @@ struct FindNearbyCard: View {
 
     /// DashboardScreen.FIND_CARD and FIND_BUTTON.
     static let cardID = "home_find_nearby", buttonID = "home_find_nearby_button"
+}
+
+/// Widgets' takeover clip: to its frame while `on` (opening or closing, editing), unbounded otherwise, so at rest the
+/// wire picture's cable runs past the page margin. One clip whose shape changes, never a clip added or removed: either
+/// would give the hero a new identity, resetting its state and restarting the picture (#848 r1).
+struct TakeoverClip: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View { content.clipShape(Bounds(bounded: on)) }
+
+    struct Bounds: Shape {
+        let bounded: Bool
+        func path(in rect: CGRect) -> Path { Path(bounded ? rect : rect.insetBy(dx: -100_000, dy: -100_000)) }
+    }
 }
