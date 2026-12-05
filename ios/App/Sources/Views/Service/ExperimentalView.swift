@@ -15,6 +15,18 @@ extension L {
     static var experimentalTitle: String { TextCatalog.string("hub_page_service_experimental") }
 }
 
+extension AppModel {
+    /// BleController.clearTries: this scooter's finished tries go (their results, report entries and Set back); the
+    /// count cleared, or nil when the records are unavailable. The simulator journals nothing and is no saved scooter:
+    /// while it runs nothing is cleared, never the saved scooter's records (#887 r1 F07).
+    func clearTries() -> Int? {
+        if let c = connection, c.isSimulated, c.phase != .closed { return 0 }
+        let live = connection.flatMap { $0.phase == .closed ? nil : $0.session?.profileId }
+        guard let profile = live ?? activeScooter?.id.uuidString else { return 0 }
+        do { return try testJournal.clearTries(profile) } catch { return nil }
+    }
+}
+
 /// Opening Experimental controls on one control's try (HubNav.Args.inspect): from a Scooter page's Experimental entry,
 /// a Home tile or a search result. The page opens the sheet once it is on screen.
 @MainActor
@@ -132,14 +144,9 @@ private struct ExperimentalContent: View {
         } // Still connecting: it opens once the connection is ready.
     }
 
-    /// BleController.clearTries: this scooter's finished tries go (their results, report entries and Set back).
     private func clear() {
-        let profile = connection?.session?.profileId ?? model.activeScooter?.id.uuidString
-        var cleared = 0
-        if let profile {
-            do { cleared = try model.testJournal.clearTries(profile) } catch {
-                model.rides.notify(TextCatalog.string("ble_test_records_unavailable")); return
-            }
+        guard let cleared = model.clearTries() else {
+            model.rides.notify(TextCatalog.string("ble_test_records_unavailable")); return
         }
         connection?.objectWillChange.send()
         model.rides.notify(cleared == 0 ? TextCatalog.string("more_lab_cleared_none") : TextCatalog.plural("more_lab_cleared", cleared, cleared))

@@ -277,6 +277,27 @@ final class ExperimentalPageTests: XCTestCase {
         let (c, co) = try XCTUnwrap(cut.quiet.finished.last)
         XCTAssertEqual(co, .guidedTest)
         XCTAssertEqual(CommandLog.command(for: c, wallMs: 1, origin: co)?.kind, .TRY)
+        // A try's write and a Set back that time out (no acknowledgement): still a TRY and a RESTORE (#887 r1 F11).
+        let silent = open()
+        silent.scooter.acknowledgesChanges = false
+        XCTAssertTrue(silent.panel.tryValue("start_speed", to: 1, wallMs: 1_000_000))
+        silent.run(20_000)
+        let (t, to) = try XCTUnwrap(silent.quiet.finished.last)
+        XCTAssertEqual(silent.session.state, .failed(.changeNotConfirmed), "it timed out")
+        XCTAssertEqual(to, .guidedTest)
+        XCTAssertEqual(CommandLog.command(for: t, wallMs: 1, origin: to)?.kind, .TRY)
+        XCTAssertEqual(CommandLog.command(for: t, wallMs: 1, origin: to)?.outcome, .TIMEOUT)
+        let back = open()
+        XCTAssertTrue(back.panel.tryValue("start_speed", to: 1, wallMs: 1_000_000))
+        back.run(1_000)
+        back.session.testEffect(true); back.session.closeTest()
+        back.scooter.acknowledgesChanges = false
+        XCTAssertTrue(back.panel.setBack("start_speed", wallMs: 1_010_000))
+        back.run(20_000)
+        let (bt, bto) = try XCTUnwrap(back.quiet.finished.last)
+        XCTAssertEqual(back.session.state, .failed(.changeNotConfirmed), "it timed out")
+        XCTAssertEqual(bto, .guidedRestore)
+        XCTAssertEqual(CommandLog.command(for: bt, wallMs: 1, origin: bto)?.kind, .RESTORE)
         // The owner's own change stays USER / SET.
         let own = open()
         _ = own.session.change("cruise_control", to: 1)

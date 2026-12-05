@@ -820,10 +820,11 @@ public final class Session {
         let outcome: ChangeOutcome = pending.ack && missing ? .acceptedUnreadable(feature: feature)
             : .notConfirmed(feature: feature, lastRead: pending.lastRead,
                             logged: CommandLog.expired(ack: pending.ack, readable: !missing, lastRead: pending.lastRead, target: pending.frame.target))
-        // Terminal first, then the outcome, so nothing started from the callback reaches the scooter.
+        // Terminal first, then the outcome, so nothing started from the callback reaches the scooter. The request's own
+        // origin goes with it (the pending mutation is gone by then): a timed-out try stays a TRY, a Set back a RESTORE.
         mutation = nil
         fail(.changeNotConfirmed)
-        finishChange(outcome)
+        finishChange(outcome, origin: pending.frame.request.origin)
     }
 
     /// BleController.observePower: the switched-off verdict logged once, and a switch-on only when it ends that (a push
