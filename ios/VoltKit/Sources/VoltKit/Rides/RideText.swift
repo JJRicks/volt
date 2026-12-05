@@ -33,6 +33,9 @@ public struct RideFormatted: Equatable, Sendable, CustomStringConvertible {
     static func plain(_ text: String) -> RideFormatted { RideFormatted(text: text, numberRanges: [], unitRanges: []) }
     /// A value shown whole, with no unit to set apart ("73%": Fmt.percent's sign is part of its template).
     public static func whole(_ text: String) -> RideFormatted { plain(text) }
+    /// Fmt.percent(Fmt.number(number)): the number (its sign included) marked, the percent sign set apart, as Just back's
+    /// Battery tile draws it smaller ("−13" large, "%" small).
+    public static func percent(_ number: String) -> RideFormatted { compose(TextCatalog.template("fmt_percent"), .number(number)) }
 
     /// Fmt.compose: a template's %N$s filled with structured parts, keeping every part's ranges; %% is a percent sign.
     static func compose(_ template: String, _ parts: RideFormatted...) -> RideFormatted {

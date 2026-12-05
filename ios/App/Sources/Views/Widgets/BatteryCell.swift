@@ -27,21 +27,13 @@ enum BatteryCellLook {
 
     /// BatteryCell.describe: the level (or not reported), the detail line, charging, and "last seen" for a stale level.
     static func spoken(_ percent: Double?, detail: String, charging: Bool, live: Bool) -> String {
+        // No level at all was never seen: "not reported" alone, never the last-seen sentence (#838 r1 F01).
         guard let level = level(percent) else {
             if detail.isEmpty {
-                switch (charging, live) {
-                case (true, true): return TextCatalog.string("dashboard_cell_not_reported_charging")
-                case (true, false): return TextCatalog.string("dashboard_cell_not_reported_charging_stale")
-                case (false, true): return TextCatalog.string("dashboard_cell_not_reported")
-                case (false, false): return TextCatalog.string("dashboard_cell_not_reported_stale")
-                }
+                return TextCatalog.string(charging ? "dashboard_cell_not_reported_charging" : "dashboard_cell_not_reported")
             }
-            switch (charging, live) {
-            case (true, true): return TextCatalog.string("dashboard_cell_not_reported_line_charging", detail)
-            case (true, false): return TextCatalog.string("dashboard_cell_not_reported_line_charging_stale", detail)
-            case (false, true): return TextCatalog.string("dashboard_cell_not_reported_line", detail)
-            case (false, false): return TextCatalog.string("dashboard_cell_not_reported_line_stale", detail)
-            }
+            return charging ? TextCatalog.string("dashboard_cell_not_reported_line_charging", detail)
+                : TextCatalog.string("dashboard_cell_not_reported_line", detail)
         }
         let n = rounded(level), number = String(n)
         if detail.isEmpty {
@@ -76,6 +68,18 @@ enum BatteryCellLook {
         var height = 24 * textScale * 0.73 + 24
         if hasLine { height += 5 + 12 * textScale * 1.25 }
         return max(48, height.rounded(.up))
+    }
+
+    /// The range line's rungs (the narrow-label ladder): "about 20 mi / 32 km", then the first unit alone ("about 20 mi")
+    /// where both don't fit (#838 r1 F03); the last rung is ellipsized only where even it doesn't fit.
+    static func rangeRungs(_ figure: String) -> [String] {
+        let shaped = TextCatalog.string("fmt_dual", "\u{E000}", "\u{E001}")
+        guard let a = shaped.range(of: "\u{E000}"), let b = shaped.range(of: "\u{E001}"), a.upperBound <= b.lowerBound else {
+            return [UnitWords.about(figure)]
+        }
+        let separator = String(shaped[a.upperBound..<b.lowerBound])
+        guard !separator.isEmpty, let cut = figure.range(of: separator) else { return [UnitWords.about(figure)] }
+        return [UnitWords.about(figure), UnitWords.about(String(figure[..<cut.lowerBound]))]
     }
 
     /// The words as wide as fits, ending in "…" when cut (TextUtils.ellipsize, TruncateAt.END).
@@ -120,10 +124,12 @@ enum BatteryCellLook {
         let c = Colors.of(dark: dark)
         let knownLive = live && level(percent) != nil
         let track = knownLive ? blend(dark ? c.bg : c.surface, c.accent, dark ? 0.26 : 0.12) : c.raised
-        let fill = !live ? blend(c.raised, c.dim, dark ? 0.45 : 0.6) : low(percent, charging: charging) ? c.orange : c.accent
+        let lowFill = live && low(percent, charging: charging)
+        let fill = !live ? blend(c.raised, c.dim, dark ? 0.45 : 0.6) : lowFill ? c.orange : c.accent
         return Paints(track: track, texture: blend(track, knownLive ? c.accent : c.dim, 0.25), fill: fill,
                       border: knownLive ? blend(track, c.accent, 0.6) : c.outline,
-                      inkInside: live ? 0xFFFFFF : (dark ? blend(c.muted, c.text, 0.45) : c.text),
+                      // Dark mode's orange is light: white on it is about 2.2:1, so the text inside it is dark (#838 r1 F02).
+                      inkInside: lowFill && dark ? c.bg : live ? 0xFFFFFF : (dark ? blend(c.muted, c.text, 0.45) : c.text),
                       inkAbove: live ? c.text : c.muted)
     }
 }
@@ -131,10 +137,12 @@ enum BatteryCellLook {
 /// BatteryCell's drawing.
 struct BatteryCellView: View {
     let percent: Double?
-    /// The range line ("about 22 mi"), or empty.
-    let detail: String
+    /// The range line's rungs ("about 20 mi / 32 km", "about 20 mi"), or none.
+    let detail: [String]
     let charging: Bool
     let live: Bool
+    /// The range's own freshness: a last-known range is drawn fainter and said as last known (#838 r1 F09).
+    var detailLive = true
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.layoutDirection) private var direction
@@ -144,7 +152,15 @@ struct BatteryCellView: View {
         let paints = BatteryCellLook.paints(percent, charging: charging, live: live, dark: scheme == .dark)
         Canvas { context, size in draw(&context, size, paints, scale) }
             .accessibilityElement()
-            .accessibilityLabel(BatteryCellLook.spoken(percent, detail: detail, charging: charging, live: live))
+            .accessibilityLabel(BatteryCellLook.spoken(percent, detail: spokenDetail, charging: charging, live: live))
+    }
+
+    private var spokenDetail: String { BatteryCellView.spokenDetail(detail, live: detailLive) }
+
+    /// The range as said: its fullest rung, with the last-known qualifier when the range itself is old (F09).
+    static func spokenDetail(_ detail: [String], live: Bool) -> String {
+        guard let full = detail.first else { return "" }
+        return live ? full : full + ", " + L.lastKnown
     }
 
     private func color(_ hex: UInt32) -> Color { Color(UIColor(hex: hex)) }
@@ -175,7 +191,7 @@ struct BatteryCellView: View {
         let level = BatteryCellLook.level(percent)
         let parts: (before: String, amount: String, unit: String) = level.map { BatteryCellLook.percentParts(BatteryCellLook.rounded($0)) }
             ?? (before: "", amount: L.noReading, unit: "")
-        let line = BatteryCellLook.line(charging: charging, detail: detail)
+        let line = BatteryCellLook.line(charging: charging, detail: detail.first ?? "")
         let pad: CGFloat = 12, available = max(1, w - 2 * pad)
         var amountSize = 34 * scale, unitSize = 17 * scale, lineSize = 12 * scale
         let bold = Saira.Weight.bold.rawValue
@@ -212,9 +228,17 @@ struct BatteryCellView: View {
         if !parts.unit.isEmpty { put(parts.unit, unitSize, bold) }
         if !line.isEmpty {
             let medium = Saira.Weight.medium.rawValue
-            let shown = context.resolve(Text(BatteryCellLook.ellipsized(line, width: available) { s in
+            func measure(_ s: String) -> CGFloat {
                 context.resolve(Text(s).font(.custom(medium, fixedSize: lineSize))).measure(in: CGSize(width: 10_000, height: 100)).width
-            }).font(.custom(medium, fixedSize: lineSize)).foregroundStyle(ink))
+            }
+            // The range's rungs, the first that fits; Charging is one rung.
+            let rungs: [String] = charging ? [line] : detail
+            let rung: String = rungs.first { measure($0) <= available } ?? (rungs.last ?? line)
+            // A last-known range beside a live level is fainter (#838 r1 F09).
+            let faint = !charging && !detailLive && live
+            let lineInk: Color = faint ? (fits ? ink.opacity(0.72) : color(BatteryCellLook.Colors.of(dark: scheme == .dark).muted)) : ink
+            let shown = context.resolve(Text(BatteryCellLook.ellipsized(rung, width: available, measure: measure))
+                .font(.custom(medium, fixedSize: lineSize)).foregroundStyle(lineInk))
             context.draw(shown, at: CGPoint(x: rtl ? w - pad : pad, y: baseline + gap + lineHeight * 0.9),
                          anchor: UnitPoint(x: rtl ? 1 : 0, y: 0.78))
         }
@@ -229,9 +253,8 @@ struct BatteryReadingStrip: View {
         let icon: String
         let value: String
         let live: Bool
-        let tag: String?
         let spoken: String
-        var ok = false
+        var tint: BatteryWidget.Tint? = nil
     }
     let cells: [Cell]
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -273,15 +296,18 @@ struct BatteryReadingStrip: View {
     }
 
     private func valueText(_ cell: Cell, inline: Bool) -> some View {
-        let ink: Color = cell.ok ? VoltPalette.ok : cell.live ? VoltPalette.text : VoltPalette.muted
-        return HStack(spacing: 4) {
-            Text(cell.value).font(VoltTypeSpec(.bold, 15, .subheadline).font).foregroundStyle(ink)
-                .lineLimit(2).minimumScaleFactor(12 / 15).multilineTextAlignment(inline ? .leading : .center)
-            if let tag = cell.tag {
-                Text(tag).font(VoltType.tag.font).foregroundStyle(VoltPalette.lab).lineLimit(1)
-                    .padding(.horizontal, 6).padding(.vertical, 2).background(Capsule().fill(VoltPalette.raised))
-            }
-        }
-        .frame(maxWidth: inline ? .infinity : nil, alignment: inline ? .leading : .center)
+        let ink: Color = cell.tint == .ok ? VoltPalette.ok : cell.tint == .danger ? VoltPalette.danger
+            : cell.live ? VoltPalette.text : VoltPalette.muted
+        return Text(cell.value).font(VoltTypeSpec(.bold, 15, .subheadline).font).foregroundStyle(ink)
+            .lineLimit(2).minimumScaleFactor(12 / 15).multilineTextAlignment(inline ? .leading : .center)
+            .frame(maxWidth: inline ? .infinity : nil, alignment: inline ? .leading : .center)
+    }
+
+}
+
+extension WidgetReadings {
+    /// A reading's number as reported (Metric.numericValue), before any rounding for display.
+    func number(_ key: String) -> Double? {
+        connection.readings.groups.lazy.flatMap(\.metrics).first { $0.key == key }?.numericValue
     }
 }

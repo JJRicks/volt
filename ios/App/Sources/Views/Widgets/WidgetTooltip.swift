@@ -14,7 +14,8 @@ struct WidgetTooltip: ViewModifier {
             .onLongPressGesture { shown = true }
             .popover(isPresented: $shown, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
                 Text(text)
-                    .font(.subheadline)
+                    // Volt's type spec, so the tooltip follows Settings › Text size as well as Dynamic Type (#839 r1).
+                    .font(VoltType.rowValue.font)
                     .foregroundStyle(VoltPalette.text)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: 290, alignment: .leading)

@@ -25,6 +25,65 @@ final class SettingsTests: XCTestCase {
         AppSettingsState.applyScaleAndLanguage()
     }
 
+    /// Developer options › Test layouts › slot 3 (MoreScreen.developerOptions): no scooter saved, nothing is written
+    /// (Android's "Choose a scooter first"); with one, the example goes over the owner's own slot 3 of that scooter's
+    /// dashboard, and an open dashboard's slots list reads it at once.
+    func testDeveloperSlot3SavesTheExampleOverTheActiveScootersSlot() throws {
+        let name = "volt-developer-slot3-tests"
+        let settings = try XCTUnwrap(UserDefaults(suiteName: name))
+        settings.removePersistentDomain(forName: name)
+        defer { settings.removePersistentDomain(forName: name) }
+        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
+                             makeScheduler: { ManualScheduler() },
+                             ridesRoot: FileManager.default.temporaryDirectory.appendingPathComponent(name, isDirectory: true))
+        XCTAssertNil(model.forceExampleSlot(), "no scooter: nothing to save into")
+        let scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:0a", advertisedPid: "25382")
+        model.store.put(scooter)
+        model.select(scooter.id)
+        let config = DashboardConfig(store: UserDefaultsDashboardStore(settings), profileId: scooter.id.uuidString)
+        XCTAssertTrue(config.saveSlot(2, "Mine", 4))
+        XCTAssertEqual(config.slot(2)?.example, false, "the owner's slot 3")
+        XCTAssertEqual(model.forceExampleSlot(), true)
+        let after = DashboardConfig(store: UserDefaultsDashboardStore(settings), profileId: scooter.id.uuidString)
+        XCTAssertEqual(after.slot(2)?.example, true, "the example again")
+        XCTAssertEqual(after.slot(2)?.name, "All widgets", "EXAMPLE_SLOT_NAME")
+        XCTAssertEqual(after.slot(2)?.columns, AllWidgetsDashboard.columns)
+    }
+
+    /// Developer options › Simulated model: a pick while simulating starts the simulation again as that model (its
+    /// advertised ID, its rules, its drive modes), the next one too; and slot 3 then loads into the simulated dashboard
+    /// Home shows (#842 review), never a saved scooter's.
+    func testSimulatedModelRestartsTheSimulationAndSlot3LoadsThere() throws {
+        let name = "volt-developer-model-tests"
+        let settings = try XCTUnwrap(UserDefaults(suiteName: name))
+        settings.removePersistentDomain(forName: name)
+        defer { settings.removePersistentDomain(forName: name) }
+        let clock = ManualScheduler()
+        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
+                             makeScheduler: { clock },
+                             ridesRoot: FileManager.default.temporaryDirectory.appendingPathComponent(name, isDirectory: true))
+        model.startSimulation(charge: .start)
+        clock.advance(4_000)
+        XCTAssertEqual(model.connection?.phase, .ready)
+        let gt3 = try XCTUnwrap(SimulatorModels.entries.first { $0.label == "GT3 Max (US)" })
+        model.chooseSimulatedModel(gt3)
+        clock.advance(4_000)
+        let c = try XCTUnwrap(model.connection)
+        XCTAssertTrue(c.isSimulated)
+        XCTAssertEqual(c.phase, .ready)
+        XCTAssertEqual(c.session?.descriptor.rulePid, "24182", "the new simulation is the GT3 Max")
+        XCTAssertEqual(c.simulatedDriveModes, [11, 2, 3, 5])
+        c.setSimulatedDriveMode(2)
+        XCTAssertEqual(c.simulatedDriveMode, 2)
+        XCTAssertNil(c.simulatedCharger, "one charger family: nothing detected, as Android's")
+        XCTAssertEqual(model.forceExampleSlot(), true, "no saved scooter needed while simulating")
+        let simulated = model.widgetsEditor(for: c).config
+        XCTAssertEqual(simulated.slot(2)?.example, true)
+        XCTAssertEqual(simulated.slot(2)?.name, "All widgets", "EXAMPLE_SLOT_NAME")
+        model.exitSimulation()
+        XCTAssertEqual(model.simulatedModel, gt3, "kept for the next simulation, in memory")
+    }
+
     func testDefaultsAreAndroids() {
         let p = AppSettingsState.prefs
         XCTAssertEqual(p.get(Appearance.pref), "dark")

@@ -1,12 +1,31 @@
 // Automatic copies against the app's own storage (RideAutoExportRunner): a finished ride copied once into the chosen
 // folder (a temporary folder stands in for the picker's), never twice; a ride finished while the folder is gone waits
 // and is copied at the next pass; off drops the waiting rides and the folder (Android's set(false)); a bookmark that
-// no longer resolves asks for the folder again; a start during a pass runs one more. Passes are started explicitly and
-// awaited through their completion, never by elapsed time. Synthetic data only.
+// no longer resolves asks for the folder again, a stale one is made again and saving carries on; a start during a pass
+// runs one more. The settings rows' switch and picker, each pass in iOS's background time (given back once), the retry
+// when Volt comes to the front, and the failure notice's rules on a stand-in notification center. Passes are started
+// explicitly and awaited through their completion, never by elapsed time. Synthetic data only.
 
+import UIKit
 import XCTest
 import VoltKit
 @testable import Volt
+
+/// iOS's background time as the tests see it: what was asked for and given back, and iOS ending it early.
+final class FakeAutoExportBackground: RideAutoExportBackground {
+    private(set) var begun: [UIBackgroundTaskIdentifier] = []
+    private(set) var ended: [UIBackgroundTaskIdentifier] = []
+    private var expiry: [() -> Void] = []
+    private var next = 1
+    func begin(_ expired: @escaping () -> Void) -> UIBackgroundTaskIdentifier? {
+        let task = UIBackgroundTaskIdentifier(rawValue: next); next += 1
+        begun.append(task); expiry.append(expired)
+        return task
+    }
+    func end(_ task: UIBackgroundTaskIdentifier) { ended.append(task) }
+    /// iOS ends the latest stretch first.
+    func expire() { expiry.last?() }
+}
 
 final class RideAutoExportTests: XCTestCase {
     private var suite: String!
@@ -16,6 +35,7 @@ final class RideAutoExportTests: XCTestCase {
     private var rides: RideController!
     private var runner: RideAutoExportRunner { rides.autoExport }
     private var passes: [(RideAutoExport.Problem, RideAutoExport.Problem, Bool)] = []
+    private var background: FakeAutoExportBackground!
 
     override func setUp() {
         suite = "volt-ride-auto-export-tests-\(UUID().uuidString)"
@@ -30,6 +50,8 @@ final class RideAutoExportTests: XCTestCase {
         runner.source = rides.autoExportSource(cache: cache, zone: { TimeZone(identifier: "America/Denver")! })
         runner.done = { [unowned self] in passes.append(($0, $1, $2)) }
         runner.enabled = true
+        background = FakeAutoExportBackground()
+        runner.background = background
     }
 
     override func tearDown() {
@@ -155,18 +177,213 @@ final class RideAutoExportTests: XCTestCase {
         XCTAssertFalse(settings.bool(forKey: RideAutoExport.legacyRouteCsv))
     }
 
-    /// Until the settings row and folder picker ship, a restored "on" (an Android backup) queues and runs nothing.
-    func testARestoredOnRunsNothingBeforeTheSettingsRowShips() {
-        XCTAssertFalse(RideAutoExportRunner.settingsRowShipped)
+    /// A restored "on" (an Android backup) with no folder on this phone: the row asks for one, finished rides wait, and
+    /// they are copied once a folder is chosen (Android's CHOOSE_FOLDER).
+    func testARestoredOnWithNoFolderAsksForOneAndItsRidesWait() throws {
+        let id = try seed()
+        open()
         settings.set(true, forKey: RideAutoExport.on)
-        let fresh = RideAutoExportRunner(settings: settings, source: { _ in XCTFail("no pass may run"); return nil })
-        XCTAssertFalse(fresh.enabled)
-        fresh.queue("00000000-0000-4000-8000-000000000000")
-        XCTAssertNil(settings.string(forKey: RideAutoExport.pending), "nothing queued")
-        settings.set("00000000-0000-4000-8000-000000000001", forKey: RideAutoExport.pending)
-        fresh.start()
-        XCTAssertFalse(fresh.busy, "no pass started")
-        XCTAssertTrue(settings.bool(forKey: RideAutoExport.on), "the stored switch is left as restored")
+        XCTAssertEqual(runner.rowState, .CHOOSE_FOLDER)
+        runner.queue(id)
+        XCTAssertEqual(runner.pending, [id])
+        pass()
+        XCTAssertEqual(runner.problem, .FOLDER)
+        XCTAssertEqual(runner.rowState, .CHOOSE_FOLDER, "no folder here: still the choose line, not the problem line")
+        let picked = try folder()
+        XCTAssertTrue(runner.picked(picked, turnOn: false))
+        spin { !runner.busy && passes.count >= 2 }
+        XCTAssertEqual(runner.pending, [])
+        XCTAssertEqual(names(picked).count, 1)
+        XCTAssertEqual(runner.rowState, .SAVING)
+    }
+
+    // MARK: the settings rows (MoreScreen.autoSaveSwitch, autoSaveFolderLine, RideAutoExportPickerActivity)
+
+    func testTheSwitchOpensThePickerUntilAFolderIsKept() throws {
+        open()
+        XCTAssertTrue(runner.switchTapped(on: true), "no folder: the picker opens")
+        XCTAssertFalse(runner.isOn, "the switch stays off until a folder is kept")
+        XCTAssertEqual(runner.rowState, .OFF)
+        let picked = try folder("VoltRides")
+        XCTAssertTrue(runner.picked(picked, turnOn: true))
+        XCTAssertTrue(runner.isOn)
+        XCTAssertEqual(runner.rowState, .SAVING)
+        XCTAssertEqual(runner.folderName, "VoltRides")
+        XCTAssertEqual(RideAutoSaveSection.folderLine(.SAVING, name: runner.folderName), L.autoSaveSavingTo("VoltRides"))
+        XCTAssertFalse(runner.switchTapped(on: false))
+        XCTAssertFalse(runner.isOn)
+        XCTAssertNil(settings.data(forKey: RideAutoExport.folder), "off forgets the folder")
+        XCTAssertTrue(runner.switchTapped(on: true), "and asks for it again")
+        // A folder whose bookmark can't be made: nothing is kept and the switch stays as it was.
+        runner.makeBookmark = { _ in throw CocoaError(.fileReadNoPermission) }
+        XCTAssertFalse(runner.picked(picked, turnOn: true))
+        XCTAssertFalse(runner.isOn)
+        XCTAssertNil(settings.data(forKey: RideAutoExport.folder))
+    }
+
+    func testTheFolderLineForEachState() {
+        XCTAssertEqual(RideAutoSaveSection.folderLine(.OFF, name: nil), L.autoSaveNoFolder)
+        XCTAssertEqual(RideAutoSaveSection.folderLine(.CHOOSE_FOLDER, name: nil), L.autoSaveChooseFolder)
+        XCTAssertEqual(RideAutoSaveSection.folderLine(.FOLDER_PROBLEM, name: "x"), L.autoSaveFolderProblem)
+        XCTAssertEqual(RideAutoSaveSection.folderLine(.SAVE_PROBLEM, name: "x"), L.autoSaveSaveProblem)
+        XCTAssertEqual(RideAutoSaveSection.folderLine(.SAVING, name: nil), L.autoSaveSavingChosen, "no readable name")
+        XCTAssertEqual(L.autoSaveSavingTo("VoltRides"), "Saving to VoltRides")
+        XCTAssertEqual(RideAutoSaveSection.lineColor(.FOLDER_PROBLEM), RidingColors.orange)
+        XCTAssertEqual(RideAutoSaveSection.lineColor(.SAVE_PROBLEM), RidingColors.orange)
+        XCTAssertEqual(RideAutoSaveSection.lineColor(.CHOOSE_FOLDER), RidingColors.orange)
+        XCTAssertEqual(RideAutoSaveSection.lineColor(.OFF), RidingColors.dim)
+        XCTAssertEqual(RideAutoSaveSection.lineColor(.SAVING), VoltPalette.muted)
+    }
+
+    // MARK: a stale bookmark (iPhone)
+
+    func testAStaleBookmarkIsMadeAgainAndSavingCarriesOn() throws {
+        let id = try seed()
+        open()
+        let picked = try folder()
+        try runner.keep(picked, turnOn: true)
+        let realResolve = runner.resolve, realMake = runner.makeBookmark
+        var stale = true, made = 0
+        runner.resolve = { data in realResolve(data).map { ($0.url, stale) } }
+        runner.makeBookmark = { url in made += 1; stale = false; return try realMake(url) }
+        XCTAssertEqual(runner.rowState, .SAVING, "stale but resolving: still saving, not a folder problem")
+        runner.queue(id)
+        pass()
+        XCTAssertEqual(made, 1, "made again once")
+        XCTAssertEqual(runner.problem, .NONE)
+        XCTAssertEqual(runner.pending, [])
+        XCTAssertEqual(names(picked).count, 1)
+        XCTAssertNotNil(settings.data(forKey: RideAutoExport.folder))
+    }
+
+    func testAStaleBookmarkThatCantBeMadeAgainIsStillUsedThisTime() throws {
+        let id = try seed()
+        open()
+        let picked = try folder()
+        try runner.keep(picked, turnOn: true)
+        let kept = settings.data(forKey: RideAutoExport.folder)
+        let realResolve = runner.resolve
+        runner.resolve = { data in realResolve(data).map { ($0.url, true) } }
+        runner.makeBookmark = { _ in throw CocoaError(.fileReadNoPermission) }
+        runner.queue(id)
+        pass()
+        XCTAssertEqual(runner.problem, .NONE)
+        XCTAssertEqual(names(picked).count, 1)
+        XCTAssertEqual(settings.data(forKey: RideAutoExport.folder), kept, "the stored bookmark is left as it was")
+    }
+
+    // MARK: iOS's background time and the front-of-screen retry (iPhone)
+
+    func testEachRunOfPassesHasBackgroundTimeGivenBackOnce() throws {
+        let a = try seed(0), b = try seed(1), c = try seed(2)
+        open()
+        let picked = try folder()
+        try runner.keep(picked, turnOn: true)
+        runner.queue(a)
+        pass()
+        XCTAssertEqual(background.begun.count, 1)
+        XCTAssertEqual(background.ended, background.begun)
+        // A start during a pass asks for one more, under the same stretch of time (whether the running pass already
+        // took the later ride depends on when its worker reads the list: either way it's one stretch).
+        runner.queue(b)
+        runner.start()
+        runner.queue(c)
+        runner.start()
+        spin { !runner.busy && runner.pending.isEmpty && passes.count >= 2 }
+        XCTAssertEqual(names(picked).count, 3)
+        XCTAssertEqual(background.begun.count, 2)
+        XCTAssertEqual(background.ended, background.begun, "each given back once")
+    }
+
+    func testIOSEndingTheTimeFirstGivesItBackOnceAndTheRideStillGoes() throws {
+        let id = try seed()
+        open()
+        let picked = try folder()
+        try runner.keep(picked, turnOn: true)
+        runner.queue(id)
+        let before = passes.count
+        runner.start()
+        background.expire()
+        XCTAssertEqual(background.ended.count, 1)
+        spin { passes.count > before && !runner.busy }
+        XCTAssertEqual(background.ended.count, 1, "not given back twice")
+        XCTAssertEqual(names(picked).count, 1)
+    }
+
+    func testComingToTheFrontRetriesUnlessTheFolderIsTheProblem() throws {
+        let id = try seed()
+        open()
+        let picked = try folder()
+        try runner.keep(picked, turnOn: true)
+        runner.queue(id)
+        // The folder is the problem: that waits for the rider.
+        settings.set(RideAutoExport.Problem.FOLDER.id, forKey: RideAutoExport.problem)
+        runner.cameToFront()
+        XCTAssertFalse(runner.busy)
+        // The library isn't open yet: nothing (a read then would look deleted).
+        settings.set(RideAutoExport.Problem.SAVE.id, forKey: RideAutoExport.problem)
+        runner.ready = { false }
+        runner.cameToFront()
+        XCTAssertFalse(runner.busy)
+        runner.ready = { true }
+        let before = passes.count
+        runner.cameToFront()
+        XCTAssertTrue(runner.busy)
+        spin { passes.count > before && !runner.busy }
+        XCTAssertEqual(runner.pending, [])
+        XCTAssertEqual(runner.problem, .NONE)
+        XCTAssertEqual(names(picked).count, 1)
+    }
+
+    // MARK: the failure notice (ScooterService.rideAutoExportFinished, AUTO_EXPORT_NOTICE)
+
+    private func notices(_ center: FakeNoticeCenter, allowed: Bool = true) -> Notices {
+        center.permissionNow = allowed ? .allowed : .denied
+        let n = Notices(center: center, defaults: settings)
+        spin { n.known }
+        return n
+    }
+
+    func testAFailureOutOfSightPostsOncePerKindAndASuccessTakesItBack() {
+        let center = FakeNoticeCenter()
+        let n = notices(center)
+        var visible = false
+        let rules = RideAutoExportNotices(notices: n, visible: { visible })
+        let id = NoticeRequest.id(.autoExport, RideAutoExportNotices.scope)
+        rules.finished(before: .NONE, after: .FOLDER)
+        XCTAssertEqual(center.delivered[id]?.title, L.autoSaveFailed)
+        XCTAssertEqual(center.delivered[id]?.body, L.autoSaveFolderNotice)
+        let adds = center.adds
+        rules.finished(before: .FOLDER, after: .FOLDER)
+        XCTAssertEqual(center.adds, adds, "the same failure isn't posted again")
+        // The kind changes while Volt is in front: no notice (the row shows it); the next hidden one of it posts.
+        visible = true
+        rules.finished(before: .FOLDER, after: .SAVE)
+        XCTAssertEqual(center.delivered[id]?.body, L.autoSaveFolderNotice, "nothing posted while in front")
+        visible = false
+        rules.finished(before: .SAVE, after: .SAVE)
+        XCTAssertEqual(center.delivered[id]?.body, L.autoSaveWriteNotice)
+        // A copy succeeds: the notice goes.
+        rules.finished(before: .SAVE, after: .NONE)
+        XCTAssertNil(center.delivered[id])
+        XCTAssertEqual(rules.notified, .NONE)
+    }
+
+    func testTheNoticeNeverAsksAndWaitsForPermission() {
+        let center = FakeNoticeCenter()
+        let n = notices(center, allowed: false)
+        RideAutoExportNotices(notices: n, visible: { false }).finished(before: .NONE, after: .SAVE)
+        XCTAssertTrue(center.delivered.isEmpty)
+        XCTAssertEqual(center.prompts, 0, "never prompts")
+    }
+
+    func testTheNoticeOutlivesTheLaunchTidy() {
+        let center = FakeNoticeCenter()
+        let n = notices(center)
+        n.post(RideAutoExportNotices.request(.FOLDER))
+        n.tidy(saved: [])
+        XCTAssertNotNil(center.delivered[NoticeRequest.id(.autoExport, RideAutoExportNotices.scope)],
+                        "about the app, not a scooter: kept until a copy succeeds")
     }
 
     /// A deleted ride has nothing to write: it finishes quietly and needs no folder.

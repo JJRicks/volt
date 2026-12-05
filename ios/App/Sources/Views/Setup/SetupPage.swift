@@ -345,14 +345,12 @@ enum SetupBack {
     static func leave(router: Router, session: SetupSession) {
         let back = session.returnPath
         session.reset()
-        SetupHomeStyle.pending = nil
         router.path = back
     }
 
     /// finish(true) on first-run setup's Skip, and Go to Home: Home, setup's progress dropped.
     static func finish(router: Router, session: SetupSession) {
         session.reset()
-        SetupHomeStyle.pending = nil
         router.path = []
     }
 }

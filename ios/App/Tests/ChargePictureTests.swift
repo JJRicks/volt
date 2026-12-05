@@ -301,4 +301,45 @@ final class ChargePictureTests: XCTestCase {
             XCTAssertEqual(fit(tight).plan.percent, without(tight).percent)
         }
     }
+
+    // MARK: Widgets' stage (DashboardScreen.ChargingHero.onMeasure, not clean)
+
+    /// The wire picture on Widgets: ChargePictureFit.widgets with the 1.0x size Android uses (full over at least 1), the
+    /// stage its floor plus the charge bar's 20 pt foot, the percentage on the picture no larger than its own size, and
+    /// the bar 48 to 96 pt tall at the foot; phone and Fold-cover widths alike.
+    func testWidgetsPictureStage() throws {
+        for w: CGFloat in [343, 361, 408, 411] {
+            let s = try XCTUnwrap(WidgetsStage.picture(width: w, percentFull: percentFull, growth: 1, kind: .wire("ut5max")))
+            let fit = ChargePictureFit.widgets(Float(w), PercentFont.baselineShare(percentFull), Float(percentFull), Float(percentFull), 1, 1)
+            XCTAssertEqual(s.floor, CGFloat(fit.floor).rounded(), "\(w)")
+            XCTAssertEqual(s.height, s.floor + CGFloat(ChargePictureFit.WIDGETS_FOOT_DP), "\(w)")
+            XCTAssertEqual(s.percentSize, CGFloat(fit.text), "\(w)")
+            XCTAssertLessThanOrEqual(s.percentSize, percentFull, "\(w)")
+            XCTAssertGreaterThan(s.box, 0)
+            XCTAssertNotNil(s.glow, "the floor glow under the picture")
+            XCTAssertEqual(WidgetsStage.barHeight(s.height), max(48, min(96, s.height)))
+        }
+        // Smaller text than 1.0x: its 1.0x size is still the full one (max(1, sizeGrowth)), as Android's.
+        let small = try XCTUnwrap(WidgetsStage.picture(width: 361, percentFull: percentFull * 0.85, growth: 0.85, kind: .wire("ut5max")))
+        let fit = ChargePictureFit.widgets(361, PercentFont.baselineShare(percentFull * 0.85), Float(percentFull * 0.85),
+                                           Float(percentFull * 0.85), 0.85, 1)
+        XCTAssertEqual(small.percentSize, CGFloat(fit.text))
+    }
+
+    /// No picture: the photo 196 pt tall with 20 under it and the glow on the bar's line (0.42 of the width, 34 tall); no
+    /// photo either: the bar's own least height.
+    func testWidgetsPhotoStage() throws {
+        let s = WidgetsStage.photo(width: 361, photo: true)
+        XCTAssertEqual(s.photoHeight, 196)
+        XCTAssertEqual(s.height, 216)
+        let glow = try XCTUnwrap(s.glow)
+        XCTAssertEqual(glow.centre.x, 180.5, accuracy: 0.01)
+        XCTAssertEqual(glow.centre.y, 216 - 18)
+        XCTAssertEqual(glow.rx, 361 * 0.42, accuracy: 0.01)
+        XCTAssertEqual(glow.ry, 34)
+        let none = WidgetsStage.photo(width: 361, photo: false)
+        XCTAssertEqual(none.height, 48)
+        XCTAssertNil(none.glow)
+        XCTAssertEqual(none.photoHeight, 0)
+    }
 }

@@ -9,7 +9,8 @@
 // Above it, Android's first card (MoreScreen.recording): Keep screen awake (PHASE38), End rides automatically, Record rides automatically and Start
 // recording in the background (moved here from My scooters' Connection & recording, as on Android), and Map settings
 // with its summary (MapSettingsRow: Apple's map on the iPhone). Left out: Android's Battery use row (Android's battery
-// optimisation, no iPhone equivalent) and ride auto-export's card.
+// optimisation, no iPhone equivalent). Under it, Android's Ride auto-save group (RideAutoSaveSection), then the Phone
+// sensors card (MainActivity's RIDE_RECORDING page: MoreScreen's recording section, then RidesScreen's sensors).
 
 import SwiftUI
 import VoltKit
@@ -20,6 +21,7 @@ struct RecordingSettingsView: View {
     var body: some View {
         VoltPage(title: L.recordingSettings) {
             RecordingOptionsCard(model: model)
+            RideAutoSaveSection(runner: model.rides.autoExport, rides: model.rides)
             PhoneSensorsSection(rides: model.rides, phone: model.phone)
         }
         .navigationTitle("")

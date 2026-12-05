@@ -19,6 +19,9 @@ struct CleanQuickItem: Identifiable {
     let spokenState: String?
     /// Drawn at 65% though it has no state look of its own (a charge action that can't act now: QuickAccessGrid's alpha).
     var dimmed = false
+    /// A control with no live value: its name ends ", last seen" for VoiceOver (QuickAccessGrid's
+    /// dashboard_model_tile_desc_last_seen, as Search's saved rows say it).
+    var lastSeen = false
 }
 
 struct CleanQuickActions: View {
@@ -104,7 +107,7 @@ private struct RoundAction: View {
         .onTapGesture(perform: tap)
         .onLongPressGesture(minimumDuration: 0.5) { edit?() }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(item.entry.label)
+        .accessibilityLabel(item.entry.label + (item.lastSeen ? TextCatalog.string("dashboard_model_tile_desc_last_seen") : ""))
         .accessibilityValue(item.spokenState ?? "")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { tap() }

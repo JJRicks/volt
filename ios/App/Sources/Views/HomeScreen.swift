@@ -34,24 +34,48 @@ struct EmptyHome: View {
 
 // Settings (HubPages.SETTINGS) is Views/Settings/SettingsView.swift.
 
-/// Settings › Developer options (HubPages.SETTINGS_DEVELOPER): Android's "Simulate scooter as connected" switch and
-/// the simulation's Scene (Parked, Riding, Charging).
+/// Settings › Developer options (HubPages.SETTINGS_DEVELOPER), as MoreScreen.developerOptions lays it out: the
+/// Compatibility check, then Android's "Simulate scooter as connected" switch and the simulation's Scene (Parked,
+/// Riding, Charging), the simulating note in orange, and Test layouts › slot 3. Every row is MoreScreen.row's, with its
+/// icon tile. Simulated model and Drive mode follow the Simulate switch (MoreScreen.developerOptions' order).
 struct DeveloperOptionsView: View {
     @EnvironmentObject private var model: AppModel
     @State private var choosingScene = false
+    @State private var choosingModel = false
+    @State private var choosingDriveMode = false
+    @State private var confirmingSlot = false
 
     var body: some View {
         let on = model.connection?.isSimulated == true && model.connection?.phase != .closed
         VoltPage(title: L.developerOptions) {
             SettingsGroup {
-                SettingsToggleRow(title: L.simulateScooter, isOn: Binding(
+                // openCompatibility(false): Service › Compatibility check.
+                SettingsLinkRow(title: TextCatalog.string("more_dev_compat"), subtitle: TextCatalog.string("more_dev_compat_sub"),
+                                style: .more, icon: "check", route: .compatibility)
+                    .accessibilityIdentifier("developer-compatibility-check")
+            }
+            SettingsGroup {
+                SettingsToggleRow(title: L.simulateScooter, style: .more, icon: "scooter", isOn: Binding(
                     get: { on },
                     set: { if $0 { model.startSimulation(charge: .start) } else { model.exitSimulation() } }))
+                SettingsDivider()
+                // MoreScreen.refreshSimulation: the model's short label, chosen with or without a simulation running.
+                SettingsActionRow(title: TextCatalog.string("more_dev_simulated_model"),
+                                  value: SimulatorModels.shortLabel(model.simulatedModel ?? SimulatorModels.find(nil, nil)),
+                                  style: .more, icon: "scooter", identifier: "developer-simulation-model") { choosingModel = true }
                 SettingsDivider()
                 // MoreScreen.simulatorRow: Parked while not simulating, and it changes only while simulating.
                 SettingsActionRow(title: L.simulationScene,
                                   value: L.simulationSceneName(on ? model.connection?.simulatedScene ?? .parked : .parked),
-                                  identifier: "developer-simulation-scene", enabled: on) { choosingScene = true }
+                                  style: .more, icon: "scooter", identifier: "developer-simulation-scene", enabled: on) { choosingScene = true }
+                SettingsDivider()
+                // Sport (the model's) while not simulating; each simulation starts Parked in Sport.
+                SettingsActionRow(title: TextCatalog.string("more_dev_simulation_drive_mode"),
+                                  value: SimulatedModel.driveModeName(DeveloperOptionsView.modelDescriptor(model),
+                                                                      on ? model.connection?.simulatedDriveMode ?? 3 : 3),
+                                  style: .more, icon: "scooter", identifier: "developer-simulation-drive-mode", enabled: on) {
+                    choosingDriveMode = true
+                }
             }
             if on {
                 // MoreScreen.developerOptions: the simulation's footnote in Ui's orange.
@@ -61,9 +85,85 @@ struct DeveloperOptionsView: View {
                     .padding(.horizontal, 4)
                     .accessibilityIdentifier("developer-simulation-status")
             }
+            VoltSectionLabel(text: TextCatalog.string("more_dev_test_layouts"))
+            SettingsGroup {
+                // Android's "grid" key draws no glyph in Ui.drawSymbol: the tile is empty there too.
+                SettingsActionRow(title: TextCatalog.string("more_dev_slot3"), style: .more, icon: "grid",
+                                  identifier: "developer-example-slot") {
+                    if model.activeScooter == nil && !on { model.rides.notify(TextCatalog.string("more_history_choose_scooter")) }
+                    else { confirmingSlot = true }
+                }
+            }
         }
         .navigationTitle("")
         .sheet(isPresented: $choosingScene) { SimulationSceneSheet() }
+        .sheet(isPresented: $choosingModel) { SimulatedModelSheet() }
+        .sheet(isPresented: $choosingDriveMode) { SimulationDriveModeSheet() }
+        // MoreScreen.confirm: the title and body, Cancel and the action; then the saved or failed notice.
+        .alert(TextCatalog.string("more_dev_slot3_title"), isPresented: $confirmingSlot) {
+            Button(TextCatalog.string("common_cancel"), role: .cancel) {}
+            Button(TextCatalog.string("more_dev_slot3_action")) {
+                guard let saved = model.forceExampleSlot() else {
+                    model.rides.notify(TextCatalog.string("more_history_choose_scooter")); return
+                }
+                model.rides.notify(TextCatalog.string(saved ? "more_dev_slot3_saved" : "more_dev_slot3_failed"))
+            }
+        } message: {
+            Text(TextCatalog.string("more_dev_slot3_body"))
+        }
+    }
+}
+
+extension DeveloperOptionsView {
+    /// The simulated model's rules: the running simulation's model, else the one chosen for the next.
+    static func modelDescriptor(_ model: AppModel) -> DeviceDescriptor {
+        (model.simulatedModel ?? SimulatorModels.find(nil, nil)).descriptor
+    }
+}
+
+/// Developer options › Simulated model (MoreScreen.chooseSimulationModel): every entry's line, the current one chosen; a
+/// pick closes it and a running simulation starts again as that model. Nothing is saved.
+struct SimulatedModelSheet: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let entries = SimulatorModels.entries
+        let shown = model.simulatedModel ?? SimulatorModels.find(nil, nil)
+        SettingsSheetFrame(title: TextCatalog.string("more_dev_simulated_model")) {
+            ChoiceList(options: entries.enumerated().map { ($0.element.label, String($0.offset)) },
+                       selected: String(entries.firstIndex(of: shown) ?? 0), identifier: "simulation-model") { picked in
+                if let i = Int(picked), entries.indices.contains(i) { model.chooseSimulatedModel(entries[i]) }
+                dismiss()
+            }
+        } actions: {
+            ToolbarItem(placement: .cancellationAction) { Button(L.close) { dismiss() } }
+        }
+        .presentationDetents([.large])
+    }
+}
+
+/// Developer options › Drive mode (MoreScreen.chooseSimulationDriveMode): the simulated model's own named codes, only
+/// while simulating; a code it no longer offers is refused. Nothing is saved.
+struct SimulationDriveModeSheet: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let modes = model.connection?.simulatedDriveModes ?? []
+        let d = DeveloperOptionsView.modelDescriptor(model)
+        SettingsSheetFrame(title: TextCatalog.string("more_dev_simulation_drive_mode")) {
+            ChoiceList(options: modes.map { (SimulatedModel.driveModeName(d, $0), String($0)) },
+                       selected: String(model.connection?.simulatedDriveMode ?? 3), identifier: "simulation-drive-mode") { picked in
+                if let code = Int(picked), let c = model.connection, c.isSimulated, c.phase != .closed, c.simulatedDriveModes.contains(code) {
+                    c.setSimulatedDriveMode(code)
+                }
+                dismiss()
+            }
+        } actions: {
+            ToolbarItem(placement: .cancellationAction) { Button(L.close) { dismiss() } }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
 
