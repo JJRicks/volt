@@ -27,6 +27,11 @@ struct WidgetCard: View {
 
     static func frameless(_ type: String) -> Bool { ["tiles", "shortcuts", "lockbar"].contains(type) }
 
+    /// Reported health's tooltip on its title, value and chart (DashboardScreen: dashboard_controller_reported).
+    static func healthTooltip(_ type: String) -> String? {
+        type == "health" ? TextCatalog.string("dashboard_controller_reported") : nil
+    }
+
     var body: some View {
         if WidgetCard.frameless(widget.type) {
             content
@@ -114,6 +119,8 @@ struct WidgetCard: View {
                             icon: ["note", "metric"].contains(widget.type) ? nil : WidgetsPaletteSheet.icon(widget.type))
                 .foregroundStyle(VoltPalette.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                // Reported health: the title says "Reported health"; the controller caveat stays on long press.
+                .widgetTooltip(optional: WidgetCard.healthTooltip(widget.type))
             if widget.type == "metric" {
                 // headingIcon: the widget's colour while the reading is live, dim otherwise.
                 let live = WidgetReadings(connection: connection, state: state).value(widget.metric).live
@@ -190,9 +197,9 @@ struct WidgetCard: View {
         case "ride": RecorderWidget(actions: actions, live: state.live, busy: state.busy, width: size.width)
         case "note": NoteWidget(widget: widget)
         case "metric": MetricWidget(value: readings.value(widget.metric), label: readings.label(widget.metric), rungs: readings.rungs(widget.metric),
-                                    spoken: readings.spoken(widget.metric))
+                                    spoken: readings.spoken(widget.metric), tooltip: readings.tooltip(widget.metric))
         case "gauge": GaugeWidget(widget: widget, value: readings.value(widget.metric), label: readings.label(widget.metric), rungs: readings.rungs(widget.metric),
-                                  spoken: readings.spoken(widget.metric))
+                                  spoken: readings.spoken(widget.metric), tooltip: readings.tooltip(widget.metric))
         case "readings": InfoTilesWidget(readings: readings, keys: widget.keys, budget: viewport)
         case "trip": TripWidget(readings: readings, budget: viewport)
         case "scooter": ScooterWidget(readings: readings, keys: widget.keys, descriptor: actions.descriptor)

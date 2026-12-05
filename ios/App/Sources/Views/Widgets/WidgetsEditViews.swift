@@ -20,9 +20,9 @@ struct WidgetsHeaderActions: View {
         HStack(spacing: 8) {
             if editor.editing {
                 HStack(spacing: 0) {
-                    historyButton("arrow.uturn.backward", TextCatalog.string("dashboard_undo_edit"), enabled: editor.canUndo) { editor.step(forward: false) }
+                    historyButton("arrow.uturn.backward", TextCatalog.string("dashboard_undo_edit"), tooltip: TextCatalog.string("dashboard_undo"), enabled: editor.canUndo) { editor.step(forward: false) }
                     Rectangle().fill(VoltPalette.outline).frame(width: 1, height: 20)
-                    historyButton("arrow.uturn.forward", TextCatalog.string("dashboard_redo_edit"), enabled: editor.canRedo) { editor.step(forward: true) }
+                    historyButton("arrow.uturn.forward", TextCatalog.string("dashboard_redo_edit"), tooltip: TextCatalog.string("dashboard_redo"), enabled: editor.canRedo) { editor.step(forward: true) }
                 }
                 .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(VoltPalette.surface))
                 .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(VoltPalette.outline, lineWidth: 1))
@@ -48,15 +48,13 @@ struct WidgetsHeaderActions: View {
         }
     }
 
-    private func historyButton(_ symbol: String, _ label: String, enabled: Bool, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 17, weight: .medium)).foregroundStyle(VoltPalette.text)
-                .frame(width: 48, height: 48).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.3)
-        .accessibilityLabel(label)
+    /// historyAction: a long press says "Undo" or "Redo" (its tooltip); off, neither a tap nor a long press does anything.
+    private func historyButton(_ symbol: String, _ label: String, tooltip: String, enabled: Bool,
+                               _ action: @escaping () -> Void) -> some View {
+        Image(systemName: symbol).font(.system(size: 17, weight: .medium)).foregroundStyle(VoltPalette.text)
+            .frame(width: 48, height: 48)
+            .opacity(enabled ? 1 : 0.3)
+            .widgetTooltipControl(label, tooltip: enabled ? tooltip : nil, enabled: enabled, action: action)
     }
 }
 
@@ -74,10 +72,15 @@ struct WidgetsEditTools: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            tool("plus", TextCatalog.string("dashboard_add_widget")) { adding = true }
+            // At the limit Add widget looks off and a tap (or a long press) shows the limit as its tooltip (DashboardScreen
+            // palette: performLongClick); VoiceOver hears the limit in its name.
+            toolLook("plus", TextCatalog.string("dashboard_add_widget"))
                 .opacity(editor.full ? 0.42 : 1)
-                .accessibilityLabel(editor.full ? TextCatalog.string("dashboard_add_widget_limit", TextCatalog.string("dashboard_widget_limit"))
-                                    : TextCatalog.string("dashboard_add_widget"))
+                .widgetTooltipControl(editor.full ? TextCatalog.string("dashboard_add_widget_limit", TextCatalog.string("dashboard_widget_limit"))
+                                      : TextCatalog.string("dashboard_add_widget"),
+                                      tooltip: editor.full ? TextCatalog.string("dashboard_widget_limit") : nil,
+                                      tapShowsTooltip: editor.full) { adding = true }
+                .accessibilityIdentifier("widgets-add")
             tool("square.grid.2x2", TextCatalog.string("dashboard_layout")) { arranging = true }
                 .accessibilityLabel(TextCatalog.string("dashboard_layout"))
         }
@@ -99,20 +102,21 @@ struct WidgetsEditTools: View {
     }
 
     private func tool(_ symbol: String, _ title: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: symbol).font(.system(size: 16, weight: .semibold)).foregroundStyle(VoltPalette.accentText)
-                ViewThatFits(in: .horizontal) {
-                    Text(title).lineLimit(1).fixedSize()
-                    Color.clear.frame(width: 0, height: 0)
-                }
-                .font(VoltTypeSpec(.medium, 15, .body).font).foregroundStyle(VoltPalette.text)
+        Button(action: action) { toolLook(symbol, title) }.buttonStyle(.plain)
+    }
+
+    private func toolLook(_ symbol: String, _ title: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol).font(.system(size: 16, weight: .semibold)).foregroundStyle(VoltPalette.accentText)
+            ViewThatFits(in: .horizontal) {
+                Text(title).lineLimit(1).fixedSize()
+                Color.clear.frame(width: 0, height: 0)
             }
-            .frame(maxWidth: .infinity, minHeight: 48)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(VoltPalette.surface))
-            .contentShape(Rectangle())
+            .font(VoltTypeSpec(.medium, 15, .body).font).foregroundStyle(VoltPalette.text)
         }
-        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity, minHeight: 48)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(VoltPalette.surface))
+        .contentShape(Rectangle())
     }
 }
 
@@ -152,15 +156,24 @@ struct WidgetEditBar<Grip: View>: View {
         return Rule(inset: inset, target: target, columns: columns, single: single, compact: compact, atEnd: atEnd)
     }
 
+    /// Duplicate's tooltip (EditorBar): why it's off (one lock card, the widget limit), else "Duplicate widget".
+    static func duplicateTooltip(type: String, count: Int) -> String {
+        if DashboardEdits.lockType(type) { return TextCatalog.string("dashboard_one_lock_widget") }
+        return count >= DashboardEdits.widgetLimit ? TextCatalog.string("dashboard_widget_limit")
+            : TextCatalog.string("dashboard_duplicate_widget")
+    }
+
     var body: some View {
         let name = DashboardConfig.displayTitle(widget)
         let canCopy = DashboardEdits.canDuplicate(editor.config, widget)
         let r = WidgetEditBar.rule(width: width, height: height, type: widget.type)
         let gear = WidgetEditSquare(symbol: "gearshape", ink: VoltPalette.surface,
                                     label: TextCatalog.string("dashboard_options_for", name), action: options)
+        // Off, Duplicate's tooltip says why: one lock card, or the widget limit (EditorBar).
         let copy = WidgetEditSquare(symbol: "plus.square.on.square", ink: VoltPalette.surface,
-                                    label: TextCatalog.string("dashboard_duplicate_named", name)) { editor.duplicate(widget) }
-            .disabled(!canCopy).opacity(canCopy ? 1 : 0.42)
+                                    label: TextCatalog.string("dashboard_duplicate_named", name),
+                                    tooltip: WidgetEditBar.duplicateTooltip(type: widget.type, count: editor.config.widgets.count), enabled: canCopy) { editor.duplicate(widget) }
+            .opacity(canCopy ? 1 : 0.42)
         let remove = WidgetEditSquare(symbol: "trash", ink: WidgetEditSquareLook.removeInk,
                                       label: TextCatalog.string("dashboard_remove_named", name)) { editor.remove(widget) }
         // The compact rail's gear: Edit, Duplicate and Remove by name (showActions).
@@ -228,15 +241,18 @@ struct WidgetEditSquareLook: View {
     }
 }
 
+/// One of the editor bar's squares (EditorBar.overlay): a tap acts; a long press shows its label (Android's tooltip), or
+/// `tooltip` when given (Duplicate's reason it's off).
 struct WidgetEditSquare: View {
     let symbol: String
     let ink: Color
     let label: String
+    var tooltip: String? = nil
+    var enabled = true
     let action: () -> Void
     var body: some View {
-        Button(action: action) { WidgetEditSquareLook(symbol: symbol, ink: ink) }
-            .buttonStyle(.plain)
-            .accessibilityLabel(label)
+        WidgetEditSquareLook(symbol: symbol, ink: ink)
+            .widgetTooltipControl(label, tooltip: tooltip ?? label, enabled: enabled, action: action)
     }
 }
 

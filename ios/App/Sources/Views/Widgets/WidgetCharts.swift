@@ -80,9 +80,13 @@ struct WidgetChartWidget: View {
             if widget.type == "health" { WidgetHealthTop(readings: readings, context: context) }
             DataChartCanvas(series: series, color: ink, empty: empty, loading: loading, height: height, name: rungs.first)
                 .frame(height: height)
+                // Reported health's chart says the controller reports it; holding still names it, a drag still scrubs.
+                .widgetTooltip(optional: WidgetCard.healthTooltip(widget.type), simultaneous: true)
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { WidgetChartWidget.laidOut[widget.id] = $0 }
             if widget.type != "health" {
                 WidgetLabel(rungs: rungs, glyph: WidgetReadings.glyph(key), glyphText: WidgetChart.windowName(widget.windowMs))
+                    // The caption's full first rung ("Battery power · 30 minutes"), as setLabels' tooltip.
+                    .widgetTooltip(optional: rungs.first, short: rungs.last)
             }
         }
     }
@@ -196,12 +200,13 @@ struct WidgetHealthTop: View {
         Group {
             if stack {
                 VStack(alignment: .leading, spacing: 2) {
-                    WidgetValueText(value: value, size: 34, minimum: 14)
+                    WidgetValueText(value: value, size: 34, minimum: 14).widgetTooltip(optional: WidgetCard.healthTooltip("health"))
                     if !detail.isEmpty { detailText(detail, .leading) }
                 }
             } else {
                 HStack(alignment: .bottom, spacing: 8) {
-                    WidgetValueText(value: value, size: 34, minimum: 14).frame(maxWidth: .infinity, alignment: .leading)
+                    WidgetValueText(value: value, size: 34, minimum: 14).widgetTooltip(optional: WidgetCard.healthTooltip("health"))
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     if !detail.isEmpty {
                         detailText(detail, .trailing).frame(maxWidth: max(48, width * 0.5), alignment: .trailing).padding(.bottom, 4)
                     }
