@@ -489,12 +489,15 @@ final class PhoneSensorsTests: XCTestCase {
         gate.signal()
         pump { !self.model.phone.isSaving }
         XCTAssertFalse(model.workReasons.phoneSaving)
-        XCTAssertEqual(model.connection?.phase, .closed, "the save over, applyWorkPolicy ends the link at once")
-        XCTAssertEqual(released, 2, "every hold let go")
+        // The policy runs once auto-record's look (queued at the save's end) is answered, under iOS's time.
+        pump { self.model.connection?.phase == .closed }
+        XCTAssertEqual(model.connection?.phase, .closed, "the save over, applyWorkPolicy ends the link")
+        XCTAssertEqual(holds, 3, "the stop's, the save's, and the wait for the look")
+        XCTAssertEqual(released, 3, "every hold let go")
         settle()
         XCTAssertEqual(events(try phoneText("phone-save-1")).last, "STOP", "the save finished: STOP written")
         clock.advance(60_000)
-        XCTAssertEqual(holds, 2)
+        XCTAssertEqual(holds, 3)
     }
 
     func testTheSaveAlwaysEndsWhateverItsWriteDoes() throws {
@@ -514,6 +517,7 @@ final class PhoneSensorsTests: XCTestCase {
         gate.signal()
         pump { !self.model.phone.isSaving }
         XCTAssertEqual(model.phone.saving, 0, "the save ended")
+        pump { self.model.connection?.phase == .closed && holds == released }
         XCTAssertEqual(model.connection?.phase, .closed)
         XCTAssertEqual(holds, released, "no background time is left held")
     }
@@ -531,7 +535,8 @@ final class PhoneSensorsTests: XCTestCase {
         gate.signal()
         pump { !self.model.phone.isSaving }
         XCTAssertEqual(model.phone.saving, 0)
-        XCTAssertEqual(released, 0, "iOS ended that time itself (VoltApp.holdBackgroundTime): not released twice")
+        pump { released == 1 }
+        XCTAssertEqual(released, 1, "only the wait for auto-record's look: iOS ended the save's time itself (not released twice)")
     }
 
     func testNoSaveWithoutARecordingAndTwoStopsCountTwice() throws {
@@ -582,8 +587,9 @@ final class PhoneSensorsTests: XCTestCase {
         model.phone.rideStopped(discarded: nil)
         XCTAssertEqual(holds, 1, "its own background task")
         gate.signal()
-        pump { !self.model.phone.isSaving }
-        XCTAssertEqual(released, 1)
+        pump { !self.model.phone.isSaving && holds == released }
+        XCTAssertEqual(holds, 2, "and the wait for auto-record's look after it, the same way")
+        XCTAssertEqual(released, 2)
     }
 
     /// #854 r1: startRide refuses while the last ride's phone files are written, in Android's words.
@@ -599,6 +605,44 @@ final class PhoneSensorsTests: XCTestCase {
         gate.signal()
         pump { !self.model.phone.isSaving }
         XCTAssertEqual(model.rides.start(), .started)
+        XCTAssertEqual(model.rides.stop(), .stopped)
+        settle()
+    }
+
+    /// #866 r1: out of sight with Background connection off, the save's end lets auto-record's look start the ride
+    /// before the work policy runs, so the started ride keeps the connection (it never pauses first).
+    func testOutOfSightTheSavesEndStartsTheRideBeforeAnyStop() throws {
+        settings.set(true, forKey: PrefsRegistry.App.autoRecordRides.name)
+        settings.set(true, forKey: PrefsRegistry.App.autoRecordBackground.name)
+        model.holdBackgroundTime = { _ in {} }
+        try openAndConnect(visible: false)
+        XCTAssertFalse(model.backgroundConnection)
+        model.phone.rideStarted("phone-save-10", visible: false, simulating: false)
+        settle { self.hardware.started != nil }
+        let gate = holdPhoneQueue()
+        defer { gate.signal() }
+        model.phone.rideStopped(discarded: nil)
+        for _ in 0..<8 {
+            odometer += 1
+            transport.ride(speedTenths: 150, odometerTenths: odometer)
+            clock.advance(1_000)
+            model.rides.linkChanged()
+            model.rides.drain()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        clock.advance(20_000)
+        XCTAssertEqual(model.connection?.phase, .ready, "the save kept it (the ten-second stop came due)")
+        XCTAssertFalse(model.rides.recording)
+        // Still riding when the save ends: a fresh reading (AutoStartPolicy.speedFreshMs), no look of its own.
+        odometer += 1
+        transport.ride(speedTenths: 150, odometerTenths: odometer)
+        clock.advance(500)
+        gate.signal()
+        pump { !self.model.phone.isSaving }
+        pump { self.model.rides.drain(); return self.model.rides.recording }
+        XCTAssertTrue(model.rides.recording, "the save's end looked and started the ride")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertEqual(model.connection?.phase, .ready, "and the ride keeps the connection: no pause before it")
         XCTAssertEqual(model.rides.stop(), .stopped)
         settle()
     }

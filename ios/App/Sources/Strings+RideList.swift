@@ -6,6 +6,8 @@ import VoltKit
 extension L {
     /// RidesScreen's record button on All rides.
     static var ridesStartRecording: String { TextCatalog.string("rides_start_recording") }
+    /// RidesScreen's start label while the last ride's phone files are still being written.
+    static var ridesSavingSensors: String { TextCatalog.string("rides_saving_sensors_button") }
     /// MoreScreen.recording: the switch that lets Record rides automatically also start while Volt is in the background
     /// (HubText.recordInBackground), and the note under it (recordInBackgroundNote).
     static var recordInBackground: String { TextCatalog.string("hub_recording_auto_background") }

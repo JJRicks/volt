@@ -90,7 +90,7 @@ private struct RidePageBody: View {
             // The two equal tiles, 8 dp apart, as tall as the taller one.
             HStack(alignment: .top, spacing: 8) {
                 RidingModeTile()
-                RecordTile(look: RideRecordLook.of(recording: rides.recording, simulating: simulating),
+                RecordTile(look: RideRecordLook.of(recording: rides.recording, simulating: simulating, saving: model.phone.isSaving),
                            storage: rides.storageReady, ready: ready, tap: tapRecord)
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -128,14 +128,17 @@ private struct RidePageBody: View {
 
 /// RideRecordTile.Look.
 enum RideRecordLook: Equatable {
-    case start, simulating, recording
-    static func of(recording: Bool, simulating: Bool) -> RideRecordLook { recording ? .recording : simulating ? .simulating : .start }
+    case start, simulating, saving, recording
+    /// RideRecordTile.look: a recording ride, then the simulation, then the last ride's phone files still saving.
+    static func of(recording: Bool, simulating: Bool, saving: Bool = false) -> RideRecordLook {
+        recording ? .recording : simulating ? .simulating : saving ? .saving : .start
+    }
     /// RideRecordTile.taps.
     func taps(storage: Bool, ready: Bool) -> Bool {
-        switch self { case .simulating: return true; case .start: return storage && ready; case .recording: return false }
+        switch self { case .simulating: return true; case .start: return storage && ready; case .saving, .recording: return false }
     }
-    /// RideRecordTile.dim.
-    func dim(storage: Bool, ready: Bool) -> Bool { self == .start && !(storage && ready) }
+    /// RideRecordTile.dim: saving, and a start that can't happen yet.
+    func dim(storage: Bool, ready: Bool) -> Bool { self == .saving || (self == .start && !(storage && ready)) }
 }
 
 /// The Record ride tile (RidesScreen.rideTile on the surface): its record glyph in the accent and its name ("Record
@@ -173,6 +176,7 @@ struct RecordTile: View {
         case .start: return [L.recordRide, L.recordRideShort]
         case .recording: return [L.rideRecordingState]
         case .simulating: return [L.rideSimulatingExit, L.simulating]
+        case .saving: return [L.ridesSavingSensors]
         }
     }
     private var spoken: String {
@@ -180,6 +184,7 @@ struct RecordTile: View {
         case .start: return L.recordRide
         case .recording: return L.rideRecordingState
         case .simulating: return L.rideSimulatingExitSpoken
+        case .saving: return L.ridesSavingSensors
         }
     }
 }

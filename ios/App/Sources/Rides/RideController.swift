@@ -220,6 +220,10 @@ final class RideController: ObservableObject {
     /// busy check sees a ride start caught midway: AppBackupHost.register).
     func drain() { queue.sync {} }
 
+    /// Runs `then` on the main thread once the work queued so far (an auto-record look, say) has run and handed its
+    /// answer back to the main thread.
+    func afterQueuedWork(_ then: @escaping () -> Void) { queue.async { DispatchQueue.main.async(execute: then) } }
+
     // MARK: Start and Stop (RideRecordingControl)
 
     /// What a start or stop did (RideRecordingControl's outcomes).

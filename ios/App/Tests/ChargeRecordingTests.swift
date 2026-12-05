@@ -607,6 +607,29 @@ final class ChargeRecordingTests: XCTestCase {
         model.rides.stop()
     }
 
+    /// #866 r1: an automatic charge recording would end for a ride by hand, but the last ride's phone files are still
+    /// being written: the start waits in the finishing words, and the charge keeps recording.
+    func testARideByHandDuringAPhoneSaveKeepsTheAutomaticChargeAndSaysWhy() throws {
+        charge = SimulationScene.Charge(startPercent: 60, limit: 100)
+        charges.autoEnabled = true
+        try connect()
+        openRides()
+        settle(3_000)
+        XCTAssertEqual(charges.active?.automatic, true)
+        model.phone.rideStarted("charge-save-1", visible: true, simulating: false)
+        let gate = DispatchSemaphore(value: 0)
+        model.phone.queue.async { gate.wait() }
+        defer { gate.signal() }
+        model.phone.rideStopped(discarded: nil)
+        XCTAssertEqual(model.rides.start(), .notStarted)
+        XCTAssertEqual(model.rides.message?.text, L.rideFinishing)
+        XCTAssertTrue(charges.recording, "the automatic recording goes on")
+        XCTAssertTrue(charges.holds.isEmpty)
+        gate.signal()
+        let end = Date().addingTimeInterval(10)
+        while model.phone.isSaving && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    }
+
     func testAutoRecordRidesWaitsWhileAChargeRecords() throws {
         charge = SimulationScene.Charge(startPercent: 60, limit: 100)
         settings.set(true, forKey: PrefsRegistry.App.autoRecordRides.name)

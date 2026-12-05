@@ -59,7 +59,7 @@ struct RouteThumbView: View {
 /// RidesScreen's record card on All rides (refresh, ALL mode): the red Start recording button with the record glyph
 /// (Simulating · Exit while simulating: it looks disabled, but a tap leaves the simulation), then Connect to record while
 /// the scooter isn't ready. The whole card goes while a ride records (the live card above takes its place). The iPhone
-/// has no "Saving phone sensors…" phase (its phone journal is saved as the ride stops), as the Ride page's tile.
+/// shows "Saving phone sensors…", disabled, while the last ride's phone files are still being written (#866 r1).
 struct AllRidesRecordCard: View {
     @ObservedObject var rides: RideController
     let model: AppModel
@@ -98,12 +98,12 @@ struct AllRidesRecordCard: View {
                 Button(action: { RidePageContent.recordTapped(model) }) {
                     HStack(spacing: 8) {
                         VoltLineIcon(key: "record", size: 17)
-                        Text(simulating ? L.rideSimulatingExit : L.ridesStartRecording)
+                        Text(simulating ? L.rideSimulatingExit : saving ? L.ridesSavingSensors : L.ridesStartRecording)
                     }
                 }
                 .buttonStyle(AllRidesRecordButtonStyle(simulating: simulating))
-                .disabled(!AllRidesRecordCard.enabled(simulating: simulating, storage: rides.storageReady, ready: ready))
-                .accessibilityLabel(simulating ? L.rideSimulatingExitSpoken : L.ridesStartRecording)
+                .disabled(!AllRidesRecordCard.enabled(simulating: simulating, storage: rides.storageReady, ready: ready, saving: saving))
+                .accessibilityLabel(simulating ? L.rideSimulatingExitSpoken : saving ? L.ridesSavingSensors : L.ridesStartRecording)
                 .accessibilityIdentifier("rides-start-recording")
                 .padding(.bottom, 4)
                 if !ready {
@@ -125,7 +125,11 @@ struct AllRidesRecordCard: View {
     }
 
     /// RidesScreen.refresh: recordButton.setEnabled(simulating || (rides != null && !saving && ready)).
-    static func enabled(simulating: Bool, storage: Bool, ready: Bool) -> Bool { simulating || (storage && ready) }
+    static func enabled(simulating: Bool, storage: Bool, ready: Bool, saving: Bool = false) -> Bool {
+        simulating || (storage && !saving && ready)
+    }
+
+    private var saving: Bool { model.phone.isSaving }
 }
 
 /// Ui.button for Start recording: the accent fill and white words; raised and muted while disabled, and while simulating
