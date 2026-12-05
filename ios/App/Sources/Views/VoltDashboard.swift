@@ -79,6 +79,8 @@ struct VoltDashboard: View {
     @Environment(\.scenePhase) private var scenePhase
 
     static let lockBarID = "lock-bar"
+    /// CleanHomeScreen.MAX_WIDTH_DP.
+    static let cleanMaxWidth: CGFloat = 560
     private var columns: Int { typeSize.isAccessibilitySize ? 1 : typeSize >= .xxLarge ? 2 : 3 }
 
     var body: some View {
@@ -117,6 +119,10 @@ struct VoltDashboard: View {
                 }
             }
             .padding(.horizontal, VoltMetrics.pageSide)
+            // Clean Home keeps to one 560 pt column, centred (CleanHomeScreen.MAX_WIDTH_DP: a wide window where the two-pane
+            // Home doesn't fit; the iPhone has no two-pane Home yet). Widgets Home keeps the window, as Android's.
+            // Centred, as the scroll view centres its content anyway: on a phone (narrower than 560) nothing moves.
+            .frame(maxWidth: widgets == nil ? VoltDashboard.cleanMaxWidth : .infinity)
             .padding(.bottom, 24)
             #if DEBUG
             .onAppear {
