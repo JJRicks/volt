@@ -242,8 +242,13 @@ struct VoltBatteryCell: View {
         let scale = max(1, min(VoltWidgetScale.of(typeSize), 1.6))
         ZStack {
             Canvas { context, size in drawTank(&context, size) }
-            Canvas { context, size in drawFill(&context, size) }.widgetAccentable()
-            Canvas { context, size in drawText(&context, size, scale) }
+            Canvas { context, size in
+                drawFill(&context, size)
+                // Tinted and clear draw everything in one colour, so words crossing the fill are cut out of it instead.
+                if accented { context.blendMode = .destinationOut; drawText(&context, size, scale, pass: .cutOut) }
+            }
+            .widgetAccentable()
+            Canvas { context, size in drawText(&context, size, scale, pass: .drawn) }
         }
         .accessibilityElement()
         .accessibilityLabel(fresh ? battery.spoken : battery.spokenStale)
@@ -283,7 +288,10 @@ struct VoltBatteryCell: View {
         inside.fill(Path(CGRect(x: 0, y: t, width: w, height: h - t)), with: .color(accented ? Color.white.opacity(fresh ? 0.9 : 0.5) : color(paints.fill)))
     }
 
-    private func drawText(_ context: inout GraphicsContext, _ size: CGSize, _ scale: CGFloat) {
+    /// Words are drawn in their own layer; in tinted and clear, the parts inside the fill are cut out of it instead.
+    private enum TextPass { case drawn, cutOut }
+
+    private func drawText(_ context: inout GraphicsContext, _ size: CGSize, _ scale: CGFloat, pass: TextPass) {
         let w = size.width, h = size.height
         guard w > 0, h > 0 else { return }
         let p = paints
@@ -301,7 +309,12 @@ struct VoltBatteryCell: View {
         let fillHeight = h - t
         let fits = fillHeight >= block + 18
         let blockTop = fits ? t + (fillHeight - block) / 2 : max(pad, t - 10 - block)
-        let ink: Color = accented ? (fits ? Color.black.opacity(0.75) : .white) : color(fits ? p.inkInside : p.inkAbove)
+        // Tinted and clear: the words are cut out of the fill wherever they cross it, and drawn only above it.
+        if accented, pass == .drawn {
+            if fits { return }
+            context.clip(to: Path(CGRect(x: 0, y: 0, width: w, height: t)))
+        }
+        let ink: Color = accented ? (pass == .cutOut ? .black : .white) : color(fits ? p.inkInside : p.inkAbove)
         let baseline = blockTop + capHeight
         let beforeWidth = battery.before.isEmpty ? 0 : width(battery.before, bold, unitSize) + 2
         let amountWidth = width(battery.amount, bold, amountSize)
@@ -431,11 +444,15 @@ struct VoltChargeBar: View {
     let limit: Double?
     let fresh: Bool
     let dark: Bool
+    @Environment(\.widgetRenderingMode) private var mode
     var body: some View {
+        // Tinted and clear draw everything in one colour, keeping only its opacity: the track is faint there, so the
+        // level still reads against it.
+        let accented = mode != .fullColor
         GeometryReader { g in
             let w = g.size.width
             ZStack(alignment: .leading) {
-                Capsule().fill(VoltWidgetPalette.raised(dark))
+                Capsule().fill(accented ? Color.white.opacity(0.22) : VoltWidgetPalette.raised(dark))
                 Capsule().fill(fresh ? VoltWidgetPalette.accent(dark) : VoltWidgetPalette.muted(dark))
                     .frame(width: w * CGFloat(max(0, min(100, level ?? 0))) / 100)
                     .widgetAccentable()

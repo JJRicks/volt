@@ -2,7 +2,7 @@
 # The home-screen widgets as SpringBoard draws them, for the owner page (ios/App/WidgetShots). Per phone width: one
 # fresh simulator; the widgets are added once through SpringBoard (Edit › Add Widget), then for each appearance, text
 # size and fixture Volt writes the fixture snapshot and the screen is taken. The simulator is deleted by its UDID.
-# usage: widget-shots.sh <out dir>   (run in a heavy slot; DEVICES, LOOKS, SIZES, FIXTURES override the sets)
+# usage: widget-shots.sh <out dir>   (run in a heavy slot; DEVICES, LOOKS, SIZES, FIXTURES, STYLES, RUNTIME override)
 set -uo pipefail
 OUT=${1:?usage: widget-shots.sh <out dir>}
 mkdir -p "$OUT"
@@ -12,6 +12,8 @@ IFS=';' read -r -a DEVICES <<< "${DEVICES:-iPhone SE (3rd generation);iPhone 17 
 read -r -a LOOKS <<< "${LOOKS:-light dark}"
 read -r -a SIZES <<< "${SIZES:-large accessibility-extra-large}"
 read -r -a FIXTURES <<< "${FIXTURES:-charging stale parked unlocked}"
+# One iOS for every phone, so the pictures compare (the harness's SpringBoard steps are written for iOS 26).
+RUNTIME=${RUNTIME:-com.apple.CoreSimulator.SimRuntime.iOS-26-0}
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/volt-widget-shots.XXXXXX")
 DD="$WORK/dd"
 cleanup() { [ -n "${UDID:-}" ] && xcrun simctl delete "$UDID" >/dev/null 2>&1; rm -rf "$WORK"; }
@@ -30,7 +32,7 @@ run() { # tag fixture add [test] [style]
 
 for device in "${DEVICES[@]}"; do
   short=$(echo "$device" | tr -cd '[:alnum:]' | tr '[:upper:]' '[:lower:]')
-  UDID=$(xcrun simctl create "volt-wshots-$short" "$device") || continue
+  UDID=$(xcrun simctl create "volt-wshots-$short" "$device" "$RUNTIME") || continue
   xcrun simctl boot "$UDID" && xcrun simctl bootstatus "$UDID" -b > /dev/null
   xcrun simctl ui "$UDID" appearance light
   xcrun simctl ui "$UDID" content_size large
