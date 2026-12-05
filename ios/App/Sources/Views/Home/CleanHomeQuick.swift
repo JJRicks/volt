@@ -72,15 +72,33 @@ enum CleanHomeQuickLogic {
         return connection.controls.sections.lazy.flatMap(\.rows).first { $0.key == key }
     }
 
+    /// Android's ble.ready() for Home's controls: a ready session whose latest status is within its 7 s window
+    /// (CapabilityResolver.statusMaxAgeMs). QuickAccessGrid gives Clean Home's circles and the Widgets setting tiles this
+    /// one rule (featureLive), so both dim at the same moment (#933 F03/F04).
+    static func statusLive(_ controls: ControlPanel.Snapshot) -> Bool { controls.live && controls.statusFresh }
+
+    /// QuickAccessGrid's featureLive for a control row: statusLive, and the row's value is the scooter's latest reading,
+    /// not a last known one.
+    static func valueLive(_ row: ControlPanel.Row?, _ controls: ControlPanel.Snapshot) -> Bool {
+        guard let row else { return false }
+        return statusLive(controls) && !row.lastKnown
+    }
+
+    /// The words a control row's value is said with (VoiceOver): its option's name, else the readback's own label (a
+    /// value outside the offered choices, such as the charge limit's unset "Default (80%)"; #933 F02); nil with no value.
+    static func valueWords(_ row: ControlPanel.Row) -> String? {
+        guard let current = row.current else { return nil }
+        return row.options.first { $0.value == current }?.label ?? row.currentText
+    }
+
     /// `learnedRange`: the active scooter's Range source (true: Learned), nil with no saved scooter.
     /// `units`: the rider's units, for what VoiceOver says of a speed (Row.shown, as the Widgets tile shows it).
     static func item(_ id: String, _ entry: QuickAccessActions.Entry, connection: ScooterConnection, recording: Bool,
                      plan: HomeChargeQuick.Plan? = nil, measuring: Bool = false, alerts: ChargeAlertHub? = nil,
                      learnedRange: Bool? = nil, units: String = UnitPreferences.unitsDefault) -> CleanQuickItem {
-        let live = connection.controls.live
         // QuickAccessGrid's featureLive needs ble.ready(), which needs a status within 7 s: past it a control's value is a
         // last seen one, dimmed and said so (#929 r1 F01).
-        let fresh = live && connection.controls.statusFresh
+        let fresh = statusLive(connection.controls)
         if id == QuickAccessActions.chargeAlertsId, let alerts {
             let (state, spoken) = alertsState(offered: alerts.offered, alerts.settings)
             return CleanQuickItem(id: id, entry: entry, state: state, pending: false, spokenState: spoken)
@@ -116,17 +134,16 @@ enum CleanHomeQuickLogic {
                                   spokenState: bar.word)
         }
         if entry.featureKey == "proximity_key" {
-            return proximityItem(id, entry, connection.security)
+            return proximityItem(id, entry, connection.security, fresh: fresh)
         }
         if let r = row(connection, entry.featureKey)?.shown(units: units), r.kind == .toggle || r.kind == .choice {
             // QuickAccessGrid.offValue: the decision's Off (its English choice), never a translated label; offline, the
             // feature's own, so a choice last reported Off still draws as off.
             let off: Int? = r.kind == .toggle ? r.options.first?.value : CleanHomeQuickLogic.offValue(r.key, decision: connection.session?.decision(r.key))
-            let current = fresh && !r.lastKnown
+            let current = valueLive(r, connection.controls)
             let state = QuickActionLayout.setting(r.current, off: off, live: current)
-            let label: String? = r.current.flatMap { v in r.options.first { $0.value == v }?.label }
             // A dimmed circle is a last-known value, and VoiceOver says so, as the Controls row does.
-            let spoken: String? = label.map { current ? $0 : ControlsText.lastKnownValue($0) }
+            let spoken: String? = valueWords(r).map { current ? $0 : ControlsText.lastKnownValue($0) }
             return CleanQuickItem(id: id, entry: entry, state: state, pending: r.pending, spokenState: spoken)
         }
         if let r = row(connection, entry.featureKey)?.shown(units: units), r.kind == .experimental, let value = r.current {
@@ -134,7 +151,7 @@ enum CleanHomeQuickLogic {
             // setting, a toggle or choice with an Off as on or off, a last known one dimmed, and says its value; a
             // number with no Off keeps the plain circle (#924 r1 F03: no state read as Off).
             let f = ScooterCommands.feature(r.key)
-            let current = fresh && !r.lastKnown
+            let current = valueLive(r, connection.controls)
             let off: Int? = f.map { $0.type == .toggle || $0.type == .choice } == true
                 ? CleanHomeQuickLogic.offValue(r.key, decision: connection.session?.decision(r.key)) : nil
             let state = off.map { QuickActionLayout.setting(value, off: $0, live: current) }
@@ -145,7 +162,7 @@ enum CleanHomeQuickLogic {
         // QuickAccessGrid: a control's circle with no live value (not connected, never read, a last known one) is drawn at
         // 65%, as Cruise is while disconnected; a page or Home's own action (Ride) keeps full strength.
         // VoiceOver hears why: ", last seen" after its name (QuickAccessGrid: feature != null && !featureLive).
-        let liveRow = row(connection, entry.featureKey).map { fresh && !$0.lastKnown && $0.current != nil } ?? false
+        let liveRow = row(connection, entry.featureKey).map { valueLive($0, connection.controls) && $0.current != nil } ?? false
         let stale = entry.featureKey != nil && !liveRow
         return CleanQuickItem(id: id, entry: entry, state: nil, pending: false, spokenState: nil, dimmed: stale, lastSeen: stale)
     }
@@ -155,10 +172,11 @@ enum CleanHomeQuickLogic {
     /// shown language (Feature.valueText, as Android's feature.valueText; #867 r2), a last known one so (#867 r1). Only
     /// where the model's rules map proximity (ShortcutPicker.unmapped: no value, never live); between full status reads
     /// the last value read stays, as the last known one (QuickAccessGrid's saved values). With no value it is drawn at
-    /// 65% and VoiceOver hears ", last seen", as any control without a live value.
-    static func proximityItem(_ id: String, _ entry: QuickAccessActions.Entry, _ security: SecurityState) -> CleanQuickItem {
+    /// 65% and VoiceOver hears ", last seen", as any control without a live value. `fresh`: statusLive, so a status past
+    /// its 7 s window makes the value a last known one, as every other circle's (#933 F03).
+    static func proximityItem(_ id: String, _ entry: QuickAccessActions.Entry, _ security: SecurityState, fresh: Bool) -> CleanQuickItem {
         let value = security.proximityMapped ? security.proximity ?? security.proximityKept : nil
-        let current = security.proximityMapped && security.live && security.proximity != nil
+        let current = security.proximityMapped && security.live && fresh && security.proximity != nil
         let state = QuickActionLayout.setting(value, off: 0, live: current)
         let label: String? = value.flatMap { v in ScooterCommands.feature("proximity_key").map { $0.valueText(v) } }
         let spoken: String? = label.map { current ? $0 : ControlsText.lastKnownValue($0) }

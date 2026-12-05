@@ -218,6 +218,10 @@ public final class ControlPanel {
     private var lastKnown: [String: Int] = [:]
     /// The verified serial lastKnown belongs to.
     private var lastKnownSerial: String?
+    /// What the current session read while it was still verifying (the owner and serial checks): kept apart, and made
+    /// last known only once that same session is ready with the serial lastKnown already belongs to; a different serial
+    /// drops them unseen (#933 F06).
+    private var unverified: [String: Int] = [:]
     private var confirmations = 0
     /// Each control's confirmed changes (the rows' haptics follow them).
     private var rowConfirmations: [String: Int] = [:]
@@ -245,21 +249,33 @@ public final class ControlPanel {
     /// (shownResult), never sooner; the last lock state stays, shown as last known.
     public func attach(_ session: Session?) {
         // The simulator's Set back values belong to one connection (BleController clears them with the model).
-        if session !== self.session { experimentBaselines = [:] }
+        if session !== self.session { experimentBaselines = [:]; unverified = [:] }
         self.session = session
         keyLastKnown(session)
     }
 
-    /// A ready session's verified serial keys the last known values: another serial clears them.
+    /// A ready session's verified serial keys the last known values: another serial clears them, and what it read while
+    /// verifying is dropped; the same serial takes what it read while verifying (newer than the cache) first.
     private func keyLastKnown(_ s: Session?) {
-        guard let s, s.state == .ready, let serial = s.serial, serial != lastKnownSerial else { return }
-        lastKnown = [:]
-        lastKnownSerial = serial
+        guard let s, s === session, s.state == .ready, let serial = s.serial else { return }
+        if serial != lastKnownSerial {
+            lastKnown = [:]
+            lastKnownSerial = serial
+        } else {
+            lastKnown.merge(unverified) { _, read in read }
+        }
+        unverified = [:]
     }
 
-    /// Keeps a reported value as the last known one, only from a ready session of the verified serial.
+    /// Keeps a reported value as the last known one, only from a ready session of the verified serial; one read while
+    /// the current session verifies waits apart until keyLastKnown decides.
     private func remember(_ key: String, _ reported: Int?, _ s: Session) {
-        guard let reported, s.state == .ready, let serial = s.serial, serial == lastKnownSerial else { return }
+        guard let reported else { return }
+        if s.state == .checkingOwner || s.state == .opening {
+            if s === session { unverified[key] = reported }
+            return
+        }
+        guard s.state == .ready, let serial = s.serial, serial == lastKnownSerial else { return }
         lastKnown[key] = reported
     }
 

@@ -1155,6 +1155,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     private var lastCheckRunning = false
     /// The latest stale-status look scheduled (publishControls): an earlier one is dropped.
     private var freshCheck = 0
+    /// When that look runs (the session clock), nil once it has run.
+    private var freshCheckDue: Int64?
 
     /// Starts the read-only check from the owner's tap (BleController.startDiscovery's refusals, in its order); the words
     /// to show when it can't start, or nil once it runs. recording: a ride, charge recording or measuring hold.
@@ -1184,20 +1186,31 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     func publishControls() {
         let next = panel.snapshot()
         if next != controls { controls = next }
-        // A fresh status goes stale with no new reading to publish it: look again just after its window, so Home's
-        // controls dim on time (Android's grid refreshes with ble.ready()'s 7 s window; #929 r1 F01).
-        if next.statusFresh {
-            freshCheck &+= 1
-            let token = freshCheck
-            scheduler.after(CapabilityResolver.statusMaxAgeMs + 100) { [weak self] in
-                guard let self, self.freshCheck == token else { return }
-                self.publishControls()
-            }
+        // A fresh status goes stale with no new reading to publish it: look again the moment its window ends, so Home's
+        // controls dim on time (Android's grid refreshes with ble.ready()'s 7 s window; #929 r1 F01). Timed from the
+        // status's own reading, so publishes in between (Home's refreshes, other reports) never push the dim later
+        // (#933 F01).
+        if next.statusFresh, let observed = session?.status.observedMs {
+            scheduleFreshCheck(due: observed + CapabilityResolver.statusMaxAgeMs + 1)
         }
         let shown = securityState()
         if shown != security { security = shown }
         // A waiting Home tap looks again at every change of the connection (MainActivity.pumpLockQueue).
         pumpHomeLock()
+    }
+
+    /// One look at `due` (the session clock's first moment past the status's window); a look already set for that moment
+    /// stands, and a newer status's later moment replaces it.
+    private func scheduleFreshCheck(due: Int64) {
+        guard due != freshCheckDue else { return }
+        freshCheckDue = due
+        freshCheck &+= 1
+        let token = freshCheck
+        scheduler.after(max(1, due - scheduler.nowMs)) { [weak self] in
+            guard let self, self.freshCheck == token else { return }
+            self.freshCheckDue = nil
+            self.publishControls()
+        }
     }
 
     // MARK: Home's lock taps (MainActivity's lockQueue for Home's LockControl)

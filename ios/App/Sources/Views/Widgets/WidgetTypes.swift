@@ -164,7 +164,7 @@ struct SettingTile: View {
         entry.id == "feature:timed_charging" ? TextCatalog.string("dashboard_model_tile_charge_schedule") : entry.label
     }
 
-    private struct Look {
+    struct Look: Equatable {
         var value: String; var live: Bool; var toggle: Bool; var on: Bool; var available: Bool
         /// The shorter whole value the tile falls back to when the full one doesn't fit even at its smallest size.
         var short: String? = nil
@@ -181,14 +181,22 @@ struct SettingTile: View {
             return Look(value: words, live: live, toggle: kind == .manual, on: plan?.manualEnabled == true, available: live)
         }
         if let own = ownLook() { return own }
-        let row: ControlPanel.Row? = CleanHomeQuickLogic.row(connection, entry.featureKey)
-        let live = connection.controls.live && row != nil && row?.lastKnown == false
+        return SettingTile.controlLook(CleanHomeQuickLogic.row(connection, entry.featureKey), connection.controls, units: units)
+    }
+
+    /// A control tile's look: live by Clean Home's own rule (CleanHomeQuickLogic.valueLive: QuickAccessGrid's
+    /// featureLive, so a status past its 7 s window dims the tile and its circle together; #933 F04).
+    static func controlLook(_ row: ControlPanel.Row?, _ controls: ControlPanel.Snapshot, units: String) -> Look {
+        let live = CleanHomeQuickLogic.valueLive(row, controls)
         let value = SettingTile.valueText(row, units: units)
         let short = SettingTile.shortValueText(row, units: units)
         let toggle = row?.kind == .toggle
         let on = toggle && row?.current != nil && row?.current == row?.onValue
         return Look(value: value, live: live, toggle: toggle, on: on, available: live && row?.pending == false, short: short)
     }
+
+    /// What VoiceOver says of a tile's value: the value, or that it's the last known one.
+    static func spokenValue(_ l: Look) -> String { l.live ? l.value : ControlsText.lastKnownValue(l.value) }
 
     /// A control tile's value: Updating while a change waits; no current value (a short status frame left it out) is
     /// no state at all, never Off (QuickAccessGrid: value null); otherwise the full option name (DisplayUnits.
@@ -255,16 +263,7 @@ struct SettingTile: View {
                     }
                     .font(VoltTypeSpec(.regular, 14, .subheadline).font)
                     .foregroundStyle(highlight ? Color.white.opacity(0.86) : VoltPalette.muted)
-                    // QuickAccessGrid.measureTile: the full value shrinks to fit (19 down to about 13.5), then the
-                    // shorter whole value, never an ellipsis.
-                    ViewThatFits(in: .horizontal) {
-                        ForEach(SettingTile.rungs(l.value, l.short), id: \.self) { rung in
-                            Text(rung.words).font(VoltTypeSpec(.bold, rung.size, .title3).font).lineLimit(1).fixedSize()
-                        }
-                        Text(l.short ?? l.value).font(VoltTypeSpec(.bold, SettingTile.valueSizes.last!, .title3).font)
-                            .lineLimit(1).minimumScaleFactor(0.9)
-                    }
-                    .foregroundStyle(ink)
+                    SettingTileValue(full: l.value, short: l.short).foregroundStyle(ink)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if l.toggle {
@@ -285,8 +284,30 @@ struct SettingTile: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(SettingTile.spokenName(entry))
-        .accessibilityValue(l.live ? l.value : ControlsText.lastKnownValue(l.value))
+        .accessibilityValue(SettingTile.spokenValue(l))
         .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// A setting tile's value line (QuickAccessGrid.measureTile): the full value shrinks to fit (19 down to 13.5 pt), then
+/// the shorter whole value. Past that the last rung stays at its 13.5 pt floor and ends in an ellipsis, as Android's
+/// floor size with TruncateAt.END: never tiny text (#933 F05).
+struct SettingTileValue: View {
+    let full: String
+    let short: String?
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            ForEach(SettingTile.rungs(full, short), id: \.self) { rung in
+                Text(rung.words).font(VoltTypeSpec(.bold, rung.size, .title3).font).lineLimit(1).fixedSize()
+            }
+            SettingTileValue.last(short ?? full)
+        }
+    }
+
+    /// The last rung: the floor size, one line, cut at its end, never scaled under the floor.
+    static func last(_ words: String) -> some View {
+        Text(words).font(VoltTypeSpec(.bold, SettingTile.valueSizes.last!, .title3).font).lineLimit(1).truncationMode(.tail)
     }
 }
 
