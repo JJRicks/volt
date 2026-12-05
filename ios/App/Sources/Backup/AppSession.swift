@@ -87,9 +87,18 @@ final class AppSession: ObservableObject {
         if let restore { prompt = .confirm(restore: restore, preselect: preselect) } else { prompt = .choose(preselect: preselect) }
     }
 
+    #if DEBUG
+    /// Renders only (data-backup-ask): the question is a picture. Its answers open nothing: begin never reaches
+    /// AppBackupHost.storage (the install's real data), so no backup or restore starts from a render.
+    var promptsInert = false
+    #endif
+
     /// beginBackup: refused (with Android's words) while something owns app data; otherwise the page opens.
     @discardableResult
     func begin(restore: Bool, preselect: String?, file: URL? = nil) -> BackupFlow? {
+        #if DEBUG
+        if promptsInert { prompt = nil; onOpen = nil; return nil }
+        #endif
         guard flow == nil else { return nil }
         let opening = onOpen
         onOpen = nil
@@ -137,6 +146,8 @@ extension AppSession {
     /// (Back up or Restore), as Settings' row asks it.
     func openRender() {
         if RenderSetup.current?.screen == "data-backup-ask" {
+            // Inert: Back up or Restore, then Continue, closes the question and opens nothing (#923 r1 F04).
+            promptsInert = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.prompt = .choose(preselect: nil) }
             return
         }

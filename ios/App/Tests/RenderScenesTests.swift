@@ -7,7 +7,7 @@ import VoltKit
 @testable import Volt
 
 final class RenderScenesTests: XCTestCase {
-    static let added = ["data-readings-details", "widgets-edit-actions@tiles", "widgets-capacity-details", "widgets-edit-layout-restore",
+    static let added = ["data-readings-details", "widgets-edit-actions@quick", "widgets-capacity-details", "widgets-edit-layout-restore",
                         "home-find-nearby-sheet", "data-backup-ask", "controls-caution@traction_control", "battery-test-intro",
                         "battery-test-running", "battery-measure-offer", "battery-missed-start", "ride-delete", "home-odometer-carry-undo",
                         "data-storage-clear", "charging-page-clear", "lab-clear", "maintenance-delete", "maintenance-snooze",
@@ -26,17 +26,40 @@ final class RenderScenesTests: XCTestCase {
         XCTAssertNil(BackupRenders.flow("data-backup-ask"))
     }
 
+    /// #923 r1 F04: data-backup-ask's question is a picture. Back up or Restore, then Continue (or a file opened in Volt),
+    /// opens nothing: begin stops before AppBackupHost.storage, the install's real data.
+    func testTheBackupRenderQuestionOpensNothing() throws {
+        let settings = UserDefaults(suiteName: "volt-test-render-backup")!
+        settings.removePersistentDomain(forName: "volt-test-render-backup")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("volt-test-render-backup-\(UUID().uuidString)")
+        let session = AppSession(make: { AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings, ridesRoot: folder) })
+        defer { session.flow = nil }
+        session.promptsInert = true
+        var opened = 0
+        session.askBackup { opened += 1 }
+        XCTAssertEqual(session.prompt, .choose(preselect: nil))
+        XCTAssertNil(session.begin(restore: false, preselect: nil), "Back up, Continue")
+        XCTAssertNil(session.begin(restore: true, preselect: "rides"), "Restore, Continue")
+        XCTAssertNil(session.flow)
+        XCTAssertNil(session.prompt, "the question closes")
+        XCTAssertEqual(opened, 0, "no page's step runs")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("not-a-backup.zip")
+        try Data("x".utf8).write(to: file)
+        session.open(file)
+        XCTAssertNil(session.flow, "a file opened in Volt opens nothing either")
+    }
+
     func testTheMissedStartRecordLoadsAsAMissedStart() throws {
         let settings = UserDefaults(suiteName: "volt-test-render-missed")!
         settings.removePersistentDomain(forName: "volt-test-render-missed")
         let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
                              ridesRoot: FileManager.default.temporaryDirectory.appendingPathComponent("volt-test-render-missed"))
-        let saved = SavedScooter(name: "Commuter", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382")
-        model.store.put(saved)
-        model.select(saved.id)
-        BatteryRenders.seedMissedStart(model)
+        // The hub has already looked (as Battery's page does as the app opens): the seed still shows (#923 r1 F01).
         let hub = model.chargeSchedule
         hub.visibleSource = { true }
+        hub.tick()
+        BatteryRenders.seedMissedStart(model)
         hub.tick()
         let missed = try XCTUnwrap(hub.view?.missed, "the record's miss")
         XCTAssertFalse(missed.doneBy, "Scheduled charging's, not Charge done by's")

@@ -153,7 +153,15 @@ final class HomeArea: VoltArea {
         // Home's Find it nearby card on the saved scooter (DashboardContent.findCard shows it for this render).
         r.scene(["home-find-nearby"], savedScooters: true) { _, _, _ in }
         // Its sheet over Home, with the demo sightings heard (-voltFindConfirm YES: the first picked, its confirmation open).
-        r.scene(["home-find-nearby-sheet"], savedScooters: true) { _, model, _ in model.bluetooth.showDemoSightings() }
+        // As setup-find: the saved scooter's address (02:00:00:00:00:09) isn't among them, so picking one asks first
+        // (#923 r1 F02).
+        r.scene(["home-find-nearby-sheet"]) { _, model, _ in
+            let s = SavedScooter(name: "Commuter", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:09",
+                                 advertisedPid: "25382", serial: "N2538000US0000001")
+            model.store.put(s)
+            model.select(s.id)
+            model.bluetooth.showDemoSightings()
+        }
         r.scene(["home-connecting"], savedScooters: true) { _, model, _ in
             // Bluetooth in the Simulator never finds the scooter: the connection stays in its first, busy phase.
             if let id = model.activeScooter?.id { model.connect(id) }

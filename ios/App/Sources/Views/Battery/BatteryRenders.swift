@@ -37,8 +37,12 @@ enum BatteryRenders {
     static var opensDoneByTime: Bool { RenderSetup.current?.screen == "battery-doneby-time" }
     /// battery-missed-start: a saved scooter (not connected) whose Scheduled charging start, an hour ago at 41%, never
     /// began charging: Android's saved record of that miss (version 5), so the missed-start alert shows over the page.
+    /// The record is written before the scooter is saved or chosen, so no earlier look at its schedule (the hub keeps
+    /// what it read) can have found it empty (#923 r1 F01).
     static func seedMissedStart(_ model: AppModel) {
-        guard let id = model.store.scooters.first?.id else { return }
+        let saved = SavedScooter(name: "Commuter", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01",
+                                 advertisedPid: "25382", serial: "N2538000US0000001")
+        let id = saved.id
         let hour: Int64 = 3_600_000
         let start = (Int64(Date().timeIntervalSince1970 * 1000) / hour - 1) * hour
         // version, mode, minute, start, wire, deadline, armed, target, estimate, retired, manualStart, calculatedWire,
@@ -48,6 +52,8 @@ enum BatteryRenders {
                       String(ChargeScheduleController.Outcome.missed.ordinal), "\(start + hour / 60)", "\(start)", "41.0", "1", "1", "-1",
                       "1", "41.0", "false", "0", "0", "0", "0", "-1", "false"]
         model.settings.set(fields.joined(separator: "|"), forKey: ChargeScheduleHub.Store.key(id.uuidString))
+        model.store.put(saved)
+        model.select(id)
     }
 
     /// battery-invite: the page with a saved scooter chosen, so the charge invite shows; battery-invite-sheet: its sheet open.

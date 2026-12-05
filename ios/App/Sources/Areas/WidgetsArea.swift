@@ -18,7 +18,7 @@
 //   -voltRender widgets-edit-layout-import the Layout sheet's import confirmation, for this dashboard's own export
 //   -voltRender widgets-edit-layout-refused the Layout sheet at Export and Import, a refused file's words under them
 //   -voltRender widgets-edit-options@<type> editing, the options of that type's card open (one added if none)
-//   -voltRender widgets-edit-actions@<type> editing, that type's card's actions (Move, Edit, Duplicate, Remove) open
+//   -voltRender widgets-edit-actions@quick editing, Shortcuts made one cell, its grip's actions (Move, Edit, Duplicate, Remove)
 //   -voltRender widgets-edit-layout-restore the Layout sheet's Restore question for the first saved layout
 //   -voltRender widgets-capacity-details   the "All widgets" example at the capacity card, its Estimate details open
 //   -voltRender widgets-dock-open          the dock's All sheet open: Search and Settings, then the subjects

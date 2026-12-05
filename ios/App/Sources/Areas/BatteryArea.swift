@@ -85,7 +85,7 @@ final class BatteryArea: VoltArea {
         r.scene(where: { $0.hasPrefix("battery") && !BatteryRenders.inviteScenes.contains($0) && $0 != "battery-missed-start" }) { s, model, router in
             BatteryRenders.prepare(s, model: model, router: router)
         }
-        r.scene(["battery-missed-start"], savedScooters: true) { _, model, router in
+        r.scene(["battery-missed-start"]) { _, model, router in
             BatteryRenders.seedMissedStart(model)
             router.path = [.battery]
         }
