@@ -590,7 +590,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             for records in [madeKeys, accountKeys].compactMap({ $0 }) {
                 let tie = NewOwnerKey.tie(records.get(NewOwnerKey.key(mine.id.uuidString)))
                 if !tie.isEmpty && tie == offerAddress(records) {
-                    KeyTie.setTiedPeripheral(defaults: defaults, mine.id.uuidString, peripheral)
+                    KeyTie.setTiedPeripheral(defaults: defaults, mine.id.uuidString, peripheral,
+                                             address: transport.candidate?.hardwareAddress?.text)
                 }
             }
         }
@@ -612,7 +613,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         let id = saved()?.id.uuidString
         let record = id.flatMap { records.get(NewOwnerKey.key($0)) }
         let tied = id.flatMap { id in tieDefaults.flatMap { KeyTie.tiedPeripheral(defaults: $0, id) } }
-        return KeyTie.offerAddress(record: record, seen(), tiedPeripheral: tied)
+        let address = id.flatMap { id in tieDefaults.flatMap { KeyTie.tiedAddress(defaults: $0, id) } }
+        return KeyTie.offerAddress(record: record, seen(), tiedPeripheral: tied, tiedAddress: address)
     }
 
     /// The phone was unlocked (protected data available): an owner check that waited for the key goes out now.

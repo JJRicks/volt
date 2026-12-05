@@ -1547,6 +1547,36 @@ final class SetupScreensTests: XCTestCase {
         XCTAssertEqual(m.store.scooter(first.id)?.hardwareAddress, sighting.address!.text, "the saved address stays")
     }
 
+    /// #843 r2: a tie by identifier learns its scooter's address at the connection that hears it (kept beside the tie),
+    /// and from then on that identifier advertising another address is refused before anything is saved or sent.
+    func testAnIdentifierTieKeepsTheAddressItLearnsAndRefusesAnother() {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let typo = "860012345679"
+        lostReply(m, owner: typo, address: nil)
+        let session = SetupSession()
+        session.identityText = typo
+        let first = SetupConnectView.add(sightingNoAddress, model: m, session: session)!
+        clock.advance(3_000)
+        let k = NewOwnerKey.key(first.id.uuidString)
+        XCTAssertEqual(AccountKeyOffers.Records(settings).get(k), NewOwnerKey.peripheralAddress(sighting.id.uuidString))
+        XCTAssertNil(KeyTie.tiedAddress(defaults: settings, first.id.uuidString), "no address heard yet")
+        m.dropConnection()
+        m.store.record(first.id, peripheralID: sighting.id, address: sighting.address)
+        lostReply(m, owner: typo, address: sighting.address)
+        _ = m.connect(first.id, fresh: true)
+        clock.advance(3_000)
+        XCTAssertEqual(KeyTie.tiedAddress(defaults: settings, first.id.uuidString), sighting.address!.text, "kept beside the tie")
+        m.dropConnection()
+        let conflicting = ScanSighting(id: sighting.id, name: "NAVEE", rssi: -50, advertisedPid: "25382",
+                                       address: HardwareAddress(text: "02:00:00:00:00:7F"))
+        session.scooterID = nil
+        XCTAssertTrue(SetupConnectView.accountTiedElsewhere(conflicting, key: typo, model: m, session: session))
+        XCTAssertNil(SetupConnectView.add(conflicting, model: m, session: session))
+        XCTAssertEqual(session.error, TextCatalog.string("ble_failed_new_key_elsewhere"))
+        XCTAssertEqual(AccountKeyOffers.Records(settings).get(k), NewOwnerKey.peripheralAddress(sighting.id.uuidString), "tie unchanged")
+    }
+
     /// #843 r1: the tied scooter's identifier advertising another address is another scooter. It's refused before
     /// anything is saved or sent: the profile keeps its address and the key stays tied to the first scooter.
     func testTheTiedIdentifierAdvertisingAnotherAddressIsRefused() {
