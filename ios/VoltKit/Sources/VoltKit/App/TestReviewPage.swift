@@ -172,10 +172,10 @@ public enum TestReviewPage {
     }
 
     /// CompatibilityPanel.question: the observation question, a whole sentence per case.
-    /// value is the English label id (Decision.label), compared with ModelRules.offOn's ids as Android compares "On"/"Off";
+    /// value is the English label id (Decision.label), compared with ModelRegistry.offOn's ids as Android compares "On"/"Off";
     /// display units has two labels, km/h and mph.
     static func question(_ feature: String, _ value: String, _ shown: String) -> String {
-        let off = ModelRules.offOn[0], on = ModelRules.offOn[1]
+        let off = ModelRegistry.offOn[0], on = ModelRegistry.offOn[1]
         switch feature {
         case "display_units": return value.contains("km") ? s("compat_question_units_kmh") : s("compat_question_units_mph")
         case "headlight": return value == on ? s("compat_question_tail_light_on") : value == off ? s("compat_question_tail_light_off") : s("compat_question_tail_light", shown)
