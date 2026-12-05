@@ -11,6 +11,14 @@ import Foundation
 extension DashboardConfig {
     /// MAX_TRANSFER_BYTES: a layout file's limit, in UTF-16 units and in UTF-8 bytes.
     public static let maxTransferBytes = 1024 * 1024
+
+    /// A picked layout file's text: at most maxTransferBytes, and strictly UTF-8, as the restore path reads a layout
+    /// file (JavaText.strictUTF8); nil otherwise, so a file with malformed bytes is refused whole (an iPhone difference:
+    /// Android's picker reads such bytes as U+FFFD, whose count Java's and Swift's decoders don't always agree on).
+    public static func transferText<C: Collection>(_ bytes: C) -> String? where C.Element == UInt8 {
+        guard bytes.count <= maxTransferBytes else { return nil }
+        return JavaText.strictUTF8(bytes)
+    }
     static let transferFormat = "volt-dashboard-layouts"
 
     /// The consent preview (LayoutTransfer): no live readings, owner identity or scooter identifier.
@@ -233,5 +241,20 @@ public struct DashboardTransferLayoutReader: DashboardLayoutReader {
     public init() {}
     public func layout(_ json: String) throws -> [String?]? {
         do { return try DashboardConfig.transferValues(json) } catch { throw BackupError("backup_engine_not_dashboard_layout_file") }
+    }
+}
+
+extension WidgetOptions {
+    /// Android's InputFilter.LengthFilter on a widget's title or note: at most `limit` UTF-16 units (Java's length, which
+    /// the layout file's checks count too), never splitting a character outside the Basic Multilingual Plane.
+    public static func limited(_ text: String, _ limit: Int) -> String {
+        guard text.utf16.count > limit else { return text }
+        var kept = String.UnicodeScalarView(), units = 0
+        for scalar in text.unicodeScalars {
+            let width = scalar.utf16.count
+            if units + width > limit { break }
+            kept.append(scalar); units += width
+        }
+        return String(kept)
     }
 }
