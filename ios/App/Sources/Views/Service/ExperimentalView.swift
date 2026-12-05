@@ -2,8 +2,8 @@
 // model, or why nothing can), Connect while disconnected, the one notice that holds every row (moving, locked,
 // stale…), the controls to try (each with its status, its value and Try or Set back), those this scooter doesn't
 // report, the footer, then Command evidence and Clear try results. A row opens its try sheet (ExperimentalTrySheet).
-// Drawn from ExperimentalPage (VoltKit), which tests pin. Help verify, the unfinished-try banner and Review come with
-// the next part; until then an unfinished try's action is disabled.
+// Drawn from ExperimentalPage (VoltKit), which tests pin. An unfinished try's Review opens the review (TestReviewViews);
+// Help verify comes with the next part.
 import SwiftUI
 import VoltKit
 
@@ -73,6 +73,7 @@ func experimentalInputs(_ connection: ScooterConnection?, units: String) -> Expe
 private struct ExperimentalContent: View {
     let connection: ScooterConnection?
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var router: Router
     @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
     @State private var sheet: ExperimentalSheetItem?
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -118,7 +119,7 @@ private struct ExperimentalContent: View {
         .onAppear { openAsked(inputs) }
         .onChange(of: inputs.ready) { _, _ in openAsked(experimentalInputs(connection, units: units)) }
         .sheet(item: $sheet) { item in
-            if let connection { ExperimentalTrySheet(key: item.key, connection: connection) }
+            if let connection { ExperimentalTrySheet(key: item.key, connection: connection, review: { sheet = nil; TestReviewRoute.open(router) }) }
         }
         .sheet(isPresented: $evidence) {
             ConnectionActivitySheet(results: connection?.panel.commandResults ?? [], events: connection?.events.lines ?? [])
@@ -199,8 +200,9 @@ private struct ExperimentalContent: View {
         }
     }
 
-    /// labAction: Set back in one tap where it shows, else the try sheet (Review comes with the next part).
+    /// labAction: Review opens the review (MoreScreen.reviewTry), Set back goes in one tap, else the try sheet.
     private func act(_ row: ExperimentalPage.Row) {
+        if row.action == .review { TestReviewRoute.open(router); return }
         guard let connection else { return }
         switch row.action {
         case .setBack?:

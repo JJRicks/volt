@@ -1,10 +1,10 @@
 // Service › Experimental controls (Android's MoreScreen.lab, refreshLab, buildLab, labRow, refreshLabRow, labStatus and
 // LabSheet.refresh), as a pure model the page and its try sheet draw: the intro card, the one notice that holds every
 // row, the controls to try (ModelRegistry.experimental, most likely to work first) and those this scooter doesn't
-// report, each row's status, value and action, and one control's try sheet. Help verify, the unfinished-try banner and
-// Review (Restore, Keep, Dismiss) come with the next part; until then an unfinished try's action stays disabled (the
-// journal refuses a new try meanwhile). Every write goes through ControlPanel.tryValue / setBack (Session's journalled
-// guided write on a scooter, a plain change on the simulator), never from here.
+// report, each row's status, value and action, and one control's try sheet. An unfinished try's Review opens the review
+// (TestReviewPage: Restore, Keep, Dismiss); the journal refuses a new try meanwhile. Help verify comes with the next
+// part. Every write goes through ControlPanel.tryValue / setBack (Session's journalled guided write on a scooter, a
+// plain change on the simulator), never from here.
 import Foundation
 
 public enum ExperimentalPage {
@@ -257,9 +257,9 @@ public enum ExperimentalPage {
         if !d.available && d.reason != .busy && !held.contains(d.reason) {
             text = text.isEmpty ? s("more_plain", d.reasonText) : s("more_lab_value_reason", text, d.reasonText)
         }
-        // Ride-blocked stays tappable so the tap can say why; the write gate still refuses it. Review (restore, keep or
-        // dismiss) comes with the next part: until then an unfinished try's action is disabled.
-        let usable = !review && (d.available || d.blockedByRide) && !inputs.pending
+        // Ride-blocked stays tappable so the tap can say why; the write gate still refuses it. Review always opens the
+        // review (restore, keep or dismiss: MoreScreen.java:2241).
+        let usable = review || (d.available || d.blockedByRide) && !inputs.pending
         let action: Action = review ? .review : back ? .setBack : .tryIt
         let lower = f.label.lowercased()
         let actionSpoken = review ? s("more_lab_review_row", lower)
@@ -301,7 +301,7 @@ public enum ExperimentalPage {
         public let progress: String?
         /// "Did you see it change?" while the try waits for the owner's answer.
         public let question: String?
-        /// The unfinished try's words (Review comes with the next part).
+        /// The unfinished try's words and its Review button (MoreScreen.java:2445-2449).
         public let unfinished: Bool
         /// The value controls (hidden while a try runs or one is unfinished).
         public let controls: Bool
