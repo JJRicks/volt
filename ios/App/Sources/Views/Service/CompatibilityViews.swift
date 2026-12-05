@@ -423,33 +423,34 @@ struct CompatFlowSheet: View {
     private var picker: some View {
         let primary: (label: String, enabled: Bool) = checking ? (L.reportNext, false) : ready == nil ? (L.commonTryAgain, true) : (L.reportNext, choice != nil)
         let line = checking ? L.reportChecking : ready == nil ? status : choice == nil ? L.reportCheckChoose : L.reportCheckFinished
-        let title = HStack(alignment: .firstTextBaseline) {
-            Text(L.reportWhich).font(VoltType.pageTitle.font).foregroundStyle(VoltPalette.text).accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 8)
-            Button(L.close) { dismiss() }.font(VoltType.button.font).foregroundStyle(VoltPalette.accentText)
-        }
-        .padding(.bottom, 10)
+        // sheetContent's head (Android's showTallSheet): the title bold on the left and the round close.
+        let title = VoltSheetHeader(title: L.reportWhich, close: { dismiss() }).padding(.bottom, 6)
         return VStack(alignment: .leading, spacing: 0) {
             // At the accessibility sizes the title and the search scroll away with the list, so it keeps the height.
             if typeSize.isAccessibilitySize {
-                ScrollView { VStack(alignment: .leading, spacing: 0) { title; ModelPickerList(choice: $choice, scrolls: false) } }
-                    .scrollDismissesKeyboard(.immediately)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) { title; ModelPickerList(choice: $choice, scrolls: false).padding(.horizontal, VoltMetrics.pageSide) }
+                }
+                .scrollDismissesKeyboard(.immediately)
             } else {
                 title
-                ModelPickerList(choice: $choice, scrolls: true)
+                ModelPickerList(choice: $choice, scrolls: true).padding(.horizontal, VoltMetrics.pageSide)
             }
-            if !line.isEmpty {
-                HStack(spacing: 10) {
-                    if checking { ProgressView().controlSize(.small) }
-                    Text(line).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("model-status")
+            VStack(alignment: .leading, spacing: 0) {
+                if !line.isEmpty {
+                    HStack(spacing: 10) {
+                        if checking { ProgressView().controlSize(.small) }
+                        Text(line).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("model-status")
+                    }
+                    .padding(.horizontal, 4).padding(.top, 12)
                 }
-                .padding(.horizontal, 4).padding(.top, 12)
+                Button(primary.label) { next() }.buttonStyle(VoltPrimaryButtonStyle()).disabled(!primary.enabled)
+                    .padding(.top, 10).accessibilityIdentifier("model-next")
             }
-            Button(primary.label) { next() }.buttonStyle(VoltPrimaryButtonStyle()).disabled(!primary.enabled)
-                .padding(.top, 10).accessibilityIdentifier("model-next")
+            .padding(.horizontal, VoltMetrics.pageSide)
         }
-        .padding(20)
+        .padding(.bottom, 20)
     }
 
     private func next() {

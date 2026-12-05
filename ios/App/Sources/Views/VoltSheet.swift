@@ -65,11 +65,14 @@ struct VoltSheet<Content: View, Bottom: View>: View {
     @State private var contentHeight: CGFloat = 200
     @State private var bottomHeight: CGFloat = 0
     @State private var available: CGFloat = 0
+    @State private var safeBottom: CGFloat = 0
+    /// What the sheet's own foot takes from a height detent (VoltSheetFit.pad).
+    @State private var pad: CGFloat = 0
 
     /// Everything at its own height: the sheet asks for this much.
     private var wanted: CGFloat { headerHeight + contentHeight + bottomHeight }
     /// More than the sheet can show: the footer follows the content.
-    private var flows: Bool { available > 0 && wanted > available + 1 }
+    private var flows: Bool { VoltSheetFit.flows(wanted: wanted, available: available, safeBottom: safeBottom, pad: pad) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -90,9 +93,16 @@ struct VoltSheet<Content: View, Bottom: View>: View {
             .scrollDismissesKeyboard(.interactively)
             if !flows { footer.padding(.horizontal, VoltMetrics.pageSide) }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { available = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { inset in
+            safeBottom = inset
+            pad = VoltSheetFit.pad(wanted: wanted, available: available, safeBottom: inset, pad: pad)
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+            available = height
+            pad = VoltSheetFit.pad(wanted: wanted, available: height, safeBottom: safeBottom, pad: pad)
+        }
         .background(VoltPalette.background.ignoresSafeArea())
-        .presentationDetents([.height(wanted), .large])
+        .presentationDetents([.height(wanted + pad), .large])
         .presentationDragIndicator(.visible)
     }
 
@@ -115,3 +125,38 @@ extension VoltSheet where Bottom == EmptyView {
         self.bottom = EmptyView()
     }
 }
+
+/// The hugging height's two rules, apart from the view so they can be tested.
+///
+/// - The foot: a height detent doesn't always give the content the height asked for. On iOS 26 a short sheet floats
+///   above the screen's foot and its rounded foot (a bottom inset of about 25 pt) comes out of the detent, while a taller
+///   one keeps the whole height (Dec 5 2026, iPhone 16 renders: Charge limit asked 131 and got 105 with a 25 pt inset;
+///   Forget asked 372 and got 372 with 34). So when the sheet comes up short by no more than its own bottom inset, the
+///   shortfall is added to the detent. It only ever grows, so the two shapes can't take turns.
+/// - The footer: pinned to the sheet's foot while everything fits; it follows the content in the scroll only when the
+///   sheet is short by more than that (the largest text, a short screen), so the buttons never sit over the words
+///   (G12). With the keyboard up the buttons stay pinned above it: Set PIN's Next must stay in reach.
+enum VoltSheetFit {
+    /// A bottom inset taller than any phone's own (home indicator 34 pt, a floating sheet's foot 25): the keyboard.
+    static let keyboardInset: CGFloat = 100
+
+    static func keyboardUp(_ safeBottom: CGFloat) -> Bool { safeBottom > keyboardInset }
+
+    /// The most the sheet's foot can take from the detent: its bottom inset, and 2 pt for rounding.
+    static func footRoom(_ safeBottom: CGFloat) -> CGFloat { max(0, safeBottom) + 2 }
+
+    /// The detent's extra height once the sheet has measured `available` for what it `wanted`.
+    static func pad(wanted: CGFloat, available: CGFloat, safeBottom: CGFloat, pad: CGFloat) -> CGFloat {
+        guard available > 0, !keyboardUp(safeBottom) else { return pad }
+        let short = wanted - available
+        return short > 1 && short <= footRoom(safeBottom) - pad ? pad + short : pad
+    }
+
+    /// The footer follows the content: short by more than the foot can explain, and no keyboard.
+    static func flows(wanted: CGFloat, available: CGFloat, safeBottom: CGFloat, pad: CGFloat) -> Bool {
+        guard available > 0, !keyboardUp(safeBottom) else { return false }
+        let short = wanted - available
+        return short > 1 && short > footRoom(safeBottom) - pad
+    }
+}
+
