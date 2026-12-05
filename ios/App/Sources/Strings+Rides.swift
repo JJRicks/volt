@@ -63,6 +63,7 @@ extension L {
     static var rideSavedAuto: String { TextCatalog.string("service_ride_saved_auto") }
     static var rideNotSavedShort: String { TextCatalog.string("service_ride_not_saved_short") }
     static var stopRecordingFirst: String { TextCatalog.string("service_stop_recording_first") }
+    static var waitRideSaving: String { TextCatalog.string("service_wait_ride_saving") }
     static var undo: String { TextCatalog.string("dashboard_undo") }
 
     // MARK: recent rides

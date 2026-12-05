@@ -1,6 +1,6 @@
 // Settings (HubPages.SETTINGS) as Android lays it out (MoreScreen's index): one card of app-wide choices (Home style,
 // Appearance, Units, Text size, Language, Haptic feedback), "Scooters & data" (My scooters with its line, Back up &
-// restore), "About" (About & permissions, Developer options), then the version footer. Every row is an index row
+// restore), "About" (About & permissions, Developer options), then the version footer and Report an issue. Every row is an index row
 // (MoreScreen.indexRow: 48 dp at least, 8 dp above and below, no icon tile), with its value beside its name. The
 // Language row shows only once a language other than English is finished (LanguageSheet.offered); English is the
 // iPhone's only one today, so there is no row. Rows the iPhone doesn't have yet are left out
@@ -17,6 +17,8 @@ extension VoltType {
     static let textSample = VoltTypeSpec(.bold, 18, .body)
     /// The About card's version line (MoreScreen.privacy: 17 sp bold).
     static let aboutVersion = VoltTypeSpec(.bold, 17, .title3)
+    /// Connection activity's heading (MoreScreen.commandEvidence: 16 sp bold).
+    static let activityHeading = VoltTypeSpec(.bold, 16, .title3)
 }
 
 /// Volt's version as Android's AppVersion.name gives it: the installed version, "unknown" when there is none.
@@ -55,6 +57,9 @@ struct SettingsView: View {
             SettingsLabel(text: L.settingsSectionAbout)
             aboutGroup
             footer
+            // MoreScreen's index ends with Report an issue under the version footer (reportLink, 8 dp below it).
+            IssueReportLink()
+                .padding(.bottom, 8)
         }
         .navigationTitle("")
         #if DEBUG
