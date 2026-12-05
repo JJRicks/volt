@@ -105,7 +105,7 @@ final class RidingModeTwoTests: XCTestCase {
         try? FileManager.default.removeItem(at: root)
         RidingModel.reduceMotionOverride = nil
         AppModel.makeNoticeCenter = { SystemNoticeCenter() }
-        RidingOrientation.allowed = .portrait
+        RidingOrientation.allowed = RidingOrientation.app
         RidingNightArea.reset()
     }
 
@@ -338,11 +338,12 @@ final class RidingModeTwoTests: XCTestCase {
         let opened = m.session.openedMs
         host.sceneTornDown()
         XCTAssertNil(host.model)
-        XCTAssertEqual(RidingOrientation.allowed, .portrait, "no landscape left allowed while no riding mode shows")
+        XCTAssertEqual(RidingOrientation.allowed, .allButUpsideDown, "no riding hold left behind: the app's own, as Android's")
         let again = host.sceneAttached(app, active: true)
         XCTAssertNotNil(again, "the new scene shows riding mode again")
         XCTAssertEqual(again?.session.openedMs, opened, "with the kept session")
         host.riderClosed()
+        XCTAssertEqual(RidingOrientation.allowed, .allButUpsideDown, "closing riding mode leaves the app's own orientations (Duo P5)")
         XCTAssertNil(host.sceneAttached(app, active: true), "a later scene opens nothing: no stale resume")
         XCTAssertNil(host.model)
     }

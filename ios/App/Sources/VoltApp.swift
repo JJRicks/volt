@@ -86,7 +86,26 @@ struct VoltApp: App {
     var body: some Scene {
         WindowGroup {
             AppSessionRoot(session: session)
+                .modifier(HorizontalBars())
         }
+    }
+}
+
+/// iOS 27.1's vertical toolbars turned off app-wide (owner, Dec 5: pages look like Android's). On the iPhone Duo's outer
+/// display, and its inner display sideways, iOS would otherwise move a page's back button and toolbar into a bar down
+/// the side under the status bar while the title stays top left. The SDK that has the modifier comes with Swift 6.4
+/// (Xcode 27); GitHub's Xcode 16.4 builds without it, where it has nothing to turn off.
+struct HorizontalBars: ViewModifier {
+    func body(content: Content) -> some View {
+        #if compiler(>=6.4)
+        if #available(iOS 27.1, *) {
+            content.toolbarVerticalBehavior(.disabled)
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
     }
 }
 

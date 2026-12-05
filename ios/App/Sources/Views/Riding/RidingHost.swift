@@ -7,10 +7,23 @@ import SwiftUI
 import UIKit
 import VoltKit
 
-/// The interface orientations the app allows now: portrait everywhere, as before, and riding mode's own while it's open
-/// (Android's riding mode works sideways; the rest of the iPhone app stays portrait).
+/// The interface orientations the app allows now: every one but upside down, as Android's app turns with the phone
+/// (owner, Dec 5: sideways like Android, the iPhone Duo's folded outer display included), and riding mode's held one
+/// while its Lock on open holds it.
 enum RidingOrientation {
-    static var allowed: UIInterfaceOrientationMask = .portrait
+    /// The app's own, outside riding mode's hold (Android's: no orientation lock outside riding mode).
+    static let app: UIInterfaceOrientationMask = .allButUpsideDown
+    static var allowed: UIInterfaceOrientationMask = startMask
+
+    #if DEBUG
+    /// Renders only: `-voltOrientation landscape` starts the app turned sideways (landscape right), as a phone held
+    /// sideways shows it; the simulator can't be turned from a script.
+    private static var startMask: UIInterfaceOrientationMask {
+        UserDefaults.standard.string(forKey: "voltOrientation") == "landscape" ? .landscapeRight : app
+    }
+    #else
+    private static var startMask: UIInterfaceOrientationMask { app }
+    #endif
 
     /// Tells every view controller of the scene (the page and the cover over it) that the allowed set changed, then asks
     /// the scene for it.
@@ -47,7 +60,7 @@ final class UIKitRidingPhone: RidingPhoneControls, RidingPhoneMemory {
         if hold, let scene {
             RidingOrientation.allowed = UIKitRidingPhone.mask(scene.interfaceOrientation)
         } else {
-            RidingOrientation.allowed = RidingHost.shared.model != nil ? .allButUpsideDown : .portrait
+            RidingOrientation.allowed = RidingOrientation.app
         }
         RidingOrientation.apply(scene)
     }
@@ -93,7 +106,7 @@ final class RidingHost: ObservableObject {
     func open(_ app: AppModel, active: Bool = true) -> RidingModel? {
         if let model { return model }
         attachPhone()
-        RidingOrientation.allowed = .allButUpsideDown
+        RidingOrientation.allowed = RidingOrientation.app
         watch(app)
         let m = RidingModel(app: app, clock: app.rides.clock, settings: app.settings, phone: phone, resume: resume, linkLog: linkLog)
         resume = nil
@@ -209,19 +222,19 @@ final class RidingHost: ObservableObject {
         guard let m = model else { return }
         m.close()
         model = nil
-        RidingOrientation.allowed = .portrait
+        RidingOrientation.allowed = RidingOrientation.app
         RidingOrientation.apply(UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first)
     }
 
     /// The scene is going away (rebuilt, or the app ended): the phone is put back, the app's orientations go back to
-    /// portrait, and the session is kept for the next scene, which opens riding mode again with it (Android keeps riding
+    /// its own (no hold left behind), and the session is kept for the next scene, which opens riding mode again with it (Android keeps riding
     /// mode across a recreation).
     func sceneTornDown() {
         guard let m = model else { return }
         resume = m.session.resume()
         m.close(rebuild: true)
         model = nil
-        RidingOrientation.allowed = .portrait
+        RidingOrientation.allowed = RidingOrientation.app
     }
 
     /// A scene appeared: riding mode comes back where a rebuild tore it down, with its kept session, unless the ride
