@@ -11,7 +11,7 @@ final class RenderScenesTests: XCTestCase {
                         "home-find-nearby-sheet", "data-backup-ask", "controls-caution@traction_control", "battery-test-intro",
                         "battery-test-running", "battery-measure-offer", "battery-missed-start", "ride-delete", "home-odometer-carry-undo",
                         "data-storage-clear", "charging-page-clear", "lab-clear", "maintenance-delete", "maintenance-snooze",
-                        "maintenance-edit", "backup-close"]
+                        "maintenance-edit"]
 
     func testEveryAddedSceneOpensOneScene() {
         // AreaRegistry.scene(named:) stops on a name two scenes take.
@@ -20,7 +20,8 @@ final class RenderScenesTests: XCTestCase {
         for name in ["settings", "battery", "battery-measuring", "widgets-all@capacity", "home-odometer-carry-sheet", "ride-detail"] {
             XCTAssertNotNil(AreaRegistry.shared.scene(named: name), name)
         }
-        // backup-close is Back up & restore's own step; data-backup-ask is not one (its question opens over Settings).
+        // backup-close is Back up & restore's own step (AppSession opens it, not an area's scene); data-backup-ask is not
+        // one (its question opens over Settings, an area's scene).
         XCTAssertNotNil(BackupRenders.flow("backup-close"))
         XCTAssertNil(BackupRenders.flow("data-backup-ask"))
     }
