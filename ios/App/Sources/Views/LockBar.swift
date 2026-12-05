@@ -111,8 +111,7 @@ struct LockBarView: View {
     /// Android's text scale for the switch (Volt's text size times the system's): the iPhone's text size capped at
     /// Android's largest font scale, 2.0, so the bar and its word never grow past what Android's do.
     private var compactScale: CGFloat {
-        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
-        let system: CGFloat = min(2, UIFontMetrics(forTextStyle: .body).scaledValue(for: 1, compatibleWith: traits))
+        let system: CGFloat = min(2, VoltPageColumn.systemScale(typeSize))
         return system * VoltTextScale.factor
     }
 

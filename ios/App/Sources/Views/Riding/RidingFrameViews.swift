@@ -162,8 +162,9 @@ struct RidingPowerReadout: View {
 
     var body: some View {
         let rung: Int = snapshot.powerInferred ? RidingPowerReadout.rung(snapshot.powerCaptions, room: room, typeSize: typeSize) : RidingPowerCue.FULL
+        let drawn: RidingShown = RidingPowerReadout.drawn(snapshot, rung: rung)
         VStack(alignment: .leading, spacing: 2) {
-            RidingNumber(shown: rung == RidingPowerCue.NONE ? snapshot.powerPlain : snapshot.power, maxSize: maxSize)
+            RidingNumber(shown: drawn, maxSize: maxSize)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             caption(rung)
                 .opacity(Double(snapshot.chromeAlpha))
@@ -172,7 +173,13 @@ struct RidingPowerReadout: View {
         .frame(minWidth: 0, maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { room = $0 }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(snapshot.power.spokenReading)
+        // Heard as drawn (#951 F01): at the NONE rung the unsigned size, never the sign the number doesn't show.
+        .accessibilityLabel(drawn.spokenReading)
+    }
+
+    /// The readout drawn at a rung: the size alone at NONE (powerPlain), else the reading as it is.
+    static func drawn(_ snapshot: RidingSnapshot, rung: Int) -> RidingShown {
+        snapshot.powerInferred && rung == RidingPowerCue.NONE ? snapshot.powerPlain : snapshot.power
     }
 
     @ViewBuilder private func caption(_ rung: Int) -> some View {
