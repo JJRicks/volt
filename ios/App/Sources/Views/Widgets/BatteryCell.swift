@@ -81,23 +81,24 @@ enum BatteryCellLook {
     static func rangeRungs(_ figure: String) -> [String] {
         let shaped = TextCatalog.string("fmt_dual", "\u{E000}", "\u{E001}")
         guard let a = shaped.range(of: "\u{E000}"), let b = shaped.range(of: "\u{E001}"), a.upperBound <= b.lowerBound else {
-            return [UnitWords.about(figure)]
+            return [UnitWords.about(figure), figure]
         }
         let separator = String(shaped[a.upperBound..<b.lowerBound])
-        guard !separator.isEmpty, let cut = figure.range(of: separator) else { return [UnitWords.about(figure)] }
-        return [UnitWords.about(figure), UnitWords.about(String(figure[..<cut.lowerBound]))]
+        guard !separator.isEmpty, let cut = figure.range(of: separator) else { return [UnitWords.about(figure), figure] }
+        let first = String(figure[..<cut.lowerBound])
+        // Last, the figure without "about" (#874 r1): the shortest form that still says the whole number.
+        return [UnitWords.about(figure), UnitWords.about(first), first]
     }
 
-    /// The words as wide as fits, ending in "…" when cut (TextUtils.ellipsize, TruncateAt.END).
-    static func ellipsized(_ words: String, width: CGFloat, measure: (String) -> CGFloat) -> String {
-        if measure(words) <= width { return words }
-        var cut = words
-        while !cut.isEmpty {
-            cut.removeLast()
-            let shown = cut.trimmingCharacters(in: .whitespaces) + "…"
-            if measure(shown) <= width { return shown }
-        }
-        return "…"
+    /// The range line's narrow-label ladder (#874 r1): each rung with the last-known clock (`clock` wide, 0 for none),
+    /// then the shortest rung without it, then that rung scaled down to fit. Never a cut inside the number.
+    static func rangeLine(_ rungs: [String], clock: CGFloat, room: CGFloat,
+                          measure: (String) -> CGFloat) -> (text: String, clock: Bool, scale: CGFloat) {
+        guard let last = rungs.last else { return ("", false, 1) }
+        if let rung = rungs.first(where: { clock + measure($0) <= room }) { return (rung, clock > 0, 1) }
+        let width = measure(last)
+        if width <= room { return (last, false, 1) }
+        return (last, false, max(0.01, room / max(1, width)))
     }
 
     /// Ui.java's colours (hex) for the cell, light or dark.
@@ -242,11 +243,11 @@ struct BatteryCellView: View {
             // A last-known range beside a live level (#838 r1 F09): fainter above the fill; inside it, where fading fell to
             // about 3:1 (#850 r1), full ink after a small clock, the footer's age mark (#860 r1).
             let aged = !charging && !detailLive && live
-            let clock: CGFloat = aged && fits ? (lineSize + 3).rounded() : 0
-            let room = max(0, available - clock)
-            // The range's rungs, the first that fits; Charging is one rung.
+            // The range's ladder (the clock goes before the number is ever cut); Charging is one rung.
             let rungs: [String] = charging ? [line] : detail
-            let rung: String = rungs.first { measure($0) <= room } ?? (rungs.last ?? line)
+            let pick = BatteryCellLook.rangeLine(rungs, clock: aged && fits ? (lineSize + 3).rounded() : 0, room: available,
+                                                 measure: measure)
+            let clock: CGFloat = pick.clock ? (lineSize + 3).rounded() : 0
             let lineInk: Color = aged && !fits ? color(BatteryCellLook.Colors.of(dark: scheme == .dark).muted) : ink
             let lineY = baseline + gap + lineHeight * 0.9
             if clock > 0 {
@@ -255,8 +256,7 @@ struct BatteryCellView: View {
                 let side = lineSize * 0.9
                 context.draw(mark, in: CGRect(x: rtl ? w - pad - side : pad, y: lineY - side * 0.78, width: side, height: side))
             }
-            let shown = context.resolve(Text(BatteryCellLook.ellipsized(rung, width: room, measure: measure))
-                .font(.custom(medium, fixedSize: lineSize)).foregroundStyle(lineInk))
+            let shown = context.resolve(Text(pick.text).font(.custom(medium, fixedSize: lineSize * pick.scale)).foregroundStyle(lineInk))
             context.draw(shown, at: CGPoint(x: rtl ? w - pad - clock : pad + clock, y: lineY), anchor: UnitPoint(x: rtl ? 1 : 0, y: 0.78))
         }
     }

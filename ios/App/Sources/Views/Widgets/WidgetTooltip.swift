@@ -10,6 +10,11 @@ struct WidgetTooltip: ViewModifier {
     /// A shorter name for when a word of `text` can't fit the popover even scaled (the narrow-label ladder; #856 r1).
     var short: String? = nil
     @State private var shown = false
+    @State private var textHeight: CGFloat = 0
+
+    /// The popover's tallest: a long tooltip (the charging time's whole estimate status at accessibility sizes on an
+    /// SE-sized phone) scrolls within it (#874 r1).
+    static let tallest: CGFloat = 320
 
     /// The popover's text width and the tooltip's type (rowValue: Saira 14, relative to subheadline).
     static let room: CGFloat = 290
@@ -27,6 +32,9 @@ struct WidgetTooltip: ViewModifier {
         return (short, fits(short, 1) ? 1 : smallest)
     }
 
+    /// The popover's height for its text: all of it, up to `tallest`, past which it scrolls.
+    static func height(_ text: CGFloat) -> CGFloat { min(max(text, 1), tallest) }
+
     /// A word's width in the tooltip's type at Volt's and Dynamic Type's text size, times `scale`.
     static func wordWidth(_ word: String, _ scale: CGFloat) -> CGFloat {
         let spec = VoltType.rowValue
@@ -41,15 +49,20 @@ struct WidgetTooltip: ViewModifier {
             .onLongPressGesture { shown = true }
             .popover(isPresented: $shown, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
                 let shownRung = WidgetTooltip.rung(text, short: short, width: WidgetTooltip.wordWidth)
-                Text(shownRung.text)
-                    // Volt's type spec, so the tooltip follows Settings › Text size as well as Dynamic Type (#839 r1).
-                    .font(VoltTypeSpec(VoltType.rowValue.weight, VoltType.rowValue.size * shownRung.scale, VoltType.rowValue.style).font)
-                    .foregroundStyle(VoltPalette.text)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: 290, alignment: .leading)
-                    .padding(16)
-                    .presentationCompactAdaptation(.popover)
-                    .accessibilityIdentifier("widget-tooltip")
+                ScrollView(.vertical) {
+                    Text(shownRung.text)
+                        // Volt's type spec, so the tooltip follows Settings › Text size as well as Dynamic Type (#839 r1).
+                        .font(VoltTypeSpec(VoltType.rowValue.weight, VoltType.rowValue.size * shownRung.scale, VoltType.rowValue.style).font)
+                        .foregroundStyle(VoltPalette.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: 290, alignment: .leading)
+                        .padding(16)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { textHeight = $0 }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(height: WidgetTooltip.height(textHeight))
+                .presentationCompactAdaptation(.popover)
+                .accessibilityIdentifier("widget-tooltip")
             }
     }
 }

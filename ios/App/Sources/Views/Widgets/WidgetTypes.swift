@@ -580,7 +580,8 @@ struct BatteryWidget: View {
         keys.filter { $0 != "remaining_range_km" }.map { key in
             let value = readings.value(key), label = readings.label(key)
             return BatteryReadingStrip.Cell(id: key, icon: WidgetReadings.glyph(key), value: value.text, live: value.live,
-                                            spoken: value.has ? label + ", " + value.spoken : TextCatalog.string("dashboard_not_reported_named", label),
+                                            spoken: value.has ? label + ", " + value.spoken
+                                                : TextCatalog.string("dashboard_not_reported_named", readings.tooltip(key)),
                                             tint: key == "power_w" ? BatteryWidget.powerTint(live: value.live, watts: value.metric,
                                                                                                signed: readings.connection.readings.currentSigned) : nil)
         }
