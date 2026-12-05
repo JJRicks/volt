@@ -460,7 +460,7 @@ final class AppModelTests: XCTestCase {
     /// #851 round 1: About › Connection activity outlives a fresh connect. The events are one list for the app's life
     /// (BleController.events); the results are kept for the same scooter (Find it nearby, setup, a restore all make a new
     /// connection) and cleared for another scooter or by simulation starting or stopping (loadResults, setSimulation).
-    func testConnectionActivityOutlivesAFreshConnect() {
+    func testConnectionActivityOutlivesAFreshConnect() throws {
         let clock = ManualScheduler()
         let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), makeScheduler: { clock })
         let a = SavedScooter(hardwareAddress: "11:22:33:44:55:66"), b = SavedScooter(hardwareAddress: "11:22:33:44:55:77")
@@ -498,6 +498,9 @@ final class AppModelTests: XCTestCase {
         let lines = model.activity.events.lines.map { String($0.dropFirst("HH:mm:ss  ".count)) }
         XCTAssertEqual(lines.filter { $0 == "Simulation on" }.count, 1, "\(lines)")
         XCTAssertEqual(lines.last, "Simulation off")
+        // #864 round 1: "Simulation on" comes before the simulation's own "Connecting".
+        let on = try XCTUnwrap(lines.lastIndex(of: "Simulation on"))
+        XCTAssertTrue(lines[(on + 1)...].contains("Connecting"), "\(lines)")
         model.dropConnection()
         XCTAssertEqual(model.activity.events.lines.filter { $0.hasSuffix("  Simulation off") }.count, 1, "no second off")
     }
