@@ -507,6 +507,81 @@ final class PhoneSensorsTests: XCTestCase {
         XCTAssertEqual(holds, 3)
     }
 
+    /// #885 r1 F01: iOS gives the save's end no time, or ends it before the rides' queue answers the save-end look: the
+    /// work policy runs then, as the background stop's own time does, so the link isn't left open until a later wake.
+    private func assertTheSavesEndPolicyRunsWithoutTheQueue(denied: Bool, _ id: String) throws {
+        var holds = 0
+        var expire: (() -> Void)?
+        model.holdBackgroundTime = { expired in
+            holds += 1
+            if holds == 3 {
+                if denied { return nil }
+                expire = expired
+            }
+            return {}
+        }
+        try openAndConnect()
+        phoneRecording(id)
+        model.appVisible(false)
+        let gate = holdPhoneQueue()
+        defer { gate.signal() }
+        model.phone.rideStopped(discarded: nil)
+        clock.advance(20_000)
+        XCTAssertEqual(model.connection?.phase, .ready, "the save keeps it")
+        // The rides' queue busy (a long read): the save-end look can't be answered yet.
+        let ridesHeld = DispatchSemaphore(value: 0)
+        var queueFree = false
+        model.rides.queue.async { _ = ridesHeld.wait(timeout: .now() + 10); DispatchQueue.main.async { queueFree = true } }
+        defer { ridesHeld.signal() }
+        gate.signal()
+        pump { !self.model.phone.isSaving }
+        XCTAssertEqual(holds, 3, "the stop's, the save's, and the save end's")
+        if !denied {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+            XCTAssertEqual(model.connection?.phase, .ready, "time held: the policy waits for the look")
+            try XCTUnwrap(expire)()
+        }
+        pump { self.model.connection?.phase == .closed }
+        XCTAssertEqual(model.connection?.phase, .closed, denied ? "no time: the policy ran at once" : "time ended: the policy ran then")
+        XCTAssertFalse(queueFree, "while the rides' queue was still busy")
+        ridesHeld.signal()
+    }
+
+    func testTheSavesEndWithNoBackgroundTimeRunsThePolicyAtOnce() throws {
+        try assertTheSavesEndPolicyRunsWithoutTheQueue(denied: true, "phone-save-11")
+    }
+
+    func testTheSavesEndPolicyRunsWhenItsBackgroundTimeEnds() throws {
+        try assertTheSavesEndPolicyRunsWithoutTheQueue(denied: false, "phone-save-12")
+    }
+
+    /// #885 r1 F02: the save-end policy waits one more hop of the rides' queue, so a look queued right after its first
+    /// (a new reading as the save ended), whose ride start reaches the main thread after the first hop's answer, is seen
+    /// before the policy runs: a ride it starts keeps the link.
+    func testTheSavesEndPolicyWaitsForALookQueuedAfterItsFirstHop() throws {
+        model.holdBackgroundTime = { _ in {} }
+        try openAndConnect()
+        phoneRecording("phone-save-13")
+        model.appVisible(false)
+        let gate = holdPhoneQueue()
+        defer { gate.signal() }
+        model.phone.rideStopped(discarded: nil)
+        clock.advance(20_000)
+        let ridesHeld = DispatchSemaphore(value: 0)
+        model.rides.queue.async { _ = ridesHeld.wait(timeout: .now() + 10) }
+        defer { ridesHeld.signal() }
+        gate.signal()
+        pump { !self.model.phone.isSaving } // the save-end look and its first hop wait behind the held queue
+        // A look queued now, as a new reading queues one: its answer reaches the main thread from the queue.
+        var phaseAtItsAnswer: ScooterConnection.Phase?
+        model.rides.queue.async { DispatchQueue.main.async { phaseAtItsAnswer = self.model.connection?.phase } }
+        ridesHeld.signal()
+        pump { phaseAtItsAnswer != nil }
+        XCTAssertEqual(phaseAtItsAnswer, .ready, "the policy hadn't run: a ride that look started would keep the link")
+        pump { self.model.connection?.phase == .closed }
+        XCTAssertEqual(model.connection?.phase, .closed, "then it ran")
+    }
+
     func testTheSaveAlwaysEndsWhateverItsWriteDoes() throws {
         var holds = 0, released = 0
         model.holdBackgroundTime = { _ in holds += 1; return { released += 1 } }

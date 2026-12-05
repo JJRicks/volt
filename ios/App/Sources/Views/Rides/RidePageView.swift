@@ -130,6 +130,24 @@ private struct RidePageBody: View {
     private func tapRecord() { RidePageContent.recordTapped(model) }
 }
 
+/// A Record tile's name on the narrow label ladder: each rung on one line, longest first; then the last wrapped between
+/// words, never inside one; then the glyph alone (the tile's spoken label keeps the words) (#885 r1 F04: German's
+/// "Telefonsensoren" is wider than the tile at 140% on a 344 pt phone).
+struct RideTileNames: View {
+    let names: [String]
+    let ink: Color
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            ForEach(names, id: \.self) { name in
+                Text(name).font(VoltType.rideTileName.font).foregroundStyle(ink).lineLimit(1)
+            }
+            WordWrapText(text: names.last ?? "").font(VoltType.rideTileName.font).foregroundStyle(ink)
+            Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
+        }
+    }
+}
+
 /// RideRecordTile.Look.
 enum RideRecordLook: Equatable {
     case start, simulating, saving, recording
@@ -166,12 +184,7 @@ struct RecordTile: View {
         let ink: Color = dim ? RidingColors.dim : look == .simulating ? VoltPalette.muted : VoltPalette.text
         Button(action: { if look.taps(storage: storage, ready: ready) { tap() } }) {
             RideTile(glyph: "record", glyphColor: dim || look == .simulating ? ink : VoltPalette.accent, fill: VoltPalette.surface) {
-                ViewThatFits(in: .horizontal) {
-                    ForEach(names, id: \.self) { name in
-                        Text(name).font(VoltType.rideTileName.font).foregroundStyle(ink).lineLimit(1)
-                    }
-                    Text(names.last ?? "").font(VoltType.rideTileName.font).foregroundStyle(ink).fixedSize(horizontal: false, vertical: true)
-                }
+                RideTileNames(names: names, ink: ink)
             }
         }
         .buttonStyle(.plain)

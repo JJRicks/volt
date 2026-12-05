@@ -26,6 +26,20 @@ final class RideCardLayoutTests: XCTestCase {
         XCTAssertEqual(RideTile<EmptyView>.padDp, 12, "RideRecordTile.PAD_DP")
     }
 
+    /// #885 r1 F04: the Record tile's name follows the narrow label ladder. A word wider than the tile ("Telefonsensoren",
+    /// German's saving label at 140% on a 344 pt phone) is never broken inside: the tile falls to its glyph alone (the
+    /// spoken label keeps the words). Words that fit wrap between them.
+    func testATileNameNeverBreaksInsideAWord() {
+        let room: CGFloat = 90
+        let ink = Color.primary
+        let longWord = RideTileNames(names: ["Telefonsensoren werden gespeichert"], ink: ink)
+        XCTAssertEqual(height(longWord, width: room), 0, accuracy: 0.5, "glyph alone: no line breaks inside the word")
+        let shortWords = RideTileNames(names: ["Saving phone sensors"], ink: ink)
+        XCTAssertGreaterThan(height(shortWords, width: room), height(RideTileNames(names: ["Saving"], ink: ink), width: room),
+                             "wrapped between words, on more than one line")
+        XCTAssertGreaterThan(height(RideTileNames(names: ["Record ride", "Record"], ink: ink), width: 160), 0)
+    }
+
     func testLiveCardTintIsAndroidsBlend() {
         // blend(surface, accent, .14) in dark and .07 in light, each channel truncated as Java's (int) cast does.
         XCTAssertEqual(LiveCardBackground.blend(0x1F201E, 0xE32B2F, 0.14), 0x3A2120)
