@@ -15,12 +15,17 @@ public enum TestReviewPage {
         public let savedProfiles: Set<String>
         /// The connection's session when it is for the active scooter, else nil: offline, an entry reviews as "connect".
         public let session: Session?
+        /// A simulation runs: the review shows and acts on the simulation's own scope only, which journals nothing. No
+        /// saved scooter's record shows as a card or can be resolved; they are counted in the "another scooter" note
+        /// (#897 r1, the same root as #887 r1 F07).
+        public let simulating: Bool
 
-        public init(journal: TestJournal, profileId: String?, savedProfiles: Set<String>, session: Session?) {
+        public init(journal: TestJournal, profileId: String?, savedProfiles: Set<String>, session: Session?, simulating: Bool = false) {
             self.journal = journal
-            self.profileId = profileId
+            self.simulating = simulating
+            self.profileId = simulating ? nil : profileId
             self.savedProfiles = savedProfiles
-            self.session = session.flatMap { $0.profileId == profileId && profileId != nil ? $0 : nil }
+            self.session = simulating ? nil : session.flatMap { $0.profileId == profileId && profileId != nil ? $0 : nil }
         }
 
         /// The running or just-finished try of the active scooter (BleController.guidedTest).
@@ -32,16 +37,19 @@ public enum TestReviewPage {
 
         /// Unresolved tries of the active scooter, the running one's own entry left out (BleController.unresolvedTests).
         public var unresolved: [TestJournal.Entry] {
+            if simulating { return [] }
             if let session { return session.unresolvedTests() }
             guard let profileId else { return [] }
             return journal.unresolved(profileId)
         }
         /// Unresolved tries of other saved scooters (BleController.unresolvedTestsElsewhere).
         public var elsewhere: Int {
-            journal.unresolved().filter { (profileId == nil || $0.profileId != profileId) && savedProfiles.contains($0.profileId) }.count
+            // While simulating every saved scooter's unfinished try is another scooter's (removed ones included).
+            if simulating { return journal.unresolved().count }
+            return journal.unresolved().filter { (profileId == nil || $0.profileId != profileId) && savedProfiles.contains($0.profileId) }.count
         }
         /// Unresolved tries whose scooter was removed: they can only be dismissed (BleController.orphanedTests).
-        public var orphaned: [TestJournal.Entry] { journal.unresolved().filter { !savedProfiles.contains($0.profileId) } }
+        public var orphaned: [TestJournal.Entry] { simulating ? [] : journal.unresolved().filter { !savedProfiles.contains($0.profileId) } }
         public var healthy: Bool { journal.healthy }
 
         /// BleController.reviewTest: with no session for this scooter, Android's review with ready false ("connect").
@@ -168,7 +176,8 @@ public enum TestReviewPage {
         if recovery && inputs.live == nil && inputs.unresolved.isEmpty && elsewhere == 0 && inputs.orphaned.isEmpty && inputs.healthy {
             notes.append(s("compat_no_unfinished_tests"))
         }
-        return Screen(connect: recovery && !ready, cards: cards, notes: notes)
+        // While simulating there is nothing to connect to for a review (the simulation reviews nothing against a scooter).
+        return Screen(connect: recovery && !ready && !inputs.simulating, cards: cards, notes: notes)
     }
 
     /// CompatibilityPanel.question: the observation question, a whole sentence per case.
@@ -275,9 +284,12 @@ public enum TestReviewPage {
     }
 
     /// Keep or Dismiss (BleController.keepTest / dismissTest): recorded as declined, never written. With no session for
-    /// this scooter (offline, or a removed scooter's entry) the journal records it directly: no try runs then.
+    /// this scooter (offline, or a removed scooter's entry) the journal records it directly: no try runs then. Refused
+    /// while simulating.
     @discardableResult
     public static func decline(_ inputs: Inputs, _ testId: String, kept: Bool, wallMs: Int64) -> Bool {
+        // Nothing in a simulation resolves a saved scooter's record.
+        if inputs.simulating { return false }
         if let session = inputs.session { return kept ? session.keepTest(testId, wallMs: wallMs) : session.dismissTest(testId, wallMs: wallMs) }
         do { try inputs.journal.resolve(testId, how: TestJournal.declined, note: kept ? "kept" : "dismissed", wallMs: wallMs); return true }
         catch { return false }
