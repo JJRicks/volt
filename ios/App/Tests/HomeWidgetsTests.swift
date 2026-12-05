@@ -1,7 +1,9 @@
 // The home-screen widgets' data (Widgets/HomeWidgets.swift, Live/Shared/VoltWidgetSnapshot.swift): the snapshot is
-// Home's own words for the active scooter and nothing else, a simulation never writes over it, another scooter or a
-// forgotten one clears both files, the timeline changes at the right moments, writes are paced, and Volt's own links
-// only navigate. No real time beyond a few run-loop turns; a synthetic key and the connection double only.
+// Home's own words for the active scooter and nothing else, a simulation never writes over it (dropping the real link
+// turns it last seen), another scooter or a forgotten one clears both files, a replaced model's writer writes nothing,
+// the timeline changes at the right moments, writes are paced (more slowly in the background), kept values are drawn
+// as kept, and Volt's own links only navigate. No real time beyond a few run-loop turns; a synthetic key and the
+// connection double only.
 
 import XCTest
 import VoltKit
@@ -100,15 +102,30 @@ final class HomeWidgetsTests: XCTestCase {
 
     func testASimulationNeverWritesOverTheRealScootersSnapshot() throws {
         let widgets = try connected()
-        widgets.reload = {}
+        var reloads = 0
+        widgets.reload = { reloads += 1 }
         widgets.refresh()
-        let real = try Data(contentsOf: snapshotURL)
+        let real = try XCTUnwrap(VoltWidgetStore.read(folder))
+        XCTAssertNotNil(real.freshUntil)
         model.dropConnection()
         _ = model.startSimulation()
         settle(3_000)
         XCTAssertTrue(model.connection?.isSimulated == true)
         widgets.refresh(force: true)
-        XCTAssertEqual(try Data(contentsOf: snapshotURL), real, "the simulation wrote nothing")
+        // The real link was dropped (#898 r1 F06): the real scooter's snapshot, turned last seen at once, nothing else.
+        let down = try XCTUnwrap(VoltWidgetStore.read(folder))
+        XCTAssertNil(down.freshUntil, "not drawn as current for another 15 minutes")
+        XCTAssertFalse(down.seenRungs(at: down.written).isEmpty, "last seen")
+        XCTAssertEqual(down.name, real.name)
+        XCTAssertEqual(down.battery, real.battery)
+        XCTAssertEqual(down.lock, real.lock)
+        XCTAssertEqual(reloads, 2)
+        let after = try Data(contentsOf: snapshotURL)
+        widgets.refresh(force: true)
+        settle(1_000)
+        widgets.refresh(force: true)
+        XCTAssertEqual(try Data(contentsOf: snapshotURL), after, "the simulation wrote nothing")
+        XCTAssertEqual(reloads, 2)
         // A fresh writer during a simulation writes nothing either.
         try FileManager.default.removeItem(at: snapshotURL)
         let other = HomeWidgets(model: model, folder: folder)
@@ -148,6 +165,42 @@ final class HomeWidgetsTests: XCTestCase {
         XCTAssertNotEqual(VoltWidgetStore.read(folder)?.name, "Commuter")
     }
 
+    /// AppSession.restart replaces the model (a restore, #898 r1 F05): the old model's writer stops and writes nothing,
+    /// and clearing removes both files.
+    func testAReplacedModelsWriterWritesNothingAndARestoreClears() throws {
+        let widgets = try connected()
+        widgets.reload = {}
+        widgets.refresh()
+        try Data([1]).write(to: photoURL)
+        widgets.stop()
+        model.dropConnection()
+        widgets.refresh(force: true)
+        widgets.changed()
+        settle(500)
+        XCTAssertNotNil(VoltWidgetStore.read(folder)?.freshUntil, "stopped: not even the last-seen copy")
+        widgets.clear()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: snapshotURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: photoURL.path))
+    }
+
+    /// Home's own last seen (#898 r1 F08): with the link closed, the writer's "last seen" is Home's, the saved scooter's
+    /// last connection counted (DashboardState's profileLastConnectedMs, which Clear history leaves).
+    func testLastSeenIsHomesWithTheSavedLastConnection() throws {
+        let widgets = try connected()
+        widgets.reload = {}
+        let c = try XCTUnwrap(model.connection)
+        c.close()
+        settle(1_000)
+        XCTAssertNotEqual(c.phase, .ready)
+        XCTAssertTrue(model.connection === c, "closed, still the model's")
+        widgets.refresh()
+        let s = try XCTUnwrap(VoltWidgetStore.read(folder))
+        XCTAssertNil(s.freshUntil)
+        let home = DashboardState(c, profileLastConnectedMs: model.profileLastConnectedMs(c))
+        let heard = try XCTUnwrap(home.lastSeen)
+        XCTAssertEqual(s.seen.first?.rungs, HomeWidgets.seenParts(heard, now: s.written).first?.rungs)
+    }
+
     // MARK: pacing
 
     func testWritesArePaced() throws {
@@ -170,7 +223,88 @@ final class HomeWidgetsTests: XCTestCase {
         XCTAssertEqual(HomeWidgets.due(base, charging, sinceMs: 1), .state)
         XCTAssertEqual(HomeWidgets.due(base, base, sinceMs: HomeWidgets.heartbeatMs), .readings, "renewed while the link is up")
         XCTAssertEqual(HomeWidgets.due(down, down, sinceMs: HomeWidgets.heartbeatMs * 10), .none, "nothing to renew with the link down")
+        // A chip (Low current) and a kept value turning heard are state.
+        var tagged = charging
+        tagged.charging?.timeTag = "Low current"
+        XCTAssertEqual(HomeWidgets.due(charging, tagged, sinceMs: 1), .state)
+        var kept = base
+        kept.battery.live = false
+        XCTAssertEqual(HomeWidgets.due(kept, base, sinceMs: 1), .state)
     }
+
+    /// While the link is up, "last seen" is the current minute: not a write each minute (#898 r1 F10). Down, it is fixed
+    /// and does count.
+    func testTheLiveMinuteIsNotAWrite() throws {
+        let base = try XCTUnwrap(sample())
+        XCTAssertNotNil(base.freshUntil)
+        var minuteOn = base
+        minuteOn.seen = [.init(from: base.written.addingTimeInterval(60), rungs: ["Last seen 21:42", "21:42"])]
+        XCTAssertEqual(HomeWidgets.due(base, minuteOn, sinceMs: 60_000), .none)
+        var down = base, downLater = base
+        down.freshUntil = nil; downLater.freshUntil = nil
+        downLater.seen = [.init(from: base.written, rungs: ["Last seen 04 DEC · 21:41", "04 DEC · 21:41"])]
+        XCTAssertEqual(HomeWidgets.due(down, downLater, sinceMs: 1), .state)
+    }
+
+    /// In the background iOS budgets reloads (#898 r1 F10): readings and the heartbeat wait backgroundGapMs, and stay
+    /// current backgroundFreshMs, longer than the gap, so an overnight charge stays current at about 25 reloads.
+    func testTheBackgroundPacesToTheReloadBudget() throws {
+        let base = try XCTUnwrap(sample())
+        var readings = base
+        readings.battery.amount = "68"
+        XCTAssertEqual(HomeWidgets.due(base, readings, sinceMs: HomeWidgets.readingsGapMs, inFront: false), .none)
+        XCTAssertEqual(HomeWidgets.due(base, base, sinceMs: HomeWidgets.heartbeatMs, inFront: false), .none)
+        XCTAssertEqual(HomeWidgets.due(base, readings, sinceMs: HomeWidgets.backgroundGapMs, inFront: false), .readings)
+        XCTAssertEqual(HomeWidgets.due(base, base, sinceMs: HomeWidgets.backgroundGapMs, inFront: false), .readings)
+        var locked = base
+        locked.lock = base.lock.state == .locked ? .init(state: .unlocked, words: L.unlocked) : .init(state: .locked, words: L.locked)
+        XCTAssertEqual(HomeWidgets.due(base, locked, sinceMs: 1, inFront: false), .state, "state still goes at once")
+        XCTAssertGreaterThan(HomeWidgets.backgroundFreshMs, HomeWidgets.backgroundGapMs, "current until the next renewal")
+        let overnight: Int64 = 8 * 3_600_000
+        XCTAssertLessThanOrEqual(overnight / HomeWidgets.backgroundGapMs, 25)
+        // The writer takes the background's freshness when Volt isn't in front.
+        let widgets = try connected()
+        widgets.reload = {}
+        widgets.inFront = { false }
+        widgets.refresh()
+        let s = try XCTUnwrap(VoltWidgetStore.read(folder))
+        let fresh = try XCTUnwrap(s.freshUntil)
+        XCTAssertEqual(fresh.timeIntervalSince(s.written), Double(HomeWidgets.backgroundFreshMs) / 1000, accuracy: 0.01)
+    }
+
+    // MARK: what each value says
+
+    /// Home's chosen time reading (#898 r1 F13), and kept values drawn as kept (F12).
+    func testTheChargingTimeIsHomesChoiceAndKeptValuesAreDrawnAsKept() throws {
+        let display = ChargingDisplay.layoutStandIn()
+        XCTAssertTrue(display.two)
+        let limit = HomeWidgets.chargingPart(display, preferred: ChargeTimeReadings.LIMIT, spoken: "")
+        let full = HomeWidgets.chargingPart(display, preferred: ChargeTimeReadings.FULL, spoken: "")
+        XCTAssertEqual(limit.timeLabel, display.readings[display.shownIndex(preferred: ChargeTimeReadings.LIMIT)].labels)
+        XCTAssertEqual(full.timeLabel, display.readings[display.shownIndex(preferred: ChargeTimeReadings.FULL)].labels)
+        XCTAssertNotEqual(limit.timeLabel, full.timeLabel)
+        XCTAssertNil(full.timeTag, "no chip without Low current")
+        // A kept level or lock reads as last known even while the snapshot is current.
+        var s = try XCTUnwrap(sample())
+        // The lock bar's live flag goes with the lock.
+        let bar = DashboardState(try XCTUnwrap(model.connection)).lockBar
+        XCTAssertEqual(HomeWidgets.lockPart(bar).live, bar.live)
+        XCTAssertEqual(s.lock.live, bar.live)
+        XCTAssertEqual(s.battery.live, DashboardState(try XCTUnwrap(model.connection)).r.batteryLive)
+        let now = s.written
+        XCTAssertTrue(VoltWidgetMoment(date: now, snapshot: s).batteryFresh)
+        s.battery.live = false
+        s.lock.live = false
+        let moment = VoltWidgetMoment(date: now, snapshot: s)
+        XCTAssertTrue(moment.fresh)
+        XCTAssertFalse(moment.batteryFresh)
+        XCTAssertFalse(moment.lockFresh)
+        // An older snapshot without the flags reads as current.
+        s.battery.live = nil
+        s.lock.live = nil
+        XCTAssertTrue(VoltWidgetMoment(date: now, snapshot: s).batteryFresh)
+    }
+
 
     // MARK: the timeline
 
@@ -234,6 +368,15 @@ final class HomeWidgetsTests: XCTestCase {
         let router = Router()
         router.path = [.settings, .units]
         VoltLinks.follow(request.place, router: router)
+        XCTAssertEqual(router.path, [])
+        // Over riding mode, it closes the full-screen cover too (#898 r1 F15).
+        let riding = RidingHost()
+        riding.phone = RidingPhone()
+        riding.makeControls = { nil }
+        XCTAssertNotNil(riding.open(model))
+        router.path = [.settings]
+        VoltLinks.follow(request.place, router: router, riding: riding)
+        XCTAssertNil(riding.model)
         XCTAssertEqual(router.path, [])
         settle(2_000)
         XCTAssertEqual(c.controls.lock.state, lockBefore.state)

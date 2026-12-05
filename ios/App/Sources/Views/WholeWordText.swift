@@ -12,6 +12,9 @@ import SwiftUI
 struct WholeWordText: View {
     let text: String
     var alignment: TextAlignment = .leading
+    /// The one part of text the one-line cut may shorten (My scooters' line: the scooter's name, never its
+    /// "· connected"); nil or not found: the cut falls at the text's end.
+    var cuts: String? = nil
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
@@ -20,10 +23,31 @@ struct WholeWordText: View {
             ForEach(WholeWordText.smaller(than: size), id: \.self) { step in
                 WholeWordWrap(text: text, alignment: alignment).dynamicTypeSize(step)
             }
-            // A single word wider than the row even so (a 48-letter scooter name): one line, cut at its end, rather
-            // than drawn past the row's edge.
-            Text(text).lineLimit(1).dynamicTypeSize(WholeWordText.smaller(than: size).last ?? size)
+            // A single word wider than the row even so (a 48-letter scooter name): one line, cut rather than drawn past
+            // the row's edge; only in `cuts` where it's given, so the words around it stay whole.
+            oneLine.dynamicTypeSize(WholeWordText.smaller(than: size).last ?? size)
         }
+    }
+
+    @ViewBuilder private var oneLine: some View {
+        if let parts = WholeWordText.split(text, around: cuts) {
+            HStack(spacing: 0) {
+                if !parts.before.isEmpty { Text(parts.before).lineLimit(1).fixedSize() }
+                Text(parts.cut).lineLimit(1).truncationMode(.tail)
+                if !parts.after.isEmpty { Text(parts.after).lineLimit(1).fixedSize() }
+            }
+            // Read as the one line it is.
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(text)
+        } else {
+            Text(text).lineLimit(1)
+        }
+    }
+
+    /// text around the first occurrence of cut; nil when cut is nil, empty or not in text.
+    static func split(_ text: String, around cut: String?) -> (before: String, cut: String, after: String)? {
+        guard let cut, !cut.isEmpty, let range = text.range(of: cut) else { return nil }
+        return (String(text[..<range.lowerBound]), cut, String(text[range.upperBound...]))
     }
 
     /// The accessibility sizes under this one, largest first, ending at the largest standard size.
@@ -47,13 +71,23 @@ struct WholeWordWrap: View {
 
     var body: some View {
         WordWrapLayout {
-            ZStack {
-                ForEach(Array(WholeWordText.words(text).enumerated()), id: \.offset) { _, word in
-                    Text(word).lineLimit(1).fixedSize()
-                }
-            }
-            .hidden()
+            WidestWord(text: text)
             Text(text).multilineTextAlignment(alignment).fixedSize(horizontal: false, vertical: true)
         }
+    }
+}
+
+/// Every word of `text` laid over one another, unseen: exactly as wide as its widest word in the font it's drawn in
+/// (WholeWordWrap's measure, which WordWrapText and the widgets' values share; a letter count misjudges it).
+struct WidestWord: View {
+    let text: String
+
+    var body: some View {
+        ZStack {
+            ForEach(Array(WholeWordText.words(text).enumerated()), id: \.offset) { _, word in
+                Text(word).lineLimit(1).fixedSize()
+            }
+        }
+        .hidden()
     }
 }

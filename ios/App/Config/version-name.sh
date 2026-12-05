@@ -23,20 +23,29 @@ INPUTS="ios/App/Sources ios/App/Live ios/App/Config ios/App/project.yml ios/Pack
 res/font/saira_regular.ttf res/font/saira_medium.ttf res/font/saira_semibold.ttf res/font/saira_bold.ttf res/drawable-nodpi
 licenses/Saira-OFL.txt"
 
-# Prints "blob<TAB>path" for each input file as it is in the working tree, sorted. Left out: .DS_Store (never built) and
-# Config/Local.xcconfig, the developer's own signing settings (ignored, never committed; as Android's signing key lives
-# outside the tree).
+# Prints "blob<TAB>path" for each input file as it is in the working tree, sorted: every file git knows there plus every
+# other file, ignored ones included (ls-files --others without excludes), named as git names them, so a name macOS
+# stores decomposed reads as ls-tree gives it. A tracked file that's gone fails the hashing: a failed check. Left out:
+# .DS_Store (never built) and Config/Local.xcconfig, the developer's own signing settings (ignored, never committed; as
+# Android's signing key lives outside the tree).
 worktree_inputs() {
-    local p list
-    list="$(cd "$root" && for p in $INPUTS; do if [ -e "$p" ]; then find "$p" -type f ! -name .DS_Store ! -path ios/App/Config/Local.xcconfig || exit 1; fi; done)" \
-        || return 1
-    [ -n "$list" ] || return 0
-    paste <(printf '%s\n' "$list" | (cd "$root" && git hash-object --stdin-paths)) <(printf '%s\n' "$list") | LC_ALL=C sort
-}
-# The same for HEAD's copies.
-head_inputs() {
+    local list
     # shellcheck disable=SC2086
-    git -C "$root" ls-tree -r --format='%(objectname)%x09%(path)' HEAD -- $INPUTS | grep -v '/\.DS_Store$' | LC_ALL=C sort
+    list="$(git -C "$root" -c core.quotePath=false ls-files --cached --others -- $INPUTS)" || return 1
+    list="$(printf '%s\n' "$list" | grep -v -e '/\.DS_Store$' -e '^\.DS_Store$' -e '^ios/App/Config/Local\.xcconfig$' | LC_ALL=C sort -u)"
+    [ -n "$list" ] || return 0
+    local hashes
+    hashes="$(printf '%s\n' "$list" | (cd "$root" && git hash-object --stdin-paths 2>/dev/null))" || return 1
+    paste <(printf '%s\n' "$hashes") <(printf '%s\n' "$list") | LC_ALL=C sort
+}
+# The same for HEAD's copies, from ls-tree's plain "<mode> <type> <blob><TAB><path>" lines (any git: --format needs 2.36),
+# paths unquoted as ls-files gives them. A failed ls-tree fails here, never reads as an empty list.
+head_inputs() {
+    local listing
+    # shellcheck disable=SC2086
+    listing="$(git -C "$root" -c core.quotePath=false ls-tree -r HEAD -- $INPUTS)" || return 1
+    [ -n "$listing" ] || return 0
+    printf '%s\n' "$listing" | awk -F '\t' '{ split($1, f, " "); if ($2 !~ /(^|\/)\.DS_Store$/) print f[3] "\t" $2 }' | LC_ALL=C sort
 }
 # Prints nothing for a clean tree; fails when git can't answer.
 changes() {

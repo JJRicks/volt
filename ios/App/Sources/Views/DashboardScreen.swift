@@ -360,6 +360,10 @@ struct DashboardContent: View {
         a.recording = rides.recording
         a.saving = model.phone.isSaving
         a.recordingClock = rides.active.map { DashboardRecorderWords.clock($0.elapsedMs) }
+        a.recordingParts = rides.active.map {
+            RecorderCardLook.parts(distanceKm: $0.distanceKm, measuredWh: $0.measuredThroughputWh, units: UnitPreferences.units(model.settings))
+        } ?? []
+        a.viewRides = { open(HubPages.ride) }
         a.descriptor = model.homeDescriptor
         a.homeReadings = model.homeReadingKeys()
         a.widgetsChanged = { editor?.optionsChanged() }

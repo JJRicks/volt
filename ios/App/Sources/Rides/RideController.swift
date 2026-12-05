@@ -532,8 +532,31 @@ final class RideController: ObservableObject {
     }
     /// Automatic starts that could begin a ride, queued and not yet answered (main thread): Release refuses meanwhile, so
     /// no ride starts on a link a Release is about to end (AppModel.releaseRefusal).
-    var autoStartsUnderWay = 0
+    var autoStartsUnderWay = 0 {
+        didSet {
+            guard autoStartsUnderWay == 0, !afterAutoStarts.isEmpty else { return }
+            let waiting = afterAutoStarts
+            afterAutoStarts = []
+            waiting.forEach { $0() }
+        }
+    }
     var autoStartUnderWay: Bool { autoStartsUnderWay > 0 }
+    /// What waits for no automatic start to be under way (main thread).
+    private var afterAutoStarts: [() -> Void] = []
+
+    /// Runs `then` once no automatic start that could begin a ride is under way: now when none is, else when the last
+    /// one queued has been answered (after its ride's start, if it made one, has been published) (#907 r1 F02).
+    func whenNoAutoStartUnderWay(_ then: @escaping () -> Void) {
+        if autoStartsUnderWay == 0 { then() } else { afterAutoStarts.append(then) }
+    }
+
+    /// An automatic start that could begin a ride is under way and the latest reading shows the scooter moving
+    /// (AutoStartPolicy.moving): a ride is likely to start (#907 r1 F01).
+    var autoStartLikely: Bool {
+        guard autoStartUnderWay else { return false }
+        let f = facts()
+        return AutoStartPolicy.moving(connected: f.link.connected, speedRaw: f.speedRaw, sampleMs: f.speedMs, nowMs: clock.nowMs)
+    }
 
     /// A Release began or stopped waiting for the scooter's reply (AppModel+Release): an automatic start already queued sees it.
     func releaseWaitingChanged(_ waiting: Bool) {

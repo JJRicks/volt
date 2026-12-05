@@ -266,6 +266,8 @@ struct MoreRowIcon: View {
 struct SettingsLinkRow: View {
     let title: String
     var subtitle: String? = nil
+    /// The part of the subtitle a one-line cut may shorten (WholeWordText.cuts).
+    var subtitleCuts: String? = nil
     var value: String? = nil
     var valueColor: Color = VoltPalette.muted
     var style: SettingsRowStyle = .setting
@@ -284,7 +286,7 @@ struct SettingsLinkRow: View {
                         .font(VoltType.body.font)
                         .foregroundStyle(VoltPalette.text)
                     if let subtitle {
-                        WholeWordText(text: subtitle)
+                        WholeWordText(text: subtitle, cuts: subtitleCuts)
                             .font(VoltType.caption.font)
                             .foregroundStyle(VoltPalette.muted)
                     }

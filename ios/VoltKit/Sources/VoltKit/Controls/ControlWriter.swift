@@ -58,8 +58,9 @@ public enum ControlWriter {
     static func admit(_ feature: String, _ value: Int, origin: MutationGate.Origin = .user, descriptor d: DeviceDescriptor?,
                       status s: StatusFields, runtime rt: CapabilityResolver.Runtime) -> Outcome {
         guard ControlWriter.plainOrigins.contains(origin) else { return .refused(.modelExcluded, ControlsText.reasonModelExcluded) }
-        // A try never writes top speed, the drive-mode limit or overspeed control from the iPhone (neverTriedOnPhone).
-        if ControlWriter.tryOrigins.contains(origin) && CapabilityResolver.neverTriedOnPhone.contains(feature) {
+        // A try never writes top speed from the iPhone, nor the drive-mode limit or overspeed control outside the UT5 MAX
+        // branch (CapabilityResolver.refusedOnPhone).
+        if ControlWriter.tryOrigins.contains(origin) && CapabilityResolver.refusedOnPhone(feature, d) {
             return .refused(.modelExcluded, ControlsText.reasonModelExcluded)
         }
         guard ScooterCommands.known(feature) else { return .refused(.modelExcluded, ControlsText.reasonModelExcluded) }

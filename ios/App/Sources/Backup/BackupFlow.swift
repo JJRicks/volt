@@ -56,6 +56,8 @@ final class BackupFlow: ObservableObject {
     @Published private(set) var ownerOnly = false
     /// nil when the file isn't complete (no switch).
     @Published private(set) var replaceAll: Bool?
+    /// A restore was applied: the app's data is the backup's now (the session's restart clears what came before it).
+    private(set) var restored = false
     @Published private(set) var destinations: [Destination] = []
     @Published private(set) var onlySkip = false
     /// The review (Plan.messages), rendered in the shown language when drawn.
@@ -520,7 +522,7 @@ final class BackupFlow: ObservableObject {
         submit { [self] in
             do {
                 try AppBackup.apply(storage, plan)
-                show { self.staged = nil; self.done(L.backupRestored) }
+                show { self.staged = nil; self.restored = true; self.done(L.backupRestored) }
             } catch {
                 let e = error as? BackupError
                 if e?.code == .changed { show { self.reviewAgain?() }; return }

@@ -382,6 +382,10 @@ struct WidgetActions {
     /// A ride records (the recorder's card and its tint) and its clock ("4:05"), if one is known.
     var recording = false
     var recordingClock: String? = nil
+    /// The recording's distance and measured energy, as the recorder card's detail shows them (refreshRecorder).
+    var recordingParts: [String] = []
+    /// The recorder card's arrow: the Ride page ("View rides").
+    var viewRides: () -> Void = {}
     /// The last ride's phone files are still being written: the recorder can't start a ride (phoneSaving).
     var saving = false
     /// The scooter Home shows (its photo).

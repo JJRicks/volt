@@ -82,6 +82,35 @@ class BuildTest(unittest.TestCase):
             gen_ios_catalog.build(self.res, self.lang, self.ios)
 
 
+class WidgetTableTest(unittest.TestCase):
+    CATALOG = {"strings": dict((k, {"comment": "c", "localizations": {"en": {"stringUnit": {"value": k}},
+                                                                          "de": {"stringUnit": {"value": k + " de"}}}})
+                               for k in gen_ios_catalog.WIDGET_KEYS)}
+
+    def test_carries_only_the_switched_on_languages(self):
+        table = gen_ios_catalog.widget_table(self.CATALOG, ["en"])
+        self.assertEqual(list(table["strings"]), gen_ios_catalog.WIDGET_KEYS)
+        for entry in table["strings"].values():
+            self.assertEqual(list(entry["localizations"]), ["en"])
+        both = gen_ios_catalog.widget_table(self.CATALOG, ["en", "de"])
+        self.assertEqual(sorted(both["strings"]["ios_widget_lock_description"]["localizations"]), ["de", "en"])
+
+    def test_refuses_a_switched_on_language_missing_a_widget_key(self):
+        catalog = json.loads(json.dumps(self.CATALOG))
+        del catalog["strings"]["ios_widget_lock_description"]["localizations"]["de"]
+        with self.assertRaises(gen_ios_catalog.Problem) as caught:
+            gen_ios_catalog.widget_table(catalog, ["en", "de"])
+        self.assertIn("ios_widget_lock_description", str(caught.exception))
+
+    def test_reads_the_apps_switched_on_languages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "TextCatalog.swift")
+            with open(path, "w") as f:
+                f.write('    public static let enabledLanguages: [String] = ["en", "es"]\n')
+            self.assertEqual(gen_ios_catalog.enabled_languages(path), ["en", "es"])
+        self.assertIn("en", gen_ios_catalog.enabled_languages())
+
+
 class EnglishCheckTest(unittest.TestCase):
     def flagged(self, source):
         with tempfile.NamedTemporaryFile("w", suffix=".swift", delete=False) as f:

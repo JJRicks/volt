@@ -128,10 +128,23 @@ final class WidgetsHomeTests: XCTestCase {
         XCTAssertEqual(ShortcutsWidget.columns(count: 0, width: 300, textScale: 1), 1)
     }
 
-    func testWordWrapKnowsTheLongestWord() {
-        XCTAssertEqual(WordWrapText.longestWord("Usable ride energy"), "Usable", "the first of the longest")
-        XCTAssertEqual(WordWrapText.longestWord("Shortcuts"), "Shortcuts")
-        XCTAssertEqual(WordWrapText.longestWord(""), "")
+    /// #907 r1 F03 / #900 r2 F01: the widest word is measured in the font, not counted in letters. "iiiiiiiiii" has the
+    /// most letters but "WWWW" is wider: the text is never narrower than "WWWW", so no line break falls inside it.
+    func testWordWrapMeasuresTheWidestWordNotTheLongest() {
+        let font = UIFont.systemFont(ofSize: 17)
+        func narrowest(_ view: some View) -> CGFloat {
+            UIHostingController(rootView: view.font(.system(size: 17))).sizeThatFits(in: CGSize(width: 1, height: 10_000)).width
+        }
+        let wide = ("WWWW" as NSString).size(withAttributes: [.font: font]).width
+        let many = ("iiiiiiiiii" as NSString).size(withAttributes: [.font: font]).width
+        XCTAssertGreaterThan(wide, many, "the premise: fewer letters, wider")
+        XCTAssertGreaterThanOrEqual(narrowest(WordWrapText(text: "iiiiiiiiii WWWW")), wide - 0.5)
+        XCTAssertGreaterThanOrEqual(narrowest(WordWrapText(text: "iiiiiiiiii WWWW", lines: 2)), wide - 0.5)
+        XCTAssertGreaterThanOrEqual(narrowest(WholeWordWrap(text: "iiiiiiiiii WWWW")), wide - 0.5)
+        // The tooltip's ladder measures each word too.
+        let measure = { (s: String, scale: CGFloat) in (s as NSString).size(withAttributes: [.font: font]).width * scale }
+        XCTAssertEqual(WidgetTooltip.rung("iiiiiiiiii WWWW", short: nil, room: wide - 1, width: measure).scale, 0.8,
+                       "WWWW doesn't fit at full size, though the longest word by letters would")
     }
 
     /// #745 review F16: a row picked in the dock's All sheet closes it and opens the page on Home's stack.
