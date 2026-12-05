@@ -248,37 +248,64 @@ final class ScooterConnectionTests: XCTestCase {
         XCTAssertNil(storesAtTheTie?.1, "and the older scooter's address went with its identifier")
     }
 
-    /// Forget cleared this phone's stores; a backup restored the profile (its address, never an identifier) and the
-    /// made key's "peripheral I" tie. The scooter under a new identifier J advertising that address is the tied one (the
-    /// owner check goes out); I advertising another address is not.
-    func testARestoredProfilesAddressFollowsAnIdentifierTieAfterForget() {
-        let restored = SavedScooter(hardwareAddress: address.text, advertisedPid: "25382")
+    /// The made key's "peripheral I" tie on a profile restored from a backup (its address, no identifier). `kept`: what
+    /// this phone kept beside the tie (KeyTie's stores). Returns the connection's end and whether anything was sent.
+    private func restoredTie(address: String?, kept: (UUID, String?)?, candidate: ScooterCandidate,
+                             tiedI: UUID) -> (ScooterConnection.Phase, Bool, String?) {
+        let restored = SavedScooter(hardwareAddress: address, advertisedPid: "25382")
         let records = NewOwnerKey.PrefRecords(Prefs(MemoryPrefStorage())), key = NewOwnerKey.key(restored.id.uuidString)
-        let tiedI = UUID()
         XCTAssertTrue(try records.write(key, NewOwnerKey.peripheralAddress(tiedI.uuidString)))
         let suite = "ConnectionTests-restored-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-        let (c, transport, clock) = connection(saved: restored, candidate: ScooterCandidate(peripheralID: peripheral, hardwareAddress: address))
+        if let kept { KeyTie.setTiedPeripheral(defaults: defaults, restored.id.uuidString, kept.0, address: kept.1) }
+        let (c, transport, clock) = connection(saved: restored, candidate: candidate)
         c.madeKeys = records
         c.tieDefaults = defaults
         transport.dropOwnerCheck = true
         c.start()
         clock.advance(3_000)
-        XCTAssertNotEqual(c.phase, .stopped(TextCatalog.string("ble_failed_new_key_elsewhere")))
-        XCTAssertGreaterThan(transport.mute?.writes ?? 0, 0, "J advertising the profile's address: the owner check went out")
-        c.close()
-        let (c2, t2, clock2) = connection(saved: restored, candidate: ScooterCandidate(peripheralID: tiedI,
-                                                                                       hardwareAddress: HardwareAddress(text: "02:00:00:00:00:32")))
-        c2.madeKeys = records
-        c2.tieDefaults = UserDefaults(suiteName: suite + "-2")!
-        defer { UserDefaults().removePersistentDomain(forName: suite + "-2") }
-        c2.start()
-        clock2.advance(3_000)
-        // I advertising another address: refused before anything is sent (the saved profile's own address rule speaks
-        // first here; KeyTieTests covers the tie's own refusal).
-        guard case .stopped = c2.phase else { return XCTFail("I advertising another address goes nowhere: \(c2.phase)") }
-        XCTAssertTrue(t2.written.isEmpty)
+        return (c.phase, (transport.mute?.writes ?? 0) > 0 || !transport.written.isEmpty, records.get(key))
+    }
+
+    /// #881 r1, #909 r1: Forget keeps what was kept beside a tie a record still holds (AppModel.forgetKeyTie), so after a
+    /// restore the scooter under a new identifier J advertising the kept address is the tied one. The restored profile's
+    /// own address never stands in: with nothing kept, J advertising it is refused and nothing is sent.
+    func testAKeptTieFollowsTheScooterAfterForgetAndRestore() {
+        let tiedI = UUID()
+        let j = ScooterCandidate(peripheralID: peripheral, hardwareAddress: address)
+        let followed = restoredTie(address: address.text, kept: (tiedI, address.text), candidate: j, tiedI: tiedI)
+        XCTAssertNotEqual(followed.0, .stopped(TextCatalog.string("ble_failed_new_key_elsewhere")))
+        XCTAssertTrue(followed.1, "the kept address: the owner check went out")
+        let lent = restoredTie(address: address.text, kept: nil, candidate: j, tiedI: tiedI)
+        XCTAssertEqual(lent.0, .stopped(TextCatalog.string("ble_failed_new_key_elsewhere")), "the profile's address alone lends nothing")
+        XCTAssertFalse(lent.1)
+        XCTAssertEqual(lent.2, NewOwnerKey.peripheralAddress(tiedI.uuidString), "the tie stays")
+    }
+
+    /// #909 r1, Opus's trace: Y refused the made key; it was then tied to X, heard with no address, whose reply was lost
+    /// (X kept, no address). A Y-era backup restored the profile with Y's address (the identifier dropped). Y in range is
+    /// refused before anything is sent, and the tie to X stays.
+    func testARestoredOlderAddressNeverReceivesTheKeyTiedToX() {
+        let x = UUID()
+        let yAddress = HardwareAddress(text: "02:00:00:00:00:51")!
+        let result = restoredTie(address: yAddress.text, kept: (x, nil), candidate: ScooterCandidate(peripheralID: UUID(), hardwareAddress: yAddress),
+                                 tiedI: x)
+        XCTAssertEqual(result.0, .stopped(TextCatalog.string("ble_failed_new_key_elsewhere")))
+        XCTAssertFalse(result.1, "nothing offered to Y")
+        XCTAssertEqual(result.2, NewOwnerKey.peripheralAddress(x.uuidString), "still tied to X")
+    }
+
+    /// #909 r1, Terra's trace: B under I may hold the key (its reply lost; I kept, no address). An older backup of the
+    /// profile restored A's address. A in range (refusing, or unowned) gets nothing: no offer, no untying of I.
+    func testAnOlderBackupsAddressNeverReceivesTheKeyTiedToI() {
+        let tiedI = UUID()
+        let aAddress = HardwareAddress(text: "02:00:00:00:00:52")!
+        let result = restoredTie(address: aAddress.text, kept: (tiedI, nil), candidate: ScooterCandidate(peripheralID: UUID(), hardwareAddress: aAddress),
+                                 tiedI: tiedI)
+        XCTAssertEqual(result.0, .stopped(TextCatalog.string("ble_failed_new_key_elsewhere")))
+        XCTAssertFalse(result.1, "nothing offered to A")
+        XCTAssertEqual(result.2, NewOwnerKey.peripheralAddress(tiedI.uuidString), "I stays tied: A can't untie it")
     }
 
     func testARefusedMadeKeyIsUntied() {
@@ -605,6 +632,13 @@ final class AppModelTests: XCTestCase {
         XCTAssertNil(KeyTie.tiedAddress(defaults: settings, s.id.uuidString))
         XCTAssertNotNil(KeyTie.tiedPeripheral(defaults: settings, other.id.uuidString))
         XCTAssertEqual(KeyTie.tiedAddress(defaults: settings, other.id.uuidString), "02:00:00:00:00:12")
+        // #909 r1: a made key's record still tying it (records outlive Forget; a restore brings the profile back to the
+        // tie): what was kept beside the tie stays with it.
+        let tiedI = UUID()
+        XCTAssertTrue(try NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(settings)))
+            .write(NewOwnerKey.key(other.id.uuidString), NewOwnerKey.peripheralAddress(tiedI.uuidString)))
+        XCTAssertTrue(model.forget(other.id))
+        XCTAssertEqual(KeyTie.tiedAddress(defaults: settings, other.id.uuidString), "02:00:00:00:00:12", "kept with the tie")
     }
 
     /// Re-adding a saved scooter: the new key waits until the owner check, and a refused one leaves the old key.

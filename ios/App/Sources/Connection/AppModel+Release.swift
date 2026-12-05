@@ -85,13 +85,25 @@ extension AppModel {
         c.mayReconnect = { [weak self] in !(self?.releaseHolds.held(id.uuidString) ?? false) && earlier() }
     }
 
+    /// Forget and a confirmed release: what this phone kept beside the scooter's key tie (KeyTie's identifier and
+    /// address) goes, unless a made or account key record still holds a tie for it. Those records outlive Forget, and a
+    /// backup restored later brings the profile back to that tie (BackupPlanner keeps this phone's), so its evidence
+    /// stays with it: the scooter under a new identifier advertising the kept address is still the tied one, while the
+    /// restored profile's own address never stands in (#881 r1, #909 r1).
+    func forgetKeyTie(_ id: UUID) {
+        let key = NewOwnerKey.key(id.uuidString)
+        let records: [NewOwnerKey.Records] = [NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(settings))), AccountKeyOffers.Records(settings)]
+        if records.contains(where: { !NewOwnerKey.tie($0.get(key)).isEmpty }) { return }
+        KeyTie.forget(defaults: settings, id.uuidString)
+    }
+
     /// A confirmed release: the scooter forgot its owner key, so Volt forgets the scooter (ScooterService.forgetProfile).
     /// The key's backup was saved before the release was sent (releaseKeySafe).
     private func forgetReleased(_ id: UUID) {
         if connection?.scooterID == id { dropConnection() }
         try? keys.remove(for: id)
         LastKnownStore(defaults: settings).remove(id)
-        KeyTie.forget(defaults: settings, id.uuidString) // the identifier and address kept beside its key's tie (#869 r1)
+        forgetKeyTie(id) // the identifier and address kept beside its key's tie (#869 r1), unless a record still ties it
         maintenance.forget(id)
         odometerCarry.forget(id.uuidString, serial: store.scooter(id)?.serial)
         store.remove(id)

@@ -171,20 +171,27 @@ final class KeyTieTests: XCTestCase {
         XCTAssertNil(defaults.object(forKey: KeyTie.ADDRESSES))
     }
 
-    /// #881 r1: after Forget (nothing kept beside the tie) a profile restored from a backup carries its address but no
-    /// identifier: that address is the tied scooter's, so it follows the "peripheral I" tie to a new identifier, and I
-    /// advertising another address is refused. A profile rewritten with a new sighting's identifier still lends nothing.
-    func testARestoredProfilesAddressIsKnownForAnIdentifierTie() {
-        let restoredJ = KeyTie.Seen(advertised: mac, peripheral: otherID, savedPeripheral: nil, savedAddress: mac)
-        XCTAssertTrue(KeyTie.matches(byID, restoredJ, tiedPeripheral: nil, tiedAddress: nil))
-        XCTAssertFalse(KeyTie.matches(byID, KeyTie.Seen(advertised: otherMac, peripheral: otherID, savedPeripheral: nil, savedAddress: mac),
+    /// #909 r1: a profile with no identifier lends its address to nothing. A restore drops the identifier whenever the
+    /// backup's address differs from this phone's and keeps this phone's tie, so that address may be another scooter's.
+    /// What follows a tie is the address kept beside it.
+    func testAProfileWithNoIdentifierLendsNothing() {
+        let x = UUID(), y = UUID(), k = UUID()
+        let yMac = "02:00:00:00:00:41", aMac = "02:00:00:00:00:42"
+        // Opus's trace: Y refused, then a "peripheral X" tie heard no address (X kept, no address); a Y-era backup
+        // restored the profile with Y's address. Y in range is not the tied scooter.
+        let tieX = NewOwnerKey.peripheralAddress(x.uuidString)
+        XCTAssertTrue(KeyTie.elsewhere(record: tieX, KeyTie.Seen(advertised: yMac, peripheral: y, savedPeripheral: nil, savedAddress: yMac),
+                                       tiedPeripheral: x.uuidString, tiedAddress: nil))
+        // Terra's trace: B under I may hold the key (I kept, no address); an older backup restored A's address. A in range
+        // is not the tied scooter.
+        XCTAssertTrue(KeyTie.elsewhere(record: byID, KeyTie.Seen(advertised: aMac, peripheral: k, savedPeripheral: nil, savedAddress: aMac),
+                                       tiedPeripheral: id.uuidString, tiedAddress: nil))
+        // Nothing kept at all: still nothing lent (main's rule).
+        XCTAssertFalse(KeyTie.matches(byID, KeyTie.Seen(advertised: aMac, peripheral: k, savedPeripheral: nil, savedAddress: aMac),
                                       tiedPeripheral: nil))
-        XCTAssertFalse(KeyTie.matches(byID, KeyTie.Seen(advertised: otherMac, peripheral: id, savedPeripheral: nil, savedAddress: mac),
-                                      tiedPeripheral: nil), "I advertising another address")
-        XCTAssertFalse(KeyTie.matches(byID, KeyTie.Seen(advertised: otherMac, peripheral: otherID, savedPeripheral: otherID,
-                                                        savedAddress: otherMac), tiedPeripheral: nil), "a rewritten profile lends nothing")
-        XCTAssertFalse(KeyTie.matches(byID, KeyTie.Seen(advertised: nil, peripheral: otherID, savedPeripheral: nil, savedAddress: mac),
-                                      tiedPeripheral: nil), "no address advertised: a new identifier proves nothing")
+        // The address kept beside the tie follows it to a new identifier, whatever the restored profile says.
+        XCTAssertTrue(KeyTie.matches(byID, KeyTie.Seen(advertised: mac, peripheral: k, savedPeripheral: nil, savedAddress: aMac),
+                                     tiedPeripheral: id.uuidString, tiedAddress: mac))
     }
 
     func testTheAddressKeptBesideTheIdentifier() {

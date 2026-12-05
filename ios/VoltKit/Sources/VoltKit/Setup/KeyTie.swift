@@ -77,15 +77,15 @@ public enum KeyTie {
     }
 
     /// The address known for the tied scooter: kept beside the tie on this phone (written only for the tied scooter),
-    /// else the saved profile's when the profile holds one of the tied scooter's identifiers, or holds none at all (a
-    /// profile restored from a backup, which carries its address but never an identifier, after Forget cleared this
-    /// phone's stores: #881 r1). A profile that Add or setup's reuse rewrote holds the new sighting's identifier, so a
-    /// stranger saved into it still never lends its own address. Nil when nothing knows one.
+    /// else the saved profile's when the profile holds one of the tied scooter's identifiers. Nil when neither knows one.
+    /// A profile with no identifier lends nothing: a restore drops the identifier whenever the backup's address differs
+    /// from this phone's, and keeps this phone's tie, so its address may be another scooter's (#909 r1). What follows a
+    /// tie across Forget is what was kept beside it (AppModel.forgetKeyTie).
     static func knownAddress(_ ids: [String], _ seen: Seen, tiedAddress: String?) -> String? {
         if let tiedAddress, !tiedAddress.isEmpty { return tiedAddress }
-        guard let savedAddress = seen.savedAddress else { return nil }
-        guard let savedPeripheral = seen.savedPeripheral else { return savedAddress }
-        return ids.contains(where: { JavaText.equalsIgnoreCase($0, savedPeripheral.uuidString) }) ? savedAddress : nil
+        if let savedPeripheral = seen.savedPeripheral, let savedAddress = seen.savedAddress,
+           ids.contains(where: { JavaText.equalsIgnoreCase($0, savedPeripheral.uuidString) }) { return savedAddress }
+        return nil
     }
 
     /// The identifier a "peripheral <id>" tie names, nil for an address tie.
