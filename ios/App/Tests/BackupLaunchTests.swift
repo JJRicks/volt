@@ -123,10 +123,10 @@ final class BackupLaunchTests: XCTestCase {
         XCTAssertEqual(runner.pending, [])
     }
 
-    /// #872 r1: a restore never overlaps a pass. Back up & restore's pause waits for a copy already being written, so the
-    /// pass's check after writing reads the rides as they were, never a restore's folder swap as a deleted ride; the
-    /// restore's work runs only after the pass has finished.
-    func testARestoreWaitsForACopyAlreadyBeingWritten() throws {
+    /// #872 r1: a restore never overlaps a pass, so the pass's check after writing never reads a restore's folder swap as a
+    /// deleted ride. A copy being written refuses the restore before any of its work (busy); a pass that slips in after
+    /// that check is waited for by the pause (pauseForBackup, waitForPass) before the restore's work runs.
+    func testARestoreNeverOverlapsACopy() throws {
         let storage = try XCTUnwrap(AppBackupHost.storage)
         let kept = VoltAppDelegate.model
         defer { if let kept { AppBackupHost.register(kept) } }
@@ -138,28 +138,46 @@ final class BackupLaunchTests: XCTestCase {
             var events: [String] { lock.lock(); defer { lock.unlock() }; return list }
         }
         let log = Log()
-        // The copy holds on the worker, its file written, until the test lets it check the ride again.
+        // Each copy holds on the worker, its file written, until the test lets it check the ride again.
         let writing = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
         runner.source = { _ in writing.signal(); release.wait(); log.add("checked again"); return nil }
+        final class Outcome: @unchecked Sendable { var error: Error? }
+
+        // A copy being written: the restore is refused with Android's words, and none of its work runs.
         runner.queue("00000000-0000-4000-8000-000000000000")
         runner.start()
         XCTAssertEqual(writing.wait(timeout: .now() + 30), .success)
-        final class Outcome: @unchecked Sendable { var error: Error? }
-        let outcome = Outcome()
-        let done = expectation(description: "the restore's work ran")
+        let refused = Outcome()
+        let first = expectation(description: "the restore was refused")
         BackupFlow.queue.async {
-            do { try storage.writers.whilePaused { log.add("restore") } } catch { outcome.error = error }
-            done.fulfill()
+            do { try storage.writers.whilePaused { log.add("restore") } } catch { refused.error = error }
+            first.fulfill()
         }
-        // The pause has been asked for and is waiting on the pass: the restore hasn't started.
-        spinUntil { runner.pausedForBackup }
-        XCTAssertTrue(runner.pausedForBackup)
-        XCTAssertEqual(log.events, [], "nothing of the restore while the copy is being written")
+        wait(for: [first], timeout: 30)
+        let error = try XCTUnwrap(refused.error)
+        XCTAssertTrue(String(describing: error).contains(TextCatalog.string("service_wait_auto_save")), String(describing: error))
+        XCTAssertEqual(log.events, [], "nothing of the restore")
         release.signal()
-        wait(for: [done], timeout: 30)
-        XCTAssertNil(outcome.error)
-        XCTAssertEqual(log.events, ["checked again", "restore"])
-        spinUntil { !runner.busy && !runner.pausedForBackup }
+        spinUntil { !runner.busy && runner.pending.isEmpty }
+        XCTAssertEqual(log.events, ["checked again"])
+
+        // A pass that started after the busy check: the pause waits for it, so the restore's work comes after its check.
+        runner.queue("00000000-0000-4000-8000-000000000001")
+        runner.start()
+        XCTAssertEqual(writing.wait(timeout: .now() + 30), .success)
+        runner.pauseForBackup()
+        let second = expectation(description: "the restore's work ran")
+        BackupFlow.queue.async {
+            runner.waitForPass()
+            log.add("restore")
+            second.fulfill()
+        }
+        XCTAssertEqual(log.events, ["checked again"], "the restore waits while the copy is held")
+        release.signal()
+        wait(for: [second], timeout: 30)
+        XCTAssertEqual(log.events, ["checked again", "checked again", "restore"])
+        runner.resumeAfterBackup()
+        spinUntil { !runner.busy }
         XCTAssertEqual(runner.pending, [])
     }
 
