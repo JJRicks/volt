@@ -19,6 +19,7 @@ ios/App/Sources/Views/Data/DataPage.swift	3	Data's stored section ids (stats_sec
 ios/App/Sources/Views/Home/CleanHomeQuick.swift	3	Quick access ids ("section:Line lights"): Android's stored ids, never shown
 ios/App/Sources/Views/Service/CompatibilityViews.swift	1	"Volt compatibility report": the share sheet's subject, hard-coded English on Android too (CompatibilityPanel.share), the report goes to the developer
 ios/VoltKit/Sources/VoltKit/App/DashboardReadings.swift	1	Telemetry group id compared, not shown
+ios/VoltKit/Sources/VoltKit/App/ExperimentalPage.swift	2	to move into the catalog
 ios/VoltKit/Sources/VoltKit/App/HardwareAddress.swift	1	debug description
 ios/VoltKit/Sources/VoltKit/App/ModelNames.swift	46	model names: data, as ModelRegistry.KNOWN on Android
 ios/VoltKit/Sources/VoltKit/Backup/AppBackup.swift	1	assertion message (AppStartup.requireRecovered), not shown

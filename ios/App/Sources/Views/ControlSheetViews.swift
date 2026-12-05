@@ -176,6 +176,7 @@ struct SliderSheet: View {
     let key: String
     @ObservedObject var connection: ScooterConnection
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var state: SliderSheetState?
     @State private var asking: ControlAsk?
     @State private var check = false
@@ -253,11 +254,11 @@ struct SliderSheet: View {
         case .notConnected: return
         case .reloaded:
             // The scooter changed underneath: reloaded to its readback, with a brief check (ApplyCheck, 2.6 s).
-            withAnimation(.spring(duration: 0.26)) { check = true }
+            VoltMotion.animate(reduce: reduceMotion, .spring(duration: 0.26)) { check = true }
             UIAccessibility.post(notification: .announcement, argument: ControlsText.editUpdated)
             let reloads = s.reloads
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) {
-                if state?.reloads == reloads { withAnimation(.easeOut(duration: 0.2)) { check = false } }
+                if state?.reloads == reloads { VoltMotion.animate(reduce: reduceMotion, .easeOut(duration: 0.2)) { check = false } }
             }
         case .send(let value):
             ControlTaps.pick(connection, row, value, ask: { asking = $0 }, sent: tried)

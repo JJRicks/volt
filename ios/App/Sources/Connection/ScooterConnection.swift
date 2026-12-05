@@ -132,6 +132,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     @Published private(set) var controls = ControlPanel.Snapshot.empty
     /// The Security page's PIN and proximity rows (ScooterConnection+Security.swift), refreshed with the controls.
     @Published private(set) var security = SecurityState.empty
+    /// The last proximity bit read and whether the model maps proximity (SecurityState.proximityKept, proximityMapped).
+    var proximityKept: Int?
+    var proximityMapped = false
     /// The Security page's latest words (Android's toast after a PIN, pairing or proximity tap, or the session's notice).
     @Published var securityMessage: String?
     /// The Release this scooter in flight: its completion (ScooterConnection+Release.swift).
@@ -254,6 +257,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     private(set) var planningEstimate: ChargingEstimate.Result?
     /// The estimate every screen shows (held at plug-in), for Live charging's card (ScooterService.chargingEstimate).
     private(set) var shownEstimate: ChargingEstimate.Result?
+
+    /// Widgets Home's Charging card (refreshCharging): Charging power and the charge time, also while not charging.
+    var chargingCard: ChargingTiles { ChargingTiles.make(shownEstimate, noChargeLimit: noChargeLimit) }
     /// Hears every finished change of this connection's sessions (the charge schedule's driver).
     var onChangeFinished: ((Session, ChangeOutcome) -> Void)?
     /// The report diagnostics' feeds (AppModel+Diagnostics): a connection event (BleController.recordDiagnostic's
@@ -510,8 +516,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         if first { activity(ConnectionReport.mtuLine(mtu)) }
     }
     /// The link is up now (from didConnect until it ends): an attempt that begins over it (a window opened during the
-    /// retry delay) starts with the link already up (#809 r2). Find it nearby reads it as BleController.answeringAt.
-    private(set) var linkIsUp = false
+    /// retry delay) starts with the link already up (#809 r2). Find it nearby reads it as BleController.answeringAt, so
+    /// it is published: Home's card goes as the link comes up, not at the next redraw (#863 r1).
+    @Published private(set) var linkIsUp = false
     /// Each link's negotiated MTU, for the Couldn't connect report (kept with the scooter's journal, so a fresh
     /// connection from Try again doesn't lose it).
     var onLinkMtu: ((Int) -> Void)?
@@ -969,8 +976,11 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// The changes whose failure is said app-wide when they end, by feature, each in the session that sent it, with the
     /// value it asked for.
     private var announced: [String: Announced] = [:]
-    /// Says a failed change's words wherever Volt is (AppModel: held until they can be seen, then the rides' message).
-    var onChangeWords: ((String) -> Void)?
+    /// Says a failed change's words, with its feature, wherever Volt is (AppModel: held until they can be seen, then the
+    /// rides' message).
+    var onChangeWords: ((_ feature: String, _ words: String) -> Void)?
+    /// A change of a feature was sent (any origin): its earlier failure words still waiting are withdrawn (#852 r1).
+    var onChangeRequested: ((String) -> Void)?
 
     #if DEBUG
     /// Tests: called as a change goes to the session, where a test can finish it at once as a readmit cancel does.
@@ -987,7 +997,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     private func announceEnded(_ s: Session, _ outcome: ChangeOutcome) {
         guard let feature = Self.feature(outcome), let watched = announced[feature], watched.session === s else { return }
         announced[feature] = nil
-        if let words = Self.failureWords(outcome) { onChangeWords?(words) }
+        if let words = Self.failureWords(outcome) { onChangeWords?(feature, words) }
     }
 
     /// The feature an outcome is about (nil: the clock, a release).
@@ -1038,8 +1048,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         willSendChange?(feature)
         #endif
         let request = panel.change(feature, to: value, origin: origin)
-        // Not sent (refused, or already set): nothing to watch; its caller says the refusal.
-        if case .sent = request {} else { announced[feature] = nil }
+        // Not sent (refused, or already set): nothing to watch; its caller says the refusal. Sent: an earlier change's
+        // failure words still waiting to be seen are now old (#852 r1).
+        if case .sent = request { onChangeRequested?(feature) } else { announced[feature] = nil }
         logRefusal(request, feature, value, origin: origin)
         if origin == .user { switch request { case .sent, .alreadySet: onRiderChange?(feature); default: break } }
         publishControls()

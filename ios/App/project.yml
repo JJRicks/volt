@@ -50,11 +50,20 @@ targets:
         product: VoltBLE
       - target: VoltLive
         embed: true
+    # About's version line (Android's versionName): voltVersionName in the built Info.plist, set from this commit at
+    # every build (Config/version-name.sh). The script reads the git checkout, so it runs outside the script sandbox.
+    postBuildScripts:
+      - name: Version name
+        path: Config/version-name.sh
+        inputFiles:
+          - $(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)
+        basedOnDependencyAnalysis: false
     settings:
       base:
         INFOPLIST_FILE: Sources/Info.plist
         # The App Group the home-screen widgets read (Widgets/HomeWidgets.swift): group.$(VOLT_BUNDLE_ID).
         CODE_SIGN_ENTITLEMENTS: Sources/Volt.entitlements
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
         TARGETED_DEVICE_FAMILY: "1"
         SUPPORTS_MACCATALYST: NO
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO

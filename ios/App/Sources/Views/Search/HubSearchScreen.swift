@@ -106,6 +106,7 @@ struct HubSearchScreen: View {
         focused = false
         SearchLanding.shared.ask(page: place.route.page, anchor: place.anchor)
         if entry.target == .reading, let key = entry.anchor { SearchLanding.shared.askReading(key) }
+        if entry.target == .inspect, let key = entry.anchor { SearchLanding.shared.askInspect(key) }
         router.path.append(place.route)
     }
 }

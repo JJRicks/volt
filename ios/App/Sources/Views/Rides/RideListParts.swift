@@ -59,17 +59,24 @@ struct RouteThumbView: View {
 /// RidesScreen's record card on All rides (refresh, ALL mode): the red Start recording button with the record glyph
 /// (Simulating · Exit while simulating: it looks disabled, but a tap leaves the simulation), then Connect to record while
 /// the scooter isn't ready. The whole card goes while a ride records (the live card above takes its place). The iPhone
-/// has no "Saving phone sensors…" phase (its phone journal is saved as the ride stops), as the Ride page's tile.
+/// shows "Saving phone sensors…", disabled, while the last ride's phone files are still being written (#866 r1).
 struct AllRidesRecordCard: View {
     @ObservedObject var rides: RideController
     let model: AppModel
     let ready: Bool
     let simulating: Bool
+    /// The last ride's phone files are still being written (PhoneSensors.isSaving, read by the parent: #885 r1 F03).
+    let saving: Bool
     @ObservedObject var bluetooth: BluetoothHub
     @State private var showingBluetoothHint = false
+    #if DEBUG
+    /// Tests: whether each draw's Start recording is enabled (#885 r1 F03).
+    nonisolated(unsafe) static var drawn: ((Bool) -> Void)?
+    #endif
 
-    init(rides: RideController, model: AppModel, ready: Bool, simulating: Bool) {
-        self.rides = rides; self.model = model; self.ready = ready; self.simulating = simulating; bluetooth = model.bluetooth
+    init(rides: RideController, model: AppModel, ready: Bool, simulating: Bool, saving: Bool) {
+        self.rides = rides; self.model = model; self.ready = ready; self.simulating = simulating; self.saving = saving
+        bluetooth = model.bluetooth
     }
 
     /// What Connect to record does (#775 r1 F02), as Android's host.connect and the iPhone's connection details: with
@@ -93,17 +100,21 @@ struct AllRidesRecordCard: View {
     }
 
     var body: some View {
+        #if DEBUG
+        let _ = AllRidesRecordCard.drawn?(AllRidesRecordCard.enabled(simulating: simulating, storage: rides.storageReady, ready: ready,
+                                                                     saving: saving))
+        #endif
         if !rides.recording {
             VStack(spacing: 0) {
                 Button(action: { RidePageContent.recordTapped(model) }) {
                     HStack(spacing: 8) {
                         VoltLineIcon(key: "record", size: 17)
-                        Text(simulating ? L.rideSimulatingExit : L.ridesStartRecording)
+                        Text(simulating ? L.rideSimulatingExit : saving ? L.ridesSavingSensors : L.ridesStartRecording)
                     }
                 }
                 .buttonStyle(AllRidesRecordButtonStyle(simulating: simulating))
-                .disabled(!AllRidesRecordCard.enabled(simulating: simulating, storage: rides.storageReady, ready: ready))
-                .accessibilityLabel(simulating ? L.rideSimulatingExitSpoken : L.ridesStartRecording)
+                .disabled(!AllRidesRecordCard.enabled(simulating: simulating, storage: rides.storageReady, ready: ready, saving: saving))
+                .accessibilityLabel(simulating ? L.rideSimulatingExitSpoken : saving ? L.ridesSavingSensors : L.ridesStartRecording)
                 .accessibilityIdentifier("rides-start-recording")
                 .padding(.bottom, 4)
                 if !ready {
@@ -125,7 +136,10 @@ struct AllRidesRecordCard: View {
     }
 
     /// RidesScreen.refresh: recordButton.setEnabled(simulating || (rides != null && !saving && ready)).
-    static func enabled(simulating: Bool, storage: Bool, ready: Bool) -> Bool { simulating || (storage && ready) }
+    static func enabled(simulating: Bool, storage: Bool, ready: Bool, saving: Bool = false) -> Bool {
+        simulating || (storage && !saving && ready)
+    }
+
 }
 
 /// Ui.button for Start recording: the accent fill and white words; raised and muted while disabled, and while simulating

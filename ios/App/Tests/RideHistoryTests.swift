@@ -134,6 +134,21 @@ final class RideHistoryTests: XCTestCase {
         XCTAssertEqual(lines[0].title, "Distance")
     }
 
+    /// RidesScreen.showComparison's pair: View first and View second under the lines, each spoken as "View route of
+    /// <name>" (the default name for an unnamed ride), each opening its own ride's details.
+    func testTheComparisonOffersEachRidesRoute() throws {
+        let ids = try seed(2)
+        open()
+        let a = try XCTUnwrap(rides.rides.first { $0.id == ids[0] }), b = try XCTUnwrap(rides.rides.first { $0.id == ids[1] })
+        let buttons = ComparisonSheet.viewButtons(a, b)
+        XCTAssertEqual(buttons.map(\.id), [a.id, b.id])
+        XCTAssertEqual(buttons.map(\.label), [TextCatalog.string("rides_view_first"), TextCatalog.string("rides_view_second")])
+        XCTAssertEqual(buttons.map(\.label), ["View first", "View second"])
+        XCTAssertEqual(buttons[0].spoken, "View route of " + RideHistoryText.name(a))
+        XCTAssertEqual(buttons[1].spoken, TextCatalog.string("rides_view_route_of", RideHistoryText.name(b)))
+        XCTAssertEqual(buttons.map(\.identifier), ["ride-compare-view-first", "ride-compare-view-second"])
+    }
+
     /// The chart preview is read off the main thread, and a page that has gone never gets it.
     func testTheChartPreviewIsReadOffTheMainThreadAndDroppedWhenThePageGoes() throws {
         let ids = try seed(1)

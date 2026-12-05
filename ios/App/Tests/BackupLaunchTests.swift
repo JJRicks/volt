@@ -231,7 +231,7 @@ final class BackupLaunchTests: XCTestCase {
     }
 
     /// #862 round 1: closing Back up & restore builds a new model, but the connection activity (BleController's events
-    /// and results, which live as long as Android's process) carries over to it.
+    /// and results) carries over to it. An iPhone difference: Android's closeProcess ends both (IOS-ANDROID-DIFFERENCES).
     func testTheConnectionActivityOutlivesTheBackupPage() throws {
         let kept = VoltAppDelegate.model
         defer {

@@ -41,7 +41,8 @@ final class AppSession: ObservableObject {
     func restart() {
         model?.dropConnection()
         model?.history.close()
-        // The connection activity outlives the page: Android's process (its BleController events and results) does.
+        // The connection activity outlives the page, as the iPhone's process does (Android's closeProcess ends both;
+        // IOS-ANDROID-DIFFERENCES).
         let activity = model?.activity
         recover()
         model = AppBackupHost.recoveryError == nil ? make() : nil

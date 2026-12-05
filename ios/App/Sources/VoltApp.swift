@@ -162,6 +162,9 @@ struct RootView: View {
         .onChange(of: scenePhase, initial: true) { old, phase in
             cues.attach(model)
             cues.setFocused(phase == .active)
+            // Held notices wait while Volt is in the background (#852 r1); a brief inactive moment (Control Center) doesn't
+            // hold them.
+            HeldSecurityNotice.shared.inFront = phase != .background
             #if DEBUG
             if RenderSetup.current != nil { return }
             #endif
