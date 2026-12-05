@@ -40,8 +40,7 @@ struct WidgetsGrid: View {
 
     /// Volt's text size on top of the iPhone's (Android's ui.textScale × fontScale).
     static func textScale(_ typeSize: DynamicTypeSize) -> CGFloat {
-        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
-        return UIFontMetrics(forTextStyle: .body).scaledValue(for: 1, compatibleWith: traits) * VoltTextScale.factor(for: .body)
+        VoltPageColumn.systemScale(typeSize) * VoltTextScale.factor(for: .body)
     }
 
     /// The column count for a width (pt): Adaptive (0) or the stored choice within the width's maximum.

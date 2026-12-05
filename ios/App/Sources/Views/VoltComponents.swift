@@ -89,13 +89,17 @@ enum VoltPageColumn {
     }
 
     static func textScale(_ typeSize: DynamicTypeSize) -> Float {
+        TextScale.combined(voltTextSize: Float(VoltTextScale.factor), systemScale: Float(systemScale(typeSize)))
+    }
+
+    /// The iPhone's text size as a scale (Android's fontScale): the body font's size against its default (17 pt), so
+    /// 19/17 at xLarge and 21/17 at xxLarge. Not UIFontMetrics.scaledValue(for: 1), which rounds to the display's pixels
+    /// (1 at xLarge, 1.33 at xxLarge and xxxLarge on a 3x screen).
+    static func systemScale(_ typeSize: DynamicTypeSize) -> CGFloat {
         let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
-        // The body font's size against its default (17 pt): 19/17 at xLarge, 21/17 at xxLarge. Not scaledValue(for: 1),
-        // which rounds to the display's pixels (1 at xLarge, 1.33 at xxLarge).
         let body: CGFloat = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits).pointSize
         let base: CGFloat = UIFont.preferredFont(forTextStyle: .body, compatibleWith: UITraitCollection(preferredContentSizeCategory: .large)).pointSize
-        let system = Float(body / max(1, base))
-        return TextScale.combined(voltTextSize: Float(VoltTextScale.factor), systemScale: system)
+        return body / max(1, base)
     }
 }
 
