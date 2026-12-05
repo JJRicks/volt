@@ -496,6 +496,14 @@ struct InfoTilesWidget: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 
+    /// InfoTiles.addReading's caption: ScooterReadingLabels' short name, then its compact one (the full name is what
+    /// VoiceOver and the tooltip say, as Android's DashboardCaption keeps it for the description).
+    static func rungs(_ readings: WidgetReadings, _ key: String) -> [String] {
+        let normal = ScooterReadingLabels.label(key, fallback: readings.label(key))
+        let compact = ScooterReadingLabels.compact(key, fallback: normal)
+        return compact == normal ? [normal] : [normal, compact]
+    }
+
     private func tiles(_ columns: Int, tight: Bool) -> some View {
         let rows: [[String]] = stride(from: 0, to: keys.count, by: columns).map { Array(keys[$0..<min($0 + columns, keys.count)]) }
         return VStack(spacing: 8) {
@@ -509,7 +517,7 @@ struct InfoTilesWidget: View {
 
     private func cell(_ key: String, tight: Bool) -> some View {
         let value = readings.value(key)
-        return WidgetInfoCell(icon: WidgetReadings.glyph(key), rungs: readings.rungs(key), values: [value.text],
+        return WidgetInfoCell(icon: WidgetReadings.glyph(key), rungs: InfoTilesWidget.rungs(readings, key), values: [value.text],
                               ink: value.live || !value.has ? VoltPalette.text : VoltPalette.stale, tag: nil,
                               spoken: readings.label(key) + ", " + value.spoken, tight: tight)
     }
