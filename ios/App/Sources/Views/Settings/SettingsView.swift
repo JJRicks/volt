@@ -7,6 +7,7 @@
 // Bluetooth refused, the Allow Bluetooth card leads the page and the rows that need it (My scooters, the checklist's
 // import) are drawn as off, a tap asking for Bluetooth (MoreScreen.lead, needsService).
 
+import MessageUI
 import SwiftUI
 import VoltKit
 
@@ -496,11 +497,43 @@ struct TextSizeSheet: View {
 // MARK: Language
 
 /// LanguageSheet.show: System default first, then the languages the iPhone has finished (English only today), then the
-/// In progress section with the rest, greyed, not buttons, read as "Deutsch, in progress". A pick closes the sheet and
-/// the app is drawn again in the new language.
+/// In progress section with the rest, greyed, not buttons, read as "Deutsch, in progress"; then Android's note and its
+/// two buttons, Report a translation error and Request a language (English email drafts to Volt's report address, with
+/// nothing attached). A pick closes the sheet and the app is drawn again in the new language. The iPhone keeps its own
+/// language gate (AppLanguages.iosStatuses): only finished languages are offered.
 struct LanguageSheet: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage(PrefsRegistry.App.appLanguage.name) private var language = ""
+    @State private var mail: ReportDraft?
+    @State private var share: ReportDraft?
+
+    /// LanguageSheet.email: the translation error's draft (the language Volt shows, beta or not, System default or not), or
+    /// the language request's (the phone's first language).
+    static func draft(translation: Bool, choice: String, preferred: [String] = Locale.preferredLanguages,
+                      appVersion: String = AppVersionName.name, iosVersion: String = UIDevice.current.systemVersion,
+                      statuses: [String] = AppLanguages.iosStatuses()) -> ReportDraft {
+        if translation {
+            let shown = AppLanguages.shown(choice: choice, preferred: preferred)
+            let i = AppLanguages.indexOf(shown)
+            let beta = i >= 0 && i < statuses.count && statuses[i] == "beta"
+            return ReportDraft(subject: IssueReport.translationSubject(shown),
+                               body: IssueReport.translationBody(appVersion: appVersion, iosVersion: iosVersion, language: shown,
+                                                                 beta: beta, systemDefault: choice.isEmpty),
+                               file: nil)
+        }
+        return ReportDraft(subject: IssueReport.languageRequestSubject(),
+                           body: IssueReport.languageRequestBody(appVersion: appVersion, phoneLanguage: preferred.first), file: nil)
+    }
+
+    /// The email opens (Mail, or the share sheet where Mail isn't set up); the sheet closes once it's done with, as
+    /// Android's closes when the email app opens.
+    private func email(translation: Bool) {
+        let d = LanguageSheet.draft(translation: translation, choice: language.trimmingCharacters(in: .whitespaces))
+        switch ReportDraft.delivery(canSendMail: MFMailComposeViewController.canSendMail()) {
+        case .mail: mail = d
+        case .share: share = d
+        }
+    }
 
     /// The phone's first language in its own words, ignoring Volt's choice (for "System default (English)").
     static var systemName: String {
@@ -544,11 +577,32 @@ struct LanguageSheet: View {
                 }
                 .accessibilityIdentifier("language_in_progress")
             }
-            // Android's note under the list points at its Report a translation error and Request a language buttons
-            // (English email drafts); the iPhone has neither yet, so neither the note nor the buttons show.
+            // The note under the list (Ui.caption, 4 dp in, 12 above), then the two buttons (16 above the first, 6
+            // between). Android's line about its own per-app language setting (API 33) has no iPhone counterpart.
+            Text(TextCatalog.string("more_language_note"))
+                .font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 4).padding(.top, 12 - VoltMetrics.cardGap)
+                .accessibilityIdentifier("language_note")
+            VStack(spacing: 6) {
+                Button(TextCatalog.string("more_language_report_error")) { email(translation: true) }
+                    .buttonStyle(VoltSecondaryButtonStyle())
+                    .accessibilityIdentifier("language_report_error")
+                Button(TextCatalog.string("more_language_request")) { email(translation: false) }
+                    .buttonStyle(VoltSecondaryButtonStyle())
+                    .accessibilityIdentifier("language_request")
+            }
+            .padding(.top, 16 - VoltMetrics.cardGap)
         } actions: {
             ToolbarItem(placement: .confirmationAction) { Button(L.done) { dismiss() } }
         }
         .presentationDetents([.large])
+        .sheet(item: $mail) { d in
+            MailDraft(draft: d, attachment: nil) { _ in mail = nil; dismiss() }
+                .ignoresSafeArea()
+        }
+        .sheet(item: $share) { d in
+            ReportShareSheet(draft: d, attachment: nil) { _ in share = nil; dismiss() }
+        }
     }
 }

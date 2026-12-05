@@ -45,6 +45,10 @@ extension L {
     static func statsDetailLiveWhen(_ value: String, _ when: String) -> String { s("stats_detail_live_when", value, when) }
     static func statsDetailSeen(_ value: String) -> String { s("stats_detail_seen", value) }
     static func statsDetailSeenWhen(_ value: String, _ when: String) -> String { s("stats_detail_seen_when", value, when) }
+    static func statsDetailRawLive(_ value: String) -> String { s("stats_detail_raw_live", value) }
+    static func statsDetailRawLiveWhen(_ value: String, _ when: String) -> String { s("stats_detail_raw_live_when", value, when) }
+    static func statsDetailRawSeen(_ value: String) -> String { s("stats_detail_raw_seen", value) }
+    static func statsDetailRawSeenWhen(_ value: String, _ when: String) -> String { s("stats_detail_raw_seen_when", value, when) }
     static var statsDetailHealthNote: String { s("stats_detail_health_note") }
     static var statsDetailEnergyNote: String { s("stats_detail_energy_note") }
     static var statsSearchHint: String { s("stats_search_hint") }

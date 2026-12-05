@@ -360,6 +360,22 @@ final class WholeWordTests: XCTestCase {
         } }
     }
 
+    /// #934 r1 F01: Which charger is attached?'s rows at the accessibility sizes, in German's one-word names
+    /// (Originalladegerät, Schnellladegerät), on the iPhone SE and wider: never broken mid-word.
+    func testChargerRowsWholeWords() {
+        let names = ["more_dev_stock", "more_dev_high_speed"].map { TextCatalog.render($0, language: "de") }
+        XCTAssertTrue(names.allSatisfy { !$0.contains(" ") }, "the German names are single words: \(names)")
+        for width in widths { for (tag, size) in sizes {
+            let rows = VStack(spacing: 0) {
+                ChargerChoiceRow(words: names[0], selected: false) {}
+                ChargerChoiceRow(words: names[1], selected: true) {}
+            }
+            let image = render(rows, width: width, size: size)
+            save(image, "charger-rows-de-\(Int(width))-\(tag)")
+            assertWhole(image, names, "Charger rows \(width) \(tag)")
+        } }
+    }
+
     func testAddWidgetNames() throws {
         let scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:02", advertisedPid: "")
         model.store.put(scooter)

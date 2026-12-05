@@ -85,12 +85,15 @@ struct ChoiceSheet: View {
     }
 
     @ViewBuilder private func choices(_ row: ControlPanel.Row, _ snapshot: ControlPanel.Snapshot) -> some View {
-        let enabled = state.enabled(row, live: snapshot.live, busy: snapshot.busy)
+        let compact = ChoiceSheetRule.compact(key: row.key, labels: row.options.map(\.label))
+        // A compact control's choices take a tap only on a fresh readback, drawn either way (#934 r1 F03).
+        let enabled = ChoiceSheetRule.choosable(compact: compact, enabled: state.enabled(row, live: snapshot.live, busy: snapshot.busy),
+                                                current: row.current, lastKnown: row.lastKnown)
         // The segmented control keeps its small text at every size: from the accessibility sizes on, the rows instead (their
         // words grow, as Android's chips do).
-        if ChoiceSheetRule.compact(key: row.key, labels: row.options.map(\.label)) && !typeSize.isAccessibilitySize {
+        if compact && !typeSize.isAccessibilitySize {
             // The selector follows the readback (restoreSelection); a tap ticks and asks for the change.
-            let fresh = enabled && row.current != nil && !row.lastKnown
+            let fresh = enabled
             Picker(row.label, selection: Binding(get: { row.current ?? Int.min }, set: { value in
                 // SegmentedSelector: a new choice ticks (Haptics.tick); the selection then follows the readback.
                 if value != row.current { VoltHaptics.tick() }
@@ -112,13 +115,16 @@ struct ChoiceSheet: View {
                 .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
                 .padding(.vertical, VoltMetrics.groupCardPaddingVertical)
             }
+            // A compact control's rows grey as its segmented control does while there's no fresh readback.
+            .opacity(compact && !enabled ? 0.5 : 1)
         }
     }
 
     private func radioRow(_ option: ControlPanel.Option, on: Bool, enabled: Bool, row: ControlPanel.Row) -> some View {
         Button { choose(option.value, row) } label: {
             HStack(spacing: 10) {
-                Text(option.label)
+                // Whole words only (the narrow-label ladder): a long one-word choice steps down a size, never splits.
+                WholeWordText(text: option.label)
                     .font(on ? VoltTypeSpec(.bold, 15, .body).font : VoltType.sheetChoice.font)
                     .foregroundStyle(enabled || on ? VoltPalette.text : VoltPalette.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)

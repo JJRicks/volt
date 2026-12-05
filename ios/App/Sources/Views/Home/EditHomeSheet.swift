@@ -1,8 +1,8 @@
 // Edit Home (CleanHomeScreen.showEdit, HomeQuickEditor.slots): the four quick actions as slots, each opening the
 // picker with Clean's own actions first (Ride, Record, Battery alerts where offered) and then the Quick access
 // catalogue in its order and groups, the controls this scooter offers. Picking saves this scooter's four
-// (home_quick_v1_<profile id>); in a simulation they stay in memory. The style choice (Clean or Widgets) stays hidden
-// until Widgets exists on the iPhone.
+// (home_quick_v1_<profile id>); in a simulation they stay in memory. Above them, the style (HomeStylePicker: Clean or
+// Widgets, as CleanHomeScreen.showEdit starts with it); a new style rebuilds Home, which closes the sheet as on Android.
 
 import SwiftUI
 import VoltKit
@@ -11,19 +11,28 @@ struct EditHomeSheet: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @State private var picking: Int?
+    /// Clean Home's Edit (the style, then the four), or Settings › Home style's Quick actions (the four alone, titled so).
+    let style: Bool
 
-    init(picking: Int? = nil) { _picking = State(initialValue: picking) }
+    init(picking: Int? = nil, style: Bool = true) {
+        _picking = State(initialValue: picking)
+        self.style = style
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
-                    SettingsLabel(text: TextCatalog.string("home_edit_quick_actions"))
-                    SettingsGroup {
-                        let ids = model.homeQuickIDs()
-                        ForEach(Array(ids.enumerated()), id: \.offset) { index, id in
-                            if index > 0 { Rectangle().fill(VoltPalette.outline).frame(height: 1) }
-                            slot(index, id)
+                    if style { stylePicker }
+                    // Without a scooter there is nowhere to keep the four: the sheet doesn't offer them then (showEdit).
+                    if HomeStylePage.showsScooterRows(model) {
+                        if style { SettingsLabel(text: TextCatalog.string("home_edit_quick_actions")) }
+                        SettingsGroup {
+                            let ids = model.homeQuickIDs()
+                            ForEach(Array(ids.enumerated()), id: \.offset) { index, id in
+                                if index > 0 { Rectangle().fill(VoltPalette.outline).frame(height: 1) }
+                                slot(index, id)
+                            }
                         }
                     }
                 }
@@ -31,7 +40,7 @@ struct EditHomeSheet: View {
                 .padding(.bottom, 24)
             }
             .background(VoltPalette.background.ignoresSafeArea())
-            .navigationTitle(TextCatalog.string("home_edit_title"))
+            .navigationTitle(TextCatalog.string(style ? "home_edit_title" : "home_edit_quick_actions"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L.done) { dismiss() } } }
             .navigationDestination(item: $picking) { index in
@@ -44,6 +53,16 @@ struct EditHomeSheet: View {
             }
         }
         .accessibilityIdentifier("home-edit")
+    }
+
+    /// HomeStylePicker, as Clean Home's Edit starts. A tap on either card is the owner's choice (HomeStylePrefs.markChosen),
+    /// the same one too; a new style rebuilds Home, which closes the sheet.
+    private var stylePicker: some View {
+        HomeStylePicker(widgets: model.widgetsHome) { widgets in
+            let changed = widgets != model.widgetsHome
+            model.setWidgetsHome(widgets)
+            if changed { dismiss() }
+        }
     }
 
     /// HomeQuickEditor.fullName: the entry's own name, with the Widgets pill's capitals ("RIDE") read as the name Clean
@@ -136,39 +155,60 @@ struct QuickActionPicker: View {
         return !ControlPanel.experimentalKeys(d).contains(key)
     }
 
+    @State private var query = QuickActionPicker.renderQuery
+
+    /// Renders only (-voltQuickSearch <words>): the picker opens with that search typed.
+    static var renderQuery: String {
+        #if DEBUG
+        return UserDefaults.standard.string(forKey: "voltQuickSearch") ?? ""
+        #else
+        return ""
+        #endif
+    }
+
+    /// DashboardScreen.chooseQuickAction's search: the matches flat, in the sections' order, each with its group; a name
+    /// or group matches in the shown language or as stored, folded (SearchFold).
+    static func matches(_ groups: [(String, [QuickAccessActions.Entry])], query raw: String) -> [(group: String, entry: QuickAccessActions.Entry)] {
+        let q = SearchFold.fold(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        return groups.flatMap { group in group.1.map { (group: group.0, entry: $0) } }.filter { item in
+            SearchFold.holds(item.entry.label, group: item.entry.group, q)
+                || SearchFold.holds(EditHomeSheet.fullName(item.entry), group: item.group, q)
+                || SearchFold.holdsShown(EditHomeSheet.fullName(item.entry), group: item.group, q)
+        }
+    }
+
     var body: some View {
+        let groups = self.groups
+        let searching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         ScrollView {
             VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
-                ForEach(groups, id: \.0) { group in
-                    SettingsLabel(text: group.0)
-                    SettingsGroup {
-                        ForEach(Array(group.1.enumerated()), id: \.element.id) { index, entry in
-                            if index > 0 { Rectangle().fill(VoltPalette.outline).frame(height: 1) }
-                            Button { pick(entry.id) } label: {
-                                HStack(spacing: 12) {
-                                    Image(systemName: CleanQuickActions.symbol(entry.icon, open: false))
-                                        .voltSymbol(18).foregroundStyle(VoltPalette.accentText).frame(width: 28)
-                                        .accessibilityHidden(true)
-                                    Text(EditHomeSheet.fullName(entry)).font(VoltType.body.font).foregroundStyle(VoltPalette.text)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                    if entry.id == current {
-                                        Image(systemName: "checkmark").foregroundStyle(VoltPalette.accentText).accessibilityHidden(true)
-                                    }
-                                }
-                                .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
-                                .padding(.vertical, VoltMetrics.rowPaddingVertical)
-                                .frame(minHeight: 48)
-                                .contentShape(Rectangle())
+                // The search box above the choices (Search settings), as Android's picker has.
+                WidgetSearchField(hint: TextCatalog.string("dashboard_search_settings"), query: $query,
+                                  spoken: TextCatalog.string("dashboard_search_quick_settings"))
+                    .accessibilityIdentifier("quick-pick-search")
+                if searching {
+                    let found = QuickActionPicker.matches(groups, query: query)
+                    if found.isEmpty {
+                        Text(TextCatalog.string("dashboard_no_matching_settings"))
+                            .font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+                            .padding(.horizontal, 4).padding(.vertical, 12)
+                            .accessibilityIdentifier("quick-pick-none")
+                    } else {
+                        SettingsGroup {
+                            ForEach(Array(found.enumerated()), id: \.element.entry.id) { index, item in
+                                if index > 0 { Rectangle().fill(VoltPalette.outline).frame(height: 1) }
+                                choice(item.entry, group: item.group, caption: true)
                             }
-                            .buttonStyle(.plain)
-                            .disabled(used.contains(entry.id))
-                            .opacity(used.contains(entry.id) ? 0.4 : 1)
-                            .modifier(QuickPickSpoken(words: own ? nil : Self.spoken(EditHomeSheet.fullName(entry), group: group.0,
-                                                                                    selected: used.contains(entry.id) || entry.id == current,
-                                                                                    toggle: QuickActionPicker.flips(entry, model.homeDescriptor))))
-                            // The Widgets sentence already ends "selected".
-                            .accessibilityAddTraits(own && entry.id == current ? .isSelected : [])
-                            .accessibilityIdentifier("quick-pick:" + entry.id)
+                        }
+                    }
+                } else {
+                    ForEach(groups, id: \.0) { group in
+                        SettingsLabel(text: group.0)
+                        SettingsGroup {
+                            ForEach(Array(group.1.enumerated()), id: \.element.id) { index, entry in
+                                if index > 0 { Rectangle().fill(VoltPalette.outline).frame(height: 1) }
+                                choice(entry, group: group.0, caption: false)
+                            }
                         }
                     }
                 }
@@ -176,7 +216,43 @@ struct QuickActionPicker: View {
             .padding(.horizontal, VoltMetrics.pageSide)
             .padding(.bottom, 24)
         }
+        .scrollDismissesKeyboard(.interactively)
         .background(VoltPalette.background.ignoresSafeArea())
+    }
+
+    /// One choice: its symbol and name (with its group under it in a search, as Android captions a match), a tick on
+    /// the current one; one used in another slot is shown but can't be chosen.
+    private func choice(_ entry: QuickAccessActions.Entry, group: String, caption: Bool) -> some View {
+        Button { pick(entry.id) } label: {
+            HStack(spacing: 12) {
+                Image(systemName: CleanQuickActions.symbol(entry.icon, open: false))
+                    .voltSymbol(18).foregroundStyle(VoltPalette.accentText).frame(width: 28)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(EditHomeSheet.fullName(entry)).font(VoltType.body.font).foregroundStyle(VoltPalette.text)
+                    if caption {
+                        Text(group).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if entry.id == current {
+                    Image(systemName: "checkmark").foregroundStyle(VoltPalette.accentText).accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
+            .padding(.vertical, VoltMetrics.rowPaddingVertical)
+            .frame(minHeight: 48)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(used.contains(entry.id))
+        .opacity(used.contains(entry.id) ? 0.4 : 1)
+        .modifier(QuickPickSpoken(words: own ? nil : Self.spoken(EditHomeSheet.fullName(entry), group: group,
+                                                                selected: used.contains(entry.id) || entry.id == current,
+                                                                toggle: QuickActionPicker.flips(entry, model.homeDescriptor))))
+        // The Widgets sentence already ends "selected".
+        .accessibilityAddTraits(own && entry.id == current ? .isSelected : [])
+        .accessibilityIdentifier("quick-pick:" + entry.id)
     }
 }
 

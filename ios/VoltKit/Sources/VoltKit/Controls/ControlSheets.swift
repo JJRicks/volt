@@ -22,6 +22,13 @@ public enum ChoiceSheetRule {
     public static func compact(key: String, labels: [String]) -> Bool {
         compact(key: key, labels: labels) { TextFit.over(length: $0.count, chars: 18, ems: 9.2, width: 0, textSize: 15, legacy: true) }
     }
+
+    /// Whether a choice can be tapped. A compact control's choices (Android's SegmentedSelector) take a tap only on a fresh
+    /// readback: enabled, a current value, not a last-known one. That holds however they're drawn, the segmented
+    /// control or, from the accessibility sizes on, its rows (#934 r1 F03). A radio list follows `enabled` alone.
+    public static func choosable(compact: Bool, enabled: Bool, current: Int?, lastKnown: Bool) -> Bool {
+        compact ? enabled && current != nil && !lastKnown : enabled
+    }
 }
 
 extension ControlPanel {
