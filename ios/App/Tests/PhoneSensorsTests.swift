@@ -776,17 +776,33 @@ final class PhoneSensorsTests: XCTestCase {
 
     /// #854 r1: a cold launch into the Live Activity's Stop saves before the scene installs holdBackgroundTime: the save
     /// takes iOS's time itself.
+    ///
+    /// AppModel.phoneSavingTime is one static hook for every model in the process, so a save still finishing on another
+    /// test's model can call it while this one runs (GitHub run 47536379241: holds 2 vs 1 under load). Only the calls made
+    /// from this model's own save count: the stop itself and its saving-changed handler (where the wait after the save
+    /// takes its time) are marked while they run. A call from anywhere else gets the hook that was installed, uncounted.
     func testASaveBeforeTheAppsHoldIsInstalledTakesItsOwnTime() throws {
-        var holds = 0, released = 0
+        var holds = 0, released = 0, ours = 0
         let installed = AppModel.phoneSavingTime
         defer { AppModel.phoneSavingTime = installed }
-        AppModel.phoneSavingTime = { _ in holds += 1; return { released += 1 } }
+        AppModel.phoneSavingTime = { expired in
+            guard ours > 0 else { return installed?(expired) }
+            holds += 1
+            return { released += 1 }
+        }
         XCTAssertNil(model.holdBackgroundTime)
         try openAndConnect()
         phoneRecording("phone-save-7")
+        let handler = model.phone.onSavingChanged
+        model.phone.onSavingChanged = { ours += 1; handler?(); ours -= 1 }
         let gate = holdPhoneQueue()
         defer { gate.signal() }
+        ours += 1
         model.phone.rideStopped(discarded: nil)
+        ours -= 1
+        // Another model's save reaching the shared hook meanwhile, as on GitHub's loaded runner: not this save's hold.
+        let elsewhere = AppModel.phoneSavingTime?({})
+        elsewhere?()
         XCTAssertEqual(holds, 1, "its own background task")
         gate.signal()
         pump { !self.model.phone.isSaving && holds == released }
