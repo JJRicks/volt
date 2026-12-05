@@ -3,9 +3,9 @@
 // restore), "About" (About & permissions, Developer options), then the version footer and Report an issue. Every row is an index row
 // (MoreScreen.indexRow: 48 dp at least, 8 dp above and below, no icon tile), with its value beside its name. The
 // Language row shows only once a language other than English is finished (LanguageSheet.offered); English is the
-// iPhone's only one today, so there is no row. Rows the iPhone doesn't have yet are left out
-// (work/ios-port/settings-STATE.md): Updates (the App Store and TestFlight update the app), the setup checklist and the
-// issue report link.
+// iPhone's only one today, so there is no row. Updates is left out (the App Store and TestFlight update the app). With
+// Bluetooth refused, the Allow Bluetooth card leads the page and the rows that need it (My scooters, the checklist's
+// import) are drawn as off, a tap asking for Bluetooth (MoreScreen.lead, needsService).
 
 import SwiftUI
 import VoltKit
@@ -49,7 +49,7 @@ struct SettingsView: View {
             appGroup
             SettingsLabel(text: L.settingsSectionScooters)
             SettingsGroup {
-                SettingsLinkRow(title: L.scooters, subtitle: scootersSubtitle, style: .index, route: .scooters)
+                ScootersIndexRow(hub: model.bluetooth, subtitle: scootersSubtitle)
                 SettingsDivider()
                 SettingsActionRow(title: L.backupAndRestore, style: .index, identifier: "data-backup") { AppSession.current?.askBackup() }
                     .searchAnchor(HubSearchTables.settingBackup)
@@ -107,6 +107,24 @@ struct SettingsView: View {
                 SettingsLinkRow(title: L.developerOptions, value: developerValue, valueColor: VoltPalette.lab, style: .index, route: .developer)
                     .searchAnchor(HubSearchTables.settingDeveloper)
             }
+    }
+
+    /// My scooters' index row. Without Bluetooth (MoreScreen.needsService, refreshWithoutService) it's drawn as off,
+    /// its line says what it waits for (the checklist's Allow Bluetooth), and a tap asks for Bluetooth (serviceReady)
+    /// instead of opening the page.
+    private struct ScootersIndexRow: View {
+        @EnvironmentObject private var model: AppModel
+        @ObservedObject var hub: BluetoothHub
+        let subtitle: String
+
+        var body: some View {
+            if hub.availability == .unauthorized {
+                SettingsActionRow(title: L.scooters, subtitle: L.allowBluetooth, style: .index, identifier: "my-scooters-menu",
+                                  dimmed: true) { SetupChecklist.allowBluetooth(model) }
+            } else {
+                SettingsLinkRow(title: L.scooters, subtitle: subtitle, style: .index, route: .scooters)
+            }
+        }
     }
 
     private var footer: some View {
@@ -204,6 +222,8 @@ struct SettingsActionRow: View {
     var identifier: String = ""
     /// MoreScreen.Row.enabled: off, the name is muted, the chevron faint and a tap does nothing.
     var enabled = true
+    /// MoreScreen's serviceRows without Bluetooth: drawn as off, but a tap still runs (it asks for Bluetooth).
+    var dimmed = false
     let action: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -212,11 +232,11 @@ struct SettingsActionRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: VoltMetrics.rowIconGap) {
-                if let icon { MoreRowIcon(key: icon) }
+                if let icon { MoreRowIcon(key: icon, enabled: enabled && !dimmed) }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(VoltType.body.font)
-                        .foregroundStyle(enabled ? VoltPalette.text : VoltPalette.muted)
+                        .foregroundStyle(enabled && !dimmed ? VoltPalette.text : VoltPalette.muted)
                     if let subtitle {
                         Text(subtitle)
                             .font(VoltType.caption.font)
@@ -239,7 +259,7 @@ struct SettingsActionRow: View {
                 Image(systemName: "chevron.right")
                     .voltSymbol(13, weight: .semibold)
                     .foregroundStyle(VoltPalette.muted)
-                    .opacity(enabled ? 1 : 0.4)
+                    .opacity(enabled && !dimmed ? 1 : 0.4)
                     .accessibilityHidden(true)
             }
             .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
