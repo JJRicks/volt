@@ -312,6 +312,10 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// The battery reads' interval for each session (Telemetry refresh: ConnectionSettings.batteryReadIntervalMs), read
     /// at every poll tick. Nil (the simulation, whose Android counterpart doesn't poll): every tick, as before.
     var batteryReadIntervalMs: (() -> Int64)?
+    /// BleController's recording flag as ScooterService passes it (isRecording() || isChargeRecording() || holding()),
+    /// false while simulating: the gate's RECORDING for tries, Set back and Release. AppModel sets it; syncRecording
+    /// copies it to the session on every change of those reasons.
+    var recordingNow: () -> Bool = { false }
     /// The battery alerts' level Home counts down to at this battery percentage (ChargeAlertPolicy.countdownLevel), or
     /// nil; set by ChargeAlertHub.
     var chargeAlertLevel: ((Double?) -> Int?)?
@@ -530,6 +534,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
                         link: transport.link, scheduler: scheduler)
         s.delegate = self
         s.simulated = transport.isSimulated
+        s.recording = !transport.isSimulated && recordingNow()
         s.batteryReadIntervalMs = batteryReadIntervalMs
         session = s
         panel.attach(s)
@@ -1063,6 +1068,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// to show when it can't start, or nil once it runs. recording: a ride, charge recording or measuring hold.
     func startCheck(recording: Bool) -> String? {
         if checking { return nil }
+        // BleController.startDiscovery: a running try or guided test is finished first.
+        if session?.testing == true { return TextCatalog.string("ble_finish_guided_test") }
         guard let s = session, phase == .ready else {
             return TextCatalog.string(isSimulated ? "ble_connect_simulated_first" : "ble_connect_first")
         }
@@ -1071,6 +1078,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         case .started, .alreadyRunning: checkSession = s; return nil
         case .notReady: return TextCatalog.string("ble_connect_first")
         case .changePending: return TextCatalog.string("ble_wait_current_change")
+        case .testing: return TextCatalog.string("ble_finish_guided_test")
         }
     }
     /// The owner's Stop: pending reads become Interrupted.
@@ -1130,8 +1138,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         var gate = LockTapQueue.Gate.wait
         if let s {
             // The gate every write passes, judged as if the scooter were idle and for the direction tapped
-            // (BleController.decisionOnceIdle): behind another write the tap waits; a real refusal there is given now.
-            var idle = s.runtime
+            // (BleController.decisionOnceIdle): behind another write the tap waits; a real refusal there is given now. The
+            // lock's own runtime (runtime(for: "lock")): a try or a compatibility check never holds it.
+            var idle = s.runtime(for: "lock")
             idle.busy = false
             let d = CapabilityResolver.admit("lock", homeLockQueue.requestedTarget == true ? 1 : 0, s.descriptor, s.status, idle)
             let pending = s.pendingChange?.request.feature

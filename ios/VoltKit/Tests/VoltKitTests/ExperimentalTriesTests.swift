@@ -220,6 +220,47 @@ final class ExperimentalTriesTests: XCTestCase {
         XCTAssertEqual(rig.changes.count, 1, "the one write, refused; no restore write")
         XCTAssertEqual(kickStart(rig), 3)
         XCTAssertEqual(rig.journal.latestTry("profile-A", "start_speed")?.resolution, "restored")
+        // The change's own end is the refusal, never "confirmed" because the check after it saw the old value.
+        XCTAssertEqual(rig.recorder.outcomes.last, .rejected(feature: "start_speed", status: 3))
+    }
+
+    func testAnUnchangedReadbackIsReportedUnchangedNotConfirmed() throws {
+        let rig = open()
+        rig.scooter.appliesChanges = false // acknowledged, but the scooter keeps 3
+        XCTAssertTrue(rig.session.startTry("start_speed", to: 1, wallMs: 1_000_000))
+        rig.run(3_000)
+        let test = try XCTUnwrap(rig.session.test)
+        XCTAssertEqual(test.outcomes.first, .readbackUnchanged, test.note.english)
+        XCTAssertEqual(rig.recorder.outcomes.last, .notConfirmed(feature: "start_speed", lastRead: 3, logged: .READBACK_OTHER))
+        XCTAssertFalse(rig.recorder.outcomes.contains(.confirmed(feature: "start_speed", value: 1)))
+        XCTAssertEqual(kickStart(rig), 3)
+    }
+
+    func testACompatibilityCheckWaitsForARunningTry() throws {
+        let rig = open()
+        rig.scooter.acknowledgesChanges = false
+        XCTAssertTrue(rig.session.startTry("start_speed", to: 1, wallMs: 1_000_000))
+        rig.run(300)
+        XCTAssertTrue(rig.session.testing)
+        XCTAssertEqual(rig.session.startDiscovery(), .testing)
+        XCTAssertFalse(rig.session.discovering)
+    }
+
+    /// The simulator's try decision skips the runtime checks, as Session.change judges a simulated try
+    /// (BleController.runtime's rt.simulation), and a running check still holds it (duringDiscovery).
+    func testTheSimulatorsTryDecisionSkipsRuntimeChecksButNotARunningCheck() {
+        let rig = open()
+        var status = rig.scooter.replies[.vehicle]!
+        status[3] = 1 // locked: a scooter's try waits for the unlock
+        rig.scooter.replies[.vehicle] = status
+        rig.run(6_000)
+        // A runtime refusal on a scooter (locked, and the parked report has aged out).
+        XCTAssertFalse(rig.session.tryDecision("start_speed").available)
+        XCTAssertNotEqual(rig.session.tryDecision("start_speed").support, .incompatible)
+        rig.session.simulated = true
+        XCTAssertTrue(rig.session.tryDecision("start_speed").available)
+        XCTAssertEqual(rig.session.startDiscovery(), .started)
+        XCTAssertEqual(rig.session.tryDecision("start_speed").reason, .discoveryActive)
     }
 
     func testABaselineThatMovedEndsTheTryWithNothingWritten() throws {
@@ -331,28 +372,28 @@ final class ExperimentalTriesTests: XCTestCase {
     }
 
     /// The unfinished try survives the app being killed: the journal file on disk still holds it, recover marks it
-    /// outstanding once, and the next launch still finds it for review (TestJournalFile, Android's compat-tests file).
+    /// outstanding once, and the next launch still finds it for review (TestJournal.file, Android's compat-tests file).
     func testAnUnfinishedTrySurvivesAnAppKillOnDisk() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("volt-tries-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
         let file = folder.appendingPathComponent("compat-tests")
-        let rig = open(journal: TestJournalFile(file))
+        let rig = open(journal: TestJournal.file(file))
         rig.scooter.acknowledgesChanges = false
         XCTAssertTrue(rig.session.startTry("start_speed", to: 1, wallMs: 1_000_000))
         rig.run(300)
         XCTAssertEqual(rig.changes.count, 1)
         // Killed here. The next launch reads the file and recovers.
-        let launch = TestJournal(TestJournalFile(file))
+        let launch = TestJournal(TestJournal.file(file))
         XCTAssertTrue(launch.healthy)
         XCTAssertEqual(GuidedTest.recover(launch, wallMs: 1_100_000), 1)
-        let again = TestJournal(TestJournalFile(file))
+        let again = TestJournal(TestJournal.file(file))
         let entry = try XCTUnwrap(again.unresolved("profile-A").first)
         XCTAssertEqual(entry.feature, "start_speed")
         XCTAssertEqual(entry.phase, GuidedTest.Phase.outstanding.rawValue)
         XCTAssertEqual(entry.baseline, 3)
         XCTAssertEqual(GuidedTest.recover(again, wallMs: 1_200_000), 0)
         // Its next try waits for the review, and nothing is written.
-        let next = open(journal: TestJournalFile(file))
+        let next = open(journal: TestJournal.file(file))
         XCTAssertFalse(next.session.startTry("start_speed", to: 2, wallMs: 1_300_000))
         XCTAssertEqual(next.recorder.notices.last, TextCatalog.string("ble_review_try"))
         XCTAssertTrue(next.changes.isEmpty)

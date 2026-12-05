@@ -1224,7 +1224,7 @@ public final class Session {
     private var discoveryAuth: String?
     private var discoveryToken = 0
 
-    public enum DiscoveryStart: Equatable, Sendable { case started, notReady, changePending, alreadyRunning }
+    public enum DiscoveryStart: Equatable, Sendable { case started, notReady, changePending, alreadyRunning, testing }
 
     /// Starts the read-only compatibility check from the owner's explicit tap (BleController.startDiscovery). It sends
     /// only the known reads in DiscoveryCoordinator.ORDER; while it runs every change except the owner's lock change is
@@ -1233,6 +1233,8 @@ public final class Session {
     @discardableResult
     public func startDiscovery() -> DiscoveryStart {
         if discovering { return .alreadyRunning }
+        // A try (or guided test) runs first: the check waits for it (BleController: bleFinishGuidedTest).
+        if testing { return .testing }
         guard state == .ready else { return .notReady }
         guard mutation == nil else { return .changePending }
         discoveryDescriptor = nil; discoveryStatus = nil; discoveryDecisions = nil; discoveryAuth = nil
@@ -1349,6 +1351,9 @@ public final class Session {
     public var profileId: String?
     /// The running or last try, while its card shows (BleController.test).
     public private(set) var test: GuidedTest?
+    /// True while a guided write's end is reported (sessionChangeFinished): the command log keeps tries apart from the
+    /// owner's own changes (Android's CommandLog.fromTest, not ported yet), so it doesn't log them as USER/SET.
+    public private(set) var finishingGuided = false
     /// The owner ticked "Scooter is parked" in the try sheet (no motion report this session): the gate's parkedConfirmed.
     public var testParked = false
     /// Status reads sent and not yet answered (BleController.outstandingStatusReads): a new try waits for them to drain.
@@ -1359,7 +1364,13 @@ public final class Session {
 
     /// This control's Experimental controls decision now (BleController.tryDecision): the try rule, never the row's.
     public func tryDecision(_ feature: String) -> CapabilityResolver.Decision {
-        CapabilityResolver.decidePhoneTry(feature, descriptor, status, runtime(for: feature))
+        // BleController.runtime: the simulator's decisions skip the runtime checks (rt.simulation), as Session.change
+        // judges a simulated try; duringDiscovery: a running check still holds the simulator's tries.
+        var rt = runtime(for: feature)
+        rt.simulation = simulated
+        let d = CapabilityResolver.decidePhoneTry(feature, descriptor, status, rt)
+        if discovering && simulated && d.available && feature != "lock" { return CapabilityResolver.withReason(d, .discoveryActive) }
+        return d
     }
 
     /// The latest try of this control on this scooter (journalled, so it survives restarts), or nil.
@@ -1473,21 +1484,34 @@ public final class Session {
             else { event("Try approved") }
         }
         if let pending = mutation, Session.guided(pending), !test.awaitingWrite {
-            let feature = pending.frame.request.feature
-            let outcome: ChangeOutcome
-            switch test.outcomes.last {
-            case .settingConfirmed?, .restorationConfirmed?:
-                outcome = .confirmed(feature: feature, value: pending.frame.target)
-            case .rejected?:
-                outcome = .rejected(feature: feature, status: test.journalEntry?.outcomes.last.map(GuidedTest.Outcome.code) ?? 0)
-            default:
-                outcome = .notConfirmed(feature: feature, lastRead: test.journalEntry?.outcomes.last.map(GuidedTest.Outcome.code).flatMap { $0 >= 0 ? $0 : nil })
-            }
-            finishChange(outcome)
+            finishingGuided = true
+            finishChange(Session.guidedOutcome(test, pending))
+            finishingGuided = false
         }
         if test.wantsRead && authenticated && !state.isTerminal { send(.read(.vehicle)) }
         if let value = test.writeNow() { guidedWrite(value) }
         delegate?.sessionTestChanged(self)
+    }
+
+    /// A guided write's end as a change outcome, from that write's own wire outcome: the target write's first one (an
+    /// unchanged or other readback is not confirmed, never "confirmed" because the restore check after it confirmed the
+    /// old value), Set back's last one.
+    private static func guidedOutcome(_ test: GuidedTest, _ pending: Pending) -> ChangeOutcome {
+        let feature = pending.frame.request.feature
+        let restore = pending.frame.request.origin == .guidedRestore
+        let tokens = (test.journalEntry?.outcomes ?? []).filter { GuidedTest.Outcome.parse($0) != .effectObserved }
+        guard let token = restore ? tokens.last : tokens.first, let outcome = GuidedTest.Outcome.parse(token) else {
+            return .notConfirmed(feature: feature, lastRead: nil)
+        }
+        let code = GuidedTest.Outcome.code(token)
+        switch outcome {
+        case .settingConfirmed where !restore, .restorationConfirmed where restore:
+            return .confirmed(feature: feature, value: pending.frame.target)
+        case .rejected: return .rejected(feature: feature, status: Swift.max(0, code))
+        case .readbackUnchanged, .readbackDifferent:
+            return .notConfirmed(feature: feature, lastRead: code >= 0 ? code : nil, logged: .READBACK_OTHER)
+        default: return .notConfirmed(feature: feature, lastRead: code >= 0 ? code : nil)
+        }
     }
 
     /// The try's one write (BleController.guidedWrite): the ordinary change path and its gate, origin GUIDED_TEST (the

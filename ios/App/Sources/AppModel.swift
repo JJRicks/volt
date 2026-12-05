@@ -102,8 +102,9 @@ final class AppModel: ObservableObject {
         AppModel.prepareDiagnosticsFolder(diagnostics)
         connectionLog = ConnectionEventLog.open(diagnostics.appendingPathComponent(ConnectionEventLog.FILE_NAME))
         commandLog = CommandLog.open(diagnostics.appendingPathComponent(CommandLog.FILE_NAME))
-        // Android's no-backup files/compat-tests: the tries' journal, this phone only.
-        testJournal = TestJournal(TestJournalFile(diagnostics.appendingPathComponent("compat-tests")))
+        // Android's no-backup files/compat-tests: the tries' journal, this phone only (TestJournal.file: synced, renamed
+        // into place, kept out of device backups).
+        testJournal = TestJournal(TestJournal.file(AppModel.testJournalURL(ridesRoot)))
         store = SavedScooterStore(storage: storage)
         keys = OwnerKeyStore(backend: secrets)
         AppModel.finishPromotions(keys: keys, settings: settings)
@@ -467,6 +468,7 @@ final class AppModel: ObservableObject {
         wireFindTally(c, id) // Connection/AppModel+FindNearby.swift
         // Telemetry refresh, read at every poll tick (BleController.pollTick): BleController's recording flag is
         // isRecording() || isChargeRecording() || holding() (ScooterService.bleVisibility's argument).
+        c.recordingNow = { [weak self] in self?.checkBlockedByRecording ?? false }
         c.batteryReadIntervalMs = { [weak self] in
             let r = self?.workReasons ?? .none
             return ConnectionSettings.batteryReadIntervalMs(storedMs: ConnectionSettings.refreshMs(settings),
@@ -727,6 +729,8 @@ final class AppModel: ObservableObject {
 
     /// Android's applyWorkPolicy(false) after a reason or the setting changed.
     func applyWorkPolicy() {
+        // BleController.visibility: the recording flag the gate refuses tries, Set back and Release by.
+        connection?.syncRecording()
         stopCheckForRecording()
         switch backgroundStop.reconsider(nowMs: policyClock.nowMs, reasons: workReasons, backgroundConnection: policyBackgroundConnection) {
         case .keep: cancelBackgroundStop()

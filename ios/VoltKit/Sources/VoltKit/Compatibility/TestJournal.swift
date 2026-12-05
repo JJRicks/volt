@@ -23,27 +23,6 @@ public protocol TestJournalStorage: AnyObject {
     func writeAtomic(_ text: String) throws
 }
 
-/// The journal's file (TestJournal.file): read whole (256 KiB at most), written to a temporary file in the same folder
-/// and moved over it, so a kill mid-write leaves the last saved text. The app keeps it with the diagnostics, this phone
-/// only (Android's no-backup compat-tests).
-public final class TestJournalFile: TestJournalStorage {
-    public let url: URL
-    public init(_ url: URL) { self.url = url }
-    public func read() throws -> String? {
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        guard let data = try? Data(contentsOf: url) else { throw TestJournalError.storage("Test journal is unreadable") }
-        if data.count > 256 * 1024 { throw TestJournalError.storage("Test journal is too large") }
-        return String(decoding: data, as: UTF8.self)
-    }
-    public func writeAtomic(_ text: String) throws {
-        let folder = url.deletingLastPathComponent()
-        do {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try Data(text.utf8).write(to: url, options: .atomic)
-        } catch { throw TestJournalError.storage("Test journal couldn't be saved") }
-    }
-}
-
 /// Why a journal call refused: Java's IOException (`storage`: the records are unavailable, too many unfinished tries,
 /// or the storage failed) and IllegalArgumentException (`invalid`: an entry or resolution outside the format).
 public enum TestJournalError: Error, Equatable {
