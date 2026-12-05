@@ -40,7 +40,7 @@ struct OverviewWidget: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(readings.label(key) + ", " + value.spoken)
-                        .widgetTooltip(readings.tooltip(key))
+                        .widgetTooltip(readings.tooltip(key), short: readings.rungs(key).last)
                     }
                 }
                 .padding(.top, 12)
@@ -104,7 +104,7 @@ struct ReadingTilesWidget: View {
                 .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(VoltPalette.surface))
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(readings.label(key) + ", " + value.spoken)
-                .widgetTooltip(readings.tooltip(key))
+                .widgetTooltip(readings.tooltip(key), short: readings.rungs(key).last)
             }
         }
     }
@@ -508,7 +508,7 @@ struct TripWidget: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(readings.label(key) + ", " + value.spoken)
                 // IconReadingStrip's caption keeps the full name as its tooltip (#839 r1).
-                .widgetTooltip(readings.tooltip(key))
+                .widgetTooltip(readings.tooltip(key), short: readings.rungs(key).last)
             }
         }
     }
@@ -540,7 +540,7 @@ struct ScooterWidget: View {
                     }
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(readings.label(key) + ", " + value.spoken)
-                    .widgetTooltip(readings.tooltip(key))
+                    .widgetTooltip(readings.tooltip(key), short: readings.rungs(key).last)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -582,15 +582,8 @@ struct BatteryWidget: View {
             return BatteryReadingStrip.Cell(id: key, icon: WidgetReadings.glyph(key), value: value.text, live: value.live,
                                             spoken: value.has ? label + ", " + value.spoken : TextCatalog.string("dashboard_not_reported_named", label),
                                             tint: key == "power_w" ? BatteryWidget.powerTint(live: value.live, watts: value.metric,
-                                                                                               signed: readings.connection.readings.currentSigned) : nil,
-                                            name: BatteryWidget.fullName(key, label))
+                                                                                               signed: readings.connection.readings.currentSigned) : nil)
         }
-    }
-
-    /// A chosen reading's tooltip: Android's label(key), cardLabel's full name, else the card's own name.
-    static func fullName(_ key: String, _ label: String) -> String {
-        let full = WidgetReadings.cardLabel(key)
-        return full == key ? label : full
     }
 
     /// The card's live Power by direction (DashboardScreen: green while it charges the battery, red while it draws),
@@ -610,7 +603,7 @@ struct BatteryWidget: View {
         var cells = [BatteryReadingStrip.Cell(id: "power", icon: "bolt", value: watts, live: c.watts != nil,
                                               spoken: TextCatalog.string("dashboard_charging_description_detail", powerName, watts,
                                                                          TextCatalog.string("dashboard_battery_side_power")),
-                                              tint: c.watts != nil ? .ok : nil, name: powerName)]
+                                              tint: c.watts != nil ? .ok : nil)]
         if let time = BatteryWidget.chargeTime(c) {
             // No chip slot here (IconReadingStrip): a state such as Low current replaces the dash, on up to two lines
             // (#838 r1 F04); spoken with its name and the estimate's status.
@@ -618,14 +611,13 @@ struct BatteryWidget: View {
             let shown = time.tag ?? time.value
             let spoken = time.status.map { TextCatalog.string("dashboard_charging_description_detail", name, shown, $0) }
                 ?? TextCatalog.string("dashboard_charging_description", name, shown)
-            cells.append(BatteryReadingStrip.Cell(id: "time", icon: "clock", value: shown, live: !time.muted, spoken: spoken, name: name))
+            cells.append(BatteryReadingStrip.Cell(id: "time", icon: "clock", value: shown, live: !time.muted, spoken: spoken))
         }
         let temperature = readings.value("temperature_c")
         // Spoken with its last-known qualifier when it's old, as it's drawn muted (#838 r1 F11).
         cells.append(BatteryReadingStrip.Cell(id: "temperature", icon: "temperature", value: temperature.text, live: temperature.live,
                                               spoken: TextCatalog.string("dashboard_charging_description",
-                                                                         TextCatalog.string("dashboard_battery_temperature"), temperature.spoken),
-                                              name: TextCatalog.string("dashboard_battery_temperature")))
+                                                                         TextCatalog.string("dashboard_battery_temperature"), temperature.spoken)))
         return cells
     }
 

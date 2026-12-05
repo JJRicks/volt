@@ -3,19 +3,47 @@
 // on the iPhone. Cards take no touches while the dashboard is edited, so the long press never meets the grid's drag.
 
 import SwiftUI
+import UIKit
 
 struct WidgetTooltip: ViewModifier {
     let text: String
+    /// A shorter name for when a word of `text` can't fit the popover even scaled (the narrow-label ladder; #856 r1).
+    var short: String? = nil
     @State private var shown = false
+
+    /// The popover's text width and the tooltip's type (rowValue: Saira 14, relative to subheadline).
+    static let room: CGFloat = 290
+    static let smallest: CGFloat = 0.8
+
+    /// The narrow-label ladder for the tooltip: the text at its size, then scaled down, then the short name, so a long
+    /// word (German "Durchschnittsgeschwindigkeit" at a large text size) never breaks mid-word. `width(word, scale)`
+    /// measures a word at the tooltip's type times `scale`.
+    static func rung(_ text: String, short: String?, room: CGFloat = room,
+                     width: (String, CGFloat) -> CGFloat) -> (text: String, scale: CGFloat) {
+        func fits(_ s: String, _ scale: CGFloat) -> Bool { width(WordWrapText.longestWord(s), scale) <= room }
+        if fits(text, 1) { return (text, 1) }
+        if fits(text, smallest) { return (text, smallest) }
+        guard let short, short != text else { return (text, smallest) }
+        return (short, fits(short, 1) ? 1 : smallest)
+    }
+
+    /// A word's width in the tooltip's type at Volt's and Dynamic Type's text size, times `scale`.
+    static func wordWidth(_ word: String, _ scale: CGFloat) -> CGFloat {
+        let spec = VoltType.rowValue
+        let size = UIFontMetrics(forTextStyle: .subheadline).scaledValue(for: spec.size * VoltTextScale.factor(for: spec.style)) * scale
+        let font = UIFont(name: spec.weight.rawValue, size: size) ?? .systemFont(ofSize: size)
+        return ceil((word as NSString).size(withAttributes: [.font: font]).width)
+    }
 
     func body(content: Content) -> some View {
         content
             .contentShape(Rectangle())
             .onLongPressGesture { shown = true }
             .popover(isPresented: $shown, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
-                Text(text)
+                let shownRung = WidgetTooltip.rung(text, short: short, width: WidgetTooltip.wordWidth)
+                Text(shownRung.text)
                     // Volt's type spec, so the tooltip follows Settings › Text size as well as Dynamic Type (#839 r1).
-                    .font(VoltType.rowValue.font)
+                    .font(VoltTypeSpec(VoltType.rowValue.weight, VoltType.rowValue.size * shownRung.scale, VoltType.rowValue.style).font)
                     .foregroundStyle(VoltPalette.text)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: 290, alignment: .leading)
@@ -28,5 +56,5 @@ struct WidgetTooltip: ViewModifier {
 
 extension View {
     /// The reading's name on a long press (Android's tooltip).
-    func widgetTooltip(_ text: String) -> some View { modifier(WidgetTooltip(text: text)) }
+    func widgetTooltip(_ text: String, short: String? = nil) -> some View { modifier(WidgetTooltip(text: text, short: short)) }
 }
