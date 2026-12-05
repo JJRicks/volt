@@ -76,7 +76,10 @@ final class ServiceDiagnosticsRowTests: XCTestCase {
         }
         let stack = Stack()
         let host = UIHostingController(rootView: Host(stack: stack))
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
+        // A window in the test host's scene: a frame-only window has no scene and never draws pushed pages.
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
         window.rootViewController = host
         window.makeKeyAndVisible()
         func spin(_ s: Double) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
@@ -108,6 +111,8 @@ final class ServiceDiagnosticsRowTests: XCTestCase {
         spin(1)
         PageTop.shared.ask(HubPages.data)
         stack.path = [HubPages.data]
+        // Let the popped Service page leave first: while it lingers it is the last scroll view, at 0, and passes alone.
+        spin(1)
         wait { down() < 10 }
         XCTAssertLessThan(down(), 10, "back at Data's top")
         XCTAssertFalse(PageTop.shared.take(HubPages.data), "taken as Data showed")
