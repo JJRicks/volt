@@ -74,6 +74,12 @@ final class WidgetAgeFooterRenderTests: XCTestCase {
         XCTAssertEqual(WidgetCard.age(w.list, c, state)?.shown, fiveHours)
         XCTAssertNil(WidgetCard.age(w.metric, c, state), "the header's own time")
         XCTAssertNil(WidgetCard.age(w.overview, c, state), "the newer cards never carry it")
+        // The minute tick's date is the minute's start: the footer ages to the clock's own time, so a reading exactly five
+        // hours old never shows "4 h".
+        let clock = Date()
+        let minuteStart = Date(timeIntervalSince1970: (clock.timeIntervalSince1970 / 60).rounded(.down) * 60)
+        XCTAssertEqual(WidgetCard.footerNow(minuteStart, clock: clock), clock)
+        XCTAssertEqual(WidgetCard.age(w.list, c, state, now: WidgetCard.footerNow(minuteStart.addingTimeInterval(-59)))?.shown, fiveHours)
         // An hour on, with Home untouched, the footer's clock says six hours.
         XCTAssertEqual(WidgetCard.age(w.list, c, state, now: Date().addingTimeInterval(3_600))?.shown,
                        TextCatalog.string("dashboard_age_hours", "6"))
