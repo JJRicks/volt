@@ -428,7 +428,7 @@ struct MetricWidget: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             WidgetValueText(value: value, size: 34, minimum: 14, lines: 2)
-            WidgetLabel(rungs: rungs.isEmpty ? [label] : rungs, glyph: nil)
+            WidgetLabel(rungs: rungs.isEmpty ? [label] : rungs, glyph: nil, lines: 2)
         }
         .frame(maxHeight: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
@@ -462,7 +462,7 @@ struct GaugeWidget: View {
             }
             .frame(maxWidth: 140, maxHeight: 140)
             .padding(6)
-            WidgetLabel(rungs: rungs.isEmpty ? [label] : rungs, glyph: nil, alignment: .center)
+            WidgetLabel(rungs: rungs.isEmpty ? [label] : rungs, glyph: nil, alignment: .center, lines: 2)
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .ignore)
@@ -541,7 +541,7 @@ struct TripWidget: View {
         let value = readings.value(key)
         return VStack(alignment: .leading, spacing: 0) {
             WidgetValueText(value: value, size: 20, minimum: 12, lines: tight ? 1 : 2)
-            WidgetLabel(rungs: readings.rungs(key), glyph: WidgetReadings.glyph(key))
+            WidgetLabel(rungs: readings.rungs(key), glyph: WidgetReadings.glyph(key), lines: 2)
         }
         .padding(.top, tight ? 1 : 4).padding(.bottom, tight ? 1 : 4).padding(.trailing, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -628,7 +628,7 @@ struct ScooterWidget: View {
     private func item(_ key: String) -> some View {
         let value = readings.value(key)
         return VStack(alignment: .leading, spacing: 1) {
-            WidgetLabel(rungs: readings.rungs(key), glyph: WidgetReadings.glyph(key))
+            WidgetLabel(rungs: readings.rungs(key), glyph: WidgetReadings.glyph(key), lines: 2)
             WidgetValueText(value: value, size: keys.count <= 2 ? 32 : 28, minimum: 14, accent: key == "driving_mode",
                             lines: key == "driving_mode" ? 1 : 2)
         }

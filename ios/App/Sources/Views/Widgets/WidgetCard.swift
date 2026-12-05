@@ -408,15 +408,22 @@ struct WidgetLabel: View {
     var alignment: Alignment = .leading
     /// Words kept beside the icon on a rung before the icon alone (a chart's window: the icon names the reading).
     var glyphText: String? = nil
+    /// DashboardCaption's lines: 2 (each name may take a second line, broken only between words, before the next
+    /// shorter one), or 1 where Android calls fitOneLine (the overview's and the reading tiles' names).
+    var lines = 1
 
     init(text: String, glyph: String?) { rungs = [text]; self.glyph = glyph }
-    init(rungs: [String], glyph: String?, alignment: Alignment = .leading, glyphText: String? = nil) {
-        self.rungs = rungs; self.glyph = glyph; self.alignment = alignment; self.glyphText = glyphText
+    init(rungs: [String], glyph: String?, alignment: Alignment = .leading, glyphText: String? = nil, lines: Int = 1) {
+        self.rungs = rungs; self.glyph = glyph; self.alignment = alignment; self.glyphText = glyphText; self.lines = lines
     }
 
     var body: some View {
+        let wrap: TextAlignment = alignment == .center ? .center : .leading
         ViewThatFits(in: .horizontal) {
-            ForEach(Array(rungs.enumerated()), id: \.offset) { _, rung in Text(rung).lineLimit(1).fixedSize() }
+            ForEach(Array(rungs.enumerated()), id: \.offset) { _, rung in
+                Text(rung).lineLimit(1).fixedSize()
+                if lines > 1 { WordWrapText(text: rung, lines: lines, alignment: wrap) }
+            }
             if let glyph, let glyphText {
                 HStack(spacing: 4) { WidgetGlyph(key: glyph, size: 15); Text(glyphText).lineLimit(1).fixedSize() }
             }
