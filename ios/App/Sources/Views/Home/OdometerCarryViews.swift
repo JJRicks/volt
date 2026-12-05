@@ -83,6 +83,9 @@ struct OdometerCarrySheet: View {
                 ToolbarItem(placement: .confirmationAction) { Button(TextCatalog.string("common_close")) { dismiss() } }
             }
             .background(VoltPalette.background.ignoresSafeArea())
+            #if DEBUG
+            .renderAsk("home-odometer-carry-undo") { confirming = true }
+            #endif
             .alert(TextCatalog.string("dashboard_odometer_carry_undo_title"), isPresented: $confirming) {
                 Button(TextCatalog.string("common_cancel"), role: .cancel) {}
                 Button(TextCatalog.string("dashboard_odometer_carry_undo_confirm"), role: .destructive) {

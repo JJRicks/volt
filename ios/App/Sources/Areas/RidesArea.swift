@@ -43,7 +43,7 @@ final class RidesArea: VoltArea {
                 : s.hasSuffix("-one") ? ["power_w"] : s.hasSuffix("-phone") ? ["speed_kmh", "gps_speed", "elevation"] : ["power_w", "speed_kmh"]
             model.rides.settings.set(chosen, forKey: "ride_chart_series")
             if s == "ride-compare" { model.rides.comparisonChoice = Array(RenderRides.historyIds.prefix(2)); RenderRides.openComparison = true }
-            let detail = s == "ride-detail" || s == "ride-graph" || s.hasPrefix("ride-export") || s.hasPrefix("ride-chart-full")
+            let detail = s == "ride-detail" || s == "ride-graph" || s == "ride-delete" || s.hasPrefix("ride-export") || s.hasPrefix("ride-chart-full")
             router.path = detail ? [.ride, .rides, .rideDetail(RenderRides.historyIds.first ?? "")] : [.ride, .rides]
         }
         // Ride › Recording settings' Phone sensors: the defaults with location allowed, both switches off, location refused,

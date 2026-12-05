@@ -153,15 +153,26 @@ struct WidgetsGrid: View {
 
     #if DEBUG
     /// Renders (-voltRender widgets-edit-options@<type>): that type's options open; widgets-named-edit-note: the note's
-    /// editor, as a tap on the note opens it.
+    /// editor, as a tap on the note opens it; widgets-edit-actions@<type>: that card's actions (Move, Edit, Duplicate,
+    /// Remove), as its grip's tap offers them where the grip is all its bar holds: the card is made one cell first (only
+    /// Shortcuts, "quick", is ever that narrow; #923 r1 F07).
     private func openRenderOptions() {
-        if RenderSetup.current?.screen == "widgets-named-edit-note" {
+        guard let screen = RenderSetup.current?.screen else { return }
+        if screen == "widgets-named-edit-note" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { noteFor = editor.config.widgets.first { $0.type == "note" } }
             return
         }
-        guard let screen = RenderSetup.current?.screen, screen.hasPrefix("widgets-edit-options@") else { return }
-        let type = String(screen.dropFirst("widgets-edit-options@".count))
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { optionsFor = editor.config.widgets.first { $0.type == type } }
+        if screen.hasPrefix("widgets-edit-options@") {
+            let type = String(screen.dropFirst("widgets-edit-options@".count))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { optionsFor = editor.config.widgets.first { $0.type == type } }
+        }
+        if screen.hasPrefix("widgets-edit-actions@") {
+            let type = String(screen.dropFirst("widgets-edit-actions@".count))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                if let widget = editor.config.widgets.first(where: { $0.type == type }) { editor.resize(widget, w: 1, h: 1) }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) { actionsFor = editor.config.widgets.first { $0.type == type } }
+        }
     }
     #endif
 
@@ -194,9 +205,10 @@ struct WidgetsGrid: View {
             .disabled(editor.editing)
             .frame(width: frame.width, height: frame.height)
             .background { if editor.editing { editChrome(widget, lifted: editor.gesture?.id == widget.id) } }
-            // A note's own tap target over it, under the editor bar and corner (which Android draws over the body).
-            .overlayPreferenceValue(WidgetNoteTarget.self) { (anchor: Anchor<CGRect>?) in noteTarget(widget, anchor) }
             .overlay { if editor.editing { editControls(widget, frame: frame, measure: measure) } }
+            // A note's own tap target over it and over the editor's controls' touch margins, but not over their drawn
+            // squares, which keep their taps (#927 r1 F01).
+            .overlayPreferenceValue(WidgetNoteTarget.self) { (value: WidgetNoteTarget.Value) in noteTarget(widget, value) }
             .scaleEffect(moving ? 1.03 : 1)
             .shadow(color: .black.opacity(moving ? 0.25 : 0), radius: 12, y: 4)
             .zIndex(moving ? 1 : 0)
@@ -214,15 +226,17 @@ struct WidgetsGrid: View {
 
     /// While editing, a tap on a note card's note opens its editor (the note's subtitle, tagged EDIT_ACTION, stays on when
     /// Tile.disableInputs turns the rest off). The card takes no touches then, so this target lies over it, on the note's
-    /// place within the card's bounds; VoiceOver hears "<note>. Edit note".
+    /// place (at least 48 pt wide) within the card's bounds, and over the editor's controls but for their drawn squares
+    /// (WidgetNoteTarget.shape); VoiceOver hears "<note>. Edit note".
     @ViewBuilder
-    private func noteTarget(_ widget: DashboardConfig.Widget, _ anchor: Anchor<CGRect>?) -> some View {
-        if editor.editing, widget.type == "note", let anchor {
+    private func noteTarget(_ widget: DashboardConfig.Widget, _ value: WidgetNoteTarget.Value) -> some View {
+        if editor.editing, widget.type == "note", let anchor = value.note {
             GeometryReader { (proxy: GeometryProxy) in
-                let place: CGRect = proxy[anchor].intersection(CGRect(origin: .zero, size: proxy.size))
+                let place: CGRect = WidgetNoteTarget.place(proxy[anchor], card: CGRect(origin: .zero, size: proxy.size))
+                let drawn: [CGRect] = value.drawn.map { proxy[$0] }
                 if !place.isNull, !place.isEmpty {
                     Color.clear
-                        .contentShape(Rectangle())
+                        .contentShape(WidgetNoteTarget.shape(place: place, drawn: drawn), eoFill: true)
                         .frame(width: place.width, height: place.height)
                         .onTapGesture { noteFor = widget }
                         .accessibilityElement()

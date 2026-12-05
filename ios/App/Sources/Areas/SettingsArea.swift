@@ -66,7 +66,7 @@ final class SettingsArea: VoltArea {
             router.path = [.settings, .scooters]
             router.settingsSheet = .telemetryRefresh
         }
-        r.scene(["settings"], savedScooters: true) { _, _, router in router.path = [.settings] }
+        r.scene(["settings", "data-backup-ask"], savedScooters: true) { _, _, router in router.path = [.settings] }
         r.scene(["settings-about"]) { _, _, router in router.path = [.settings, .about] }
         // Bluetooth refused (MoreScreen.lead, needsService): the Allow card leads, the rows that need it drawn as off.
         r.scene(["settings-bt-denied", "settings-bt-denied-setup", "about-bt-denied"], savedScooters: true) { screen, model, router in

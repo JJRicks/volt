@@ -272,6 +272,9 @@ private struct ChargeHistoryContent: View {
         .sheet(item: $shared, onDismiss: { ChargeRecordingController.removeExport(shared?.url) }) { file in
             ChargeShareSheet(items: [file.url]) { ChargeRecordingController.removeExport(file.url) }
         }
+        #if DEBUG
+        .renderAsk("charging-page-clear", after: 2) { clearing = true }
+        #endif
         .alert(L.clearChargesTitle, isPresented: $clearing) {
             Button(L.cancel, role: .cancel) {}
             Button(L.clearRecordings, role: .destructive) { charges.clear(profile: profile) }
@@ -512,33 +515,65 @@ struct RecordChargeSheet: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        // Scrolls when large text makes it taller than the sheet; the buttons stack at accessibility sizes, so neither
-        // label is ever cut.
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                Text(title).font(VoltType.pageTitle.font).foregroundStyle(VoltPalette.text).accessibilityAddTraits(.isHeader)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(L.recordBody).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).fixedSize(horizontal: false, vertical: true)
-                Picker(L.attachedCharger, selection: $selected.ticking()) {
-                    Text(L.stockCharger).tag(Optional(ChargeSessionStore.Charger.stock))
-                    Text(L.highSpeedCharger).tag(Optional(ChargeSessionStore.Charger.highSpeed))
-                }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("charge-confirmation-selector")
-                if typeSize.isAccessibilitySize {
-                    VStack(spacing: 12) { startButton; cancelButton }
-                } else {
-                    HStack(spacing: 12) { cancelButton; startButton }
-                }
+        // Android's question: the title, its words, the charger choice and the two buttons (Cancel among them: no round
+        // close). The buttons stack at accessibility sizes, so neither label is ever cut.
+        VoltSheet(title: title, roundClose: false) {
+            Text(L.recordBody).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).fixedSize(horizontal: false, vertical: true)
+            chargerChoice
+        } bottom: {
+            if typeSize.isAccessibilitySize {
+                VStack(spacing: 12) { startButton; cancelButton }
+            } else {
+                HStack(spacing: 12) { cancelButton; startButton }
             }
-            .padding(22)
-            .padding(.top, 8)
         }
-        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
         .onAppear {
             selected = model.connection?.chosenCharger
             profileAtOpen = model.activeScooter?.id.uuidString
         }
+    }
+
+    /// Stock or High-speed: the segmented control, or from the accessibility sizes on (where its text stays small) a row
+    /// per charger whose words grow, as Android's chips do.
+    @ViewBuilder private var chargerChoice: some View {
+        if typeSize.isAccessibilitySize {
+            VoltCard(padding: 0) {
+                VStack(spacing: 0) {
+                    chargerRow(.stock, L.stockCharger)
+                    Rectangle().fill(VoltPalette.outline).frame(height: 1)
+                    chargerRow(.highSpeed, L.highSpeedCharger)
+                }
+            }
+            .accessibilityIdentifier("charge-confirmation-selector")
+        } else {
+            Picker(L.attachedCharger, selection: $selected.ticking()) {
+                Text(L.stockCharger).tag(Optional(ChargeSessionStore.Charger.stock))
+                Text(L.highSpeedCharger).tag(Optional(ChargeSessionStore.Charger.highSpeed))
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("charge-confirmation-selector")
+        }
+    }
+
+    private func chargerRow(_ charger: ChargeSessionStore.Charger, _ words: String) -> some View {
+        Button {
+            if selected != charger { VoltHaptics.tick() }
+            selected = charger
+        } label: {
+            HStack(spacing: 12) {
+                Text(words).font(VoltType.body.font).foregroundStyle(VoltPalette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: selected == charger ? "largecircle.fill.circle" : "circle")
+                    .foregroundStyle(selected == charger ? VoltPalette.accent : VoltPalette.muted)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 12)
+            .frame(minHeight: 48)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected == charger ? [.isSelected] : [])
     }
 
     /// Ui.secondaryButton: the page's raised colour, ink text.

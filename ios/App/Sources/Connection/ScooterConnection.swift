@@ -1153,6 +1153,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         if wasChecking && !s.discovering, let check = s.discovery { onCheckEnded?(check.interrupted) }
     }
     private var lastCheckRunning = false
+    /// The latest stale-status look scheduled (publishControls): an earlier one is dropped.
+    private var freshCheck = 0
 
     /// Starts the read-only check from the owner's tap (BleController.startDiscovery's refusals, in its order); the words
     /// to show when it can't start, or nil once it runs. recording: a ride, charge recording or measuring hold.
@@ -1182,6 +1184,16 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     func publishControls() {
         let next = panel.snapshot()
         if next != controls { controls = next }
+        // A fresh status goes stale with no new reading to publish it: look again just after its window, so Home's
+        // controls dim on time (Android's grid refreshes with ble.ready()'s 7 s window; #929 r1 F01).
+        if next.statusFresh {
+            freshCheck &+= 1
+            let token = freshCheck
+            scheduler.after(CapabilityResolver.statusMaxAgeMs + 100) { [weak self] in
+                guard let self, self.freshCheck == token else { return }
+                self.publishControls()
+            }
+        }
         let shown = securityState()
         if shown != security { security = shown }
         // A waiting Home tap looks again at every change of the connection (MainActivity.pumpLockQueue).

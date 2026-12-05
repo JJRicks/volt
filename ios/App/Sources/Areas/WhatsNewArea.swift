@@ -141,51 +141,33 @@ struct WhatsNewSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(TextCatalog.string("home_whats_new_changes", sheet.version))
-                        // sheetContent's heading: 20 sp bold.
-                        .font(VoltTypeSpec(.bold, 20, .title3).font)
-                        .foregroundStyle(VoltPalette.text)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityAddTraits(.isHeader)
-                    if sheet.notice { WhatsNewBackgroundNotice(openRecording: openRecording).padding(.top, 12) }
-                    if let notes = sheet.notes {
-                        if sheet.notice {
-                            // ruleSpace: 18 above, 14 below.
-                            Rectangle().fill(VoltPalette.outline).frame(height: 1).padding(.top, 18).padding(.bottom, 14)
-                        }
-                        if TextCatalog.language != "en" {
-                            Text(TextCatalog.string("compat_update_notes_in_english"))
-                                .font(VoltType.caption.font)
-                                .foregroundStyle(VoltPalette.muted)
-                                .padding(.top, 4)
-                        }
-                        ForEach(Array(notes.items.enumerated()), id: \.offset) { _, item in
-                            WhatsNewItemRow(item: item).padding(.top, item.bullet ? 8 : 12)
-                        }
+        // sheetContent's heading (20 sp bold) is the sheet's title; the Close button follows the notes where they don't fit.
+        VoltSheet(title: TextCatalog.string("home_whats_new_changes", sheet.version)) {
+            VStack(alignment: .leading, spacing: 0) {
+                if sheet.notice { WhatsNewBackgroundNotice(openRecording: openRecording).padding(.top, 6) }
+                if let notes = sheet.notes {
+                    if sheet.notice {
+                        // ruleSpace: 18 above, 14 below.
+                        Rectangle().fill(VoltPalette.outline).frame(height: 1).padding(.top, 18).padding(.bottom, 14)
+                    }
+                    if TextCatalog.language != "en" {
+                        Text(TextCatalog.string("compat_update_notes_in_english"))
+                            .font(VoltType.caption.font)
+                            .foregroundStyle(VoltPalette.muted)
+                            .padding(.top, 4)
+                    }
+                    ForEach(Array(notes.items.enumerated()), id: \.offset) { _, item in
+                        WhatsNewItemRow(item: item).padding(.top, item.bullet ? 8 : 12)
                     }
                 }
-                // sheetContent's 18 dp sides.
-                .padding(.horizontal, 18)
-                .padding(.top, 8)
-                .padding(.bottom, 16)
-                .accessibilityIdentifier("home-whats-new")
             }
-            .safeAreaInset(edge: .bottom) {
-                Button { dismiss() } label: {
-                    Text(TextCatalog.string("common_close")).lineLimit(1).frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(VoltPalette.accent)
-                .font(VoltType.button.font)
-                .padding(.horizontal, 24)
-                .padding(.vertical, 12)
+            .accessibilityIdentifier("home-whats-new")
+        } bottom: {
+            Button { dismiss() } label: {
+                Text(TextCatalog.string("common_close")).frame(maxWidth: .infinity)
             }
-            .background(VoltPalette.background.ignoresSafeArea())
+            .buttonStyle(VoltPrimaryButtonStyle())
         }
-        .presentationDetents([.medium, .large])
     }
 }
 

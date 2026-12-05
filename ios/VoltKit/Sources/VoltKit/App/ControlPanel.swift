@@ -175,6 +175,9 @@ public final class ControlPanel {
         public var busy: Bool = false
         /// The Lights page's Scooter clock row (MainActivity's clockLine), nil with no session.
         public var clock: ClockRow? = nil
+        /// The latest status is within its freshness window (CapabilityResolver.statusMaxAgeMs, 7 s): Android's
+        /// ble.ready() requires it, so Home's controls past it show their values as last seen (#929 r1 F01).
+        public var statusFresh: Bool = false
         /// Whether the model is known to the resolver beyond the lock (else readings and lock only).
         public var hasControls: Bool { !sections.isEmpty }
         public static let empty = Snapshot(lock: LockBar(state: .unknown, live: false, pending: false, pendingLocks: nil, target: nil,
@@ -209,8 +212,12 @@ public final class ControlPanel {
     /// Each control's latest result and when it came (the connection's session clock, shared by its sessions).
     private var results: [String: (result: Result, atMs: Int64)] = [:]
     private var lastLock: LockBar.State = .unknown
-    /// Each readable control's last reported value (Android's displayFeatures, kept here for the connection only).
+    /// Each readable control's last reported value (Android's displayFeatures, kept here for the connection only), only
+    /// from a ready session (its serial verified), and only for that serial: another scooter's status read before the
+    /// owner check or the serial check never becomes this scooter's last known value (#929 r1 F05).
     private var lastKnown: [String: Int] = [:]
+    /// The verified serial lastKnown belongs to.
+    private var lastKnownSerial: String?
     private var confirmations = 0
     /// Each control's confirmed changes (the rows' haptics follow them).
     private var rowConfirmations: [String: Int] = [:]
@@ -240,6 +247,20 @@ public final class ControlPanel {
         // The simulator's Set back values belong to one connection (BleController clears them with the model).
         if session !== self.session { experimentBaselines = [:] }
         self.session = session
+        keyLastKnown(session)
+    }
+
+    /// A ready session's verified serial keys the last known values: another serial clears them.
+    private func keyLastKnown(_ s: Session?) {
+        guard let s, s.state == .ready, let serial = s.serial, serial != lastKnownSerial else { return }
+        lastKnown = [:]
+        lastKnownSerial = serial
+    }
+
+    /// Keeps a reported value as the last known one, only from a ready session of the verified serial.
+    private func remember(_ key: String, _ reported: Int?, _ s: Session) {
+        guard let reported, s.state == .ready, let serial = s.serial, serial == lastKnownSerial else { return }
+        lastKnown[key] = reported
     }
 
     /// A control's Experimental controls decision (Session.tryDecision), nil with no session.
@@ -393,9 +414,11 @@ public final class ControlPanel {
 
     public func snapshot() -> Snapshot {
         guard let session else { return Snapshot(lock: lockBar(nil), sections: [], live: false) }
+        keyLastKnown(session)
         var snapshot = Snapshot(lock: lockBar(session), sections: sections(session, Inputs(session)), live: session.state == .ready,
                                 busy: session.pendingChange != nil)
         snapshot.clock = clockRow(session)
+        snapshot.statusFresh = session.state == .ready && session.status.fresh(session.runtime.nowMs, CapabilityResolver.statusMaxAgeMs)
         return snapshot
     }
 
@@ -568,7 +591,7 @@ public final class ControlPanel {
             }
         }()
         let reported = decision.current
-        if let reported { lastKnown[f.key] = reported }
+        remember(f.key, reported, s)
         // The latest status lacks a readable field: its last known value, greyed and not writable.
         let remembered = reported == nil && decision.variant?.readable == true ? lastKnown[f.key] : nil
         let current = reported ?? remembered
@@ -652,7 +675,7 @@ public final class ControlPanel {
         // The same last-known cache as an ordinary row: a short accepted status that leaves the field out keeps the last
         // value read, greyed, rather than dropping to the dash (#924 r1 F02).
         let reported = decision.support == .knownEncoding ? decision.current : nil
-        if let reported { lastKnown[f.key] = reported }
+        remember(f.key, reported, s)
         let remembered = reported == nil && decision.support == .knownEncoding && decision.variant?.readable == true ? lastKnown[f.key] : nil
         let current = reported ?? remembered
         var row = Row(key: f.key, label: f.label, about: f.description, kind: .experimental, unit: decision.variant?.unit ?? f.unit,

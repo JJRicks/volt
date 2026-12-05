@@ -40,6 +40,9 @@ struct DataStorageView: View {
             DataChoices.expireSection(model.settings, retainActive: true)
             DataChoices.markActive(model.settings)
         }
+        #if DEBUG
+        .renderAsk("data-storage-clear", after: 2) { askClear(all: false) }
+        #endif
         .alert(L.historyClearTitle, isPresented: Binding(get: { confirmAll != nil }, set: { if !$0 { confirmAll = nil } }), presenting: confirmAll) { all in
             Button(L.cancel, role: .cancel) {}
             Button(L.historyClear, role: .destructive) { clear(all: all) }

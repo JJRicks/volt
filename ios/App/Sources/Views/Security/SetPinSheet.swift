@@ -23,70 +23,68 @@ struct SetPinSheet: View {
     private var stepTwo: Bool { first != nil }
 
     var body: some View {
-        NavigationStack {
-            VoltPage(title: SecurityText.pinTitle) {
-                Text(SecurityText.pinBody)
-                    .font(VoltType.body.font)
-                    .foregroundStyle(VoltPalette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 5) {
-                    Text(stepTwo ? SecurityText.pinRepeat : SecurityText.pinEnter)
-                        .font(VoltType.body.weight(.semibold).font)
-                        .foregroundStyle(VoltPalette.text)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityLabel(stepTwo ? SecurityText.pinStepTwo : SecurityText.pinStepOne)
-                        .accessibilityIdentifier("pin-step")
-                    Capsule().fill(VoltPalette.accent).frame(width: 18, height: 4).accessibilityHidden(true)
-                    Capsule().fill(stepTwo ? VoltPalette.accent : VoltPalette.raised).frame(width: 18, height: 4).accessibilityHidden(true)
+        // Android's dialog: the title, its words and the boxes, then Cancel and Next (no round close: Cancel is one).
+        VoltSheet(title: SecurityText.pinTitle, roundClose: false) {
+            Text(SecurityText.pinBody)
+                .font(VoltType.body.font)
+                .foregroundStyle(VoltPalette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 5) {
+                Text(stepTwo ? SecurityText.pinRepeat : SecurityText.pinEnter)
+                    .font(VoltType.body.weight(.semibold).font)
+                    .foregroundStyle(VoltPalette.text)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityLabel(stepTwo ? SecurityText.pinStepTwo : SecurityText.pinStepOne)
+                    .accessibilityIdentifier("pin-step")
+                Capsule().fill(VoltPalette.accent).frame(width: 18, height: 4).accessibilityHidden(true)
+                Capsule().fill(stepTwo ? VoltPalette.accent : VoltPalette.raised).frame(width: 18, height: 4).accessibilityHidden(true)
+            }
+            .padding(.vertical, 8)
+            ZStack {
+                HStack(spacing: 4) {
+                    ForEach(0..<4, id: \.self) { i in PinBox(filled: i < typed.count, active: focused && i == typed.count) }
                 }
-                .padding(.vertical, 8)
-                ZStack {
-                    HStack(spacing: 4) {
-                        ForEach(0..<4, id: \.self) { i in PinBox(filled: i < typed.count, active: focused && i == typed.count) }
+                .modifier(Shake(amount: CGFloat(shake)))
+                .accessibilityHidden(true)
+                // The real field over the boxes: it takes the taps and the number pad, and draws nothing.
+                TextField(stepTwo ? SecurityText.pinRepeatHint : SecurityText.pinEnterHint, text: $typed)
+                    .keyboardType(.numberPad)
+                    .textContentType(nil)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .focused($focused)
+                    .foregroundStyle(.clear)
+                    .tint(.clear)
+                    .opacity(0.02)
+                    .frame(height: 60)
+                    .accessibilityLabel(stepTwo ? SecurityText.pinRepeatHint : SecurityText.pinEnterHint)
+                    .accessibilityValue("\(typed.count)/4")
+                    .accessibilityIdentifier("pin-field")
+                    .onChange(of: typed) { _, value in
+                        let digits = String(value.filter { $0.isASCII && $0.isNumber }.prefix(4))
+                        if digits != value { typed = digits }
+                        if !digits.isEmpty { error = "" }
                     }
-                    .modifier(Shake(amount: CGFloat(shake)))
-                    .accessibilityHidden(true)
-                    // The real field over the boxes: it takes the taps and the number pad, and draws nothing.
-                    TextField(stepTwo ? SecurityText.pinRepeatHint : SecurityText.pinEnterHint, text: $typed)
-                        .keyboardType(.numberPad)
-                        .textContentType(nil)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                        .focused($focused)
-                        .foregroundStyle(.clear)
-                        .tint(.clear)
-                        .opacity(0.02)
-                        .frame(height: 60)
-                        .accessibilityLabel(stepTwo ? SecurityText.pinRepeatHint : SecurityText.pinEnterHint)
-                        .accessibilityValue("\(typed.count)/4")
-                        .accessibilityIdentifier("pin-field")
-                        .onChange(of: typed) { _, value in
-                            let digits = String(value.filter { $0.isASCII && $0.isNumber }.prefix(4))
-                            if digits != value { typed = digits }
-                            if !digits.isEmpty { error = "" }
-                        }
-                }
-                .frame(height: 60)
-                if !error.isEmpty {
-                    Text(error)
-                        .font(VoltType.caption.font)
-                        .foregroundStyle(VoltPalette.accentText)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("pin-error")
-                        .onAppear { UIAccessibility.post(notification: .announcement, argument: error) }
-                }
-            } bottom: {
-                HStack(spacing: 10) {
-                    Button(SecurityText.cancel) { dismiss() }
-                        .buttonStyle(VoltSecondaryButtonStyle())
-                    Button(stepTwo ? SecurityText.pinSet : SecurityText.next, action: next)
-                        .buttonStyle(VoltPrimaryButtonStyle())
-                        .disabled(typed.count != 4)
-                        .accessibilityIdentifier("pin-next")
-                }
+            }
+            .frame(height: 60)
+            if !error.isEmpty {
+                Text(error)
+                    .font(VoltType.caption.font)
+                    .foregroundStyle(VoltPalette.accentText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("pin-error")
+                    .onAppear { UIAccessibility.post(notification: .announcement, argument: error) }
+            }
+        } bottom: {
+            HStack(spacing: 10) {
+                Button(SecurityText.cancel) { dismiss() }
+                    .buttonStyle(VoltSecondaryButtonStyle())
+                Button(stepTwo ? SecurityText.pinSet : SecurityText.next, action: next)
+                    .buttonStyle(VoltPrimaryButtonStyle())
+                    .disabled(typed.count != 4)
+                    .accessibilityIdentifier("pin-next")
             }
         }
-        .presentationDetents([.large])
         .interactiveDismissDisabled(false)
         .onAppear {
             focused = true

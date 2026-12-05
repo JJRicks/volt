@@ -416,6 +416,56 @@ final class TestReviewAppTests: XCTestCase {
         XCTAssertEqual(item.spokenState, row.currentText.map(ControlsText.lastKnownValue))
     }
 
+    /// #929 r1 F01: a status older than its 7 s window (Android's ble.ready()) makes Clean Home's values last seen while
+    /// the session is still open: dimmed and said as last known, then live again with the next status.
+    func testAStaleStatusDimsCleanHomesValues() throws {
+        let (c, s) = connect()
+        let osc = ScooterCommands.feature("overspeed_control")!.payloadOffset + 1
+        transport.scooter!.replies[.vehicle]![osc] = 1
+        clock.advance(3_000); flushMain()
+        let entry = try XCTUnwrap(QuickAccessActions.find("feature:overspeed_control"))
+        XCTAssertTrue(c.controls.statusFresh)
+        XCTAssertEqual(CleanHomeQuickLogic.item(entry.id, entry, connection: c, recording: false).state,
+                       QuickActionLayout.setting(1, off: 0, live: true))
+        transport.scooter!.silent = true
+        clock.advance(8_000); flushMain()
+        XCTAssertEqual(s.state, .ready, "still open")
+        XCTAssertFalse(c.controls.statusFresh, "republished once the window passed")
+        let stale = CleanHomeQuickLogic.item(entry.id, entry, connection: c, recording: false)
+        XCTAssertEqual(stale.state, QuickActionLayout.setting(1, off: 0, live: false))
+        let words = try XCTUnwrap(CleanHomeQuickLogic.row(c, "overspeed_control")?.currentText)
+        XCTAssertEqual(stale.spokenState, ControlsText.lastKnownValue(words))
+        transport.scooter!.silent = false
+        clock.advance(3_000); flushMain()
+        XCTAssertTrue(c.controls.statusFresh)
+        XCTAssertEqual(CleanHomeQuickLogic.item(entry.id, entry, connection: c, recording: false).spokenState, words)
+    }
+
+    /// #929 r1 F03/F04: Clean Home says a speed in the rider's units, as the Widgets tile shows it; with both units the
+    /// tile's shorter rung is the first unit alone, and no other setting has one.
+    func testSpeedsFollowTheRidersUnitsOnCleanAndTheTileLadder() throws {
+        let (c, _) = connect()
+        let speed = ScooterCommands.feature("drive_speed_limit")!.payloadOffset + 1
+        transport.scooter!.replies[.vehicle]![speed] = 128 | 20
+        clock.advance(3_000); flushMain()
+        let entry = try XCTUnwrap(QuickAccessActions.find("feature:drive_speed_limit"))
+        let row = try XCTUnwrap(CleanHomeQuickLogic.row(c, "drive_speed_limit"))
+        for units in ["mi", "km", "dual"] {
+            let spoken = CleanHomeQuickLogic.item(entry.id, entry, connection: c, recording: false, units: units).spokenState
+            XCTAssertEqual(spoken, SettingTile.valueText(row, units: units), units)
+        }
+        XCTAssertTrue(SettingTile.valueText(row, units: "dual").contains("mph") && SettingTile.valueText(row, units: "dual").contains("km/h"))
+        XCTAssertEqual(SettingTile.shortValueText(row, units: "dual"), SettingTile.valueText(row, units: "mi"))
+        XCTAssertNil(SettingTile.shortValueText(row, units: "mi"))
+        XCTAssertNil(SettingTile.shortValueText(row, units: "km"))
+        let osc = try XCTUnwrap(CleanHomeQuickLogic.row(c, "overspeed_control"))
+        XCTAssertNil(SettingTile.shortValueText(osc, units: "dual"), "no shorter whole value for an on/off control")
+        let rungs = SettingTile.rungs("31.1 mph / 50 km/h", "31.1 mph")
+        XCTAssertEqual(rungs.first, SettingTile.Rung(words: "31.1 mph / 50 km/h", size: 19))
+        XCTAssertEqual(rungs.last, SettingTile.Rung(words: "31.1 mph", size: SettingTile.valueSizes.last!))
+        XCTAssertGreaterThanOrEqual(SettingTile.valueSizes.last!, 13.5, "never tiny text")
+    }
+
     /// Experimental controls' Review on an unfinished try's row is usable (it opens the review).
     func testTheUnfinishedRowsReviewIsUsable() throws {
         _ = try interruptedTry()

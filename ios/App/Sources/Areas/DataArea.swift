@@ -81,7 +81,7 @@ final class DataArea: VoltArea {
         }
         // Data & history's scenes keep their history in a folder of their own (#738 r1), never the app's real one: the
         // scene clears it and writes made-up rows.
-        r.scene(["data-storage", "data-storage-empty", "data-storage-off"], savedScooters: true, options: { _ in
+        r.scene(["data-storage", "data-storage-empty", "data-storage-off", "data-storage-clear"], savedScooters: true, options: { _ in
             try? FileManager.default.removeItem(at: DataArea.renderRoot)
             return AreaRegistry.ModelOptions(ridesRoot: DataArea.renderRoot)
         }) { screen, model, router in
@@ -109,7 +109,8 @@ final class DataArea: VoltArea {
         // Data's tabs from the simulation (Android's StatsScreen sections): each tab, Overview with starred readings and
         // charts, and Charts after a month of made-up history for a saved scooter (offline: its last readings come from
         // that history too), in a folder of its own.
-        r.scene(["data-overview", "data-overview-fav", "data-readings", "data-readings-mode", "data-charts", "data-diagnostics"]) { screen, model, router in
+        r.scene(["data-overview", "data-overview-fav", "data-readings", "data-readings-mode", "data-readings-details", "data-charts",
+                 "data-diagnostics"]) { screen, model, router in
             DataArea.choose(screen, model.settings)
             model.startSimulation()
             router.path = [.moreReadings]
