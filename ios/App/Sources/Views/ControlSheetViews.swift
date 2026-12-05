@@ -77,6 +77,9 @@ struct ChoiceSheet: View {
                 }
             }
             .controlCaution($asking, connection: connection) { ask, request in state.tried(ask.value, request) }
+            #if DEBUG
+            .onAppear { ControlSheetRender.ask(key, row, into: $asking) }
+            #endif
             .onChange(of: row) { _, next in
                 state.refresh(next)
                 if state.done { dismiss() }
@@ -169,6 +172,18 @@ private struct RadioDot: View {
     }
 }
 
+#if DEBUG
+/// Renders only (controls-caution@<key> for a choice or slider row): the sheet asks its caution as it opens.
+enum ControlSheetRender {
+    static func ask(_ key: String, _ row: ControlPanel.Row, into asking: Binding<ControlAsk?>) {
+        guard let ask = ControlRenders.takeSheetCaution(key) else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            asking.wrappedValue = ControlAsk(key: key, label: row.label, value: ask.value, caution: ask.words)
+        }
+    }
+}
+#endif
+
 struct SliderSheet: View {
     let key: String
     @ObservedObject var connection: ScooterConnection
@@ -195,6 +210,9 @@ struct SliderSheet: View {
             }
             .controlCaution($asking, connection: connection) { _, request in tried(request) }
             .onAppear { if state == nil, let current = row.current { state = SliderSheetState(current: current) } }
+            #if DEBUG
+            .onAppear { ControlSheetRender.ask(key, row, into: $asking) }
+            #endif
         }
     }
 

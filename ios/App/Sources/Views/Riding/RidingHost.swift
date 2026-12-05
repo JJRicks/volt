@@ -44,13 +44,34 @@ extension VoltAppDelegate {
     }
 }
 
+/// The display riding mode's brightness is read from and written to (UIScreen; a stand-in in tests).
+protocol RidingBrightnessScreen: AnyObject {
+    var brightness: CGFloat { get set }
+}
+
+extension UIScreen: RidingBrightnessScreen {}
+
 /// UIKit's side of RidingPhone: the screen's brightness, the idle timer and the orientation.
 final class UIKitRidingPhone: RidingPhoneControls, RidingPhoneMemory {
     private let memory = UserDefaults(suiteName: "volt.riding.phone")
 
+    /// Riding brightness stays on UIScreen.main, not the scene's display (#954 r1): UIKit's UIScreen.h documents
+    /// `brightness` as "Only supported by main screen", and a brightness read on one display and put back after a fold
+    /// on the other would leave the first one raised (the saved level carries no screen). So the display it's read from
+    /// is kept, and every write, the put-back included, goes there.
+    var screen: () -> RidingBrightnessScreen = { UIScreen.main }
+    private var held: RidingBrightnessScreen?
+
+    private var shown: RidingBrightnessScreen {
+        if let held { return held }
+        let s = screen()
+        held = s
+        return s
+    }
+
     var brightness: Double {
-        get { Double(UIScreen.main.brightness) }
-        set { UIScreen.main.brightness = CGFloat(newValue) }
+        get { Double(shown.brightness) }
+        set { shown.brightness = CGFloat(newValue) }
     }
 
     func setIdleTimerDisabled(_ disabled: Bool) { UIApplication.shared.isIdleTimerDisabled = disabled }
