@@ -54,7 +54,8 @@ targets:
     # every build (Config/version-name.sh). The script reads the git checkout, so it runs outside the script sandbox.
     postBuildScripts:
       - name: Version name
-        path: Config/version-name.sh
+        # Run as the bash script it is (Xcode's phases run under /bin/sh, which has no process substitution).
+        script: exec /bin/bash "${SRCROOT}/Config/version-name.sh"
         inputFiles:
           - $(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)
         basedOnDependencyAnalysis: false

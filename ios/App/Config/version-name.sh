@@ -23,10 +23,13 @@ INPUTS="ios/App/Sources ios/App/Live ios/App/Config ios/App/project.yml ios/Pack
 res/font/saira_regular.ttf res/font/saira_medium.ttf res/font/saira_semibold.ttf res/font/saira_bold.ttf res/drawable-nodpi
 licenses/Saira-OFL.txt"
 
-# Prints "blob<TAB>path" for each input file as it is in the working tree, sorted (.DS_Store left out: never built).
+# Prints "blob<TAB>path" for each input file as it is in the working tree, sorted. Left out: .DS_Store (never built) and
+# Config/Local.xcconfig, the developer's own signing settings (ignored, never committed; as Android's signing key lives
+# outside the tree).
 worktree_inputs() {
     local p list
-    list="$(cd "$root" && for p in $INPUTS; do [ -e "$p" ] && find "$p" -type f ! -name .DS_Store; done)" || return 1
+    list="$(cd "$root" && for p in $INPUTS; do if [ -e "$p" ]; then find "$p" -type f ! -name .DS_Store ! -path ios/App/Config/Local.xcconfig || exit 1; fi; done)" \
+        || return 1
     [ -n "$list" ] || return 0
     paste <(printf '%s\n' "$list" | (cd "$root" && git hash-object --stdin-paths)) <(printf '%s\n' "$list") | LC_ALL=C sort
 }

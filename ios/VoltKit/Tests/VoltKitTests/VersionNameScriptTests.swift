@@ -105,6 +105,11 @@ final class VersionNameScriptTests: XCTestCase {
         try write(own, "dist/report.json", "{}")
         XCTAssertEqual(try name(own, ["VOLT_RELEASE": "1"]), "0.1.0", "an ignored file outside the build")
         try FileManager.default.removeItem(at: own.appendingPathComponent("dist"))
+        // The developer's own signing settings, ignored as the app's .gitignore does, never count.
+        try write(own, ".git/info/exclude", "*.json\n/ios/App/Config/Local.xcconfig\n")
+        try write(own, "ios/App/Config/Local.xcconfig", "VOLT_DEV_TEAM = ABCDE12345\n")
+        XCTAssertEqual(try name(own, ["VOLT_RELEASE": "1"]), "0.1.0", "Local.xcconfig")
+        try FileManager.default.removeItem(at: own.appendingPathComponent("ios/App/Config/Local.xcconfig"))
 
         // Index flags hide local edits from git status, but not from the input check.
         try git(own, "update-index", "--assume-unchanged", "ios/VoltKit/Sources/VoltKit/Kit.swift")
