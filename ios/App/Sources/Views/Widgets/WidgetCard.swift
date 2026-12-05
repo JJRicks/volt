@@ -395,9 +395,10 @@ struct WidgetValueText: View {
 
     /// Up to `lines` lines at this size, broken only between words (passed over where a word doesn't fit).
     private func wrapped(_ points: CGFloat, lines: Int?) -> some View {
-        WordWrapLayout {
+        WordWrapLayout(lines: lines) {
             widestWord(points)
             words(points).lineLimit(lines).minimumScaleFactor(1).fixedSize(horizontal: false, vertical: true)
+            if lines != nil { words(points).lineLimit(nil).minimumScaleFactor(1).hidden() }
         }
     }
 
@@ -455,21 +456,44 @@ struct WidgetLabel: View {
 }
 
 /// Words that wrap only between words (the narrow-label rule: no mid-word breaks, no shrunk text). Its ideal width is
-/// its longest word's, so a ViewThatFits passes it over where even one word doesn't fit; there it is never chosen.
+/// its longest word's, so a ViewThatFits passes it over where even one word doesn't fit; there it is never chosen. With
+/// `lines` and a third, unlimited copy of the text to measure, its ideal width is also the narrowest at which the text
+/// takes no more than those lines, so a ViewThatFits passes it over rather than cut its last line short ("Current trip
+/// to…").
 struct WordWrapLayout: Layout {
+    var lines: Int? = nil
+
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        guard subviews.count == 2 else { return .zero }
+        guard subviews.count >= 2 else { return .zero }
         let word = subviews[0].sizeThatFits(.unspecified).width
         let full = subviews[1].sizeThatFits(.unspecified).width
-        let width = max(word, min(proposal.width ?? word, full))
+        var least = word
+        if let lines, subviews.count == 3 { least = max(word, WordWrapLayout.narrowest(subviews[2], lines: lines, from: word, to: full)) }
+        let width = max(least, min(proposal.width ?? least, full))
         let height = subviews[1].sizeThatFits(ProposedViewSize(width: width, height: nil)).height
         return CGSize(width: width, height: height)
     }
 
+    /// The narrowest width (between the longest word's and the whole text's) at which `text` takes at most `lines`.
+    static func narrowest(_ text: LayoutSubview, lines: Int, from: CGFloat, to: CGFloat) -> CGFloat {
+        let line = text.sizeThatFits(.unspecified).height
+        func fits(_ width: CGFloat) -> Bool {
+            text.sizeThatFits(ProposedViewSize(width: width, height: nil)).height <= line * (CGFloat(lines) + 0.5)
+        }
+        if to <= from || fits(from) { return from }
+        var low = from, high = to
+        for _ in 0..<12 {
+            let mid = (low + high) / 2
+            if fits(mid) { high = mid } else { low = mid }
+        }
+        return high.rounded(.up)
+    }
+
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        guard subviews.count == 2 else { return }
+        guard subviews.count >= 2 else { return }
         subviews[0].place(at: bounds.origin, proposal: .zero)
         subviews[1].place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+        if subviews.count == 3 { subviews[2].place(at: bounds.origin, proposal: .zero) }
     }
 }
 
@@ -543,9 +567,10 @@ struct WordWrapText: View {
 
     var body: some View {
         let longest = WordWrapText.longestWord(text)
-        WordWrapLayout {
+        WordWrapLayout(lines: lines) {
             Text(longest).lineLimit(1).fixedSize().hidden()
             Text(text).lineLimit(lines).multilineTextAlignment(alignment).fixedSize(horizontal: false, vertical: true)
+            if lines != nil { Text(text).lineLimit(nil).multilineTextAlignment(alignment).hidden() }
         }
     }
 }

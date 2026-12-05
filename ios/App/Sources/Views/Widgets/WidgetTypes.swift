@@ -494,7 +494,7 @@ struct InfoTilesWidget: View {
 
 /// Trip overview (IconReadingStrip.STATS): speed, trip distance, trip time, top speed and odometer. Cells of 92 pt times
 /// the text size, at most three to a row, each its value (12–20 pt on up to two lines) over its name. Where the rows
-/// are taller than the card, the cells close up and their values keep to one line (fitHeight); past that it scrolls.
+/// are taller than the card, the cells close up (fitHeight's 1 pt insets); past that it scrolls.
 struct TripWidget: View {
     let readings: WidgetReadings
     /// The card's viewport height (0 before it is measured: no fitting).
@@ -540,7 +540,7 @@ struct TripWidget: View {
     private func cell(_ key: String, tight: Bool) -> some View {
         let value = readings.value(key)
         return VStack(alignment: .leading, spacing: 0) {
-            WidgetValueText(value: value, size: 20, minimum: 12, lines: tight ? 1 : 2)
+            WidgetValueText(value: value, size: 20, minimum: 12, lines: 2)
             WidgetLabel(rungs: readings.rungs(key), glyph: WidgetReadings.glyph(key), lines: 2)
         }
         .padding(.top, tight ? 1 : 4).padding(.bottom, tight ? 1 : 4).padding(.trailing, 8)
