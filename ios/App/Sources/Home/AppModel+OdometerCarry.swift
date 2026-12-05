@@ -36,6 +36,7 @@ extension AppModel {
             return live ? record.shownKm(raw, capturedWallMs: wall, live: true, bits: bits, extended: extended)
                 : record.shownKm(raw, capturedWallMs: wall, live: false)
         }
+        c.odometerShownWall = { raw, live, wall in keeper.load(profile).shownWallMs(raw, capturedWallMs: wall, live: live) }
         let kept = c.onLastKnown
         c.onLastKnown = { snapshot in kept?(snapshot); keeper.flush(profile) }
         let opened = c.onOpened
