@@ -27,6 +27,12 @@ extension VoltType {
 enum AppVersionName {
     static var name: String { name(Bundle.main.infoDictionary ?? [:]) }
 
+    /// The bundle's numeric version (CFBundleShortVersionString), as release notes' headings name it; "unknown" without.
+    static var number: String {
+        let text = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        return text.isEmpty ? "unknown" : text
+    }
+
     /// The build's voltVersionName, else the bundle's own version (CFBundleShortVersionString), else "unknown".
     static func name(_ info: [String: Any]) -> String {
         for key in ["voltVersionName", "CFBundleShortVersionString"] {

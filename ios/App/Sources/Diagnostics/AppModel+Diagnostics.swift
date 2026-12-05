@@ -21,7 +21,7 @@ extension AppModel {
     }
     static var crashFile: URL { diagnosticsFolder(nil).appendingPathComponent(CrashRecord.FILE_NAME) }
 
-    static var appVersion: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown" }
+    static var appVersion: String { AppVersionName.name }
     static var buildNumber: Int64 { Int64(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") ?? 0 }
     static var iosVersion: String { UIDevice.current.systemVersion }
     /// The model identifier ("iPhone16,1"): the phone's kind, never its name.
