@@ -57,9 +57,27 @@ final class CleanHomeParityTests: XCTestCase {
         clock.advance(1_000)
         let off = CleanHomeQuickLogic.item("feature:cruise_control", cruise, connection: c, recording: false)
         XCTAssertTrue(off.dimmed || off.state?.dimmed == true, "disconnected: 65%")
+        XCTAssertFalse(live.lastSeen)
+        XCTAssertEqual(off.lastSeen, off.dimmed, "dimmed for want of a live value: VoiceOver hears \", last seen\" (#827 r1)")
+        XCTAssertFalse(TextCatalog.string("dashboard_model_tile_desc_last_seen").isEmpty)
         if let ride = HomeQuickActions.entry(HomeQuickActions.riding) {
             XCTAssertFalse(CleanHomeQuickLogic.item(HomeQuickActions.riding, ride, connection: c, recording: false).dimmed, "Ride: Home's own")
         }
+    }
+
+    /// #827 r1: a ride's time so far saturates (a damaged start never crashes Home), and the Ride row's ride is the one that
+    /// ended last (CleanSubjects.scanRides), not the one that started last.
+    func testRideSummaryRules() {
+        XCTAssertEqual(AppModel.elapsedMs(now: 10_000, start: 4_000), 6_000)
+        XCTAssertEqual(AppModel.elapsedMs(now: 4_000, start: 10_000), 0, "a start in the future: 0")
+        XCTAssertEqual(AppModel.elapsedMs(now: 1_767_225_600_000, start: Int64.min), Int64.max, "Int64.min: saturates")
+        XCTAssertEqual(AppModel.elapsedMs(now: -5, start: Int64.max), 0)
+        typealias R = (id: String, active: Bool, end: Int64)
+        let rides: [R] = [("late start, early end", false, 2_000), ("early start, late end", false, 9_000),
+                          ("recording", true, 99_000), ("tie", false, 9_000)]
+        XCTAssertEqual(AppModel.endedLast(rides, active: { $0.active }, end: { $0.end })?.id, "early start, late end",
+                       "the greatest end, the first of equals, never the active one")
+        XCTAssertNil(AppModel.endedLast([R](), active: { $0.active }, end: { $0.end }))
     }
 
     /// "−13%": the number with its sign large, the percent sign set apart (drawn at the units' ratio).

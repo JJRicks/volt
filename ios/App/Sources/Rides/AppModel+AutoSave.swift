@@ -1,0 +1,58 @@
+// Ride auto-save's app wiring (ScooterService's rideAutoExport parts): the failure notice (AUTO_EXPORT_NOTICE, 78),
+// passes only once the ride library is open, and, on the iPhone, a pass when Volt comes to the front with rides
+// waiting (RideAutoExportRunner.cameToFront: iOS may have cut a background copy short).
+
+import Foundation
+import UIKit
+import VoltKit
+
+/// ScooterService.rideAutoExportFinished's notice: a success is silent and takes back an earlier failure's notice; a
+/// failure shows on the settings row from the stored id and, while Volt is out of sight, posts once per failure kind
+/// until the kind changes or a copy succeeds (RideAutoExport.notifies and notifiedAfter). Posted only when Volt may
+/// already notify: this never asks.
+final class RideAutoExportNotices {
+    /// The notice is about the app, not a scooter: one scope for it.
+    static let scope = "rides"
+    private let notices: Notices
+    private let visible: () -> Bool
+    /// The failure kind posted for the current stored failure (ScooterService.autoExportNotified), for this run of Volt.
+    private(set) var notified: RideAutoExport.Problem = .NONE
+    var foreground: NSObjectProtocol?
+
+    init(notices: Notices, visible: @escaping () -> Bool) {
+        self.notices = notices; self.visible = visible
+    }
+
+    deinit { if let foreground { NotificationCenter.default.removeObserver(foreground) } }
+
+    func finished(before: RideAutoExport.Problem, after: RideAutoExport.Problem) {
+        let shown = visible()
+        let post = RideAutoExport.notifies(before: before, after: after, notified: notified, visible: shown)
+        notified = RideAutoExport.notifiedAfter(before: before, after: after, notified: notified, visible: shown)
+        if after == .NONE { notices.withdraw(.autoExport, RideAutoExportNotices.scope) }
+        else if post { notices.post(RideAutoExportNotices.request(after)) }
+    }
+
+    /// ScooterService.showAutoExportNotice's words for a failure kind.
+    static func request(_ problem: RideAutoExport.Problem) -> NoticeRequest {
+        NoticeRequest(kind: .autoExport, scope: scope, title: L.autoSaveFailed,
+                      body: problem == .FOLDER ? L.autoSaveFolderNotice : L.autoSaveWriteNotice)
+    }
+}
+
+extension AppModel {
+    /// From makeNotices: the runner's notice, its library gate and the front-of-screen retry.
+    func wireAutoSave(_ notices: Notices) {
+        let autoSave = RideAutoExportNotices(notices: notices, visible: { [weak notices] in notices?.visibleSource() ?? false })
+        notices.autoSave = autoSave
+        let runner = rides.autoExport
+        runner.ready = { [weak rides] in rides?.storageReady == true }
+        let earlier = runner.done
+        runner.done = { [weak autoSave] before, after, again in
+            earlier?(before, after, again)
+            autoSave?.finished(before: before, after: after)
+        }
+        autoSave.foreground = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil,
+                                                                     queue: .main) { [weak runner] _ in runner?.cameToFront() }
+    }
+}
