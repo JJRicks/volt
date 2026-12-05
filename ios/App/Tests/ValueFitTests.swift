@@ -1,5 +1,5 @@
 // Widgets Home's fitting rules that need no window: the Trip card's columns (IconReadingStrip.STATS) and the card
-// title's size ladder. What they draw is checked in ValueFitRenderTests.
+// title's ladder. What they draw is checked in ValueFitRenderTests.
 
 import XCTest
 @testable import Volt
@@ -20,9 +20,10 @@ final class ValueFitTests: XCTestCase {
         XCTAssertEqual(TripWidget.columns(width: 0, textScale: 1, count: 5), 1, "not yet measured: one")
     }
 
-    /// The title steps down only where a word is wider than the card: 13, then 11.5, then 10 pt.
-    func testTitleSizes() {
-        XCTAssertEqual(WidgetCardTitle.sizes, [13, 11.5, 10])
+    /// The title's ladder is its words, then the type's icon (no smaller type): the icon is the palette's.
+    func testTitleFallsToTheTypesIcon() {
+        XCTAssertEqual(WidgetsPaletteSheet.icon("charging"), "bolt")
+        XCTAssertEqual(WidgetsPaletteSheet.icon("trip"), "rides")
         XCTAssertEqual(WordWrapText.longestWord("Charging power"), "Charging")
     }
 }

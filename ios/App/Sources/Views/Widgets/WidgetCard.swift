@@ -93,7 +93,8 @@ struct WidgetCard: View {
     private var heading: some View {
         HStack(spacing: 8) {
             if widget.type == "note" { VoltLineIcon(key: "note", size: 15, fallback: "note.text").foregroundStyle(VoltPalette.muted) }
-            WidgetCardTitle(text: DashboardConfig.displayTitle(widget))
+            WidgetCardTitle(text: DashboardConfig.displayTitle(widget),
+                            icon: ["note", "metric"].contains(widget.type) ? nil : WidgetsPaletteSheet.icon(widget.type))
                 .foregroundStyle(VoltPalette.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if widget.type == "metric" {
@@ -448,20 +449,30 @@ struct WordWrapLayout: Layout {
     }
 }
 
-/// A card's title: 13 pt medium on up to two lines, broken only between words. Where a word is wider than the card
-/// (a long word at the largest text sizes on a half-width card) it steps down to 11.5, then 10 pt, rather than cut the
-/// word; only a word wider than that ends in an ellipsis.
+/// A card's title (Tile's title: 13 pt medium, up to two lines, DashboardScreen.java:4142-4146), broken only between
+/// words. Android never draws it smaller; where a word of it is wider than the card (a long word at the largest text
+/// sizes on a half-width card) Android ends it in an ellipsis, which cuts the word. Here, by the narrow-label ladder, it
+/// falls to the card type's icon (DashboardScreen.widgetIcon) at the text size, the title kept for VoiceOver and as the
+/// icon's long-press tooltip. Where the heading already shows an icon (a note's, a single reading's) the title just
+/// gives way to it.
 struct WidgetCardTitle: View {
     let text: String
-    static let sizes: [CGFloat] = [13, 11.5, 10]
+    /// The type's icon, or nil where the heading has its own.
+    let icon: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            ForEach(WidgetCardTitle.sizes, id: \.self) { points in
-                WordWrapText(text: text, lines: 2).font(VoltTypeSpec(.medium, points, .subheadline).font)
+            WordWrapText(text: text, lines: 2)
+            if let icon {
+                WidgetGlyph(key: icon, size: 15 * WidgetsGrid.textScale(typeSize)).widgetTooltip(text)
+            } else {
+                Color.clear.frame(width: 0, height: 0)
             }
-            Text(text).lineLimit(1).font(VoltTypeSpec(.medium, WidgetCardTitle.sizes.last ?? 10, .subheadline).font)
         }
+        .font(VoltTypeSpec(.medium, 13, .subheadline).font)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(text)
     }
 }
 
