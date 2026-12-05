@@ -389,8 +389,13 @@ struct NoteWidget: View {
     var body: some View {
         text
             // The note's place, for its tap target while editing (WidgetsGrid: the card itself takes no touches then).
-            .anchorPreference(key: WidgetNoteTarget.self, value: .bounds) { $0 }
+            .anchorPreference(key: WidgetNoteTarget.self, value: .bounds) { WidgetNoteTarget.Value(note: $0) }
+            // While editing (the card is disabled then) the target over the note says it, "<note>. Edit note": the note's
+            // own words aren't read a second time (#927 r1 F03).
+            .accessibilityHidden(!isEnabled)
     }
+
+    @Environment(\.isEnabled) private var isEnabled
 
     @ViewBuilder private var text: some View {
         if note.isEmpty {
@@ -414,10 +419,39 @@ struct NoteWidget: View {
 }
 
 /// Where a note card's note is drawn (Android's subtitle, tagged EDIT_ACTION): while editing, a tap there opens the note's
-/// editor, the one control of a card's content that stays on (Tile.disableInputs).
+/// editor, the one control of a card's content that stays on (Tile.disableInputs). With it, where the editor's controls
+/// are drawn (their squares and the corner's disc, not their larger touch areas): over the note only those keep their
+/// taps (#927 r1 F01).
 struct WidgetNoteTarget: PreferenceKey {
-    static let defaultValue: Anchor<CGRect>? = nil
-    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = value ?? nextValue() }
+    struct Value {
+        var note: Anchor<CGRect>? = nil
+        var drawn: [Anchor<CGRect>] = []
+    }
+    static let defaultValue = Value()
+    static func reduce(value: inout Value, nextValue: () -> Value) {
+        let next = nextValue()
+        if value.note == nil { value.note = next.note }
+        value.drawn += next.drawn
+    }
+
+    /// The note's tap area in the card (`card`: its bounds): the note at least 48 pt wide (#927 r1 F02), within the card.
+    static func place(_ note: CGRect, card: CGRect) -> CGRect {
+        var r = note
+        if r.width < 48 { r.size.width = 48 }
+        if r.maxX > card.maxX { r.origin.x = max(card.minX, card.maxX - r.width) }
+        return r.intersection(card)
+    }
+
+    /// The target's shape in its own coordinates (`place`'s origin at zero): the whole place but the controls drawn over
+    /// it, so a tap on a drawn square goes to that control and any other tap on the note opens the note.
+    static func shape(place: CGRect, drawn: [CGRect]) -> Path {
+        var path = Path(CGRect(origin: .zero, size: place.size))
+        for d in drawn {
+            let hole = d.intersection(place)
+            if !hole.isNull, !hole.isEmpty { path.addRect(hole.offsetBy(dx: -place.minX, dy: -place.minY)) }
+        }
+        return path
+    }
 }
 
 struct MetricWidget: View {

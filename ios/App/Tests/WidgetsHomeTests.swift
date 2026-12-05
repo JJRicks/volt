@@ -590,6 +590,27 @@ final class WidgetsHomeTests: XCTestCase {
         XCTAssertEqual(reread.widgets.first { $0.id == note.id }?.note, "Tyres at 50 psi", "saved at once (changedWidget)")
     }
 
+    /// #927 r1: the note's target is at least 48 pt wide, kept in the card (F02); over the note, the editor's drawn
+    /// squares keep their taps and their invisible margins yield to the note (F01).
+    func testNoteTargetPlaceAndShape() {
+        let card = CGRect(x: 0, y: 0, width: 170, height: 182)
+        XCTAssertEqual(WidgetNoteTarget.place(CGRect(x: 18, y: 60, width: 9, height: 48), card: card), CGRect(x: 18, y: 60, width: 48, height: 48),
+                       "a one-letter note still gets 48 pt")
+        XCTAssertEqual(WidgetNoteTarget.place(CGRect(x: 150, y: 60, width: 9, height: 48), card: card), CGRect(x: 122, y: 60, width: 48, height: 48),
+                       "kept inside the card")
+        XCTAssertEqual(WidgetNoteTarget.place(CGRect(x: 18, y: 160, width: 120, height: 48), card: card).maxY, 182, "cut at the card's foot")
+        let place = CGRect(x: 18, y: 30, width: 140, height: 60)
+        // A drawn 30 pt square over the note's top right (its 52 pt touch area reaches further), and one off the note.
+        let trash = CGRect(x: 120, y: 14, width: 30, height: 30)
+        let shape = WidgetNoteTarget.shape(place: place, drawn: [trash, CGRect(x: 10, y: 120, width: 30, height: 30)])
+        func takes(_ x: CGFloat, _ y: CGFloat) -> Bool { shape.contains(CGPoint(x: x - place.minX, y: y - place.minY), eoFill: true) }
+        XCTAssertFalse(takes(135, 38), "on the drawn square: the control's")
+        XCTAssertTrue(takes(112, 38), "beside the square, in its touch margin: the note's")
+        XCTAssertTrue(takes(135, 50), "under the square, in its touch margin: the note's")
+        XCTAssertTrue(takes(40, 60), "the note's text")
+        XCTAssertTrue(takes(30, 88), "a square off the note leaves no hole in it")
+    }
+
     func testClearingHistoryReachesTheCharts() throws {
         let scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382")
         model.store.put(scooter)
