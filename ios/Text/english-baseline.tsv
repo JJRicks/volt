@@ -95,7 +95,7 @@ ios/VoltKit/Sources/VoltKit/Rides/RideNames.swift	1	"Mode " before a raw drive-m
 ios/VoltKit/Sources/VoltKit/Rides/RideRecorder.swift	3	journal gap reasons: file data, as ScooterService.java writes them
 ios/VoltKit/Sources/VoltKit/Rides/RideStore.swift	7	ride summary notes: English in Java too (RideStore); move with Android
 ios/VoltKit/Sources/VoltKit/Rides/RideText.swift	1	Java number spellings (Infinity)
-ios/VoltKit/Sources/VoltKit/Search/HubSearchTables.swift	104	Hub search's English search keys and row titles (Android's HubSearchTables, the same English data): matched, never shown
+ios/VoltKit/Sources/VoltKit/Search/HubSearchTables.swift	105	Hub search's English search keys and row titles (Android's HubSearchTables, the same English data): matched, never shown
 ios/VoltKit/Sources/VoltKit/Session.swift	13	session event log lines (diagnostics); the app shows its own L text; the Couldn't connect report's Send and Receive activity lines (BleController.event's English, never shown, untranslated on Android too)
 ios/VoltKit/Sources/VoltKit/Settings/AppSettingsRules.swift	11	language endonyms: data, as the generated AppLanguages.ENDONYMS (l10n/lang/*.tsv), each in its own language; DisplayTime.recent's fixed English "dd MMM" pattern, as in Java
 ios/VoltKit/Sources/VoltKit/Telemetry.swift	128	Telemetry catalogue: English ids and data, as Telemetry.java; display names come from ScooterReadingLabels; JavaFormat.fixed's "Infinity" is Java's String.format text
