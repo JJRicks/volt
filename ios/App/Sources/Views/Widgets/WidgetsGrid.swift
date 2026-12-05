@@ -172,9 +172,10 @@ struct WidgetsGrid: View {
         if let widget = actionsFor {
             Button(TextCatalog.string("dashboard_move_widget")) { placing = widget }
             Button(TextCatalog.string("dashboard_edit_widget")) { optionsFor = widget }
-            if DashboardEdits.canDuplicate(editor.config, widget) {
-                Button(TextCatalog.string("dashboard_duplicate_widget")) { editor.duplicate(widget) }
-            }
+            // Duplicate stays in its place, greyed where it can't be done (one lock card, the widget limit), as Android's
+            // menu item is disabled rather than gone; Remove in the danger colour (destructive).
+            Button(TextCatalog.string("dashboard_duplicate_widget")) { editor.duplicate(widget) }
+                .disabled(!DashboardEdits.canDuplicate(editor.config, widget))
             Button(TextCatalog.string("dashboard_remove_widget"), role: .destructive) { editor.remove(widget) }
         }
     }

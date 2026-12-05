@@ -668,6 +668,8 @@ struct WidgetMetricPicker: View {
 struct WidgetSearchField: View {
     let hint: String
     @Binding var query: String
+    /// What VoiceOver says for the field, where it isn't the hint (the shortcut picker's "Search quick settings").
+    var spoken: String? = nil
     var body: some View {
         TextField(hint, text: $query)
             .textInputAutocapitalization(.never)
@@ -677,7 +679,7 @@ struct WidgetSearchField: View {
             .frame(minHeight: 48)
             .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(VoltPalette.raised))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(VoltPalette.outline, lineWidth: 1))
-            .accessibilityLabel(hint)
+            .accessibilityLabel(spoken ?? hint)
     }
 }
 

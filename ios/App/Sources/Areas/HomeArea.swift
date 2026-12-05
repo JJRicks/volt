@@ -4,11 +4,15 @@
 import SwiftUI
 import VoltKit
 
-/// Edit Home's sheet over the whole app: its slots, or the picker for one slot (renders).
+/// Edit Home's sheet over the whole app: its style and slots (Clean Home's Edit), the slots alone (Settings › Home style's
+/// Quick actions: HomeStyleScreen.showSlots), or the picker for one slot (renders).
 enum HomeEditSheet: Hashable, Identifiable {
     case slots
+    case quick
     case picker(Int)
-    var id: String { switch self { case .slots: return "slots"; case .picker(let i): return "picker-\(i)" } }
+    var id: String {
+        switch self { case .slots: return "slots"; case .quick: return "quick"; case .picker(let i): return "picker-\(i)" }
+    }
 }
 
 extension Router {
@@ -23,7 +27,11 @@ private struct HomeEditRootSheet: View {
     @EnvironmentObject private var router: Router
     var body: some View {
         content.sheet(item: $router.homeEdit) { which in
-            if case .picker(let i) = which { EditHomeSheet(picking: i) } else { EditHomeSheet() }
+            switch which {
+            case .picker(let i): EditHomeSheet(picking: i)
+            case .quick: EditHomeSheet(style: false)
+            case .slots: EditHomeSheet()
+            }
         }
     }
 }
