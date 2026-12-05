@@ -130,8 +130,6 @@ enum SearchDestination {
     static let notOnPhone: Set<String> = [
         HubSearchTables.settingUpdateAuto,         // updates come from the App Store
         HubSearchTables.settingCheckUpdates,
-        HubSearchTables.settingAutoSave,           // ride auto-save isn't on the iPhone yet
-        HubSearchTables.settingAutoSaveFolder,
         HubSearchTables.settingMapStyle,           // Map settings is a sheet over Recording settings (#800): no row to land on
         HubSearchTables.settingJustBackMap,
         HubSearchTables.settingMapStorage,

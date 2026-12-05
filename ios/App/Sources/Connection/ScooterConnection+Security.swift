@@ -255,7 +255,10 @@ extension ScooterConnection {
         recheck = nil
         recheckToken += 1
         // endRecheck: the verdict's words on this scooter's row (Connection activity's results).
-        if let result = r.result(v, read: read) { panel.recordResult(ProximityFollowUp.KEY, CommandEvidence.recheckToken(result)) }
+        // Only while the results are still this scooter's (BleController: r.profileId.equals(resultsProfileId)).
+        if let result = r.result(v, read: read), r.profileId == activity.resultsProfile {
+            panel.recordResult(ProximityFollowUp.KEY, CommandEvidence.recheckToken(result))
+        }
         noteEvent("Proximity change after reconnect: " + v.rawValue.lowercased().replacingOccurrences(of: "_", with: " "))
         switch r.notice(v) {
         case .confirmed(let on)?: securityMessage = TextCatalog.string(on ? "ios_security_proximity_confirmed_on" : "ios_security_proximity_confirmed_off")

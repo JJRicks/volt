@@ -55,7 +55,7 @@ struct NoticeTaps: ViewModifier {
                 model.chargeSchedule.testNoticeTapped(opened)
                 router.path = [.battery]
             }
-        case .autoStop, .chargeDone, .missedStart, .chargeAlert, .alertPaused, .chargeLive:
+        case .autoStop, .chargeDone, .missedStart, .chargeAlert, .alertPaused, .chargeLive, .autoExport:
             break
         }
     }

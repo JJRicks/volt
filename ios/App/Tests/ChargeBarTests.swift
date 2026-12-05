@@ -4,6 +4,7 @@
 // the mark, never moves it; VoiceOver's increment commits one step; a refused gate says the control's words. A
 // ManualScheduler drives the simulated scooter; no real time.
 
+import SwiftUI
 import XCTest
 import VoltKit
 @testable import Volt
@@ -270,5 +271,97 @@ final class ChargeBarTests: XCTestCase {
         stale.otherPending = true
         bar.update(stale)
         XCTAssertTrue(bar.spokenValue.hasPrefix(ControlsText.lastKnownValue(ChargingText.percent("80"))), bar.spokenValue)
+    }
+
+    // MARK: #844 round 1
+
+    /// F01/F02: a control's failure words wait while they can't be seen (a sheet up, Volt not in front) and then show
+    /// once, in Home's message, however long that takes (rides.notify alone clears after 2 s, seen or not).
+    func testAFailureWaitsUntilItCanBeSeenThenShowsOnce() {
+        charging()
+        var hidden = true
+        model.controlNotices.presenting = { hidden }
+        model.controlNotices.poll = 0.02
+        model.connection?.simulationScene?.scooter.acknowledgesChanges = false
+        touch(from: x(80) + 2, to: x(90) + 2)
+        bar.lifted()
+        bar.reset()
+        var left: Int64 = 9_000
+        while left > 0 { clock.advance(250); left -= 250; RunLoop.main.run(until: Date().addingTimeInterval(0.001)) }
+        XCTAssertEqual(model.controlNotices.held, ControlsText.chipNotConfirmed, "held while it can't be seen")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertNil(model.rides.message, "not shown behind the sheet")
+        hidden = false
+        let end = Date().addingTimeInterval(2)
+        while model.rides.message == nil && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertEqual(model.rides.message?.text, ControlsText.chipNotConfirmed, "shown once it can be seen")
+        XCTAssertNil(model.controlNotices.held)
+    }
+
+    /// F04: a bar rebuilt while its write is in flight (Home left and back) shows and speaks the value that write asked
+    /// for as the one confirming, not the old limit; when the write fails, the mark goes back and the connection says so.
+    func testABarRebuiltMidWriteShowsTheValueBeingConfirmed() {
+        charging()
+        model.connection?.onChangeWords = { [unowned self] in self.said.append($0) }
+        model.connection?.simulationScene?.scooter.acknowledgesChanges = false
+        touch(from: x(80) + 2, to: x(90) + 2)
+        bar.lifted()
+        run(1_000)
+        bar.reset()
+        let again = ChargeBarController()
+        again.model = model
+        again.notify = { [unowned self] in self.said.append($0) }
+        again.update(facts())
+        XCTAssertTrue(again.pending)
+        XCTAssertEqual(again.drawn, 90, "the value being confirmed")
+        XCTAssertTrue(again.spokenValue.hasPrefix(ChargingText.percent("90")), again.spokenValue)
+        var left: Int64 = 9_000
+        while left > 0 { clock.advance(250); left -= 250; RunLoop.main.run(until: Date().addingTimeInterval(0.001)) }
+        model.connection?.refresh()
+        again.update(facts())
+        XCTAssertFalse(again.pending)
+        XCTAssertEqual(again.drawn, 80)
+        XCTAssertEqual(said, [ControlsText.chipNotConfirmed])
+        // A new bar after that write ended takes nothing from it.
+        let third = ChargeBarController()
+        third.model = model
+        third.update(facts())
+        XCTAssertFalse(third.pending)
+    }
+
+    /// F05: a change the session finishes at once, before change() returns (a readmit cancel on a status gone stale), is
+    /// still watched: its failure is said once, and nothing is left behind as in flight.
+    func testAChangeFinishedAtOnceIsStillSaid() throws {
+        charging()
+        let c = try XCTUnwrap(model.connection)
+        c.onChangeWords = { [unowned self] in self.said.append($0) }
+        let session = try XCTUnwrap(c.session)
+        c.willSendChange = { feature in
+            c.sessionChangeFinished(session, .cancelled(feature: feature, reason: nil))
+        }
+        _ = c.change(ChargeBarFacts.key, to: 90, announce: true)
+        c.willSendChange = nil
+        XCTAssertEqual(said, [ControlsText.chipNotConfirmed], "said once")
+        let refused = c.change(ChargeBarFacts.key, to: 80, announce: true)
+        if case .sent = refused {} else { XCTAssertNil(c.announcedTarget(ChargeBarFacts.key), "a change not sent isn't watched") }
+    }
+
+    /// F03: a message replacing one still showing (a control's failure over a ride refusal) is announced too, not only
+    /// the first one to appear.
+    func testAMessageReplacingAnotherIsAnnounced() {
+        var spoken: [String] = []
+        let saved = RideMessageVoice.post
+        RideMessageVoice.post = { spoken.append($0) }
+        defer { RideMessageVoice.post = saved }
+        let host = UIHostingController(rootView: RideOverlay().environmentObject(model))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 800))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil }
+        model.rides.notify("first")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        model.rides.notify(ControlsText.chipNotConfirmed)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertEqual(spoken, ["first", ControlsText.chipNotConfirmed])
     }
 }

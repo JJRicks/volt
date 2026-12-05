@@ -16,6 +16,14 @@ public protocol ScooterLink: AnyObject {
     func write(_ frame: OutboundFrame)
     /// Ends the link. The session sends nothing after this.
     func close()
+    /// The rules a simulated scooter with a chosen model answers by (Developer options › Simulated model: Android's
+    /// BleController.descriptor while simulating, DeviceDescriptor.simulated), or nil: a real scooter, or the UT5 MAX
+    /// simulator as it always was, is judged by what it reports.
+    var simulatedRules: DeviceDescriptor? { get }
+}
+
+extension ScooterLink {
+    public var simulatedRules: DeviceDescriptor? { nil }
 }
 
 /// Time and deferred work for a session, and work to run on the session's queue.
@@ -494,6 +502,7 @@ public final class Session {
     public var powerJudged: Bool { ScooterPowerState.armed(ModelRegistry.ut5Max(descriptor), pushesSeen) }
 
     public var descriptor: DeviceDescriptor {
+        if let rules = link.simulatedRules { return rules }
         let meter = telemetry.metric("meter_version")
         let inputs = DescriptorInputs(serial: serial, advertisedPid: identity.advertisedPid, transport: identity.transport, role: role.rawValue,
                                       meter: meter?.value, controller: telemetry.metric("controller_version")?.value,
@@ -699,11 +708,14 @@ public final class Session {
         }
         // Motion while a held change is still unsent closes it for good: stopping again before it goes out never reopens it.
         if f.cmd == 0x91 || f.cmd == 0x92 { lookAtHeldChange() }
-        if f.error == 0 && ScooterPowerState.pushes.contains(f.cmd) { lastPushNowMs = now; observePower(pushedNow: true) }
-        if f.error == 0 && power.frame(f.cmd, scheduler.awakeMs) && !pushesSeen {
+        let pushed = f.error == 0 && power.frame(f.cmd, scheduler.awakeMs)
+        if pushed && !pushesSeen {
             pushesSeen = true
             event("Scooter pushes its own reports: judged for being switched off from now on")
         }
+        // BleController.pushed() (only for a push power.frame took): the verdict is looked at once power.frame has the
+        // push, so a switch-on is logged by this push, not the next.
+        if pushed { lastPushNowMs = now; observePower(pushedNow: true) }
         guard var pending = mutation else { return }
         // Release this scooter's reply ends it here (BleController.releaseReply).
         if pending.frame.request.kind == .release && pending.sent && f.cmd == pending.frame.cmd { releaseReply(f.error); return }
