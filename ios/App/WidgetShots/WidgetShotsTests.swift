@@ -21,9 +21,11 @@ final class WidgetShotsTests: XCTestCase {
         app.launchArguments = ["-voltWidgetFixture", fixture]
         app.launch()
         sleep(7) // the simulation reaches its readings and the fixture is written
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        // The matching in-app view: Volt's Home with the same simulated scooter, beside the widgets on the owner page.
+        shoot("\(tag)-\(fixture)-app")
         XCUIDevice.shared.press(.home)
         sleep(2)
-        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         if env["WIDGET_SHOTS_ADD"] != "0" {
             // Gallery order: Volt's widgets as the bundle lists them after the Live Activity: Battery overview, Charging,
             // Lock bar; each kind's sizes in its families' order.
