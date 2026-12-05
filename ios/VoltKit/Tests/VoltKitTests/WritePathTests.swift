@@ -145,6 +145,37 @@ final class WritePathTests: XCTestCase {
         }
     }
 
+    /// Range following's origin (AUTOMATIC_RANGE_FOLLOW, BleController.set) reaches MutationGate through the same writer:
+    /// the UT5 MAX's range estimate only, never another control or another model, and never during a compatibility check.
+    func testRangeFollowsOriginIsTheUt5MaxRangeEstimateOnly() {
+        var rt = CapabilityResolver.Runtime()
+        rt.ready = true; rt.stationary = true; rt.motionSeen = true; rt.owner = true; rt.nowMs = 12_000
+        var data = [UInt8](repeating: 0, count: 46)
+        data[2] = 3; data[16] = 2; data[32] = 80
+        let status = StatusFields.of(try! Wire.parse(Wire.encode(cmd: 0x70, data: data, lengthPresent: true, flag: 0)), observedMs: 10_000)
+        let ut5 = DeviceDescriptor.of(serial: "N2538000US1234567", advertisedPid: "2538", advertisedWallMs: 1)
+        guard case .admitted(let frame) = ControlWriter.admit("range_algorithm", 3, origin: .automaticRangeFollow, descriptor: ut5,
+                                                             status: status, runtime: rt) else { return XCTFail("the UT5 MAX's range estimate") }
+        XCTAssertEqual(frame.request.origin, .automaticRangeFollow)
+        XCTAssertEqual(frame.request.feature, "range_algorithm")
+        for key in ["headlight", "maximum_speed", "lock", "lock_expiry", "charge_limit"] {
+            if case .admitted = ControlWriter.admit(key, 1, origin: .automaticRangeFollow, descriptor: ut5, status: status, runtime: rt) {
+                XCTFail("\(key) admitted for range following")
+            }
+        }
+        let other = DeviceDescriptor.of(serial: "N2345000US1234567", advertisedPid: "23452", advertisedWallMs: 1)
+        if case .admitted = ControlWriter.admit("range_algorithm", 3, origin: .automaticRangeFollow, descriptor: other, status: status, runtime: rt) {
+            XCTFail("another model's range estimate admitted for range following")
+        }
+        var checking = rt; checking.discovery = true
+        if case .admitted = ControlWriter.admit("range_algorithm", 3, origin: .automaticRangeFollow, descriptor: ut5, status: status, runtime: checking) {
+            XCTFail("admitted during a compatibility check")
+        }
+        if case .admitted = ControlWriter.admit("range_algorithm", 3, origin: .experimental, descriptor: ut5, status: status, runtime: rt) {
+            XCTFail("another automatic origin still refused here")
+        }
+    }
+
     func testAnOfficialGroupModelUsesItsOwnVariant() {
         // A group D model (2545): Eco/Turbo on 0x58, and its settings byte 1 is that setting, not the drive mode.
         let (session, scooter, recorder, clock) = open(serial: "N2545000US1234567", advertisedPid: "25451")

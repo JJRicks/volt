@@ -45,11 +45,15 @@ public enum ControlWriter {
         case invalid(String)
     }
 
-    /// A plain change of one control to one value (lock 1/0 included). Origins: the owner's tap (USER), or Keep the
-    /// scooter on while charging (AUTOMATIC_KEEP_ON, the lock duration only); MutationGate refuses anything else here.
+    /// A plain change of one control to one value (lock 1/0 included). Origins: the owner's tap (USER), Keep the scooter
+    /// on while charging (AUTOMATIC_KEEP_ON, the lock duration only), or range following the drive mode
+    /// (AUTOMATIC_RANGE_FOLLOW: BleController.set's origin; MutationGate admits it only for the UT5 MAX's range estimate);
+    /// anything else is refused here.
     static func admit(_ feature: String, _ value: Int, origin: MutationGate.Origin = .user, descriptor d: DeviceDescriptor?,
                       status s: StatusFields, runtime rt: CapabilityResolver.Runtime) -> Outcome {
-        guard origin == .user || origin == .automaticKeepOn else { return .refused(.modelExcluded, ControlsText.reasonModelExcluded) }
+        guard origin == .user || origin == .automaticKeepOn || origin == .automaticRangeFollow else {
+            return .refused(.modelExcluded, ControlsText.reasonModelExcluded)
+        }
         guard ScooterCommands.known(feature) else { return .refused(.modelExcluded, ControlsText.reasonModelExcluded) }
         let request = MutationGate.Request(.set, feature, value, origin)
         let decision = MutationGate.check(request, d, s, rt)
