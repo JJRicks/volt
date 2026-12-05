@@ -181,9 +181,11 @@ public enum DisplayUnits {
         return choose(UnitWords.quantity(String(value), UnitWords.kmh), UnitWords.quantity(fixed(Double(value) / kmPerMile, 1), UnitWords.mph), units)
     }
 
-    /// featureValueText: the same in the shown language (English for now, so the same text).
+    /// featureValueText: the same in the shown language. Any value but a speed is the catalogue's label translated
+    /// (Feature.valueText: OptionText.shown), as Android's feature.valueText; a speed is featureValue's, whose words
+    /// (the units) are already the shown language's (#867 r2).
     public static func featureValueText(_ feature: ScooterCommands.Feature, _ value: Int, units: String) -> String {
-        featureValue(feature, value, units: units)
+        feature.unit != UnitWords.kmh || (value == 0 && feature.zeroIsOff) ? feature.valueText(value) : featureValue(feature, value, units: units)
     }
 
     /// sliderEnds: a slider's two range ends, {low, high}. A speed's low end is its number alone; Off stays Off.

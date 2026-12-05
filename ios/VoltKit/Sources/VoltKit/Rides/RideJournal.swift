@@ -216,13 +216,18 @@ public enum RideJournal {
     /// Java's InputStreamReader("UTF-8"): malformed bytes become U+FFFD.
     static func decode(_ data: Data) -> String { String(decoding: data, as: UTF8.self) }
 
-    /// Whether a record is a START with readable clocks (RideStore.acceptedStartRecord), its wall time one a phone could
-    /// have written (0 to DisplayTime.maxWallMs): a damaged START (Int64.min, say) would overflow every age worked from it
-    /// (#827 r1; Android takes any number there: IOS-ANDROID-DIFFERENCES.md).
+    /// Whether a record is a START with readable clocks (RideStore.acceptedStartRecord). Any number is taken, as on
+    /// Android: a start no phone could have written (Int64.min, past year 9999) still reads, so a restore never refuses
+    /// or skips that ride (#846 r1); the replay reads its time as unset (replayStartWall).
     static func acceptedStart(_ r: [String]) -> Bool {
-        guard r.count == 15, r[0] == "1", r[1] == "START", let wall = javaParseLong(r[3]), javaParseLong(r[4]) != nil else { return false }
-        return wall >= 0 && wall <= DisplayTime.maxWallMs
+        r.count == 15 && r[0] == "1" && r[1] == "START" && javaParseLong(r[3]) != nil && javaParseLong(r[4]) != nil
     }
+
+    /// The START wall time a replay keeps: one DisplayTime.shows rejects (Int64.min, past year 9999, before 1970) is read
+    /// as 0, the unset clock every path already handles: shown "—", no overflow where Java would wrap (an age, the
+    /// learned range's end − start, the Live Activity's clock), never the newest in recovery, listed last (#867 r1).
+    /// Android keeps the raw number. The journal's own START (RideJournal.start, a restore's identity) stays raw.
+    static func replayStartWall(_ raw: Int64) -> Int64 { DisplayTime.shows(raw) ? raw : 0 }
 
     /// RideStore.read's state machine, one record at a time: rows before the first START are skipped; a sample counts
     /// only as a whole BEGIN/SENSOR/COMMIT frame with matching frame number, clocks and counts; a row with an unreadable
@@ -242,7 +247,7 @@ public enum RideJournal {
             if !started {
                 guard acceptedStart(r) else { return nil }
                 started = true
-                return .start(wallMs: wall, monoMs: mono, scooterId: r[6], label: r[8], direction: r[13])
+                return .start(wallMs: replayStartWall(wall), monoMs: mono, scooterId: r[6], label: r[8], direction: r[13])
             }
             switch event {
             case "RENAME": return .rename(r[14])

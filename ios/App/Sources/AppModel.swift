@@ -33,6 +33,21 @@ final class AppModel: ObservableObject {
     let testJournal: TestJournal
     /// This app session's attempts on the scooter connected last (ConnectionReport.Journal), for lane P8's offer.
     let connectJournal = ConnectionReport.Journal()
+    /// BleController's events and commandResults for the app's life (Data › Diagnostics, About › Connection activity):
+    /// every connection this model makes writes here, so a fresh connect keeps them. AppSession.restart hands it to the
+    /// next model (Android's process lives on through Back up & restore's page; only Close Volt ends it).
+    var activity = ConnectionActivityRecord()
+    private var simulationNoted = false
+
+    /// BleController.setSimulation's notice: "Simulation on" or "Simulation off" in the event list, in English as every
+    /// event line is (ConnectionText.english), so a simulation's lines are bracketed in the app's one list.
+    private func noteSimulation(_ on: Bool) {
+        // Once each way: an "off" only ends an "on" (the model may drop a simulation that already closed).
+        guard on != simulationNoted else { return }
+        simulationNoted = on
+        objectWillChange.send()
+        activity.notice(on ? "ble_simulation_on" : "ble_simulation_off", wallMs: Int64(Date().timeIntervalSince1970 * 1000))
+    }
     /// Find it nearby's tally (BleController's FindNearby.Timeouts, in memory only): failed attempts at the saved address,
     /// and those in this stay on Home. Connection/AppModel+FindNearby.swift feeds it.
     @Published var findTimeouts = FindNearby.Timeouts()
@@ -386,6 +401,7 @@ final class AppModel: ObservableObject {
                                   saved: { store.scooter(id) }, allSaved: { store.scooters },
                                   keyFor: { keys.keyForOwnerCheck(id) },
                                   keyUnreadable: { keys.keyStateForOwnerCheck(id) == .unreadable }, addPick: addPick, findPick: findAt)
+        c.activity = activity // the app's one event list and results (this scooter's kept, another's cleared)
         c.madeKeys = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(settings))) // setup screens: the made-key tie
         c.accountKeys = AccountKeyOffers.Records(settings) // and any other key setup gave (#773, #823 r1 F02)
         c.testJournal = testJournal // Experimental controls tries, journalled before every write
@@ -533,12 +549,14 @@ final class AppModel: ObservableObject {
         let c = ScooterConnection(scooterID: nil, title: L.simulatedScooter, transport: SimulatedTransport(scheduler: scheduler, charge: charge, model: simulatedModel),
                                   scheduler: scheduler, saved: { nil },
                                   keyFor: { OwnerIdentity(hex: SimulationScene.ownerKey) })
+        c.activity = activity // the app's one event list; a simulation starts with no results (setSimulation)
         // The simulated ride counts on the active scooter's simulation scope, in memory only (Android's maintenanceScope).
         let scope = MaintenanceBook.scope(active: activeScooter?.id, simulating: true)
         c.onOdometer = { [weak maintenance] km, bits in maintenance?.observe(scope, km: km, bits: bits) }
         wireDiagnostics(c, nil)
         use(c)
         c.start()
+        noteSimulation(true)
         // The queued auto start reads the link as last published: publish the simulation now.
         rides.linkChanged()
         return c
@@ -590,8 +608,12 @@ final class AppModel: ObservableObject {
         if stoppedForBackup { return }
         // The simulator's keep-on note never outlives its session (ScooterService.setSimulation).
         if connection?.isSimulated == true { keepOn.forget(KeepOnHub.simulationScope) }
+        // Simulation stopping clears the results it made (setSimulation's commandResults.clear()); the events stay.
+        let simulationEnds = connection?.isSimulated == true
+        if simulationEnds { activity.clearResults() }
         maintenance.flush()
         connection?.close(.replaced)
+        if simulationEnds { noteSimulation(false) }
         connection = nil
         connectionWatch = nil
         refreshTimer?.invalidate()
@@ -602,8 +624,16 @@ final class AppModel: ObservableObject {
         connection = c
         // The charge recording's part in the charger in effect and in a charger choice (AppModel+Charging).
         wireCharging(c)
-        // A change's failure said wherever Volt is (Home's charge bar: ScooterConnection.announceOutcome).
-        c.onChangeWords = { [weak self] words in self?.rides.notify(words) }
+        // A change's failure said wherever Volt is (Home's charge bar: ScooterConnection.change's announce), held with the
+        // Security notices while a sheet is up or Volt isn't in front, then shown once (HeldSecurityNotice; #844 r1,
+        // #852 r1); a newer change of the feature sent withdraws its words still waiting. The connection reports on the
+        // main thread.
+        c.onChangeWords = { [weak self] feature, words in
+            MainActor.assumeIsolated {
+                HeldSecurityNotice.shared.show(control: feature, words) { [weak self] shown in AppModel.live(self)?.rides.notify(shown) }
+            }
+        }
+        c.onChangeRequested = { feature in MainActor.assumeIsolated { HeldSecurityNotice.shared.withdraw(control: feature) } }
         // The scooter list shows the connection's state.
         connectionWatch = c.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()

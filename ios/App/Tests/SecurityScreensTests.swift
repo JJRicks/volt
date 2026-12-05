@@ -48,6 +48,7 @@ final class SecurityScreensTests: XCTestCase {
     private var scooter: SavedScooter!
 
     override func setUp() {
+        MainActor.assumeIsolated { HeldSecurityNotice.shared.clear() }
         suite = "volt-security-tests-\(UUID().uuidString)"
         settings = UserDefaults(suiteName: suite)!
         clock = ManualScheduler()
@@ -347,6 +348,39 @@ extension SecurityScreensTests {
         XCTAssertEqual(c.phase, .ready)
         XCTAssertFalse(c.security.confirming)
         XCTAssertEqual(c.securityMessage, TextCatalog.string("ios_security_proximity_confirmed_off"))
+    }
+
+    /// The "reconnecting" result names the scooter's own Bluetooth restart only for a native drop of this link, after
+    /// the change went out (Release's drop.atMs >= sentMs, #851 round 1): an earlier link's drop says nothing.
+    func testTheReconnectingResultReadsOnlyThisLinksDrop() throws {
+        func token(native: Bool) -> String {
+            CommandEvidence.closedToken(ProximityFollowUp.closedResult(key: ProximityFollowUp.KEY, sent: true, guided: false,
+                                                                       reconnecting: true, nativeDrop: native), read: nil)
+        }
+        XCTAssertNotEqual(token(native: true), token(native: false))
+        var status = SimulatedScooter.standardReplies(serial: "N2538000US0000001")[.vehicle]!
+        status[14] = 1
+        let c = try connect()
+        transport.scooter.replies[.vehicle] = status
+        clock.advance(2_100); parked()
+        func dropAfterSending(_ dropAtMs: (Int64) -> Int64) -> String? {
+            transport.scooter.acknowledgesChanges = false
+            c.setProximity(c.security.proximity != 1)
+            clock.advance(50)
+            guard let sentMs = c.proximitySent?.ms else { XCTFail("not sent"); return nil }
+            transport.drop = LinkDrop(native: true, code: 19, adapterOn: true, atMs: dropAtMs(sentMs))
+            transport.events?.transportLost()
+            let result = model.activity.results.first { $0.key == ProximityFollowUp.KEY }?.token
+            clock.advance(3_000)
+            XCTAssertEqual(c.phase, .ready)
+            transport.scooter.acknowledgesChanges = true
+            parked()
+            return result
+        }
+        // A native drop left from an earlier link: not this change's.
+        XCTAssertEqual(dropAfterSending { $0 - 1_000 }, token(native: false))
+        // This link's own native drop, after the send: the scooter's restart.
+        XCTAssertEqual(dropAfterSending { $0 + 10 }, token(native: true))
     }
 
     // MARK: a PIN or proximity change that doesn't go through (#744 review F06)

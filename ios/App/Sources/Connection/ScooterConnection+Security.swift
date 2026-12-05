@@ -20,6 +20,12 @@ struct SecurityState: Equatable {
     var pinReadPending = false
     /// The status read's proximity bit, nil when not reported.
     var proximity: Int?
+    /// The last proximity bit this connection read, kept across a status too short to carry it (Home's last-known look).
+    var proximityKept: Int?
+    /// The model's rules map proximity unlock (not ShortcutPicker.unmapped: a known encoding, or catalogue rows while
+    /// the scooter has no identity evidence). A model they don't map reads no proximity, whatever the status's catalogue
+    /// bits say (the fallback readback). The last answer is kept while the link is down.
+    var proximityMapped = false
     /// This phone's bond, as far as the phone knows (iOS never says: always false on iPhone).
     var paired = false
     /// A proximity change is waiting for a reconnect to confirm it.
@@ -87,6 +93,7 @@ extension ScooterConnection {
             var off = SecurityState.empty
             off.live = phase == .ready
             off.confirming = recheck != nil
+            if !isSimulated { off.proximityKept = proximityKept; off.proximityMapped = proximityMapped }
             return off
         }
         var out = SecurityState()
@@ -99,10 +106,16 @@ extension ScooterConnection {
         out.busy = s.pendingChange != nil
         out.pin = s.pinState
         out.pinReadPending = s.pinReadPending
+        let near = s.decision("proximity_key")
+        proximityMapped = near.support == .knownEncoding || HomeQuickActions.controlOffered(s.descriptor, "proximity_key")
+        out.proximityMapped = proximityMapped
+        // The Security page's row reads the status as Android's featureValue does; Home's shortcut takes it only where
+        // mapped (CleanHomeQuickLogic.proximityItem).
         out.proximity = s.proximityValue
+        if proximityMapped, let read = out.proximity { proximityKept = read }
+        out.proximityKept = proximityMapped ? proximityKept : nil
         out.paired = s.bonded
         out.confirming = recheck != nil
-        let near = s.decision("proximity_key")
         out.modelReason = near.layer == .ut5Max ? SecurityText.ut5Owner : out.shared ? SecurityText.ownerOnly
             : near.support != .knownEncoding ? near.reasonText : pin.reasonText
         return out
@@ -242,7 +255,10 @@ extension ScooterConnection {
         recheck = nil
         recheckToken += 1
         // endRecheck: the verdict's words on this scooter's row (Connection activity's results).
-        if let result = r.result(v, read: read) { panel.recordResult(ProximityFollowUp.KEY, CommandEvidence.recheckToken(result)) }
+        // Only while the results are still this scooter's (BleController: r.profileId.equals(resultsProfileId)).
+        if let result = r.result(v, read: read), r.profileId == activity.resultsProfile {
+            panel.recordResult(ProximityFollowUp.KEY, CommandEvidence.recheckToken(result))
+        }
         noteEvent("Proximity change after reconnect: " + v.rawValue.lowercased().replacingOccurrences(of: "_", with: " "))
         switch r.notice(v) {
         case .confirmed(let on)?: securityMessage = TextCatalog.string(on ? "ios_security_proximity_confirmed_on" : "ios_security_proximity_confirmed_off")

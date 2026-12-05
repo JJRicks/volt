@@ -229,6 +229,14 @@ public enum LearnedRangeEstimate {
     }
 
     /// O(1) validation state; every committed sample is checked.
+    /// `end < start || Math.abs((end - start) - elapsed) > 5000` in Java's long arithmetic: the subtractions wrap, and
+    /// Math.abs(Long.MIN_VALUE) stays negative, so never over 5000. Swift's own `-` and `abs` would trap instead (#867 r1).
+    static func wallsDisagree(_ s: RideStore.Summary) -> Bool {
+        if s.endWallMs < s.startWallMs { return true }
+        let d = (s.endWallMs &- s.startWallMs) &- s.elapsedMs
+        return d != Int64.min && (d < 0 ? 0 &- d : d) > 5000
+    }
+
     public final class Inspector {
         private var first, last, complete, previousPoint: RideStore.Point?
         private var count: Int64 = 0, validSocSamples: Int64 = 0, previous: Int64 = -1, completeCount: Int64 = 0, completeValidSoc: Int64 = 0
@@ -301,7 +309,7 @@ public enum LearnedRangeEstimate {
         private func rideWh(_ s: RideStore.Summary) -> Double? {
             guard let net = s.netConsumptionWh ?? s.unsignedDrawWh else { return nil }
             if s.recovered || s.clockDiscontinuities > 0 || s.odometerReset || charged || !LearnedRangeEstimate.positive(s.distanceKm) || s.distanceKm! < 0.2 { return nil }
-            if s.endWallMs < s.startWallMs || abs((s.endWallMs - s.startWallMs) - s.elapsedMs) > 5000 { return nil }
+            if LearnedRangeEstimate.wallsDisagree(s) { return nil }
             let elapsed = parkedTail(s) ? complete!.elapsedMs : s.elapsedMs
             if elapsed < 60000 || s.movingMs < 30000 || !LearnedRangeEstimate.positive(s.speedIntegratedDistanceKm)
                 || abs(s.distanceKm! - s.speedIntegratedDistanceKm!) > Swift.max(0.3, s.distanceKm! * 0.25) { return nil }
@@ -325,7 +333,7 @@ public enum LearnedRangeEstimate {
             let counted = tail ? completeCount : count, validSoc = tail ? completeValidSoc : validSocSamples
             let speedCoverage = !tail ? s.speedCoverage : elapsed <= 0 ? 0 : Swift.min(1, Double(complete!.speedCoverageMs) / Double(elapsed))
             if s.recovered || gaps > 0 || s.clockDiscontinuities > 0
-                || s.endWallMs < s.startWallMs || abs((s.endWallMs - s.startWallMs) - s.elapsedMs) > 5000 { return "Recording has gaps or clock changes" }
+                || LearnedRangeEstimate.wallsDisagree(s) { return "Recording has gaps or clock changes" }
             if s.odometerReset || !LearnedRangeEstimate.positive(s.distanceKm) { return "Odometer distance unavailable" }
             if !LearnedRangeEstimate.soc(s.startBatteryPercent) || !LearnedRangeEstimate.soc(s.endBatteryPercent)
                 || s.batteryDropPercent == nil || s.batteryDropPercent! < 2 { return "Battery drop below two points" }

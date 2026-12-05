@@ -18,7 +18,9 @@ struct AllRidesView: View {
 
     private var content: some View {
         let f = model.rideFacts()
-        return AllRidesContent(rides: model.rides, model: model, ready: f.ready, simulating: f.simulating, linkUp: f.link.connected)
+        // The phone's save as a value too: its end publishes AppModel alone, which the content doesn't watch (#885 r1 F03).
+        return AllRidesContent(rides: model.rides, model: model, ready: f.ready, simulating: f.simulating, linkUp: f.link.connected,
+                               saving: model.phone.isSaving)
     }
 }
 
@@ -28,6 +30,7 @@ private struct AllRidesContent: View {
     let ready: Bool
     let simulating: Bool
     let linkUp: Bool
+    let saving: Bool
     @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
     /// RidesScreen.visibleHistory: twenty, then twenty more with each Show more.
     @State private var visible = 20
@@ -45,7 +48,7 @@ private struct AllRidesContent: View {
                              disconnected: !linkUp, end: { rides.stop() },
                              reconnect: { if let id = model.activeScooter?.id { model.connect(id) } })
             }
-            AllRidesRecordCard(rides: rides, model: model, ready: ready, simulating: simulating)
+            AllRidesRecordCard(rides: rides, model: model, ready: ready, simulating: simulating, saving: saving)
             SettingsGroup { compareRow(stopped) }
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .lastTextBaseline) {
@@ -275,7 +278,8 @@ private struct CompareChooser: View {
 }
 
 /// showComparison: the two rides' names and dates, then Android's lines, the second ride's values muted; a line with a
-/// reason says it on tap.
+/// reason says it on tap. Under them View first and View second open each ride's details (its route map) over the
+/// comparison, as Android's showDetails does over its window; Back returns to the comparison.
 struct ComparisonSheet: View {
     let a, b: RideStore.Summary
     let units: String
@@ -314,6 +318,7 @@ struct ComparisonSheet: View {
                             CompareLineRow(line: line, stacked: stacked) { reason in model.rides.notify(reason) }
                         }
                     }
+                    viewButtons(stacked: typeSize.isAccessibilitySize)
                 }
                 .padding(.horizontal, VoltMetrics.pageSide)
                 .background(GeometryReader { g in Color.clear.onAppear { width = g.size.width }.onChange(of: g.size.width) { _, w in width = w } })
@@ -339,6 +344,28 @@ struct ComparisonSheet: View {
         }
         for line in lines where !fits(line.title, plain) || !fits(line.first, bold) || !fits(line.second, bold) { return true }
         return !names.allSatisfy { fits($0, bold) }
+    }
+
+    /// RidesScreen.showComparison's pair: View first and View second (their spoken words name the ride: "View route of
+    /// <name>"), side by side, stacked at the largest text sizes.
+    struct ViewButton: Equatable { let id: String; let label: String; let spoken: String; let identifier: String }
+    static func viewButtons(_ a: RideStore.Summary, _ b: RideStore.Summary) -> [ViewButton] {
+        [ViewButton(id: a.id, label: L.compareViewFirst, spoken: L.compareViewRouteOf(RideHistoryText.name(a)), identifier: "ride-compare-view-first"),
+         ViewButton(id: b.id, label: L.compareViewSecond, spoken: L.compareViewRouteOf(RideHistoryText.name(b)), identifier: "ride-compare-view-second")]
+    }
+
+    @ViewBuilder private func viewButtons(stacked: Bool) -> some View {
+        let layout = stacked ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
+        layout {
+            ForEach(Self.viewButtons(a, b), id: \.id) { button in
+                NavigationLink { RideDetailView(id: button.id) } label: {
+                    Text(button.label).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity)
+                }
+                .buttonStyle(VoltSecondaryButtonStyle())
+                .accessibilityLabel(button.spoken)
+                .accessibilityIdentifier(button.identifier)
+            }
+        }
     }
 
     private func name(_ s: RideStore.Summary, leading: Bool = false) -> some View {

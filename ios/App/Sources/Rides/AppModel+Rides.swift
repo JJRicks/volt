@@ -67,11 +67,29 @@ extension AppModel {
 
     /// ScooterService.phoneSaving(): a phone ride's stop still writing keeps Volt's work going (WorkReasons.phoneSaving),
     /// under iOS's background time while it runs, and the policy runs again when it's done, so a ten-second stop that
-    /// waited for it goes ahead then.
+    /// waited for it goes ahead then. Its end looks at the link again (auto-record held while it ran starts now).
     func wirePhoneSaving() {
-        phone.backgroundTime = { [weak self] in self?.holdBackgroundTime }
-        phone.onSavingChanged = { [weak self] in self?.objectWillChange.send(); self?.applyWorkPolicy() }
+        // A cold launch straight into the Live Activity's Stop can save before the scene installs holdBackgroundTime
+        // (RootView, RestorationHost): the save then takes iOS's time itself (#854 r1).
+        phone.backgroundTime = { [weak self] in self?.holdBackgroundTime ?? AppModel.phoneSavingTime }
+        phone.onSavingChanged = { [weak self] in
+            guard let self else { return }
+            self.objectWillChange.send()
+            guard !self.phone.isSaving else { self.applyWorkPolicy(); return }
+            // The save is over. Auto-record held by it looks at the link first (#866 r1): that look is answered on the
+            // rides' queue, so the work policy runs after it, and a ride it starts keeps the connection; nothing
+            // started, the stop goes ahead then. iOS's time is held across that wait.
+            let release = (self.holdBackgroundTime ?? AppModel.phoneSavingTime)?({})
+            self.rides.linkChanged()
+            self.rides.afterQueuedWork { [weak self] in
+                self?.applyWorkPolicy()
+                release?()
+            }
+        }
     }
+
+    /// The save's own background time when the app's hold isn't installed yet (tests replace it).
+    static var phoneSavingTime: ((_ expired: @escaping () -> Void) -> (() -> Void)?)? = VoltApp.holdBackgroundTime
 
     /// BleController.connected(): the transport's link is up (the owner check may still run).
     static func linkUp(_ phase: ScooterConnection.Phase) -> Bool {

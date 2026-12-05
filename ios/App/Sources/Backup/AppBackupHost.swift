@@ -69,12 +69,16 @@ enum AppBackupHost {
             assert(!Thread.isMainThread, "Back up & restore must run off the main thread")
             // A promotion left open finishes first, so the backup reads each key with its own role (#789 r4).
             onMain { model?.dropConnection(); model?.finishPromotions() }
+            // No automatic ride copy starts from here, and one that slipped in finishes first (it reads the ride stores).
+            onMain { model?.rides.autoExport.pauseForBackup() }
+            if !Thread.isMainThread { model?.rides.autoExport.waitForPass() }
             // The phone recorder last: a ride's stop hands it its final batch and STOP, which a backup right after copies.
             if !Thread.isMainThread { model?.rides.drain(); model?.charges.drain(); model?.phone.drain() }
             // The readings history's file is copied or replaced next: closed, its new work held until resume.
             model?.history.pauseForBackup()
         }, resume: { [weak model] in
             model?.history.resumeAfterBackup()
+            DispatchQueue.main.async { model?.rides.autoExport.resumeAfterBackup() }
         }))
     }
 
@@ -82,6 +86,8 @@ enum AppBackupHost {
     static func busy(_ model: AppModel) -> String? {
         if model.rides.awaitingLibrary { return "service_maintenance_in_progress" }
         if model.rides.recording || model.charges.recording { return "service_stop_recording_first" }
+        // rideAutoExportBusy: a ride's automatic copy is being written (it reads the ride stores a restore replaces).
+        if model.rides.autoExport.busy { return "service_wait_auto_save" }
         let schedule = model.chargeSchedule
         if model.charges.exporting { return "service_finish_charge_export" }
         if schedule.controller.busy() { return "service_wait_charging_schedule" }

@@ -75,13 +75,20 @@ struct AboutView: View {
                 SettingsDivider()
                 SettingsActionRow(title: L.aboutLicenses, style: .more, icon: "copy", identifier: "about-licenses") { licenses = true }
                 SettingsDivider()
-                SettingsActionRow(title: L.aboutConnect, style: .more, icon: "bluetooth", identifier: "about-connect") { connect() }
+                // Connect selected scooter needs Bluetooth (MoreScreen.needsService): without it, drawn as off and a tap
+                // asks for it (serviceReady).
+                // While simulating, Connect leaves the simulation as it is (connectAnswer): no refusal (#875 r1).
+                let refused = SetupChecklist.bluetoothRefused(model.bluetooth.availability) && model.connection?.isSimulated != true
+                SettingsActionRow(title: L.aboutConnect, style: .more, icon: "bluetooth", identifier: "about-connect", dimmed: refused) {
+                    if refused { SetupChecklist.allowBluetooth(model) } else { connect() }
+                }
+                .accessibilityHint(refused ? L.allowBluetooth : "")
             }
         }
         .navigationTitle("")
         .sheet(isPresented: $licenses) { LicensesSheet() }
         .sheet(isPresented: $activity) {
-            ConnectionActivitySheet(results: model.connection?.panel.commandResults ?? [], events: model.connection?.events.lines ?? [])
+            ConnectionActivitySheet(results: model.activity.results, events: model.activity.events.lines)
         }
         .onAppear { permissions.refresh() }
         .onReceive(model.bluetooth.$availability) { availability in

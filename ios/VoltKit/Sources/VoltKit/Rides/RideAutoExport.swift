@@ -124,7 +124,21 @@ public enum RideAutoExport {
         func create(_ name: String, from data: URL) throws -> String
         /// Renames from to to; to does not exist.
         func rename(_ from: String, to: String) throws
+        /// Whether the named file holds exactly data's bytes; nil when there is no such file. The default opens and
+        /// compares; a folder that coordinates its reads compares inside the claim.
+        func same(_ name: String, as data: URL) throws -> Bool?
     }
+}
+
+public extension RideAutoExport.Folder {
+    func same(_ name: String, as data: URL) throws -> Bool? {
+        guard let existing = try open(name) else { return nil }
+        defer { try? existing.close() }
+        return try RideAutoExport.same(existing, data)
+    }
+}
+
+public extension RideAutoExport {
     /// The folder itself cannot be reached: none chosen, deleted, unmounted or its access gone.
     public struct Unavailable: Error { public let message: String; public init(_ message: String) { self.message = message } }
 
@@ -134,11 +148,7 @@ public enum RideAutoExport {
     /// file of the name is replaced; never a "name (1)" copy.
     public static func save(_ folder: Folder, _ name: String, _ data: URL) throws -> Outcome {
         let temporary = temporaryName(name)
-        var same: Bool?
-        if let existing = try folder.open(name) {
-            defer { try? existing.close() }
-            same = try RideAutoExport.same(existing, data)
-        }
+        let same = try folder.same(name, as: data)
         // A temporary file left by an interrupted pass would make the folder pick another name.
         try folder.delete(temporary)
         if same == true { return .UNCHANGED }
@@ -153,7 +163,7 @@ public enum RideAutoExport {
         return .SAVED
     }
     /// Whether the handle holds exactly the file's bytes, compared in chunks as both are read.
-    static func same(_ existing: FileHandle, _ data: URL) throws -> Bool {
+    public static func same(_ existing: FileHandle, _ data: URL) throws -> Bool {
         let mine = try FileHandle(forReadingFrom: data)
         defer { try? mine.close() }
         var a = Data(), b = Data()

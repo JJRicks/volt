@@ -207,7 +207,10 @@ public final class RideRecorder {
 
     /// The one stop path: the rider's (reason ""), the automatic ends' and the charge's. A ride too short to keep is held
     /// for Undo and offered (undoOffer); older held rides past the day go.
-    public func stop(reason: String = "", wallMs: Int64, monoMs: Int64, phoneKm: (() -> Double?)? = nil) throws -> StopOutcome? {
+    /// `heldAtWallMs`: the wall time now when the stop is dated earlier (a stale recovery): a ride held for Undo is
+    /// stamped with it and older held rides are judged against it (#867 r2).
+    public func stop(reason: String = "", wallMs: Int64, monoMs: Int64, phoneKm: (() -> Double?)? = nil,
+                     heldAtWallMs: Int64? = nil) throws -> StopOutcome? {
         guard let id = library.activeId else { return nil }
         // After a failed write, a torn last record is removed first (RideStore.repairTail), so STOP never follows half a
         // row, whichever stop this is (the rider's, an automatic end, a charge). iPhone-only: Android's stop appends after it.
@@ -216,11 +219,15 @@ public final class RideRecorder {
         autoStop = nil
         // The rider's own stop is the only one that holds auto-record, set before anything could start a new recording.
         if reason.isEmpty { autoStart.riderStoppedRecording() }
-        let summary = try library.stop(wallMs: wallMs, monoMs: monoMs, reason: reason, discardShort: discardsShort, phoneKm: phoneKm)
+        let heldAt = heldAtWallMs ?? wallMs
+        let summary = try library.stop(wallMs: wallMs, monoMs: monoMs, reason: reason, discardShort: discardsShort, phoneKm: phoneKm,
+                                       heldAtWallMs: heldAt)
         repairBeforeStop = false
         let discarded = library.lastStopDiscarded
         if discarded { undoOffer = id; undoOfferedAt = monoMs }
-        library.hold.purge(nowWallMs: wallMs)
+        // A stop at a time no phone could have written (a stale recovery's last row) purges nothing: its age would
+        // overflow, or clear every held ride (#867 r1). The next open or stop purges.
+        if DisplayTime.shows(heldAt) { library.hold.purge(nowWallMs: heldAt) }
         return StopOutcome(rideId: id, reason: reason, summary: summary, discarded: discarded, profile: ended?.profile,
                            seenOffWhileLinked: ended?.seenOffWhileLinked ?? false)
     }
@@ -237,7 +244,9 @@ public final class RideRecorder {
         let (age, overflow) = nowWallMs.subtractingReportingOverflow(last.wall)
         guard overflow || age > bound else { return nil }
         let reason: String = RideStore.quietStopReason(disconnectCode: -1, phoneBluetoothOff: false)
-        return try stop(reason: reason, wallMs: last.wall, monoMs: last.mono)
+        // Held for Undo (too short) as of now, the recovery's time, never the last row's (possibly an impossible one,
+        // which the hold would stamp as 1970 and purge at once): #867 r2.
+        return try stop(reason: reason, wallMs: last.wall, monoMs: last.mono, heldAtWallMs: nowWallMs)
     }
 
     /// At launch, a recovered ride whose automatic end was announced (the iPhone planned "Ride ended automatically" for
@@ -269,11 +278,12 @@ public final class RideRecorder {
     }
 
     /// After a stale recovery's save failed (Retry save): ends the ride where that recovery would have, as of the
-    /// journal's last row with the automatic reason, never at the time of the retry.
-    public func finishRecoveredAsStale() throws -> StopOutcome? {
+    /// journal's last row with the automatic reason, never at the time of the retry. `nowWallMs`: the wall time now, for
+    /// the Undo hold's stamp (#867 r2).
+    public func finishRecoveredAsStale(nowWallMs: Int64? = nil) throws -> StopOutcome? {
         guard let last = library.activeLast else { return nil }
         let reason: String = RideStore.quietStopReason(disconnectCode: -1, phoneBluetoothOff: false)
-        return try stop(reason: reason, wallMs: last.wall, monoMs: last.mono)
+        return try stop(reason: reason, wallMs: last.wall, monoMs: last.mono, heldAtWallMs: nowWallMs)
     }
 
     /// A write to the recording failed: the next stop repairs the journal's tail first.

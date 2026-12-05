@@ -199,7 +199,10 @@ private struct OverlayContent: View {
                     .overlay(Capsule().strokeBorder(VoltPalette.outline, lineWidth: 1))
                     .accessibilityAddTraits(.updatesFrequently)
                     .accessibilityIdentifier("ride-message")
-                    .onAppear { UIAccessibility.post(notification: .announcement, argument: message.text) }
+                    // Each message is its own view, so one replacing another while it shows (a control's failure over a
+                    // ride refusal) appears, and is announced, too (#844 r1 F03).
+                    .onAppear { RideMessageVoice.announce(message, from: rides) }
+                    .id(message.serial)
             }
             // An offer made out of sight waits (ten minutes) for Volt to come back; its ~8 s start then.
             if parts != .messages, let offer = rides.undoOffer, offer.onScreen {
@@ -211,8 +214,23 @@ private struct OverlayContent: View {
         .frame(maxWidth: CGFloat(ShortRideUndoLayout.maxWidth))
         .padding(.horizontal, CGFloat(ShortRideUndoLayout.margin))
         .padding(top ? .top : .bottom, CGFloat(ShortRideUndoLayout.margin))
-        .animation(.easeOut(duration: 0.2), value: rides.undoOffer)
-        .animation(.easeOut(duration: 0.2), value: rides.message)
+        .voltAnimation(.easeOut(duration: 0.2), value: rides.undoOffer)
+        .voltAnimation(.easeOut(duration: 0.2), value: rides.message)
+    }
+}
+
+/// How a ride message is announced to VoiceOver (tests listen in): once, however many overlays draw it (the app's and a
+/// sheet's; #852 r1).
+@MainActor
+enum RideMessageVoice {
+    static var post: (String) -> Void = { UIAccessibility.post(notification: .announcement, argument: $0) }
+    private static var last: (rides: ObjectIdentifier, serial: Int)?
+
+    static func announce(_ message: RideController.Message, from rides: RideController) {
+        let key = (rides: ObjectIdentifier(rides), serial: message.serial)
+        if let last, last.rides == key.rides && last.serial == key.serial { return }
+        last = key
+        post(message.text)
     }
 }
 

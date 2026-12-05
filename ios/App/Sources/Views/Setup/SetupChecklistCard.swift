@@ -23,6 +23,13 @@ enum SetupChecklist {
         availability != .unauthorized && CBManager.authorization == .allowedAlways
     }
 
+    /// Bluetooth refused, as the rows that need it and the Allow card read it (#875 r1): the hub says so, or iOS does
+    /// when the hub hasn't started (a relaunch with no saved scooter never starts the central, so the hub stays unknown).
+    static func bluetoothRefused(_ availability: BluetoothAvailability,
+                                 authorization: CBManagerAuthorization = CBManager.authorization) -> Bool {
+        availability == .unauthorized || authorization == .denied || authorization == .restricted
+    }
+
     /// Allow Bluetooth: asked once by iOS's own prompt (the central's first start), then only the Settings app can
     /// change it.
     @MainActor static func allowBluetooth(_ model: AppModel) {
@@ -47,9 +54,15 @@ struct SetupChecklistCard: View {
                     .foregroundStyle(VoltPalette.text)
                     .padding(.bottom, 4)
                     .accessibilityAddTraits(.isHeader)
-                SettingsChecklistRow(icon: "download", title: TextCatalog.string("more_onboarding_import"), step: 1, done: configured) {
+                // Import needs Bluetooth (MoreScreen.needsService): without it, drawn as off and a tap asks for it.
+                let refused = SetupChecklist.bluetoothRefused(hub.availability)
+                SettingsChecklistRow(icon: "download", title: TextCatalog.string("more_onboarding_import"), step: 1, done: configured,
+                                     enabled: !refused) {
+                    if refused { SetupChecklist.allowBluetooth(model); return }
                     SetupSession.open(router: router, rerun: true, then: .ownerFile, path: .ownerFile)
                 }
+                // VoiceOver hears what a tap does while it's drawn as off (#875 r1).
+                .accessibilityHint(refused ? L.allowBluetooth : "")
                 Divider().overlay(VoltPalette.outline)
                 SettingsChecklistRow(icon: "bluetooth", title: L.allowBluetooth, step: 2, done: SetupChecklist.bluetoothAllowed(hub.availability)) {
                     SetupChecklist.allowBluetooth(model)
@@ -136,7 +149,7 @@ struct BluetoothAllowCard: View {
     @ObservedObject var hub: BluetoothHub
 
     var body: some View {
-        if hub.availability == .unauthorized {
+        if SetupChecklist.bluetoothRefused(hub.availability) {
             VStack(spacing: 6) {
                 Button {
                     // On My scooters and Settings: the page is kept for the return (SubPageAway.opened).

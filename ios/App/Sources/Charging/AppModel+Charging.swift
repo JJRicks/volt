@@ -142,7 +142,13 @@ extension AppModel {
     func chargeRideGate() -> String? {
         guard let active = charges.active else { return nil }
         let f = rideFacts()
-        if ChargeAutoRecordPolicy.rideEndsRecording(active.automatic) && !f.simulating && rides.storageReady && f.ready && !rides.recording {
+        // An automatic charge would end for this ride, but the last ride's phone files are still being written: the
+        // start waits for them, in its own words (#866 r1).
+        if ChargeAutoRecordPolicy.rideEndsRecording(active.automatic) && phone.isSaving && !f.simulating && !rides.recording {
+            return L.rideFinishing
+        }
+        if ChargeAutoRecordPolicy.rideEndsRecording(active.automatic) && !f.simulating && !phone.isSaving && rides.storageReady && f.ready
+            && !rides.recording {
             charges.stop()
         }
         return charges.recording ? L.rideChargeRecording : nil
