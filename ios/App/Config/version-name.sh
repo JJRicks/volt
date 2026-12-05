@@ -23,29 +23,54 @@ INPUTS="ios/App/Sources ios/App/Live ios/App/Config ios/App/project.yml ios/Pack
 res/font/saira_regular.ttf res/font/saira_medium.ttf res/font/saira_semibold.ttf res/font/saira_bold.ttf res/drawable-nodpi
 licenses/Saira-OFL.txt"
 
-# Prints "blob<TAB>path" for each input file as it is in the working tree, sorted: every file git knows there plus every
-# other file, ignored ones included (ls-files --others without excludes), named as git names them, so a name macOS
-# stores decomposed reads as ls-tree gives it. A tracked file that's gone fails the hashing: a failed check. Left out:
-# .DS_Store (never built) and Config/Local.xcconfig, the developer's own signing settings (ignored, never committed; as
-# Android's signing key lives outside the tree).
+# The input files in the working tree, one per line, sorted: every file git knows there plus every other file, ignored ones
+# included (ls-files --others without excludes), named as git names them, so a name macOS stores decomposed reads as
+# ls-tree gives it. Read NUL-separated (-z), so no name is quoted: a quoted one (a directory named with a '"') would slip
+# past the filters. Left out: .DS_Store anywhere (never built) and Config/Local.xcconfig, the developer's own signing
+# settings (ignored, never committed; as Android's signing key lives outside the tree). A name with a line break can't
+# be listed this way: a failed check.
+input_paths() {
+    # shellcheck disable=SC2086
+    (set -o pipefail
+     git -C "$root" -c core.quotePath=false ls-files -z --cached --others -- $INPUTS | while IFS= read -r -d '' p; do
+         case "$p" in *$'\n'*) exit 1 ;; esac
+         [ "${p##*/}" = .DS_Store ] && continue
+         [ "$p" = ios/App/Config/Local.xcconfig ] && continue
+         printf '%s\n' "$p"
+     done | LC_ALL=C sort -u)
+}
+# Prints "blob<TAB>path" for each input file as it is in the working tree, sorted. A tracked file that's gone fails the
+# hashing: a failed check. So does a case-only rename git can't see (#912 r1 F01): with core.ignorecase, as on macOS,
+# ls-files keeps the index's spelling and hash-object finds the renamed file under it, so the old name would read as
+# committed; a listed name that isn't on disk as spelled, while one differing only in case is, fails the check.
 worktree_inputs() {
     local list
-    # shellcheck disable=SC2086
-    list="$(git -C "$root" -c core.quotePath=false ls-files --cached --others -- $INPUTS)" || return 1
-    list="$(printf '%s\n' "$list" | grep -v -e '/\.DS_Store$' -e '^\.DS_Store$' -e '^ios/App/Config/Local\.xcconfig$' | LC_ALL=C sort -u)"
+    list="$(input_paths)" || return 1
     [ -n "$list" ] || return 0
+    local disk missing
+    # shellcheck disable=SC2086
+    disk="$(cd "$root" && find $INPUTS \( -type f -o -type l \) -print 2>/dev/null | LC_ALL=C sort -u)"
+    missing="$(LC_ALL=C comm -23 <(printf '%s\n' "$list") <(printf '%s\n' "$disk"))"
+    if [ -n "$missing" ] && [ -n "$(LC_ALL=C comm -12 <(printf '%s\n' "$missing" | LC_ALL=C tr '[:upper:]' '[:lower:]' | LC_ALL=C sort -u) \
+            <(printf '%s\n' "$disk" | LC_ALL=C tr '[:upper:]' '[:lower:]' | LC_ALL=C sort -u))" ]; then
+        return 1
+    fi
     local hashes
     hashes="$(printf '%s\n' "$list" | (cd "$root" && git hash-object --stdin-paths 2>/dev/null))" || return 1
     paste <(printf '%s\n' "$hashes") <(printf '%s\n' "$list") | LC_ALL=C sort
 }
-# The same for HEAD's copies, from ls-tree's plain "<mode> <type> <blob><TAB><path>" lines (any git: --format needs 2.36),
-# paths unquoted as ls-files gives them. A failed ls-tree fails here, never reads as an empty list.
+# The same for HEAD's copies, from ls-tree's plain "<mode> <type> <blob><TAB><path>" records (any git: --format needs
+# 2.36), NUL-separated as above. A failed ls-tree fails here, never reads as an empty list.
 head_inputs() {
-    local listing
     # shellcheck disable=SC2086
-    listing="$(git -C "$root" -c core.quotePath=false ls-tree -r HEAD -- $INPUTS)" || return 1
-    [ -n "$listing" ] || return 0
-    printf '%s\n' "$listing" | awk -F '\t' '{ split($1, f, " "); if ($2 !~ /(^|\/)\.DS_Store$/) print f[3] "\t" $2 }' | LC_ALL=C sort
+    (set -o pipefail
+     git -C "$root" -c core.quotePath=false ls-tree -z -r HEAD -- $INPUTS | while IFS= read -r -d '' record; do
+         p="${record#*$'\t'}"
+         case "$p" in *$'\n'*) exit 1 ;; esac
+         [ "${p##*/}" = .DS_Store ] && continue
+         meta="${record%%$'\t'*}"
+         printf '%s\t%s\n' "${meta##* }" "$p"
+     done | LC_ALL=C sort)
 }
 # Prints nothing for a clean tree; fails when git can't answer.
 changes() {

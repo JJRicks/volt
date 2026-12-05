@@ -157,6 +157,45 @@ final class VersionNameScriptTests: XCTestCase {
         XCTAssertEqual(try name(own, env.merging(["VOLT_RELEASE": "1"]) { $1 }), "FAIL")
     }
 
+    /// #912 r1 F01: an unstaged case-only rename of a build input is a change, with core.ignorecase too (macOS's own
+    /// setting), where git status says nothing and the index's spelling still hashes.
+    func testACaseOnlyRenameIsDirty() throws {
+        let own = work.appendingPathComponent("own")
+        try tree(own)
+        try git(own, "init", "-q"); try git(own, "add", "-A"); try git(own, "commit", "-qm", "volt")
+        let s = try sha(own)
+        try git(own, "config", "core.ignorecase", "true")
+        XCTAssertEqual(try name(own, ["VOLT_RELEASE": "1"]), "0.1.0", "clean before the rename")
+        // Through a third name, as a case-insensitive file system needs.
+        let dir = own.appendingPathComponent("ios/App/Sources")
+        try FileManager.default.moveItem(at: dir.appendingPathComponent("App.swift"), to: dir.appendingPathComponent("tmp.swift"))
+        try FileManager.default.moveItem(at: dir.appendingPathComponent("tmp.swift"), to: dir.appendingPathComponent("app.swift"))
+        XCTAssertEqual(try name(own), "0.1.0-dev+" + s + "-dirty", "App.swift renamed app.swift")
+        XCTAssertEqual(try name(own, ["VOLT_RELEASE": "1"]), "FAIL")
+        try FileManager.default.moveItem(at: dir.appendingPathComponent("app.swift"), to: dir.appendingPathComponent("tmp.swift"))
+        try FileManager.default.moveItem(at: dir.appendingPathComponent("tmp.swift"), to: dir.appendingPathComponent("App.swift"))
+        XCTAssertEqual(try name(own, ["VOLT_RELEASE": "1"]), "0.1.0", "clean once it's back")
+    }
+
+    /// #912 r1 F03: .DS_Store is left out wherever it is, a directory whose name git would quote (a '"') included; the
+    /// tracked file beside it is read as committed.
+    func testDSStoreInAQuotedDirectoryIsLeftOut() throws {
+        let own = work.appendingPathComponent("own")
+        try tree(own)
+        try write(own, "ios/App/Sources/a\"b/Quoted.swift", "let q = 1\n")
+        try git(own, "init", "-q"); try git(own, "add", "-A"); try git(own, "commit", "-qm", "volt")
+        let s = try sha(own)
+        // Finder's file, ignored as a global excludes file would (git status doesn't show it).
+        try write(own, ".git/info/exclude", ".DS_Store\n")
+        try write(own, "ios/App/Sources/a\"b/.DS_Store", "finder")
+        try write(own, "ios/App/Sources/.DS_Store", "finder")
+        XCTAssertEqual(try name(own), "0.1.0-dev+" + s)
+        XCTAssertEqual(try name(own, ["VOLT_RELEASE": "1"]), "0.1.0")
+        // The quoted directory's source still counts when it changes.
+        try write(own, "ios/App/Sources/a\"b/Quoted.swift", "let q = 2\n")
+        XCTAssertEqual(try name(own, ["VOLT_RELEASE": "1"]), "FAIL")
+    }
+
     func testATreeThatIsntItsOwnCheckout() throws {
         // A source archive unpacked inside an unrelated repository, tracked or not: never that repository's commit.
         let outer = work.appendingPathComponent("outer")
