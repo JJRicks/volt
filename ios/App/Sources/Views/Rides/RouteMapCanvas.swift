@@ -26,6 +26,8 @@ final class RouteMapCanvas: UIView {
     var keepClear: [CGRect] = [] { didSet { if keepClear != oldValue { setNeedsDisplay() } } }
     /// The route, markers included, while a point is inspected: a scrub redraws only the point and its popup.
     private var routeImage: (key: RouteKey, image: CGImage)?
+    /// Tests: how many times the route itself has been drawn (drawRoute), to check a scrub's work rather than its time.
+    private(set) var routeDrawCount = 0
 
     init(model: RouteMapModel) {
         self.model = model
@@ -183,6 +185,7 @@ final class RouteMapCanvas: UIView {
     /// Batched (#793 review): the casing is one path, each run of one colour one path (round joins keep the per-segment
     /// look), fixes under a stroke's width apart merged, and a segment wholly off screen skipped.
     func drawRoute(_ context: CGContext) {
+        routeDrawCount += 1
         let points = model.points
         guard points.count > 1 else { return }
         context.setLineCap(.round)
