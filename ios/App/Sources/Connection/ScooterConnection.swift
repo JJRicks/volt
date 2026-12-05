@@ -121,6 +121,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     @Published private(set) var controls = ControlPanel.Snapshot.empty
     /// The Security page's PIN and proximity rows (ScooterConnection+Security.swift), refreshed with the controls.
     @Published private(set) var security = SecurityState.empty
+    /// The last proximity bit read and whether the model maps proximity (SecurityState.proximityKept, proximityMapped).
+    var proximityKept: Int?
+    var proximityMapped = false
     /// The Security page's latest words (Android's toast after a PIN, pairing or proximity tap, or the session's notice).
     @Published var securityMessage: String?
     /// The Release this scooter in flight: its completion (ScooterConnection+Release.swift).
