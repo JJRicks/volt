@@ -26,7 +26,7 @@ private final class Ut5Transport: ConnectionTransport {
         let s = SimulatedScooter(owner: testKey, style: .aes, serial: testSerial, scheduler: scheduler)
         if var status = s.replies[.vehicle] {
             status[3] = 0 // unlocked
-            status[ScooterCommands.find("start_speed").payloadOffset + 1] = 3
+            status[ScooterCommands.feature("start_speed")!.payloadOffset + 1] = 3
             s.replies[.vehicle] = status
         }
         scooter = s
