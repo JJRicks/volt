@@ -139,8 +139,9 @@ enum SearchDestination {
     /// unlock open Security at their own rows (its lock bar, PinRow, ProximityRow).
     static let phoneAnchor: [String: String] = ["lock": "lock", "pin": "pin", "proximity_key": "proximity_key"]
 
-    /// Results that stand for a whole page, with no row to land on: Maintenance reminders opens its own page.
-    static let wholePage: Set<String> = [HubSearchTables.rowMaintenance]
+    /// Results that stand for a whole page, with no row to land on (ControlsPages.retired, as on Android): Maintenance
+    /// reminders opens its own page, the Security link Security, Scooter name My scooters (renamed from its scooter there).
+    static let wholePage: Set<String> = [HubSearchTables.rowMaintenance, HubSearchTables.rowSecurityLink, HubSearchTables.rowScooterName]
 
     static func place(_ entry: HubSearch.Entry, has: (String) -> Bool = AreaRegistry.shared.hasPage) -> Place? {
         if let anchor = entry.anchor, notOnPhone.contains(anchor) { return nil }
