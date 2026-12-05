@@ -10,6 +10,20 @@ import XCTest
 /// UIScreen.main, which is always the outer display on the Duo.
 @MainActor
 final class RidingWindowTests: XCTestCase {
+    private var savedFactor: CGFloat = 1
+
+    // Volt's Text size pinned at 100%: a simulator with a larger saved size can't move "large text".
+    override func setUp() {
+        super.setUp()
+        savedFactor = VoltTextScale.factor
+        VoltTextScale.factor = 1
+    }
+
+    override func tearDown() {
+        VoltTextScale.factor = savedFactor
+        super.tearDown()
+    }
+
     private func side(_ w: Int, _ h: Int, _ t: DynamicTypeSize = .large) -> Bool {
         RidingWindow.side(CGSize(width: w, height: h), typeSize: t)
     }
@@ -24,10 +38,26 @@ final class RidingWindowTests: XCTestCase {
     func testLargeTextInATallWindowStaysStacked() {
         XCTAssertTrue(RidingWindow.largeText(.xxxLarge))
         XCTAssertFalse(RidingWindow.largeText(.xxLarge))
+        // #947 F03: Volt's own Text size counts too (Android's textScale × fontScale).
+        VoltTextScale.factor = 1.3
+        XCTAssertTrue(RidingWindow.largeText(.large), "130% in Volt at the iPhone's default text")
+        VoltTextScale.factor = 1.15
+        XCTAssertTrue(RidingWindow.largeText(.xxLarge), "115% × the iPhone's xxLarge (21/17) is past 1.3")
+        XCTAssertFalse(RidingWindow.largeText(.large), "115% alone is under it")
+        VoltTextScale.factor = 1
         XCTAssertFalse(side(669, 951, .accessibility5), "upright stays stacked")
         XCTAssertFalse(side(951, 669, .xxxLarge), "landscape but 669 tall (560 or more): stacked at large text, as Android")
         XCTAssertTrue(side(951, 669, .xxLarge), "under large text it's side by side")
         XCTAssertTrue(side(678, 466, .accessibility5), "a short sideways window stays side by side at any text size")
+    }
+
+    /// The iPhone's text size is the body font's size against its default, exactly (Android's fontScale): scaledValue(for: 1)
+    /// rounded to pixels and read 1.0 at xLarge and 1.33 at xxLarge, which put xxLarge in large text.
+    func testTheTextScaleIsTheBodyFontsRatio() {
+        XCTAssertEqual(VoltPageColumn.textScale(.large), 1, accuracy: 0.0001)
+        XCTAssertEqual(VoltPageColumn.textScale(.xLarge), 19.0 / 17, accuracy: 0.0001)
+        XCTAssertEqual(VoltPageColumn.textScale(.xxLarge), 21.0 / 17, accuracy: 0.0001)
+        XCTAssertEqual(VoltPageColumn.textScale(.xxxLarge), 23.0 / 17, accuracy: 0.0001)
     }
 
     func testEveryIPhoneKeepsItsOldShape() {
