@@ -35,7 +35,12 @@ struct LockBarView: View {
     /// shown, so nothing carries over to the next gesture.
     @GestureState(resetTransaction: Transaction(animation: .timingCurve(0.2, 0, 0, 1, duration: 0.18)))
     private var drag = LockDrag()
-    private var dragPosition: Float? { drag.position }
+    /// A finger is down on the bar as a drag (past the touch slop), slide or not; false again at its end or cancel.
+    @GestureState private var touching = false
+    /// This touch across a turn or a fold (LockSlideTouch): void from the bar's move to the finger's lift.
+    @State private var touch = LockSlideTouch()
+    /// The knob's place while a finger slides it; nil at rest and once a turn has voided the touch (the knob goes back).
+    private var dragPosition: Float? { touch.voided ? nil : drag.position }
     @State private var settleWindow = LockSettle()
     /// The knob grows with the text, up to a size that leaves the word room on one line.
     private var knob: CGFloat { min(scaledKnob, 68) }
@@ -92,7 +97,21 @@ struct LockBarView: View {
             .gesture(slide(geometry: geometry, width: width))
             .onTapGesture { tapped() }
             // A haptic tick as a slide crosses the middle, as Android's.
-            .onChange(of: drag.position.map { $0 > 0.5 }) { old, new in if old != nil, new != nil, old != new { ticks += 1 } }
+            .onChange(of: dragPosition.map { $0 > 0.5 }) { old, new in if old != nil, new != nil, old != new { ticks += 1 } }
+        }
+        // A turn or a fold mid-slide (the bar's width or its place across the window changed): the finger's place no
+        // longer means the side it meant, so the slide ends with nothing asked and the knob goes back, as #950 ends the
+        // charge bar's and the widgets' gestures. Only x and the width: a page above that grows moves the bar down, not
+        // the finger along it.
+        .onGeometryChange(for: CGPoint.self) { proxy -> CGPoint in
+            let frame = proxy.frame(in: .global)
+            return CGPoint(x: frame.minX, y: frame.width)
+        } action: { _ in
+            VoltMotion.animate(reduce: reduceMotion, .timingCurve(0.2, 0, 0, 1, duration: 0.18)) { touch.moved(touching: touching) }
+        }
+        // The drag went away (lifted, or cancelled by the system with no end): the next touch starts fresh.
+        .onChange(of: touching) { _, now in
+            if !now { DispatchQueue.main.async { touch.gone() } }
         }
         .frame(height: compact ? compactHeight : knob + 2 * VoltMetrics.lockKnobInset)
         // VoiceOver: a button whose label is the state and whose hint is the action (Lock / Unlock), as TalkBack's
@@ -156,19 +175,20 @@ struct LockBarView: View {
     /// Android's LockControl.onTouchEvent: past the touch slop and more sideways than up or down, the gesture is a slide
     /// and the knob follows the finger; on release a slide asks for the side it ends on (LockBarGesture.dragEnd, judged
     /// from this gesture alone); a cancel or an interrupted drag settles back (the GestureState reset). Anything that
-    /// isn't a slide asks for nothing here (a tap goes to tapped()).
+    /// isn't a slide asks for nothing here (a tap goes to tapped()), nor does a touch a turn has voided (LockSlideTouch).
     private func slide(geometry: LockSliderGeometry, width: Float) -> some Gesture {
         DragGesture(minimumDistance: CGFloat(LockDrag.touchSlop))
+            .updating($touching) { _, down, _ in down = true }
             .updating($drag) { value, state, _ in
-                guard !settling else { return }
+                guard !settling, !touch.voided else { return }
                 state.move(dx: Float(value.translation.width), dy: Float(value.translation.height), x: Float(value.location.x),
                            geometry: geometry, bar: bar)
             }
             .onEnded { value in
-                guard !settling else { return }
-                let target = LockBarGesture.dragEnd(bar, dx: Float(value.translation.width), dy: Float(value.translation.height),
-                                                    x: Float(value.location.x), width: width)
-                if let target { settle { request(target) } }
+                let target = touch.lifted(bar, dx: Float(value.translation.width), dy: Float(value.translation.height),
+                                          x: Float(value.location.x), width: width)
+                guard !settling, let target else { return }
+                settle { request(target) }
             }
     }
 
@@ -422,4 +442,30 @@ struct LockSettle {
     private(set) var until: Date?
     mutating func begin(at now: Date = Date()) { until = now.addingTimeInterval(Self.seconds) }
     func settling(at now: Date = Date()) -> Bool { until.map { now < $0 } ?? false }
+}
+
+/// One lock-bar touch across a turn or a fold (#948 r1 F02). The release is judged from the finger's place in the bar
+/// as it is at the lift (LockBarGesture.dragEnd), so a bar that turned under a held finger would read a slide that never
+/// crossed the middle as crossed, and ask for Lock or Unlock. When the bar moves across the window or changes width
+/// while a finger is down, that touch is void: the knob goes back to the side shown, the rest of the touch moves
+/// nothing, and its lift asks for nothing. The next touch slides as ever. Android ends a touch on a fold the same way.
+struct LockSlideTouch {
+    /// This touch's slide was ended by the bar's move: it shows the resting knob and asks for nothing at its lift.
+    private(set) var voided = false
+
+    /// The bar's width or its place across the window changed; `touching`: a drag is in progress on it.
+    mutating func moved(touching: Bool) {
+        if touching { voided = true }
+    }
+
+    /// The finger's lift: the side this slide asks for (LockBarGesture.dragEnd's rule), or nil; nothing for a void
+    /// touch. Either way the next touch starts fresh.
+    mutating func lifted(_ bar: ControlPanel.LockBar, dx: Float, dy: Float, x: Float, width: Float) -> Bool? {
+        defer { voided = false }
+        guard !voided else { return nil }
+        return LockBarGesture.dragEnd(bar, dx: dx, dy: dy, x: x, width: width)
+    }
+
+    /// The drag went away with no lift (the system cancelled it): the next touch starts fresh.
+    mutating func gone() { voided = false }
 }
