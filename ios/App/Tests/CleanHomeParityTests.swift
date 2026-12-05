@@ -117,7 +117,7 @@ final class CleanHomeParityTests: XCTestCase {
         let entry = try XCTUnwrap(HomeQuickActions.entry("feature:proximity_key"))
         var security = SecurityState()
         security.live = true; security.proximity = 1; security.proximityMapped = true
-        let on = CleanHomeQuickLogic.proximityItem("feature:proximity_key", entry, security)
+        let on = CleanHomeQuickLogic.proximityItem("feature:proximity_key", entry, security, fresh: true)
         XCTAssertEqual(on.state, QuickActionLayout.setting(1, off: 0, live: true))
         XCTAssertEqual(on.state?.look, .on)
         let feature = try XCTUnwrap(ScooterCommands.feature("proximity_key"))
@@ -125,26 +125,26 @@ final class CleanHomeParityTests: XCTestCase {
         XCTAssertEqual(on.spokenState, onWord)
         XCTAssertFalse(on.lastSeen || on.dimmed)
         security.proximity = 0
-        let off = CleanHomeQuickLogic.proximityItem("feature:proximity_key", entry, security)
+        let off = CleanHomeQuickLogic.proximityItem("feature:proximity_key", entry, security, fresh: true)
         XCTAssertEqual(off.state?.look, .off)
         XCTAssertEqual(off.spokenState, DisplayUnits.featureValueText(feature, 0, units: UnitPreferences.units()))
         security.live = false; security.proximity = 1
-        let kept = CleanHomeQuickLogic.proximityItem("feature:proximity_key", entry, security)
+        let kept = CleanHomeQuickLogic.proximityItem("feature:proximity_key", entry, security, fresh: true)
         XCTAssertEqual(kept.state?.dimmed, true)
         XCTAssertEqual(kept.spokenState, ControlsText.lastKnownValue(onWord))
         security.proximity = nil
-        let none = CleanHomeQuickLogic.proximityItem("feature:proximity_key", entry, security)
+        let none = CleanHomeQuickLogic.proximityItem("feature:proximity_key", entry, security, fresh: true)
         XCTAssertNil(none.spokenState)
         XCTAssertTrue(none.lastSeen && none.dimmed)
         // #867 r2: a status too short to carry the bit keeps the last one read, as a last-known value.
         security.live = true; security.proximityKept = 1
-        let kept2 = CleanHomeQuickLogic.proximityItem("feature:proximity_key", entry, security)
+        let kept2 = CleanHomeQuickLogic.proximityItem("feature:proximity_key", entry, security, fresh: true)
         XCTAssertEqual(kept2.state, QuickActionLayout.setting(1, off: 0, live: false))
         XCTAssertEqual(kept2.spokenState, ControlsText.lastKnownValue(onWord))
         XCTAssertFalse(kept2.lastSeen)
         // A model whose rules don't map proximity shows none, whatever the status's catalogue bits read.
         security.proximity = 1; security.proximityMapped = false
-        let unmapped = CleanHomeQuickLogic.proximityItem("feature:proximity_key", entry, security)
+        let unmapped = CleanHomeQuickLogic.proximityItem("feature:proximity_key", entry, security, fresh: true)
         XCTAssertNil(unmapped.spokenState)
         XCTAssertTrue(unmapped.lastSeen && unmapped.dimmed)
         XCTAssertEqual(unmapped.state, QuickActionLayout.setting(nil, off: 0, live: false))
@@ -155,9 +155,64 @@ final class CleanHomeParityTests: XCTestCase {
         let c = makeModel(clock).startSimulation()
         clock.advance(4_000)
         let routed = CleanHomeQuickLogic.item("feature:proximity_key", entry, connection: c, recording: false)
-        let direct = CleanHomeQuickLogic.proximityItem("feature:proximity_key", entry, c.security)
+        let direct = CleanHomeQuickLogic.proximityItem("feature:proximity_key", entry, c.security,
+                                                         fresh: CleanHomeQuickLogic.statusLive(c.controls))
         XCTAssertEqual(routed.state, direct.state)
         XCTAssertEqual(routed.spokenState, direct.spokenState)
+        c.close()
+    }
+
+    /// #933 F03: past the status's 7 s window (statusLive false) Proximity's value is a last known one, dimmed and said
+    /// so, as every other circle's; with no value it stays at 65% with ", last seen".
+    func testProximityGoesLastKnownWithTheStatusWindow() throws {
+        let entry = try XCTUnwrap(HomeQuickActions.entry("feature:proximity_key"))
+        let feature = try XCTUnwrap(ScooterCommands.feature("proximity_key"))
+        var security = SecurityState()
+        security.live = true; security.proximity = 1; security.proximityMapped = true
+        let fresh = CleanHomeQuickLogic.proximityItem(entry.id, entry, security, fresh: true)
+        XCTAssertEqual(fresh.state, QuickActionLayout.setting(1, off: 0, live: true))
+        XCTAssertEqual(fresh.spokenState, feature.valueText(1))
+        let stale = CleanHomeQuickLogic.proximityItem(entry.id, entry, security, fresh: false)
+        XCTAssertEqual(stale.state, QuickActionLayout.setting(1, off: 0, live: false))
+        XCTAssertEqual(stale.state?.dimmed, true)
+        XCTAssertEqual(stale.spokenState, ControlsText.lastKnownValue(feature.valueText(1)))
+        XCTAssertFalse(stale.lastSeen, "a value: said as last known, not ', last seen'")
+        security.proximity = nil; security.proximityKept = nil
+        let none = CleanHomeQuickLogic.proximityItem(entry.id, entry, security, fresh: false)
+        XCTAssertTrue(none.lastSeen && none.dimmed)
+    }
+
+    /// #933 F02: a readback outside the offered choices with a label of its own (the charge limit's unset 0, "Default
+    /// (80%)") is said on Clean Home, as the Widgets tile shows it, and said as last known once its status is past the
+    /// 7 s window.
+    func testAnUnsetChargeLimitIsSaidAndSaidAsLastKnown() throws {
+        let clock = ManualScheduler()
+        let model = makeModel(clock)
+        let oem = try XCTUnwrap(SimulatorModels.entries.first {
+            CapabilityResolver.decide("charge_limit", $0.descriptor, nil, nil).variant?.id == "charge_limit.oem"
+        })
+        model.chooseSimulatedModel(oem)
+        let c = model.startSimulation()
+        clock.advance(4_000)
+        XCTAssertEqual(c.phase, .ready)
+        let variant = try XCTUnwrap(c.session?.decision("charge_limit").variant)
+        XCTAssertEqual(variant.id, "charge_limit.oem")
+        let scene = try XCTUnwrap(c.simulationScene)
+        scene.scooter.replies[.vehicle]?[variant.offset + 1] = 0
+        clock.advance(3_000)
+        let row = try XCTUnwrap(CleanHomeQuickLogic.row(c, "charge_limit"))
+        XCTAssertEqual(row.current, 0)
+        XCTAssertFalse(row.options.contains { $0.value == 0 }, "outside the offered choices")
+        let words = try XCTUnwrap(row.currentText)
+        XCTAssertEqual(words, "Default (80%)")
+        let entry = try XCTUnwrap(QuickAccessActions.find("feature:charge_limit"))
+        XCTAssertEqual(CleanHomeQuickLogic.item(entry.id, entry, connection: c, recording: false).spokenState, words)
+        XCTAssertEqual(SettingTile.valueText(row, units: UnitPreferences.unitsDefault), words, "as the tile shows it")
+        scene.scooter.silent = true
+        clock.advance(8_000)
+        XCTAssertFalse(CleanHomeQuickLogic.statusLive(c.controls))
+        XCTAssertEqual(CleanHomeQuickLogic.item(entry.id, entry, connection: c, recording: false).spokenState,
+                       ControlsText.lastKnownValue(words))
         c.close()
     }
 

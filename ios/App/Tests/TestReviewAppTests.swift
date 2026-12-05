@@ -441,6 +441,51 @@ final class TestReviewAppTests: XCTestCase {
         XCTAssertEqual(CleanHomeQuickLogic.item(entry.id, entry, connection: c, recording: false).spokenState, words)
     }
 
+    /// #933 F01/F04: Clean Home's circle and the Widgets setting tile go last known at the same moment, the first one
+    /// past the status's own 7 s window; Home's refreshes in between (every 3 s, with no new status) don't push it later.
+    func testTheTileAndTheCircleDimTogetherOnTheStatusWindow() throws {
+        let (c, _) = connect()
+        let osc = ScooterCommands.feature("overspeed_control")!.payloadOffset + 1
+        transport.scooter!.replies[.vehicle]![osc] = 1
+        clock.advance(3_000); flushMain()
+        let entry = try XCTUnwrap(QuickAccessActions.find("feature:overspeed_control"))
+        func circle() -> CleanQuickItem { CleanHomeQuickLogic.item(entry.id, entry, connection: c, recording: false) }
+        func tile() -> SettingTile.Look {
+            SettingTile.controlLook(CleanHomeQuickLogic.row(c, "overspeed_control"), c.controls, units: UnitPreferences.unitsDefault)
+        }
+        XCTAssertTrue(tile().live)
+        XCTAssertEqual(circle().state, QuickActionLayout.setting(1, off: 0, live: true))
+        transport.scooter!.silent = true
+        clock.advance(500); flushMain()
+        let observed = try XCTUnwrap(c.session?.status.observedMs)
+        let window = CapabilityResolver.statusMaxAgeMs
+        // Home's refresh every 3 s republishes the controls with no new status.
+        var refreshes = 0
+        while clock.nowMs + 3_000 < observed + window {
+            clock.advance(3_000); flushMain(); c.publishControls(); flushMain()
+            refreshes += 1
+        }
+        XCTAssertGreaterThanOrEqual(refreshes, 2)
+        clock.advance(observed + window - clock.nowMs); flushMain()
+        XCTAssertTrue(c.controls.statusFresh, "still within its window")
+        XCTAssertTrue(tile().live)
+        XCTAssertEqual(circle().state, QuickActionLayout.setting(1, off: 0, live: true))
+        clock.advance(1); flushMain()
+        XCTAssertEqual(c.session?.status.observedMs, observed, "no newer status came")
+        XCTAssertEqual(c.session?.state, .ready, "still open")
+        XCTAssertFalse(c.controls.statusFresh, "republished the first moment past the window")
+        let look = tile(), item = circle()
+        XCTAssertFalse(look.live)
+        XCTAssertFalse(look.available)
+        XCTAssertEqual(SettingTile.spokenValue(look), ControlsText.lastKnownValue(look.value))
+        XCTAssertEqual(item.state, QuickActionLayout.setting(1, off: 0, live: false))
+        XCTAssertEqual(item.spokenState, ControlsText.lastKnownValue(look.value), "the same words on both")
+        transport.scooter!.silent = false
+        clock.advance(3_000); flushMain()
+        XCTAssertTrue(tile().live)
+        XCTAssertEqual(circle().state, QuickActionLayout.setting(1, off: 0, live: true))
+    }
+
     /// #929 r1 F03/F04: Clean Home says a speed in the rider's units, as the Widgets tile shows it; with both units the
     /// tile's shorter rung is the first unit alone, and no other setting has one.
     func testSpeedsFollowTheRidersUnitsOnCleanAndTheTileLadder() throws {

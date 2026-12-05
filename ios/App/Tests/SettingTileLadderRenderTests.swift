@@ -54,6 +54,67 @@ final class SettingTileLadderRenderTests: XCTestCase {
         c.close()
     }
 
+    /// #933 F05: the ladder's last rung never draws under its 13.5 pt floor. A value too long for its line even there
+    /// draws its first words exactly as the floor size does with room to spare (only cut at its end), where a scaled
+    /// rung would draw them smaller.
+    @MainActor
+    func testTheLastRungKeepsItsFloorSize() throws {
+        let words = "Kilometers per hour, then more words than any tile holds"
+        let floor = try XCTUnwrap(SettingTile.valueSizes.last)
+        XCTAssertEqual(floor, 13.5)
+        let narrow = try pixels(SettingTileValue(full: words, short: nil), width: 90)
+        let roomy = try pixels(Text(words).font(VoltTypeSpec(.bold, floor, .title3).font).lineLimit(1).fixedSize(), width: 900)
+        // The first 60 pt (120 px at 2x), well before the narrow line's ellipsis.
+        var ink = 0, differ = 0
+        for y in 0..<narrow.height {
+            for x in 0..<120 {
+                let a = narrow.alpha(x, y), b = roomy.alpha(x, y)
+                if b > 0 { ink += 1 }
+                if abs(Int(a) - Int(b)) > 8 { differ += 1 }
+            }
+        }
+        XCTAssertGreaterThan(ink, 200, "the words are drawn there")
+        XCTAssertLessThan(differ, ink / 50, "the same glyphs at the same size: \(differ) of \(ink) differ")
+    }
+
+    private struct Pixels {
+        let width: Int, height: Int, bytes: [UInt8]
+        func alpha(_ x: Int, _ y: Int) -> UInt8 { bytes[(y * width + x) * 4 + 3] }
+    }
+
+    /// A view's coverage at 2x on a clear background, leading-aligned in a line `width` pt wide and 40 pt high.
+    @MainActor
+    private func pixels<V: View>(_ view: V, width: CGFloat) throws -> Pixels {
+        let host = UIHostingController(rootView: view.foregroundStyle(Color.black)
+            .frame(width: width, height: 40, alignment: .leading).environment(\.dynamicTypeSize, .large))
+        host.safeAreaRegions = []
+        host.view.backgroundColor = .clear
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: width, height: 40))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.frame = window.bounds
+        host.view.layoutIfNeeded()
+        let end = Date().addingTimeInterval(0.2)
+        while Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        let w = Int(width) * 2, h = 80
+        var bytes = [UInt8](repeating: 0, count: w * h * 4)
+        let drawn: Bool = bytes.withUnsafeMutableBytes { raw in
+            guard let context = CGContext(data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                          space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.translateBy(x: 0, y: CGFloat(h))
+            context.scaleBy(x: 2, y: -2)
+            UIGraphicsPushContext(context)
+            let ok = host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+            UIGraphicsPopContext()
+            return ok
+        }
+        window.isHidden = true
+        window.rootViewController = nil
+        XCTAssertTrue(drawn)
+        return Pixels(width: w, height: h, bytes: bytes)
+    }
+
     @MainActor
     private func render(_ c: ScooterConnection, size: CGSize, type: DynamicTypeSize, scheme: ColorScheme) -> UIImage {
         let tiles = SettingTilesWidget(ids: ["feature:speed_limit", "feature:drive_speed_limit"], connection: c, actions: WidgetActions())
