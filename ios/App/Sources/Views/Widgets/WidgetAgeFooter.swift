@@ -74,5 +74,7 @@ struct WidgetAgeFooterLine: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken)
+        // Its long press shows the same "Last seen <time>" (Tile's footer.setTooltipText).
+        .widgetTooltip(spoken)
     }
 }
