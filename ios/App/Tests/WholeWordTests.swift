@@ -107,8 +107,9 @@ final class WholeWordTests: XCTestCase {
             if whole {
                 XCTAssertTrue(read.contains { abs($0.count - word.count) <= 1 && Self.distance($0, word) <= 1 }, "\(what): «\(word)» whole, read \(read)")
             }
-            // A word the row writes on its own ("check" beside "checker") isn't a piece.
-            let pieces = read.filter { !all.contains($0) && $0.count >= 3 && $0.count <= word.count - 2 && (word.hasPrefix($0) || word.hasSuffix($0)) }
+            // A word the row writes on its own ("check" beside "checker") isn't a piece. A piece one letter short counts:
+            // "automaticall" over "y" is the commonest break, and it is within the misread allowance above.
+            let pieces = read.filter { !all.contains($0) && $0.count >= 3 && $0.count < word.count && (word.hasPrefix($0) || word.hasSuffix($0)) }
             XCTAssertEqual(pieces, [], "\(what): «\(word)» broken")
         }
     }
