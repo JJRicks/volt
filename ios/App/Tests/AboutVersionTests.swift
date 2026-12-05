@@ -11,12 +11,12 @@ import VoltKit
 
 final class AboutVersionTests: XCTestCase {
     func testTheNameIsTheBuildsVersionName() {
-        XCTAssertEqual(AppVersionName.name(["VoltVersionName": "0.1.0-dev+abc1234", "CFBundleShortVersionString": "0.1.0"]),
+        XCTAssertEqual(AppVersionName.name(["voltVersionName": "0.1.0-dev+abc1234", "CFBundleShortVersionString": "0.1.0"]),
                        "0.1.0-dev+abc1234")
-        XCTAssertEqual(AppVersionName.name(["VoltVersionName": "0.1.0", "CFBundleShortVersionString": "0.1.0"]), "0.1.0",
+        XCTAssertEqual(AppVersionName.name(["voltVersionName": "0.1.0", "CFBundleShortVersionString": "0.1.0"]), "0.1.0",
                        "a release build")
         XCTAssertEqual(AppVersionName.name(["CFBundleShortVersionString": "0.1.0"]), "0.1.0", "no build value: the bundle's version")
-        XCTAssertEqual(AppVersionName.name(["VoltVersionName": "$(MARKETING_VERSION)-dev", "CFBundleShortVersionString": "0.1.0"]),
+        XCTAssertEqual(AppVersionName.name(["voltVersionName": "$(MARKETING_VERSION)-dev", "CFBundleShortVersionString": "0.1.0"]),
                        "0.1.0", "never an unexpanded build setting")
         XCTAssertEqual(AppVersionName.name([:]), "unknown")
     }

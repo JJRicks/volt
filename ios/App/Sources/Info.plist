@@ -20,7 +20,7 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
-	<key>VoltVersionName</key>
+	<key>voltVersionName</key>
 	<string>$(MARKETING_VERSION)-dev</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Volt for iPhone: the version About and the Settings footer show (VoltVersionName in the built Info.plist), in the form
+# Volt for iPhone: the version About and the Settings footer show (voltVersionName in the built Info.plist), in the form
 # of Android's versionName (build.sh's navee_version_name). A release build (VOLT_RELEASE=1) is MARKETING_VERSION
 # exactly, and is refused with uncommitted changes. Any other build is a development build of that version with its
 # commit, "0.1.0-dev+abc1234", plus "-dirty" when the checkout has changes git doesn't ignore; outside a Volt git
@@ -33,6 +33,6 @@ case "${VOLT_RELEASE:-}" in
         echo "error: VOLT_RELEASE must be 1 (release build) or unset; got: $VOLT_RELEASE" >&2
         exit 1 ;;
 esac
-/usr/libexec/PlistBuddy -c "Set :VoltVersionName $name" "$plist" 2>/dev/null \
-    || /usr/libexec/PlistBuddy -c "Add :VoltVersionName string $name" "$plist"
+/usr/libexec/PlistBuddy -c "Set :voltVersionName $name" "$plist" 2>/dev/null \
+    || /usr/libexec/PlistBuddy -c "Add :voltVersionName string $name" "$plist"
 echo "Version name: $name"

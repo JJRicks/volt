@@ -23,13 +23,13 @@ extension VoltType {
 
 /// Volt's version as Android's AppVersion.name gives it, its versionName: "0.1.0" for a release build, else a development
 /// build of that version with its commit, "0.1.0-dev+abc1234" ("-dirty" with uncommitted changes, "0.1.0-dev" from a
-/// source archive). Set at build time (Config/version-name.sh writes VoltVersionName); "unknown" when there is none.
+/// source archive). Set at build time (Config/version-name.sh writes voltVersionName); "unknown" when there is none.
 enum AppVersionName {
     static var name: String { name(Bundle.main.infoDictionary ?? [:]) }
 
-    /// The build's VoltVersionName, else the bundle's own version (CFBundleShortVersionString), else "unknown".
+    /// The build's voltVersionName, else the bundle's own version (CFBundleShortVersionString), else "unknown".
     static func name(_ info: [String: Any]) -> String {
-        for key in ["VoltVersionName", "CFBundleShortVersionString"] {
+        for key in ["voltVersionName", "CFBundleShortVersionString"] {
             if let text = info[key] as? String, !text.isEmpty, !text.contains("$(") { return text }
         }
         return "unknown"

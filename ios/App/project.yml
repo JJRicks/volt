@@ -50,7 +50,7 @@ targets:
         product: VoltBLE
       - target: VoltLive
         embed: true
-    # About's version line (Android's versionName): VoltVersionName in the built Info.plist, set from this commit at
+    # About's version line (Android's versionName): voltVersionName in the built Info.plist, set from this commit at
     # every build (Config/version-name.sh). The script reads the git checkout, so it runs outside the script sandbox.
     postBuildScripts:
       - name: Version name
