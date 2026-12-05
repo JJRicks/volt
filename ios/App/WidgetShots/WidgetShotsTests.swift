@@ -77,10 +77,12 @@ final class WidgetShotsTests: XCTestCase {
         let pages = env["WIDGET_SHOTS_PAGES"].flatMap(Int.init) ?? 0
         let target = pageIndex(kind: kindIndex, size: sizeIndex) + pages
         for _ in 0..<target {
-            springboard.swipeLeft()
-            usleep(600_000)
+            let preview = springboard.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Volt, '")).firstMatch
+            if preview.exists { preview.swipeLeft() } else { springboard.swipeLeft() }
+            usleep(800_000)
         }
-        let addButton = springboard.buttons["Add Widget"]
+        // The sheet's button reads " Add Widget" (its icon first).
+        let addButton = springboard.buttons.matching(NSPredicate(format: "label CONTAINS 'Add Widget'")).firstMatch
         guard addButton.waitForExistence(timeout: 5) else { dump("no-add-button"); throw Skip.step("Add Widget button") }
         addButton.tap()
         sleep(2)
@@ -89,8 +91,8 @@ final class WidgetShotsTests: XCTestCase {
         sleep(2)
     }
 
-    /// The gallery's page for a kind and size: the Live Activity has no gallery page; Battery overview has one home-screen
-    /// size (its accessories are Lock Screen only), Charging one, Lock bar one.
+    /// The gallery's page for a kind and size: one page per home-screen size, in the bundle's order (the Live Activity
+    /// has none; Battery overview's accessories are the Lock Screen's): Battery overview, Charging, Lock bar.
     private func pageIndex(kind: Int, size: Int) -> Int { kind + size }
 
     enum Skip: Error { case step(String) }
