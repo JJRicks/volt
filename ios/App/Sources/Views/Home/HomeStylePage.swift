@@ -147,7 +147,9 @@ struct HomeStylePicker: View {
         }
         let stackedPreview = HomeStylePreview(clean: !isWidgets)
             .frame(width: Self.stackedPreviewWidth, height: HomeStylePreview.height(width: Self.stackedPreviewWidth, window: window.height))
-        return Button { if !selected { pick(isWidgets) } } label: {
+        // Every tap is a pick, the selected card's too (HomeStylePicker.java's card click: picked.accept always), so a
+        // tap on the style already shown still records it as chosen (#943 F02).
+        return Button { pick(isWidgets) } label: {
             Group {
                 if stacked && beside {
                     HStack(alignment: .center, spacing: 12) { stackedPreview; title(whole: true) }

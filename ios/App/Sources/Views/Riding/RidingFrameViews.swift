@@ -7,13 +7,15 @@ import VoltKit
 struct RidingFrameView: View {
     @ObservedObject var model: RidingModel
     let side: Bool
+    /// The window is under RidingFocus.SHORT_HEIGHT_DP tall (RidingWindow.short).
+    let short: Bool
     private var s: RidingSnapshot { model.snapshot }
 
     var body: some View {
         switch s.frame {
         case RidingLayout.HALO: RidingHalo(model: model, side: side)
-        case RidingLayout.TRACE: RidingTrace(model: model, side: side)
-        default: RidingFocusFrame(model: model, side: side)
+        case RidingLayout.TRACE: RidingTrace(model: model, side: side, short: short)
+        default: RidingFocusFrame(model: model, side: side, short: short)
         }
     }
 }
@@ -149,14 +151,11 @@ struct RidingDivider: View {
 struct RidingFocusFrame: View {
     @ObservedObject var model: RidingModel
     let side: Bool
+    /// RidingFocus.SHORT_HEIGHT_DP: a window this short sideways puts the speed's unit beside it.
+    let short: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
     private var s: RidingSnapshot { model.snapshot }
-    private var large: Bool { typeSize >= .xxxLarge }
-    /// RidingFocus.SHORT_HEIGHT_DP: a window this short sideways puts the speed's unit beside it.
-    private var short: Bool {
-        let b = UIScreen.main.bounds
-        return Int(min(b.width, b.height)) < RidingFocus.SHORT_HEIGHT_DP
-    }
+    private var large: Bool { RidingWindow.largeText(typeSize) }
 
     private func shown(_ spot: String) -> RidingShown? { s.spots[spot].flatMap { s.readings[$0] } }
 
@@ -322,7 +321,7 @@ struct RidingHalo: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     private var s: RidingSnapshot { model.snapshot }
     private func shown(_ spot: String) -> RidingShown? { s.spots[spot].flatMap { s.readings[$0] } }
-    private var strip: [String] { RidingFrames.haloStrip(largeText: typeSize >= .xxxLarge && !side).filter { s.spots[$0].map(RidingLayout.shows) ?? false } }
+    private var strip: [String] { RidingFrames.haloStrip(largeText: RidingWindow.largeText(typeSize) && !side).filter { s.spots[$0].map(RidingLayout.shows) ?? false } }
 
     var body: some View {
         if side {
@@ -445,9 +444,10 @@ struct RidingArc: Shape {
 struct RidingTrace: View {
     @ObservedObject var model: RidingModel
     let side: Bool
+    /// The window is under RidingFocus.SHORT_HEIGHT_DP tall: sideways, the cards go inline.
+    let short: Bool
     private var s: RidingSnapshot { model.snapshot }
     private func shown(_ spot: String) -> RidingShown? { s.spots[spot].flatMap { s.readings[$0] } }
-    private var short: Bool { let b = UIScreen.main.bounds; return Int(min(b.width, b.height)) < RidingFocus.SHORT_HEIGHT_DP }
 
     private var head: some View {
         HStack(alignment: .top, spacing: 10) {

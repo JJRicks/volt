@@ -220,6 +220,29 @@ final class ChargeBarTests: XCTestCase {
         XCTAssertEqual(bar.confirms, 0)
     }
 
+    /// #936 F01: the bar's width changes under a held finger (the iPhone Duo folded or turned): the drag ends, its lift
+    /// writes nothing, and the rest of that touch never drags again; a new touch drags as ever.
+    func testAWidthChangeMidDragNeverCommits() {
+        charging()
+        let sx = x(80) + 2
+        touch(from: sx, to: x(90) + 2)
+        XCTAssertTrue(bar.held)
+        XCTAssertEqual(bar.drawn, 90)
+        bar.widthChanged()
+        XCTAssertFalse(bar.held, "the drag ends")
+        XCTAssertEqual(bar.drawn, 80, "the mark goes back")
+        touch(from: sx, to: x(95))
+        XCTAssertFalse(bar.held, "the same finger never drags again")
+        bar.lifted()
+        XCTAssertEqual(bar.confirms, 0, "its lift writes nothing")
+        XCTAssertFalse(bar.pending)
+        bar.widthChanged()
+        XCTAssertEqual(bar.drawn, 80, "with no drag a width change changes nothing")
+        touch(from: x(80) + 1, to: x(80) + 20)
+        XCTAssertTrue(bar.held, "a new touch drags")
+        bar.cancel(fingerDown: false)
+    }
+
     /// #796 r2 F02/F03: the connection says a limit write's failure when the change ends, whatever is on screen: the bar
     /// gone (charging view left, scooter unplugged) and never coming back still hears it, once, in the control's words.
     func testAWriteThatFailsAfterTheBarWentStillSaysSo() {

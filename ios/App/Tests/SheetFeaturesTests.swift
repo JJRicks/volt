@@ -1,6 +1,8 @@
 // The sheets parity pass's missing features (Dec 5 2026): raw readings marked in their details (G09), the shortcut
-// picker's search (G10), the language sheet's two email buttons (G14) and Edit Home's style picker (G15). The release
-// outcome toast (G08) and the card actions' greyed Duplicate (G11) are view wiring, checked in the renders.
+// picker's search (G10), the language sheet's two email buttons (G14) and Edit Home's style picker (G15). The card
+// actions' Duplicate (G11) is view wiring, checked in the renders: iOS's dialog drops a disabled action, so it's left out
+// where it can't be done (#943 F07). #943's other P3s: the release outcome held behind sheets (F05), the shown style
+// recorded (F02), search captions (F04), one greying (F01).
 import SwiftUI
 import XCTest
 import VoltKit
@@ -76,6 +78,21 @@ final class SheetFeaturesTests: XCTestCase {
         XCTAssertTrue(ids.isEmpty || ids == all.map(\.id))
     }
 
+    /// #943 F04: a search match is captioned with its own group (entry.groupLabel()): Battery alerts, listed with Clean's
+    /// own under Ride, says Battery & charging; Ride and Record keep Ride.
+    func testSearchCaptionsEachShortcutWithItsOwnGroup() throws {
+        let own = HomeQuickActions.ownEntries(chargeAlertsOffered: true)
+        let ride = TextCatalog.string("hub_subject_ride"), battery = TextCatalog.string("hub_subject_battery")
+        let sections = [(ride, own)] + groups.map { ($0.0, $0.1.filter { e in !own.contains { $0.id == e.id } }) }
+        let alerts = try XCTUnwrap(QuickActionPicker.matches(sections, query: "battery").first { $0.entry.id == HomeQuickActions.chargeAlerts })
+        XCTAssertEqual(alerts.group, battery, "Battery & charging, not Ride")
+        XCTAssertNotEqual(alerts.group, ride)
+        let record = try XCTUnwrap(QuickActionPicker.matches(sections, query: EditHomeSheet.fullName(try XCTUnwrap(HomeQuickActions.entry(HomeQuickActions.record))))
+            .first { $0.entry.id == HomeQuickActions.record })
+        XCTAssertEqual(record.group, ride)
+        XCTAssertTrue(QuickActionPicker.matches(sections, query: " ").allSatisfy { $0.group == $0.entry.group }, "every match: its own")
+    }
+
     // MARK: G14 (LanguageSheet.email)
 
     func testTranslationErrorDraft() {
@@ -105,6 +122,62 @@ final class SheetFeaturesTests: XCTestCase {
     }
 
     // MARK: G15 (CleanHomeScreen.showEdit / HomeStyleScreen.showSlots)
+
+    /// #943 F02: a tap on the style already shown is still the owner's choice (HomeStylePicker.java: picked.accept on
+    /// every tap), so a later pre-Hub restore keeps it; only a new style closes the sheet.
+    func testTappingTheShownStyleRecordsTheChoice() {
+        let suite = "volt-sheet-style-\(UUID().uuidString)"
+        let settings = UserDefaults(suiteName: suite)!
+        defer { settings.removePersistentDomain(forName: suite) }
+        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings)
+        XCTAssertFalse(model.widgetsHome)
+        XCTAssertFalse(settings.bool(forKey: HomeStyleChoice.chosenKey), "a new installation: unchosen")
+        XCTAssertFalse(EditHomeSheet.pickStyle(false, model), "Clean again: the sheet stays")
+        XCTAssertTrue(settings.bool(forKey: HomeStyleChoice.chosenKey), "chosen")
+        XCTAssertEqual(settings.string(forKey: HomeStyleChoice.key), HomeStyleChoice.clean)
+        XCTAssertTrue(EditHomeSheet.pickStyle(true, model), "a new style closes it")
+        XCTAssertTrue(model.widgetsHome)
+    }
+
+    /// #943 F01: a compact control's choices with no fresh readback are greyed once: the whole set fades to half, as the
+    /// greyed segmented control, its rows in their own ink inside it; a radio list mutes its rows and doesn't fade.
+    func testStaleCompactChoicesAreGreyedOnce() {
+        XCTAssertEqual(ChoiceSheetRule.greying(compact: true, choosable: false), .init(faded: true, mutedRows: false))
+        XCTAssertEqual(ChoiceSheetRule.greying(compact: true, choosable: true), .init(faded: false, mutedRows: false))
+        XCTAssertEqual(ChoiceSheetRule.greying(compact: false, choosable: false), .init(faded: false, mutedRows: true))
+        XCTAssertEqual(ChoiceSheetRule.greying(compact: false, choosable: true), .init(faded: false, mutedRows: false))
+        // Charge limit only last known: compact, not choosable, so one fade.
+        let compact = ChoiceSheetRule.compact(key: "charge_limit", labels: ["80%", "85%", "90%", "95%", "100%"])
+        let choosable = ChoiceSheetRule.choosable(compact: compact, enabled: true, current: 80, lastKnown: true)
+        let greying = ChoiceSheetRule.greying(compact: compact, choosable: choosable)
+        XCTAssertTrue(greying.faded != greying.mutedRows, "never both")
+    }
+
+    /// #943 F05: Release's outcome waits for an open sheet like every Security message (HeldSecurityNotice), then shows.
+    func testTheReleaseOutcomeWaitsForAnOpenSheet() {
+        let suite = "volt-sheet-release-\(UUID().uuidString)"
+        let settings = UserDefaults(suiteName: suite)!
+        defer { settings.removePersistentDomain(forName: suite) }
+        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings)
+        let held = HeldSecurityNotice.shared
+        held.clear()
+        var sheet = true
+        held.presenting = { sheet }
+        held.poll = 0.05
+        held.lineSerial = { model.rides.message?.serial }
+        defer { held.presenting = HeldSecurityNotice.defaultPresenting; held.poll = 0.5; held.clear()
+                held.lineSerial = { AppSession.current?.model?.rides.message?.serial } }
+        model.announceRelease(.RELEASED)
+        XCTAssertEqual(held.held, SecurityText.released, "held while a sheet is up")
+        XCTAssertNotEqual(model.rides.message?.text, SecurityText.released, "not drawn under it")
+        sheet = false
+        let end = Date().addingTimeInterval(3)
+        while model.rides.message?.text != SecurityText.released && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        XCTAssertEqual(model.rides.message?.text, SecurityText.released, "shown once the sheet closes")
+        XCTAssertNil(held.held)
+        model.announceRelease(.NOT_CONFIRMED)
+        XCTAssertNil(held.held, "the held release's sheet speaks for an unconfirmed one")
+    }
 
     func testEditHomeAndQuickActionsAreTwoSheets() {
         XCTAssertNotEqual(HomeEditSheet.slots.id, HomeEditSheet.quick.id)
