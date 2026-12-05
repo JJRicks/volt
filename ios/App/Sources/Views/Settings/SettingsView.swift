@@ -17,6 +17,8 @@ extension VoltType {
     static let textSample = VoltTypeSpec(.bold, 18, .body)
     /// The About card's version line (MoreScreen.privacy: 17 sp bold).
     static let aboutVersion = VoltTypeSpec(.bold, 17, .title3)
+    /// Connection activity's heading (MoreScreen.commandEvidence: 16 sp bold).
+    static let activityHeading = VoltTypeSpec(.bold, 16, .title3)
 }
 
 /// Volt's version as Android's AppVersion.name gives it: the installed version, "unknown" when there is none.

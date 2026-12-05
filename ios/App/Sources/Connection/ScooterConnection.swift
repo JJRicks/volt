@@ -524,6 +524,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         let s = Session(owner: owner, role: roleFor(), expectedSerial: saved()?.serial, advertisedPid: liveModelId(),
                         link: transport.link, scheduler: scheduler)
         s.delegate = self
+        s.simulated = transport.isSimulated
         s.batteryReadIntervalMs = batteryReadIntervalMs
         session = s
         panel.attach(s)
@@ -720,6 +721,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             let pid = transport.advertisedPid.flatMap {
                 FindNearby.captureModelId($0, marker: transport.advertisedMarker, serial: s.serial) ? $0 : nil
             }
+            // BleController's capture at the serial check: its line in the event log.
+            if pid != nil, s.serial != nil, !s.simulated { noteEvent("Model ID captured") }
             if let serial = s.serial { onOpened?(serial, transport.candidate, pid) }
             if let identified { onIdentified?(identified) }
             confirmRecheck(s)
@@ -897,12 +900,21 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         onChangeFinished?(s, outcome)
         onKeepOnFinished?(s, outcome)
         if case .release(let result, let sentMs) = outcome { return releaseEnded(s, result, sentMs: sentMs) }
+        let recheckBefore = recheck
         if case .notConfirmed("proximity_key", _, _) = outcome { proximityDropped(s) }
         if case .confirmed("proximity_key", _) = outcome { proximitySent = nil }
         securityChangeEnded(outcome)
         // The panel's session, even when this connection already let it go (a change ends with its session).
         guard s === panel.session else { return }
+        let rechecking = recheck.flatMap { $0 === recheckBefore ? nil : $0 }
         panel.finished(outcome, session: s)
+        // BleController.failed's dropResult: a sent proximity change whose link dropped with a reconnect coming says so
+        // (closedResult's reconnecting words, the scooter's own Bluetooth restart when the drop was native).
+        if case .notConfirmed(ProximityFollowUp.KEY, _, _) = outcome, rechecking != nil, !s.simulated {
+            let closed = ProximityFollowUp.closedResult(key: ProximityFollowUp.KEY, sent: true, guided: false, reconnecting: true,
+                                                        nativeDrop: transport.lastDrop?.native == true)
+            panel.recordResult(ProximityFollowUp.KEY, CommandEvidence.closedToken(closed, read: nil))
+        }
         publishControls()
     }
 
