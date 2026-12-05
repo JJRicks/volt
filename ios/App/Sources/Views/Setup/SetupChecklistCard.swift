@@ -47,7 +47,11 @@ struct SetupChecklistCard: View {
                     .foregroundStyle(VoltPalette.text)
                     .padding(.bottom, 4)
                     .accessibilityAddTraits(.isHeader)
-                SettingsChecklistRow(icon: "download", title: TextCatalog.string("more_onboarding_import"), step: 1, done: configured) {
+                // Import needs Bluetooth (MoreScreen.needsService): without it, drawn as off and a tap asks for it.
+                let refused = hub.availability == .unauthorized
+                SettingsChecklistRow(icon: "download", title: TextCatalog.string("more_onboarding_import"), step: 1, done: configured,
+                                     enabled: !refused) {
+                    if refused { SetupChecklist.allowBluetooth(model); return }
                     SetupSession.open(router: router, rerun: true, then: .ownerFile, path: .ownerFile)
                 }
                 Divider().overlay(VoltPalette.outline)

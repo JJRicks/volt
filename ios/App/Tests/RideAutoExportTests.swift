@@ -145,7 +145,7 @@ final class RideAutoExportTests: XCTestCase {
         runner.set(on: false)
         XCTAssertEqual(runner.rowState, .OFF)
         XCTAssertEqual(runner.pending, [])
-        XCTAssertNil(settings.data(forKey: RideAutoExport.folder))
+        XCTAssertNil(runner.storedBookmark)
         XCTAssertFalse(runner.waiting)
         runner.queue(id)
         XCTAssertEqual(runner.pending, [], "off: a finished ride doesn't wait")
@@ -212,13 +212,13 @@ final class RideAutoExportTests: XCTestCase {
         XCTAssertEqual(RideAutoSaveSection.folderLine(.SAVING, name: runner.folderName), L.autoSaveSavingTo("VoltRides"))
         XCTAssertFalse(runner.switchTapped(on: false))
         XCTAssertFalse(runner.isOn)
-        XCTAssertNil(settings.data(forKey: RideAutoExport.folder), "off forgets the folder")
+        XCTAssertNil(runner.storedBookmark, "off forgets the folder")
         XCTAssertTrue(runner.switchTapped(on: true), "and asks for it again")
         // A folder whose bookmark can't be made: nothing is kept and the switch stays as it was.
         runner.makeBookmark = { _ in throw CocoaError(.fileReadNoPermission) }
         XCTAssertFalse(runner.picked(picked, turnOn: true))
         XCTAssertFalse(runner.isOn)
-        XCTAssertNil(settings.data(forKey: RideAutoExport.folder))
+        XCTAssertNil(runner.storedBookmark)
     }
 
     func testTheFolderLineForEachState() {
@@ -253,7 +253,7 @@ final class RideAutoExportTests: XCTestCase {
         XCTAssertEqual(runner.problem, .NONE)
         XCTAssertEqual(runner.pending, [])
         XCTAssertEqual(names(picked).count, 1)
-        XCTAssertNotNil(settings.data(forKey: RideAutoExport.folder))
+        XCTAssertNotNil(runner.storedBookmark)
     }
 
     func testAStaleBookmarkThatCantBeMadeAgainIsStillUsedThisTime() throws {
@@ -261,7 +261,7 @@ final class RideAutoExportTests: XCTestCase {
         open()
         let picked = try folder()
         try runner.keep(picked, turnOn: true)
-        let kept = settings.data(forKey: RideAutoExport.folder)
+        let kept = runner.storedBookmark
         let realResolve = runner.resolve
         runner.resolve = { data in realResolve(data).map { ($0.url, true) } }
         runner.makeBookmark = { _ in throw CocoaError(.fileReadNoPermission) }
@@ -269,7 +269,7 @@ final class RideAutoExportTests: XCTestCase {
         pass()
         XCTAssertEqual(runner.problem, .NONE)
         XCTAssertEqual(names(picked).count, 1)
-        XCTAssertEqual(settings.data(forKey: RideAutoExport.folder), kept, "the stored bookmark is left as it was")
+        XCTAssertEqual(runner.storedBookmark, kept, "the stored bookmark is left as it was")
     }
 
     // MARK: iOS's background time and the front-of-screen retry (iPhone)
@@ -333,6 +333,86 @@ final class RideAutoExportTests: XCTestCase {
         XCTAssertEqual(runner.pending, [])
         XCTAssertEqual(runner.problem, .NONE)
         XCTAssertEqual(names(picked).count, 1)
+    }
+
+    // MARK: #859 round 1's follow-ups
+
+    /// A ride the library can't read now is a save problem, retried, never dropped as deleted.
+    func testARideThatCantBeReadWaitsAsASaveProblem() throws {
+        let id = try seed()
+        // The library isn't open: get can't answer (as a read error would).
+        try runner.keep(try folder(), turnOn: true)
+        runner.queue(id)
+        pass()
+        XCTAssertEqual(runner.problem, .SAVE)
+        XCTAssertEqual(runner.pending, [id], "still waiting")
+        open()
+        pass()
+        XCTAssertEqual(runner.problem, .NONE)
+        XCTAssertEqual(runner.pending, [])
+    }
+
+    /// A ride deleted while its file was being written: nothing partial is saved, and it finishes as a deleted ride.
+    func testARideDeletedDuringItsCopySavesNothing() throws {
+        let id = try seed()
+        open()
+        let picked = try folder()
+        try runner.keep(picked, turnOn: true)
+        let cache = root.appendingPathComponent("cache", isDirectory: true)
+        runner.source = rides.autoExportSource(cache: cache, zone: { TimeZone(identifier: "America/Denver")! }, written: { [unowned self] gone in
+            self.rides.queue.sync { try? self.rides.library?.delete(gone) }
+        })
+        runner.queue(id)
+        pass()
+        XCTAssertEqual(names(picked), [], "nothing saved")
+        XCTAssertEqual(runner.pending, [])
+        XCTAssertEqual(runner.problem, .NONE)
+        XCTAssertEqual(names(cache), [], "the staging folder removed")
+    }
+
+    /// The bookmark is kept as text under Android's key (PrefsRegistry: this phone's String), so the preferences layer
+    /// reads it as the phone's own value; one stored as Data by an earlier build still resolves.
+    func testTheBookmarkIsKeptAsThisPhonesText() throws {
+        let picked = try folder()
+        try runner.keep(picked, turnOn: true)
+        XCTAssertNotNil(settings.string(forKey: RideAutoExport.folder))
+        XCTAssertNotNil(Prefs(UserDefaultsPrefStorage(settings)).get(PrefsRegistry.App.rideAutoExportFolder), "read as the String it is registered as")
+        let data = try XCTUnwrap(runner.storedBookmark)
+        settings.set(data, forKey: RideAutoExport.folder)
+        XCTAssertEqual(runner.rowState, .SAVING, "an earlier build's Data still resolves")
+        try runner.keep(picked, turnOn: false)
+        XCTAssertNotNil(settings.string(forKey: RideAutoExport.folder), "written as text at the next keep")
+    }
+
+    /// The comparison runs inside the coordinated read: the same bytes, other bytes, no file.
+    func testTheFolderComparesInsideItsRead() throws {
+        let picked = try folder()
+        let data = root.appendingPathComponent("data.json")
+        try Data("{\"a\":1}".utf8).write(to: data)
+        let f = DirectoryFolder(picked)
+        defer { f.close() }
+        XCTAssertNil(try f.same("x.json", as: data))
+        try Data("{\"a\":1}".utf8).write(to: picked.appendingPathComponent("x.json"))
+        XCTAssertEqual(try f.same("x.json", as: data), true)
+        try Data("{\"a\":2}".utf8).write(to: picked.appendingPathComponent("x.json"))
+        XCTAssertEqual(try f.same("x.json", as: data), false)
+    }
+
+    /// Marked notified only once posted: a failure while notifications aren't allowed shows nothing and counts as not
+    /// posted, so the same failure posts once they are.
+    func testAFailureIsMarkedNotifiedOnlyOncePosted() {
+        let center = FakeNoticeCenter()
+        let n = notices(center, allowed: false)
+        let rules = RideAutoExportNotices(notices: n, visible: { false })
+        rules.finished(before: .NONE, after: .SAVE)
+        XCTAssertTrue(center.delivered.isEmpty)
+        XCTAssertEqual(rules.notified, .NONE, "not posted, not marked")
+        center.permissionNow = .allowed
+        n.refresh()
+        spin { n.allowed }
+        rules.finished(before: .SAVE, after: .SAVE)
+        XCTAssertEqual(center.delivered[NoticeRequest.id(.autoExport, RideAutoExportNotices.scope)]?.body, L.autoSaveWriteNotice)
+        XCTAssertEqual(rules.notified, .SAVE)
     }
 
     // MARK: the failure notice (ScooterService.rideAutoExportFinished, AUTO_EXPORT_NOTICE)

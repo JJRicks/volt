@@ -12,6 +12,8 @@ extension AppModel {
     static func diagnosticsFolder(_ root: URL?) -> URL {
         (root ?? RideController.applicationSupport()).appendingPathComponent("diagnostics", isDirectory: true)
     }
+    /// The Experimental tries' journal (Android's no-backup compat-tests), beside the logs.
+    static func testJournalURL(_ root: URL?) -> URL { diagnosticsFolder(root).appendingPathComponent("compat-tests") }
     /// Makes the logs' folder and keeps it out of iCloud backups, as Android keeps them in no-backup storage.
     static func prepareDiagnosticsFolder(_ folder: URL) {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -73,7 +75,10 @@ extension AppModel {
             }
             if let refused { commands.record(refused) }
             // A release's own end (reply, timeout, closed, dropped unsent) is the session's: ChangeOutcome.release doesn't carry it.
-            if let outcome, let event = CommandLog.command(for: outcome, wallMs: wall, release: session?.releaseEnd) { commands.record(event) }
+            // A try's write isn't the owner's USER/SET change: Android logs it from the test (CommandLog.fromTest, a
+            // follow-up on the iPhone), so it's left out here rather than logged under the wrong origin.
+            if let outcome, session?.finishingGuided != true,
+               let event = CommandLog.command(for: outcome, wallMs: wall, release: session?.releaseEnd) { commands.record(event) }
         }
     }
 

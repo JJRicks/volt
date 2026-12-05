@@ -186,6 +186,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// The same rule for any other key setup gave (AccountKeyOffers: typed, scanned, from a file or an account number),
     /// in its own store.
     var accountKeys: NewOwnerKey.Records?
+    /// The device-local record of Experimental controls tries (AppModel's TestJournal), given to each session. Nil: no
+    /// try can start (tests that don't need it, and the simulation, whose tries are plain changes).
+    var testJournal: TestJournal?
     /// Where this phone keeps each tie's peripheral identifier (KeyTie.PERIPHERALS); nil keeps none.
     var tieDefaults: UserDefaults?
     /// Whether the key this connection offers is a pending one (a key update), not the profile's saved key: the made-key
@@ -320,6 +323,10 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// The battery reads' interval for each session (Telemetry refresh: ConnectionSettings.batteryReadIntervalMs), read
     /// at every poll tick. Nil (the simulation, whose Android counterpart doesn't poll): every tick, as before.
     var batteryReadIntervalMs: (() -> Int64)?
+    /// BleController's recording flag as ScooterService passes it (isRecording() || isChargeRecording() || holding()),
+    /// false while simulating: the gate's RECORDING for tries, Set back and Release. AppModel sets it; syncRecording
+    /// copies it to the session on every change of those reasons.
+    var recordingNow: () -> Bool = { false }
     /// The battery alerts' level Home counts down to at this battery percentage (ChargeAlertPolicy.countdownLevel), or
     /// nil; set by ChargeAlertHub.
     var chargeAlertLevel: ((Double?) -> Int?)?
@@ -539,11 +546,15 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
                         link: transport.link, scheduler: scheduler)
         s.delegate = self
         s.simulated = transport.isSimulated
+        s.recording = !transport.isSimulated && recordingNow()
         s.batteryReadIntervalMs = batteryReadIntervalMs
         session = s
         panel.attach(s)
         // The last readings stay (dimmed) until this session opens and publishes its own: see adopt(_:).
         transport.attach(s)
+        // Experimental controls tries are journalled before every write, per scooter (BleController's testJournal).
+        s.testJournal = testJournal
+        s.profileId = scooterID?.uuidString
         #if DEBUG
         ScooterConnection.debugSessionStarted?(s, self)
         #endif
@@ -609,7 +620,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             for records in [madeKeys, accountKeys].compactMap({ $0 }) {
                 let tie = NewOwnerKey.tie(records.get(NewOwnerKey.key(mine.id.uuidString)))
                 if !tie.isEmpty && tie == offerAddress(records) {
-                    KeyTie.setTiedPeripheral(defaults: defaults, mine.id.uuidString, peripheral)
+                    KeyTie.setTiedPeripheral(defaults: defaults, mine.id.uuidString, peripheral,
+                                             address: transport.candidate?.hardwareAddress?.text)
                 }
             }
         }
@@ -631,7 +643,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         let id = saved()?.id.uuidString
         let record = id.flatMap { records.get(NewOwnerKey.key($0)) }
         let tied = id.flatMap { id in tieDefaults.flatMap { KeyTie.tiedPeripheral(defaults: $0, id) } }
-        return KeyTie.offerAddress(record: record, seen(), tiedPeripheral: tied)
+        let address = id.flatMap { id in tieDefaults.flatMap { KeyTie.tiedAddress(defaults: $0, id) } }
+        return KeyTie.offerAddress(record: record, seen(), tiedPeripheral: tied, tiedAddress: address)
     }
 
     /// The phone was unlocked (protected data available): an owner check that waited for the key goes out now.
@@ -1087,6 +1100,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// to show when it can't start, or nil once it runs. recording: a ride, charge recording or measuring hold.
     func startCheck(recording: Bool) -> String? {
         if checking { return nil }
+        // BleController.startDiscovery: a running try or guided test is finished first.
+        if session?.testing == true { return TextCatalog.string("ble_finish_guided_test") }
         guard let s = session, phase == .ready else {
             return TextCatalog.string(isSimulated ? "ble_connect_simulated_first" : "ble_connect_first")
         }
@@ -1095,6 +1110,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         case .started, .alreadyRunning: checkSession = s; return nil
         case .notReady: return TextCatalog.string("ble_connect_first")
         case .changePending: return TextCatalog.string("ble_wait_current_change")
+        case .testing: return TextCatalog.string("ble_finish_guided_test")
         }
     }
     /// The owner's Stop: pending reads become Interrupted.
@@ -1154,8 +1170,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         var gate = LockTapQueue.Gate.wait
         if let s {
             // The gate every write passes, judged as if the scooter were idle and for the direction tapped
-            // (BleController.decisionOnceIdle): behind another write the tap waits; a real refusal there is given now.
-            var idle = s.runtime
+            // (BleController.decisionOnceIdle): behind another write the tap waits; a real refusal there is given now. The
+            // lock's own runtime (runtime(for: "lock")): a try or a compatibility check never holds it.
+            var idle = s.runtime(for: "lock")
             idle.busy = false
             let d = CapabilityResolver.admit("lock", homeLockQueue.requestedTarget == true ? 1 : 0, s.descriptor, s.status, idle)
             let pending = s.pendingChange?.request.feature
@@ -1485,7 +1502,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
 
     /// Whether Home's range is Volt's learned estimate (learned below) rather than the scooter's own: the age footer dates
     /// it by the battery reading it follows (#849 r1).
-    private(set) var rangeLearned = false
+    /// Published (set only when it changes), so a card dated by it redraws the moment the learned range takes over, even
+    /// when its figure is the scooter's own (#858 r1).
+    @Published private(set) var rangeLearned = false
 
     /// ScooterService.dashboardReadings: with Learned chosen, the learned remaining range at this battery reading in
     /// place of the scooter's own, dated (live or last known) as the battery reading is; never while simulating.
@@ -1493,8 +1512,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         // The battery reading Home shows (the session's over the kept ones), so a learned figure shows from the
         // reconnect's first moment, as the kept battery level does (#750 r1 F01).
         guard let learnedRangeKm, !isSimulated, let percent = Self.shownBattery(t, kept: keptTelemetry), percent.isFinite,
-              let km = learnedRangeKm(percent) else { rangeLearned = false; return r }
-        rangeLearned = true
+              let km = learnedRangeKm(percent) else { if rangeLearned { rangeLearned = false }; return r }
+        if !rangeLearned { rangeLearned = true }
         var out = r
         out.range = ReadingValue(number: JavaFormat.fixed(km, 0), unit: UnitWords.km, raw: km, live: r.batteryLive)
         return out
@@ -1599,11 +1618,21 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// clear, leaves out the readings reported before it (#841 r1).
     private(set) var historyClearedMs: Int64?
 
+    /// Each reading's report time when the history was last cleared, so a report in the clear's own millisecond can be
+    /// told from the one the clear left out (#856 r1).
+    private var clearStamps: [String: Int64] = [:]
+
     /// Whether `key`'s reading was reported after the last history clear (always, with none).
     func reportedSinceClear(_ key: String) -> Bool {
         guard let cut = historyClearedMs else { return true }
         guard let m = readings.groups.lazy.flatMap(\.metrics).first(where: { $0.key == key }) else { return false }
-        return m.updatedMs > cut
+        return ScooterConnection.reportedSince(m.updatedMs, cut: cut, atClear: clearStamps[key])
+    }
+
+    /// A report after the clear's millisecond counts; one in it counts unless it is the report the reading already
+    /// had at the clear (`atClear`), as whole milliseconds can't order the two.
+    static func reportedSince(_ updatedMs: Int64, cut: Int64, atClear: Int64?) -> Bool {
+        updatedMs > cut || (updatedMs == cut && atClear != cut)
     }
 
     /// Clear readings history (Android drops the scooter's display cache): the readings kept from before go, and with no
@@ -1611,6 +1640,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     func historyCleared() {
         historyClears += 1
         historyClearedMs = max(historyClearedMs ?? nowMs, nowMs)
+        clearStamps = Dictionary(readings.groups.flatMap(\.metrics).map { ($0.key, $0.updatedMs) }, uniquingKeysWith: max)
         keptTelemetry = nil
         keptWallMs = nil
         keptWallByKey = [:]

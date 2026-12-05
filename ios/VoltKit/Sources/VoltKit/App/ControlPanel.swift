@@ -236,7 +236,49 @@ public final class ControlPanel {
     /// The connection's current session (a new one after each reconnect). A note from an earlier session stays while
     /// the link is down (so "not confirmed" can be read), and the new session's statuses drop it by the same rule
     /// (shownResult), never sooner; the last lock state stays, shown as last known.
-    public func attach(_ session: Session?) { self.session = session }
+    public func attach(_ session: Session?) {
+        // The simulator's Set back values belong to one connection (BleController clears them with the model).
+        if session !== self.session { experimentBaselines = [:] }
+        self.session = session
+    }
+
+    /// A control's Experimental controls decision (Session.tryDecision), nil with no session.
+    public func tryDecision(_ feature: String) -> CapabilityResolver.Decision? { session?.tryDecision(feature) }
+
+    /// The simulator's Set back values, per control, for this connection only (BleController.experimentBaselines): each
+    /// control's value before its first try.
+    private var experimentBaselines: [String: Int] = [:]
+
+    /// A try from Experimental controls (BleController.setExperimental): on a scooter a journalled guided write
+    /// (Session.startTry); on the simulator a plain change through the experimental rule, remembering the value it
+    /// replaced for Set back. False when it didn't start (the session says why).
+    @discardableResult
+    public func tryValue(_ feature: String, to value: Int, wallMs: Int64) -> Bool {
+        guard let session else { return false }
+        guard session.simulated else { return session.startTry(feature, to: value, wallMs: wallMs) }
+        let before = session.tryDecision(feature).current
+        guard case .sent = record(feature, session.change(feature, to: value, origin: .experimental)) else { return false }
+        if let before, experimentBaselines[feature] == nil { experimentBaselines[feature] = before }
+        return true
+    }
+
+    /// The value Set back returns to, or nil (BleController.experimentBaseline): a kept try's value before it while
+    /// today's rule still offers it; the simulator's first value this connection.
+    public func setBackValue(_ feature: String) -> Int? {
+        guard let session else { return nil }
+        return session.simulated ? experimentBaselines[feature] : session.setBackValue(feature)
+    }
+
+    /// Set back (BleController.setBack): exactly the value before the try, through the same gate, or nothing when that
+    /// value isn't known.
+    @discardableResult
+    public func setBack(_ feature: String, wallMs: Int64) -> Bool {
+        guard let session else { return false }
+        guard session.simulated else { return session.setBack(feature, wallMs: wallMs) }
+        guard let before = experimentBaselines[feature] else { return false }
+        guard case .sent = record(feature, session.change(feature, to: before, origin: .experimental)) else { return false }
+        return true
+    }
 
     // MARK: changes
 

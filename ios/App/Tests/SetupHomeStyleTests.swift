@@ -108,5 +108,27 @@ final class SetupHomeStyleTests: XCTestCase {
         XCTAssertEqual(stored, ["widgets", "1", "install"], "Widgets picked: Home opens as Widgets after the backup")
         XCTAssertTrue(m.widgetsHome)
     }
+
+    /// Back up Volt's step runs only when the backup page actually opens (Continue), never for a cancelled prompt, and
+    /// never for a file opened in Volt afterwards (#840 review).
+    func testTheBackupStepRunsOnlyWhenThePageOpens() throws {
+        let session = AppSession(make: { AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: self.settings, ridesRoot: self.folder) })
+        defer { session.flow = nil }
+        var ran = 0
+        session.askBackup(restore: true) { ran += 1 }
+        session.prompt = nil                       // Cancel
+        XCTAssertEqual(ran, 0, "a cancelled prompt runs nothing")
+        let file = folder.appendingPathComponent("not-a-backup.zip")
+        try Data("x".utf8).write(to: file)
+        XCTAssertNotNil(session.begin(restore: true, preselect: nil, file: file), "a file opened in Volt")
+        XCTAssertEqual(ran, 0, "never runs an earlier prompt's step")
+        session.flow = nil
+        session.askBackup(restore: true) { ran += 1 }
+        XCTAssertNotNil(session.begin(restore: true, preselect: nil), "Continue")
+        XCTAssertEqual(ran, 1, "runs once as the page opens")
+        session.flow = nil
+        XCTAssertNotNil(session.begin(restore: true, preselect: nil))
+        XCTAssertEqual(ran, 1, "and only once")
+    }
 }
 
