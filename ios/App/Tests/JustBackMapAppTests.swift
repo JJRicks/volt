@@ -160,6 +160,18 @@ final class JustBackMapAppTests: XCTestCase {
 
     // MARK: - touches and VoiceOver
 
+    /// Runs the main loop until `done` holds, or `seconds` pass: a slow shared runner gets the time, a fast one doesn't wait.
+    /// Returns whether it held.
+    @discardableResult
+    private func settle(_ seconds: TimeInterval = 5, _ done: () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        while !done() {
+            if Date() > end { return false }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        return true
+    }
+
     private func within(_ view: UIView?, _ ancestor: UIView) -> Bool {
         var v = view
         while let current = v { if current === ancestor { return true }; v = current.superview }
@@ -195,7 +207,10 @@ final class JustBackMapAppTests: XCTestCase {
     }
 
     /// A tap on the card's drawn map reaches the card (which opens the ride), not MapKit: the window's hit test, as
-    /// UIKit delivers a touch, on the panel as Home shows it.
+    /// UIKit delivers a touch, on the panel as Home shows it. The map fades in once drawn (JustBackRoute.fade), and UIKit
+    /// skips a view that is still nearly transparent, so the checks wait (up to 5 s) for the Legal link to take its own
+    /// tap, rather than a fixed time that a slow shared runner overran; the map's points are checked after that, while it
+    /// is fully shown, so they can't pass merely because the map was still faded out.
     func testATapOnTheDrawnMapReachesTheCard() throws {
         let r = loop()
         let d = defaults()
@@ -215,15 +230,30 @@ final class JustBackMapAppTests: XCTestCase {
         window.rootViewController = UIHostingController(rootView: panel)
         window.isHidden = false
         window.layoutIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
         func find(_ v: UIView) -> JustBackMapHost? {
             if let h = v as? JustBackMapHost { return h }
             for sub in v.subviews { if let h = find(sub) { return h } }
             return nil
         }
-        let host = try XCTUnwrap(find(window), "the card's map is in the panel")
+        var found: JustBackMapHost?
+        settle { found = find(window); return found != nil }
+        let host = try XCTUnwrap(found, "the card's map is in the panel")
         host.markDrawn()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+        // The Legal link, from MapKit's own view wherever it lays it out, once it takes its tap: the map faded in and
+        // its credit reported.
+        func legalPoint() -> CGPoint? {
+            guard let link = host.basemap.creditViews().first(where: { String(describing: type(of: $0)).lowercased().contains("attribution") }),
+                  link.window != nil else { return nil }
+            return link.convert(CGPoint(x: link.bounds.midX, y: link.bounds.midY), to: window)
+        }
+        var onLegal: CGPoint?
+        let settled = settle {
+            onLegal = legalPoint()
+            return onLegal.map { within(window.hitTest($0, with: nil), host.basemap.view) } ?? false
+        }
+        XCTAssertNotNil(onLegal, "the Legal link is MapKit's own view")
+        XCTAssertTrue(settled, "the Legal link's own tap (at \(String(describing: onLegal)): \(String(describing: onLegal.map { window.hitTest($0, with: nil) })))")
+        XCTAssertFalse(host.attributionFound.isEmpty, "drawn: its credit reported")
         let layout = JustBackRouteLayout(route: r.outline, area: r.area, size: size, switchOnRight: true)
         for i in [3, 20, 40] {
             let point = host.convert(layout.point(r.outline, i), to: window)
@@ -231,10 +261,6 @@ final class JustBackMapAppTests: XCTestCase {
             XCTAssertNotNil(hit)
             XCTAssertFalse(within(hit, host), "fix \(i) at \(point): the card's touch, not MapKit's (\(String(describing: hit)))")
         }
-        let link = try XCTUnwrap(host.basemap.creditViews().first { String(describing: type(of: $0)).lowercased().contains("attribution") })
-        let onLegal = link.convert(CGPoint(x: link.bounds.midX, y: link.bounds.midY), to: window)
-        let legalHit = window.hitTest(onLegal, with: nil)
-        XCTAssertTrue(within(legalHit, host.basemap.view), "the Legal link's own tap")
     }
 
     // MARK: - the switch's settings
@@ -273,17 +299,19 @@ final class JustBackMapAppTests: XCTestCase {
         _ = store.set(.boolean(true), "app_settings", "map_basemap_explained")
         let before = RouteBasemap.made
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 361, height: 150))
-        func show() {
+        // A map that should appear is waited for (up to 5 s, a slow shared runner); one that shouldn't gets the same
+        // fixed 0.3 s it always had to appear in (and doesn't).
+        func show(expectingMapAfter made: Int? = nil) {
             let panel = JustBackRoute(route: r.outline, area: r.area, panel: .gray, dark: false, defaults: d)
             window.rootViewController = UIHostingController(rootView: panel.frame(width: 361, height: 150))
             window.isHidden = false
             window.layoutIfNeeded()
-            RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+            if let made { settle { RouteBasemap.made > made } } else { RunLoop.main.run(until: Date().addingTimeInterval(0.3)) }
         }
         show()
         XCTAssertEqual(RouteBasemap.made, before, "the iPhone's switch on, but no Apple consent: no MKMapView")
         _ = store.set(.boolean(true), "app_settings", AppleMaps.explainedKey)
-        show()
+        show(expectingMapAfter: before)
         XCTAssertGreaterThan(RouteBasemap.made, before, "agreed: the card's map")
         let agreed = RouteBasemap.made
         _ = store.set(.boolean(false), "app_settings", AppleMaps.cardKey)
