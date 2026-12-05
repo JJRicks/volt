@@ -118,8 +118,12 @@ final class HomeWidgetsTests: XCTestCase {
         XCTAssertNil(down.freshUntil, "not drawn as current for another 15 minutes")
         XCTAssertFalse(down.seenRungs(at: down.written).isEmpty, "last seen")
         XCTAssertEqual(down.name, real.name)
-        XCTAssertEqual(down.battery, real.battery)
         XCTAssertEqual(down.lock, real.lock)
+        // The same level; no longer charging as far as Volt knows (#913 r1 F04): the parked view's words.
+        XCTAssertEqual(down.battery.amount, real.battery.amount)
+        XCTAssertEqual(down.battery.percent, real.battery.percent)
+        XCTAssertNil(down.charging)
+        XCTAssertFalse(down.battery.line.contains(BatteryCellLook.line(charging: true, detail: "")))
         XCTAssertEqual(reloads, 2)
         let after = try Data(contentsOf: snapshotURL)
         widgets.refresh(force: true)
