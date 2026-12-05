@@ -34,7 +34,7 @@ final class ChargingCardRenderTests: XCTestCase {
         let scenes: [(String, () -> ScooterConnection)] = [
             ("limit", { let c = self.model.startSimulation(charge: SimulationScene.Charge(startPercent: 74, limit: 80)); self.clock.advance(6_000); return c }),
             ("full", { let c = self.model.startSimulation(charge: SimulationScene.Charge(startPercent: 41.5, limit: 100)); self.clock.advance(6_000); return c }),
-            ("idle", { let c = self.model.startSimulation(); self.clock.advance(6_000); return c }),
+            ("idle", { let c = self.model.startSimulation(charge: .start); self.clock.advance(6_000); return c }),
         ]
         let widget = DashboardConfig.Widget(id: "charging", type: "charging")
         for (scene, make) in scenes {

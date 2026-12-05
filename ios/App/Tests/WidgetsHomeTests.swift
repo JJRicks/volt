@@ -683,7 +683,7 @@ final class WidgetsHomeTests: XCTestCase {
         XCTAssertTrue(charging.powerSpoken.hasPrefix(TextCatalog.string("dashboard_charging_power")))
         XCTAssertTrue(charging.timeSpoken.hasPrefix(charging.time.labels[0]))
         c.close()
-        let parked = model.startSimulation()
+        let parked = model.startSimulation(charge: .start)
         clock.advance(6_000)
         let idle = parked.chargingCard
         XCTAssertNil(idle.watts)
