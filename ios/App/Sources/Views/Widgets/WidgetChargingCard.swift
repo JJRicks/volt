@@ -112,10 +112,19 @@ struct WidgetInfoCell: View {
         }
     }
 
+    /// FittedValue: the first rung whole at 26; else the last one smaller, down to 12, on one line; at that floor it
+    /// wraps between words (never inside one, as Android's floor wraps rather than cut).
     private var value: some View {
-        ViewThatFits(in: .horizontal) {
+        let last = values.last ?? ""
+        let floor = VoltTypeSpec(.bold, 12, .title2).font
+        return ViewThatFits(in: .horizontal) {
             ForEach(Array(values.enumerated()), id: \.offset) { _, rung in Text(rung).lineLimit(1).fixedSize() }
-            Text(values.last ?? "").lineLimit(1).minimumScaleFactor(12.0 / 26)
+            WordWrapLayout {
+                Text(last).font(floor).lineLimit(1).fixedSize().hidden()
+                Text(last).lineLimit(1).minimumScaleFactor(12.0 / 26)
+            }
+            WordWrapText(text: last).font(floor)
+            Text(last).lineLimit(1).minimumScaleFactor(12.0 / 26)
         }
         .font(VoltTypeSpec(.bold, 26, .title2).font)
         .foregroundStyle(ink)
