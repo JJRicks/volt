@@ -30,6 +30,16 @@ struct CleanHomeQuick: View {
             .controlCaution($asking, connection: connection) { _, request in CleanHomeQuickLogic.tell(request, say: rides.notify) }
             .onReceive(model.chargeAlerts.objectWillChange) { _ in DispatchQueue.main.async { alertsSeen &+= 1 } }
             .sheet(isPresented: $choosingRange) { RangeSourceSheetView() }
+            #if DEBUG
+            .onAppear {
+                guard RenderSetup.current?.screen == "home-quick-caution" else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                    let label = CleanHomeQuickLogic.row(connection, "traction_control")?.label ?? "traction_control"
+                    asking = CleanHomeQuickLogic.Ask(key: "traction_control", label: label, value: 0,
+                                                     caution: ControlsText.cautionTractionControl(ControlsText.cautionAsks))
+                }
+            }
+            #endif
     }
 
     private func row(_ key: String?) -> ControlPanel.Row? { CleanHomeQuickLogic.row(connection, key) }
