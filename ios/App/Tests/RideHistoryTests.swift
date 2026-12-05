@@ -149,6 +149,27 @@ final class RideHistoryTests: XCTestCase {
         XCTAssertEqual(buttons.map(\.identifier), ["ride-compare-view-first", "ride-compare-view-second"])
     }
 
+    /// The open comparison reads its pair by id from the saved list: a rename shows in it, and deleting either ride
+    /// closes it (#889 r1 F01).
+    func testTheComparisonFollowsARenameAndClosesOnADelete() throws {
+        let ids = try seed(3)
+        open()
+        let pair = try XCTUnwrap(ComparisonPair([ids[0], ids[1]], in: rides.rides))
+        XCTAssertEqual([pair.a.id, pair.b.id], [ids[0], ids[1]])
+        var result: Bool?
+        rides.rename(ids[1], to: "Commute home") { result = $0 }
+        spin { result != nil && self.rides.rides.contains { $0.label == "Commute home" } }
+        let renamed = try XCTUnwrap(ComparisonPair([ids[0], ids[1]], in: rides.rides))
+        XCTAssertEqual(renamed.b.label, "Commute home")
+        XCTAssertEqual(renamed.id, pair.id, "the same sheet, not a new one")
+        XCTAssertTrue(rides.deleteRide(ids[0]))
+        spin { !self.rides.rides.contains { $0.id == ids[0] } }
+        XCTAssertNil(ComparisonPair([ids[0], ids[1]], in: rides.rides), "a deleted ride closes the comparison")
+        XCTAssertNotNil(ComparisonPair([ids[2], ids[1]], in: rides.rides))
+        XCTAssertNil(ComparisonPair(nil, in: rides.rides))
+        XCTAssertNil(ComparisonPair([ids[1]], in: rides.rides))
+    }
+
     /// The chart preview is read off the main thread, and a page that has gone never gets it.
     func testTheChartPreviewIsReadOffTheMainThreadAndDroppedWhenThePageGoes() throws {
         let ids = try seed(1)
