@@ -1547,6 +1547,31 @@ final class SetupScreensTests: XCTestCase {
         XCTAssertEqual(m.store.scooter(first.id)?.hardwareAddress, sighting.address!.text, "the saved address stays")
     }
 
+    /// #843 r1: the tied scooter's identifier advertising another address is another scooter. It's refused before
+    /// anything is saved or sent: the profile keeps its address and the key stays tied to the first scooter.
+    func testTheTiedIdentifierAdvertisingAnotherAddressIsRefused() {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let typo = "860012345679"
+        lostReply(m, owner: typo, address: sighting.address)
+        let session = SetupSession()
+        session.identityText = typo
+        let first = SetupConnectView.add(sighting, model: m, session: session)!
+        clock.advance(3_000)
+        let k = NewOwnerKey.key(first.id.uuidString)
+        XCTAssertEqual(AccountKeyOffers.Records(settings).get(k), sighting.address!.text)
+        XCTAssertEqual(KeyTie.tiedPeripheral(defaults: settings, first.id.uuidString), sighting.id.uuidString)
+        m.dropConnection()
+        let conflicting = ScanSighting(id: sighting.id, name: "NAVEE", rssi: -50, advertisedPid: "25382",
+                                       address: HardwareAddress(text: "02:00:00:00:00:7F"))
+        session.scooterID = nil
+        XCTAssertTrue(SetupConnectView.accountTiedElsewhere(conflicting, key: typo, model: m, session: session))
+        XCTAssertNil(SetupConnectView.add(conflicting, model: m, session: session))
+        XCTAssertEqual(session.error, TextCatalog.string("ble_failed_new_key_elsewhere"))
+        XCTAssertEqual(m.store.scooter(first.id)?.hardwareAddress, sighting.address!.text, "nothing saved from it")
+        XCTAssertEqual(AccountKeyOffers.Records(settings).get(k), sighting.address!.text, "still tied to the first scooter")
+    }
+
     /// An old tie (address only, nothing kept beside it, as an earlier build left it) still reads: the saved profile's
     /// address for its own identifier is that scooter. A different peripheral with no address is still refused.
     func testAnOldTieStillReadsAndAStrangerIsStillRefused() {
