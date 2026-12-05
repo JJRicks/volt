@@ -265,9 +265,16 @@ final class HomeWidgets {
             line: charging ? [BatteryCellLook.line(charging: true, detail: "")] : range,
             light: paints(true, dark: false), dark: paints(true, dark: true),
             lightStale: paints(false, dark: false), darkStale: paints(false, dark: true),
-            spoken: BatteryCellLook.spoken(percent, detail: range.first ?? "", charging: charging, live: true),
-            spokenStale: BatteryCellLook.spoken(percent, detail: range.first ?? "", charging: charging, live: false),
+            spoken: spoken(percent, range: range, rangeLive: r.range.live, charging: charging, live: true),
+            spokenStale: spoken(percent, range: range, rangeLive: r.range.live, charging: charging, live: false),
             live: r.batteryLive)
+    }
+
+    /// The battery as Home's cell says it (BatteryCellView): the range with its own freshness, so a kept range beside a
+    /// current level is said "last known", and with no level a kept range takes the stale sentence.
+    static func spoken(_ percent: Double?, range: [String], rangeLive: Bool, charging: Bool, live: Bool) -> String {
+        BatteryCellLook.spoken(percent, detail: BatteryCellView.spokenDetail(range, live: rangeLive, levelLive: live),
+                               charging: charging, live: live, detailLive: rangeLive)
     }
 
     /// The charging view's part, with the time Home shows (its chosen reading, ChargingHero's shownIndex) and that
