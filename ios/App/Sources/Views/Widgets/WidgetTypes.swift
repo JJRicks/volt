@@ -40,6 +40,7 @@ struct OverviewWidget: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(readings.label(key) + ", " + value.spoken)
+                        .widgetTooltip(readings.tooltip(key))
                     }
                 }
                 .padding(.top, 12)
@@ -103,6 +104,7 @@ struct ReadingTilesWidget: View {
                 .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(VoltPalette.surface))
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(readings.label(key) + ", " + value.spoken)
+                .widgetTooltip(readings.tooltip(key))
             }
         }
     }
@@ -505,6 +507,8 @@ struct TripWidget: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(readings.label(key) + ", " + value.spoken)
+                // IconReadingStrip's caption keeps the full name as its tooltip (#839 r1).
+                .widgetTooltip(readings.tooltip(key))
             }
         }
     }
@@ -536,6 +540,7 @@ struct ScooterWidget: View {
                     }
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(readings.label(key) + ", " + value.spoken)
+                    .widgetTooltip(readings.tooltip(key))
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -553,15 +558,16 @@ struct BatteryWidget: View {
 
     var body: some View {
         let r = state.r
-        let detail: String = keys.contains("remaining_range_km") ? (r.range.text.map(UnitWords.about) ?? "") : ""
+        let detail: [String] = keys.contains("remaining_range_km") ? (r.range.text.map(BatteryCellLook.rangeRungs) ?? []) : []
         // Android's rule: the cell says Charging only for a live charging_state of 1.
         let charging: Bool = r.charging == true
-        let percent: Double? = r.batteryPercent.map(Double.init)
+        // The reported level unrounded, so the cell's half-up rounding matches Android's (41.5 shows 42; #838 r1 F08).
+        let percent: Double? = r.batteryPercent == nil ? nil : (readings.number("battery_percent") ?? r.batteryPercent.map(Double.init))
         let minimum: CGFloat = BatteryCellLook.minimumHeight(textScale: WidgetsGrid.textScale(typeSize),
                                                               hasLine: charging || !detail.isEmpty)
         VStack(spacing: 8) {
             // The cell fills the card above the readings (DashboardScreen's battery measure).
-            BatteryCellView(percent: percent, detail: detail, charging: charging, live: r.batteryLive)
+            BatteryCellView(percent: percent, detail: detail, charging: charging, live: r.batteryLive, detailLive: r.range.live)
                 .frame(minHeight: minimum, maxHeight: .infinity)
             let cells: [BatteryReadingStrip.Cell] = state.charging.map { BatteryWidget.chargingCells($0, readings: readings) }
                 ?? BatteryWidget.readingCells(keys, readings)
@@ -573,9 +579,27 @@ struct BatteryWidget: View {
     static func readingCells(_ keys: [String], _ readings: WidgetReadings) -> [BatteryReadingStrip.Cell] {
         keys.filter { $0 != "remaining_range_km" }.map { key in
             let value = readings.value(key), label = readings.label(key)
-            return BatteryReadingStrip.Cell(id: key, icon: WidgetReadings.glyph(key), value: value.text, live: value.live, tag: nil,
-                                            spoken: value.has ? label + ", " + value.spoken : TextCatalog.string("dashboard_not_reported_named", label))
+            return BatteryReadingStrip.Cell(id: key, icon: WidgetReadings.glyph(key), value: value.text, live: value.live,
+                                            spoken: value.has ? label + ", " + value.spoken : TextCatalog.string("dashboard_not_reported_named", label),
+                                            tint: key == "power_w" ? BatteryWidget.powerTint(live: value.live, watts: value.metric,
+                                                                                               signed: readings.connection.readings.currentSigned) : nil,
+                                            name: BatteryWidget.fullName(key, label))
         }
+    }
+
+    /// A chosen reading's tooltip: Android's label(key), cardLabel's full name, else the card's own name.
+    static func fullName(_ key: String, _ label: String) -> String {
+        let full = WidgetReadings.cardLabel(key)
+        return full == key ? label : full
+    }
+
+    /// The card's live Power by direction (DashboardScreen: green while it charges the battery, red while it draws),
+    /// only when the scooter's current carries its direction (`signed`): an unsigned one (a GT3 Max's sign state 254)
+    /// says nothing about it (#850 r1).
+    enum Tint { case ok, danger }
+    static func powerTint(live: Bool, watts: Double?, signed: Bool) -> Tint? {
+        guard live, signed, let watts else { return nil }
+        return watts < 0 ? .ok : watts > 0 ? .danger : nil
     }
 
     /// refreshCharging's strip while the scooter charges: charging power (green when known), the time (to the limit or
@@ -583,22 +607,32 @@ struct BatteryWidget: View {
     static func chargingCells(_ c: ChargingDisplay, readings: WidgetReadings) -> [BatteryReadingStrip.Cell] {
         let powerName = TextCatalog.string("dashboard_charging_power")
         let watts = c.watts ?? L.noReading
-        var cells = [BatteryReadingStrip.Cell(id: "power", icon: "bolt", value: watts, live: c.watts != nil, tag: nil,
+        var cells = [BatteryReadingStrip.Cell(id: "power", icon: "bolt", value: watts, live: c.watts != nil,
                                               spoken: TextCatalog.string("dashboard_charging_description_detail", powerName, watts,
                                                                          TextCatalog.string("dashboard_battery_side_power")),
-                                              ok: c.watts != nil)]
-        if let time = c.readings.first {
+                                              tint: c.watts != nil ? .ok : nil, name: powerName)]
+        if let time = BatteryWidget.chargeTime(c) {
+            // No chip slot here (IconReadingStrip): a state such as Low current replaces the dash, on up to two lines
+            // (#838 r1 F04); spoken with its name and the estimate's status.
             let name = time.labels.first ?? TextCatalog.string("dashboard_time_to_full")
-            let said = time.tag.map { TextCatalog.string("dashboard_charging_time_tag", name, $0) } ?? name
-            let spoken = time.status.map { TextCatalog.string("dashboard_charging_description_detail", said, time.value, $0) }
-                ?? TextCatalog.string("dashboard_charging_description", said, time.value)
-            cells.append(BatteryReadingStrip.Cell(id: "time", icon: "clock", value: time.value, live: !time.muted, tag: time.tag, spoken: spoken))
+            let shown = time.tag ?? time.value
+            let spoken = time.status.map { TextCatalog.string("dashboard_charging_description_detail", name, shown, $0) }
+                ?? TextCatalog.string("dashboard_charging_description", name, shown)
+            cells.append(BatteryReadingStrip.Cell(id: "time", icon: "clock", value: shown, live: !time.muted, spoken: spoken, name: name))
         }
         let temperature = readings.value("temperature_c")
-        cells.append(BatteryReadingStrip.Cell(id: "temperature", icon: "temperature", value: temperature.text, live: temperature.live, tag: nil,
+        // Spoken with its last-known qualifier when it's old, as it's drawn muted (#838 r1 F11).
+        cells.append(BatteryReadingStrip.Cell(id: "temperature", icon: "temperature", value: temperature.text, live: temperature.live,
                                               spoken: TextCatalog.string("dashboard_charging_description",
-                                                                         TextCatalog.string("dashboard_battery_temperature"), temperature.text)))
+                                                                         TextCatalog.string("dashboard_battery_temperature"), temperature.spoken),
+                                              name: TextCatalog.string("dashboard_battery_temperature")))
         return cells
+    }
+
+    /// The card's clock: the time to the scooter's own limit, else to full; never a charge alert's countdown, which
+    /// the readings put first on a model without a limit (#838 r1, first).
+    static func chargeTime(_ c: ChargingDisplay) -> ChargeTimeReading? {
+        c.limit != nil ? c.readings.first : c.readings.last
     }
 }
 

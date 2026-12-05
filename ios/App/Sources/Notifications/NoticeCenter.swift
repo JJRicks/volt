@@ -28,6 +28,9 @@ enum NoticeKind: String, CaseIterable {
     case alertPaused = "alert_paused"
     /// 79, CHARGE_LIVE_DONE: Live charging's charge finished at its target out of sight.
     case chargeLive = "charge_live"
+    /// 78, AUTO_EXPORT_NOTICE: a ride's automatic copy failed while Volt was out of sight (one for the app, scope
+    /// RideAutoExportNotices.scope).
+    case autoExport = "auto_export"
 }
 
 /// One notice as iOS will hold it.

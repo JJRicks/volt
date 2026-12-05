@@ -246,6 +246,34 @@ final class UsableEnergyTests: XCTestCase {
         XCTAssertEqual(model.usableEnergy.analyses, 2)
     }
 
+    /// #826 round 1 follow-up: Set reference or another window asks at once, inside the 10 s, and the answer still coming
+    /// for the old question never lands.
+    func testANewReferenceOrWindowAsksAtOnceAndDropsTheOldAnswer() throws {
+        var widget = DashboardConfig.Widget(id: "capacity-reference", type: "capacity")
+        let card = CapacityCard(panel: false)
+        model.store.put(scooter)
+        try seedRides()
+        openRides()
+        card.refresh(model, widget)
+        XCTAssertEqual(model.usableEnergy.analyses, 1)
+        // A reference set while the first answer is still coming: asked again at once.
+        widget.advertisedWh = 777
+        card.refresh(model, widget)
+        XCTAssertEqual(model.usableEnergy.analyses, 2, "a new reference doesn't wait")
+        settle(until: { card.result != nil }, "the card's estimate")
+        XCTAssertEqual(card.result?.advertisedWh, 777, "the answer for the reference set, not the old one")
+        // Another window, inside the 10 s: asked at once too.
+        mono += 1_000
+        widget.windowMs = 30 * 86_400_000
+        card.refresh(model, widget)
+        XCTAssertEqual(model.usableEnergy.analyses, 3, "a new window doesn't wait")
+        settle(until: { card.result?.windowDays == 30 }, "the 30-day estimate")
+        // The same question again inside the 10 s: nothing asked.
+        mono += 1_000
+        card.refresh(model, widget)
+        XCTAssertEqual(model.usableEnergy.analyses, 3)
+    }
+
     /// What the card says for an estimate, the sample and a reference (refreshCapacity and showComparison).
     func testWhatTheCapacityCardSays() throws {
         let sample = CapacityShown.sample(advertised: 716.04)

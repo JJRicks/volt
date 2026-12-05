@@ -16,6 +16,14 @@ public protocol ScooterLink: AnyObject {
     func write(_ frame: OutboundFrame)
     /// Ends the link. The session sends nothing after this.
     func close()
+    /// The rules a simulated scooter with a chosen model answers by (Developer options › Simulated model: Android's
+    /// BleController.descriptor while simulating, DeviceDescriptor.simulated), or nil: a real scooter, or the UT5 MAX
+    /// simulator as it always was, is judged by what it reports.
+    var simulatedRules: DeviceDescriptor? { get }
+}
+
+extension ScooterLink {
+    public var simulatedRules: DeviceDescriptor? { nil }
 }
 
 /// Time and deferred work for a session, and work to run on the session's queue.
@@ -253,6 +261,9 @@ public final class Session {
     }
     private var mutation: Pending?
     private var mutationSequence = 0
+    /// How the last release ended, for its command event (ChangeOutcome.release carries only OwnerRelease's outcome):
+    /// set just before the delegate hears that outcome.
+    public private(set) var releaseEnd: CommandLog.ReleaseEnd?
     /// How long a sent change has to be acknowledged and read back (BleController: 6.5 s).
     public static let changeTimeoutMs: Int64 = 6500
     /// The follow-up reads go out this long after the acknowledgement.
@@ -350,7 +361,7 @@ public final class Session {
         setState(.closed)
         link.close()
         // Only now, with the session terminal, does the delegate hear: a change started from its callback is refused.
-        if let pending { finishChange(Session.ended(pending)) }
+        if let pending { finishEnded(pending) }
     }
 
     // MARK: the owner check
@@ -491,6 +502,7 @@ public final class Session {
     public var powerJudged: Bool { ScooterPowerState.armed(ModelRegistry.ut5Max(descriptor), pushesSeen) }
 
     public var descriptor: DeviceDescriptor {
+        if let rules = link.simulatedRules { return rules }
         let meter = telemetry.metric("meter_version")
         let inputs = DescriptorInputs(serial: serial, advertisedPid: identity.advertisedPid, transport: identity.transport, role: role.rawValue,
                                       meter: meter?.value, controller: telemetry.metric("controller_version")?.value,
@@ -764,6 +776,7 @@ public final class Session {
             // connection holds its reconnects (ReleaseHolds).
             mutation = nil
             fail(.changeNotConfirmed)
+            releaseEnd = .timedOut(elapsedMs: sinceSent(pending))
             finishChange(.release(.NOT_CONFIRMED, sentMs: pending.sentMs))
             return
         }
@@ -899,7 +912,9 @@ public final class Session {
             guard let pending = mutation, pending.frame == change, !pending.sent else { event("Unadmitted queued write dropped"); pump(); return }
             let stillHeld = pending.sendCondition?.holds() ?? true
             if let reason = readmit(pending) ?? (stillHeld ? nil : .moving) {
-                // A release that never went out: NOT_SENT (BleController's completion with sent false).
+                // A release that never went out: NOT_SENT (BleController's completion with sent false), logged as
+                // refused by the re-check, else cancelled.
+                if change.request.kind == .release { releaseEnd = .notSent(reason: reason) }
                 finishChange(change.request.kind == .release ? .release(.NOT_SENT, sentMs: nil)
                              : .cancelled(feature: change.request.feature, reason: reason))
                 if !stillHeld { pending.conditionClosed?() }
@@ -1136,6 +1151,7 @@ public final class Session {
     private func releaseReply(_ status: Int) {
         let outcome = OwnerRelease.reply(status: status)
         let sentMs = mutation?.sentMs
+        releaseEnd = .reply(status: status, elapsedMs: mutation.map(sinceSent) ?? -1)
         mutation = nil
         if !OwnerRelease.forgetsProfile(outcome) {
             notice(TextCatalog.string("ble_change_rejected"))
@@ -1257,7 +1273,20 @@ public final class Session {
         setState(.failed(failure))
         if closeLink { link.close() }
         // Terminal first (as above).
-        if let pending { finishChange(Session.ended(pending)) }
+        if let pending { finishEnded(pending) }
+    }
+
+    /// A change ending with its session; a release's end is logged as BleController's close logs it (CommandLog.closed).
+    private func finishEnded(_ pending: Pending) {
+        if pending.frame.request.kind == .release {
+            releaseEnd = .closed(sent: pending.sent, ack: pending.ack, elapsedMs: sinceSent(pending))
+        }
+        finishChange(Session.ended(pending))
+    }
+
+    /// A sent change's milliseconds since it went out (BleController.logMutation's elapsed), or -1 when it never did.
+    private func sinceSent(_ pending: Pending) -> Int64 {
+        CommandLog.ReleaseEnd.elapsed(sentMs: pending.sent ? pending.sentMs : nil, nowMs: scheduler.nowMs)
     }
 
     /// How a change ends with its session: one already written may have been applied, so it is not confirmed (as

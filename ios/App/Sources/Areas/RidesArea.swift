@@ -62,6 +62,26 @@ final class RidesArea: VoltArea {
             model.rides.settings.set(["speed_kmh", "gps_speed", "elevation"], forKey: "ride_chart_series")
             router.path = [.ride, .rides, .rideDetail(RenderRides.historyIds.first ?? "")]
         }
+        // Ride auto-save's rows in each state (RideAutoSaveSection): off, on with no folder here, saving to a folder in the
+        // app's own Documents ("VoltRides", a stand-in for one the picker gave), the folder gone, a write that failed.
+        r.scene(where: { $0.hasPrefix("auto-save-") }, savedScooters: true, options: { _ in
+            try? FileManager.default.removeItem(at: ridesRoot)
+            return AreaRegistry.ModelOptions(ridesRoot: ridesRoot) { _ in }
+        }) { screen, model, router in
+            let runner = model.rides.autoExport
+            runner.set(on: false)
+            let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("VoltRides", isDirectory: true)
+            try? FileManager.default.createDirectory(at: docs, withIntermediateDirectories: true)
+            switch screen {
+            case "auto-save-choose": model.settings.set(true, forKey: RideAutoExport.on)
+            case "auto-save-saving": try? runner.keep(docs, turnOn: true)
+            case "auto-save-folder": try? runner.keep(docs, turnOn: true); model.settings.set(RideAutoExport.Problem.FOLDER.id, forKey: RideAutoExport.problem)
+            case "auto-save-save": try? runner.keep(docs, turnOn: true); model.settings.set(RideAutoExport.Problem.SAVE.id, forKey: RideAutoExport.problem)
+            default: break
+            }
+            model.rides.open()
+            router.path = [.ride, .recording]
+        }
         r.scene(where: { ["phone-sensors-on", "phone-sensors-off", "phone-sensors-refused"].contains($0) }, savedScooters: true, options: { screen in
             try? FileManager.default.removeItem(at: ridesRoot)
             return AreaRegistry.ModelOptions(ridesRoot: ridesRoot) { model in RenderPhoneHardware.prepare(screen, model) }

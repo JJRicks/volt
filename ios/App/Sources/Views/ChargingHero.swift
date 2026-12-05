@@ -20,6 +20,8 @@ struct ChargingHero: View {
     /// The model's photo key (ModelRegistry.photo) and its photo: the charging picture, or the photo, in the stage.
     var photoKey: String? = nil
     var photo: UIImage? = nil
+    /// The photo's spoken description: the model's own (ParkedPhoto.label, ScooterPhotos.show's), as Android (#828 r1).
+    var photoLabel: String? = nil
     /// The screen's size (the wire picture's cable runs off its right edge; the picture rests while it's scrolled off
     /// screen); zero when unknown.
     var screen: CGSize = .zero
@@ -35,6 +37,9 @@ struct ChargingHero: View {
     /// Under the tiles: Keep the scooter on's line and suggestion (KeepOnHomeLines), as Android's rows hold them. It is
     /// told whether it is the shown copy: the hidden measuring copy never counts the suggestion as shown.
     var below: ((_ shown: Bool) -> AnyView)? = nil
+    /// Widgets Home's takeover (ChargingHero without `clean`): the pill, the percentage over the stage (on the charging
+    /// picture, or above the photo), the charge bar's floor line, then the readings, at its natural height.
+    var widgets = false
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -63,7 +68,7 @@ struct ChargingHero: View {
 
     var body: some View {
         Group {
-            if area > 0 { planned } else { natural }
+            if widgets { widgetsView } else if area > 0 { planned } else { natural }
         }
         .frame(maxWidth: .infinity)
         .background(alignment: .top) { measures }
@@ -154,6 +159,95 @@ struct ChargingHero: View {
         return out
     }
 
+    // MARK: Widgets
+
+    /// Widgets' percentage size (ui.text 72 sp, times the Text size): Clean's PERCENT_SP size scaled to 72.
+    private var widgetsPercent: CGFloat { percentFull * 72 / CGFloat(ChargingFit.PERCENT_SP) }
+
+    /// Widgets' takeover at rest (DashboardScreen.ChargingHero, not `clean`): 2 pt above, 14 below, everything centred.
+    private var widgetsView: some View {
+        VStack(spacing: 0) {
+            pill.opacity(look.line).offset(y: look.lineOffset).zIndex(1)
+            if let kind = picture, shownPhoto != nil, width > 0,
+               let s = WidgetsStage.picture(width: width, percentFull: percentFull, growth: growth, kind: kind) {
+                widgetsStage(s, kind: kind)
+            } else {
+                // No charging picture: the percentage above the stage at its own size, 6 pt under the pill.
+                percentView(widgetsPercent)
+                    .opacity(look.images * look.percent)
+                    .padding(.top, 6)
+                widgetsStage(WidgetsStage.photo(width: width, photo: shownPhoto != nil), kind: nil)
+            }
+            VStack(spacing: 0) {
+                tiles.id("charging-tiles")
+                if let below { below(look.rows > 0) }
+            }
+            .opacity(look.rows).offset(y: look.rowsOffset)
+        }
+        .padding(.top, 2).padding(.bottom, 14)
+    }
+
+    /// The stage: the picture (its layers, the floor glow, the percentage on it with its shade) or the photo with its
+    /// glow, and the charge bar's line along its foot.
+    private func widgetsStage(_ s: WidgetsStage, kind: ChargePictureKind?) -> some View {
+        let dark = scheme == .dark
+        let running = Self.runs(animates: animates, reduceMotion: reduceMotion, onScreen: onScreen && !covered) && !look.holdPulse
+        let baseline = s.percentTop + PercentFont.ascender(s.percentSize)
+        let left = (width - percentWidth) / 2
+        return ZStack(alignment: .topLeading) {
+            if kind == nil, s.photoHeight > 0, let photo = shownPhoto {
+                Image(uiImage: photo).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
+                    .frame(width: width, height: s.photoHeight)
+                    .offset(y: s.height - WidgetsStage.photoBottom - s.photoHeight)
+                    .opacity(look.images)
+                    .accessibilityLabel(photoLabel ?? TextCatalog.string("dashboard_hero_photo"))
+            }
+            if kind != nil {
+                if s.shade != ChargePercentShade.NONE && percentWidth > 0 {
+                    ChargePercentShadeView(kind: s.shade, left: left, right: left + percentWidth, baseline: baseline, size: s.percentSize,
+                                           em: s.shadeSize, dark: dark)
+                        .frame(width: width, height: s.height)
+                        .opacity(look.images * look.percent)
+                }
+                percentView(s.percentSize)
+                    .opacity(look.images * look.percent)
+                    .frame(width: width)
+                    .offset(y: s.percentTop)
+            }
+            WidgetsChargeBar(level: display.level, limit: display.limit)
+                .frame(width: width, height: WidgetsStage.barHeight(s.height))
+                .offset(y: s.height - WidgetsStage.barHeight(s.height))
+                .opacity(look.images)
+        }
+        .frame(width: width, height: s.height, alignment: .topLeading)
+        .background(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) {
+                if let glow = s.glow {
+                    TimelineView(.animation(paused: !running)) { context in
+                        ChargeFloorGlow(centre: glow.centre, rx: glow.rx, ry: glow.ry,
+                                        alpha: glow.alpha(running ? context.date.timeIntervalSinceReferenceDate : nil) * CGFloat(look.glow),
+                                        dark: dark)
+                    }
+                    .frame(width: width, height: s.height + 40)
+                }
+                if let kind, s.box > 0 {
+                    let edge = screen.width > 0 ? screen.width - stageLeft : CGFloat.nan
+                    let margin: CGFloat = 24
+                    ChargePictureLayer(kind: kind, width: width, floor: s.floor, box: s.box, edge: edge, margin: margin,
+                                       watts: display.inputWatts, running: running, dark: dark, arrival: look.arrival)
+                        .frame(width: max(width, edge.isNaN ? width : edge + 40), height: s.height + 2 * margin)
+                        .offset(y: -margin)
+                        .opacity(look.images)
+                }
+            }
+            .frame(width: width, height: s.height, alignment: .topLeading)
+        }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+            stageLeft = frame.minX
+            onScreen = Self.visible(frame, screen: screen)
+        }
+    }
+
     /// The view at its natural height (the percentage at full size, the readings' gap closed): Home's least top area.
     private var natural: some View {
         VStack(spacing: 0) {
@@ -205,7 +299,7 @@ struct ChargingHero: View {
                     .offset(x: (width - s.photoSide) / 2, y: s.photoTop)
                     .opacity(look.images)
                     .plugInMove(scale: look.imageScale, shift: look.imageShift)
-                    .accessibilityLabel(TextCatalog.string("dashboard_hero_photo"))
+                    .accessibilityLabel(photoLabel ?? TextCatalog.string("dashboard_hero_photo"))
             }
             if plan.percent && s.shade != ChargePercentShade.NONE && percentWidth > 0 {
                 ChargePercentShadeView(kind: s.shade, left: left, right: left + percentWidth, baseline: baseline, size: s.percentSize,
@@ -574,6 +668,94 @@ struct CleanChargeTrack: View {
                 let span = ChargeTrackShape.tickSpan(Float(top), Float(thick), Float(reach), Float(reach))
                 ctx.fill(Path(CGRect(x: CGFloat(x) - 1, y: CGFloat(span[0]), width: 2, height: CGFloat(span[1] - span[0]))),
                          with: .color(Color.white.opacity(dark ? 220.0 / 255 : 1)))
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// Widgets' stage sizes (DashboardScreen.ChargingHero's Stage, not `clean`): with a charging picture, the percentage on
+/// it at ChargePictureFit.widgets' relationship and the stage the picture's floor plus WIDGETS_FOOT_DP; else the photo,
+/// 196 pt tall with 20 under it, or no photo (the bar alone). The charge bar's view is 48 to 96 pt tall at the stage's
+/// foot, its line 18 pt above that foot.
+struct WidgetsStage {
+    var height: CGFloat = 0
+    var percentSize: CGFloat = 0
+    var percentTop: CGFloat = 0
+    var floor: CGFloat = 0
+    var box: CGFloat = 0
+    var shade = ChargePercentShade.NONE
+    var shadeSize: CGFloat = 0
+    var photoHeight: CGFloat = 0
+    var glow: StageLayout.Glow?
+
+    static let photoSide: CGFloat = 196, photoBottom: CGFloat = 20, lineFromFoot: CGFloat = 18
+    /// The stage's least height with the photo (DashboardScreen's stage.setMinimumHeight(236)): the photo stands on its
+    /// 20 pt above the foot, 20 pt of room over it (#828 r1).
+    static let photoStage: CGFloat = 236
+
+    /// ChargeBar.onMeasure: the stage's least height decides the bar's (48 to 96 pt).
+    static func barHeight(_ stage: CGFloat) -> CGFloat { max(48, min(96, stage)) }
+
+    static func picture(width: CGFloat, percentFull: CGFloat, growth: Float, kind: ChargePictureKind) -> WidgetsStage? {
+        let fit = ChargePictureFit.widgets(Float(width), PercentFont.baselineShare(percentFull), Float(percentFull),
+                                           Float(percentFull) / max(1, growth), growth, 1)
+        guard fit.box > 0 else { return nil }
+        var out = WidgetsStage()
+        out.percentSize = CGFloat(fit.text)
+        out.percentTop = CGFloat(fit.percentTop)
+        out.floor = CGFloat(fit.floor).rounded()
+        out.box = CGFloat(fit.box)
+        out.height = out.floor + CGFloat(ChargePictureFit.WIDGETS_FOOT_DP)
+        out.shade = kind.shade
+        out.shadeSize = CGFloat(fit.shadeSize())
+        let at = ChargePictureKind.glow(width: width, floor: out.floor, box: out.box)
+        let pw = CGFloat(at.width(ChargeWireModels.UT5_MAX)), ph = CGFloat(at.height(ChargeWireModels.UT5_MAX))
+        if pw > 0 {
+            out.glow = StageLayout.Glow(centre: CGPoint(x: CGFloat(at.left) + pw * 0.4644, y: CGFloat(at.top) + ph * 0.9956),
+                                        rx: pw * 0.4549, ry: ph * 0.2494, picture: true)
+        }
+        return out
+    }
+
+    static func photo(width: CGFloat, photo: Bool) -> WidgetsStage {
+        var out = WidgetsStage()
+        guard photo else { out.height = barHeight(0); return out }
+        out.photoHeight = photoSide
+        out.height = photoStage
+        // A soft glow on the floor under the wheels, on the bar's line (0.42 of the width, 34 pt tall).
+        if width > 0 {
+            out.glow = StageLayout.Glow(centre: CGPoint(x: width / 2, y: out.height - lineFromFoot), rx: width * 0.42, ry: 34, picture: false)
+        }
+        return out
+    }
+}
+
+/// Widgets' charge bar at rest (ChargeBar.drawLine): its floor line 3 pt thick from 6% to 94% of the width, raised grey up
+/// to the limit (100 without one) with the charge in red over it, and the limit's mark (4 x 14 pt, rounded) where the
+/// scooter reports one. Its drag is Clean's track's (#796) and comes with it.
+struct WidgetsChargeBar: View {
+    let level: Double?
+    let limit: Double?
+
+    var body: some View {
+        Canvas { ctx, size in
+            let w = size.width
+            guard w > 0 else { return }
+            let start = w * 0.06, end = w * 0.94
+            let y = size.height - WidgetsStage.lineFromFoot
+            func x(_ v: Double) -> CGFloat { start + (end - start) * CGFloat(max(0, min(100, v)) / 100) }
+            let thick = VoltMetrics.chargeTrack
+            func line(_ to: Double, _ color: Color) {
+                var p = Path(); p.move(to: CGPoint(x: x(0), y: y)); p.addLine(to: CGPoint(x: x(to), y: y))
+                ctx.stroke(p, with: .color(color), style: StrokeStyle(lineWidth: thick, lineCap: .round))
+            }
+            line(limit ?? 100, VoltPalette.raised)
+            if let level, level > 0 { line(level, VoltPalette.accent) }
+            if let limit {
+                let mw = VoltMetrics.chargeMarkWidth, mh = VoltMetrics.chargeMarkHeight
+                ctx.fill(Path(roundedRect: CGRect(x: x(limit) - mw / 2, y: y - mh / 2, width: mw, height: mh), cornerRadius: mw / 2),
+                         with: .color(VoltPalette.text))
             }
         }
         .accessibilityHidden(true)

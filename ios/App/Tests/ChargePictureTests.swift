@@ -301,4 +301,82 @@ final class ChargePictureTests: XCTestCase {
             XCTAssertEqual(fit(tight).plan.percent, without(tight).percent)
         }
     }
+
+    // MARK: Widgets' stage (DashboardScreen.ChargingHero.onMeasure, not clean)
+
+    /// The wire picture on Widgets: ChargePictureFit.widgets with the 1.0x size Android uses (full over at least 1), the
+    /// stage its floor plus the charge bar's 20 pt foot, the percentage on the picture no larger than its own size, and
+    /// the bar 48 to 96 pt tall at the foot; phone and Fold-cover widths alike.
+    func testWidgetsPictureStage() throws {
+        for w: CGFloat in [343, 361, 408, 411] {
+            let s = try XCTUnwrap(WidgetsStage.picture(width: w, percentFull: percentFull, growth: 1, kind: .wire("ut5max")))
+            let fit = ChargePictureFit.widgets(Float(w), PercentFont.baselineShare(percentFull), Float(percentFull), Float(percentFull), 1, 1)
+            XCTAssertEqual(s.floor, CGFloat(fit.floor).rounded(), "\(w)")
+            XCTAssertEqual(s.height, s.floor + CGFloat(ChargePictureFit.WIDGETS_FOOT_DP), "\(w)")
+            XCTAssertEqual(s.percentSize, CGFloat(fit.text), "\(w)")
+            XCTAssertLessThanOrEqual(s.percentSize, percentFull, "\(w)")
+            XCTAssertGreaterThan(s.box, 0)
+            XCTAssertNotNil(s.glow, "the floor glow under the picture")
+            XCTAssertEqual(WidgetsStage.barHeight(s.height), max(48, min(96, s.height)))
+        }
+        // Smaller text than 1.0x: its 1.0x size is still the full one (max(1, sizeGrowth)), as Android's.
+        let small = try XCTUnwrap(WidgetsStage.picture(width: 361, percentFull: percentFull * 0.85, growth: 0.85, kind: .wire("ut5max")))
+        let fit = ChargePictureFit.widgets(361, PercentFont.baselineShare(percentFull * 0.85), Float(percentFull * 0.85),
+                                           Float(percentFull * 0.85), 0.85, 1)
+        XCTAssertEqual(small.percentSize, CGFloat(fit.text))
+    }
+
+    /// No picture: the stage 236 pt (Android's least height), the photo 196 pt tall with 20 under it and the glow on the
+    /// bar's line (0.42 of the width, 34 tall); no photo either: the bar's own least height.
+    func testWidgetsPhotoStage() throws {
+        let s = WidgetsStage.photo(width: 361, photo: true)
+        XCTAssertEqual(s.photoHeight, 196)
+        XCTAssertEqual(s.height, 236)
+        let glow = try XCTUnwrap(s.glow)
+        XCTAssertEqual(glow.centre.x, 180.5, accuracy: 0.01)
+        XCTAssertEqual(glow.centre.y, 236 - 18)
+        XCTAssertEqual(glow.rx, 361 * 0.42, accuracy: 0.01)
+        XCTAssertEqual(glow.ry, 34)
+        let none = WidgetsStage.photo(width: 361, photo: false)
+        XCTAssertEqual(none.height, 48)
+        XCTAssertNil(none.glow)
+        XCTAssertEqual(none.photoHeight, 0)
+    }
+
+    /// #848 r1: the takeover's clip changing (its opening ending, editing starting or stopping) keeps the hero's identity:
+    /// its state lives on (nothing made again), and at rest the clip reaches past the frame while moving it is the frame.
+    @MainActor
+    func testTheTakeoverClipKeepsTheHeroAcrossItsChanges() {
+        let flag = ClipFlag()
+        ClipProbe.made = 0
+        let host = UIHostingController(rootView: ClipHolder(flag: flag))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 400))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertEqual(ClipProbe.made, 1)
+        for on in [false, true, false, true] {
+            flag.on = on
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        }
+        XCTAssertEqual(ClipProbe.made, 1, "the hero was never made again")
+        let rect = CGRect(x: 0, y: 0, width: 100, height: 50)
+        XCTAssertEqual(TakeoverClip.Bounds(bounded: true).path(in: rect).boundingRect, rect)
+        XCTAssertTrue(TakeoverClip.Bounds(bounded: false).path(in: rect).boundingRect.contains(CGRect(x: -5_000, y: -5_000, width: 10_000, height: 10_000)))
+    }
+}
+
+private final class ClipFlag: ObservableObject { @Published var on = true }
+private final class ClipProbe: ObservableObject {
+    @MainActor static var made = 0
+    @MainActor init() { ClipProbe.made += 1 }
+}
+private struct ClipProbeView: View {
+    @StateObject private var probe = ClipProbe()
+    var body: some View { Color.red.frame(height: 100) }
+}
+private struct ClipHolder: View {
+    @ObservedObject var flag: ClipFlag
+    var body: some View { ClipProbeView().modifier(TakeoverClip(on: flag.on)) }
 }

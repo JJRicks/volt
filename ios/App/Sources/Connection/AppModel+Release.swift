@@ -52,10 +52,13 @@ extension AppModel {
     func release(_ id: UUID, done: @escaping (OwnerRelease.Outcome) -> Void) {
         if let why = releaseRefusal(id) { connection?.securityMessage = why; DispatchQueue.main.async { done(.NOT_SENT) }; return }
         guard releaseKeySafe(id), let c = connection else { DispatchQueue.main.async { done(.NOT_SENT) }; return }
-        c.releaseOwner { outcome in
+        c.releaseOwner { [weak self] outcome in
             // The outcome is known (its own alert, or the held sheet): a "Releasing…" still waiting behind a sheet would
-            // only arrive stale, after the answer.
-            MainActor.assumeIsolated { HeldSecurityNotice.shared.withdraw(SecurityText.releasing) }
+            // only arrive stale, after the answer, and one already up would stay over the answer for its 3.5 s.
+            MainActor.assumeIsolated {
+                HeldSecurityNotice.shared.withdraw(SecurityText.releasing)
+                AppModel.live(self)?.rides.withdrawMessage(SecurityText.releasing)
+            }
             done(outcome)
         }
     }
@@ -157,8 +160,9 @@ extension AppModel {
 }
 
 /// A Security outcome that arrives while a sheet is up waits until none is (#761 r1 F01): the app's message line draws
-/// under presented sheets and clears after 3.5 s, so it would go unseen. The newest one waiting is the one shown, so
-/// Release's outcome withdraws a "Releasing…" still waiting behind the closing Release sheet.
+/// under presented sheets and clears after 3.5 s, so it would go unseen. The newest one waiting is the one shown, except
+/// that progress ("Releasing…") never replaces an outcome waiting; Release's outcome withdraws a "Releasing…" still
+/// waiting behind the closing Release sheet.
 @MainActor
 final class HeldSecurityNotice {
     static let shared = HeldSecurityNotice()
@@ -166,6 +170,14 @@ final class HeldSecurityNotice {
     /// own line (#761 r2 F02) but not under a sheet presented over it, such as its editor (#761 r3).
     static let defaultPresenting: @MainActor () -> Bool = { HeldSecurityNotice.sheetUp(ridingCover: RidingHost.shared.model != nil) }
     var presenting: @MainActor () -> Bool = HeldSecurityNotice.defaultPresenting
+
+    /// A control's failure words (Home's charge bar, ScooterConnection.change's announce): they wait while a sheet is up
+    /// (Edit Home, a choice sheet) or while Volt isn't in front, then show once, the newest one (#844 r1 F01/F02).
+    static func controls() -> HeldSecurityNotice {
+        let held = HeldSecurityNotice()
+        held.presenting = { HeldSecurityNotice.defaultPresenting() || UIApplication.shared.applicationState != .active }
+        return held
+    }
     /// How often a held notice looks again.
     var poll: TimeInterval = 0.5
     private(set) var held: String?
@@ -173,9 +185,14 @@ final class HeldSecurityNotice {
     func show(_ text: String, _ deliver: @escaping (String) -> Void) {
         guard presenting() else { held = nil; deliver(text); return }
         let waiting = held != nil
+        // An outcome waiting (a missing PIN's words, say) outranks progress: the progress's own answer follows (#825 r1).
+        if let held, !Self.progress(held), Self.progress(text) { return }
         held = text
         if !waiting { wait(deliver) }
     }
+
+    /// Words that say something is under way rather than how it ended.
+    static func progress(_ text: String) -> Bool { text == SecurityText.releasing }
 
     /// Drops `text` if it is the one waiting (a progress line whose outcome has come).
     func withdraw(_ text: String) { if held == text { held = nil } }

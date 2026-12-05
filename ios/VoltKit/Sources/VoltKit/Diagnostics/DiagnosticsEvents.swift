@@ -21,7 +21,9 @@ public extension ConnectionEventLog {
 
 public extension CommandLog {
     /// A finished change as its command event (an owner's change: SET by the user), or nil for one that can't be logged.
-    static func command(for outcome: ChangeOutcome, wallMs: Int64, origin: MutationGate.Origin = .user) -> Command? {
+    /// release: how a release ended (Session.releaseEnd), which ChangeOutcome.release doesn't carry.
+    static func command(for outcome: ChangeOutcome, wallMs: Int64, origin: MutationGate.Origin = .user,
+                        release: ReleaseEnd? = nil) -> Command? {
         switch outcome {
         case .confirmed(let feature, let value):
             let v = loggable(feature, value)
@@ -48,11 +50,50 @@ public extension CommandLog {
             }
             return Command(wallMs: wallMs, kind: .SET, origin: origin, key: feature, value: nil, outcome: .CANCELLED, code: -1, reason: nil,
                            read: nil, elapsedMs: -1)
-        // Releasing the scooter (#744): not logged yet. Android logs it by OwnerRelease.KEY and its outcome only, never a
-        // value or a frame (CommandLog.control); that mapping is a follow-up.
+        // Releasing the scooter: by OwnerRelease.KEY and how it ended only, never a value or a frame (CommandLog.control,
+        // valued). How it ended is the session's (release), as BleController.logMutation logs the pending release.
         case .release:
-            return nil
+            return release.flatMap { CommandLog.release($0, wallMs: wallMs, origin: origin) }
         }
+    }
+
+    /// How a release ended, as BleController logs it: the scooter's reply (CommandLog.reply: ACK, or REJECTED with its
+    /// status), no reply in the window (TIMEOUT), the link closing first (CommandLog.closed: INTERRUPTED once sent), or
+    /// dropped before it went out (REFUSED by a re-check, else CANCELLED). elapsedMs: since the send, or -1 unsent.
+    struct ReleaseEnd: Equatable, Sendable {
+        public let outcome: Outcome
+        public let code: Int
+        public let reason: CapabilityResolver.Reason?
+        public let elapsedMs: Int64
+
+        /// BleController.releaseReply: logMutation(m, CommandLog.reply(status), status != 0 ? status & 255 : -1, null).
+        public static func reply(status: Int, elapsedMs: Int64) -> ReleaseEnd {
+            ReleaseEnd(outcome: CommandLog.reply(status), code: status != 0 ? status & 255 : -1, reason: nil, elapsedMs: elapsedMs)
+        }
+        /// BleController.releaseTimeout: logMutation(m, TIMEOUT, -1, null).
+        public static func timedOut(elapsedMs: Int64) -> ReleaseEnd {
+            ReleaseEnd(outcome: .TIMEOUT, code: -1, reason: nil, elapsedMs: elapsedMs)
+        }
+        /// The link closed with the release pending (BleController's close and releaseQuickDrop: CommandLog.closed).
+        public static func closed(sent: Bool, ack: Bool, elapsedMs: Int64) -> ReleaseEnd {
+            ReleaseEnd(outcome: CommandLog.closed(sent: sent, ack: ack), code: -1, reason: nil, elapsedMs: sent ? elapsedMs : -1)
+        }
+        /// Dropped while queued (BleController's radio-boundary re-check): refused with the gate's reason, else cancelled.
+        public static func notSent(reason: CapabilityResolver.Reason?) -> ReleaseEnd {
+            if let reason, reason != .none { return ReleaseEnd(outcome: .REFUSED, code: -1, reason: reason, elapsedMs: -1) }
+            return ReleaseEnd(outcome: .CANCELLED, code: -1, reason: nil, elapsedMs: -1)
+        }
+        /// Milliseconds since the send on the session's clock, within the log's 24 hours (BleController: max(0, now - sentMs)).
+        public static func elapsed(sentMs: Int64?, nowMs: Int64) -> Int64 {
+            guard let sentMs else { return -1 }
+            return min(24 * 3600 * 1000, max(0, nowMs &- sentMs))
+        }
+    }
+
+    /// A release's command event: SET by its origin, OwnerRelease.KEY, no value and no read.
+    static func release(_ end: ReleaseEnd, wallMs: Int64, origin: MutationGate.Origin = .user) -> Command? {
+        Command(wallMs: wallMs, kind: .SET, origin: origin, key: OwnerRelease.KEY, value: nil, outcome: end.outcome, code: end.code,
+                reason: end.reason, read: nil, elapsedMs: end.elapsedMs)
     }
 
     /// The gate refused a change before anything was sent.
