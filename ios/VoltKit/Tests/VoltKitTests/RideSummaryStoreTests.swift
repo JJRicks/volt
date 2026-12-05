@@ -125,7 +125,10 @@ final class RideSummaryStoreTests: XCTestCase {
             _ = try library.get(id)
             library.flushIndex()
             let written = try [UInt8](Data(contentsOf: index.appendingPathComponent(id + ".sum")))
-            let java = [UInt8](Data(base64Encoded: ride["entry"] as! String)!)
+            var java = [UInt8](Data(base64Encoded: ride["entry"] as! String)!)
+            // The header's analysis version is the iPhone's own (IPHONE_ANALYSIS_REVISION folded in); the rest is Java's.
+            var version = JavaDataOutput(); version.int(RideSummaryStore.writtenVersion)
+            java.replaceSubrange(8..<12, with: version.bytes)
             if RideSummaryStore.deflate(preview) == hex(ride["deflatedPreview"]) { identicalDeflate += 1 }
             if written == java { identicalFiles += 1 }
             // Whatever the compressed bytes, Swift's entry reads back to the same values.
