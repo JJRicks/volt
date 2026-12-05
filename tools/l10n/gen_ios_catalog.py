@@ -45,6 +45,11 @@ import gen_catalog  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CATALOG = os.path.join("ios", "VoltKit", "Sources", "VoltKit", "Text", "Volt.xcstrings.json")
+# The home-screen widgets' gallery words, for the VoltLive extension (which has no VoltKit, so no catalog): the same
+# entries, every language the catalog has, as a String Catalog Xcode compiles into the extension's Widgets table.
+WIDGET_TABLE = os.path.join("ios", "App", "Live", "Extension", "Widgets.xcstrings")
+WIDGET_KEYS = ["dashboard_model_type_battery", "dashboard_model_type_charging", "dashboard_model_type_lockbar",
+               "ios_widget_battery_description", "ios_widget_charging_description", "ios_widget_lock_description"]
 IOS_SOURCE = os.path.join("ios", "Text", "strings_ios.xml")
 IOS_PREFIX = "ios_"
 PLACEHOLDER = re.compile(r"%(?:(\d+)\$)?([-#+ 0,(]*)(\d+)?(?:\.(\d+))?([a-zA-Z%])")
@@ -225,6 +230,11 @@ def main(argv=None):
         print("gen_ios_catalog: %s" % error, file=sys.stderr)
         return 1
     text = render(catalog)
+    widget_catalog = collections.OrderedDict([("sourceLanguage", "en"),
+                                              ("strings", collections.OrderedDict((k, catalog["strings"][k]) for k in WIDGET_KEYS)),
+                                              ("version", "1.0")])
+    widget_text = render(widget_catalog)
+    widget_out = os.path.join(ROOT, WIDGET_TABLE)
     keys = len(catalog["strings"])
     summary = "%d keys (%d Android, %d iPhone-only), %d languages" % (
         keys, keys - len(ios_entries), len(ios_entries), len(languages))
@@ -232,6 +242,9 @@ def main(argv=None):
         os.makedirs(os.path.dirname(args.out), exist_ok=True)
         with open(args.out, "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
+        if args.out == os.path.join(ROOT, CATALOG):
+            with open(widget_out, "w", encoding="utf-8", newline="\n") as f:
+                f.write(widget_text)
         print("gen_ios_catalog: wrote %s: %s" % (os.path.relpath(args.out, ROOT), summary))
         return 0
     try:
@@ -239,7 +252,12 @@ def main(argv=None):
             committed = f.read()
     except OSError:
         committed = None
-    if committed != text:
+    try:
+        with open(widget_out, encoding="utf-8") as f:
+            committed_widgets = f.read()
+    except OSError:
+        committed_widgets = None
+    if committed != text or (args.out == os.path.join(ROOT, CATALOG) and committed_widgets != widget_text):
         print("gen_ios_catalog: %s is out of date with Android's strings. Run: bash tests/parity-export.sh "
               "(or python3 tools/l10n/gen_ios_catalog.py --write), and commit the result." % CATALOG, file=sys.stderr)
         return 1

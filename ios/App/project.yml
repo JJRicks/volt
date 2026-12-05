@@ -53,6 +53,8 @@ targets:
     settings:
       base:
         INFOPLIST_FILE: Sources/Info.plist
+        # The App Group the home-screen widgets read (Widgets/HomeWidgets.swift): group.$(VOLT_BUNDLE_ID).
+        CODE_SIGN_ENTITLEMENTS: Sources/Volt.entitlements
         TARGETED_DEVICE_FAMILY: "1"
         SUPPORTS_MACCATALYST: NO
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
@@ -65,16 +67,19 @@ targets:
     sources:
       - path: Live/Shared
       - path: Live/Extension
-        excludes: [Info.plist]
+        excludes: [Info.plist, VoltLive.entitlements]
       - path: ../../res/font/saira_regular.ttf
         buildPhase: resources
       - path: ../../res/font/saira_medium.ttf
         buildPhase: resources
       - path: ../../res/font/saira_semibold.ttf
         buildPhase: resources
+      - path: ../../res/font/saira_bold.ttf
+        buildPhase: resources
     settings:
       base:
         INFOPLIST_FILE: Live/Extension/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Live/Extension/VoltLive.entitlements
         PRODUCT_BUNDLE_IDENTIFIER: $(VOLT_BUNDLE_ID).live
         TARGETED_DEVICE_FAMILY: "1"
         SKIP_INSTALL: YES

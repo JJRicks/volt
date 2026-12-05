@@ -7,7 +7,13 @@ import WidgetKit
 
 @main
 struct VoltLiveBundle: WidgetBundle {
-    var body: some Widget { VoltLiveWidget() }
+    var body: some Widget {
+        VoltLiveWidget()
+        // The home-screen widgets (VoltHomeWidgets.swift): the active scooter's last known battery, charging and lock.
+        VoltBatteryWidget()
+        VoltChargingWidget()
+        VoltLockWidget()
+    }
 }
 
 struct VoltLiveWidget: Widget {

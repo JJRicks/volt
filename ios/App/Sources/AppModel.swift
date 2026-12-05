@@ -62,6 +62,9 @@ final class AppModel: ObservableObject {
     private var releaseBackgroundTime: (() -> Void)?
     /// Tests: a stand-in for the Bluetooth transport of a saved scooter's connection.
     var makeTransport: ((_ scooter: UUID, _ scheduler: SessionScheduler) -> ConnectionTransport)?
+    /// The home-screen widgets' writer (Widgets/HomeWidgets.swift): the app's own model only, never a test's or a
+    /// render's, so only Volt itself writes the App Group's snapshot.
+    var homeWidgets: HomeWidgets?
     private var connectionWatch: AnyCancellable?
     /// Scheduled charging and Charge done by (the Battery & charging page): one controller, a record per scooter.
     private(set) lazy var chargeSchedule = ChargeScheduleHub(model: self, defaults: settings)
