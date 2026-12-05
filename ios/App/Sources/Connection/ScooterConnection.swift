@@ -175,6 +175,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// The same rule for any other key setup gave (AccountKeyOffers: typed, scanned, from a file or an account number),
     /// in its own store.
     var accountKeys: NewOwnerKey.Records?
+    /// Where this phone keeps each tie's peripheral identifier (KeyTie.PERIPHERALS); nil keeps none.
+    var tieDefaults: UserDefaults?
     /// Whether the key this connection offers is a pending one (a key update), not the profile's saved key: the made-key
     /// tie and its refusal (NewOwnerKey) are about the saved made key only.
     var offeringPending: () -> Bool = { false }
@@ -569,7 +571,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         let accepted = NewOwnerKey.acceptedAddress(saved: mine.hardwareAddress, serial: mine.serial)
         // A key with no record in a store is sent as it is (offerTo: SEND, nothing written).
         for records in [madeKeys, accountKeys].compactMap({ $0 }) {
-            switch NewOwnerKey.offerTo(records, profileId: mine.id.uuidString, savedMac: accepted, address: offerAddress()) {
+            let address = offerAddress(records)
+            switch NewOwnerKey.offerTo(records, profileId: mine.id.uuidString, savedMac: accepted, address: address) {
             case .ELSEWHERE: return TextCatalog.string("ble_failed_new_key_elsewhere")
             case .UNSAVED: return TextCatalog.string("ble_failed_new_key_unsaved")
             case .TIE: continue
@@ -581,29 +584,42 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
                 // recorded first, as the tie it would have been, and nothing goes out if that can't be saved.
                 let k = NewOwnerKey.key(mine.id.uuidString)
                 guard let record = records.get(k), NewOwnerKey.tie(record).isEmpty else { continue }
-                let value = offerAddress() ?? NewOwnerKey.OFFERED
+                let value = address ?? NewOwnerKey.OFFERED
                 guard value != record else { continue }
                 if !NewOwnerKey.save(records, key: k, before: record, value: value) {
                     return TextCatalog.string("ble_failed_new_key_unsaved")
                 }
             }
         }
+        // The scooter's identifier goes beside each tie this connection holds (KeyTie.PERIPHERALS), so the same scooter
+        // seen the other way later (no address heard, or its address learned) is still that scooter (#831 r2).
+        if let defaults = tieDefaults, let peripheral = transport.candidate?.peripheralID {
+            for records in [madeKeys, accountKeys].compactMap({ $0 }) {
+                let tie = NewOwnerKey.tie(records.get(NewOwnerKey.key(mine.id.uuidString)))
+                if !tie.isEmpty && tie == offerAddress(records) {
+                    KeyTie.setTiedPeripheral(defaults: defaults, mine.id.uuidString, peripheral)
+                }
+            }
+        }
         return nil
     }
 
-    /// The address a made key is tied to: the advertised hardware address, else (none advertised) this phone's
-    /// identifier for the scooter.
-    private func offerAddress() -> String? {
-        guard let candidate = transport.candidate else { return nil }
-        if let advertised = candidate.hardwareAddress?.text { return advertised }
-        // No advertisement (a reconnect by the saved identifier after a relaunch): the profile saved its identifier and
-        // address from one sighting, so this very peripheral is the scooter at that address. Its tie is that address,
-        // never "peripheral <id>", which would read as another scooter and refuse the one that took the key (#831 r1
-        // F03; made, account and typed keys alike).
-        if let mine = saved(), mine.peripheralID == candidate.peripheralID, let address = mine.hardwareAddress, !address.isEmpty {
-            return address
-        }
-        return NewOwnerKey.peripheralAddress(candidate.peripheralID.uuidString)
+    /// The scooter this connection reaches, as KeyTie compares it: the advertised address, else the saved profile's
+    /// address when the profile saved this very identifier with it (a relaunch reconnect hears none), and the identifier.
+    private func seen() -> KeyTie.Seen {
+        let candidate = transport.candidate, mine = saved()
+        return KeyTie.Seen(advertised: candidate?.hardwareAddress?.text, peripheral: candidate?.peripheralID,
+                           savedPeripheral: mine?.peripheralID, savedAddress: mine?.hardwareAddress)
+    }
+
+    /// The address a key's tie in `records` is written with or compared to (KeyTie.offerAddress): the tie itself when
+    /// it is this scooter by either form (address or identifier, #831 r2), else this sighting's own form.
+    private func offerAddress(_ records: NewOwnerKey.Records) -> String? {
+        guard transport.candidate != nil else { return nil }
+        let id = saved()?.id.uuidString
+        let record = id.flatMap { records.get(NewOwnerKey.key($0)) }
+        let tied = id.flatMap { id in tieDefaults.flatMap { KeyTie.tiedPeripheral(defaults: $0, id) } }
+        return KeyTie.offerAddress(record: record, seen(), tiedPeripheral: tied)
     }
 
     /// The phone was unlocked (protected data available): an owner check that waited for the key goes out now.
@@ -760,7 +776,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
                 // A refused pending key says nothing about the profile's own made or account key (#785): untouched.
                 if case .ownerRejected = failure, let mine = saved(), !transport.isSimulated, !offeringPending() {
                     for records in [madeKeys, accountKeys].compactMap({ $0 }) {
-                        _ = NewOwnerKey.refusedBy(records, profileId: mine.id.uuidString, address: offerAddress())
+                        _ = NewOwnerKey.refusedBy(records, profileId: mine.id.uuidString, address: offerAddress(records))
                     }
                 }
                 stop(L.failure(failure), failure: failure)
@@ -920,18 +936,23 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
 
     // MARK: a change whose outcome is said wherever Volt is (Home's charge bar)
 
-    private struct Announced { weak var session: Session? }
-    /// The changes whose failure is said app-wide when they end, by feature, each in the session that sent it.
+    private struct Announced { weak var session: Session?; let value: Int }
+    /// The changes whose failure is said app-wide when they end, by feature, each in the session that sent it, with the
+    /// value it asked for.
     private var announced: [String: Announced] = [:]
-    /// Says a failed change's words wherever Volt is (AppModel: the rides' message, Android's toast).
+    /// Says a failed change's words wherever Volt is (AppModel: held until they can be seen, then the rides' message).
     var onChangeWords: ((String) -> Void)?
 
-    /// The change of `feature` just sent (Home's charge bar) has its failure said app-wide when it ends, whatever view is
-    /// on screen then (Android reports a change's outcome from the controller, not the view that started it). Only in
-    /// this session; a newer change of the feature takes over (change), and a success says nothing.
-    func announceOutcome(_ feature: String) {
-        guard let session else { return }
-        announced[feature] = Announced(session: session)
+    #if DEBUG
+    /// Tests: called as a change goes to the session, where a test can finish it at once as a readmit cancel does.
+    var willSendChange: ((String) -> Void)?
+    #endif
+
+    /// The value an announced change of `feature` still in flight in this session asked for (nil: none): a charge bar
+    /// rebuilt mid-write shows it, not the old value, as the one confirming (#844 r1 F04).
+    func announcedTarget(_ feature: String) -> Int? {
+        guard let watched = announced[feature], let s = watched.session, s === session else { return nil }
+        return watched.value
     }
 
     private func announceEnded(_ s: Session, _ outcome: ChangeOutcome) {
@@ -977,10 +998,19 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// One control to one value the Controls page offers: Session.change, through the gate. `origin`: the owner's
     /// (USER), or Keep the scooter on while charging's (AUTOMATIC_KEEP_ON, the lock duration only: BleController.setKeepOn).
     @discardableResult
-    func change(_ feature: String, to value: Int, origin: MutationGate.Origin = .user) -> ChangeRequest {
+    func change(_ feature: String, to value: Int, origin: MutationGate.Origin = .user, announce: Bool = false) -> ChangeRequest {
         // A newer change of the feature takes over: an earlier one's outcome is no longer said app-wide.
         announced[feature] = nil
+        // `announce` (Home's charge bar): its failure is said app-wide when it ends, whatever view is on screen then
+        // (Android reports a change's outcome from the controller, not the view that started it); a success says nothing.
+        // Watched before it goes to the session, which may finish it at once (a readmit cancel; #844 r1 F05).
+        if announce, let session { announced[feature] = Announced(session: session, value: value) }
+        #if DEBUG
+        willSendChange?(feature)
+        #endif
         let request = panel.change(feature, to: value, origin: origin)
+        // Not sent (refused, or already set): nothing to watch; its caller says the refusal.
+        if case .sent = request {} else { announced[feature] = nil }
         logRefusal(request, feature, value, origin: origin)
         if origin == .user { switch request { case .sent, .alreadySet: onRiderChange?(feature); default: break } }
         publishControls()
