@@ -43,10 +43,16 @@ extension AppModel {
     /// recording is BleController's flag: a ride, a charge recording or a measuring hold). A link that came up counts as
     /// connected (BleController.answeringAt: the link at the saved address, MTU asked for, while its services are still
     /// being discovered too), so a card drawn before the scooter answered is stale.
+    /// BleController.answeringAt(p.mac): a link up (or the owner check, the opening) at the saved address. Find it nearby's
+    /// pick is a link at another address, so it never counts (#863 r1).
+    static func answeringAtSaved(linkIsUp: Bool, phase: ScooterConnection.Phase, findPick: UUID?) -> Bool {
+        findPick == nil && (linkIsUp || phase == .checkingOwner || phase == .opening)
+    }
+
     func homeFindOffered() -> Bool {
         guard let s = activeScooter, let c = connection, c.scooterID == s.id else { return false }
         let wanted = ScooterConnection.trying(c.phase)
-        let answering = c.linkIsUp || c.phase == .checkingOwner || c.phase == .opening
+        let answering = AppModel.answeringAtSaved(linkIsUp: c.linkIsUp, phase: c.phase, findPick: c.findPick)
         return FindNearby.offerHome(savedMac: s.hardwareAddress, savedSerial: s.serial, wanted: wanted,
                                     stuck: findTimeouts.stuckOnHome(s.id.uuidString), connected: c.phase == .ready || answering,
                                     simulating: c.isSimulated, recording: checkBlockedByRecording, pending: c.session?.pendingChange != nil)
