@@ -41,7 +41,10 @@ extension AppModel {
             f.labelDetected = estimator.labelDetectedCharger(now, setting: f.setting)
         }
         f.baselineModel = !ChargerDetection.supports(ModelRegistry.chargeReferenceProduct(s.descriptor))
+        // Never in the middle of a try (or its restore), while an unfinished try may still be restored, or during a
+        // compatibility check (ScooterService.java:853, ChargeAutoRecordPolicy.waits); and not during a schedule test.
         f.waits = chargeSchedule.controller.testing()
+            || ChargeAutoRecordPolicy.waits(s.testing, !c.isSimulated && s.restoreOutstanding, c.checking)
         f.estimate = ChargingEstimate.recordingSnapshot(c.planningEstimate)
         return f
     }

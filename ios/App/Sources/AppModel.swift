@@ -144,6 +144,7 @@ final class AppModel: ObservableObject {
         charges.open() // Android opens its charge store when its service starts: an interrupted recording is closed now
         _ = notices // the launch replan and a tap that opened Volt (Notifications/NoticeWiring.swift)
         _ = keepOn // follows every connection from launch: a restore owed from an earlier run goes at the next connection
+        recoverTests() // an Experimental controls try cut short by the last run waits for review (BleController.recoverTests)
     }
 
     #if DEBUG
