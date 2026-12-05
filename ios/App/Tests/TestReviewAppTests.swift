@@ -1,0 +1,218 @@
+// Review of an unfinished Experimental controls try in the app, on a test transport (a SimulatedScooter answering as
+// a real UT5 MAX: no radio, no real scooter): the banner, Restore through the connection (only the journalled baseline,
+// GUIDED_RESTORE), refused while a ride or charge records or a hold runs, Keep and Dismiss writing nothing (offline
+// too), the launch recovery of a try cut short, and Record charges automatically waiting for the review.
+import XCTest
+import VoltKit
+@testable import Volt
+
+/// ProtocolTest's identity (tests/ProtocolTest.java); no other key material appears in these tests.
+private let testKey = "860012345678"
+private let testSerial = "N2538000EU0000001"
+
+/// A UT5 MAX on a test transport whose kick-start survives a reconnect (the scooter keeps what it was set to).
+private final class KeepingTransport: ConnectionTransport {
+    weak var events: TransportEvents?
+    let scheduler: ManualScheduler
+    let candidate: ScooterCandidate?
+    var advertisedPid: String? = "25382"
+    private(set) var scooter: SimulatedScooter?
+    var kickStart: Int
+    var acknowledges = true
+    init(scheduler: ManualScheduler, candidate: ScooterCandidate?, kickStart: Int) {
+        self.scheduler = scheduler; self.candidate = candidate; self.kickStart = kickStart
+    }
+    var link: ScooterLink { scooter! }
+    var isSimulated: Bool { false }
+    func open() {
+        let s = SimulatedScooter(owner: testKey, style: .aes, serial: testSerial, scheduler: scheduler)
+        if var status = s.replies[.vehicle] {
+            status[3] = 0
+            status[ScooterCommands.feature("start_speed")!.payloadOffset + 1] = UInt8(kickStart)
+            s.replies[.vehicle] = status
+        }
+        s.acknowledgesChanges = acknowledges
+        scooter = s
+        events?.transportConnecting()
+        scheduler.after(100) { [weak self] in self?.events?.transportReady() }
+    }
+    func attach(_ session: Session) { scooter?.session = session }
+    func shutdown() {
+        if let status = scooter?.replies[.vehicle] { kickStart = Int(status[ScooterCommands.feature("start_speed")!.payloadOffset + 1]) }
+        scooter?.close()
+    }
+}
+
+@MainActor
+final class TestReviewAppTests: XCTestCase {
+    private var suite: String!
+    private var settings: UserDefaults!
+    private var folder: URL!
+    private var clock: ManualScheduler!
+    private var model: AppModel!
+    private var scooter: SavedScooter!
+    private var transport: KeepingTransport!
+    /// Every change frame any connection wrote.
+    private var written: [MutationFrame] = []
+
+    override func setUpWithError() throws {
+        suite = "volt-review-tests-\(UUID().uuidString)"
+        settings = UserDefaults(suiteName: suite)!
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        clock = ManualScheduler(startMs: 0)
+        scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:02", advertisedPid: "25382")
+        scooter.serial = testSerial
+        transport = KeepingTransport(scheduler: clock, candidate: ScooterCandidate(peripheralID: scooter.peripheralID!), kickStart: 3)
+        model = makeModel()
+    }
+
+    private func makeModel() -> AppModel {
+        let m = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
+                         makeScheduler: { [unowned self] in self.clock }, policyClock: clock, ridesRoot: folder)
+        m.makeTransport = { [unowned self] _, _ in self.transport }
+        m.store.put(scooter)
+        try? m.keys.save(testKey, for: scooter.id)
+        return m
+    }
+
+    override func tearDownWithError() throws {
+        model.connection?.close()
+        settings.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    private func flushMain() { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    private func connect() -> (ScooterConnection, Session) {
+        if model.connection == nil { model.appVisible(true) } else { _ = model.connect(scooter.id) }
+        flushMain(); clock.advance(3_000); flushMain()
+        XCTAssertEqual(model.connection?.phase, .ready)
+        let c = model.connection!, s = c.session!
+        transport.scooter!.push(0x92, [0, 0, 0, 0, 0]) // parked
+        clock.advance(100)
+        return (c, s)
+    }
+    private func drop() {
+        written += transport.scooter?.changes ?? []
+        model.disconnect()
+        flushMain(); clock.advance(1_000); flushMain()
+    }
+    private var changes: [MutationFrame] { written + (transport.scooter?.changes ?? []) }
+
+    /// A try of kick-start (3 →) `to` the scooter applied, cut off before its readback: unfinished, for review.
+    private func interruptedTry(to: Int = 1) throws -> TestJournal.Entry {
+        transport.acknowledges = false
+        let (c, s) = connect()
+        XCTAssertTrue(c.tryValue("start_speed", to: to))
+        clock.advance(300)
+        XCTAssertEqual(transport.scooter?.changes.count, 1)
+        drop()
+        // The scooter applied the write but never answered it (acknowledgesChanges off holds it back): it keeps it.
+        transport.kickStart = to
+        transport.acknowledges = true
+        _ = s
+        let e = try XCTUnwrap(model.testJournal.unresolved(scooter.id.uuidString).first)
+        XCTAssertEqual(e.feature, "start_speed")
+        return e
+    }
+
+    func testTheBannerOffersReviewAndRestoreWritesOnlyTheBaselineThroughTheConnection() throws {
+        let e = try interruptedTry()
+        // Offline: the banner, and only Dismiss on the card.
+        let banner = try XCTUnwrap(TestReviewPage.banner(model.testReviewInputs()))
+        XCTAssertEqual(banner.text, TextCatalog.string("main_test_try", ScooterCommands.feature("start_speed")!.label))
+        XCTAssertFalse(banner.opensExperimental)
+        XCTAssertEqual(TestReviewPage.screen(model.testReviewInputs(), recovery: true, parked: false).cards.first?.actions.map(\.kind), [.dismiss])
+        XCTAssertNotNil(model.reviewAction(.restore, e.testId), "Restore needs the scooter")
+        // Connected again: Restore to 3 km/h writes exactly the journalled baseline.
+        let (_, s) = connect()
+        XCTAssertEqual(s.reviewTest(e.testId)?.state, .restoreNeeded)
+        let before = changes.count
+        XCTAssertNil(model.reviewAction(.restore, e.testId))
+        clock.advance(1_000)
+        let restore = Array(changes.dropFirst(before))
+        XCTAssertEqual(restore.map(\.request.value), [3])
+        XCTAssertEqual(restore.first?.request.origin, .guidedRestore)
+        XCTAssertEqual(s.tryDecision("start_speed").current, 3)
+        XCTAssertEqual(model.testJournal.find(e.testId)?.restoration, TestJournal.confirmed)
+        model.reviewAction(.close, e.testId)
+        XCTAssertNil(TestReviewPage.banner(model.testReviewInputs()))
+    }
+
+    func testRestoreIsRefusedWhileARideOrChargeRecordsOrAHoldRuns() throws {
+        let e = try interruptedTry()
+        let (_, s) = connect()
+        let before = changes.count
+        for reasons in [WorkReasons(recording: true), WorkReasons(chargeRecording: true), WorkReasons(holding: true)] {
+            model.workReasonsSource = { reasons }
+            model.applyWorkPolicy()
+            XCTAssertEqual(s.reviewDecision(try XCTUnwrap(model.testJournal.find(e.testId))).reason, .recording, "\(reasons)")
+            let card = try XCTUnwrap(TestReviewPage.screen(model.testReviewInputs(), recovery: true, parked: false).cards.first)
+            XCTAssertEqual(card.actions.first { $0.kind == .restore }?.enabled, false, "\(reasons)")
+            XCTAssertNotNil(model.reviewAction(.restore, e.testId), "\(reasons)")
+            XCTAssertNil(s.test, "nothing started")
+            clock.advance(1_000)
+            XCTAssertEqual(changes.count, before, "nothing written while \(reasons)")
+        }
+        model.workReasonsSource = { .none }
+        model.applyWorkPolicy()
+        XCTAssertNil(model.reviewAction(.restore, e.testId))
+        clock.advance(1_000)
+        XCTAssertEqual(changes.count, before + 1)
+    }
+
+    func testKeepAndDismissWriteNothingConnectedOrNot() throws {
+        let kept = try interruptedTry()
+        let (_, s) = connect()
+        let before = changes.count
+        XCTAssertNil(model.reviewAction(.keep, kept.testId))
+        clock.advance(2_000)
+        XCTAssertEqual(changes.count, before)
+        XCTAssertEqual(model.testJournal.find(kept.testId)?.resolution, "kept")
+        XCTAssertEqual(s.tryDecision("start_speed").current, 1)
+        drop()
+        // Another, dismissed while offline.
+        let dismissed = try interruptedTry(to: 0)
+        let count = changes.count
+        XCTAssertNil(model.reviewAction(.dismiss, dismissed.testId))
+        XCTAssertEqual(model.testJournal.find(dismissed.testId)?.resolution, "dismissed")
+        XCTAssertEqual(changes.count, count)
+        XCTAssertNil(TestReviewPage.banner(model.testReviewInputs()))
+    }
+
+    /// A try the last run left mid-step (Volt was killed waiting for the readback) is outstanding after the next launch.
+    func testTheNextLaunchRecoversATryCutShort() throws {
+        transport.acknowledges = false
+        let (c, _) = connect()
+        XCTAssertTrue(c.tryValue("start_speed", to: 1))
+        clock.advance(300)
+        let mid = try XCTUnwrap(model.testJournal.unresolved(scooter.id.uuidString).first)
+        XCTAssertEqual(mid.phase, GuidedTest.Phase.targetPending.rawValue, "journalled before the write; Volt killed before its readback")
+        // The next launch: a new AppModel on the same files.
+        let next = makeModel()
+        let recovered = try XCTUnwrap(next.testJournal.find(mid.testId))
+        XCTAssertEqual(recovered.phase, GuidedTest.Phase.outstanding.rawValue)
+        XCTAssertEqual(recovered.outcomes.last.flatMap(GuidedTest.Outcome.parse), .interrupted)
+        XCTAssertNotNil(TestReviewPage.banner(next.testReviewInputs()))
+    }
+
+    /// Record charges automatically waits while an unfinished try may still be restored (ChargeAutoRecordPolicy.waits).
+    func testChargeAutoRecordWaitsForTheReview() throws {
+        let e = try interruptedTry()
+        _ = connect()
+        XCTAssertTrue(model.connection?.session?.restoreOutstanding == true)
+        XCTAssertTrue(model.chargeFacts().waits)
+        XCTAssertNil(model.reviewAction(.keep, e.testId))
+        XCTAssertFalse(model.chargeFacts().waits)
+    }
+
+    /// Experimental controls' Review on an unfinished try's row is usable (it opens the review).
+    func testTheUnfinishedRowsReviewIsUsable() throws {
+        _ = try interruptedTry()
+        let (c, _) = connect()
+        let page = ExperimentalPage.page(experimentalInputs(c, units: "km"))
+        let row = try XCTUnwrap(page.tryRows.first { $0.key == "start_speed" })
+        XCTAssertEqual(row.action, .review)
+        XCTAssertTrue(row.actionEnabled)
+    }
+}

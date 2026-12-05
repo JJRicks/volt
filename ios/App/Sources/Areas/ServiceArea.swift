@@ -30,7 +30,7 @@ final class ServiceArea: VoltArea {
         r.root { content in MaintenanceRootSheet(content: content) }
         r.page(Route.reports.page) { _ in IssueReportsView() }
         r.root { content in ReportRootSheet(content: content) }
-        r.page(Route.compatibility.page) { _ in CompatibilityView() }
+        r.page(Route.compatibility.page) { route in CompatibilityView(recovery: route.item == Route.compatibilityReview.item) }
         r.root { content in CompatRootSheet(content: content) }
         r.root { content in ConnectReportRoot(content: content) } // Couldn't connect (Views/Service/ConnectReportViews.swift)
         r.subject(HubPages.service, opens: .service, summary: { $0.serviceSummary() }, dot: { $0.serviceDue() })
