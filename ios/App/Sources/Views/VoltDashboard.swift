@@ -118,11 +118,13 @@ struct VoltDashboard: View {
                     CleanSubjectsList().padding(.top, 16 - VoltMetrics.cardGap).id("home-subjects")
                 }
             }
-            .padding(.horizontal, VoltMetrics.pageSide)
-            // Clean Home keeps to one 560 pt column, centred (CleanHomeScreen.MAX_WIDTH_DP: a wide window where the two-pane
-            // Home doesn't fit; the iPhone has no two-pane Home yet). Widgets Home keeps the window, as Android's.
-            // Centred, as the scroll view centres its content anyway: on a phone (narrower than 560) nothing moves.
+            // Clean Home keeps to one 560 pt column inside the page's side padding, centred (CleanHomeScreen's MaxWidth: a
+            // wide window where the two-pane Home doesn't fit; the iPhone has no two-pane Home yet). Widgets Home keeps the
+            // window, as Android's. The scroll view and its background keep the window either way; on a phone (narrower
+            // than 560) nothing moves.
             .frame(maxWidth: widgets == nil ? VoltDashboard.cleanMaxWidth : .infinity)
+            .padding(.horizontal, VoltMetrics.pageSide)
+            .frame(maxWidth: .infinity)
             .padding(.bottom, 24)
             #if DEBUG
             .onAppear {
