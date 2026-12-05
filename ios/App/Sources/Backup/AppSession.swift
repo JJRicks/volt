@@ -35,11 +35,18 @@ final class AppSession: ObservableObject {
     /// history closes, as ScooterService.prepareDataMaintenance closes Android's (close, closeAndAwait): it takes no
     /// more writes, and the new model's history runs nothing until the old one's queued writes and close have run, so
     /// none lands after the new one's.
+    /// What the prompt asked last (askBackup's onOpen) runs when its page opens.
+    private var onOpen: (() -> Void)?
+
     func restart() {
         model?.dropConnection()
         model?.history.close()
+        // The connection activity outlives the page, as the iPhone's process does (Android's closeProcess ends both;
+        // IOS-ANDROID-DIFFERENCES).
+        let activity = model?.activity
         recover()
         model = AppBackupHost.recoveryError == nil ? make() : nil
+        if let activity { model?.activity = activity }
         // A failed recovery leaves no model: the delegate doesn't keep the stopped one (#724 r2 F02).
         if model == nil { VoltAppDelegate.model = nil }
         generation += 1
@@ -65,8 +72,11 @@ final class AppSession: ObservableObject {
 
     /// Settings › Back up & restore (preselect nil), or the Ride page's Ride backups (preselect "rides"), or Forget's Save
     /// backup first (straight to Back up with Scooters).
-    func askBackup(restore: Bool? = nil, preselect: String? = nil) {
+    /// `onOpen` runs once, only when the page this prompt leads to actually opens (Continue, and not refused): never on
+    /// Cancel. Setup's last page stores its Home style pick there (#840 review).
+    func askBackup(restore: Bool? = nil, preselect: String? = nil, onOpen: (() -> Void)? = nil) {
         guard flow == nil else { return }
+        self.onOpen = onOpen
         if let restore { prompt = .confirm(restore: restore, preselect: preselect) } else { prompt = .choose(preselect: preselect) }
     }
 
@@ -74,6 +84,8 @@ final class AppSession: ObservableObject {
     @discardableResult
     func begin(restore: Bool, preselect: String?, file: URL? = nil) -> BackupFlow? {
         guard flow == nil else { return nil }
+        let opening = onOpen
+        onOpen = nil
         guard let storage = AppBackupHost.storage else {
             prompt = .refused(TextCatalog.string("service_maintenance_failed")); return nil
         }
@@ -85,6 +97,8 @@ final class AppSession: ObservableObject {
             self.flow = nil
             self.restart()
         }
+        // A file opened in Volt isn't the prompt's page: an earlier, cancelled prompt's step never runs for it.
+        if file == nil { opening?() }
         // Android stops its service while BackupActivity is up: this model connects to nothing and writes nothing until
         // the page closes and restart replaces it.
         model.stopForBackup()

@@ -67,11 +67,42 @@ extension AppModel {
 
     /// ScooterService.phoneSaving(): a phone ride's stop still writing keeps Volt's work going (WorkReasons.phoneSaving),
     /// under iOS's background time while it runs, and the policy runs again when it's done, so a ten-second stop that
-    /// waited for it goes ahead then.
+    /// waited for it goes ahead then. Its end looks at the link again (auto-record held while it ran starts now).
     func wirePhoneSaving() {
-        phone.backgroundTime = { [weak self] in self?.holdBackgroundTime }
-        phone.onSavingChanged = { [weak self] in self?.objectWillChange.send(); self?.applyWorkPolicy() }
+        // A cold launch straight into the Live Activity's Stop can save before the scene installs holdBackgroundTime
+        // (RootView, RestorationHost): the save then takes iOS's time itself (#854 r1).
+        phone.backgroundTime = { [weak self] in self?.holdBackgroundTime ?? AppModel.phoneSavingTime }
+        phone.onSavingChanged = { [weak self] in
+            guard let self else { return }
+            self.objectWillChange.send()
+            guard !self.phone.isSaving else { self.applyWorkPolicy(); return }
+            // The save is over. Auto-record held by it looks at the link first (#866 r1): that look is answered on the
+            // rides' queue, so the work policy runs after it, and a ride it starts keeps the connection; nothing
+            // started, the stop goes ahead then. iOS's time is held across that wait. The policy runs once.
+            var applied = false
+            let apply = { [weak self] in
+                guard !applied else { return }
+                applied = true
+                self?.applyWorkPolicy()
+            }
+            // iOS gives no time, or ends it before the rides' queue answers: Volt may be suspended any moment, so the
+            // policy runs now, as the background stop's own time does (armBackgroundStop) (#885 r1 F01).
+            let release = (self.holdBackgroundTime ?? AppModel.phoneSavingTime)?({ apply() })
+            guard release != nil else { apply(); self.rides.linkChanged(); return }
+            self.rides.linkChanged()
+            // Two hops: a movement look queued right after the first (a new reading as the save ended) may start a ride
+            // whose start reaches the main thread after the first hop's answer; the second waits for it (#885 r1 F02).
+            self.rides.afterQueuedWork { [weak self] in
+                self?.rides.afterQueuedWork {
+                    apply()
+                    release?()
+                }
+            }
+        }
     }
+
+    /// The save's own background time when the app's hold isn't installed yet (tests replace it).
+    static var phoneSavingTime: ((_ expired: @escaping () -> Void) -> (() -> Void)?)? = VoltApp.holdBackgroundTime
 
     /// BleController.connected(): the transport's link is up (the owner check may still run).
     static func linkUp(_ phase: ScooterConnection.Phase) -> Bool {

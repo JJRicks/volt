@@ -141,4 +141,93 @@ final class SimulatedModelTests: XCTestCase {
             }
         }
     }
+
+    /// #861 round 1: a model with no charge limit reports none (no UT5 MAX 80% left in its status) and charges to 100.
+    func testANoLimitModelReportsNoChargeLimit() throws {
+        let gt3 = try entry("GT3 Max (US)")
+        let rig = open(gt3)
+        XCTAssertFalse(rig.scene.chargeLimitModel)
+        XCTAssertEqual(rig.scene.scooter.replies[.vehicle]?[32], 0)
+        XCTAssertEqual(rig.scene.limit, 100)
+        // #865 round 1: no reading at all, never a supplied 0% (ScooterSimulation puts no charge_limit_percent sample).
+        XCTAssertNil(rig.session.telemetry.metric("charge_limit_percent")?.numericValue)
+        XCTAssertEqual(open(nil).session.telemetry.number("charge_limit_percent"), 80, "the UT5 MAX simulator still reads its limit")
+        for e in SimulatorModels.entries {
+            let scene = SimulationScene(scheduler: ManualScheduler(), charge: .start, model: e)
+            if !scene.chargeLimitModel { XCTAssertEqual(scene.scooter.replies[.vehicle]?[32], 0, e.label) }
+        }
+        XCTAssertEqual(SimulationScene(scheduler: ManualScheduler(), charge: .start).scooter.replies[.vehicle]?[32], 80,
+                       "the UT5 MAX simulator keeps its limit")
+    }
+
+    /// #861 round 1: the drive mode is the scene's own (ScooterSimulation.driveMode), sent in the home report; on a model
+    /// other than the UT5 MAX it never moves a settings byte (status byte 1 is Acceleration on the UT3 and K group).
+    func testDriveModeNeverMovesAnotherModelsSettings() throws {
+        for e in SimulatorModels.entries where !e.pid.isEmpty {
+            let scene = SimulationScene(scheduler: ManualScheduler(), charge: .start, model: e)
+            let before = scene.scooter.replies[.vehicle]
+            for code in scene.driveModes {
+                scene.driveMode = code
+                XCTAssertEqual(scene.driveMode, code, e.label)
+                XCTAssertEqual(scene.homeReport()[2], UInt8(code), e.label)
+                XCTAssertEqual(scene.scooter.replies[.vehicle], before, e.label + ": the settings stay")
+            }
+        }
+        // The UT5 MAX simulator's settings byte 1 is its drive mode, as before.
+        let ut5 = SimulationScene(scheduler: ManualScheduler(), charge: .start)
+        ut5.driveMode = SimulationScene.walk
+        XCTAssertEqual(ut5.scooter.replies[.vehicle]?[2], UInt8(SimulationScene.walk))
+        XCTAssertEqual(ut5.homeReport()[2], UInt8(SimulationScene.walk))
+    }
+
+    /// #861 round 1: an unsigned model's generated ride history reads magnitudes, as its live readings do.
+    func testAnUnsignedModelsHistoryHasNoNegativePower() throws {
+        let rig = open(try entry("GT3 Max (US)"))
+        rig.scene.locked = false
+        rig.scene.scene = .riding
+        rig.run(60)
+        let values = stride(from: 0.0, through: 600, by: 1).flatMap { at in
+            ["power_w", "current_a"].map { rig.scene.historyValue($0, base: 0, fraction: 0, secondsBefore: at) }
+        }
+        XCTAssertFalse(values.isEmpty)
+        XCTAssertTrue(values.allSatisfy { $0 >= 0 }, "\(values.filter { $0 < 0 }.prefix(3))")
+        // A signed model's regen still reads negative.
+        let ut5 = open(nil)
+        ut5.scene.locked = false
+        ut5.scene.scene = .riding
+        ut5.run(60)
+        XCTAssertTrue(stride(from: 0.0, through: 600, by: 1).contains { ut5.scene.historyValue("power_w", base: 0, fraction: 0, secondsBefore: $0) < 0 })
+    }
+
+    /// #861 round 1: the simulation's dashboard gets the chosen model's Setting tiles (its rules), not the release pair a
+    /// simulated (never "identified") descriptor would get.
+    func testTheSimulationsSettingTilesAreTheModelsOwn() throws {
+        let gt3 = try entry("GT3 Max (US)").descriptor
+        XCTAssertEqual(ModelTiles.settingTiles(gt3), ModelTiles.defaultTiles, "Android's rule: simulated is unidentified")
+        let tiles = ModelTiles.simulationSettingTiles(gt3)
+        XCTAssertEqual(tiles, ModelTiles.pick(gt3, false))
+        for id in tiles { XCTAssertTrue(ModelTiles.offered(String(id.dropFirst("feature:".count)), gt3), id) }
+        XCTAssertEqual(ModelTiles.simulationSettingTiles(nil), ModelTiles.defaultTiles)
+        let ut5 = DeviceDescriptor.of(serial: SimulationScene.serial, advertisedPid: SimulationScene.advertisedPid, advertisedWallMs: 1)
+        XCTAssertEqual(ModelTiles.simulationSettingTiles(ut5), ModelTiles.settingTiles(ut5), "the UT5 MAX simulator as before")
+    }
+
+    /// #865 round 1: a simulated model switch moves tiles still on the last model's pick (or the release pair) to the new
+    /// model's, the release pair included; tiles the owner changed stay.
+    func testTheSimulationsTilesFollowAModelSwitch() {
+        let config = DashboardConfig(store: MemoryDashboardStore(), profileId: "simulation", expanded: false, modelTiles: ModelTiles.defaultTiles)
+        let shortcuts = config.widgets.filter { $0.type == "shortcuts" }
+        XCTAssertFalse(shortcuts.isEmpty)
+        let first = ["feature:cruise_control", "feature:headlight"], second = ["feature:energy_recovery", "feature:turn_sound"]
+        XCTAssertTrue(config.followModelTiles(first, from: ModelTiles.defaultTiles))
+        XCTAssertTrue(shortcuts.allSatisfy { $0.quickActions == first })
+        XCTAssertTrue(config.followModelTiles(second, from: first), "the last model's pick follows")
+        XCTAssertTrue(shortcuts.allSatisfy { $0.quickActions == second })
+        XCTAssertTrue(config.followModelTiles(ModelTiles.defaultTiles, from: second), "back to the release pair too")
+        XCTAssertTrue(shortcuts.allSatisfy { $0.quickActions == ModelTiles.defaultTiles })
+        shortcuts[0].quickActions = ["feature:display_units"]
+        XCTAssertFalse(config.followModelTiles(ModelTiles.defaultTiles, from: first), "no change of model, nothing moves")
+        _ = config.followModelTiles(first, from: ModelTiles.defaultTiles)
+        XCTAssertEqual(shortcuts[0].quickActions, ["feature:display_units"], "the owner's own tiles stay")
+    }
 }

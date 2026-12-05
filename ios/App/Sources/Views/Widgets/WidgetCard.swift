@@ -43,9 +43,7 @@ struct WidgetCard: View {
                     // Android keeps a card's scrollbar shown; the iPhone flashes it so more below is seen.
                     .scrollIndicatorsFlash(onAppear: true)
                 // The stale-age footer (Tile's footer) at the card's foot, under its scrolling body.
-                if let age = WidgetCard.age(widget, connection, state) {
-                    WidgetAgeFooterLine(shown: age.shown, spoken: age.spoken)
-                }
+                footer
             }
             .padding(.horizontal, tight ? 8 : 14)
             .padding(.vertical, tight ? 8 : 12)
@@ -55,10 +53,43 @@ struct WidgetCard: View {
         }
     }
 
-    /// The footer for this card now (WidgetAgeFooter), against the header's "last seen" while the link isn't live.
-    static func age(_ widget: DashboardConfig.Widget, _ connection: ScooterConnection, _ state: DashboardState) -> (shown: String, spoken: String)? {
+    /// The footer ages on its own while Home sits idle: a tick each minute of the oldest reading's own age, so "5 min"
+    /// becomes "6 min" the moment it is six (#858 r1), never a clock minute up to 59 s later (#849 r1: no 1 s redraw).
+    private var footer: some View {
+        let start: Date = WidgetCard.footerStart(widget, connection) ?? Date()
+        return TimelineView(.periodic(from: start, by: 60)) { tick in
+            if let age = WidgetCard.age(widget, connection, state, now: WidgetCard.footerNow(tick.date)) {
+                WidgetAgeFooterLine(shown: age.shown, spoken: age.spoken)
+            }
+        }
+    }
+
+    /// When the footer's age started: the oldest last-known reading the card shows (nil: no footer to age).
+    static func footerStart(_ widget: DashboardConfig.Widget, _ connection: ScooterConnection) -> Date? {
+        WidgetAgeFooter.oldestStale(WidgetAgeFooter.keys(widget), footerReading(connection))
+            .map { Date(timeIntervalSince1970: Double($0) / 1000) }
+    }
+
+    /// The readings the footer dates: Data's, with a range on Volt's learned estimate dated by the battery reading it
+    /// follows (#849 r1).
+    static func footerReading(_ connection: ScooterConnection) -> (String) -> HistoryReading? {
         let readings = DataReadings(connection)
-        return WidgetAgeFooter.text(widget, reading: { readings[$0] }, headerSeen: state.live ? nil : state.lastSeen)
+        let learned = connection.rangeLearned
+        return { key in learned && key == "remaining_range_km" ? readings["battery_percent"] : readings[key] }
+    }
+
+    /// The time the footer is aged to: a tick only says when to look again. Its date is when it was due, which can be
+    /// behind the clock (a late or first tick), and would show "4 h" for a reading five hours old, so the clock's own time
+    /// when later.
+    static func footerNow(_ tick: Date, clock: Date = Date()) -> Date { max(tick, clock) }
+
+    /// The footer for this card at `now` (WidgetAgeFooter), against the header's "last seen" only while the header shows
+    /// it: not live and not connecting (Android's headerSeenMs is 0 while connecting; #849 r1). A range on Volt's learned
+    /// estimate is dated by the battery reading it follows (#849 r1).
+    static func age(_ widget: DashboardConfig.Widget, _ connection: ScooterConnection, _ state: DashboardState, now: Date = Date())
+        -> (shown: String, spoken: String)? {
+        WidgetAgeFooter.text(widget, reading: footerReading(connection), headerSeen: state.live || state.busy ? nil : state.lastSeen,
+                                    charging: state.charging != nil, now: now)
     }
 
     @State private var viewport: CGFloat = 0
@@ -161,8 +192,10 @@ struct WidgetCard: View {
             ShortcutsWidget(ids: DashboardConfig.normalizeShortcuts(widget.quickActions, 2, 8), connection: connection, actions: actions)
         case "ride": RecorderWidget(actions: actions, live: state.live, busy: state.busy, width: size.width)
         case "note": NoteWidget(widget: widget)
-        case "metric": MetricWidget(value: readings.value(widget.metric), label: readings.label(widget.metric), rungs: readings.rungs(widget.metric))
-        case "gauge": GaugeWidget(widget: widget, value: readings.value(widget.metric), label: readings.label(widget.metric), rungs: readings.rungs(widget.metric))
+        case "metric": MetricWidget(value: readings.value(widget.metric), label: readings.label(widget.metric), rungs: readings.rungs(widget.metric),
+                                    spoken: readings.spoken(widget.metric))
+        case "gauge": GaugeWidget(widget: widget, value: readings.value(widget.metric), label: readings.label(widget.metric), rungs: readings.rungs(widget.metric),
+                                  spoken: readings.spoken(widget.metric))
         case "readings": InfoTilesWidget(readings: readings, keys: widget.keys)
         case "trip": TripWidget(readings: readings)
         case "scooter": ScooterWidget(readings: readings, keys: widget.keys, descriptor: actions.descriptor)
@@ -239,6 +272,51 @@ struct WidgetReadings {
         let words = VoltDashboard.readingValue(metric, signed: readings.currentSigned)
         return Value(shown: ShownValue.gauge(words), text: words, live: readings.liveKeys.contains(key), has: words != L.noReading,
                      metric: metric.numericValue)
+    }
+
+    /// When a last-known reading was read, or nil while it's live, absent or undated. The time it is said to have been read, as the age footer dates it (footerReading: a learned range by the battery
+    /// reading it follows), and the odometer at the time of the number it shows (a held one: OdometerCarry.shownWallMs).
+    /// None for a kept reading with no time of its own (an older cache entry, dated only by its snapshot): "last known".
+    func seenMs(_ key: String) -> Int64? {
+        let source = connection.rangeLearned && key == "remaining_range_km" ? "battery_percent" : key
+        guard Self.ownTime(source, connection),
+              let r = WidgetCard.footerReading(connection)(key), let wall = Self.seenMs(r) else { return nil }
+        if key == HomeReadings.odometer, let raw = r.number, let held = connection.odometerShownWall {
+            let shown = held(raw, r.live, wall)
+            return DisplayTime.shows(shown) ? shown : nil
+        }
+        return wall
+    }
+
+    /// Whether a reading carries its own read time: this session's, or one kept with its own time (Telemetry.lastKnown's
+    /// times); an older cache entry has only its snapshot's (StatsDisplayReadings.wallMs).
+    static func ownTime(_ key: String, _ connection: ScooterConnection) -> Bool {
+        let metric = connection.readings.groups.lazy.flatMap(\.metrics).first { $0.key == key }
+        return Self.ownTime(updatedMs: metric?.updatedMs ?? 0, keptOwn: connection.keptWallByKey[key] != nil)
+    }
+    static func ownTime(updatedMs: Int64, keptOwn: Bool) -> Bool { updatedMs > 0 || keptOwn }
+
+    static func seenMs(_ r: HistoryReading?) -> Int64? {
+        guard let r, r.value != nil, !r.live, DisplayTime.shows(r.capturedWallMs) else { return nil }
+        return r.capturedWallMs
+    }
+
+    /// A Single reading or Gauge card as VoiceOver hears it (DashboardScreen's big.setContentDescription).
+    func spoken(_ key: String) -> String {
+        WidgetReadings.sentence(key, label: label(key), value: value(key), seen: seenMs(key).map(DataTime.recent))
+    }
+
+    /// "Speed, 12 mph", or "Speed, 12 mph, last seen 9:41 AM" for a last-known reading (dashboard_reading(_seen)); the drive
+    /// mode as "Drive mode, Sport" (dashboard_drive_mode_reading(_seen)). A last-known reading with no time of its own
+    /// keeps "last known" in the value.
+    static func sentence(_ key: String, label: String, value: Value, seen: String?) -> String {
+        let dated = value.has && !value.live ? seen : nil
+        if key == "driving_mode" {
+            if let dated { return TextCatalog.string("dashboard_drive_mode_reading_seen", value.text, dated) }
+            return TextCatalog.string("dashboard_drive_mode_reading", value.spoken)
+        }
+        if let dated { return TextCatalog.string("dashboard_reading_seen", label, value.text, dated) }
+        return TextCatalog.string("dashboard_reading", label, value.spoken)
     }
 
     private func text(_ s: String?, live: Bool) -> Value {

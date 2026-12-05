@@ -110,8 +110,19 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             if let line = ScooterConnection.eventLine(phase) { noteEvent(line) } // Data › Diagnostics' events
         }
     }
-    /// BleController's event list (Data › Diagnostics' Recent connection events): memory only, the last 180.
-    @Published private(set) var events = DiagnosticsEventLog()
+    /// BleController's event list (Data › Diagnostics' Recent connection events): memory only, the last 180, in the app's
+    /// one activity record (AppModel's), so a fresh connect keeps it.
+    var events: DiagnosticsEventLog { panel.activity.events }
+    /// The app's events and command results (About › Connection activity), shared by every connection AppModel makes;
+    /// set before start(). Taking it is this connection's loadResults: the same scooter's results stay, another's go (a
+    /// simulation, with no scooter, starts clean).
+    var activity: ConnectionActivityRecord {
+        get { panel.activity }
+        set {
+            panel.activity = newValue
+            newValue.loadResults(scooterID?.uuidString)
+        }
+    }
     @Published private(set) var readings = DashboardReadings.empty
     /// When the scooter last sent anything this app saw (wall clock), for "last seen".
     @Published private(set) var lastSeen: Date?
@@ -121,6 +132,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     @Published private(set) var controls = ControlPanel.Snapshot.empty
     /// The Security page's PIN and proximity rows (ScooterConnection+Security.swift), refreshed with the controls.
     @Published private(set) var security = SecurityState.empty
+    /// The last proximity bit read and whether the model maps proximity (SecurityState.proximityKept, proximityMapped).
+    var proximityKept: Int?
+    var proximityMapped = false
     /// The Security page's latest words (Android's toast after a PIN, pairing or proximity tap, or the session's notice).
     @Published var securityMessage: String?
     /// The Release this scooter in flight: its completion (ScooterConnection+Release.swift).
@@ -243,6 +257,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     private(set) var planningEstimate: ChargingEstimate.Result?
     /// The estimate every screen shows (held at plug-in), for Live charging's card (ScooterService.chargingEstimate).
     private(set) var shownEstimate: ChargingEstimate.Result?
+
+    /// Widgets Home's Charging card (refreshCharging): Charging power and the charge time, also while not charging.
+    var chargingCard: ChargingTiles { ChargingTiles.make(shownEstimate, noChargeLimit: noChargeLimit) }
     /// Hears every finished change of this connection's sessions (the charge schedule's driver).
     var onChangeFinished: ((Session, ChangeOutcome) -> Void)?
     /// The report diagnostics' feeds (AppModel+Diagnostics): a connection event (BleController.recordDiagnostic's
@@ -285,6 +302,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     var onOdometerReading: ((_ km: Double, _ bits: Int, _ extended: Bool, _ frame: Int64) -> Void)?
     /// The odometer Home shows for a raw reading (live or kept, its bits, extended, when it was seen).
     var odometerShown: ((_ raw: Double, _ live: Bool, _ bits: Int, _ extended: Bool, _ capturedWallMs: Int64) -> Double)?
+    /// When the odometer Home shows was read: a held number's own time (OdometerCarry.shownWallMs), for VoiceOver's
+    /// "last seen".
+    var odometerShownWall: ((_ raw: Double, _ live: Bool, _ capturedWallMs: Int64) -> Int64)?
     /// The range Home's glanceable readings show for a battery reading (ScooterService.dashboardReadings with
     /// RangeSource): Volt's learned figure in km where the scooter's choice is Learned and one is known, else nil
     /// (the scooter's own reading stays). Real scooters only.
@@ -344,6 +364,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         self.addPick = addPick
         self.findPick = findPick
         transport.events = self
+        panel.activity.loadResults(scooterID?.uuidString)
         if let pref = chargeTimePref { chargeTimePreferred = ChargeTimeReadings.preferred(prefs.get(pref)) }
     }
 
@@ -498,8 +519,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         if first { activity(ConnectionReport.mtuLine(mtu)) }
     }
     /// The link is up now (from didConnect until it ends): an attempt that begins over it (a window opened during the
-    /// retry delay) starts with the link already up (#809 r2).
-    private var linkIsUp = false
+    /// retry delay) starts with the link already up (#809 r2). Find it nearby reads it as BleController.answeringAt, so
+    /// it is published: Home's card goes as the link comes up, not at the next redraw (#863 r1).
+    @Published private(set) var linkIsUp = false
     /// Each link's negotiated MTU, for the Couldn't connect report (kept with the scooter's journal, so a fresh
     /// connection from Try again doesn't lose it).
     var onLinkMtu: ((Int) -> Void)?
@@ -608,7 +630,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             for records in [madeKeys, accountKeys].compactMap({ $0 }) {
                 let tie = NewOwnerKey.tie(records.get(NewOwnerKey.key(mine.id.uuidString)))
                 if !tie.isEmpty && tie == offerAddress(records) {
-                    KeyTie.setTiedPeripheral(defaults: defaults, mine.id.uuidString, peripheral)
+                    KeyTie.setTiedPeripheral(defaults: defaults, mine.id.uuidString, peripheral,
+                                             address: transport.candidate?.hardwareAddress?.text)
                 }
             }
         }
@@ -630,7 +653,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         let id = saved()?.id.uuidString
         let record = id.flatMap { records.get(NewOwnerKey.key($0)) }
         let tied = id.flatMap { id in tieDefaults.flatMap { KeyTie.tiedPeripheral(defaults: $0, id) } }
-        return KeyTie.offerAddress(record: record, seen(), tiedPeripheral: tied)
+        let address = id.flatMap { id in tieDefaults.flatMap { KeyTie.tiedAddress(defaults: $0, id) } }
+        return KeyTie.offerAddress(record: record, seen(), tiedPeripheral: tied, tiedAddress: address)
     }
 
     /// The phone was unlocked (protected data available): an owner check that waited for the key goes out now.
@@ -815,7 +839,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
 
     func noteEvent(_ text: String) {
         let before = events.lines.count, last = events.lines.last
-        events.add(text, wallMs: Int64(Date().timeIntervalSince1970 * 1000))
+        objectWillChange.send()
+        activity.event(text, wallMs: Int64(Date().timeIntervalSince1970 * 1000))
         // The line as kept ("HH:mm:ss  text"), for the Couldn't connect report's journal (BleController.event's activity).
         if let line = events.lines.last, events.lines.count != before || line != last { onActivityLine?(line) }
     }
@@ -937,9 +962,12 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         panel.finished(outcome, session: s)
         // BleController.failed's dropResult: a sent proximity change whose link dropped with a reconnect coming says so
         // (closedResult's reconnecting words, the scooter's own Bluetooth restart when the drop was native).
-        if case .notConfirmed(ProximityFollowUp.KEY, _, _) = outcome, rechecking != nil, !s.simulated {
+        if case .notConfirmed(ProximityFollowUp.KEY, _, _) = outcome, let rechecking, !s.simulated {
+            // Only this link's drop, after the change went out (Release's drop.atMs >= sentMs): an earlier link's drop
+            // says nothing about this one.
+            let drop = transport.lastDrop.flatMap { $0.atMs >= rechecking.sentMs ? $0 : nil }
             let closed = ProximityFollowUp.closedResult(key: ProximityFollowUp.KEY, sent: true, guided: false, reconnecting: true,
-                                                        nativeDrop: transport.lastDrop?.native == true)
+                                                        nativeDrop: drop?.native == true)
             panel.recordResult(ProximityFollowUp.KEY, CommandEvidence.closedToken(closed, read: nil))
         }
         publishControls()
@@ -947,24 +975,39 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
 
     // MARK: a change whose outcome is said wherever Volt is (Home's charge bar)
 
-    private struct Announced { weak var session: Session? }
-    /// The changes whose failure is said app-wide when they end, by feature, each in the session that sent it.
+    private struct Announced { weak var session: Session?; let value: Int }
+    /// The changes whose failure is said app-wide when they end, by feature, each in the session that sent it, with the
+    /// value it asked for.
     private var announced: [String: Announced] = [:]
-    /// Says a failed change's words wherever Volt is (AppModel: the rides' message, Android's toast).
-    var onChangeWords: ((String) -> Void)?
+    /// Says a failed change's words, with its feature, wherever Volt is (AppModel: held until they can be seen, then the
+    /// rides' message).
+    var onChangeWords: ((_ feature: String, _ words: String) -> Void)?
+    /// A change of a feature was sent (any origin): its earlier failure words still waiting are withdrawn (#852 r1).
+    var onChangeRequested: ((String) -> Void)?
+    /// A Security change (PIN, proximity) ended: its "Applying …" words, still waiting to be seen, are withdrawn.
+    var onSecurityProgressEnded: ((String) -> Void)?
+    /// Failure words said so far, by feature: a change that ended inside its own send has said its own (#888 r1 F03).
+    private var wordsSaid: [String: Int] = [:]
 
-    /// The change of `feature` just sent (Home's charge bar) has its failure said app-wide when it ends, whatever view is
-    /// on screen then (Android reports a change's outcome from the controller, not the view that started it). Only in
-    /// this session; a newer change of the feature takes over (change), and a success says nothing.
-    func announceOutcome(_ feature: String) {
-        guard let session else { return }
-        announced[feature] = Announced(session: session)
+    #if DEBUG
+    /// Tests: called as a change goes to the session, where a test can finish it at once as a readmit cancel does.
+    var willSendChange: ((String) -> Void)?
+    #endif
+
+    /// The value an announced change of `feature` still in flight in this session asked for (nil: none): a charge bar
+    /// rebuilt mid-write shows it, not the old value, as the one confirming (#844 r1 F04).
+    func announcedTarget(_ feature: String) -> Int? {
+        guard let watched = announced[feature], let s = watched.session, s === session else { return nil }
+        return watched.value
     }
 
     private func announceEnded(_ s: Session, _ outcome: ChangeOutcome) {
         guard let feature = Self.feature(outcome), let watched = announced[feature], watched.session === s else { return }
         announced[feature] = nil
-        if let words = Self.failureWords(outcome) { onChangeWords?(words) }
+        if let words = Self.failureWords(outcome) {
+            wordsSaid[feature, default: 0] += 1
+            onChangeWords?(feature, words)
+        }
     }
 
     /// The feature an outcome is about (nil: the clock, a release).
@@ -1004,10 +1047,23 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// One control to one value the Controls page offers: Session.change, through the gate. `origin`: the owner's
     /// (USER), or Keep the scooter on while charging's (AUTOMATIC_KEEP_ON, the lock duration only: BleController.setKeepOn).
     @discardableResult
-    func change(_ feature: String, to value: Int, origin: MutationGate.Origin = .user) -> ChangeRequest {
+    func change(_ feature: String, to value: Int, origin: MutationGate.Origin = .user, announce: Bool = false) -> ChangeRequest {
         // A newer change of the feature takes over: an earlier one's outcome is no longer said app-wide.
         announced[feature] = nil
+        // `announce` (Home's charge bar): its failure is said app-wide when it ends, whatever view is on screen then
+        // (Android reports a change's outcome from the controller, not the view that started it); a success says nothing.
+        // Watched before it goes to the session, which may finish it at once (a readmit cancel; #844 r1 F05).
+        if announce, let session { announced[feature] = Announced(session: session, value: value) }
+        let said = wordsSaid[feature, default: 0]
+        #if DEBUG
+        willSendChange?(feature)
+        #endif
         let request = panel.change(feature, to: value, origin: origin)
+        // Not sent (refused, or already set): nothing to watch; its caller says the refusal. Sent: an earlier change's
+        // failure words still waiting to be seen are now old (#852 r1). A change the session ended inside its own send
+        // (a readmit cancel in begin's pump) has said its own words, which already replaced the older ones: they stay
+        // (#888 r1 F03).
+        if case .sent = request { if wordsSaid[feature, default: 0] == said { onChangeRequested?(feature) } } else { announced[feature] = nil }
         logRefusal(request, feature, value, origin: origin)
         if origin == .user { switch request { case .sent, .alreadySet: onRiderChange?(feature); default: break } }
         publishControls()
@@ -1468,13 +1524,20 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         return out
     }
 
+    /// Whether Home's range is Volt's learned estimate (learned below) rather than the scooter's own: the age footer dates
+    /// it by the battery reading it follows (#849 r1).
+    /// Published (set only when it changes), so a card dated by it redraws the moment the learned range takes over, even
+    /// when its figure is the scooter's own (#858 r1).
+    @Published private(set) var rangeLearned = false
+
     /// ScooterService.dashboardReadings: with Learned chosen, the learned remaining range at this battery reading in
     /// place of the scooter's own, dated (live or last known) as the battery reading is; never while simulating.
     private func learned(_ r: DashboardReadings, _ t: Telemetry) -> DashboardReadings {
         // The battery reading Home shows (the session's over the kept ones), so a learned figure shows from the
         // reconnect's first moment, as the kept battery level does (#750 r1 F01).
         guard let learnedRangeKm, !isSimulated, let percent = Self.shownBattery(t, kept: keptTelemetry), percent.isFinite,
-              let km = learnedRangeKm(percent) else { return r }
+              let km = learnedRangeKm(percent) else { if rangeLearned { rangeLearned = false }; return r }
+        if !rangeLearned { rangeLearned = true }
         var out = r
         out.range = ReadingValue(number: JavaFormat.fixed(km, 0), unit: UnitWords.km, raw: km, live: r.batteryLive)
         return out
@@ -1579,11 +1642,21 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// clear, leaves out the readings reported before it (#841 r1).
     private(set) var historyClearedMs: Int64?
 
+    /// Each reading's report time when the history was last cleared, so a report in the clear's own millisecond can be
+    /// told from the one the clear left out (#856 r1).
+    private var clearStamps: [String: Int64] = [:]
+
     /// Whether `key`'s reading was reported after the last history clear (always, with none).
     func reportedSinceClear(_ key: String) -> Bool {
         guard let cut = historyClearedMs else { return true }
         guard let m = readings.groups.lazy.flatMap(\.metrics).first(where: { $0.key == key }) else { return false }
-        return m.updatedMs > cut
+        return ScooterConnection.reportedSince(m.updatedMs, cut: cut, atClear: clearStamps[key])
+    }
+
+    /// A report after the clear's millisecond counts; one in it counts unless it is the report the reading already
+    /// had at the clear (`atClear`), as whole milliseconds can't order the two.
+    static func reportedSince(_ updatedMs: Int64, cut: Int64, atClear: Int64?) -> Bool {
+        updatedMs > cut || (updatedMs == cut && atClear != cut)
     }
 
     /// Clear readings history (Android drops the scooter's display cache): the readings kept from before go, and with no
@@ -1591,6 +1664,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     func historyCleared() {
         historyClears += 1
         historyClearedMs = max(historyClearedMs ?? nowMs, nowMs)
+        clearStamps = Dictionary(readings.groups.flatMap(\.metrics).map { ($0.key, $0.updatedMs) }, uniquingKeysWith: max)
         keptTelemetry = nil
         keptWallMs = nil
         keptWallByKey = [:]

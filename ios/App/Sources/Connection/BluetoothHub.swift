@@ -142,6 +142,11 @@ final class BluetoothHub: ObservableObject {
         onRestored?(restored.map(\.identifier), Set(restored.filter { $0.state == .connected }.map(\.identifier)))
     }
 
+    #if DEBUG
+    /// Renders and tests: the state iOS would report (Bluetooth refused, off), with no central to say it.
+    func standIn(_ value: BluetoothAvailability) { availability = value }
+    #endif
+
     private func bluetoothReady() {
         availability = .ready
         if scanWanted { link?.startScan(); scanning = true }

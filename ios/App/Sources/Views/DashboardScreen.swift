@@ -358,6 +358,7 @@ struct DashboardContent: View {
                                         askNotifications: { model.notices.askFromTap() })
         }
         a.recording = rides.recording
+        a.saving = model.phone.isSaving
         a.recordingClock = rides.active.map { DashboardRecorderWords.clock($0.elapsedMs) }
         a.descriptor = model.homeDescriptor
         a.homeReadings = model.homeReadingKeys()

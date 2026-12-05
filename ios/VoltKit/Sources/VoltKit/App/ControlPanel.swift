@@ -221,10 +221,9 @@ public final class ControlPanel {
     /// The wall clock (tests set it).
     public var wallNow: () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
     private var looks: [String: PendingControl] = [:]
-    /// BleController.commandResults (CommandEvidence): each control's latest token, in the order each control first had
-    /// one. A reconnect keeps them; another scooter's connection has its own panel (loadResults: another scooter starts clean).
-    private var evidenceKeys: [String] = []
-    private var evidence: [String: String] = [:]
+    /// BleController.commandResults and events (CommandEvidence): the app's one record (AppModel gives each connection's
+    /// panel the same one), so a fresh connect keeps them; a panel on its own (tests) has its own.
+    public var activity = ConnectionActivityRecord()
 
     public init() {}
 
@@ -330,13 +329,10 @@ public final class ControlPanel {
     }
 
     /// About › Connection activity's results (BleController.commandResults), oldest first.
-    public var commandResults: [(key: String, token: String)] { evidenceKeys.compactMap { k in evidence[k].map { (k, $0) } } }
+    public var commandResults: [(key: String, token: String)] { activity.results }
 
     /// BleController.result: a control's latest token (a re-put keeps the control's place).
-    public func recordResult(_ key: String, _ token: String) {
-        if evidence[key] == nil { evidenceKeys.append(key) }
-        evidence[key] = token
-    }
+    public func recordResult(_ key: String, _ token: String) { activity.result(key, token) }
 
     /// The session's delegate passes every finished change here.
     public func finished(_ outcome: ChangeOutcome, session from: Session) {

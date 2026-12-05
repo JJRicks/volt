@@ -226,10 +226,14 @@ final class RideController: ObservableObject {
     /// busy check sees a ride start caught midway: AppBackupHost.register).
     func drain() { queue.sync {} }
 
+    /// Runs `then` on the main thread once the work queued so far (an auto-record look, say) has run and handed its
+    /// answer back to the main thread.
+    func afterQueuedWork(_ then: @escaping () -> Void) { queue.async { DispatchQueue.main.async(execute: then) } }
+
     // MARK: Start and Stop (RideRecordingControl)
 
     /// What a start or stop did (RideRecordingControl's outcomes).
-    enum Outcome: Equatable { case started, notStarted, alreadyRecording, simulating, noStorage, notConnected, stopped, notStopped, notRecording }
+    enum Outcome: Equatable { case started, notStarted, alreadyRecording, simulating, finishing, noStorage, notConnected, stopped, notStopped, notRecording }
 
     /// Start: the checks in Android's order (already recording, simulating, storage, the connection), then the ride,
     /// named as it starts. A refusal says why in Android's words (recordingMessage), except "already recording".
@@ -242,6 +246,8 @@ final class RideController: ObservableObject {
         let outcome: Outcome
         if recording { outcome = .alreadyRecording }
         else if f.simulating { outcome = .simulating }
+        // startRide's next refusal: the last ride's phone files are still being written ("Finishing the previous ride").
+        else if phone?.isSaving == true { outcome = .finishing }
         else if !storageReady { outcome = .noStorage }
         else if !f.ready || f.profile == nil { outcome = .notConnected }
         else { outcome = begin(f, byHand: true) ? .started : .notStarted }
@@ -272,7 +278,7 @@ final class RideController: ObservableObject {
                     return try recorder.finishAnnouncedEnd(deadlineWallMs: announced.deadline, nowWallMs: Swift.max(wall, announced.deadline),
                                                            reason: announced.reason)
                 }
-                return asStale ? try recorder.finishRecoveredAsStale() : try recorder.stop(reason: "", wallMs: wall, monoMs: now, phoneKm: phoneSavedKm())
+                return asStale ? try recorder.finishRecoveredAsStale(nowWallMs: wall) : try recorder.stop(reason: "", wallMs: wall, monoMs: now, phoneKm: phoneSavedKm())
             }
             catch { recorder.repairBeforeStop = true; failed = true; return nil }
         }
@@ -306,6 +312,7 @@ final class RideController: ObservableObject {
     static func words(_ outcome: Outcome) -> String? {
         switch outcome {
         case .simulating: return L.rideExitSimulation
+        case .finishing: return L.rideFinishing
         case .noStorage: return L.rideStorageUnavailableToast
         case .notConnected: return L.rideConnectFirst
         case .notStopped: return L.rideCouldNotStop

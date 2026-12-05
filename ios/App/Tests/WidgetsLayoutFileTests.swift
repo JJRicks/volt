@@ -91,5 +91,72 @@ final class WidgetsLayoutFileTests: XCTestCase {
         XCTAssertFalse(WidgetsLayoutSheet.transfersStack(ideal: [146, 100], width: 303))
         XCTAssertTrue(WidgetsLayoutSheet.transfersStack(ideal: [100, 147], width: 303))
     }
-}
 
+    /// #855 r1 F01: opening and closing the real options sheet, note page and name page with a value over the field's
+    /// limit (an earlier build's) keeps it whole: the field is seeded before the length filter can see a change, so
+    /// nothing is cut and closing saves nothing.
+    @MainActor func testOpeningAnOverLimitValueNeverCutsIt() throws {
+        let suite = "volt-widget-options-\(UUID().uuidString)"
+        let settings = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { settings.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings, ridesRoot: root)
+        func spin(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+        /// Shows a view in a window, hands back what its text field holds, then closes it (its onDisappear runs).
+        func openAndClose<V: View>(_ view: V) -> String? {
+            let host = UIHostingController(rootView: view.environmentObject(model).environmentObject(Router()))
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            host.view.layoutIfNeeded()
+            // The field's text, from whichever UIKit text view draws it.
+            func field(_ v: UIView) -> String? {
+                if let f = v as? UITextField { return f.text }
+                if let t = v as? UITextView { return t.text }
+                if let input = v as? UITextInput, let all = input.textRange(from: input.beginningOfDocument, to: input.endOfDocument) {
+                    return input.text(in: all)
+                }
+                for sub in v.subviews { if let found = field(sub) { return found } }
+                return nil
+            }
+            // Drawn within three seconds (the field's UIKit view comes with the first render passes).
+            var shown: String?
+            for _ in 0..<30 where shown == nil {
+                spin(0.1)
+                window.layoutIfNeeded()
+                shown = field(window)
+            }
+            // Read again once the first changes have settled, so a cut made on appear would show.
+            spin(0.5)
+            window.layoutIfNeeded()
+            shown = field(window) ?? shown
+            window.isHidden = true
+            window.rootViewController = nil
+            spin(0.3)
+            return shown
+        }
+
+        // The options sheet's title: 100 units, over the 80 a new title may reach.
+        let store = MemoryDashboardStore()
+        let editor = editor("a", store, editing: false)
+        let widget = try XCTUnwrap(editor.config.widgets.first)
+        let title = String(repeating: "t", count: WidgetOptions.titleLimit + 20)
+        widget.title = title
+        let before = store.values
+        XCTAssertEqual(openAndClose(WidgetOptionsSheet(editor: editor, widget: widget, adding: false)), title, "the field shows it whole")
+        XCTAssertEqual(widget.title, title, "closing keeps the title whole")
+        XCTAssertEqual(store.values, before, "and saves nothing")
+
+        // The note and name pages: the field holds the whole value, and opening and closing saves nothing.
+        for (limit, multiline) in [(WidgetOptions.noteLimit, true), (48, false)] {
+            let long = String(repeating: "n", count: limit + 100)
+            var saved: String?
+            let page = NavigationStack {
+                WidgetTextPage(title: "t", initial: long, limit: limit, multiline: multiline, save: "Save") { saved = $0; return nil }
+            }
+            XCTAssertEqual(openAndClose(page), long, "limit \(limit): the field holds it whole")
+            XCTAssertNil(saved, "nothing is saved by opening and closing")
+        }
+    }
+}

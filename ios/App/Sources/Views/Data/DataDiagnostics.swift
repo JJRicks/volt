@@ -90,7 +90,7 @@ struct DiagnosticsSection: View {
 
     /// ScooterService.snapshot on the iPhone.
     private func exportText() -> String {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+        let version = AppVersionName.name
         let fields = StatsDiagnosticsExport.fields(connection.diagnosticMetrics, nowMs: connection.sessionNowMs,
                                                   restored: connection.diagnosticRestored)
         let export = StatsDiagnosticsExport(appVersion: version, capturedAtMs: Int64(Date().timeIntervalSince1970 * 1000),
@@ -155,29 +155,7 @@ struct DiagnosticsSection: View {
         .accessibilityAddTraits(.isButton)
     }
 
-    private var events: some View {
-        let shown = StatsDiagnostics.shown(connection.events.lines)
-        return VoltCard(padding: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                if shown.isEmpty {
-                    Text(L.statsNoneYet).font(VoltTypeSpec(.regular, 13, .body).font).foregroundStyle(VoltPalette.muted)
-                        .padding(.vertical, 14)
-                }
-                ForEach(Array(shown.enumerated()), id: \.offset) { index, event in
-                    if index > 0 { Rectangle().fill(VoltPalette.raised).frame(height: 1) }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(event.text).font(VoltTypeSpec(.regular, 13, .body).font).foregroundStyle(VoltPalette.text)
-                        if !event.time.isEmpty { Text(event.time).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted) }
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-                    .padding(.vertical, 8)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(event.time.isEmpty ? event.text : L.statsEventDescription(event.text, event.time))
-                }
-            }
-            .padding(.horizontal, 14)
-        }
-    }
+    private var events: some View { DiagnosticsEventsCard(lines: connection.events.lines) }
 
     private var payloads: some View {
         VoltCard(padding: VoltMetrics.cardPadding) {
@@ -204,6 +182,37 @@ struct DiagnosticsFile: Transferable {
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("navee-diagnostics.json")
             try Data(file.text.utf8).write(to: url, options: .atomic)
             return SentTransferredFile(url)
+        }
+    }
+}
+
+/// Data › Diagnostics' recent connection events (StatsScreen.refreshEvents): the newest 12 of the app's one event list,
+/// newest first, each with its own time; "None yet" when there are none. Shown with no connection too, as Android's
+/// list outlives any connection.
+struct DiagnosticsEventsCard: View {
+    let lines: [String]
+
+    var body: some View {
+        let shown = StatsDiagnostics.shown(lines)
+        return VoltCard(padding: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                if shown.isEmpty {
+                    Text(L.statsNoneYet).font(VoltTypeSpec(.regular, 13, .body).font).foregroundStyle(VoltPalette.muted)
+                        .padding(.vertical, 14)
+                }
+                ForEach(Array(shown.enumerated()), id: \.offset) { index, event in
+                    if index > 0 { Rectangle().fill(VoltPalette.raised).frame(height: 1) }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(event.text).font(VoltTypeSpec(.regular, 13, .body).font).foregroundStyle(VoltPalette.text)
+                        if !event.time.isEmpty { Text(event.time).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted) }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                    .padding(.vertical, 8)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(event.time.isEmpty ? event.text : L.statsEventDescription(event.text, event.time))
+                }
+            }
+            .padding(.horizontal, 14)
         }
     }
 }

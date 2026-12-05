@@ -130,8 +130,6 @@ enum SearchDestination {
     static let notOnPhone: Set<String> = [
         HubSearchTables.settingUpdateAuto,         // updates come from the App Store
         HubSearchTables.settingCheckUpdates,
-        HubSearchTables.settingAutoSave,           // ride auto-save isn't on the iPhone yet
-        HubSearchTables.settingAutoSaveFolder,
         HubSearchTables.settingMapStyle,           // Map settings is a sheet over Recording settings (#800): no row to land on
         HubSearchTables.settingJustBackMap,
         HubSearchTables.settingMapStorage,
@@ -213,7 +211,9 @@ extension AppModel {
         format.locale = DisplayLocale.locale(language: TextCatalog.language, current: .current)
         format.setLocalizedDateFormatFromTemplate("yMMMd")
         return rides.rides.filter { !$0.active }.map { ride in
-            let date = format.string(from: Date(timeIntervalSince1970: Double(ride.startWallMs) / 1000))
+            // An unset or impossible start says "—", as RideFormat's dates do (#867 r1).
+            let date = DisplayTime.shows(ride.startWallMs)
+                ? format.string(from: Date(timeIntervalSince1970: Double(ride.startWallMs) / 1000)) : RideFormat.unknown
             let distance: String? = ride.distanceKm.flatMap { $0.isFinite ? RideText.distance($0, units: units).text : nil }
             let value = distance.map { date + " · " + $0 } ?? date
             return HubSearch.ride(ride.id, english: ride.label + " " + date, shown: RideHistoryText.name(ride), value: { value })

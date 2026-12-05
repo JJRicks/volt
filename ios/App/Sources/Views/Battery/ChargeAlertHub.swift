@@ -41,6 +41,9 @@ final class ChargeAlertHub: ObservableObject {
 
     /// The selected scooter's choices (Settings.OFF without one).
     @Published private(set) var settings = ChargeAlertPolicy.Settings.OFF
+    /// The sheet's choices while simulating (ChargeBar.simulatedAlert): kept in memory, never the real scooter's saved
+    /// alerts; gone when the simulation ends.
+    private var simulatedSettings: ChargeAlertPolicy.Settings?
     /// A charge alert is armed for this charge (chargeAlertWatching).
     @Published private(set) var watching = false
     /// The alarm sounds now (chargeAlarmPlaying).
@@ -165,6 +168,13 @@ final class ChargeAlertHub: ObservableObject {
     /// setChargeAlerts: saved per scooter at once; a level already passed this charge never alerts on saving.
     @discardableResult
     func set(_ next: ChargeAlertPolicy.Settings) -> Bool {
+        // A simulated model with no charge limit offers the sheet: what it sets stays with the simulation (ChargeBar's
+        // simulatedAlert), and the selected scooter's saved alerts are left as they are.
+        if simulating {
+            simulatedSettings = next
+            update()
+            return true
+        }
         let here = scope()
         guard !here.isEmpty else { return false }
         ensurePolicy()
@@ -176,6 +186,14 @@ final class ChargeAlertHub: ObservableObject {
         if !next.alarm { stopAlarm() }
         update()
         return true
+    }
+
+    /// The simulation ended or changed model: its in-memory choices go with it (a new model starts from the selected
+    /// scooter's, as ChargeBar's simulatedAlert is cleared when simulation stops).
+    func simulationEnded() {
+        guard simulatedSettings != nil else { return }
+        simulatedSettings = nil
+        update()
     }
 
     /// skipChargeAlert: no charge alert for the rest of this charge; the alert stays on for the next one.
@@ -337,7 +355,8 @@ final class ChargeAlertHub: ObservableObject {
             if now >= alarmEndMono { stopAlarm() }
             else if now - alarmSoundedMono >= ChargeAlertHub.ALARM_REPEAT_MS { soundAgain(now) }
         }
-        let nextSettings = policy?.settings ?? .OFF
+        if !simulating { simulatedSettings = nil }
+        let nextSettings = (simulating ? simulatedSettings : nil) ?? policy?.settings ?? .OFF
         if settings != nextSettings { settings = nextSettings }
         let nextWatching = !simulating && (policy?.watching() ?? false)
         if watching != nextWatching { watching = nextWatching }

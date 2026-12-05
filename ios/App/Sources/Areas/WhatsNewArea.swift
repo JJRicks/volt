@@ -258,7 +258,7 @@ private struct WhatsNewItemRow: View {
 /// Renders only: notes in the bundled file's format, about nothing real.
 enum WhatsNewRenderNotes {
     static let text = """
-    ## \(AppVersionName.name) — 2026-12-04
+    ## \(AppVersionName.number) — 2026-12-04
 
     - **Search.** Find any setting, control, reading or ride from Home's magnifier.
     - **Limited controls.** Models Volt only partly maps show a short banner, with `Identify` where it helps.

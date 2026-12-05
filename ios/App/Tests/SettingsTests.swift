@@ -84,6 +84,55 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(model.simulatedModel, gt3, "kept for the next simulation, in memory")
     }
 
+    /// #861 round 1: a simulated model with no charge limit offers the charge alert sheet; what it sets stays with the
+    /// simulation (ChargeBar.simulatedAlert), never the selected scooter's saved alerts, and is gone when it ends.
+    func testChargeAlertsSetWhileSimulatingStayInMemory() throws {
+        let name = "volt-simulated-alerts-tests"
+        let settings = try XCTUnwrap(UserDefaults(suiteName: name))
+        settings.removePersistentDomain(forName: name)
+        defer { settings.removePersistentDomain(forName: name) }
+        let clock = ManualScheduler()
+        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
+                             makeScheduler: { clock },
+                             ridesRoot: FileManager.default.temporaryDirectory.appendingPathComponent(name, isDirectory: true))
+        let mine = SavedScooter(hardwareAddress: "02:00:00:00:00:09", advertisedPid: "25382") // a UT5 MAX: no alerts of its own
+        model.store.put(mine)
+        model.select(mine.id)
+        model.chooseSimulatedModel(try XCTUnwrap(SimulatorModels.entries.first { $0.label == "GT3 Max (US)" }))
+        model.startSimulation(charge: .start)
+        clock.advance(4_000)
+        XCTAssertEqual(model.connection?.phase, .ready)
+        let hub = model.chargeAlerts
+        XCTAssertTrue(hub.offered, "the GT3 Max has no charge limit: alerts offered")
+        // The simulation's dashboard has the GT3 Max's own Setting tiles (#865).
+        func tiles() throws -> [String]? {
+            let c = try XCTUnwrap(model.connection)
+            return model.widgetsEditor(for: c).config.widgets.first { $0.type == "shortcuts" }?.quickActions
+        }
+        XCTAssertEqual(try tiles(), ModelTiles.simulationSettingTiles(model.connection?.session?.descriptor))
+        XCTAssertNil(hub.showSheet())
+        let chosen = ChargeAlertPolicy.Settings(true, 90, true, 15, true, false)
+        XCTAssertTrue(hub.set(chosen))
+        XCTAssertEqual(hub.settings, chosen, "the sheet shows what it set")
+        let saved = { settings.dictionaryRepresentation().keys.filter { $0.contains("charge_alerts_") } }
+        XCTAssertEqual(saved(), [], "nothing saved for the real scooter")
+        // #865 round 1: another simulated model starts from the scooter's own alerts, not the last model's choices.
+        let other = try XCTUnwrap(SimulatorModels.entries.first { $0.label != "GT3 Max (US)" && !$0.pid.isEmpty
+            && !SimulatorModels.facts($0.descriptor)[0] })
+        model.chooseSimulatedModel(other)
+        clock.advance(4_000)
+        XCTAssertEqual(model.connection?.phase, .ready)
+        hub.update()
+        XCTAssertEqual(hub.settings, .OFF, "\(other.label): the GT3 Max's choices went with it")
+        // #865 round 1: the untouched tiles follow the new model.
+        XCTAssertEqual(try tiles(), ModelTiles.simulationSettingTiles(model.connection?.session?.descriptor), other.label)
+        XCTAssertTrue(hub.set(chosen))
+        model.exitSimulation()
+        hub.update()
+        XCTAssertEqual(hub.settings, .OFF, "the simulation's choices end with it")
+        XCTAssertEqual(saved(), [])
+    }
+
     func testDefaultsAreAndroids() {
         let p = AppSettingsState.prefs
         XCTAssertEqual(p.get(Appearance.pref), "dark")
