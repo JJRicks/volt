@@ -317,7 +317,7 @@ final class JustBackMapAppTests: XCTestCase {
             })
             window.isHidden = false
             window.layoutIfNeeded()
-            guard settle({ RouteBasemap.made >= before + (expectingMap ? 2 : 1) }) else { return nil }
+            guard settle(5, { RouteBasemap.made >= before + (expectingMap ? 2 : 1) }) else { return nil }
             return RouteBasemap.made - before - 1
         }
         XCTAssertEqual(panelMaps(expectingMap: false), 0, "the iPhone's switch on, but no Apple consent: no MKMapView")
