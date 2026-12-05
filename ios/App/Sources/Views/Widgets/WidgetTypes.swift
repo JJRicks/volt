@@ -574,32 +574,69 @@ struct ScooterWidget: View {
     let readings: WidgetReadings
     let keys: [String]
     let descriptor: DeviceDescriptor?
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var width: CGFloat = 0
+
+    /// DashboardScreen.arrangeScooter: the photo only where 36 pt of it, the 10 pt gap and a 106 pt column of readings
+    /// (times the text size) fit, at most 45% of the card and never eating the readings' column; the readings in two
+    /// columns where more than two have 180 pt (times the text size) beside the photo.
+    struct Arrangement: Equatable {
+        let photoWidth: CGFloat?
+        let columns: Int
+    }
+
+    static func arrangement(width: CGFloat, textScale: CGFloat, count: Int) -> Arrangement {
+        let scale = max(1, textScale)
+        let showPhoto = width >= (36 + 10 + 106) * scale
+        let photo = max(36, min((width * 0.45).rounded(), width - 10 - 106 * scale))
+        let available = showPhoto ? width - photo - 10 : width
+        return Arrangement(photoWidth: showPhoto ? photo : nil, columns: count > 2 && available >= 180 * scale ? 2 : 1)
+    }
+
     var body: some View {
+        let shape = ScooterWidget.arrangement(width: width, textScale: WidgetsGrid.textScale(typeSize), count: keys.count)
         HStack(alignment: .center, spacing: 10) {
-            Group {
-                if let image = ParkedPhoto.image(for: descriptor) {
-                    Image(uiImage: image).resizable().scaledToFit()
-                } else {
-                    WidgetGlyph(key: "scooter", size: 40).foregroundStyle(VoltPalette.muted)
-                }
-            }
-            .frame(width: 88, height: 100)
-            .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(keys, id: \.self) { key in
-                    let value = readings.value(key)
-                    VStack(alignment: .leading, spacing: 1) {
-                        WidgetLabel(rungs: readings.rungs(key), glyph: WidgetReadings.glyph(key))
-                        WidgetValueText(value: value, size: keys.count <= 2 ? 32 : 28, minimum: 14, accent: key == "driving_mode",
-                                        lines: key == "driving_mode" ? 1 : 2)
+            if let photoWidth = shape.photoWidth {
+                Group {
+                    if let image = ParkedPhoto.image(for: descriptor) {
+                        Image(uiImage: image).resizable().scaledToFit()
+                    } else {
+                        WidgetGlyph(key: "scooter", size: 40).foregroundStyle(VoltPalette.muted)
                     }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(readings.label(key) + ", " + value.spoken)
-                    .widgetTooltip(readings.tooltip(key))
+                }
+                .frame(width: photoWidth, height: 100)
+                .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(rows(shape.columns), id: \.self) { row in
+                    HStack(alignment: .top, spacing: 0) {
+                        ForEach(row, id: \.self) { key in item(key) }
+                        if row.count < shape.columns { Color.clear.frame(maxWidth: .infinity, maxHeight: 1) }
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+
+    private func rows(_ columns: Int) -> [[String]] {
+        stride(from: 0, to: keys.count, by: columns).map { Array(keys[$0..<min($0 + columns, keys.count)]) }
+    }
+
+    /// A reading: its name over its value (14–32 pt, or 28 with more than two readings, on two lines; drive mode one).
+    private func item(_ key: String) -> some View {
+        let value = readings.value(key)
+        return VStack(alignment: .leading, spacing: 1) {
+            WidgetLabel(rungs: readings.rungs(key), glyph: WidgetReadings.glyph(key))
+            WidgetValueText(value: value, size: keys.count <= 2 ? 32 : 28, minimum: 14, accent: key == "driving_mode",
+                            lines: key == "driving_mode" ? 1 : 2)
+        }
+        .padding(.trailing, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(readings.label(key) + ", " + value.spoken)
+        .widgetTooltip(readings.tooltip(key))
     }
 }
 
