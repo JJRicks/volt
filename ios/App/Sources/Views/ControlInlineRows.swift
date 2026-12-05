@@ -259,13 +259,25 @@ extension VoltType {
 /// "Headlight, switched with the scooter's power button".
 struct HeadlightInfoRow: View {
     var body: some View {
+        let title = Text(TextCatalog.string("main_row_headlight")).font(VoltType.rowTitle.font).foregroundStyle(VoltPalette.text)
+        let value = Text(TextCatalog.string("main_row_headlight_value")).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.muted)
         HStack(spacing: VoltMetrics.rowIconGap) {
             VoltIconSquare(symbol: ControlIcons.symbol("headlight"))
-            Text(TextCatalog.string("main_row_headlight")).font(VoltType.rowTitle.font).foregroundStyle(VoltPalette.text)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
-            Text(TextCatalog.string("main_row_headlight_value")).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.muted)
-                .multilineTextAlignment(.trailing)
+            // MainActivity.SettingLine: the value beside the name while both fit on the line (10 dp apart), else under
+            // it, so neither breaks a word.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    title.lineLimit(1).fixedSize()
+                    Spacer(minLength: 0)
+                    value.lineLimit(1).fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    WholeWordText(text: TextCatalog.string("main_row_headlight")).font(VoltType.rowTitle.font).foregroundStyle(VoltPalette.text)
+                    WholeWordText(text: TextCatalog.string("main_row_headlight_value")).font(VoltType.rowValue.font)
+                        .foregroundStyle(VoltPalette.muted)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
         .padding(.horizontal, 2)
         .padding(.vertical, VoltMetrics.rowPaddingVertical)
