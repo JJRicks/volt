@@ -91,6 +91,9 @@ struct ConnectionDetailsSheet: View {
                 .font(VoltType.button.font)
                 .padding(.horizontal, 24)
                 .padding(.vertical, 12)
+                // The rows scroll under the buttons when they don't all fit (the largest sizes on a small phone): the bar
+                // keeps the sheet's own colour, so a row never shows through its words.
+                .background(VoltPalette.background)
             }
             .alert(TextCatalog.string("ios_connection_bluetooth_off_hint"), isPresented: $showingBluetoothHint) {
                 Button(TextCatalog.string("common_ok")) {}
