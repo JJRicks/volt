@@ -39,8 +39,9 @@ enum RidingMetrics {
 /// below RidingFocus.SHORT_HEIGHT_DP. The shape, never the size class: the iPhone Duo's open inner display is regular
 /// both ways, landscape or upright, and only its shape says which.
 enum RidingWindow {
-    /// Riding mode's large text (RidingFocus.largeText), the frames' own rule.
-    static func largeText(_ typeSize: DynamicTypeSize) -> Bool { typeSize >= .xxxLarge }
+    /// Riding mode's large text (RidingFocus.largeText): Volt's Text size times the iPhone's text size, 1.3 or more, as
+    /// Android's ui.textScale × fontScale (#947 F03). The iPhone's alone was the rule before (.xxxLarge and up).
+    static func largeText(_ typeSize: DynamicTypeSize) -> Bool { RidingFocus.largeText(VoltPageColumn.textScale(typeSize)) }
 
     static func side(_ window: CGSize, typeSize: DynamicTypeSize) -> Bool {
         RidingFocus.sideBySide(widthDp: Int(window.width), heightDp: Int(window.height), largeText: largeText(typeSize))
