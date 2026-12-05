@@ -270,6 +270,12 @@ struct VoltBatteryCell: View {
         var x = -h
         while x < w { lines.move(to: CGPoint(x: x, y: h)); lines.addLine(to: CGPoint(x: x + h, y: 0)); x += 12 }
         inside.stroke(lines, with: .color(accented ? Color.white.opacity(0.18) : color(p.texture)), lineWidth: 1)
+        // Tinted and clear: the level is a faint fill here, where iOS keeps its opacity (the accented layer is drawn as
+        // bright glass in clear, and white words over it vanish), and only its top edge is accented.
+        if accented {
+            let t = top(h)
+            if t < h { inside.fill(Path(CGRect(x: 0, y: t, width: w, height: h - t)), with: .color(Color.white.opacity(fresh ? 0.28 : 0.16))) }
+        }
         context.stroke(inner(size), with: .color(accented ? Color.white.opacity(0.35) : color(p.border)), lineWidth: edge)
     }
 
@@ -280,7 +286,11 @@ struct VoltBatteryCell: View {
         guard t < h else { return }
         var inside = context
         inside.clip(to: inner(size))
-        inside.fill(Path(CGRect(x: 0, y: t, width: w, height: h - t)), with: .color(accented ? Color.white.opacity(fresh ? 0.4 : 0.25) : color(paints.fill)))
+        if accented {
+            inside.fill(Path(CGRect(x: 0, y: t - 1.5, width: w, height: 3)), with: .color(Color.white.opacity(fresh ? 1 : 0.5)))
+        } else {
+            inside.fill(Path(CGRect(x: 0, y: t, width: w, height: h - t)), with: .color(color(paints.fill)))
+        }
     }
 
     private func drawText(_ context: inout GraphicsContext, _ size: CGSize, _ scale: CGFloat) {
@@ -301,8 +311,7 @@ struct VoltBatteryCell: View {
         let fillHeight = h - t
         let fits = fillHeight >= block + 18
         let blockTop = fits ? t + (fillHeight - block) / 2 : max(pad, t - 10 - block)
-        // Tinted and clear draw everything in one colour, keeping only opacity: the words are white over a faint fill,
-        // as the widget's own name is over the glass.
+        // Tinted and clear: the words are white over the faint fill, as the widget's own name is over the glass.
         let ink: Color = accented ? .white : color(fits ? p.inkInside : p.inkAbove)
         let baseline = blockTop + capHeight
         let beforeWidth = battery.before.isEmpty ? 0 : width(battery.before, bold, unitSize) + 2
