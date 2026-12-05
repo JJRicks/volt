@@ -167,8 +167,12 @@ extension AppModel {
         d.fontScale = Float(UIFontMetrics(forTextStyle: .body).scaledValue(for: 100) / 100)
         let traits = UITraitCollection.current
         d.dark = traits.userInterfaceStyle == .dark
-        let bounds = UIScreen.main.bounds
-        d.widthPt = Int(bounds.width.rounded()); d.heightPt = Int(bounds.height.rounded()); d.scale = Int(UIScreen.main.scale.rounded())
+        // Volt's window and the display it's on (Android's screenWidthDp and density): on the iPhone Duo open, the inner
+        // display, never UIScreen.main, which is always the outer one.
+        if let screen = VoltScene.screen() {
+            let window = VoltScene.windowSize()
+            d.widthPt = Int(window.width.rounded()); d.heightPt = Int(window.height.rounded()); d.scale = Int(screen.scale.rounded())
+        }
         d.lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
         d.backgroundRefreshAvailable = UIApplication.shared.backgroundRefreshStatus == .available
         d.bluetoothEnabled = bluetooth.availability == .unknown ? nil : bluetooth.availability == .ready
