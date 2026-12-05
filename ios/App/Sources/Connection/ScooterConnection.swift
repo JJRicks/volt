@@ -110,8 +110,19 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             if let line = ScooterConnection.eventLine(phase) { noteEvent(line) } // Data › Diagnostics' events
         }
     }
-    /// BleController's event list (Data › Diagnostics' Recent connection events): memory only, the last 180.
-    @Published private(set) var events = DiagnosticsEventLog()
+    /// BleController's event list (Data › Diagnostics' Recent connection events): memory only, the last 180, in the app's
+    /// one activity record (AppModel's), so a fresh connect keeps it.
+    var events: DiagnosticsEventLog { panel.activity.events }
+    /// The app's events and command results (About › Connection activity), shared by every connection AppModel makes;
+    /// set before start(). Taking it is this connection's loadResults: the same scooter's results stay, another's go (a
+    /// simulation, with no scooter, starts clean).
+    var activity: ConnectionActivityRecord {
+        get { panel.activity }
+        set {
+            panel.activity = newValue
+            newValue.loadResults(scooterID?.uuidString)
+        }
+    }
     @Published private(set) var readings = DashboardReadings.empty
     /// When the scooter last sent anything this app saw (wall clock), for "last seen".
     @Published private(set) var lastSeen: Date?
@@ -334,6 +345,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         self.addPick = addPick
         self.findPick = findPick
         transport.events = self
+        panel.activity.loadResults(scooterID?.uuidString)
         if let pref = chargeTimePref { chargeTimePreferred = ChargeTimeReadings.preferred(prefs.get(pref)) }
     }
 
@@ -771,7 +783,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
 
     func noteEvent(_ text: String) {
         let before = events.lines.count, last = events.lines.last
-        events.add(text, wallMs: Int64(Date().timeIntervalSince1970 * 1000))
+        objectWillChange.send()
+        activity.event(text, wallMs: Int64(Date().timeIntervalSince1970 * 1000))
         // The line as kept ("HH:mm:ss  text"), for the Couldn't connect report's journal (BleController.event's activity).
         if let line = events.lines.last, events.lines.count != before || line != last { onActivityLine?(line) }
     }
@@ -892,9 +905,12 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         panel.finished(outcome, session: s)
         // BleController.failed's dropResult: a sent proximity change whose link dropped with a reconnect coming says so
         // (closedResult's reconnecting words, the scooter's own Bluetooth restart when the drop was native).
-        if case .notConfirmed(ProximityFollowUp.KEY, _, _) = outcome, rechecking != nil, !s.simulated {
+        if case .notConfirmed(ProximityFollowUp.KEY, _, _) = outcome, let rechecking, !s.simulated {
+            // Only this link's drop, after the change went out (Release's drop.atMs >= sentMs): an earlier link's drop
+            // says nothing about this one.
+            let drop = transport.lastDrop.flatMap { $0.atMs >= rechecking.sentMs ? $0 : nil }
             let closed = ProximityFollowUp.closedResult(key: ProximityFollowUp.KEY, sent: true, guided: false, reconnecting: true,
-                                                        nativeDrop: transport.lastDrop?.native == true)
+                                                        nativeDrop: drop?.native == true)
             panel.recordResult(ProximityFollowUp.KEY, CommandEvidence.closedToken(closed, read: nil))
         }
         publishControls()

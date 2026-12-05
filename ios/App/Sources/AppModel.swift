@@ -30,6 +30,9 @@ final class AppModel: ObservableObject {
     let commandLog: CommandLog
     /// This app session's attempts on the scooter connected last (ConnectionReport.Journal), for lane P8's offer.
     let connectJournal = ConnectionReport.Journal()
+    /// BleController's events and commandResults for the app's life (Data › Diagnostics, About › Connection activity):
+    /// every connection this model makes writes here, so a fresh connect keeps them.
+    let activity = ConnectionActivityRecord()
     /// Find it nearby's tally (BleController's FindNearby.Timeouts, in memory only): failed attempts at the saved address,
     /// and those in this stay on Home. Connection/AppModel+FindNearby.swift feeds it.
     @Published var findTimeouts = FindNearby.Timeouts()
@@ -361,6 +364,7 @@ final class AppModel: ObservableObject {
                                   saved: { store.scooter(id) }, allSaved: { store.scooters },
                                   keyFor: { keys.keyForOwnerCheck(id) },
                                   keyUnreadable: { keys.keyStateForOwnerCheck(id) == .unreadable }, addPick: addPick, findPick: findAt)
+        c.activity = activity // the app's one event list and results (this scooter's kept, another's cleared)
         c.madeKeys = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(settings))) // setup screens: the made-key tie
         c.accountKeys = AccountKeyOffers.Records(settings) // and an account number's key (#773)
         // The role of the key being offered (BleController.authenticate's Protocol.auth(identity, 1, role)): a new key
@@ -484,6 +488,7 @@ final class AppModel: ObservableObject {
         let c = ScooterConnection(scooterID: nil, title: L.simulatedScooter, transport: SimulatedTransport(scheduler: scheduler, charge: charge),
                                   scheduler: scheduler, saved: { nil },
                                   keyFor: { OwnerIdentity(hex: SimulationScene.ownerKey) })
+        c.activity = activity // the app's one event list; a simulation starts with no results (setSimulation)
         // The simulated ride counts on the active scooter's simulation scope, in memory only (Android's maintenanceScope).
         let scope = MaintenanceBook.scope(active: activeScooter?.id, simulating: true)
         c.onOdometer = { [weak maintenance] km, bits in maintenance?.observe(scope, km: km, bits: bits) }
@@ -541,6 +546,8 @@ final class AppModel: ObservableObject {
         if stoppedForBackup { return }
         // The simulator's keep-on note never outlives its session (ScooterService.setSimulation).
         if connection?.isSimulated == true { keepOn.forget(KeepOnHub.simulationScope) }
+        // Simulation stopping clears the results it made (setSimulation's commandResults.clear()); the events stay.
+        if connection?.isSimulated == true { activity.clearResults() }
         maintenance.flush()
         connection?.close(.replaced)
         connection = nil
