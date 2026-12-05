@@ -13,8 +13,14 @@ private final class Memory: TestJournalStorage {
 final class ExperimentalPageTests: XCTestCase {
     private final class Quiet: SessionDelegate {
         var notices: [String] = []
+        var finished: [(ChangeOutcome, MutationGate.Origin)] = []
+        weak var panel: ControlPanel?
         func sessionStateChanged(_ session: Session) {}
         func sessionNotice(_ session: Session, _ text: String) { notices.append(text) }
+        func sessionChangeFinished(_ session: Session, _ outcome: ChangeOutcome) {
+            finished.append((outcome, session.finishingOrigin ?? .user))
+            panel?.finished(outcome, session: session)
+        }
     }
 
     private struct Rig {
@@ -47,6 +53,7 @@ final class ExperimentalPageTests: XCTestCase {
         clock.advance(100)
         let panel = ControlPanel()
         panel.attach(session)
+        quiet.panel = panel
         return Rig(clock: clock, scooter: scooter, session: session, panel: panel, journal: journal, quiet: quiet)
     }
 
@@ -221,6 +228,60 @@ final class ExperimentalPageTests: XCTestCase {
         XCTAssertEqual(ControlPanel.placement("maximum_speed", us.session.descriptor, topSpeed: ControlsPages.topSpeedCard(us.session.descriptor),
                                               lab: ModelRegistry.experimental(us.session.descriptor))?.placement, .topSpeed)
         XCTAssertFalse(ControlPanel.triedOnAndroidOnly("maximum_speed", us.session.descriptor))
+    }
+
+    /// The command log and Connection activity keep a try apart from the owner's own changes: its end carries its
+    /// origin (TRY / GUIDED_TEST, Set back RESTORE / GUIDED_RESTORE) on every way it ends, and a readback that differs
+    /// says so in its own words, never "Cancelled after disconnection".
+    func testATrysEndCarriesItsOriginAndItsOwnWords() throws {
+        let rig = open()
+        rig.scooter.appliesChanges = false // acknowledged, but the scooter keeps 3
+        XCTAssertTrue(rig.panel.tryValue("start_speed", to: 1, wallMs: 1_000_000))
+        rig.run(3_000)
+        let (outcome, origin) = try XCTUnwrap(rig.quiet.finished.last)
+        XCTAssertEqual(origin, .guidedTest)
+        XCTAssertNil(rig.session.finishingOrigin, "only while the end is told")
+        let event = try XCTUnwrap(CommandLog.command(for: outcome, wallMs: 1_000_000, origin: origin))
+        XCTAssertEqual(event.kind, .TRY)
+        XCTAssertEqual(event.origin, .guidedTest)
+        XCTAssertEqual(event.outcome, .READBACK_OTHER)
+        XCTAssertEqual(event.read, 3)
+        let token = try XCTUnwrap(rig.panel.commandResults.first { $0.key == "start_speed" }?.token)
+        // BleController.stepTest: the try's last journalled outcome, in English (here the check after the unchanged readback).
+        XCTAssertEqual(rig.session.test?.outcomeTexts, ["Readback unchanged, value 3", "Restoration confirmed"])
+        XCTAssertEqual(token, "Restoration confirmed")
+        XCTAssertNotEqual(CommandEvidence.display(token), CommandEvidence.closedToken(.cancelledAfterDisconnection, read: nil))
+        // A refused write, and a Set back: their own kinds too.
+        let refused = open()
+        refused.scooter.refusesChanges = 3
+        XCTAssertTrue(refused.panel.tryValue("start_speed", to: 1, wallMs: 1_000_000))
+        refused.run(1_500)
+        let (r, ro) = try XCTUnwrap(refused.quiet.finished.last)
+        XCTAssertEqual(CommandLog.command(for: r, wallMs: 1, origin: ro)?.kind, .TRY)
+        XCTAssertEqual(CommandLog.command(for: r, wallMs: 1, origin: ro)?.outcome, .REJECTED)
+        let kept = open()
+        XCTAssertTrue(kept.panel.tryValue("start_speed", to: 1, wallMs: 1_000_000))
+        kept.run(1_000)
+        kept.session.testEffect(true); kept.session.closeTest()
+        XCTAssertTrue(kept.panel.setBack("start_speed", wallMs: 1_010_000))
+        kept.run(1_000)
+        let (b, bo) = try XCTUnwrap(kept.quiet.finished.last)
+        XCTAssertEqual(bo, .guidedRestore)
+        XCTAssertEqual(CommandLog.command(for: b, wallMs: 1, origin: bo)?.kind, .RESTORE)
+        // A try's write cut by the link: still a TRY.
+        let cut = open()
+        cut.scooter.acknowledgesChanges = false
+        XCTAssertTrue(cut.panel.tryValue("start_speed", to: 1, wallMs: 1_000_000))
+        cut.run(300)
+        cut.session.linkLost()
+        let (c, co) = try XCTUnwrap(cut.quiet.finished.last)
+        XCTAssertEqual(co, .guidedTest)
+        XCTAssertEqual(CommandLog.command(for: c, wallMs: 1, origin: co)?.kind, .TRY)
+        // The owner's own change stays USER / SET.
+        let own = open()
+        _ = own.session.change("cruise_control", to: 1)
+        own.run(1_000)
+        XCTAssertEqual(own.quiet.finished.last?.1, .user)
     }
 
     func testScooterPageExperimentalEntriesHaveNoNotOnPhoneNote() {

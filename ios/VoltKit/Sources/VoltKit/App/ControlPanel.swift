@@ -340,8 +340,12 @@ public final class ControlPanel {
 
     /// The session's delegate passes every finished change here.
     public func finished(_ outcome: ChangeOutcome, session from: Session) {
-        if let entry = CommandEvidence.token(outcome, timedOut: from.state == .failed(.changeNotConfirmed),
-                                             simulated: from.simulated) {
+        if from.finishingOrigin == .guidedTest || from.finishingOrigin == .guidedRestore, let test = from.test {
+            // A try's write (BleController.stepTest's result): its own last journalled outcome in English ("Readback
+            // unchanged, value 3"), or "Guided test" before it has one; never a disconnection's words.
+            recordResult(test.feature, test.outcomeTexts.last ?? CommandEvidence.guidedTest)
+        } else if let entry = CommandEvidence.token(outcome, timedOut: from.state == .failed(.changeNotConfirmed),
+                                                    simulated: from.simulated) {
             recordResult(entry.key, entry.token)
         }
         let result: Result

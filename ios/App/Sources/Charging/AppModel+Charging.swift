@@ -96,6 +96,8 @@ extension AppModel {
             self.estimateTips.observe(f)
             return f
         }
+        // Every charge recording that starts or ends sets the gate's recording flag at once (BleController's).
+        controller.onRecordingFlag = { [weak self] in self?.connection?.syncRecording() }
         controller.onRecordingChanged = { [weak self] in
             self?.objectWillChange.send(); self?.applyWorkPolicy()
             if let self { self.rides.chargeRecordingChanged(self.charges.recording) }

@@ -36,8 +36,13 @@ final class ChargeRecordingController: ObservableObject {
     var releaseWaiting: () -> Bool = { false }
     @Published private(set) var storageFailed = false
     /// The running recording as of the last step, or nil.
-    @Published private(set) var active: Active?
+    @Published private(set) var active: Active? {
+        // Every start or end of a charge recording: BleController's recording flag follows at once.
+        didSet { if (oldValue == nil) != (active == nil) { onRecordingFlag?() } }
+    }
     var recording: Bool { active != nil }
+    /// A charge recording began or ended (any path); see active.
+    var onRecordingFlag: (() -> Void)?
     struct Active: Equatable {
         let id: String
         let profile: String
