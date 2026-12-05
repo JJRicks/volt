@@ -340,6 +340,7 @@ struct WidgetsPaletteSheet: View {
     /// The new card, for its options (it joins Home at their Save).
     let pick: (DashboardConfig.Widget) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         NavigationStack {
@@ -375,22 +376,27 @@ struct WidgetsPaletteSheet: View {
             WidgetGlyph(key: WidgetsPaletteSheet.icon(type), size: 20).foregroundStyle(present ? VoltPalette.muted : VoltPalette.accentText)
                 .frame(width: 38, height: 38)
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(VoltPalette.raised))
-            HStack(spacing: 8) {
-                Text(DashboardConfig.typeName(type)).font(VoltTypeSpec(.medium, 15, .body).font)
-                    .foregroundStyle(present ? VoltPalette.muted : VoltPalette.text)
-                // Usable ride energy's Experimental chip (palette: tagChip, muted, 11 pt); its row's label says it too.
-                if type == "capacity" {
-                    Text(TextCatalog.string("dashboard_experimental")).font(VoltTypeSpec(.medium, 11, .caption2).font)
-                        .lineLimit(1).fixedSize()
-                        .foregroundStyle(VoltPalette.muted)
-                        .padding(.horizontal, 8).padding(.vertical, 3)
-                        .background(Capsule().fill(VoltPalette.muted.opacity(0.17)))
-                        .accessibilityHidden(true)
+            // The name wraps only between words ("Lock & connection" never as "connecti-on", #sheets G01); at the largest
+            // sizes the chip and "On Home" go under it, as Settings rows put their value (SettingsRow).
+            VStack(alignment: .leading, spacing: 4) {
+                if typeSize.isAccessibilitySize {
+                    WholeWordText(text: DashboardConfig.typeName(type)).font(VoltTypeSpec(.medium, 15, .body).font)
+                        .foregroundStyle(present ? VoltPalette.muted : VoltPalette.text)
+                    if type == "capacity" { experimentalChip }
+                    if present { onHome }
+                } else {
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            WholeWordText(text: DashboardConfig.typeName(type)).font(VoltTypeSpec(.medium, 15, .body).font)
+                                .foregroundStyle(present ? VoltPalette.muted : VoltPalette.text)
+                        }
+                        if type == "capacity" { experimentalChip }
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if present {
-                Text(TextCatalog.string("dashboard_on_home")).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+                if !typeSize.isAccessibilitySize { onHome }
             } else {
                 Image(systemName: "plus").font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
                     .frame(width: 34, height: 34).background(Circle().fill(VoltPalette.accent))
@@ -398,6 +404,20 @@ struct WidgetsPaletteSheet: View {
         }
         .frame(minHeight: 64)
         .contentShape(Rectangle())
+    }
+
+    /// Usable ride energy's Experimental chip (palette: tagChip, muted, 11 pt); its row's label says it too.
+    private var experimentalChip: some View {
+        Text(TextCatalog.string("dashboard_experimental")).font(VoltTypeSpec(.medium, 11, .caption2).font)
+            .lineLimit(1).fixedSize()
+            .foregroundStyle(VoltPalette.muted)
+            .padding(.horizontal, 8).padding(.vertical, 3)
+            .background(Capsule().fill(VoltPalette.muted.opacity(0.17)))
+            .accessibilityHidden(true)
+    }
+
+    private var onHome: some View {
+        Text(TextCatalog.string("dashboard_on_home")).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
     }
 
     /// The row's state (DashboardScreen's setStateDescription): the lock already on Home says so, as Android's row does.
@@ -519,28 +539,9 @@ struct WidgetsLayoutSheet: View {
     }
 
     private var columnChoices: some View {
-        let usable = DashboardLayout.maximumColumns(editor.grid.widthDp)
-        let selected = max(0, editor.config.columnPreference())
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(0...DashboardConfig.maxColumns, id: \.self) { choice in
-                    let available = choice == 0 || choice <= usable
-                    Button {
-                        if available { editor.chooseColumns(choice) } else { notice = TextCatalog.string("dashboard_needs_wider_screen") }
-                    } label: {
-                        Text(choice == 0 ? TextCatalog.string("dashboard_adaptive") : String(choice))
-                            .font(VoltTypeSpec(.bold, 13, .subheadline).font).lineLimit(1).fixedSize()
-                            .foregroundStyle(choice == selected ? Color.white : VoltPalette.text)
-                            .padding(.horizontal, 12).frame(minWidth: choice == 0 ? 90 : 48, minHeight: 48)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(choice == selected ? VoltPalette.accent : VoltPalette.raised))
-                    }
-                    .buttonStyle(.plain)
-                    .opacity(available ? 1 : 0.4)
-                    .accessibilityLabel(columnsLabel(choice, available))
-                    .accessibilityAddTraits(choice == selected ? .isSelected : [])
-                }
-            }
+        DashboardColumnChoices(usable: DashboardLayout.maximumColumns(editor.grid.widthDp),
+                               selected: max(0, editor.config.columnPreference())) { choice, available in
+            if available { editor.chooseColumns(choice) } else { notice = TextCatalog.string("dashboard_needs_wider_screen") }
         }
     }
 
@@ -551,7 +552,12 @@ struct WidgetsLayoutSheet: View {
         return TextCatalog.string("dashboard_restore_slot_named", n, DashboardConfig.displaySlotName(saved, index))
     }
 
-    private func columnsLabel(_ choice: Int, _ available: Bool) -> String {
+    /// What a restore says once done (DashboardScreen.restoreLayoutSlot's toast): Restored “name”.
+    static func restoredWords(_ saved: DashboardConfig.SavedSlot, _ index: Int) -> String {
+        TextCatalog.string("dashboard_restored", DashboardConfig.displaySlotName(saved, index))
+    }
+
+    static func columnsLabel(_ choice: Int, _ available: Bool) -> String {
         if choice == 0 { return TextCatalog.string("dashboard_adaptive_columns") }
         let count = TextCatalog.plural("dashboard_column_count", choice, choice)
         return available ? count : TextCatalog.string("dashboard_column_count_needs_wider", count)
@@ -746,10 +752,15 @@ struct WidgetsLayoutSheet: View {
 
     private func restore() {
         guard let index = restoring, let saved = editor.config.slot(index) else { return }
-        let name = DashboardConfig.displaySlotName(saved, index)
+        let words = WidgetsLayoutSheet.restoredWords(saved, index)
         restoring = nil
-        if editor.restoreSlot(index) { dismiss() } else { notice = TextCatalog.string("dashboard_restore_failed") }
-        _ = name
+        // DashboardScreen.restoreLayoutSlot: Restored “name” on Android's toast, here the app's message line over Home.
+        if editor.restoreSlot(index) {
+            model.rides.notify(words)
+            dismiss()
+        } else {
+            notice = TextCatalog.string("dashboard_restore_failed")
+        }
     }
 }
 
@@ -778,4 +789,57 @@ struct LayoutFileDocument: FileDocument {
 
 private extension Result {
     var isSuccess: Bool { if case .success = self { return true }; return false }
+}
+
+/// DashboardScreen.ColumnSelector: Adaptive and 1-6, every one in sight (#sheets G16). Android's 90/48 dp chips scroll
+/// sideways below ~420 dp, which cut the 5 and hid the 6 on a 393 pt iPhone; here the row steps down instead of
+/// scrolling: one row of narrower chips, then Adaptive over 1-6, then Adaptive over two rows of three (the narrow-label
+/// ladder: whole words, no smaller text, nothing cut). Too many columns for this screen: greyed; a tap explains.
+struct DashboardColumnChoices: View {
+    let usable: Int
+    let selected: Int
+    /// A tap: the choice and whether this screen has room for it.
+    let choose: (Int, Bool) -> Void
+
+    var body: some View {
+        let digits = Array(1...DashboardConfig.maxColumns)
+        let half = (digits.count + 1) / 2
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 4) {
+                chip(0)
+                ForEach(digits, id: \.self) { chip($0) }
+            }
+            VStack(spacing: 4) {
+                chip(0)
+                HStack(spacing: 4) { ForEach(digits, id: \.self) { chip($0) } }
+            }
+            VStack(spacing: 4) {
+                chip(0)
+                HStack(spacing: 4) { ForEach(digits.prefix(half), id: \.self) { chip($0) } }
+                HStack(spacing: 4) { ForEach(digits.dropFirst(half), id: \.self) { chip($0) } }
+            }
+        }
+        .padding(4)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(VoltPalette.background))
+    }
+
+    /// One choice: at least its word (Adaptive) or 32 pt (a digit; 48 tall) wide, sharing the row's width with the others.
+    private func chip(_ choice: Int) -> some View {
+        let available = choice == 0 || choice <= usable
+        return Button { choose(choice, available) } label: {
+            Text(choice == 0 ? TextCatalog.string("dashboard_adaptive") : String(choice))
+                .font(VoltTypeSpec(.bold, 13, .subheadline).font).lineLimit(1).fixedSize()
+                .foregroundStyle(choice == selected ? Color.white : VoltPalette.text)
+                .padding(.horizontal, choice == 0 ? 12 : 6)
+                .frame(minWidth: choice == 0 ? nil : 32, maxWidth: .infinity, minHeight: 48)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(choice == selected ? VoltPalette.accent : VoltPalette.raised))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(available ? 1 : 0.4)
+        .accessibilityLabel(WidgetsLayoutSheet.columnsLabel(choice, available))
+        .accessibilityAddTraits(choice == selected ? .isSelected : [])
+        .accessibilityIdentifier("dashboard-columns-\(choice)")
+    }
 }

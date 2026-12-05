@@ -142,6 +142,8 @@ final class HomeTests: XCTestCase {
         CleanHomeQuickLogic.perform(id, connection: c, rides: model.rides, open: { _ in }, ask: { asked.append($0) }, caution: oem)
         XCTAssertEqual(asked.map(\.value), [0], "turning traction control off asks first")
         XCTAssertEqual(asked.first?.caution, ModelRegistry.caution(decision, 0))
+        // #sheets G02: the same titled alert as Controls' (MainActivity.confirmChange: the control's name over the caution).
+        XCTAssertEqual(asked.first?.label, row.label, "titled with the control's name")
         XCTAssertNotEqual(CleanHomeQuickLogic.row(c, "traction_control")?.pending, true, "nothing sent before Continue")
         clock.advance(3_000)
         XCTAssertEqual(CleanHomeQuickLogic.row(c, "traction_control")?.current, 1)
