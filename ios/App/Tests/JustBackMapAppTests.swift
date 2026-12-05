@@ -297,25 +297,33 @@ final class JustBackMapAppTests: XCTestCase {
         _ = store.set(.boolean(true), "app_settings", AppleMaps.cardKey)
         _ = store.set(.boolean(true), "app_settings", "just_back_basemap")
         _ = store.set(.boolean(true), "app_settings", "map_basemap_explained")
-        let before = RouteBasemap.made
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 361, height: 150))
-        // A map that should appear is waited for (up to 5 s, a slow shared runner); one that shouldn't gets the same
-        // fixed 0.3 s it always had to appear in (and doesn't).
-        func show(expectingMapAfter made: Int? = nil) {
+        // A twin under the panel, the same route with the switch on and the consent given, lays out in the same pass and
+        // so makes its map then: "no map" is checked once the twin's has come (up to 5 s, a slow shared runner), the panel
+        // laid out, rather than after a fixed time a slow runner could overrun.
+        let agreedDefaults = defaults()
+        let agreedStore = UserDefaultsPrefStorage(agreedDefaults)
+        _ = agreedStore.set(.boolean(true), "app_settings", AppleMaps.cardKey)
+        _ = agreedStore.set(.boolean(true), "app_settings", AppleMaps.explainedKey)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 361, height: 300))
+        defer { window.isHidden = true }
+        /// The panel's own maps made, once laid out; nil if the twin's map never came.
+        func panelMaps(expectingMap: Bool) -> Int? {
+            let before = RouteBasemap.made
             let panel = JustBackRoute(route: r.outline, area: r.area, panel: .gray, dark: false, defaults: d)
-            window.rootViewController = UIHostingController(rootView: panel.frame(width: 361, height: 150))
+            let twin = JustBackRoute(route: r.outline, area: r.area, panel: .gray, dark: false, defaults: agreedDefaults)
+            window.rootViewController = UIHostingController(rootView: VStack(spacing: 0) {
+                panel.frame(width: 361, height: 150)
+                twin.frame(width: 361, height: 150)
+            })
             window.isHidden = false
             window.layoutIfNeeded()
-            if let made { settle { RouteBasemap.made > made } } else { RunLoop.main.run(until: Date().addingTimeInterval(0.3)) }
+            guard settle({ RouteBasemap.made >= before + (expectingMap ? 2 : 1) }) else { return nil }
+            return RouteBasemap.made - before - 1
         }
-        show()
-        XCTAssertEqual(RouteBasemap.made, before, "the iPhone's switch on, but no Apple consent: no MKMapView")
+        XCTAssertEqual(panelMaps(expectingMap: false), 0, "the iPhone's switch on, but no Apple consent: no MKMapView")
         _ = store.set(.boolean(true), "app_settings", AppleMaps.explainedKey)
-        show(expectingMapAfter: before)
-        XCTAssertGreaterThan(RouteBasemap.made, before, "agreed: the card's map")
-        let agreed = RouteBasemap.made
+        XCTAssertEqual(panelMaps(expectingMap: true), 1, "agreed: the card's map")
         _ = store.set(.boolean(false), "app_settings", AppleMaps.cardKey)
-        show()
-        XCTAssertEqual(RouteBasemap.made, agreed, "switched off: none made")
+        XCTAssertEqual(panelMaps(expectingMap: false), 0, "switched off: none made")
     }
 }
