@@ -36,4 +36,45 @@ final class HomeStyleChoiceTests: XCTestCase {
         XCTAssertEqual(pairs(HomeStyleChoice.seed(storedStyle: "widgets", storedOrigin: nil)), [], "a stored style is left")
         XCTAssertEqual(pairs(HomeStyleChoice.seed(storedStyle: "clean", storedOrigin: "update")), [])
     }
+
+    /// HomeStyleTest.setup: what setup's last step preselects.
+    func testSetupsLastStepPreselects() {
+        func choice(_ pending: String?, _ rerun: Bool, _ stored: String?) -> String {
+            HomeStyleChoice.setupChoice(pending: pending, rerun: rerun, stored: stored)
+        }
+        XCTAssertEqual(choice(nil, false, nil), "clean", "A new install's setup preselects Clean")
+        XCTAssertEqual(choice(nil, false, "clean"), "clean", "the iPhone's launch seed stored Clean: still Clean")
+        XCTAssertEqual(choice(nil, true, "widgets"), "widgets", "A rerun preselects the current style")
+        XCTAssertEqual(choice(nil, true, "clean"), "clean", "including Clean")
+        XCTAssertEqual(choice(nil, true, nil), "widgets", "A rerun with no stored style shows what Home shows: Widgets")
+        XCTAssertEqual(choice(nil, false, "widgets"), "widgets", "An earlier owner's stored style is kept")
+        XCTAssertEqual(choice("widgets", false, nil), "widgets", "A pick on the step wins")
+        XCTAssertEqual(choice("clean", true, "widgets"), "clean", "also on a rerun")
+        XCTAssertEqual(choice("bogus", false, nil), "clean", "An unknown pick is ignored")
+    }
+
+    /// HomeStyleTest.picker: side by side as the mock-up, stacked only where a half is too narrow or the text very large.
+    func testThePickersCardsSideBySide() {
+        XCTAssertTrue(HomeStyleChoice.pickerSideBySide(width: 344, textScale: 1))
+        XCTAssertTrue(HomeStyleChoice.pickerSideBySide(width: 344, textScale: 1.4))
+        XCTAssertTrue(HomeStyleChoice.pickerSideBySide(width: 725, textScale: 1.4))
+        XCTAssertTrue(HomeStyleChoice.pickerSideBySide(width: 412, textScale: 1))
+        XCTAssertFalse(HomeStyleChoice.pickerSideBySide(width: 280, textScale: 1), "A 280 pt window: stacked")
+        XCTAssertFalse(HomeStyleChoice.pickerSideBySide(width: 344, textScale: 2), "Very large text: stacked")
+        XCTAssertTrue(HomeStyleChoice.pickerSideBySide(width: 344, textScale: .nan), "An unreadable scale counts as 1x")
+        XCTAssertTrue(HomeStyleChoice.pickerSideBySide(width: 375, textScale: 1), "an iPhone SE")
+        XCTAssertTrue(HomeStyleChoice.pickerSideBySide(width: 298, textScale: 1), "the narrowest side by side: 128 + 128 + 42")
+        XCTAssertFalse(HomeStyleChoice.pickerSideBySide(width: 297.9, textScale: 1))
+    }
+
+    /// HomeStylePreview's samples: 82%, 31 mi (50 km), 1,248 mi (2,008 km), 412 W, 31 °C (88 °F), 96%.
+    func testThePreviewsSamples() {
+        let miles = HomeStylePreviewSamples(units: "mi", temperature: "c")
+        XCTAssertEqual([miles.charge, miles.range, miles.odometer, miles.power, miles.temperature, miles.health],
+                       ["82%", "31 mi", "1,248 mi", "412 W", "31 °C", "96%"])
+        let km = HomeStylePreviewSamples(units: "km", temperature: "f")
+        XCTAssertEqual([km.range, km.odometer, km.temperature], ["50 km", "2,008 km", "88 °F"])
+        XCTAssertEqual(HomeStylePreviewSamples(units: "dual", temperature: "c").range, "31 mi", "both units: miles, as Android's preview")
+    }
 }
+

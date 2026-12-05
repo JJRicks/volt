@@ -33,7 +33,13 @@ final class RouteMapArea: VoltArea {
             RouteMapRender.consent = s == "route-map-consent"
             RouteMapRender.mapSettings = s.hasPrefix("route-map-settings")
             RouteMapRender.cardConsent = s == "route-map-home-consent"
-            if s.hasPrefix("route-map-home") { router.path = []; return }
+            if s.hasPrefix("route-map-home") {
+                // The saved scooter last connected Jan 1 2026 00:00 UTC, as the Android parity renders' profile
+                // (ParityScreens: lastConnected 1767225600000), so Home's line reads "Disconnected · last seen …" on both.
+                if let id = model.activeScooter?.id { AppBackupStorage.markConnected(defaults: model.settings, id, nowMs: 1_767_225_600_000) }
+                router.path = []
+                return
+            }
             if s.hasPrefix("route-map-settings") { router.path = [.ride, .recording]; return }
             if s == "route-map-about" { router.path = [.settings, .about]; return }
             router.path = [.ride, .rides, .rideDetail(RenderRides.historyIds.first ?? "")]

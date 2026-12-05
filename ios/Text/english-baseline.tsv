@@ -6,7 +6,9 @@ ios/App/Sources/Areas/WhatsNewArea.swift	2	the code face's font names (Menlo-Reg
 ios/App/Sources/Backup/AppBackupHost.swift	2	log message (os Logger interpolation) and an assertion message, not shown
 ios/App/Sources/Backup/BackupFlow.swift	1	iOS's Documents/Inbox folder name (a path), not shown
 ios/App/Sources/Charging/UsableEnergyHub.swift	4	usable ride energy unavailable reasons: English data in ScooterService.requestCapacityEstimate too; move with Android
-ios/App/Sources/Connection/ScooterConnection.swift	11	log messages (os Logger interpolation), not shown; Data › Diagnostics' connection event lines, English data as BleController.event writes them (untranslated on Android too)
+ios/App/Sources/Connection/AppModel+OffHold.swift	5	connection event log lines (About › Connection activity, Data › Diagnostics): English data as BleController.event writes them (untranslated on Android too)
+ios/App/Sources/Connection/ScooterConnection+Security.swift	2	connection event log lines (About › Connection activity, Data › Diagnostics): English data as BleController.event writes them (untranslated on Android too)
+ios/App/Sources/Connection/ScooterConnection.swift	12	log messages (os Logger interpolation), not shown; Data › Diagnostics' connection event lines, English data as BleController.event writes them (untranslated on Android too)
 ios/App/Sources/Diagnostics/CrashReporter.swift	1	"Volt+0x": the crash record's own-frame format (CrashRecord.FRAME), data in the report file, not shown
 ios/App/Sources/Rides/RideAutoExportRunner.swift	1	Java's own Unavailable message (RideAutoExportFolder.find), not shown: the row and notice say it
 ios/App/Sources/Strings+DataTabs.swift	3	Data's stored section ids (stats_section) matched to their catalog words, not shown
@@ -49,7 +51,9 @@ ios/VoltKit/Sources/VoltKit/Charging/ChargingEstimate.swift	89	status sentences:
 ios/VoltKit/Sources/VoltKit/Charging/ChargingText.swift	5	alert watch line: Java builds it in English (ChargeAlertPolicy.watchText); move with Android
 ios/VoltKit/Sources/VoltKit/Compatibility/CompatibilityReport.swift	80	Java's own English: CompatibilityReport.java's summary, field labels and step wording (the report stays English, the panel says so)
 ios/VoltKit/Sources/VoltKit/Compatibility/OwnerNotes.swift	11	Java's own English: OwnerNotes.java and ReportInvite.java email lines (and the iPhone's line for an attached diagnostics file), DriveModeSurvey's mode ids (English in the email on Android too)
+ios/VoltKit/Sources/VoltKit/Compatibility/TestJournal.swift	12	TestJournal.java's error messages (its IOException and IllegalArgumentException texts) and the journal's own words in its file format, never shown
 ios/VoltKit/Sources/VoltKit/Controls/CapabilityResolver.swift	2	option data and diagnostics, as in Java
+ios/VoltKit/Sources/VoltKit/Controls/CommandEvidence.swift	17	BleController's RESULT_ tokens and ProximityFollowUp's result texts: English ids kept for reports, shown through displayResult's catalogue words (an OTHER token shows as it is, as on Android)
 ios/VoltKit/Sources/VoltKit/Controls/ControlRowWords.swift	6	the catalogue's English colour option ids matched for MainActivity.swatchColor (Red, Ice blue, Blue, Green, Purple, Rainbow), never shown
 ios/VoltKit/Sources/VoltKit/Controls/ControlWriter.swift	2	log and error messages
 ios/VoltKit/Sources/VoltKit/Controls/DeviceDescriptor.swift	9	debug description
@@ -94,8 +98,8 @@ ios/VoltKit/Sources/VoltKit/Rides/RideNames.swift	1	"Mode " before a raw drive-m
 ios/VoltKit/Sources/VoltKit/Rides/RideRecorder.swift	3	journal gap reasons: file data, as ScooterService.java writes them
 ios/VoltKit/Sources/VoltKit/Rides/RideStore.swift	7	ride summary notes: English in Java too (RideStore); move with Android
 ios/VoltKit/Sources/VoltKit/Rides/RideText.swift	1	Java number spellings (Infinity)
-ios/VoltKit/Sources/VoltKit/Search/HubSearchTables.swift	104	Hub search's English search keys and row titles (Android's HubSearchTables, the same English data): matched, never shown
-ios/VoltKit/Sources/VoltKit/Session.swift	13	session event log lines (diagnostics); the app shows its own L text; the Couldn't connect report's Send and Receive activity lines (BleController.event's English, never shown, untranslated on Android too)
+ios/VoltKit/Sources/VoltKit/Search/HubSearchTables.swift	105	Hub search's English search keys and row titles (Android's HubSearchTables, the same English data): matched, never shown
+ios/VoltKit/Sources/VoltKit/Session.swift	16	session event log lines (diagnostics); the app shows its own L text; the Couldn't connect report's Send and Receive activity lines (BleController.event's English, never shown, untranslated on Android too)
 ios/VoltKit/Sources/VoltKit/Settings/AppSettingsRules.swift	11	language endonyms: data, as the generated AppLanguages.ENDONYMS (l10n/lang/*.tsv), each in its own language; DisplayTime.recent's fixed English "dd MMM" pattern, as in Java
 ios/VoltKit/Sources/VoltKit/Telemetry.swift	128	Telemetry catalogue: English ids and data, as Telemetry.java; display names come from ScooterReadingLabels; JavaFormat.fixed's "Infinity" is Java's String.format text
 ios/VoltKit/Sources/VoltKit/Text/TextCatalog.swift	2	assertion messages

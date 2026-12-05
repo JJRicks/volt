@@ -173,6 +173,10 @@ final class CapacityCard: ObservableObject {
     private var checked: Int64 = 0
     private var request = 0
     private var profile: String?
+    /// What the last ask was for: the reference and the window (#826 round 1 follow-up). Another one asks at once, and
+    /// an answer still coming for the old one is dropped.
+    private var askedFor: Asked?
+    private struct Asked: Equatable { let advertised: Double?; let days: Int }
     let panel: Bool
 
     init(panel: Bool) { self.panel = panel }
@@ -204,17 +208,21 @@ final class CapacityCard: ObservableObject {
             if current == nil { set(.message(unavailable!, unavailable!)); return }
             set(.processing)
         }
+        let days = Int(widget.windowMs / 86_400_000)
+        let question = Asked(advertised: advertised, days: days)
+        if askedFor != nil && askedFor != question { request += 1; pending = false; checked = 0 }
         if pending { return }
         let hub = model.usableEnergy
         let now = hub.nowMs()
         if checked > 0 && now >= checked && now - checked < 10_000 { return }
         checked = now
+        askedFor = question
         pending = true
         request += 1
         let asked = request, asking = current
         unavailable = nil
         if !hasValue { result = nil; set(.processing) } else { var s = shown; s.summary = TextCatalog.string("dashboard_updating_rides"); set(s) }
-        hub.request(advertisedWh: advertised, windowDays: Int(widget.windowMs / 86_400_000)) { [weak self, weak model] r in
+        hub.request(advertisedWh: advertised, windowDays: days) { [weak self, weak model] r in
             guard let self, asked == self.request else { return }
             self.pending = false
             guard let model else { return }

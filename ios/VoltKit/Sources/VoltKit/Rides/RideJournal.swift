@@ -216,9 +216,12 @@ public enum RideJournal {
     /// Java's InputStreamReader("UTF-8"): malformed bytes become U+FFFD.
     static func decode(_ data: Data) -> String { String(decoding: data, as: UTF8.self) }
 
-    /// Whether a record is a START with readable clocks (RideStore.acceptedStartRecord).
+    /// Whether a record is a START with readable clocks (RideStore.acceptedStartRecord), its wall time one a phone could
+    /// have written (0 to DisplayTime.maxWallMs): a damaged START (Int64.min, say) would overflow every age worked from it
+    /// (#827 r1; Android takes any number there: IOS-ANDROID-DIFFERENCES.md).
     static func acceptedStart(_ r: [String]) -> Bool {
-        r.count == 15 && r[0] == "1" && r[1] == "START" && javaParseLong(r[3]) != nil && javaParseLong(r[4]) != nil
+        guard r.count == 15, r[0] == "1", r[1] == "START", let wall = javaParseLong(r[3]), javaParseLong(r[4]) != nil else { return false }
+        return wall >= 0 && wall <= DisplayTime.maxWallMs
     }
 
     /// RideStore.read's state machine, one record at a time: rows before the first START are skipped; a sample counts

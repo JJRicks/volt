@@ -72,7 +72,8 @@ extension AppModel {
                 }
             }
             if let refused { commands.record(refused) }
-            if let outcome, let event = CommandLog.command(for: outcome, wallMs: wall) { commands.record(event) }
+            // A release's own end (reply, timeout, closed, dropped unsent) is the session's: ChangeOutcome.release doesn't carry it.
+            if let outcome, let event = CommandLog.command(for: outcome, wallMs: wall, release: session?.releaseEnd) { commands.record(event) }
         }
     }
 

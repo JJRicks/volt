@@ -36,12 +36,16 @@ struct WidgetCard: View {
                 if !WidgetCard.untitled(widget.type) { heading.padding(.bottom, 6) }
                 // Tile's viewport fills the card; the lock, a reading, a gauge and the recorder sit centred in it.
                 ScrollView(.vertical) {
-                    content.frame(maxWidth: .infinity, minHeight: centred ? viewport : 0, alignment: .leading)
+                    content.frame(maxWidth: .infinity, minHeight: centred || fills ? viewport : 0, alignment: .leading)
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewport = $0 }
                     .scrollBounceBehavior(.basedOnSize)
                     // Android keeps a card's scrollbar shown; the iPhone flashes it so more below is seen.
                     .scrollIndicatorsFlash(onAppear: true)
+                // The stale-age footer (Tile's footer) at the card's foot, under its scrolling body.
+                if let age = WidgetCard.age(widget, connection, state) {
+                    WidgetAgeFooterLine(shown: age.shown, spoken: age.spoken)
+                }
             }
             .padding(.horizontal, tight ? 8 : 14)
             .padding(.vertical, tight ? 8 : 12)
@@ -51,9 +55,17 @@ struct WidgetCard: View {
         }
     }
 
+    /// The footer for this card now (WidgetAgeFooter), against the header's "last seen" while the link isn't live.
+    static func age(_ widget: DashboardConfig.Widget, _ connection: ScooterConnection, _ state: DashboardState) -> (shown: String, spoken: String)? {
+        let readings = DataReadings(connection)
+        return WidgetAgeFooter.text(widget, reading: { readings[$0] }, headerSeen: state.live ? nil : state.lastSeen)
+    }
+
     @State private var viewport: CGFloat = 0
     /// Tile's body gravity: centred vertically for the lock, a reading, a gauge and the recorder.
     private var centred: Bool { ["lock", "lockbar", "metric", "gauge", "ride"].contains(widget.type) }
+    /// The battery card's cell fills the card above its readings (DashboardScreen's battery measure).
+    private var fills: Bool { widget.type == "battery" }
 
     /// The recorder's card is tinted while a ride records (Tile.chrome).
     private var recording: Bool { widget.type == "ride" && actions.recording }
@@ -242,6 +254,13 @@ struct WidgetReadings {
         return HomeStylePage.name(key)
     }
 
+    /// The reading's tooltip: Android's label(key), cardLabel's full name from the reading's template, also for a reading
+    /// not supplied yet (#839 r1), where `label` falls back to the short name.
+    func tooltip(_ key: String) -> String {
+        let full = VoltDashboard.cardLabel(key)
+        return full == key ? label(key) : full
+    }
+
     /// DashboardScreen.cardLabel, for a reading not read yet too (the options' Parameter row).
     static func cardLabel(_ key: String) -> String { VoltDashboard.cardLabel(key) }
 
@@ -324,13 +343,20 @@ struct WidgetLabel: View {
     let rungs: [String]
     let glyph: String?
     var alignment: Alignment = .leading
+    /// Words kept beside the icon on a rung before the icon alone (a chart's window: the icon names the reading).
+    var glyphText: String? = nil
 
     init(text: String, glyph: String?) { rungs = [text]; self.glyph = glyph }
-    init(rungs: [String], glyph: String?, alignment: Alignment = .leading) { self.rungs = rungs; self.glyph = glyph; self.alignment = alignment }
+    init(rungs: [String], glyph: String?, alignment: Alignment = .leading, glyphText: String? = nil) {
+        self.rungs = rungs; self.glyph = glyph; self.alignment = alignment; self.glyphText = glyphText
+    }
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
             ForEach(Array(rungs.enumerated()), id: \.offset) { _, rung in Text(rung).lineLimit(1).fixedSize() }
+            if let glyph, let glyphText {
+                HStack(spacing: 4) { WidgetGlyph(key: glyph, size: 15); Text(glyphText).lineLimit(1).fixedSize() }
+            }
             if let glyph { WidgetGlyph(key: glyph, size: 15) } else { Text(rungs.last ?? "").lineLimit(1).fixedSize() }
         }
         .font(VoltTypeSpec(.regular, 12.5, .subheadline).font)
