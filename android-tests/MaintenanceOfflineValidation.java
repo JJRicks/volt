@@ -316,7 +316,7 @@ public final class MaintenanceOfflineValidation extends ValidationInstrumentatio
                 launch();
                 openPage();
                 // An edit with no change: the field reads 310,7 / 310.7 mi or 500 km, and Save keeps exactly 500 km.
-                open(editOf(pads));
+                openEdit(pads);
                 String filled = ((EditText) sheetView("maintenance_distance")).getText().toString();
                 String expected = units.equals("mi") ? "310" + c[1] + "7" : "500";
                 require(expected.equals(filled), where + ": Pads' distance is filled as " + filled + ", not " + expected);
@@ -325,14 +325,14 @@ public final class MaintenanceOfflineValidation extends ValidationInstrumentatio
                 double kept = reminder(neverRead, "Pads (synthetic)").getDouble("km");
                 require(kept == 500, where + ": an edit with no change saved " + kept + " km, not 500");
                 // An edit with a change: 200.5 in the field's own style, saved in the rider's units.
-                open(editOf(pads));
+                openEdit(pads);
                 type("maintenance_distance", "200" + c[1] + "5");
                 save();
                 double changed = reminder(neverRead, "Pads (synthetic)").getDouble("km");
                 double want = units.equals("mi") ? 200.5 * 1.609344 : 200.5;
                 require(Math.abs(changed - want) < 1e-6, where + ": a change to 200" + c[1] + "5 saved " + changed + " km, not " + want);
                 // Back to 500 km for the next case.
-                open(editOf(pads));
+                openEdit(pads);
                 if (units.equals("km")) type("maintenance_distance", "500");
                 else type("maintenance_distance", "310" + c[1] + "686");
                 save();
@@ -367,11 +367,17 @@ public final class MaintenanceOfflineValidation extends ValidationInstrumentatio
         restoreLocales();
         require(settings().edit().putString("units", "km").commit(), "Units fixture failed");
     }
-    private View editOf(String id) {
-        View[] found = new View[1];
-        main(() -> { View row = page().findViewWithTag(id); require(row != null, "No row for " + id); found[0] = row.findViewWithTag("maintenance_edit"); });
-        require(found[0] != null, "No Edit on " + id);
-        return found[0];
+    /** A reminder's edit sheet, as a rider gets there: its row opens the detail sheet, whose Edit opens the edit sheet. */
+    private void openEdit(String id) {
+        View[] row = new View[1];
+        main(() -> row[0] = page().findViewWithTag(id));
+        require(row[0] != null, "No row for " + id);
+        open(row[0]);
+        View edit = sheetView("maintenance_edit");
+        main(edit::performClick); settle();
+        await(() -> { AlertDialog s = sheet(); return s != null && s.isShowing() && s.getWindow().getDecorView().findViewWithTag("maintenance_distance") != null; },
+                "Edit did not open the edit sheet for " + id);
+        settle();
     }
     /** Puts a reminder's distance back exactly (the fixture, not the app). */
     private void setKm(String id, double km) throws Exception {
