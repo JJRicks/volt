@@ -133,7 +133,7 @@ final class QuickAccessGrid extends ViewGroup {
             // but muted and said as the Controls row says it ("Unknown value · can't change safely"); its tap says so too.
             boolean refused = !unmapped && value != null && QuickAccessActions.sentinelRefused(decision, value);
             // The Controls row's words for it (MainActivity.controlNote, rowStateNote), lower-cased in English as there.
-            String refusedNote = !refused ? null : Fmt.legacy() ? decision.reasonText().toLowerCase(java.util.Locale.ROOT) : decision.reasonText();
+            String refusedNote = !refused ? null : Fmt.legacy() ? decision.reasonMessage().toString().toLowerCase(java.util.Locale.ROOT) : decision.reasonMessage().toString();
             // A change the scooter hasn't confirmed: the old value stays for a second (a quicker answer shows nothing new),
             // then "Updating" and a spinner on the tile's cue or the round action's circle (PendingControl). A charge
             // control's schedule writes go one after another, so its second counts from the first busy look.
