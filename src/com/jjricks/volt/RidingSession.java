@@ -25,6 +25,10 @@ final class RidingSession {
     private RidingValues.Band band;
     private boolean bandDropped, priorSet, closed;
     private LiveRangeEstimator.Prior prior;
+    /** The learned model's counts, for Range at this pace's still-learning sheet (RangeLearning); null before its answer. */
+    private RangeLearning.Progress learning;
+    /** This riding mode has had a power reading, and a battery reading, from the scooter. */
+    private boolean powerSeen, batterySeen;
     /** The recording's distance so far, or null without a recording that has one. */
     private Double recordingKm;
     /** Distance banked from earlier stretches of this session. */
@@ -285,6 +289,22 @@ final class RidingSession {
         request.accept(prior -> { if (!closed && !priorSet && profileId.equals(activeProfile.get())) setPrior(prior); });
     }
 
+    /**
+     * The learned result's counts for Range at this pace's "?" (RangeLearning), kept under requestPrior's rule: call it
+     * with the answer just before handing its prior to requestPrior's callback, so the two land together or not at all.
+     */
+    void noteLearned(LearnedRangeEstimate.Result result, Supplier<String> activeProfile) {
+        if (closed || priorSet || !profileId.equals(activeProfile.get())) return;
+        learning = RangeLearning.Progress.of(result);
+    }
+
+    /** The learned model's counts, or null before its answer (or with a synthetic prior). */
+    RangeLearning.Progress learning() { return learning; }
+    /** Whether this riding mode has had a power reading from the scooter. */
+    boolean powerSeen() { return powerSeen; }
+    /** Whether this riding mode has had a battery reading from the scooter. */
+    boolean batterySeen() { return batterySeen; }
+
     /** Riding mode left: a late prior is dropped. */
     void close() { closed = true; }
     boolean closed() { return closed; }
@@ -298,6 +318,8 @@ final class RidingSession {
      */
     void feed(List<Telemetry.Metric> metrics, long nowMs, boolean charging, String units, boolean tenths) {
         values.update(metrics);
+        if (values.reading(RidingValues.POWER_KEY, nowMs) != null) powerSeen = true;
+        if (values.reading(RidingValues.BATTERY_KEY, nowMs) != null) batterySeen = true;
         trackDistance(nowMs);
         trackSpeed(nowMs);
         long newest = -1;

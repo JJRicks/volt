@@ -1019,7 +1019,7 @@ public final class RideStore {
      */
     LearnedRangeEstimate.Result learnedRange(String profile, long now) throws IOException {
         List<LearnedRangeEstimate.Evidence> evidence = new ArrayList<>();
-        int unreadable = 0;
+        int unreadable = 0, older = 0;
         File[] files = directory.listFiles();
         if (files == null) throw new IOException("Cannot list rides");
         for (File source : files) if (isJournal(source)) {
@@ -1039,11 +1039,14 @@ public final class RideStore {
             if (!source.isFile() || source.length() != length || source.lastModified() != modified)
                 throw new JournalChangedException();
             if (parsed == null) { unreadable++; continue; }
-            if (!profile.equals(parsed.scooterId) || parsed.lastWall < now - LearnedRangeEstimate.WINDOW_DAYS * 86400000L) continue;
+            if (!profile.equals(parsed.scooterId)) continue;
+            // Past the 90-day window: not read into the estimate, only counted, so the still-learning sheet can say why
+            // these rides no longer count (RangeLearning; council round 1, F01).
+            if (parsed.lastWall < now - LearnedRangeEstimate.WINDOW_DAYS * 86400000L) { older++; continue; }
             if (!parsed.stopped) { unreadable++; continue; }
             evidence.add(inspector.finish(new Summary(parsed)));
         }
-        return LearnedRangeEstimate.calculate(profile, evidence, now, unreadable);
+        return LearnedRangeEstimate.calculate(profile, evidence, now, unreadable, older);
     }
 
     public synchronized boolean delete(String id) throws IOException {

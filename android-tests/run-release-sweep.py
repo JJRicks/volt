@@ -124,7 +124,7 @@ def runner(name, script, covers, *extra):
 # against the sources.
 PARTS = ('ChargeTimeSizeValidation', 'ChargeTimeSteadyValidation', 'ChargingWordingValidation', 'MaintenanceSpecsValidation',
          'ModelHomeValidation', 'ModelPhotosValidation', 'OwnerModelValidation', 'ReportShortcutsValidation',
-         'RidingBatteryGaugeValidation', 'RidingChipRowValidation', 'RidingFromZeroValidation', 'RidingRangeStartValidation',
+         'RidingBatteryGaugeValidation', 'RidingChipRowValidation', 'RidingFromZeroValidation', 'RidingRangeLearningValidation', 'RidingRangeStartValidation',
          'ScooterOffValidation', 'UnlockGuideValidation', 'WidgetsEditValidation', 'ControlsTouchupsValidation')
 
 
@@ -458,6 +458,12 @@ STEPS += [
     # rotation and a fold or unfold. The window and theme are the validation's own (it sets wm size and density).
     inst('riding-range-start', T + 'RidingRangeStartValidation', '-e', 'window', 'phone', '-e', 'theme', 'dark'),
     inst('riding-range-start-fold', T + 'RidingRangeStartValidation', '-e', 'window', 'fold', '-e', 'theme', 'light'),
+    # Range at this pace while Volt is still learning (owner, Dec 7 2026): the greyed dash and the "?" in Focus, Halo and
+    # Trace, its rings (until the first tap, never moving or with Reduce motion), and the shortfall sheets. Both windows, both themes.
+    inst('riding-range-learning', T + 'RidingRangeLearningValidation', '-e', 'window', 'phone', '-e', 'theme', 'dark'),
+    inst('riding-range-learning-light', T + 'RidingRangeLearningValidation', '-e', 'window', 'phone', '-e', 'theme', 'light'),
+    inst('riding-range-learning-fold', T + 'RidingRangeLearningValidation', '-e', 'window', 'fold', '-e', 'theme', 'dark'),
+    inst('riding-range-learning-fold-light', T + 'RidingRangeLearningValidation', '-e', 'window', 'fold', '-e', 'theme', 'light'),
     inst('regen-display', T + 'RegenDisplayValidation'),
     inst('riding-auto-close', T + 'RidingAutoCloseValidation', hidden_api=True),
     inst('riding-lost-connection', T + 'RidingLostConnectionValidation', hidden_api=True),
