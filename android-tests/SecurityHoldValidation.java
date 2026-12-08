@@ -63,6 +63,7 @@ public final class SecurityHoldValidation extends ValidationPart {
     private final ArrayList<String> checks = new ArrayList<>(), screenshots = new ArrayList<>();
     /** Toast words seen (accessibility events from the toast window). */
     private final List<String> toasts = new CopyOnWriteArrayList<>();
+    private volatile long lastToastMs;
 
     @Override public void onCreate(Bundle arguments) { args = arguments == null ? new Bundle() : arguments; start(); }
     @Override public void onStart() {
@@ -103,6 +104,7 @@ public final class SecurityHoldValidation extends ValidationPart {
             if (event.getEventType() != AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) return;
             if (!getTargetContext().getPackageName().contentEquals(String.valueOf(event.getPackageName()))) return;
             for (CharSequence t : event.getText()) if (t != null) toasts.add(t.toString());
+            lastToastMs = SystemClock.uptimeMillis();
         });
         activity = (MainActivity) startActivitySync(new Intent(getTargetContext(), MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         await(() -> activity.service() != null && root().getWidth() > 0, "App did not launch", 10000); service = activity.service();
@@ -129,6 +131,7 @@ public final class SecurityHoldValidation extends ValidationPart {
         checks.add(label + ": Security opened as the owner reads the PIN state once by itself; the switch is usable at once");
 
         // Stale, one tap: the change waits for Volt's own read; the switch stays tappable (finding 5).
+        drainToasts();
         stale();
         int toastsBefore = toasts.size();
         main(pinSwitch::performClick);
@@ -147,7 +150,8 @@ public final class SecurityHoldValidation extends ValidationPart {
         require(link.count(enableCmd) == 0, label + ": a PIN change was written after a second tap");
         checks.add(label + ": the held PIN switch stays tappable; a second tap cancels it, nothing sent");
 
-        // Held again on the read still on its way; it times out: the controller's words are shown (finding 4).
+        // Held again on the read still on its way; it times out: the controller's words are shown (finding 4). No wait
+        // for the toasts here: the read from the first tap is still on its way.
         main(pinSwitch::performClick);
         await(() -> "pin".equals(service.ble.heldChange()), "The third tap did not hold", 3000);
         require(link.count(0x7a) == 2, label + ": a read on its way was asked again");
@@ -182,6 +186,7 @@ public final class SecurityHoldValidation extends ValidationPart {
         // Off, already off elsewhere: "already off", never "already set" (finding 2).
         refresh();
         main(() -> require(pinSwitch.isEnabled() && pinSwitch.isChecked(), label + ": the PIN switch is not offered on"));
+        drainToasts();
         stale();
         toastsBefore = toasts.size();
         main(pinSwitch::performClick);
@@ -202,6 +207,14 @@ public final class SecurityHoldValidation extends ValidationPart {
         main(() -> set(service.ble, "pinStateMs", SystemClock.elapsedRealtime() - 20_000));
     }
     private void refresh() { main(() -> { activity.redraw(); ((MoreScreen) HubTestPages.part(activity, "MoreScreen")).refresh(); }); settle(); }
+    /**
+     * Android shows one app's toasts one at a time and drops them past a few queued, so a step whose toast is checked
+     * starts with the queue empty: no toast shown for 4.5 s (a long one shows 3.5 s, the next right after it).
+     */
+    private void drainToasts() {
+        long end = SystemClock.uptimeMillis() + 40000;
+        while (SystemClock.uptimeMillis() < end && SystemClock.uptimeMillis() - lastToastMs < 4500) SystemClock.sleep(200);
+    }
     private void awaitToast(String text, int from, String message) {
         // Android shows one app's toasts one at a time (long ones 3.5 s each), so a toast can wait behind several.
         long end = SystemClock.uptimeMillis() + 30000;
