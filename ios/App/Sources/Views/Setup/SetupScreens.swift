@@ -68,7 +68,9 @@ final class SetupSession: ObservableObject {
     /// Import an owner setup file: the picked file once it holds a key (its text in memory only), and whether the last
     /// pick wasn't an owner file (onboarding_import_not_owner_file).
     @Published var ownerFile: SetupOwnerFile?
-    @Published var ownerFileFailed = false
+    /// The last picked file's refusal (SetupOwnerFile.Refusal), shown in red until a file is taken.
+    @Published var ownerFileRefusal: SetupOwnerFile.Refusal?
+    var ownerFileFailed: Bool { ownerFileRefusal != nil }
     /// A saved scooter picked for a key update (SetupConnectView.keyUpdate): Try again offers the new key again.
     var keyUpdatePick: ScanSighting?
     /// The restored scooter (no key) this setup's made key went to (SetupConnectView.madeForKeyless): Back then Continue
@@ -112,7 +114,7 @@ final class SetupSession: ObservableObject {
     func reset() {
         path = .qr; identityText = ""; name = ""; unownedTicked = false; parkedTicked = false
         madeKey = nil; accountKey = nil; notice = nil; scooterID = nil; createdID = nil; error = nil; rerun = false; returnPath = []
-        ownerFile = nil; ownerFileFailed = false; keyUpdatePick = nil; madeKeylessID = nil; madeKeylessPriorRole = 0; keyUpdateRole = nil
+        ownerFile = nil; ownerFileRefusal = nil; keyUpdatePick = nil; madeKeylessID = nil; madeKeylessPriorRole = 0; keyUpdateRole = nil
         homeStylePick = nil
     }
 

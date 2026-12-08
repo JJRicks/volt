@@ -15,6 +15,10 @@ enum HomeReadingsText {
     static func slotSpoken(_ slot: String, _ reading: String) -> String { TextCatalog.string("dashboard_overview_reading_slot", slot, reading) }
     static var notReported: String { TextCatalog.string("common_not_reported") }
 
+    /// A slot's reading as HomeReadingsEditor.slot names it: the card's full name (DashboardScreen.cardLabel: "Total
+    /// odometer"), where the row's line keeps the short one.
+    static func slotName(_ key: String) -> String { VoltDashboard.cardLabel(key) }
+
     /// The row's line: the two names as the card first shows them, joined by the language's list separator.
     static func summary(_ keys: [String]) -> String {
         keys.map(HomeStylePage.name).joined(separator: TextCatalog.string("hub_list_separator"))
@@ -60,8 +64,8 @@ struct HomeReadingsSheet: View {
                         ForEach(0..<HomeReadings.count, id: \.self) { slot in
                             if slot > 0 { SettingsDivider() }
                             HomeReadingsSlotRow(icon: HomeReadingGlyph.key(keys[slot]), caption: HomeReadingsText.slot(slot),
-                                                name: HomeStylePage.name(keys[slot]),
-                                                spoken: HomeReadingsText.slotSpoken(HomeReadingsText.slot(slot), HomeStylePage.name(keys[slot])),
+                                                name: HomeReadingsText.slotName(keys[slot]),
+                                                spoken: HomeReadingsText.slotSpoken(HomeReadingsText.slot(slot), HomeReadingsText.slotName(keys[slot])),
                                                 identifier: "home-reading-slot-\(slot + 1)") { picking = slot }
                         }
                     }

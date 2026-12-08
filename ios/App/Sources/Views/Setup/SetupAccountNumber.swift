@@ -31,7 +31,7 @@ struct SetupAccountNumberView: View {
         let result = AccountNumberKey.key(number)
         let pick = sighting.flatMap { s in result.key.flatMap { AccountKeyPick.of(s, key: $0, model: model) } }
         VoltPage(title: SetupText.accountTitle, subtitle: SetupText.accountBody) {
-            if let s = sighting { SightingCard(sighting: s, saved: false, chevron: false) }
+            if let s = sighting { SightingCard(sighting: s, saved: .no, chevron: false) }
             Text(SetupText.accountHow)
                 .font(VoltType.body.font)
                 .foregroundStyle(VoltPalette.text)
