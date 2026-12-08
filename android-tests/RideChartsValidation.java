@@ -240,7 +240,8 @@ public final class RideChartsValidation extends ValidationInstrumentation {
             int[] drawn = liveDots();
             note(theme + " live " + minutes + " min: " + drawn[0] + " points, " + drawn[1] + " standing alone as dots, " + drawn[2]
                     + " runs, closest points " + drawn[3] + " ms apart, gap rule " + drawn[4] + " ms");
-            require(drawn[0] > 400, "the preview's points are drawn: " + drawn[0]);
+            // 2400 samples: the preview has just halved to about 300 points, 8 s apart.
+            require(drawn[0] >= 250, "the preview's points are drawn: " + drawn[0]);
             require(drawn[1] == 0, drawn[1] + " of " + drawn[0] + " points stand alone as dots");
             require(drawn[2] <= 2, "the line is whole (a service heartbeat may add one break at the end): " + drawn[2] + " runs");
             main(() -> { View c = (View) liveChart(); c.requestRectangleOnScreen(new Rect(0, -dp(220), c.getWidth(), c.getHeight()), true); });
