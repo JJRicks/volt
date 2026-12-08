@@ -258,3 +258,5 @@
 {"back":"Tried","key":"more_lab_status_tried_before_short","model":"gpt-6.2-sol","model_reported":"gpt-6.2-sol","provider":"openai","source_sha1":"a7ca66e329791d35468bd4fb1e6fda5fe2b928eb","target":"Experimentou"}
 {"back":"Show","key":"more_scooters_account_show","model":"gpt-6.2-sol","model_reported":"gpt-6.2-sol","provider":"openai","source_sha1":"155587b9630b340750348adf922b5518805e84b2","target":"Mostrar"}
 {"back":"Hide","key":"more_scooters_account_hide","model":"gpt-6.2-sol","model_reported":"gpt-6.2-sol","provider":"openai","source_sha1":"403079455c996b2e03c488ed53b3897f5d941537","target":"Ocultar"}
+{"back":"NAVEE account number","key":"more_scooters_account_number","model":"gpt-6.2-sol","model_reported":"gpt-6.2-sol","provider":"openai","source_sha1":"6e4c53758cb510c394fc5f676c0fc30948374f8e","target":"Número de conta NAVEE"}
+{"back":"Account number copied.","key":"more_scooters_account_copied","model":"gpt-6.2-sol","model_reported":"gpt-6.2-sol","provider":"openai","source_sha1":"7423870506ce769d548f7e21ba98fefb12663e03","target":"Número de conta copiado."}
