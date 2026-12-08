@@ -150,6 +150,8 @@ final class RidingScreen implements AppScreen {
     private final Runnable clockRun = this::tickClock;
     /** Pauses and resumes the tick with the activity; registered only while seconds show. */
     private final android.app.Application.ActivityLifecycleCallbacks clockLifecycle;
+    /** Stops the "?" rings when Volt leaves the screen and starts them again on return if still owed (round 1, F09). */
+    private final android.app.Application.ActivityLifecycleCallbacks cueLifecycle;
 
     RidingScreen(ScreenHost host, RidingSession session, Runnable leave) {
         this.host = host;
@@ -315,7 +317,29 @@ final class RidingScreen implements AppScreen {
         });
         clockLifecycle = clockSeconds && clockShown() ? clockLifecycle() : null;
         if (clockLifecycle != null) host.activity().getApplication().registerActivityLifecycleCallbacks(clockLifecycle);
+        // Always registered: a "?" can appear on any refresh (the learned answer lands after the screen is built).
+        cueLifecycle = cueLifecycle();
+        host.activity().getApplication().registerActivityLifecycleCallbacks(cueLifecycle);
         refresh();
+    }
+
+    /**
+     * The "?" rings follow Volt on and off the screen (RangeLearning.rings reads host.resumed()): a pause or stop stops the
+     * animator at once (the host's resumed flag is already down by then); a resume looks again once onResume has finished
+     * and the flag is up, so rings still owed start again without waiting for the next refresh.
+     */
+    private android.app.Application.ActivityLifecycleCallbacks cueLifecycle() {
+        android.app.Activity activity = host.activity();
+        Runnable look = () -> { if (!closed) showCues(controlsShown(SystemClock.elapsedRealtime())); };
+        return new android.app.Application.ActivityLifecycleCallbacks() {
+            @Override public void onActivityResumed(android.app.Activity a) { if (a == activity) clockHandler.post(look); }
+            @Override public void onActivityPaused(android.app.Activity a) { if (a == activity) { clockHandler.removeCallbacks(look); look.run(); } }
+            @Override public void onActivityStopped(android.app.Activity a) { if (a == activity) { clockHandler.removeCallbacks(look); look.run(); } }
+            @Override public void onActivityCreated(android.app.Activity a, android.os.Bundle saved) { }
+            @Override public void onActivityStarted(android.app.Activity a) { }
+            @Override public void onActivitySaveInstanceState(android.app.Activity a, android.os.Bundle out) { }
+            @Override public void onActivityDestroyed(android.app.Activity a) { }
+        };
     }
 
     /** Whether the frame as built shows a Clock reading: a cell, or a chip (chips are built only while they're on). */
@@ -854,6 +878,7 @@ final class RidingScreen implements AppScreen {
         clockTick.close();
         clockHandler.removeCallbacks(hideCheck);
         if (clockLifecycle != null) host.activity().getApplication().unregisterActivityLifecycleCallbacks(clockLifecycle);
+        host.activity().getApplication().unregisterActivityLifecycleCallbacks(cueLifecycle);
         display.detach();
         night.detach();
         alertBanner.close();
@@ -2072,13 +2097,15 @@ final class RidingScreen implements AppScreen {
     }
 
     /**
-     * The "?"s' rings: they pulse until the rider first opens the sheet, only while stopped (the tune disc's gate), and
-     * never with animations off (Reduce motion, Remove animations). One animator drives every ringing cue.
+     * The "?"s' rings: they pulse until the rider first opens the sheet, only while stopped (the tune disc's gate), never
+     * with animations off (Reduce motion, Remove animations), and only while Volt is on screen. One animator drives every
+     * ringing cue.
      */
     private void showCues(boolean stopped) {
         boolean seen = preferences.getBoolean(RangeLearning.SEEN_KEY, false), motion = Ui.endlessMotionEnabled(), any = false;
+        boolean onScreen = host.resumed();
         for (LearningCue cue : cues) {
-            boolean ringing = RangeLearning.rings(cue.cell.learning, seen, stopped, motion);
+            boolean ringing = RangeLearning.rings(cue.cell.learning, seen, stopped, motion, onScreen);
             if (ringing != cue.ringing) { cue.ringing = ringing; cue.invalidateSelf(); }
             any |= ringing;
         }
@@ -2103,14 +2130,17 @@ final class RidingScreen implements AppScreen {
     }
 
     /**
-     * A tap on Range at this pace while it carries its "?": only while stopped (the tune disc's gate, RangeLearning.opens),
-     * it opens the sheet that says what's missing. The first time stops the rings for good.
+     * A tap on Range at this pace while it carries its "?": only while stopped (the tune disc's gate) and below the
+     * sheet's close speed, read live (RangeLearning.opens), it opens the sheet that says what's missing. The first time
+     * stops the rings for good.
      */
     private void learningTap(RangeLearning.Why why, String title) {
         if (closed || host.activity() == null || learningSheet != null || sheet != null) return;
         long now = SystemClock.elapsedRealtime();
         boolean stopped = controlsShown(now);
-        if (!RangeLearning.opens(why, stopped)) return;
+        BleController ble = service == null ? null : service.ble;
+        Double kmh = ble == null || !ble.connected() ? null : ble.telemetry.liveSpeedKmh(now);
+        if (!RangeLearning.opens(why, stopped, kmh)) return;
         if (!preferences.getBoolean(RangeLearning.SEEN_KEY, false)) preferences.edit().putBoolean(RangeLearning.SEEN_KEY, true).apply();
         showCues(stopped);
         LinearLayout body = host.sheetContent(title != null ? title : T.ridingLabelRangeAtPace(), null, this::dismissLearning);

@@ -31,9 +31,9 @@ import java.util.function.BooleanSupplier;
  * Range at this pace while Volt is still learning (owner, Dec 7 2026): the name stays over a greyed dash (never the
  * scooter's own range), with a blue "?" at its upper right whose rings pulse until the first tap. Against the sample
  * scooter, with the learned answer swapped for a still-learning one (the sample's synthetic prior would hide it):
- * Focus, Halo and Trace with the rings; the first tap opens the sheet ("Record 2 more rides, using about 11% more
- * battery.") and stops the rings for good; a later tap opens it again; the distance, 90-day and no-power sheets; riding
- * (no rings, a tap does nothing); Reduce motion (no rings while stopped); and the ready model (no "?").
+ * Focus, Halo and Trace with the rings; the first tap opens the sheet ("Record 2 more rides, using about 13% more
+ * battery.": 11 points still to count, plus each ride's first point the gauge never counts) and stops the rings for good; a later tap opens it again; the distance, 90-day and no-power sheets; riding
+ * (no rings, a tap does nothing); Volt off screen (the rings' animator stops, and starts again on return); Reduce motion (no rings while stopped); and the ready model (no "?").
  *
  * <p>Arguments: {@code -e window phone|fold} (1080x2400 or the unfolded 2074x2153, both at 420 dpi; default phone)
  * and {@code -e theme dark|light} (default dark). Screenshots go to the app's files, riding-range-learning/.
@@ -127,7 +127,7 @@ public final class RidingRangeLearningValidation extends ValidationPart {
         require(!prefs("app_settings").getBoolean("riding_range_learning_seen", false), "Not seen before the first tap");
         tap();
         String said = sheetText();
-        require(said.contains("Record 2 more rides, using about 11% more battery."), "The sheet counts the shortfall: " + said);
+        require(said.contains("Record 2 more rides, using about 13% more battery."), "The sheet counts the shortfall: " + said);
         require(said.contains("Volt learns this scooter's range at your pace"), "The sheet says why: " + said);
         require(!said.contains(" km ") && !said.contains(" mi "), "Distance isn't named when rides and battery are the gap: " + said);
         require(prefs("app_settings").getBoolean("riding_range_learning_seen", false), "The first tap is remembered");
@@ -153,7 +153,7 @@ public final class RidingRangeLearningValidation extends ValidationPart {
         SystemClock.sleep(1200);
         tap();
         said = sheetText();
-        require(said.contains("Record 3 more rides, using about 20% more battery.") && said.contains("Only rides from the last 90 days count."), "Aged out: " + said);
+        require(said.contains("Record 3 more rides, using about 23% more battery.") && said.contains("Only rides from the last 90 days count."), "Aged out: " + said);
         shot("7-sheet-90-days");
         closeSheet();
 
@@ -184,6 +184,20 @@ public final class RidingRangeLearningValidation extends ValidationPart {
         long until = SystemClock.uptimeMillis() + 20_000;
         while (!ringing() && SystemClock.uptimeMillis() < until) SystemClock.sleep(500);
         require(ringing(), "Stopped again: the rings come back");
+
+        // Round 1, F09: another app in front (Volt paused and stopped): the rings' animator stops at once; back in Volt,
+        // still never tapped, it starts again.
+        require(learningPulse() != null, "Fixture: the rings' animator runs before leaving");
+        shell("am start -W -a android.settings.SETTINGS");
+        await(() -> !activity.resumed(), "Volt did not leave the screen");
+        SystemClock.sleep(1500);
+        require(!ringing() && learningPulse() == null, "Off screen: no rings, the animator stopped");
+        shell("input keyevent KEYCODE_BACK");
+        await(() -> activity.resumed() && activity.getWindow().getDecorView().hasWindowFocus(), "Volt did not come back");
+        until = SystemClock.uptimeMillis() + 10_000;
+        while (!(ringing() && learningPulse() != null) && SystemClock.uptimeMillis() < until) SystemClock.sleep(300);
+        require(ringing() && learningPulse() != null, "Back on screen, never tapped: the rings again");
+        require(range().equals(NAME + ", no reading"), "Back on screen: still riding mode's dash: " + range());
 
         // Reduce motion: no rings while stopped.
         scaleChanged = true;
@@ -235,6 +249,11 @@ public final class RidingRangeLearningValidation extends ValidationPart {
     }
 
     private Object screen() { return field(activity, "screen"); }
+    private Object learningPulse() {
+        AtomicReference<Object> pulse = new AtomicReference<>();
+        main(() -> pulse.set(field(screen(), "learningPulse")));
+        return pulse.get();
+    }
     private Object cue() {
         AtomicReference<Object> found = new AtomicReference<>();
         main(() -> { List<?> cues = (List<?>) field(screen(), "cues"); found.set(cues.isEmpty() ? null : cues.get(0)); });

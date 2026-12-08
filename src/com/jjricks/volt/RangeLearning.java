@@ -9,6 +9,9 @@ package com.jjricks.volt;
 final class RangeLearning {
     private RangeLearning() {}
 
+    /** Battery points each recorded ride uses that the gauge never counts: its first, partial point. */
+    static final int UNCOUNTED_PER_RIDE = 1;
+
     /** app_settings: the rider has tapped the "?" once, so its rings stop for good. */
     static final String SEEN_KEY = "riding_range_learning_seen";
 
@@ -70,11 +73,17 @@ final class RangeLearning {
     /**
      * The shortfall against the energy model's thresholds: rides first, then battery used; distance only when it's the
      * one thing left (the usual gap is rides and battery). No countdown without a readable result.
+     *
+     * The battery figure is what the rider must use, not what the model still has to count (council round 1, F04): the
+     * gauge counts only whole points it saw begin and end (LearnedRangeEstimate.Inspector.gauge), so each ride's first,
+     * partial point never counts and a 10% ride counts 9. Each ride still needed, and at least one whenever battery is
+     * short, adds that one point back.
      */
     static Gap gap(Progress p) {
         if (p == null || !p.readable) return new Gap(Line.NONE, 0, 0, 0, false);
         int rides = Math.max(0, LearnedRangeEstimate.MIN_RIDES - p.rides);
-        int points = (int) Math.max(0, Math.ceil(LearnedRangeEstimate.MIN_BATTERY_POINTS - p.batteryPoints - 1e-9));
+        int counted = (int) Math.max(0, Math.ceil(LearnedRangeEstimate.MIN_BATTERY_POINTS - p.batteryPoints - 1e-9));
+        int points = counted > 0 ? counted + Math.max(rides, 1) * UNCOUNTED_PER_RIDE : 0;
         double km = Math.max(0, LearnedRangeEstimate.MIN_DISTANCE_KM - p.km);
         Line line = rides > 0 && points > 0 ? Line.RIDES_AND_BATTERY : rides > 0 ? Line.RIDES : points > 0 ? Line.BATTERY
                 : km > 1e-9 ? Line.DISTANCE : Line.NONE;
@@ -86,11 +95,21 @@ final class RangeLearning {
         return Math.ceil(RidingFocus.distance(km, units) * 10 - 1e-9) / 10;
     }
 
-    /** The rings pulse until the first tap, only while stopped, and never with animations off. */
-    static boolean rings(Why why, boolean seen, boolean stopped, boolean motion) {
-        return why != Why.NONE && !seen && stopped && motion;
+    /**
+     * The rings pulse until the first tap, only while stopped, never with animations off, and only while Volt is on
+     * screen: paused or stopped, the animator stops, and it starts again on return if it's still owed (round 1, F09).
+     */
+    static boolean rings(Why why, boolean seen, boolean stopped, boolean motion, boolean onScreen) {
+        return why != Why.NONE && !seen && stopped && motion && onScreen;
     }
 
-    /** A tap opens the sheet only while stopped: the layout picker's gate (RidingFrames.StoppedGate). */
-    static boolean opens(Why why, boolean stopped) { return why != Why.NONE && stopped; }
+    /**
+     * A tap opens the sheet only while stopped (the layout picker's gate, RidingFrames.StoppedGate) and below the sheet's
+     * close speed (RidingFrames.MENU_CLOSE_KMH), so a tap just after setting off doesn't flash it open (round 1, F10).
+     *
+     * @param kmh the live speed, or null when disconnected or no speed has come
+     */
+    static boolean opens(Why why, boolean stopped, Double kmh) {
+        return why != Why.NONE && stopped && (kmh == null || kmh < RidingFrames.MENU_CLOSE_KMH);
+    }
 }

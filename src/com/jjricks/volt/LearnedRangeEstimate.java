@@ -114,13 +114,20 @@ public final class LearnedRangeEstimate {
         return calculate(profile, evidence, now, 0);
     }
     static Result calculate(String profile, List<Evidence> evidence, long now, int unreadable) {
+        return calculate(profile, evidence, now, unreadable, 0);
+    }
+    /**
+     * @param olderSkipped this scooter's rides past the 90-day window that the caller didn't read (RideStore.learnedRange
+     *                     skips them unread): added to olderRides only, never to what the estimate uses
+     */
+    static Result calculate(String profile, List<Evidence> evidence, long now, int unreadable, int olderSkipped) {
         Map<String,Evidence> unique = new LinkedHashMap<>();
         if (evidence != null) for (Evidence e : evidence) {
             if (e == null || e.summary == null || !Objects.equals(profile, e.summary.scooterId)) continue;
             Evidence old = unique.get(e.summary.id);
             if (old == null || e.summary.sampleCount > old.summary.sampleCount) unique.put(e.summary.id, e);
         }
-        int count = 0, rejected = 0, energyCount = 0, older = 0; double km = 0, points = 0, energyKm = 0, energyWh = 0;
+        int count = 0, rejected = 0, energyCount = 0, older = Math.max(0, olderSkipped); double km = 0, points = 0, energyKm = 0, energyWh = 0;
         Double lowTemp = null, highTemp = null, lowSoc = null, highSoc = null;
         double[] bandWh = new double[BANDS]; int[] bandPoints = new int[BANDS];
         List<Evidence> riding = new ArrayList<>();

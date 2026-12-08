@@ -18,6 +18,9 @@ public final class RangeLearningTest {
         try {
             why();
             shortfalls();
+            promise();
+            decisions();
+            stored();
             rings();
             spot();
             session();
@@ -25,7 +28,8 @@ public final class RangeLearningTest {
         } finally {
             for (File dir : directories) remove(dir);
         }
-        System.out.println("RangeLearningTest: " + checks + " checks passed (why, each shortfall, rings and tap gate, no scooter stand-in, session, backup)");
+        System.out.println("RangeLearningTest: " + checks + " checks passed (why, each shortfall, the battery promise kept, the decision table, "
+                + "aged rides from the store, rings and tap gate, no scooter stand-in, session, backup)");
     }
 
     /** The "?" shows only on Range at this pace without the live energy model; no power readings get their own reason. */
@@ -46,15 +50,16 @@ public final class RangeLearningTest {
 
     /** Each threshold short, from journals the real estimator reads: rides, battery, distance, age, and none readable. */
     private static void shortfalls() throws Exception {
-        // One ride, 10 points (9 counted), 1.25 km: rides and battery are short; distance never named alongside them.
+        // One ride, 10 points (9 counted), 1.25 km: rides and battery are short; distance never named alongside them. 11
+        // points still to count, and each of the 2 rides still needed loses its first, partial point: 13% to use.
         RangeLearning.Gap one = gap("A", Collections.singletonList(energy("A", 10, 60, 1.25, 600, NOW)));
-        check(one.line == RangeLearning.Line.RIDES_AND_BATTERY && one.rides == 2 && one.batteryPoints == 11 && one.km == 0 && !one.olderRides,
-                "one ride: 2 more rides, 11% more battery: " + describe(one));
-        // Three rides of 5 points (4 counted each), 4.5 km: battery alone.
+        check(one.line == RangeLearning.Line.RIDES_AND_BATTERY && one.rides == 2 && one.batteryPoints == 13 && one.km == 0 && !one.olderRides,
+                "one ride: 2 more rides, 13% more battery (11 to count + 1 uncounted per ride): " + describe(one));
+        // Three rides of 5 points (4 counted each), 4.5 km: battery alone, 8 to count, and one more ride loses one: 9%.
         List<LearnedRangeEstimate.Evidence> small = new ArrayList<>();
         for (int i = 0; i < 3; i++) small.add(energy("B", 5, 60, 1.5, 600, NOW - i * DAY));
         RangeLearning.Gap battery = gap("B", small);
-        check(battery.line == RangeLearning.Line.BATTERY && battery.rides == 0 && battery.batteryPoints == 8, "three short rides: battery only: " + describe(battery));
+        check(battery.line == RangeLearning.Line.BATTERY && battery.rides == 0 && battery.batteryPoints == 9, "three short rides: battery only, 9%: " + describe(battery));
         // Two long rides (38 points counted), 5 km: rides alone.
         List<LearnedRangeEstimate.Evidence> two = Arrays.asList(energy("C", 20, 60, 2.5, 600, NOW), energy("C", 20, 30, 2.5, 600, NOW - DAY));
         RangeLearning.Gap rides = gap("C", two);
@@ -97,18 +102,99 @@ public final class RangeLearningTest {
                 "no power readings: the ? says why, with no countdown");
     }
 
+    /**
+     * The owner-visible case (council round 1, F04): one 10% ride, and the sheet's promise. Rides that use what it says
+     * finish learning; the review's 6% + 5% fall short of the promise (11% < 13%), so asking again is honest, and the
+     * new ask is again enough.
+     */
+    private static void promise() throws Exception {
+        LearnedRangeEstimate.Evidence first = energy("P", 10, 60, 1.25, 600, NOW - 2 * DAY);
+        RangeLearning.Gap after1 = gap("P", Collections.singletonList(first));
+        check(after1.line == RangeLearning.Line.RIDES_AND_BATTERY && after1.rides == 2 && after1.batteryPoints == 13, "one 10% ride: 2 rides, 13%: " + describe(after1));
+        // Doing what it says: 13% over the 2 rides (7% + 6%), 1 km each: ready, so the "?" goes.
+        LearnedRangeEstimate.Result kept = LearnedRangeEstimate.calculate("P",
+                Arrays.asList(first, energy("P", 7, 50, 1, 600, NOW - DAY), energy("P", 6, 40, 1, 600, NOW)), NOW);
+        check(kept.model == LearnedRangeEstimate.Model.ENERGY && kept.gaugePoints == 20 && LiveRangeEstimator.Prior.of(kept).energy(),
+                "7% + 6% (the 13% promised): the energy model is ready: " + kept.gaugePoints);
+        check(RangeLearning.gap(RangeLearning.Progress.of(kept)).line == RangeLearning.Line.NONE, "the promise kept: nothing short");
+        // The review's rides, 6% + 5% (11%, less than the 13% promised): 18 counted, not ready yet.
+        LearnedRangeEstimate.Evidence six = energy("P", 6, 50, 1, 600, NOW - DAY);
+        LearnedRangeEstimate.Evidence five = energy("P", 5, 40, 1, 600, NOW);
+        LearnedRangeEstimate.Result fell = LearnedRangeEstimate.calculate("P", Arrays.asList(first, six, five), NOW);
+        check(fell.gaugePoints == 18 && !LiveRangeEstimator.Prior.of(fell).energy(), "6% + 5%: 18 counted, still learning: " + fell.gaugePoints);
+        check(6 + 5 < after1.batteryPoints, "6% + 5% used less than the sheet asked for");
+        RangeLearning.Gap after3 = RangeLearning.gap(RangeLearning.Progress.of(fell));
+        check(after3.line == RangeLearning.Line.BATTERY && after3.rides == 0 && after3.batteryPoints == 3, "then: battery alone, 3% (2 to count + 1): " + describe(after3));
+        // And that ask is enough as well: one 3% ride counts 2, so 20.
+        LearnedRangeEstimate.Result last = LearnedRangeEstimate.calculate("P", Arrays.asList(first, six, five, energy("P", 3, 30, .5, 600, NOW - 3600000L)), NOW);
+        check(last.gaugePoints == 20 && LiveRangeEstimator.Prior.of(last).energy(), "the 3% asked for: ready: " + last.gaugePoints);
+    }
+
+    /** The PR's decision table, row by row: which line shows, with which figures. */
+    private static void decisions() {
+        // rides counted, points counted, km → line, rides, battery %, km
+        row(1, 9, 1.25, RangeLearning.Line.RIDES_AND_BATTERY, 2, 13, 0);     // rides and battery short: 11 + 2
+        row(0, 0, 0, RangeLearning.Line.RIDES_AND_BATTERY, 3, 23, 0);        // a new scooter: 20 + 3
+        row(2, 19, 4, RangeLearning.Line.RIDES_AND_BATTERY, 1, 2, 0);        // one point and one ride short: 1 + 1
+        row(2, 25, 5, RangeLearning.Line.RIDES, 1, 0, 0);                    // rides alone: battery already counted
+        row(3, 12, 4.5, RangeLearning.Line.BATTERY, 0, 9, 0);                // battery alone: 8 + at least 1 ride
+        row(4, 19, 6, RangeLearning.Line.BATTERY, 0, 2, 0);                  // one point short: 1 + 1
+        row(3, 30, 2.4, RangeLearning.Line.DISTANCE, 0, 0, .6);              // distance the one gap left
+        row(3, 20, 3, RangeLearning.Line.NONE, 0, 0, 0);                     // nothing short
+    }
+
+    private static void row(int rides, int points, double km, RangeLearning.Line line, int moreRides, int battery, double moreKm) {
+        RangeLearning.Gap g = RangeLearning.gap(new RangeLearning.Progress(true, rides, points, km, 0));
+        check(g.line == line && g.rides == moreRides && g.batteryPoints == battery && Math.abs(g.km - moreKm) < 1e-9,
+                rides + " rides, " + points + " points, " + km + " km: " + describe(g));
+    }
+
+    /**
+     * Round 1, F01: RideStore.learnedRange skips journals past the 90 days unread, so the estimate's own count was always
+     * 0 and the 90-day line never showed. The store now counts this scooter's skipped journals (never another scooter's),
+     * and the estimate still uses only the recent ride.
+     */
+    private static void stored() throws Exception {
+        File dir = Files.createTempDirectory("volt-range-learning-store-").toFile(); directories.add(dir);
+        RideStore store = new RideStore(dir);
+        for (int i = 0; i < 3; i++) record(store, "S", 20, 60, 2.5, 600, NOW - (91 + i) * DAY);
+        record(store, "other", 20, 60, 2.5, 600, NOW - 95 * DAY);
+        record(store, "S", 10, 60, 1.25, 600, NOW);
+        LearnedRangeEstimate.Result r = store.learnedRange("S", NOW);
+        check(r.olderRides == 3, "this scooter's 3 aged-out journals are counted, not the other scooter's: " + r.olderRides);
+        check(r.energyRides == 1 && r.gaugePoints == 9 && r.status != LearnedRangeEstimate.Status.READY, "the estimate uses the recent ride only");
+        RangeLearning.Gap g = RangeLearning.gap(RangeLearning.Progress.of(r));
+        check(g.olderRides && g.line == RangeLearning.Line.RIDES_AND_BATTERY && g.rides == 2 && g.batteryPoints == 13, "the 90-day line shows with the countdown: " + describe(g));
+        File fresh = Files.createTempDirectory("volt-range-learning-store-").toFile(); directories.add(fresh);
+        RideStore recent = new RideStore(fresh);
+        record(recent, "S", 10, 60, 1.25, 600, NOW);
+        check(recent.learnedRange("S", NOW).olderRides == 0, "no aged rides: no 90-day line");
+    }
+
     /** Rings until the first tap, only while stopped and with animations on; the tap opens only while stopped. */
     private static void rings() {
         RangeLearning.Why learning = RangeLearning.Why.LEARNING;
-        check(RangeLearning.rings(learning, false, true, true), "first time, stopped, motion on: rings");
-        check(!RangeLearning.rings(learning, true, true, true), "after the first tap: still");
-        check(!RangeLearning.rings(learning, false, false, true), "moving: no rings");
-        check(!RangeLearning.rings(learning, false, true, false), "Reduce motion: no rings");
-        check(RangeLearning.rings(RangeLearning.Why.NO_POWER, false, true, true), "the no-power ? rings too until opened");
-        check(!RangeLearning.rings(RangeLearning.Why.NONE, false, true, true), "no ?: no rings");
-        check(RangeLearning.opens(learning, true) && !RangeLearning.opens(learning, false), "the tap opens the sheet only while stopped");
-        check(RangeLearning.opens(learning, true), "later taps open it as well");
-        check(!RangeLearning.opens(RangeLearning.Why.NONE, true), "no ?: a tap does nothing");
+        check(RangeLearning.rings(learning, false, true, true, true), "first time, stopped, motion on, on screen: rings");
+        check(!RangeLearning.rings(learning, true, true, true, true), "after the first tap: still");
+        check(!RangeLearning.rings(learning, false, false, true, true), "moving: no rings");
+        check(!RangeLearning.rings(learning, false, true, false, true), "Reduce motion: no rings");
+        check(RangeLearning.rings(RangeLearning.Why.NO_POWER, false, true, true, true), "the no-power ? rings too until opened");
+        check(!RangeLearning.rings(RangeLearning.Why.NONE, false, true, true, true), "no ?: no rings");
+        // Round 1, F09: Volt paused or stopped (another app in front, a recording keeping it alive): the animator stops,
+        // and the same rule starts it again on return while the rings are still owed.
+        check(!RangeLearning.rings(learning, false, true, true, false), "off screen: no rings, the animator stops");
+        check(RangeLearning.rings(learning, false, true, true, true), "back on screen, not yet tapped: rings again");
+        check(!RangeLearning.rings(learning, true, true, true, true), "back on screen after the first tap: still");
+        check(RangeLearning.opens(learning, true, null) && !RangeLearning.opens(learning, false, null), "the tap opens the sheet only while stopped");
+        check(RangeLearning.opens(learning, true, 0.0), "later taps open it as well");
+        check(!RangeLearning.opens(RangeLearning.Why.NONE, true, 0.0), "no ?: a tap does nothing");
+        // Round 1, F10: the stopped controls' 2 s hold can still read stopped just after setting off; the live speed at
+        // the sheet's close speed or above must not open it (the next refresh would close it at once).
+        double close = RidingFrames.MENU_CLOSE_KMH;
+        check(!RangeLearning.opens(learning, true, close), "at the close speed, inside the 2 s hold: no sheet");
+        check(!RangeLearning.opens(learning, true, close + 10), "well past it, inside the 2 s hold: no sheet");
+        check(RangeLearning.opens(learning, true, close - .01), "just under the close speed while the controls show: opens");
+        check(RangeLearning.opens(learning, true, null), "disconnected (no live speed) while stopped: opens, as the tune menu's rule");
     }
 
     /** Range at this pace keeps its name over a dash, never the scooter's figure; the scooter's own choice is unchanged. */
@@ -181,7 +267,14 @@ public final class RangeLearningTest {
     /** A ride with power (LearnedRangeEstimateTest's energy fixture): from soc0 + drop down to soc0 over 600 s. */
     private static LearnedRangeEstimate.Evidence energy(String profile, double drop, double soc0, double km, double watts, long end) throws Exception {
         File dir = Files.createTempDirectory("volt-range-learning-").toFile(); directories.add(dir);
-        RideStore store = new RideStore(dir); int seconds = 600; long start = end - seconds * 1000L;
+        RideStore store = new RideStore(dir);
+        String id = record(store, profile, drop, soc0, km, watts, end);
+        return LearnedRangeEstimate.inspect(store.get(id), store.fullTrend(id));
+    }
+
+    /** Records the energy fixture's ride into a store (several rides can share one), and returns its id. */
+    private static String record(RideStore store, String profile, double drop, double soc0, double km, double watts, long end) throws Exception {
+        int seconds = 600; long start = end - seconds * 1000L;
         store.setCurrentDirection(RideStore.CurrentDirection.POSITIVE_IS_DRAW);
         String id = store.start(profile, "Synthetic", start, 0);
         for (int sec = 0; sec <= seconds; sec++) {
@@ -196,7 +289,7 @@ public final class RangeLearningTest {
             store.sample(start + mono, mono, values);
         }
         store.stop(end, seconds * 1000L);
-        return LearnedRangeEstimate.inspect(store.get(id), store.fullTrend(id));
+        return id;
     }
 
     /** A ride with no power readings (LearnedRangeEstimateTest's plain fixture): 80% down by drop over 1000 s. */
