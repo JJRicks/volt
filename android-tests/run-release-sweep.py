@@ -125,7 +125,8 @@ def runner(name, script, covers, *extra):
 PARTS = ('ChargeTimeSizeValidation', 'ChargeTimeSteadyValidation', 'ChargingWordingValidation', 'MaintenanceSpecsValidation',
          'ModelHomeValidation', 'ModelPhotosValidation', 'OwnerModelValidation', 'ReportShortcutsValidation',
          'RidingBatteryGaugeValidation', 'RidingChipRowValidation', 'RidingFromZeroValidation', 'RidingRangeLearningValidation', 'RidingRangeStartValidation',
-         'ScooterOffValidation', 'UnlockGuideValidation', 'WidgetsEditValidation', 'ControlsTouchupsValidation')
+         'ScooterOffValidation', 'UnlockGuideValidation', 'WidgetsEditValidation', 'ControlsTouchupsValidation',
+         'BackupSaveCheckValidation')
 
 
 def inst(name, cls, *extra, grant=ALL, size=None, hidden_api=False, pseudo=False, report_only=False):
@@ -153,7 +154,8 @@ def shipped_languages():
 T = PKG + '.tests.'
 STEPS = [
     runner('backups', 'run-backups.py', ['AppDataBackupValidation', 'AppDataMaintenanceValidation', 'BackupInventoryValidation',
-                                         'BackupUiValidation', 'DashboardTransferValidation', 'FullBackupJourneyValidation']),
+                                         'BackupUiValidation', 'DashboardTransferValidation', 'FullBackupJourneyValidation',
+                                         'BackupSaveCheckValidation', 'PartsValidation']),
     runner('backup-scenario', 'run-backup-scenario.py', ['BackupScenarioValidation']),
     runner('backup-render', 'run-backup-scenario.py', [], '--render'),
     runner('backup-render-damaged', 'run-backup-scenario.py', [], '--render', '--render-mode', 'render-damaged'),
