@@ -2008,8 +2008,10 @@ final class RidingScreen implements AppScreen {
             frame.getOverlay().add(this);
             frame.getViewTreeObserver().addOnGlobalLayoutListener(this);
         }
+        /** The rings reach this many radii: a little short of the odometer cue's, so they stay off most of the name. */
+        static final float RING_REACH = 2.4f;
         /** The room the name leaves at its end: the circle and a gap either side. */
-        int room() { return Math.round(2 * radius + ui.dp(10)); }
+        int room() { return Math.round(2 * radius + ui.dp(12)); }
         void dispose() {
             frame.getViewTreeObserver().removeOnGlobalLayoutListener(this);
             frame.getOverlay().remove(this);
@@ -2024,16 +2026,16 @@ final class RidingScreen implements AppScreen {
             if (inside) try { frame.offsetDescendantRectToMyCoords(label, at); } catch (IllegalArgumentException gone) { inside = false; }
             if (!inside) { placed = false; setBounds(0, 0, 0, 0); return; }
             boolean rtl = label.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
-            float gap = ui.dp(4);
+            float gap = ui.dp(6);
             float left = label.getTotalPaddingLeft() + layout.getLineLeft(0), right = label.getTotalPaddingLeft() + layout.getLineRight(0);
             // The top of the name's first letter (an icon alone: most of the way up its line).
             CharSequence name = label.getText();
             float top = label.getPaint().ascent() * .72f;
             if (name.length() > 0) { label.getPaint().getTextBounds(name.toString(), 0, 1, letters); top = letters.top; }
             cx = at.left + (rtl ? left - gap - radius : right + gap + radius);
-            cy = at.top + label.getTotalPaddingTop() + layout.getLineBaseline(0) + top + radius * .55f;
+            cy = at.top + label.getTotalPaddingTop() + layout.getLineBaseline(0) + top + radius * .15f;
             float room = Math.min(Math.min(cx, frame.getWidth() - cx), Math.min(cy, frame.getHeight() - cy)) - ring.getStrokeWidth();
-            reach = Math.max(radius, Math.min(radius * OdometerAttention.RING_REACH, room));
+            reach = Math.max(radius, Math.min(radius * RING_REACH, room));
             int r = (int) Math.ceil(reach + ring.getStrokeWidth() + 1);
             placed = true;
             setBounds((int) Math.floor(cx) - r, (int) Math.floor(cy) - r, (int) Math.ceil(cx) + r, (int) Math.ceil(cy) + r);
