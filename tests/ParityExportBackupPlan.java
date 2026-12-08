@@ -197,6 +197,9 @@ final class ParityExportBackupPlan {
             String name = child.getName().matches("stage-[a-f0-9-]{36}") ? STAGE : child.getName();
             String path = prefix + name;
             if (!whole && path.startsWith("no_backup/")) continue;
+            // Android's copies of journals a merge plan re-associated (BackupArchive.keepOriginal, beside a stage's data/)
+            // stay out of the cases: they are never installed, and the iPhone stages the file again instead (2.0.8, A3).
+            if (name.equals("originals") && child.isDirectory() && (prefix.isEmpty() || prefix.endsWith(STAGE + "/") || prefix.endsWith("transaction/incoming/"))) continue;
             if (child.isDirectory()) { walk(child, path + "/", into, blobs, whole); if (child.list().length == 0) into.put(path + "/", ""); }
             else {
                 byte[] bytes = Files.readAllBytes(child.toPath());
