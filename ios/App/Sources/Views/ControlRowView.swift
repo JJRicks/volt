@@ -123,12 +123,20 @@ struct ControlRowView: View {
             HStack(spacing: VoltMetrics.rowIconGap) {
                 // Battery & charging's rows have no icon tile (SettingLine.bare).
                 if !bare { VoltIconSquare(symbol: ControlIcons.symbol(row.key)) }
-                // An Experimental row's name is offered the whole line first, so its tag can sit beside it where both
-                // fit (SettingLine.tag), rather than a share of the line split with the spacer.
-                words.layoutPriority(row.kind == .experimental ? 1 : 0)
-                Spacer(minLength: 8)
-                status
-                control
+                if row.kind == .experimental {
+                    // The name takes the line up to the chevron, 6 points short of it as Android's heading ends, so
+                    // its tag sits beside it wherever Android's does (SettingLine.tag).
+                    HStack(spacing: 6) {
+                        words.frame(maxWidth: .infinity, alignment: .leading)
+                        status
+                        control
+                    }
+                } else {
+                    words
+                    Spacer(minLength: 8)
+                    status
+                    control
+                }
             }
         }
     }
