@@ -93,7 +93,8 @@ case_renames() {
         local p want on
         LC_ALL=C comm -23 <(printf '%s\n' "$list") <(printf '%s\n' "$disk") | while IFS= read -r p; do
             want="$(printf '%s' "$p" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
-            on="$(printf '%s\n' "$disk" | LC_ALL=C awk -v want="$want" 'tolower($0) == want { print; exit }')"
+            # The name goes in through the environment: awk -v would read its backslashes as escapes (#952 F01).
+            on="$(printf '%s\n' "$disk" | VOLT_WANT="$want" LC_ALL=C awk 'tolower($0) == ENVIRON["VOLT_WANT"] { print; exit }')"
             [ -z "$on" ] || printf '%s\t%s\n' "$p" "$on"
         done
     fi

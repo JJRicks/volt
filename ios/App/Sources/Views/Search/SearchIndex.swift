@@ -36,8 +36,8 @@ struct PhoneSearchGates: HubSearch.Gates {
     func row(_ id: String) -> Bool {
         if id == HubSearchTables.rowTopSpeed { return topSpeed }
         if HubSearchTables.rowWords(id) != nil { return handBuilt(id) }
-        // The lock bar always shows; the handlebar PIN and proximity unlock where the model has them (Security), as
-        // Android's gate says (SearchDestination.notOnPhone leaves them out while the iPhone's Security hides them).
+        // The lock bar always shows; the handlebar PIN and proximity unlock where the model has them (Security's rows),
+        // as Android's gate says.
         if ControlsPages.never.contains(id) { return id == "lock" || ControlsPages.offered(id, descriptor) }
         // The schedule's rows: Battery & charging draws them from ChargeScheduleHub, not the panel (scheduleOwned).
         if ControlPanel.scheduleOwned.contains(id) || id == "charge_start" { return ControlsPages.rowOffered(id, descriptor) }
@@ -133,16 +133,16 @@ enum SearchDestination {
         HubSearchTables.settingMapStyle,           // Map settings is a sheet over Recording settings (#800): no row to land on
         HubSearchTables.settingJustBackMap,
         HubSearchTables.settingMapStorage,
-        "pin", "proximity_key",                    // Security hides the handlebar PIN and proximity unlock for now
-        HubSearchTables.rowSecurityLink,           // and so its PIN & proximity unlock link
         HubSearchTables.rowScooterName,            // My scooters has no rename yet
     ]
 
-    /// Results with no anchor of Android's that land on a row the iPhone marks: the lock opens Security at its lock bar.
-    static let phoneAnchor: [String: String] = ["lock": "lock"]
+    /// Results with no anchor of Android's that land on a row the iPhone marks: the lock, the handlebar PIN and proximity
+    /// unlock open Security at their own rows (its lock bar, PinRow, ProximityRow).
+    static let phoneAnchor: [String: String] = ["lock": "lock", "pin": "pin", "proximity_key": "proximity_key"]
 
-    /// Results that stand for a whole page, with no row to land on: Maintenance reminders opens its own page.
-    static let wholePage: Set<String> = [HubSearchTables.rowMaintenance]
+    /// Results that stand for a whole page, with no row to land on (ControlsPages.retired, as on Android): Maintenance
+    /// reminders opens its own page, the Security link Security.
+    static let wholePage: Set<String> = [HubSearchTables.rowMaintenance, HubSearchTables.rowSecurityLink]
 
     static func place(_ entry: HubSearch.Entry, has: (String) -> Bool = AreaRegistry.shared.hasPage) -> Place? {
         if let anchor = entry.anchor, notOnPhone.contains(anchor) { return nil }
