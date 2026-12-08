@@ -50,6 +50,8 @@ public final class LearnedRangeEstimate {
         public final Model model;
         public final String profileId, reason;
         public final int rides, rejectedRides, unreadableRides, energyRides, gaugePoints;
+        /** Rides past the 90-day window: kept on the phone, no longer counted (riding mode's still-learning sheet says so). */
+        public final int olderRides;
         public final double distanceKm, batteryPoints, energyKm;
         public final Double fullRangeKm, minimumTemperatureC, maximumTemperatureC,
                 minimumBatteryPercent, maximumBatteryPercent, whPerKm, likelyLowFactor, likelyHighFactor;
@@ -61,7 +63,8 @@ public final class LearnedRangeEstimate {
         private Result(String profile, String problem, int count, int rejected, int unreadable, double km,
                 double points, Double lowTemp, Double highTemp, Double lowSoc, Double highSoc, long now,
                 int energyCount, double energyDistance, int counted, double[] remaining, Double perKm, Double lowFactor, Double highFactor,
-                Integer lowestSeenReading) {
+                Integer lowestSeenReading, int older) {
+            olderRides = older;
             profileId = profile == null ? "" : profile; rides = count; rejectedRides = rejected; unreadableRides = unreadable;
             distanceKm = km; batteryPoints = points; minimumTemperatureC = lowTemp;
             maximumTemperatureC = highTemp; minimumBatteryPercent = lowSoc;
@@ -100,7 +103,7 @@ public final class LearnedRangeEstimate {
         private double energyAt(double percent) { return energy(remainingWh, percent); }
     }
     public static Result unavailable(String profile, String reason) {
-        return new Result(profile, reason, 0, 0, 0, 0, 0, null, null, null, null, System.currentTimeMillis(), 0, 0, 0, null, null, null, null, null);
+        return new Result(profile, reason, 0, 0, 0, 0, 0, null, null, null, null, System.currentTimeMillis(), 0, 0, 0, null, null, null, null, null, 0);
     }
     public static Evidence inspect(RideStore.Summary s, List<RideStore.Point> fullPoints) {
         Inspector inspector = new Inspector();
@@ -117,13 +120,13 @@ public final class LearnedRangeEstimate {
             Evidence old = unique.get(e.summary.id);
             if (old == null || e.summary.sampleCount > old.summary.sampleCount) unique.put(e.summary.id, e);
         }
-        int count = 0, rejected = 0, energyCount = 0; double km = 0, points = 0, energyKm = 0, energyWh = 0;
+        int count = 0, rejected = 0, energyCount = 0, older = 0; double km = 0, points = 0, energyKm = 0, energyWh = 0;
         Double lowTemp = null, highTemp = null, lowSoc = null, highSoc = null;
         double[] bandWh = new double[BANDS]; int[] bandPoints = new int[BANDS];
         List<Evidence> riding = new ArrayList<>();
         for (Evidence e : unique.values()) {
             RideStore.Summary s = e.summary;
-            if (s.endWallMs < now - WINDOW_DAYS * DAY) continue;
+            if (s.endWallMs < now - WINDOW_DAYS * DAY) { older++; continue; }
             if (s.endWallMs > now + 300000) { rejected++; continue; }
             for (int b = 0; b < BANDS; b++) { bandWh[b] += e.bandWh[b]; bandPoints[b] += e.bandPoints[b]; }
             if (e.rideWh != null) { energyCount++; energyKm += s.distanceKm; energyWh += e.rideWh; riding.add(e); }
@@ -148,7 +151,7 @@ public final class LearnedRangeEstimate {
         boolean enough = energy || count >= MIN_RIDES && points >= MIN_BATTERY_POINTS && km >= MIN_DISTANCE_KM;
         String problem = unreadable > 0 && !enough ? "Some recorded rides could not be read" : null;
         return new Result(profile, problem, count, rejected, unreadable, km, points, lowTemp, highTemp, lowSoc, highSoc, now,
-                energyCount, energyKm, counted, remaining, perKm, lowFactor, highFactor, energy ? lowestSeenReading(bandPoints) : null);
+                energyCount, energyKm, counted, remaining, perKm, lowFactor, highFactor, energy ? lowestSeenReading(bandPoints) : null, older);
     }
     /**
      * Energy left at each whole reading. Each band's energy per point is pulled toward the pooled

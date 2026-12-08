@@ -1488,7 +1488,7 @@ public final class MainActivity extends Activity implements ScreenHost {
         if(scooterService.simulating()){
             // Sample data has no ride history: a synthetic battery model, so Range at this pace shows (never persisted).
             session.setPrior(LiveRangeEstimator.Prior.synthetic(18,1000,null));
-        }else session.requestPrior(answer->scooterService.requestLearnedRangeEstimate(result->answer.accept(LiveRangeEstimator.Prior.of(result))),
+        }else session.requestLearned(answer->scooterService.requestLearnedRangeEstimate(answer::accept),
                 ()->destroyed||scooterService==null||riding!=session?null:ridingProfileId());
     }
     private String ridingProfileId(){
