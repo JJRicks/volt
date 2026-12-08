@@ -94,6 +94,11 @@ public final class BackupSaveCheckTest {
             check(BackupSaveCheck.written(phone, scootersOnly, BackupTestStore.PASSWORD, scooters, keys).keys.equals(keys), "a scooters-only backup records its keys");
             untouched(phone, prefs, files, "partial checks");
 
+            // The checked copy itself changed or gone (the cache cleared under it): nothing to compare with, nothing recorded.
+            Files.write(written.toPath(), flip(bytes, 40));
+            check(!BackupSaveCheck.matches(saved(bytes), checked, null), "a changed checked copy records nothing");
+            check(written.delete() && !BackupSaveCheck.matches(saved(bytes), checked, null), "a missing checked copy records nothing");
+
             String timing = System.getenv("VOLT_BACKUP_CHECK_TIMING");
             if (timing != null && !timing.isEmpty()) timed(new File(root, "big"), Integer.parseInt(timing));
             System.out.println("BackupSaveCheckTest: " + checks + " checks passed (truncated, flipped, missing terminal, trailing, wrong password, refusing providers, cancel)");
