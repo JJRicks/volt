@@ -795,8 +795,9 @@ public final class RidesScreen implements AppScreen {
         rows.setAccessibilityDelegate(new View.AccessibilityDelegate() {
             @Override public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
                 super.onInitializeAccessibilityNodeInfo(host, info);
-                // Android 11 and later; before that the rows keep "Loading rides…" alone.
-                if (!loadingLineShown.isEmpty() && Build.VERSION.SDK_INT >= 30) info.setStateDescription(loadingLineShown);
+                if (loadingLineShown.isEmpty()) return;
+                if (Build.VERSION.SDK_INT >= 30) info.setStateDescription(loadingLineShown);
+                else info.setContentDescription(T.ridesChartCellDescription(String.valueOf(host.getContentDescription()), loadingLineShown));
             }
         });
         history.removeCallbacks(loadingTick);
@@ -1257,6 +1258,12 @@ public final class RidesScreen implements AppScreen {
         int overlayLimit = ui.dp(112); ScrollView overlayScroll;
         /** The ride's summary: its first odometer reading is the distance line's zero (RideChartData.distance). */
         final RideStore.Summary ride;
+        /**
+         * The Battery temperature line's points when measured came from the saved index, which keeps no temperatures:
+         * read on chartLoader (RideStore.trendWithTemperatures, which may replay the journal), never on the UI thread;
+         * null until they arrive, and the line is added then.
+         */
+        List<RideStore.Point> temperaturePoints; boolean temperatureLoading;
         ChartPanel(String rideId, List<RideStore.Point> measured, PhoneRideStore.Track phone, boolean full, boolean inferRegen, RideStore.Summary ride) {
             super(host.activity()); this.ride = ride; this.rideId = rideId; this.measured = measured; this.phone = phone; this.full = full;
             this.inferRegen = inferRegen;
@@ -1336,9 +1343,29 @@ public final class RidesScreen implements AppScreen {
         void update() {
             applyData(RideChartData.forRide(measured, phone, !"km".equals(preferences.getString("units", "mi")), false, inferRegen, ride));
         }
+        /** A ride that recorded temperatures whose preview has none (the saved index's): its temperatures, off the UI thread. */
+        void loadTemperatures() {
+            if (full || temperatureLoading || temperaturePoints != null || measured == null || ride == null || ride.maximumTemperatureC == null) return;
+            for (RideStore.Point p : measured) if (p.temperatureC != null) return;
+            temperatureLoading = true;
+            final RideStore store = service.rides;
+            try {
+                chartLoader.submit(() -> {
+                    List<RideStore.Point> loaded;
+                    try { loaded = store.trendWithTemperatures(rideId); } catch (IOException | RuntimeException unreadable) { loaded = null; }
+                    final List<RideStore.Point> result = loaded;
+                    host.activity().runOnUiThread(() -> {
+                        if (closed || result == null) return;
+                        temperaturePoints = result; update();
+                    });
+                });
+            } catch (java.util.concurrent.RejectedExecutionException screenClosed) { temperatureLoading = false; }
+        }
         void applyData(List<RideChartData.Series> prepared) {
             // update()'s lines come without Battery temperature: it joins them from this panel's points (the full load's have it).
-            if (!RideChartData.hasTemperature(prepared)) prepared = RideChartData.withTemperature(prepared, measured, temperatureUnit(), false);
+            if (!RideChartData.hasTemperature(prepared))
+                prepared = RideChartData.withTemperature(prepared, temperaturePoints != null ? temperaturePoints : measured, temperatureUnit(), false);
+            loadTemperatures();
             data = prepared;
             choices.removeAllViews();
             for (RideChartData.Series series : data) {

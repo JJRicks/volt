@@ -115,7 +115,7 @@ public final class RideStore {
         /**
          * The battery's temperature in °C (the journal's temperature_c, fresh and in range as the summary's minimum and
          * maximum take it), or null. A replay carries it; the saved index's preview doesn't (its layout is shared with
-         * the iPhone), so trend() replays a ride with temperatures rather than serve that preview (missingTemperature).
+         * the iPhone): trendWithTemperatures() replays such a ride on a worker (missingTemperature).
          */
         public final Double temperatureC;
         private Point(long wallMs, long monotonicMs, long elapsedMs, int segment, Double voltageV, Double powerW,
@@ -1068,7 +1068,14 @@ public final class RideStore {
      * reopening a long ride (the wide Rides pane rebuilds on every visit) never replays the journal
      * again. A miss replays outside the recorder monitor, as analysisSnapshots does.
      */
-    public List<Point> trend(String id, int maxPoints) throws IOException {
+    public List<Point> trend(String id, int maxPoints) throws IOException { return trend(id, maxPoints, false); }
+    /**
+     * trend(id, MAX_TREND_POINTS) with battery temperatures, for a worker only (it may replay a journal): a preview from
+     * the saved index, which keeps none (its layout is shared with the iPhone), is replaced by a replay of the journal
+     * once per process when the ride recorded temperatures (missingTemperature). The Battery temperature line's points.
+     */
+    public List<Point> trendWithTemperatures(String id) throws IOException { return trend(id, MAX_TREND_POINTS, true); }
+    private List<Point> trend(String id, int maxPoints, boolean temperatures) throws IOException {
         File source = file(id);
         CachedAnalysis cached;
         synchronized (this) {
@@ -1081,7 +1088,7 @@ public final class RideStore {
         if (preview && !matches && (cached = savedEntry(id, source, length, modified)) != null) matches = true;
         AnalysisSnapshot hit = matches ? cached.snapshot : null;
         if (hit == null && matches) hit = savedPreview(id, cached);
-        if (hit != null && !missingTemperature(hit)) return hit.points;
+        if (hit != null && !(temperatures && missingTemperature(hit))) return hit.points;
         Accumulator parsed;
         // A replay for temperatures that can't run still has the saved preview to show.
         try { parsed = read(source); } catch (IOException | RuntimeException unreadable) { if (hit != null) return hit.points; throw unreadable; }
@@ -1103,12 +1110,12 @@ public final class RideStore {
         }
         if (cached == null || !cached.matches(source.length(), source.lastModified())) return null;
         AnalysisSnapshot hit = cached.snapshot;
-        return hit == null || missingTemperature(hit) ? null : hit.points;
+        return hit == null ? null : hit.points;
     }
     /**
-     * A preview from the saved index for a ride that recorded battery temperatures: the index keeps none, so a chart
-     * would show the Battery temperature line empty. trend() replays it instead, once per process (the replay's
-     * preview then stays in memory); a ride without temperatures keeps the saved preview.
+     * A preview from the saved index for a ride that recorded battery temperatures: the index keeps none, so the
+     * Battery temperature line would be empty. trendWithTemperatures() replays it instead, once per process (the
+     * replay's preview then stays in memory); trend() and trendCached() keep serving it as is, never reading a journal.
      */
     private static boolean missingTemperature(AnalysisSnapshot snapshot) {
         return snapshot.savedPreview && snapshot.summary.maximumTemperatureC != null;

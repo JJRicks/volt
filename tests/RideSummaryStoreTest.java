@@ -139,17 +139,10 @@ public final class RideSummaryStoreTest {
         List<RideStore.Summary> cached = cold.listCached();
         check(cached != null && cached.size() == 6, "after a restart, Rides draws at once from saved summaries");
         List<RideStore.Summary> listed = cold.list();
-        List<RideStore.AnalysisSnapshot> ut5 = cold.analysisSnapshots("UT5", 0), ut6 = cold.analysisSnapshots("UT6", 0);
-        check(replays() == before, "a cold start with saved entries does zero replays (list, analysis)");
-        // Previews (2.0.8): the index keeps no battery temperatures (its layout is the iPhone's too), so a chart's preview
-        // of a ride that recorded them replays that ride once (RideStore.missingTemperature); any other comes from disk.
-        int warm = 0;
-        for (RideStore.Summary s : listed) if (s.maximumTemperatureC != null) warm++;
         Map<String, List<RideStore.Point>> previews = new LinkedHashMap<>();
         for (String id : f.all()) previews.put(id, cold.trend(id, RideStore.MAX_TREND_POINTS));
-        check(warm > 0 && replays() - before == warm, "previews replay only the rides with temperatures, once each: " + (replays() - before) + " of " + warm);
-        for (String id : f.all()) cold.trend(id, RideStore.MAX_TREND_POINTS);
-        check(replays() - before == warm, "and never again in this process");
+        List<RideStore.AnalysisSnapshot> ut5 = cold.analysisSnapshots("UT5", 0), ut6 = cold.analysisSnapshots("UT6", 0);
+        check(replays() == before, "a cold start with saved entries does zero replays (list, previews, analysis)");
         check(ut5.size() == 5 && ut6.size() == 1, "analysis snapshots come from disk for every scooter");
         // Reference: a fresh replay of every journal, with no index.
         RideStore fresh = new RideStore(rides);
@@ -159,7 +152,7 @@ public final class RideSummaryStoreTest {
         for (String id : f.all()) {
             RideStore.Summary replay = RideStore.inspectJournal(new File(rides, id + ".csv"));
             sameSummary(byId.get(id), replay, "summary " + id);
-            samePoints(previews.get(id), fresh.trend(id, RideStore.MAX_TREND_POINTS), "preview " + id);
+            samePoints(previews.get(id), fresh.trend(id, RideStore.MAX_TREND_POINTS), "preview " + id, true);
         }
         List<RideStore.AnalysisSnapshot> all = new ArrayList<>(ut5); all.addAll(ut6);
         for (RideStore.AnalysisSnapshot snapshot : all) {
@@ -177,6 +170,19 @@ public final class RideSummaryStoreTest {
         check(byId.get(f.scooter).directionChanges == 1 && byId.get(f.scooter).drawWh != null && previews.get(f.scooter).size() > 300,
                 "scooter fixture has a direction change, energy and a thinned preview");
         check(cold.trendCached(f.scooter) == previews.get(f.scooter), "a preview read from disk stays in memory");
+        // The Battery temperature line (2.0.8): the index keeps no temperatures, so a worker's trendWithTemperatures()
+        // replays each ride that recorded them, once; trend() above never did.
+        int warm = 0;
+        for (RideStore.Summary s : listed) if (s.maximumTemperatureC != null) warm++;
+        long beforeTemperatures = replays();
+        for (String id : f.all()) {
+            List<RideStore.Point> warmPoints = cold.trendWithTemperatures(id);
+            samePoints(warmPoints, fresh.trend(id, RideStore.MAX_TREND_POINTS), "temperature preview " + id);
+        }
+        check(warm > 0 && replays() - beforeTemperatures == warm, "trendWithTemperatures replays only the rides with temperatures: "
+                + (replays() - beforeTemperatures) + " of " + warm);
+        for (String id : f.all()) cold.trendWithTemperatures(id);
+        check(replays() - beforeTemperatures == warm, "once each");
         // Size: what service start reads, and the whole entry with its preview.
         long largest = 0, total = 0;
         for (String id : f.all()) { long size = new File(index, id + ".sum").length(); largest = Math.max(largest, size); total += size; }
@@ -251,12 +257,8 @@ public final class RideSummaryStoreTest {
         RideStore rebuilt = new RideStore(rides, true, index);
         rebuilt.flushIndex();
         check(rebuilt.listCached() != null, "every damaged entry was rebuilt");
-        check(rebuilt.list().size() == 6 && replays() == before, "rebuilt entries serve the list without a replay");
-        // Previews: as a cold start's, only the rides with battery temperatures replay, once (the index keeps none).
-        int warm = 0;
-        for (String id : ids) if (rebuilt.get(id).maximumTemperatureC != null) warm++;
         for (String id : ids) rebuilt.trend(id, RideStore.MAX_TREND_POINTS);
-        check(replays() - before == warm, "and previews replay only the rides with temperatures: " + (replays() - before) + " of " + warm);
+        check(replays() == before, "rebuilt entries serve the list and previews without a replay");
         for (String id : ids) sameSummary(rebuilt.get(id), RideStore.inspectJournal(new File(rides, id + ".csv")), "rebuilt " + id);
     }
 
@@ -402,7 +404,7 @@ public final class RideSummaryStoreTest {
         check(compared >= 70 && a.toJson().equals(b.toJson()), what + ": all " + compared + " fields and the JSON match");
     }
     private static void samePoints(List<RideStore.Point> a, List<RideStore.Point> b, String what) throws Exception { samePoints(a, b, what, false); }
-    /** fromIndex: a is the index's own preview, which keeps no temperatures (every other field must match). */
+    /** fromIndex: a is the saved index's preview, which keeps no temperatures (every other field must match). */
     private static void samePoints(List<RideStore.Point> a, List<RideStore.Point> b, String what, boolean fromIndex) throws Exception {
         check(a != null && b != null && a.size() == b.size() && !a.isEmpty(), what + ": same number of points");
         for (int i = 0; i < a.size(); i++)

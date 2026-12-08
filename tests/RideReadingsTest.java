@@ -181,9 +181,9 @@ public final class RideReadingsTest {
     }
 
     /**
-     * The saved index keeps no temperatures (its layout is the iPhone's too): a store that starts cold from it replays a
-     * ride with temperatures when a chart asks, rather than show the line empty; a ride without any keeps the index's
-     * preview.
+     * The saved index keeps no temperatures (its layout is the iPhone's too). trend() and trendCached() still serve its
+     * preview without reading the journal (they run on the UI thread); a worker's trendWithTemperatures() replays a ride
+     * with temperatures once, for the Battery temperature line; a ride without any keeps the index's preview.
      */
     private static void temperatureFromTheSavedIndex() throws Exception {
         File rides = directory("index-rides"), index = directory("index");
@@ -200,15 +200,21 @@ public final class RideReadingsTest {
         RideStore second = new RideStore(rides, true, index);
         second.flushIndex();
         check(second.listCached() != null, "the second store has both rides from the index");
-        check(second.trendCached(warm) == null, "a UI-thread read doesn't hand out the index's temperature-less preview");
-        List<RideStore.Point> again = second.trend(warm, RideStore.MAX_TREND_POINTS);
+        long before = RideStore.replays.get();
+        List<RideStore.Point> fromIndex = second.trend(warm, RideStore.MAX_TREND_POINTS);
+        check(second.trendCached(warm) == fromIndex, "a UI-thread read gets the index's preview");
+        check(RideStore.replays.get() == before, "trend() and trendCached() on an index hit never read the journal (#969 review, F03)");
+        check(fromIndex.size() == replayed.size() && fromIndex.get(0).temperatureC == null, "the index's preview keeps no temperatures");
+        List<RideStore.Point> again = second.trendWithTemperatures(warm);
+        check(RideStore.replays.get() - before == 1, "a worker's trendWithTemperatures() replays the ride once");
         check(again.size() == replayed.size(), "the same preview");
         for (int i = 0; i < again.size(); i++)
             check(Objects.equals(again.get(i).temperatureC, replayed.get(i).temperatureC), "point " + i + "'s temperature, as a fresh replay");
-        check(second.trendCached(warm) != null && second.trendCached(warm).get(0).temperatureC != null, "then it stays in memory");
-        List<RideStore.Point> noTemperatures = second.trend(cold, RideStore.MAX_TREND_POINTS);
-        check(noTemperatures.size() == 30 && noTemperatures.get(0).temperatureC == null, "a ride without temperatures reads as before");
-        check(second.trendCached(cold) != null, "and keeps the index's preview");
+        check(second.trendWithTemperatures(warm) == again && RideStore.replays.get() - before == 1, "then it stays in memory");
+        check(second.trendCached(warm) == again, "and the UI thread's read has the temperatures too");
+        List<RideStore.Point> noTemperatures = second.trendWithTemperatures(cold);
+        check(noTemperatures.size() == 30 && noTemperatures.get(0).temperatureC == null && RideStore.replays.get() - before == 1,
+                "a ride without temperatures keeps the index's preview, no replay");
     }
 
     private static void listProgressCountsEveryJournal() throws Exception {
