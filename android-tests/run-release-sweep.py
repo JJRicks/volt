@@ -125,7 +125,7 @@ def runner(name, script, covers, *extra):
 PARTS = ('ChargeTimeSizeValidation', 'ChargeTimeSteadyValidation', 'ChargingWordingValidation', 'MaintenanceSpecsValidation',
          'ModelHomeValidation', 'ModelPhotosValidation', 'OwnerModelValidation', 'ReportShortcutsValidation',
          'RidingBatteryGaugeValidation', 'RidingChipRowValidation', 'RidingFromZeroValidation', 'RidingRangeStartValidation',
-         'ScooterOffValidation', 'UnlockGuideValidation', 'WidgetsEditValidation')
+         'ScooterOffValidation', 'UnlockGuideValidation', 'WidgetsEditValidation', 'ControlsTouchupsValidation')
 
 
 def inst(name, cls, *extra, grant=ALL, size=None, hidden_api=False, pseudo=False, report_only=False):
@@ -279,6 +279,10 @@ STEPS += [
     inst('scooter-off-412', T + 'ScooterOffValidation', '-e', 'size_label', '412', size='412x915'),
     inst('scooter-off-344', T + 'ScooterOffValidation', '-e', 'size_label', '344', size=PHONE[0]),
     inst('scooter-off-fold', T + 'ScooterOffValidation', '-e', 'size_label', 'fold', size='790x820'),
+    # 2.0.8's controls touch-ups (no limited banner on an identified model, Power tinted only when signed, a labelled
+    # sentinel on Home's tiles, the unlocked switch's words): phone and the unfolded Fold, dark and light.
+    *[inst(f'controls-touchups-{label}-{theme}', T + 'ControlsTouchupsValidation', '-e', 'size_label', label, '-e', 'theme', theme, size=size)
+      for label, size in (('412', '412x915'), ('fold', '790x820')) for theme in ('dark', 'light')],
     inst('charging-pill-344-large', T + 'ChargingPillValidation', '-e', 'size_label', '344', '-e', 'text', '1.8', '-e', 'styles', 'clean', '-e', 'unit', 'c', size=PHONE[0]),
     # "Estimating time left" first (ChargeEstimateHold, owner Nov 23 2026): the held and shown time on the tile, the live card
     # and Charge done by, Widgets and Clean, dark and light, on a phone and the unfolded Fold.

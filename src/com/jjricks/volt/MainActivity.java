@@ -2444,7 +2444,7 @@ public final class MainActivity extends Activity implements ScreenHost {
             if(head.measureText(state)>right-left)head.setTextSize(design.sp(13));
             Paint.FontMetrics metrics=head.getFontMetrics();
             if(metrics.descent-metrics.ascent>h||head.measureText(state)>right-left)return false;
-            head.setColor(!available?design.dim:Boolean.FALSE.equals(shown())?design.danger:design.text);head.setAlpha(alpha);
+            head.setColor(!available?design.dim:Boolean.FALSE.equals(shown())?LockThumbInk.unlockedWord(design.dark,design.accentText):design.text);head.setAlpha(alpha);
             canvas.drawText(state,(left+right)/2,h/2-(metrics.ascent+metrics.descent)/2,head);
             return true;
         }
@@ -2496,7 +2496,7 @@ public final class MainActivity extends Activity implements ScreenHost {
             // The accessibility label keeps the full tap-or-slide action; the arrow shows the slide direction.
             String label=value==null?T.mainLockUnavailable():locked?T.mainLockActionUnlock():T.mainLockActionLock();
             words.setTypeface(design.semibold());
-            words.setTextSize(design.sp(13));words.setColor(!available?design.dim:unlocked?Ui.withAlpha(design.danger,235):design.muted);
+            words.setTextSize(design.sp(13));words.setColor(!available?design.dim:unlocked?LockThumbInk.unlockedWord(design.dark,design.accentText):design.muted);
             // Let the knob pass through the label's space without obscuring its words.
             words.setAlpha(Math.round(255*Math.max(0,1-4*Math.abs(position-(locked?1:0)))));
             boolean arrow=available&&value!=null&&!dragging;
@@ -2516,7 +2516,7 @@ public final class MainActivity extends Activity implements ScreenHost {
             // Its accessibility label always keeps the full tap/slide action text.
             String fitted=words.measureText(label)<=textWidth?label:"";
             words.setTextAlign(Paint.Align.CENTER);words.getFontMetrics(wordMetrics);
-            if(compact&&value!=null){if(!drawState(canvas,rungs[0],textLeft,textRight,h)&&!drawState(canvas,rungs[1],textLeft,textRight,h))drawLockIcon(canvas,locked?LOCK_ICON:UNLOCK_ICON,!available?design.dim:Boolean.FALSE.equals(shown())?design.danger:design.text,textLeft,textRight,h);return;}
+            if(compact&&value!=null){if(!drawState(canvas,rungs[0],textLeft,textRight,h)&&!drawState(canvas,rungs[1],textLeft,textRight,h))drawLockIcon(canvas,locked?LOCK_ICON:UNLOCK_ICON,!available?design.dim:Boolean.FALSE.equals(shown())?LockThumbInk.unlockedWord(design.dark,design.accentText):design.text,textLeft,textRight,h);return;}
             if(!fitted.isEmpty())canvas.drawText(fitted,(textLeft+textRight)/2,h/2-(wordMetrics.ascent+wordMetrics.descent)/2,words);
             else drawLockWord(canvas,rungs,value==null?UNAVAILABLE_ICON:locked?UNLOCK_ICON:LOCK_ICON,textLeft,textRight,h);
         }
@@ -3048,7 +3048,8 @@ public final class MainActivity extends Activity implements ScreenHost {
             bannerAction=pill(T.mainActionConnect(),MainActivity.this::connect);bannerAction.setContentDescription(T.mainActionConnectDescription());
             banner.addView(new BannerBody(bannerText,bannerAction),bannerBodyParams());
             LinearLayout.LayoutParams bannerParams=new LinearLayout.LayoutParams(-1,-2);bannerParams.bottomMargin=design.dp(10);view.addView(banner,bannerParams);
-            // Connected to a model outside the UT5 MAX layer: one banner; unmapped controls are hidden.
+            // Connected to a model Volt can't identify yet: one banner with Identify; unmapped controls are hidden. An identified
+            // model has none (owner, Dec 7 2026: "we pretty much know what supports what"), so Identify keeps its only home here.
             readOnlyBanner=row();readOnlyBanner.setGravity(Gravity.CENTER_VERTICAL);readOnlyBanner.setPadding(design.dp(14),design.dp(4),design.dp(14),design.dp(4));readOnlyBanner.setMinimumHeight(design.dp(52));
             readOnlyBanner.setBackground(design.shape(Ui.withAlpha(design.accent,design.dark?36:22),16,Ui.withAlpha(design.accent,design.dark?100:80)));
             readOnlyBanner.addView(design.icon("lock",18,design.text),new LinearLayout.LayoutParams(design.dp(18),design.dp(18)));
@@ -3491,7 +3492,7 @@ public final class MainActivity extends Activity implements ScreenHost {
             // Two words keep it clear the grey values are not live; the Connect pill says the rest.
             bannerText.setText(connecting?T.bleStatusConnecting():T.mainControlsLastSeen());
             bannerAction.setVisibility(connecting||ControlsPages.CONNECT_ABOVE.contains(spec.page)?View.GONE:View.VISIBLE);
-            Motion.reveal(glide,readOnlyBanner,ble!=null&&ble.limitedModel(),still);
+            Motion.reveal(glide,readOnlyBanner,ble!=null&&ble.limitedBanner(),still);
             java.util.List<TestJournal.Entry> unfinished=ble==null?java.util.Collections.<TestJournal.Entry>emptyList():ble.unresolvedTests();
             boolean recordsLost=ble!=null&&!ble.testRecordsHealthy();
             int elsewhere=ble==null?0:ble.unresolvedTestsElsewhere(),orphaned=ble==null?0:ble.orphanedTests().size();

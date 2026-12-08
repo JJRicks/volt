@@ -459,8 +459,12 @@ public final class BleController {
     public ScooterCommands.PinState pinState(){return pinState;}
     /** Model rules for this scooter (simulated model while simulating). */
     public ModelRegistry.Resolution resolution(){return ModelRegistry.resolve(descriptor());}
-    /** Connected to a model outside the exact UT5 MAX layer: some controls are hidden or unavailable. */
-    public boolean limitedModel(){return ready()&&resolution().layer!=ModelRegistry.Layer.UT5_MAX;}
+    /**
+     * The scooter pages' "Limited controls on this model" banner, with its Identify pill: a ready link to a model Volt can't
+     * identify yet (modelUnidentified). An identified model never shows it (owner, Dec 7 2026), whatever Volt maps for it;
+     * it once showed for every model outside the UT5 MAX layer.
+     */
+    public boolean limitedBanner(){return ready()&&modelUnidentified();}
     /** No advertised model ID yet (and no conflict): Identify can capture it. */
     public boolean modelUnidentified(){DeviceDescriptor d=descriptor();ModelRegistry.Resolution r=ModelRegistry.resolve(d);return r.layer==ModelRegistry.Layer.SHARED&&!r.conflict&&d.pidSource()!=DeviceDescriptor.PidSource.ADVERTISED;}
     /**
