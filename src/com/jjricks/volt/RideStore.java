@@ -1288,7 +1288,8 @@ public final class RideStore {
             int code = (int) value;
             if (warningCode != 0) at = Math.max(at, warningSeen);
             if (code == warningCode) { if (code != 0) warningSeen = at; return; }
-            if (warningCode != 0) { listWarning(new WarningCode(warningCode, warningStart, at - warningStart, false)); warningClosedByReading = true; warningCode = 0; }
+            // Only a listed occurrence may take a flicker back (past MAX_WARNING_CODES it was only counted).
+            if (warningCode != 0) { warningClosedByReading = listWarning(new WarningCode(warningCode, warningStart, at - warningStart, false)); warningCode = 0; }
             if (code == 0) return;
             WarningCode last = warnings.isEmpty() ? null : warnings.get(warnings.size() - 1);
             if (warningClosedByReading && last != null && last.code == code && at - (last.startWallMs + last.durationMs) < WARNING_MERGE_MS) {
@@ -1303,9 +1304,12 @@ public final class RideStore {
             listWarning(new WarningCode(warningCode, warningStart, end - warningStart, false));
             warningCode = 0; warningClosedByReading = false;
         }
-        private void listWarning(WarningCode code) {
-            if (warnings.size() < MAX_WARNING_CODES) warnings.add(code); else warningsOmitted++;
+        /** Lists an ended occurrence, or past MAX_WARNING_CODES counts it; true when it was listed. */
+        private boolean listWarning(WarningCode code) {
             warningClosedByReading = false;
+            if (warnings.size() < MAX_WARNING_CODES) { warnings.add(code); return true; }
+            warningsOmitted++;
+            return false;
         }
         /** The listed occurrences, and the one still showing (to the end). */
         List<WarningCode> warningCodes() {
