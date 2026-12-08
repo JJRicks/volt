@@ -42,7 +42,8 @@ import com.jjricks.volt.*;
  *   <li>finding 4: the read timing out ends the wait with the controller's words shown (a toast), not silently;</li>
  *   <li>finding 1: the timed-out read's answer arriving late, while a retry waits for its own read, neither releases
  *       nor ends the retry; the retry's own answer does;</li>
- *   <li>finding 2: an answer showing the PIN already as asked says "already on" (or "already off"), never "already set".</li>
+ *   <li>finding 2: turning off a PIN the fresh read shows already off says "already off", never "already set" (turning
+ *       on one already on keeps "already set");</li>
  * </ul>
  * The synthetic link answers nothing by itself: each PIN answer is sent by this step. It records every frame Volt
  * writes; no PIN change frame may ever be written. Synthetic profile and PIN state only; nothing reaches a scooter.
@@ -160,11 +161,11 @@ public final class SecurityHoldValidation extends ValidationPart {
         main(() -> require("pin".equals(service.ble.heldChange()) && Boolean.TRUE.equals(field(service.ble, "pinReadPending")),
                 label + ": the timed-out read's late answer settled the retry (finding 1)"));
         require(link.count(enableCmd) == 0, label + ": a late answer released a PIN change");
-        // The retry's own answer: the PIN is already on (changed elsewhere), so nothing is sent and it says so (finding 2).
+        // The retry's own answer: the PIN is already on (changed elsewhere), so nothing is sent and it says so.
         toastsBefore = toasts.size();
         link.pin(1);
         await(() -> service.ble.heldChange() == null, "The retry's own answer did not release it", 5000);
-        String alreadyOn = T.blePinAlreadyOn(), alreadyOff = T.blePinAlreadyOff();
+        String alreadyOn = T.bleAlreadySet(ScooterCommands.find("pin").label()), alreadyOff = T.blePinAlreadyOff();
         main(() -> require(alreadyOn.equals(service.ble.displayText()), label + ": already on says '" + service.ble.displayText() + "'"));
         awaitToast(alreadyOn, toastsBefore, label + ": the released change's 'already on' was not shown");
         require(link.count(enableCmd) == 0, label + ": a PIN change was written although the PIN was already on");

@@ -170,7 +170,7 @@ public final class PinReadHoldTest {
         String enable = body(ble, "private void enablePin(boolean enabled,boolean resumed){");
         int held = enable.indexOf("whileHeld(request)"), gate = enable.indexOf("if(!gate(request))return;"),
                 first = enable.indexOf("notice(M.blePinProximityFirst())"), tap = enable.indexOf("pinHold.tap(request.feature,!pinFresh()||pinReadPending,resumed)"),
-                same = enable.indexOf("PinReadHold.pinAlreadyInPlace(pinState,value)"), begin = enable.indexOf("begin(request,");
+                same = enable.indexOf("&&PinReadHold.pinAlreadyInPlace(pinState,value)"), begin = enable.indexOf("begin(request,");
         check(held >= 0 && held < gate && gate < first && first < tap && tap < same && same < begin,
                 "enablePin: a waiting change's tap, then the gate, proximity first, the fresh-read rule, already set, then the write");
         check(enable.indexOf("holdForRead(request,null);return;") > tap && enable.indexOf("holdForRead(request,null);return;") < same, "A stale read holds; nothing is sent");
@@ -310,14 +310,14 @@ public final class PinReadHoldTest {
         check(h.release(1, 6) == c, "A later read releases it too (it is fresher still)");
     }
 
-    /** #964 review, finding 2: "already in place" says which way: on or off, never "already set" for off. */
+    /** #964 review, finding 2: turning off a PIN already off says "already off", never "already set" (which reads as on). */
     private static void pinAlreadyInPlaceSaysWhichWay() {
         String ble = source("src/com/jjricks/volt/BleController.java"), en = source("res/values/strings_ble.xml");
         String enable = body(ble, "private void enablePin(boolean enabled,boolean resumed){");
-        check(enable.contains("if(PinReadHold.pinAlreadyInPlace(pinState,value)){pinAlreadyInPlace(enabled);return;}") && !enable.contains("alreadySet("),
-                "The PIN switch's already-in-place notice is its own, not \"already set\"");
-        check(ble.contains("private void pinAlreadyInPlace(boolean enabled){notice(enabled?M.blePinAlreadyOn():M.blePinAlreadyOff());}"), "On says on; off says off");
-        check(en.contains(">Handlebar PIN is already on.</string>") && en.contains(">Handlebar PIN is already off.</string>"), "Both notices are in the catalog");
+        int off = enable.indexOf("if(!enabled&&PinReadHold.pinAlreadyInPlace(pinState,value)){notice(M.blePinAlreadyOff());return;}"),
+                on = enable.indexOf("if(PinReadHold.pinAlreadyInPlace(pinState,value)){alreadySet(ScooterCommands.find(\"pin\").label());return;}");
+        check(off >= 0 && on > off && enable.indexOf("begin(request,") > on, "Off already off says so before the general notice; on keeps \"already set\"; both before any write");
+        check(en.contains(">Handlebar PIN is already off.</string>"), "The off notice is in the catalog");
     }
 
     /**

@@ -1205,7 +1205,9 @@ public final class BleController {
         if(tap==PinReadHold.Tap.HOLD){holdForRead(request,null);return;}
         if(tap!=PinReadHold.Tap.NOW){pinReadMissing();return;}
         // The fresh read already shows it as asked: nothing to send.
-        if(PinReadHold.pinAlreadyInPlace(pinState,value)){pinAlreadyInPlace(enabled);return;}
+        // Already off says off (#964 review): "already set" reads as the PIN being on.
+        if(!enabled&&PinReadHold.pinAlreadyInPlace(pinState,value)){notice(M.blePinAlreadyOff());return;}
+        if(PinReadHold.pinAlreadyInPlace(pinState,value)){alreadySet(ScooterCommands.find("pin").label());return;}
         try{begin(request,null,value,ScooterCommands.enablePin(enabled,true,pinState!=null&&pinState.status==0&&pinState.configured),null);}catch(Exception e){notice(e.getMessage());}}
     /**
      * A tap on the PIN or proximity switch while a change waits for its PIN read: the same switch again drops it (nothing
@@ -1249,8 +1251,6 @@ public final class BleController {
     private void pinReadMissing(){notice(M.blePinStatusMissing());}
     private void pinStateUnavailable(){notice(M.blePinStateUnavailable());}
     private void alreadySet(CharSequence label){notice(M.bleAlreadySet(label));}
-    /** The fresh read shows the handlebar PIN already on (or off): said in that direction, never "already set" for off (#964 review). */
-    private void pinAlreadyInPlace(boolean enabled){notice(enabled?M.blePinAlreadyOn():M.blePinAlreadyOff());}
     // ---- Release this scooter (OwnerRelease) -------------------------------------------------
 
     /** Whether Release this scooter may be sent now (MutationGate's RELEASE rule, CapabilityResolver.decideRelease). Read-only. */

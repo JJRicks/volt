@@ -220,9 +220,6 @@
          participle would have to agree with the name may write "%1$s: already set." -->
     <string name="ble_already_set" volt:screen="Scooter controls" volt:purpose="notice"
         volt:safety="lock">%1$s is already set.</string>
-    <!-- Turning the handlebar PIN on: Volt read the PIN state first and it is already on, so nothing was sent. -->
-    <string name="ble_pin_already_on" volt:screen="Handlebar PIN" volt:purpose="notice"
-        volt:safety="pin">Handlebar PIN is already on.</string>
     <!-- Turning the handlebar PIN off: Volt read the PIN state first and it is already off, so nothing was sent. -->
     <string name="ble_pin_already_off" volt:screen="Handlebar PIN" volt:purpose="notice"
         volt:safety="pin">Handlebar PIN is already off.</string>
