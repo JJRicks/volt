@@ -322,6 +322,8 @@ public final class MoreScreen implements AppScreen {
     @Override public void close() {
         closed = true;
         if (accountPauseWatched) { host.activity().getApplication().unregisterActivityLifecycleCallbacks(accountPause); accountPauseWatched = false; }
+        // Leaving Security (or its page built again) drops a switch change still waiting for its PIN read: never sent.
+        if (pinRow != null && service() != null) service().ble.securityLeft();
         if (chargeHistoryDialog != null) chargeHistoryDialog.close();
         for (SegmentedSelector selector : preferenceSelectors) selector.finishMotion();
         for (AlertDialog dialog : new ArrayList<>(dialogs)) if (dialog.isShowing()) dialog.dismiss();
@@ -3507,8 +3509,9 @@ public final class MoreScreen implements AppScreen {
         onboardingConnect.icon.setEnabled(configured); onboardingConnect.icon.invalidate();
         refreshProfiles(s, p);
         refreshPermissions(s.ble.permissions());
-        ScooterCommands.PinState pin = s.ble.pinState(); boolean owner = ownerReady(), busy = s.ble.pending() != null;
-        String pending = s.ble.pending();
+        // A switch change waiting for Volt's own PIN read (one tap) shows as pending, as a change in flight does.
+        String pending = s.ble.pending() != null ? s.ble.pending() : s.ble.heldChange();
+        ScooterCommands.PinState pin = s.ble.pinState(); boolean owner = ownerReady(), busy = pending != null;
         pinRow.sub(pinStatus(pin));
         setPinRow.enabled(owner && !busy);
         pinRefresh.setEnabled(owner && !busy); pinRefresh.setAlpha(owner && !busy ? 1f : .35f);

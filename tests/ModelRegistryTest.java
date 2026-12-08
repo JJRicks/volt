@@ -201,6 +201,21 @@ public final class ModelRegistryTest {
             &&ModelRegistry.chargeReferenceProduct(ultra)==-1&&ModelRegistry.rangeFollowProduct(ultra)==0,
             "Only the names follow the UT5 MAX: its sibling stays raw, and no UT5 MAX charge, capacity or range assumption applies");
         check(ModelRegistry.ownerPhoto("UT5 Ultra X").equals("ut5ultrax"),"An owner's UT5 Ultra X answer gets its photo");
+        // The XT5 Max (25292, group S): a tester's report (December 2026) makes it reported, and its tester answered the drive
+        // modes (11 Walk, 2 Drive, 3 Sport): the GT5 Max's table, with 5 also Sport. Its sibling ID (25291) stays raw and unreported.
+        DeviceDescriptor xt5Max=advertised("25292"),xt5MaxSibling=advertised("25291");
+        check(ModelRegistry.reported(xt5Max)&&ReportInvite.model(xt5Max).isEmpty()&&!ModelRegistry.reported(xt5MaxSibling),"The XT5 Max is reported and no longer asked for a report; its sibling still is");
+        int xt5MaxModes=ModelRegistry.driveModeLabelProduct(xt5Max);
+        check(xt5MaxModes==25462&&"WALK".equals(Telemetry.drivingModeLabel(xt5MaxModes,11.0))&&"DRIVE".equals(Telemetry.drivingModeLabel(xt5MaxModes,2.0))
+            &&"SPORT".equals(Telemetry.drivingModeLabel(xt5MaxModes,3.0))&&"SPORT".equals(Telemetry.drivingModeLabel(xt5MaxModes,5.0))
+            &&"4 (raw)".equals(Telemetry.drivingModeLabel(xt5MaxModes,4.0)),"XT5 Max drive modes: 11 Walk, 2 Drive, 3 Sport (5 Sport too); others raw");
+        check(ModelRegistry.driveModeLabelProduct(xt5MaxSibling)==0&&ModelRegistry.driveModeLabelProduct(xt5MaxSibling.withOwnerModel("XT5 Max"))==0
+            &&!ModelRegistry.settingsByteIsAcceleration(xt5Max),"An XT5 Max sibling ID keeps raw codes; the XT5 Max has no acceleration byte for 5 to mean");
+        // Its report verifies no control: every rule is its sibling's.
+        for(ScooterCommands.Feature f:ScooterCommands.catalog()){
+            ModelRegistry.Rule named=ModelRegistry.rule(f.key,xt5Max,null,null),plain=ModelRegistry.rule(f.key,xt5MaxSibling,null,null);
+            check(named.evidence!=CapabilityResolver.Evidence.VOLT_VERIFIED&&named.evidence==plain.evidence&&named.support==plain.support&&named.variant==plain.variant,"The XT5 Max's report changes no ordinary rule: "+f.key);
+        }
         // Unlock without phone's handlebar drawings, in the official app's order (eCross, ST5, UT5, NT3, 2781/2782 none, NT5 M/S, standard).
         ModelRegistry.Handlebar[] bars={ModelRegistry.Handlebar.UT5,ModelRegistry.Handlebar.UT5,ModelRegistry.Handlebar.UT5,ModelRegistry.Handlebar.UT5,
             ModelRegistry.Handlebar.ST5,ModelRegistry.Handlebar.ST5,ModelRegistry.Handlebar.ST5,ModelRegistry.Handlebar.ECROSS,ModelRegistry.Handlebar.ECROSS,
@@ -396,10 +411,10 @@ public final class ModelRegistryTest {
         for(String golf:new String[]{"24352","25152"})
             check(layer(advertised(golf))==ModelRegistry.Layer.UNSUPPORTED_PRODUCT&&ModelRegistry.modelName(advertised(golf)).isEmpty(),"A Birdie golf cart is not named: "+golf);
         // REPORTED stays the models with real owner reports.
-        check(ModelRegistry.REPORTED.equals(new HashSet<>(java.util.Arrays.asList("22131","23452","24162","24182","25462","25852"))),"REPORTED is unchanged: "+ModelRegistry.REPORTED);
+        check(ModelRegistry.REPORTED.equals(new HashSet<>(java.util.Arrays.asList("22131","23452","24162","24182","25292","25462","25852"))),"REPORTED is the models with real reports (the XT5 Max joined in 2.0.8): "+ModelRegistry.REPORTED);
         // Naming verifies nothing: a newly named model's controls keep their evidence (no Volt-verified row, the shared lock),
         // its drive modes stay raw and it is still offered a compatibility report.
-        Set<String> owners=new HashSet<>(java.util.Arrays.asList("22131","23452","24162","24182","25462","25852","25382"));
+        Set<String> owners=new HashSet<>(java.util.Arrays.asList("22131","23452","24162","24182","25292","25462","25852","25382"));
         java.util.List<ScooterCommands.Feature> features=new java.util.ArrayList<>(ScooterCommands.catalog());
         features.addAll(ScooterCommands.oemOnly());
         for(String[] c:CATALOG){
@@ -493,7 +508,7 @@ public final class ModelRegistryTest {
         check(ModelRegistry.rule("display_units",advertised("24431"),null,null).evidence==CapabilityResolver.Evidence.OEM_MAPPED
             &&ModelRegistry.rule("charge_limit",advertised("24431"),null,null).evidence==CapabilityResolver.Evidence.OEM_MAPPED
             &&ModelRegistry.rule("drive_speed_limit",advertised("24431"),null,null).reason==CapabilityResolver.Reason.MODEL_NOT_MAPPED,"OEM-mapped rows; the D-mode cap stays unmapped");
-        check(ModelRegistry.VERSION==20,"Registry version records every catalog scooter named and pictured, the lower kick-start try outside the low-start region, traction control wherever the official app shows it and the official region rules for Top speed and kick-start, beside the experimental table (including not-mapped tries), the known N65i, ST3 Pro (with its owner-verified controls), GT5 Max, GT3 Max, UT5 Ultra X and XT5 Pro, the other regional unions and control tables");
+        check(ModelRegistry.VERSION==21,"Registry version records the XT5 Max's ignored tries and drive-mode names, every catalog scooter named and pictured, the lower kick-start try outside the low-start region, traction control wherever the official app shows it and the official region rules for Top speed and kick-start, beside the experimental table (including not-mapped tries), the known N65i, ST3 Pro (with its owner-verified controls), GT5 Max, GT3 Max, UT5 Ultra X and XT5 Pro, the other regional unions and control tables");
         check(ModelRegistry.rule("display_units",both("Q2547ZZ9US7777777","25381"),null,null).reason==CapabilityResolver.Reason.IDENTITY_CONFLICT,"Conflict reason");
         boolean unknownKey=false;try{ModelRegistry.rule("not_a_feature",us,null,null);}catch(IllegalArgumentException expected){unknownKey=true;}
         check(unknownKey,"Unknown keys are rejected");

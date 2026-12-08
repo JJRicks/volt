@@ -6,8 +6,8 @@ categories, truncated, corrupted; password "synthetic scenario password"), clear
 seeds a "target" phone (another scooter, 12 charges) and copies the files plus the legacy
 .voltrides and dashboard layout fixtures to Download/volt-scenario/ for the system picker.
 Afterwards `--inspect` prints what a restore left behind. `--render` instead renders the restore
-screens (bad file, categories, destinations, merge review) at each --case in-process, because
-FLAG_SECURE keeps them out of screenshots.
+screens (bad file, categories, destinations, merge review) at each --case in-process (written when
+the screen still blocked screenshots).
 """
 import argparse
 import pathlib

@@ -6,6 +6,7 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.StandardCopyOption;
 import java.util.*;
 import java.util.zip.*;
 import javax.crypto.SecretKey;
@@ -26,6 +27,8 @@ final class BackupArchive {
     private static final String MANIFEST = "manifest.bin", UNASSIGNED = "prefs/unassigned.bin", DATABASE = "database/" + AppDataArchive.DATABASE;
     private static final String UUID_PATTERN = "[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}";
     private static final String[] RECORDING_FOLDERS = {"rides", "phone-rides", "charge-recordings"};
+    /** Beside a stage's data: each journal a merge plan re-associated, as the backup held it (keepOriginal). */
+    private static final String ORIGINALS = "originals";
 
     /** Android supplies preferences, SQLite and layout validation; tests supply fakes and faults. */
     interface Storage extends AppDataArchive.Storage {
@@ -97,22 +100,26 @@ final class BackupArchive {
         final List<CharSequence> messages;
         final Map<String, Map<String, Object>> preferences;
         final boolean history;
+        /** This phone's recordings folders when planned (recordingsSeen): what Replace everything removes. */
+        final String recordings;
         Plan(Prepared prepared, Set<String> categories, boolean replace, Map<String, String> mapping, Map<String, String> historyMapping, List<String> additions,
-                List<CharSequence> messages, Map<String, Map<String, Object>> preferences, boolean history) {
+                List<CharSequence> messages, Map<String, Map<String, Object>> preferences, boolean history, String recordings) {
             this.prepared = prepared; this.categories = Collections.unmodifiableSet(categories); this.replace = replace; this.mapping = Collections.unmodifiableMap(mapping);
             this.historyMapping = Collections.unmodifiableMap(historyMapping); this.additions = Collections.unmodifiableList(additions);
             this.messages = Collections.unmodifiableList(new ArrayList<>(messages)); this.lines = Collections.unmodifiableList(english(messages));
-            this.preferences = preferences; this.history = history;
+            this.preferences = preferences; this.history = history; this.recordings = recordings;
         }
         private static List<String> english(List<CharSequence> messages) {
             List<String> result = new ArrayList<>();
             for (CharSequence message : messages) result.add(message instanceof Msg ? ((Msg) message).english() : message.toString());
             return result;
         }
-        /** Same effect on the same live data, so an approval still describes what apply will do. */
+        /** Same effect on the same live data, so an approval still describes what apply will do. Replace everything removes
+         * every recording here, so a ride or charge saved, or still being written, since the review needs a fresh one; a merge
+         * removes none (its lines already count what it adds against what is here). */
         boolean same(Plan other) {
             return other != null && replace == other.replace && additions.equals(other.additions) && lines.equals(other.lines) && preferences.equals(other.preferences)
-                    && historyMapping.equals(other.historyMapping) && history == other.history;
+                    && historyMapping.equals(other.historyMapping) && history == other.history && (!replace || recordings.equals(other.recordings));
         }
     }
     /**
@@ -581,6 +588,10 @@ final class BackupArchive {
         for (String category : CATEGORIES) if (selected.contains(category)) categories.add(category);
         if (categories.isEmpty() || categories.size() != new HashSet<>(selected).size() || !prepared.categories.keySet().containsAll(categories)) throw new BackupException(M.backupEngineChooseWhatRestore());
         if (replace && (!prepared.complete || categories.size() != CATEGORIES.length)) throw new BackupException(M.backupEngineReplaceEverythingNeedsComplete());
+        // Replace everything installs the staged folders as they are: an earlier merge preview of this file re-associated
+        // some journals in place, so the backup's own bytes go back first.
+        if (replace) restoreOriginals(prepared);
+        String recordings = recordingsSeen(storage);
         Map<String, Map<String, Object>> live = copy(storage.preferences());
         List<CharSequence> lines = new ArrayList<>(); List<String> additions = new ArrayList<>();
         Map<String, String> mapping = new LinkedHashMap<>(), historyMapping = new LinkedHashMap<>();
@@ -640,8 +651,8 @@ final class BackupArchive {
                 }
                 lines.add(M.backupEnginePlanPreferences(count(incoming), count(incoming)));
             }
-            if (categories.contains(BackupRegistry.RIDES)) recordings(storage, prepared.data, prepared.rides, false, mapping, additions, lines, prepared.orphans);
-            if (categories.contains(BackupRegistry.CHARGES)) recordings(storage, prepared.data, prepared.charges, true, mapping, additions, lines, null);
+            if (categories.contains(BackupRegistry.RIDES)) recordings(storage, prepared, prepared.rides, false, mapping, additions, lines, prepared.orphans);
+            if (categories.contains(BackupRegistry.CHARGES)) recordings(storage, prepared, prepared.charges, true, mapping, additions, lines, null);
             if (categories.contains(BackupRegistry.HISTORY)) {
                 Set<String> targets = new LinkedHashSet<>(); int skipped = 0;
                 for (String source : prepared.history) { String target = mapping.get(source); if (target == null || target.equals(SKIP)) skipped++; else { historyMapping.put(source, target); targets.add(target); } }
@@ -697,7 +708,7 @@ final class BackupArchive {
                 || Boolean.TRUE.equals(result.get("app_settings").get("just_back_basemap")))) lines.add(M.backupEnginePlanOnlineMap());
         Map<String, Map<String, Object>> touched = new LinkedHashMap<>();
         for (String name : BackupRegistry.NAMESPACES) if (!result.get(name).equals(live.get(name))) touched.put(name, result.get(name));
-        return new Plan(prepared, categories, replace, mapping, historyMapping, additions, lines, touched, history);
+        return new Plan(prepared, categories, replace, mapping, historyMapping, additions, lines, touched, history, recordings);
     }
     private static void scooters(Prepared prepared, Map<String, Map<String, Object>> live, List<BackupProfiles.Profile> local, Map<String, String> mapping,
             Map<String, Map<String, Object>> result, List<CharSequence> lines) {
@@ -755,10 +766,12 @@ final class BackupArchive {
         String kept = OdometerCarry.merged(here instanceof String ? (String) here : null, incoming instanceof String ? (String) incoming : null);
         if (kept != null) result.get("app_settings").put(OdometerCarry.key(id), kept);
     }
-    /** Dashboards or scooter preferences: each mapped scooter's entries are replaced as a set. */
+    /** Dashboards or scooter preferences: each mapped scooter's entries are replaced as a set. A layout file carries only
+     * Widgets Home's {@code dashboard_} keys, so it replaces only those: riding mode's layout and power scale stay. */
     private static void perScooter(String category, Prepared prepared, Map<String, String> mapping, Map<String, Integer> uses, Map<String, String> names,
             Map<String, Map<String, Object>> result, List<CharSequence> lines) {
         Set<String> sources = perProfile(prepared.preferences, category), replaced = new LinkedHashSet<>(), shared = new LinkedHashSet<>(); int skipped = 0;
+        boolean layoutFile = prepared.kind.equals("layout");
         for (String source : sources) {
             String target = mapping.get(source);
             if (target == null || target.equals(SKIP)) { skipped++; continue; }
@@ -766,7 +779,8 @@ final class BackupArchive {
             replaced.add(target);
             for (String name : BackupRegistry.NAMESPACES) {
                 result.get(name).keySet().removeIf(key -> { BackupRegistry.Rule rule = BackupRegistry.rule(name, key);
-                    return rule != null && rule.perProfile && target.equals(rule.profile(key)) && (category.equals(rule.category) || (category.equals(BackupRegistry.DASHBOARDS) && rule.excluded() && rule.key.startsWith("dashboard_"))); });
+                    return rule != null && rule.perProfile && target.equals(rule.profile(key)) && (!layoutFile || rule.key.startsWith("dashboard_"))
+                            && (category.equals(rule.category) || (category.equals(BackupRegistry.DASHBOARDS) && rule.excluded() && rule.key.startsWith("dashboard_"))); });
                 for (Map.Entry<String, Object> entry : prepared.preferences.get(name).entrySet()) {
                     BackupRegistry.Rule rule = BackupRegistry.rule(name, entry.getKey());
                     if (rule != null && category.equals(rule.category) && rule.perProfile && source.equals(rule.profile(entry.getKey())))
@@ -788,7 +802,8 @@ final class BackupArchive {
         if (skipped > 0) lines.add(M.backupEnginePlanCategorySkipped(skipped, shown, skipped));
     }
     /** Add-only by UUID, then by scooter and START clocks; a differing local copy is kept. */
-    private static void recordings(Storage storage, File data, List<Recording> staged, boolean charges, Map<String, String> mapping, List<String> additions, List<CharSequence> lines, List<String> orphans) throws IOException {
+    private static void recordings(Storage storage, Prepared prepared, List<Recording> staged, boolean charges, Map<String, String> mapping, List<String> additions, List<CharSequence> lines, List<String> orphans) throws IOException {
+        File data = prepared.data;
         File liveFolder = new File(storage.files(), charges ? "charge-recordings" : "rides");
         Map<String, String> clocks = new HashMap<>();
         File[] existing = liveFolder.listFiles();
@@ -816,7 +831,11 @@ final class BackupArchive {
             if (charges && !ChargeSessionStore.validProfile(target)) { notRestored++; continue; }
             File journal = AppDataArchive.contained(data, "files/" + recording.path);
             if (!recording.profile.equals(target) || !current(journal, charges).equals(target)) {
-                if (charges) ChargeSessionStore.reassignJournal(journal, target); else RideStore.reassignJournal(journal, target);
+                // Back to the backup's own scooter: its own bytes, when an earlier preview kept them.
+                if (!recording.profile.equals(target) || !restoreOriginal(prepared, recording.path)) {
+                    keepOriginal(prepared, recording.path);
+                    if (charges) ChargeSessionStore.reassignJournal(journal, target); else RideStore.reassignJournal(journal, target);
+                }
             }
             boolean exists = false, equal = true;
             List<String> group = charges ? Arrays.asList("charge-recordings/" + recording.id + ".csv", "charge-recordings/" + recording.id + ".active") : RideArchive.paths(recording.id);
@@ -849,6 +868,50 @@ final class BackupArchive {
         if (notRestored > 0) lines.add(plural(notRestored, noun) + " skipped · scooter not restored");
         if (unreadable > 0) lines.add(plural(unreadable, noun) + " skipped · unreadable");
         if (orphans != null && !orphans.isEmpty()) lines.add(M.backupEnginePlanPhoneFilesSkipped(orphans.size(), orphans.size()));
+    }
+    /** Keeps a staged journal as the backup held it (bytes and date), once, before a merge plan re-associates it in place. */
+    private static void keepOriginal(Prepared prepared, String path) throws IOException {
+        File kept = AppDataArchive.contained(new File(prepared.directory, ORIGINALS), path);
+        if (kept.exists()) return;
+        File journal = AppDataArchive.contained(prepared.data, "files/" + path), partial = new File(kept.getPath() + ".partial");
+        try {
+            AppDataArchive.copyFile(journal, partial, AppDataArchive.MAX_FILE_BYTES);
+            partial.setLastModified(journal.lastModified());
+            Files.move(partial.toPath(), kept.toPath(), StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException failure) {
+            // A copy cut short (no space) is removed at once: left in the stage, it would hold that space until the stage
+            // goes, and a retry in this session would need it on top (BackupTransaction's margin). Council P3 on #966.
+            try { AppDataArchive.deleteTree(partial); } catch (IOException cleanup) { failure.addSuppressed(cleanup); }
+            throw failure;
+        }
+    }
+    /** Puts one kept journal back in the stage; false when none was kept. */
+    private static boolean restoreOriginal(Prepared prepared, String path) throws IOException {
+        File kept = AppDataArchive.contained(new File(prepared.directory, ORIGINALS), path);
+        if (!kept.isFile()) return false;
+        Files.move(kept.toPath(), AppDataArchive.contained(prepared.data, "files/" + path).toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        return true;
+    }
+    /** Every kept journal back in the stage, so the stage holds the backup's files as they were. */
+    private static void restoreOriginals(Prepared prepared) throws IOException {
+        File originals = new File(prepared.directory, ORIGINALS);
+        for (String folder : RECORDING_FOLDERS) {
+            File[] kept = new File(originals, folder).listFiles();
+            if (kept != null) for (File file : kept) if (!file.getName().endsWith(".partial")) restoreOriginal(prepared, folder + "/" + file.getName());
+        }
+        AppDataArchive.deleteTree(originals);
+    }
+    /** This phone's recordings folders, each as its file count, newest change and total size. A folder that can't be listed
+     * counts as -1 here; Replace everything then refuses at its rollback copy, before any change (BackupTransaction). */
+    static String recordingsSeen(Storage storage) {
+        StringBuilder seen = new StringBuilder();
+        for (String folder : RECORDING_FOLDERS) {
+            File directory = new File(storage.files(), folder); File[] files = directory.listFiles();
+            long newest = 0, bytes = 0; int count = files == null ? directory.exists() ? -1 : 0 : files.length;
+            if (files != null) for (File file : files) { newest = Math.max(newest, file.lastModified()); bytes += file.length(); }
+            seen.append(folder).append(':').append(count).append(':').append(newest).append(':').append(bytes).append(';');
+        }
+        return seen.toString();
     }
     private static String current(File journal, boolean charge) throws IOException {
         if (charge) return ChargeSessionStore.inspectJournal(journal).profile;

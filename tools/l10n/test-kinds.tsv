@@ -80,6 +80,7 @@ tests/l10n/LiveChargingHoldCheckTest.java	feature	the hardware sweep's hold rule
 tests/l10n/LockStateTextTest.java	proof	references the catalog (T, M, Msg or EnglishText), so it asserts catalog English or how code calls it
 tests/l10n/MadeKeyPromptTest.java	feature	when the made-key backup prompt shows, on synthetic keys, and its control flow in source; no words
 tests/l10n/MainTextTest.java	proof	references the catalog (T, M, Msg or EnglishText), so it asserts catalog English or how code calls it
+tests/l10n/MaintenanceFieldsTest.java	proof	references the catalog (T, M, Msg or EnglishText), so it asserts catalog English or how code calls it
 tests/l10n/MaintenanceManualTest.java	proof	asserts maintenance task names and interval text (Every 6 months or 500 km)
 tests/l10n/MaintenanceNotifyTest.java	proof	asserts reminder notice text; unsure, so proof
 tests/l10n/MaintenanceOfflineAddTest.java	proof	asserts the add and edit sheets' note text

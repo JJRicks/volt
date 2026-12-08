@@ -171,6 +171,8 @@ done < <(grep -v '^#' "$TEST_DIR/parity-exports.tsv")
 # Widgets Home's cases (ParityExportDashboard) run the real DashboardConfig, with a test-only copy of Android's org.json.
 sources+=("$TEST_DIR"/json-stubs/org/json/*.java)
 for name in DashboardConfig DashboardLayout DashboardEditHistory DefaultDashboard AllWidgetsDashboard DashboardExampleIds RecorderTap ModelTiles Fmt; do sources+=("$APP_DIR/src/com/jjricks/volt/$name.java"); done
+# An unreadable stored dashboard is kept until the rider changes it (DashboardConfig with the backup suites' stores).
+sources+=("$TEST_DIR/DashboardConfigKeepTest.java")
 # The connection policy's cases (ParityExportConnection) need Android's WorkReasons.
 sources+=("$APP_DIR/src/com/jjricks/volt/WorkReasons.java")
 # Its range and rides cases (tests/ParityExportRides.java; LiveRangeScenarios, RideText and RangeFigure come from the lists above and below).
@@ -209,6 +211,10 @@ sources+=("$APP_DIR/src/com/jjricks/volt/HomeReadings.java" "$TEST_DIR/HomeReadi
 sources+=("$APP_DIR/src/com/jjricks/volt/KeepOnCharging.java" "$TEST_DIR/KeepOnChargingTest.java")
 # The Ride page's riding totals (2.0.7): today, 3 days, this week and this month over the saved rides.
 sources+=("$APP_DIR/src/com/jjricks/volt/RideTotals.java" "$APP_DIR/src/com/jjricks/volt/RideTotalsLadder.java" "$TEST_DIR/RideTotalsTest.java")
+# One tap for the PIN and proximity switches (2.0.8): the wait for Volt's own PIN read, and where BleController applies it.
+sources+=("$APP_DIR/src/com/jjricks/volt/PinReadHold.java" "$TEST_DIR/PinReadHoldTest.java")
+# 2.0.8's Ride page: the live chart on a long ride, the Battery temperature line, and the rides list's loading count.
+sources+=("$APP_DIR/src/com/jjricks/volt/RideListProgress.java" "$TEST_DIR/RideReadingsTest.java")
 # Localization (l10n/README.md): the generated text catalog (T, M, EnglishText, AppLanguages), the Msg
 # that M needs, and every tests/l10n/*.sources list. Each line of a list is a repository path to compile
 # ("#" starts a comment); every listed tests/l10n/**Test.java then runs from the repository root as
@@ -262,8 +268,9 @@ java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.Ut5MaxStockPackModelTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.ChargeProgressTrackerTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.ChargeCurrentAverageTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.ChargeMeasureWindowTest
-java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.ChargeAlertPolicyTest
+java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.ChargeAlertPolicyTest "$APP_DIR/src/com/jjricks/volt/ScooterService.java"
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.RideTotalsTest
+java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.RideReadingsTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.NotificationPacerTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.LiveRangeEstimatorTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.FastChargeTaperTest "$APP_DIR/docs/validation/data/fast-charge-taper-v7"
@@ -339,6 +346,9 @@ java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.RidingLinkTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.RideSummaryStoreTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.RidesOpenTimingTest
 
+# The owner's rule: Volt never blocks screenshots or screen recording. No window in the app sets FLAG_SECURE (or
+# SurfaceView.setSecure); the BackupUiValidation emulator step checks the Back up screen as it runs.
+if grep -rnE 'FLAG_SECURE|setSecure\(' "$APP_DIR/src"; then echo "FLAG_SECURE (screenshot blocking) is not allowed in src/" >&2; exit 1; fi
 # Unified backup suites.
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.BackupRegistryTest "$APP_DIR/src/com/jjricks/volt"
 # These suites run hundreds of synthetic restores; a RAM-backed temporary folder keeps their
@@ -359,6 +369,9 @@ for name in MaintenanceDistanceTest MaintenancePolicyTest MaintenanceStoreTest; 
 (cd "$APP_DIR" && "${backup_java[@]}" -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.MaintenanceBackupTest)
 (cd "$APP_DIR" && "${backup_java[@]}" -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.HomeReadingsTest)
 (cd "$APP_DIR" && "${backup_java[@]}" -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.KeepOnChargingTest)
+# From the repo root: it checks BleController's and More's wiring in their source.
+(cd "$APP_DIR" && java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.PinReadHoldTest)
+(cd "$APP_DIR" && "${backup_java[@]}" -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.DashboardConfigKeepTest)
 
 # From the repo root: ModelRegistryTest checks the bundled model photos.
 for name in "${COMPAT_TESTS[@]}" OemControls ExperimentalControls; do (cd "$APP_DIR" && java -cp "$TEST_BUILD_DIR/classes" "com.jjricks.volt.${name}Test"); done

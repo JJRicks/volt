@@ -8,6 +8,19 @@ import java.util.List;
 
 /** Stable, named dashboard shortcuts. IDs never contain commands or arbitrary navigation targets. */
 public final class QuickAccessActions {
+    /**
+     * Whether a choice control's value has a label to show and say on Home's tiles and Clean Home's circles: one of the
+     * model's mapped choices (no choices known means nothing to judge it by), or a value its variant labels without
+     * offering it, the sentinel (the charge limit's unset 0, "Default (80%)") or a shown setting, as the Controls row
+     * reads it. Anything else is an unreadable value.
+     */
+    public static boolean labelled(CapabilityResolver.Decision decision, int value) {
+        int[] choices = decision.values(); if (choices.length == 0) return true;
+        for (int choice : choices) if (choice == value) return true;
+        FeatureVariant v = decision.variant;
+        if (v == null) return false;
+        return v.shows(value) || v.sentinel >= 0 && value == v.sentinel && !v.sentinelLabel.isEmpty();
+    }
     public static final int MIN_ITEMS = 2, MAX_ITEMS = 8;
     /** A scooter control's shortcut id is this prefix plus its ScooterCommands.Feature key (data, never shown). */
     public static final String FEATURE_PREFIX = "feature:";

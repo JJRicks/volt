@@ -1,0 +1,283 @@
+package com.jjricks.volt.tests;
+
+import android.Manifest;
+import android.bluetooth.BluetoothManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.graphics.Paint;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.TextView;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import com.jjricks.volt.BleController;
+import com.jjricks.volt.DashboardConfig;
+import com.jjricks.volt.DashboardLayout;
+import com.jjricks.volt.MainActivity;
+import com.jjricks.volt.ScooterProfiles;
+import com.jjricks.volt.ScooterService;
+
+/**
+ * Fresh disposable emulator only, Bluetooth off; the developer simulator, memory only (no scooter command). 2.0.8's controls
+ * touch-ups, at the emulator's size in the theme given ({@code -e theme dark|light}, {@code -e size_label}):
+ * <ul>
+ *   <li>No "Limited controls on this model" banner on an identified model (owner, Dec 7 2026): the simulated GT3 Max's
+ *       Controls page has none, and no Identify pill;</li>
+ *   <li>Widgets Home's Battery card colours Power as draw or regen only where the current is signed (PowerSign): the
+ *       UT5 MAX's draw is red, the GT3 Max's unsigned magnitude is plain text;</li>
+ *   <li>Home's Charge limit tile on a group S model (24431) reading the unset 0 shows and says "Default (80%)", not "—"
+ *       and ", unreadable value"; a value with no label (87) still reads unreadable;</li>
+ *   <li>the unlocked lock switch draws its words in LockThumbInk's unlocked ink (light: the deeper red, at least 4.5:1 on
+ *       the pink track), never the danger red.</li>
+ * </ul>
+ * Pictures go to the app's external files (controls-touchups-validation).
+ */
+public final class ControlsTouchupsValidation extends ValidationPart {
+    private Bundle args;
+    private MainActivity activity;
+    private String profileId;
+    private int assertions;
+    private final ArrayList<String> checks = new ArrayList<>(), screenshots = new ArrayList<>();
+
+    @Override public void onCreate(Bundle arguments) { args = arguments == null ? new Bundle() : arguments; start(); }
+    @Override public void onStart() {
+        Bundle result = new Bundle();
+        try {
+            admit();
+            main(() -> {
+                require(settings().edit().putBoolean("auto_connect", false).putBoolean("background_connection", false).putBoolean("developer_options", true)
+                        .putString("theme", theme()).putInt("dashboard_columns", 2)
+                        .putString("home_style", "widgets").putBoolean("home_style_chosen", true).commit(), "Fixture settings failed");
+                ScooterProfiles profiles = new ScooterProfiles(getTargetContext());
+                ScooterProfiles.Profile p = profiles.create("Synthetic scooter", "000000000208", 0); p.serial = "Q2538ZZ9US7777777";
+                profiles.update(p); profiles.select(p.id); profileId = p.id;
+                // Widgets Home with the Battery card and two Setting tiles: the charge limit and the headlight.
+                DashboardConfig config = new DashboardConfig(settings(), profileId);
+                DashboardConfig.Widget tiles = null; for (DashboardConfig.Widget w : config.widgets) if (w.type.equals("shortcuts")) tiles = w;
+                require(tiles != null, "The default Home has no Setting tiles");
+                tiles.quickActions.clear(); tiles.quickActions.addAll(Arrays.asList("feature:charge_limit", "feature:headlight"));
+                boolean battery = false; for (DashboardConfig.Widget w : config.widgets) battery |= w.type.equals("battery");
+                if (!battery) {
+                    DashboardConfig.Widget w = new DashboardConfig.Widget("battery");
+                    w.layouts.put(2, new DashboardLayout.Cell(w.id, 0, 0, 2, 6)); config.widgets.add(0, w);
+                }
+                config.save();
+            });
+            prefs("onboarding").edit().putBoolean("onboarding_done", true).commit();
+            activity = (MainActivity) startActivitySync(new Intent(getTargetContext(), MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            await(() -> activity.service() != null, "App did not launch"); settle();
+            main(() -> invoke(activity, "select", new Class<?>[]{String.class}, "home")); settle();
+            main(() -> require(activity.service().setSimulation(true), "Simulation did not start")); settle();
+            model("", null);
+            lockWords();
+            batteryPower();
+            model("24182", "ES");
+            batteryPower();
+            controlsPage();
+            model("24431", null);
+            chargeLimitTile();
+            main(() -> require(field(activity.service().ble, "gatt") == null, "Fixture opened Bluetooth"));
+            result.putString("result", "PASS");
+        } catch (Throwable error) {
+            result.putString("result", "FAIL"); result.putString("error", String.valueOf(error));
+            StringBuilder trace = new StringBuilder(); for (StackTraceElement e : error.getStackTrace()) { if (trace.length() > 1500) break; trace.append(e).append(" | "); }
+            result.putString("trace", trace.toString());
+            if (activity != null) try { screenshot("failure"); } catch (Throwable ignored) { }
+        } finally {
+            result.putInt("assertions", assertions); result.putStringArrayList("checks", checks); result.putStringArrayList("screenshots", screenshots);
+            result.putBoolean("physical_device_tested", false); result.putInt("scooter_mutations", 0);
+            if (activity != null) try { main(() -> { if (activity.service() != null && activity.service().simulating()) activity.service().setSimulation(false); activity.finish();
+                ScooterService.setUiVisible(false); getTargetContext().stopService(new Intent(getTargetContext(), ScooterService.class)); }); } catch (Throwable ignored) { }
+            finish("PASS".equals(result.getString("result")) ? 0 : 1, result);
+        }
+    }
+
+    /** The simulated model, connected. */
+    private void model(String pid, String region) throws Exception {
+        main(() -> activity.service().ble.setSimulationModel(pid, region)); settle();
+        await(() -> { AtomicReference<Boolean> ready = new AtomicReference<>(false); main(() -> ready.set(activity.service().ble.ready())); return ready.get(); },
+                "Simulated model " + pid + " did not connect");
+        main(() -> { activity.service().ble.setSimulationCharging(false); activity.service().ble.tickSimulation(); activity.redraw(); }); settle();
+    }
+
+    /** Home's lock switch, unlocked: its words in LockThumbInk's unlocked ink (light: #941216), never the danger red. */
+    private void lockWords() throws Exception {
+        main(() -> invoke(activity, "select", new Class<?>[]{String.class}, "home")); settle();
+        await(() -> { AtomicReference<Boolean> ok = new AtomicReference<>(false); main(() -> ok.set(Integer.valueOf(0).equals(activity.service().ble.featureValue("lock")))); return ok.get(); },
+                "The simulated scooter is not unlocked");
+        main(() -> {
+            View lock = (View) field(activity, "lockControl");
+            require(lock != null && lock.isShown(), "Home shows no lock switch");
+            lock.invalidate();
+        });
+        settle();
+        main(() -> {
+            Paint words = (Paint) field(field(activity, "lockControl"), "words");
+            int rgb = words.getColor() & 0xFFFFFF, expected = light() ? 0x941216 : activity.ui().accentText & 0xFFFFFF;
+            require(rgb == expected, "Unlocked lock words drawn in #" + Integer.toHexString(rgb) + ", expected #" + Integer.toHexString(expected));
+            require(rgb != (activity.ui().danger & 0xFFFFFF), "Unlocked lock words still in the danger red");
+        });
+        screenshot("home-unlocked");
+        checks.add(theme() + ": the unlocked lock switch's words use the unlocked ink (4.5:1 on the track, LockThumbInkTest)");
+    }
+
+    /** Widgets Home's Battery card: Power red for a signed draw (UT5 MAX), plain for an unsigned one (GT3 Max). */
+    @SuppressWarnings("unchecked") private void batteryPower() throws Exception {
+        main(() -> invoke(activity, "select", new Class<?>[]{String.class}, "home")); settle();
+        await(() -> { AtomicReference<Boolean> ok = new AtomicReference<>(false); main(() -> {
+            Object battery = tile("battery"); TextView watts = battery == null ? null : ((Map<String, TextView>) field(battery, "amounts")).get("power_w");
+            ok.set(watts != null && watts.getText().toString().matches(".*\\d.*")); }); return ok.get(); }, "The Battery card shows no Power");
+        String pid = activity.service().ble.simulationModel();
+        boolean unsigned = pid.equals("24182");
+        main(() -> {
+            ((View) field(activity, "scroll")).scrollTo(0, 0);
+            TextView watts = ((Map<String, TextView>) field(tile("battery"), "amounts")).get("power_w");
+            int color = watts.getCurrentTextColor();
+            if (unsigned) require(color == activity.ui().text, "GT3 Max (unsigned current): Power is tinted " + Integer.toHexString(color) + " for " + watts.getText());
+            else require(color == activity.ui().danger, "UT5 MAX draw: Power is not red, " + Integer.toHexString(color) + " for " + watts.getText());
+        });
+        screenshot(unsigned ? "battery-gt3-unsigned" : "battery-ut5-draw");
+        checks.add(theme() + ": Battery card Power " + (unsigned ? "plain on the GT3 Max (unsigned)" : "red on the UT5 MAX's draw"));
+    }
+
+    /** The GT3 Max's Controls page: no limited-model banner, no Identify. */
+    private void controlsPage() throws Exception {
+        HubTestPages.reach(runner(), activity, "controls"); settle();
+        main(() -> { activity.service().ble.tickSimulation(); activity.redraw(); }); settle();
+        main(() -> {
+            BleController ble = activity.service().ble;
+            Object screen = HubTestPages.part(activity, "ControlsScreen");
+            require(!ble.limitedBanner() && ((View) field(screen, "readOnlyBanner")).getVisibility() != View.VISIBLE, "An identified GT3 Max shows the limited-model banner");
+            require(((View) field(screen, "identifyAction")).getVisibility() != View.VISIBLE, "Identify shown for an identified model");
+            require(text(root(), "Limited controls on this model") == null, "The banner's words are on screen");
+        });
+        screenshot("controls-gt3");
+        checks.add(theme() + ": the GT3 Max's Controls page has no limited-model banner");
+    }
+
+    /** Group S's charge limit tile at the unset 0: "Default (80%)", said without "unreadable"; 87 stays unreadable. */
+    @SuppressWarnings("unchecked") private void chargeLimitTile() throws Exception {
+        main(() -> invoke(activity, "select", new Class<?>[]{String.class}, "home")); settle();
+        setChargeLimit(0);
+        await(() -> { AtomicReference<Boolean> ok = new AtomicReference<>(false); main(() -> {
+            View grid = root().findViewWithTag("setting-tiles");
+            ok.set(grid != null && described(grid, "Charge limit, Default (80%)") && !described(grid, "Charge limit, —")); }); return ok.get(); },
+                "The charge limit's unset 0 does not read Default (80%) on its tile");
+        main(() -> {
+            View grid = root().findViewWithTag("setting-tiles");
+            require(!descriptionContains(grid, "unreadable"), "A labelled sentinel is said as unreadable");
+            require(text(grid, "Default (80%)") != null, "The tile does not show Default (80%)");
+        });
+        screenshot("home-charge-limit-default");
+        setChargeLimit(87);
+        await(() -> { AtomicReference<Boolean> ok = new AtomicReference<>(false); main(() -> {
+            View grid = root().findViewWithTag("setting-tiles"); ok.set(grid != null && described(grid, "Charge limit, —, unreadable value")); }); return ok.get(); },
+                "A charge limit with no label (87) is not unreadable");
+        setChargeLimit(80);
+        checks.add(theme() + ": group S's charge limit tile shows and says Default (80%) for the unset 0; 87 stays unreadable");
+    }
+
+    private void setChargeLimit(int value) throws Exception {
+        main(() -> {
+            invoke(field(activity.service().ble, "simulation"), "setUnoffered", new Class<?>[]{String.class, int.class}, "charge_limit", value);
+            activity.service().ble.tickSimulation(); activity.redraw();
+        });
+        settle();
+    }
+
+    private Object tile(String type) {
+        Object screen = field(activity, "screen");
+        if (screen == null || !screen.getClass().getSimpleName().equals("DashboardScreen") || !(field(screen, "tiles") instanceof List)) return null;
+        for (Object tile : (List<?>) field(screen, "tiles")) if (((DashboardConfig.Widget) field(tile, "widget")).type.equals(type)) return tile;
+        return null;
+    }
+    private String theme() { return args.getString("theme", "dark"); }
+    private boolean light() { return theme().equals("light"); }
+    private void admit() {
+        String hardware = Build.HARDWARE.toLowerCase(Locale.ROOT);
+        require(hardware.contains("ranchu") || hardware.contains("goldfish") || Build.PRODUCT.startsWith("sdk_gphone"), "Refusing a physical phone");
+        for (String name : new String[]{"app_settings", "profiles", "scooter", "pending_documents", "control_evidence", "onboarding"})
+            require(prefs(name).getAll().isEmpty(), "Refusing existing private preferences");
+        File[] files = getTargetContext().getFilesDir().listFiles();
+        require(files != null && files.length == 0 && getTargetContext().databaseList().length == 0, "Refusing existing private data");
+        for (String permission : new String[]{Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT})
+            require(getTargetContext().checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED, "Grant Nearby permission on the emulator first");
+        BluetoothManager manager = getTargetContext().getSystemService(BluetoothManager.class);
+        require(manager == null || manager.getAdapter() == null || !manager.getAdapter().isEnabled(), "Emulator Bluetooth must stay off");
+    }
+    /** Some shown view under root has a content description starting with this text. */
+    private static boolean described(View view, String prefix) {
+        CharSequence d = view.getContentDescription();
+        if (view.isShown() && d != null && d.toString().startsWith(prefix)) return true;
+        if (view instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) view).getChildCount(); i++) if (described(((ViewGroup) view).getChildAt(i), prefix)) return true;
+        return false;
+    }
+    private static boolean descriptionContains(View view, String part) {
+        CharSequence d = view.getContentDescription();
+        if (view.isShown() && d != null && d.toString().contains(part)) return true;
+        if (view instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) view).getChildCount(); i++) if (descriptionContains(((ViewGroup) view).getChildAt(i), part)) return true;
+        return false;
+    }
+    private static TextView text(View view, String text) {
+        if (view instanceof TextView && view.isShown() && text.contentEquals(((TextView) view).getText())) return (TextView) view;
+        if (view instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) view).getChildCount(); i++) { TextView found = text(((ViewGroup) view).getChildAt(i), text); if (found != null) return found; }
+        return null;
+    }
+    private void screenshot(String label) throws Exception {
+        File dir = new File(getTargetContext().getExternalFilesDir(null), "controls-touchups-validation"); require(dir.isDirectory() || dir.mkdirs(), "Screenshot directory unavailable");
+        File file = new File(dir, args.getString("size_label", "size") + "-" + theme() + "-" + label + ".png");
+        android.graphics.Bitmap bitmap = getUiAutomation().takeScreenshot(); require(bitmap != null, "Screenshot unavailable");
+        try (FileOutputStream out = new FileOutputStream(file)) { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out); } finally { bitmap.recycle(); }
+        screenshots.add(file.getAbsolutePath()); TextCensus.write(runner(), file);
+    }
+    private View root() { return (View) field(activity, "root"); }
+    private SharedPreferences settings() { return prefs("app_settings"); }
+    private SharedPreferences prefs(String name) { return getTargetContext().getSharedPreferences(name, Context.MODE_PRIVATE); }
+    private void settle() { waitForIdleSync(); SystemClock.sleep(400); waitForIdleSync(); }
+    private void main(ThrowingRunnable task) {
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        runOnMainSync(() -> { try { task.run(); } catch (Throwable t) { failure.set(t); } });
+        if (failure.get() instanceof RuntimeException) throw (RuntimeException) failure.get();
+        if (failure.get() instanceof Error) throw (Error) failure.get();
+        if (failure.get() != null) throw new IllegalStateException(failure.get());
+    }
+    private interface ThrowingRunnable { void run() throws Exception; }
+    private void await(BooleanSupplier condition, String message) {
+        long until = SystemClock.uptimeMillis() + 10000;
+        while (SystemClock.uptimeMillis() < until) { if (condition.getAsBoolean()) return; SystemClock.sleep(150); }
+        require(condition.getAsBoolean(), message);
+    }
+    private void require(boolean condition, String message) { assertions++; if (!condition) throw new IllegalStateException(message); }
+    private Object field(Object target, String name) {
+        if (target == null) return null;
+        for (Class<?> type = target.getClass(); type != null; type = type.getSuperclass()) {
+            try { Field f = type.getDeclaredField(name); f.setAccessible(true); return f.get(target); }
+            catch (NoSuchFieldException ignored) { }
+            catch (IllegalAccessException e) { throw new IllegalStateException(e); }
+        }
+        throw new IllegalStateException("No field " + name + " on " + target.getClass().getName());
+    }
+    private Object invoke(Object target, String name, Class<?>[] types, Object... values) {
+        for (Class<?> type = target.getClass(); type != null; type = type.getSuperclass()) {
+            try { Method m = type.getDeclaredMethod(name, types); m.setAccessible(true); return m.invoke(target, values); }
+            catch (NoSuchMethodException ignored) { }
+            catch (java.lang.reflect.InvocationTargetException e) { throw new IllegalStateException(e.getCause()); }
+            catch (IllegalAccessException e) { throw new IllegalStateException(e); }
+        }
+        throw new IllegalStateException("No method " + name);
+    }
+}

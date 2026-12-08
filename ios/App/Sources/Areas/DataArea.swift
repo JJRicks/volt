@@ -2,6 +2,7 @@
 // (HubPages.DATA_STORAGE) under it.
 
 import SwiftUI
+import UIKit
 import VoltKit
 
 extension Route {
@@ -68,6 +69,27 @@ final class DataArea: VoltArea {
         }
         history.recordAll(profile, made, enabled: true)
     }
+
+    /// Renders only: the page on screen scrolled down by `points` (at most to its end), as a finger would leave it. The
+    /// page's scroll view is the largest visible one in the key window.
+    static func scrollFrontPage(by points: CGFloat) {
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+        guard let window = windows.first(where: \.isKeyWindow) ?? windows.first else { return }
+        var best: (scroll: UIScrollView, area: CGFloat)?
+        func visit(_ view: UIView) {
+            if view.isHidden || view.alpha < 0.01 { return }
+            if let s = view as? UIScrollView, s.isScrollEnabled, s.contentSize.height > s.bounds.height {
+                let frame = s.convert(s.bounds, to: window).intersection(window.bounds)
+                let area = frame.isNull ? 0 : frame.width * frame.height
+                if area > (best?.area ?? 0) { best = (s, area) }
+            }
+            view.subviews.forEach(visit)
+        }
+        visit(window)
+        guard let scroll = best?.scroll else { return }
+        let end = max(-scroll.adjustedContentInset.top, scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height)
+        scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: min(scroll.contentOffset.y + points, end)), animated: false)
+    }
     #endif
 
     override class func register(_ r: AreaRegistry) {
@@ -126,6 +148,17 @@ final class DataArea: VoltArea {
                 model.showIdle(id)
             }
             router.path = [.moreReadings]
+        }
+        // Data's scroll reset (MainActivity.openDiagnostics): Data on Readings, scrolled down; Service opened over it; then
+        // Service's Diagnostics & connection activity row's own open path. Frames: ~4 s Data scrolled, ~7 s Service,
+        // from ~10 s Data brought back.
+        r.scene(["data-scroll-reset"]) { _, model, router in
+            DataArea.choose("data-readings", model.settings)
+            model.startSimulation()
+            router.path = [.moreReadings]
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { DataArea.scrollFrontPage(by: 900) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { router.path.append(.service) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { ServiceDiagnosticsRow.open(model.settings, router) }
         }
         r.scene(["more-stale"]) { _, model, router in
             // The simulation's link ends after a few seconds: last-known values, "Disconnected · last seen".
