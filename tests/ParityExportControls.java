@@ -696,7 +696,9 @@ final class ParityExportControls {
                 .append(String.join("/", v.labels)).append(',').append(v.unit).append(',').append(v.min).append(',').append(v.max).append(',')
                 .append(v.step).append(',').append(v.offset).append(',').append(v.mask).append(',').append(v.shift).append(',').append(v.decode.name())
                 .append(',').append(v.parked).append(',').append(v.owner).append(',').append(v.lab).append(',').append(v.dynamicChoices).append(',')
-                .append(v.readable).append(',').append(v.sentinel).append(',').append(v.sentinelLabel).append(',').append(v.valueMask());
+                .append(v.readable).append(',').append(v.sentinel).append(',').append(v.sentinelLabel)
+                // The narrow tiles' short form (2.0.8), only where there is one, so every other variant's line stays as it was.
+                .append(v.sentinelShort.isEmpty() ? "" : "|" + v.sentinelShort).append(',').append(v.valueMask());
         return b.toString();
     }
 

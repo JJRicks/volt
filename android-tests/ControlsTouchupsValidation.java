@@ -40,7 +40,9 @@ import com.jjricks.volt.ScooterService;
  *   <li>Widgets Home's Battery card colours Power as draw or regen only where the current is signed (PowerSign): the
  *       UT5 MAX's draw is red, the GT3 Max's unsigned magnitude is plain text;</li>
  *   <li>Home's Charge limit tile on a group S model (24431) reading the unset 0 shows and says "Default (80%)", not "—"
- *       and ", unreadable value"; a value with no label (87) still reads unreadable;</li>
+ *       and ", unreadable value"; a value with no label (87) still reads unreadable; on a one-row card of four tiles it
+ *       shows whole ("80%" where "Default (80%)" doesn't fit, at 344 dp), muted, said with the Controls row's "Unknown
+ *       value · can't change safely", and its tap opens no choices (#965 F05, F06);</li>
  *   <li>the unlocked lock switch draws its words in LockThumbInk's unlocked ink (light: the deeper red, at least 4.5:1 on
  *       the pink track), never the danger red.</li>
  * </ul>
@@ -90,6 +92,7 @@ public final class ControlsTouchupsValidation extends ValidationPart {
             controlsPage();
             model("24431", null);
             chargeLimitTile();
+            narrowChargeLimitTile();
             main(() -> require(field(activity.service().ble, "gatt") == null, "Fixture opened Bluetooth"));
             result.putString("result", "PASS");
         } catch (Throwable error) {
@@ -189,6 +192,54 @@ public final class ControlsTouchupsValidation extends ValidationPart {
                 "A charge limit with no label (87) is not unreadable");
         setChargeLimit(80);
         checks.add(theme() + ": group S's charge limit tile shows and says Default (80%) for the unset 0; 87 stays unreadable");
+    }
+
+    /**
+     * #965 F05 and F06: a one-row card of four Setting tiles (the review's case: "Default (80%)" could be cut before its
+     * number at 344 dp). The unset 0 shows whole: "Default (80%)" where it fits, else its short form "80%", never cut; at
+     * 344 dp the short one. It keeps the Controls row's "can't change" meaning: muted (no lead-tile accent), said with the
+     * row's words, and a tap says why instead of opening choices the resolver would refuse. An offered 80 reads as usual.
+     */
+    private void narrowChargeLimitTile() throws Exception {
+        main(() -> {
+            DashboardConfig config = new DashboardConfig(settings(), profileId);
+            DashboardConfig.Widget tiles = null; for (DashboardConfig.Widget w : config.widgets) if (w.type.equals("shortcuts")) tiles = w;
+            require(tiles != null, "No Setting tiles");
+            tiles.quickActions.clear(); tiles.quickActions.addAll(Arrays.asList("feature:charge_limit", "feature:headlight", "feature:auto_sensor", "feature:turn_sound"));
+            config.save(); invoke(field(activity, "screen"), "render", new Class<?>[0]);
+        });
+        settle();
+        setChargeLimit(0);
+        String spoken = "Charge limit, Default (80%), unknown value · can't change safely";
+        await(() -> { AtomicReference<Boolean> ok = new AtomicReference<>(false); main(() -> {
+            View grid = root().findViewWithTag("setting-tiles"); ok.set(grid != null && described(grid, spoken)); }); return ok.get(); },
+                "The unset charge limit's tile does not say the Controls row's words");
+        main(() -> {
+            View grid = root().findViewWithTag("setting-tiles");
+            List<?> cells = (List<?>) field(grid, "cells");
+            require(cells.size() == 4 && (int) field(grid, "columns") == 4, "Not a one-row card of four tiles: " + cells.size() + " in " + field(grid, "columns") + " columns");
+            Object cell = null; for (Object c : cells) if (((com.jjricks.volt.QuickAccessActions.Entry) field(c, "entry")).id.equals("feature:charge_limit")) cell = c;
+            require(cell != null, "No charge limit tile");
+            require("Default (80%)".equals(field(cell, "fullValue")) && "80%".equals(field(cell, "shortValue")), "The tile's rungs are " + field(cell, "fullValue") + " / " + field(cell, "shortValue"));
+            TextView value = (TextView) field(cell, "value");
+            String shown = value.getText().toString();
+            require(shown.equals("Default (80%)") || shown.equals("80%"), "The tile shows " + shown);
+            float room = value.getWidth() - value.getTotalPaddingLeft() - value.getTotalPaddingRight();
+            require(value.getPaint().measureText(shown) <= room + 1 && (value.getLayout() == null || value.getLayout().getEllipsisCount(0) == 0),
+                    "The tile's value is cut: " + shown + " in " + room + " px");
+            if (args.getString("size_label", "").equals("344")) require(shown.equals("80%"), "At 344 dp the narrow tile shows " + shown + ", not its short form");
+            require(value.getCurrentTextColor() == activity.ui().muted && !(boolean) field(cell, "highlighted"), "The refused sentinel isn't muted: " + Integer.toHexString(value.getCurrentTextColor()));
+            checks.add(theme() + " " + args.getString("size_label", "") + ": a one-row card of four shows the unset charge limit as " + shown + ", whole, muted");
+        });
+        screenshot("home-charge-limit-narrow");
+        main(() -> invoke(activity, "quickAction", new Class<?>[]{String.class}, "feature:charge_limit")); settle();
+        main(() -> require(field(activity, "choiceSheet") == null && field(activity, "controlDialog") == null, "A tap on the refused sentinel opened choices"));
+        checks.add(theme() + ": its tap opens no choices (it says why, as the row does)");
+        setChargeLimit(80);
+        await(() -> { AtomicReference<Boolean> ok = new AtomicReference<>(false); main(() -> {
+            View grid = root().findViewWithTag("setting-tiles"); ok.set(grid != null && described(grid, "Charge limit, 80%") && !descriptionContains(grid, "can't change")); }); return ok.get(); },
+                "An offered charge limit still reads as refused");
+        checks.add(theme() + ": an offered 80% reads as usual, not refused");
     }
 
     private void setChargeLimit(int value) throws Exception {

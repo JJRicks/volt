@@ -300,9 +300,12 @@ public final class ModelRegistry {
     static final FeatureVariant OEM_TCS=oem("traction_control.oem","traction_control",0x5f,new int[]{0,1},OFF_ON,11,true);
     static final FeatureVariant OEM_LOW_POWER=oemAt("low_power.oem","low_power",0x6f,new int[]{5},new int[]{0,1},OFF_ON,32,255,0,true);
     static final FeatureVariant OEM_LONG_RANGE=oemAt("long_range_mode.oem","long_range_mode",0x6f,new int[]{7},new int[]{0,1},OFF_ON,38,255,0,true);
-    /** Raw 0 is the OEM's "not set" value (it shows 80%): Volt shows it but treats it as unknown. */
+    /**
+     * Raw 0 is the OEM's "not set" value (it shows 80%): Volt shows it but treats it as unknown. A narrow tile shortens it to
+     * "80%" (the 80 choice's own label, so it reads in every language as that choice does).
+     */
     static final FeatureVariant OEM_CHARGE_LIMIT=oemAt("charge_limit.oem","charge_limit",0x6f,new int[]{4},new int[]{80,85,90,95,100},
-        new String[]{"80%","85%","90%","95%","100%"},31,255,0,true).withSentinel(0,"Default (80%)");
+        new String[]{"80%","85%","90%","95%","100%"},31,255,0,true).withSentinel(0,"Default (80%)","80%");
     static final FeatureVariant OEM_TIMED_CHARGING=oemAt("timed_charging.oem","timed_charging",0x6f,new int[]{1},new int[]{0,1},OFF_ON,33,255,0,true);
     /** 0x6f sel 3, BE32 local seconds at offsets 27-30; whole hours within 48 h (chargeStartAllowed). */
     static final FeatureVariant OEM_CHARGE_START=new FeatureVariant("charge_start.oem_hours","charge_start",0x6f,new int[]{3},new int[0],new String[0],"",0,Integer.MAX_VALUE,1,
@@ -788,6 +791,28 @@ public final class ModelRegistry {
         if(d==null)return false;
         String prefix=longestPrefix(d.rulePid(),TRIED_IGNORED.keySet().toArray(new String[0]));
         return !prefix.isEmpty()&&TRIED_IGNORED.get(prefix).contains(feature);
+    }
+    /**
+     * The Lab variant a try of this control ran with on this model before TRIED_IGNORED retired it there, or null when
+     * it isn't retired here. GuidedTest.review reads an interrupted try's field by it (experimentalRule no longer offers
+     * it), so a try 2.0.7 left unfinished is resolved by a fresh reading instead of reading as "rules changed".
+     */
+    static FeatureVariant retiredTry(String feature,DeviceDescriptor d){
+        if(!triedIgnored(feature,d))return null;
+        Resolution r=resolve(d);
+        return r.layer==Layer.OEM_GROUP&&!r.conflict?TRY.get(feature):null;
+    }
+    /**
+     * The scooter pages' "Limited controls on this model" banner and its Identify pill (BleController.limitedBanner): a
+     * model Volt can't tell yet (the shared layer, no advertised Model ID) or one whose advertised Model ID conflicts with
+     * its serial's family (the shared layer, its model controls hidden). Identify reads the advertisement again. An
+     * identified model never shows it (owner, Dec 7 2026), nor does a UT5 MAX an advertisement disagrees with, whose
+     * controls stay. No descriptor: no banner.
+     */
+    static boolean limitedBanner(DeviceDescriptor d){
+        if(d==null)return false;
+        Resolution r=resolve(d);
+        return r.layer==Layer.SHARED&&(r.conflict||d.pidSource()!=DeviceDescriptor.PidSource.ADVERTISED);
     }
     private static boolean offered(Rule rule){return rule.support==CapabilityResolver.Support.KNOWN_ENCODING&&rule.reason==CapabilityResolver.Reason.NONE;}
     /**
