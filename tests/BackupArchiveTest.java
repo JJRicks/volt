@@ -236,10 +236,12 @@ public final class BackupArchiveTest {
         File layout = new File(FIXTURES, "dashboards-v1.json");
         Set<String> dashboards = Collections.singleton(BackupRegistry.DASHBOARDS);
         final String D = "d0000000-0000-4000-8000-00000000000d";
+        // RidingConfig.LAYOUT_PREFIX and SCALE_PREFIX, spelled out (the iPhone's parity exporters reach this class).
+        final String RIDING_LAYOUT = "riding_layout_v1_", RIDING_SCALE = "riding_power_scale_v1_";
         // Case: a layout-only file onto the selected scooter.
         BackupTestStore phone = phone(new File(root, "layout-keeps-riding"));
-        phone.put("app_settings", RidingConfig.LAYOUT_PREFIX + C, "{\"phone\":\"riding C\"}");
-        phone.put("app_settings", RidingConfig.SCALE_PREFIX + C, "{\"phone\":\"scale C\"}");
+        phone.put("app_settings", RIDING_LAYOUT + C, "{\"phone\":\"riding C\"}");
+        phone.put("app_settings", RIDING_SCALE + C, "{\"phone\":\"scale C\"}");
         BackupArchive.Prepared file = phone.stage(layout, null);
         BackupArchive.Plan plan = phone.plan(file, dashboards, false, null);
         check(plan.lines.get(0).equals("Dashboards: replaces layouts for Phone UT5"), "a layout file's preview is unchanged");
@@ -247,7 +249,7 @@ public final class BackupArchiveTest {
         Map<String, Object> app = phone.preferences().get("app_settings");
         check(((String) app.get("dashboard_v1_" + C)).contains("\"Synthetic\"") && !app.containsKey("dashboard_slot_v1_" + C + "_1") && Integer.valueOf(3).equals(app.get("dashboard_columns")),
                 "a layout file still replaces the dashboard, its slots and columns");
-        check("{\"phone\":\"riding C\"}".equals(app.get(RidingConfig.LAYOUT_PREFIX + C)) && "{\"phone\":\"scale C\"}".equals(app.get(RidingConfig.SCALE_PREFIX + C)),
+        check("{\"phone\":\"riding C\"}".equals(app.get(RIDING_LAYOUT + C)) && "{\"phone\":\"scale C\"}".equals(app.get(RIDING_SCALE + C)),
                 "a layout file keeps the scooter's riding-mode layout and power scale");
         // Case: a per-scooter mapping, the layout file onto a scooter that isn't the selected one.
         BackupTestStore two = phone(new File(root, "layout-mapped-riding"));
@@ -256,7 +258,7 @@ public final class BackupArchiveTest {
         data.get("profiles").put("items", items.substring(0, items.length() - 1) + "," + BackupTestStore.profileItem(D, "Second UT5", "", "SERIAL-D") + "]");
         Map<String, Object> mine = data.get("app_settings");
         mine.put("dashboard_v1_" + D, "[{\"id\":\"second\"}]"); mine.put("dashboard_slot_v1_" + D + "_1", "second slot");
-        for (String id : new String[]{C, D}) { mine.put(RidingConfig.LAYOUT_PREFIX + id, "riding " + id); mine.put(RidingConfig.SCALE_PREFIX + id, "scale " + id); }
+        for (String id : new String[]{C, D}) { mine.put(RIDING_LAYOUT + id, "riding " + id); mine.put(RIDING_SCALE + id, "scale " + id); }
         two.write(data);
         Map<String, Object> before = new LinkedHashMap<>(two.preferences().get("app_settings"));
         BackupArchive.Prepared mapped = two.stage(layout, null);
@@ -265,38 +267,38 @@ public final class BackupArchiveTest {
         BackupTransaction.apply(two, toD);
         app = two.preferences().get("app_settings");
         check(((String) app.get("dashboard_v1_" + D)).contains("\"Synthetic\"") && ((String) app.get("dashboard_slot_v1_" + D + "_0")).contains("Shared slot") && !app.containsKey("dashboard_slot_v1_" + D + "_1")
-                && ("riding " + D).equals(app.get(RidingConfig.LAYOUT_PREFIX + D)) && ("scale " + D).equals(app.get(RidingConfig.SCALE_PREFIX + D)),
+                && ("riding " + D).equals(app.get(RIDING_LAYOUT + D)) && ("scale " + D).equals(app.get(RIDING_SCALE + D)),
                 "a mapped layout file replaces that scooter's dashboard and keeps its riding layout and power scale");
         for (Map.Entry<String, Object> e : before.entrySet()) if (e.getKey().endsWith(C) || e.getKey().contains(C + "_"))
             check(Objects.equals(e.getValue(), app.get(e.getKey())), "a layout file mapped elsewhere leaves the selected scooter's " + e.getKey());
         // Case: a full-settings file. Its Dashboards replace the scooter's set, riding layout and power scale included, by
         // the mapping (backup A is this phone's C by serial; backup B mapped onto D).
         BackupTestStore source = BackupTestStore.rich(new File(root, "layout-riding-source"));
-        source.put("app_settings", RidingConfig.LAYOUT_PREFIX + BackupTestStore.A, "riding from backup A");
-        source.put("app_settings", RidingConfig.SCALE_PREFIX + BackupTestStore.A, "scale from backup A");
-        source.put("app_settings", RidingConfig.LAYOUT_PREFIX + BackupTestStore.B, "riding from backup B");
+        source.put("app_settings", RIDING_LAYOUT + BackupTestStore.A, "riding from backup A");
+        source.put("app_settings", RIDING_SCALE + BackupTestStore.A, "scale from backup A");
+        source.put("app_settings", RIDING_LAYOUT + BackupTestStore.B, "riding from backup B");
         byte[] complete = source.export(BackupTestStore.all());
         BackupTestStore full = phone(new File(root, "full-replaces-riding"));
         data = full.preferences(); items = (String) data.get("profiles").get("items");
         data.get("profiles").put("items", items.substring(0, items.length() - 1) + "," + BackupTestStore.profileItem(D, "Second UT5", "", "SERIAL-D") + "]");
-        for (String id : new String[]{C, D}) { data.get("app_settings").put(RidingConfig.LAYOUT_PREFIX + id, "riding " + id); data.get("app_settings").put(RidingConfig.SCALE_PREFIX + id, "scale " + id); }
+        for (String id : new String[]{C, D}) { data.get("app_settings").put(RIDING_LAYOUT + id, "riding " + id); data.get("app_settings").put(RIDING_SCALE + id, "scale " + id); }
         full.write(data);
         BackupArchive.Prepared all = full.stage(complete);
         Map<String, String> chosen = new LinkedHashMap<>();
         for (BackupArchive.Destination d : BackupArchive.destinations(full, all, dashboards)) chosen.put(d.source, d.source.equals(BackupTestStore.B) ? D : d.suggested);
         BackupTransaction.apply(full, BackupArchive.plan(full, all, dashboards, false, chosen));
         app = full.preferences().get("app_settings");
-        check("riding from backup A".equals(app.get(RidingConfig.LAYOUT_PREFIX + C)) && "scale from backup A".equals(app.get(RidingConfig.SCALE_PREFIX + C)),
+        check("riding from backup A".equals(app.get(RIDING_LAYOUT + C)) && "scale from backup A".equals(app.get(RIDING_SCALE + C)),
                 "a full backup's Dashboards bring its riding layout and power scale");
-        check("riding from backup B".equals(app.get(RidingConfig.LAYOUT_PREFIX + D)) && !app.containsKey(RidingConfig.SCALE_PREFIX + D) && "[{\"id\":\"w-b\"}]".equals(app.get("dashboard_v1_" + D)),
+        check("riding from backup B".equals(app.get(RIDING_LAYOUT + D)) && !app.containsKey(RIDING_SCALE + D) && "[{\"id\":\"w-b\"}]".equals(app.get("dashboard_v1_" + D)),
                 "a full backup's Dashboards replace a mapped scooter's set as a whole");
         // The Widgets sheet's own Import writes only Widgets Home's keys too.
         BackupTestStore sheet = phone(new File(root, "sheet-import-riding"));
-        sheet.put("app_settings", RidingConfig.LAYOUT_PREFIX + C, "riding C"); sheet.put("app_settings", RidingConfig.SCALE_PREFIX + C, "scale C");
+        sheet.put("app_settings", RIDING_LAYOUT + C, "riding C"); sheet.put("app_settings", RIDING_SCALE + C, "scale C");
         ParityExportDashboard.Prefs prefs = new ParityExportDashboard.Prefs();
         for (Map.Entry<String, Object> e : sheet.preferences().get("app_settings").entrySet()) prefs.values.put(e.getKey(), e.getValue());
         check(new DashboardConfig(prefs, C).importLayouts(new String(Files.readAllBytes(layout.toPath()), StandardCharsets.UTF_8))
-                && "riding C".equals(prefs.values.get(RidingConfig.LAYOUT_PREFIX + C)) && "scale C".equals(prefs.values.get(RidingConfig.SCALE_PREFIX + C)),
+                && "riding C".equals(prefs.values.get(RIDING_LAYOUT + C)) && "scale C".equals(prefs.values.get(RIDING_SCALE + C)),
                 "the Widgets sheet's Import keeps riding mode's layout and power scale");
         BackupArchive.discard(full, all);
         check(!BackupTransaction.needsRecovery(phone) && !BackupTransaction.needsRecovery(two) && !BackupTransaction.needsRecovery(full), "layout restores leave no staging");
