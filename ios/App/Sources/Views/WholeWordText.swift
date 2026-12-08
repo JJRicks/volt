@@ -57,9 +57,10 @@ struct WholeWordText: View {
         return steps.filter { $0 < size }
     }
 
-    /// The parts a line may break between: ordinary spaces only (a no-break space joins, as RideRecordTile.words).
+    /// The parts a line may break between: ordinary spaces (a no-break space joins, as RideRecordTile.words), and a
+    /// zero-width space, a file name's own break point (Export ride data: RideExportFiles.shownName).
     static func words(_ text: String) -> [String] {
-        text.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
+        text.split(whereSeparator: { $0 == " " || $0 == "\u{200B}" }).map(String.init)
     }
 }
 

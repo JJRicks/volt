@@ -483,10 +483,11 @@ struct WidgetsPaletteSheet: View {
         .contentShape(Rectangle())
     }
 
-    /// Usable ride energy's Experimental chip (palette: tagChip, muted, 11 pt); its row's label says it too.
+    /// Usable ride energy's Experimental chip (palette: tagChip, muted, 11 pt); its row's label says it too. Its one word
+    /// never breaks and never runs past the row (the + stays whole, G08): at the largest sizes on a narrow phone it steps
+    /// down a text size instead.
     private var experimentalChip: some View {
-        Text(TextCatalog.string("dashboard_experimental")).font(VoltTypeSpec(.medium, 11, .caption2).font)
-            .lineLimit(1).fixedSize()
+        WholeWordText(text: TextCatalog.string("dashboard_experimental")).font(VoltTypeSpec(.medium, 11, .caption2).font)
             .foregroundStyle(VoltPalette.muted)
             .padding(.horizontal, 8).padding(.vertical, 3)
             .background(Capsule().fill(VoltPalette.muted.opacity(0.17)))

@@ -110,17 +110,58 @@ private struct ExperimentalTrySheetContent: View {
                 Text(sheet.now).font(VoltTypeSpec(.bold, 15, .body).font).foregroundStyle(VoltPalette.text)
             }
             Rectangle().fill(VoltPalette.outline).frame(height: 1).padding(.leading, VoltMetrics.groupCardPaddingHorizontal)
-            fact(TextCatalog.string("more_lab_last_try")) { ExperimentalStatusPill(status: sheet.status) }
+            lastTry(sheet.status)
                 .accessibilityValue(sheet.status.spoken)
         }
         .padding(.top, 12)
     }
 
+    /// MoreScreen.LabSheet.fact: the name, then the value at the line's end. Where the two don't fit one line (the
+    /// largest sizes) the value goes under the name, so neither breaks a word and the value is never pushed out.
     private func fact<V: View>(_ label: String, @ViewBuilder _ value: () -> V) -> some View {
-        HStack {
-            Text(label).font(VoltTypeSpec(.regular, 14, .body).font).foregroundStyle(VoltPalette.muted)
-            Spacer(minLength: 12)
-            value()
+        let shown = value()
+        return ViewThatFits(in: .horizontal) {
+            HStack {
+                factName(label).lineLimit(1).fixedSize()
+                Spacer(minLength: 12)
+                shown.fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                WholeWordText(text: label).font(VoltTypeSpec(.regular, 14, .body).font).foregroundStyle(VoltPalette.muted)
+                shown
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
+        .padding(.vertical, 8)
+        .frame(minHeight: 50)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func factName(_ label: String) -> some View {
+        Text(label).font(VoltTypeSpec(.regular, 14, .body).font).foregroundStyle(VoltPalette.muted)
+    }
+
+    /// Last try: its pill's rungs on the name's line, longest first (LadderPill); where none fits there, the full
+    /// words under the name. The sheet always says it: the empty last rung is the list row's, not the sheet's (G09).
+    private func lastTry(_ status: ExperimentalPage.Status) -> some View {
+        let label = TextCatalog.string("more_lab_last_try")
+        let said = status.rungs.filter { !$0.isEmpty }
+        // No words at all: the name alone on its line.
+        let rungs = said.isEmpty ? [""] : said
+        return ViewThatFits(in: .horizontal) {
+            ForEach(Array(rungs.enumerated()), id: \.offset) { _, words in
+                HStack {
+                    factName(label).lineLimit(1).fixedSize()
+                    Spacer(minLength: 12)
+                    if !words.isEmpty { ExperimentalStatusPill(status: status, only: words) }
+                }
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                WholeWordText(text: label).font(VoltTypeSpec(.regular, 14, .body).font).foregroundStyle(VoltPalette.muted)
+                ExperimentalStatusPill(status: status, whole: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
         .padding(.vertical, 8)

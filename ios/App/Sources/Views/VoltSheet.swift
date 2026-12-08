@@ -24,10 +24,11 @@ struct VoltSheetHeader: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 8) {
-            Text(title)
+            // Wraps only between words: a word wider than the room ("Acceleration" at AX5 on a 375-point phone) steps
+            // the title down a text size rather than breaking (the narrow-label ladder).
+            WholeWordText(text: title)
                 .font(VoltType.sheetTitle.font)
                 .foregroundStyle(VoltPalette.text)
-                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityAddTraits(.isHeader)
             if let close {

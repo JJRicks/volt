@@ -291,26 +291,33 @@ private struct DataTitleText: View {
     }
 }
 
-/// StatsScreen's SegmentedSelector: the four sections in one outlined strip, the chosen one red; when the names don't
-/// fit one row, balanced rows of two (never a name cut).
+/// StatsScreen's SegmentedSelector (useCompactPadding, setWrapChoices, setBalancedRows): the four sections in one
+/// outlined strip, the chosen one red. Each name takes its own width (13 pt bold, 4 points either side) and the row's
+/// spare room is shared out equally, so the four keep one row wherever their words fit (G12); when they don't, balanced
+/// rows of two, then one per row, of equal widths (never a name cut).
 struct DataSectionTabs: View {
     @Binding var selection: String
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// SegmentedSelector's choice: ui.text(label, 13, true).
+    static let font = VoltTypeSpec(.bold, 13, .subheadline)
+    /// useCompactPadding: 4 dp either side (the selector's own 12 dp otherwise).
+    static let padding: CGFloat = 4
+
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            strip(rows: [StatsKeys.sections])
-            strip(rows: [Array(StatsKeys.sections.prefix(2)), Array(StatsKeys.sections.suffix(2))])
-            strip(rows: StatsKeys.sections.map { [$0] })
+            strip(rows: [StatsKeys.sections], single: true)
+            strip(rows: [Array(StatsKeys.sections.prefix(2)), Array(StatsKeys.sections.suffix(2))], single: false)
+            strip(rows: StatsKeys.sections.map { [$0] }, single: false)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(L.statsSections)
     }
 
-    private func strip(rows: [[String]]) -> some View {
-        VStack(spacing: 4) {
+    private func strip(rows: [[String]], single: Bool) -> some View {
+        VStack(spacing: 0) {
             ForEach(rows, id: \.self) { row in
-                HStack(spacing: 4) {
+                SelectorRowLayout(natural: single) {
                     ForEach(row, id: \.self) { tab($0) }
                 }
             }
@@ -323,17 +330,55 @@ struct DataSectionTabs: View {
         let chosen = id == selection
         return Button { VoltMotion.animate(reduce: reduceMotion, .easeInOut(duration: 0.18)) { selection = id } } label: {
             Text(L.statsTab(id))
-                .font(VoltType.button.font)
+                .font(Self.font.font)
                 .lineLimit(1)
                 .fixedSize()
                 .foregroundStyle(chosen ? Color.white : VoltPalette.text)
-                .padding(.horizontal, 10)
-                .frame(maxWidth: .infinity, minHeight: 44)
+                .padding(.horizontal, Self.padding)
+                // setMinWidth / setMinHeight 48 dp.
+                .frame(minWidth: 48, maxWidth: .infinity, minHeight: 48)
                 .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(chosen ? VoltPalette.accent : .clear))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(chosen ? [.isSelected, .isButton] : .isButton)
         .accessibilityIdentifier("live-stats-section-" + id)
+    }
+}
+
+/// SegmentedSelector.Track's row: in one row (natural) each choice its own width plus an equal share of the spare room;
+/// in wrapped rows, equal widths. Its ideal width is the choices' natural widths together, so ViewThatFits keeps the one
+/// row exactly while they fit.
+struct SelectorRowLayout: Layout {
+    let natural: Bool
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let ideal = subviews.map { $0.sizeThatFits(.unspecified) }
+        let total = ideal.reduce(0) { $0 + $1.width }
+        let width = proposal.width ?? total
+        let height = ideal.map(\.height).max() ?? 0
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let widths = SelectorRowLayout.widths(subviews.map { $0.sizeThatFits(.unspecified).width }, room: bounds.width, natural: natural)
+        var x = bounds.minX
+        for (index, subview) in subviews.enumerated() {
+            subview.place(at: CGPoint(x: x, y: bounds.minY), proposal: ProposedViewSize(width: widths[index], height: bounds.height))
+            x += widths[index]
+        }
+    }
+
+    /// Each choice's width: natural, its own width and an equal share of what's left (Track.onMeasure's single row:
+    /// natural + extra / count); otherwise, or where the natural widths don't fit, the room shared equally.
+    static func widths(_ ideal: [CGFloat], room: CGFloat, natural: Bool) -> [CGFloat] {
+        let count = ideal.count
+        guard count > 0 else { return [] }
+        let total = ideal.reduce(0, +)
+        if natural && total <= room {
+            let extra = (room - total) / CGFloat(count)
+            return ideal.map { $0 + extra }
+        }
+        return Array(repeating: room / CGFloat(count), count: count)
     }
 }

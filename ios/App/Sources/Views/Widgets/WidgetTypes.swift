@@ -88,26 +88,134 @@ struct WidgetBar: View {
 struct ReadingTilesWidget: View {
     let readings: WidgetReadings
     let keys: [String]
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(spacing: WidgetsGrid.gap) {
+        // ReadingTiles.textFactor: Volt's text size times the system's, never under 1.
+        let factor: CGFloat = max(1, WidgetsGrid.textScale(typeSize))
+        ReadingTilesLayout(factor: factor) {
             ForEach(keys, id: \.self) { key in
-                let value = readings.value(key)
-                VStack(alignment: .leading, spacing: 6) {
-                    WidgetGlyph(key: WidgetReadings.glyph(key), size: 18).foregroundStyle(VoltPalette.accentText)
-                    Spacer(minLength: 0)
-                    WidgetLabel(rungs: readings.rungs(key), glyph: WidgetReadings.glyph(key))
-                    WidgetValueText(value: value, size: 19)
-                }
-                .padding(.horizontal, 14).padding(.vertical, 12)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(VoltPalette.surface))
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(readings.label(key) + ", " + value.spoken)
-                .widgetTooltip(readings.tooltip(key), short: readings.rungs(key).last)
+                ReadingTileCell(readings: readings, key: key, minimum: (ReadingTilesLayout.minimumDp * factor).rounded())
             }
         }
     }
+}
+
+/// ReadingTiles.onMeasure: the tiles across the card, wrapping to two per row (or one) before a tile becomes narrower
+/// than about 88 points of text, but only into rows the card's height holds (a 44-point label and value each); three
+/// thin pillars in a tall card wrap 2 + 1 (ReadingSpan.splitThree). A part-filled last row: the last tile takes the
+/// empty cells (ReadingSpan.last). Each row shares the card's height.
+struct ReadingTilesLayout: Layout {
+    let factor: CGFloat
+
+    static let minimumDp: CGFloat = 88
+    static let rowDp: CGFloat = 44
+    /// ReadingTiles.FULL_TILE_DP: a full tile's height at 1x text.
+    static let fullTileDp: CGFloat = 96
+
+    /// The column count, Android's ints: width and budget (0: no height limit) in points, at text factor `factor`.
+    static func columns(count: Int, width: Int, budget: Int, gap: Int, factor: CGFloat) -> Int {
+        guard count > 0 else { return 1 }
+        let minimum = Int((minimumDp * factor).rounded())
+        let row = Int((rowDp * factor).rounded())
+        let maxRows = budget > 0 ? max(1, (budget + gap) / (row + gap)) : count
+        var columns = count
+        while columns > 1 && (width - (columns - 1) * gap) / columns < minimum {
+            let next = columns == 4 ? 2 : columns - 1
+            if (count + next - 1) / next > maxRows { break }
+            columns = next
+        }
+        let full = Int((fullTileDp * factor).rounded())
+        if ReadingSpan.splitThree(count: count, columns: columns, width: width, budget: budget, gap: gap, fullTile: full) { columns = 2 }
+        return columns
+    }
+
+    private func grid(_ bounds: CGSize, count: Int) -> (columns: Int, rows: Int, cell: CGFloat, row: CGFloat) {
+        let gap = Int(WidgetsGrid.gap)
+        let columns = Self.columns(count: count, width: Int(bounds.width), budget: Int(bounds.height), gap: gap, factor: factor)
+        let rows = (count + columns - 1) / max(1, columns)
+        let cell = max(1, (bounds.width - CGFloat(columns - 1) * WidgetsGrid.gap) / CGFloat(columns))
+        let row = max(1, (bounds.height - CGFloat(rows - 1) * WidgetsGrid.gap) / CGFloat(max(1, rows)))
+        return (columns, rows, cell, row)
+    }
+
+    /// The card's room; asked without one, the tiles' own sizes (one row across, or each row as tall as its tallest).
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let gaps = CGFloat(max(0, subviews.count - 1)) * WidgetsGrid.gap
+        let width: CGFloat = proposal.width ?? subviews.reduce(gaps) { $0 + $1.sizeThatFits(.unspecified).width }
+        if let height = proposal.height { return CGSize(width: width, height: height) }
+        let g = grid(CGSize(width: width, height: 0), count: subviews.count)
+        let tallest = subviews.map { $0.sizeThatFits(ProposedViewSize(width: g.cell, height: nil)).height }.max() ?? 0
+        return CGSize(width: width, height: CGFloat(g.rows) * tallest + CGFloat(max(0, g.rows - 1)) * WidgetsGrid.gap)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let count = subviews.count
+        guard count > 0 else { return }
+        let g = grid(bounds.size, count: count)
+        let span = ReadingSpan.last(count: count, columns: g.columns)
+        for (index, subview) in subviews.enumerated() {
+            let column = index % g.columns, row = index / g.columns
+            let cells = index == count - 1 ? span : 1
+            let width = CGFloat(cells) * g.cell + CGFloat(cells - 1) * WidgetsGrid.gap
+            let x = bounds.minX + CGFloat(column) * (g.cell + WidgetsGrid.gap)
+            let y = bounds.minY + CGFloat(row) * (g.row + WidgetsGrid.gap)
+            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: width, height: g.row))
+        }
+    }
+}
+
+/// One reading tile (ReadingTiles' cell): its icon, name and value, in the first of Android's modes that fits the
+/// row's height: full (the icon over the name), inline (a smaller icon beside the name), the name alone, the value
+/// alone. A tile narrower than its text's minimum (cramped) keeps 6 points at its sides instead of 14.
+private struct ReadingTileCell: View {
+    let readings: WidgetReadings
+    let key: String
+    let minimum: CGFloat
+    @State private var width: CGFloat = 0
+
+    var body: some View {
+        let value = readings.value(key)
+        let side: CGFloat = width > 0 && width < minimum ? 6 : 14
+        ViewThatFits(in: .vertical) {
+            VStack(alignment: .leading, spacing: 6) {
+                WidgetGlyph(key: WidgetReadings.glyph(key), size: 18).foregroundStyle(VoltPalette.accentText)
+                Spacer(minLength: 0)
+                name
+                WidgetValueText(value: value, size: 19)
+            }
+            .padding(.horizontal, side).padding(.vertical, 12)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    WidgetGlyph(key: WidgetReadings.glyph(key), size: 15).foregroundStyle(VoltPalette.accentText)
+                    name
+                }
+                Spacer(minLength: 0)
+                WidgetValueText(value: value, size: 19)
+            }
+            .padding(.horizontal, side).padding(.vertical, 4)
+            VStack(alignment: .leading, spacing: 2) {
+                name
+                Spacer(minLength: 0)
+                WidgetValueText(value: value, size: 19)
+            }
+            .padding(.horizontal, side).padding(.vertical, 4)
+            VStack(alignment: .leading, spacing: 0) {
+                Spacer(minLength: 0)
+                WidgetValueText(value: value, size: 19)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, side).padding(.vertical, 4)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(VoltPalette.surface))
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(readings.label(key) + ", " + value.spoken)
+        .widgetTooltip(readings.tooltip(key), short: readings.rungs(key).last)
+    }
+
+    private var name: some View { WidgetLabel(rungs: readings.rungs(key), glyph: WidgetReadings.glyph(key)) }
 }
 
 // MARK: Setting tiles (QuickAccessGrid, tiles): the lead tile filled while live; toggles show their power cue.
