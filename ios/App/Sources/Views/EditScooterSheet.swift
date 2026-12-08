@@ -65,8 +65,8 @@ struct EditScooterSheet: View {
         } bottom: {
             // The dialog's Cancel (muted) and Save name (red text), side by side at the end where both fit, else stacked.
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { Spacer(minLength: 0); cancel(full: false); save(full: false) }
-                VStack(spacing: 6) { save(full: true); cancel(full: true) }
+                HStack(spacing: 8) { Spacer(minLength: 0); cancelButton(full: false); saveButton(full: false) }
+                VStack(spacing: 6) { saveButton(full: true); cancelButton(full: true) }
             }
             .font(VoltType.button.font)
         }
@@ -132,7 +132,7 @@ struct EditScooterSheet: View {
         }
     }
 
-    private func cancel(full: Bool) -> some View {
+    private func cancelButton(full: Bool) -> some View {
         Button { dismiss() } label: {
             Text(L.cancel).lineLimit(1).fixedSize(horizontal: !full, vertical: false)
                 .padding(.horizontal, 10)
@@ -143,7 +143,7 @@ struct EditScooterSheet: View {
         .accessibilityIdentifier("scooter-edit-cancel")
     }
 
-    private func save(full: Bool) -> some View {
+    private func saveButton(full: Bool) -> some View {
         Button(action: save) {
             Text(TextCatalog.string("more_scooters_save_name")).lineLimit(1).fixedSize(horizontal: !full, vertical: false)
                 .padding(.horizontal, 10)

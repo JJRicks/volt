@@ -61,7 +61,7 @@ public enum EditScooter {
 }
 
 /// DriveModeStep.reading: the live drive mode, connected now, read in the last few seconds and since any disconnection;
-/// nil otherwise. The clock is the session's (Telemetry.Metric.updatedMs), passed in.
+/// nil otherwise. The clock is the session's (Metric.updatedMs), passed in.
 public struct DriveModeWatch: Sendable {
     /// A reading older than this, or from before the scooter was last seen disconnected, no longer shows the live mode.
     public static let freshMs: Int64 = 5000
@@ -73,7 +73,7 @@ public struct DriveModeWatch: Sendable {
 
     public init() {}
 
-    public mutating func reading(ready: Bool, metric: Telemetry.Metric?, nowMs: Int64) -> Int? {
+    public mutating func reading(ready: Bool, metric: Metric?, nowMs: Int64) -> Int? {
         if !ready { lostMs = nowMs; return nil }
         guard let m = metric, let v = m.numericValue, m.updatedMs >= 0 else { return nil }
         if nowMs - m.updatedMs > DriveModeWatch.freshMs || m.updatedMs <= lostMs { return nil }

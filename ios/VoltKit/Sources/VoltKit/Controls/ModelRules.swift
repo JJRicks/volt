@@ -846,8 +846,8 @@ extension ModelRegistry {
     /// modelLine in the shown language (Android's modelLineText): Edit scooter's model note.
     public static func modelLineText(_ d: DeviceDescriptor?) -> String {
         guard let d else { return "" }
-        if ut5Max(d) { return "UT5 MAX" }
-        if let t = knownModel(d) { return t.name }
+        // A model's name is the same in every language.
+        if ut5Max(d) || knownModel(d) != nil { return modelLine(d) }
         if !d.rulePid.isEmpty { return ControlsText.modelLine(d.rulePid) }
         return d.serialPid.isEmpty ? "" : ControlsText.modelLineUnconfirmed(d.serialPid)
     }

@@ -107,8 +107,8 @@ final class EditScooterTests: XCTestCase {
 
     // MARK: Name your drive modes
 
-    private func metric(_ value: Double?, at ms: Int64) -> Telemetry.Metric {
-        Telemetry.Metric(group: "ride", key: "driving_mode", label: "Driving mode (raw)", value: value.map { String($0) }, numericValue: value,
+    private func metric(_ value: Double?, at ms: Int64) -> Metric {
+        Metric(group: "ride", key: "driving_mode", label: "Driving mode (raw)", value: value.map { String($0) }, numericValue: value,
                          sourceCmd: 0x70, updatedMs: ms)
     }
 
@@ -146,6 +146,6 @@ final class EditScooterTests: XCTestCase {
         XCTAssertEqual(survey.summary, "Eco → Sport")
         let notes = OwnerNotes.appendTo("Body", "39991", ScooterModels.Choice.listed("GT5 Max"), survey)
         XCTAssertTrue(notes.contains("Drive modes: Eco → Sport"))
-        XCTAssertTrue(notes.contains("\"drive_mode_cycle_closed\":true"))
+        XCTAssertTrue(notes.contains("\"drive_mode_cycle_closed\": true"))
     }
 }

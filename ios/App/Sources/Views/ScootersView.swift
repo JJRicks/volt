@@ -48,8 +48,9 @@ struct ScootersView: View {
     /// Edit scooter closed after one of its buttons: the next sheet opens over My scooters (Android opens it as the
     /// dialog goes).
     private func editClosed() {
-        guard let (id, next) = afterEdit else { return }
+        guard let pending = afterEdit else { return }
         afterEdit = nil
+        let id = pending.id, next = pending.next
         guard let row = model.rows().first(where: { $0.id == id }) else { return }
         switch next {
         case .model: choosingModel = FindTarget(id: id)
