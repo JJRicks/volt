@@ -1150,7 +1150,9 @@ public final class MoreScreen implements AppScreen {
             ScooterService s = service();
             if (!s.profiles.setAside()) { host.toast(T.onboardingNewSaveFailed()); host.redraw(); return; }
             ScooterProfiles.Profile linked = s.ble.profile();
-            if (linked != null && findScooter(linked.id) == null) { if (s.simulating()) s.setSimulation(false); s.ble.disconnect(); s.ble.scooterSwitched(); }
+            // Its link ends: the scooter it was set up as went aside (the transport closes before the selection is redone).
+            BleController link = s.ble;
+            if (linked != null && findScooter(linked.id) == null) { if (s.simulating()) s.setSimulation(false); link.disconnect(); link.scooterSwitched(); }
             host.redraw();
         });
     }
