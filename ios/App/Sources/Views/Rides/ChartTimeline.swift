@@ -48,17 +48,20 @@ struct ChartTimeline: View {
         let last: Bool
     }
 
-    /// The marks for a plot `width` wide at this text size, measured in the font they're drawn in.
-    static func marks(from: Double, to: Double, width: CGFloat, typeSize: DynamicTypeSize,
+    /// The marks for a plot `width` wide at this text size, measured in the font they're drawn in. `inset`: how far a
+    /// drawing in from the plot's edges sets the first and last labels (a Swift Charts axis label's spacing).
+    static func marks(from: Double, to: Double, width: CGFloat, typeSize: DynamicTypeSize, inset: CGFloat = 0,
                       label: (Double, Double) -> String) -> [Mark] {
         let font = VoltType.caption.uiFont(min(typeSize, largest))
-        return marks(from: from, to: to, width: width, label: label) { text in
+        return marks(from: from, to: to, width: width, inset: inset, label: label) { text in
             (text as NSString).size(withAttributes: [.font: font]).width
         }
     }
 
-    /// RideChartView.onDraw's tick loop: ticks = max(2, min(7, width / 60)); each label measured by `measure`.
-    static func marks(from: Double, to: Double, width: CGFloat, label: (Double, Double) -> String,
+    /// RideChartView.onDraw's tick loop: ticks = max(2, min(7, width / 60)); each label measured by `measure`. The
+    /// first label starts `inset` in from the plot's left, the last ends `inset` in from its right, so a label that would
+    /// come within 4 points of where the one before is really drawn is left out.
+    static func marks(from: Double, to: Double, width: CGFloat, inset: CGFloat = 0, label: (Double, Double) -> String,
                       measure: (String) -> CGFloat) -> [Mark] {
         guard width > 0, to.isFinite, from.isFinite else { return [] }
         let ticks: Int = max(2, min(7, Int(width / 60)))
@@ -72,7 +75,7 @@ struct ChartTimeline: View {
             if text == previousTick { continue }
             let x: CGFloat = width * CGFloat(i) / CGFloat(ticks)
             let w: CGFloat = measure(text)
-            let left: CGFloat = i == 0 ? x : i == ticks ? x - w : x - w / 2
+            let left: CGFloat = i == 0 ? x + inset : i == ticks ? x - w - inset : x - w / 2
             if left < previousRight + 4 { continue }
             previousTick = text
             previousRight = left + w

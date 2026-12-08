@@ -89,15 +89,19 @@ struct ReadingTilesWidget: View {
     let readings: WidgetReadings
     let keys: [String]
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// The card's room, for the one cell width every tile's mode follows.
+    @State private var room: CGSize = .zero
 
     var body: some View {
         // ReadingTiles.textFactor: Volt's text size times the system's, never under 1.
         let factor: CGFloat = max(1, WidgetsGrid.textScale(typeSize))
+        let cramped = ReadingTilesLayout.cramped(count: keys.count, room: room, factor: factor)
         ReadingTilesLayout(factor: factor) {
             ForEach(keys, id: \.self) { key in
-                ReadingTileCell(readings: readings, key: key, minimum: (ReadingTilesLayout.minimumDp * factor).rounded())
+                ReadingTileCell(readings: readings, key: key, cramped: cramped)
             }
         }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { room = $0 }
     }
 }
 
@@ -128,6 +132,16 @@ struct ReadingTilesLayout: Layout {
         let full = Int((fullTileDp * factor).rounded())
         if ReadingSpan.splitThree(count: count, columns: columns, width: width, budget: budget, gap: gap, fullTile: full) { columns = 2 }
         return columns
+    }
+
+    /// ReadingTiles.onMeasure's cramped: one cell (not the last tile's span: every tile shares the mode) narrower than
+    /// the text's minimum. Its tiles start at values only and keep 6 points at their sides.
+    static func cramped(count: Int, room: CGSize, factor: CGFloat) -> Bool {
+        guard count > 0, room.width > 0 else { return false }
+        let gap = Int(WidgetsGrid.gap)
+        let columns = Self.columns(count: count, width: Int(room.width), budget: Int(room.height), gap: gap, factor: factor)
+        let cell: Int = (Int(room.width) - (columns - 1) * gap) / columns
+        return cell < Int((minimumDp * factor).rounded())
     }
 
     private func grid(_ bounds: CGSize, count: Int) -> (columns: Int, rows: Int, cell: CGFloat, row: CGFloat) {
@@ -167,55 +181,81 @@ struct ReadingTilesLayout: Layout {
 
 /// One reading tile (ReadingTiles' cell): its icon, name and value, in the first of Android's modes that fits the
 /// row's height: full (the icon over the name), inline (a smaller icon beside the name), the name alone, the value
-/// alone. A tile narrower than its text's minimum (cramped) keeps 6 points at its sides instead of 14.
+/// alone. While the tile draws its icon (full, inline) the name never falls back to drawing it again
+/// (DashboardCaption.iconBeside); the name alone does. A cramped tile (a cell narrower than its text's minimum) starts at
+/// the value alone, as Android's search does (from = VALUE), and keeps 6 points at its sides instead of 14.
 private struct ReadingTileCell: View {
     let readings: WidgetReadings
     let key: String
-    let minimum: CGFloat
-    @State private var width: CGFloat = 0
+    let cramped: Bool
 
     var body: some View {
-        let value = readings.value(key)
-        let side: CGFloat = width > 0 && width < minimum ? 6 : 14
-        ViewThatFits(in: .vertical) {
-            VStack(alignment: .leading, spacing: 6) {
-                WidgetGlyph(key: WidgetReadings.glyph(key), size: 18).foregroundStyle(VoltPalette.accentText)
-                Spacer(minLength: 0)
-                name
-                WidgetValueText(value: value, size: 19)
-            }
-            .padding(.horizontal, side).padding(.vertical, 12)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    WidgetGlyph(key: WidgetReadings.glyph(key), size: 15).foregroundStyle(VoltPalette.accentText)
-                    name
+        let side: CGFloat = cramped ? 6 : 14
+        Group {
+            if cramped {
+                valueOnly(side)
+            } else {
+                ViewThatFits(in: .vertical) {
+                    full(side)
+                    inline(side)
+                    plain(side)
+                    valueOnly(side)
                 }
-                Spacer(minLength: 0)
-                WidgetValueText(value: value, size: 19)
             }
-            .padding(.horizontal, side).padding(.vertical, 4)
-            VStack(alignment: .leading, spacing: 2) {
-                name
-                Spacer(minLength: 0)
-                WidgetValueText(value: value, size: 19)
-            }
-            .padding(.horizontal, side).padding(.vertical, 4)
-            VStack(alignment: .leading, spacing: 0) {
-                Spacer(minLength: 0)
-                WidgetValueText(value: value, size: 19)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, side).padding(.vertical, 4)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(VoltPalette.surface))
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(readings.label(key) + ", " + value.spoken)
+        .accessibilityLabel(readings.label(key) + ", " + readings.value(key).spoken)
         .widgetTooltip(readings.tooltip(key), short: readings.rungs(key).last)
     }
 
-    private var name: some View { WidgetLabel(rungs: readings.rungs(key), glyph: WidgetReadings.glyph(key)) }
+    private var value: some View { WidgetValueText(value: readings.value(key), size: 19) }
+    private var glyph: String { WidgetReadings.glyph(key) }
+
+    private func name(iconBeside: Bool) -> some View {
+        WidgetLabel(rungs: readings.rungs(key), glyph: glyph, iconBeside: iconBeside)
+    }
+
+    private func full(_ side: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            WidgetGlyph(key: glyph, size: 18).foregroundStyle(VoltPalette.accentText)
+            Spacer(minLength: 0)
+            name(iconBeside: true)
+            value
+        }
+        .padding(.horizontal, side).padding(.vertical, 12)
+    }
+
+    private func inline(_ side: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                WidgetGlyph(key: glyph, size: 15).foregroundStyle(VoltPalette.accentText)
+                name(iconBeside: true)
+            }
+            Spacer(minLength: 0)
+            value
+        }
+        .padding(.horizontal, side).padding(.vertical, 4)
+    }
+
+    private func plain(_ side: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            name(iconBeside: false)
+            Spacer(minLength: 0)
+            value
+        }
+        .padding(.horizontal, side).padding(.vertical, 4)
+    }
+
+    private func valueOnly(_ side: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Spacer(minLength: 0)
+            value
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, side).padding(.vertical, 4)
+    }
 }
 
 // MARK: Setting tiles (QuickAccessGrid, tiles): the lead tile filled while live; toggles show their power cue.

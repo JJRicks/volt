@@ -1036,6 +1036,9 @@ private struct ChargeChart: View {
 
     /// The plot's width (the chart's: its value axis is hidden), for the time marks.
     @State private var width: CGFloat = 0
+    /// The first and last time labels' spacing from the plot's edges (AxisValueLabel's horizontalSpacing, which
+    /// otherwise adds a few points of its own): the marks are placed with the same, so none touch (Android: 0).
+    static let labelInset: CGFloat = 0
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -1044,7 +1047,7 @@ private struct ChargeChart: View {
         // RideChartView's time marks (ChartTimeline): as many as 60-point steps fit, a label left out where it would
         // repeat or crowd the one before, so they never overlap as the text grows (G05).
         let marks = ChartTimeline.marks(from: domain.lowerBound * 60000, to: domain.upperBound * 60000, width: width,
-                                        typeSize: typeSize) { ms, _ in ChargeHistoryText.duration(Int64(ms)) }
+                                        typeSize: typeSize, inset: Self.labelInset) { ms, _ in ChargeHistoryText.duration(Int64(ms)) }
         HStack(alignment: .top, spacing: 6) {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(series, id: \.key) { s in
@@ -1076,7 +1079,7 @@ private struct ChargeChart: View {
                     if value.index < marks.count {
                         let mark = marks[value.index]
                         AxisValueLabel(anchor: mark.first ? .topLeading : mark.last ? .topTrailing : .top,
-                                       collisionResolution: .disabled) {
+                                       collisionResolution: .disabled, horizontalSpacing: Self.labelInset) {
                             Text(mark.text).font(VoltType.caption.font)
                         }
                     }

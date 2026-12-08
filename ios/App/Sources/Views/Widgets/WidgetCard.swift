@@ -498,10 +498,15 @@ struct WidgetLabel: View {
     /// DashboardCaption's lines: 2 (each name may take a second line, broken only between words, before the next
     /// shorter one), or 1 where Android calls fitOneLine (the overview's and the reading tiles' names).
     var lines = 1
+    /// DashboardCaption.iconBeside: the reading tile already draws this icon beside or over the name, so a name that
+    /// fits on no rung leaves its line empty rather than drawing the icon a second time.
+    var iconBeside = false
 
     init(text: String, glyph: String?) { rungs = [text]; self.glyph = glyph }
-    init(rungs: [String], glyph: String?, alignment: Alignment = .leading, glyphText: String? = nil, lines: Int = 1) {
+    init(rungs: [String], glyph: String?, alignment: Alignment = .leading, glyphText: String? = nil, lines: Int = 1,
+         iconBeside: Bool = false) {
         self.rungs = rungs; self.glyph = glyph; self.alignment = alignment; self.glyphText = glyphText; self.lines = lines
+        self.iconBeside = iconBeside
     }
 
     var body: some View {
@@ -511,16 +516,28 @@ struct WidgetLabel: View {
                 Text(rung).lineLimit(1).fixedSize()
                 if lines > 1 { WordWrapText(text: rung, lines: lines, alignment: wrap) }
             }
-            if let glyph, let glyphText {
+            if let glyph, let glyphText, !iconBeside {
                 HStack(spacing: 4) { WidgetGlyph(key: glyph, size: 15); Text(glyphText).lineLimit(1).fixedSize() }
             }
-            if let glyph { WidgetGlyph(key: glyph, size: 15) } else { Text(rungs.last ?? "").lineLimit(1).fixedSize() }
+            last
         }
         .font(VoltTypeSpec(.regular, 12.5, .subheadline).font)
         .foregroundStyle(VoltPalette.muted)
         .frame(maxWidth: .infinity, alignment: alignment)
         .clipped()
         .accessibilityHidden(true)
+    }
+
+    /// The last rung: the icon alone; with the icon already beside it, an empty line (one line tall); with no icon, the
+    /// shortest words.
+    @ViewBuilder private var last: some View {
+        if iconBeside {
+            Text(verbatim: " ").lineLimit(1)
+        } else if let glyph {
+            WidgetGlyph(key: glyph, size: 15)
+        } else {
+            Text(rungs.last ?? "").lineLimit(1).fixedSize()
+        }
     }
 }
 

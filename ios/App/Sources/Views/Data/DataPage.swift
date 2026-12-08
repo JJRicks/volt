@@ -347,17 +347,24 @@ struct DataSectionTabs: View {
 }
 
 /// SegmentedSelector.Track's row: in one row (natural) each choice its own width plus an equal share of the spare room;
-/// in wrapped rows, equal widths. Its ideal width is the choices' natural widths together, so ViewThatFits keeps the one
-/// row exactly while they fit.
+/// in wrapped rows, equal widths. Its ideal width is what that placement needs, so ViewThatFits picks the strip exactly:
+/// the one row while the natural widths together fit; a wrapped row while its widest choice fits its equal share
+/// (SelectorWrap.balancedColumns: two rows of two only where the widest name fits half the room, else one per row).
 struct SelectorRowLayout: Layout {
     let natural: Bool
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let ideal = subviews.map { $0.sizeThatFits(.unspecified) }
-        let total = ideal.reduce(0) { $0 + $1.width }
-        let width = proposal.width ?? total
+        let width = proposal.width ?? SelectorRowLayout.needed(ideal.map(\.width), natural: natural)
         let height = ideal.map(\.height).max() ?? 0
         return CGSize(width: width, height: height)
+    }
+
+    /// The room a row needs: natural, the choices' widths together; wrapped, its widest choice in each equal cell.
+    static func needed(_ ideal: [CGFloat], natural: Bool) -> CGFloat {
+        if natural { return ideal.reduce(0, +) }
+        let widest: CGFloat = ideal.max() ?? 0
+        return widest * CGFloat(ideal.count)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {

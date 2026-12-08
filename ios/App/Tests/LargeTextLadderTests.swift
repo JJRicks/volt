@@ -61,6 +61,26 @@ final class LargeTextLadderTests: XCTestCase {
                           "fewer labels as the text grows")
     }
 
+    /// Labels drawn in from the plot's edges (the charge chart's axis labels): the first starts at the inset and the next
+    /// label is placed against where it really ends, so "0 min" and "45 min" never touch (r1's 393 xxxLarge render).
+    func testInsetLabelsNeverTouch() {
+        let label: (Double, Double) -> String = { ms, _ in ChargeHistoryText.duration(Int64(ms)) }
+        for inset in [0, 4, 5] as [CGFloat] {
+            let shown = ChartTimeline.marks(from: 0, to: 182 * 60000, width: 279, inset: inset, label: label) { CGFloat($0.count) * 9 }
+            XCTAssertEqual(shown.first?.left, inset)
+            XCTAssertEqual(shown.last.map { $0.left + CGFloat($0.text.count) * 9 }, 279 - inset)
+            for (a, b) in zip(shown, shown.dropFirst()) {
+                XCTAssertGreaterThanOrEqual(b.left, a.left + CGFloat(a.text.count) * 9 + 4, "inset \(inset): «\(a.text)» and «\(b.text)» touch")
+            }
+        }
+        // 8 points a letter at 279 points: "46 min" starts at 45.75, 5.75 after "0 min" drawn from the edge, but only
+        // 0.75 after it drawn 5 points in; there it's left out.
+        let flush = ChartTimeline.marks(from: 0, to: 182 * 60000, width: 279, inset: 0, label: label) { CGFloat($0.count) * 8 }
+        let inset = ChartTimeline.marks(from: 0, to: 182 * 60000, width: 279, inset: 5, label: label) { CGFloat($0.count) * 8 }
+        XCTAssertEqual(Array(flush.map(\.text).prefix(2)), ["0 min", "46 min"])
+        XCTAssertFalse(inset.map(\.text).contains("46 min"), "\(inset.map(\.text))")
+    }
+
     /// A label equal to the one before (a short zoomed span in whole minutes) shows once.
     func testRepeatedLabelsShowOnce() {
         let shown = ChartTimeline.marks(from: 0, to: 4 * 60000, width: 420, label: { ms, _ in "\(Int(ms / 60000)) min" }) { _ in 10 }
@@ -76,6 +96,15 @@ final class LargeTextLadderTests: XCTestCase {
         XCTAssertEqual(ReadingTilesLayout.columns(count: 3, width: 339, budget: 157, gap: 10, factor: 1.3), 2)
         XCTAssertEqual(ReadingTilesLayout.columns(count: 3, width: 339, budget: 246, gap: 10, factor: 2), 2)
         XCTAssertEqual(ReadingSpan.last(count: 3, columns: 2), 2, "the third tile takes both cells")
+    }
+
+    /// ReadingTiles' cramped: one cell narrower than the text's minimum (a one-row card the height can't wrap), never
+    /// the last tile's span; such tiles start at values only.
+    func testCrampedFollowsOneCell() {
+        XCTAssertFalse(ReadingTilesLayout.cramped(count: 3, room: CGSize(width: 339, height: 100), factor: 1), "three 106-point cells, minimum 88")
+        XCTAssertTrue(ReadingTilesLayout.cramped(count: 3, room: CGSize(width: 339, height: 100), factor: 1.3), "one row, 106 < 114")
+        XCTAssertFalse(ReadingTilesLayout.cramped(count: 3, room: CGSize(width: 339, height: 300), factor: 1.3), "2 + 1 wraps, 164-point cells")
+        XCTAssertFalse(ReadingTilesLayout.cramped(count: 3, room: .zero, factor: 2), "not measured yet")
     }
 
     /// Only into rows the card's height holds: a card one row tall keeps every tile across; four drop to two, never
@@ -94,6 +123,14 @@ final class LargeTextLadderTests: XCTestCase {
         XCTAssertEqual(SelectorRowLayout.widths([60, 70, 50, 80], room: 300, natural: true), [70, 80, 60, 90])
         XCTAssertEqual(SelectorRowLayout.widths([60, 70], room: 200, natural: false), [100, 100])
         XCTAssertEqual(SelectorRowLayout.widths([100, 120, 90, 110], room: 400, natural: true), [100, 100, 100, 100])
+    }
+
+    /// The room a strip needs: one row, the names together; wrapped rows, the widest name in each equal cell
+    /// (SelectorWrap.balancedColumns), so two rows of two are chosen only where the widest fits half the room.
+    func testWrappedRowsNeedTheWidestTwice() {
+        XCTAssertEqual(SelectorRowLayout.needed([60, 70, 50, 80], natural: true), 260)
+        XCTAssertEqual(SelectorRowLayout.needed([60, 150], natural: false), 300, "150 in each half, not 60 + 150")
+        XCTAssertEqual(SelectorRowLayout.needed([150], natural: false), 150)
     }
 
     /// The four names at default text keep one row on a 375-point phone, as Android's do (it wrapped 2 x 2 before).
@@ -155,6 +192,26 @@ final class LargeTextLadderTests: XCTestCase {
                 XCTAssertEqual(pieces, [], "\(what): «\(word)» broken, read \(read)")
             }
         }
+    }
+
+    /// Forget's and Release's titles carry the scooter's name: a long name without spaces wraps inside itself, every
+    /// letter shown, at default text and at AX5 on a 375-point phone, rather than being cut to one line (r1, F04).
+    func testSheetTitleNeverCutsALongName() {
+        let name = "VOLTSCOOTERWITHAVERYLONGNAMEXQZ"
+        let title = L.forgetTitle(name)
+        for size in [DynamicTypeSize.large, .xxxLarge, .accessibility5] {
+            let long = render(VoltSheetHeader(title: title, close: nil), width: 375, size: size)
+            let short = render(VoltSheetHeader(title: L.forgetTitle("Volt"), close: nil), width: 375, size: size)
+            let wrapped = render(Text(title).font(VoltType.sheetTitle.font).fixedSize(horizontal: false, vertical: true)
+                .dynamicTypeSize(WholeWordText.smaller(than: size).last ?? size),
+                                 width: 375 - 2 * VoltMetrics.pageSide, size: size)
+            XCTAssertGreaterThan(long.height, short.height, "\(size): the name takes more lines, not one cut line")
+            XCTAssertEqual(long.height, wrapped.height + 18, accuracy: 1, "\(size): every line of the wrapped title")
+        }
+        let image = image(VoltSheetHeader(title: title, close: nil), width: 375, size: .accessibility5)
+        save(image, "large-text-forget-long-name")
+        let read = words(image).joined()
+        XCTAssertTrue(read.contains("namexqz"), "the name's end shows: read \(read)")
     }
 
     // MARK: helpers

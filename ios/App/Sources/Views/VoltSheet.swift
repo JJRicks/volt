@@ -25,8 +25,10 @@ struct VoltSheetHeader: View {
     var body: some View {
         HStack(alignment: .center, spacing: 8) {
             // Wraps only between words: a word wider than the room ("Acceleration" at AX5 on a 375-point phone) steps
-            // the title down a text size rather than breaking (the narrow-label ladder).
-            WholeWordText(text: title)
+            // the title down a text size rather than breaking (the narrow-label ladder). A word wider than the room even
+            // then (a long scooter name without spaces in Forget's or Release's title) wraps inside itself, as the title
+            // always did: never cut, at any size.
+            WholeWordText(text: title, breaksLongWords: true)
                 .font(VoltType.sheetTitle.font)
                 .foregroundStyle(VoltPalette.text)
                 .frame(maxWidth: .infinity, alignment: .leading)
