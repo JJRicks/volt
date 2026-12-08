@@ -88,12 +88,14 @@ public final class RideReadingsTest {
         for (int i = 21; i < 30; i++) store.sample(WALL + i * 1000L, i * 1000L, row(i * 1000L, 100.0, 25.0));
         List<RideStore.Point> preview = store.trend(id, RideStore.MAX_TREND_POINTS);
         List<RideChartData.Value> power = RideChartData.live(preview, "power_w", false);
-        check(power.size() == 29, "every point with power is drawn: " + power.size());
+        // 10 samples, the gap, 9, one without power, 9: 28 with power.
+        check(power.size() == 28, "every point with power is drawn: " + power.size());
         check(runs(power) == 3, "the power line breaks at the recorded gap and at the missing reading: " + runs(power));
         check(power.get(9).segment != power.get(10).segment, "the 1.5 s recorded gap is a break");
         check(power.get(18).segment != power.get(19).segment, "the missing reading is a break");
+        check(power.get(10).segment == power.get(18).segment, "and nothing breaks between them");
         List<RideChartData.Value> speed = RideChartData.live(preview, "speed_kmh", true);
-        check(speed.size() == 30 && runs(speed) == 2, "speed was there throughout: only the recorded gap breaks it: " + runs(speed));
+        check(speed.size() == 29 && runs(speed) == 2, "speed was there throughout: only the recorded gap breaks it: " + runs(speed));
         check(Math.abs(speed.get(0).value - 20 / RideStore.KM_PER_MILE) < 1e-9, "speed in mph with miles");
         check(RideChartData.live(Collections.<RideStore.Point>emptyList(), "power_w", false).isEmpty(), "no points, no line");
     }
@@ -155,7 +157,10 @@ public final class RideReadingsTest {
         check(celsius.values.size() == points.size() && celsius.values.get(0).value == 40.0, "a value (or none) at every point");
         check(celsius.connects(celsius.values.get(0), celsius.values.get(1)), "neighbouring readings join");
         check(!celsius.connects(celsius.values.get(4), celsius.values.get(5)), "a recorded gap is a break, as the other lines'");
-        check(celsius.values.get(6).value == null && celsius.sampleAt(celsius.values.get(6).time) == null, "a missing reading is a break, never a zero");
+        RideChartData.Value missing = celsius.sampleAt(celsius.values.get(6).time);
+        check(celsius.values.get(6).value == null && (missing == null || missing.value == null), "a missing reading reads as none, never a zero");
+        check(!celsius.connects(celsius.values.get(5), celsius.values.get(6)) && !celsius.connects(celsius.values.get(6), celsius.values.get(7)),
+                "and the line breaks there");
         check(celsius.min <= 40 && celsius.max >= 44, "the scale holds the readings: " + celsius.min + "–" + celsius.max);
         RideChartData.Series fahrenheit = RideChartData.forRide(points, null, true, false, false, ride, "f").get(at);
         check(UnitCode.FAHRENHEIT.matches(fahrenheit.unit), "°F with Fahrenheit chosen");
