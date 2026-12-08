@@ -217,6 +217,15 @@ final class HubSearchTests: XCTestCase {
         XCTAssertTrue(HubSearch.search(index, "maintenance").prefix(3).contains { $0.page == HubPages.serviceMaintenance })
     }
 
+    /// About's Privacy policy row (iPhone only) is found by its title and by "privacy", and opens About & permissions.
+    func testPrivacyPolicyRowIsFound() {
+        let index = everything()
+        for query in ["Privacy policy", "privacy"] {
+            XCTAssertTrue(HubSearch.search(index, query).contains { $0.page == HubPages.settingsAbout }, query)
+        }
+        XCTAssertTrue(HubSearch.pageRowTitleKeys(HubPages.settingsAbout).contains("ios_about_privacy_policy"))
+    }
+
     /// Every settings row the maintainers walked is found by the title written on it (#393 emulator check).
     func testSettingsRowsFindable() {
         let index = everything()
@@ -229,7 +238,7 @@ final class HubSearchTests: XCTestCase {
             "Controls to try", "Command evidence", "Clear try results", "Favorites", "Save readings history",
             "Clear this scooter's history", "Clear all readings history", "Haptic feedback", "Show charging automatically",
             "Show the last ride after riding", "Stay connected in background", "Nearby devices", "Location", "Notifications",
-            "Online map", "Connection activity", "Licenses & attribution", "Connect selected scooter", "Compatibility checker",
+            "Online map", "Privacy policy", "Connection activity", "Licenses & attribution", "Connect selected scooter", "Compatibility checker",
             "Simulate scooter as connected", "Simulated model", "Appearance", "Screen rotation",
         ]
         let missing = walked.filter { title in !HubSearch.search(index, title).contains { $0.kind == .page || $0.kind == .setting } }
