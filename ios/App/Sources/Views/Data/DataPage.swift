@@ -97,7 +97,8 @@ final class DataChoices: ObservableObject {
     }()
 
     /// expireStatsSection: Overview again, and the away clock cleared, when StatsSectionReturn says the absence was too
-    /// long. retainActive false is a fresh start of Volt (AppModel's launch). True when the section changed.
+    /// long, and Data's scroll back to its top (scrollPositions.put(DATA, 0), resetScroll: PageTop). retainActive false is
+    /// a fresh start of Volt (AppModel's launch). True when the section changed.
     @discardableResult
     static func expireSection(_ settings: UserDefaults, retainActive: Bool, nowMs: Int64 = nowMs(), boot: Int = bootID) -> Bool {
         let p = Prefs(UserDefaultsPrefStorage(settings))
@@ -107,6 +108,7 @@ final class DataChoices: ObservableObject {
         let changed = StatsKeys.validSection(p.get(PrefsRegistry.App.statsSection)) != StatsKeys.overview
         _ = p.set(PrefsRegistry.App.statsSection, StatsKeys.overview)
         markActive(settings)
+        PageTop.ask(HubPages.data)
         return changed
     }
 

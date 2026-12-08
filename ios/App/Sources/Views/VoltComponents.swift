@@ -55,6 +55,8 @@ struct VoltPage<Content: View, Bottom: View>: View {
         }
         .modifier(SearchLandingScroll(proxy: proxy))
         }
+        // Asked to show from its top (PageTop: Data from Service's Diagnostics row, or after Live Stats' return expired).
+        .modifier(PageTopReset(page: page ?? routedPage))
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom) {
             bottom
