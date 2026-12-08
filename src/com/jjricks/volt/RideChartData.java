@@ -305,6 +305,20 @@ public final class RideChartData {
         lines.add(Math.max(0, lines.size() - 1), temperature(scooter, temperatureUnit, fullDetail, T.READINGS_TEMPERATURE_C));
         return Collections.unmodifiableList(lines);
     }
+    /**
+     * Whether a Ride readings panel wants its ride's journal replayed for the Battery temperature line now (#969 round 2,
+     * F03): only the inline panel (the expanded one's full load reads the journal itself), only while it is on screen,
+     * only when the rider has the line chosen, and only for a ride that recorded temperatures whose preview (the saved
+     * index's) has none. A panel that stops wanting it cancels a replay it started.
+     */
+    static boolean replayTemperatures(boolean chosen, boolean expandedPanel, boolean onScreen, boolean previewHasTemperatures, Double recordedMaximumC) {
+        return chosen && !expandedPanel && onScreen && !previewHasTemperatures && recordedMaximumC != null;
+    }
+    /** True when any of points carries a battery temperature. */
+    static boolean anyTemperature(List<RideStore.Point> points) {
+        if (points != null) for (RideStore.Point p : points) if (p.temperatureC != null) return true;
+        return false;
+    }
     /** True when lines already hold the Battery temperature line. */
     static boolean hasTemperature(List<Series> lines) {
         for (Series line : lines) if (TEMPERATURE_KEY.equals(line.key)) return true;

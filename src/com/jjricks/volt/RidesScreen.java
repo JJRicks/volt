@@ -1261,9 +1261,14 @@ public final class RidesScreen implements AppScreen {
         /**
          * The Battery temperature line's points when measured came from the saved index, which keeps no temperatures:
          * read on chartLoader (RideStore.trendWithTemperatures, which may replay the journal), never on the UI thread;
-         * null until they arrive, and the line is added then.
+         * null until they arrive, and the line is added then. Read only while the rider has the line chosen and the panel
+         * is on screen (RideChartData.replayTemperatures); temperatureLoad is that read, cancelled (and cleared, so a
+         * later choice or a reopened panel reads again) when the panel leaves the screen or the line is unchosen, and
+         * temperatureGeneration drops a cancelled read's late result (#969 round 2, F03).
          */
-        List<RideStore.Point> temperaturePoints; boolean temperatureLoading;
+        List<RideStore.Point> temperaturePoints; java.util.concurrent.Future<?> temperatureLoad; int temperatureGeneration;
+        /** This panel's expanded copy while its dialog shows: a temperature read that lands then fills its preview too. */
+        ChartPanel expandedPanel;
         ChartPanel(String rideId, List<RideStore.Point> measured, PhoneRideStore.Track phone, boolean full, boolean inferRegen, RideStore.Summary ride) {
             super(host.activity()); this.ride = ride; this.rideId = rideId; this.measured = measured; this.phone = phone; this.full = full;
             this.inferRegen = inferRegen;
@@ -1343,23 +1348,35 @@ public final class RidesScreen implements AppScreen {
         void update() {
             applyData(RideChartData.forRide(measured, phone, !"km".equals(preferences.getString("units", "mi")), false, inferRegen, ride));
         }
-        /** A ride that recorded temperatures whose preview has none (the saved index's): its temperatures, off the UI thread. */
+        /**
+         * Starts or cancels the Battery temperature read to match RideChartData.replayTemperatures: a ride that recorded
+         * temperatures whose preview has none (the saved index's), with the line chosen and the panel on screen. Its
+         * temperatures come off the UI thread; a read that fails leaves the line at "no data" for this panel.
+         */
         void loadTemperatures() {
-            if (full || temperatureLoading || temperaturePoints != null || measured == null || ride == null || ride.maximumTemperatureC == null) return;
-            for (RideStore.Point p : measured) if (p.temperatureC != null) return;
-            temperatureLoading = true;
-            final RideStore store = service.rides;
+            boolean wanted = !closed && measured != null && ride != null && RideChartData.replayTemperatures(chosen.contains(RideChartData.TEMPERATURE_KEY),
+                    full, isAttachedToWindow(), RideChartData.anyTemperature(measured), ride.maximumTemperatureC);
+            if (!wanted) { cancelTemperatures(); return; }
+            if (temperatureLoad != null || temperaturePoints != null) return;
+            final RideStore store = service.rides; final int generation = ++temperatureGeneration;
             try {
-                chartLoader.submit(() -> {
+                temperatureLoad = chartLoader.submit(() -> {
                     List<RideStore.Point> loaded;
                     try { loaded = store.trendWithTemperatures(rideId); } catch (IOException | RuntimeException unreadable) { loaded = null; }
                     final List<RideStore.Point> result = loaded;
                     host.activity().runOnUiThread(() -> {
-                        if (closed || result == null) return;
-                        temperaturePoints = result; update();
+                        if (closed || generation != temperatureGeneration) return;
+                        temperatureLoad = null; temperaturePoints = result != null ? result : measured; update();
+                        // Expand tapped while this read ran: its preview (and Preview · Retry, F05) gets the line too.
+                        ChartPanel expanded = expandedPanel;
+                        if (expanded != null && !expanded.fullDataLoaded && expanded.temperaturePoints == null) { expanded.temperaturePoints = temperaturePoints; expanded.update(); }
                     });
                 });
-            } catch (java.util.concurrent.RejectedExecutionException screenClosed) { temperatureLoading = false; }
+            } catch (java.util.concurrent.RejectedExecutionException screenClosed) { temperatureLoad = null; }
+        }
+        void cancelTemperatures() {
+            temperatureGeneration++;
+            if (temperatureLoad != null) { temperatureLoad.cancel(true); temperatureLoad = null; }
         }
         void applyData(List<RideChartData.Series> prepared) {
             // update()'s lines come without Battery temperature: it joins them from this panel's points (the full load's have it).
@@ -1380,6 +1397,7 @@ public final class RidesScreen implements AppScreen {
                 style.run(); toggle.setOnCheckedChangeListener((button, checked) -> {
                     if (checked) chosen.add(series.key); else chosen.remove(series.key);
                     preferences.edit().putStringSet("ride_chart_series", new LinkedHashSet<>(chosen)).apply(); style.run(); chart.set(data, chosen);
+                    if (RideChartData.TEMPERATURE_KEY.equals(series.key)) loadTemperatures();
                 }); choices.addView(toggle);
             }
             chart.set(data, chosen);
@@ -1404,13 +1422,15 @@ public final class RidesScreen implements AppScreen {
         void expand() {
             if (closed || !isAttachedToWindow() || (expandedDialog != null && expandedDialog.isShowing())) return;
             ChartPanel expanded = new ChartPanel(rideId, measured, phone, true, inferRegen, ride);
+            // Temperatures this panel already read: the expanded preview, and Preview · Retry if the full load is refused (F05).
+            if (temperaturePoints != null) { expanded.temperaturePoints = temperaturePoints; expanded.update(); }
             // Opened again by a fold: the span and cursor it had (the full journal's load keeps them, clamped).
             if (arriving != null && rideId.equals(arriving.ride) && arriving.chartView instanceof RideChartView.State)
                 expanded.keepView((RideChartView.State) arriving.chartView);
             expanded.setMinimumHeight(Math.max(ui.dp(400), host.activity().getWindow().getDecorView().getHeight() - ui.dp(110)));
             AlertDialog dialog = new AlertDialog.Builder(host.activity()).setView(expanded).setPositiveButton(T.commonDone(), null).create();
-            expandedDialog = dialog; expandedChart = expanded;
-            show(dialog, PAGE, () -> { cancelFullLoad(); expandedDialog = null; if (expandedChart == expanded) expandedChart = null; if (!closed && isAttachedToWindow()) { chosen.clear(); chosen.addAll(preferences.getStringSet("ride_chart_series", RideChartData.defaults())); update(); } });
+            expandedDialog = dialog; expandedChart = expanded; expandedPanel = expanded;
+            show(dialog, PAGE, () -> { cancelFullLoad(); expandedDialog = null; if (expandedPanel == expanded) expandedPanel = null; if (expandedChart == expanded) expandedChart = null; if (!closed && isAttachedToWindow()) { chosen.clear(); chosen.addAll(preferences.getStringSet("ride_chart_series", RideChartData.defaults())); update(); } });
             dialog.getWindow().setLayout(-1, -1);
             fillPage(expanded, dialog);
             expanded.loadStatus.setOnClickListener(v -> loadFull(expanded, dialog));
@@ -1490,8 +1510,10 @@ public final class RidesScreen implements AppScreen {
             loadGeneration++; if (fullLoad != null) { fullLoad.cancel(true); fullLoad = null; }
             if (fullLoadRetry != null) { phoneRefreshers.remove(fullLoadRetry); fullLoadRetry = null; }
         }
+        @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); loadTemperatures(); }
         @Override protected void onDetachedFromWindow() {
-            cancelFullLoad(); if (expandedDialog != null) expandedDialog.dismiss(); super.onDetachedFromWindow();
+            // The temperature read is cancelled last: closing the dialog may refresh this panel, which would start one.
+            cancelFullLoad(); if (expandedDialog != null) expandedDialog.dismiss(); cancelTemperatures(); super.onDetachedFromWindow();
         }
     }
     /** Energy, quality, sensor history, notes, exports and Delete: shared by the details page and the wide detail pane. */
