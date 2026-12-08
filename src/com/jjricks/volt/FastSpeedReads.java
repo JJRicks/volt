@@ -33,8 +33,11 @@ final class FastSpeedReads {
     static final long SHOWN_HOLD_MS = 1500;
     /** The 0x71 speed is used only while the latest push, and the answer itself, read below this. */
     static final double PUSH_ONLY_FROM_KMH = 20;
-    /** A push older than this is no reference: the 0x71 speed waits for a fresh one. */
-    static final long PUSH_FRESH_MS = 2500;
+    /**
+     * A push older than this is no reference: the 0x71 speed waits for a fresh one. Pushes come about once a second; kept
+     * short so that a byte wrapped past 25.5 km/h can't hide inside disagreeKmh()'s allowance for a push's age.
+     */
+    static final long PUSH_FRESH_MS = 1500;
     /** How far a 0x71 speed may differ from the latest push before the layout counts as wrong (disagreeKmh()). */
     static final double DISAGREE_KMH = 5, DISAGREE_KMH_PER_S = 6;
 
