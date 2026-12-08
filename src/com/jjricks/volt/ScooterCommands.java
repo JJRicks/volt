@@ -58,6 +58,13 @@ public final class ScooterCommands {
         /** The label in the current language. label stays the English id that logs, reports and searchText read. */
         public Msg label() { return labelMsg; }
 
+        /**
+         * The label inside a sentence ("Applying %1$s…"): English keeps its lower-cased form; another language shows its
+         * own label as it is, since lower-casing is wrong where nouns keep a capital (German) or the name opens the
+         * sentence ("%1$s: wird übernommen…").
+         */
+        public CharSequence inSentence() { return Fmt.legacy() ? label.toLowerCase(java.util.Locale.ROOT) : labelMsg; }
+
         /** The caption in the current language ("" when there is none); description stays English. */
         public CharSequence description() { return descriptionText; }
 

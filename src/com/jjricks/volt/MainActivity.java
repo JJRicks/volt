@@ -2861,7 +2861,7 @@ public final class MainActivity extends Activity implements ScreenHost {
         return DisplayUnits.featureValueText(feature,value,preferences.getString(PREF_UNITS,"mi"));
     }
     /** A control's name inside a sentence: English keeps its lower-cased form; another language shows the name as it is. */
-    private static CharSequence inSentence(ScooterCommands.Feature f){return Fmt.legacy()?f.label.toLowerCase(Locale.ROOT):f.label();}
+    private static CharSequence inSentence(ScooterCommands.Feature f){return f.inSentence();}
     /** A short state word inside a sentence, on the same terms as inSentence. */
     private static String lowerInEnglish(String word){return Fmt.legacy()?word.toLowerCase(Locale.ROOT):word;}
     /** Quick access's refusals, the rows' "Stop to change" and the choice sheet's firmware note; the charging bar says them too. */
