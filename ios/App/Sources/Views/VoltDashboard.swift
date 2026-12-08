@@ -44,6 +44,8 @@ struct VoltDashboard: View {
     @State private var renaming = false
     /// The header's width, for its stacking while editing (WidgetsHeaderLayout).
     @State private var headerWidth: CGFloat = 0
+    /// The name row's width (the name and, while editing, its rename pencil): the name's lines are laid out in it.
+    @State private var nameRowWidth: CGFloat = 0
     @Environment(\.dynamicTypeSize) private var typeSize
     @EnvironmentObject private var model: AppModel
     @AppStorage(PrefsRegistry.App.homeMomentRecording.name) private var recordingMomentOn = true
@@ -473,18 +475,27 @@ struct VoltDashboard: View {
     }
 
     /// The name, and while editing with a saved scooter the rename pencil right after it (DashboardScreen's nameRow),
-    /// never pushed off the edge: the name keeps what the pencil leaves.
-    @ViewBuilder private var nameRow: some View {
-        if showsRename {
-            HStack(spacing: 0) {
-                headerName(fill: false)
-                WidgetsRenamePencil { renaming = true }
-                Spacer(minLength: 0)
+    /// never pushed off the edge: the name keeps what the pencil leaves (its setMaxWidth(width - 48 dp)).
+    private var nameRow: some View {
+        Group {
+            if showsRename {
+                HStack(spacing: 0) {
+                    headerName(fill: false)
+                    WidgetsRenamePencil { renaming = true }
+                    Spacer(minLength: 0)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                headerName(fill: true)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        } else {
-            headerName(fill: true)
         }
+        .onGeometryChange(for: CGFloat.self) { (p: GeometryProxy) -> CGFloat in p.size.width } action: { (w: CGFloat) in nameRowWidth = w }
+    }
+
+    /// The room for the name's lines: the row less the rename pencil's 48 pt target while it shows.
+    private var nameRoom: CGFloat {
+        guard nameRowWidth > 0 else { return 0 }
+        return max(48, nameRowWidth - (showsRename ? 48 : 0))
     }
 
     /// DashboardScreen's renameControl: shown while editing with a scooter saved (profiles.active()). Not in the
@@ -507,11 +518,9 @@ struct VoltDashboard: View {
         }
     }
 
+    /// DashboardScreen.nameLine: 23 pt bold, at most two lines broken only at spaces, the end cut with "…", never smaller.
     private var name: some View {
-        Text(state.title)
-            .font(VoltType.homeName.font)
-            .foregroundStyle(VoltPalette.text)
-            .accessibilityAddTraits(.isHeader)
+        HomeNameText(title: state.title, room: nameRoom)
     }
 
     private func noteTile(_ note: String, dismissable: Bool) -> some View {

@@ -3,7 +3,8 @@
 // BOTTOM_DP under it, and the top area right below: about 80 pt at the default size, as Android's ~80 dp.
 //
 // The name takes the first that fits beside the buttons: one line at full size, one line smaller (down to 16 of 23),
-// two lines of whole words at full size, two lines smaller; only then is its second line cut (CleanHeaderFit.name).
+// two lines of whole words at full size, two lines smaller; only then is its second line cut (CleanHeaderFit.name). Its
+// lines are HomeNameText's: broken only at spaces, a word too long for its line cut with "…", never broken.
 // Each button is a 40 pt disc (raised on light, the surface on dark) with an 18 pt line icon in a 48 pt target.
 //
 // Search: Android's phone header has Search before Settings, the name's room less two buttons
@@ -83,14 +84,9 @@ struct CleanHomeHeader: View {
         let full = VoltType.homeName
         let fit: CleanHeaderFit.Name = rowWidth > 0 ? CleanHomeHeader.fit(state.title, rowWidth: rowWidth, font: full.uiFont(typeSize), buttons: buttonCount)
             : CleanHeaderFit.name(nil, 0) { _ in 0 }   // unmeasured: one line at full size
-        let spec = VoltTypeSpec(full.weight, full.size * CGFloat(fit.scale), full.style)
-        let text = Text(state.title)
-            .font(spec.font)
-            .foregroundStyle(VoltPalette.text)
-            .lineLimit(fit.lines)
-            .truncationMode(.tail)
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityAddTraits(.isHeader)
+        // Its lines break only at spaces, and a word too long even at the smallest size ends in "…" (HomeNameLines).
+        let room = CGFloat(CleanHeaderFit.nameRoomDp(Float(rowWidth), buttons: buttonCount))
+        let text = HomeNameText(title: state.title, room: rowWidth > 0 ? room : 0, maxLines: fit.lines, scale: fit.scale)
         return Group {
             if let openScooters {
                 Button(action: openScooters) {
