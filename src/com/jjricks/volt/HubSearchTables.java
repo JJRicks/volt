@@ -313,7 +313,8 @@ final class HubSearchTables {
             case HubPages.SECURITY: return "security lock pin proximity pairing";
             case HubPages.SERVICE: return "service maintenance diagnostics";
             case HubPages.SERVICE_MAINTENANCE: return "maintenance reminders service check";
-            case HubPages.SERVICE_EXPERIMENTAL: return "experimental lab try test controls";
+            // Faster live readings shows only where the scooter's 0x71 speed layout is known (FastSpeedReads).
+            case HubPages.SERVICE_EXPERIMENTAL: return "experimental lab try test controls faster live readings";
             case HubPages.SERVICE_COMPATIBILITY: return "compatibility test check model email to volt";
             case HubPages.SERVICE_REPORTS: return "reports report issue";
             case HubPages.DATA: return "data live stats readings charts diagnostics favourites";
