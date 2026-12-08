@@ -233,9 +233,17 @@ public final class OnboardingScreen implements AppScreen {
         try { NewOwnerKey.refusedBy(setupKeyRecords(context), profileId, address); } catch (RuntimeException ignored) { }
     }
 
-    /** Setup keys' records (SetupKeyOffers): this phone's no-backup storage, never a backup, never the made keys' store. */
+    /**
+     * Setup keys' records (SetupKeyOffers): app_settings under their own prefix, never the made keys' records, and in
+     * backups with their profiles. A development build's no-backup file is folded in first, then deleted once every
+     * record is stored (SetupKeyOffers.adopt); until then it is read again on the next call.
+     */
     static NewOwnerKey.Records setupKeyRecords(Context context) {
-        return SetupKeyOffers.records(new File(context.getNoBackupFilesDir(), SetupKeyOffers.FILE));
+        File legacy = new File(context.getNoBackupFilesDir(), SetupKeyOffers.LEGACY_FILE);
+        if (legacy.exists() && SetupKeyOffers.adopt(SetupKeyOffers.legacy(legacy), madeKeyRecords(context))) {
+            if (legacy.delete()) new File(context.getNoBackupFilesDir(), SetupKeyOffers.LEGACY_FILE + ".tmp").delete();
+        }
+        return SetupKeyOffers.records(madeKeyRecords(context));
     }
 
     /** A setup key's record for this profile (SetupKeyOffers), or null for none; unreadable counts as none (kept). */
@@ -1561,10 +1569,28 @@ public final class OnboardingScreen implements AppScreen {
     }
 
     /**
+     * The last connection attempt stopped while setup's typed key (SetupKeyOffers) is tied to a scooter, with no scooter
+     * address saved: the owner check went to that scooter and its reply was lost, so it may hold the key, and no other
+     * scooter is sent it (the "went to another scooter first" stop, or a timeout there). Typing the same key again on
+     * the typed-key page reuses that profile and its tie (saveIdentity), so "Set up another way" is the way on (#972's
+     * F06): it keeps that profile, tie and all, and a key typed after it gets a profile and a record of its own, tied to
+     * whichever scooter it goes to. Nothing is released or deleted, so no key a scooter may hold is ever dropped.
+     */
+    private boolean tiedTypedKey(ScooterService service) {
+        if (service == null || !prefs.getBoolean(KEY_TRIED, false)) return false;
+        ScooterProfiles.Profile active = service.profiles.active();
+        if (active == null || !active.mac.isEmpty() || !active.id.equals(prefs.getString(KEY_CREATED, ""))) return false;
+        BleController.State state = service.ble.state();
+        if (state != BleController.State.DISCONNECTED && state != BleController.State.WAITING) return false;
+        return !NewOwnerKey.tie(setupKeyRecord(host.activity(), active.id)).isEmpty();
+    }
+
+    /**
      * "Set up another way" after a refusal: back to the routes, keeping the made key. The refusal came from the scooter
      * just tried; an earlier one may have taken the key before its address was saved, so it stays in My scooters (Forget
      * removes it there), and coming back to this route reuses it. Only setup's pointers to it as the current profile go,
-     * so the next route starts clean.
+     * so the next route starts clean. The same for a typed key tied to a scooter that may hold it (tiedTypedKey): its
+     * profile stays, tied, and the key typed next is a new profile.
      */
     private void setUpAnotherWay() {
         prefs.edit().remove(KEY_PROFILE).remove(KEY_CREATED).remove(KEY_TRIED).remove(KEY_CONNECT).apply();
@@ -1642,8 +1668,9 @@ public final class OnboardingScreen implements AppScreen {
             connectNow();
         });
         TextView cancel = footerLink(T.commonCancel(), this::stopConnecting);
-        // Only after a scooter refused a key Volt made (it already has an owner).
-        TextView otherWay = NEW_KEY.equals(path()) ? footerLink(T.onboardingNewOtherWay(), this::setUpAnotherWay) : null;
+        // Only after a scooter refused a key Volt made (it already has an owner), or an attempt stopped while setup's
+        // typed key is tied to a scooter that may hold it (tiedTypedKey).
+        TextView otherWay = footerLink(T.onboardingNewOtherWay(), this::setUpAnotherWay);
         // The problem last brought into view: a new one scrolls the page to it once (a short window or large text
         // would otherwise leave it under the footer), without pinning the page there on every refresh.
         String[] problemShown = new String[1];
@@ -1699,7 +1726,7 @@ public final class OnboardingScreen implements AppScreen {
             connect.setEnabled(needsNearby || (service != null && configured && !pendingOwnerFile().isFile()));
             Motion.reveal(page, connect, !(busy || waitingToStart));
             Motion.reveal(page, cancel, busy || waitingToStart);
-            if (otherWay != null) Motion.reveal(page, otherWay, !busy && !waitingToStart && refusedNewKey(service));
+            Motion.reveal(page, otherWay, !busy && !waitingToStart && (refusedNewKey(service) || tiedTypedKey(service)));
         });
     }
 
