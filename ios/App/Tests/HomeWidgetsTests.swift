@@ -131,6 +131,18 @@ final class HomeWidgetsTests: XCTestCase {
         widgets.refresh(force: true)
         XCTAssertEqual(try Data(contentsOf: snapshotURL), after, "the simulation wrote nothing")
         XCTAssertEqual(reloads, 2)
+        // The saved scooter's own name and photo still follow an edit made meanwhile (#977 r1 F05); nothing else changes.
+        XCTAssertNil(model.renameScooter(scooter.id, "Errands"))
+        widgets.refresh()
+        let renamed = try XCTUnwrap(VoltWidgetStore.read(folder))
+        XCTAssertEqual(renamed.name, "Errands")
+        XCTAssertNil(renamed.freshUntil)
+        XCTAssertEqual(renamed.battery, down.battery)
+        XCTAssertEqual(renamed.lock, down.lock)
+        XCTAssertEqual(renamed.photo, down.photo)
+        XCTAssertEqual(reloads, 3)
+        widgets.refresh(force: true)
+        XCTAssertEqual(reloads, 3, "written once")
         // A fresh writer during a simulation writes nothing either.
         try FileManager.default.removeItem(at: snapshotURL)
         let other = HomeWidgets(model: model, folder: folder)

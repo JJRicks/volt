@@ -40,6 +40,12 @@ final class ServiceArea: VoltArea {
             // simulated scooter, "compat-invite" and "compat-picker" Help support your model's sheet (synthetic Model ID).
             router.path = [.service, .compatibility]
             if s == "compat-invite" { router.compatFlow = CompatFlow(model: "39991", scooter: nil, invite: true, finished: nil) }
+            // "compat-modes": the "Name your drive modes" step on the simulated scooter, which reports its drive mode.
+            if s == "compat-modes" {
+                _ = model.startSimulation()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { router.renderDriveModes = true }
+                return
+            }
             guard s == "compat-results" || s == "compat-preview" || s == "compat-picker" else { return }
             let c = model.startSimulation()
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) {

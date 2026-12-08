@@ -148,6 +148,9 @@ struct ConnectReportSheet: View {
     /// Send: the email opens (Mail, or the share sheet where Mail isn't set up) for the owner to read and send.
     private func send() {
         guard let choice else { return }
+        // showConnectionPicker's send: the owner's answer is kept on the scooter first (rememberModel, Not sure never
+        // clearing an earlier one), whether or not the email goes.
+        model.rememberModel(flow.scooter, choice, cleared: false)
         let draft = model.connectReportDraft(flow.scooter, choice: choice)
         switch ReportDraft.delivery(canSendMail: MFMailComposeViewController.canSendMail()) {
         case .mail: mail = draft
