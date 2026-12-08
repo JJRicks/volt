@@ -44,6 +44,11 @@ struct VoltDashboard: View {
     @State private var renaming = false
     /// The header's width, for its stacking while editing (WidgetsHeaderLayout).
     @State private var headerWidth: CGFloat = 0
+    /// The name row's width (the name and, while editing, its rename pencil), in the header's one row and stacked: the
+    /// name's lines are laid out in it. One each, as both rows are on screen while one gives way to the other (Edit, Done),
+    /// and the outgoing one's width (beside Undo, Redo and Done) mustn't become the incoming one's room.
+    @State private var nameRowWidth: CGFloat = 0
+    @State private var stackedNameRowWidth: CGFloat = 0
     @Environment(\.dynamicTypeSize) private var typeSize
     @EnvironmentObject private var model: AppModel
     @AppStorage(PrefsRegistry.App.homeMomentRecording.name) private var recordingMomentOn = true
@@ -426,10 +431,10 @@ struct VoltDashboard: View {
             .sheet(isPresented: $showingDetails) {
                 if let connection { ConnectionDetailsSheet(connection: connection, connect: retry, allowBluetooth: allowBluetooth) }
             }
-            if WidgetsHeaderLayout.stacked(editing: editing, width: headerWidth, textScale: WidgetsGrid.textScale(typeSize)) {
+            if headerStacked {
                 // Editing on a narrow screen, the toolbar stacks (DashboardScreen's toolbar.onMeasure: under 520 dp times
                 // the text size): the name and its pencil take the whole width, Undo, Redo and Done go under them at the end.
-                nameRow
+                nameRow(stacked: true)
                 if let widgets {
                     WidgetsHeaderActions(editor: widgets, openRide: openRide, rideInline: !typeSize.isAccessibilitySize)
                         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -449,7 +454,7 @@ struct VoltDashboard: View {
     /// The header's one row: the name (with its pencil while editing), RIDE or the edit controls, and Settings.
     private var headerRow: some View {
         HStack(alignment: .center, spacing: 8) {
-            nameRow
+            nameRow(stacked: false)
             // Widgets Home's header has the Ride button (DashboardScreen's header ride pill); at the largest text sizes
             // it takes its own line under the name, so a long name never breaks inside a word.
             // Widgets Home's pencil, or Undo, Redo and Done while editing (DashboardScreen's header actions).
@@ -474,18 +479,36 @@ struct VoltDashboard: View {
     }
 
     /// The name, and while editing with a saved scooter the rename pencil right after it (DashboardScreen's nameRow),
-    /// never pushed off the edge: the name keeps what the pencil leaves.
-    @ViewBuilder private var nameRow: some View {
-        if showsRename {
-            HStack(spacing: 0) {
-                headerName(fill: false)
-                WidgetsRenamePencil { renaming = true }
-                Spacer(minLength: 0)
+    /// never pushed off the edge: the name keeps what the pencil leaves (its setMaxWidth(width - 48 dp)).
+    private func nameRow(stacked: Bool) -> some View {
+        Group {
+            if showsRename {
+                HStack(spacing: 0) {
+                    // First call on the row: its lines already fit the room, so the Spacer gets only what they leave.
+                    headerName(fill: false).layoutPriority(1)
+                    WidgetsRenamePencil { renaming = true }
+                    Spacer(minLength: 0)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                headerName(fill: true)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        } else {
-            headerName(fill: true)
         }
+        .onGeometryChange(for: CGFloat.self) { (p: GeometryProxy) -> CGFloat in p.size.width } action: { (w: CGFloat) in
+            if stacked { stackedNameRowWidth = w } else { nameRowWidth = w }
+        }
+    }
+
+    /// Editing on a narrow screen: the name row over Undo, Redo and Done (WidgetsHeaderLayout).
+    private var headerStacked: Bool {
+        WidgetsHeaderLayout.stacked(editing: editing, width: headerWidth, textScale: WidgetsGrid.textScale(typeSize))
+    }
+
+    /// The room for the name's lines: the shown row less the rename pencil's 48 pt target while it shows.
+    private var nameRoom: CGFloat {
+        let rowWidth: CGFloat = headerStacked ? stackedNameRowWidth : nameRowWidth
+        guard rowWidth > 0 else { return 0 }
+        return max(48, rowWidth - (showsRename ? 48 : 0))
     }
 
     /// DashboardScreen's renameControl: shown while editing with a scooter saved (profiles.active()). Not in the
@@ -508,11 +531,9 @@ struct VoltDashboard: View {
         }
     }
 
+    /// DashboardScreen.nameLine: 23 pt bold, at most two lines broken where the system allows (never inside a word), the end cut with "…", never smaller.
     private var name: some View {
-        Text(state.title)
-            .font(VoltType.homeName.font)
-            .foregroundStyle(VoltPalette.text)
-            .accessibilityAddTraits(.isHeader)
+        HomeNameText(title: state.title, room: nameRoom)
     }
 
     private func noteTile(_ note: String, dismissable: Bool) -> some View {
