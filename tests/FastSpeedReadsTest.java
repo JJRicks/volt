@@ -67,7 +67,9 @@ public final class FastSpeedReadsTest {
         check(ModelRegistry.rideReadSpeed(xt5) == null, "XT5 Max: unknown, hidden");
         DeviceDescriptor none = DeviceDescriptor.of("", "", 0, null, false, DeviceDescriptor.Transport.STANDARD, 0);
         check(ModelRegistry.rideReadSpeed(none) == null, "an unidentified scooter: hidden");
-        check(ModelRegistry.rideReadSpeed(DeviceDescriptor.simulated("25852", 0)) == null, "the simulator: never");
+        check(ModelRegistry.rideReadSpeed(DeviceDescriptor.simulated("25852", 0)) == null, "the simulator: never reads");
+        check(Arrays.equals(ModelRegistry.rideReadSpeedKnown(DeviceDescriptor.simulated("25852", 0)), LAYOUT), "but the Lab shows the switch for a simulated Ultra X");
+        check(ModelRegistry.rideReadSpeedKnown(DeviceDescriptor.simulated("24431", 0)) == null, "and not for another simulated model");
         check(ModelRegistry.rideReadSpeed(null) == null, "no scooter: never");
     }
 

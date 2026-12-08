@@ -822,8 +822,8 @@ public final class BleController {
     private boolean devBuild(){if(devBuild==null){String v="";try{v=context.getPackageManager().getPackageInfo(context.getPackageName(),0).versionName;}catch(Exception ignored){}devBuild=VersionName.dev(v);}return devBuild;}
     /** A capture runs only in a development build with the switch on. */
     private boolean capturing(){return devBuild()&&fastEnabled();}
-    /** Whether the Lab offers Faster live readings for this scooter: its 0x71 speed layout is known (ModelRegistry.rideReadSpeed). */
-    public boolean fasterReadingsOffered(){return ModelRegistry.rideReadSpeed(descriptor())!=null;}
+    /** Whether the Lab offers Faster live readings for this scooter: its 0x71 speed layout is known (ModelRegistry.rideReadSpeedKnown; a simulated model too, which never reads). */
+    public boolean fasterReadingsOffered(){return ModelRegistry.rideReadSpeedKnown(descriptor())!=null;}
     /**
      * A screen showing the live speed says so on each refresh (riding mode); the extra reads run while one has within
      * FastSpeedReads.SHOWN_HOLD_MS, and stop on their own once none has.
