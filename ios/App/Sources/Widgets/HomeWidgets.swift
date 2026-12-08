@@ -204,9 +204,7 @@ final class HomeWidgets {
         return true
     }
 
-    static func descriptor(_ s: SavedScooter) -> DeviceDescriptor? {
-        DeviceDescriptor.of(serial: s.serial, advertisedPid: s.advertisedPid, advertisedWallMs: s.advertisedPid.isEmpty ? 0 : 1)
-    }
+    static func descriptor(_ s: SavedScooter) -> DeviceDescriptor? { s.descriptor }
 
     static func photoLabel(_ s: SavedScooter) -> String { ParkedPhoto.label(for: descriptor(s)) }
 

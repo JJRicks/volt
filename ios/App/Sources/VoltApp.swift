@@ -127,6 +127,10 @@ final class Router: ObservableObject {
     #if DEBUG
     /// Renders only: open Forget's sheet for this scooter.
     @Published var renderForget: UUID?
+    /// Renders only: open Edit scooter (`model` false) or its "Which model is it?" sheet for this scooter.
+    @Published var renderEdit: (id: UUID, model: Bool)?
+    /// Renders only: Help support your model's "Name your drive modes" step on its own.
+    @Published var renderDriveModes = false
     #endif
 }
 

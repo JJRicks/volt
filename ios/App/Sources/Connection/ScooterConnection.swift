@@ -581,6 +581,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
                         link: transport.link, scheduler: scheduler)
         s.delegate = self
         s.simulated = transport.isSimulated
+        // The owner's model answer names and pictures it (Profile.descriptor's withOwnerModel); AppModel.rememberModel
+        // updates it while connected.
+        if !transport.isSimulated { s.ownerModel = saved()?.ownerModel ?? "" }
         s.recording = !transport.isSimulated && recordingNow()
         s.batteryReadIntervalMs = batteryReadIntervalMs
         session = s

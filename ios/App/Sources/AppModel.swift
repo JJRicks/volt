@@ -127,6 +127,8 @@ final class AppModel: ObservableObject {
         // into place, kept out of device backups).
         testJournal = TestJournal(TestJournal.file(AppModel.testJournalURL(ridesRoot)))
         store = SavedScooterStore(storage: storage)
+        // An owner's model answer an earlier restore left among the profile's other fields moves onto its scooter.
+        AppBackupStorage.liftOwnerModels(defaults: settings, scooters: store)
         keys = OwnerKeyStore(backend: secrets)
         AppModel.finishPromotions(keys: keys, settings: settings)
         self.bluetooth = bluetooth

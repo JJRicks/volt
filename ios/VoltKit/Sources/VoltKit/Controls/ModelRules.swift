@@ -843,6 +843,14 @@ extension ModelRegistry {
         if !d.rulePid.isEmpty { return TextCatalog.render("controls_model_line", language: "en", args: [.text(d.rulePid)]) }
         return d.serialPid.isEmpty ? "" : TextCatalog.render("controls_model_line_unconfirmed", language: "en", args: [.text(d.serialPid)])
     }
+    /// modelLine in the shown language (Android's modelLineText): Edit scooter's model note.
+    public static func modelLineText(_ d: DeviceDescriptor?) -> String {
+        guard let d else { return "" }
+        if ut5Max(d) { return "UT5 MAX" }
+        if let t = knownModel(d) { return t.name }
+        if !d.rulePid.isEmpty { return ControlsText.modelLine(d.rulePid) }
+        return d.serialPid.isEmpty ? "" : ControlsText.modelLineUnconfirmed(d.serialPid)
+    }
     /// The exact model ID Volt names this scooter by from its known table, or "".
     static func namedPid(_ d: DeviceDescriptor?) -> String { knownModel(d) != nil ? d!.rulePid : "" }
     /// modelLine with the named model ID beside the name ("NT5 Max · 25431"), for report drafts.

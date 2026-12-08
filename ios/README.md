@@ -251,7 +251,9 @@ xcodebuild -project Volt.xcodeproj -scheme Volt -destination 'platform=iOS Simul
 - **Bundle ID and signing:** `App/Config/Volt.xcconfig` sets the development bundle ID `com.jjricks.volt.personaldev`
   (`VOLT_BUNDLE_ID`; the store ID is chosen later). The signing team comes from `VOLT_DEV_TEAM`, empty unless
   `App/Config/Local.xcconfig` (not committed), the xcodebuild command line or the environment sets it.
-- **Screens:** My scooters (model, name, connection state); Add a scooter (a foreground scan, then the owner key,
+- **Screens:** My scooters (model, name, connection state; the pencil's Edit scooter: the name, the owner's answer to
+  "Which model is it?" (`owner_model`, as Android's profile), Release on an owner's profile, Forget, Find at a new
+  address); Add a scooter (a foreground scan, then the owner key,
   typed and masked with a reveal toggle; the QR route's place is marked); the dashboard (connection and owner-check
   state, battery, voltage, current, power, speed, the scooter's range estimate, the lock bar, odometer,
   charging (while charging, Android's charging view: the pill, the percent, the bar with the limit's marker, Charging

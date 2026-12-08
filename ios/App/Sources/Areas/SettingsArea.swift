@@ -82,6 +82,23 @@ final class SettingsArea: VoltArea {
             model.startSimulation()
             router.path = [.settings, .developer]
         }
+        // Edit scooter (MoreScreen.editScooter): "scooters-edit" on the UT5 MAX (Release, Forget, Find); "-answer" adds a
+        // shared rider's scooter of a model Volt can't name, which the owner said is a GT5 Max (its name and photo follow
+        // the answer), as the list ("scooters-answer"), its Edit scooter (no Release: role 1) and its model sheet.
+        r.scene(["scooters-edit", "scooters-answer", "scooters-edit-answer", "scooters-edit-model"], savedScooters: true) { screen, model, router in
+            ScooterCardsRenders.seed(model)
+            var target = model.store.scooters.first?.id
+            if screen != "scooters-edit" {
+                let answered = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:03", advertisedPid: "39991",
+                                            ownerModel: "GT5 Max")
+                model.store.put(answered)
+                AppBackupStorage.setNewProfileRole(defaults: model.settings, answered.id, role: 1)
+                target = answered.id
+            }
+            router.path = [.settings, .scooters]
+            guard screen != "scooters-answer", let target else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { router.renderEdit = (target, screen == "scooters-edit-model") }
+        }
         r.scene(["forget", "forget-saved"], savedScooters: true) { screen, model, router in
             router.path = [.settings, .scooters]
             // forget-saved: a saved backup holds the key (Forget offered, "Backup with this key saved …").

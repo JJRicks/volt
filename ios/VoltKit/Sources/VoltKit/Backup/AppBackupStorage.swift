@@ -158,9 +158,12 @@ public final class AppBackupStorage: BackupRestoreStorage {
             o.put("mac", .string(s.hardwareAddress ?? ""))
             o.put("serial", .string(s.serial ?? ""))
             if !s.advertisedPid.isEmpty { o.put("pid_advertised", .string(s.advertisedPid)) }
-            // Android's other fields this phone doesn't use (firmware seen, role, last connection), as they came.
+            // The owner's model answer, only when there is one (ScooterProfiles.save).
+            if !s.ownerModel.isEmpty { o.put("owner_model", .string(s.ownerModel)) }
+            // Android's other fields this phone doesn't use (firmware seen, role, last connection), as they came. The
+            // scooter's own answer is the only one written: an extras copy (liftOwnerModels) never comes back.
             if let raw = extras[s.id.uuidString], let parsed = try? BackupJson.parse(raw, 8), case let .object(more) = parsed {
-                for (k, v) in more.entries where !o.contains(k) || k == "role" { o.put(k, v) }
+                for (k, v) in more.entries where k != "owner_model" && (!o.contains(k) || k == "role") { o.put(k, v) }
             }
             elements.append(MaintenanceJson.write(.object(o)))
         }
@@ -249,11 +252,12 @@ public final class AppBackupStorage: BackupRestoreStorage {
             guard let id = UUID(uuidString: p.id) else { throw BackupError("backup_engine_backup_invalid_scooter_profile_identifiers") }
             let old = scooters.scooter(id)
             let address = HardwareAddress(text: p.mac)?.text
-            // name_default: a name Android chose itself. Where the iPhone can name the model itself (its advertised model
-            // id or serial), the empty name shows that; where it can't (Android named it from the owner's answer to the
-            // model question, which the iPhone doesn't read), Android's stored name stays.
+            // name_default: a name Android chose itself. Where the iPhone can name the model (its advertised model id or
+            // serial, or the owner's answer to "Which model is it?"), the empty name shows that; where it can't,
+            // Android's stored name stays.
             var restored = SavedScooter(id: id, name: p.name, peripheralID: address == old?.hardwareAddress ? old?.peripheralID : nil,
-                                        hardwareAddress: address, advertisedPid: p.pid, serial: p.serial.isEmpty ? nil : p.serial)
+                                        hardwareAddress: address, advertisedPid: p.pid, serial: p.serial.isEmpty ? nil : p.serial,
+                                        ownerModel: p.ownerModel)
             // Android's own default, "Scooter", is the iPhone's empty name too: shown translated, written back flagged.
             if p.nameDefault && (!restored.modelName.isEmpty || p.name == Self.DEFAULT_NAME) { restored.name = "" }
             list.append(restored)
@@ -268,7 +272,7 @@ public final class AppBackupStorage: BackupRestoreStorage {
     }
     // MARK: - parsing and values
 
-    struct Item { let id, name, identity, mac, serial, pid: String; let extras: String; var nameDefault = false }
+    struct Item { let id, name, identity, mac, serial, pid: String; let extras: String; var nameDefault = false; var ownerModel = "" }
     /// ScooterProfiles.DEFAULT_NAME.
     static let DEFAULT_NAME = "Scooter"
     /// JSONObject.optBoolean: true, or the text "true" in any case.
@@ -284,10 +288,11 @@ public final class AppBackupStorage: BackupRestoreStorage {
             guard case let .object(o) = try BackupJson.parse(element, BackupProfiles.MAX_DEPTH) else { throw BackupError("backup_engine_backup_unreadable_scooter_profiles") }
             func text(_ k: String) -> String { if case let .string(v)? = o[k] { return v }; return "" }
             var rest = OrderedMap<BackupJsonValue>()
-            for (k, v) in o.entries where !["id", "name", "identity", "mac", "serial", "pid_advertised"].contains(k) { rest.put(k, v) }
+            for (k, v) in o.entries where !["id", "name", "identity", "mac", "serial", "pid_advertised", "owner_model"].contains(k) { rest.put(k, v) }
             let nameDefault = flag(o["name_default"])
             result.append(Item(id: text("id"), name: text("name"), identity: text("identity"), mac: text("mac"), serial: text("serial"),
-                               pid: text("pid_advertised"), extras: MaintenanceJson.write(.object(rest)), nameDefault: nameDefault))
+                               pid: text("pid_advertised"), extras: MaintenanceJson.write(.object(rest)), nameDefault: nameDefault,
+                               ownerModel: text("owner_model")))
         }
         return result
     }
@@ -467,6 +472,33 @@ public final class AppBackupStorage: BackupRestoreStorage {
         keys[key] = nil
         if keys.isEmpty { defaults.removeObject(forKey: PROMOTING_KEYS) } else { defaults.set(keys, forKey: PROMOTING_KEYS) }
         if roles.isEmpty { defaults.removeObject(forKey: PROMOTING) } else { defaults.set(roles, forKey: PROMOTING) }
+    }
+
+    /// A restore before the owner's answer was kept on the scooter left Android's `owner_model` among the profile's other
+    /// fields: it moves onto the scooter once (when the scooter has no answer of its own) and leaves the extras, so a
+    /// backup writes it once and a cleared answer never comes back.
+    public static func liftOwnerModels(defaults: UserDefaults, scooters: SavedScooterStore) {
+        var extras = (defaults.dictionary(forKey: EXTRAS) as? [String: String]) ?? [:]
+        var changed = false
+        for (key, raw) in extras {
+            guard let parsed = try? BackupJson.parse(raw, 8), case var .object(more) = parsed, more.contains("owner_model") else { continue }
+            if case let .string(model)? = more["owner_model"], let id = UUID(uuidString: key), var s = scooters.scooter(id), s.ownerModel.isEmpty {
+                s.ownerModel = model
+                scooters.put(s)
+            }
+            more.remove("owner_model")
+            extras[key] = MaintenanceJson.write(.object(more))
+            changed = true
+        }
+        if changed { defaults.set(extras, forKey: EXTRAS) }
+    }
+
+    /// Whether this scooter's name is one Android chose itself (a restored name_default the rider hasn't replaced): an
+    /// answer to "Which model is it?" renames it, as MainActivity.rememberModel renames a default name.
+    public static func nameIsDefault(defaults: UserDefaults, _ id: UUID) -> Bool {
+        let extras = (defaults.dictionary(forKey: EXTRAS) as? [String: String]) ?? [:]
+        guard let raw = extras[id.uuidString], let parsed = try? BackupJson.parse(raw, 8), case let .object(more) = parsed else { return false }
+        return flag(more["name_default"])
     }
 
     /// The rider typed a name for this scooter: a name_default flag kept from a restore no longer applies.

@@ -16,6 +16,11 @@ struct ScootersView: View {
     @State private var releasing: ScooterRow?
     /// Find at a new address (Views/Setup/FindNearbySheet.swift).
     @State private var finding: FindTarget?
+    /// Edit scooter (Views/EditScooterSheet.swift), and what it asked for once it closed.
+    @State private var editing: FindTarget?
+    @State private var afterEdit: (id: UUID, next: EditScooterNext)?
+    /// Edit scooter › Which model is it? / Change model.
+    @State private var choosingModel: FindTarget?
 
     /// MoreScreen.addScooter: refused while the scooter can't change (a recording); a simulation ends and the connection
     /// closes, then setup's guide opens on its path page over this one (Cancel comes back here).
@@ -38,6 +43,20 @@ struct ScootersView: View {
         // MoreScreen.releaseReady: a refusal is a toast (host.toast), as the outcome is.
         if let why = model.releaseRefusal(row.id) { model.rides.notify(why); return }
         releasing = row
+    }
+
+    /// Edit scooter closed after one of its buttons: the next sheet opens over My scooters (Android opens it as the
+    /// dialog goes).
+    private func editClosed() {
+        guard let (id, next) = afterEdit else { return }
+        afterEdit = nil
+        guard let row = model.rows().first(where: { $0.id == id }) else { return }
+        switch next {
+        case .model: choosingModel = FindTarget(id: id)
+        case .release: startRelease(row)
+        case .forget: forgetting = row
+        case .find: if let find = findAction(id) { find() }
+        }
     }
 
     var body: some View {
@@ -78,9 +97,7 @@ struct ScootersView: View {
                                         blocked: unavailable,
                                         connect: { model.connectScooterInPlace(row.id) },
                                         use: { model.useScooter(row.id) },
-                                        forget: { forgetting = row },
-                                        find: findAction(row.id),
-                                        release: { startRelease(row) })
+                                        edit: { editing = FindTarget(id: row.id) })
                         }
                     }
                 }
@@ -115,9 +132,22 @@ struct ScootersView: View {
             guard let id, let row = model.rows().first(where: { $0.id == id }) else { return }
             forgetting = row
         }
+        .onReceive(router.$renderEdit) { target in
+            guard let target else { return }
+            if target.model { choosingModel = FindTarget(id: target.id) } else { editing = FindTarget(id: target.id) }
+        }
         #endif
         .sheet(item: $finding, onDismiss: { if model.connection?.findPick != nil { router.path = [] } }) { target in
             FindNearbySheet(scooterID: target.id).environmentObject(model).environmentObject(model.bluetooth)
+        }
+        .sheet(item: $editing, onDismiss: editClosed) { target in
+            EditScooterSheet(id: target.id, release: model.releaseOffered(target.id), find: findAction(target.id) != nil) { next in
+                afterEdit = (target.id, next)
+            }
+            .environmentObject(model)
+        }
+        .sheet(item: $choosingModel) { target in
+            OwnerModelSheet(id: target.id).environmentObject(model)
         }
         .sheet(item: $releasing) { row in
             // MoreScreen.releaseEnded: Released, Refused or Not sent as a toast (Volt's message line), not a dialog, held
@@ -245,19 +275,15 @@ struct ScooterCard: View {
     var blocked = false
     let connect: () -> Void
     let use: () -> Void
-    let forget: () -> Void
-    /// Find at a new address, when FindNearby offers it.
-    var find: (() -> Void)? = nil
-    /// Release this scooter (OwnerRelease.offered: every iPhone profile is its owner's), above Forget as on Android.
-    var release: (() -> Void)? = nil
+    /// The pencil: Edit scooter (name, model, Release, Forget, Find at a new address).
+    let edit: () -> Void
     @ScaledMetric(relativeTo: .title3) private var pictureWidth: CGFloat = VoltMetrics.scooterPictureWidth
     @ScaledMetric(relativeTo: .title3) private var pictureHeight: CGFloat = VoltMetrics.scooterPictureHeight
     @Environment(\.dynamicTypeSize) private var typeSize
 
     /// The saved scooter's photo (its saved model, as Android's item.savedDescriptor()).
     static func photo(_ s: SavedScooter) -> UIImage? {
-        ParkedPhoto.image(for: DeviceDescriptor.of(serial: s.serial, advertisedPid: s.advertisedPid,
-                                                   advertisedWallMs: s.advertisedPid.isEmpty ? 0 : 1))
+        ParkedPhoto.image(for: s.descriptor)
     }
 
     var body: some View {
@@ -312,26 +338,20 @@ struct ScooterCard: View {
                 .padding(.top, 12)
             }
             .overlay(alignment: .topTrailing) {
-                Menu {
-                    if let find { Button(FindText.entry, systemImage: "dot.radiowaves.left.and.right", action: find) }
-                    if let release { Button(SecurityText.release, systemImage: "arrow.counterclockwise", role: .destructive, action: release) }
-                    Button(L.forgetThis, systemImage: "trash", role: .destructive, action: forget)
-                } label: {
+                Button(action: edit) {
                     // Android's pencil button (MoreScreen.java:1000-1004): an 18 dp glyph on a raised 48 dp square, 14 dp corners.
-                    Image(systemName: "ellipsis")
+                    Image(systemName: "pencil")
                         .voltSymbol(18, weight: .semibold)
                         .foregroundStyle(VoltPalette.muted)
                         .frame(width: VoltMetrics.scooterMenu, height: VoltMetrics.scooterMenu)
                         .background(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous).fill(VoltPalette.raised))
+                        .contentShape(Rectangle())
                 }
-                // With Find at a new address in it, the menu is Android's Edit button; Forget alone keeps its name.
-                .accessibilityLabel(find == nil && release == nil ? L.forgetThis : TextCatalog.string("more_scooters_edit_named", row.title))
+                .buttonStyle(.plain)
+                // MoreScreen :3356: "Edit <name>", its tooltip "Edit scooter".
+                .accessibilityLabel(TextCatalog.string("more_scooters_edit_named", row.title))
+                .accessibilityIdentifier("scooter-edit")
             }
-        }
-        .contextMenu {
-            if let find { Button(FindText.entry, systemImage: "dot.radiowaves.left.and.right", action: find) }
-            if let release { Button(SecurityText.release, systemImage: "arrow.counterclockwise", role: .destructive, action: release) }
-            Button(L.forgetThis, systemImage: "trash", role: .destructive, action: forget)
         }
     }
 
