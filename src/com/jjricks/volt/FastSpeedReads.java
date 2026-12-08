@@ -7,8 +7,8 @@ package com.jjricks.volt;
  * recordings, the range estimate and every other reading still take the pushed speed alone.
  *
  * Measured on a UT5 Ultra X (25852), Dec 8 2026, rolling at walking pace: pushes every 1065 ms (median); 0x71 asked every
- * 250 ms answered in 150 ms (median, max 454 ms), 14 bytes, byte 0 speed x10 km/h. In 33 of 54 push intervals 0x71 showed
- * a change the push skipped, and 41 times it already held the next push's speed. Cost: about +220 frames / +1.5 kB sent
+ * 250 ms answered in 150 ms (median, max 454 ms), 14 bytes, byte 0 speed x10 km/h. In 36 of 54 push intervals 0x71 held
+ * values beyond the previous push, and in 18 it showed the next push's speed early. Cost: about +220 frames / +1.5 kB sent
  * and +5.2 kB received per minute. Other families: ModelRegistry.rideReadSpeed (none known yet).
  *
  * The rules, pure and on one clock (elapsed ms):
