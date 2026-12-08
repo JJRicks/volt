@@ -111,7 +111,8 @@ struct VoltDashboard: View {
                     // The top area sits right under the header (CleanHeaderFit.BOTTOM_DP is its only gap).
                     topArea.padding(.top, state.homeNote == nil && findNearby == nil ? -VoltMetrics.cardGap : 0)
                     LockBarView(bar: state.lockBar, connect: state.canConnect ? retry : nil, connectTitle: state.connectTitle, toggle: lock,
-                                cancel: state.busy && !state.isSimulated ? cancel : nil, compact: true)
+                                cancel: state.busy && !state.isSimulated ? cancel : nil, compact: true,
+                                connectingTo: state.busy ? state.title : nil)
                         .id(VoltDashboard.lockBarID)
                         .padding(.top, 12 - VoltMetrics.cardGap)
                     if let quickActions { quickActions.padding(.top, 12 - VoltMetrics.cardGap) }

@@ -154,7 +154,7 @@ struct WidgetCard: View {
             // where its word doesn't fit it becomes a 48 pt icon button (CompactLockRow), its name kept for VoiceOver.
             HStack(spacing: 10) {
                 LockBarView(bar: state.lockBar, connect: actions.connect, connectTitle: actions.connectTitle, toggle: actions.lock,
-                            cancel: actions.cancel, compact: true)
+                            cancel: actions.cancel, compact: true, connectingTo: state.busy ? state.title : nil)
                 if state.live, widget.showDisconnect, let disconnect = actions.disconnect {
                     Button(action: disconnect) {
                         ViewThatFits(in: .horizontal) {
@@ -185,7 +185,7 @@ struct WidgetCard: View {
                 }
                 LockBarView(bar: bar, connect: actions.connect, connectTitle: actions.connectTitle, toggle: actions.lock,
                             // Cancel shows while connecting whatever the Disconnect option (updateConnectionAction: !ready || show).
-                            cancel: actions.cancel, wordInside: false)
+                            cancel: actions.cancel, wordInside: false, connectingTo: state.busy ? state.title : nil)
                 // Connected, the widget's Disconnect option (on by default) puts Disconnect under the slider, in the busy
                 // style (makeDashboardLock's connectionAction: shown while ready only when showDisconnect).
                 if state.live, widget.showDisconnect, let disconnect = actions.disconnect {

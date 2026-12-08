@@ -20,6 +20,25 @@ public struct StatsOverview: Equatable, Sendable {
         public init(_ text: String, chip: Bool = false) { self.text = text; self.chip = chip }
     }
 
+    /// The ring as VoiceOver reads it (Ui.BatteryRing.describe; Data's ring never shows charging: StatsScreen passes false).
+    public var ringSpoken: String {
+        StatsOverview.ringDescription(percent: ringPercent, caption: ringCaption, charging: false, live: ringLive)
+    }
+
+    /// Ui.BatteryRing.describe: one whole template per state (ui_battery_description*), filled with the level ("82
+    /// percent", or "not reported" without a level from 0 to 100) and, when there is one, the caption.
+    public static func ringDescription(percent: Double?, caption: String, charging: Bool, live: Bool) -> String {
+        let level: String
+        if let p = percent, p.isFinite, p >= 0, p <= 100 {
+            let whole = Int((p + 0.5).rounded(.down)) // Java's Math.round
+            level = TextCatalog.plural("ui_battery_percent", whole, whole)
+        } else {
+            level = TextCatalog.string("ui_battery_not_reported")
+        }
+        let key = "ui_battery_description" + (charging ? "_charging" : "") + (live ? "" : "_last_seen")
+        return caption.isEmpty ? TextCatalog.string(key, level) : TextCatalog.string(key + "_caption", level, caption)
+    }
+
     /// The details as VoiceOver reads them: the tag said as a word ("Health 97 % estimated").
     public var spokenDetails: String {
         lines.map { line in

@@ -18,6 +18,8 @@ struct LockBarView: View {
     let toggle: (_ lock: Bool) -> Void
     /// Android's Cancel in the same place while connecting (MainActivity.updateConnectionAction: busy); nil hides it.
     var cancel: (() -> Void)? = nil
+    /// While connecting, the scooter's name for the offline row's "Connecting to <name>." ("" for none); nil otherwise.
+    var connectingTo: String? = nil
     /// Clean Home's bar (MainActivity.LockControl's compact switch): its height, its 20 pt corners, the state word, the
     /// arrow beside the thumb and Android's padlock glyph (HomeLockBarFit, LockThumbInk).
     var compact = false
@@ -243,6 +245,8 @@ struct LockBarView: View {
             .font(VoltType.lockOffline.font)
             .foregroundStyle(VoltPalette.muted)
             .fixedSize(horizontal: false, vertical: true)
+            // MainActivity's offlineTitle description: the last known state to verify, and the scooter being connected to.
+            .accessibilityLabel(bar.offlineSpoken(compact: compact, connectingTo: connectingTo))
     }
 
     /// Connect (or Allow Bluetooth), or Cancel while connecting. Beside the words it keeps its one-line size; stacked

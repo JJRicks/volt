@@ -203,9 +203,10 @@ struct RideChartFullView: View {
         .accessibilityLabel(L.chartRide)
         .accessibilityValue(spoken(selected))
         .accessibilityAdjustableAction { direction in viewport.step(forward: direction == .increment, selected) }
-        .accessibilityAction(named: L.chartZoomIn) { viewport.zoomBy(2) }
-        .accessibilityAction(named: L.chartZoomOut) { viewport.zoomBy(0.5) }
-        .accessibilityAction(named: L.chartFit) { viewport.reset() }
+        // RideChartView's own actions: Zoom in, Zoom out, Fit whole ride (the buttons keep their ride-chart words).
+        .accessibilityAction(named: TextCatalog.string("maps_chart_zoom_in")) { viewport.zoomBy(2) }
+        .accessibilityAction(named: TextCatalog.string("maps_chart_zoom_out")) { viewport.zoomBy(0.5) }
+        .accessibilityAction(named: TextCatalog.string("maps_chart_fit_ride")) { viewport.reset() }
         .accessibilityIdentifier("ride-chart-full-plot")
     }
 

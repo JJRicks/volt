@@ -8,7 +8,7 @@ ios/App/Sources/Backup/BackupFlow.swift	1	iOS's Documents/Inbox folder name (a p
 ios/App/Sources/Charging/UsableEnergyHub.swift	4	usable ride energy unavailable reasons: English data in ScooterService.requestCapacityEstimate too; move with Android
 ios/App/Sources/Connection/AppModel+OffHold.swift	5	connection event log lines (About › Connection activity, Data › Diagnostics): English data as BleController.event writes them (untranslated on Android too)
 ios/App/Sources/Connection/ScooterConnection+Security.swift	2	connection event log lines (About › Connection activity, Data › Diagnostics): English data as BleController.event writes them (untranslated on Android too)
-ios/App/Sources/Connection/ScooterConnection.swift	12	log messages (os Logger interpolation), not shown; Data › Diagnostics' connection event lines, English data as BleController.event writes them (untranslated on Android too)
+ios/App/Sources/Connection/ScooterConnection.swift	11	log messages (os Logger interpolation), not shown; Data › Diagnostics' connection event lines, English data as BleController.event writes them (untranslated on Android too)
 ios/App/Sources/Diagnostics/CrashReporter.swift	1	"Volt+0x": the crash record's own-frame format (CrashRecord.FRAME), data in the report file, not shown
 ios/App/Sources/Rides/RideAutoExportRunner.swift	1	Java's own Unavailable message (RideAutoExportFolder.find), not shown: the row and notice say it
 ios/App/Sources/Strings+DataTabs.swift	3	Data's stored section ids (stats_section) matched to their catalog words, not shown

@@ -235,16 +235,34 @@ struct RideChartPanel: View {
 
     private func spoken(_ selected: [RideChartData.Series]) -> String { Self.spoken(selected, at: inspected) }
 
-    /// The chart's spoken value, shared with the full chart: each chosen line's label, with its value at the cursor once
-    /// there is one, and where GPS accuracy's scale is clipped, that its top is a floor (#801 r1 F02: the "≥40" axis
-    /// mark is hidden from VoiceOver with the rest of the axes).
+    /// The chart's spoken value, shared with the full chart: RideChartView.updateAccessibilityDescription's sentences
+    /// after the chart's name (the label): "No readings selected", "No recorded samples", or "At 1:05.250" and each
+    /// chosen line's value there ("No reading", or the value with its nearest sample's time when that isn't the
+    /// cursor's). Where GPS accuracy's scale is clipped, that its top is a floor (#801 r1 F02: the "≥40" axis mark is
+    /// hidden from VoiceOver with the rest of the axes).
     static func spoken(_ selected: [RideChartData.Series], at time: Double) -> String {
-        selected.map { s in
-            var text = notedLabel(s)
-            if time.isFinite { text += ": " + sampleValue(s, s.sampleAt(time)) }
-            if let clipped = clippedSpoken(s) { text += ", " + clipped }
-            return text
-        }.joined(separator: ", ")
+        var text: String
+        if selected.isEmpty { text = TextCatalog.string("maps_chart_desc_no_readings") }
+        else if !time.isFinite {
+            text = TextCatalog.string("maps_chart_desc_no_samples")
+            for clipped in selected.compactMap(clippedSpoken) { text += ", " + clipped }
+        }
+        else {
+            text = TextCatalog.string("maps_chart_desc_at") + sampleTime(Int64(time))
+            for s in selected {
+                let value = s.sampleAt(time)
+                text += TextCatalog.string("maps_chart_desc_reading", notedLabel(s))
+                if let v = value, let number = v.value, number.isFinite {
+                    text += sampleValue(s, v)
+                    if Double(v.time) != time { text += TextCatalog.string("maps_chart_desc_value_at") + sampleTime(v.time) }
+                } else {
+                    text += TextCatalog.string("maps_chart_desc_no_reading")
+                }
+                if let clipped = clippedSpoken(s) { text += ", " + clipped }
+            }
+        }
+        // The label already says the chart's name: the value starts at the first sentence, without its ". ".
+        return text.hasPrefix(". ") ? String(text.dropFirst(2)) : text
     }
 
     /// "the scale stops at 40 ft; higher readings are drawn at its top" for a clipped GPS accuracy line, else nil.

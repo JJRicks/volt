@@ -269,6 +269,17 @@ public final class Session {
     }
     private var mutation: Pending?
     private var mutationSequence = 0
+    /// The change in flight when the session failed (BleController.failed's `mutation`), set just before `.failed` is
+    /// reported, so the connection can word the drop as Android's dropNotice does ("· change cancelled"); nil when none.
+    public private(set) var failedChange: FailedChange?
+    public struct FailedChange: Equatable, Sendable {
+        public let feature: String
+        public let kind: MutationGate.Kind
+        public let origin: MutationGate.Origin
+        public let sent: Bool
+        /// BleController.guided: a guided test's or restore's write.
+        public var guided: Bool { origin == .guidedTest || origin == .guidedRestore }
+    }
     /// How the last release ended, for its command event (ChangeOutcome.release carries only OwnerRelease's outcome):
     /// set just before the delegate hears that outcome.
     public private(set) var releaseEnd: CommandLog.ReleaseEnd?
@@ -364,6 +375,8 @@ public final class Session {
         endDiscoveryWithLink()
         let pending = mutation
         mutation = nil
+        failedChange = pending.map { FailedChange(feature: $0.frame.request.feature, kind: $0.frame.request.kind,
+                                                  origin: $0.frame.request.origin, sent: $0.sent) }
         power.reset()
         clearPin()
         interruptTest()

@@ -61,19 +61,27 @@ enum L {
     static var disconnect: String { TextCatalog.string("main_action_disconnect") }
     static var tryAgain: String { TextCatalog.string("common_try_again") }
 
-    static func failure(_ f: SessionFailure) -> String {
+    /// BleController's words for each way a session ends (ble_failed_*, ble_owner_rejected), as Android shows them.
+    static func failure(_ f: SessionFailure) -> String { TextCatalog.string(failureKey(f)) }
+    /// The same words in English, as BleController's event log keeps them in every language.
+    static func failureEnglish(_ f: SessionFailure) -> String { english(failureKey(f)) }
+    static func failureKey(_ f: SessionFailure) -> String {
         switch f {
-        case .ownerRejected: return TextCatalog.string("ios_failure_owner_rejected")
-        case .ownerCheckFailed: return TextCatalog.string("ios_failure_owner_check")
-        case .unrecognisedScooter: return TextCatalog.string("ios_failure_unrecognised")
-        case .notExpectedScooter: return TextCatalog.string("ios_failure_not_expected")
-        case .unsupportedFirmware: return TextCatalog.string("ble_failed_unsupported_firmware")
-        case .writeFailed: return TextCatalog.string("ios_failure_write")
-        case .writeTimedOut: return TextCatalog.string("ios_failure_write_timeout")
-        case .signalLost: return TextCatalog.string("ble_failed_signal_lost")
-        case .linkLost: return TextCatalog.string("ble_failed_connection_lost")
-        case .changeNotConfirmed: return TextCatalog.string("ios_failure_change_not_confirmed")
+        case .ownerRejected: return "ble_owner_rejected"
+        case .ownerCheckFailed: return "ble_failed_owner_check"
+        case .unrecognisedScooter: return "ble_failed_unrecognised"
+        case .notExpectedScooter: return "ble_failed_not_saved"
+        case .unsupportedFirmware: return "ble_failed_unsupported_firmware"
+        // BleController sends both a refused write (WRITE_FAILED) and an unanswered one (WRITE_TIMEOUT) as "Send failed".
+        case .writeFailed, .writeTimedOut: return "ble_failed_send"
+        case .signalLost: return "ble_failed_signal_lost"
+        case .linkLost: return "ble_failed_connection_lost"
+        case .changeNotConfirmed: return "ble_failed_not_confirmed"
         }
+    }
+    /// A key's English text (BleController's event lines are English in every language).
+    static func english(_ key: String, _ args: String...) -> String {
+        TextCatalog.render(key, language: "en", args: args.map { TextArg.text($0) })
     }
     static var noKey: String { TextCatalog.string("ios_key_none") }
     static var keptPreviousKey: String { TextCatalog.string("ios_key_kept_previous") }
@@ -93,9 +101,13 @@ enum L {
     static var found: String { TextCatalog.string("onboarding_connect_found") }
     static var nearby: String { TextCatalog.string("ios_scan_nearby") }
     static var scanning: String { TextCatalog.string("onboarding_connect_looking") }
-    static var nothingNearby: String { TextCatalog.string("ios_scan_nothing") }
     static var nameChanges: String { TextCatalog.string("ios_scan_name_changes") }
-    static var alreadySaved: String { TextCatalog.string("ios_scan_already_saved") }
+    /// The scanner's chip on a saved scooter (MainActivity.scanOption): "Yours" for the active scooter, else "Saved".
+    static var scanYours: String { TextCatalog.string("main_scan_yours") }
+    static var scanSaved: String { TextCatalog.string("main_scan_saved") }
+    /// The same, as the row is read (main_scan_option's %3$s): ", your scooter" / ", saved scooter in My scooters".
+    static var scanStateYours: String { TextCatalog.string("main_scan_state_yours") }
+    static var scanStateSaved: String { TextCatalog.string("main_scan_state_saved") }
     static var qrTitle: String { TextCatalog.string("ios_qr_title") }
     static var ownerKey: String { TextCatalog.string("onboarding_step_new_key") }
     static var enterOwnerKey: String { TextCatalog.string("onboarding_identity_title") }
