@@ -65,6 +65,26 @@ public final class DashboardConfigKeepTest {
             // A backup taken after the fallback still carries the original, and restoring it brings it back.
             backupCarriesOriginal(stored, what);
         }
+        // The fallback's widgets get the same IDs on every rebuild (an open picker finds its widget again after a rotation),
+        // in both window classes; Restore defaults saves fresh random ones.
+        ParityExportDashboard.Prefs stable = prefs(UNREADABLE);
+        java.util.List<String> compact = ids(new DashboardConfig(stable, P, false, ModelTiles.DEFAULT)), wide = ids(new DashboardConfig(stable, P, true, ModelTiles.DEFAULT));
+        check(compact.equals(wide) && compact.get(0).equals(DashboardConfig.FALLBACK_ID + "0") && new java.util.HashSet<>(compact).size() == compact.size()
+                && compact.equals(ids(new DashboardConfig(prefs(MALFORMED), P))), "the fallback's widget IDs are stable and distinct: " + compact);
+        DashboardConfig fresh0 = new DashboardConfig(stable, P);
+        fresh0.reset();
+        check(!ids(fresh0).get(0).startsWith(DashboardConfig.FALLBACK_ID) && !ids(fresh0).equals(compact), "Restore defaults gives new random IDs");
+        // The layout export builds its fallback with the model's Setting tiles, as Home shows them (MainActivity passes the
+        // active scooter's ModelTiles.settingTiles, as DashboardScreen does).
+        java.util.List<String> model = java.util.Arrays.asList("feature:cruise_control", "feature:maximum_speed");
+        check(!model.equals(ModelTiles.DEFAULT), "the model's tiles differ from the generic ones");
+        DashboardConfig home = new DashboardConfig(prefs(UNREADABLE), P, false, model);
+        ParityExportDashboard.Prefs exporting = prefs(UNREADABLE);
+        String exported = new DashboardConfig(exporting, P, false, model).exportLayouts();
+        check(shortcuts(home.widgetsJson()).equals(model) && shortcuts(new org.json.JSONObject(exported).getJSONArray("widgets").toString()).equals(model)
+                && UNREADABLE.equals(exporting.getString(KEY, null)), "a fallback's export carries the model's Setting tiles, as Home shows them, and saves nothing");
+        check(!shortcuts(new org.json.JSONObject(new DashboardConfig(prefs(UNREADABLE), P).exportLayouts()).getJSONArray("widgets").toString()).equals(model),
+                "without the model's tiles the export would differ from Home");
         // A readable dashboard and a first dashboard behave as before.
         ParityExportDashboard.Prefs first = new ParityExportDashboard.Prefs();
         DashboardConfig fresh = new DashboardConfig(first, P);
@@ -73,6 +93,18 @@ public final class DashboardConfigKeepTest {
         ParityExportDashboard.Prefs readable = prefs("[{\"id\":\"n1\",\"type\":\"note\"}]");
         check(!new DashboardConfig(readable, P).keepingUnreadable() && "[{\"id\":\"n1\",\"type\":\"note\"}]".equals(readable.getString(KEY, null)), "a readable dashboard opens unchanged");
         System.out.println("DashboardConfigKeepTest: " + checks + " checks passed (malformed field, unreadable, rider edit, reset, slot, import, backup)");
+    }
+
+    private static java.util.List<String> ids(DashboardConfig config) {
+        java.util.List<String> result = new java.util.ArrayList<>();
+        for (DashboardConfig.Widget w : config.widgets) result.add(w.id);
+        return result;
+    }
+
+    /** The Setting tiles card's shortcuts in a stored or exported widgets array. */
+    private static java.util.List<String> shortcuts(String widgets) {
+        for (DashboardConfig.Widget w : DashboardConfig.parseWidgets(widgets)) if (w.type.equals("shortcuts")) return w.quickActions;
+        return null;
     }
 
     private static ParityExportDashboard.Prefs prefs(String stored) {
