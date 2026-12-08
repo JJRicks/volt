@@ -139,10 +139,17 @@ public final class RideSummaryStoreTest {
         List<RideStore.Summary> cached = cold.listCached();
         check(cached != null && cached.size() == 6, "after a restart, Rides draws at once from saved summaries");
         List<RideStore.Summary> listed = cold.list();
+        List<RideStore.AnalysisSnapshot> ut5 = cold.analysisSnapshots("UT5", 0), ut6 = cold.analysisSnapshots("UT6", 0);
+        check(replays() == before, "a cold start with saved entries does zero replays (list, analysis)");
+        // Previews (2.0.8): the index keeps no battery temperatures (its layout is the iPhone's too), so a chart's preview
+        // of a ride that recorded them replays that ride once (RideStore.missingTemperature); any other comes from disk.
+        int warm = 0;
+        for (RideStore.Summary s : listed) if (s.maximumTemperatureC != null) warm++;
         Map<String, List<RideStore.Point>> previews = new LinkedHashMap<>();
         for (String id : f.all()) previews.put(id, cold.trend(id, RideStore.MAX_TREND_POINTS));
-        List<RideStore.AnalysisSnapshot> ut5 = cold.analysisSnapshots("UT5", 0), ut6 = cold.analysisSnapshots("UT6", 0);
-        check(replays() == before, "a cold start with saved entries does zero replays (list, previews, analysis)");
+        check(warm > 0 && replays() - before == warm, "previews replay only the rides with temperatures, once each: " + (replays() - before) + " of " + warm);
+        for (String id : f.all()) cold.trend(id, RideStore.MAX_TREND_POINTS);
+        check(replays() - before == warm, "and never again in this process");
         check(ut5.size() == 5 && ut6.size() == 1, "analysis snapshots come from disk for every scooter");
         // Reference: a fresh replay of every journal, with no index.
         RideStore fresh = new RideStore(rides);
@@ -157,7 +164,7 @@ public final class RideSummaryStoreTest {
         List<RideStore.AnalysisSnapshot> all = new ArrayList<>(ut5); all.addAll(ut6);
         for (RideStore.AnalysisSnapshot snapshot : all) {
             sameSummary(snapshot.summary, RideStore.inspectJournal(new File(rides, snapshot.summary.id + ".csv")), "snapshot " + snapshot.summary.id);
-            samePoints(snapshot.points, fresh.trend(snapshot.summary.id, RideStore.MAX_TREND_POINTS), "snapshot preview " + snapshot.summary.id);
+            samePoints(snapshot.points, fresh.trend(snapshot.summary.id, RideStore.MAX_TREND_POINTS), "snapshot preview " + snapshot.summary.id, true);
         }
         // The fixtures really are the kinds they claim to be.
         RideStore.Summary auto = byId.get(f.autoStopped), gaps = byId.get(f.gaps), merged = byId.get(f.merged);
@@ -244,8 +251,12 @@ public final class RideSummaryStoreTest {
         RideStore rebuilt = new RideStore(rides, true, index);
         rebuilt.flushIndex();
         check(rebuilt.listCached() != null, "every damaged entry was rebuilt");
+        check(rebuilt.list().size() == 6 && replays() == before, "rebuilt entries serve the list without a replay");
+        // Previews: as a cold start's, only the rides with battery temperatures replay, once (the index keeps none).
+        int warm = 0;
+        for (String id : ids) if (rebuilt.get(id).maximumTemperatureC != null) warm++;
         for (String id : ids) rebuilt.trend(id, RideStore.MAX_TREND_POINTS);
-        check(replays() == before, "rebuilt entries serve the list and previews without a replay");
+        check(replays() - before == warm, "and previews replay only the rides with temperatures: " + (replays() - before) + " of " + warm);
         for (String id : ids) sameSummary(rebuilt.get(id), RideStore.inspectJournal(new File(rides, id + ".csv")), "rebuilt " + id);
     }
 
@@ -390,11 +401,14 @@ public final class RideSummaryStoreTest {
         }
         check(compared >= 70 && a.toJson().equals(b.toJson()), what + ": all " + compared + " fields and the JSON match");
     }
-    private static void samePoints(List<RideStore.Point> a, List<RideStore.Point> b, String what) throws Exception {
+    private static void samePoints(List<RideStore.Point> a, List<RideStore.Point> b, String what) throws Exception { samePoints(a, b, what, false); }
+    /** fromIndex: a is the index's own preview, which keeps no temperatures (every other field must match). */
+    private static void samePoints(List<RideStore.Point> a, List<RideStore.Point> b, String what, boolean fromIndex) throws Exception {
         check(a != null && b != null && a.size() == b.size() && !a.isEmpty(), what + ": same number of points");
         for (int i = 0; i < a.size(); i++)
             for (Field field : RideStore.Point.class.getDeclaredFields()) {
                 if (Modifier.isStatic(field.getModifiers())) continue;
+                if (fromIndex && field.getName().equals("temperatureC")) { check(a.get(i).temperatureC == null, what + ": the index keeps no temperature"); continue; }
                 field.setAccessible(true);
                 check(Objects.equals(field.get(a.get(i)), field.get(b.get(i))), what + ": point " + i + " " + field.getName());
             }
