@@ -395,7 +395,7 @@ public final class OnboardingScreen implements AppScreen {
         SharedPreferences stored = context.getSharedPreferences("profiles", Context.MODE_PRIVATE);
         // As ScooterProfiles reads it: every entry it can read counts, past any it can't (design A). Then the older read.
         try {
-            for (ScooterProfiles.Profile p : ScooterProfiles.read(stored.getString("items", "")).profiles) if (p.configured()) return true;
+            for (ScooterProfiles.Profile p : ScooterProfiles.stored(stored)) if (p.configured()) return true;
         } catch (Exception ignored) { }
         try {
             JSONArray items = new JSONArray(stored.getString("items", "[]"));

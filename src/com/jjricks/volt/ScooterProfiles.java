@@ -107,6 +107,8 @@ public final class ScooterProfiles {
 
     /** The stored list's text, or null when it isn't text (then it is held). */
     private String storedItems(){try{return prefs.getString("items","");}catch(RuntimeException wrongType){return null;}}
+    /** Every profile read() reads from a stored list (read-only: setup's look at the list before the service runs). */
+    static List<Profile> stored(SharedPreferences prefs){return read(prefs.getString("items","")).profiles;}
     /** The stored list is text, and within the depth the lenient reader is trusted with. */
     private boolean shallow(){String items=storedItems();return items!=null&&depth(items)<=MAX_READ_DEPTH;}
     /**
