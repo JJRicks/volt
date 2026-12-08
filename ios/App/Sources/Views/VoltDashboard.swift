@@ -480,7 +480,8 @@ struct VoltDashboard: View {
         Group {
             if showsRename {
                 HStack(spacing: 0) {
-                    headerName(fill: false)
+                    // First call on the row: its lines already fit the room, so the Spacer gets only what they leave.
+                    headerName(fill: false).layoutPriority(1)
                     WidgetsRenamePencil { renaming = true }
                     Spacer(minLength: 0)
                 }
