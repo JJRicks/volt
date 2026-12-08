@@ -43,8 +43,8 @@ public final class BackupActivity extends Activity {
     private volatile Map<String,String> exportedKeys=Collections.emptyMap();
     private final LinkedHashMap<String,CheckBox> boxes=new LinkedHashMap<>();
     private Map<String,long[]> inventory;
-    /** Saved scooter entries the backup leaves out (AppDataBackup.unbackedScooters). */
-    private int leftOut;
+    /** Back up's note when the backup leaves saved scooter entries out (AppDataBackup.unbackedNote), else null. */
+    private CharSequence leftOut;
     private Uri picked;
     private AppDataBackup.PreparedRestore staged;
     private Switch replaceAll;
@@ -196,7 +196,7 @@ public final class BackupActivity extends Activity {
 
     private void backupForm(){
         reset(M.backupBackUpTitle());status=paragraph(M.backupCounting());progress=new ProgressBar(this);content.addView(progress);busy=true;
-        submit(()->{try{Map<String,long[]> counted=AppDataBackup.inventory(this);int left=AppDataBackup.unbackedScooters(this);show(()->{busy=false;inventory=counted;leftOut=left;backupCategories();});}
+        submit(()->{try{Map<String,long[]> counted=AppDataBackup.inventory(this);CharSequence left=AppDataBackup.unbackedNote(this);show(()->{busy=false;inventory=counted;leftOut=left;backupCategories();});}
             catch(Exception failure){show(()->done(M.backupInventoryUnreadable()));}});
     }
     /** A destination's name in its spoken labels: the layout file's display name, else the scooter's name as the backup has it.
@@ -230,7 +230,7 @@ public final class BackupActivity extends Activity {
         list.addView(categories);content.addView(estimate);
         paragraph(M.backupNotIncludedPreferences());
         // Entries Volt keeps but can't read stay on this phone, out of the backup (BackupProfiles.backable): say so.
-        if(leftOut>0)paragraph(M.backupEngineSavedScootersPhoneCantRead()).setTag("backup-scooters-unreadable");
+        if(leftOut!=null)paragraph(leftOut).setTag("backup-scooters-unreadable");
         password=passwordField(M.backupNewPassword());repeat=passwordField(M.backupRepeatPassword());paragraph(M.backupPasswordUnrecoverable());
         footer(M.backupCreate(),"backup-create",this::createBackup);
     }

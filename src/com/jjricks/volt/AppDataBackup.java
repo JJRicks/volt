@@ -74,8 +74,15 @@ public final class AppDataBackup {
     static List<BackupProfiles.Profile> localProfiles(Context context)throws IOException {
         return BackupArchive.backedUp(new AndroidStorage(context).preferences());
     }
-    /** Saved scooter entries a backup made now leaves out (ones Volt keeps but can't read): Back up says so. */
-    static int unbackedScooters(Context context)throws IOException {return BackupArchive.unbacked(new AndroidStorage(context).preferences());}
+    /**
+     * What Back up says when a backup made now leaves saved scooter entries out (ones Volt keeps but can't read), or null
+     * when it holds them all: the strict reader's own refusal, "Saved scooters on this phone can't be read."
+     */
+    static Msg unbackedNote(Context context)throws IOException {
+        Map<String,Map<String,Object>> prefs=new AndroidStorage(context).preferences();if(BackupArchive.unbacked(prefs)==0)return null;
+        try{BackupArchive.profiles(prefs);}catch(BackupException refused){return refused.msg();}
+        return null;
+    }
     /** A complete backup of every category. */
     public static synchronized void write(Context context,OutputStream destination,char[] password)throws IOException {write(context,destination,password,CATEGORIES);}
     public static synchronized void write(Context context,OutputStream destination,char[] password,Collection<String> categories)throws IOException {
