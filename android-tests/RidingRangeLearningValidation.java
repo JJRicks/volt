@@ -328,7 +328,9 @@ public final class RidingRangeLearningValidation extends ValidationPart {
     private void note(String text) { notes.add(text); }
     private void require(boolean pass, String message) { assertions++; if (!pass) throw new AssertionError(message); }
     private SharedPreferences prefs(String name) { return getTargetContext().getSharedPreferences(name, Context.MODE_PRIVATE); }
+    /** Runs on the main thread; already there (a helper inside another main block), it runs at once. */
     private void main(Runnable action) {
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) { action.run(); return; }
         AtomicReference<Throwable> error = new AtomicReference<>();
         runOnMainSync(() -> { try { action.run(); } catch (Throwable e) { error.set(e); } });
         if (error.get() != null) throw new RuntimeException(error.get());
