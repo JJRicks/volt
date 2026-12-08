@@ -111,8 +111,9 @@ struct RideExportSheet: View {
                     .voltSymbol(20).foregroundStyle(offered ? VoltPalette.accent : VoltPalette.muted)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(label).font(VoltType.body.font).foregroundStyle(offered ? VoltPalette.text : VoltPalette.muted)
-                    // The file's own name, never translated; it wraps at its break points, never inside "json".
-                    Text(detail).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+                    // The file's own name, never translated; it wraps only at its break points, never inside
+                    // "everything.json": where one part is wider than the line, a text size down (WholeWordText).
+                    WholeWordText(text: detail).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
