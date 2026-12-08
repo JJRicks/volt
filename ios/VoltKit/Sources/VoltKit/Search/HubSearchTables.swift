@@ -182,8 +182,10 @@ public enum HubSearchTables {
         case HubPages.settings: return ["Appearance"]
         case HubPages.settingsHome: return ["Show charging automatically", "Show the last ride after riding"]
         case HubPages.settingsScooters: return ["Connect automatically", "Stay connected in background", "Telemetry refresh"]
-        // Privacy policy is the iPhone's own row (App Store guideline 5.1.1(i)); Android's About has none.
-        case HubPages.settingsAbout: return ["Nearby devices", "Location", "Notifications", "Online map", "Privacy policy",
+        // Privacy policy is the iPhone's own row (App Store guideline 5.1.1(i)); Android's About has none, so its English
+        // comes from the catalog rather than this table.
+        case HubPages.settingsAbout: return ["Nearby devices", "Location", "Notifications", "Online map",
+                                             TextCatalog.render("ios_about_privacy_policy", language: "en"),
                                              "Connection activity", "Licenses & attribution"]
         case HubPages.settingsDeveloper: return ["Compatibility checker", "Simulate scooter as connected", "Simulated model"]
         default: return []
