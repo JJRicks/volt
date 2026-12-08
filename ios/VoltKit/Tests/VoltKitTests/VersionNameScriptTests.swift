@@ -252,6 +252,27 @@ final class VersionNameScriptTests: XCTestCase {
         }
     }
 
+    /// #952 F01: without perl's Unicode::Normalize (a stand-in perl that fails), the ASCII fallback still catches a
+    /// case-only rename, a name with a backslash included (awk -v would read "\\s" as an escape), and names it.
+    func testTheFallbackCatchesARenameWithABackslash() throws {
+        let own = work.appendingPathComponent("own")
+        try tree(own)
+        try write(own, "ios/App/Sources/Back\\slash.swift", "let b = 1\n")
+        try git(own, "init", "-q"); try git(own, "add", "-A"); try git(own, "commit", "-qm", "volt")
+        try git(own, "config", "core.ignorecase", "true")
+        let bin = work.appendingPathComponent("bin", isDirectory: true)
+        try write(bin, "perl", "#!/bin/sh\nexit 1\n")
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bin.appendingPathComponent("perl").path)
+        let env = ["PATH": bin.path + ":" + (ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin")]
+        XCTAssertEqual(try name(own, env.merging(["VOLT_RELEASE": "1"]) { $1 }), "0.1.0", "clean before the rename")
+        try rename(own.appendingPathComponent("ios/App/Sources"), "Back\\slash.swift", "back\\slash.swift")
+        XCTAssertEqual(try name(own, env.merging(["VOLT_RELEASE": "1"]) { $1 }), "FAIL", "the fallback sees the rename")
+        let words = try run("/bin/bash", [script.path, "--print"], in: own,
+                            env: env.merging(["SRCROOT": own.appendingPathComponent("ios/App").path, "MARKETING_VERSION": "0.1.0",
+                                              "VOLT_RELEASE": "1"]) { $1 }, errors: true).out
+        XCTAssertTrue(words.contains("ios/App/Sources/Back\\slash.swift is renamed ios/App/Sources/back\\slash.swift on disk"), words)
+    }
+
     /// #937 F01: a committed name ending in a carriage return is hashed as itself, so a clean checkout reads clean.
     func testANameEndingInACarriageReturnReadsClean() throws {
         let own = work.appendingPathComponent("own")

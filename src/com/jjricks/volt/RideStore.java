@@ -636,6 +636,7 @@ public final class RideStore {
                 "", "", "", "", candidate.direction.name(), timeZoneDetail(timeZone));
         writeNew(file(id), HEADER + start);
         active = candidate;
+        tailTorn = false;
         return id;
     }
 
@@ -667,13 +668,13 @@ public final class RideStore {
                     Integer.toString(s.sourceCmd), Long.toString(s.updatedMonoMs), age, "", ""));
         }
         rows.append(row("COMMIT", wallMillis, monotonicMillis, frame, "", Integer.toString(bounded.size()), "", "", "", "", "", "", ""));
-        append(file(active.id), rows.toString());
+        appendActive(rows.toString());
         active.accept(wallMillis, monotonicMillis, bounded);
     }
 
     public synchronized void markGap(long wallMillis, long monotonicMillis, String reason) throws IOException {
         if (active == null) return;
-        append(file(active.id), row("GAP", wallMillis, monotonicMillis, "", "", "", "", "", "", "", "", "", trim(reason, 500)));
+        appendActive(row("GAP", wallMillis, monotonicMillis, "", "", "", "", "", "", "", "", "", trim(reason, 500)));
         active.gap(wallMillis, monotonicMillis);
     }
     /**
@@ -686,7 +687,7 @@ public final class RideStore {
     /** Advance missing exposure during one ongoing gap without inventing samples or new gaps. */
     public synchronized void heartbeat(long wallMillis, long monotonicMillis) throws IOException {
         if (active == null) return;
-        append(file(active.id), row("HEARTBEAT", wallMillis, monotonicMillis, "", "", "", "", "", "", "", "", "", ""));
+        appendActive(row("HEARTBEAT", wallMillis, monotonicMillis, "", "", "", "", "", "", "", "", "", ""));
         active.heartbeat(wallMillis, monotonicMillis);
     }
 
@@ -717,7 +718,9 @@ public final class RideStore {
         if (active == null) return null;
         String details = STOP_AUTO_PARKED.equals(reason) || STOP_AUTO_NO_MOTION.equals(reason) || STOP_CHARGING.equals(reason) ? reason
                 : isQuietStop(reason) ? quietDetails(reason, active.readingElapsed >= 0 ? active.readingMono : -1) : "";
-        append(file(active.id), row("STOP", wallMillis, monotonicMillis, "", "", "", "", "", "", "", "", "", details));
+        // After a failed write (Retry save), or with a tail that doesn't end its last row, the torn tail is repaired as the
+        // recovery at the next launch would (repairTail), so STOP starts its own row instead of joining half of one.
+        appendActive(row("STOP", wallMillis, monotonicMillis, "", "", "", "", "", "", "", "", "", details), true);
         active.stop(wallMillis, monotonicMillis); active.stopReason = details;
         Summary result = new Summary(active);
         EndKind end = endKind(result);
@@ -793,7 +796,7 @@ public final class RideStore {
     public synchronized void setCurrentDirection(CurrentDirection direction) throws IOException {
         if (direction == null) direction = CurrentDirection.UNCONFIRMED;
         if (active != null && direction != active.direction) {
-            append(file(active.id), row("DIRECTION", active.lastWall, active.lastMono, "", "", "", "", "", "", "", "", direction.name(), ""));
+            appendActive(row("DIRECTION", active.lastWall, active.lastMono, "", "", "", "", "", "", "", "", direction.name(), ""));
             if (active.samples > 0) active.directionChanges++; active.direction = direction; active.breakAnchor();
         }
         defaultDirection = direction;
@@ -807,7 +810,7 @@ public final class RideStore {
     public synchronized void markChargeExemption(String standing) throws IOException {
         if (active == null) return;
         String clean = trim(standing == null ? "" : standing, 40);
-        append(file(active.id), row(CHARGE_ROW, active.lastWall, active.lastMono, "", "", "", "", "", "", "", "", "", clean));
+        appendActive(row(CHARGE_ROW, active.lastWall, active.lastMono, "", "", "", "", "", "", "", "", "", clean));
         active.chargeExemption = clean;
     }
     /** The active ride's last CHARGE row (see markChargeExemption), or null for none or no active ride. */
@@ -816,7 +819,7 @@ public final class RideStore {
     public synchronized void setNotes(String notes) throws IOException {
         if (active == null) return;
         String clean = trim(notes, 2000);
-        append(file(active.id), row("NOTE", active.lastWall, active.lastMono, "", "", "", "", "", "", "", "", "", clean));
+        appendActive(row("NOTE", active.lastWall, active.lastMono, "", "", "", "", "", "", "", "", "", clean));
         active.notes = clean;
     }
 
@@ -1606,6 +1609,71 @@ public final class RideStore {
             }
         } finally { reader.close(); writer.close(); }
         if (!replacement.renameTo(file)) throw new IOException("Could not recover interrupted ride journal");
+    }
+    /**
+     * A write to the recording's journal failed and its tail hasn't been repaired since, so it may end in half a row or
+     * half a frame: the next write repairs it first (the iPhone repairs at the stop: RideRecorder.repairBeforeStop).
+     */
+    private boolean tailTorn;
+    private void appendActive(String text) throws IOException { appendActive(text, false); }
+    /**
+     * Appends to the recording's journal. After a failed write ({@link #tailTorn}), or with checkTail (the stop) when the
+     * journal doesn't end its last row, the tail is repaired first ({@link #endTornTail}), so the new rows are read as
+     * their own. A failed write leaves the tail for the next one.
+     */
+    private void appendActive(String text, boolean checkTail) throws IOException {
+        File journal = file(active.id);
+        try {
+            if (journal.isFile() && (tailTorn || checkTail && !endsWithNewline(journal))) text = endTornTail(journal) + text;
+            append(journal, text);
+            tailTorn = false;
+        } catch (IOException | RuntimeException failed) { tailTorn = true; throw failed; }
+    }
+    /**
+     * Repairs a torn tail as the recovery at the next launch would (repairTail) and returns "". The repair copies the
+     * journal, so it can fail where a row alone fits (storage still nearly full): then no copy is left behind, and this
+     * returns what ends the torn row so the next row is read as its own. Inside an open quoted field that is a closing
+     * quote, plus a column when the row would otherwise have the 15 of a whole one, so the reader skips it; after an
+     * unended row, a newline.
+     */
+    private static String endTornTail(File journal) throws IOException {
+        try { repairTail(journal); return ""; }
+        catch (IOException | RuntimeException failed) {
+            new File(journal.getPath() + ".repair").delete();
+            int open = openQuotedFields(journal);
+            if (open > 0) return open == 15 ? "\",\n" : "\"\n";
+            return endsWithNewline(journal) ? "" : "\n";
+        }
+    }
+    /**
+     * When the file ends inside a quoted field (as csvRecord reads it), the number of fields its unended row has so far,
+     * that one included; otherwise 0.
+     */
+    static int openQuotedFields(File file) throws IOException {
+        Reader reader = new BufferedReader(new InputStreamReader(new FileInputStream(file), "UTF-8"));
+        boolean quoted = false, afterQuote = false, empty = true;
+        int fields = 1, c;
+        try {
+            while ((c = reader.read()) != -1) {
+                if (quoted) { if (c == '"') { quoted = false; afterQuote = true; } else empty = false; }
+                else if (afterQuote && c == '"') { quoted = true; afterQuote = false; empty = false; }
+                else if (c == ',') { fields++; empty = true; afterQuote = false; }
+                else if (c == '\n') { fields = 1; empty = true; afterQuote = false; }
+                else if (c == '\r') { }
+                else if (c == '"' && empty && !afterQuote) quoted = true;
+                else { empty = false; afterQuote = false; }
+            }
+        } finally { reader.close(); }
+        return quoted ? fields : 0;
+    }
+    /** Whether the file is empty or its last byte ends a line. */
+    static boolean endsWithNewline(File file) throws IOException {
+        try (java.io.RandomAccessFile in = new java.io.RandomAccessFile(file, "r")) {
+            long length = in.length();
+            if (length == 0) return true;
+            in.seek(length - 1);
+            return in.read() == '\n';
+        }
     }
     private static void writeNew(File file, String text) throws IOException {
         if (file.exists()) throw new IOException("Ride ID already exists");

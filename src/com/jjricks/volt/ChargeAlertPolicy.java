@@ -58,6 +58,42 @@ public final class ChargeAlertPolicy {
         @Override public int hashCode() { return encode().hashCode(); }
     }
 
+    /**
+     * The alert choices made while simulating (the sheet's and Home's bar, #861 round 1): kept in memory per scooter,
+     * never written over the scooter's saved alerts. A scooter with no choice of its own here shows its saved alerts.
+     * They end with the simulation (clear) and when the simulated model changes, so another model starts from the
+     * scooter's own alerts again (the iPhone's ChargeAlertHub.simulatedSettings).
+     */
+    public static final class Simulated {
+        private final Map<String, Settings> chosen = new HashMap<>();
+        private String model;
+        /** What the alerts read as while simulating model for this scooter: its simulated choice, else saved. */
+        public Settings shown(String profile, String model, Settings saved) {
+            follow(model);
+            Settings mine = profile == null ? null : chosen.get(profile);
+            return mine == null ? saved : mine;
+        }
+        /** Holds a choice for this scooter and simulated model; false (nothing kept) without a scooter or settings. */
+        public boolean set(String profile, String model, Settings next) {
+            if (profile == null || profile.isEmpty() || next == null) return false;
+            follow(model);
+            chosen.put(profile, next);
+            return true;
+        }
+        /** The simulation started or ended: every simulated choice goes. */
+        public void clear() { chosen.clear(); model = null; }
+        public boolean empty() { return chosen.isEmpty(); }
+        /**
+         * The simulated model as it is now, told on each change (ScooterService.changed): a different model clears the
+         * choices at once, so switching the model away and back between reads never brings the old choice back.
+         */
+        public void model(String next) { follow(next); }
+        private void follow(String next) {
+            String m = next == null ? "" : next;
+            if (!m.equals(model)) { chosen.clear(); model = m; }
+        }
+    }
+
     /** What persists between connections: the current charge session and the low-battery latch. */
     public static final class State {
         boolean session, lowLatched;

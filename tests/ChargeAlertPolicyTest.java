@@ -3,6 +3,7 @@ package com.jjricks.volt;
 import com.jjricks.volt.ChargeAlertPolicy.Event;
 import com.jjricks.volt.ChargeAlertPolicy.Link;
 import com.jjricks.volt.ChargeAlertPolicy.Settings;
+import com.jjricks.volt.ChargeAlertPolicy.Simulated;
 import com.jjricks.volt.ChargeAlertPolicy.State;
 
 public final class ChargeAlertPolicyTest {
@@ -42,6 +43,61 @@ public final class ChargeAlertPolicyTest {
     }
 
 
+    /** #861 round 1 F01: the simulation's choices are held per scooter and model, and end with it. */
+    private static void simulated() {
+        ChargeAlertPolicy.Simulated sim = new ChargeAlertPolicy.Simulated();
+        Settings saved = charge(80), chosen = charge(90).low(true, 15);
+        check(sim.shown("a", "39991|", saved) == saved && sim.empty(), "Nothing chosen: the scooter's own alerts");
+        check(sim.set("a", "39991|", chosen) && sim.shown("a", "39991|", saved).equals(chosen), "A choice holds for its scooter");
+        check(sim.shown("b", "39991|", Settings.OFF) == Settings.OFF, "Another scooter keeps its own alerts");
+        check(sim.set("b", "39991|", Settings.OFF) && sim.shown("a", "39991|", saved).equals(chosen), "Each scooter keeps its own choice");
+        check(sim.shown("a", "24182|", saved) == saved && sim.empty(), "Another simulated model starts from the scooter's own alerts");
+        check(sim.shown("a", "39991|", saved) == saved, "and going back does not bring the old model's choice back");
+        sim.set("a", "39991|", chosen);
+        check(sim.shown("a", "39991|DE", saved) == saved, "A region change is a model change");
+        sim.set("a", "39991|", chosen); sim.clear();
+        check(sim.empty() && sim.shown("a", "39991|", saved) == saved, "The simulation ending clears its choices");
+        check(!sim.set("", "39991|", chosen) && !sim.set(null, "39991|", chosen) && !sim.set("a", "39991|", null) && sim.empty(),
+                "No scooter or no settings: nothing held");
+        check(sim.shown(null, null, saved) == saved, "No scooter: saved");
+        // #967 F03: a model switch away and back between reads, told as it happens, does not bring the old choice back.
+        Simulated away = new Simulated();
+        away.set("a", "24182|", chosen);
+        away.model("24182|");
+        check(away.shown("a", "24182|", saved).equals(chosen), "Told the same model: the choice stays");
+        away.model("39991|"); away.model("24182|");
+        check(away.empty() && away.shown("a", "24182|", saved) == saved, "Away and back between reads: the scooter's own alerts");
+    }
+
+    /**
+     * #861 round 1 F01: ScooterService.setChargeAlerts, which the alert sheet and Home's bar both call, takes the
+     * simulation's branch before anything writes the scooter's saved alerts, and chargeAlerts reads it back.
+     */
+    private static void serviceNeverSavesWhileSimulating(String path) {
+        String source;
+        try { source = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(path)), java.nio.charset.StandardCharsets.UTF_8); }
+        catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
+        int start = source.indexOf("public boolean setChargeAlerts(ChargeAlertPolicy.Settings next){");
+        check(start >= 0, "ScooterService.setChargeAlerts is where the test expects it");
+        int end = source.indexOf("\n    }", start);
+        String body = source.substring(start, end);
+        int guard = body.indexOf("if(simulating()){"), write = body.indexOf("putString(\"charge_alerts_\"");
+        check(guard >= 0 && write > guard, "setChargeAlerts checks simulating() before it saves the scooter's alerts");
+        String branch = body.substring(guard, body.indexOf("\n        }", guard));
+        check(branch.contains("simulatedAlerts.set(") && branch.contains("return") && !branch.contains("putString(") && !branch.contains("alertPolicy.settings("),
+                "The simulating branch holds the choice in memory and returns without saving");
+        int read = source.indexOf("public ChargeAlertPolicy.Settings chargeAlerts(){");
+        check(read >= 0 && source.substring(read, source.indexOf("\n    }", read)).contains("simulating()?simulatedAlerts.shown("),
+                "chargeAlerts reads the simulation's choice back while simulating");
+        int sim = source.indexOf("public boolean setSimulation(boolean enabled) {");
+        check(sim >= 0 && source.substring(sim, source.indexOf("\n    }", sim)).contains("simulatedAlerts.clear();"),
+                "Starting or ending a simulation clears its alert choices");
+        int changed = source.indexOf("private void changed(){");
+        check(changed >= 0 && source.substring(changed, source.indexOf("\n", changed)).contains("if(simulating())simulatedAlerts.model(simulatedAlertModel());"),
+                "Every change tells the simulated choices the model, so a model change clears them at once (#967 F03)");
+        check(source.split("putString\\(\"charge_alerts_\"", -1).length == 2, "setChargeAlerts is the only place the alerts are saved");
+    }
+
     public static void main(String[] args) {
         settings();
         crossing();
@@ -55,6 +111,8 @@ public final class ChargeAlertPolicyTest {
         wording();
         changesNeverFire();
         countdownLevel();
+        simulated();
+        if (args.length > 0) serviceNeverSavesWhileSimulating(args[0]);
         System.out.println("ChargeAlertPolicy: " + checks + " checks passed");
     }
 
