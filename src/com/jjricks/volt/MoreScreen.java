@@ -3580,7 +3580,7 @@ public final class MoreScreen implements AppScreen {
         // A wait that ended after the tap (its read timed out or failed, or the fresh read showed the change refused or
         // already in place) says why once, as the tap says its own (#964 review).
         CharSequence heldEnded = s.ble.takeHeldOutcome();
-        if (heldEnded != null && "Security".equals(shownSection())) host.toast(heldEnded.toString());
+        if (heldEnded != null && pinRow.view.isShown()) host.toast(heldEnded.toString());
         pinRow.sub(pinStatus(pin));
         setPinRow.enabled(owner && !busy);
         pinRefresh.setEnabled(owner && !busy); pinRefresh.setAlpha(owner && !busy ? 1f : .35f);
@@ -3588,7 +3588,7 @@ public final class MoreScreen implements AppScreen {
         pinSpinner.setVisibility(pinPending ? View.VISIBLE : View.GONE);
         pinRefresh.setVisibility(pinPending ? View.GONE : View.VISIBLE);
         refreshSwitch(pinRow, pin == null || pin.status != 0 ? null : pin.enabled,
-                owner && (!busy || "pin".equals(held)) && pin != null && pin.status == 0 && pin.configured);
+                owner && (!busy || PinReadHold.PIN.equals(held)) && pin != null && pin.status == 0 && pin.configured);
         Integer proximity = s.ble.featureValue("proximity_key"); boolean paired = s.ble.bonded();
         boolean pinOn = pin != null && pin.status == 0 && pin.configured && Boolean.TRUE.equals(pin.enabled);
         boolean enablePrerequisites = paired && pinOn;

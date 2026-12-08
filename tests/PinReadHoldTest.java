@@ -335,10 +335,10 @@ public final class PinReadHoldTest {
         check(body(ble, "private void resumeHeld(PinReadHold.Change held){").contains("if(mutation==null&&message!=null&&message!=before)heldOutcome=message;"),
                 "A released change refused (or already in place) on the fresh read says why");
         check(ble.contains("public CharSequence takeHeldOutcome(){CharSequence t=heldOutcome;heldOutcome=null;return t;}"), "Said once");
-        check(more.contains("CharSequence heldEnded = s.ble.takeHeldOutcome();") && more.contains("if (heldEnded != null && \"Security\".equals(shownSection())) host.toast(heldEnded.toString());"),
+        check(more.contains("CharSequence heldEnded = s.ble.takeHeldOutcome();") && more.contains("if (heldEnded != null && pinRow.view.isShown()) host.toast(heldEnded.toString());"),
                 "Security shows it");
         check(more.contains("String held = s.ble.pending() == null ? s.ble.heldChange() : null;")
-                && more.contains("owner && (!busy || \"pin\".equals(held)) && pin != null && pin.status == 0 && pin.configured)")
+                && more.contains("owner && (!busy || PinReadHold.PIN.equals(held)) && pin != null && pin.status == 0 && pin.configured)")
                 && more.contains("ProximityFollowUp.switchEnabled(owner, busy && !ProximityFollowUp.KEY.equals(held), proximity, paired, pinOn)"),
                 "The held switch stays tappable (the other waits), so a second tap cancels");
     }
