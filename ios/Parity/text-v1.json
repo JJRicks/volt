@@ -356,6 +356,7 @@
     "ble_pair_not_started":"cd488cd33f40054b6c2127ecb9dbc03baabc00d49bdafc818ae2bf63536ba9be",
     "ble_pair_read_pin":"779aa30b70a59197b2a54a845e116b27725ecee82032c0cd7b2fc08136dfe110",
     "ble_pair_unavailable":"aaa117e31ae04311d9bbead37d034eece2013e70bf6faa578487651d3be7f5c8",
+    "ble_pin_already_off":"62bd9d261e28ac2c4f1a9b743ff441cdd89454feb8fd2282721de015833d3e13",
     "ble_pin_confirmed":"d4ad5e50ae068ea4301b663e0516964f66a518fe3db8e9e58cd917d3c5a32ad3",
     "ble_pin_connect_owner":"8b258d71e07f7c0af884e9fc084c84a1c76a29399da856a481211af037c26f40",
     "ble_pin_owner_only":"4f7a24b45832b8c549f127f6e94237183d64414340a94be056a458cfc2c84a82",
