@@ -931,11 +931,11 @@ public final class MoreScreen implements AppScreen {
         scooterListNotice.setPadding(ui.dp(2), 0, ui.dp(2), ui.dp(12));
         scooterListNotice.setTag("scooters-notice");
         cardDestination.addView(scooterListNotice);
-        heldNotice = column(); heldNotice.setTag("scooters-held");
+        heldNotice = column(); heldNotice.setTag("scooters_held");
         TextView heldText = ui.caption(T.moreScootersUnreadableNotice());
         heldText.setPadding(ui.dp(2), 0, ui.dp(2), ui.dp(8)); heldNotice.addView(heldText);
         TextView setAside = ui.secondaryButton(T.moreScootersUnreadableSetAside(), this::setAsideUnreadable);
-        setAside.setTag("scooters-set-aside");
+        setAside.setTag("scooters_set_aside");
         LinearLayout.LayoutParams aside = new LinearLayout.LayoutParams(-1, -2); aside.bottomMargin = ui.dp(18);
         heldNotice.addView(setAside, aside);
         heldNotice.setVisibility(View.GONE);

@@ -483,14 +483,14 @@ public final class MyScootersValidation extends ValidationInstrumentation {
             ScooterService s = activity.service(); set(s, "profiles", held); set(s.ble, "profiles", held);
             more().refresh();
         });
-        await(() -> tag("scooters-held") != null && tag("scooters-held").isShown() && tag("scooters-set-aside").isShown(), "Held notice and Set it aside missing");
+        await(() -> tag("scooters_held") != null && tag("scooters_held").isShown() && tag("scooters_set_aside").isShown(), "Held notice and Set it aside missing");
         SystemClock.sleep(400); waitForIdleSync();
         screenshot("held-notice-" + theme + ".png");
         click("scooter-edit-" + a.id); final AlertDialog edit = dialog();
         main(() -> edit.getWindow().getDecorView().findViewWithTag("scooter-forget-" + a.id).performClick());
         waitForIdleSync();
         main(() -> require(find(a.id) != null && stored.get().equals(prefs("profiles").getString("items", null)) && showingDialogs() == 0, "Forget changed a held list or opened its dialog"));
-        click("scooters-set-aside");
+        click("scooters_set_aside");
         final AlertDialog confirm = dialog();
         await(() -> confirm.isShowing() && confirm.getWindow().getDecorView().hasWindowFocus(), "Set it aside confirmation missing");
         SystemClock.sleep(500); waitForIdleSync();
@@ -505,7 +505,7 @@ public final class MyScootersValidation extends ValidationInstrumentation {
             TextView action = null; for (TextView t : texts(confirm.getWindow().getDecorView(), "Set it aside")) action = t;
             require(action != null, "Set it aside button missing"); action.performClick();
         });
-        await(() -> !activity.service().profiles.held() && !tag("scooters-held").isShown(), "Set it aside left the list held");
+        await(() -> !activity.service().profiles.held() && !tag("scooters_held").isShown(), "Set it aside left the list held");
         main(() -> {
             String items = prefs("profiles").getString("items", ""), unreadable = prefs("profiles").getString("unreadable", "");
             require(!items.contains("0123456789AB") && items.contains(a.id) && !new ScooterProfiles(getTargetContext()).held(), "The list is clean, its scooter kept: " + items);

@@ -41,7 +41,7 @@ final class KeyBackups {
      * The record of saved scooter text set aside (profiles.unreadable, ScooterProfiles.setAside): a backup holding exactly
      * that text was saved here. Under the same prefix, so it is excluded from backups like the per-profile records.
      */
-    static final String UNREADABLE = PREFIX + "_unreadable";
+    static final String UNREADABLE = "key_backup_unreadable";
 
     /** Owner keys only: forgetting a shared profile leaves the owner's own access untouched. */
     static boolean guarded(int role) { return role == 0; }
@@ -144,11 +144,8 @@ final class KeyBackups {
 
     /** A quoted string of twelve hex digits: the shape of an owner key, wherever it sits in text no reader can parse. */
     private static final Pattern KEY_TEXT = Pattern.compile("\"([0-9a-fA-F]{12})\"");
-    /**
-     * Wider (2.0.8): twelve hex digits with no hex digit on either side, however quoted (single, escaped or none). A profile
-     * ID's last group (after "-") isn't one. Matching more only refuses more.
-     */
-    private static final Pattern KEY_ANY = Pattern.compile("(?<![0-9a-fA-F-])([0-9a-fA-F]{12})(?![0-9a-fA-F-])");
+    /** "-", by character code: a profile ID's last group (after it) is twelve hex digits too, and isn't a key. */
+    private static final char DASH = 45;
 
     /**
      * Owner keys in saved scooters the backup reader skipped, read as ScooterProfiles reads them: org.json, leniently,
@@ -184,8 +181,17 @@ final class KeyBackups {
     private static void unreadable(String text, List<BackupProfiles.Profile> out) {
         Matcher key = KEY_TEXT.matcher(text);
         while (key.find()) out.add(new BackupProfiles.Profile("", "", key.group(1), 0, "", "", ""));
-        Matcher any = KEY_ANY.matcher(text);
-        while (any.find()) out.add(new BackupProfiles.Profile("", "", any.group(1), 0, "", "", ""));
+        // Wider (2.0.8): any run of exactly twelve ASCII hex digits, however quoted (single, escaped or none), not after or
+        // before a "-". Matching more only refuses more.
+        int run = 0;
+        for (int i = 0; i <= text.length(); i++) {
+            char c = i < text.length() ? text.charAt(i) : 0;
+            if (c < 128 && Character.digit(c, 16) >= 0) { run++; continue; }
+            int start = i - run;
+            if (run == 12 && c != DASH && (start == 0 || text.charAt(start - 1) != DASH))
+                out.add(new BackupProfiles.Profile("", "", text.substring(start, i), 0, "", "", ""));
+            run = 0;
+        }
     }
     /**
      * The same scooter address with no conflicting serial: sameScooter() needs both serials once either is known, but a

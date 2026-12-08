@@ -227,7 +227,7 @@ public final class BackupActivity extends Activity {
                     :M.backupScopeSelected(missing,missing));
             estimate.setText(M.backupEstimate(size(total)));});
         list.addView(categories);content.addView(estimate);
-        if(keepsUnreadable)paragraph(M.backupScootersUnreadableNote()).setTag("backup-unreadable-note");
+        if(keepsUnreadable)paragraph(M.backupScootersUnreadableNote()).setTag("backup_unreadable_note");
         paragraph(M.backupNotIncludedPreferences());
         password=passwordField(M.backupNewPassword());repeat=passwordField(M.backupRepeatPassword());paragraph(M.backupPasswordUnrecoverable());
         footer(M.backupCreate(),"backup-create",this::createBackup);
