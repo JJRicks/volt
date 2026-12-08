@@ -18,6 +18,7 @@ public final class AccountNumberTest {
         roundTrip();
         madeKeys();
         otherRoutes();
+        sharedScooters();
         hiddenInText();
         noLogging();
         System.out.println("AccountNumber tests passed: " + checks + " assertions");
@@ -67,15 +68,15 @@ public final class AccountNumberTest {
         String[] records = {NewOwnerKey.MADE, NewOwnerKey.OFFERED, "C0:FF:EE:12:34:56"};
         for (int i = 0; i < 500; i++) {
             String key = NewOwnerKey.generate(random);
-            require(AccountNumber.of(key, KeyRoute.MADE, null) == null, "a made key (route word) has no account number");
+            require(AccountNumber.of(key, 0, KeyRoute.MADE, null) == null, "a made key (route word) has no account number");
             for (String record : records) {
-                require(AccountNumber.of(key, "", record) == null, "a made key (record only) has no account number: " + record);
-                require(AccountNumber.of(key, KeyRoute.MADE, record) == null, "a made key (both) has no account number");
+                require(AccountNumber.of(key, 0, "", record) == null, "a made key (record only) has no account number: " + record);
+                require(AccountNumber.of(key, 0, KeyRoute.MADE, record) == null, "a made key (both) has no account number");
                 // A route word another route set never hides a made key's record (KeyRoute.reported: the record wins).
-                require(AccountNumber.of(key, KeyRoute.TYPED, record) == null, "a record marks a made key whatever the word");
+                require(AccountNumber.of(key, 0, KeyRoute.TYPED, record) == null, "a record marks a made key whatever the word");
             }
         }
-        require(AccountNumber.of("88003B9ACA00", KeyRoute.MADE, null) == null, "an account-shaped made key shows nothing");
+        require(AccountNumber.of("88003B9ACA00", 0, KeyRoute.MADE, null) == null, "an account-shaped made key shows nothing");
     }
 
     /** Captured, typed, picked from a file, restored, saved before routes or from the iPhone: the number shows. */
@@ -84,11 +85,24 @@ public final class AccountNumberTest {
         words.remove(KeyRoute.MADE);
         words.addAll(Arrays.asList("", null, "account_id", "a_newer_route"));
         for (String word : words) {
-            AccountNumber.Shown shown = AccountNumber.of("88003B9ACA00", word, null);
+            AccountNumber.Shown shown = AccountNumber.of("88003B9ACA00", 0, word, null);
             require(shown != null && shown.digits().equals("1000000000"), "a key from the NAVEE app shows its number: " + word);
-            require(AccountNumber.of("000000000000", word, null) == null && AccountNumber.of("FF003B9ACA00", word, null) == null,
+            require(AccountNumber.of("000000000000", 0, word, null) == null && AccountNumber.of("FF003B9ACA00", 0, word, null) == null,
                     "a key no account sent shows nothing: " + word);
         }
+    }
+
+    /**
+     * Owner scooters only (#959 review, F05): a shared scooter's key is the sharing owner's account, so a shared rider sees
+     * no number, by any route; an owner's typed or captured key shows it; any other role shows nothing.
+     */
+    private static void sharedScooters() {
+        for (String word : new String[]{KeyRoute.TYPED, KeyRoute.SHIZUKU, KeyRoute.CHROME_USB, KeyRoute.HELPER_FILE, "", "account_id"}) {
+            require(AccountNumber.of("88003B9ACA00", 0, word, null) != null, "an owner's key from the NAVEE app shows its number: " + word);
+            require(AccountNumber.of("88003B9ACA00", 1, word, null) == null, "a shared scooter shows no number: " + word);
+        }
+        for (int role : new int[]{-1, 2, 7}) require(AccountNumber.of("88003B9ACA00", role, KeyRoute.TYPED, null) == null, "an unknown role shows nothing: " + role);
+        require(AccountNumber.of("88003B9ACA00", 1, KeyRoute.MADE, NewOwnerKey.MADE) == null, "shared and made: nothing");
     }
 
     /** Joined into a string, formatted or printed, the number is "hidden"; only digits() gives it. */

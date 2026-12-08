@@ -321,6 +321,7 @@ public final class MoreScreen implements AppScreen {
     @Override public View view() { return embedded ? content : scroll; }
     @Override public void close() {
         closed = true;
+        if (accountPauseWatched) { host.activity().getApplication().unregisterActivityLifecycleCallbacks(accountPause); accountPauseWatched = false; }
         if (chargeHistoryDialog != null) chargeHistoryDialog.close();
         for (SegmentedSelector selector : preferenceSelectors) selector.finishMotion();
         for (AlertDialog dialog : new ArrayList<>(dialogs)) if (dialog.isShowing()) dialog.dismiss();
@@ -1020,18 +1021,14 @@ public final class MoreScreen implements AppScreen {
             model = ui.caption(""); model.setPadding(0, ui.dp(8), 0, 0); card.addView(model);
             lastSeen = ui.caption(""); lastSeen.setPadding(0, ui.dp(5), 0, 0); card.addView(lastSeen);
             // The NAVEE account number (AccountNumber): key material, so hidden until the rider taps Show. Never logged or
-            // reported; no screenshot blocking (owner's rule). It hides again when Volt leaves the screen.
+            // reported; no screenshot blocking (owner's rule). It hides again when Volt pauses (accountPause), before Recents
+            // keeps its picture.
             // Tags (lower-case ids, looked up inside this card): account_row, account_value, account_show, account_copy.
             account = column(); account.setPadding(0, ui.dp(10), 0, 0);
             account.setTag("account_row");
             account.addView(ui.caption(T.moreScootersAccountNumber()));
             LinearLayout accountLine = row(); accountLine.setGravity(Gravity.CENTER_VERTICAL);
-            accountValue = new TextView(host.activity()) {
-                @Override protected void onWindowVisibilityChanged(int visibility) {
-                    super.onWindowVisibilityChanged(visibility);
-                    if (visibility != View.VISIBLE && accountShown) { accountShown = false; showAccount(ScooterCard.this, null); }
-                }
-            };
+            accountValue = new TextView(host.activity());
             accountValue.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16 * ui.textScale); accountValue.setTypeface(ui.semibold());
             accountValue.setTextColor(ui.text); accountValue.setIncludeFontPadding(false); accountValue.setSaveEnabled(false);
             accountValue.setTextDirection(View.TEXT_DIRECTION_LTR);
@@ -1060,9 +1057,29 @@ public final class MoreScreen implements AppScreen {
     /** Eight bullets (U+2022) in place of the hidden digits, the same for every number so it says nothing of its length. */
     private static final String ACCOUNT_MASK = bullets(8);
     private static String bullets(int count) { int[] dots = new int[count]; Arrays.fill(dots, 0x2022); return new String(dots, 0, count); }
-    /** A saved scooter's NAVEE account number, or null: none for a made key or a key no account sent (AccountNumber). */
+    /**
+     * A saved scooter's NAVEE account number, or null: none for a shared scooter (its key is the sharing owner's), a made
+     * key or a key no account sent (AccountNumber).
+     */
     private AccountNumber.Shown accountNumber(ScooterProfiles.Profile p) {
-        return p == null ? null : AccountNumber.of(p.identity, p.keyRoute, settings().getString(NewOwnerKey.key(p.id), null));
+        return p == null ? null : AccountNumber.of(p.identity, p.role, p.keyRoute, settings().getString(NewOwnerKey.key(p.id), null));
+    }
+    /**
+     * Volt paused (Recents, another app, the screen going off): every shown number goes back to dots first, so Recents
+     * keeps no picture of it. Registered on the first Show, removed in close(). No screenshot blocking (owner's rule).
+     */
+    private final android.app.Application.ActivityLifecycleCallbacks accountPause = new android.app.Application.ActivityLifecycleCallbacks() {
+        @Override public void onActivityPaused(android.app.Activity paused) { if (paused == host.activity()) hideAccounts(); }
+        @Override public void onActivityCreated(android.app.Activity a, android.os.Bundle state) { }
+        @Override public void onActivityStarted(android.app.Activity a) { }
+        @Override public void onActivityResumed(android.app.Activity a) { }
+        @Override public void onActivityStopped(android.app.Activity a) { }
+        @Override public void onActivitySaveInstanceState(android.app.Activity a, android.os.Bundle state) { }
+        @Override public void onActivityDestroyed(android.app.Activity a) { }
+    };
+    private boolean accountPauseWatched;
+    private void hideAccounts() {
+        for (ScooterCard card : scooterCards.values()) if (card.accountShown) { card.accountShown = false; showAccount(card, null); }
     }
     /** The card's account line: dots until shown, then the digits and Copy; Show says Hide while they show. */
     private void showAccount(ScooterCard card, AccountNumber.Shown number) {
@@ -1072,13 +1089,19 @@ public final class MoreScreen implements AppScreen {
         // The dots mean nothing read aloud: the row's name and its Show button say it all.
         card.accountValue.setImportantForAccessibility(shown ? View.IMPORTANT_FOR_ACCESSIBILITY_YES : View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         String label = shown ? T.moreScootersAccountHide() : T.moreScootersAccountShow();
-        card.accountShow.setText(label); card.accountShow.setContentDescription(label);
+        // Named as the card's other actions are ("Show Home UT5 MAX"), so TalkBack tells two cards' buttons apart.
+        String scooter = card.name.getText().toString();
+        card.accountShow.setText(label); card.accountShow.setContentDescription(T.moreScootersActionNamed(label, scooter));
+        card.accountCopy.setContentDescription(T.moreScootersActionNamed(T.onboardingHelperCopy(), scooter));
         card.accountCopy.setVisibility(shown ? View.VISIBLE : View.GONE);
     }
     private void toggleAccount(String id) {
         ScooterCard card = scooterCards.get(id); if (card == null || closed) return;
         AccountNumber.Shown number = accountNumber(findScooter(id));
         card.accountShown = !card.accountShown && number != null;
+        if (card.accountShown && !accountPauseWatched) {
+            host.activity().getApplication().registerActivityLifecycleCallbacks(accountPause); accountPauseWatched = true;
+        }
         showAccount(card, number);
     }
     /** Copy puts the digits on the clipboard, marked sensitive so Android 13 and newer show its preview as dots. */

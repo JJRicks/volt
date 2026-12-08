@@ -9,6 +9,7 @@ package com.jjricks.volt;
  *
  * <p>There is a number only where the key is one an account could have sent, and the number is one an account has:
  * <ul>
+ * <li>never for a shared scooter: its key is the sharing owner's account, not this rider's;</li>
  * <li>never for a key Volt made (its route word or its NewOwnerKey record says so, KeyRoute.reported): it has the shape
  * of an account's key, but no account behind it;</li>
  * <li>never for a key whose top byte isn't 88. By NAVEE's rule its number would be the whole six bytes, at least 2^40
@@ -40,10 +41,13 @@ final class AccountNumber {
     }
 
     /**
-     * A saved scooter's account number: {@code identity} its owner key, {@code keyRoute} its saved route word,
-     * {@code madeRecord} its NewOwnerKey record (null for a key Volt didn't make). Null when there's none to show.
+     * A saved scooter's account number: {@code identity} its key, {@code role} its role (0 owner, 1 shared rider),
+     * {@code keyRoute} its saved route word, {@code madeRecord} its NewOwnerKey record (null for a key Volt didn't make).
+     * Null when there's none to show. Owner scooters only: a shared scooter's key is the sharing owner's account, not
+     * the rider's, and the iPhone's account number route would set that number up as an owner key (#959 review, F05).
      */
-    static Shown of(String identity, String keyRoute, String madeRecord) {
+    static Shown of(String identity, int role, String keyRoute, String madeRecord) {
+        if (role != 0) return null;
         if (KeyRoute.MADE.equals(KeyRoute.reported(keyRoute, madeRecord))) return null;
         return of(identity);
     }

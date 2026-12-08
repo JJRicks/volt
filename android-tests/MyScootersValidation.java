@@ -208,6 +208,7 @@ public final class MyScootersValidation extends ValidationInstrumentation {
             require(!value.getText().toString().contains(digits) && value.getText().toString().matches("\u2022+"), "The account number shows before Show");
             require(show.isShown() && show.getText().toString().equals("Show") && !account(a.id, "copy").isShown(), "Hidden: Show only");
             require(show.getHeight() >= dp(48), "Small Show target");
+            require("Show My UT5 MAX".contentEquals(show.getContentDescription()), "Show doesn't name its scooter: " + show.getContentDescription());
             require(prefix(root(), digits) == null && !anyText(root(), digits), "The digits are somewhere on screen before Show");
             require(!account(b.id, "row").isShown(), "A made key (route word) shows an account number");
         });
@@ -219,6 +220,8 @@ public final class MyScootersValidation extends ValidationInstrumentation {
             View copy = account(a.id, "copy"), card = tag("scooter-card-" + a.id);
             require(value.getText().toString().equals(digits) && value.isShown(), "Show did not show the account number");
             require(show.getText().toString().equals("Hide") && copy.isShown(), "Shown: Hide and Copy");
+            require("Hide My UT5 MAX".contentEquals(show.getContentDescription()) && "Copy My UT5 MAX".contentEquals(copy.getContentDescription()),
+                    "Hide and Copy don't name their scooter");
             require(value.getLayout() != null && value.getLayout().getEllipsisCount(0) == 0 && value.getLayout().getLineCount() == 1, "The digits are cut or wrapped");
             for (View v : new View[]{show, copy}) {
                 int[] at = new int[2], c = new int[2]; v.getLocationOnScreen(at); card.getLocationOnScreen(c);
@@ -246,6 +249,21 @@ public final class MyScootersValidation extends ValidationInstrumentation {
         main(() -> { require(anyText(root(), digits), "Show again"); activity.rebuild(); });
         await(() -> account(a.id, "value") != null && account(a.id, "value").isShown(), "My scooters did not come back");
         main(() -> require(!anyText(root(), digits) && !account(a.id, "copy").isShown(), "A rebuilt page kept the number shown"));
+        // Volt paused (Recents, another app): the shown number goes back to dots before Recents keeps a picture of it.
+        main(() -> account(a.id, "show").performClick()); waitForIdleSync();
+        main(() -> {
+            require(anyText(root(), digits), "Show before the pause");
+            Object watch = field(more(), "accountPause");
+            ((android.app.Application.ActivityLifecycleCallbacks) watch).onActivityPaused(activity);
+            require(!anyText(root(), digits) && !account(a.id, "copy").isShown(), "A pause left the number shown");
+        });
+        // A shared scooter: its key is the sharing owner's account, so no row (#959 review, F05).
+        main(() -> {
+            ScooterProfiles.Profile pa = find(a.id); pa.role = 1; activity.service().profiles.update(pa); more().refresh();
+            require(!account(a.id, "row").isShown(), "A shared scooter shows the owner's account number");
+            pa.role = 0; activity.service().profiles.update(pa); more().refresh();
+            require(account(a.id, "row").isShown(), "The owner's row did not come back");
+        });
         // A made key with its record and no route word (made in 2.0.0 to 2.0.2): no row either.
         main(() -> {
             ScooterProfiles.Profile pb = find(b.id); pb.keyRoute = ""; activity.service().profiles.update(pb);
