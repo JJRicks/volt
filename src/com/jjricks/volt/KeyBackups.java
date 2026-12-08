@@ -4,12 +4,13 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Which owner keys a saved backup holds, so no tap can lock a rider out of their own scooter (owner, 2026-11-13).
@@ -76,19 +77,52 @@ final class KeyBackups {
      * Owner keys on this phone that replacing everything with a backup holding incoming would remove: an owner profile
      * the backup doesn't hold, with this key, as an owner profile of the same scooter (same profile ID, or the same
      * scooter by BackupProfiles.Profile.sameScooter). The key alone isn't enough: a NAVEE account's scooters share one
-     * key, and Volt can't use a key saved under another scooter's profile. The guard fails closed: a saved-scooters list
-     * that is there but can't be read, wholly or in one entry, throws (BackupArchive.profiles' "can't be read"), since
-     * Volt's own reader is more lenient than the backup's and may still be using an owner key in it. No list is nothing
-     * to guard. The list heals the next time Volt saves its scooters (a connection, a rename), as Back up needs too.
+     * key, and Volt can't use a key saved under another scooter's profile. Saved scooters are read entry by entry, so
+     * one damaged entry doesn't hide the others' keys. The guard fails closed on what can't be read: Volt's own reader
+     * (ScooterProfiles, org.json) is more lenient than the backup's and may still be using an owner key there, so every
+     * owner key in the text of a list or entry the backup reader can't read is guarded too ({@link #salvaged}), with
+     * the profile ID beside it when one can be found. A damaged list with no key in it guards nothing, so Replace
+     * everything stays the way out of a list no reader can use.
      */
-    static List<BackupProfiles.Profile> dropped(Map<String, Map<String, Object>> live, List<BackupProfiles.Profile> incoming) throws IOException {
+    static List<BackupProfiles.Profile> dropped(Map<String, Map<String, Object>> live, List<BackupProfiles.Profile> incoming) {
+        Map<String, Object> profiles = live == null ? null : live.get("profiles");
+        Object items = profiles == null ? null : profiles.get("items");
+        List<BackupProfiles.Profile> mine = new ArrayList<>(BackupProfiles.readable(items));
+        mine.addAll(salvaged(items, mine));
         List<BackupProfiles.Profile> result = new ArrayList<>();
-        for (BackupProfiles.Profile p : BackupArchive.profiles(live == null ? new HashMap<>() : live)) {
+        for (BackupProfiles.Profile p : mine) {
             if (!guarded(p.role) || !p.configured()) continue;
             boolean kept = false;
             for (BackupProfiles.Profile q : incoming)
-                if (guarded(q.role) && q.configured() && q.identity.equalsIgnoreCase(p.identity) && (q.id.equals(p.id) || p.sameScooter(q) || sameAddress(p, q))) { kept = true; break; }
+                if (guarded(q.role) && q.configured() && q.identity.equalsIgnoreCase(p.identity)
+                        && (q.id.equals(p.id) || p.id.isEmpty() || p.sameScooter(q) || sameAddress(p, q))) { kept = true; break; }
             if (!kept) result.add(p);
+        }
+        return result;
+    }
+
+    private static final Pattern IDENTITY = Pattern.compile("\"identity\"\\s*:\\s*\"([0-9a-fA-F]{12})\""),
+            ID = Pattern.compile("\"id\"\\s*:\\s*\"([^\"\\\\]{1,128})\""), SHARED = Pattern.compile("\"role\"\\s*:\\s*1(?![0-9.eE])");
+
+    /**
+     * Owner keys in saved-scooter text the backup reader can't read (the whole list, or an entry readable() skipped),
+     * found by their "identity" field, each as an owner profile (role 0 unless a "role": 1 sits beside it) with the
+     * "id" beside it, or none, within the same braces. A key already read under that ID is left out. A list that isn't
+     * text, or has no key in it, gives none.
+     */
+    static List<BackupProfiles.Profile> salvaged(Object items, List<BackupProfiles.Profile> read) {
+        List<BackupProfiles.Profile> result = new ArrayList<>();
+        if (!(items instanceof String)) return result;
+        String text = (String) items;
+        Matcher key = IDENTITY.matcher(text);
+        while (key.find()) {
+            int open = text.lastIndexOf('{', key.start()), close = text.indexOf('}', key.end());
+            String around = text.substring(Math.max(0, open), close < 0 ? text.length() : close + 1);
+            Matcher id = ID.matcher(around);
+            String profileId = id.find() ? id.group(1) : "", identity = key.group(1);
+            boolean known = false;
+            for (BackupProfiles.Profile p : read) known |= p.id.equals(profileId) && p.identity.equalsIgnoreCase(identity);
+            if (!known) result.add(new BackupProfiles.Profile(profileId, "", identity, SHARED.matcher(around).find() ? 1 : 0, "", "", ""));
         }
         return result;
     }

@@ -95,19 +95,30 @@ public final class KeyBackupsTest {
         check(KeyBackups.dropped(live(phone), addressOtherSerial).size() == 1, "but not when the serials disagree");
         List<BackupProfiles.Profile> asShared = BackupProfiles.parse("[{\"id\":\"" + ID + "\",\"identity\":\"0123456789AB\",\"role\":1}]");
         check(KeyBackups.dropped(live(phone), asShared).size() == 1, "the key held only as a shared profile still loses the owner's access");
-        // The guard fails closed (B3-B5): a list that is there but can't be read may hold an owner key Volt's own, more
-        // lenient reader still uses, so the guard refuses instead of seeing no key to protect.
-        rejects(() -> KeyBackups.dropped(live("[{broken"), none), "B3: unreadable saved scooters: the guard refuses");
-        rejects(() -> KeyBackups.dropped(live("not a list"), none), "B3: not a list: refused");
+        // The guard fails closed on what it can't read (B3-B5): Volt's own, more lenient reader may still use an owner key
+        // there, so every key in text the backup reader can't read is guarded, with the ID beside it when there is one.
+        check(KeyBackups.dropped(live("[{broken"), none).isEmpty(), "B3: unreadable saved scooters with no key in them: Replace everything stays the way out");
+        String cut = "[" + BackupTestStore.profileItem(ID, "Phone UT5", KEY, "SERIAL-C") + ",{\"id\":\"d9\",\"identity\":\"0123456789AD\",\"role\":0,\"na";
+        List<BackupProfiles.Profile> torn = KeyBackups.dropped(live(cut), none);
+        check(torn.size() == 2 && torn.get(0).id.equals(ID) && torn.get(1).id.equals("d9") && torn.get(1).identity.equals("0123456789AD") && torn.get(1).role == 0,
+                "B3: a list cut short: both owner keys in it are guarded, each with its ID: " + torn.size());
+        check(KeyBackups.dropped(live(cut), BackupProfiles.parse("[{\"id\":\"d9\",\"identity\":\"0123456789ad\",\"role\":0}," + BackupTestStore.profileItem(ID, "Other name", KEY, "SERIAL-C") + "]")).isEmpty(),
+                "B3: the backup holding both keys under the same IDs keeps them");
+        check(KeyBackups.dropped(live("[{\"identity\":\"0123456789AE\",\"role\":1,"), none).isEmpty(), "B3: a shared key in damaged text isn't counted");
+        List<BackupProfiles.Profile> noId = KeyBackups.dropped(live("[{\"identity\":\"0123456789AE\""), none);
+        check(noId.size() == 1 && noId.get(0).id.isEmpty() && noId.get(0).role == 0, "B3: a key with no ID beside it is still guarded");
+        check(KeyBackups.dropped(live("[{\"identity\":\"0123456789AE\""), BackupProfiles.parse("[{\"id\":\"x1\",\"identity\":\"0123456789AE\",\"role\":0}]")).isEmpty(),
+                "B3: with no ID to match, a backup holding the key as an owner keeps it");
         Map<String, Map<String, Object>> number = live(null); number.get("profiles").put("items", 7);
-        rejects(() -> KeyBackups.dropped(number, none), "B4: a list that isn't text: refused");
+        check(KeyBackups.dropped(number, none).isEmpty(), "B4: a list that isn't text holds no key");
         String damaged = "[{\"id\":\"d1\",\"identity\":\"not a key\",\"role\":0}," + BackupTestStore.profileItem(ID, "Phone UT5", KEY, "SERIAL-C")
                 + ",{\"id\":7},{\"id\":\"d2\",\"role\":5}]";
-        rejects(() -> KeyBackups.dropped(live(damaged), none), "B5: one damaged saved scooter beside an owner key: refused, never silently dropped");
+        List<BackupProfiles.Profile> left = KeyBackups.dropped(live(damaged), none);
+        check(left.size() == 1 && left.get(0).id.equals(ID), "B5: a damaged saved scooter with no key beside an owner key leaves that key guarded: " + left.size());
         String lenient = "[" + BackupTestStore.profileItem(ID, "Phone UT5", KEY, "SERIAL-C") + ",{\"id\":\"d3\",\"identity\":\"0123456789AC\",\"role\":0,\"lastConnected\":\"soon\"}]";
-        rejects(() -> KeyBackups.dropped(live(lenient), none), "B5: an owner key in an entry only Volt's lenient reader reads: refused");
-        try { KeyBackups.dropped(live("[{broken"), none); }
-        catch (BackupException refused) { check(String.valueOf(refused.getMessage()).equals("Saved scooters on this phone can't be read."), "the refusal says why: " + refused.getMessage()); }
+        List<BackupProfiles.Profile> both = KeyBackups.dropped(live(lenient), none);
+        check(both.size() == 2 && both.get(1).id.equals("d3") && both.get(1).identity.equals("0123456789AC"),
+                "B5: an owner key in an entry only Volt's lenient reader reads is guarded too (it was silently dropped): " + both.size());
         rejects(() -> BackupProfiles.parse(damaged), "a backup's own list is still read strictly");
         check(KeyBackups.dropped(new HashMap<>(), none).isEmpty() && KeyBackups.dropped(null, none).isEmpty() && KeyBackups.dropped(live(null), none).isEmpty(),
                 "B1: no saved scooters, nothing dropped");
@@ -142,9 +153,12 @@ public final class KeyBackupsTest {
         Map<String, Object> app = phone.preferences().get("app_settings");
         check(app.containsKey(KeyBackups.key(BackupArchiveTest.C)), "the record is this phone's own: Replace everything keeps it");
 
-        // B3/B5 through the real plan: this phone's list can't be read (wholly, or one entry), so Replace everything is
-        // refused before anything is planned, even with a backup of its owner key saved here, and nothing changes.
-        for (String items : new String[]{"[{broken", "[" + BackupTestStore.profileItem(BackupArchiveTest.C, "Phone UT5", "0123456789AB", "SERIAL-C") + ",{\"id\":7}]"}) {
+        // B3/B5 through the real plan: this phone's list can't be read (cut short, or one entry only Volt's lenient reader
+        // reads) and holds an owner key nothing saved: Replace everything is refused before anything is planned, and
+        // nothing changes. With a backup of that key saved here, it can be reviewed.
+        String extra = "{\"id\":\"d3\",\"identity\":\"0123456789AC\",\"role\":0,\"lastConnected\":\"soon\"}";
+        String ownItem = BackupTestStore.profileItem(BackupArchiveTest.C, "Phone UT5", "0123456789AB", "SERIAL-C");
+        for (String items : new String[]{"[" + ownItem + "," + extra.substring(0, 50), "[" + ownItem + "," + extra + "]"}) {
             BackupTestStore damagedPhone = BackupArchiveTest.phone(new File(root, "damaged-" + items.length()));
             Map<String, Map<String, Object>> prefs = damagedPhone.preferences();
             prefs.get("profiles").put("items", items);
@@ -152,10 +166,15 @@ public final class KeyBackupsTest {
             Map<String, Map<String, Object>> was = damagedPhone.preferences();
             BackupArchive.Prepared staged = damagedPhone.stage(complete);
             rejects(() -> BackupArchive.plan(damagedPhone, staged, BackupTestStore.all(), true, Collections.emptyMap()),
-                    "Replace everything refuses a saved-scooters list it can't read: " + items.length());
+                    "Replace everything refuses to drop an owner key in a list it can't read: " + items.length());
             try { BackupArchive.plan(damagedPhone, staged, BackupTestStore.all(), true, Collections.emptyMap()); }
-            catch (BackupException refused) { check(String.valueOf(refused.getMessage()).equals("Saved scooters on this phone can't be read."), "it says why: " + refused.getMessage()); }
+            catch (BackupException refused) { check(String.valueOf(refused.getMessage()).contains("owner key"), "it says why: " + refused.getMessage()); }
             check(damagedPhone.preferences().equals(was), "the refused review changed nothing");
+            Map<String, Map<String, Object>> saved = damagedPhone.preferences();
+            saved.get("app_settings").put(KeyBackups.key("d3"), KeyBackups.value(KeyBackups.fingerprint("d3", "0123456789AC"), 1763000000000L));
+            damagedPhone.preferences(saved);
+            check(BackupArchive.plan(damagedPhone, damagedPhone.stage(complete), BackupTestStore.all(), true, Collections.emptyMap()).replace,
+                    "with a backup of that key saved here, Replace everything repairs the list: " + items.length());
         }
 
         // The same phone replaced with a backup that holds its own key needs nothing more.

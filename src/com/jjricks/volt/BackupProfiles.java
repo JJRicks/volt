@@ -71,8 +71,8 @@ final class BackupProfiles {
      * Every entry parse() would accept on its own, skipping the rest instead of refusing the whole list (a Replace
      * everything's carried records: one damaged saved scooter doesn't lose the others'). Each entry goes through parse()
      * alone, as a list of one (join adds the brackets), so the rules stay parse()'s; duplicate IDs are all kept. A list
-     * that can't be split into entries gives none, so this is never a guard: the owner-key guard (KeyBackups.dropped)
-     * reads the list strictly and refuses one it can't read.
+     * that can't be split into entries gives none, so on its own this is never a guard: the owner-key guard
+     * (KeyBackups.dropped) also guards every key in the text this leaves out (KeyBackups.salvaged).
      */
     static List<Profile> readable(Object items) {
         List<Profile> result=new ArrayList<>();
