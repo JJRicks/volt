@@ -72,6 +72,7 @@ public final class ChargeAlertValidation extends ValidationInstrumentation {
                 verifyOfflineGating();
                 verifySimulatorGating();
                 verifySheet();
+                verifySimulatedSheet();
                 verifyWatchNotice();
                 verifyPausedNotice();
                 verifyAlarmOutOfSight(true);
@@ -261,6 +262,53 @@ public final class ChargeAlertValidation extends ValidationInstrumentation {
         tapEnd("charge-alert-charge-row", false);
         checks.add("The sheet saves each choice at once per scooter, defaults to 80% and 20% with everything off, asks for a delivery, and the rows show Full / Below 20%");
         main(() -> { AlertDialog d = (AlertDialog) field(activity, "controlDialog"); if (d != null) d.dismiss(); });settle();
+    }
+
+    /**
+     * #861 round 1 F01: the sheet opened while simulating starts from the scooter's own alerts, and what it changes is
+     * the simulation's only: the scooter's saved alerts stay as they were, and come back when the simulation ends. A
+     * new simulation starts from them again.
+     */
+    private void verifySimulatedSheet() throws Exception {
+        choose(gt3);
+        String saved = settings().getString("charge_alerts_" + gt3, null);
+        require("charge=1;at=100;low=1;below=20;notify=1;alarm=1".equals(saved), "The sheet test did not leave its alerts: " + saved);
+        main(() -> { require(service.setSimulation(true), "Simulation did not start"); service.ble.setSimulationModel("39991"); service.ble.setSimulationCharging(true); });
+        controls();
+        main(() -> { require(service.chargeAlertsOffered() && shown("charge-alert-charge-row"), "The simulated unknown model hides battery alerts");
+            ((View) root().findViewWithTag("charge-alert-charge-row")).performClick(); }); settle();
+        main(() -> {
+            View sheet = sheet();
+            require(((Switch) sheet.findViewWithTag("charge-alert-charge")).isChecked() && ((Switch) sheet.findViewWithTag("charge-alert-alarm")).isChecked(),
+                    "The simulated sheet did not start from the scooter's own alerts");
+            ((Switch) sheet.findViewWithTag("charge-alert-low")).performClick();
+            ((Switch) sheet.findViewWithTag("charge-alert-alarm")).performClick();
+        }); settle();
+        main(() -> {
+            ChargeAlertPolicy.Settings a = service.chargeAlerts();
+            require(a.charge && !a.low && !a.alarm && a.notify, "The simulated sheet's choices did not hold: " + a.encode());
+            require(!((Switch) sheet().findViewWithTag("charge-alert-low")).isChecked(), "The sheet does not show the simulated choice");
+            require(saved.equals(settings().getString("charge_alerts_" + gt3, null)), "The simulated sheet wrote the scooter's alerts: " + settings().getString("charge_alerts_" + gt3, null));
+        });
+        shot("simulated-sheet");
+        main(() -> ((AlertDialog) field(activity, "controlDialog")).dismiss()); settle();
+        controls();
+        main(() -> require("Off".contentEquals(value("charge-alert-low-value")), "The row does not show the simulated low alert off"));
+        // Another simulated model starts from the scooter's own alerts.
+        main(() -> { service.ble.setSimulationModel("24431"); service.ble.setSimulationModel("39991"); });
+        main(() -> require(saved.equals(service.chargeAlerts().encode()), "A model change kept the last model's simulated alerts: " + service.chargeAlerts().encode()));
+        main(() -> require(service.setChargeAlerts(ChargeAlertPolicy.Settings.OFF), "Could not change the simulated alerts"));
+        main(() -> { service.ble.setSimulationModel(""); require(service.setSimulation(false), "Simulation did not stop"); });
+        main(() -> {
+            require(saved.equals(service.chargeAlerts().encode()), "The scooter's alerts did not come back after the simulation: " + service.chargeAlerts().encode());
+            require(saved.equals(settings().getString("charge_alerts_" + gt3, null)), "Simulated choices reached the scooter's saved alerts");
+        });
+        main(() -> require(service.setSimulation(true), "Simulation did not restart"));
+        main(() -> { service.ble.setSimulationModel("39991"); require(saved.equals(service.chargeAlerts().encode()), "A new simulation kept the last one's alerts: " + service.chargeAlerts().encode()); });
+        main(() -> { service.ble.setSimulationModel(""); require(service.setSimulation(false), "Simulation did not stop"); });
+        controls();
+        main(() -> require("Full".contentEquals(value("charge-alert-charge-value")) && "Below 20%".contentEquals(value("charge-alert-low-value")), "The rows do not show the scooter's own alerts after the simulation"));
+        checks.add("While simulating, the sheet starts from the scooter's own alerts and keeps its changes for the simulation only (the saved alerts unchanged); a model change or a new simulation starts from the saved alerts again, and they come back when it ends");
     }
 
     /** The watch notice: same id and channel, the live level, a 0–target bar, Stop watching; the hold keeps BLE out of recording. */

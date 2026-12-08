@@ -154,10 +154,38 @@ final class MaintenanceView {
         return Fmt.grouped(Locale.US, abs, whole || abs >= 100 ? 0 : 1);
     }
 
-    /** A number for an edit field: no grouping, no decimals when whole. */
+    /**
+     * The locale the number fields are filled, typed and parsed in: Fmt's for the phone's locale (English with a German
+     * region writes 310,7). One locale for all three, so a prefilled "310.7" is never read back as 3107 (#715 review).
+     */
+    static Locale fieldLocale() { return Fmt.locale(Locale.getDefault()); }
+
+    /** A number for an edit field: no grouping, no decimals when whole, in the locale Save parses it in (fieldLocale). */
     static String editNumber(double value) {
         boolean whole = Math.abs(value - Math.rint(value)) < 0.05;
-        return Fmt.decimal(Locale.US, value, whole ? 0 : 1);
+        return Fmt.decimal(Locale.getDefault(), value, whole ? 0 : 1);
+    }
+
+    /** A typed number in the fields' locale (2.5 or 2,5), or NaN. Empty, negative, infinite or trailing text is NaN. */
+    static double parseNumber(String text) {
+        String trimmed = text == null ? "" : text.trim();
+        if (trimmed.isEmpty()) return Double.NaN;
+        java.text.ParsePosition at = new java.text.ParsePosition(0);
+        Number n = java.text.NumberFormat.getInstance(fieldLocale()).parse(trimmed, at);
+        if (n == null || at.getIndex() != trimmed.length()) return Double.NaN;
+        double v = n.doubleValue();
+        return Double.isInfinite(v) || v < 0 ? Double.NaN : v;
+    }
+
+    /**
+     * The distance Save writes, in km (NaN when the field isn't a number): the reminder's own distance while the field
+     * still shows the text it was filled with, so an edit that leaves it alone never rounds it to one decimal (#715
+     * review); otherwise the typed number in the rider's units. filled is null when the field started empty.
+     */
+    static double distanceKm(String typed, String filled, Double filledKm, String units) {
+        if (filled != null && filledKm != null && filled.equals(typed)) return filledKm;
+        double value = parseNumber(typed);
+        return Double.isNaN(value) ? Double.NaN : toKm(value, units);
     }
 
     // ---- Intervals and what is left -----------------------------------------------------------

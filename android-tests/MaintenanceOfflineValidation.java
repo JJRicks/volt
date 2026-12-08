@@ -44,6 +44,11 @@ import com.jjricks.volt.ScooterService;
  * <li>An app restart: the same document and one row per reminder, no duplicate.</li>
  * <li>A scooter last read 10 days ago (stale): the sheet's Distance note is the stale one, and the reminder
  *     counts from the last known odometer.</li>
+ * <li>2.0.8 (#715 review): Earlier, a picked date, Now, then Earlier again shows today on the date button, and Save
+ *     counts from today. Then, in English with a German region (en-DE), German (de-DE) and US English, in miles and
+ *     km: an edit left alone keeps the reminder's own 500 km (no 3107 mi, no 310.7 mi rounding), an edit with a change
+ *     saves the typed number in the field's own decimal style, and the manual's Add prefilled in miles saves its whole
+ *     km interval. The app's language is restored afterwards.</li>
  * <li>A maintenance notice tapped after more than a minute away (hub layout PR 11's away clock), from a fresh start
  *     and while Volt is open: it lands on Service › Maintenance reminders, not cut back to Service.</li>
  * </ol>
@@ -72,6 +77,8 @@ public final class MaintenanceOfflineValidation extends ValidationInstrumentatio
             neverReadScooter();
             restart();
             staleScooter();
+            nowResetsTheDate();
+            commaRegions();
             noticeAfterAway();
             result.putString("result", "PASS");
         } catch (Throwable error) {
@@ -80,6 +87,7 @@ public final class MaintenanceOfflineValidation extends ValidationInstrumentatio
             result.putInt("assertions", assertions); result.putString("screenshots", screenshots.toString());
             result.putBoolean("physical_device_tested", false);
             stop();
+            if (foundLocales != null) try { restoreLocales(); } catch (Throwable ignored) { }
             finish("PASS".equals(result.getString("result")) ? 0 : 1, result);
         }
     }
@@ -208,6 +216,165 @@ public final class MaintenanceOfflineValidation extends ValidationInstrumentatio
         require(stem.getDouble("baseAccKm") == 250, "It counts from the last known odometer");
         require(document(neverRead).getJSONArray("reminders").length() == 4, "The other scooter's reminders are untouched");
         notConnected();
+    }
+
+    /**
+     * Earlier, a date picked in the system date picker, Now, then Earlier again: the date button reads today again (it
+     * kept the picked date before), and Save counts from today.
+     */
+    private void nowResetsTheDate() throws Exception {
+        stop();
+        main(() -> new ScooterProfiles(getTargetContext()).select(neverRead));
+        launch();
+        openPage();
+        open(page().findViewWithTag("maintenance_add"));
+        click("maintenance_when_earlier");
+        TextView button = (TextView) ((ViewGroup) sheetView("maintenance_earlier_rows")).getChildAt(1);
+        String today = button.getText().toString();
+        require(java.time.LocalDate.now().getDayOfMonth() > 1, "Needs a day of the month after the 1st (the picker picks the 1st)");
+        main(button::performClick); settle(); SystemClock.sleep(600);
+        pickFirstOfMonth();
+        await(() -> !today.contentEquals(button.getText()), "The picked date did not reach the date button");
+        String picked = button.getText().toString();
+        screenshot("earlier-picked");
+        click("maintenance_when_now");
+        click("maintenance_when_earlier");
+        require(today.contentEquals(button.getText()) && today.contentEquals(button.getContentDescription()),
+                "After Now, Earlier shows " + button.getText() + " (picked " + picked + "), not today's " + today);
+        screenshot("earlier-after-now");
+        click("maintenance_when_now");
+        type("maintenance_name", "Check the lights (synthetic)");
+        click("maintenance_mode1");
+        type("maintenance_time", "1");
+        long before = System.currentTimeMillis();
+        save();
+        require(reminder(neverRead, "Check the lights (synthetic)").getLong("baseWall") >= before - 1000, "Now did not count from today");
+    }
+
+    /** In the system date picker on screen: the 1st of the shown month, then OK. */
+    private void pickFirstOfMonth() {
+        android.app.UiAutomation automation = getUiAutomation();
+        android.view.accessibility.AccessibilityNodeInfo root = null;
+        long end = SystemClock.uptimeMillis() + 5000;
+        android.view.accessibility.AccessibilityNodeInfo day = null;
+        while (SystemClock.uptimeMillis() < end && day == null) {
+            root = automation.getRootInActiveWindow();
+            day = root == null ? null : firstDay(root);
+            if (day == null) SystemClock.sleep(200);
+        }
+        require(day != null, "The date picker's 1st is not on screen");
+        require(day.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK), "Could not tap the 1st");
+        SystemClock.sleep(400);
+        root = automation.getRootInActiveWindow();
+        List<android.view.accessibility.AccessibilityNodeInfo> ok = root == null ? null : root.findAccessibilityNodeInfosByViewId("android:id/button1");
+        require(ok != null && !ok.isEmpty() && ok.get(0).performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK), "Could not tap the date picker's OK");
+        settle(); SystemClock.sleep(400); settle();
+    }
+    private static android.view.accessibility.AccessibilityNodeInfo firstDay(android.view.accessibility.AccessibilityNodeInfo node) {
+        if (node == null) return null;
+        CharSequence d = node.getContentDescription(), t = node.getText();
+        boolean one = t != null && "1".contentEquals(t) || t == null && d != null && d.toString().matches("0?1 \\D.*");
+        if (one && node.isEnabled()) return node;
+        for (int i = 0; i < node.getChildCount(); i++) { android.view.accessibility.AccessibilityNodeInfo found = firstDay(node.getChild(i)); if (found != null) return found; }
+        return null;
+    }
+
+    /**
+     * #715 review: the edit and manual sheets fill a distance in the locale Save parses it in, and an untouched one keeps
+     * the reminder's own distance. Pads (Either, 500 km) is edited in each language and unit; the manual's Add in miles.
+     */
+    private void commaRegions() throws Exception {
+        if (Build.VERSION.SDK_INT < 33) throw new IllegalStateException("The comma-region cases need API 33 (per-app languages)");
+        String pads = reminder(neverRead, "Pads (synthetic)").getString("id");
+        require(reminder(neverRead, "Pads (synthetic)").getDouble("km") == 500, "Pads starts at 500 km");
+        String[][] cases = {{"en-DE", ","}, {"de-DE", ","}, {"en-US", "."}};
+        boolean manualDone = false;
+        for (String[] c : cases) {
+            for (String units : new String[]{"mi", "km"}) {
+                String where = c[0] + " " + units;
+                stop();
+                require(settings().edit().putString("units", units).commit(), "Units fixture failed");
+                setLocale(c[0]);
+                launch();
+                openPage();
+                // An edit with no change: the field reads 310,7 / 310.7 mi or 500 km, and Save keeps exactly 500 km.
+                open(editOf(pads));
+                String filled = ((EditText) sheetView("maintenance_distance")).getText().toString();
+                String expected = units.equals("mi") ? "310" + c[1] + "7" : "500";
+                require(expected.equals(filled), where + ": Pads' distance is filled as " + filled + ", not " + expected);
+                if (units.equals("mi")) screenshot("comma-" + c[0] + "-edit-mi");
+                save();
+                double kept = reminder(neverRead, "Pads (synthetic)").getDouble("km");
+                require(kept == 500, where + ": an edit with no change saved " + kept + " km, not 500");
+                // An edit with a change: 200.5 in the field's own style, saved in the rider's units.
+                open(editOf(pads));
+                type("maintenance_distance", "200" + c[1] + "5");
+                save();
+                double changed = reminder(neverRead, "Pads (synthetic)").getDouble("km");
+                double want = units.equals("mi") ? 200.5 * 1.609344 : 200.5;
+                require(Math.abs(changed - want) < 1e-6, where + ": a change to 200" + c[1] + "5 saved " + changed + " km, not " + want);
+                // Back to 500 km for the next case.
+                open(editOf(pads));
+                if (units.equals("km")) type("maintenance_distance", "500");
+                else type("maintenance_distance", "310" + c[1] + "686");
+                save();
+                double back = reminder(neverRead, "Pads (synthetic)").getDouble("km");
+                require(Math.abs(back - 500) < 0.01, where + ": Pads did not go back to 500 km: " + back);
+                if (Math.abs(back - 500) > 0) setKm(pads, 500);
+                // The manual's Add in miles, once per language: prefilled in the field's style, saved as the whole-km interval.
+                if (units.equals("mi")) {
+                    // The first manual interval not added yet that has a distance (a time-only one is closed unsaved).
+                    List<TextView> adds = new ArrayList<>();
+                    for (TextView t : texts(page())) if (t.isShown() && t.isClickable() && text("maintenance_manual_add").contentEquals(t.getText())) adds.add(t);
+                    for (TextView manualAdd : adds) {
+                        int before = document(neverRead).getJSONArray("reminders").length();
+                        open(manualAdd);
+                        String prefill = ((EditText) sheetView("maintenance_distance")).getText().toString();
+                        if (prefill.isEmpty()) { AlertDialog open = sheet(); main(open::dismiss); settle(); continue; }
+                        require(!prefill.contains(c[1].equals(",") ? "." : ","), where + ": the manual's distance is filled as " + prefill);
+                        if (!c[0].equals("en-US")) screenshot("comma-" + c[0] + "-manual-mi");
+                        save();
+                        JSONArray all = document(neverRead).getJSONArray("reminders");
+                        require(all.length() == before + 1, where + ": the manual's Add did not save");
+                        double km = all.getJSONObject(all.length() - 1).getDouble("km");
+                        require(km == Math.rint(km) && km >= 100 && km <= 10_000, where + ": the manual's interval saved as " + km + " km (filled " + prefill + ")");
+                        manualDone = true;
+                        break;
+                    }
+                }
+            }
+        }
+        require(manualDone, "No manual Add was offered to check");
+        stop();
+        restoreLocales();
+        require(settings().edit().putString("units", "km").commit(), "Units fixture failed");
+    }
+    private View editOf(String id) {
+        View[] found = new View[1];
+        main(() -> { View row = page().findViewWithTag(id); require(row != null, "No row for " + id); found[0] = row.findViewWithTag("maintenance_edit"); });
+        require(found[0] != null, "No Edit on " + id);
+        return found[0];
+    }
+    /** Puts a reminder's distance back exactly (the fixture, not the app). */
+    private void setKm(String id, double km) throws Exception {
+        stop();
+        JSONObject doc = document(neverRead); JSONArray all = doc.getJSONArray("reminders");
+        for (int i = 0; i < all.length(); i++) if (id.equals(all.getJSONObject(i).getString("id"))) all.getJSONObject(i).put("km", km);
+        require(settings().edit().putString(PREFIX + neverRead, doc.toString()).commit(), "Could not put the distance back");
+        launch(); openPage();
+    }
+    private android.os.LocaleList foundLocales;
+    private void setLocale(String tag) {
+        android.app.LocaleManager manager = getTargetContext().getSystemService(android.app.LocaleManager.class);
+        if (foundLocales == null) foundLocales = manager.getApplicationLocales();
+        main(() -> manager.setApplicationLocales(android.os.LocaleList.forLanguageTags(tag)));
+        SystemClock.sleep(1200); settle();
+    }
+    private void restoreLocales() {
+        if (foundLocales == null) return;
+        android.os.LocaleList back = foundLocales; foundLocales = null;
+        main(() -> getTargetContext().getSystemService(android.app.LocaleManager.class).setApplicationLocales(back));
+        SystemClock.sleep(1200); settle();
     }
 
     /** The notice's route beats an expired away clock, cold (onCreate) and warm (onNewIntent, then onResume). */
