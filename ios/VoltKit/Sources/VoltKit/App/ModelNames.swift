@@ -1,7 +1,8 @@
 // A scooter's model name for the app's scooter list, ported from ModelRegistry.modelName (with its KNOWN table) in
 // Volt's src/com/jjricks/volt/ModelRegistry.java, and its drive-mode label product (driveModeLabelProduct). Parity: ios/Parity/app-v1.json ("modelNames").
 //
-// The owner-typed model (DeviceDescriptor.ownerModel) isn't ported: the iPhone app has no "Which model is it?" yet.
+// The owner's answer (DeviceDescriptor.ownerModel, "Which model is it?") is SavedScooter.modelName's fallback, as in
+// ModelRegistry.modelName.
 
 public enum ModelNames {
     /// The UT5 MAX layer's name, else the name Volt knows for this exact advertised Model ID (an OEM-group or shared

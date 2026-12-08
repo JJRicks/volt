@@ -204,9 +204,10 @@ and refuses every such frame.
   value (not finite, beyond a four-byte field (2^32), a percentage outside 0...100) is dropped on restore.
 - **Search lists only what the iPhone draws.** Its index is Android's (HubSearch and HubSearchTables), gated by the
   iPhone's own pages: controls from its ControlPanel snapshot, pages it registers, and rows it draws. A result for a
-  row the iPhone doesn't have yet (the update checks, Map settings' rows (a sheet on the iPhone), the headlight and clock rows,
-  Scooter name until My scooters can rename) is left out (`SearchDestination.notOnPhone`, which SearchTests checks is
-  still missing, and every result for a row must land on a row its page draws); Language is listed once Settings
+  row the iPhone doesn't have yet (the update checks, Map settings' rows (a sheet on the iPhone), the headlight and clock rows)
+  is left out (`SearchDestination.notOnPhone`, which SearchTests checks is still missing, and every result for a row
+  must land on a row its page draws); Scooter name opens My scooters, where each card's pencil renames
+  (`SearchDestination.wholePage`); Language is listed once Settings
   offers it. A reading opens Data's Readings with that row alone and its name in the field, as Android's, and a
   saved reading has no "Last seen" line of its own (the page's connection line says it). Swift has no Unicode script
   property, so `displayFold` names the Latin, Greek and Cyrillic blocks whose accents it strips.
@@ -251,7 +252,9 @@ xcodebuild -project Volt.xcodeproj -scheme Volt -destination 'platform=iOS Simul
 - **Bundle ID and signing:** `App/Config/Volt.xcconfig` sets the development bundle ID `com.jjricks.volt.personaldev`
   (`VOLT_BUNDLE_ID`; the store ID is chosen later). The signing team comes from `VOLT_DEV_TEAM`, empty unless
   `App/Config/Local.xcconfig` (not committed), the xcodebuild command line or the environment sets it.
-- **Screens:** My scooters (model, name, connection state); Add a scooter (a foreground scan, then the owner key,
+- **Screens:** My scooters (model, name, connection state; the pencil's Edit scooter: the name, the owner's answer to
+  "Which model is it?" (`owner_model`, as Android's profile), Release on an owner's profile, Forget, Find at a new
+  address); Add a scooter (a foreground scan, then the owner key,
   typed and masked with a reveal toggle; the QR route's place is marked); the dashboard (connection and owner-check
   state, battery, voltage, current, power, speed, the scooter's range estimate, the lock bar, odometer,
   charging (while charging, Android's charging view: the pill, the percent, the bar with the limit's marker, Charging

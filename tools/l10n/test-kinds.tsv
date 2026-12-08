@@ -4,6 +4,7 @@
 # request: a test that asserts shown English, catalog text or how code calls the catalog is proof; when
 # unsure, proof. CI reads this list at the merge base, so a pull request's own edit applies only after it merges.
 test	kind	reason
+tests/l10n/ApplyingLabelTest.java	proof	asserts the control name inside the connection status and confirmations in English and every shipped language
 tests/l10n/AutoStartPolicyTest.java	feature	auto-record and auto ride mode gate and hold rules on synthesized inputs; asserts no shown text
 tests/l10n/BackgroundScheduleTest.java	proof	asserts the refusal text a write in the gap gets (Connect the scooter first)
 tests/l10n/BackupEngineTextTest.java	proof	references the catalog (T, M, Msg or EnglishText), so it asserts catalog English or how code calls it

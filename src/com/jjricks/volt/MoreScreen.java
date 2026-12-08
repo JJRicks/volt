@@ -2343,9 +2343,9 @@ public final class MoreScreen implements AppScreen {
         // Ride-blocked stays tappable so the tap can say why; the write gate still refuses it.
         boolean usable = review || (d.available() || d.blockedByRide()) && ble.pending() == null;
         row.action.setText(review ? T.moreLabReview() : back ? T.moreLabSetBack() : T.moreLabTry()); row.action.setEnabled(usable); row.action.setClickable(usable);
-        row.action.setContentDescription(review ? T.moreLabReviewRow(row.feature.label.toLowerCase(Locale.ROOT))
-                : back ? T.moreLabSetBackRow(row.feature.label.toLowerCase(Locale.ROOT), labValue(row.feature, d, before))
-                : T.moreLabTryRow(row.feature.label.toLowerCase(Locale.ROOT)));
+        row.action.setContentDescription(review ? T.moreLabReviewRow(row.feature.inSentence())
+                : back ? T.moreLabSetBackRow(row.feature.inSentence(), labValue(row.feature, d, before))
+                : T.moreLabTryRow(row.feature.inSentence()));
         row.line.setContentDescription(text.isEmpty() ? T.moreLabRow(row.feature.label(), row.status.getContentDescription()) : T.moreLabRowValue(row.feature.label(), row.status.getContentDescription(), text));
     }
     /** Conditions that hold every experimental row at once; the section says them once (labHeld). */
@@ -2559,7 +2559,7 @@ public final class MoreScreen implements AppScreen {
                 sliderValue = ui.text("", 16, true); card.addView(sliderValue);
                 slider = new SeekBar(host.activity()); slider.setMax(Math.max(0, range.size() - 1));
                 slider.setProgressTintList(ColorStateList.valueOf(ui.accent)); slider.setThumbTintList(ColorStateList.valueOf(ui.accent));
-                slider.setContentDescription(f.label); slider.setTag("lab-slider");
+                slider.setContentDescription(f.label()); slider.setTag("lab-slider");
                 LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-1, ui.dp(48)); card.addView(slider, sp);
                 slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
                     @Override public void onProgressChanged(SeekBar s, int n, boolean user) { if (user && n < range.size()) { selected = range.get(n); refresh(); } }

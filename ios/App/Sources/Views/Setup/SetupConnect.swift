@@ -755,9 +755,7 @@ struct SetupDoneView: View {
     }
 
     /// The scooter's model, as Home reads a saved one (AppModel.homeDescriptor).
-    static func descriptor(_ s: SavedScooter) -> DeviceDescriptor {
-        DeviceDescriptor.of(serial: s.serial, advertisedPid: s.advertisedPid, advertisedWallMs: s.advertisedPid.isEmpty ? 0 : 1)
-    }
+    static func descriptor(_ s: SavedScooter) -> DeviceDescriptor { s.descriptor }
 }
 
 /// The scooters whose key passed an owner check on this phone (Android's authenticated, before the serial and status are

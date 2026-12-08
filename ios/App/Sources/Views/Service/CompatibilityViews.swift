@@ -316,6 +316,9 @@ struct CompatRootSheet: View {
         content
             .sheet(item: $router.compatFlow) { CompatFlowSheet(flow: $0) }
             .onReceive(tick) { now in offer(now) }
+            #if DEBUG
+            .sheet(isPresented: $router.renderDriveModes) { DriveModeStepView { _ in router.renderDriveModes = false } }
+            #endif
     }
 
     private func offer(_ now: Date) {
@@ -348,7 +351,7 @@ struct CompatFlowSheet: View {
     let flow: CompatFlow
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
-    private enum Stage { case invite, picker, email(ReportDraft) }
+    private enum Stage { case invite, picker, modes(CompatibilityReport, ScooterModels.Choice), email(ReportDraft) }
     @State private var stage: Stage?
     @State private var status = ""
     @State private var choice: ScooterModels.Choice?
@@ -364,9 +367,13 @@ struct CompatFlowSheet: View {
             switch stage ?? (flow.invite ? .invite : .picker) {
             case .invite: invite
             case .picker: picker
+            case .modes(let report, let choice): DriveModeStepView { modes in email(report, choice, modes) }
             case .email(let draft): ReportSheet(draft: draft)
             }
         }
+        // Naming the drive modes ends only by its own Skip or Looks right, either of which goes on to the email (Android's
+        // dialog sends the report without names however it is closed).
+        .interactiveDismissDisabled(naming)
         .background(VoltPalette.background.ignoresSafeArea())
         .onAppear { if stage == nil { ready = flow.finished; stage = flow.invite ? .invite : .picker } }
         .onChange(of: model.connection?.checking == true) { _, running in if !running && checking { checkEnded() } }
@@ -464,10 +471,30 @@ struct CompatFlowSheet: View {
             // The report goes only for the scooter it was made on.
             if let c = model.connection, !c.isSimulated, c.scooterID != flow.scooter { status = L.reportChanged; return }
             finished = true
-            stage = .email(model.compatibilityDraft(report, flow: flow, choice: choice))
+            // MainActivity.finishReport: the answer is kept on the scooter the check ran on (never from the simulator),
+            // then the optional drive-mode step on a connected scooter that reports a mode, then the email.
+            if model.connection?.isSimulated != true, let id = flow.scooter { model.rememberModel(id, choice, cleared: false) }
+            let c = model.connection
+            if DriveModeWatch.offered(ready: c?.phase == .ready, driveMode: c?.session?.telemetry.number("driving_mode")) {
+                stage = .modes(report, choice)
+            } else {
+                email(report, choice, nil)
+            }
             return
         }
         if let problem = start() { status = problem }
+    }
+
+    private var naming: Bool { if case .modes = stage { return true }; return false }
+
+    /// The email, still for the same scooter (finishReport's `same`): a scooter changed meanwhile says so and closes.
+    private func email(_ report: CompatibilityReport, _ choice: ScooterModels.Choice, _ modes: DriveModeSurvey?) {
+        if let c = model.connection, !c.isSimulated, c.scooterID != flow.scooter {
+            model.rides.notify(L.reportChanged)
+            dismiss()
+            return
+        }
+        stage = .email(model.compatibilityDraft(report, flow: flow, choice: choice, modes: modes))
     }
 }
 
@@ -477,6 +504,11 @@ struct ModelPickerList: View {
     @Binding var choice: ScooterModels.Choice?
     /// The list scrolls on its own under a fixed search box; false when the sheet scrolls everything.
     var scrolls = true
+    /// ModelPicker.listedOnly: listed models and Not sure only, for an answer Volt keeps; a search that matches nothing
+    /// says so instead of offering the typed name.
+    var listedOnly = false
+    /// The search text as it changes (the listed-only sheet's Save keeps only a row the search shows).
+    var onQuery: (String) -> Void = { _ in }
     @State private var query = ""
 
     var body: some View {
@@ -490,6 +522,7 @@ struct ModelPickerList: View {
                 .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(VoltPalette.surface))
                 .accessibilityLabel(L.modelSearchDescription)
                 .accessibilityIdentifier("model-search")
+                .onChange(of: query) { _, now in onQuery(now) }
             if scrolls {
                 ScrollView { rows(typed, matches) }.scrollDismissesKeyboard(.immediately).accessibilityIdentifier("model-list")
             } else {
@@ -502,9 +535,15 @@ struct ModelPickerList: View {
         LazyVStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
             if typed.isEmpty {
                 SettingsGroup { radio(L.modelNotSure, .unsure, "model-unsure") }.padding(.top, 12)
-            } else if ScooterModels.exact(typed) == nil {
+            } else if ScooterModels.exact(typed) == nil && !listedOnly {
                 VoltSectionLabel(text: L.modelNotListed)
                 SettingsGroup { radio(L.modelUseTyped(typed), .typedName(typed), "model-typed") }
+            }
+            if listedOnly && !typed.isEmpty && matches.isEmpty {
+                Text(TextCatalog.string("ui_model_no_match", typed)).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4).padding(.top, 16)
+                    .accessibilityIdentifier("model-none")
             }
             ForEach(seriesGroups(matches), id: \.name) { s in
                 VoltSectionLabel(text: CompatibilityText.seriesHeading(s.series))

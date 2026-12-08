@@ -78,18 +78,19 @@ extension AppModel {
     }
 
     /// The report email for a finished check (MainActivity.finishReport → showEmailSheet): the owner's model answer
-    /// first, the report as its preview shows it, and the diagnostics file carrying the same report. Sending it stores
-    /// "sent" for the offer and thanks the owner.
-    func compatibilityDraft(_ report: CompatibilityReport, flow: CompatFlow, choice: ScooterModels.Choice?) -> ReportDraft {
+    /// first, the report as its preview shows it, the drive modes the owner named (DriveModeStep) with the answers, and
+    /// the diagnostics file carrying the same report. Sending it stores "sent" for the offer and thanks the owner.
+    func compatibilityDraft(_ report: CompatibilityReport, flow: CompatFlow, choice: ScooterModels.Choice?,
+                            modes: DriveModeSurvey? = nil) -> ReportDraft {
         let pid = flow.model
-        var draft = ReportDraft(subject: ReportInvite.subject(pid), body: ReportInvite.body(report, model: choice, modelId: pid),
+        var draft = ReportDraft(subject: ReportInvite.subject(pid), body: ReportInvite.body(report, model: choice, modes: modes, modelId: pid),
                                 file: diagnosticsFile(report: report)) { [weak self] in
             // Its tries now travel with a report the owner is sending (MainActivity's onSent: markReported).
             self?.markReported(report)
             self?.answerReportInvite(pid, "sent")
             self?.rides.notify(TextCatalog.string("main_report_thanks_report"))
         }
-        draft.attachedBody = ReportInvite.body(report, model: choice, modelId: pid, attached: true)
+        draft.attachedBody = ReportInvite.body(report, model: choice, modes: modes, modelId: pid, attached: true)
         return draft
     }
 }

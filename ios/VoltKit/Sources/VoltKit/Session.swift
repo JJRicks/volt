@@ -537,10 +537,15 @@ public final class Session {
     /// Judged by ScooterPowerState (Android's BleController.powerJudged): the UT5 MAX layer, or this scooter pushed.
     public var powerJudged: Bool { ScooterPowerState.armed(ModelRegistry.ut5Max(descriptor), pushesSeen) }
 
+    /// The saved scooter's answer to "Which model is it?" (Profile.descriptor's withOwnerModel): name and photo only, never
+    /// evidence for a rule. The app sets it when the session starts and whenever the answer changes.
+    public var ownerModel = ""
+
     public var descriptor: DeviceDescriptor {
         if let rules = link.simulatedRules { return rules }
         let meter = telemetry.metric("meter_version")
         let inputs = DescriptorInputs(serial: serial, advertisedPid: identity.advertisedPid, transport: identity.transport, role: role.rawValue,
+                                      ownerModel: ownerModel,
                                       meter: meter?.value, controller: telemetry.metric("controller_version")?.value,
                                       bms: telemetry.metric("battery_version")?.value, screen: telemetry.metric("screen_version")?.value,
                                       uwb: telemetry.metric("uwb_version")?.value, observedMs: meter?.updatedMs ?? -1)
@@ -549,6 +554,7 @@ public final class Session {
                                            uwb: inputs.uwb, observedMs: inputs.observedMs)
         let made = DeviceDescriptor.of(serial: serial, advertisedPid: identity.advertisedPid, advertisedWallMs: identity.advertisedPid.isEmpty ? 0 : 1,
                                        firmware: fw, firmwareThisSession: fw.any, transport: identity.transport, role: role.rawValue)
+            .withOwnerModel(inputs.ownerModel)
         descriptorCache = (inputs, made)
         return made
     }
@@ -557,7 +563,7 @@ public final class Session {
     /// and DeviceDescriptor.of checks the serial each time, so the last one is kept and made again only when one of
     /// these differs (Dec 3 2026: 13% of the app tests' main thread).
     private struct DescriptorInputs: Equatable {
-        let serial: String?, advertisedPid: String, transport: TransportKind, role: Int
+        let serial: String?, advertisedPid: String, transport: TransportKind, role: Int, ownerModel: String
         let meter, controller, bms, screen, uwb: String?
         let observedMs: Int64
     }
