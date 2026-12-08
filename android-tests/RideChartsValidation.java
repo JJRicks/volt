@@ -330,7 +330,7 @@ public final class RideChartsValidation extends ValidationInstrumentation {
         long firstShown = -1, started = -1;
         while (SystemClock.uptimeMillis() - opened < 120_000) {
             AtomicReference<Object[]> probe = new AtomicReference<>();
-            main(() -> {
+            main(() -> { try {
                 Object screen = HubTestPages.part(activity, "RidesScreen");
                 Object line = field(screen, "loadingLine"), room = field(screen, "loadingRoom"), progress = field(screen, "listProgress");
                 boolean loaded = (Boolean) field(screen, "historyLoaded");
@@ -345,8 +345,9 @@ public final class RideChartsValidation extends ValidationInstrumentation {
                 }
                 long since = progress == null ? -1 : (Long) field(progress, "startedMs");
                 probe.set(new Object[]{loaded, text, height, spoken, state, since, field(screen, "wide")});
-            });
+            } catch (RuntimeException notYetRides) { probe.set(null); } });
             Object[] p = probe.get();
+            if (p == null) { SystemClock.sleep(40); continue; }
             long now = SystemClock.uptimeMillis();
             wide = Boolean.TRUE.equals(p[6]);
             if ((Long) p[5] > 0) started = (Long) p[5];
