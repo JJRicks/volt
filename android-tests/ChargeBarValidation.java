@@ -509,7 +509,11 @@ public final class ChargeBarValidation extends ValidationInstrumentation {
             if (offered[0]) { chosen = pid; break; }
         }
         require(chosen != null, "No simulated model offers charge alerts");
+        // The scooter's own saved alerts, which nothing done while simulating may change (#861 round 1 F01).
+        String[] key = new String[1]; main(() -> key[0] = "charge_alerts_" + service.profiles.active().id);
+        String before = settings().getString(key[0], null);
         main(() -> require(service.setChargeAlerts(service.chargeAlerts().charge(true, 80)), "Could not save the alert"));
+        require(java.util.Objects.equals(before, settings().getString(key[0], null)), "A simulated alert was saved over the scooter's own");
         redrawUntil(() -> bar().kind == ChargeBarDrag.ALERT && bar().drawn == 80f, "The alert model's mark is not the 80% alert");
         main(() -> {
             AccessibilityNodeInfo node = bar().createAccessibilityNodeInfo();
@@ -524,18 +528,23 @@ public final class ChargeBarValidation extends ValidationInstrumentation {
         shot("alert-dragging");
         f.up(); settle();
         main(() -> {
-            // Simulated: the real profile's alert keeps its 80; the mark holds 85 until simulation ends.
-            require(service.chargeAlerts().charge && service.chargeAlerts().chargeAt == 80, "A simulated drag changed the saved alert to " + service.chargeAlerts().chargeAt);
-            require(bar().drawn == 85f && Integer.valueOf(85).equals(bar().simulatedAlert), "The mark did not hold the dragged 85: " + bar().drawn);
+            // Simulated: the simulation holds 85 (the alert sheet reads the same), the scooter's saved alerts are untouched.
+            require(service.chargeAlerts().charge && service.chargeAlerts().chargeAt == 85, "The simulation did not hold the dragged 85: " + service.chargeAlerts().chargeAt);
+            require(java.util.Objects.equals(before, settings().getString(key[0], null)), "A simulated drag was saved over the scooter's own alert");
+            require(bar().drawn == 85f, "The mark did not hold the dragged 85: " + bar().drawn);
             require(bar().confirms > 0, "The alert drag did not confirm");
             require(writes.isEmpty(), "An alert drag wrote a limit");
         });
         main(() -> activity.redraw()); settle();
         main(() -> require(bar().drawn == 85f, "A refresh put the simulated alert mark back to " + bar().drawn));
+        // The sheet's level, set while simulating, moves the mark (one simulated choice for both).
+        main(() -> require(service.setChargeAlerts(service.chargeAlerts().charge(true, 75)), "Could not set 75"));
+        redrawUntil(() -> bar().kind == ChargeBarDrag.ALERT && bar().drawn == 75f, "The mark did not follow the simulated 75");
         main(() -> require(service.setChargeAlerts(service.chargeAlerts().charge(false, 80)), "Could not turn the alert off"));
         redrawUntil(() -> bar().kind == ChargeBarDrag.NONE, "The mark stayed with the alert off");
+        require(java.util.Objects.equals(before, settings().getString(key[0], null)), "A simulated alert change was saved over the scooter's own");
         main(() -> { service.ble.setSimulationModel(""); service.ble.tickSimulation(); });
-        checks.add("Simulated " + chosen + ": the mark is the charge alert, spoken 'Charge alert, 80%'; in simulation a drag to 85 is held by the mark and never saved (the alert settings keep 80) and writes no limit; alert off, no mark");
+        checks.add("Simulated " + chosen + ": the mark is the charge alert, spoken 'Charge alert, 80%'; in simulation a drag to 85 is held for the simulation only (the scooter's saved alerts unchanged) and writes no limit; a level set like the sheet's moves the mark; alert off, no mark");
     }
 
     /**

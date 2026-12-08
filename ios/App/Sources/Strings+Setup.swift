@@ -49,6 +49,9 @@ enum SetupText {
     static var importPick: String { t("onboarding_import_pick") }
     static var importNoFile: String { t("onboarding_import_no_file") }
     static var importNotOwnerFile: String { t("onboarding_import_not_owner_file") }
+    /// MainActivity.readLimited's refusal (a file over 1 MiB) and a file that couldn't be read at all.
+    static var importTooBig: String { t("main_import_too_big") }
+    static var importUnreadable: String { t("main_import_setup_unreadable") }
     static var importKeepPrivate: String { t("onboarding_import_keep_private") }
     static var importChoose: String { t("onboarding_import_choose") }
     static var importChooseDifferent: String { t("onboarding_import_choose_different") }

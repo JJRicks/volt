@@ -74,12 +74,29 @@ public final class ControlPanel {
         /// VoiceOver's label: the last confirmed state, never an instruction (while a change waits too: its value says
         /// Updating and it offers nothing).
         public var accessibilityLabel: String {
-            guard live || pending else { return ControlsText.lockSwitchUnavailable }
+            // A saved state (no live link) is said as the last known one (MainActivity.LockControl.update's lastKnown).
+            guard live || pending else { return state == .unknown ? ControlsText.lockSwitchUnavailable : offlineDescription(compact: false) }
             switch state {
             case .locked: return ControlsText.lockSwitchLocked
             case .unlocked: return ControlsText.lockSwitchUnlocked
             case .unknown: return ControlsText.lockSwitchUnavailable
             }
+        }
+        /// MainActivity's lock description while not ready: "Last known lock state: locked. Reconnect to verify.", or
+        /// with no state "Lock state unknown" (Clean's compact row) / "Lock state unverified".
+        public func offlineDescription(compact: Bool) -> String {
+            switch state {
+            case .locked: return ControlsText.lockLastKnownFullLocked
+            case .unlocked: return ControlsText.lockLastKnownFullUnlocked
+            case .unknown: return compact ? ControlsText.lockStateUnknown : ControlsText.lockStateUnverified
+            }
+        }
+        /// The offline row as VoiceOver reads it (offlineTitle's description): while connecting, "Connecting to <name>."
+        /// first; `connectingTo` is nil when not connecting, "" for a scooter with no name.
+        public func offlineSpoken(compact: Bool, connectingTo: String?) -> String {
+            let description = offlineDescription(compact: compact)
+            guard let connectingTo else { return description }
+            return ControlsText.lockConnectingTo(connectingTo, description)
         }
         /// VoiceOver's hint: what a double-tap does (Lock or Unlock), or nil when it does nothing.
         /// VoiceOver's hint: what a tap does, never while a change waits (a held tap included: the bar then says Updating

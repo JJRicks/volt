@@ -255,6 +255,18 @@ final class RidingFocus {
         return paceModel ? none() : scooter(scooterKm, scooterStale, units);
     }
 
+    /**
+     * The range spot as riding mode shows it (owner, Dec 7 2026): Range at this pace is never a silent stand-in for the
+     * scooter's own range, which stays a choice of its own in the picker (RANGE_SCOOTER). Without Volt's live energy
+     * model it keeps its name over a greyed dash, with a "?" that says why (RangeLearning), or shows Volt's approximate
+     * distance estimate where there is one, as before. range() with paceModel false still answers with the scooter's
+     * range for callers that want that fallback; riding mode no longer does.
+     */
+    static Range shown(String content, RangeReadout.Value live, Double scooterKm, boolean scooterStale,
+            Double learnedKm, Double batteryPercent, boolean batteryStale, String units) {
+        return range(content, live, scooterKm, scooterStale, learnedKm, batteryPercent, batteryStale, true, units);
+    }
+
     private static Range none() { return new Range(RangeKind.NONE, null, 0, false, false, false); }
 
     /**

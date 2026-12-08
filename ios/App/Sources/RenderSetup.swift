@@ -60,6 +60,8 @@
 //               battery-test-intro | battery-test-running | battery-measure-offer | battery-missed-start
 //               ride-delete | home-odometer-carry-undo | data-storage-clear | charging-page-clear | lab-clear
 //               maintenance-delete | maintenance-snooze | maintenance-edit | backup-close
+//   -voltRender data-scroll-reset                             Data scrolled down, Service over it, then Service's
+//                                                               Diagnostics row (Data's scroll reset, MainActivity.openDiagnostics)
 
 #if DEBUG
 import Foundation

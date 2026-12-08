@@ -90,7 +90,7 @@ public final class MyScootersValidation extends ValidationInstrumentation {
             bluetoothPrompt = addMonitor(new IntentFilter(BluetoothAdapter.ACTION_REQUEST_ENABLE), new ActivityResult(Activity.RESULT_CANCELED, null), true);
             openMenu();
             expectedLayout();
-            visibleCards(); heldReleaseOnEveryCard(); offlineSelectionAndConnection(); savedScannerLabels(); guards(); simulationSwitches(); forgetWithConfirmation(); onboardingCancellation();
+            visibleCards(); accountNumberRow(); heldReleaseOnEveryCard(); offlineSelectionAndConnection(); savedScannerLabels(); guards(); simulationSwitches(); forgetWithConfirmation(); onboardingCancellation();
             shizukuSetup();
             result.putString("result", "PASS");
         } catch (Throwable error) {
@@ -181,6 +181,123 @@ public final class MyScootersValidation extends ValidationInstrumentation {
         });
         SystemClock.sleep(600); waitForIdleSync(); // Let the outgoing Home snapshot finish its transition.
         screenshot("my-scooters-" + theme + ".png");
+    }
+    /**
+     * The NAVEE account number row (2.0.8, AccountNumber). A key the NAVEE app sent (typed here) shows the row, hidden as
+     * dots until Show; Show gives the digits and Copy, which puts them on the clipboard marked sensitive; Hide and a page
+     * built again (a fold, a rotation) hide them. A made key, by its route word or by its record alone (2.0.0 to 2.0.2 saved
+     * no route), never shows the row, nor does a key no account sent (the 000000000000 the other checks use). The digits
+     * never reach this process's log. Synthetic keys only; every change is put back before the next check.
+     */
+    private void accountNumberRow() throws Exception {
+        final String key = "880005E30A78", digits = "98765432", madeKey = "88A1B2C3D4E5", record = "made_owner_key" + b.id;
+        main(() -> {
+            for (String id : new String[]{a.id, b.id})
+                require(account(id, "row") != null && !account(id, "row").isShown(), "A key no account sent shows an account number");
+            ScooterProfiles.Profile pa = find(a.id), pb = find(b.id);
+            require(pa.identity.equals("000000000000") && pa.keyRoute.isEmpty() && pb.identity.equals("000000000000") && pb.keyRoute.isEmpty()
+                    && prefs("app_settings").getString(record, null) == null, "Unexpected starting keys");
+            pa.identity = key; pa.keyRoute = "typed"; pb.identity = madeKey; pb.keyRoute = "made";
+            activity.service().profiles.update(pa); more().refresh();
+        });
+        waitForIdleSync();
+        main(() -> {
+            View row = account(a.id, "row");
+            TextView value = (TextView) account(a.id, "value"), show = (TextView) account(a.id, "show");
+            require(row.isShown() && text(row, "NAVEE account number") != null, "A typed key's card lacks its account number row");
+            require(!value.getText().toString().contains(digits) && value.getText().toString().matches("\u2022+"), "The account number shows before Show");
+            require(show.isShown() && show.getText().toString().equals("Show") && !account(a.id, "copy").isShown(), "Hidden: Show only");
+            require(show.getHeight() >= dp(48), "Small Show target");
+            require("Show My UT5 MAX".contentEquals(show.getContentDescription()), "Show doesn't name its scooter: " + show.getContentDescription());
+            require(prefix(root(), digits) == null && !anyText(root(), digits), "The digits are somewhere on screen before Show");
+            require(!account(b.id, "row").isShown(), "A made key (route word) shows an account number");
+        });
+        SystemClock.sleep(400); waitForIdleSync();
+        screenshot("my-scooters-account-hidden-" + theme + ".png");
+        main(() -> account(a.id, "show").performClick()); waitForIdleSync();
+        main(() -> {
+            TextView value = (TextView) account(a.id, "value"), show = (TextView) account(a.id, "show");
+            View copy = account(a.id, "copy"), card = tag("scooter-card-" + a.id);
+            require(value.getText().toString().equals(digits) && value.isShown(), "Show did not show the account number");
+            require(show.getText().toString().equals("Hide") && copy.isShown(), "Shown: Hide and Copy");
+            require("Hide My UT5 MAX".contentEquals(show.getContentDescription()) && "Copy My UT5 MAX".contentEquals(copy.getContentDescription()),
+                    "Hide and Copy don't name their scooter");
+            require(value.getLayout() != null && value.getLayout().getEllipsisCount(0) == 0 && value.getLayout().getLineCount() == 1, "The digits are cut or wrapped");
+            for (View v : new View[]{show, copy}) {
+                int[] at = new int[2], c = new int[2]; v.getLocationOnScreen(at); card.getLocationOnScreen(c);
+                require(at[0] >= c[0] && at[0] + v.getWidth() <= c[0] + card.getWidth() && v.getHeight() >= dp(48), "A button runs off its card or is small");
+                TextView t = (TextView) v; require(t.getLayout() != null && t.getLayout().getEllipsisCount(0) == 0, "A button's word is cut");
+            }
+            require(!account(b.id, "row").isShown(), "Showing one card's number showed another's");
+        });
+        SystemClock.sleep(300); waitForIdleSync();
+        screenshot("my-scooters-account-shown-" + theme + ".png");
+        main(() -> account(a.id, "copy").performClick()); waitForIdleSync();
+        main(() -> {
+            android.content.ClipboardManager clipboard = getTargetContext().getSystemService(android.content.ClipboardManager.class);
+            android.content.ClipData clip = clipboard.getPrimaryClip();
+            require(clip != null && clip.getItemCount() == 1 && digits.contentEquals(clip.getItemAt(0).getText()), "Copy did not copy the digits");
+            android.os.PersistableBundle extras = clip.getDescription().getExtras();
+            require(extras != null && extras.getBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE), "The copy is not marked sensitive");
+            clipboard.clearPrimaryClip();
+        });
+        main(() -> account(a.id, "show").performClick()); waitForIdleSync();
+        main(() -> require(!((TextView) account(a.id, "value")).getText().toString().contains(digits)
+                && !account(a.id, "copy").isShown() && !anyText(root(), digits), "Hide left the digits on screen"));
+        // Shown, then the page built again (as a fold, rotation or theme change does): it starts hidden.
+        main(() -> account(a.id, "show").performClick()); waitForIdleSync();
+        main(() -> { require(anyText(root(), digits), "Show again"); activity.rebuild(); });
+        await(() -> account(a.id, "value") != null && account(a.id, "value").isShown(), "My scooters did not come back");
+        main(() -> require(!anyText(root(), digits) && !account(a.id, "copy").isShown(), "A rebuilt page kept the number shown"));
+        // Volt paused (Recents, another app): the shown number goes back to dots before Recents keeps a picture of it.
+        main(() -> account(a.id, "show").performClick()); waitForIdleSync();
+        main(() -> {
+            require(anyText(root(), digits), "Show before the pause");
+            Object watch = field(more(), "accountPause");
+            ((android.app.Application.ActivityLifecycleCallbacks) watch).onActivityPaused(activity);
+            require(!anyText(root(), digits) && !account(a.id, "copy").isShown(), "A pause left the number shown");
+        });
+        // A shared scooter: its key is the sharing owner's account, so no row (#959 review, F05).
+        main(() -> {
+            ScooterProfiles.Profile pa = find(a.id); pa.role = 1; activity.service().profiles.update(pa); more().refresh();
+            require(!account(a.id, "row").isShown(), "A shared scooter shows the owner's account number");
+            pa.role = 0; activity.service().profiles.update(pa); more().refresh();
+            require(account(a.id, "row").isShown(), "The owner's row did not come back");
+        });
+        // A made key with its record and no route word (made in 2.0.0 to 2.0.2): no row either.
+        main(() -> {
+            ScooterProfiles.Profile pb = find(b.id); pb.keyRoute = ""; activity.service().profiles.update(pb);
+            require(prefs("app_settings").edit().putString(record, "made").commit(), "Synthetic made-key record");
+            more().refresh();
+            require(!account(b.id, "row").isShown(), "A made key (record only) shows an account number");
+            require(account(a.id, "row").isShown(), "The typed key's row went");
+        });
+        // The digits never reached this process's log.
+        Process logcat = Runtime.getRuntime().exec(new String[]{"logcat", "-d", "--pid=" + android.os.Process.myPid()});
+        String log = new String(readAll(logcat.getInputStream()), java.nio.charset.StandardCharsets.UTF_8);
+        logcat.waitFor();
+        require(!log.isEmpty() && !log.contains(digits), "The account number reached the log");
+        main(() -> {
+            ScooterProfiles.Profile pa = find(a.id), pb = find(b.id);
+            pa.identity = "000000000000"; pa.keyRoute = ""; pb.identity = "000000000000"; pb.keyRoute = "";
+            activity.service().profiles.update(pa);
+            require(prefs("app_settings").edit().remove(record).commit(), "Remove the synthetic record");
+            more().refresh();
+            for (String id : new String[]{a.id, b.id}) require(!account(id, "row").isShown(), "The row stayed after the keys were put back");
+        });
+        waitForIdleSync();
+    }
+    /** A view of a card's account row by its tag inside the card (account_row, account_value, account_show, account_copy). */
+    private View account(String id, String part) { View card = tag("scooter-card-" + id); return card == null ? null : card.findViewWithTag("account_" + part); }
+    private static byte[] readAll(java.io.InputStream in) throws java.io.IOException {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(); byte[] buffer = new byte[8192];
+        for (int n; (n = in.read(buffer)) > 0; ) out.write(buffer, 0, n);
+        return out.toByteArray();
+    }
+    private static boolean anyText(View root, String part) {
+        if (root instanceof TextView && root.isShown() && ((TextView) root).getText().toString().contains(part)) return true;
+        if (root instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) root).getChildCount(); i++) if (anyText(((ViewGroup) root).getChildAt(i), part)) return true;
+        return false;
     }
     /**
      * A held release (BleController.releaseHeld: a release sent and never confirmed) on the scooter that is not current:

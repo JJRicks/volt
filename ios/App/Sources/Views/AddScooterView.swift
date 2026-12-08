@@ -38,7 +38,8 @@ struct AddScooterView: View {
                 }
                 ForEach(hub.sightings) { s in
                     NavigationLink(value: Route.addKey(s.id)) {
-                        SightingCard(sighting: s, saved: ScooterMatcher.match(s.candidate, among: model.saved) != nil)
+                        SightingCard(sighting: s, saved: SightingCard.Saved.of(ScooterMatcher.match(s.candidate, among: model.saved)?.scooter,
+                                                                               active: model.activeScooter))
                     }
                     .buttonStyle(.plain)
                 }
@@ -92,8 +93,18 @@ struct AddScooterView: View {
 }
 
 struct SightingCard: View {
+    /// MainActivity.scanOption's chip: the active scooter is "Yours", another saved one "Saved".
+    enum Saved: Equatable {
+        case no, yours, saved
+        static func of(_ match: SavedScooter?, active: SavedScooter?) -> Saved {
+            guard let match else { return .no }
+            return match.id == active?.id ? .yours : .saved
+        }
+        var chip: String? { self == .yours ? L.scanYours : self == .saved ? L.scanSaved : nil }
+        var spoken: String { self == .yours ? L.scanStateYours : self == .saved ? L.scanStateSaved : "" }
+    }
     let sighting: ScanSighting
-    let saved: Bool
+    let saved: Saved
     var chevron = true
 
     var body: some View {
@@ -114,10 +125,10 @@ struct SightingCard: View {
                             .font(VoltType.caption.font)
                             .foregroundStyle(VoltPalette.muted)
                             .monospacedDigit()
-                        if saved { VoltPill(text: L.alreadySaved) }
+                        if let chip = saved.chip { VoltPill(text: chip) }
                     }
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(L.signalAccessibility(sighting.rssi) + (saved ? ", " + L.alreadySaved : ""))
+                    .accessibilityLabel(L.signalAccessibility(sighting.rssi) + saved.spoken)
                 }
                 Spacer(minLength: 0)
                 if chevron {
@@ -190,7 +201,7 @@ struct OwnerKeyForm: View {
 
     var body: some View {
         VoltPage(title: L.enterOwnerKey, subtitle: L.notAPassword) {
-            if let s = sighting { SightingCard(sighting: s, saved: false, chevron: false) }
+            if let s = sighting { SightingCard(sighting: s, saved: .no, chevron: false) }
 
             KeyBoxes(entry: entry, focused: $keyFocused)
 

@@ -460,12 +460,27 @@ struct SetupScanList: View {
             }
             ForEach(hub.sightings) { s in
                 let saved = SetupConnectView.savedElsewhere(s, model: model, session: session)
-                Button { pick(s) } label: { SightingCard(sighting: s, saved: saved) }
+                Button { pick(s) } label: { SightingCard(sighting: s, saved: SetupScanList.chip(s, saved: saved, model: model, session: session)) }
                     .buttonStyle(.plain)
                     .disabled(saved && session.made && !SetupConnectView.madeKeyMayPick(s, model: model, session: session))
                     .accessibilityHint(saved && session.made && !SetupConnectView.madeKeyMayPick(s, model: model, session: session) ? SetupText.pickSaved : "")
             }
         }
+    }
+}
+
+extension SetupScanList {
+    /// The chip on a saved scooter in the list (MainActivity.scanOption): "Yours" for the active scooter, else "Saved".
+    static func chip(_ s: ScanSighting, saved: Bool, model: AppModel, session: SetupSession) -> SightingCard.Saved {
+        guard saved else { return .no }
+        let own = SetupConnectView.unaccepted(session.createdID, model: model)?.id
+        return chip(s.candidate, among: model.saved.filter { $0.id != own }, active: model.activeScooter)
+    }
+
+    /// The chip for the strongest match over every other profile at once (ScooterMatcher.match, as Add a scooter's list
+    /// reads it), never the first profile that matches at all (#975 F07).
+    static func chip(_ candidate: ScooterCandidate, among others: [SavedScooter], active: SavedScooter?) -> SightingCard.Saved {
+        SightingCard.Saved.of(ScooterMatcher.match(candidate, among: others)?.scooter, active: active)
     }
 }
 
@@ -499,6 +514,9 @@ struct SetupConnectAttempt: View {
         let busy = Self.busy(state)
         let why: String? = { if case .stopped(let w) = state { return w } else { return nil } }()
         let refused = made && why == L.failure(.ownerRejected(1))
+        // OnboardingScreen: after an attempt, a WAITING controller's message is the problem to show ("Timed out ·
+        // retrying") while Cancel stays.
+        let problem = why.map { Self.stoppedText($0, made: made, fromAccount: fromAccount) } ?? connection.retryNote
         let footer = SetupLayout.connectFooter(busy: busy, tried: true, refusedMadeKey: refused)
         SetupPage(page: .connect, title: Self.title(state, connection: connection)) {
             // "Volt already has this key for <name>" (the account number route's pick of a saved scooter).
@@ -506,8 +524,8 @@ struct SetupConnectAttempt: View {
                 Text(notice).font(VoltType.body.weight(.semibold).font).foregroundStyle(VoltPalette.text).padding(.top, 10)
             }
             SetupConnectProgress(connection: connection).padding(.top, SetupLayout.checklistTop)
-            if let why {
-                Text(Self.stoppedText(why, made: made, fromAccount: fromAccount))
+            if let problem {
+                Text(problem)
                     .font(VoltTypeSpec(.regular, CGFloat(SetupLayout.statusSize), .footnote).font)
                     .lineSpacing(2)
                     .foregroundStyle(VoltPalette.muted)
@@ -737,9 +755,7 @@ struct SetupDoneView: View {
     }
 
     /// The scooter's model, as Home reads a saved one (AppModel.homeDescriptor).
-    static func descriptor(_ s: SavedScooter) -> DeviceDescriptor {
-        DeviceDescriptor.of(serial: s.serial, advertisedPid: s.advertisedPid, advertisedWallMs: s.advertisedPid.isEmpty ? 0 : 1)
-    }
+    static func descriptor(_ s: SavedScooter) -> DeviceDescriptor { s.descriptor }
 }
 
 /// The scooters whose key passed an owner check on this phone (Android's authenticated, before the serial and status are

@@ -116,6 +116,16 @@ public enum ControlsText {
     public static var lockSwitchLocked: String { TextCatalog.string("ios_lock_switch_locked") }
     public static var lockSwitchUnlocked: String { TextCatalog.string("ios_lock_switch_unlocked") }
     public static var lockSwitchUnavailable: String { TextCatalog.string("main_lock_switch_unavailable") }
+    /// MainActivity's lock description while not ready: a known state is the last known one, to verify by reconnecting
+    /// (main_lock_last_known_full_*); none is "Lock state unknown" on Clean's compact row, else "Lock state unverified".
+    public static var lockLastKnownFullLocked: String { TextCatalog.string("main_lock_last_known_full_locked") }
+    public static var lockLastKnownFullUnlocked: String { TextCatalog.string("main_lock_last_known_full_unlocked") }
+    public static var lockStateUnverified: String { TextCatalog.string("main_lock_state_unverified") }
+    /// main_lock_connecting_to: "Connecting to <name>. <description>" (the name, or "your scooter" with none).
+    public static func lockConnectingTo(_ name: String?, _ description: String) -> String {
+        let shown = (name ?? "").isEmpty ? TextCatalog.string("main_lock_your_scooter") : name!
+        return TextCatalog.string("main_lock_connecting_to", shown, description)
+    }
     /// ble_lock_connection_lost: the change ended before it was sent.
     public static var lockConnectionLost: String { TextCatalog.string("ble_lock_connection_lost") }
     /// ble_lock_not_confirmed: sent, then no readback in time or the link dropped. Never says it didn't change.

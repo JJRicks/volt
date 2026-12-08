@@ -201,11 +201,12 @@ struct RideChartFullView: View {
         .onTapGesture(count: 2) { viewport.reset() }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L.chartRide)
-        .accessibilityValue(spoken(selected))
+        .accessibilityValue(spoken())
         .accessibilityAdjustableAction { direction in viewport.step(forward: direction == .increment, selected) }
-        .accessibilityAction(named: L.chartZoomIn) { viewport.zoomBy(2) }
-        .accessibilityAction(named: L.chartZoomOut) { viewport.zoomBy(0.5) }
-        .accessibilityAction(named: L.chartFit) { viewport.reset() }
+        // RideChartView's own actions: Zoom in, Zoom out, Fit whole ride (the buttons keep their ride-chart words).
+        .accessibilityAction(named: TextCatalog.string("maps_chart_zoom_in")) { viewport.zoomBy(2) }
+        .accessibilityAction(named: TextCatalog.string("maps_chart_zoom_out")) { viewport.zoomBy(0.5) }
+        .accessibilityAction(named: TextCatalog.string("maps_chart_fit_ride")) { viewport.reset() }
         .accessibilityIdentifier("ride-chart-full-plot")
     }
 
@@ -297,5 +298,8 @@ struct RideChartFullView: View {
         }
     }
 
-    private func spoken(_ selected: [RideChartData.Series]) -> String { RideChartPanel.spoken(selected, at: viewport.inspectedTime) }
+    /// Every chosen line, one without data included (#975 F04), with the readout's last-sample fallback (F05).
+    private func spoken() -> String {
+        RideChartPanel.spoken(offered.filter { chosen.contains($0.key) }, at: viewport.inspectedTime)
+    }
 }

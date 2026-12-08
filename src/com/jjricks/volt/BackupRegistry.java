@@ -66,6 +66,8 @@ final class BackupRegistry {
         // problem belong to this phone.
         add(app, "auto_record_rides", Boolean.class, PREFERENCES);
         add(app, "riding_auto_open", Boolean.class, PREFERENCES);
+        // Range at this pace's "?" has been opened once, so its rings stop (RangeLearning); travels so a restore doesn't ring again.
+        add(app, RangeLearning.SEEN_KEY, Boolean.class, PREFERENCES);
         // Auto-record's background switch (AutoStartPolicy.AUTO_RECORD_BACKGROUND_KEY) travels with it; absent is off.
         add(app, "auto_record_background", Boolean.class, PREFERENCES);
         exclude(app, AutoStartPolicy.LOCATION_ASKED_KEY, Boolean.class, PERMISSION);
@@ -263,6 +265,9 @@ final class BackupRegistry {
         {"no_backup/rides-index", null, DEVICE},
         // Short rides held a day for Undo (RideHold): this installation's only, never exported or restored.
         {"no_backup/rides-held", null, DEVICE},
+        // Whether a key setup saved from its identity step went to a scooter (SetupKeyOffers): this phone's setup state, never
+        // exported or restored, as the iPhone's AccountKeyOffers.
+        {"no_backup/setup-key-offers", null, DEVICE}, {"no_backup/setup-key-offers.tmp", null, DEVICE},
         // The map tiles Volt has shown (MapStore, MapTiles.store): this phone's rolling store, never in a backup. Its limit
         // (MapStore.LIMIT_KEY) travels with App preferences.
         {"no_backup/map_tiles", null, DEVICE},

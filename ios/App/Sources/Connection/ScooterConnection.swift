@@ -67,12 +67,16 @@ protocol TransportEvents: AnyObject {
     func transportUnavailable(_ why: BluetoothAvailability)
     /// The link is up at the address tried (didConnect, Android's STATE_CONNECTED), before it is ready.
     func transportLinked()
+    /// The device lacks the scooter's service or characteristics (ScooterServices.Verdict.unsupported), with
+    /// BleController's code: Android stops with "Unsupported scooter" and never retries.
+    func transportUnsupported(code: Int)
 }
 
 extension TransportEvents {
     func transportLost(_ reason: ConnectionEventLog.Reason) { transportLost() }
     func transportLost(_ reason: ConnectionEventLog.Reason, code: Int) { transportLost(reason) }
     func transportLinked() {}
+    func transportUnsupported(code: Int) { transportLost(.SERVICE_DISCOVERY_FAILED, code: code) }
 }
 
 enum BluetoothAvailability: Equatable { case unknown, ready, off, unauthorized, unsupported }
@@ -97,6 +101,10 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// rebuilds Home after renameScooter.
     @Published private(set) var title: String
     func renamed(_ name: String) { title = name }
+    /// BleController's message while it waits to retry (State.WAITING): "Timed out · retrying" from the connect timeout
+    /// until the next attempt begins (connect() resets it), the link comes up, or the connection is ready, stops or closes.
+    /// The connection details show it under "Retrying…" and setup under its checklist, as Android does.
+    @Published private(set) var retryNote: String?
     @Published private(set) var phase: Phase = .idle {
         didSet {
             guard phase != oldValue else { return }
@@ -106,6 +114,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             // Readings are live only while the session is open: leaving .ready dims them at once.
             if phase == .ready || oldValue == .ready { refresh() }
             if phase == .checkingOwner { armOwnerCheckDeadline() }
+            // A retry's words go with the attempt they describe: ready, a stop, a close or Bluetooth going away ends it.
+            if !ScooterConnection.trying(phase) { retryNote = nil }
             attemptPhase(from: oldValue)
             if let line = ScooterConnection.eventLine(phase) { noteEvent(line) } // Data › Diagnostics' events
         }
@@ -435,6 +445,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         pausedInBackground = false
         opened = false
         if case .stopped = phase { phase = .idle }
+        retryNote = nil
         identifying = true
         identifyToken += 1
         let token = identifyToken
@@ -518,6 +529,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         linkIsUp = false
         guard !userClosed, !isStopped else { return }
         lossRecorded = false
+        retryNote = nil
         diagnostic(.CONNECT_ATTEMPT)
         phase = opened ? .reconnecting : .connecting
     }
@@ -529,7 +541,22 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
 
     func transportLinked() {
         guard !userClosed, !isStopped else { return }
+        endRetryWait()
         linkUp()
+    }
+
+    /// The device lacks the scooter's service or characteristics (BleController.onServicesDiscovered): "Unsupported
+    /// scooter", no retry, whether it is the first connection or a reconnect, in the foreground or the background. Only a
+    /// clean discovery says so (ScooterServices): a supported scooter's link is never stopped here.
+    func transportUnsupported(code: Int) {
+        linkIsUp = false
+        endAttempt(.SERVICE_DISCOVERY_FAILED)
+        waitingForKey = false
+        keepLastKnown(force: true)
+        guard !userClosed, !isStopped else { return }
+        diagnostic(.SERVICE_DISCOVERY_FAILED, code)
+        let key = "ble_failed_unsupported_scooter"
+        stop(TextCatalog.string(key), logged: ConnectionFailureLine.line(L.english(key), reconnect: false, code: code))
     }
 
     /// The link came up at the address tried (Android's STATE_CONNECTED, mtuRequested): a loss now isn't a failed attempt,
@@ -556,31 +583,35 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         linkUp()
         // The key boundary.
         if !transport.isSimulated {
-            guard let candidate = transport.candidate else { return stop(L.notThisScooter) }
+            guard let candidate = transport.candidate else { return stop(L.notThisScooter, logged: L.english("ios_key_not_this_scooter")) }
             if let mine = saved() {
                 // This saved scooter's key goes only to a scooter that is unambiguously this one.
                 guard ScooterMatcher.mayOfferKey(of: mine, to: candidate, among: allSaved()) || mayOfferFound(mine, candidate) else {
-                    return stop(findPick == nil ? L.notThisScooter : findUnchecked)
+                    return stop(findPick == nil ? L.notThisScooter : findUnchecked,
+                                logged: findPick == nil ? L.english("ios_key_not_this_scooter") : findUncheckedEnglish)
                 }
             } else {
                 // Not saved: only the one the owner picked in Add a scooter, and only if no saved scooter claims it.
                 guard ScooterMatcher.keyOffer(candidate, saved: allSaved(), addPick: addPick) == .addPick else {
-                    return stop(L.notThisScooter)
+                    return stop(L.notThisScooter, logged: L.english("ios_key_not_this_scooter"))
                 }
             }
         }
-        if !transport.isSimulated, let refused = madeKeyRefusal() { return stop(refused) }
+        if !transport.isSimulated, let refused = madeKeyRefusal() { return stop(TextCatalog.string(refused), logged: L.english(refused)) }
         guard let owner = keyFor() else {
             // A locked Keychain is no missing key: nothing is stopped or forgotten, and the owner check goes out once the
             // phone is unlocked (keyBecameReadable). Nothing is sent meanwhile.
             if keyUnreadable() { waitingForKey = true; return }
-            return stop(L.noKey)
+            return stop(L.noKey, logged: L.english("ios_key_none"))
         }
         waitingForKey = false
         let s = Session(owner: owner, role: roleFor(), expectedSerial: saved()?.serial, advertisedPid: liveModelId(),
                         link: transport.link, scheduler: scheduler)
         s.delegate = self
         s.simulated = transport.isSimulated
+        // The owner's model answer names and pictures it (Profile.descriptor's withOwnerModel); AppModel.rememberModel
+        // updates it while connected.
+        if !transport.isSimulated { s.ownerModel = saved()?.ownerModel ?? "" }
         s.recording = !transport.isSimulated && recordingNow()
         s.batteryReadIntervalMs = batteryReadIntervalMs
         session = s
@@ -619,9 +650,10 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     }
 
     private var findUnchecked: String { TextCatalog.string("ble_failed_find_unchecked", title) }
+    private var findUncheckedEnglish: String { L.english("ble_failed_find_unchecked", title) }
 
-    /// The made-key rule just before the owner check (BleController.mayOffer, OnboardingScreen.keyOffered): the words
-    /// for a key that must not go to this scooter, else nil. The scan's address saved by Add is no accepted address
+    /// The made-key rule just before the owner check (BleController.mayOffer, OnboardingScreen.keyOffered): the catalog
+    /// key of the words for a key that must not go to this scooter, else nil. The scan's address saved by Add is no accepted address
     /// (NewOwnerKey.acceptedAddress), so the first offer still ties the key.
     private func madeKeyRefusal() -> String? {
         // A pending key on offer (a key update) is never the profile's made or account key: no tie (#785).
@@ -643,8 +675,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         for records in stores {
             let address = offerAddress(records)
             switch NewOwnerKey.offerTo(records, profileId: mine.id.uuidString, savedMac: accepted, address: address) {
-            case .ELSEWHERE: return TextCatalog.string("ble_failed_new_key_elsewhere")
-            case .UNSAVED: return TextCatalog.string("ble_failed_new_key_unsaved")
+            case .ELSEWHERE: return "ble_failed_new_key_elsewhere"
+            case .UNSAVED: return "ble_failed_new_key_unsaved"
             case .TIE: continue
             case .SEND:
                 // A made or account key sent on a profile whose saved address or serial rules (a restored profile that
@@ -657,7 +689,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
                 let value = address ?? NewOwnerKey.OFFERED
                 guard value != record else { continue }
                 if !NewOwnerKey.save(records, key: k, before: record, value: value) {
-                    return TextCatalog.string("ble_failed_new_key_unsaved")
+                    return "ble_failed_new_key_unsaved"
                 }
             }
         }
@@ -733,6 +765,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         lossReason = nil
         lossCode = -1
         linkIsUp = false
+        let ended = session
         // The attempt this link was (Find it nearby's tally) ends with this reason before anything below changes the
         // phase: the session's end can move it to reconnecting, which begins the next attempt (#809 r1 F04).
         endAttempt(reason)
@@ -742,10 +775,16 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         session = nil
         guard !userClosed, !isStopped else { return }
         // A find's link ended before its serial was compared: never retried at that address.
-        if findPick != nil && !opened { return stop(findUnchecked) }
+        if findPick != nil && !opened { return stop(findUnchecked, logged: findUncheckedEnglish) }
         // Held after a ride ended with the scooter off, out of sight: no reconnect until the rider connects or Volt opens.
-        if lossRecorded { lossRecorded = false } else { diagnostic(reason, code) }
-        guard mayReconnect() else { close(.offHold); return }
+        let reconnect = mayReconnect()
+        if lossRecorded { lossRecorded = false } else {
+            diagnostic(reason, code)
+            // BleController.failed's notice: the drop's words, as its activity line.
+            noteEvent(ConnectionFailureLine.line(L.english(ConnectionFailureLine.key(reason)), change: ended?.failedChange,
+                                                 reconnect: reconnect, nativeDrop: reason == .NATIVE_DISCONNECT, code: code))
+        }
+        guard reconnect else { close(.offHold); return }
         phase = .reconnecting
         // A pending connect: CoreBluetooth keeps it until the scooter is back, in the background too. It is the next attempt.
         transport.open()
@@ -787,8 +826,10 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         case .ready:
             // Another saved scooter's address or serial: the link ends, nothing saved, no retry (Android's
             // bleFailedOtherSaved), and the find's words are the refusal, never "found".
+            // Logged in English without the other scooter's name (#975 F02): the shown refusal names it, in the
+            // rider's language.
             if findPick != nil, let serial = s.serial, let why = onFindRefused?(serial, transport.candidate) {
-                return stop(why)
+                return stop(why, logged: L.english("ble_failed_not_saved"))
             }
             ownerCheckVariant = s.ownerCheckVariant
             serial = s.serial
@@ -834,10 +875,18 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             switch failure {
             case .notExpectedScooter where findPick != nil:
                 // Another scooter's serial: nothing saved, no retry (FindNearby: MISMATCH).
-                stop(TextCatalog.string("ble_failed_find_mismatch", title), failure: failure)
+                stop(TextCatalog.string("ble_failed_find_mismatch", title), failure: failure,
+                     logged: L.english("ble_failed_find_mismatch", title))
             case .linkLost, .signalLost, .writeTimedOut, .writeFailed, .changeNotConfirmed:
                 // A find's link ended before its serial was compared: nothing saved, no retry (FindNearby: UNCHECKED).
-                if findPick != nil && !opened { return stop(findUnchecked, failure: failure) }
+                if findPick != nil && !opened { return stop(findUnchecked, failure: failure, logged: findUncheckedEnglish) }
+                // The session's own ending (the link's loss is the transport's line, transportLost): its words, as
+                // BleController.failed logs them, with what follows.
+                if failure != .linkLost {
+                    let (_, code) = ConnectionEventLog.reason(for: failure)
+                    noteEvent(ConnectionFailureLine.line(L.failureEnglish(failure), change: s.failedChange,
+                                                         reconnect: !userClosed && mayReconnect(), code: code))
+                }
                 // Reconnect: the transport reports the drop (transportLost) and reopens. The session already closed a
                 // link it gave up on. A change with no readback in time restarts the connection too, as Android's
                 // does; the lock bar or the row says the change wasn't confirmed.
@@ -851,7 +900,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
                         _ = NewOwnerKey.refusedBy(records, profileId: mine.id.uuidString, address: offerAddress(records))
                     }
                 }
-                stop(L.failure(failure), failure: failure)
+                let (_, code) = ConnectionEventLog.reason(for: failure)
+                stop(L.failure(failure), failure: failure,
+                     logged: ConnectionFailureLine.line(L.failureEnglish(failure), change: s.failedChange, reconnect: false, code: code))
             }
         case .closed: break
         }
@@ -910,7 +961,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         case .opening: return "Owner authenticated locally"
         case .ready: return "Connected"
         case .reconnecting: return "Reconnecting"
-        case .stopped: return "Stopped"
+        // A stop's line is its own words (stop(_:logged:)), as BleController's notice logs them.
+        case .stopped: return nil
         case .closed: return "Disconnected"
         }
     }
@@ -1378,6 +1430,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             guard let self, self.attemptOpen, self.attemptToken == token, ScooterConnection.trying(self.phase) else { return }
             self.diagnostic(.CONNECT_TIMEOUT)
             self.endAttempt(.CONNECT_TIMEOUT)
+            // Over a link that is already up nothing is retried yet (it ends at the owner-check deadline or a drop):
+            // the attempt is logged as timed out, without "· retrying", Retrying… or its note (#975 F03).
+            self.timedOut(retrying: !self.linkIsUp)
             // A link that is up (not ready yet) ends on its own, at the owner-check deadline or a drop; its reconnect
             // begins the next attempt, so no second window opens over the same link, and its drop isn't recorded as a
             // second failure of this attempt (#809 r2).
@@ -1387,9 +1442,34 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             let next = self.attemptToken
             self.scheduler.after(delay) { [weak self] in
                 guard let self, self.attemptToken == next else { return }
+                // The next attempt after Android's delay: BleController.connect is CONNECTING again, "Connecting…".
+                self.endRetryWait()
                 self.beginAttempt()
             }
         }
+    }
+
+    /// Android's connect timeout (BleController.connect :741, failed(bleFailedTimedOut, retry)): "Timed out · retrying",
+    /// shown while Volt waits (the details' "Retrying…", setup's status line) and logged. CoreBluetooth's pending connect
+    /// stays underneath, so this only says what Android's state says; nothing is cancelled. A search (Android's scan,
+    /// whose own timeout says "No scooter found") isn't a connect.
+    /// - Parameter retrying: false when the 18 s window ends over a link that is up: Volt keeps that link (the owner
+    ///   check may still answer), so only the plain "Timed out" is logged, and nothing says a retry is coming.
+    private func timedOut(retrying: Bool = true) {
+        guard phase != .searching else { return }
+        guard retrying else { return noteEvent(L.english("ble_failed_timed_out")) }
+        let english = L.english("ble_drop_retrying", L.english("ble_failed_timed_out"))
+        noteEvent(english)
+        retryNote = TextCatalog.string("ble_drop_retrying", TextCatalog.string("ble_failed_timed_out"))
+        // Android's WAITING: not connecting any more, retrying. A link that is up keeps its owner-check phase.
+        if phase == .connecting { phase = .reconnecting }
+    }
+
+    /// The wait after a timeout is over (the next attempt, or the pending connect answering): the words go, and a
+    /// connection that has never been ready is Connecting again, as BleController.connect's close(State.CONNECTING).
+    private func endRetryWait() {
+        retryNote = nil
+        if !opened && phase == .reconnecting { phase = .connecting }
     }
 
     /// The open attempt ended without the scooter: told once (a later report for the same attempt isn't another). The
@@ -1658,6 +1738,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
                 if self.attemptOpen {
                     self.diagnostic(.CONNECT_TIMEOUT)
                     self.endAttempt(.CONNECT_TIMEOUT)
+                    self.timedOut()
                 }
                 self.lossRecorded = true
             }
@@ -1805,7 +1886,10 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         onLastKnown(snapshot)
     }
 
-    private func stop(_ why: String, failure: SessionFailure? = nil) {
+    /// Stops for good with `why` shown; `logged` is its activity line (BleController's notice: the English words), else
+    /// `why` itself.
+    private func stop(_ why: String, failure: SessionFailure? = nil, logged: String? = nil) {
+        noteEvent(logged ?? why)
         identifying = false
         if findPick != nil && !opened { findNotice = why }
         endFind()

@@ -621,7 +621,7 @@ final class AppBackupStoresTests: XCTestCase {
     }
 
     /// name_default both ways. Restored: Android's own name becomes the iPhone's empty name where the iPhone can name the
-    /// model itself (the advertised model id), and stays where it can't (named from the owner's model answer). Written: an
+    /// model (the advertised model id, or the owner's model answer, F3), and stays where it can't. Written: an
     /// empty name goes as the model's name when the iPhone knows it, else Android's literal default, with the flag; a name
     /// Android chose that the iPhone keeps as text goes back with its flag (#724 r1 F17); a typed name goes as typed, never
     /// with a stale flag.
@@ -637,11 +637,15 @@ final class AppBackupStoresTests: XCTestCase {
         prefs.put("profiles", profiles)
         try p.storage.setPreferences(prefs)
         XCTAssertFalse(p.storage.scooters.scooters[0].modelName.isEmpty, "the iPhone names 25382 itself")
-        XCTAssertEqual(p.storage.scooters.scooters.map(\.name), ["", "Spare", "GT5 Max", ""], "Android's default \"Scooter\" is the empty name, shown translated")
+        XCTAssertEqual(p.storage.scooters.scooters.map(\.name), ["", "Spare", "", ""], "Android's default \"Scooter\" is the empty name, shown translated")
+        XCTAssertEqual(p.storage.scooters.scooters[2].ownerModel, "GT5 Max", "the owner's answer is on the scooter")
+        XCTAssertEqual(p.storage.scooters.scooters[2].modelName, "GT5 Max", "and names it")
         func items() throws -> [[String: Any]] { try JSONSerialization.jsonObject(with: Data(try p.storage.profileItems().utf8)) as! [[String: Any]] }
         XCTAssertEqual(try items()[0]["name"] as? String, p.storage.scooters.scooters[0].modelName); XCTAssertEqual(try items()[0]["name_default"] as? Bool, true)
         XCTAssertEqual(try items()[1]["name"] as? String, "Spare"); XCTAssertEqual(try items()[1]["name_default"] as? Bool, false)
         XCTAssertEqual(try items()[2]["name"] as? String, "GT5 Max"); XCTAssertEqual(try items()[2]["name_default"] as? Bool, true)
+        XCTAssertEqual(try items()[2]["owner_model"] as? String, "GT5 Max")
+        XCTAssertNil(try items()[0]["owner_model"], "no answer, no field (ScooterProfiles.save)")
         XCTAssertEqual(try items()[3]["name"] as? String, "Scooter"); XCTAssertEqual(try items()[3]["name_default"] as? Bool, true)
         // An unnamed scooter whose model the iPhone doesn't know: Android's literal default.
         let d = UUID(uuidString: "D0000000-0000-4000-8000-00000000000D")!
@@ -655,6 +659,79 @@ final class AppBackupStoresTests: XCTestCase {
         }
         XCTAssertEqual(try items()[0]["name"] as? String, "Commuter"); XCTAssertEqual(try items()[0]["name_default"] as? Bool, false)
         XCTAssertEqual(try items()[2]["name"] as? String, "Commuter"); XCTAssertEqual(try items()[2]["name_default"] as? Bool, false)
+    }
+
+    /// The owner's model answer (F3) under Android's field, owner_model: written from the scooter once, read back onto it,
+    /// a restore without it clears it, a stale copy among the profile's other fields never comes back, and an answer an
+    /// earlier restore left there moves onto the scooter once at start (liftOwnerModels).
+    func testOwnerModelRoundTrips() throws {
+        let p = try phone("owner-model")
+        let c = UUID(uuidString: "C0000000-0000-4000-8000-00000000000C")!
+        p.storage.scooters.put(SavedScooter(id: c, name: "", hardwareAddress: "02:00:00:00:00:C0", advertisedPid: "39991", ownerModel: "GT5 Max"))
+        func items() throws -> [[String: Any]] { try JSONSerialization.jsonObject(with: Data(try p.storage.profileItems().utf8)) as! [[String: Any]] }
+        XCTAssertEqual(try items()[0]["owner_model"] as? String, "GT5 Max")
+        XCTAssertEqual(try items()[0]["name"] as? String, "GT5 Max", "an unnamed scooter goes by its answer, flagged")
+        XCTAssertEqual(try items()[0]["name_default"] as? Bool, true)
+        // Back up, then restore that backup: the answer comes back.
+        let prefs = try p.storage.preferences()
+        var s = p.storage.scooters.scooter(c)!; s.ownerModel = ""; p.storage.scooters.put(s)
+        try p.storage.setPreferences(prefs)
+        XCTAssertEqual(p.storage.scooters.scooter(c)?.ownerModel, "GT5 Max")
+        XCTAssertEqual(p.storage.scooters.scooter(c)?.name, "", "Android's default name, the answer's")
+        // The answer never sits among the extras too: clearing it on the scooter leaves no field to write.
+        s = p.storage.scooters.scooter(c)!; s.ownerModel = ""; p.storage.scooters.put(s)
+        XCTAssertNil(try items()[0]["owner_model"])
+        // A restore whose profile has no answer clears the phone's.
+        s.ownerModel = "UT3 Max"; p.storage.scooters.put(s)
+        var without = try p.storage.preferences()
+        var profiles = without["profiles"]!
+        profiles.put("items", .string("[{\"id\":\"\(c.uuidString)\",\"name\":\"Mine\",\"identity\":\"\",\"role\":0,\"mac\":\"02:00:00:00:00:C0\",\"serial\":\"\",\"pid_advertised\":\"39991\"}]"))
+        without.put("profiles", profiles)
+        try p.storage.setPreferences(without)
+        XCTAssertEqual(p.storage.scooters.scooter(c)?.ownerModel, "")
+        // An earlier build's restore left the answer among the extras: lifted once, onto a scooter without one.
+        p.defaults.set([c.uuidString: "{\"role\":0,\"owner_model\":\"GT5 Max\",\"key_route\":\"typed\"}"], forKey: AppBackupStorage.EXTRAS)
+        AppBackupStorage.liftOwnerModels(defaults: p.defaults, scooters: p.storage.scooters)
+        XCTAssertEqual(p.storage.scooters.scooter(c)?.ownerModel, "GT5 Max")
+        XCTAssertFalse((p.defaults.dictionary(forKey: AppBackupStorage.EXTRAS)?[c.uuidString] as? String ?? "").contains("owner_model"))
+        XCTAssertEqual(AppBackupStorage.keyRoute(defaults: p.defaults, c), "typed", "the other fields stay")
+        XCTAssertEqual(try items().compactMap { $0["owner_model"] as? String }, ["GT5 Max"], "written once")
+        // A scooter that already has its own answer keeps it.
+        p.defaults.set([c.uuidString: "{\"owner_model\":\"UT3 Max\"}"], forKey: AppBackupStorage.EXTRAS)
+        AppBackupStorage.liftOwnerModels(defaults: p.defaults, scooters: p.storage.scooters)
+        XCTAssertEqual(p.storage.scooters.scooter(c)?.ownerModel, "GT5 Max")
+        XCTAssertEqual(try items()[0]["owner_model"] as? String, "GT5 Max")
+        // The restored name_default flag lets the answer rename a name Android chose (rememberModel's nameDefault).
+        p.defaults.set([c.uuidString: "{\"name_default\":true}"], forKey: AppBackupStorage.EXTRAS)
+        XCTAssertTrue(AppBackupStorage.nameIsDefault(defaults: p.defaults, c))
+        AppBackupStorage.nameTyped(defaults: p.defaults, c)
+        XCTAssertFalse(AppBackupStorage.nameIsDefault(defaults: p.defaults, c))
+    }
+
+    /// #977 r1 F06: lifting an answer an earlier restore left among the extras drops a name Android chose itself
+    /// (name_default), as a restore does, so the name follows the answer and later Volt's own identification; a typed
+    /// name stays, and so does a default name nothing can name.
+    func testLiftingTheAnswerDropsADefaultName() throws {
+        let p = try phone("owner-model-lift")
+        let c = UUID(uuidString: "C0000000-0000-4000-8000-00000000000C")!
+        let d = UUID(uuidString: "D0000000-0000-4000-8000-00000000000D")!
+        let e = UUID(uuidString: "E0000000-0000-4000-8000-00000000000E")!
+        p.storage.scooters.put(SavedScooter(id: c, name: "NAVEE scooter", hardwareAddress: "02:00:00:00:00:C0", advertisedPid: "39991"))
+        p.storage.scooters.put(SavedScooter(id: d, name: "Mine", hardwareAddress: "02:00:00:00:00:D0", advertisedPid: "39991"))
+        p.storage.scooters.put(SavedScooter(id: e, name: "NAVEE scooter", hardwareAddress: "02:00:00:00:00:E0", advertisedPid: "39991"))
+        p.defaults.set([c.uuidString: "{\"owner_model\":\"GT5 Max\",\"name_default\":true}",
+                        d.uuidString: "{\"owner_model\":\"GT5 Max\",\"name_default\":false}",
+                        e.uuidString: "{\"owner_model\":\"Mystery 9\",\"name_default\":true}"], forKey: AppBackupStorage.EXTRAS)
+        AppBackupStorage.liftOwnerModels(defaults: p.defaults, scooters: p.storage.scooters)
+        XCTAssertEqual(p.storage.scooters.scooter(c)?.ownerModel, "GT5 Max")
+        XCTAssertEqual(p.storage.scooters.scooter(c)?.name, "", "Android's own name goes: the answer names it")
+        XCTAssertEqual(p.storage.scooters.scooter(c)?.modelName, "GT5 Max")
+        XCTAssertEqual(p.storage.scooters.scooter(d)?.name, "Mine", "a typed name stays")
+        XCTAssertEqual(p.storage.scooters.scooter(e)?.name, "NAVEE scooter", "an answer that names nothing leaves Android's name")
+        // Identification later names it by the model it is, not the answer.
+        var s = p.storage.scooters.scooter(c)!
+        s.advertisedPid = "23452"; p.storage.scooters.put(s)
+        XCTAssertEqual(p.storage.scooters.scooter(c)?.modelName, "ST3 Pro")
     }
 
     /// One scooter list: a scooter put through another store on the same list after the storage opened is in its

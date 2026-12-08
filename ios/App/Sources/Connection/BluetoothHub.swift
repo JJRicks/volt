@@ -335,13 +335,18 @@ final class BluetoothTransport: ConnectionTransport {
         linkReady = false
         // While searching nothing is linked: a late disconnect of the link Identify closed is no drop.
         guard wantOpen, !isSearching else { return }
+        // Not a NAVEE scooter's link (its service or characteristics missing after a clean discovery): Android stops with
+        // "Unsupported scooter" and doesn't retry (BleController.onServicesDiscovered). The connection stops, which ends
+        // this transport (shutdown), so nothing reconnects to it.
+        if case .unsupported(let code)? = error { events?.transportUnsupported(code: code); return }
         events?.transportLost(BluetoothTransport.lossReason(error, wasReady: wasReady), code: BluetoothTransport.lossCode(error))
     }
 
     /// CoreBluetooth's error code for the ending, -1 without one (the connection log's status_code).
     static func lossCode(_ error: BluetoothScooterLink.LinkError?) -> Int {
         switch error {
-        case .connectFailed(let code)?, .disconnected(let code)?, .serviceMissing(let code)?, .notificationsFailed(let code)?: return code
+        case .connectFailed(let code)?, .disconnected(let code)?, .serviceMissing(let code)?, .notificationsFailed(let code)?,
+             .unsupported(let code)?: return code
         default: return -1
         }
     }
@@ -353,7 +358,7 @@ final class BluetoothTransport: ConnectionTransport {
         case .connectFailed?: return wasReady ? .NATIVE_DISCONNECT : .CONNECT_FAILED
         // A link that dropped after didConnect, even before notifications were on (Android's NATIVE_DISCONNECT).
         case .disconnected?: return .NATIVE_DISCONNECT
-        case .serviceMissing?: return .SERVICE_DISCOVERY_FAILED
+        case .serviceMissing?, .unsupported?: return .SERVICE_DISCOVERY_FAILED
         case .notificationsFailed?: return .NOTIFICATION_FAILED
         case .writeRefused?: return .WRITE_FAILED
         default: return .NATIVE_DISCONNECT

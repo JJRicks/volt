@@ -61,9 +61,19 @@ enum SetupRenders {
             session.path = .newKey
             session.unownedTicked = screen == "setup-newkey-ticked"
             router.path = [.setup(.path), .setup(.newKey)]
-        case "setup-connect":
+        case "setup-connect", "setup-connect-saved":
             session.identityText = demo
             model.bluetooth.showDemoSightings()
+            if screen == "setup-connect-saved" {
+                // F4: the list's chips: the active scooter is "Yours", another saved one "Saved".
+                let sightings = model.bluetooth.sightings
+                for (i, sighting) in sightings.prefix(2).enumerated() {
+                    let s = SavedScooter(name: i == 0 ? "Commuter" : "Weekend", peripheralID: sighting.id,
+                                         hardwareAddress: sighting.address?.text, advertisedPid: sighting.advertisedPid ?? "")
+                    model.store.put(s)
+                    if i == 0 { model.select(s.id) }
+                }
+            }
             router.path = [.setup(.path), .setup(.identity), .setup(.connect)]
         case "setup-connect-checking", "setup-connect-refused":
             let refused = screen == "setup-connect-refused"
@@ -103,8 +113,10 @@ enum SetupRenders {
         case "setup-path-rerun":
             router.path = [.settings, .scooters]
             SetupSession.open(router: router, rerun: true)
-        case "setup-owner-file", "setup-owner-file-found":
+        case "setup-owner-file", "setup-owner-file-found", "setup-owner-file-too-big":
             SetupSession.open(router: router, rerun: false, then: .ownerFile, path: .ownerFile)
+            // F4: a picked file over Android's 1 MiB (readLimited).
+            if screen == "setup-owner-file-too-big" { session.ownerFileRefusal = .tooBig }
             if screen == "setup-owner-file-found", let file = SetupOwnerFile.read(Data(ownerFileText.utf8)) {
                 SetupOwnerFileView.take(file, session: session)
             }

@@ -44,6 +44,7 @@ public final class BackupTransactionTest {
             legacyTransaction(root, template, complete);
             lowStorage(root, template, complete);
             changedAfterReview(root, template, complete);
+            recordingsAfterReview(root, template, complete);
             cancel(root, template, complete);
             unrelatedFile(root, template, complete);
             System.out.println("BackupTransactionTest: " + checks + " checks passed (failure and process death at every boundary, rollback, repeated and v1 recovery, low storage, cancel)");
@@ -155,6 +156,63 @@ public final class BackupTransactionTest {
         catch (IOException refused) { check(refused.getMessage().equals("Saved data changed. Review again."), "data changed since the preview is refused"); }
         check("dark".equals(store.preferences().get("app_settings").get("theme")), "nothing applied after a stale review");
         rejects(() -> BackupTransaction.apply(store, null), "no restore without a review");
+    }
+    /**
+     * Replace everything removes every recording here, so its review describes the recordings folders it saw (A3, 2.0.8;
+     * review of #716): a ride finished, or a ride or charge still being written, between the review and the tap gets a
+     * fresh review and loses nothing; an unchanged phone applies; a merge, which removes nothing, still applies and keeps it.
+     */
+    private static void recordingsAfterReview(File root, BackupTestStore template, byte[] complete) throws Exception {
+        // A ride finished between the review and the tap.
+        BackupTestStore finished = copy(template, new File(root, "ride-after-review"));
+        BackupArchive.Plan plan = plan(finished, complete, "replace");
+        Map<String, Object> before = state(finished);
+        String late = finished.ride(C, 1750500000000L, true, "Finished after the review");
+        Map<String, Object> withRide = state(finished);
+        check(!withRide.equals(before), "the new ride is on the phone (the case under test)");
+        refusedAsChanged(finished, plan, "a ride finished after the Replace everything review");
+        check(state(finished).equals(withRide) && new File(finished.files(), "rides/" + late + ".csv").isFile(), "the ride finished after the review is kept and nothing is replaced");
+        BackupArchive.Plan fresh = finished.plan(plan.prepared, BackupTestStore.all(), true, null);
+        check(!fresh.same(plan), "the fresh review differs from the stale one");
+        BackupTransaction.apply(finished, fresh);
+        check(!new File(finished.files(), "rides/" + late + ".csv").exists(), "a fresh review that saw the ride replaces it, as approved");
+        // A ride still being written (its journal grows) and a charge being recorded (.active) after the review.
+        BackupTestStore growing = copy(template, new File(root, "ride-growing"));
+        BackupArchive.Plan stale = plan(growing, complete, "replace");
+        File journal = new File(growing.files(), "rides").listFiles()[0];
+        long length = journal.length(), date = journal.lastModified();
+        try (FileOutputStream out = new FileOutputStream(journal, true)) { out.write("\n".getBytes("UTF-8")); }
+        journal.setLastModified(date);
+        Map<String, Object> grown = state(growing);
+        refusedAsChanged(growing, stale, "a ride journal written to after the review");
+        check(journal.length() == length + 1 && state(growing).equals(grown), "the journal written after the review is untouched");
+        BackupTestStore charging = copy(template, new File(root, "charge-active"));
+        BackupArchive.Plan beforeCharge = plan(charging, complete, "replace");
+        String active = charging.charge(C, 1750600000000L, true);
+        refusedAsChanged(charging, beforeCharge, "a charge recording started after the review");
+        check(new File(charging.files(), "charge-recordings/" + active + ".active").isFile(), "the charge being recorded is kept");
+        BackupTestStore unfinished = copy(template, new File(root, "ride-unfinished"));
+        BackupArchive.Plan beforeStart = plan(unfinished, complete, "replace");
+        String open = new RideStore(new File(unfinished.files(), "rides")).start(C, "Still riding", 1750700000000L, 1750700000000L / 7);
+        refusedAsChanged(unfinished, beforeStart, "a ride recording started after the review");
+        check(new File(unfinished.files(), "rides/" + open + ".csv").isFile(), "the ride being recorded is kept");
+        // Unchanged folders: the reviewed Replace everything applies.
+        BackupTestStore unchanged = copy(template, new File(root, "recordings-unchanged"));
+        BackupArchive.Plan same = plan(unchanged, complete, "replace");
+        BackupTransaction.apply(unchanged, same);
+        check(BackupArchive.profiles(unchanged.preferences()).size() == 2, "an unchanged phone applies the reviewed Replace everything");
+        // A merge removes nothing: a ride finished after its review still applies, and the ride stays.
+        BackupTestStore merge = copy(template, new File(root, "merge-ride-after-review"));
+        BackupArchive.Plan merging = plan(merge, complete, "merge");
+        String kept = merge.ride(C, 1750800000000L, false, "Finished during a merge review");
+        BackupTransaction.apply(merge, merging);
+        check(new File(merge.files(), "rides/" + kept + ".csv").isFile(), "a merge keeps a ride finished after its review");
+    }
+    private static void refusedAsChanged(BackupTestStore store, BackupArchive.Plan plan, String what) throws Exception {
+        checks++;
+        try { BackupTransaction.apply(store, plan); throw new AssertionError(what + " must refuse the stale Replace everything"); }
+        catch (BackupException refused) { check(refused.code() == BackupException.Code.CHANGED && refused.getMessage().equals("Saved data changed. Review again."), what + " asks for a fresh review: " + refused.getMessage()); }
+        check(!new File(store.work(), "transaction").exists() && plan.prepared.directory.isDirectory(), what + ": refused before any change, the file still staged");
     }
     private static void cancel(File root, BackupTestStore template, byte[] complete) throws Exception {
         BackupTestStore store = copy(template, new File(root, "cancel"));

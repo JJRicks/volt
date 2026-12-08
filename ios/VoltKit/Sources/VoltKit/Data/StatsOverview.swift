@@ -9,6 +9,8 @@ public struct StatsOverview: Equatable, Sendable {
     public let ringPercent: Double?
     public let ringCaption: String
     public let ringLive: Bool
+    /// Whether the ring has any battery reading, live or last seen (false: the "No reading" caption).
+    public let ringHasReading: Bool
     public let headline: String
     public let headlineLive: Bool
     /// The detail lines, in order; the pack line's `chip` is the health estimate's tag after it.
@@ -18,6 +20,28 @@ public struct StatsOverview: Equatable, Sendable {
         public let text: String
         public let chip: Bool
         public init(_ text: String, chip: Bool = false) { self.text = text; self.chip = chip }
+    }
+
+    /// The ring as VoiceOver reads it (Ui.BatteryRing.describe; Data's ring never shows charging: StatsScreen passes false).
+    /// With no reading at all the ring says the no-reading words ("Battery not reported, No reading"), not the
+    /// last-seen template: there is no last-seen reading to speak of (#975 F08; Android's setLive(false) says "last
+    /// seen reading" here too, a difference row).
+    public var ringSpoken: String {
+        StatsOverview.ringDescription(percent: ringPercent, caption: ringCaption, charging: false, live: ringLive || !ringHasReading)
+    }
+
+    /// Ui.BatteryRing.describe: one whole template per state (ui_battery_description*), filled with the level ("82
+    /// percent", or "not reported" without a level from 0 to 100) and, when there is one, the caption.
+    public static func ringDescription(percent: Double?, caption: String, charging: Bool, live: Bool) -> String {
+        let level: String
+        if let p = percent, p.isFinite, p >= 0, p <= 100 {
+            let whole = Int((p + 0.5).rounded(.down)) // Java's Math.round
+            level = TextCatalog.plural("ui_battery_percent", whole, whole)
+        } else {
+            level = TextCatalog.string("ui_battery_not_reported")
+        }
+        let key = "ui_battery_description" + (charging ? "_charging" : "") + (live ? "" : "_last_seen")
+        return caption.isEmpty ? TextCatalog.string(key, level) : TextCatalog.string(key + "_caption", level, caption)
     }
 
     /// The details as VoiceOver reads them: the tag said as a word ("Health 97 % estimated").
@@ -42,6 +66,7 @@ public struct StatsOverview: Equatable, Sendable {
         if soc == nil || soc?.value == nil { ringCaption = TextCatalog.string("stats_battery_no_reading") }
         else { ringCaption = soc!.live ? "" : TextCatalog.string("stats_battery_last_seen") }
         ringLive = soc?.live ?? false
+        ringHasReading = soc?.value != nil
         headline = StatsOverview.rangeHeadline(range, units: units)
         headlineLive = range.map { $0.live && $0.value != nil } ?? false
         var electrical: [String] = []

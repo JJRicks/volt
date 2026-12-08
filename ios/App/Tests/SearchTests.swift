@@ -256,21 +256,31 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(settings.string(forKey: StatsKeys.query), savedQuery, "the owner's own search is kept")
     }
 
-    /// Round 1 F09: what the iPhone doesn't draw is never listed, whatever the query (the PIN and proximity unlock, their
-    /// link, Scooter name), and the lock lands on Security's lock bar. Every result for a row lands on a row its page
-    /// draws (testEveryLandingRowIsDrawnAndTheMissingOnesAreNot) or stands for a whole page (wholePage).
+    /// Round 1 F09: what the iPhone doesn't draw is never listed, whatever the query; the lock lands on Security's lock
+    /// bar. Census (Dec 5): the handlebar PIN, proximity unlock and the Security link are listed now, as Android's search
+    /// lists them (Security draws the PIN and proximity rows): the PIN and proximity unlock land on their own rows on
+    /// Security, and the Security link opens Security. Scooter name is listed once My scooters can rename (F3: Edit scooter)
+    /// and opens My scooters.
+    /// Every result for a row lands on a row its page draws (testEveryLandingRowIsDrawnAndTheMissingOnesAreNot) or stands
+    /// for a whole page.
     func testRowsTheIPhoneDoesntDrawAreNeverListed() {
         simulate()
         let all = index
-        for key in ["pin", "proximity_key", HubSearchTables.rowSecurityLink, HubSearchTables.rowScooterName] {
-            XCTAssertFalse(all.contains { $0.key == key }, key)
-        }
         for query in ["pin", "unlock", "rename", "proximity"] {
             let shown = HubSearch.search(all, query).compactMap(\.key)
             XCTAssertTrue(Set(shown).isDisjoint(with: SearchDestination.notOnPhone), query + ": \(shown)")
         }
-        let lock = all.first { $0.key == "lock" }
-        XCTAssertEqual(lock.flatMap { SearchDestination.place($0) }, SearchDestination.Place(route: Route(HubPages.security), anchor: "lock"))
+        func place(_ key: String) -> SearchDestination.Place? { all.first { $0.key == key }.flatMap { SearchDestination.place($0) } }
+        XCTAssertEqual(place("lock"), SearchDestination.Place(route: Route(HubPages.security), anchor: "lock"))
+        for key in ["pin", "proximity_key"] {
+            XCTAssertEqual(place(key), SearchDestination.Place(route: Route(HubPages.security), anchor: key), key)
+        }
+        XCTAssertEqual(place(HubSearchTables.rowSecurityLink), SearchDestination.Place(route: Route(HubPages.security), anchor: nil))
+        XCTAssertEqual(place(HubSearchTables.rowScooterName), SearchDestination.Place(route: Route(HubPages.settingsScooters), anchor: nil),
+                       "Scooter name opens My scooters, where each card's pencil renames")
+        XCTAssertTrue(HubSearch.search(all, "pin").contains { $0.key == "pin" }, "PIN finds the handlebar PIN")
+        XCTAssertTrue(HubSearch.search(all, "proximity").contains { $0.key == "proximity_key" })
+        XCTAssertTrue(HubSearch.search(all, "rename").contains { $0.key == HubSearchTables.rowScooterName }, "rename lists Scooter name")
         XCTAssertEqual(Set(all.map(\.id)).count, all.count, "every result has its own id (round 1 F03)")
     }
 }

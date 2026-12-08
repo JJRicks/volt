@@ -154,9 +154,8 @@ extension AppModel {
 
     /// The saved active scooter's model as its profile records it (BleController.descriptor offline), or nil with none.
     var activeScooterDescriptor: DeviceDescriptor? {
-        guard let saved = activeScooter else { return nil }
-        let pid = saved.advertisedPid
-        return DeviceDescriptor.of(serial: saved.serial, advertisedPid: pid, advertisedWallMs: pid.isEmpty ? 0 : 1)
+        // Profile.savedDescriptor(): with the owner's model answer, which names and pictures it.
+        activeScooter?.descriptor
     }
 
     /// The four Home shows: the stored ones (or the defaults) as HomeQuickActions.load reads them.
