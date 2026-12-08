@@ -530,7 +530,7 @@ struct VoltDashboard: View {
         }
     }
 
-    /// DashboardScreen.nameLine: 23 pt bold, at most two lines broken only at spaces, the end cut with "…", never smaller.
+    /// DashboardScreen.nameLine: 23 pt bold, at most two lines broken where the system allows (never inside a word), the end cut with "…", never smaller.
     private var name: some View {
         HomeNameText(title: state.title, room: nameRoom)
     }

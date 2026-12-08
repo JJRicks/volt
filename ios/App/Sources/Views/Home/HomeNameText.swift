@@ -1,6 +1,7 @@
 // Home's scooter name in its header (DashboardScreen.nameLine: 23 pt bold, at most two lines, the end cut with "…", never
 // made smaller on Widgets Home). The lines are HomeNameLines' for the measured room, each drawn as its own line, so the
-// name breaks only at spaces and a word too long for its line ends in "…" instead of breaking (the owner's ladder rule).
+// name breaks only where the system's line breaking allows (spaces, after hyphens, between CJK characters) and a word
+// too long for its line ends in "…" instead of breaking (the owner's ladder rule).
 // Clean Home's header passes CleanHeaderFit's lines and size.
 
 import SwiftUI
@@ -28,7 +29,7 @@ struct HomeNameText: View {
         }
         .foregroundStyle(VoltPalette.text)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(title)
+        .accessibilityLabel(HomeNameLines.shown(title))
         .accessibilityAddTraits(.isHeader)
     }
 
@@ -36,7 +37,7 @@ struct HomeNameText: View {
     /// CleanHeaderFit measures.
     static func lines(_ title: String, room: CGFloat, maxLines: Int = HomeNameLines.maxLines, scale: Float = 1,
                       font: UIFont) -> [String] {
-        guard room > 0 else { return [title] }
+        guard room > 0 else { return [HomeNameLines.shown(title)] }
         let fullRoom: Float = Float(room) / (scale > 0 ? scale : 1)
         return HomeNameLines.lines(title, room: fullRoom, maxLines: maxLines) { text in
             Float(ceil((text as NSString).size(withAttributes: [.font: font]).width))

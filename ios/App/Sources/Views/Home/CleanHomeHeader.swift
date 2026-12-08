@@ -4,7 +4,7 @@
 //
 // The name takes the first that fits beside the buttons: one line at full size, one line smaller (down to 16 of 23),
 // two lines of whole words at full size, two lines smaller; only then is its second line cut (CleanHeaderFit.name). Its
-// lines are HomeNameText's: broken only at spaces, a word too long for its line cut with "…", never broken.
+// lines are HomeNameText's: broken where the system's line breaking allows, a word too long for its line cut with "…", never broken.
 // Each button is a 40 pt disc (raised on light, the surface on dark) with an 18 pt line icon in a 48 pt target.
 //
 // Search: Android's phone header has Search before Settings, the name's room less two buttons
@@ -75,7 +75,8 @@ struct CleanHomeHeader: View {
     /// The name's fit for the row's room (CleanHeaderFit.name), widths at its full size.
     static func fit(_ name: String, rowWidth: CGFloat, font: UIFont, buttons: Int = CleanHomeHeader.buttons) -> CleanHeaderFit.Name {
         let room: Float = CleanHeaderFit.nameRoomDp(Float(rowWidth), buttons: buttons)
-        return CleanHeaderFit.name(name, room) { text in
+        // HomeNameLines.shown: a very long saved name is measured only as far as two lines could show.
+        return CleanHeaderFit.name(HomeNameLines.shown(name), room) { text in
             Float(ceil((text as NSString).size(withAttributes: [.font: font]).width))
         }
     }
@@ -84,7 +85,7 @@ struct CleanHomeHeader: View {
         let full = VoltType.homeName
         let fit: CleanHeaderFit.Name = rowWidth > 0 ? CleanHomeHeader.fit(state.title, rowWidth: rowWidth, font: full.uiFont(typeSize), buttons: buttonCount)
             : CleanHeaderFit.name(nil, 0) { _ in 0 }   // unmeasured: one line at full size
-        // Its lines break only at spaces, and a word too long even at the smallest size ends in "…" (HomeNameLines).
+        // Its lines break where the system allows (never inside a word), and a word too long even at the smallest size ends in "…" (HomeNameLines).
         let room = CGFloat(CleanHeaderFit.nameRoomDp(Float(rowWidth), buttons: buttonCount))
         let text = HomeNameText(title: state.title, room: rowWidth > 0 ? room : 0, maxLines: fit.lines, scale: fit.scale)
         return Group {

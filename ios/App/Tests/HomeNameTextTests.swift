@@ -1,5 +1,5 @@
 // Home's scooter name in its header (G01, final checkpoint): Saira's real widths, at the default and the largest
-// non-accessibility text size. The name breaks only at spaces and a word too long for its line ends in "…" (HomeNameLines).
+// non-accessibility text size. The name breaks only where the system's line breaking allows, and a word too long for its line ends in "…" (HomeNameLines).
 import XCTest
 import SwiftUI
 import UIKit
@@ -41,6 +41,35 @@ final class HomeNameTextTests: XCTestCase {
         XCTAssertLessThanOrEqual(lines.count, fit.lines)
         for line in lines { XCTAssertLessThanOrEqual(width(line, font) * CGFloat(fit.scale), room + 0.5, line) }
         if !fit.clipped { XCTAssertEqual(lines.joined(separator: " "), name) }
+    }
+
+    /// Review F01/F02 on #978: the system's break opportunities. A hyphenated name wraps after a hyphen, a CJK name
+    /// between characters, where only spaces counted before (one word, cut on line one, line two unused).
+    func testHyphenAndCJKWrapAsTheSystemBreaks() {
+        let font = VoltType.homeName.uiFont(.xxxLarge)
+        let hyphens = "Wanderlust-Commuter-Express"
+        let room = width("Wanderlust-Commuter-", font) - 1
+        XCTAssertLessThanOrEqual(width("Commuter-Express", font), room)
+        XCTAssertEqual(HomeNameText.lines(hyphens, room: room, font: font), ["Wanderlust-", "Commuter-Express"])
+        let cjk = "我的电动滑板车"
+        let cjkRoom = width("我的电动", font) + 1
+        XCTAssertGreaterThan(width("我的电动滑", font), cjkRoom)
+        XCTAssertEqual(HomeNameText.lines(cjk, room: cjkRoom, font: font), ["我的电动", "滑板车"])
+    }
+
+    /// Review F03 on #978: a 100,000-character saved name lays out from its first HomeNameLines.shownLimit characters,
+    /// on Widgets and Clean Home alike, and new names are typed up to Android's 60.
+    func testVeryLongSavedNameIsBounded() {
+        let font = VoltType.homeName.uiFont(.large)
+        let word = String(repeating: "W", count: 100_000)
+        let lines = HomeNameText.lines(word, room: 300, font: font)
+        XCTAssertEqual(lines.count, 1)
+        XCTAssertTrue(lines[0].hasSuffix("\u{2026}") && width(lines[0], font) <= 300, lines[0])
+        let fit = CleanHomeHeader.fit(word, rowWidth: 343, font: font)
+        XCTAssertTrue(fit.clipped)
+        XCTAssertEqual(HomeNameText.lines(word, room: 0, font: font), [HomeNameLines.shown(word)])
+        let pasted = WidgetOptions.lengthFiltered(old: "", new: String(repeating: "A", count: 100), limit: SetupNameField.limit)
+        XCTAssertEqual(pasted.count, 60)
     }
 
     /// Unmeasured (the first layout): the whole name on one line.

@@ -233,6 +233,11 @@ struct OwnerKeyForm: View {
                     .padding(.horizontal, 16).padding(.vertical, 14)
                     .frame(minHeight: 52)
                     .background(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous).strokeBorder(VoltPalette.outline, lineWidth: 1.5))
+                    // Android's nameInput: LengthFilter(60), in UTF-16 units, on what's typed or pasted.
+                    .onChange(of: entry.name) { old, new in
+                        let kept = WidgetOptions.lengthFiltered(old: old, new: new, limit: SetupNameField.limit)
+                        if kept != new { entry.name = kept }
+                    }
             }
             .padding(.top, 8)
 
