@@ -529,7 +529,8 @@ extension ModelRegistry {
     /// Model ID prefix. The XT5 Max (2529, a tester's diagnostics, December 4 2026): the speed cap, hill descent control,
     /// hill start assist and parking assist. Group S's other prefixes (2416, 2443) haven't been tried, so they keep the tries.
     static let triedIgnoredTries: [String: Set<String>] = ["2529": ["speed_limit", "hill_descent_control", "hill_start_assist", "parking_assist"]]
-    /// Java's IGNORED_NOTE: why Experimental controls doesn't offer an ignored try here.
+    /// Java's IGNORED_NOTE: why Experimental controls doesn't offer an ignored try here. Internal, like every oemNote: only
+    /// tests and the parity fingerprint read it, and no screen shows it, so it has no string key.
     static let ignoredNote = "Tried on this model: the scooter acknowledged it and kept its setting"
     /// Java's triedIgnored: whether this model's firmware is known to ignore an Experimental try of this control.
     static func triedIgnored(_ feature: String, _ d: DeviceDescriptor?) -> Bool {

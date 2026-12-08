@@ -784,7 +784,11 @@ public final class ModelRegistry {
         TRIED_IGNORED=Collections.unmodifiableMap(ignored);
         for(Set<String> keys:TRIED_IGNORED.values())for(String key:keys)if(!contains(EXPERIMENTAL,key))throw new IllegalStateException(key);
     }
-    /** The note an ignored try's rule carries (reports and test journals): why Experimental controls doesn't offer it here. */
+    /**
+     * The note an ignored try's rule carries: why Experimental controls doesn't offer it here. Internal, like every oemNote
+     * (l10n/baseline/ModelRegistry.txt): only tests and the iPhone parity fingerprint read it; no screen, report or test
+     * journal shows it, so it has no string key.
+     */
     static final String IGNORED_NOTE="Tried on this model: the scooter acknowledged it and kept its setting";
     /** Whether this model's firmware is known to ignore an Experimental try of this control (TRIED_IGNORED). */
     static boolean triedIgnored(String feature,DeviceDescriptor d){
