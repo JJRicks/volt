@@ -60,6 +60,7 @@ struct SetupQRView: View {
                     .clipShape(RoundedRectangle(cornerRadius: VoltMetrics.cardRadius, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: VoltMetrics.cardRadius, style: .continuous)
                         .strokeBorder(VoltPalette.accent, lineWidth: 2))
+                    .modifier(SetupFitsVisibleHeight())
                     .accessibilityLabel(SetupText.qrBody)
             case .ask:
                 SetupQRNote(symbol: "camera", text: SetupText.qrAsk)
@@ -114,6 +115,22 @@ struct SetupQRView: View {
     }
 }
 
+/// The camera's square no taller than the setup page's visible height, so it's seen whole once scrolled to (a sideways
+/// SE shows about 246 pt), centred in the column; the column's width otherwise (#948 r1 F03). Read inside the page,
+/// where SetupPage gives the height.
+struct SetupFitsVisibleHeight: ViewModifier {
+    @Environment(\.setupVisibleHeight) private var visibleHeight
+
+    /// nil until measured, or while too small to mean anything, so a measuring pass never shrinks the square to nothing.
+    private var cap: CGFloat? { visibleHeight > 120 ? visibleHeight : nil }
+
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: cap)
+            .frame(maxWidth: .infinity)
+    }
+}
+
 struct SetupQRNote: View {
     let symbol: String
     let text: String
@@ -141,6 +158,7 @@ struct SetupQRCamera: UIViewRepresentable {
         let view = PreviewView()
         view.preview.session = context.coordinator.session
         view.preview.videoGravity = .resizeAspectFill
+        context.coordinator.preview = view.preview
         context.coordinator.start()
         return view
     }
@@ -159,6 +177,10 @@ struct SetupQRCamera: UIViewRepresentable {
         private let found: (String) -> Void
         private var last: String?
         private let queue = DispatchQueue(label: "com.jjricks.volt.qr")
+        /// The preview's layer, turned with the interface (#948 r1 F04).
+        weak var preview: AVCaptureVideoPreviewLayer?
+        private var rotation: AVCaptureDevice.RotationCoordinator?
+        private var rotationWatch: NSKeyValueObservation?
 
         init(found: @escaping (String) -> Void) { self.found = found }
 
@@ -167,6 +189,7 @@ struct SetupQRCamera: UIViewRepresentable {
                 guard session.inputs.isEmpty, let device = AVCaptureDevice.default(for: .video),
                       let input = try? AVCaptureDeviceInput(device: device), session.canAddInput(input) else { return }
                 session.addInput(input)
+                DispatchQueue.main.async { self.follow(device) }
                 let output = AVCaptureMetadataOutput()
                 guard session.canAddOutput(output) else { return }
                 session.addOutput(output)
@@ -174,6 +197,25 @@ struct SetupQRCamera: UIViewRepresentable {
                 output.metadataObjectTypes = output.availableMetadataObjectTypes.contains(.qr) ? [.qr] : []
                 session.startRunning()
             }
+        }
+
+        /// The preview follows the interface as Volt turns (both sideways directions included, so a half turn doesn't
+        /// leave the picture upside down): iOS's rotation coordinator gives the preview's angle for the camera and the
+        /// layer's window, and says when it changes. The scanner reads codes at any angle, so only the picture turns.
+        private func follow(_ device: AVCaptureDevice) {
+            guard rotation == nil, let preview else { return }
+            let coordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: preview)
+            rotation = coordinator
+            turn(to: coordinator.videoRotationAngleForHorizonLevelPreview)
+            rotationWatch = coordinator.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.new]) { [weak self] _, change in
+                guard let angle = change.newValue else { return }
+                DispatchQueue.main.async { self?.turn(to: angle) }
+            }
+        }
+
+        private func turn(to angle: CGFloat) {
+            guard let connection = preview?.connection, connection.isVideoRotationAngleSupported(angle) else { return }
+            connection.videoRotationAngle = angle
         }
 
         func stop() { queue.async { [session] in session.stopRunning() } }
