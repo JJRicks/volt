@@ -171,4 +171,26 @@ final class MaintenanceTests: XCTestCase {
         XCTAssertTrue(MaintenanceBackdate.parse("").isNaN)
         XCTAssertEqual(ReminderForm.grouped(1000), "1,000")
     }
+
+    /// #967: a distance field is filled in the locale Save parses it in, so a comma region reads the prefill back as
+    /// itself (Android: "310.7" read back as 3107).
+    func testAPrefilledDistanceReadsBackInACommaRegion() {
+        for id in ["de_DE", "en_DE", "fr_FR", "en_US"] {
+            let locale = Locale(identifier: id)
+            let text = MaintenanceBackdate.editNumber(310.66, locale: locale)
+            XCTAssertEqual(MaintenanceBackdate.parse(text, locale: locale), 310.7, "\(id): \(text)")
+            XCTAssertEqual(MaintenanceBackdate.parse(MaintenanceBackdate.editNumber(500, locale: locale), locale: locale), 500, id)
+        }
+        let de = Locale(identifier: "de_DE")
+        XCTAssertEqual(MaintenanceBackdate.editNumber(310.66, locale: de), "310,7")
+        XCTAssertNotEqual(MaintenanceBackdate.parse("310.7", locale: de), 310.7, "the old Locale.US prefill didn't read back in German")
+    }
+
+    /// #981: "Applying <control>…" names the control as a sentence holds it (lower-cased in English; other languages keep
+    /// the label's own case: Feature.inSentence, VoltKit's ControlNameInSentenceTests).
+    func testApplyingNamesTheControlAsASentenceHoldsIt() {
+        XCTAssertEqual(ScooterConnection.applying("cruise_control"), "Applying cruise control…")
+        XCTAssertEqual(ScooterConnection.applying("cruise_control"),
+                       TextCatalog.string("ble_applying", ScooterCommands.feature("cruise_control")!.inSentence))
+    }
 }
