@@ -185,8 +185,13 @@ public final class RidingSession {
     /// The learned result's counts for Range at this pace's "?" (RangeLearning), kept under requestPrior's rule: call it
     /// with the answer just before handing its prior to requestPrior's callback, so the two land together or not at all.
     public func noteLearned(_ result: LearnedRangeEstimate.Result?, activeProfile: () -> String?) {
+        noteLearned(progress: RangeLearning.Progress.of(result), activeProfile: activeProfile)
+    }
+
+    /// The same with the counts already taken from the result (renders hand a made-up one), under the same rule.
+    public func noteLearned(progress: RangeLearning.Progress?, activeProfile: () -> String?) {
         if isClosed || priorIsSet || profileId != activeProfile() { return }
-        learningProgress = RangeLearning.Progress.of(result)
+        learningProgress = progress
     }
 
     /// The learned model's counts, or nil before its answer (or with a synthetic prior).

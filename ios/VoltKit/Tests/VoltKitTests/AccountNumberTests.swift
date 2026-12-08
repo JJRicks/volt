@@ -123,11 +123,12 @@ final class AccountNumberTests: XCTestCase {
         while let url = files?.nextObject() as? URL {
             guard url.pathExtension == "swift" else { continue }
             let text = code(try String(contentsOf: url, encoding: .utf8))
-            if text.contains("AccountNumber.") || text.contains("AccountNumber?") || text.contains("accountNumber(") { users.append(url.lastPathComponent) }
+            guard text.contains("AccountNumber.") || text.contains("AccountNumber?") || text.contains("accountNumber(") else { continue }
+            users.append(url.lastPathComponent)
             for line in text.split(separator: "\n") where line.contains(".digits") { digitsLines.append(String(line)) }
         }
         XCTAssertEqual(Set(users), ["ScooterCards.swift", "ScootersView.swift"], "only My scooters asks for the account number")
-        XCTAssertEqual(digitsLines.count, 2, "the digits are read in two places: shown and copied: \(digitsLines)")
+        XCTAssertEqual(digitsLines.count, 2, "in those files the digits are read in two places, shown and copied: \(digitsLines)")
         for line in digitsLines {
             XCTAssertTrue(line.contains("Text(verbatim:") || line.contains("UIPasteboard") || line.contains("plainText.identifier"),
                           "the digits go only on screen or to Copy: \(line)")

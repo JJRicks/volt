@@ -285,8 +285,15 @@ struct ScooterCard: View {
     /// The rider tapped Show on this card's account number; a card built again starts hidden, and leaving the active
     /// state (the app switcher, another app, the screen locking) hides it first, so the switcher's snapshot keeps no
     /// picture of it (MoreScreen.accountPause). No screenshot blocking (owner's rule).
-    @State private var accountShown = false
+    @State private var accountShown = ScooterCard.startsShown
     @Environment(\.scenePhase) private var scenePhase
+    #if DEBUG
+    /// Renders only (-voltRender scooters-account-shown): the account number's digits showing.
+    nonisolated(unsafe) static var renderAccountShown = false
+    static var startsShown: Bool { renderAccountShown }
+    #else
+    static var startsShown: Bool { false }
+    #endif
     @ScaledMetric(relativeTo: .title3) private var pictureWidth: CGFloat = VoltMetrics.scooterPictureWidth
     @ScaledMetric(relativeTo: .title3) private var pictureHeight: CGFloat = VoltMetrics.scooterPictureHeight
     @Environment(\.dynamicTypeSize) private var typeSize

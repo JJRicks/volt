@@ -291,7 +291,16 @@ final class RidingModel: ObservableObject {
         // Range at this pace's starting point (MainActivity.openRidingSession): a synthetic battery model on the
         // simulation (never saved), the learned estimate from this scooter's rides otherwise; a late answer for another
         // scooter or a closed session is dropped (RidingSession.requestPrior).
-        if app.connection?.isSimulated == true && app.connection?.phase != .closed {
+        #if DEBUG
+        let renderLearning = RidingModel.renderLearning
+        #else
+        let renderLearning: RangeLearning.Progress? = nil
+        #endif
+        if let renderLearning {
+            // Renders only (-VoltRidingLearning): the simulation as a scooter Volt is still learning.
+            session.noteLearned(progress: renderLearning, activeProfile: { profile })
+            session.setPrior(nil)
+        } else if app.connection?.isSimulated == true && app.connection?.phase != .closed {
             session.setPrior(LiveRangeEstimator.Prior.synthetic(whPerKm: 18, fullWh: 1000, lowestSeen: nil))
         } else {
             let rides = app.rides
@@ -452,6 +461,10 @@ final class RidingModel: ObservableObject {
         var metrics: [Metric] = []
         if let s, ready {
             metrics = s.telemetry.metrics
+            #if DEBUG
+            // Renders only (-VoltRidingLearning nopower): a scooter that never reports power.
+            if RidingModel.renderNoPower { metrics = metrics.filter { $0.key != RidingValues.POWER_KEY } }
+            #endif
             let number = app.rides.connectionNumber(s)
             if generationStart?.0 != number {
                 // A new connection: Max and Avg stand, and the gap across it is never moving time (Telemetry's
@@ -964,6 +977,14 @@ final class RidingModel: ObservableObject {
     }
 
     #if DEBUG
+    /// Renders only (-VoltRidingLearning): the learned counts riding mode opens with, and power readings left out.
+    nonisolated(unsafe) static var renderLearning: RangeLearning.Progress?
+    nonisolated(unsafe) static var renderNoPower = false
+    /// Renders only (-VoltRidingSheet learning): the still-learning sheet opened as a tap would.
+    func showLearningForRender() {
+        guard let shown = snapshot.readings[RidingLayout.RANGE_AT_PACE], shown.learning != .NONE else { return }
+        learningTap(shown.learning, title: shown.rungs.first)
+    }
     /// Renders only: night vision held part way through its fade (-VoltRidingNightAmount).
     nonisolated(unsafe) static var nightAmountOverride: Float?
     #endif
