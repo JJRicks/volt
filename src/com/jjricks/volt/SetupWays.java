@@ -60,7 +60,6 @@ final class SetupWays {
         Way(String route, Detail detail) { this.route = route; this.detail = detail; }
         /** False only for a route this phone can't take (Shizuku below Android 11): its card is dimmed and says why. */
         boolean available() { return detail != Detail.NEEDS_ANDROID_11; }
-        @Override public String toString() { return route + (detail == Detail.USUAL ? "" : "(" + detail + ")"); }
         @Override public boolean equals(Object o) { return o instanceof Way && ((Way) o).route.equals(route) && ((Way) o).detail == detail; }
         @Override public int hashCode() { return route.hashCode() * 31 + detail.hashCode(); }
     }
@@ -83,7 +82,6 @@ final class SetupWays {
             for (Way w : other) all.add(w.route);
             return all;
         }
-        @Override public String toString() { return "best " + best + " other " + other + (removeFromNaveeFirst ? " note" : ""); }
     }
 
     private SetupWays() { }
@@ -147,40 +145,25 @@ final class SetupWays {
     private static final List<String> SHOWN = Arrays.asList(SHOWN_NONE, SHOWN_NEW_KEY_REFUSED, SHOWN_ACCOUNT_REFUSED, SHOWN_OWNER_REJECTED);
     private static final List<String> KEEPS = Arrays.asList("yes", "no", "not_sure", "not_asked");
 
-    /**
-     * A profile's setup record (OnboardingScreen.recordSetup): the route setup was on, the "keeps NAVEE" answer and the
-     * refusal line shown, as fixed words only. Anything else is written as unknown, so no free text, key or number can
-     * reach it.
-     */
-    static String record(String route, String keepsNavee, String shown) {
-        return "way=" + (ORDER.contains(route) ? route : "unknown") + ";navee=" + (KEEPS.contains(keepsNavee) ? keepsNavee : "not_asked")
-                + ";shown=" + (SHOWN.contains(shown) ? shown : SHOWN_NONE);
-    }
+    /** A route word as setup's record keeps it: one of ORDER, else unknown. */
+    static String way(String route) { return ORDER.contains(route) ? route : "unknown"; }
 
-    /** A record's refusal line, or none (no record, or one Volt can't read). */
-    static String shown(String record) { return field(record, "shown", SHOWN, SHOWN_NONE); }
+    /** A refusal word as the record keeps it: one of the SHOWN words, else none (no record, or one Volt can't read). */
+    static String shown(String word) { return SHOWN.contains(word) ? word : SHOWN_NONE; }
 
     /**
-     * The connection report's view of a record (null: setup recorded nothing for this scooter): "way", "keeps_navee" and
-     * "refusal_shown", each one of its fixed words, else "unknown".
+     * The connection report's view of a profile's setup record (OnboardingScreen.recordSetup): "recorded" false when setup
+     * saved no way for it; else "way", "keeps_navee" and "refusal_shown", each one of its fixed words or "unknown". So no
+     * free text, key or number can reach the report, even from a damaged file.
      */
-    static java.util.Map<String, Object> report(String record) {
+    static java.util.Map<String, Object> report(String way, String keepsNavee, String shown) {
         java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
-        if (record == null) { m.put("recorded", false); return m; }
+        if (way == null) { m.put("recorded", false); return m; }
         m.put("recorded", true);
-        m.put("way", field(record, "way", ORDER, "unknown"));
-        m.put("keeps_navee", field(record, "navee", KEEPS, "unknown"));
-        m.put("refusal_shown", field(record, "shown", SHOWN, "unknown"));
+        m.put("way", way(way));
+        m.put("keeps_navee", KEEPS.contains(keepsNavee) ? keepsNavee : "unknown");
+        m.put("refusal_shown", SHOWN.contains(shown) ? shown : "unknown");
         return m;
-    }
-
-    private static String field(String record, String name, List<String> words, String otherwise) {
-        if (record == null) return otherwise;
-        for (String part : record.split(";", -1)) {
-            int eq = part.indexOf('=');
-            if (eq > 0 && part.substring(0, eq).equals(name)) { String v = part.substring(eq + 1); return words.contains(v) ? v : otherwise; }
-        }
-        return otherwise;
     }
 
     /** Which questions this rider sees: the NAVEE question only without a key; the checklist only when keeping the NAVEE app. */

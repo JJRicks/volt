@@ -94,12 +94,12 @@ final class ConnectionReport {
     /**
      * The same, with how the scooter was set up (approved Dec 7; 2.0.8): {@code keyRoute} its key's route as diagnostics
      * report it (KeyRoute.reported, null to leave the section out), the route group the owner reads (made, typed, account,
-     * file, captured or unknown), and setup's record for it ({@code setupRecord}, SetupWays.record: the way setup was on,
-     * the rider's "keep using the NAVEE app" answer, and the refusal line Connect showed). Fixed words only: never the key,
-     * the account number or a name.
+     * file, captured or unknown), and setup's record for it ({@code setup}, SetupWays.report: the way setup was on, the
+     * rider's "keep using the NAVEE app" answer, and the refusal line Connect showed). Fixed words only: never the key, the
+     * account number or a name.
      */
     static String json(String appVersion, int sdk, String phone, String modelId, String transport, int mtu,
-            List<ConnectionEventLog.Record> records, List<String> activity, String keyRoute, String setupRecord) {
+            List<ConnectionEventLog.Record> records, List<String> activity, String keyRoute, Map<String, Object> setup) {
         Map<String, Object> tree = new LinkedHashMap<>();
         tree.put("format", "volt-connection-report-v1");
         tree.put("app_version", appVersion);
@@ -111,12 +111,12 @@ final class ConnectionReport {
         scooter.put("transport", transport); scooter.put("mtu", (long) mtu);
         tree.put("scooter", scooter);
         if (keyRoute != null) {
-            Map<String, Object> setup = new LinkedHashMap<>();
+            Map<String, Object> section = new LinkedHashMap<>();
             String route = KeyRoute.known(keyRoute);
-            setup.put("key_route", route);
-            setup.put("route", routeGroup(route));
-            setup.putAll(SetupWays.report(setupRecord));
-            tree.put("setup", setup);
+            section.put("key_route", route);
+            section.put("route", routeGroup(route));
+            section.putAll(setup == null ? SetupWays.report(null, null, null) : setup);
+            tree.put("setup", section);
         }
         List<Object> events = new ArrayList<>();
         int from = Math.max(0, records.size() - MAX_EVENTS);

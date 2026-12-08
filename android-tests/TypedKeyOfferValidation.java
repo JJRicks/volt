@@ -96,7 +96,7 @@ public final class TypedKeyOfferValidation extends ValidationInstrumentation {
                     .setClass(getTargetContext(), MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             await(() -> activity.service() != null && root().hasWindowFocus() && setup() != null, "Setup not ready");
             bluetoothPrompt = addMonitor(new IntentFilter(BluetoothAdapter.ACTION_REQUEST_ENABLE), new Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null), true);
-            await(() -> step() == PATH && tag("onboarding-path-identity") != null, "Setup did not open on the route list");
+            await(() -> step() == PATH && tag("onboarding_path_identity") != null, "Setup did not open on the route list");
             writesRefused();
             String typo = lostReplyThenCorrect();
             String right = typoStaysTied(typo);
@@ -184,30 +184,30 @@ public final class TypedKeyOfferValidation extends ValidationInstrumentation {
     private void changeAnswersKeepsKey(String typo) throws Exception {
         String[] before = new String[1];
         main(() -> before[0] = keyState(typo));
-        click("setup-ways-change");
-        await(() -> step() == FIRST_QUESTION && tag("setup-have-no") != null, "Change did not open the first question");
-        click("setup-have-no");
-        await(() -> step() == KEEP && tag("setup-navee-volt-only") != null, "No did not open the NAVEE question");
-        click("setup-navee-volt-only");
-        await(() -> step() == PATH && tag("setup-remove-from-navee") != null, "Volt only did not open the ways with the warning");
+        click("setup_ways_change");
+        await(() -> step() == FIRST_QUESTION && tag("setup_have_no") != null, "Change did not open the first question");
+        click("setup_have_no");
+        await(() -> step() == KEEP && tag("setup_navee_volt_only") != null, "No did not open the NAVEE question");
+        click("setup_navee_volt_only");
+        await(() -> step() == PATH && tag("setup_remove_from_navee") != null, "Volt only did not open the ways with the warning");
         main(() -> {
             List<String> order = routeOrder();
-            require(!order.isEmpty() && "onboarding-path-new_key".equals(order.get(0)) && order.size() == 8, "Volt only: a new key first, all eight routes: " + order);
+            require(!order.isEmpty() && "onboarding_path_new_key".equals(order.get(0)) && order.size() == 8, "Volt only: a new key first, all eight routes: " + order);
             require("new_key".equals(onboarding().getString("path", "")), "Volt only: a new key starts chosen");
             require(before[0].equals(keyState(typo)), "Changing an answer changed a key: " + keyState(typo));
         });
         shot("changed-to-volt-only");
-        click("setup-ways-change");
+        click("setup_ways_change");
         await(() -> step() == FIRST_QUESTION, "Change did not open the first question again");
-        click("setup-have-no");
-        await(() -> step() == KEEP && tag("setup-navee-keep") != null, "No did not open the NAVEE question again");
-        click("setup-navee-keep");
-        await(() -> step() == KIT && tag("setup-show-ways") != null, "Keep did not open the checklist");
-        click("setup-show-ways");
-        await(() -> step() == PATH && tag("onboarding-path-identity") != null && tag("setup-remove-from-navee") == null, "Show my ways");
+        click("setup_have_no");
+        await(() -> step() == KEEP && tag("setup_navee_keep") != null, "No did not open the NAVEE question again");
+        click("setup_navee_keep");
+        await(() -> step() == KIT && tag("setup_show_ways") != null, "Keep did not open the checklist");
+        click("setup_show_ways");
+        await(() -> step() == PATH && tag("onboarding_path_identity") != null && tag("setup_remove_from_navee") == null, "Show my ways");
         main(() -> {
             List<String> order = routeOrder();
-            require(order.size() == 8 && order.indexOf("onboarding-path-new_key") > 0 && !"onboarding-path-new_key".equals(order.get(0)),
+            require(order.size() == 8 && order.indexOf("onboarding_path_new_key") > 0 && !"onboarding_path_new_key".equals(order.get(0)),
                     "Keep: the new key is not first: " + order);
             require(!"new_key".equals(onboarding().getString("path", "")), "Keep: a new key is still chosen");
             require(before[0].equals(keyState(typo)), "Changing the answer back changed a key: " + keyState(typo));
@@ -231,7 +231,7 @@ public final class TypedKeyOfferValidation extends ValidationInstrumentation {
 
     private static void collect(View v, List<String> out) {
         Object t = v.getTag();
-        if (t instanceof String && ((String) t).startsWith("onboarding-path-")) out.add((String) t);
+        if (t instanceof String && ((String) t).startsWith("onboarding_path_")) out.add((String) t);
         if (v instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) collect(((ViewGroup) v).getChildAt(i), out);
     }
 
@@ -349,7 +349,7 @@ public final class TypedKeyOfferValidation extends ValidationInstrumentation {
         } finally { main(() -> set(profiles(), "prefs", real)); }
         shot("save-refused");
         main(() -> setup().back());
-        await(() -> step() == PATH && tag("onboarding-path-identity") != null, "Back from the typed-key page");
+        await(() -> step() == PATH && tag("onboarding_path_identity") != null, "Back from the typed-key page");
     }
 
     /** The profiles store with every commit() failing (as a full disk does); apply() and reads as the real one. */
@@ -369,7 +369,7 @@ public final class TypedKeyOfferValidation extends ValidationInstrumentation {
     }
 
     private void typeKey(String key) {
-        click("onboarding-path-identity"); clickText("Continue");
+        click("onboarding_path_identity"); clickText("Continue");
         await(() -> step() == IDENTITY && shown("Save and continue"), "The typed-key page did not open");
         main(() -> {
             EditText identity = (EditText) field(setup(), "identityField");
@@ -395,7 +395,7 @@ public final class TypedKeyOfferValidation extends ValidationInstrumentation {
             int before = now.get();
             await(() -> step() != before, "Back did not move from step " + before);
         }
-        await(() -> step() == PATH && tag("onboarding-path-identity") != null, "Back did not reach the routes");
+        await(() -> step() == PATH && tag("onboarding_path_identity") != null, "Back did not reach the routes");
     }
 
     /** The real controller's failure path, as a finished owner check or timeout reaches it, then a setup refresh. */

@@ -38,7 +38,7 @@ public final class SetupWaysTest {
                     combos++;
                     boolean computer = (kit & 1) != 0, cable = (kit & 2) != 0;
                     SetupWays.Ranking r = SetupWays.rank(build, have, navee, computer, cable, a11);
-                    String at = build + " have=" + have + " navee=" + navee + " computer=" + computer + " cable=" + cable + " a11=" + a11 + ": " + r;
+                    String at = build + " have=" + have + " navee=" + navee + " computer=" + computer + " cable=" + cable + " a11=" + a11 + ": " + describe(r);
                     List<String> routes = r.routes();
                     require(new HashSet<>(routes).size() == routes.size(), "no route listed twice: " + at);
                     require(new HashSet<>(routes).equals(new HashSet<>(SetupWays.offered(build))), "every route the build offers is listed: " + at);
@@ -72,8 +72,8 @@ public final class SetupWaysTest {
         expect(SetupWays.rank(g, "no", "keep", false, false, true),
                 "best [shizuku] other [webadb(NEEDS_COMPUTER_CABLE), capture(NEEDS_COMPUTER_CABLE), new_key(ONLY_WITHOUT_NAVEE), restore, backup, identity, account]");
         // A computer without a cable (or a cable without a computer) is just this phone for these routes.
-        expect(SetupWays.rank(g, "no", "keep", true, false, true), SetupWays.rank(g, "no", "keep", false, false, true).toString());
-        expect(SetupWays.rank(g, "no", "keep", false, true, true), SetupWays.rank(g, "no", "keep", false, false, true).toString());
+        expect(SetupWays.rank(g, "no", "keep", true, false, true), describe(SetupWays.rank(g, "no", "keep", false, false, true))));
+        expect(SetupWays.rank(g, "no", "keep", false, true, true), describe(SetupWays.rank(g, "no", "keep", false, false, true)));
         // Done with the NAVEE app: a new key, with the warning; the copy routes keep the NAVEE app working.
         expect(SetupWays.rank(g, "no", "volt_only", false, false, true),
                 "best [new_key] other [webadb(KEEPS_NAVEE), shizuku(KEEPS_NAVEE), capture(KEEPS_NAVEE), restore, backup, identity, account] note");
@@ -109,7 +109,7 @@ public final class SetupWaysTest {
     /** "Not sure? Keep it for now" and no answer rank exactly as "Yes, keep it": the routes that copy the NAVEE app's key. */
     private static void notSureIsKeep() {
         for (SetupWays.Build build : SetupWays.Build.values()) for (int kit = 0; kit < 4; kit++) for (boolean a11 : new boolean[]{true, false}) {
-            String keep = SetupWays.rank(build, "no", "keep", (kit & 1) != 0, (kit & 2) != 0, a11).toString();
+            String keep = describe(SetupWays.rank(build, "no", "keep", (kit & 1) != 0, (kit & 2) != 0, a11));
             for (String navee : new String[]{"not_sure", null, "", "VOLT_ONLY", "no"})
                 expect(SetupWays.rank(build, "no", navee, (kit & 1) != 0, (kit & 2) != 0, a11), keep);
             for (String have : new String[]{null, "", "maybe"}) expect(SetupWays.rank(build, have, "keep", (kit & 1) != 0, (kit & 2) != 0, a11), keep);
@@ -124,7 +124,7 @@ public final class SetupWaysTest {
      */
     private static void changingAnswers() {
         SetupWays.Build g = SetupWays.Build.GITHUB;
-        String keepFirst = SetupWays.rank(g, "no", "keep", true, true, true).toString();
+        String keepFirst = describe(SetupWays.rank(g, "no", "keep", true, true, true));
         SetupWays.Ranking voltOnly = SetupWays.rank(g, "no", "volt_only", true, true, true);
         require(voltOnly.first().equals(SetupWays.NEW_KEY), "Volt only: a new key");
         expect(SetupWays.rank(g, "no", "keep", true, true, true), keepFirst);
@@ -143,19 +143,16 @@ public final class SetupWaysTest {
                 "the connection report's keeps-NAVEE words");
     }
 
-    /** The setup record holds fixed words only: anything else, a key or a number included, is written and read as unknown. */
+    /** The setup record holds fixed words only: anything else, a key or a number included, is kept and read as unknown or none. */
     private static void records() {
-        String r = SetupWays.record("new_key", "no", "new_key_refused");
-        require(r.equals("way=new_key;navee=no;shown=new_key_refused"), "a record: " + r);
-        require(SetupWays.shown(r).equals("new_key_refused") && SetupWays.shown(null).equals("none") && SetupWays.shown("garbage").equals("none"), "shown");
-        String hostile = SetupWays.record("880000BC614E", "12345678", "AA:BB:CC:DD:EE:FF");
-        require(hostile.equals("way=unknown;navee=not_asked;shown=none"), "free text never reaches a record: " + hostile);
-        Map<String, Object> m = SetupWays.report("way=880000BC614E;navee=12345678;shown=x;extra=12345678");
+        require(SetupWays.way("new_key").equals("new_key") && SetupWays.way("880000BC614E").equals("unknown") && SetupWays.way(null).equals("unknown"), "way");
+        require(SetupWays.shown("new_key_refused").equals("new_key_refused") && SetupWays.shown(null).equals("none") && SetupWays.shown("12345678").equals("none"), "shown");
+        Map<String, Object> m = SetupWays.report("880000BC614E", "12345678", "AA:BB:CC:DD:EE:FF");
         require(m.toString().equals("{recorded=true, way=unknown, keeps_navee=unknown, refusal_shown=unknown}"), "a damaged record reads as unknown: " + m);
-        require(SetupWays.report(null).toString().equals("{recorded=false}"), "no record");
-        require(SetupWays.report(SetupWays.record("account", "yes", "account_refused")).toString()
+        require(SetupWays.report(null, "yes", "none").toString().equals("{recorded=false}"), "no way recorded: nothing recorded");
+        require(SetupWays.report("account", "yes", "account_refused").toString()
                 .equals("{recorded=true, way=account, keeps_navee=yes, refusal_shown=account_refused}"), "an account number route's record");
-        for (String route : SetupWays.ORDER) require(SetupWays.report(SetupWays.record(route, "not_sure", "none")).get("way").equals(route), "every way: " + route);
+        for (String route : SetupWays.ORDER) require(SetupWays.report(SetupWays.way(route), "not_sure", "none").get("way").equals(route), "every way: " + route);
     }
 
     /**
@@ -167,10 +164,10 @@ public final class SetupWaysTest {
         List<String> lines = new ArrayList<>();
         String before = ConnectionReport.json("2.0.8", 36, "Synthetic Phone", "24012", "standard", 23, none, lines);
         require(!before.contains("\"setup\""), "no setup section unless a route is given");
-        require(before.equals(ConnectionReport.json("2.0.8", 36, "Synthetic Phone", "24012", "standard", 23, none, lines, null, "way=new_key;navee=no;shown=none")),
-                "no route, no section");
+        require(before.equals(ConnectionReport.json("2.0.8", 36, "Synthetic Phone", "24012", "standard", 23, none, lines, null,
+                SetupWays.report("new_key", "no", "none"))), "no route, no section");
         String made = ConnectionReport.json("2.0.8", 36, "Synthetic Phone", "24012", "standard", 23, none, lines, KeyRoute.MADE,
-                SetupWays.record("new_key", "no", "new_key_refused"));
+                SetupWays.report("new_key", "no", "new_key_refused"));
         for (String part : new String[]{"\"setup\"", "\"key_route\": \"made\"", "\"route\": \"made\"", "\"way\": \"new_key\"", "\"keeps_navee\": \"no\"",
                 "\"refusal_shown\": \"new_key_refused\"", "\"recorded\": true"})
             require(made.contains(part), "the Dec 7 case reads directly: " + part + " in " + made);
@@ -185,6 +182,16 @@ public final class SetupWaysTest {
         }
     }
 
-    private static void expect(SetupWays.Ranking r, String want) { require(r.toString().equals(want), "ranking " + r + "\n   wanted " + want); }
+    private static void expect(SetupWays.Ranking r, String want) { require(describe(r).equals(want), "ranking " + describe(r) + "\n   wanted " + want); }
+
+    /** A ranking in one line: best [route(detail), ...] other [...], then " note" with the remove-from-NAVEE card. */
+    private static String describe(SetupWays.Ranking r) {
+        return "best " + ways(r.best) + " other " + ways(r.other) + (r.removeFromNaveeFirst ? " note" : "");
+    }
+    private static String ways(List<SetupWays.Way> list) {
+        List<String> out = new ArrayList<>();
+        for (SetupWays.Way w : list) out.add(w.route + (w.detail == SetupWays.Detail.USUAL ? "" : "(" + w.detail + ")"));
+        return out.toString();
+    }
     private static void require(boolean ok, String message) { checks++; if (!ok) throw new AssertionError(message); }
 }

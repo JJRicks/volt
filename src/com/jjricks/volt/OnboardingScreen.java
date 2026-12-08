@@ -111,7 +111,7 @@ public final class OnboardingScreen implements AppScreen {
     /** The account number route (AccountNumber.key): the key the NAVEE app sends, made from its account's number. */
     private static final String ACCOUNT_ROUTE = SetupWays.ACCOUNT;
     /** The setup record the connection report reads (setupRecord), in no-backup storage like SetupKeyOffers' own file. */
-    static final String SETUP_RECORDS = "setup-answers";
+    static final String SETUP_WAY = "setup_way", SETUP_NAVEE = "setup_navee", SETUP_SHOWN = "setup_shown";
     private static final String CAPTURE = "capture", WEBADB = "webadb", BACKUP = "backup", RESTORE = "restore", TYPED = "identity", SHIZUKU = "shizuku";
     /** Setup's own owner key for a scooter with no owner yet (NewOwnerKey). */
     private static final String NEW_KEY = "new_key";
@@ -1009,9 +1009,9 @@ public final class OnboardingScreen implements AppScreen {
         paragraph(T.onboardingHaveBody(), false);
         LinearLayout group = answers();
         String have = prefs.getString(KEY_HAVE, null);
-        group.addView(answer("setup-have-yes", "lock", T.onboardingHaveYes(), T.onboardingHaveYesDetail(),
+        group.addView(answer("setup_have_yes", "lock", T.onboardingHaveYes(), T.onboardingHaveYesDetail(),
                 SetupWays.HAVE_YES.equals(have), () -> answerHave(SetupWays.HAVE_YES)));
-        group.addView(answer("setup-have-no", "plus", T.onboardingHaveNo(), T.onboardingHaveNoDetail(),
+        group.addView(answer("setup_have_no", "plus", T.onboardingHaveNo(), T.onboardingHaveNoDetail(),
                 SetupWays.HAVE_NO.equals(have), () -> answerHave(SetupWays.HAVE_NO)));
     }
 
@@ -1031,11 +1031,11 @@ public final class OnboardingScreen implements AppScreen {
         paragraph(T.onboardingNaveeBody(), false);
         LinearLayout group = answers();
         String navee = prefs.getString(KEY_NAVEE, null);
-        group.addView(answer("setup-navee-keep", "screen", T.onboardingNaveeKeep(), T.onboardingNaveeKeepDetail(),
+        group.addView(answer("setup_navee_keep", "screen", T.onboardingNaveeKeep(), T.onboardingNaveeKeepDetail(),
                 SetupWays.NAVEE_KEEP.equals(navee), () -> answerNavee(SetupWays.NAVEE_KEEP)));
-        group.addView(answer("setup-navee-volt-only", "plus", T.onboardingNaveeVoltOnly(), T.onboardingNaveeVoltOnlyDetail(),
+        group.addView(answer("setup_navee_volt_only", "plus", T.onboardingNaveeVoltOnly(), T.onboardingNaveeVoltOnlyDetail(),
                 SetupWays.NAVEE_VOLT_ONLY.equals(navee), () -> answerNavee(SetupWays.NAVEE_VOLT_ONLY)));
-        footerLink(T.onboardingNaveeNotSure(), () -> answerNavee(SetupWays.NAVEE_NOT_SURE)).setTag("setup-navee-not-sure");
+        footerLink(T.onboardingNaveeNotSure(), () -> answerNavee(SetupWays.NAVEE_NOT_SURE)).setTag("setup_navee_not_sure");
     }
 
     private void answerNavee(String navee) {
@@ -1056,7 +1056,7 @@ public final class OnboardingScreen implements AppScreen {
         group.addView(phone);
         group.addView(tick(KIT_COMPUTER, T.onboardingPrepareBrowserComputer(), null));
         group.addView(tick(KIT_CABLE, T.onboardingPrepareCable(), T.onboardingPrepareCableDetail()));
-        primary(T.onboardingKitShow(), this::showWays).setTag("setup-show-ways");
+        primary(T.onboardingKitShow(), this::showWays).setTag("setup_show_ways");
     }
 
     /** To the ways page with the best way for these answers chosen. Coming back to it (Back) keeps the way the rider picked. */
@@ -1095,7 +1095,7 @@ public final class OnboardingScreen implements AppScreen {
             said.addView(answered, new LinearLayout.LayoutParams(0, -2, 1));
         }
         TextView change = link(T.onboardingWaysChange(), () -> go(PATH));
-        change.setTag("setup-ways-change");
+        change.setTag("setup_ways_change");
         change.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13 * ui.textScale);
         said.addView(change, new LinearLayout.LayoutParams(-2, -2));
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-1, -2); sp.topMargin = ui.dp(4);
@@ -1106,7 +1106,7 @@ public final class OnboardingScreen implements AppScreen {
         for (int i = 0; i < ways.best.size(); i++) group.addView(wayCard(ways.best.get(i), i == 0, selected));
         if (!ways.other.isEmpty()) {
             TextView other = ui.sectionLabel(T.onboardingWaysOther());
-            other.setTag("setup-other-ways");
+            other.setTag("setup_other_ways");
             group.addView(other);
             for (SetupWays.Way way : ways.other) group.addView(wayCard(way, false, selected));
         }
@@ -1148,7 +1148,7 @@ public final class OnboardingScreen implements AppScreen {
         boolean disabled = !way.available();
         View card = option(icon, name, detail, recommended ? T.onboardingPathRecommended() : null, r.equals(selected) && !disabled, disabled,
                 disabled ? () -> host.toast(T.onboardingNeedsAndroid11()) : () -> chooseWay(r));
-        card.setTag("onboarding-path-" + r);
+        card.setTag("onboarding_path_" + r);
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-1, -2); cp.bottomMargin = ui.dp(10);
         card.setLayoutParams(cp);
         return card;
@@ -1214,7 +1214,7 @@ public final class OnboardingScreen implements AppScreen {
         card.setAccessibilityDelegate(new View.AccessibilityDelegate() {
             @Override public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
                 super.onInitializeAccessibilityNodeInfo(host, info);
-                info.setClassName("android.widget.Button");
+                info.setClassName(android.widget.Button.class.getName());
                 if (Build.VERSION.SDK_INT >= 30 && given) info.setStateDescription(T.onboardingTickChecked());
             }
         });
@@ -1230,7 +1230,7 @@ public final class OnboardingScreen implements AppScreen {
         LinearLayout note = row(); note.setGravity(Gravity.TOP);
         note.setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10));
         note.setBackground(ui.shape(Ui.withAlpha(ui.orange, ui.dark ? 31 : 26), 14, 0));
-        WarnIcon icon = new WarnIcon(ui.dark ? ui.orange : Color.parseColor("#8A5000"));
+        WarnIcon icon = new WarnIcon(ui.dark ? ui.orange : Color.rgb(0x8A, 0x50, 0x00));
         LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(ui.dp(18), ui.dp(18)); ip.topMargin = ui.dp(1);
         note.addView(icon, ip);
         TextView line = ui.text(text, 13, false);
@@ -1238,7 +1238,7 @@ public final class OnboardingScreen implements AppScreen {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1); lp.leftMargin = ui.dp(10);
         note.addView(line, lp);
         note.setFocusable(true); note.setContentDescription(text);
-        note.setTag("setup-remove-from-navee");
+        note.setTag("setup_remove_from_navee");
         LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(-1, -2); np.topMargin = ui.dp(12);
         note.setLayoutParams(np);
         return note;
@@ -1285,7 +1285,8 @@ public final class OnboardingScreen implements AppScreen {
             badge.addView(ui.icon("check", 14, ui.dark ? ui.bg : Color.WHITE),
                     new FrameLayout.LayoutParams(ui.dp(14), ui.dp(14), Gravity.CENTER));
         } else {
-            TextView number = ui.text(applies ? Integer.toString(n) : "–", 12.5f, true);
+            // The en dash stepRow shows for a step that doesn't apply.
+            TextView number = ui.text(applies ? Integer.toString(n) : String.valueOf((char) 0x2013), 12.5f, true);
             number.setTextColor(now ? ui.onAccent : ui.muted); number.setGravity(Gravity.CENTER);
             badge.addView(number, new FrameLayout.LayoutParams(-1, -1));
         }
@@ -1335,14 +1336,14 @@ public final class OnboardingScreen implements AppScreen {
         field.setMinHeight(ui.dp(58));
         field.setBackground(ui.shape(ui.dark ? ui.bg : ui.surface, 14, ui.outline));
         field.setContentDescription(T.moreScootersAccountNumber());
-        field.setTag("setup-account-number");
+        field.setTag("setup_account_number");
         LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(-1, -2); fp.topMargin = ui.dp(8);
         content.addView(field, fp);
         TextView status = ui.caption("");
         status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f * ui.textScale);
         status.setPadding(0, ui.dp(8), 0, 0);
         status.setTextColor(ui.danger);
-        status.setTag("setup-account-status");
+        status.setTag("setup_account_status");
         content.addView(status);
         nameField = nameInput("");
         TextView save = primary(T.onboardingSaveContinue(), this::saveAccountNumber);
@@ -1401,8 +1402,8 @@ public final class OnboardingScreen implements AppScreen {
 
     // ---------------------------------------------------------------- the connection report's setup record
 
-    /** The refusal line last recorded (profile ID and word), so a refresh that shows the same line writes nothing. */
-    private String refusalRecorded;
+    /** The refusal line last recorded (its profile and word), so a refresh that shows the same line writes nothing. */
+    private String refusalRecordedFor, refusalRecorded;
 
     /** Connect showed a refusal: which line (SetupWays.SHOWN_*) goes into this profile's setup record. */
     private void refusalShown(ScooterService service, String problem) {
@@ -1411,38 +1412,46 @@ public final class OnboardingScreen implements AppScreen {
         if (active == null) return;
         String word = refusedNewKey(service) ? SetupWays.SHOWN_NEW_KEY_REFUSED
                 : refusedSetupKey(service, ACCOUNT_ROUTE) ? SetupWays.SHOWN_ACCOUNT_REFUSED : SetupWays.SHOWN_OWNER_REJECTED;
-        if ((active.id + "\n" + word).equals(refusalRecorded)) return;
-        refusalRecorded = active.id + "\n" + word;
+        if (active.id.equals(refusalRecordedFor) && word.equals(refusalRecorded)) return;
+        refusalRecordedFor = active.id; refusalRecorded = word;
         recordSetup(active.id, word);
     }
 
     private void recordSetup(String profileId) { recordSetup(profileId, null); }
 
     /**
-     * This profile's setup record for the connection report (SetupWays.record): the route setup was on, the rider's "keep
-     * using the NAVEE app" answer, and the refusal line Connect last showed ({@code shown}, or the one already recorded).
-     * Never the key or the account number. In no-backup storage, as SetupKeyOffers' file; a failed write changes nothing.
+     * This profile's setup record for the connection report: the route setup was on, the rider's "keep using the NAVEE
+     * app" answer, and the refusal line Connect last showed ({@code shown}, or the one already recorded). Fixed words only
+     * (SetupWays' allow-lists), never the key or the account number, each in its own file in no-backup storage, as
+     * SetupKeyOffers' own file. A failed write changes nothing else.
      */
     private void recordSetup(String profileId, String shown) {
         if (profileId == null || profileId.isEmpty()) return;
         try {
-            NewOwnerKey.Records records = setupRecords(host.activity());
+            Context c = host.activity();
             String key = NewOwnerKey.key(profileId);
-            String keepShown = shown != null ? shown : SetupWays.shown(records.get(key));
-            records.write(key, SetupWays.record(path(), SetupWays.keepsNavee(prefs.getString(KEY_HAVE, null),
-                    prefs.getString(KEY_NAVEE, null)), keepShown));
+            NewOwnerKey.Records shownRecords = setupRecords(c, SETUP_SHOWN);
+            String keepShown = SetupWays.shown(shown != null ? shown : shownRecords.get(key));
+            setupRecords(c, SETUP_WAY).write(key, SetupWays.way(path()));
+            setupRecords(c, SETUP_NAVEE).write(key, SetupWays.keepsNavee(prefs.getString(KEY_HAVE, null), prefs.getString(KEY_NAVEE, null)));
+            shownRecords.write(key, keepShown);
         } catch (RuntimeException ignored) { }
     }
 
-    private static NewOwnerKey.Records setupRecords(Context context) {
-        return SetupKeyOffers.records(new File(context.getNoBackupFilesDir(), SETUP_RECORDS));
+    private static NewOwnerKey.Records setupRecords(Context context, String file) {
+        return SetupKeyOffers.records(new File(context.getNoBackupFilesDir(), file));
     }
 
-    /** A profile's setup record for the connection report, or null for none (set up elsewhere, or unreadable). */
-    static String setupRecord(Context context, String profileId) {
-        if (profileId == null || profileId.isEmpty()) return null;
-        try { return setupRecords(context).get(NewOwnerKey.key(profileId)); }
-        catch (RuntimeException unreadable) { return null; }
+    /** A profile's setup record for the connection report (SetupWays.report); "recorded" false when setup saved none for it. */
+    static java.util.Map<String, Object> setupReport(Context context, String profileId) {
+        String way = null, navee = null, shown = null;
+        if (profileId != null && !profileId.isEmpty()) try {
+            String key = NewOwnerKey.key(profileId);
+            way = setupRecords(context, SETUP_WAY).get(key);
+            navee = setupRecords(context, SETUP_NAVEE).get(key);
+            shown = setupRecords(context, SETUP_SHOWN).get(key);
+        } catch (RuntimeException unreadable) { way = null; }
+        return SetupWays.report(way, navee, shown);
     }
 
     private void prepare() {
@@ -1836,7 +1845,7 @@ public final class OnboardingScreen implements AppScreen {
             recordSetup(profile.id);
             scooterSwitched();
         } catch (IllegalArgumentException invalid) { host.toast(String.valueOf(SetupException.shown(invalid))); return; }
-        if (identityField != null) identityField.setText("");
+        identityField.setText("");
         hideKeyboard();
         afterProfile();
     }

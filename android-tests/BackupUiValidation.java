@@ -196,9 +196,21 @@ public final class BackupUiValidation extends ValidationInstrumentation {
             result.putInt("assertions",assertions);result.putStringArrayList("checks",checks);result.putInt("scooter_mutations",0);
             finish("PASS".equals(result.getString("result"))?0:1,result);}
     }
-    /** A fresh install recommends browser setup; a deliberately selected route survives rebuild. */
+    /**
+     * A fresh install asks first (2.0.8), then recommends browser setup to a rider keeping the NAVEE app with a computer and
+     * a cable; a deliberately selected route survives rebuild.
+     */
     private void verifySetupPath(MainActivity main){
         onMain(()->clickText(root(main),"Get started"));
+        SystemClock.sleep(450);waitForIdleSync();
+        onMain(()->clickText(root(main),"No, this is my first time"));
+        SystemClock.sleep(450);waitForIdleSync();
+        onMain(()->clickText(root(main),"Yes, keep it"));
+        SystemClock.sleep(450);waitForIdleSync();
+        onMain(()->clickText(root(main),"A computer with Chrome or Edge"));
+        onMain(()->clickText(root(main),"A USB data cable"));
+        onMain(()->clickText(root(main),"Show my ways"));
+        SystemClock.sleep(450);waitForIdleSync();
         onMain(()->{
             require("webadb".equals(invoke(field(main,"onboarding"),"path",new Class<?>[]{})),"Fresh setup does not default to Chrome/USB");
             require(text(root(main),"Recommended")!=null&&text(root(main),"Preview")==null,"Chrome/USB recommendation missing or still a preview");

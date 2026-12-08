@@ -106,10 +106,11 @@ final class AccountNumber {
         boolean tooLong = false;
         for (int i = start; i < end; i++) {
             int c = points[i];
-            if (c == ' ') continue;
-            if (c < '0' || c > '9') return new Typed(null, Refusal.NOT_A_NUMBER);
+            // U+0020 between digit groups; ASCII digits U+0030 to U+0039 only.
+            if (c == 0x20) continue;
+            if (c < 0x30 || c > 0x39) return new Typed(null, Refusal.NOT_A_NUMBER);
             if (tooLong) continue;
-            long next = value * 10 + (c - '0');
+            long next = value * 10 + (c - 0x30);
             if (next > MAX_NUMBER) { tooLong = true; continue; }
             value = next;
         }
