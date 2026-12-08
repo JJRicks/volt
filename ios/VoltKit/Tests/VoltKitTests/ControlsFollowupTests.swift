@@ -32,7 +32,7 @@ final class ControlsFollowupTests: XCTestCase {
                       "a listed advertised ID that conflicts with its serial")
         XCTAssertTrue(ModelRegistry.limitedBanner(.of(serial: "Q2547ZZ9US7777777", advertisedPid: nil)), "not identified yet")
         XCTAssertTrue(ModelRegistry.limitedBanner(.of(serial: "", advertisedPid: nil)), "no identity at all")
-        let ut5Disagrees = DeviceDescriptor.of(serial: "Q2538ZZ9US7777777", advertisedPid: "25381", advertisedWallMs: 1)
+        let ut5Disagrees = DeviceDescriptor.of(serial: "Q2538ZZ9US7777777", advertisedPid: "25471", advertisedWallMs: 1)
         XCTAssertTrue(ModelRegistry.resolve(ut5Disagrees).conflict && ModelRegistry.resolve(ut5Disagrees).layer == .ut5Max)
         XCTAssertFalse(ModelRegistry.limitedBanner(ut5Disagrees), "a UT5 MAX an advertisement disagrees with keeps its controls")
         for pid in ["24431", "25292", "39991"] {

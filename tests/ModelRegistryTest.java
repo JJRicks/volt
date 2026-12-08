@@ -517,7 +517,7 @@ public final class ModelRegistryTest {
         check(ModelRegistry.resolve(conflict).conflict&&ModelRegistry.limitedBanner(conflict),"An identity conflict shows the banner with Identify");
         check(ModelRegistry.limitedBanner(both("Q2401ZZ9US7777777","24431")),"A listed advertised ID that conflicts with its serial shows the banner too");
         check(ModelRegistry.limitedBanner(serial("Q2547ZZ9US7777777"))&&ModelRegistry.limitedBanner(serial("")),"A model not identified yet shows the banner");
-        DeviceDescriptor ut5Disagrees=both("Q2538ZZ9US7777777","25381");
+        DeviceDescriptor ut5Disagrees=both("Q2538ZZ9US7777777","25471");
         check(ModelRegistry.resolve(ut5Disagrees).conflict&&ModelRegistry.resolve(ut5Disagrees).layer==ModelRegistry.Layer.UT5_MAX&&!ModelRegistry.limitedBanner(ut5Disagrees),"A UT5 MAX an advertisement disagrees with keeps its controls: no banner");
         check(!ModelRegistry.limitedBanner(both("Q2547ZZ9US7777777","25471"))&&!ModelRegistry.limitedBanner(advertised("24431"))&&!ModelRegistry.limitedBanner(advertised("25292"))
             &&!ModelRegistry.limitedBanner(serial("Q2538ZZ9US7777777"))&&!ModelRegistry.limitedBanner(null),"An identified model (OEM-mapped, the UT5 MAX) has no banner");

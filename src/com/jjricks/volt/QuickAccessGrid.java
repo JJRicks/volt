@@ -132,6 +132,8 @@ final class QuickAccessGrid extends ViewGroup {
             // A labelled sentinel the resolver won't change from (the charge limit's "Default (80%)"): shown by its label,
             // but muted and said as the Controls row says it ("Unknown value · can't change safely"); its tap says so too.
             boolean refused = !unmapped && value != null && QuickAccessActions.sentinelRefused(decision, value);
+            // The Controls row's words for it (MainActivity.controlNote, rowStateNote), lower-cased in English as there.
+            String refusedNote = !refused ? null : Fmt.legacy() ? decision.reasonText().toLowerCase(java.util.Locale.ROOT) : decision.reasonText();
             // A change the scooter hasn't confirmed: the old value stays for a second (a quicker answer shows nothing new),
             // then "Updating" and a spinner on the tile's cue or the round action's circle (PendingControl). A charge
             // control's schedule writes go one after another, so its second counts from the first busy look.
@@ -288,10 +290,7 @@ final class QuickAccessGrid extends ViewGroup {
                     + (unmapped ? (decision.reason == CapabilityResolver.Reason.REGION_RULE ? T.dashboardModelTileDescRegion() : T.dashboardModelTileDescModel())
                             : alertsMissing ? (alertsReason == null || alertsReason == CapabilityResolver.Reason.MODEL_EXCLUDED ? T.dashboardModelTileDescModel()
                                     : T.dashboardModelTileDescPart(CapabilityResolver.message(alertsReason)))
-                            : unreadable ? T.dashboardModelTileDescUnreadable()
-                            // The Controls row's words for it (MainActivity.controlNote, rowStateNote), lower-cased in English as there.
-                            : refused ? T.dashboardModelTileDescPart(Fmt.legacy() ? decision.reasonText().toLowerCase(java.util.Locale.ROOT) : decision.reasonText())
-                            : chargeControl && chargeBlocked != null ? T.dashboardModelTileDescPart(chargeBlocked)
+                            : unreadable ? T.dashboardModelTileDescUnreadable() : refused || chargeControl && chargeBlocked != null ? T.dashboardModelTileDescPart(refused ? refusedNote : chargeBlocked)
                             : feature != null && !featureLive && !lockUnknown ? T.dashboardModelTileDescLastSeen() : "")
                     + (toggle ? T.dashboardModelTileDescToggle() : T.dashboardModelTileDescOpen());
             // The RIDE action is spoken as the RIDE pill is ("Open riding mode"), not as a shortcut that opens a menu.
