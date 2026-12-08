@@ -1148,7 +1148,7 @@ public final class OnboardingScreen implements AppScreen {
         boolean disabled = !way.available();
         View card = option(icon, name, detail, recommended ? T.onboardingPathRecommended() : null, r.equals(selected) && !disabled, disabled,
                 disabled ? () -> host.toast(T.onboardingNeedsAndroid11()) : () -> chooseWay(r));
-        card.setTag("onboarding_path_" + r);
+        card.setTag(SetupWays.tag(r));
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-1, -2); cp.bottomMargin = ui.dp(10);
         card.setLayoutParams(cp);
         return card;

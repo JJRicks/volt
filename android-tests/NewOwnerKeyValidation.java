@@ -84,7 +84,7 @@ public final class NewOwnerKeyValidation extends ValidationInstrumentation {
     private static final String COPY_INSTEAD = "onboarding_new_copy_instead";
     private static final String COPY_FULL = "Already in the NAVEE app? Copy its key instead", COPY_SHORT = "In the NAVEE app? Copy its key";
     private static final String PARKED = "Scooter parked and powered on";
-    private static final String NEW_ROUTE = "onboarding_path_new_key";
+    private static final String NEW_ROUTE = "setup_way_new_key";
     private static final String UNOWNED = "Scooter isn't in the NAVEE app";
     private static final String REFUSED = "This scooter already has an owner, so it refused the new key. Remove it from the NAVEE app and try again, or set up another way.";
     private static final String OTHER_WAY = "Set up another way";
@@ -277,7 +277,7 @@ public final class NewOwnerKeyValidation extends ValidationInstrumentation {
         main(() -> setup().back());
         await(() -> step() == PATH && tag(NEW_ROUTE) != null, "Back from Before you start did not return to the routes");
         main(() -> {
-            require(checked(tag("onboarding_path_webadb")), "Back from Before you start: Chrome/USB is not selected");
+            require(checked(tag("setup_way_webadb")), "Back from Before you start: Chrome/USB is not selected");
             require(!checked(tag(NEW_ROUTE)), "Back from Before you start: the new route is still selected");
             require(profiles().all().isEmpty(), "The link made a key");
         });
@@ -364,7 +364,7 @@ public final class NewOwnerKeyValidation extends ValidationInstrumentation {
             made[0] = all.get(0).id;
         });
         backToRoutes();
-        click("onboarding_path_backup"); clickText("Continue");
+        click("setup_way_backup"); clickText("Continue");
         await(() -> step() == IMPORT && shown("Choose owner file"), "Import did not open after a never-offered made key");
         await(() -> profileById(made[0]) == null, "Import kept a made key no scooter was ever offered");
         // Setup drops the record with apply(), which reaches the disk after memory: wait for the file before the check below.
@@ -532,7 +532,7 @@ public final class NewOwnerKeyValidation extends ValidationInstrumentation {
         inject("Timed out", true, ConnectionEventLog.Reason.CONNECT_TIMEOUT);
         await(() -> shown("Timed out"), "Connect did not show the timeout");
         backToRoutes();
-        click("onboarding_path_backup"); clickText("Continue");
+        click("setup_way_backup"); clickText("Continue");
         await(() -> step() == IMPORT && shown("Choose owner file"), "Import did not offer the file picker after a made key");
         String[] imported = new String[1];
         main(() -> {
@@ -755,7 +755,7 @@ public final class NewOwnerKeyValidation extends ValidationInstrumentation {
     }
 
     private void saveTypedKey() {
-        click("onboarding_path_identity"); clickText("Continue");
+        click("setup_way_identity"); clickText("Continue");
         await(() -> step() == IDENTITY && shown("Save and continue"), "The typed-key page did not open");
         main(() -> {
             EditText identity = (EditText) field(setup(), "identityField");
@@ -851,7 +851,7 @@ public final class NewOwnerKeyValidation extends ValidationInstrumentation {
     }
     private static void routes(View view, List<String> out) {
         Object t = view.getTag();
-        if (t instanceof String && ((String) t).startsWith("onboarding_path_")) out.add((String) t);
+        if (t instanceof String && ((String) t).startsWith("setup_way_")) out.add((String) t);
         if (view instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) view).getChildCount(); i++) routes(((ViewGroup) view).getChildAt(i), out);
     }
     private static TextView text(View root, String text) {

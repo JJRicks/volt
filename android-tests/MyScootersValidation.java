@@ -555,8 +555,8 @@ public final class MyScootersValidation extends ValidationInstrumentation {
         click("setup_navee_keep");
         await(() -> tag("setup_show_ways") != null, "Keep did not open the checklist");
         click("setup_show_ways");
-        await(() -> tag("onboarding_path_shizuku") != null, "Show my ways did not list Shizuku");
-        click("onboarding_path_shizuku");
+        await(() -> tag("setup_way_shizuku") != null, "Show my ways did not list Shizuku");
+        click("setup_way_shizuku");
         // The Bluetooth prompt monitor also matches setup's explicit, action-less intent and would block it.
         removeMonitor(bluetoothPrompt);
         ActivityMonitor opened = addMonitor(com.jjricks.volt.ShizukuSetupActivity.class.getName(), null, false);

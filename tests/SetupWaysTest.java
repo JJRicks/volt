@@ -153,6 +153,8 @@ public final class SetupWaysTest {
         require(SetupWays.report("account", "yes", "account_refused").toString()
                 .equals("{recorded=true, way=account, keeps_navee=yes, refusal_shown=account_refused}"), "an account number route's record");
         for (String route : SetupWays.ORDER) require(SetupWays.report(SetupWays.way(route), "not_sure", "none").get("way").equals(route), "every way: " + route);
+        Set<String> tags = new HashSet<>();
+        for (String route : SetupWays.ORDER) require(tags.add(SetupWays.tag(route)) && SetupWays.tag(route).equals("setup_way_" + route), "a card tag per way: " + route);
     }
 
     /**

@@ -166,6 +166,20 @@ final class SetupWays {
         return m;
     }
 
+    /** The view tag of a route's card on the ways page (validations find the cards by it). */
+    static String tag(String route) {
+        switch (route) {
+            case WEBADB: return "setup_way_webadb";
+            case SHIZUKU: return "setup_way_shizuku";
+            case CAPTURE: return "setup_way_capture";
+            case NEW_KEY: return "setup_way_new_key";
+            case RESTORE: return "setup_way_restore";
+            case FILE: return "setup_way_backup";
+            case TYPED: return "setup_way_identity";
+            default: return "setup_way_account";
+        }
+    }
+
     /** Which questions this rider sees: the NAVEE question only without a key; the checklist only when keeping the NAVEE app. */
     static boolean asksNavee(String have) { return !HAVE_YES.equals(have); }
     static boolean asksKit(String have, String navee) { return asksNavee(have) && !NAVEE_VOLT_ONLY.equals(navee); }
