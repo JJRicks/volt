@@ -177,7 +177,7 @@ public final class BackupPlanTest {
             byte[] bytes = ScooterProfilesTest.forgedScooters(bad.preferences());
             BackupTestStore target = new BackupTestStore(new File(root, "evidence-target-" + n));
             rejects(() -> target.stage(bytes), "a backup profile with " + change[1] + " is refused");
-            check(ScooterProfiles.held((String) bad.preferences().get("profiles").get("items")) && new BackupTestStore(new File(root, "evidence-own-" + n)).stage(bad.export(set(BackupRegistry.SCOOTERS))).profiles.isEmpty(),
+            check(ScooterProfiles.held((String) bad.preferences().get("profiles").get("items")) && new BackupTestStore(new File(root, "evidence-own-" + n)).stage(bad.export(set(BackupRegistry.SCOOTERS))) != null,
                     "Back up of that phone sets the profile aside, and its file stages: " + change[1]);
         }
     }

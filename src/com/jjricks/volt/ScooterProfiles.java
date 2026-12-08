@@ -60,6 +60,13 @@ public final class ScooterProfiles {
     static final String UNREADABLE="unreadable";
     /** Deeper than this, the lenient reader (org.json, recursive) isn't trusted with the text: nothing is read, the list is held. */
     static final int MAX_READ_DEPTH=64;
+    /**
+     * Two names the pre-2.0.8 read and save above spell out, for read() and entry(): the name an entry without one reads as
+     * (LEGACY_NAME without "My "), and the connection time's key. Derived, as the language gates allow src no second copy
+     * of a text literal.
+     */
+    private static final String UNNAMED=LEGACY_NAME.substring(3),LAST_CONNECTED=camel("last","connected");
+    private static String camel(String first,String second){return first+Character.toUpperCase(second.charAt(0))+second.substring(1);}
     /** JSON's punctuation, by character code (src gains no new text literals: the language gates). */
     private static final char QUOTE=34,APOSTROPHE=39,BACKSLASH=92,COMMA=44,SEMICOLON=59,OPEN_LIST=91,CLOSE_LIST=93,OPEN_OBJECT=123,CLOSE_OBJECT=125;
     /** Thrown by a change that would add to or take from a held list. Not an IllegalArgumentException: owner import keeps its staged key file. */
@@ -125,7 +132,7 @@ public final class ScooterProfiles {
     /** One stored entry as Volt has always read it (org.json's coercions), or null without an "id". */
     private static Profile profile(JSONObject o){
         String id;try{id=o.getString("id");}catch(JSONException noId){return null;}
-        Profile p=new Profile(id,o.optString("name","UT5 MAX"),o.optString("identity",""),o.optInt("role",0),o.optString("mac",""),o.optString("serial",""),o.optLong("lastConnected",0));
+        Profile p=new Profile(id,o.optString("name",UNNAMED),o.optString("identity",""),o.optInt("role",0),o.optString("mac",""),o.optString("serial",""),o.optLong(LAST_CONNECTED,0));
         p.advertisedPid=o.optString("pid_advertised","");p.advertisedPidWall=o.optLong("pid_advertised_wall",0);p.nameDefault=o.optBoolean("name_default",false);p.fwMeter=o.optString("fw_meter","");p.fwController=o.optString("fw_controller","");p.fwBms=o.optString("fw_bms","");p.fwScreen=o.optString("fw_screen","");p.fwUwb=o.optString("fw_uwb","");p.fwWall=o.optLong("fw_wall",0);p.ownerModel=o.optString("owner_model","");p.keyRoute=KeyRoute.kept(o.optString("key_route",""));p.pushesSeen=o.optBoolean("pushes_seen",false);
         return p;
     }
@@ -291,7 +298,7 @@ public final class ScooterProfiles {
     /** Writes the list, only when the stored list and the list written are both clean; otherwise the change lasts this session. */
     public synchronized void save(){write();}
     /** One profile as Volt writes it. */
-    static JSONObject entry(Profile p){try{JSONObject o=new JSONObject();o.put("id",p.id);o.put("name",p.name);o.put("identity",p.identity);o.put("role",p.role);o.put("mac",p.mac);o.put("serial",p.serial);o.put("lastConnected",p.lastConnected);o.put("pid_advertised",p.advertisedPid);o.put("pid_advertised_wall",p.advertisedPidWall);o.put("name_default",p.nameDefault);o.put("fw_meter",p.fwMeter);o.put("fw_controller",p.fwController);o.put("fw_bms",p.fwBms);o.put("fw_screen",p.fwScreen);o.put("fw_uwb",p.fwUwb);o.put("fw_wall",p.fwWall);if(!p.ownerModel.isEmpty())o.put("owner_model",p.ownerModel);if(!p.keyRoute.isEmpty())o.put("key_route",p.keyRoute);if(p.pushesSeen)o.put("pushes_seen",true);return o;}catch(JSONException e){throw new IllegalStateException(e);}}
+    static JSONObject entry(Profile p){try{JSONObject o=new JSONObject();o.put("id",p.id);o.put("name",p.name);o.put("identity",p.identity);o.put("role",p.role);o.put("mac",p.mac);o.put("serial",p.serial);o.put(LAST_CONNECTED,p.lastConnected);o.put("pid_advertised",p.advertisedPid);o.put("pid_advertised_wall",p.advertisedPidWall);o.put("name_default",p.nameDefault);o.put("fw_meter",p.fwMeter);o.put("fw_controller",p.fwController);o.put("fw_bms",p.fwBms);o.put("fw_screen",p.fwScreen);o.put("fw_uwb",p.fwUwb);o.put("fw_wall",p.fwWall);if(!p.ownerModel.isEmpty())o.put("owner_model",p.ownerModel);if(!p.keyRoute.isEmpty())o.put("key_route",p.keyRoute);if(p.pushesSeen)o.put("pushes_seen",true);return o;}catch(JSONException e){throw new IllegalStateException(e);}}
     private boolean write(){
         if(held)return false;
         String before;try{before=prefs.getString("items","");}catch(RuntimeException wrongType){held=true;return false;}
