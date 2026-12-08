@@ -154,7 +154,8 @@ public final class RideStore {
         public final long startWallMs;
         /**
          * Until the first reading of another value (0 or another code); after a link gap, a reboot or a recovered
-         * recording, until Volt last saw it (at most MAX_SENSOR_AGE_MS past its last reading). With {@link #toEnd}, from
+         * recording, until Volt last saw it (at most MAX_SENSOR_AGE_MS past its last reading); when its readings go stale
+         * (older than MAX_SENSOR_AGE_MS) while the link stays, until its last fresh reading. With {@link #toEnd}, from
          * the first to the last reading of it.
          */
         public final long durationMs;
@@ -1332,6 +1333,9 @@ public final class RideStore {
                 long taken = m.get(WARNING_KEY).updatedMonoMs;
                 if (taken != warningReading) { warningReading = taken; warning(warning, Math.max(startWall, wall - (mono - taken))); }
             }
+            // No fresh reading (the home reports stopped while the link stays): Volt can't see the code any more, so its
+            // occurrence ends at its last fresh reading, not at a later value or the stop (#992 round 1, F02).
+            else warningLost(warningSeen);
             Double voltage = number(m, "voltage_v", mono), current = number(m, "current_a", mono);
             if (voltage != null && (voltage <= 0 || voltage > 200)) voltage = null;
             if (current != null && Math.abs(current) > 500) current = null;

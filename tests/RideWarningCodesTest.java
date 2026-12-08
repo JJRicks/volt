@@ -24,6 +24,7 @@ public final class RideWarningCodesTest {
         clearLongerThanASecondIsTwoOccurrences();
         startUsesTheReadingsOwnTime();
         repeatedOrStaleReadingsChangeNothing();
+        staleCodeEndsAtItsLastFreshReading();
         linkGapEndsAnOccurrence();
         recoveredRecordingEndsAnOccurrence();
         invalidValuesAreIgnored();
@@ -134,17 +135,58 @@ public final class RideWarningCodesTest {
         occurrence(s.warningCodes.get(0), 36, 9400, 2300, false, "the reading's own time");
     }
     private static void repeatedOrStaleReadingsChangeNothing() throws Exception {
-        // One reading of 36 (taken at +5 s) repeated by later samples, no newer reading: it stays open, and a reading
-        // older than MAX_SENSOR_AGE_MS when first recorded never starts one.
+        // One reading of 36 (taken at +5 s) repeated by later samples while still fresh (the last at exactly
+        // MAX_SENSOR_AGE_MS old): it stays open until the 0; and a reading older than MAX_SENSOR_AGE_MS when first
+        // recorded never starts one.
         RideStore store = new RideStore(directory("stale"));
         store.start("UT5", "Stale", WALL, 0);
         for (int i = 0; i < 5; i++) store.sample(WALL + i * 1000L, i * 1000L, sample(i * 1000L, 0, i * 1000L));
-        for (int i = 5; i < 12; i++) store.sample(WALL + i * 1000L, i * 1000L, sample(i * 1000L, 36, 5000));
-        store.sample(WALL + 12000, 12000, sample(12000, 0, 12000));
+        for (int i = 5; i < 9; i++) store.sample(WALL + i * 1000L, i * 1000L, sample(i * 1000L, 36, 5000));
+        store.sample(WALL + 9000, 9000, sample(9000, 0, 9000));
         store.sample(WALL + 20000, 20000, sample(20000, 44, 15000));
         RideStore.Summary s = store.stop(WALL + 21000, 21000);
         check(s.warningCodes.size() == 1, "stale: only the fresh code, got " + s.warningCodes.size());
-        occurrence(s.warningCodes.get(0), 36, 5000, 7000, false, "a repeated reading");
+        occurrence(s.warningCodes.get(0), 36, 5000, 4000, false, "a repeated reading");
+    }
+    private static void staleCodeEndsAtItsLastFreshReading() throws Exception {
+        // #992 round 1, F02: 36 read at +5, +6 and +7 s, then the home reports stop for 30 s while the other readings
+        // go on (each sample repeats the reading taken at +7 s). The row ends at +7 s, not at the 0 read at +40 s.
+        RideStore store = new RideStore(directory("stale-close"));
+        store.start("UT5", "Stale close", WALL, 0);
+        for (int i = 0; i < 5; i++) store.sample(WALL + i * 1000L, i * 1000L, sample(i * 1000L, 0, i * 1000L));
+        for (int i = 5; i < 8; i++) store.sample(WALL + i * 1000L, i * 1000L, sample(i * 1000L, 36, i * 1000L));
+        for (int i = 8; i < 40; i++) store.sample(WALL + i * 1000L, i * 1000L, sample(i * 1000L, 36, 7000));
+        for (int i = 40; i < 43; i++) store.sample(WALL + i * 1000L, i * 1000L, sample(i * 1000L, 0, i * 1000L));
+        RideStore.Summary s = store.stop(WALL + 43000, 43000);
+        check(s.warningCodes.size() == 1, "stale close: one row, got " + s.warningCodes.size());
+        occurrence(s.warningCodes.get(0), 36, 5000, 2000, false, "ends at its last fresh reading");
+        // Still stale when the recording stops: ended at its last fresh reading, not "to the end".
+        File endRides = directory("stale-end");
+        RideStore end = new RideStore(endRides);
+        String id = end.start("UT5", "Stale end", WALL, 0);
+        for (int i = 0; i < 3; i++) end.sample(WALL + i * 1000L, i * 1000L, sample(i * 1000L, 36, i * 1000L));
+        for (int i = 3; i < 20; i++) end.sample(WALL + i * 1000L, i * 1000L, sample(i * 1000L, 36, 2000));
+        RideStore.Summary e = end.stop(WALL + 20000, 20000);
+        check(e.warningCodes.size() == 1, "stale at the stop: one row, got " + e.warningCodes.size());
+        occurrence(e.warningCodes.get(0), 36, 0, 2000, false, "stale at the stop");
+        check(sameCodes(e.warningCodes, new RideStore(endRides).withWarningCodes(id).warningCodes), "stale at the stop: a replay agrees");
+        // The reading absent from later samples (no warning_code at all) ends it the same way.
+        RideStore.Summary gone = ride(join(repeat(0, 2), repeat(36, 3), repeat(-1, 10), repeat(0, 2)));
+        check(gone.warningCodes.size() == 1, "reading gone: one row, got " + gone.warningCodes.size());
+        occurrence(gone.warningCodes.get(0), 36, 2000, 2000, false, "reading gone");
+        // Fresh reports of the same code after the stale stretch start a new row: Volt didn't see the time between.
+        RideStore.Summary back = ride(join(repeat(0, 2), repeat(36, 2), repeat(-1, 6), repeat(36, 3), repeat(0, 2)));
+        check(back.warningCodes.size() == 2, "back after stale: two rows, got " + back.warningCodes.size());
+        occurrence(back.warningCodes.get(0), 36, 2000, 1000, false, "before the stale stretch");
+        occurrence(back.warningCodes.get(1), 36, 10000, 3000, false, "after the stale stretch");
+        // A live recording whose code has gone stale no longer shows it as showing now.
+        RideStore live = new RideStore(directory("stale-live"));
+        String liveId = live.start("UT5", "Stale live", WALL, 0);
+        for (int i = 0; i < 3; i++) live.sample(WALL + i * 1000L, i * 1000L, sample(i * 1000L, 36, i * 1000L));
+        for (int i = 3; i < 10; i++) live.sample(WALL + i * 1000L, i * 1000L, sample(i * 1000L, 36, 2000));
+        RideStore.Summary now = live.get(liveId);
+        check(now.active && now.warningCodes.size() == 1 && !now.warningCodes.get(0).toEnd && now.warningCodes.get(0).durationMs == 2000,
+                "recording: a stale code is ended, not showing now");
     }
     private static void linkGapEndsAnOccurrence() throws Exception {
         // 36 shows, the link drops (the Ultra X cut-out), it reconnects showing 36 again, then clears.

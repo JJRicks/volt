@@ -605,6 +605,12 @@
     <!-- Ride details, Scooter warning codes: in place of a row's duration ("3:42:18 PM · to the end") when the code was
          still showing when the recording stopped. Lowercase: it follows the time. -->
     <string name="rides_warning_code_to_end" volt:screen="Rides, ride details" volt:purpose="value">to the end</string>
+    <!-- Ride details, Scooter warning codes: under the list when the ride had more occurrences than it shows (it lists
+         the first 100). %1$d is how many more were left out, 1 or more, so use it in every form your language has. -->
+    <plurals name="rides_warning_codes_more" volt:screen="Rides, ride details" volt:purpose="caption">
+        <item quantity="one">%1$d more code not listed</item>
+        <item quantity="other">%1$d more codes not listed</item>
+    </plurals>
     <!-- Ride details, the quiet line under Scooter warning codes. Volt doesn't know what each code number means, and
          says so instead of guessing. -->
     <string name="rides_warning_codes_note" volt:screen="Rides, ride details" volt:purpose="caption">The number the scooter sent, when it showed and for how long. Volt doesn\'t know what each number means.</string>
