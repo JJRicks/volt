@@ -70,6 +70,8 @@ final class BackupRegistry {
         add(app, RangeLearning.SEEN_KEY, Boolean.class, PREFERENCES);
         // Auto-record's background switch (AutoStartPolicy.AUTO_RECORD_BACKGROUND_KEY) travels with it; absent is off.
         add(app, "auto_record_background", Boolean.class, PREFERENCES);
+        // Faster live readings (FastSpeedReads.KEY, Lab): the switch travels; absent is off.
+        add(app, "faster_live_readings", Boolean.class, PREFERENCES);
         exclude(app, AutoStartPolicy.LOCATION_ASKED_KEY, Boolean.class, PERMISSION);
         // Volt 1.13.2's recording note state, still held by an installation updated from it (read, never written here).
         exclude(app, AutoStartPolicy.BACKGROUND_NOTICE_KEY, String.class, PENDING);

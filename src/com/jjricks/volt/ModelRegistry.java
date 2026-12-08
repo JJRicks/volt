@@ -403,6 +403,21 @@ public final class ModelRegistry {
     static final String[] OVERSPEED={"2611","2753","2417","2634","2573","2612","2643","2754","2509","2545","2438"};
     static final String[] PROMPT_TONE={"2547","2585"};
     static final String[] DUAL_DRIVE={"2443","2585"};
+    /**
+     * Faster live readings (FastSpeedReads; Lab, off by default): where the ride read's (0x71) answer carries the live speed,
+     * per family, as {payload length after the status byte, speed byte offset}; the byte is speed x10 km/h, one unsigned byte.
+     * 2585 (UT5 Ultra X 25852): measured Dec 8 2026 rolling at walking pace (0 to 4.4 km/h), 14 bytes, byte 0 the speed and
+     * byte 1 something else (0x2A/0x2B, not a high byte). Verified to 25 km/h only as far as one byte can say it: what the
+     * scooter sends above 25.5 km/h is unknown, so FastSpeedReads uses it only below 20 km/h. A family not listed here has
+     * no known layout: Volt never asks it for faster readings and the Lab hides the switch.
+     */
+    static final String[] RIDE_READ_SPEED={"2585"};
+    static final int[] RIDE_READ_SPEED_2585={14,0};
+    /** The 0x71 speed layout for this scooter ({length, offset}), or null: unidentified, an identity conflict, or not known. */
+    static int[] rideReadSpeed(DeviceDescriptor d){
+        if(d==null||d.simulated||d.pidSource()==DeviceDescriptor.PidSource.NONE||resolve(d).conflict||!any(d,RIDE_READ_SPEED))return null;
+        return RIDE_READ_SPEED_2585.clone();
+    }
     /** Eco/Turbo: OEM 2.1.9 offers it for these prefixes plus groups D and O (not group Q). */
     static final String[] ACCELERATION={"2345","2714","2509"};
 

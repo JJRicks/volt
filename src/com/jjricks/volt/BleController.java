@@ -812,6 +812,67 @@ public final class BleController {
     private void notice(CharSequence text){notice(text,ConnectionText.english(text));}
     /** Shows a short state; the event log may keep a longer form (for example with an error code). */
     private void notice(CharSequence text,String logged){message=ConnectionText.notice(dropReason,text);event(logged);changed();}private void changed(){if(listener!=null)listener.changed();}
+    // ---- Faster live readings (Lab; FastSpeedReads) ----
+    /** This link's extra 0x71 reads; reset for each connection (fastGeneration). */
+    private final FastSpeedReads fastReads=new FastSpeedReads();private boolean fastLoop;private int fastGeneration=-1;private long fastLoggedReads,fastLoggedMisses,fastSummaryMs;
+    /** Development builds only (VersionName.dev): the raw 0x71 replies and pushes (FastSpeedCapture); null in a release build. */
+    private FastSpeedCapture fastCapture;private Boolean devBuild;private long fastCaptureWrittenMs,fastCaptureWrittenAdded;
+    private static final long FAST_TICK_MS=50,FAST_SUMMARY_MS=60_000,FAST_CAPTURE_WRITE_MS=15_000;
+    private boolean fastEnabled(){return context.getSharedPreferences("app_settings",Context.MODE_PRIVATE).getBoolean(FastSpeedReads.KEY,false);}
+    private boolean devBuild(){if(devBuild==null){String v="";try{v=context.getPackageManager().getPackageInfo(context.getPackageName(),0).versionName;}catch(Exception ignored){}devBuild=VersionName.dev(v);}return devBuild;}
+    /** A capture runs only in a development build with the switch on. */
+    private boolean capturing(){return devBuild()&&fastEnabled();}
+    /** Whether the Lab offers Faster live readings for this scooter: its 0x71 speed layout is known (ModelRegistry.rideReadSpeed). */
+    public boolean fasterReadingsOffered(){return ModelRegistry.rideReadSpeed(descriptor())!=null;}
+    /**
+     * A screen showing the live speed says so on each refresh (riding mode); the extra reads run while one has within
+     * FastSpeedReads.SHOWN_HOLD_MS, and stop on their own once none has.
+     */
+    public void liveSpeedShown(){if(simulating())return;fastReads.shown(now());if(!fastLoop&&fastEnabled()){fastLoop=true;handler.post(this::fastTick);}}
+    /** The newest 0x71 speed accepted for showing (km/h) and when (elapsed ms), or null / -1. Never a recording's input. */
+    public Double fastSpeedKmh(){return fastGeneration==generation&&state==State.READY?fastReads.sampleKmh():null;}
+    public long fastSpeedMs(){return fastGeneration==generation&&state==State.READY?fastReads.sampleMs():-1;}
+    /** A write in flight or waiting (every write is the admitted mutation), a PIN read, a test or a model check. */
+    private boolean fastWriteBusy(){return mutation!=null||pinReadPending||testing()||discovering;}
+    private void fastLink(){if(fastGeneration==generation)return;fastSummary(true);fastGeneration=generation;fastReads.reset(ModelRegistry.rideReadSpeed(descriptor()));fastLoggedReads=fastLoggedMisses=0;}
+    private void fastTick(){
+        long t=now();fastLink();fastReads.layout(ModelRegistry.rideReadSpeed(descriptor()));fastReads.expire(t);
+        boolean capture=capturing();
+        boolean ready=!simulating()&&state==State.READY&&authenticated&&gatt!=null&&workAllowed();
+        boolean wanted=fastReads.wanted(fastEnabled(),ready,visible,capture,t);
+        if(!wanted&&!fastReads.outstanding()){fastLoop=false;fastSummary(true);writeCapture(true);return;}
+        if(fastReads.due(wanted,fastWriteBusy(),capture,t)){fastReads.asked(t);send(Protocol.frame(FastSpeedReads.CMD,null));}
+        if(t-fastSummaryMs>=FAST_SUMMARY_MS)fastSummary(false);
+        writeCapture(false);
+        handler.postDelayed(this::fastTick,FAST_TICK_MS);
+    }
+    /** The connection activity's counts (numbers only): once a minute while reading, and when the reads end. */
+    private void fastSummary(boolean ending){
+        long reads=fastReads.reads(),misses=fastReads.misses();
+        if(reads==fastLoggedReads&&misses==fastLoggedMisses){fastSummaryMs=now();return;}
+        fastLoggedReads=reads;fastLoggedMisses=misses;fastSummaryMs=now();event(fastReads.summary());
+    }
+    /** A received frame, before telemetry: the push's speed for the cross-check, a 0x71 answer, and a development capture. */
+    private void fastFrame(Protocol.Frame f){
+        fastLink();
+        int cmd=f.cmd;
+        if((cmd==0x91||cmd==0x92)&&f.error()==0&&f.data.length>=(cmd==0x91?4:5))fastReads.pushed(cmd==0x91?(f.data[3]&255):((f.data[3]&255)|(f.data[4]&255)<<8)/10.0,now());
+        if((fastLoop||fastReads.outstanding())&&FastSpeedCapture.kept(cmd)&&capturing()){if(fastCapture==null)fastCapture=new FastSpeedCapture();fastCapture.add(now(),cmd,f.data);}
+        if(cmd==FastSpeedReads.CMD&&fastReads.outstanding()){
+            FastSpeedReads.Stop before=fastReads.stop();
+            fastReads.answered(f.error(),f.data.length>0?Arrays.copyOfRange(f.data,1,f.data.length):new byte[0],now());
+            if(before!=fastReads.stop())fastSummary(true);
+        }
+    }
+    /** A development capture to the app's external files folder (adb pull, read-only), every FAST_CAPTURE_WRITE_MS and at the end. */
+    private void writeCapture(boolean ending){
+        FastSpeedCapture c=fastCapture;if(c==null||c.added()==fastCaptureWrittenAdded||!devBuild())return;
+        if(!ending&&now()-fastCaptureWrittenMs<FAST_CAPTURE_WRITE_MS)return;
+        fastCaptureWrittenMs=now();fastCaptureWrittenAdded=c.added();String text=c.text();File dir=context.getExternalFilesDir(null);if(dir==null)return;
+        new Thread(()->{File out=new File(dir,FastSpeedCapture.FILE_NAME),tmp=new File(dir,FastSpeedCapture.FILE_NAME+".tmp");
+            try(java.io.FileOutputStream o=new java.io.FileOutputStream(tmp)){o.write(text.getBytes(StandardCharsets.UTF_8));o.flush();}catch(IOException e){return;}
+            if(!tmp.renameTo(out))tmp.delete();},"volt-fast-capture").start();
+    }
     private void event(String text){SimpleDateFormat f=new SimpleDateFormat("HH:mm:ss",Locale.ROOT);String line=f.format(new Date())+"  "+text;events.add(line);while(events.size()>180)events.remove(0);if(profile!=null)journal.line(profile.id,line);}
     private static long now(){return SystemClock.elapsedRealtime();}
     /**
@@ -888,7 +949,8 @@ public final class BleController {
         if(frame.length==7&&cmd==0x70){outstandingStatusReads++;if(test!=null&&!test.terminal())test.onReadRequested(cmd,now());}
         writing=true;if(mutation!=null&&Arrays.equals(frame,mutation.bytes)){mutation.sent=true;mutation.sentMs=now();long token=mutation.token;int s=generation;handler.postDelayed(()->mutationTimeout(s,token),6500);}
         if(cmd==0x7a){pinReadPending=true;pinReadToken=mutation!=null&&mutation.ack?mutation.token:0;int s=generation;long request=++pinReadSequence;handler.postDelayed(()->{if(s==generation&&request==pinReadSequence&&pinReadPending){pinReadPending=false;logCommand(CommandLog.Kind.READ,null,"pin",-1,CommandLog.Outcome.TIMEOUT,-1,null,null,4500);pinReadMissing();endHeld(PinReadHold.End.READ_TIMED_OUT);}},4500);}
-        if(!ScooterCommands.sensitiveCommand(cmd))event(String.format(Locale.ROOT,"Send 0x%02X (%d bytes)",cmd,frame.length));
+        // The extra reads' frames (several a second) are counted in one line instead (fastSummary), so the activity keeps its history.
+        if(!ScooterCommands.sensitiveCommand(cmd)&&!(cmd==FastSpeedReads.CMD&&fastLoop))event(String.format(Locale.ROOT,"Send 0x%02X (%d bytes)",cmd,frame.length));
         int result;if(Build.VERSION.SDK_INT>=33)result=gatt.writeCharacteristic(writer,frame,type);else{writer.setWriteType(type);writer.setValue(frame);result=gatt.writeCharacteristic(writer)?0:-1;}
         if(result!=0){writing=false;if(mutation!=null&&Arrays.equals(frame,mutation.bytes))mutation.sent=false;failed("Send failed",true,ConnectionEventLog.Reason.WRITE_FAILED,result);return;}
         if(mutation!=null&&Arrays.equals(frame,mutation.bytes)&&mutation.sentHook!=null){Runnable hook=mutation.sentHook;mutation.sentHook=null;hook.run();}
@@ -932,7 +994,7 @@ public final class BleController {
         if(!checksumNoted&&decoder.checksum()==Protocol.Checksum.AFTER_HEADER){checksumNoted=true;event("Scooter replies use the header-free checksum");}
         for(Protocol.Frame f:frames){
             lastFrameMs=now();frameSleptMs=cadence.slept();if(f.flag!=0){failed(M.bleFailedUnsupportedFirmware(),false,ConnectionEventLog.Reason.UNSUPPORTED_RESPONSE,-1);return;}
-            if(!ScooterCommands.sensitiveCommand(f.cmd))event(String.format(Locale.ROOT,"Receive 0x%02X · status %d · %d bytes",f.cmd,f.error(),f.data.length-1));
+            if(!ScooterCommands.sensitiveCommand(f.cmd)&&!(f.cmd==FastSpeedReads.CMD&&fastLoop))event(String.format(Locale.ROOT,"Receive 0x%02X · status %d · %d bytes",f.cmd,f.error(),f.data.length-1));
             if(f.cmd==0x30){
                 if(f.error()!=0){ownerRefused(f.error());return;}
                 if(f.data.length>1){authVariant=CompatibilityReport.authVariant(f.data.length,f.data[1]&255);try{send(Protocol.challengeResponse(f,1));challengePending=true;}catch(Exception e){failed(M.bleFailedOwnerCheck(),false,ConnectionEventLog.Reason.AUTHENTICATION_FAILED,-1);return;}}
@@ -948,6 +1010,7 @@ public final class BleController {
                 // connected() also covers the owner handshake. Neither telemetry nor public
                 // status/features/motion may expose this account's other scooter during it.
                 if(state!=State.READY){changed();continue;}
+                if(f.cmd!=0x7a&&f.cmd!=0x63)fastFrame(f);
                 if(f.cmd!=0x7a&&f.cmd!=0x63)feed(f.cmd,f.data,now());if(f.cmd==0x73){sessionFirmware=null;if(commandSession&&!commandFirmware)noteSession();}
                 if(statusRead(f)){confirmRecheck();confirmMutation(f);checkStatus(f);}
                 if(f.cmd==0x70&&test!=null&&!test.terminal()){boolean sane=statusRead(f);test.onStatus(sane?StatusFields.of(f,now()):StatusFields.NONE,now());stepTest();}

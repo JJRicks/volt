@@ -461,6 +461,50 @@ final class RidingValues {
         return new Speed(gone ? null : r.value, lastSpeedKmh, lastSpeedTenths, r.stale || gone);
     }
 
+    /** A faster 0x71 speed newer than this many ms is no longer shown over the push (FastSpeedReads). */
+    static final long FAST_SPEED_FRESH_MS = 1500;
+    /** The faster reads' pace (FastSpeedReads.PERIOD_MS) before any gap is measured, and their opcode. */
+    static final long FAST_NOMINAL_MS = 300;
+    static final int FAST_SPEED_CMD = 0x71;
+    /** Faster live readings (FastSpeedReads): the newest 0x71 speed and its time, for what riding mode shows only; -1 for none. */
+    private double fastKmh = Double.NaN;
+    private long fastMs = -1;
+    private double fastIntervalMs = FAST_NOMINAL_MS;
+
+    /**
+     * The newest faster speed (BleController.fastSpeedKmh/fastSpeedMs), or null to drop it. It never enters a track: speed(),
+     * the range estimate, efficiency, inference and the trace stay on the pushed speed; only shownSpeed() and
+     * shownSpeedReading() use it.
+     */
+    void fastSpeed(Double kmh, long updatedMs) {
+        if (kmh == null || !Double.isFinite(kmh) || updatedMs < 0) { fastKmh = Double.NaN; fastMs = -1; return; }
+        if (updatedMs <= fastMs) return;
+        if (fastMs >= 0 && updatedMs - fastMs <= 3 * FAST_NOMINAL_MS)
+            fastIntervalMs = clampInterval(fastIntervalMs * (1 - EMA_ALPHA) + (updatedMs - fastMs) * EMA_ALPHA);
+        fastKmh = kmh; fastMs = updatedMs;
+    }
+    /** True while a faster speed is recent: the push's reading then also glides at the faster pace. */
+    private boolean fastActive(long nowMs) { return fastMs >= 0 && nowMs >= fastMs && nowMs - fastMs <= FAST_SPEED_FRESH_MS; }
+    /** True when the faster speed is newer than the push and recent: it is the one shown. */
+    private boolean fastShown(long nowMs) {
+        Track t = tracks.get(SPEED_KEY);
+        return fastActive(nowMs) && (t == null || t.updatedMs < fastMs);
+    }
+
+    /** The speed riding mode shows: speed(), or a newer faster speed (in tenths, live) while Faster live readings runs. */
+    Speed shownSpeed(long nowMs) {
+        if (!fastShown(nowMs)) return speed(nowMs);
+        return new Speed(fastKmh, fastKmh, true, false);
+    }
+    /** The reading the speed gauge glides to (GaugeSmoother): reading(SPEED_KEY), or the newer faster one, at the faster pace. */
+    Reading shownSpeedReading(long nowMs) {
+        long interval = Math.round(fastIntervalMs);
+        if (fastShown(nowMs)) return new Reading(fastKmh, fastMs, interval, Math.max(0, nowMs - fastMs), FAST_SPEED_CMD);
+        Reading pushed = reading(SPEED_KEY, nowMs);
+        if (pushed == null || !fastActive(nowMs)) return pushed;
+        return new Reading(pushed.value, pushed.updatedMs, Math.min(pushed.intervalMs, interval), pushed.ageMs, pushed.sourceCmd);
+    }
+
     private Direction signDirection(double watts) { return !sign.signedNow() ? Direction.UNKNOWN : watts < 0 ? Direction.REGEN : Direction.DRAW; }
 
     /**

@@ -976,6 +976,10 @@ final class RidingScreen implements AppScreen {
             session.values.setLinkGeneration(ble.connectionGeneration(), ble.connectionStartMs());
             Double charging = ble.telemetry.number("charging_state");
             ble.telemetry.followSpeed(session.speed());
+            // Faster live readings (Lab, FastSpeedReads): the live speed is on screen, so the extra ride reads may run while
+            // it is; their speed is only ever shown (shownSpeed), never recorded or estimated from.
+            if (!service.simulating()) ble.liveSpeedShown();
+            session.values.fastSpeed(ble.fastSpeedKmh(), ble.fastSpeedMs());
             // Simulated readings never change the real scooter's saved scale (RidingValues.followSimulation).
             session.values.followSimulation(service.simulating(), config::powerScale);
             session.feed(ble.telemetry.metrics(), now, charging != null && charging > 0, units, layout.on(RidingLayout.TENTHS));
@@ -1247,7 +1251,7 @@ final class RidingScreen implements AppScreen {
         // Halo's ring shows "last 18.4" in its own caption.
         if (ring != null) return;
         if (!RidingLayout.SPEED.equals(big.content)) { speedLast.setVisibility(View.GONE); return; }
-        RidingValues.Speed speed = session.values.speed(now);
+        RidingValues.Speed speed = session.values.shownSpeed(now);
         if (speed.kmh == null && speed.lastKmh != null) {
             speedLast.setText(T.ridingSpeedLast(T.fmtQuantity(Fmt.decimal(Locale.US, speedIn(speed.lastKmh, units), 1), speedUnit(units).symbol())));
             speedLast.setVisibility(View.VISIBLE);
@@ -1402,7 +1406,7 @@ final class RidingScreen implements AppScreen {
         switch (content) {
             case RidingLayout.SPEED: {
                 s.rungs = new String[]{T.ridingLabelSpeed()};
-                RidingValues.Speed speed = v.speed(now);
+                RidingValues.Speed speed = v.shownSpeed(now);
                 UnitCode unit = speedUnit(units);
                 s.suffix = unit.symbol();
                 if (speed.kmh == null) { none(s); break; }
@@ -3638,8 +3642,8 @@ final class RidingScreen implements AppScreen {
                     top = regen ? v.scale().regenW : v.scale().drawW;
                 }
             } else {
-                RidingValues.Speed speed = v.speed(now);
-                sample = v.reading(RidingValues.SPEED_KEY, now);
+                RidingValues.Speed speed = v.shownSpeed(now);
+                sample = v.shownSpeedReading(now);
                 top = RidingFrames.ringTop(fastestKmh > 0 ? fastestKmh : null, units);
                 if (speed.kmh != null) { value = RidingFocus.distance(speed.kmh, units); if (speed.stale) tint = ui.dim; }
                 Double maxKmh = session.maxKmh(), averageKmh = session.averageKmh();
@@ -3655,7 +3659,7 @@ final class RidingScreen implements AppScreen {
                 if (!TextUtils.equals(caption.getText(), text)) caption.setText(text);
                 // A bare percentage says what it is aloud: the battery's name, then its value.
                 if (!TextUtils.equals(caption.getContentDescription(), spoken)) caption.setContentDescription(spoken);
-                dimCaption |= RidingLayout.RING_SPEED.equals(content) && v.speed(now).kmh == null;
+                dimCaption |= RidingLayout.RING_SPEED.equals(content) && v.shownSpeed(now).kmh == null;
                 caption.setTextColor(dimCaption ? ui.dim : ui.muted);
                 caption.setVisibility(VISIBLE);
             }
