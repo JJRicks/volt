@@ -314,6 +314,7 @@ public final class RidingRangeLearningValidation extends ValidationPart {
         File image = new File(evidence, label() + "-" + name + ".png");
         try (FileOutputStream out = new FileOutputStream(image)) { bitmap.compress(Bitmap.CompressFormat.PNG, 100, out); }
         finally { bitmap.recycle(); }
+        TextCensus.write(runner(), image);
     }
     private String shell(String command) throws Exception {
         StringBuilder out = new StringBuilder();
