@@ -1267,7 +1267,7 @@ public final class RidesScreen implements AppScreen {
          * temperatureGeneration drops a cancelled read's late result (#969 round 2, F03).
          */
         List<RideStore.Point> temperaturePoints; java.util.concurrent.Future<?> temperatureLoad; int temperatureGeneration;
-        /** This panel's expanded copy while its dialog shows: a temperature read that lands then fills its preview too. */
+        /** This panel's latest expanded copy (current while expandedDialog is set): a temperature read that lands then fills its preview too. */
         ChartPanel expandedPanel;
         ChartPanel(String rideId, List<RideStore.Point> measured, PhoneRideStore.Track phone, boolean full, boolean inferRegen, RideStore.Summary ride) {
             super(host.activity()); this.ride = ride; this.rideId = rideId; this.measured = measured; this.phone = phone; this.full = full;
@@ -1368,7 +1368,7 @@ public final class RidesScreen implements AppScreen {
                         if (closed || generation != temperatureGeneration) return;
                         temperatureLoad = null; temperaturePoints = result != null ? result : measured; update();
                         // Expand tapped while this read ran: its preview (and Preview · Retry, F05) gets the line too.
-                        ChartPanel expanded = expandedPanel;
+                        ChartPanel expanded = expandedDialog != null ? expandedPanel : null;
                         if (expanded != null && !expanded.fullDataLoaded && expanded.temperaturePoints == null) { expanded.temperaturePoints = temperaturePoints; expanded.update(); }
                     });
                 });
@@ -1424,13 +1424,14 @@ public final class RidesScreen implements AppScreen {
             ChartPanel expanded = new ChartPanel(rideId, measured, phone, true, inferRegen, ride);
             // Temperatures this panel already read: the expanded preview, and Preview · Retry if the full load is refused (F05).
             if (temperaturePoints != null) { expanded.temperaturePoints = temperaturePoints; expanded.update(); }
+            expandedPanel = expanded;
             // Opened again by a fold: the span and cursor it had (the full journal's load keeps them, clamped).
             if (arriving != null && rideId.equals(arriving.ride) && arriving.chartView instanceof RideChartView.State)
                 expanded.keepView((RideChartView.State) arriving.chartView);
             expanded.setMinimumHeight(Math.max(ui.dp(400), host.activity().getWindow().getDecorView().getHeight() - ui.dp(110)));
             AlertDialog dialog = new AlertDialog.Builder(host.activity()).setView(expanded).setPositiveButton(T.commonDone(), null).create();
-            expandedDialog = dialog; expandedChart = expanded; expandedPanel = expanded;
-            show(dialog, PAGE, () -> { cancelFullLoad(); expandedDialog = null; if (expandedPanel == expanded) expandedPanel = null; if (expandedChart == expanded) expandedChart = null; if (!closed && isAttachedToWindow()) { chosen.clear(); chosen.addAll(preferences.getStringSet("ride_chart_series", RideChartData.defaults())); update(); } });
+            expandedDialog = dialog; expandedChart = expanded;
+            show(dialog, PAGE, () -> { cancelFullLoad(); expandedDialog = null; if (expandedChart == expanded) expandedChart = null; if (!closed && isAttachedToWindow()) { chosen.clear(); chosen.addAll(preferences.getStringSet("ride_chart_series", RideChartData.defaults())); update(); } });
             dialog.getWindow().setLayout(-1, -1);
             fillPage(expanded, dialog);
             expanded.loadStatus.setOnClickListener(v -> loadFull(expanded, dialog));
