@@ -117,6 +117,14 @@ final class LockBarTurnTests: XCTestCase {
         bar.touch.barChanged(from: .init(minX: 324, width: 300), to: .init(minX: 324.6, width: 300), touching: true)
         bar.drag(in: Self.right)
         bar.touch.barChanged(from: .init(minX: 324.6, width: 300), to: .init(minX: 323.8, width: 300), touching: true)
+        // Measured at the drifted place, the width can come back a hair off (seen on the Duo's outer display, round 3's
+        // real slide: 218 → 217.99999999999997 pt as the bar moved from x 76.33 to 76.67), and a third of a point under
+        // pixel rounding.
+        bar.drag(in: Self.right)
+        bar.touch.barChanged(from: .init(minX: 76.33333333333333, width: 218), to: .init(minX: 76.66666666666666, width: 217.99999999999997),
+                             touching: true)
+        bar.touch.barChanged(from: .init(minX: 76.66666666666666, width: 217.99999999999997), to: .init(minX: 77, width: 218 + 1.0 / 3),
+                             touching: true)
         XCTAssertFalse(bar.touch.voided, "the drift isn't a turn")
         XCTAssertTrue(bar.touch.follows(in: Self.right), "the knob keeps following the finger")
         bar.lift(dx: -250, x: 40, width: 300, in: Self.right)

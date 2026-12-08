@@ -492,9 +492,15 @@ struct LockSlideTouch {
     /// The window at the slide's first drag event.
     private(set) var start: Place?
 
+    /// A width change smaller than this isn't a turn. Riding mode's drift moves the bar by a third of a point, and the
+    /// bar measured at its new place can come back a hair narrower (218 → 217.99999999999997 pt on the Duo's outer
+    /// display), which an exact comparison read as a turn. A turn changes the width by tens or hundreds of points; one
+    /// that keeps it (the Duo's 640 pt column) is seen through the window instead.
+    static let turnWidth: CGFloat = 1
+
     /// The bar was measured again; `touching`: a drag is in progress on it. Only a new width voids it.
     mutating func barChanged(from old: Frame, to new: Frame, touching: Bool) {
-        if touching, old.width != new.width { voided = true }
+        if touching, abs(old.width - new.width) >= Self.turnWidth { voided = true }
     }
 
     /// The measured window changed size while a drag is in progress (`touching`).
