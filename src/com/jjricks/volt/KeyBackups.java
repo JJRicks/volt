@@ -128,7 +128,8 @@ final class KeyBackups {
         mine.addAll(salvaged(items, mine));
         // Text set aside (design A), and while the list is held what Set aside would move there: every key in it, with no ID.
         String aside = aside(live);
-        if (aside != null) for (String text : ScooterProfiles.unreadableTexts(aside)) unreadable(text, mine);
+        // A key already read from the list (with its ID and role) is guarded as that entry; only keys found nowhere else are added.
+        if (aside != null) for (String text : ScooterProfiles.unreadableTexts(aside)) mine.addAll(unlisted(text, mine));
         List<BackupProfiles.Profile> result = new ArrayList<>();
         for (BackupProfiles.Profile p : mine) {
             if (!guarded(p.role) || !p.configured()) continue;
@@ -198,6 +199,28 @@ final class KeyBackups {
         text = text + anyKeys(text);
         Matcher key = KEY_TEXT.matcher(text);
         while (key.find()) out.add(new BackupProfiles.Profile("", "", key.group(1), 0, "", "", ""));
+        once(out);
+    }
+    /** The keys in text set aside that no entry in mine already holds, each with no profile ID. */
+    private static List<BackupProfiles.Profile> unlisted(String text, List<BackupProfiles.Profile> mine) {
+        List<BackupProfiles.Profile> found = new ArrayList<>(), result = new ArrayList<>();
+        unreadable(text, found);
+        for (BackupProfiles.Profile key : found) {
+            boolean listed = false;
+            for (BackupProfiles.Profile p : mine) listed |= p.identity.equalsIgnoreCase(key.identity);
+            if (!listed) result.add(key);
+        }
+        return result;
+    }
+    /** Each key with no profile ID once (the wider scan and the text set aside find the same key again), first place kept. */
+    private static void once(List<BackupProfiles.Profile> keys) {
+        List<String> seen = new ArrayList<>();
+        for (java.util.Iterator<BackupProfiles.Profile> it = keys.iterator(); it.hasNext(); ) {
+            BackupProfiles.Profile p = it.next();
+            if (!p.id.isEmpty()) continue;
+            String key = p.identity.toUpperCase(Locale.ROOT);
+            if (seen.contains(key)) it.remove(); else seen.add(key);
+        }
     }
     /**
      * The same scooter address with no conflicting serial: sameScooter() needs both serials once either is known, but a

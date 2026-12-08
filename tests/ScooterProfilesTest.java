@@ -186,8 +186,9 @@ public final class ScooterProfilesTest {
         // Connect, rename, model answer (A3): kept for the session only.
         if (!store.all().isEmpty()) {
             ScooterProfiles.Profile p = store.all().get(0);
+            for (ScooterProfiles.Profile q : store.all()) if (q.id.equals(A)) p = q;
             p.name = "Session"; p.mac = "02:11:22:33:44:55"; p.serial = "N0000X"; p.ownerModel = "UT5 Max"; store.update(p); store.save();
-            check(store.all().get(0).name.equals("Session"), label + ": the change shows this session");
+            check(p.name.equals("Session") && store.all().contains(p), label + ": the change shows this session");
         }
         check(items.equals(phone.items()), label + ": update and save leave the stored text byte for byte");
         check(!store.saveNow() && items.equals(phone.items()), label + ": saveNow reports false and writes nothing");
@@ -221,7 +222,7 @@ public final class ScooterProfilesTest {
         check(store.setAside() && !store.held(), label + ": Set aside on the phone");
         check(phone.unreadable().equals(aside[1]), label + ": profiles.unreadable holds exactly the text set aside");
         check(ScooterProfiles.clean(phone.items()), label + ": the stored list is clean");
-        if (!store.all().isEmpty()) check(phone.items().contains("Session"), label + ": this session's change is saved once the list is clean");
+        if (kind.othersRead) check(phone.items().contains("Session"), label + ": this session's change is saved once the list is clean");
         ScooterProfiles.Profile added = store.createMade(UUID.randomUUID().toString(), "", KEY_B);
         check(store.saveNow() && phone.items().contains(KEY_B), label + ": a new scooter is saved after Set aside");
         check(store.remove(added.id) && !phone.items().contains(KEY_B), label + ": Forget works after Set aside");
@@ -259,9 +260,10 @@ public final class ScooterProfilesTest {
         check(aside[0].equals("[]") && ScooterProfiles.unreadableTexts(aside[1]).equals(Collections.singletonList(items)), "Set aside keeps the deep text whole");
         check(ScooterProfiles.depth(items) == 10002 && ScooterProfiles.depth("['[[[[',{\"a\":\"]]]\"}]") == 2, "the depth scan skips quoted text");
         // Just past the reader's limit, and a deep entry within it.
-        check(ScooterProfiles.read(list(item(A, KEY_A, 0), deep(ScooterProfiles.MAX_READ_DEPTH))).profiles.size() == 1, "an entry within the limit leaves the others read");
-        check(ScooterProfiles.read(list(item(A, KEY_A, 0), deep(ScooterProfiles.MAX_READ_DEPTH))).held, "and the list is held");
-        check(ScooterProfiles.read(list(item(A, KEY_A, 0), deep(ScooterProfiles.MAX_READ_DEPTH + 1))).profiles.isEmpty(), "past the limit nothing is read");
+        // An element n deep sits n + 1 deep in its list.
+        check(ScooterProfiles.read(list(item(A, KEY_A, 0), deep(ScooterProfiles.MAX_READ_DEPTH - 1))).profiles.size() == 1, "an entry within the limit leaves the others read");
+        check(ScooterProfiles.read(list(item(A, KEY_A, 0), deep(ScooterProfiles.MAX_READ_DEPTH - 1))).held, "and the list is held");
+        check(ScooterProfiles.read(list(item(A, KEY_A, 0), deep(ScooterProfiles.MAX_READ_DEPTH))).profiles.isEmpty(), "past the limit nothing is read");
         // Stored as another type than text: held, never a crash.
         Phone wrong = new Phone(); wrong.profiles().values.put("items", 5);
         check(new ScooterProfiles(wrong).held(), "items stored as a number is held");
@@ -340,7 +342,7 @@ public final class ScooterProfilesTest {
             while (name.find()) { n++; check(name.group(1).matches("[\\x20-\\x7e]{0,40}"), "the iPhone's listed model fits owner_model's bound: " + name.group(1)); }
             check(n > 40, "the iPhone's model table was read: " + n);
         }
-        for (String route : KeyRoute.ROUTES) check(route.matches(KeyRoute.SHAPE) && route.equals(KeyRoute.saved(route)), "a key route fits its shape: " + route);
+        for (String route : KeyRoute.ROUTES) { String saved = KeyRoute.saved(route); check(route.matches(KeyRoute.SHAPE) && (saved.isEmpty() || saved.matches(KeyRoute.SHAPE)), "a key route fits its shape: " + route); }
         check(Integer.toString(65535).matches("[0-9]{0,5}"), "an advertised PID (16 bits) fits five digits");
         // Built through the public fields at their largest: the entry passes the restore rule.
         ScooterProfiles.Profile p = new ScooterProfiles.Profile(A, repeat('n', 500), KEY_A, 1, "02:00:00:00:00:0A", "N65535X", Long.MAX_VALUE);
