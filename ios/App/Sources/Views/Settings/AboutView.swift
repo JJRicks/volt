@@ -3,7 +3,8 @@
 // scooter. Every row is MoreScreen.row: 58 dp, its 34 dp icon tile. Android's permission rows open Android's own pages;
 // the iPhone's open Volt's page in the iPhone's Settings (Notifications its notification page). The iPhone names its
 // Bluetooth permission "Bluetooth" where Android says "Nearby devices", as each system's Settings does.
-// Your data's Online map opens Map settings (Apple's map on the iPhone). Connection activity opens MoreScreen.commandEvidence's
+// Your data's Online map opens Map settings (Apple's map on the iPhone). Below it, iPhone only, Privacy policy opens
+// PrivacyPolicy.url in the browser (App Store guideline 5.1.1(i)); Android has no such row. Connection activity opens MoreScreen.commandEvidence's
 // dialog: the controls' latest results and the connection's last 35 event lines. Android greys it (needsService) until its
 // Bluetooth service is bound; the iPhone has no such service to wait for, so it is always ready, as Connect beside it.
 
@@ -68,6 +69,11 @@ struct AboutView: View {
             }
             SettingsGroup {
                 MapSettingsRow(title: L.aboutOnlineMap, defaults: model.settings, style: .more, icon: "map", identifier: "about-online-map")
+                SettingsDivider()
+                // iPhone only (App Store guideline 5.1.1(i)): the privacy policy, in the browser.
+                SettingsActionRow(title: L.aboutPrivacyPolicy, style: .more, icon: "shield", identifier: "about-privacy-policy") {
+                    open(PrivacyPolicy.url)
+                }
             }
             SettingsGroup {
                 SettingsActionRow(title: TextCatalog.string("more_about_activity"), style: .more, icon: "stats",
@@ -140,6 +146,12 @@ struct AboutView: View {
             return AboutPermissions.bluetoothWords(availability).map { .say($0) } ?? .nothing
         }
     }
+}
+
+/// Volt's privacy policy, which About's Privacy policy row opens. For now PRIVACY.md on GitHub, as the account-number
+/// guide (AccountNumberKey.guideURL); change this one line when the policy gets its own home.
+enum PrivacyPolicy {
+    static let url = "https://github.com/jjricks/volt/blob/main/PRIVACY.md"
 }
 
 /// About's permission states (MoreScreen.refreshPermissions), read again each time the page shows or Volt comes back.
