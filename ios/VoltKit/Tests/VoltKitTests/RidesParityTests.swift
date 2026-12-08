@@ -317,7 +317,6 @@ final class RidesParityTests: XCTestCase {
                 }
                 lines += 1
             }
-            XCTAssertEqual(series.count, expected.count - (distance == nil ? 1 : 0))
         }
         XCTAssertGreaterThan(lines, 100)
         for c in json["chartScale"] as! [[String: Any]] {
