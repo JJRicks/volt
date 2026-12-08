@@ -1333,13 +1333,24 @@ public final class OnboardingScreen implements AppScreen {
                 if (!name.trim().isEmpty()) { earlier.name = name.trim(); earlier.nameDefault = false; }
                 store.update(earlier); store.select(earlier.id); profile = earlier;
             } else {
-                // A key a scooter may hold stays (mayRemoveCreated): the rider may not know it, if it was mistyped.
-                if (earlier != null && mayRemoveCreated(earlier)) store.remove(earlier.id);
                 // Its record first, under the new profile's ID, as a made key's: the connection ties it to the first
-                // scooter offered it. If the record can't be saved the key goes on without one, and setup keeps it.
+                // scooter offered it. Then the profile, on disk (commit), before anything can send it. If either can't
+                // be saved, nothing changes and nothing is sent: an unowned scooter may keep a key Volt has no record of.
                 String id = UUID.randomUUID().toString();
-                recordSetupKey(id);
+                if (!recordSetupKey(id)) { keyNotSaved(); return; }
+                ScooterProfiles.Profile active = store.active();
                 profile = store.createWithRecord(id, name, parsed.identity, parsed.role, KeyRoute.ofIdentityInput(entered));
+                if (!store.saveNow()) {
+                    // Never offered, so it goes with its record; the scooter chosen before comes back.
+                    store.remove(profile.id);
+                    forgetSetupKey(id);
+                    if (active != null && find(store, active.id) != null) store.select(active.id);
+                    keyNotSaved();
+                    return;
+                }
+                // The key it corrects goes only while no scooter may hold it (mayRemoveCreated): a mistyped key an
+                // unowned scooter took, its reply lost, is one the rider doesn't know.
+                if (earlier != null && mayRemoveCreated(earlier)) store.remove(earlier.id);
             }
             prefs.edit().putString(KEY_PROFILE, profile.id).putString(KEY_CREATED, profile.id).apply();
             scooterSwitched();
@@ -1463,13 +1474,13 @@ public final class OnboardingScreen implements AppScreen {
                 if (!name.isEmpty()) { profile.name = name; profile.nameDefault = false; }
                 store.update(profile); store.select(profile.id);
                 if (!prefs.edit().putString(KEY_PROFILE, profile.id).putString(KEY_CREATED, profile.id).commit()) {
-                    host.toast(T.onboardingNewSaveFailed());
+                    keyNotSaved();
                     return;
                 }
             } else {
                 ScooterProfiles.Profile active = store.active();
                 String id = UUID.randomUUID().toString();
-                if (!recordMade(id)) { host.toast(T.onboardingNewSaveFailed()); return; }
+                if (!recordMade(id)) { keyNotSaved(); return; }
                 profile = store.createMade(id, name, NewOwnerKey.generate());
                 boolean saved = store.saveNow() && prefs.edit().putString(KEY_GENERATED, profile.id)
                         .putString(KEY_PROFILE, profile.id).putString(KEY_CREATED, profile.id).commit();
@@ -1482,7 +1493,7 @@ public final class OnboardingScreen implements AppScreen {
                     if (earlierProfile == null) undo.remove(KEY_PROFILE); else undo.putString(KEY_PROFILE, earlierProfile);
                     if (earlierCreated == null) undo.remove(KEY_CREATED); else undo.putString(KEY_CREATED, earlierCreated);
                     undo.apply();
-                    host.toast(T.onboardingNewSaveFailed());
+                    keyNotSaved();
                     return;
                 }
             }
@@ -1493,6 +1504,14 @@ public final class OnboardingScreen implements AppScreen {
         } catch (IllegalArgumentException invalid) { host.toast(String.valueOf(SetupException.shown(invalid))); return; }
         hideKeyboard();
         afterProfile();
+    }
+
+    /** Setup couldn't save a key's record or profile, so nothing is sent ("Free up some storage and try again"). */
+    private void keyNotSaved() { host.toast(T.onboardingNewSaveFailed()); }
+
+    /** The record of a setup key whose profile couldn't be saved: never offered, so it goes too. */
+    private void forgetSetupKey(String id) {
+        try { setupKeyRecords(host.activity()).write(NewOwnerKey.key(id), null); } catch (RuntimeException ignored) { }
     }
 
     /** A setup key's record under the new profile ID it is about to be saved with: never offered yet. False if not saved. */

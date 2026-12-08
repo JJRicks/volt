@@ -95,20 +95,42 @@ public final class KeyBackupsTest {
         check(KeyBackups.dropped(live(phone), addressOtherSerial).size() == 1, "but not when the serials disagree");
         List<BackupProfiles.Profile> asShared = BackupProfiles.parse("[{\"id\":\"" + ID + "\",\"identity\":\"0123456789AB\",\"role\":1}]");
         check(KeyBackups.dropped(live(phone), asShared).size() == 1, "the key held only as a shared profile still loses the owner's access");
-        // The guard fails closed on what it can't read (B3-B5): Volt's own, more lenient reader may still use an owner key
-        // there, so every key in text the backup reader can't read is guarded, with the ID beside it when there is one.
+        // The guard fails closed on what the backup reader can't read (B3-B5): Volt's own reader (org.json, lenient) may
+        // still use an owner key there. Entries it can parse are read as it reads them (root-level id, identity, role via
+        // optInt); a key in text no reader can parse is an owner key no backup keeps (#972 r1 F05).
         check(KeyBackups.dropped(live("[{broken"), none).isEmpty(), "B3: unreadable saved scooters with no key in them: Replace everything stays the way out");
+        // A fully unparseable list (cut short): every key in it is guarded, with no ID, and no backup keeps it.
         String cut = "[" + BackupTestStore.profileItem(ID, "Phone UT5", KEY, "SERIAL-C") + ",{\"id\":\"d9\",\"identity\":\"0123456789AD\",\"role\":0,\"na";
         List<BackupProfiles.Profile> torn = KeyBackups.dropped(live(cut), none);
-        check(torn.size() == 2 && torn.get(0).id.equals(ID) && torn.get(1).id.equals("d9") && torn.get(1).identity.equals("0123456789AD") && torn.get(1).role == 0,
-                "B3: a list cut short: both owner keys in it are guarded, each with its ID: " + torn.size());
-        check(KeyBackups.dropped(live(cut), BackupProfiles.parse("[{\"id\":\"d9\",\"identity\":\"0123456789ad\",\"role\":0}," + BackupTestStore.profileItem(ID, "Other name", KEY, "SERIAL-C") + "]")).isEmpty(),
-                "B3: the backup holding both keys under the same IDs keeps them");
-        check(KeyBackups.dropped(live("[{\"identity\":\"0123456789AE\",\"role\":1,"), none).isEmpty(), "B3: a shared key in damaged text isn't counted");
-        List<BackupProfiles.Profile> noId = KeyBackups.dropped(live("[{\"identity\":\"0123456789AE\""), none);
-        check(noId.size() == 1 && noId.get(0).id.isEmpty() && noId.get(0).role == 0, "B3: a key with no ID beside it is still guarded");
-        check(KeyBackups.dropped(live("[{\"identity\":\"0123456789AE\""), BackupProfiles.parse("[{\"id\":\"x1\",\"identity\":\"0123456789AE\",\"role\":0}]")).isEmpty(),
-                "B3: with no ID to match, a backup holding the key as an owner keeps it");
+        check(torn.size() == 2 && torn.get(0).identity.equals(KEY) && torn.get(1).identity.equals("0123456789AD") && torn.get(0).id.isEmpty() && torn.get(1).id.isEmpty() && torn.get(1).role == 0,
+                "B3: a list no reader can parse: both keys in it are guarded as owner keys with no ID: " + torn.size());
+        check(KeyBackups.dropped(live(cut), BackupProfiles.parse("[{\"id\":\"d9\",\"identity\":\"0123456789ad\",\"role\":0}," + BackupTestStore.profileItem(ID, "Other name", KEY, "SERIAL-C") + "]")).size() == 2,
+                "B3: unparseable keys fail closed: even a backup holding the same keys doesn't keep them (which scooter can't be told)");
+        check(KeyBackups.dropped(live("[{\"identity\":\"0123456789AE\",\"role\":1,"), none).size() == 1, "B3: unparseable text: even a key marked shared counts (fail closed)");
+        // Round 1: a brace in a name. The entry is skipped by the backup reader (lastConnected as text) but read by Volt's.
+        String braced = "[" + BackupTestStore.profileItem(ID, "Phone UT5", KEY, "SERIAL-C")
+                + ",{\"id\":\"d4\",\"name\":\"Bob {fast}\",\"identity\":\"0123456789AF\",\"role\":0,\"lastConnected\":\"soon\"}]";
+        List<BackupProfiles.Profile> b = KeyBackups.dropped(live(braced), none);
+        check(b.size() == 2 && b.get(1).id.equals("d4") && b.get(1).identity.equals("0123456789AF"), "round 1: a brace before the key in a name keeps the entry's own ID: " + b.size());
+        check(KeyBackups.dropped(live(braced), BackupProfiles.parse("[{\"id\":\"d4\",\"identity\":\"0123456789AF\",\"role\":0}," + BackupTestStore.profileItem(ID, "Phone UT5", KEY, "SERIAL-C") + "]")).isEmpty(),
+                "round 1: so the backup holding it under that ID keeps it (a safe restore isn't refused)");
+        String spoof = "[{\"id\":\"d6\",\"name\":\"x {\\\"id\\\":\\\"spoof\\\",\\\"role\\\":1}\",\"identity\":\"0123456789B0\",\"role\":0,\"lastConnected\":\"soon\"}]";
+        List<BackupProfiles.Profile> sp = KeyBackups.dropped(live(spoof), none);
+        check(sp.size() == 1 && sp.get(0).id.equals("d6") && sp.get(0).role == 0, "round 1: an id and a shared role written inside a name are text, not the entry's: " + sp.size());
+        check(KeyBackups.dropped(live(spoof), BackupProfiles.parse("[{\"id\":\"spoof\",\"identity\":\"0123456789B0\",\"role\":0}]")).size() == 1,
+                "round 1: a backup under the ID in the name doesn't keep it");
+        // Round 1: a role nested in another field is no role: the entry's key is an owner key.
+        String nested = "[{\"id\":\"d7\",\"identity\":\"0123456789B1\",\"extra\":{\"role\":1},\"lastConnected\":\"soon\"}]";
+        List<BackupProfiles.Profile> n = KeyBackups.dropped(live(nested), none);
+        check(n.size() == 1 && n.get(0).id.equals("d7") && n.get(0).role == 0, "round 1: a nested role 1 never hides an owner key: " + n.size());
+        // Round 1: a role stored as text "1" is a shared key, as ScooterProfiles' optInt reads it; "0" an owner key.
+        check(KeyBackups.dropped(live("[{\"id\":\"d8\",\"identity\":\"0123456789B2\",\"role\":\"1\"}]"), none).isEmpty(), "a role \"1\" as text: shared, not guarded");
+        check(KeyBackups.dropped(live("[{\"id\":\"d8\",\"identity\":\"0123456789B2\",\"role\":\"0\"}]"), none).size() == 1, "a role \"0\" as text: an owner key, guarded");
+        // An entry Volt's reader can parse but that has no ID (ScooterProfiles can't load it): its key fails closed.
+        List<BackupProfiles.Profile> noId = KeyBackups.dropped(live("[{\"identity\":\"0123456789AE\",\"role\":0}]"), none);
+        check(noId.size() == 1 && noId.get(0).id.isEmpty(), "an entry with no ID: its key is guarded with none");
+        check(KeyBackups.dropped(live("[{\"identity\":\"0123456789AE\",\"role\":0}]"), BackupProfiles.parse("[{\"id\":\"x1\",\"identity\":\"0123456789AE\",\"role\":0}]")).size() == 1,
+                "and no backup keeps a key with no ID");
         Map<String, Map<String, Object>> number = live(null); number.get("profiles").put("items", 7);
         check(KeyBackups.dropped(number, none).isEmpty(), "B4: a list that isn't text holds no key");
         String damaged = "[{\"id\":\"d1\",\"identity\":\"not a key\",\"role\":0}," + BackupTestStore.profileItem(ID, "Phone UT5", KEY, "SERIAL-C")
@@ -173,8 +195,11 @@ public final class KeyBackupsTest {
             Map<String, Map<String, Object>> saved = damagedPhone.preferences();
             saved.get("app_settings").put(KeyBackups.key("d3"), KeyBackups.value(KeyBackups.fingerprint("d3", "0123456789AC"), 1763000000000L));
             damagedPhone.preferences(saved);
-            check(BackupArchive.plan(damagedPhone, damagedPhone.stage(complete), BackupTestStore.all(), true, Collections.emptyMap()).replace,
-                    "with a backup of that key saved here, Replace everything repairs the list: " + items.length());
+            if (items.endsWith("]"))
+                check(BackupArchive.plan(damagedPhone, damagedPhone.stage(complete), BackupTestStore.all(), true, Collections.emptyMap()).replace,
+                        "with a backup of that key saved here, Replace everything repairs the list: " + items.length());
+            else rejects(() -> BackupArchive.plan(damagedPhone, damagedPhone.stage(complete), BackupTestStore.all(), true, Collections.emptyMap()),
+                    "a list no reader can parse: its keys fail closed even with a saved backup under an ID: " + items.length());
         }
 
         // The same phone replaced with a backup that holds its own key needs nothing more.

@@ -292,7 +292,7 @@ public final class NewOwnerKeyTest {
             File blocked = new File(new File(dir, "not-a-folder"), SetupKeyOffers.FILE);
             java.nio.file.Files.write(blocked.getParentFile().toPath(), new byte[]{1});
             NewOwnerKey.Records full = SetupKeyOffers.records(blocked);
-            check(!NewOwnerKey.recordNew(full, typo) && full.get(kTypo) == null, "S2: the record can't be saved: none, so setup keeps the profile");
+            check(!NewOwnerKey.recordNew(full, typo) && full.get(kTypo) == null, "S2: the record can't be saved: none (saveIdentity then refuses, nothing sent)");
             File second = new File(dir, "second"); check(second.mkdir(), "a second store's folder");
             File stuck = new File(second, SetupKeyOffers.FILE);
             NewOwnerKey.Records tie = SetupKeyOffers.records(stuck);
@@ -309,9 +309,14 @@ public final class NewOwnerKeyTest {
             check(body(screen, "static String madeKeyRecord(Context context, String profileId) {", "\n    }\n").contains("madeKeys(context).getString(")
                     && !body(screen, "private boolean madeKey(ScooterProfiles.Profile p) {", "\n    }\n").contains("setupKey"), "madeKey() reads the made store only: no popup for a typed key");
             String save = body(screen, "private void saveIdentity() {", "\n    // ----");
-            int remove = save.indexOf("if (earlier != null && mayRemoveCreated(earlier)) store.remove(earlier.id);"), record = save.indexOf("recordSetupKey(id);"),
-                    create = save.indexOf("profile = store.createWithRecord(id, name, parsed.identity, parsed.role, KeyRoute.ofIdentityInput(entered));");
-            check(remove > 0 && remove < record && record < create && !save.contains("store.create(name,"), "saveIdentity: the guarded removal, then the record, then the profile under its ID");
+            int record = save.indexOf("if (!recordSetupKey(id)) { keyNotSaved(); return; }"),
+                    create = save.indexOf("profile = store.createWithRecord(id, name, parsed.identity, parsed.role, KeyRoute.ofIdentityInput(entered));"),
+                    durable = save.indexOf("if (!store.saveNow()) {"), undo = save.indexOf("store.remove(profile.id);"), forget = save.indexOf("forgetSetupKey(id);"),
+                    refused = save.indexOf("keyNotSaved();", durable), back = save.indexOf("return;", refused),
+                    remove = save.indexOf("if (earlier != null && mayRemoveCreated(earlier)) store.remove(earlier.id);"), next = save.indexOf("afterProfile();");
+            check(record > 0 && record < create && create < durable && durable < undo && undo < forget && forget < refused && refused < back && back < remove && remove < next
+                    && !save.contains("store.create(name,"),
+                    "F07: saveIdentity: the record on disk or refuse; the profile under its ID, committed, or undone with its record and refused; only then the guarded removal of the key it corrects");
             check(body(screen, "private boolean recordSetupKey(String id) {", "\n    }\n").contains("NewOwnerKey.recordNew(setupKeyRecords(host.activity()), id);"), "a setup key's record goes through NewOwnerKey.save");
             String may = body(screen, "private boolean mayRemoveCreated(ScooterProfiles.Profile created) {", "\n    }\n");
             int releasable = may.indexOf("if (!SetupKeyOffers.releasable(setupKeyRecord(host.activity(), created.id))) return false;");
@@ -517,15 +522,17 @@ public final class NewOwnerKeyTest {
                 "Import removes only a never-offered key, after its connection ends");
         // Failure mode 8: every removal in setup is mayRemoveCreated's, or the undo of a key whose save failed before Connect.
         int makeAt = screen.indexOf("private void makeNewKey() {"), undoAt = screen.indexOf("if (!saved) {", makeAt), makeEnd = screen.indexOf("private boolean recordMade(", makeAt);
+        int typedAt = screen.indexOf("private void saveIdentity() {"), typedUndo = screen.indexOf("if (!store.saveNow()) {", typedAt), typedEnd = screen.indexOf("keyNotSaved();", typedUndo);
         int removals = 0, guarded = 0, undo = 0;
         for (int at = screen.indexOf("store.remove("); at >= 0; at = screen.indexOf("store.remove(", at + 1)) {
             removals++;
             String line = screen.substring(screen.lastIndexOf('\n', at) + 1, screen.indexOf('\n', at));
             if (line.contains("mayRemoveCreated(")) guarded++;
             else if (at > undoAt && undoAt > makeAt && at < makeEnd) undo++;
+            else if (at > typedUndo && typedUndo > typedAt && at < typedEnd && line.contains("store.remove(profile.id);")) undo++;
             else check(false, "a setup removal not guarded by mayRemoveCreated: " + line.trim());
         }
-        check(removals == guarded + undo && undo == 1 && guarded >= 3, "setup removals: " + guarded + " through mayRemoveCreated, " + undo + " failed-save undo");
+        check(removals == guarded + undo && undo == 2 && guarded >= 3, "setup removals: " + guarded + " through mayRemoveCreated, " + undo + " failed-save undos");
         String may2 = body(screen, "private boolean mayRemoveCreated(ScooterProfiles.Profile created) {", "\n    }\n");
         check(may2.indexOf("if (!created.mac.isEmpty()) return false;") >= 0 && may2.indexOf("if (!removableMade(created)) return false;") > 0, "mayRemoveCreated: accepted or offered made keys stay");
         check(body(screen, "private boolean removableMade(ScooterProfiles.Profile made) {", "\n    }\n").contains("record == null || NewOwnerKey.offered(record)"),

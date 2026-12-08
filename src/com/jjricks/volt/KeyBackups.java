@@ -78,10 +78,10 @@ final class KeyBackups {
      * the backup doesn't hold, with this key, as an owner profile of the same scooter (same profile ID, or the same
      * scooter by BackupProfiles.Profile.sameScooter). The key alone isn't enough: a NAVEE account's scooters share one
      * key, and Volt can't use a key saved under another scooter's profile. Saved scooters are read entry by entry, so
-     * one damaged entry doesn't hide the others' keys. The guard fails closed on what can't be read: Volt's own reader
-     * (ScooterProfiles, org.json) is more lenient than the backup's and may still be using an owner key there, so every
-     * owner key in the text of a list or entry the backup reader can't read is guarded too ({@link #salvaged}), with
-     * the profile ID beside it when one can be found. A damaged list with no key in it guards nothing, so Replace
+     * one damaged entry doesn't hide the others' keys. The guard fails closed on what the backup reader can't read:
+     * Volt's own reader (ScooterProfiles, org.json) is more lenient and may still be using an owner key there, so every
+     * entry the backup reader skipped is read the lenient way too ({@link #salvaged}), and a key in text no reader can
+     * parse counts as an owner key with no saved backup. A damaged list with no key in it guards nothing, so Replace
      * everything stays the way out of a list no reader can use.
      */
     static List<BackupProfiles.Profile> dropped(Map<String, Map<String, Object>> live, List<BackupProfiles.Profile> incoming) {
@@ -93,38 +93,51 @@ final class KeyBackups {
         for (BackupProfiles.Profile p : mine) {
             if (!guarded(p.role) || !p.configured()) continue;
             boolean kept = false;
+            // An unparseable key (no profile ID) is never kept by the backup: which scooter it was for can't be told.
             for (BackupProfiles.Profile q : incoming)
-                if (guarded(q.role) && q.configured() && q.identity.equalsIgnoreCase(p.identity)
-                        && (q.id.equals(p.id) || p.id.isEmpty() || p.sameScooter(q) || sameAddress(p, q))) { kept = true; break; }
+                if (!p.id.isEmpty() && guarded(q.role) && q.configured() && q.identity.equalsIgnoreCase(p.identity)
+                        && (q.id.equals(p.id) || p.sameScooter(q) || sameAddress(p, q))) { kept = true; break; }
             if (!kept) result.add(p);
         }
         return result;
     }
 
-    private static final Pattern IDENTITY = Pattern.compile("\"identity\"\\s*:\\s*\"([0-9a-fA-F]{12})\""),
-            ID = Pattern.compile("\"id\"\\s*:\\s*\"([^\"\\\\]{1,128})\""), SHARED = Pattern.compile("\"role\"\\s*:\\s*1(?![0-9.eE])");
+    /** A quoted string of twelve hex digits: the shape of an owner key, wherever it sits in text no reader can parse. */
+    private static final Pattern KEY_TEXT = Pattern.compile("\"([0-9a-fA-F]{12})\"");
 
     /**
-     * Owner keys in saved-scooter text the backup reader can't read (the whole list, or an entry readable() skipped),
-     * found by their "identity" field, each as an owner profile (role 0 unless a "role": 1 sits beside it) with the
-     * "id" beside it, or none, within the same braces. A key already read under that ID is left out. A list that isn't
-     * text, or has no key in it, gives none.
+     * Owner keys in saved scooters the backup reader skipped, read as ScooterProfiles reads them: org.json, leniently,
+     * each entry's root-level "id" and "identity" (optString) and its "role" through optInt (so "1" is a shared key, and a
+     * role nested in another field is no role: an owner key). An entry already read under the same ID and key is left
+     * out. Text no reader can parse (the whole list, or one entry) gives every quoted twelve-hex-digit string in it as
+     * an owner key with no profile ID, which no backup keeps and no saved backup covers: the guard refuses. A list
+     * that isn't text, or has no key in it, gives none.
      */
     static List<BackupProfiles.Profile> salvaged(Object items, List<BackupProfiles.Profile> read) {
         List<BackupProfiles.Profile> result = new ArrayList<>();
         if (!(items instanceof String)) return result;
         String text = (String) items;
-        Matcher key = IDENTITY.matcher(text);
-        while (key.find()) {
-            int open = text.lastIndexOf('{', key.start()), close = text.indexOf('}', key.end());
-            String around = text.substring(Math.max(0, open), close < 0 ? text.length() : close + 1);
-            Matcher id = ID.matcher(around);
-            String profileId = id.find() ? id.group(1) : "", identity = key.group(1);
+        org.json.JSONArray list;
+        try { list = new org.json.JSONArray(text); }
+        catch (org.json.JSONException | RuntimeException unparseable) { unreadable(text, result); return result; }
+        for (int i = 0; i < list.length(); i++) {
+            Object entry = list.opt(i);
+            if (!(entry instanceof org.json.JSONObject)) { unreadable(String.valueOf(entry), result); continue; }
+            org.json.JSONObject o = (org.json.JSONObject) entry;
+            // As ScooterProfiles reads them: optString turns a number into text, and an entry without an ID is one it can't load.
+            String id = o.optString("id", ""), identity = o.optString("identity", "");
+            if (id.isEmpty()) { unreadable(o.toString(), result); continue; }
             boolean known = false;
-            for (BackupProfiles.Profile p : read) known |= p.id.equals(profileId) && p.identity.equalsIgnoreCase(identity);
-            if (!known) result.add(new BackupProfiles.Profile(profileId, "", identity, SHARED.matcher(around).find() ? 1 : 0, "", "", ""));
+            for (BackupProfiles.Profile p : read) known |= p.id.equals(id) && p.identity.equalsIgnoreCase(identity);
+            if (!known) result.add(new BackupProfiles.Profile(id, "", identity, o.optInt("role", 0), "", "", ""));
         }
         return result;
+    }
+
+    /** Every quoted twelve-hex-digit string in text no reader can parse, as an owner key with no profile ID. */
+    private static void unreadable(String text, List<BackupProfiles.Profile> out) {
+        Matcher key = KEY_TEXT.matcher(text);
+        while (key.find()) out.add(new BackupProfiles.Profile("", "", key.group(1), 0, "", "", ""));
     }
     /**
      * The same scooter address with no conflicting serial: sameScooter() needs both serials once either is known, but a

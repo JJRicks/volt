@@ -52,7 +52,9 @@ import com.jjricks.volt.ScooterService;
  *   - the right key goes to A, which holds the typo and refuses it: untied ("offered"); A's refusal of the right key
  *     leaves the typo's tie; correcting again removes the refused key and its record, never the typo;
  *   - a key never offered (the chooser cancelled) is replaced by the next correction, its record gone;
- *   - another profile's owner check (no record) is sent and writes nothing.
+ *   - another profile's owner check (no record) is sent and writes nothing;
+ *   - #972 r1 F07: a key whose record can't be written, or whose profile can't be committed, is refused on the typed-key
+ *     page: no profile, no record, nothing to send, the page stays.
  * Not reached here: a live BluetoothGatt (NewOwnerKeyTest checks mayOffer is the only way to the owner check), a failed
  * record write and a damaged store (NewOwnerKeyTest), and a real scooter. Nothing reaches a scooter. Synthetic keys only.
  *   -e theme dark|light   -e text_scale 1|1.4   -e label <screen-size label for screenshot names>
@@ -93,6 +95,7 @@ public final class TypedKeyOfferValidation extends ValidationInstrumentation {
             await(() -> activity.service() != null && root().hasWindowFocus() && setup() != null, "Setup not ready");
             bluetoothPrompt = addMonitor(new IntentFilter(BluetoothAdapter.ACTION_REQUEST_ENABLE), new Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null), true);
             await(() -> step() == PATH && tag("onboarding-path-identity") != null, "Setup did not open on the route list");
+            writesRefused();
             String typo = lostReplyThenCorrect();
             String right = typoStaysTied(typo);
             String again = refusedCorrectionGoes(typo, right);
@@ -253,9 +256,56 @@ public final class TypedKeyOfferValidation extends ValidationInstrumentation {
         shot("last-key");
     }
 
-    // ---------------------------------------------------------------- helpers (as NewOwnerKeyValidation's)
+    /**
+     * F07: Save refuses a key it can't make durable. The record can't be written (a folder where its temporary file
+     * goes), then the profile can't be committed (the profiles store's commit() fails): each time the page stays on the
+     * typed-key page, no profile and no record are left, and nothing is selected to send.
+     */
+    private void writesRefused() throws Exception {
+        File blocker = new File(getTargetContext().getNoBackupFilesDir(), STORE + ".tmp");
+        require(blocker.mkdirs() || blocker.isDirectory(), "A folder in the temporary file's place");
+        try {
+            typeKey(TYPO);
+            clickText("Save and continue");
+            SystemClock.sleep(400); waitForIdleSync();
+            main(() -> {
+                require(step() == IDENTITY && profiles().all().isEmpty(), "F07: a key whose record couldn't be saved was saved anyway");
+                require(records().isEmpty(), "F07: a record was left");
+            });
+        } finally { require(blocker.delete(), "The blocking folder went"); }
+        Object real = field(profiles(), "prefs");
+        main(() -> set(profiles(), "prefs", failingCommits((SharedPreferences) real)));
+        try {
+            clickText("Save and continue");
+            SystemClock.sleep(400); waitForIdleSync();
+            main(() -> {
+                require(step() == IDENTITY && profiles().all().isEmpty(), "F07: a key whose profile couldn't be committed was kept");
+                require(records().isEmpty(), "F07: the record of a profile that couldn't be saved stayed");
+                require(onboarding().getString("created_profile_id", "").isEmpty(), "F07: setup points at a profile that couldn't be saved");
+            });
+        } finally { main(() -> set(profiles(), "prefs", real)); }
+        shot("save-refused");
+        main(() -> setup().back());
+        await(() -> step() == PATH && tag("onboarding-path-identity") != null, "Back from the typed-key page");
+    }
 
-    private void saveTypedKey(String key) {
+    /** The profiles store with every commit() failing (as a full disk does); apply() and reads as the real one. */
+    private static SharedPreferences failingCommits(SharedPreferences real) {
+        return (SharedPreferences) java.lang.reflect.Proxy.newProxyInstance(SharedPreferences.class.getClassLoader(), new Class<?>[]{SharedPreferences.class},
+                (proxy, method, args) -> {
+                    Object out = method.invoke(real, args);
+                    if (!method.getName().equals("edit")) return out;
+                    SharedPreferences.Editor editor = (SharedPreferences.Editor) out;
+                    return java.lang.reflect.Proxy.newProxyInstance(SharedPreferences.Editor.class.getClassLoader(), new Class<?>[]{SharedPreferences.Editor.class},
+                            (p2, m2, a2) -> {
+                                if (m2.getName().equals("commit")) { editor.apply(); return false; }
+                                Object r = m2.invoke(editor, a2);
+                                return r == editor ? p2 : r;
+                            });
+                });
+    }
+
+    private void typeKey(String key) {
         click("onboarding-path-identity"); clickText("Continue");
         await(() -> step() == IDENTITY && shown("Save and continue"), "The typed-key page did not open");
         main(() -> {
@@ -263,6 +313,12 @@ public final class TypedKeyOfferValidation extends ValidationInstrumentation {
             require(identity != null && identity.isShown(), "Typed-key field missing");
             identity.setText(key);
         });
+    }
+
+    // ---------------------------------------------------------------- helpers (as NewOwnerKeyValidation's)
+
+    private void saveTypedKey(String key) {
+        typeKey(key);
         clickText("Save and continue");
         await(() -> step() == CONNECT, "Saving a typed key did not reach Connect");
     }
