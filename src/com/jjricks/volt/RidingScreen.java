@@ -145,6 +145,25 @@ final class RidingScreen implements AppScreen {
     /** Redraws the Clock readings each second while seconds show (RidingClockSeconds); idle otherwise. */
     private final RidingClockSeconds.Tick clockTick;
     private final android.os.Handler clockHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    /**
+     * Faster live readings: the page refreshes about once a second (MainActivity's body pulse), slower than the extra reads,
+     * so while they run this looks every FAST_LOOK_MS and refreshes as soon as a newer faster speed is there.
+     */
+    private static final long FAST_LOOK_MS = 100;
+    private long fastShownMs = -1;
+    private boolean fastLooking;
+    private final Runnable fastLook = () -> {
+        fastLooking = false;
+        if (closed || service == null) return;
+        long at = service.ble.fastSpeedMs();
+        if (at < 0) return;
+        if (at != fastShownMs) refresh(); else lookForFastSpeed();
+    };
+    private void lookForFastSpeed() {
+        if (fastLooking || closed) return;
+        fastLooking = true;
+        clockHandler.postDelayed(fastLook, FAST_LOOK_MS);
+    }
     /** The stopped controls' pending hide, due (lookAgainAt): the host's redraw refreshes this screen and the lock queue. */
     private final Runnable hideCheck = this::hideDue;
     private final Runnable clockRun = this::tickClock;
@@ -864,6 +883,7 @@ final class RidingScreen implements AppScreen {
     }
     @Override public void close() {
         closed = true;
+        clockHandler.removeCallbacks(fastLook);
         // Rotation, folding and every rebuild close this screen: its sheet goes with it (and opens again on the new
         // screen: keepPlace).
         sheetState.close();
@@ -979,7 +999,9 @@ final class RidingScreen implements AppScreen {
             // Faster live readings (Lab, FastSpeedReads): the live speed is on screen, so the extra ride reads may run while
             // it is; their speed is only ever shown (shownSpeed), never recorded or estimated from.
             if (!service.simulating()) ble.liveSpeedShown();
-            session.values.fastSpeed(ble.fastSpeedKmh(), ble.fastSpeedMs());
+            fastShownMs = ble.fastSpeedMs();
+            session.values.fastSpeed(ble.fastSpeedKmh(), fastShownMs);
+            if (fastShownMs >= 0) lookForFastSpeed();
             // Simulated readings never change the real scooter's saved scale (RidingValues.followSimulation).
             session.values.followSimulation(service.simulating(), config::powerScale);
             session.feed(ble.telemetry.metrics(), now, charging != null && charging > 0, units, layout.on(RidingLayout.TENTHS));
