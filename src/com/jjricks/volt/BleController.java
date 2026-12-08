@@ -1467,7 +1467,7 @@ public final class BleController {
         String kind=d.experimental()?TestJournal.EXPERIMENTAL:TestJournal.VERIFY;
         try{test=GuidedTest.trial(testJournal,p.id,descriptor(),d.variant,kind,target,current,now(),System.currentTimeMillis(),new java.security.SecureRandom());test.inheritOutstandingReads(outstandingStatusReads);test.observe(this::testOutcome);}
         catch(IllegalArgumentException e){notice(refusal(e));return false;}
-        event("Try prepared");message=M.bleReading(ScooterCommands.find(key).label.toLowerCase(Locale.ROOT));stepTest();return true;
+        event("Try prepared");message=M.bleReading(ScooterCommands.find(key).inSentence());stepTest();return true;
     }
     /** Set back a kept try in one tap: reopened in the journal, then the earlier value is written and read back. */
     public boolean setBack(String key){
@@ -1586,7 +1586,7 @@ public final class BleController {
      */
     private boolean begin(MutationGate.Request request,FeatureVariant variant,int target,byte[] bytes,Long time){return begin(request,variant,target,bytes,time,null);}
     /** What the connection line says while a change is pending. */
-    private Msg applying(String key){return key.equals("clock_sync")?M.bleStatusSettingClock():M.bleApplying(ScooterCommands.find(key).label.toLowerCase(Locale.ROOT));}
+    private Msg applying(String key){return key.equals("clock_sync")?M.bleStatusSettingClock():M.bleApplying(ScooterCommands.find(key).inSentence());}
     /** What the next begin() sends for the command log (a charge start's wire start, a clock sync's wall seconds) and its offset; taken once. */
     private Long nextLogTime;private Integer nextLogOffset;
     private boolean begin(MutationGate.Request request,FeatureVariant variant,int target,byte[] bytes,Long time,Consumer<Boolean> completion){return begin(request,variant,target,bytes,time,completion,null);}
@@ -1661,7 +1661,7 @@ public final class BleController {
         String shown=r.notice(v);if(shown!=null)notice(shown);else changed();
         Consumer<Boolean> completion=r.completion;r.completion=null;completed(completion,r.success(v));
     }
-    private void confirmMutation(Protocol.Frame f){if(simulating())return;if(mutation==null||!mutation.ack||mutation.key.equals("clock_sync")||guided(mutation))return;ScooterCommands.Feature feature=ScooterCommands.find(mutation.key);if(mutation.time!=null){Long actual=ScooterCommands.timeReadback(f);if(actual!=null&&actual.equals(mutation.time)){logMutation(mutation,CommandLog.Outcome.READBACK_SAME,-1,null);finishMutation(M.bleChargeStartConfirmed());}}else{Integer value=mutation.variant!=null&&mutation.variant.decode!=FeatureVariant.Decode.UT5_FEATURE?mutation.variant.read(StatusFields.of(f,now())):feature.readback(f);if(value!=null)mutation.lastRead=value;if(value!=null&&value==mutation.target){logMutation(mutation,CommandLog.Outcome.READBACK_SAME,-1,value);if(feature.key.equals("headlight")||feature.key.equals("auto_sensor"))finishMutation(M.bleSettingConfirmed(feature.label),RESULT_SETTING_CONFIRMED);else finishMutation(M.bleLabelConfirmed(feature.label));}}}
+    private void confirmMutation(Protocol.Frame f){if(simulating())return;if(mutation==null||!mutation.ack||mutation.key.equals("clock_sync")||guided(mutation))return;ScooterCommands.Feature feature=ScooterCommands.find(mutation.key);if(mutation.time!=null){Long actual=ScooterCommands.timeReadback(f);if(actual!=null&&actual.equals(mutation.time)){logMutation(mutation,CommandLog.Outcome.READBACK_SAME,-1,null);finishMutation(M.bleChargeStartConfirmed());}}else{Integer value=mutation.variant!=null&&mutation.variant.decode!=FeatureVariant.Decode.UT5_FEATURE?mutation.variant.read(StatusFields.of(f,now())):feature.readback(f);if(value!=null)mutation.lastRead=value;if(value!=null&&value==mutation.target){logMutation(mutation,CommandLog.Outcome.READBACK_SAME,-1,value);if(feature.key.equals("headlight")||feature.key.equals("auto_sensor"))finishMutation(M.bleSettingConfirmed(feature.label()),RESULT_SETTING_CONFIRMED);else finishMutation(M.bleLabelConfirmed(feature.label()));}}}
     private void finishMutation(Msg text){String key=mutation.key;Consumer<Boolean> completion=mutation.completion;mutation.completion=null;result(key,RESULT_CONFIRMED);clearMutation();notice(text);completed(completion,true);}
     private void finishMutation(Msg text,String evidence){String key=mutation.key;Consumer<Boolean> completion=mutation.completion;mutation.completion=null;result(key,evidence);clearMutation();notice(text);completed(completion,true);}
     private void clearMutation(){Consumer<Boolean> completion=mutation==null?null:mutation.completion;if(mutation!=null){for(Iterator<byte[]> i=queue.iterator();i.hasNext();)if(i.next()==mutation.bytes)i.remove();if(mutation.desiredPin!=null){Arrays.fill(mutation.desiredPin,'\u0000');Arrays.fill(mutation.bytes,(byte)0);}}mutation=null;completed(completion,false);}
