@@ -67,7 +67,9 @@ public final class FastSpeedReadsTest {
         check(ModelRegistry.rideReadSpeed(xt5) == null, "XT5 Max: unknown, hidden");
         DeviceDescriptor none = DeviceDescriptor.of("", "", 0, null, false, DeviceDescriptor.Transport.STANDARD, 0);
         check(ModelRegistry.rideReadSpeed(none) == null, "an unidentified scooter: hidden");
-        check(ModelRegistry.rideReadSpeed(DeviceDescriptor.simulated("25852", 0)) == null, "the simulator: never");
+        check(ModelRegistry.rideReadSpeed(DeviceDescriptor.simulated("25852", 0)) == null, "the simulator: never reads");
+        check(Arrays.equals(ModelRegistry.rideReadSpeedKnown(DeviceDescriptor.simulated("25852", 0)), LAYOUT), "but the Lab shows the switch for a simulated Ultra X");
+        check(ModelRegistry.rideReadSpeedKnown(DeviceDescriptor.simulated("24431", 0)) == null, "and not for another simulated model");
         check(ModelRegistry.rideReadSpeed(null) == null, "no scooter: never");
     }
 
@@ -190,6 +192,16 @@ public final class FastSpeedReadsTest {
         wrap.pushed(19.0, 0);
         wrap.asked(200);
         check(wrap.answered(0, answer(4, false), 300) == null && wrap.stop() == FastSpeedReads.Stop.DISAGREES, "a wrapped byte (0.4 against 19.0): stopped");
+        // The oldest push still counted (1.45 s): a hard start from 19.9 to a real 27 km/h would read 2.7 if wrapped; still stopped.
+        FastSpeedReads late = running(0);
+        late.pushed(19.9, 0);
+        late.asked(1350);
+        check(late.answered(0, answer(27, false), 1450) == null && late.stop() == FastSpeedReads.Stop.DISAGREES, "a wrapped byte 1.45 s after the push: stopped");
+        check(FastSpeedReads.disagreeKmh(60_000) == 14, "the allowance stops growing at the push's freshness limit (1.5 s): 14 km/h");
+        FastSpeedReads older = running(0);
+        older.pushed(19.9, 0);
+        older.asked(1500);
+        check(older.answered(0, answer(80, false), 1600) == null && older.stop() == FastSpeedReads.Stop.NONE, "a push 1.6 s old is no reference: not used, no fault");
     }
 
     private static void unasked() {

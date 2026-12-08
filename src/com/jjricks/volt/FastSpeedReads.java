@@ -7,8 +7,8 @@ package com.jjricks.volt;
  * recordings, the range estimate and every other reading still take the pushed speed alone.
  *
  * Measured on a UT5 Ultra X (25852), Dec 8 2026, rolling at walking pace: pushes every 1065 ms (median); 0x71 asked every
- * 250 ms answered in 150 ms (median, max 454 ms), 14 bytes, byte 0 speed x10 km/h. In 33 of 54 push intervals 0x71 showed
- * a change the push skipped, and 41 times it already held the next push's speed. Cost: about +220 frames / +1.5 kB sent
+ * 250 ms answered in 150 ms (median, max 454 ms), 14 bytes, byte 0 speed x10 km/h. In 36 of 54 push intervals 0x71 held
+ * values beyond the previous push, and in 18 it showed the next push's speed early. Cost: about +220 frames / +1.5 kB sent
  * and +5.2 kB received per minute. Other families: ModelRegistry.rideReadSpeed (none known yet).
  *
  * The rules, pure and on one clock (elapsed ms):
@@ -33,8 +33,11 @@ final class FastSpeedReads {
     static final long SHOWN_HOLD_MS = 1500;
     /** The 0x71 speed is used only while the latest push, and the answer itself, read below this. */
     static final double PUSH_ONLY_FROM_KMH = 20;
-    /** A push older than this is no reference: the 0x71 speed waits for a fresh one. */
-    static final long PUSH_FRESH_MS = 2500;
+    /**
+     * A push older than this is no reference: the 0x71 speed waits for a fresh one. Pushes come about once a second; kept
+     * short so that a byte wrapped past 25.5 km/h can't hide inside disagreeKmh()'s allowance for a push's age.
+     */
+    static final long PUSH_FRESH_MS = 1500;
     /** How far a 0x71 speed may differ from the latest push before the layout counts as wrong (disagreeKmh()). */
     static final double DISAGREE_KMH = 5, DISAGREE_KMH_PER_S = 6;
 

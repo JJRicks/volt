@@ -2191,7 +2191,7 @@ public final class MoreScreen implements AppScreen {
         labFoot = footnote("");
         // Faster live readings (FastSpeedReads): an app switch that only reads, offered where this scooter's ride read (0x71)
         // speed layout is known (ModelRegistry.rideReadSpeed); hidden on every other model.
-        fasterGroup = group(); fasterGroup.setTag("lab-faster-readings");
+        fasterGroup = group(); fasterGroup.setTag("lab_faster_readings");
         preferenceToggle(fasterGroup, "speed", T.moreLabFasterReadings(), T.moreLabFasterReadingsSub(), FastSpeedReads.KEY, false);
         LinearLayout tools = group();
         row(tools, "stats", T.moreLabEvidence(), null, this::commandEvidence).view.setTag("lab-evidence");
