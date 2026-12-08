@@ -31,8 +31,7 @@ public final class MaintenanceFieldsTest {
             roundTrips("de-DE", GERMAN, "310,7", "500");
             // en-US: a dot.
             roundTrips("en-US", null, "310.7", "500");
-            // French region with English, and the app in German on an English-US phone, for good measure.
-            roundTrips("en-FR", null, "310,7", "500");
+            // The app in German on an English-US phone. (Not en-FR: some JDKs have no data for it, and fall back to a dot.)
             roundTrips("en-US", GERMAN, "310,7", "500");
         } finally { Locale.setDefault(original); T.install(null); }
         nowResetsTheDateButton();
