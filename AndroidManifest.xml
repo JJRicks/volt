@@ -65,10 +65,20 @@
         <service android:name=".MaintenanceJobService" android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
         <activity android:name=".MainActivity" android:exported="true" android:resizeableActivity="true" android:windowSoftInputMode="adjustResize"
+            android:launchMode="singleTop"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- A setup link hands Volt an owner key to add (DeepLinkKey): volt://setup/key?identity=...&role=...&v=1.
+                 Exported and browsable, so any app or page can send it; the key it carries is validated strictly and
+                 stays inert until the rider connects near a scooter. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="volt" android:host="setup" android:path="/key" />
             </intent-filter>
         </activity>
     </application>

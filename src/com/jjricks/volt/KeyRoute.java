@@ -27,10 +27,12 @@ final class KeyRoute {
     static final String HELPER_FILE = "helper_file";
     /** Any other owner setup file: one without a helper's capture time, or a text capture. */
     static final String SETUP_FILE = "setup_file";
+    /** A key handed to Volt by a {@code volt://setup/key} setup link (DeepLinkKey), not from a file or capture. */
+    static final String DEEPLINK = "key_from_deeplink";
     /** No route saved: a profile from before routes were saved, the first version's migration, or a word Volt doesn't know. */
     static final String UNKNOWN = "unknown";
     static final List<String> ROUTES = Collections.unmodifiableList(Arrays.asList(
-            MADE, TYPED, SHIZUKU, CHROME_USB, DESKTOP_HELPER, HELPER_FILE, SETUP_FILE, UNKNOWN));
+            MADE, TYPED, SHIZUKU, CHROME_USB, DESKTOP_HELPER, HELPER_FILE, SETUP_FILE, DEEPLINK, UNKNOWN));
 
     /** A made key's state, from its record (NewOwnerKey) and whether the profile has a saved scooter address. */
     static final String MADE_NONE = "none", MADE_NOT_OFFERED = "not_offered", MADE_TIED = "offered_tied",
