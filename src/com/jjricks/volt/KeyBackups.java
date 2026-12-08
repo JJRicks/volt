@@ -142,12 +142,13 @@ final class KeyBackups {
         return result;
     }
 
+    /** A quoted string of twelve hex digits: the shape of an owner key, wherever it sits in text no reader can parse. */
+    private static final Pattern KEY_TEXT = Pattern.compile("\"([0-9a-fA-F]{12})\"");
     /**
-     * Twelve hex digits with no hex digit on either side, however quoted (double, single, escaped or none): the shape of an
-     * owner key, wherever it sits in text no reader can parse. A profile ID's last group (after "-") isn't one. Matching
-     * more only refuses more.
+     * Wider (2.0.8): twelve hex digits with no hex digit on either side, however quoted (single, escaped or none). A profile
+     * ID's last group (after "-") isn't one. Matching more only refuses more.
      */
-    private static final Pattern KEY_TEXT = Pattern.compile("(?<![0-9a-fA-F-])([0-9a-fA-F]{12})(?![0-9a-fA-F-])");
+    private static final Pattern KEY_ANY = Pattern.compile("(?<![0-9a-fA-F-])([0-9a-fA-F]{12})(?![0-9a-fA-F-])");
 
     /**
      * Owner keys in saved scooters the backup reader skipped, read as ScooterProfiles reads them: org.json, leniently,
@@ -183,6 +184,8 @@ final class KeyBackups {
     private static void unreadable(String text, List<BackupProfiles.Profile> out) {
         Matcher key = KEY_TEXT.matcher(text);
         while (key.find()) out.add(new BackupProfiles.Profile("", "", key.group(1), 0, "", "", ""));
+        Matcher any = KEY_ANY.matcher(text);
+        while (any.find()) out.add(new BackupProfiles.Profile("", "", any.group(1), 0, "", "", ""));
     }
     /**
      * The same scooter address with no conflicting serial: sameScooter() needs both serials once either is known, but a

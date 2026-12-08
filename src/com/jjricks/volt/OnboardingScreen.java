@@ -53,6 +53,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
@@ -392,9 +393,17 @@ public final class OnboardingScreen implements AppScreen {
         }
         // Read-only look at the stored list so an unbound service never triggers a write here.
         SharedPreferences stored = context.getSharedPreferences("profiles", Context.MODE_PRIVATE);
-        // As ScooterProfiles reads it: every entry it can read counts, past any it can't (design A).
+        // As ScooterProfiles reads it: every entry it can read counts, past any it can't (design A). Then the older read.
         try {
             for (ScooterProfiles.Profile p : ScooterProfiles.read(stored.getString("items", "[]")).profiles) if (p.configured()) return true;
+        } catch (Exception ignored) { }
+        try {
+            JSONArray items = new JSONArray(stored.getString("items", "[]"));
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject o = items.getJSONObject(i);
+                int role = o.optInt("role", 0);
+                if (o.optString("identity", "").matches("(?i)[0-9a-f]{12}") && (role == 0 || role == 1)) return true;
+            }
         } catch (Exception ignored) { }
         if (!stored.getBoolean("legacy_migrated", false)) {
             String legacy = context.getSharedPreferences("scooter", Context.MODE_PRIVATE).getString("identity", "");

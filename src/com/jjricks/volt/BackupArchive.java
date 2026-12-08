@@ -604,7 +604,9 @@ final class BackupArchive {
             // An owner key this phone holds that the backup lacks is gone once everything is replaced (KeyBackups):
             // without a backup of it saved here, that is the only copy Volt has.
             for (BackupProfiles.Profile dropped : KeyBackups.dropped(live, prepared.profiles))
-                if (!KeyBackups.saved(live, dropped))
+                if (KeyBackups.savedAt(live.get("app_settings"), dropped.id, dropped.identity) == 0)
+                    // A key with no profile ID: covered only by a saved backup holding the text set aside (KeyBackups.saved).
+                    if (!KeyBackups.saved(live, dropped))
                     throw new BackupException(M.backupEngineReplaceOwnerKeyUnsaved());
             result = replacement(live, prepared.preferences);
             // A made key's record (NewOwnerKey) for a key this phone and the backup hold under one profile ID: replacing
