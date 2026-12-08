@@ -5786,7 +5786,8 @@ public final class MainActivity extends Activity implements ScreenHost {
         if(scooterService==null||scooterService.profiles.active()==null){toast(T.mainImportChooseScooter());return;}
         // Flush edits before creating a separate dashboard reader.
         if(screen instanceof DashboardScreen){screen.close();screen=null;rebuild();}
-        try{DashboardConfig config=new DashboardConfig(preferences,scooterService.profiles.active().id);
+        // The model's Setting tiles, as Home builds them: a fallback for an unreadable dashboard exports what Home shows.
+        try{ScooterProfiles.Profile active=scooterService.profiles.active();DashboardConfig config=new DashboardConfig(preferences,active.id,false,ModelTiles.settingTiles(active.savedDescriptor()));
             saveText("volt-dashboards.json","application/json",config.exportLayouts());
         }catch(Exception error){toast(T.mainImportExportFailed());}
     }
