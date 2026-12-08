@@ -220,6 +220,8 @@ final class HeldSecurityNotice {
     }
     private var slots: [Slot] = []
     private var waiting = false
+    /// Moves only in clear() (tests): a look scheduled before it belongs to an earlier test and does nothing.
+    private var generation = 0
 
     /// The newest notice waiting, if any.
     var held: String? { slots.last?.text }
@@ -249,8 +251,11 @@ final class HeldSecurityNotice {
     /// A newer change of `feature` was sent: an older one's failure words still waiting would now be wrong (#852 r1).
     func withdraw(control feature: String) { slots.removeAll { $0.control == feature } }
 
-    /// Tests: nothing waiting and Volt in front, as at launch (the test host's own scene may be in the background).
-    func clear() { slots.removeAll(); inFront = true; deliveredSerial = nil }
+    /// Tests: nothing waiting and Volt in front, as at launch (the test host's own scene may be in the background). A
+    /// look still scheduled from before is forgotten: the next notice schedules its own rather than waiting behind it
+    /// (up to a held notice's 3.7 s spacing on a loaded runner: the slow suite, Dec 5 2026), and when the old look comes
+    /// it does nothing. No app path calls this.
+    func clear() { slots.removeAll(); inFront = true; deliveredSerial = nil; waiting = false; generation += 1 }
 
     private func add(_ slot: Slot) {
         slots.append(slot)
@@ -276,9 +281,10 @@ final class HeldSecurityNotice {
 
     private func look(after delay: TimeInterval) {
         waiting = true
+        let scheduled = generation
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             MainActor.assumeIsolated {
-                guard let self else { return }
+                guard let self, self.generation == scheduled else { return }
                 self.waiting = false
                 guard !self.slots.isEmpty else { return }
                 if self.presenting() || self.lineTaken { self.look(after: self.poll) } else { self.release() }
