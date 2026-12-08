@@ -210,6 +210,11 @@ for case in SIZES:
                        '-e', 'label', w, size=size)]
         STEPS += [inst(f'developer-settings-{w}', T + 'DeveloperSettingsValidation', '-e', 'theme', theme, size=size),
                   inst(f'dashboard-offline-lock-{w}', T + 'DashboardValidation', '-e', 'mode', 'offline-lock', '-e', 'theme', theme, size=size)]
+# Setup's questions and Best ways for you (2.0.8, docket item 7): rankings, the account number route, and the owner's
+# renders at the narrow and common phone widths and the unfolded Fold, in both themes.
+for size, w in (('344x882', '344'), ('412x915', '412'), ('790x820', 'fold')):
+    for theme in ('dark', 'light'):
+        STEPS += [inst(f'setup-questions-{w}-{theme}', T + 'SetupQuestionsValidation', '-e', 'theme', theme, '-e', 'label', w, size=size)]
 STEPS += [
     inst('dashboard', T + 'DashboardValidation'),
     inst('dashboard-layout-slots', T + 'DashboardValidation', '-e', 'mode', 'layout-slots'),

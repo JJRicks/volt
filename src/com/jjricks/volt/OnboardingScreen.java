@@ -568,7 +568,7 @@ public final class OnboardingScreen implements AppScreen {
 
     private void go(int next) {
         // Steps move like pages: forward arrives from the right, Back returns from the left.
-        Motion.page(root, Integer.signum(next - step), () -> {
+        Motion.page(root, Integer.signum(Integer.compare(place(next), place(step))), () -> {
             step = next;
             prefs.edit().putInt(KEY_STEP, next).apply();
             if (next == IMPORT) leaveMadeKey();
@@ -577,6 +577,17 @@ public final class OnboardingScreen implements AppScreen {
         if (title != null) title.post(() -> {
             if (!closed && title != null) title.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null);
         });
+    }
+
+    /**
+     * Where a step sits in the flow, for which way a page slides: the questions (KEEP, KIT, WAYS) come between the first
+     * question (PATH) and Before you start, and the account number page takes the identity step's place.
+     */
+    private static int place(int step) {
+        switch (step) {
+            case KEEP: return 11; case KIT: return 12; case WAYS: return 13; case ACCOUNT: return 80;
+            default: return step <= PATH ? step * 10 : step * 10 + 10;
+        }
     }
 
     private void finish(boolean skipped) {
