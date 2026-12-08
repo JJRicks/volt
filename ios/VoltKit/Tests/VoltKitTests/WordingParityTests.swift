@@ -136,6 +136,74 @@ final class WordingParityTests: XCTestCase {
         XCTAssertEqual(ConnectionFailureLine.key(.READ_TIMEOUT), "ble_failed_signal_lost")
     }
 
+    /// #975 F09: through the real Session, a failure with a change in flight keeps that change (BleController.failed's
+    /// `mutation`), so the activity line gets Android's drop form: link lost, a write failed, a write timed out. A change
+    /// with no readback in time was cleared first (BleController.mutationTimeout clears it before failed): plain words.
+    func testASessionFailureKeepsTheChangeInFlight() {
+        final class Quiet: SessionDelegate {
+            func sessionStateChanged(_ session: Session) {}
+            func sessionChangeFinished(_ session: Session, _ outcome: ChangeOutcome) {}
+        }
+        let quiet = Quiet()
+        func open(_ configure: (SimulatedScooter) -> Void = { _ in }) -> (Session, SimulatedScooter, ManualScheduler) {
+            let clock = ManualScheduler()
+            let scooter = SimulatedScooter(owner: testOwner, style: .aes, serial: "N2538000US1234567", scheduler: clock)
+            let session = Session(owner: OwnerIdentity(hex: testOwner)!, advertisedPid: "2538", link: scooter, scheduler: clock)
+            session.delegate = quiet
+            scooter.session = session
+            session.linkReady()
+            clock.advance(3_000)
+            XCTAssertEqual(session.state, .ready)
+            configure(scooter)
+            return (session, scooter, clock)
+        }
+        /// Sends Lock, and moves the clock until its frame is the one being written.
+        func sendLock(_ session: Session, _ scooter: SimulatedScooter, _ clock: ManualScheduler) {
+            guard case .sent = session.lock(false) else { return XCTFail("Lock refused") }
+            var steps = 0
+            while scooter.changes.isEmpty && !session.state.isTerminal && steps < 500 { clock.advance(10); steps += 1 }
+            XCTAssertEqual(scooter.changes.count, 1, "the Lock frame went out")
+        }
+        let lock = Session.FailedChange(feature: "lock", kind: .set, origin: .user, sent: true)
+
+        // Link lost with Lock sent and unanswered.
+        var (session, scooter, clock) = open { $0.acknowledgesChanges = false }
+        sendLock(session, scooter, clock)
+        session.linkLost()
+        XCTAssertEqual(session.state, .failed(.linkLost))
+        XCTAssertEqual(session.failedChange, lock)
+        XCTAssertEqual(ConnectionFailureLine.line("Connection lost", change: session.failedChange, reconnect: true, nativeDrop: true),
+                       "Connection lost · change cancelled")
+
+        // The Lock frame's write failed.
+        (session, scooter, clock) = open { $0.writeDelayMs = 1_000 }
+        sendLock(session, scooter, clock)
+        session.linkWriteFinished(success: false)
+        XCTAssertEqual(session.state, .failed(.writeFailed))
+        XCTAssertEqual(session.failedChange, lock)
+        XCTAssertEqual(ConnectionFailureLine.line("Send failed", change: session.failedChange, reconnect: true),
+                       "Send failed · change cancelled")
+
+        // The Lock frame's write never finished.
+        (session, scooter, clock) = open { $0.writeDelayMs = 1_000_000 }
+        sendLock(session, scooter, clock)
+        clock.advance(Session.writeTimeoutMs + 100)
+        XCTAssertEqual(session.state, .failed(.writeTimedOut))
+        XCTAssertEqual(session.failedChange, lock)
+
+        // No readback in time: cleared before the failure, as on Android.
+        (session, scooter, clock) = open { $0.appliesChanges = false }
+        sendLock(session, scooter, clock)
+        clock.advance(Session.changeTimeoutMs + 500)
+        XCTAssertEqual(session.state, .failed(.changeNotConfirmed))
+        XCTAssertNil(session.failedChange)
+
+        // Nothing in flight: nothing kept.
+        (session, scooter, clock) = open()
+        session.linkLost()
+        XCTAssertNil(session.failedChange)
+    }
+
     /// A change in flight when the link ended: Android's dropNotice forms, all of which SAFE shares.
     func testADroppedChangeKeepsAndroidsDropForm() {
         let lock = Session.FailedChange(feature: "lock", kind: .set, origin: .user, sent: true)
@@ -167,8 +235,14 @@ final class WordingParityTests: XCTestCase {
         XCTAssertEqual(StatsOverview.ringDescription(percent: 40, caption: "", charging: true, live: true), "Battery 40 percent, charging")
         XCTAssertEqual(StatsOverview.ringDescription(percent: 40, caption: "", charging: true, live: false),
                        "Battery 40 percent, charging, last seen reading")
-        XCTAssertEqual(StatsOverview.ringDescription(percent: nil, caption: "No reading", charging: false, live: false),
-                       "Battery not reported, last seen reading, No reading")
+        // #975 F08: with no reading at all, the no-reading words, never "last seen reading".
+        let empty = StatsOverview(readings: [:], range: nil, units: "mi", display: { _ in "" }, savedTime: { _ in "" })
+        XCTAssertFalse(empty.ringHasReading)
+        XCTAssertEqual(empty.ringSpoken, "Battery not reported, No reading")
+        let blank = HistoryReading(key: "battery_percent", label: "b", group: "Battery", value: nil, unit: "%", number: nil,
+                                   capturedWallMs: 0, live: false)
+        XCTAssertEqual(StatsOverview(readings: ["battery_percent": blank], range: nil, units: "mi", display: { _ in "" },
+                                     savedTime: { _ in "" }).ringSpoken, "Battery not reported, No reading")
         XCTAssertEqual(StatsOverview.ringDescription(percent: 140, caption: "", charging: false, live: true), "Battery not reported",
                        "outside 0 to 100: not reported")
     }

@@ -474,8 +474,13 @@ extension SetupScanList {
     static func chip(_ s: ScanSighting, saved: Bool, model: AppModel, session: SetupSession) -> SightingCard.Saved {
         guard saved else { return .no }
         let own = SetupConnectView.unaccepted(session.createdID, model: model)?.id
-        let match = model.saved.filter { $0.id != own }.first { ScooterMatcher.match(s.candidate, among: [$0]) != nil }
-        return SightingCard.Saved.of(match, active: model.activeScooter)
+        return chip(s.candidate, among: model.saved.filter { $0.id != own }, active: model.activeScooter)
+    }
+
+    /// The chip for the strongest match over every other profile at once (ScooterMatcher.match, as Add a scooter's list
+    /// reads it), never the first profile that matches at all (#975 F07).
+    static func chip(_ candidate: ScooterCandidate, among others: [SavedScooter], active: SavedScooter?) -> SightingCard.Saved {
+        SightingCard.Saved.of(ScooterMatcher.match(candidate, among: others)?.scooter, active: active)
     }
 }
 

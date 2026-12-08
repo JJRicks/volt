@@ -9,6 +9,8 @@ public struct StatsOverview: Equatable, Sendable {
     public let ringPercent: Double?
     public let ringCaption: String
     public let ringLive: Bool
+    /// Whether the ring has any battery reading, live or last seen (false: the "No reading" caption).
+    public let ringHasReading: Bool
     public let headline: String
     public let headlineLive: Bool
     /// The detail lines, in order; the pack line's `chip` is the health estimate's tag after it.
@@ -21,8 +23,11 @@ public struct StatsOverview: Equatable, Sendable {
     }
 
     /// The ring as VoiceOver reads it (Ui.BatteryRing.describe; Data's ring never shows charging: StatsScreen passes false).
+    /// With no reading at all the ring says the no-reading words ("Battery not reported, No reading"), not the
+    /// last-seen template: there is no last-seen reading to speak of (#975 F08; Android's setLive(false) says "last
+    /// seen reading" here too, a difference row).
     public var ringSpoken: String {
-        StatsOverview.ringDescription(percent: ringPercent, caption: ringCaption, charging: false, live: ringLive)
+        StatsOverview.ringDescription(percent: ringPercent, caption: ringCaption, charging: false, live: ringLive || !ringHasReading)
     }
 
     /// Ui.BatteryRing.describe: one whole template per state (ui_battery_description*), filled with the level ("82
@@ -61,6 +66,7 @@ public struct StatsOverview: Equatable, Sendable {
         if soc == nil || soc?.value == nil { ringCaption = TextCatalog.string("stats_battery_no_reading") }
         else { ringCaption = soc!.live ? "" : TextCatalog.string("stats_battery_last_seen") }
         ringLive = soc?.live ?? false
+        ringHasReading = soc?.value != nil
         headline = StatsOverview.rangeHeadline(range, units: units)
         headlineLive = range.map { $0.live && $0.value != nil } ?? false
         var electrical: [String] = []

@@ -823,8 +823,10 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         case .ready:
             // Another saved scooter's address or serial: the link ends, nothing saved, no retry (Android's
             // bleFailedOtherSaved), and the find's words are the refusal, never "found".
+            // Logged in English without the other scooter's name (#975 F02): the shown refusal names it, in the
+            // rider's language.
             if findPick != nil, let serial = s.serial, let why = onFindRefused?(serial, transport.candidate) {
-                return stop(why)
+                return stop(why, logged: L.english("ble_failed_not_saved"))
             }
             ownerCheckVariant = s.ownerCheckVariant
             serial = s.serial
@@ -1425,7 +1427,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             guard let self, self.attemptOpen, self.attemptToken == token, ScooterConnection.trying(self.phase) else { return }
             self.diagnostic(.CONNECT_TIMEOUT)
             self.endAttempt(.CONNECT_TIMEOUT)
-            self.timedOut()
+            // Over a link that is already up nothing is retried yet (it ends at the owner-check deadline or a drop):
+            // the attempt is logged as timed out, without "· retrying", Retrying… or its note (#975 F03).
+            self.timedOut(retrying: !self.linkIsUp)
             // A link that is up (not ready yet) ends on its own, at the owner-check deadline or a drop; its reconnect
             // begins the next attempt, so no second window opens over the same link, and its drop isn't recorded as a
             // second failure of this attempt (#809 r2).
@@ -1446,8 +1450,11 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// shown while Volt waits (the details' "Retrying…", setup's status line) and logged. CoreBluetooth's pending connect
     /// stays underneath, so this only says what Android's state says; nothing is cancelled. A search (Android's scan,
     /// whose own timeout says "No scooter found") isn't a connect.
-    private func timedOut() {
+    /// - Parameter retrying: false when the 18 s window ends over a link that is up: Volt keeps that link (the owner
+    ///   check may still answer), so only the plain "Timed out" is logged, and nothing says a retry is coming.
+    private func timedOut(retrying: Bool = true) {
         guard phase != .searching else { return }
+        guard retrying else { return noteEvent(L.english("ble_failed_timed_out")) }
         let english = L.english("ble_drop_retrying", L.english("ble_failed_timed_out"))
         noteEvent(english)
         retryNote = TextCatalog.string("ble_drop_retrying", TextCatalog.string("ble_failed_timed_out"))

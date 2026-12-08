@@ -87,6 +87,26 @@ final class ConnectionFailureWordsTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(transport.opens, 2, "the silent link was closed and reconnected")
     }
 
+    /// #975 F03: the 18 s window ending over a link that is already up (a slow first connection) retries nothing yet, so
+    /// neither Retrying… nor "Timed out · retrying" shows, and the plain "Timed out" is logged for the attempt.
+    func testTheWindowEndingOverAnUpLinkSaysNoRetry() {
+        let c = connection(.pending)
+        c.start()
+        settle(10_000)
+        transport.linkNow()
+        settle(100)
+        XCTAssertEqual(c.phase, .connecting, "linked, not ready")
+        settle(8_100)
+        XCTAssertNil(c.retryNote, "no retry is coming over the up link")
+        XCTAssertEqual(c.phase, .connecting, "not Retrying…")
+        XCTAssertFalse(said.contains("Timed out · retrying"), "\(said)")
+        assertShared("Timed out")
+        XCTAssertEqual(transport.opens, 1)
+        transport.readyNow()
+        settle(3_000)
+        XCTAssertNil(c.retryNote)
+    }
+
     func testStoppingEndsTheTimedOutWords() {
         let c = connection(.pending)
         c.start()
@@ -243,6 +263,16 @@ final class WordingParityAppTests: XCTestCase {
         XCTAssertEqual(SightingCard.Saved.yours.spoken, ", your scooter")
         XCTAssertEqual(SightingCard.Saved.saved.spoken, ", saved scooter in My scooters")
         XCTAssertEqual(SightingCard.Saved.no.spoken, "")
+        // #975 F07: setup's chip is the strongest match over every profile, as Add's list: the active scooter matching by
+        // its identifier alone loses to another profile matching by identifier and address.
+        let peripheral = UUID()
+        let address = "02:00:00:00:00:09"
+        let active = SavedScooter(name: "Mine", peripheralID: peripheral)
+        let strongest = SavedScooter(name: "Other", peripheralID: peripheral, hardwareAddress: address)
+        let candidate = ScooterCandidate(peripheralID: peripheral, hardwareAddress: HardwareAddress(text: address))
+        XCTAssertEqual(SetupScanList.chip(candidate, among: [active, strongest], active: active), .saved)
+        XCTAssertEqual(SetupScanList.chip(candidate, among: [active], active: active), .yours)
+        XCTAssertEqual(SetupScanList.chip(ScooterCandidate(peripheralID: UUID()), among: [active, strongest], active: active), .no)
     }
 
     /// G11: the slot names the reading as the card does (HomeReadingsEditor.slot: DashboardScreen.cardLabel); the row's
@@ -260,13 +290,32 @@ final class WordingParityAppTests: XCTestCase {
                                                   RideChartData.Value(time: 1_000, value: 14, segment: 0)],
                                          scale: ChartScale.Range(0, 40))
         XCTAssertEqual(RideChartPanel.spoken([], at: 500), "No readings selected")
-        XCTAssertEqual(RideChartPanel.spoken([speed], at: .nan), "No recorded samples")
+        // #975 F05: with no cursor yet the chart reads where the readout does (the last sample every chosen line has),
+        // never "No recorded samples" while it draws lines.
+        XCTAssertEqual(RideChartPanel.spoken([speed], at: .nan), RideChartPanel.spoken([speed], at: 1_000))
+        XCTAssertTrue(RideChartPanel.spoken([speed], at: .nan).hasPrefix("At 0:01.000. "))
         let at = RideChartPanel.spoken([speed], at: 1_000)
         XCTAssertTrue(at.hasPrefix("At 0:01.000. "), at)
         XCTAssertTrue(at.hasSuffix(": 14.0 mph"), "the sample is at the cursor: no second time: \(at)")
         let empty = RideChartData.Series(key: "gps_speed", unit: "mph", color: 0, index: 2,
                                          values: [RideChartData.Value(time: 1_000, value: nil, segment: 0)], scale: ChartScale.Range(0, 40))
         XCTAssertTrue(RideChartPanel.spoken([empty], at: 1_000).hasSuffix(": No reading"))
+        // #975 F04: a chosen line without data is spoken as chosen: "No reading" beside a line with data, and a chart
+        // of only such lines "No recorded samples" (RideChartView's NaN cursor), never "No readings selected".
+        let none = RideChartData.Series(key: "gps_speed", unit: "mph", color: 0, index: 2, values: [], scale: ChartScale.Range(0, 40))
+        XCTAssertFalse(none.available)
+        XCTAssertEqual(RideChartPanel.spoken([none], at: .nan), "No recorded samples")
+        let power = RideChartData.Series(key: "power_w", unit: "W", color: 0, index: 0,
+                                         values: [RideChartData.Value(time: 2_000, value: 300, segment: 0)], scale: ChartScale.Range(0, 1000))
+        let mixed = RideChartPanel.spoken([power, none], at: .nan)
+        XCTAssertTrue(mixed.hasPrefix("At 0:02.000. "), mixed)
+        XCTAssertTrue(mixed.hasSuffix(": No reading"), "the chosen line without data is named: \(mixed)")
+        // #975 F06: an absurd restored time can't trap the conversion (Java's saturating (long) cast).
+        XCTAssertEqual(RideChartPanel.javaLong(9.3e18), Int64.max)
+        XCTAssertEqual(RideChartPanel.javaLong(-9.3e18), Int64.min)
+        XCTAssertEqual(RideChartPanel.javaLong(.nan), 0)
+        XCTAssertEqual(RideChartPanel.javaLong(1_999.9), 1_999)
+        XCTAssertTrue(RideChartPanel.spoken([speed], at: 9.3e18).hasPrefix("At "))
         XCTAssertEqual(TextCatalog.string("maps_chart_zoom_in"), "Zoom in")
         XCTAssertEqual(TextCatalog.string("maps_chart_zoom_out"), "Zoom out")
         XCTAssertEqual(TextCatalog.string("maps_chart_fit_ride"), "Fit whole ride")
