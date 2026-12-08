@@ -43,6 +43,10 @@ targets:
       # The iPhone's release notes: Home's one-time What's new sheet shows the installed version's (Areas/WhatsNewArea.swift).
       - path: ../RELEASE-NOTES.md
         buildPhase: resources
+      # Apple's privacy manifest: no tracking, no data collected, and the required-reason APIs the app and VoltKit use.
+      # The VoltLive extension uses none of those APIs (PrivacyManifestTests checks both).
+      - path: Privacy/PrivacyInfo.xcprivacy
+        buildPhase: resources
       # The app icon: Android's launcher icon (the Volt bolt on its launcher background), drawn by Tools/app-icon.swift.
       - path: Resources/Assets.xcassets
     dependencies:

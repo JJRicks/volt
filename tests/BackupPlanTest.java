@@ -32,8 +32,92 @@ public final class BackupPlanTest {
             modelEvidence(root);
             homeStyle(root, source);
             estimateTip(root);
-            System.out.println("BackupPlanTest: " + checks + " checks passed (profile resolution, merge rules, UUID and clock duplicates, shared destinations, fresh install, charge limit, no-scooter layout, model evidence fields, Home style, estimate tip)");
+            replaceAfterAddPreview(root, source, complete);
+            keptCopyFails(root, complete);
+            System.out.println("BackupPlanTest: " + checks + " checks passed (profile resolution, merge rules, UUID and clock duplicates, shared destinations, fresh install, charge limit, no-scooter layout, model evidence fields, Home style, estimate tip, Replace after an Add preview)");
         } finally { AppDataArchive.deleteTree(root); }
+    }
+
+    /** The backup's recordings below files/, by relative path, as RideArchive digests (BackupTestStore.fileHashes without the database). */
+    private static Map<String, String> recordingHashes(BackupTestStore store) throws IOException { Map<String, String> r = store.fileHashes(); r.remove("database"); return r; }
+    private static Map<String, String> stagedHashes(BackupArchive.Prepared prepared) throws IOException {
+        Map<String, String> result = new TreeMap<>();
+        for (String folder : new String[]{"rides", "phone-rides", "charge-recordings"}) {
+            File[] list = new File(prepared.data, "files/" + folder).listFiles();
+            if (list != null) for (File f : list) result.put(folder + "/" + f.getName(), Base64.getEncoder().encodeToString(RideArchive.digest(f)));
+        }
+        return result;
+    }
+    /**
+     * Replace everything after an Add preview of the same file (A3, 2.0.8; review of #716): planning the Add re-associates
+     * the staged journals of a mapped scooter in place, and Replace everything planned on that stage must still install the
+     * backup's files as they were (bytes, scooter and a charge's date). An Add back onto the backup's own scooter after a
+     * mapped preview gets the backup's own bytes too.
+     */
+    private static void replaceAfterAddPreview(File root, BackupTestStore source, byte[] complete) throws Exception {
+        Map<String, String> backup = recordingHashes(source);
+        BackupTestStore phone = BackupArchiveTest.phone(new File(root, "add-then-replace"));
+        BackupArchive.Prepared prepared = phone.stage(complete);
+        Map<String, String> pristine = stagedHashes(prepared);
+        Map<String, Long> dates = new TreeMap<>();
+        for (File f : new File(prepared.data, "files/charge-recordings").listFiles()) dates.put(f.getName(), f.lastModified());
+        Map<String, String> chosen = new LinkedHashMap<>(); chosen.put(A, C); chosen.put(B, C);
+        BackupArchive.Plan add = BackupArchive.plan(phone, prepared, BackupTestStore.all(), false, chosen);
+        check(add.lines.contains("“Fold UT5” → Phone UT5"), "the Add preview maps the backup's scooter onto this phone's: " + add.lines);
+        check(!stagedHashes(prepared).equals(pristine), "the Add preview re-associated staged journals (the case under test)");
+        BackupArchive.Plan replace = BackupArchive.plan(phone, prepared, BackupTestStore.all(), true, Collections.<String, String>emptyMap());
+        check(stagedHashes(prepared).equals(pristine), "Replace everything plans on the backup's files as they were, not the Add preview's");
+        for (File f : new File(prepared.data, "files/charge-recordings").listFiles()) check(dates.get(f.getName()) == f.lastModified(), "a charge keeps its date through the preview: " + f.getName());
+        BackupTransaction.apply(phone, replace);
+        check(recordingHashes(phone).equals(backup), "Replace everything after an Add preview installs exactly the backup's recordings: " + recordingHashes(phone).keySet());
+        int forA = 0, forB = 0, other = 0;
+        for (RideStore.Summary ride : new RideStore(new File(phone.files(), "rides")).list()) if (ride.scooterId.equals(A)) forA++; else if (ride.scooterId.equals(B)) forB++; else other++;
+        check(forA == 2 && forB == 1 && other == 0, "every ride stays with the backup's own scooter, none on the preview's mapped one: " + forA + "/" + forB + "/" + other);
+        BackupTestStore again = BackupArchiveTest.phone(new File(root, "add-then-own"));
+        BackupArchive.Prepared second = again.stage(complete);
+        Map<String, String> own = stagedHashes(second);
+        BackupArchive.plan(again, second, BackupTestStore.all(), false, chosen);
+        // The backup's Spare (B) is not on this phone, so it can be added under its own ID; its Fold UT5 (A) is this phone's
+        // scooter by serial and is left out here.
+        Map<String, String> back = new LinkedHashMap<>(); back.put(A, BackupArchive.SKIP); back.put(B, B);
+        Map<String, String> spare = new TreeMap<>(), ownSpare = new TreeMap<>(), now = stagedHashes(second);
+        for (BackupArchive.Recording r : second.rides) if (r.profile.equals(B)) spare.put(r.path, own.get(r.path));
+        for (BackupArchive.Recording r : second.charges) if (r.profile.equals(B)) spare.put(r.path, own.get(r.path));
+        check(spare.size() == 2, "the Spare has one ride and one charge in the backup: " + spare.keySet());
+        for (String path : spare.keySet()) check(!now.get(path).equals(spare.get(path)), "the mapped preview rewrote the Spare's " + path);
+        BackupArchive.Plan mine = BackupArchive.plan(again, second, BackupTestStore.all(), false, back);
+        now = stagedHashes(second); for (String path : spare.keySet()) ownSpare.put(path, now.get(path));
+        check(ownSpare.equals(spare), "an Add back onto the backup's own scooter after a mapped preview stages the backup's own bytes");
+        check(BackupArchive.plan(again, second, BackupTestStore.all(), false, back).same(mine), "planning that Add again changes nothing");
+        BackupArchive.plan(again, second, BackupTestStore.all(), true, Collections.<String, String>emptyMap());
+        BackupArchive.Plan mapped = BackupArchive.plan(again, second, BackupTestStore.all(), false, chosen);
+        BackupTransaction.apply(again, mapped);
+        int onC = 0; for (RideStore.Summary ride : new RideStore(new File(again.files(), "rides")).list()) if (ride.scooterId.equals(C)) onC++;
+        check(onC == 4, "a mapped Add after a Replace preview still lands on the chosen scooter: " + onC);
+    }
+
+    /**
+     * A merge plan's copy of a journal it is about to re-associate fails part way (no space, on a phone): the partial copy
+     * goes at once, so it holds no space while the rider retries in the same session (council P3 on #966), the journal is
+     * left as the backup held it, and the retry plans and later Replace everything still installs the backup's own files.
+     * The failure here is a folder in the partial copy's place, which no copy can write over.
+     */
+    private static void keptCopyFails(File root, byte[] complete) throws Exception {
+        BackupTestStore phone = BackupArchiveTest.phone(new File(root, "kept-copy-fails"));
+        BackupArchive.Prepared prepared = phone.stage(complete);
+        Map<String, String> pristine = stagedHashes(prepared);
+        String path = null; for (BackupArchive.Recording r : prepared.rides) if (r.profile.equals(A)) { path = r.path; break; }
+        File partial = new File(prepared.directory, "originals/" + path + ".partial");
+        BackupTestStore.file(new File(partial, "blocker"), "a copy cut short");
+        Map<String, String> chosen = new LinkedHashMap<>(); chosen.put(A, C); chosen.put(B, C);
+        rejects(() -> BackupArchive.plan(phone, prepared, BackupTestStore.all(), false, chosen), "a failed copy fails the plan before the journal is rewritten");
+        check(!partial.exists(), "the partial copy is removed when the copy fails");
+        check(stagedHashes(prepared).get(path).equals(pristine.get(path)), "the journal whose copy failed is still the backup's");
+        BackupArchive.Plan retry = BackupArchive.plan(phone, prepared, BackupTestStore.all(), false, chosen);
+        check(retry.lines.contains("“Fold UT5” → Phone UT5") && new File(prepared.directory, "originals/" + path).isFile(), "the retry plans and keeps the copy");
+        BackupArchive.plan(phone, prepared, BackupTestStore.all(), true, Collections.<String, String>emptyMap());
+        check(stagedHashes(prepared).equals(pristine), "Replace everything after the retry plans on the backup's own files");
+        BackupArchive.discard(phone, prepared);
     }
 
     /**
