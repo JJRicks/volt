@@ -16,7 +16,7 @@ struct SetupOwnerFile: Equatable {
 
     /// Why a picked file wasn't taken, in Android's words (MainActivity's IMPORT_OWNER result): over 1 MiB
     /// (readLimited: main_import_too_big), unreadable (main_import_setup_unreadable), or no owner key in it.
-    enum Refusal: Equatable {
+    enum Refusal: Error, Equatable {
         case tooBig, unreadable, notOwnerFile
         var words: String {
             switch self {
@@ -32,7 +32,8 @@ struct SetupOwnerFile: Equatable {
         guard let data else { return .failure(.unreadable) }
         // readLimited: more than 1 MiB is refused before anything is parsed.
         guard data.count <= OwnerIdentityParser.maxInput else { return .failure(.tooBig) }
-        return read(data).map { .success($0) } ?? .failure(.notOwnerFile)
+        guard let file = read(data) else { return .failure(.notOwnerFile) }
+        return .success(file)
     }
 
     /// The file read as Android reads a picked owner file: at most OwnerIdentityParser.maxInput, an owner key in it.

@@ -205,3 +205,66 @@ final class ConnectionFailureWordsTests: XCTestCase {
         }
     }
 }
+
+/// F4's other wording items in the app: the owner file's refusals, Add a scooter's chips, the Overview readings slot's
+/// name (G11) and the ride chart's spoken value.
+final class WordingParityAppTests: XCTestCase {
+    func testTheOwnerFilesLimitAndItsTwoMessages() {
+        let owner = "{\"owner_identity\": \"860012345678\", \"name\": \"Commuter\"}"
+        guard case .success(let file) = SetupOwnerFile.load(Data(owner.utf8)) else { return XCTFail("a real owner file") }
+        XCTAssertEqual(file.name, "Commuter")
+        XCTAssertEqual(SetupOwnerFile.load(nil), .failure(.unreadable))
+        XCTAssertEqual(SetupOwnerFile.load(Data(repeating: 0x41, count: OwnerIdentityParser.maxInput + 1)), .failure(.tooBig))
+        XCTAssertNotEqual(SetupOwnerFile.load(Data(repeating: 0x41, count: OwnerIdentityParser.maxInput)), .failure(.tooBig),
+                          "exactly 1 MiB is read, as readLimited reads it")
+        XCTAssertEqual(SetupOwnerFile.load(Data("{\"name\": \"Commuter\"}".utf8)), .failure(.notOwnerFile))
+        XCTAssertEqual(SetupOwnerFile.Refusal.tooBig.words, "Owner setup files must be smaller than 1 MiB.")
+        XCTAssertEqual(SetupOwnerFile.Refusal.unreadable.words, "The owner setup file could not be read.")
+        XCTAssertEqual(SetupOwnerFile.Refusal.notOwnerFile.words, "Not an owner file.")
+        let session = SetupSession()
+        session.ownerFileRefusal = .tooBig
+        SetupOwnerFileView.take(file, session: session)
+        XCTAssertNil(session.ownerFileRefusal, "a taken file clears the refusal")
+    }
+
+    func testAddAScootersChipsAreAndroids() {
+        let mine = SavedScooter(name: "Commuter", peripheralID: UUID())
+        let other = SavedScooter(name: "Weekend", peripheralID: UUID())
+        XCTAssertEqual(SightingCard.Saved.of(mine, active: mine), .yours)
+        XCTAssertEqual(SightingCard.Saved.of(other, active: mine), .saved)
+        XCTAssertEqual(SightingCard.Saved.of(nil, active: mine), .no)
+        XCTAssertEqual(SightingCard.Saved.yours.chip, "Yours")
+        XCTAssertEqual(SightingCard.Saved.saved.chip, "Saved")
+        XCTAssertNil(SightingCard.Saved.no.chip)
+        XCTAssertEqual(SightingCard.Saved.yours.spoken, ", your scooter")
+        XCTAssertEqual(SightingCard.Saved.saved.spoken, ", saved scooter in My scooters")
+        XCTAssertEqual(SightingCard.Saved.no.spoken, "")
+    }
+
+    /// G11: the slot names the reading as the card does (HomeReadingsEditor.slot: DashboardScreen.cardLabel); the row's
+    /// line keeps the short names (HomeReadingsEditor.name).
+    func testOverviewReadingsSlotsSayTotalOdometer() {
+        XCTAssertEqual(HomeReadingsText.slotName(HomeReadings.odometer), "Total odometer")
+        XCTAssertEqual(HomeReadingsText.slotName(HomeReadings.driveMode), "Drive mode")
+        XCTAssertEqual(HomeReadingsText.summary([HomeReadings.odometer, HomeReadings.driveMode]), "Odometer, Drive mode")
+    }
+
+    /// RideChartView.updateAccessibilityDescription's sentences after the chart's name (VoiceOver's label).
+    func testTheRideChartSpeaksAsAndroids() {
+        let speed = RideChartData.Series(key: "gps_speed", unit: "mph", color: 0, index: 2,
+                                         values: [RideChartData.Value(time: 0, value: 12, segment: 0),
+                                                  RideChartData.Value(time: 1_000, value: 14, segment: 0)],
+                                         scale: ChartScale.Range(0, 40))
+        XCTAssertEqual(RideChartPanel.spoken([], at: 500), "No readings selected")
+        XCTAssertEqual(RideChartPanel.spoken([speed], at: .nan), "No recorded samples")
+        let at = RideChartPanel.spoken([speed], at: 1_000)
+        XCTAssertTrue(at.hasPrefix("At 0:01.000. "), at)
+        XCTAssertTrue(at.hasSuffix(": 14.0 mph"), "the sample is at the cursor: no second time: \(at)")
+        let empty = RideChartData.Series(key: "gps_speed", unit: "mph", color: 0, index: 2,
+                                         values: [RideChartData.Value(time: 1_000, value: nil, segment: 0)], scale: ChartScale.Range(0, 40))
+        XCTAssertTrue(RideChartPanel.spoken([empty], at: 1_000).hasSuffix(": No reading"))
+        XCTAssertEqual(TextCatalog.string("maps_chart_zoom_in"), "Zoom in")
+        XCTAssertEqual(TextCatalog.string("maps_chart_zoom_out"), "Zoom out")
+        XCTAssertEqual(TextCatalog.string("maps_chart_fit_ride"), "Fit whole ride")
+    }
+}

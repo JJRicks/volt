@@ -38,7 +38,7 @@ struct AddScooterView: View {
                 }
                 ForEach(hub.sightings) { s in
                     NavigationLink(value: Route.addKey(s.id)) {
-                        SightingCard(sighting: s, saved: SightingCard.Saved.of(ScooterMatcher.match(s.candidate, among: model.saved),
+                        SightingCard(sighting: s, saved: SightingCard.Saved.of(ScooterMatcher.match(s.candidate, among: model.saved)?.scooter,
                                                                                active: model.activeScooter))
                     }
                     .buttonStyle(.plain)

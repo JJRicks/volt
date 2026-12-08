@@ -31,7 +31,11 @@ final class WordingParityTests: XCTestCase {
     /// group may ever reach "Unsupported scooter" while the scooter offers it.
     func testEveryModelGroupsServicesAreSupported() {
         var layers = Set<ModelLayer>()
-        let pids = ModelRegistry.listed + ModelRegistry.golf + ModelRegistry.otherTransport + ModelRegistry.exo + ["2538", "25382", "9999", ""]
+        var pids: [String] = ModelRegistry.listed
+        pids += ModelRegistry.golf
+        pids += ModelRegistry.otherTransport
+        pids += ModelRegistry.exo
+        pids += ["2538", "25382", "9999", ""]
         let transports: [TransportKind] = [.standard, .ldEbike, .digitechEbike, .exo, .unverified]
         let serviceTables: [[String]] = [
             [ScooterServices.service],
@@ -47,20 +51,18 @@ final class WordingParityTests: XCTestCase {
         ]
         var checked = 0
         // Advertised model IDs on every transport, and the UT5 MAX known by its serial alone.
-        var identities = pids.flatMap { pid in transports.map { DeviceIdentity(serial: nil, advertisedPid: pid, transport: $0) } }
+        var identities: [DeviceIdentity] = pids.flatMap { pid in transports.map { DeviceIdentity(serial: nil, advertisedPid: pid, transport: $0) } }
         identities.append(DeviceIdentity(serial: "N2538000US0000001", advertisedPid: nil))
         for identity in identities {
-            do {
-                let pid = identity.advertisedPid
-                let layer = ModelRegistry.resolve(identity).layer
-                layers.insert(layer)
-                for services in serviceTables {
-                    XCTAssertEqual(ScooterServices.afterServices(failed: false, found: services), .supported, "\(pid) \(layer) \(services)")
-                    for characteristics in characteristicTables {
-                        XCTAssertEqual(ScooterServices.afterCharacteristics(failed: false, found: characteristics), .supported,
-                                       "\(pid) \(layer) \(characteristics)")
-                        checked += 1
-                    }
+            let pid = identity.advertisedPid
+            let layer = ModelRegistry.resolve(identity).layer
+            layers.insert(layer)
+            for services in serviceTables {
+                XCTAssertEqual(ScooterServices.afterServices(failed: false, found: services), .supported, "\(pid) \(layer) \(services)")
+                for characteristics in characteristicTables {
+                    XCTAssertEqual(ScooterServices.afterCharacteristics(failed: false, found: characteristics), .supported,
+                                   "\(pid) \(layer) \(characteristics)")
+                    checked += 1
                 }
             }
         }
