@@ -3,7 +3,8 @@
 // restore's background-recording notice. Android's Clean offer doesn't apply (the iPhone has Clean only), nor its update
 // notice, which is for an update from a Volt without the background switch (no iPhone install is).
 // - The notes show once after an update to a version whose notes are in that file, never on a first install and never
-//   twice for one version (VoltKit's PhoneWhatsNew). The file holds no version's notes yet, so they never show.
+//   twice for one version (VoltKit's PhoneWhatsNew). The file holds the first release's notes (0.1.0), which show only
+//   to a tester updating to it from an earlier numbered build.
 // - The notice: a restore of a backup made before the background switch, with Record rides automatically on, marks it
 //   due (BackupPlanner, HomeStyle.RESTORED_NOTICE_KEY). The sheet then shows it first, with Start recording in the
 //   background and a link to Ride › Recording settings, above the update's notes when those are due too, or alone. With
