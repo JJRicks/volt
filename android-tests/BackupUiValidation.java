@@ -137,7 +137,8 @@ public final class BackupUiValidation extends ValidationInstrumentation {
             PasswordKeyboardChecks.verify(this,backup,secret);
             checks.add("New and repeat passwords stay fully visible above the real keyboard while typing, changing focus and reopening the keyboard");
             require(!secret.isSaveEnabled(),"Password would be copied into saved Activity state");
-            require((backup.getWindow().getAttributes().flags&android.view.WindowManager.LayoutParams.FLAG_SECURE)!=0,"Backup screenshot protection missing");
+            // The owner's rule: screenshots are never blocked, here included (2.0.8).
+            require((backup.getWindow().getAttributes().flags&android.view.WindowManager.LayoutParams.FLAG_SECURE)==0,"Back up & restore blocks screenshots");
             onMain(()->root(backup).findViewWithTag("backup-create").performClick());
             require(secret.getError()!=null&&!Boolean.TRUE.equals(field(backup,"waitingForPicker")),"Empty password opened picker");
             onMain(()->{((EditText)field(backup,"password")).setText("Synthetic backup UI test");((EditText)field(backup,"repeat")).setText("Different password");root(backup).findViewWithTag("backup-create").performClick();});

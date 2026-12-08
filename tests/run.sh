@@ -337,6 +337,9 @@ java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.RidingLinkTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.RideSummaryStoreTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.RidesOpenTimingTest
 
+# The owner's rule: Volt never blocks screenshots or screen recording. No window in the app sets FLAG_SECURE (or
+# SurfaceView.setSecure); the BackupUiValidation emulator step checks the Back up screen as it runs.
+if grep -rnE 'FLAG_SECURE|setSecure\(' "$APP_DIR/src"; then echo "FLAG_SECURE (screenshot blocking) is not allowed in src/" >&2; exit 1; fi
 # Unified backup suites.
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.BackupRegistryTest "$APP_DIR/src/com/jjricks/volt"
 # These suites run hundreds of synthetic restores; a RAM-backed temporary folder keeps their

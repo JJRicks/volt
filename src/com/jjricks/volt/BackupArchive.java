@@ -871,9 +871,16 @@ final class BackupArchive {
         File kept = AppDataArchive.contained(new File(prepared.directory, ORIGINALS), path);
         if (kept.exists()) return;
         File journal = AppDataArchive.contained(prepared.data, "files/" + path), partial = new File(kept.getPath() + ".partial");
-        AppDataArchive.copyFile(journal, partial, AppDataArchive.MAX_FILE_BYTES);
-        partial.setLastModified(journal.lastModified());
-        Files.move(partial.toPath(), kept.toPath(), StandardCopyOption.ATOMIC_MOVE);
+        try {
+            AppDataArchive.copyFile(journal, partial, AppDataArchive.MAX_FILE_BYTES);
+            partial.setLastModified(journal.lastModified());
+            Files.move(partial.toPath(), kept.toPath(), StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException failure) {
+            // A copy cut short (no space) is removed at once: left in the stage, it would hold that space until the stage
+            // goes, and a retry in this session would need it on top (BackupTransaction's margin). Council P3 on #966.
+            try { AppDataArchive.deleteTree(partial); } catch (IOException cleanup) { failure.addSuppressed(cleanup); }
+            throw failure;
+        }
     }
     /** Puts one kept journal back in the stage; false when none was kept. */
     private static boolean restoreOriginal(Prepared prepared, String path) throws IOException {

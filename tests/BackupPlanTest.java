@@ -33,6 +33,7 @@ public final class BackupPlanTest {
             homeStyle(root, source);
             estimateTip(root);
             replaceAfterAddPreview(root, source, complete);
+            keptCopyFails(root, complete);
             System.out.println("BackupPlanTest: " + checks + " checks passed (profile resolution, merge rules, UUID and clock duplicates, shared destinations, fresh install, charge limit, no-scooter layout, model evidence fields, Home style, estimate tip, Replace after an Add preview)");
         } finally { AppDataArchive.deleteTree(root); }
     }
@@ -93,6 +94,30 @@ public final class BackupPlanTest {
         BackupTransaction.apply(again, mapped);
         int onC = 0; for (RideStore.Summary ride : new RideStore(new File(again.files(), "rides")).list()) if (ride.scooterId.equals(C)) onC++;
         check(onC == 4, "a mapped Add after a Replace preview still lands on the chosen scooter: " + onC);
+    }
+
+    /**
+     * A merge plan's copy of a journal it is about to re-associate fails part way (no space, on a phone): the partial copy
+     * goes at once, so it holds no space while the rider retries in the same session (council P3 on #966), the journal is
+     * left as the backup held it, and the retry plans and later Replace everything still installs the backup's own files.
+     * The failure here is a folder in the partial copy's place, which no copy can write over.
+     */
+    private static void keptCopyFails(File root, byte[] complete) throws Exception {
+        BackupTestStore phone = BackupArchiveTest.phone(new File(root, "kept-copy-fails"));
+        BackupArchive.Prepared prepared = phone.stage(complete);
+        Map<String, String> pristine = stagedHashes(prepared);
+        String path = null; for (BackupArchive.Recording r : prepared.rides) if (r.profile.equals(A)) { path = r.path; break; }
+        File partial = new File(prepared.directory, "originals/" + path + ".partial");
+        BackupTestStore.file(new File(partial, "blocker"), "a copy cut short");
+        Map<String, String> chosen = new LinkedHashMap<>(); chosen.put(A, C); chosen.put(B, C);
+        rejects(() -> BackupArchive.plan(phone, prepared, BackupTestStore.all(), false, chosen), "a failed copy fails the plan before the journal is rewritten");
+        check(!partial.exists(), "the partial copy is removed when the copy fails");
+        check(stagedHashes(prepared).get(path).equals(pristine.get(path)), "the journal whose copy failed is still the backup's");
+        BackupArchive.Plan retry = BackupArchive.plan(phone, prepared, BackupTestStore.all(), false, chosen);
+        check(retry.lines.contains("“Fold UT5” → Phone UT5") && new File(prepared.directory, "originals/" + path).isFile(), "the retry plans and keeps the copy");
+        BackupArchive.plan(phone, prepared, BackupTestStore.all(), true, Collections.<String, String>emptyMap());
+        check(stagedHashes(prepared).equals(pristine), "Replace everything after the retry plans on the backup's own files");
+        BackupArchive.discard(phone, prepared);
     }
 
     /**
