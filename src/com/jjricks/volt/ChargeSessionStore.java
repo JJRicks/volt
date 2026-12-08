@@ -573,9 +573,9 @@ public final class ChargeSessionStore {
             // A process restart never silently resumes a capture. Interrupted journals remain inspectable,
             // but do not enter learned curves because their stop/continuity was not observed.
             File file=new File(directory,name);
-            // A stop that a process death cut short after its end line keeps that line: a second one would make it unreadable.
             // A torn last line first (a write cut short): the end marker never joins it.
             repairTail(file);
+            // A stop that a process death cut short after its end line keeps that line: a second one would make it unreadable.
             if(!ended(file))append(file,"end,INTERRUPTED\n");
             File recovered=new File(directory,name.replace(".active",".csv"));
             if(!file.renameTo(recovered))throw new IOException("Could not finalize interrupted charge");
@@ -1184,7 +1184,6 @@ public final class ChargeSessionStore {
         List<File> result=new ArrayList<>(Arrays.asList(items));
         result.sort(Comparator.comparingLong((File file)->times.get(file)).thenComparing(File::getName));return result;
     }
-    /** Whether a journal already has its end line (a stop wrote it before a process death cut the stop short). */
     /**
      * An interrupted journal whose last line has no newline (a write cut short): the line is kept, ended, when the
      * journal reads with it, as a whole line that only lost its newline does; otherwise it is cut off, since one torn
@@ -1205,6 +1204,7 @@ public final class ChargeSessionStore {
         if(keep){append(file,"\n");return;}
         try(java.io.RandomAccessFile out=new java.io.RandomAccessFile(file,"rw")){out.setLength(last+1);}
     }
+    /** Whether a journal already has its end line (a stop wrote it before a process death cut the stop short). */
     private static boolean ended(File file)throws IOException{
         try(BufferedReader in=new BufferedReader(new InputStreamReader(new FileInputStream(file),StandardCharsets.UTF_8))){
             String line;while((line=in.readLine())!=null)if(line.startsWith("end,"))return true;
