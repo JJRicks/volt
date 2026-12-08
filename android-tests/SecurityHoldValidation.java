@@ -87,6 +87,7 @@ public final class SecurityHoldValidation extends ValidationPart {
             if (activity != null) try { screenshot(label + "-failure"); } catch (Throwable ignored) {}
         } finally {
             try { getUiAutomation().setOnAccessibilityEventListener(null); } catch (Throwable ignored) {}
+            if (link != null) { link.live = false; link.handler.removeCallbacks(link.pulse); }
             result.putInt("assertions", assertions); result.putStringArrayList("checks", checks); result.putStringArrayList("screenshots", screenshots);
             result.putBoolean("physical_device_tested", false); result.putInt("scooter_mutations", 0);
             if (activity != null) try { main(() -> {
@@ -152,9 +153,11 @@ public final class SecurityHoldValidation extends ValidationPart {
         require(link.count(0x7a) == 2, label + ": a read on its way was asked again");
         String missing = T.blePinStatusMissing();
         await(() -> service.ble.heldChange() == null, "The read's timeout did not end the wait", 9000);
+        main(() -> require(missing.equals(service.ble.displayText()), label + ": the timeout says '" + service.ble.displayText() + "'"));
         await(() -> field(service.ble, "heldOutcome") == null, "Security did not take the timeout's words", 3000);
-        awaitToast(missing, toastsBefore, label + ": the read's timeout was silent on Security (finding 4)");
-        shot(label + "-security-timeout");
+        // Its toast queues behind the taps' own (Android shows one app's toasts one after another): checked below, so the
+        // late answer still comes inside its window.
+        int timeoutToasts = toastsBefore;
         require(link.count(enableCmd) == 0, label + ": a PIN change was written after a timeout");
         checks.add(label + ": a held change's read timing out shows '" + missing + "' on Security");
 
@@ -167,12 +170,12 @@ public final class SecurityHoldValidation extends ValidationPart {
                 label + ": the timed-out read's late answer settled the retry (finding 1)"));
         require(link.count(enableCmd) == 0, label + ": a late answer released a PIN change");
         // The retry's own answer: the PIN is already on (changed elsewhere), so nothing is sent and it says so.
-        toastsBefore = toasts.size();
         link.pin(1);
         await(() -> service.ble.heldChange() == null, "The retry's own answer did not release it", 5000);
         String alreadyOn = T.bleAlreadySet(ScooterCommands.find("pin").label()), alreadyOff = T.blePinAlreadyOff();
         main(() -> require(alreadyOn.equals(service.ble.displayText()), label + ": already on says '" + service.ble.displayText() + "'"));
-        awaitToast(alreadyOn, toastsBefore, label + ": the released change's 'already on' was not shown");
+        awaitToast(missing, timeoutToasts, label + ": the read's timeout was silent on Security (finding 4)");
+        awaitToast(alreadyOn, timeoutToasts, label + ": the released change's 'already on' was not shown");
         require(link.count(enableCmd) == 0, label + ": a PIN change was written although the PIN was already on");
         checks.add(label + ": a late answer to a timed-out read never settles the retry; its own answer does, and says '" + alreadyOn + "'");
 
@@ -200,7 +203,8 @@ public final class SecurityHoldValidation extends ValidationPart {
     }
     private void refresh() { main(() -> { activity.redraw(); ((MoreScreen) HubTestPages.part(activity, "MoreScreen")).refresh(); }); settle(); }
     private void awaitToast(String text, int from, String message) {
-        long end = SystemClock.uptimeMillis() + 5000;
+        // Android shows one app's toasts one at a time (long ones 3.5 s each), so a toast can wait behind several.
+        long end = SystemClock.uptimeMillis() + 30000;
         while (SystemClock.uptimeMillis() < end) { for (int i = from; i < toasts.size(); i++) if (toasts.get(i).contains(text)) { assertions++; return; } SystemClock.sleep(50); }
         throw new IllegalStateException(message + " (toasts seen: " + toasts.subList(Math.min(from, toasts.size()), toasts.size()) + ")");
     }
@@ -233,8 +237,15 @@ public final class SecurityHoldValidation extends ValidationPart {
             notifier = new BluetoothGattCharacteristic(BleController.NOTIFY, BluetoothGattCharacteristic.PROPERTY_NOTIFY, 0); gattService.addCharacteristic(writer); gattService.addCharacteristic(notifier);
             callbacks = (BluetoothGattCallback) field(ble, "callbacks"); set(ble, "profile", fixture); set(ble, "gatt", gatt); set(ble, "writer", writer); set(ble, "serial", fixture.serial);
             set(ble, "authenticated", true); set(ble, "discovered", true); set(ble, "subscribed", true); set(ble, "wanted", false); set(ble, "state", BleController.State.READY);
-            notifyPacket(0x70, 0, state); notifyPacket(0x91, 0, new byte[]{0, 0, 0});
+            pulse.run();
         } catch (Exception error) { throw new IllegalStateException("Synthetic GATT unavailable; relax hidden_api_policy on the disposable emulator", error); } }
+        volatile boolean live = true;
+        /** A parked scooter's pushes every 2 s, as a real one sends them (BleController.ready wants a status from the last 7 s). */
+        final Runnable pulse = new Runnable() { @Override public void run() {
+            if (!live) return;
+            notifyPacket(0x70, 0, state); notifyPacket(0x91, 0, new byte[]{0, 0, 0});
+            handler.postDelayed(this, 2000);
+        } };
         /** A PIN answer (0x7a, status 0): on or off, with a synthetic PIN set. */
         void pin(int enabled) { notifyPacket(0x7a, 0, new byte[]{(byte) enabled, 1, 2, 3, 4}); SystemClock.sleep(150); waitForIdleSync(); }
         int count(int cmd) { int n = 0; for (int c : written) if (c == cmd) n++; return n; }
