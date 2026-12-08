@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -75,14 +76,14 @@ final class KeyBackups {
      * Owner keys on this phone that replacing everything with a backup holding incoming would remove: an owner profile
      * the backup doesn't hold, with this key, as an owner profile of the same scooter (same profile ID, or the same
      * scooter by BackupProfiles.Profile.sameScooter). The key alone isn't enough: a NAVEE account's scooters share one
-     * key, and Volt can't use a key saved under another scooter's profile. Saved scooters are read entry by entry, so
-     * one damaged entry doesn't hide the others' keys; a list that can't be read at all gives none, since Replace
-     * everything is also the way out of it and its keys can't be read anyway.
+     * key, and Volt can't use a key saved under another scooter's profile. The guard fails closed: a saved-scooters list
+     * that is there but can't be read, wholly or in one entry, throws (BackupArchive.profiles' "can't be read"), since
+     * Volt's own reader is more lenient than the backup's and may still be using an owner key in it. No list is nothing
+     * to guard. The list heals the next time Volt saves its scooters (a connection, a rename), as Back up needs too.
      */
-    static List<BackupProfiles.Profile> dropped(Map<String, Map<String, Object>> live, List<BackupProfiles.Profile> incoming) {
-        Map<String, Object> profiles = live == null ? null : live.get("profiles");
+    static List<BackupProfiles.Profile> dropped(Map<String, Map<String, Object>> live, List<BackupProfiles.Profile> incoming) throws IOException {
         List<BackupProfiles.Profile> result = new ArrayList<>();
-        for (BackupProfiles.Profile p : BackupProfiles.readable(profiles == null ? null : profiles.get("items"))) {
+        for (BackupProfiles.Profile p : BackupArchive.profiles(live == null ? new HashMap<>() : live)) {
             if (!guarded(p.role) || !p.configured()) continue;
             boolean kept = false;
             for (BackupProfiles.Profile q : incoming)

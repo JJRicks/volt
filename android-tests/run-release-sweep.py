@@ -205,6 +205,9 @@ for case in SIZES:
     STEPS += [inst(f'charge-auto-record-page-{w}', PKG + '.ChargeAutoRecordValidation', '-e', 'mode', 'page', '-e', 'theme', theme,
                    '-e', 'text_scale', text, size=size, hidden_api=True)]
     if case is not WIDE_LARGE:
+        # Setup's typed key: a key a scooter may hold (its reply lost) stays when the rider corrects it (#823 r1 F02).
+        STEPS += [inst(f'typed-key-offer-{w}', T + 'TypedKeyOfferValidation', '-e', 'theme', theme, '-e', 'text_scale', text,
+                       '-e', 'label', w, size=size)]
         STEPS += [inst(f'developer-settings-{w}', T + 'DeveloperSettingsValidation', '-e', 'theme', theme, size=size),
                   inst(f'dashboard-offline-lock-{w}', T + 'DashboardValidation', '-e', 'mode', 'offline-lock', '-e', 'theme', theme, size=size)]
 STEPS += [

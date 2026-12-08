@@ -68,10 +68,11 @@ final class BackupProfiles {
     }
     static Profile find(List<Profile> profiles, String id){for(Profile p:profiles)if(p.id.equals(id))return p;return null;}
     /**
-     * Every entry parse() would accept on its own, skipping the rest instead of refusing the whole list (KeyBackups.dropped:
-     * one damaged saved scooter must not hide the others' owner keys). Each entry goes through parse() alone, as a list of
-     * one (join adds the brackets), so the rules stay parse()'s; duplicate IDs are all kept. A list that can't be split
-     * into entries gives none.
+     * Every entry parse() would accept on its own, skipping the rest instead of refusing the whole list (a Replace
+     * everything's carried records: one damaged saved scooter doesn't lose the others'). Each entry goes through parse()
+     * alone, as a list of one (join adds the brackets), so the rules stay parse()'s; duplicate IDs are all kept. A list
+     * that can't be split into entries gives none, so this is never a guard: the owner-key guard (KeyBackups.dropped)
+     * reads the list strictly and refuses one it can't read.
      */
     static List<Profile> readable(Object items) {
         List<Profile> result=new ArrayList<>();

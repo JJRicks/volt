@@ -24,6 +24,7 @@ public final class NewOwnerKeyTest {
         offers();
         writes();
         lockoutChains();
+        try { setupKeys(); } catch (java.io.IOException e) { throw new AssertionError(e); }
         try { backups(); } catch (java.io.IOException e) { throw new AssertionError(e); }
         transportOrder();
         System.out.println("NewOwnerKeyTest: " + assertions + " assertions passed");
@@ -233,9 +234,110 @@ public final class NewOwnerKeyTest {
         check(new Link(NewOwnerKey.MADE).removable(), "chooser cancelled, never offered: may go");
         // A scooter saved under another profile is refused before the record (BleController.mayOffer): never offered.
         check(new Link(NewOwnerKey.MADE).removable(), "saved scooter refused before the owner check: may go");
-        // A typed key has no record; nothing here touches it.
+        // A key with no record (the owner's own, a picked file, a restored scooter, one an older Volt saved): sent anywhere.
         Link typed = new Link(null);
-        check(typed.offer(A) && typed.offer(B) && typed.record() == null, "typed key: sent anywhere, no record");
+        check(typed.offer(A) && typed.offer(B) && typed.record() == null, "no record: sent anywhere, nothing written");
+    }
+
+    /**
+     * #823 r1 F02 (Android half): a key setup saved from its identity step (typed, or an owner file's text pasted there) is
+     * recorded like a made key, in its own store (SetupKeyOffers, a no-backup file), and setup keeps its profile while it is
+     * tied: a mistyped key an unowned scooter took, with its reply lost, is the only record of a key the rider doesn't know.
+     * Through the real file store, then the source order the emulator harness (TypedKeyOfferValidation) drives for real.
+     */
+    private static void setupKeys() throws java.io.IOException {
+        File dir = java.nio.file.Files.createTempDirectory("setup-key-offers").toFile();
+        try {
+            File file = new File(dir, SetupKeyOffers.FILE);
+            SetupKeyOffers.forgetCache();
+            NewOwnerKey.Records store = SetupKeyOffers.records(file);
+            String typo = "e0000000-0000-4000-8000-00000000000e", right = "d0000000-0000-4000-8000-00000000000d";
+            String kTypo = NewOwnerKey.key(typo), kRight = NewOwnerKey.key(right);
+            // S1: the record before the profile; never offered, so a correction may still replace it (C1).
+            check(store.get(kTypo) == null && !SetupKeyOffers.releasable(null), "no record: setup keeps the profile (C4)");
+            check(NewOwnerKey.recordNew(store, typo) && NewOwnerKey.MADE.equals(store.get(kTypo)) && onDisk(file).contains(kTypo + "\tmade"),
+                    "S1: never offered, on disk before the profile exists");
+            check(SetupKeyOffers.releasable(store.get(kTypo)), "C1: a key no scooter was offered may be replaced");
+            // S3, S5, S6: tied to A on disk before the owner check; A again sends; B is refused before any frame.
+            check(NewOwnerKey.offerTo(store, typo, "", A) == NewOwnerKey.Offer.SEND && A.equals(store.get(kTypo)) && onDisk(file).contains(kTypo + "\t" + A),
+                    "S3: the first owner check ties the key to A, on disk first");
+            check(NewOwnerKey.offerTo(store, typo, "", A) == NewOwnerKey.Offer.SEND, "S5: A again: sent");
+            check(NewOwnerKey.offerTo(store, typo, "", B) == NewOwnerKey.Offer.ELSEWHERE && A.equals(store.get(kTypo)), "S6: B while tied to A: nothing sent");
+            // A4, C2: the reply is lost (nothing changes the record); the rider corrects the key: the tied key's profile stays.
+            check(!SetupKeyOffers.releasable(store.get(kTypo)), "C2: tied, reply lost: the mistyped key's profile is kept");
+            // A3: B's refusal leaves A's tie. S7: once a scooter address is saved the tie stops governing.
+            check(NewOwnerKey.refusedBy(store, typo, B) && A.equals(store.get(kTypo)), "A3: another scooter's refusal: still tied");
+            check(NewOwnerKey.offerTo(store, typo, A, "C0:FF:EE:00:00:AD") == NewOwnerKey.Offer.SEND && A.equals(store.get(kTypo)), "S7: a saved address governs");
+            // C8: the corrected key gets its own record and goes to A, which holds the typo and refuses it: untied, so the
+            // next correction may replace it, while the mistyped key's tie stands.
+            check(NewOwnerKey.recordNew(store, right) && NewOwnerKey.offerTo(store, right, "", A) == NewOwnerKey.Offer.SEND, "C8: the corrected key tied to A");
+            check(NewOwnerKey.refusedBy(store, right, A) && NewOwnerKey.OFFERED.equals(store.get(kRight)) && SetupKeyOffers.releasable(store.get(kRight)),
+                    "A2, C3: refused by the tied scooter: untied, may be replaced");
+            check(A.equals(store.get(kTypo)) && !SetupKeyOffers.releasable(store.get(kTypo)), "C8: the mistyped key A holds stays tied and kept");
+            check(NewOwnerKey.offerTo(store, right, "", B) == NewOwnerKey.Offer.SEND && B.equals(store.get(kRight)), "untied, the corrected key may be tied to another scooter");
+            // A new process reads what the disk holds.
+            SetupKeyOffers.forgetCache();
+            NewOwnerKey.Records again = SetupKeyOffers.records(file);
+            check(A.equals(again.get(kTypo)) && B.equals(again.get(kRight)), "a new process reads the same records");
+            // A removed record goes from the disk too (a released profile's).
+            check(again.write(kRight, null) && again.get(kRight) == null && !onDisk(file).contains(kRight), "a released profile's record goes");
+            // R1: a damaged file reads as empty: no tie (sent as before) and nothing releasable (every profile kept).
+            java.nio.file.Files.write(file.toPath(), "not a record\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            SetupKeyOffers.forgetCache();
+            NewOwnerKey.Records damaged = SetupKeyOffers.records(file);
+            check(damaged.get(kTypo) == null && !SetupKeyOffers.releasable(damaged.get(kTypo)), "R1: a damaged store keeps every profile");
+            check(NewOwnerKey.offerTo(damaged, typo, "", B) == NewOwnerKey.Offer.SEND, "R1: and sends as before it existed");
+            check(SetupKeyOffers.read(file).isEmpty(), "R1: no partial read of a damaged file");
+            // S2, S4: a write that can't reach the disk changes nothing in memory, so a retry ties again and sends nothing.
+            File blocked = new File(new File(dir, "not-a-folder"), SetupKeyOffers.FILE);
+            java.nio.file.Files.write(blocked.getParentFile().toPath(), new byte[]{1});
+            NewOwnerKey.Records full = SetupKeyOffers.records(blocked);
+            check(!NewOwnerKey.recordNew(full, typo) && full.get(kTypo) == null, "S2: the record can't be saved: none, so setup keeps the profile");
+            File second = new File(dir, "second"); check(second.mkdir(), "a second store's folder");
+            File stuck = new File(second, SetupKeyOffers.FILE);
+            NewOwnerKey.Records tie = SetupKeyOffers.records(stuck);
+            check(NewOwnerKey.recordNew(tie, typo), "a record to tie");
+            File tmp = new File(second, SetupKeyOffers.FILE + ".tmp"); check(tmp.mkdir(), "a folder where the temporary file goes: every write fails");
+            check(NewOwnerKey.offerTo(tie, typo, "", A) == NewOwnerKey.Offer.UNSAVED && NewOwnerKey.MADE.equals(tie.get(kTypo)) && onDisk(stuck).contains(kTypo + "\tmade"),
+                    "S4: the tie can't be saved: nothing sent, memory and disk still never offered");
+            check(tmp.delete() && NewOwnerKey.offerTo(tie, typo, "", A) == NewOwnerKey.Offer.SEND && A.equals(tie.get(kTypo)), "once it can be saved: tied and sent");
+            check(!SetupKeyOffers.records(file).write("bad\tkey", "made") && !SetupKeyOffers.records(file).write(kTypo, "two\nlines"), "the line format refuses a tab or line break");
+            // S9: a made key's record is never in this store, and this store is never the made keys' (no made-key popup).
+            String screen = read("src/com/jjricks/volt/OnboardingScreen.java");
+            String setupRecords = body(screen, "static NewOwnerKey.Records setupKeyRecords(Context context) {", "\n    }\n");
+            check(setupRecords.contains("new File(context.getNoBackupFilesDir(), SetupKeyOffers.FILE)"), "setup keys' records: a no-backup file (R3)");
+            check(body(screen, "static String madeKeyRecord(Context context, String profileId) {", "\n    }\n").contains("madeKeys(context).getString(")
+                    && !body(screen, "private boolean madeKey(ScooterProfiles.Profile p) {", "\n    }\n").contains("setupKey"), "madeKey() reads the made store only: no popup for a typed key");
+            String save = body(screen, "private void saveIdentity() {", "\n    // ----");
+            int remove = save.indexOf("if (earlier != null && mayRemoveCreated(earlier)) store.remove(earlier.id);"), record = save.indexOf("recordSetupKey(id);"),
+                    create = save.indexOf("profile = store.createWithRecord(id, name, parsed.identity, parsed.role, KeyRoute.ofIdentityInput(entered));");
+            check(remove > 0 && remove < record && record < create && !save.contains("store.create(name,"), "saveIdentity: the guarded removal, then the record, then the profile under its ID");
+            check(body(screen, "private boolean recordSetupKey(String id) {", "\n    }\n").contains("NewOwnerKey.recordNew(setupKeyRecords(host.activity()), id);"), "a setup key's record goes through NewOwnerKey.save");
+            String may = body(screen, "private boolean mayRemoveCreated(ScooterProfiles.Profile created) {", "\n    }\n");
+            int releasable = may.indexOf("if (!SetupKeyOffers.releasable(setupKeyRecord(host.activity(), created.id))) return false;");
+            check(may.indexOf("if (!created.mac.isEmpty()) return false;") >= 0 && releasable > 0 && releasable < may.indexOf("return true;"),
+                    "mayRemoveCreated: a typed key goes only when releasable (never offered, or refused by its tied scooter)");
+            check(body(screen, "static String setupKeyRecord(Context context, String profileId) {", "\n    }\n").contains("catch (RuntimeException unreadable) { return null; }"),
+                    "an unreadable setup record is none: kept");
+            String offered = body(screen, "static NewOwnerKey.Offer keyOffered(Context context, String profileId, String savedMac, String address) {", "\n    }\n");
+            int made = offered.indexOf("NewOwnerKey.offerTo(madeKeyRecords(context), profileId, savedMac, address);"), gate = offered.indexOf("if (made != NewOwnerKey.Offer.SEND) return made;"),
+                    setup = offered.indexOf("return NewOwnerKey.offerTo(setupKeyRecords(context), profileId, savedMac, address);");
+            check(made > 0 && made < gate && gate < setup && offered.contains("catch (RuntimeException failed) { return NewOwnerKey.Offer.UNSAVED; }"),
+                    "keyOffered: the made store, then the setup store, each tie on disk before SEND");
+            check(body(screen, "static void keyRefused(Context context, String profileId, String address) {", "\n    }\n").contains("NewOwnerKey.refusedBy(setupKeyRecords(context), profileId, address);"),
+                    "a refusal unties a setup key too");
+            String registry = read("src/com/jjricks/volt/BackupRegistry.java");
+            check(registry.contains("{\"no_backup/setup-key-offers\", null, DEVICE}") && BackupRegistry.root("no_backup/setup-key-offers") == null
+                    && BackupRegistry.root("no_backup/setup-key-offers.tmp") == null, "R3: never in a backup, never restored");
+        } finally {
+            SetupKeyOffers.forgetCache();
+            AppDataArchive.deleteTree(dir);
+        }
+    }
+
+    private static String onDisk(File file) {
+        try { return new String(java.nio.file.Files.readAllBytes(file.toPath()), java.nio.charset.StandardCharsets.UTF_8); }
+        catch (java.io.IOException missing) { return ""; }
     }
 
     /** A made key's record through owner checks and refusals, as BleController.mayOffer and ownerRefused drive it. */
@@ -387,7 +489,7 @@ public final class NewOwnerKeyTest {
 
         String screen = read("src/com/jjricks/volt/OnboardingScreen.java");
         String offered = body(screen, "static NewOwnerKey.Offer keyOffered(Context context, String profileId, String savedMac, String address) {", "\n    }\n");
-        check(offered.contains("try { return NewOwnerKey.offerTo(madeKeyRecords(context), profileId, savedMac, address); }")
+        check(offered.contains("NewOwnerKey.Offer made = NewOwnerKey.offerTo(madeKeyRecords(context), profileId, savedMac, address);")
                 && offered.contains("catch (RuntimeException failed) { return NewOwnerKey.Offer.UNSAVED; }"), "the tie and offer: one commit through NewOwnerKey.save, and a failure sends nothing");
         check(body(screen, "static void keyRefused(Context context, String profileId, String address) {", "\n    }\n").contains("NewOwnerKey.refusedBy(madeKeyRecords(context), profileId, address);"),
                 "the untie goes through NewOwnerKey.save (R1)");
