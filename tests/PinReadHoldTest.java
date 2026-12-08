@@ -185,7 +185,7 @@ public final class PinReadHoldTest {
         String resume = body(ble, "private void resumeHeld(PinReadHold.Change held){");
         check(resume.contains("enablePin(held.value==1,true)") && resume.contains("set(held.key,held.value,held.origin,false,held.completion,true)"),
                 "The released change re-enters the tap's own path: every check runs again");
-        int read = ble.indexOf("if(f.cmd==0x7a&&profile.role==0&&answered!=PinReadHold.Reads.LATE){pinReadPending=false;");
+        int read = ble.indexOf("if(f.cmd==0x7a&&profile.role==0){pinReadPending=false;");
         String reply = read < 0 ? "" : ble.substring(read, ble.indexOf("// Release this scooter's reply", read));
         check(reply.contains("if(pinStateMs!=0&&pinState!=null&&pinState.status==0){PinReadHold.Change held=pinHold.release(generation,answered);if(held!=null)resumeHeld(held);}"),
                 "Only a read that parsed with status 0 releases the change, on this link, answering its own read");
@@ -193,14 +193,14 @@ public final class PinReadHoldTest {
                 "A read that fails to parse drops the change before anything could release it");
         check(reply.contains("else if(pinHold.answeredBy(generation,answered)){if(pinStateMs!=0)pinStateUnavailable();endHeld(PinReadHold.End.READ_FAILED);}"), "A refused read drops it and says so");
         // #964 review, finding 1: every answer is matched to its read first; a late one touches nothing (no state, no release).
-        int match = ble.indexOf("long answered=f.cmd==0x7a&&profile.role==0?pinReads.reply(now()):PinReadHold.Reads.UNASKED;");
-        check(match >= 0 && read > match && ble.indexOf("\n", match) < read && ble.indexOf("\n", ble.indexOf("\n", match) + 1) > read,
+        int match = ble.indexOf("long answered=f.cmd==0x7a&&profile.role==0?pinReads.reply(now(),generation):PinReadHold.Reads.UNASKED;"),
+                skip = ble.indexOf("if(answered==PinReadHold.Reads.LATE)continue;");
+        check(match >= 0 && skip > match && read > skip && ble.indexOf("\n", skip) < read && ble.indexOf("\n", ble.indexOf("\n", skip) + 1) > read,
                 "A late answer is told apart first, and then touches nothing: no state, no pending flag, no release");
-        check(ble.contains("long request=++pinReadSequence;pinReads.sent(request);") && ble.contains("if(s!=generation)return;pinReads.timedOut(request,now());"),
-                "Every PIN read sent and timed out is counted, so its late answer is known");
+        int counted = ble.indexOf("if(cmd==0x7a){int link=generation;long read=pinReadSequence+1;pinReads.sent(read,link);handler.postDelayed(()->{if(link==generation)pinReads.timedOut(read,now());},4500);}");
+        check(counted >= 0 && counted < ble.indexOf("long request=++pinReadSequence;", counted), "Every PIN read sent and timed out is counted on its link, with the number the read then takes");
         check(ble.contains("pinReadMissing();endHeld(PinReadHold.End.READ_TIMED_OUT);}},4500);"), "The read's timeout says so and drops it");
-        check(ble.contains("endHeld(PinReadHold.End.DISCONNECTED);clearMutation();endCommandSession();pinState=null;") && ble.contains("pinReadPending=false;pinReads.reset();"),
-                "Every closed link drops it, and its reads");
+        check(ble.contains("endHeld(PinReadHold.End.DISCONNECTED);clearMutation();endCommandSession();pinState=null;"), "Every closed link drops it");
         check(ble.contains("pinHold.hold(request.feature,request.value,request.origin,generation,now(),reading?pinReadSequence:pinReadSequence+1,completion)"),
                 "A held change waits for the read on its way, else the next one sent");
         check(ble.contains("if(left)applyHold();if(left)endHeld(PinReadHold.End.PAGE_LEFT);"), "Volt leaving the screen drops it");
@@ -227,59 +227,61 @@ public final class PinReadHoldTest {
     private static void lateAnswerNeverSettlesARetry() {
         PinReadHold h = new PinReadHold();
         PinReadHold.Reads reads = new PinReadHold.Reads();
-        reads.sent(1);
+        reads.sent(1, 1);
         PinReadHold.Change first = h.hold(PIN, 1, USER, 2, 0, 1, null);
         reads.timedOut(1, 4_500);
         check(h.drop() == first, "The first read's timeout drops its change");
         // The retry: no read on its way, so it waits for the next one sent (2).
         PinReadHold.Change retry = h.hold(PIN, 1, USER, 2, 5_000, 2, null);
-        reads.sent(2);
-        long late = reads.reply(5_200);
+        reads.sent(2, 1);
+        long late = reads.reply(5_200, 1);
         check(late == PinReadHold.Reads.LATE, "The first answer belongs to the read that timed out: late");
         check(h.release(2, late) == null && !h.answeredBy(2, late) && h.key().equals(PIN), "A late answer neither releases nor ends the retry");
-        long own = reads.reply(5_300);
+        long own = reads.reply(5_300, 1);
         check(own == 2 && h.answeredBy(2, own) && h.release(2, own) == retry, "The retry's own answer releases it, once");
         // Off, and proximity, the same.
         for (String key : new String[]{PIN, NEAR}) {
             PinReadHold k = new PinReadHold(); PinReadHold.Reads r = new PinReadHold.Reads();
-            r.sent(5); r.timedOut(5, 100); k.hold(key, 0, USER, 1, 200, 6, null); r.sent(6);
-            long a = r.reply(300);
+            r.sent(5, 1); r.timedOut(5, 100); k.hold(key, 0, USER, 1, 200, 6, null); r.sent(6, 1);
+            long a = r.reply(300, 1);
             check(k.release(1, a) == null && k.key() != null, key + " off: a late answer leaves the retry waiting");
-            check(k.release(1, r.reply(400)) != null, key + " off: its own answer releases it");
+            check(k.release(1, r.reply(400, 1)) != null, key + " off: its own answer releases it");
         }
         // An answer to an older read that hadn't timed out (the read on its way when tapped) is the change's own.
         PinReadHold i = new PinReadHold(); PinReadHold.Reads ir = new PinReadHold.Reads();
-        ir.sent(3); i.hold(PIN, 1, USER, 1, 0, 3, null);
-        check(i.release(1, ir.reply(50)) != null, "The read on its way when tapped releases it");
+        ir.sent(3, 1); i.hold(PIN, 1, USER, 1, 0, 3, null);
+        check(i.release(1, ir.reply(50, 1)) != null, "The read on its way when tapped releases it");
     }
 
     /** A read's late answer is expected for Reads.LATE_MS after its timeout; after that an answer is the next read's again. */
     private static void lateAnswerWindow() {
         PinReadHold.Reads reads = new PinReadHold.Reads();
-        reads.sent(1); reads.timedOut(1, 4_500);
-        reads.sent(2);
-        check(reads.reply(4_500 + PinReadHold.Reads.LATE_MS + 1) == 2, "Past the late window, the answer is the newer read's");
-        check(reads.reply(20_000) == PinReadHold.Reads.UNASKED, "No read open: an answer nobody asked for");
+        reads.sent(1, 1); reads.timedOut(1, 4_500);
+        reads.sent(2, 1);
+        check(reads.reply(4_500 + PinReadHold.Reads.LATE_MS + 1, 1) == 2, "Past the late window, the answer is the newer read's");
+        check(reads.reply(20_000, 1) == PinReadHold.Reads.UNASKED, "No read open: an answer nobody asked for");
         PinReadHold h = new PinReadHold(); h.hold(PIN, 1, USER, 1, 0, 1, null);
         check(h.release(1, PinReadHold.Reads.UNASKED) == null && !h.answeredBy(1, PinReadHold.Reads.UNASKED), "An answer nobody asked for never releases a change");
         // A timed-out read with no newer read: its late answer is ignored too.
         PinReadHold.Reads alone = new PinReadHold.Reads();
-        alone.sent(4); alone.timedOut(4, 0);
-        check(alone.reply(1_000) == PinReadHold.Reads.LATE && alone.reply(1_100) == PinReadHold.Reads.UNASKED, "A late answer alone is ignored, once");
+        alone.sent(4, 1); alone.timedOut(4, 0);
+        check(alone.reply(1_000, 1) == PinReadHold.Reads.LATE && alone.reply(1_100, 1) == PinReadHold.Reads.UNASKED, "A late answer alone is ignored, once");
         // Timing out twice or after the answer changes nothing.
         PinReadHold.Reads twice = new PinReadHold.Reads();
-        twice.sent(7); check(twice.reply(10) == 7, "An answer in time is its read's");
+        twice.sent(7, 1); check(twice.reply(10, 1) == 7, "An answer in time is its read's");
         twice.timedOut(7, 4_500);
-        twice.sent(8);
-        check(twice.reply(4_600) == 8, "A read answered in time leaves no late window when its timer fires");
-        // Reset (a closed link) forgets every open read.
+        twice.sent(8, 1);
+        check(twice.reply(4_600, 1) == 8, "A read answered in time leaves no late window when its timer fires");
+        // A new link (a reconnect) forgets every read of the old one: its late answers can't arrive there.
         PinReadHold.Reads gone = new PinReadHold.Reads();
-        gone.sent(9); gone.timedOut(9, 0); gone.reset(); gone.sent(10);
-        check(gone.reply(100) == 10, "A closed link forgets its reads' late answers");
+        gone.sent(9, 1); gone.timedOut(9, 0); gone.sent(10, 2);
+        check(gone.reply(100, 2) == 10, "An answer on a new link is never an old link's late answer");
+        gone.sent(11, 2);
+        check(gone.reply(200, 3) == PinReadHold.Reads.UNASKED, "An answer on yet another link answers none of the old links' reads");
         // At most MAX_OPEN open reads: the oldest go first.
         PinReadHold.Reads many = new PinReadHold.Reads();
-        for (int i = 1; i <= PinReadHold.Reads.MAX_OPEN + 3; i++) many.sent(i);
-        check(many.reply(0) == 4, "The oldest open reads go first past MAX_OPEN");
+        for (int i = 1; i <= PinReadHold.Reads.MAX_OPEN + 3; i++) many.sent(i, 1);
+        check(many.reply(0, 1) == 4, "The oldest open reads go first past MAX_OPEN");
     }
 
     /**
@@ -290,14 +292,14 @@ public final class PinReadHoldTest {
     private static void lostReadCostsOneRetry() {
         PinReadHold h = new PinReadHold();
         PinReadHold.Reads reads = new PinReadHold.Reads();
-        reads.sent(1); reads.timedOut(1, 4_500);
-        h.hold(PIN, 1, USER, 1, 5_000, 2, null); reads.sent(2);
-        long taken = reads.reply(5_100);
+        reads.sent(1, 1); reads.timedOut(1, 4_500);
+        h.hold(PIN, 1, USER, 1, 5_000, 2, null); reads.sent(2, 1);
+        long taken = reads.reply(5_100, 1);
         check(taken == PinReadHold.Reads.LATE && h.release(1, taken) == null, "The retry's answer, taken for the lost read, sends nothing");
         reads.timedOut(2, 9_600);
         check(h.drop() != null, "The retry's read times out: it ends unsent");
-        PinReadHold.Change next = h.hold(PIN, 1, USER, 1, 10_000, 3, null); reads.sent(3);
-        long own = reads.reply(10_100);
+        PinReadHold.Change next = h.hold(PIN, 1, USER, 1, 10_000, 3, null); reads.sent(3, 1);
+        long own = reads.reply(10_100, 1);
         check(own == 3 && h.release(1, own) == next, "The next tap's read is answered and released: one lost read costs one retry");
     }
 

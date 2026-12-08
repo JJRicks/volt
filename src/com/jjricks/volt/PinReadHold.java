@@ -136,7 +136,8 @@ final class PinReadHold {
      * end) a change that waits for a newer read. If that late answer never comes (the read was lost), the newer read's
      * answer is the one taken for it: the newer read then times out and its change ends unsent, saying so, never sent on
      * the wrong answer. A read whose answer may have been taken that way leaves no late window of its own when it times
-     * out, so one lost read costs at most one retry. Pure; one per link (reset on every disconnect).
+     * out, so one lost read costs at most one retry. Pure. Each read carries its link (BleController.generation): an
+     * answer on a new link never belongs to an old link's read, which is forgotten.
      */
     static final class Reads {
         /** How long after its timeout a read's late answer is still expected. */
@@ -149,15 +150,15 @@ final class PinReadHold {
         static final long UNASKED = 0;
 
         private static final class Read {
-            final long seq; long timedOutMs = -1; boolean ambiguous;
-            Read(long seq) { this.seq = seq; }
+            final long seq; final int link; long timedOutMs = -1; boolean ambiguous;
+            Read(long seq, int link) { this.seq = seq; this.link = link; }
         }
         private final ArrayDeque<Read> open = new ArrayDeque<>();
 
-        /** A PIN read went out with this sequence number (increasing). */
-        void sent(long seq) {
+        /** A PIN read went out on this link with this sequence number (increasing). */
+        void sent(long seq, int link) {
             while (open.size() >= MAX_OPEN) open.removeFirst();
-            open.addLast(new Read(seq));
+            open.addLast(new Read(seq, link));
         }
 
         /** Read seq got no answer within its window. One whose answer may already have been taken leaves no late window. */
@@ -170,11 +171,11 @@ final class PinReadHold {
             }
         }
 
-        /** An answer arrived: the read it answers (its sequence), LATE for a read that already timed out, or UNASKED. */
-        long reply(long now) {
+        /** An answer arrived on this link: the read it answers (its sequence), LATE for a read that already timed out, or UNASKED. */
+        long reply(long now, int link) {
             for (Iterator<Read> it = open.iterator(); it.hasNext(); ) {
                 Read r = it.next();
-                if (r.timedOutMs >= 0 && now - r.timedOutMs > LATE_MS) it.remove();
+                if (r.link != link || r.timedOutMs >= 0 && now - r.timedOutMs > LATE_MS) it.remove();
             }
             Read r = open.pollFirst();
             if (r == null) return UNASKED;
@@ -183,9 +184,6 @@ final class PinReadHold {
             for (Read newer : open) newer.ambiguous = true;
             return LATE;
         }
-
-        /** The link closed: no read is open any more. */
-        void reset() { open.clear(); }
     }
 
     /** Whether a fresh PIN read shows the PIN already as asked (on: 1, off: 0), so nothing is sent. */
