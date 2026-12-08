@@ -779,7 +779,7 @@ public final class ModelRegistry {
         Map<String,Set<String>> ignored=new LinkedHashMap<>();
         ignored.put("2529",Collections.unmodifiableSet(new HashSet<>(java.util.Arrays.asList("speed_limit","hill_descent_control","hill_start_assist","parking_assist"))));
         TRIED_IGNORED=Collections.unmodifiableMap(ignored);
-        for(Set<String> keys:TRIED_IGNORED.values())for(String key:keys)if(!contains(EXPERIMENTAL,key))throw new IllegalStateException("Not an experimental try: "+key);
+        for(Set<String> keys:TRIED_IGNORED.values())for(String key:keys)if(!contains(EXPERIMENTAL,key))throw new IllegalStateException(key);
     }
     /** The note an ignored try's rule carries (reports and test journals): why Experimental controls doesn't offer it here. */
     static final String IGNORED_NOTE="Tried on this model: the scooter acknowledged it and kept its setting";
