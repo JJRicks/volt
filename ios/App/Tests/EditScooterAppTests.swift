@@ -3,6 +3,7 @@
 // scooter, and Release offered only on an owner's profile. A made-up scooter of a model Volt can't name (Model ID 39991)
 // behind a simulated scooter on a ManualScheduler.
 
+import SwiftUI
 import XCTest
 import VoltKit
 @testable import Volt
@@ -40,6 +41,9 @@ final class EditScooterAppTests: XCTestCase {
     private var root: URL!
     private var scooter: SavedScooter!
     private let gt5 = ScooterModels.Choice.listed("GT5 Max")!
+    /// The next scooter's advertised model ID, and the serial it answers with when the saved scooter has none yet.
+    private var nextPid = "39991"
+    private var nextSerial = "N3999100US0000001"
 
     override func setUp() {
         suite = "volt-edit-tests-\(UUID().uuidString)"
@@ -50,8 +54,10 @@ final class EditScooterAppTests: XCTestCase {
                          makeScheduler: { [unowned self] in self.clock }, policyClock: clock, ridesRoot: root)
         model.makeTransport = { [unowned self] id, scheduler in
             let saved = self.model.store.scooter(id)
-            return EditTransport(scheduler: scheduler as! ManualScheduler, candidate: ScooterCandidate(peripheralID: saved?.peripheralID ?? UUID()),
-                                 serial: saved?.serial ?? "N3999100US0000001")
+            let t = EditTransport(scheduler: scheduler as! ManualScheduler, candidate: ScooterCandidate(peripheralID: saved?.peripheralID ?? UUID()),
+                                  serial: saved?.serial ?? self.nextSerial)
+            t.advertisedPid = self.nextPid
+            return t
         }
         scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:03", advertisedPid: "39991", serial: "N3999100US0000001")
         model.store.put(scooter)
@@ -147,6 +153,81 @@ final class EditScooterAppTests: XCTestCase {
         XCTAssertFalse(AppBackupStorage.nameIsDefault(defaults: settings, scooter.id))
         XCTAssertEqual(model.connection?.title, "Commuter")
         XCTAssertNil(model.renameScooter(UUID(), "Gone"), "a scooter forgotten meanwhile: the sheet just closes")
+    }
+
+    /// #977 r1 F01: a connection that identifies the model (its advertised model ID, agreeing with the serial it reads,
+    /// kept on the profile) renames Home's title at once, as My scooters' card: the identified model, no longer the
+    /// owner's earlier answer, which is kept.
+    func testIdentificationRenamesTheLiveConnection() throws {
+        var s = try XCTUnwrap(model.store.scooter(scooter.id))
+        s.serial = nil
+        model.store.put(s)
+        model.rememberModel(scooter.id, gt5, cleared: false)
+        XCTAssertEqual(model.displayName(model.store.scooter(scooter.id)!), "GT5 Max")
+        nextPid = "23452" // an ST3 Pro, with its own serial
+        nextSerial = "N2345200US0000001"
+        connect()
+        let saved = try XCTUnwrap(model.store.scooter(scooter.id))
+        XCTAssertEqual(saved.advertisedPid, "23452")
+        XCTAssertEqual(saved.serial, "N2345200US0000001")
+        XCTAssertEqual(saved.ownerModel, "GT5 Max", "the answer is kept")
+        XCTAssertEqual(model.displayName(saved), "ST3 Pro")
+        XCTAssertEqual(model.connection?.title, "ST3 Pro", "Home follows identification, never the old answer")
+        // A typed name stays Home's title through identification.
+        model.disconnect()
+        XCTAssertNil(model.renameScooter(scooter.id, "Commuter"))
+        connect()
+        XCTAssertEqual(model.connection?.title, "Commuter")
+    }
+
+    /// #977 r1 F02: Edit scooter opens with a saved name longer than the field's limit whole (seeded before the length
+    /// filter can see a change), and Save name with it untouched writes nothing; a name Volt chose stays Volt's.
+    @MainActor func testOpeningALongNameNeverCutsIt() throws {
+        let long = String(repeating: "L", count: EditScooter.nameLimit + 15)
+        var s = try XCTUnwrap(model.store.scooter(scooter.id))
+        s.name = long
+        model.store.put(s)
+        let opened = EditScooterSheet.openingName(model.store.scooter(scooter.id))
+        XCTAssertEqual(opened, long)
+        XCTAssertEqual(shownName(EditScooterSheet(id: scooter.id, opened: opened, release: true, find: false) { _ in }), long,
+                       "the field holds it whole")
+        XCTAssertNil(model.renameScooter(scooter.id, long, opened: opened))
+        XCTAssertEqual(model.store.scooter(scooter.id)?.name, long, "an untouched Save keeps it whole")
+        XCTAssertNil(model.renameScooter(scooter.id, String(long.dropLast()), opened: opened))
+        XCTAssertEqual(model.store.scooter(scooter.id)?.name, String(long.dropLast()), "a real change is saved")
+        // A name Volt chose (empty, a restore's name_default): an untouched Save keeps it following the model.
+        s = try XCTUnwrap(model.store.scooter(scooter.id))
+        s.name = ""
+        model.store.put(s)
+        settings.set([scooter.id.uuidString: "{\"name_default\":true}"], forKey: AppBackupStorage.EXTRAS)
+        let shown = EditScooterSheet.openingName(model.store.scooter(scooter.id))
+        XCTAssertEqual(shown, L.genericScooter)
+        XCTAssertNil(model.renameScooter(scooter.id, shown, opened: shown))
+        XCTAssertEqual(model.store.scooter(scooter.id)?.name, "")
+        XCTAssertTrue(AppBackupStorage.nameIsDefault(defaults: settings, scooter.id))
+    }
+
+    /// Shows a view in a window and hands back what its text field holds once the first changes have settled.
+    @MainActor private func shownName<V: View>(_ view: V) -> String? {
+        let host = UIHostingController(rootView: view.environmentObject(model).environmentObject(Router()))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 812))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil; RunLoop.main.run(until: Date().addingTimeInterval(0.2)) }
+        func field(_ v: UIView) -> String? {
+            if let f = v as? UITextField { return f.text }
+            for sub in v.subviews { if let found = field(sub) { return found } }
+            return nil
+        }
+        var shown: String?
+        for _ in 0..<30 where shown == nil {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            window.layoutIfNeeded()
+            shown = field(window)
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        window.layoutIfNeeded()
+        return field(window) ?? shown
     }
 
     /// Row 20: Release only on an owner's (role 0) profile (OwnerRelease.offered).

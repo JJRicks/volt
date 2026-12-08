@@ -13,6 +13,12 @@ public enum EditScooter {
         return name.isEmpty ? nil : name
     }
 
+    /// Save name changes something: the name as Save would keep it differs from the field's opening words (trimmed both).
+    /// An untouched field writes nothing, so a name longer than the field's limit, or a name Volt chose, stays as it is.
+    public static func nameChanged(_ typed: String, opened: String) -> Bool {
+        savedName(typed) != savedName(opened)
+    }
+
     /// Volt names this scooter itself, without the owner's answer: the dialog then offers no model question.
     public static func voltNames(_ saved: DeviceDescriptor) -> Bool {
         !ModelRegistry.modelName(saved.withOwnerModel("")).isEmpty

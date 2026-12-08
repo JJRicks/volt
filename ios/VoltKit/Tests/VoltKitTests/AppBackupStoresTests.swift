@@ -708,6 +708,32 @@ final class AppBackupStoresTests: XCTestCase {
         XCTAssertFalse(AppBackupStorage.nameIsDefault(defaults: p.defaults, c))
     }
 
+    /// #977 r1 F06: lifting an answer an earlier restore left among the extras drops a name Android chose itself
+    /// (name_default), as a restore does, so the name follows the answer and later Volt's own identification; a typed
+    /// name stays, and so does a default name nothing can name.
+    func testLiftingTheAnswerDropsADefaultName() throws {
+        let p = try phone("owner-model-lift")
+        let c = UUID(uuidString: "C0000000-0000-4000-8000-00000000000C")!
+        let d = UUID(uuidString: "D0000000-0000-4000-8000-00000000000D")!
+        let e = UUID(uuidString: "E0000000-0000-4000-8000-00000000000E")!
+        p.storage.scooters.put(SavedScooter(id: c, name: "NAVEE scooter", hardwareAddress: "02:00:00:00:00:C0", advertisedPid: "39991"))
+        p.storage.scooters.put(SavedScooter(id: d, name: "Mine", hardwareAddress: "02:00:00:00:00:D0", advertisedPid: "39991"))
+        p.storage.scooters.put(SavedScooter(id: e, name: "NAVEE scooter", hardwareAddress: "02:00:00:00:00:E0", advertisedPid: "39991"))
+        p.defaults.set([c.uuidString: "{\"owner_model\":\"GT5 Max\",\"name_default\":true}",
+                        d.uuidString: "{\"owner_model\":\"GT5 Max\",\"name_default\":false}",
+                        e.uuidString: "{\"owner_model\":\"Mystery 9\",\"name_default\":true}"], forKey: AppBackupStorage.EXTRAS)
+        AppBackupStorage.liftOwnerModels(defaults: p.defaults, scooters: p.storage.scooters)
+        XCTAssertEqual(p.storage.scooters.scooter(c)?.ownerModel, "GT5 Max")
+        XCTAssertEqual(p.storage.scooters.scooter(c)?.name, "", "Android's own name goes: the answer names it")
+        XCTAssertEqual(p.storage.scooters.scooter(c)?.modelName, "GT5 Max")
+        XCTAssertEqual(p.storage.scooters.scooter(d)?.name, "Mine", "a typed name stays")
+        XCTAssertEqual(p.storage.scooters.scooter(e)?.name, "NAVEE scooter", "an answer that names nothing leaves Android's name")
+        // Identification later names it by the model it is, not the answer.
+        var s = p.storage.scooters.scooter(c)!
+        s.advertisedPid = "23452"; p.storage.scooters.put(s)
+        XCTAssertEqual(p.storage.scooters.scooter(c)?.modelName, "ST3 Pro")
+    }
+
     /// One scooter list: a scooter put through another store on the same list after the storage opened is in its
     /// backup, and a store holding an old copy never writes it back over a restored list.
     func testOneScooterList() throws {

@@ -142,7 +142,7 @@ struct DriveModeStepView: View {
         _ = version
         return VoltSheet(title: TextCatalog.string("controls_drive_mode_confirm_title"), roundClose: false) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(survey.summary).font(VoltTypeSpec(.bold, 20, .title3).font).foregroundStyle(VoltPalette.accentText)
+                Text(survey.uiSummary).font(VoltTypeSpec(.bold, 20, .title3).font).foregroundStyle(VoltPalette.accentText)
                     .fixedSize(horizontal: false, vertical: true).padding(.top, 8)
                     .accessibilityIdentifier("drive-mode-summary")
                 Text(TextCatalog.string(survey.closed ? "controls_drive_mode_confirm_closed" : "controls_drive_mode_confirm_named"))

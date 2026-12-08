@@ -61,6 +61,17 @@ final class EditScooterTests: XCTestCase {
         XCTAssertEqual(EditScooter.nameLimit, 60)
     }
 
+    /// #977 r1 F02: Save name writes only a real change; a name longer than the field's limit, opened and saved as it is,
+    /// is no change.
+    func testSaveNameWritesOnlyARealChange() {
+        let long = String(repeating: "n", count: EditScooter.nameLimit + 10)
+        XCTAssertFalse(EditScooter.nameChanged(long, opened: long))
+        XCTAssertFalse(EditScooter.nameChanged("Commuter ", opened: "Commuter"), "the same name as Save keeps it")
+        XCTAssertTrue(EditScooter.nameChanged(String(long.dropLast()), opened: long))
+        XCTAssertTrue(EditScooter.nameChanged("Errands", opened: "Commuter"))
+        XCTAssertTrue(EditScooter.nameChanged("", opened: "Commuter"))
+    }
+
     func testTheModelQuestionShowsOnlyWhileVoltCantNameIt() {
         XCTAssertFalse(EditScooter.voltNames(SavedScooter(advertisedPid: unknownPid, ownerModel: "GT5 Max").descriptor))
         XCTAssertFalse(EditScooter.voltNames(SavedScooter().descriptor))

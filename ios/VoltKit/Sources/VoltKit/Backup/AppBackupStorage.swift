@@ -478,7 +478,9 @@ public final class AppBackupStorage: BackupRestoreStorage {
 
     /// A restore before the owner's answer was kept on the scooter left Android's `owner_model` among the profile's other
     /// fields: it moves onto the scooter once (when the scooter has no answer of its own) and leaves the extras, so a
-    /// backup writes it once and a cleared answer never comes back.
+    /// backup writes it once and a cleared answer never comes back. A name Android chose itself (name_default) then goes
+    /// as a restore drops it (setProfiles): the empty name follows the answer, and later Volt's own identification
+    /// (#977 r1 F06).
     public static func liftOwnerModels(defaults: UserDefaults, scooters: SavedScooterStore) {
         var extras = (defaults.dictionary(forKey: EXTRAS) as? [String: String]) ?? [:]
         var changed = false
@@ -486,6 +488,8 @@ public final class AppBackupStorage: BackupRestoreStorage {
             guard let parsed = try? BackupJson.parse(raw, 8), case var .object(more) = parsed, more.contains("owner_model") else { continue }
             if case let .string(model)? = more["owner_model"], let id = UUID(uuidString: key), var s = scooters.scooter(id), s.ownerModel.isEmpty {
                 s.ownerModel = model
+                let named = !s.modelName.isEmpty || s.name == Self.DEFAULT_NAME
+                if !s.name.isEmpty && flag(more["name_default"]) && named { s.name = "" }
                 scooters.put(s)
             }
             more.remove("owner_model")

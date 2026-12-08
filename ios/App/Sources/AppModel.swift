@@ -465,6 +465,9 @@ final class AppModel: ObservableObject {
                 MadeKeyPromptHost.accepted(id, settings: settings)
             }
             store.record(id, peripheralID: candidate?.peripheralID, address: candidate?.hardwareAddress, advertisedPid: pid, serial: serial)
+            // The model ID or serial just kept can name the scooter now (it then goes by the identified model, not the
+            // owner's answer): Home's title follows, as My scooters' card does (#977 r1 F01).
+            if let c, !c.isSimulated, let s = store.scooter(id) { c.renamed(AppModel.displayName(s)) }
             // Reached (BleController's ready path: profile.lastConnected), which the Couldn't connect report reads, at once
             // rather than with the first readings.
             if c?.isSimulated != true {

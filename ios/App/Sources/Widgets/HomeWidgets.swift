@@ -5,7 +5,8 @@
 // - What: the active scooter's last known battery (Widgets Home's battery cell), charging (Clean Home's charging view)
 //   and lock state, in Home's own words and numbers (DashboardState, BatteryCellLook, ChargingDisplay, the lock bar's
 //   words), with "last seen" as Home says it. Only the active scooter's, and never a simulation's: a simulated
-//   connection writes nothing and leaves the real scooter's snapshot as it was.
+//   connection writes nothing of its own and leaves the real scooter's snapshot as it was, but for the saved scooter's
+//   own name and photo, which follow an edit made meanwhile.
 // - Where: the App Group's container, two files only (the snapshot and the model's photo). A switch to another scooter,
 //   or forgetting or releasing the active one, clears both before anything else is written.
 // - When: a change of what the widgets show as state (the link, charging, the lock, the scooter, the words) is written
@@ -98,10 +99,23 @@ final class HomeWidgets {
         let date = now()
         let nowMs = Int64(date.timeIntervalSince1970 * 1000)
         guard let c = model.connection, c.scooterID == active.id, !c.isSimulated else {
+            guard var last = written else { return }
+            var due = false
             // The real link is gone (a simulation or Back up & restore dropped it): what was current is last seen now.
-            if let last = written, last.freshUntil != nil {
-                write(HomeWidgets.lastSeen(last, parked: writtenParked, at: date), nowMs: nowMs)
+            if last.freshUntil != nil {
+                last = HomeWidgets.lastSeen(last, parked: writtenParked, at: date)
+                due = true
             }
+            // The saved scooter's own name and photo follow it meanwhile (Edit scooter's name or model answer, in a
+            // simulation too, #977 r1 F05); the simulation's own readings never reach the widgets.
+            let name = model.displayName(active), label = HomeWidgets.photoLabel(active), pictured = photo(for: active)
+            if last.name != name || last.photoLabel != label || last.photo != pictured {
+                last.name = name
+                last.photoLabel = label
+                last.photo = pictured
+                due = true
+            }
+            if due { write(last, nowMs: nowMs) }
             return
         }
         let front = !leaving && inFront()

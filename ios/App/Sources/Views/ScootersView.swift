@@ -142,7 +142,8 @@ struct ScootersView: View {
             FindNearbySheet(scooterID: target.id).environmentObject(model).environmentObject(model.bluetooth)
         }
         .sheet(item: $editing, onDismiss: editClosed) { target in
-            EditScooterSheet(id: target.id, release: model.releaseOffered(target.id), find: findAction(target.id) != nil) { next in
+            EditScooterSheet(id: target.id, opened: EditScooterSheet.openingName(model.store.scooter(target.id)),
+                             release: model.releaseOffered(target.id), find: findAction(target.id) != nil) { next in
                 afterEdit = (target.id, next)
             }
             .environmentObject(model)

@@ -17,13 +17,33 @@ struct EditScooterSheet: View {
     let find: Bool
     /// Runs after the sheet has closed.
     let next: (EditScooterNext) -> Void
+    /// What the name field opened with (openingName); Save name with it unchanged writes nothing.
+    let opened: String
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
-    @State private var name = ""
+    /// Seeded with `opened` here, never on appear, so the length filter never cuts a longer saved name (#977 r1 F02,
+    /// as WidgetTextPage).
+    @State private var name: String
     @State private var error: String?
     @State private var started = false
     @FocusState private var focused: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
+
+    init(id: UUID, opened: String, release: Bool, find: Bool, next: @escaping (EditScooterNext) -> Void) {
+        self.id = id
+        self.opened = opened
+        self.release = release
+        self.find = find
+        self.next = next
+        _name = State(initialValue: opened)
+    }
+
+    /// The name field's words when the sheet opens: the profile's name as Android holds it, and for a name Volt chose
+    /// itself, its words.
+    static func openingName(_ saved: SavedScooter?) -> String {
+        guard let saved else { return "" }
+        return saved.name.isEmpty ? AppModel.displayName(saved) : saved.name
+    }
 
     var body: some View {
         let saved = model.store.scooter(id)
@@ -72,10 +92,8 @@ struct EditScooterSheet: View {
         // The sheet covers the window's overlay: a refusal shows on the sheet itself (Android's toast over the dialog).
         .overlay(alignment: .bottom) { RideOverlay() }
         .onAppear {
-            guard !started, let saved else { return }
+            guard !started else { return }
             started = true
-            // The profile's name as Android holds it: a name Volt chose shows as its words.
-            name = saved.name.isEmpty ? model.displayName(saved) : saved.name
             focused = true
         }
     }
@@ -162,9 +180,9 @@ struct EditScooterSheet: View {
         .accessibilityIdentifier("scooter-name-save")
     }
 
-    /// Save name: a blank name says "Enter a scooter name" and stays open.
+    /// Save name: a blank name says "Enter a scooter name" and stays open; an unchanged one just closes.
     private func save() {
-        if let why = model.renameScooter(id, name) { error = why; return }
+        if let why = model.renameScooter(id, name, opened: opened) { error = why; return }
         dismiss()
     }
 }

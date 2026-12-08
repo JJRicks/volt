@@ -6,9 +6,11 @@ import VoltKit
 extension AppModel {
     /// MoreScreen.editScooter's Save name: the trimmed name for this scooter (no longer a restore's default name), the
     /// live connection's title following at once. The words to show under the field for a blank name, else nil (also
-    /// when the scooter has gone meanwhile: the sheet just closes, as Android's dismiss).
-    func renameScooter(_ id: UUID, _ typed: String) -> String? {
+    /// when the scooter has gone meanwhile: the sheet just closes, as Android's dismiss). With the field as it `opened`,
+    /// nothing is written (#977 r1 F02): a saved name stays whole, and a name Volt chose keeps following the model.
+    func renameScooter(_ id: UUID, _ typed: String, opened: String? = nil) -> String? {
         guard let name = EditScooter.savedName(typed) else { return TextCatalog.string("more_scooters_enter_name") }
+        if let opened, !EditScooter.nameChanged(typed, opened: opened) { return nil }
         guard var s = store.scooter(id) else { return nil }
         s.name = name
         store.put(s)
