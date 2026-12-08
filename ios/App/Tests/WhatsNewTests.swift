@@ -1,5 +1,5 @@
-// Home's one-time What's new sheet (Areas/WhatsNewArea.swift): the bundled release notes file holds the first release's
-// notes (0.1.0), whole and uncut, a first install records its version without showing, an update with notes shows them
+// Home's one-time What's new sheet (Areas/WhatsNewArea.swift): the bundled release notes file holds the installed
+// version's notes, whole and uncut, a first install records its version without showing, an update with notes shows them
 // once on a clear Home, and the person's answer records them so they never show twice. A restore's background-recording
 // notice (HomeStyle.RESTORED_NOTICE_KEY) shows first, above the notes or alone, only while Record rides automatically is
 // on; otherwise it is cleared unseen.
@@ -29,18 +29,20 @@ final class WhatsNewTests: XCTestCase {
     func testTheBundledFileHoldsTheFirstReleasesNotes() throws {
         let bundled = try XCTUnwrap(WhatsNewHost.bundledNotes(), "RELEASE-NOTES.md is in the app")
         XCTAssertTrue(bundled.hasPrefix("# Volt for iPhone: release notes"))
-        let notes = try XCTUnwrap(PhoneWhatsNew.notes(releaseNotes: bundled, installed: "0.1.0"), "0.1.0's section")
-        XCTAssertEqual(notes.version, "0.1.0")
+        // The installed version (MARKETING_VERSION, Android's versionName) has its notes, whole.
+        let version = AppVersionName.number
+        let notes = try XCTUnwrap(PhoneWhatsNew.notes(releaseNotes: bundled, installed: version), "\(version)'s section")
+        XCTAssertEqual(notes.version, version)
         XCTAssertFalse(notes.cut, "the whole note fits the sheet")
         XCTAssertGreaterThanOrEqual(notes.items.filter(\.bullet).count, 5)
         XCTAssertNil(PhoneWhatsNew.notes(releaseNotes: bundled, installed: "0.0.9"), "no other version's notes")
-        // An update to a 0.1.0 build (a dev build counts as its version) shows them once.
-        host.installed = "0.1.0-dev+abc1234"
+        // An update to a build of this version (a dev build counts as its version) shows them once.
+        host.installed = version + "-dev+abc1234"
         settings.set("0.0.1", forKey: PhoneWhatsNew.seenKey)
         host.check(clearHome: true)
         XCTAssertEqual(host.shown?.notes, notes)
         host.answered()
-        XCTAssertEqual(seen, "0.1.0-dev+abc1234")
+        XCTAssertEqual(seen, version + "-dev+abc1234")
     }
 
     func testNeverOnAFirstInstall() {

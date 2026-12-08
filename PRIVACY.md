@@ -219,8 +219,9 @@ copies separately, and revoke USB/Shizuku authorizations if no longer needed.
 Volt for iPhone keeps the same data for the same purposes as the tables above, in its
 own private storage on the iPhone. It has no account, no server, no analytics or
 advertising SDK, no automatic crash uploader and no automatic ride upload. **Volt makes
-no network calls of its own:** nothing leaves the phone unless you send, share or export
-it. Its App Store privacy label is "Data Not Collected", and it does no tracking.
+no network calls of its own:** Volt itself sends nothing; your data leaves the phone only
+when you send, share or export it, or in the iPhone's own iCloud or computer backup (see
+"iCloud and computer backups" below; owner keys are never in it). Its App Store privacy label is "Data Not Collected", and it does no tracking.
 
 **Permissions.** iOS asks for each one the first time Volt needs it. You can change
 them in the iPhone's Settings › Volt. Volt's About & permissions shows the state of
@@ -228,7 +229,7 @@ Bluetooth, Location and Notifications.
 
 | Permission | Why Volt uses it |
 | --- | --- |
-| Bluetooth | Find and connect to your scooter over Bluetooth LE. Out of sight, Volt keeps the connection only while it records a ride or a charge, waits for a charge alert you set, or shows Live charging, or when you turn on **Stay connected in background** (off by default). Otherwise it disconnects ten seconds after you leave the app. |
+| Bluetooth | Find and connect to your scooter over Bluetooth LE. Out of sight, Volt keeps the connection only while it records a ride or a charge, waits for a charge alert you set, shows Live charging, or measures or tests a charge schedule (Charge done by's Measure first, or a Scheduled charging test, for up to 12 minutes), or when you turn on **Stay connected in background** (off by default). Otherwise it disconnects ten seconds after you leave the app. |
 | Location (While Using the App only) | Record a ride's route with the phone's GPS, only while a ride records with phone GPS on. While Volt is out of sight, iOS shows its location indicator. GPS stops when the ride stops. Volt never asks for Always access, and it doesn't use Bluetooth to find where you are. |
 | Motion & Fitness | Read the barometer for a ride's elevation, only while a ride records. |
 | Camera | Read an owner key from a QR code, only while that scanner is open. No photo is taken or kept. |
@@ -248,9 +249,11 @@ Android.
 
 **Reports go through Mail.** Report an issue, the compatibility and connection reports,
 and charge recordings you choose to email open a draft in Apple's Mail, addressed to
-`volt-reports@jjricks.com`, with the same content and the same **Include diagnostics**
-choice described above for Android. In place of Android's version and phone model, they
-carry the iOS version and iPhone model. Without a Mail account, Volt offers iOS's share
+`volt-reports@jjricks.com`, with the same content as described above for Android. Report
+an issue and the compatibility report's **Email to Volt** offer the same **Include
+diagnostics** choice; the connection report and the charge recordings email don't attach
+a diagnostics file. In place of Android's version and phone model, they carry the iOS
+version and iPhone model. Without a Mail account, Volt offers iOS's share
 sheet with the address at the top of the text. Either way you can read, edit or discard
 it, and you send it, not Volt. Your mail provider handles it like any other email.
 

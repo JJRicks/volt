@@ -7,18 +7,19 @@ points, `###` sub-headings, and `code` in backticks. Links keep their words and 
 shows about 4,000 characters, never on a first install, and never twice for one version (ios/README.md, "What's
 new").
 
-The sheet never shows on a first install, so 0.1.0's notes are for testers updating from an earlier build and for the
-store listing. Put the release date in its heading on release day; if the first version isn't 0.1.0, change the heading
-and `MARKETING_VERSION` together.
+The iPhone carries Android's version numbers: `MARKETING_VERSION` is AndroidManifest.xml's `versionName`, and Android's
+release bump moves it, and this file's first heading, with them (RELEASING.md). Until the iPhone's first release, that
+heading stays "— unreleased" and moves to each new version; put the date in it on the iPhone's release day. The sheet
+never shows on a first install, so these notes are for testers updating from an earlier build and for the store listing.
 
-## 0.1.0 — unreleased
+## 2.0.7 — unreleased
 
 Volt's first iPhone release: the Android app's companion for your electric scooter, now on the iPhone. It talks to the
-scooter over Bluetooth, with no account and no server, and everything it keeps stays on the phone.
+scooter over Bluetooth, with no account and no server, and Volt itself sends nothing anywhere.
 
 - **Your scooter.** Live readings, lock and unlock, and the settings your model offers, the same as Volt for Android.
 - **Rides.** Record rides with the scooter's readings, and optionally the phone's GPS route and the barometer's
-  climbs. See each ride on a map and a graph, and export it.
+  climbs. See each ride on a graph, and on a map when its GPS route was on, and export it.
 - **Charging.** Time-to-full estimates, charge alerts, charge recordings, and Live charging on the Lock Screen and in
   the Dynamic Island.
 - **Widgets.** Battery, charging and lock on the home screen.
