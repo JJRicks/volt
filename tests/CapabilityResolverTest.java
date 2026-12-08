@@ -287,7 +287,10 @@ public final class CapabilityResolverTest {
         // Group M's energy recovery is on/off (C5): a level read back there is unknown.
         check(decide("energy_recovery",m,s,parked()).reason==CapabilityResolver.Reason.VALUE_UNKNOWN&&decide("energy_recovery",m,s,parked()).variant==ModelRegistry.OEM_ENERGY_BINARY,"M energy is binary");
         byte[] offNow=data.clone();offNow[5]=0;
-        check(decide("energy_recovery",sGroup,status(offNow,SEEN),parked()).reason==CapabilityResolver.Reason.VALUE_UNKNOWN,"Off read back on S is outside its domain");
+        // Version 22: Off read back on S (an Experimental try kept it) is shown, never offered: the row still offers Low–High.
+        CapabilityResolver.Decision offOnS=decide("energy_recovery",sGroup,status(offNow,SEEN),parked());
+        check(offOnS.available()&&offOnS.current()==0&&"Off".equals(offOnS.label(0))&&!offOnS.allows(0)&&Arrays.equals(offOnS.values(),new int[]{30,60,90}),"Off read back on S is shown, not offered: "+offOnS.reasonText());
+        check(CapabilityResolver.admit("energy_recovery",30,sGroup,status(offNow,SEEN),parked()).available()&&!CapabilityResolver.admit("energy_recovery",0,sGroup,status(offNow,SEEN),parked()).available(),"From Off, S's row sends Low but never Off");
         // Every OEM-group variant encodes the same wire bytes as the shared UT5 MAX encoders.
         for(String key:new String[]{"display_units","headlight","auto_sensor","turn_sound","cruise_control","energy_recovery","range_algorithm"}){
             FeatureVariant v=decide(key,q,status(flagged,SEEN),parked()).variant;

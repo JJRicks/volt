@@ -405,10 +405,10 @@ final class ExperimentalTriesTests: XCTestCase {
     /// The try list is Android's exactly (ModelRegistry.EXPERIMENTAL_KEYS, NEVER_EXPERIMENTAL, TESTABLE for Help verify).
     func testTheTryListIsAndroidsExactly() {
         XCTAssertEqual(ModelRegistry.experimentalKeys, ["cruise_control", "traction_control", "start_speed", "hill_start_assist",
-            "parking_assist", "hill_descent_control", "headlight", "auto_sensor", "turn_sound", "prompt_tone", "speed_limit"])
+            "parking_assist", "hill_descent_control", "headlight", "auto_sensor", "turn_sound", "prompt_tone", "speed_limit", "energy_recovery"])
         XCTAssertEqual(ModelRegistry.neverExperimental, ["lock", "lock_expiry", "pin", "proximity_key", "maximum_speed",
             "drive_speed_limit", "overspeed_control", "acceleration", "dual_drive", "charge_limit", "timed_charging", "charge_start",
-            "low_power", "long_range_mode", "clock_sync", "energy_recovery", "display_units", "range_algorithm", "ambient_light_mode",
+            "low_power", "long_range_mode", "clock_sync", "display_units", "range_algorithm", "ambient_light_mode",
             "logo_light", "daytime_light"])
         // On every simulator model and region: top speed is never offered as a try (Experimental or Help verify), and the
         // drive-mode limit and overspeed control only on the UT5 MAX (CapabilityResolver.refusedOnPhone). Every Experimental try is on Android's group list, or on a UT5 MAX one of

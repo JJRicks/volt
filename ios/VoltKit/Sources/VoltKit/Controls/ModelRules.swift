@@ -9,7 +9,7 @@
 
 extension ModelRegistry {
     /// Bump on ANY rule or table change (Java's ModelRegistry.VERSION).
-    public static let version = 21
+    public static let version = 22
 
     public enum Tri: String, Sendable { case yes = "YES", no = "NO", unknown = "UNKNOWN" }
 
@@ -149,7 +149,9 @@ extension ModelRegistry {
     static let oemTurn = oem("turn_sound.oem", "turn_sound", 0x60, [0, 1], offOn, 12, false)
     static let oemCruise = oem("cruise_control.oem", "cruise_control", 0x52, [0, 1], offOn, 3, true)
     static let oemEnergy = oem("energy_recovery.levels", "energy_recovery", 0x53, [0, 30, 60, 90], ["Off", "Low", "Medium", "High"], 5, true)
+    /// Shows Off (0) without offering it (version 22): an Experimental try may leave it there, and the row still reads it.
     static let oemEnergyNoOff = oemEnergy.narrowed("energy_recovery.levels_no_off", [30, 60, 90], ["Low", "Medium", "High"])
+        .withShown([0], [offOn[0]])
     static let energyOff = ["2538", "2585", "2611", "2753", "2417", "2634", "2573", "2612", "2643", "2754", "2509", "2545", "2623", "2782",
                             "2438"]
     static let energyNoHighNL = ["2714", "2704", "2345", "2403"]
@@ -483,15 +485,16 @@ extension ModelRegistry {
 
     /// Controls the official app hides for an identified group model that Experimental controls may try.
     static let experimentalKeys = ["cruise_control", "traction_control", "start_speed", "hill_start_assist", "parking_assist",
-                                   "hill_descent_control", "headlight", "auto_sensor", "turn_sound", "prompt_tone", "speed_limit"]
+                                   "hill_descent_control", "headlight", "auto_sensor", "turn_sound", "prompt_tone", "speed_limit",
+                                   "energy_recovery"]
     /// Never tried this way on any group model.
     static let neverExperimental = ["lock", "lock_expiry", "pin", "proximity_key", "maximum_speed", "drive_speed_limit", "overspeed_control",
         "acceleration", "dual_drive", "charge_limit", "timed_charging", "charge_start", "low_power", "long_range_mode", "clock_sync",
-        "energy_recovery", "display_units", "range_algorithm", "ambient_light_mode", "logo_light", "daytime_light"]
+        "display_units", "range_algorithm", "ambient_light_mode", "logo_light", "daytime_light"]
     /// Lab copies of the variants the official app uses where it offers each experimental control.
     static let tryVariants: [String: FeatureVariant] = {
         var map: [String: FeatureVariant] = [:]
-        for v in [oemCruise, oemTcs, start0_5, oemWalkAssist, oemPowerAssist, oemDescent, oemTail, oemAuto, oemTurn, oemPromptTone, limit8_32] {
+        for v in [oemCruise, oemTcs, start0_5, oemWalkAssist, oemPowerAssist, oemDescent, oemTail, oemAuto, oemTurn, oemPromptTone, limit8_32, oemEnergy] {
             map[v.feature] = v.labVariant()
         }
         precondition(Set(map.keys) == Set(experimentalKeys), "Experimental table mismatch")
@@ -519,10 +522,23 @@ extension ModelRegistry {
                 return tryable(KickStartTry.oem, .voltLab, rule.oemNote)
             }
         }
+        // Version 22: where the official app offers energy recovery without Off, Off is tried beside the ordinary row.
+        if v == nil && energyOffBeside(feature, r, rule) { v = tryVariants[feature] }
         guard let v else { return rule }
         // Tried on this model and ignored by its firmware (triedIgnored): not offered again; the ordinary rule stays.
         if triedIgnored(feature, d) { return Rule(rule.support, rule.reason, rule.evidence, ignoredNote, rule.preconditions, rule.variant) }
+        if !hidden && !unmapped { return tryable(v, .voltLab, rule.oemNote) }
         return tryable(v, .voltLab, hidden ? "OEM 2.1.9 hides this for this model" : "Volt hasn't mapped whether the official app offers this here")
+    }
+    /// Java's energyOffBeside (version 22): an identified group model whose offered energy recovery has no Off.
+    private static func energyOffBeside(_ feature: String, _ r: Resolution, _ rule: Rule) -> Bool {
+        feature == "energy_recovery" && r.layer == .oemGroup && !r.conflict && offered(rule) && rule.variant?.id == oemEnergyNoOff.id
+    }
+    /// Whether this model's energy recovery try sits beside an offered settings row without Off (version 22).
+    public static func energyOffBesideOrdinary(_ d: DeviceDescriptor?) -> Bool {
+        let r = resolve(d), rule = rule("energy_recovery", d, r, StatusFields.empty)
+        guard energyOffBeside("energy_recovery", r, rule) else { return false }
+        return experimentalRule("energy_recovery", d, r, StatusFields.empty).variant?.lab ?? false
     }
     /// Java's TRIED_IGNORED (version 21): Experimental tries a model's firmware acknowledged and then read back unchanged, by
     /// Model ID prefix. The XT5 Max (2529, a tester's diagnostics, December 4 2026): the speed cap, hill descent control,
@@ -588,7 +604,9 @@ extension ModelRegistry {
             let r = resolve(other)
             if r.layer != .oemGroup && r.layer != .ut5Max { continue }
             let rule = rule(feature, other, r, StatusFields.empty)
+            // Version 22: energy recovery counts only where the official app offers Off, the value its try adds.
             let offered = rule.support == .knownEncoding && rule.variant != nil && !rule.variant!.lab
+                && (feature != "energy_recovery" || rule.variant!.allows(0))
             if let family, family.contains(pid) { out[1] += 1; if offered { out[0] += 1 } }
             out[3] += 1; if offered { out[2] += 1 }
         }

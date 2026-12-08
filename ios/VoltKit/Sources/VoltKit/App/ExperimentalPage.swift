@@ -438,6 +438,8 @@ public enum ExperimentalPage {
     /// labWhy: where the official app offers this control instead, in plain words.
     static func whyWords(_ key: String, _ d: DeviceDescriptor?) -> String {
         if key == "start_speed" && ModelRegistry.lowStartBesideOrdinary(d) { return s("more_lab_why_region_start") }
+        // Android's labWhy (version 22): energy recovery Off beside a Low–High settings row has no "why" line.
+        if key == "energy_recovery" && ModelRegistry.energyOffBesideOrdinary(d) { return "" }
         let n = ModelRegistry.offeredElsewhere(key, d)
         return n[2] > 0 ? TextCatalog.plural("more_lab_why_offered", n[2], n[2]) : s("more_lab_why_none")
     }
