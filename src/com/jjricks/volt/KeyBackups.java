@@ -144,8 +144,24 @@ final class KeyBackups {
 
     /** A quoted string of twelve hex digits: the shape of an owner key, wherever it sits in text no reader can parse. */
     private static final Pattern KEY_TEXT = Pattern.compile("\"([0-9a-fA-F]{12})\"");
-    /** "-", by character code: a profile ID's last group (after it) is twelve hex digits too, and isn't a key. */
-    private static final char DASH = 45;
+    /** "-" and a double quote, by character code: a profile ID's last group (after "-") is twelve hex digits too, and isn't a key. */
+    private static final char DASH = 45, QUOTE = 34;
+    /**
+     * Wider (2.0.8): every run of exactly twelve ASCII hex digits, however quoted (single, escaped or none), not after or
+     * before a "-", each in double quotes, for KEY_TEXT to find too. Matching more only refuses more.
+     */
+    private static String anyKeys(String text) {
+        StringBuilder found = new StringBuilder();
+        int run = 0;
+        for (int i = 0; i <= text.length(); i++) {
+            char c = i < text.length() ? text.charAt(i) : 0;
+            if (c < 128 && Character.digit(c, 16) >= 0) { run++; continue; }
+            int start = i - run;
+            if (run == 12 && c != DASH && (start == 0 || text.charAt(start - 1) != DASH)) found.append(QUOTE).append(text, start, i).append(QUOTE);
+            run = 0;
+        }
+        return found.toString();
+    }
 
     /**
      * Owner keys in saved scooters the backup reader skipped, read as ScooterProfiles reads them: org.json, leniently,
@@ -179,19 +195,9 @@ final class KeyBackups {
 
     /** Every quoted twelve-hex-digit string in text no reader can parse, as an owner key with no profile ID. */
     private static void unreadable(String text, List<BackupProfiles.Profile> out) {
+        text = text + anyKeys(text);
         Matcher key = KEY_TEXT.matcher(text);
         while (key.find()) out.add(new BackupProfiles.Profile("", "", key.group(1), 0, "", "", ""));
-        // Wider (2.0.8): any run of exactly twelve ASCII hex digits, however quoted (single, escaped or none), not after or
-        // before a "-". Matching more only refuses more.
-        int run = 0;
-        for (int i = 0; i <= text.length(); i++) {
-            char c = i < text.length() ? text.charAt(i) : 0;
-            if (c < 128 && Character.digit(c, 16) >= 0) { run++; continue; }
-            int start = i - run;
-            if (run == 12 && c != DASH && (start == 0 || text.charAt(start - 1) != DASH))
-                out.add(new BackupProfiles.Profile("", "", text.substring(start, i), 0, "", "", ""));
-            run = 0;
-        }
     }
     /**
      * The same scooter address with no conflicting serial: sameScooter() needs both serials once either is known, but a

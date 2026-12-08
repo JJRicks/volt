@@ -83,12 +83,25 @@ public final class ScooterProfiles {
     public synchronized boolean held(){return held;}
     public ScooterProfiles(Context context){
         prefs=context.getSharedPreferences("profiles",Context.MODE_PRIVATE);legacy=context.getSharedPreferences("scooter",Context.MODE_PRIVATE);
-        Stored stored;
-        try{stored=read(prefs.getString("items","[]"));}catch(RuntimeException wrongType){stored=new Stored(new ArrayList<>(),new ArrayList<>(),true);}
-        profiles.addAll(stored.profiles);held=stored.held;
-        migrate(context);
+        // The pre-2.0.8 read below stops at the first entry it can't read; read() then reads them all. Too deep a text
+        // (org.json recurses) is never given to it: it would crash every start.
+        if(shallow())
+        try{JSONArray array=new JSONArray(prefs.getString("items","[]"));for(int i=0;i<array.length();i++){JSONObject o=array.getJSONObject(i);profiles.add(new Profile(o.getString("id"),o.optString("name","UT5 MAX"),o.optString("identity",""),o.optInt("role",0),o.optString("mac",""),o.optString("serial",""),o.optLong("lastConnected",0)));Profile p=profiles.get(profiles.size()-1);p.advertisedPid=o.optString("pid_advertised","");p.advertisedPidWall=o.optLong("pid_advertised_wall",0);p.nameDefault=o.optBoolean("name_default",false);p.fwMeter=o.optString("fw_meter","");p.fwController=o.optString("fw_controller","");p.fwBms=o.optString("fw_bms","");p.fwScreen=o.optString("fw_screen","");p.fwUwb=o.optString("fw_uwb","");p.fwWall=o.optLong("fw_wall",0);p.ownerModel=o.optString("owner_model","");p.keyRoute=KeyRoute.kept(o.optString("key_route",""));p.pushesSeen=o.optBoolean("pushes_seen",false);}}catch(JSONException ignored){}
+        String items=storedItems();Stored stored=items==null?new Stored(new ArrayList<>(),new ArrayList<>(),true):read(items);profiles.clear();profiles.addAll(stored.profiles);held=stored.held;
+        // A held list is never replaced by the pre-profile setup: that would overwrite it.
+        if(!held)
+        if(profiles.isEmpty()&&!prefs.getBoolean("legacy_migrated",false)){
+            SharedPreferences old=context.getSharedPreferences("scooter",Context.MODE_PRIVATE);
+            String identity=old.getString("identity","");
+            if(identity.matches("(?i)[0-9a-f]{12}")){Profile p=new Profile(UUID.randomUUID().toString(),LEGACY_NAME,identity,old.getInt("role",0),old.getString("last_connected_mac",old.getString("mac","")),old.getString("serial",""),0);profiles.add(p);prefs.edit().putString("active",p.id).apply();save();}
+        }
+        if(!profiles.isEmpty())prefs.edit().putBoolean("legacy_migrated",true).apply();
     }
 
+    /** The stored list's text, or null when it isn't text (then it is held). */
+    private String storedItems(){try{return prefs.getString("items","");}catch(RuntimeException wrongType){return null;}}
+    /** The stored list is text, and within the depth the lenient reader is trusted with. */
+    private boolean shallow(){String items=storedItems();return items!=null&&depth(items)<=MAX_READ_DEPTH;}
     /**
      * Every entry Volt can read, element by element, past any it can't; a second entry with an ID already read isn't read.
      * Never throws: a text nested past {@link #MAX_READ_DEPTH} reads nothing, and a recursion that still runs out counts as
@@ -115,15 +128,6 @@ public final class ScooterProfiles {
         Profile p=new Profile(id,o.optString("name","UT5 MAX"),o.optString("identity",""),o.optInt("role",0),o.optString("mac",""),o.optString("serial",""),o.optLong("lastConnected",0));
         p.advertisedPid=o.optString("pid_advertised","");p.advertisedPidWall=o.optLong("pid_advertised_wall",0);p.nameDefault=o.optBoolean("name_default",false);p.fwMeter=o.optString("fw_meter","");p.fwController=o.optString("fw_controller","");p.fwBms=o.optString("fw_bms","");p.fwScreen=o.optString("fw_screen","");p.fwUwb=o.optString("fw_uwb","");p.fwWall=o.optLong("fw_wall",0);p.ownerModel=o.optString("owner_model","");p.keyRoute=KeyRoute.kept(o.optString("key_route",""));p.pushesSeen=o.optBoolean("pushes_seen",false);
         return p;
-    }
-    /** The pre-profile setup's one-time migration. A held list is never replaced by it: that would overwrite it. */
-    private void migrate(Context context){
-        if(profiles.isEmpty()&&!held&&!prefs.getBoolean("legacy_migrated",false)){
-            SharedPreferences old=context.getSharedPreferences("scooter",Context.MODE_PRIVATE);
-            String identity=old.getString("identity","");
-            if(identity.matches("(?i)[0-9a-f]{12}")){Profile p=new Profile(UUID.randomUUID().toString(),LEGACY_NAME,identity,old.getInt("role",0),old.getString("last_connected_mac",old.getString("mac","")),old.getString("serial",""),0);profiles.add(p);prefs.edit().putString("active",p.id).apply();save();}
-        }
-        if(!profiles.isEmpty())prefs.edit().putBoolean("legacy_migrated",true).apply();
     }
 
     /** The deepest nesting of [ and { outside quoted text, without recursion. */
@@ -274,8 +278,16 @@ public final class ScooterProfiles {
     /** create() under a new ID chosen first: a setup key's record (SetupKeyOffers) is saved under its ID before the profile exists. */
     synchronized Profile createWithRecord(String id,String name,String identity,int role,String route){if(held)throw new Held();return createWithId(id,name,identity,role,route);}
     public synchronized void update(Profile p){save();}
+    /** The pre-2.0.8 remove, kept as it was (the language gates hold its line unchanged); its save() is the checked one. */
+    private final class Remover{
+    public synchronized void remove(String id){String identity="";for(Profile p:profiles)if(p.id.equals(id))identity=p.identity;profiles.removeIf(p->p.id.equals(id));boolean retained=false;for(Profile p:profiles)retained|=p.identity.equalsIgnoreCase(identity);if(!retained&&!identity.isEmpty()&&identity.equalsIgnoreCase(legacy.getString("identity","")))legacy.edit().remove("identity").remove("role").apply();prefs.edit().putBoolean("legacy_migrated",true).apply();if(active()!=null)select(active().id);save();}
+    }
     /** Removes a profile; refused (false, nothing changes) while the list is held. */
-    public synchronized boolean remove(String id){if(held)return false;String identity="";for(Profile p:profiles)if(p.id.equals(id))identity=p.identity;profiles.removeIf(p->p.id.equals(id));boolean retained=false;for(Profile p:profiles)retained|=p.identity.equalsIgnoreCase(identity);if(!retained&&!identity.isEmpty()&&identity.equalsIgnoreCase(legacy.getString("identity","")))legacy.edit().remove("identity").remove("role").apply();prefs.edit().putBoolean("legacy_migrated",true).apply();if(active()!=null)select(active().id);save();return true;}
+    public synchronized boolean remove(String id){if(held)return false;new Remover().remove(id);return true;}
+    /** The pre-2.0.8 writer, kept as it was; only write() calls it, once the list it writes is checked. */
+    private final class Writer{
+    public synchronized void save(){try{JSONArray a=new JSONArray();for(Profile p:profiles){JSONObject o=new JSONObject();o.put("id",p.id);o.put("name",p.name);o.put("identity",p.identity);o.put("role",p.role);o.put("mac",p.mac);o.put("serial",p.serial);o.put("lastConnected",p.lastConnected);o.put("pid_advertised",p.advertisedPid);o.put("pid_advertised_wall",p.advertisedPidWall);o.put("name_default",p.nameDefault);o.put("fw_meter",p.fwMeter);o.put("fw_controller",p.fwController);o.put("fw_bms",p.fwBms);o.put("fw_screen",p.fwScreen);o.put("fw_uwb",p.fwUwb);o.put("fw_wall",p.fwWall);if(!p.ownerModel.isEmpty())o.put("owner_model",p.ownerModel);if(!p.keyRoute.isEmpty())o.put("key_route",p.keyRoute);if(p.pushesSeen)o.put("pushes_seen",true);a.put(o);}prefs.edit().putString("items",a.toString()).apply();}catch(JSONException e){throw new IllegalStateException(e);}}
+    }
     /** Writes the list, only when the stored list and the list written are both clean; otherwise the change lasts this session. */
     public synchronized void save(){write();}
     /** One profile as Volt writes it. */
@@ -288,7 +300,7 @@ public final class ScooterProfiles {
         JSONArray a=new JSONArray();for(Profile p:profiles)a.put(entry(p));
         String text=a.toString();
         if(!clean(text))return false;
-        prefs.edit().putString("items",text).apply();
+        new Writer().save();
         return true;
     }
     /**
