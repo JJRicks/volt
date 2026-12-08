@@ -598,6 +598,10 @@
          36" chip), shown only on a ride with one. Each row is "Code 36" (riding_warning_code_short) and its start time
          and duration. -->
     <string name="rides_warning_codes" volt:screen="Rides, ride details" volt:purpose="label">Scooter warning codes</string>
+    <!-- Ride details, Scooter warning codes: a row's value. %1$s is when the code started, to the second in the rider's
+         time format ("3:42:18 PM"); %2$s how long it showed ("4s", as the details' other durations) or
+         rides_warning_code_to_end. -->
+    <string name="rides_warning_code_when" volt:screen="Rides, ride details" volt:purpose="value">%1$s · %2$s</string>
     <!-- Ride details, Scooter warning codes: in place of a row's duration ("3:42:18 PM · to the end") when the code was
          still showing when the recording stopped. Lowercase: it follows the time. -->
     <string name="rides_warning_code_to_end" volt:screen="Rides, ride details" volt:purpose="value">to the end</string>

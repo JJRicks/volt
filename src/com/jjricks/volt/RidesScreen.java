@@ -1162,7 +1162,7 @@ public final class RidesScreen implements AppScreen {
             energy.get(0).setContentDescription((batteryGain ? T.ridesBatteryGainDescriptionCount(Math.round(Math.abs(ride.batteryDropPercent)), Math.round(Math.abs(ride.batteryDropPercent)))
                     : T.ridesBatteryDropDescriptionCount(Math.round(Math.abs(ride.batteryDropPercent)), Math.round(Math.abs(ride.batteryDropPercent)))));
         reasonOnTap(energy.get(1), efficiencyReason(ride));
-        LinearLayout codes = vertical(); codes.setTag("ride-warning-codes"); body.addView(codes);
+        LinearLayout codes = vertical(); codes.setTag("ride_warning_codes"); body.addView(codes);
         warningCodes(codes, ride);
         LinearLayout phone = vertical(); body.addView(phone);
         detailSections(body, ride.id, ride, measured, afterDelete);
@@ -1197,7 +1197,7 @@ public final class RidesScreen implements AppScreen {
             String start = DisplayTime.clockSeconds(service, preferences, code.startWallMs)[0];
             // Whole seconds, and never "0s": a code seen at a single reading still showed.
             String lasted = code.toEnd ? T.ridesWarningCodeToEnd() : duration(Math.max(1000, (code.durationMs + 500) / 1000 * 1000L));
-            valueRow(card, T.ridingWarningCodeShort(Fmt.integer(code.code)), start + " · " + lasted);
+            valueRow(card, T.ridingWarningCodeShort(Fmt.integer(code.code)), T.ridesWarningCodeWhen(start, lasted));
         }
         section.addView(card);
         note(section, T.ridesWarningCodesNote());

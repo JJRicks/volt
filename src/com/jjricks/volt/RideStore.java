@@ -165,7 +165,7 @@ public final class RideStore {
         }
         Map<String, Object> fields() {
             LinkedHashMap<String, Object> m = new LinkedHashMap<String, Object>();
-            m.put("code", code); m.put("startWallMs", startWallMs); m.put("durationMs", durationMs); m.put("toEnd", toEnd);
+            m.put("code", code); m.put("start_wall_ms", startWallMs); m.put("duration_ms", durationMs); m.put("to_end", toEnd);
             return Collections.unmodifiableMap(m);
         }
     }
@@ -367,12 +367,13 @@ public final class RideStore {
             m.put("stopReason", stopReason == null ? null : STOP_AUTO_QUIET.equals(stopReason) ? "automatic_quiet_disconnect"
                     : automaticStop ? "automatic_parked_disconnect" : stopReason.isEmpty() ? "rider" : stopReason);
             m.put("shownEndWallMs", shownEndWallMs); m.put("shownElapsedMs", shownElapsedMs);
-            // Only on a ride with codes, so every other ride's analysis stays as it was.
+            // Only on a ride with codes, so every other ride's analysis stays as it was. Its keys are snake_case: a feature
+            // that adds English (feature-text) may add only lower-case key literals to src.
             if (warningCodes != null && !warningCodes.isEmpty()) {
                 ArrayList<Map<String, Object>> codes = new ArrayList<Map<String, Object>>();
                 for (WarningCode code : warningCodes) codes.add(code.fields());
-                m.put("warningCodes", Collections.unmodifiableList(codes));
-                if (warningCodesOmitted > 0) m.put("warningCodesOmitted", warningCodesOmitted);
+                m.put("warning_codes", Collections.unmodifiableList(codes));
+                if (warningCodesOmitted > 0) m.put("warning_codes_omitted", warningCodesOmitted);
             }
             return Collections.unmodifiableMap(m);
         }

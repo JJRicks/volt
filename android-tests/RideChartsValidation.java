@@ -458,9 +458,9 @@ public final class RideChartsValidation extends ValidationInstrumentation {
         SystemClock.sleep(2500); // the Rides list loads off the main thread
         main(() -> call(field(activity, "screen"), "openRide", new Class<?>[]{String.class}, id));
         settle();
-        await(() -> root().findViewWithTag("ride-warning-codes") != null && panel() != null && field(panel(), "data") != null, "the details never loaded", 15000);
+        await(() -> root().findViewWithTag("ride_warning_codes") != null && panel() != null && field(panel(), "data") != null, "the details never loaded", 15000);
         settle();
-        View section = root().findViewWithTag("ride-warning-codes");
+        View section = root().findViewWithTag("ride_warning_codes");
         String shown = texts(section);
         note(theme + " " + id.substring(0, 8) + ": " + (shown.isEmpty() ? "(no section)" : shown));
         if (rows == null) {

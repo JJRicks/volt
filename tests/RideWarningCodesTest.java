@@ -70,17 +70,17 @@ public final class RideWarningCodesTest {
     private static void noCodeAddsNothing() throws Exception {
         RideStore.Summary s = ride(repeat(0, 30));
         check(s.warningCodes != null && s.warningCodes.isEmpty() && s.warningCodesOmitted == 0, "no code: an empty list");
-        check(!s.fields().containsKey("warningCodes") && !s.toJson().contains("warningCodes"), "no code: the analysis JSON is as before");
+        check(!s.fields().containsKey("warning_codes") && !s.toJson().contains("warning_codes"), "no code: the analysis JSON is as before");
     }
     private static void olderJournalWithoutTheReadingAddsNothing() throws Exception {
         RideStore.Summary s = ride(repeat(-1, 20));
-        check(s.warningCodes != null && s.warningCodes.isEmpty() && !s.toJson().contains("warningCodes"), "no warning_code reading: nothing");
+        check(s.warningCodes != null && s.warningCodes.isEmpty() && !s.toJson().contains("warning_codes"), "no warning_code reading: nothing");
     }
     private static void oneCodeHasItsStartAndDuration() throws Exception {
         RideStore.Summary s = ride(join(repeat(0, 10), repeat(36, 4), repeat(0, 10)));
         check(s.warningCodes.size() == 1, "one code: one row, got " + s.warningCodes.size());
         occurrence(s.warningCodes.get(0), 36, 10000, 4000, false, "one code");
-        check(s.toJson().contains("\"warningCodes\":[{\"code\":36,\"startWallMs\":" + (WALL + 10000) + ",\"durationMs\":4000,\"toEnd\":false}]"),
+        check(s.toJson().contains("\"warning_codes\":[{\"code\":36,\"start_wall_ms\":" + (WALL + 10000) + ",\"duration_ms\":4000,\"to_end\":false}]"),
                 "one code: in the analysis JSON " + s.toJson());
     }
     private static void repeatsListEachOccurrenceInOrder() throws Exception {
@@ -96,7 +96,7 @@ public final class RideWarningCodesTest {
         RideStore.Summary s = ride(join(repeat(0, 5), repeat(36, 6)));
         check(s.warningCodes.size() == 1, "to the end: one row");
         occurrence(s.warningCodes.get(0), 36, 5000, 5000, true, "to the end");
-        check(s.toJson().contains("\"toEnd\":true"), "to the end: in the JSON");
+        check(s.toJson().contains("\"to_end\":true"), "to the end: in the JSON");
         // A single reading at the very end still lists it, to the end.
         RideStore.Summary last = ride(join(repeat(0, 5), repeat(9, 1)));
         occurrence(last.warningCodes.get(0), 9, 5000, 0, true, "a last-second code");
@@ -195,7 +195,7 @@ public final class RideWarningCodesTest {
         RideStore.Summary s = ride(codes);
         check(s.warningCodes.size() == RideStore.MAX_WARNING_CODES && s.warningCodesOmitted == 30,
                 "capped: " + s.warningCodes.size() + " listed, " + s.warningCodesOmitted + " omitted");
-        check(s.toJson().contains("\"warningCodesOmitted\":30"), "capped: the JSON counts the rest");
+        check(s.toJson().contains("\"warning_codes_omitted\":30"), "capped: the JSON counts the rest");
     }
     private static void activeRideShowsTheOpenCode() throws Exception {
         RideStore store = new RideStore(directory("active"));
@@ -215,7 +215,7 @@ public final class RideWarningCodesTest {
         // A new process reads summaries from the saved index, which keeps no warning codes: they are unknown, not none.
         RideStore cold = new RideStore(rides, true, index);
         RideStore.Summary saved = cold.get(recorded.id);
-        check(saved != null && saved.warningCodes == null && !saved.toJson().contains("warningCodes"), "from the index: unknown");
+        check(saved != null && saved.warningCodes == null && !saved.toJson().contains("warning_codes"), "from the index: unknown");
         long before = RideStore.replays.get();
         RideStore.Summary known = cold.withWarningCodes(recorded.id);
         check(RideStore.replays.get() == before + 1, "withWarningCodes replays the journal once");
@@ -235,11 +235,11 @@ public final class RideWarningCodesTest {
         RideStore.Summary saved = cold.get(recorded.id);
         check(saved.warningCodes == null, "export: starts from the index's summary");
         RideExportFiles.Payload analysis = RideExportFiles.payload(RideExportFiles.Format.ANALYSIS_JSON, recorded.id, cold, saved, null, null, cache);
-        check(analysis.text != null && analysis.text.contains("\"warningCodes\":[{\"code\":36"), "export: the analysis JSON lists the codes");
+        check(analysis.text != null && analysis.text.contains("\"warning_codes\":[{\"code\":36"), "export: the analysis JSON lists the codes");
         RideExportFiles.Payload everything = RideExportFiles.payload(RideExportFiles.Format.EVERYTHING_JSON, recorded.id, cold, saved, null, null, cache, "test");
         String text = new String(Files.readAllBytes(everything.file.toPath()), java.nio.charset.StandardCharsets.UTF_8);
         everything.discard();
-        check(text.contains("\"warningCodes\":[{\"code\":36"), "export: Everything's summary lists the codes");
+        check(text.contains("\"warning_codes\":[{\"code\":36"), "export: Everything's summary lists the codes");
     }
     private static boolean sameCodes(List<RideStore.WarningCode> a, List<RideStore.WarningCode> b) {
         if (a == null || b == null || a.size() != b.size()) return false;
