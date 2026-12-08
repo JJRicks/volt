@@ -169,6 +169,8 @@ done < <(grep -v '^#' "$TEST_DIR/parity-exports.tsv")
 # Widgets Home's cases (ParityExportDashboard) run the real DashboardConfig, with a test-only copy of Android's org.json.
 sources+=("$TEST_DIR"/json-stubs/org/json/*.java)
 for name in DashboardConfig DashboardLayout DashboardEditHistory DefaultDashboard AllWidgetsDashboard DashboardExampleIds RecorderTap ModelTiles Fmt; do sources+=("$APP_DIR/src/com/jjricks/volt/$name.java"); done
+# An unreadable stored dashboard is kept until the rider changes it (DashboardConfig with the backup suites' stores).
+sources+=("$TEST_DIR/DashboardConfigKeepTest.java")
 # The connection policy's cases (ParityExportConnection) need Android's WorkReasons.
 sources+=("$APP_DIR/src/com/jjricks/volt/WorkReasons.java")
 # Its range and rides cases (tests/ParityExportRides.java; LiveRangeScenarios, RideText and RangeFigure come from the lists above and below).
@@ -357,6 +359,7 @@ for name in MaintenanceDistanceTest MaintenancePolicyTest MaintenanceStoreTest; 
 (cd "$APP_DIR" && "${backup_java[@]}" -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.MaintenanceBackupTest)
 (cd "$APP_DIR" && "${backup_java[@]}" -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.HomeReadingsTest)
 (cd "$APP_DIR" && "${backup_java[@]}" -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.KeepOnChargingTest)
+(cd "$APP_DIR" && "${backup_java[@]}" -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.DashboardConfigKeepTest)
 
 # From the repo root: ModelRegistryTest checks the bundled model photos.
 for name in "${COMPAT_TESTS[@]}" OemControls ExperimentalControls; do (cd "$APP_DIR" && java -cp "$TEST_BUILD_DIR/classes" "com.jjricks.volt.${name}Test"); done
