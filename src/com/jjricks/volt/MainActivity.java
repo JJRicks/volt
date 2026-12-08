@@ -1488,8 +1488,11 @@ public final class MainActivity extends Activity implements ScreenHost {
         if(scooterService.simulating()){
             // Sample data has no ride history: a synthetic battery model, so Range at this pace shows (never persisted).
             session.setPrior(LiveRangeEstimator.Prior.synthetic(18,1000,null));
-        }else session.requestPrior(answer->scooterService.requestLearnedRangeEstimate(result->answer.accept(LiveRangeEstimator.Prior.of(result))),
-                ()->destroyed||scooterService==null||riding!=session?null:ridingProfileId());
+        }else{
+            java.util.function.Supplier<String> active=()->destroyed||scooterService==null||riding!=session?null:ridingProfileId();
+            // The learned counts land with the prior, under the same rule, for Range at this pace's "?" (RangeLearning).
+            session.requestPrior(answer->scooterService.requestLearnedRangeEstimate(result->{session.noteLearned(result,active);answer.accept(LiveRangeEstimator.Prior.of(result));}),active);
+        }
     }
     private String ridingProfileId(){
         ScooterProfiles.Profile profile=scooterService.profiles==null?null:scooterService.profiles.active();
@@ -2858,7 +2861,7 @@ public final class MainActivity extends Activity implements ScreenHost {
         return DisplayUnits.featureValueText(feature,value,preferences.getString(PREF_UNITS,"mi"));
     }
     /** A control's name inside a sentence: English keeps its lower-cased form; another language shows the name as it is. */
-    private static CharSequence inSentence(ScooterCommands.Feature f){return Fmt.legacy()?f.label.toLowerCase(Locale.ROOT):f.label();}
+    private static CharSequence inSentence(ScooterCommands.Feature f){return f.inSentence();}
     /** A short state word inside a sentence, on the same terms as inSentence. */
     private static String lowerInEnglish(String word){return Fmt.legacy()?word.toLowerCase(Locale.ROOT):word;}
     /** Quick access's refusals, the rows' "Stop to change" and the choice sheet's firmware note; the charging bar says them too. */

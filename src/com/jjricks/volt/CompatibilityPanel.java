@@ -293,7 +293,7 @@ final class CompatibilityPanel {
         if(controls!=null){
             List<CapabilityResolver.Decision> ds=ble.discoveryDecisions();
             for(CapabilityResolver.Decision d:ds){
-                String label=d.feature.equals("clock_sync")?T.compatControlClock():ScooterCommands.find(d.feature).label;
+                String label=d.feature.equals("clock_sync")?T.compatControlClock():ScooterCommands.find(d.feature).label().toString();
                 String value=d.available()?T.compatControlAvailable(evidence(d.evidence)):T.compatControlUnavailable(d.reasonText(),evidence(d.evidence));
                 row(controls,label,value,d.available()?ui.ok:ui.muted);
             }

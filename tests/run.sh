@@ -147,6 +147,8 @@ for name in BackupRegistry BackupJson BackupProfiles BackupArchive BackupTransac
 for name in BackupRegistryTest BackupTestStore BackupArchiveTest BackupPlanTest BackupTransactionTest; do sources+=("$TEST_DIR/$name.java"); done
 # Charge recordings as a compressed rotating buffer: budget, rotation, compression, recovery and the plain backup round trip.
 sources+=("$TEST_DIR/ChargeRecordingBudgetTest.java")
+# Range at this pace while Volt is still learning (riding mode's "?"): why, the shortfall, rings, the seen flag's backup.
+sources+=("$APP_DIR/src/com/jjricks/volt/RangeLearning.java" "$TEST_DIR/RangeLearningTest.java")
 # Report diagnostics' charging evidence (fuller diagnostics, part 1); uses the compat suites' CommandLog.
 sources+=("$APP_DIR/src/com/jjricks/volt/ChargeEvidence.java" "$TEST_DIR/ChargeEvidenceTest.java")
 # Report diagnostics, part 2: the settings allow-list, this connection's drive modes and power sign (Telemetry above
@@ -363,6 +365,7 @@ fi
 for name in BackupArchiveTest BackupPlanTest BackupTransactionTest ChargeRecordingBudgetTest; do
     (cd "$APP_DIR" && "${backup_java[@]}" -cp "$TEST_BUILD_DIR/classes" "com.jjricks.volt.$name")
 done
+(cd "$APP_DIR" && "${backup_java[@]}" -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.RangeLearningTest)
 
 # Maintenance reminders (MaintenanceStoreTest uses the compat suites' NaveeModels; the backup round trip uses the backup stores).
 for name in MaintenanceDistanceTest MaintenancePolicyTest MaintenanceStoreTest; do java -cp "$TEST_BUILD_DIR/classes" "com.jjricks.volt.$name"; done

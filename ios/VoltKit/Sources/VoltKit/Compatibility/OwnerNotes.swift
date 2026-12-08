@@ -1,6 +1,6 @@
 // What the owner told Volt about their scooter (its model and drive-mode names), added to a report they choose to email,
-// ported from Volt's OwnerNotes.java and DriveModeSurvey.java. The iPhone asks for the model ("Which scooter is this?");
-// the drive-mode step isn't on the iPhone yet, so its answers are nil there, and the survey's logic is here for the file.
+// ported from Volt's OwnerNotes.java and DriveModeSurvey.java: "Which scooter is this?" and the app's "Name your drive
+// modes" step (DriveModeStepView).
 import Foundation
 
 /// The owner names each drive mode their scooter reports, one press of the scooter's own mode button at a time. Volt

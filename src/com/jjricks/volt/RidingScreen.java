@@ -123,6 +123,12 @@ final class RidingScreen implements AppScreen {
     private boolean closed;
     /** The tune menu, owned here so a rebuild or real speed can close it. */
     private final RidingFrames.PickerSheet sheetState = new RidingFrames.PickerSheet();
+    /** Range at this pace's still-learning sheet (RangeLearning), apart from the tune menu: a rebuild never reopens it. */
+    private AlertDialog learningSheet;
+    /** The rings behind every "?" on Range at this pace (RangeLearning.rings), one animator for them all. */
+    private ValueAnimator learningPulse;
+    /** The "?"s on screen, for the rings' frames. */
+    private final List<LearningCue> cues = new ArrayList<>();
     private AlertDialog sheet;
     /** The menu changed the layout or a display setting: the screen is rebuilt with it once the menu closes. */
     private boolean applyAfterMenu;
@@ -144,6 +150,8 @@ final class RidingScreen implements AppScreen {
     private final Runnable clockRun = this::tickClock;
     /** Pauses and resumes the tick with the activity; registered only while seconds show. */
     private final android.app.Application.ActivityLifecycleCallbacks clockLifecycle;
+    /** Stops the "?" rings when Volt leaves the screen and starts them again on return if still owed (round 1, F09). */
+    private final android.app.Application.ActivityLifecycleCallbacks cueLifecycle;
 
     RidingScreen(ScreenHost host, RidingSession session, Runnable leave) {
         this.host = host;
@@ -309,7 +317,29 @@ final class RidingScreen implements AppScreen {
         });
         clockLifecycle = clockSeconds && clockShown() ? clockLifecycle() : null;
         if (clockLifecycle != null) host.activity().getApplication().registerActivityLifecycleCallbacks(clockLifecycle);
+        // Always registered: a "?" can appear on any refresh (the learned answer lands after the screen is built).
+        cueLifecycle = cueLifecycle();
+        host.activity().getApplication().registerActivityLifecycleCallbacks(cueLifecycle);
         refresh();
+    }
+
+    /**
+     * The "?" rings follow Volt on and off the screen (RangeLearning.rings reads host.resumed()): a pause or stop stops the
+     * animator at once (the host's resumed flag is already down by then); a resume looks again once onResume has finished
+     * and the flag is up, so rings still owed start again without waiting for the next refresh.
+     */
+    private android.app.Application.ActivityLifecycleCallbacks cueLifecycle() {
+        android.app.Activity activity = host.activity();
+        Runnable look = () -> { if (!closed) showCues(controlsShown(SystemClock.elapsedRealtime())); };
+        return new android.app.Application.ActivityLifecycleCallbacks() {
+            @Override public void onActivityResumed(android.app.Activity a) { if (a == activity) clockHandler.post(look); }
+            @Override public void onActivityPaused(android.app.Activity a) { if (a == activity) { clockHandler.removeCallbacks(look); look.run(); } }
+            @Override public void onActivityStopped(android.app.Activity a) { if (a == activity) { clockHandler.removeCallbacks(look); look.run(); } }
+            @Override public void onActivityCreated(android.app.Activity a, android.os.Bundle saved) { }
+            @Override public void onActivityStarted(android.app.Activity a) { }
+            @Override public void onActivitySaveInstanceState(android.app.Activity a, android.os.Bundle out) { }
+            @Override public void onActivityDestroyed(android.app.Activity a) { }
+        };
     }
 
     /** Whether the frame as built shows a Clock reading: a cell, or a chip (chips are built only while they're on). */
@@ -838,12 +868,17 @@ final class RidingScreen implements AppScreen {
         // screen: keepPlace).
         sheetState.close();
         dismissSheet();
+        dismissLearning();
+        stopCuePulse();
+        for (LearningCue cue : cues) cue.dispose();
+        cues.clear();
         if (disc != null) disc.stop();
         stoppedMotion.stop();
         stopPulse();
         clockTick.close();
         clockHandler.removeCallbacks(hideCheck);
         if (clockLifecycle != null) host.activity().getApplication().unregisterActivityLifecycleCallbacks(clockLifecycle);
+        host.activity().getApplication().unregisterActivityLifecycleCallbacks(cueLifecycle);
         display.detach();
         night.detach();
         alertBanner.close();
@@ -962,6 +997,10 @@ final class RidingScreen implements AppScreen {
         // reading of the gate, so they change on the same frame: a rider who has kept 1 mph or more for 2 s sees none.
         boolean shownNow = controlsShown(now);
         disc.show(shownNow);
+        showCues(shownNow);
+        // Riding off closes the still-learning sheet at the tune menu's close speed.
+        Double learningKmh = ble == null || !ble.connected() ? null : ble.telemetry.liveSpeedKmh(now);
+        if (learningSheet != null && learningKmh != null && learningKmh >= RidingFrames.MENU_CLOSE_KMH) dismissLearning();
         lookAgainAt(session.stoppedGate.hideAtMs(), now);
         showStopped(shownNow, RidingBurnIn.chromeAlpha(now - session.openedMs));
         // Only real speed closes the tune menu, at 4 mph or more; losing the readings doesn't.
@@ -1314,6 +1353,8 @@ final class RidingScreen implements AppScreen {
         String name() { return spokenName != null ? spokenName : rungs.length == 0 ? "" : rungs[0]; }
         /** An inferred regen reading: a cell loses its minus sign when its label ends up with no cue (RidingPowerCue). */
         Double inferredWatts;
+        /** Why Range at this pace carries its "?" (RangeLearning); NONE for everything else. */
+        RangeLearning.Why learning = RangeLearning.Why.NONE;
         RidingValues.Band band;
         double percent = Double.NaN;
         /**
@@ -1381,8 +1422,11 @@ final class RidingScreen implements AppScreen {
                 RidingValues.Reading scooter = v.reading(RidingValues.SCOOTER_RANGE_KEY, now);
                 RidingValues.Reading battery = v.reading(RidingValues.BATTERY_KEY, now);
                 Double percent = battery == null ? null : battery.value;
-                RidingFocus.Range range = RidingFocus.range(content, session.range(), scooter == null ? null : scooter.value,
-                        scooter == null || scooter.stale, session.learnedKm(percent), percent, battery == null || battery.stale, session.paceModel(), units);
+                // Range at this pace never stands in the scooter's range (owner, Dec 7 2026): while Volt is still learning
+                // this scooter it keeps its name over a greyed dash, with a "?" that says what's missing.
+                RidingFocus.Range range = RidingFocus.shown(content, session.range(), scooter == null ? null : scooter.value,
+                        scooter == null || scooter.stale, session.learnedKm(percent), percent, battery == null || battery.stale, units);
+                s.learning = RangeLearning.why(content, session.paceModel(), session.learning(), session.powerSeen(), session.batterySeen());
                 // The label names whose estimate it is; a chosen source keeps its name with no reading.
                 // The same rule as RidingFocus.namedAs, which the chip's sizing uses (RidingChipSteadyTest holds the two together).
                 if (range.kind == RidingFocus.RangeKind.SCOOTER || content.equals(RidingLayout.RANGE_SCOOTER))
@@ -1898,8 +1942,35 @@ final class RidingScreen implements AppScreen {
             number.setLayoutParams(p);
             number.middle = true;
         }
+        /** Range at this pace's "?" while Volt is still learning, or null. */
+        private LearningCue cue;
+        private RangeLearning.Why learning = RangeLearning.Why.NONE;
+        private String learningTitle;
+        /** Shows or drops the "?" at the name's upper right; while it shows, a tap on the reading explains it. */
+        private void learning(Shown s) {
+            learning = s.learning;
+            learningTitle = s.rungs.length > 0 ? s.rungs[0] : null;
+            boolean wanted = learning != RangeLearning.Why.NONE;
+            if (wanted == (cue != null)) return;
+            if (wanted) {
+                cue = new LearningCue(this);
+                cues.add(cue);
+                label.setPaddingRelative(0, 0, cue.room(), 0);
+                label.fit();
+                setOnClickListener(v -> learningTap(learning, learningTitle));
+            } else {
+                cue.dispose();
+                cues.remove(cue);
+                cue = null;
+                label.setPaddingRelative(0, 0, 0, 0);
+                label.fit();
+                setOnClickListener(null);
+                setClickable(false);
+            }
+        }
         void show(long now, String units) {
             Shown s = shown(content, now, units);
+            learning(s);
             label.set(s.icon, s.inferredWatts != null, s.rungs);
             if (s.inferredWatts != null) {
                 int rung = RidingPowerCue.rungOfLabel(label.picked);
@@ -1920,6 +1991,203 @@ final class RidingScreen implements AppScreen {
             super.onInitializeAccessibilityNodeInfo(info);
             String now = spokenNow(content);
             if (now != null) info.setContentDescription(now);
+            if (cue == null) return;
+            String explain = T.ridingRangeLearningOpen();
+            info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, explain));
+        }
+    }
+
+    /**
+     * Range at this pace's "?" while Volt is still learning (RangeLearning; owner, Dec 7 2026): a hollow blue circle with a
+     * blue "?" at the name's upper right and, while it rings, two concentric rings that grow out of it and fade, with the
+     * odometer carry-over cue's timing and easing (OdometerAttention). Drawn in the frame's overlay, so the name and number
+     * keep their places and the rings may reach past the cell's top; the name gives up room() at its end for it. It drifts
+     * and dims with the frame and the name.
+     */
+    private final class LearningCue extends Drawable implements android.view.ViewTreeObserver.OnGlobalLayoutListener {
+        final Cell cell;
+        boolean ringing;
+        private float progress, cx, cy, radius, reach;
+        private boolean placed;
+        private final Paint circle = new Paint(Paint.ANTI_ALIAS_FLAG), mark = new Paint(Paint.ANTI_ALIAS_FLAG), ring = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Rect at = new Rect(), letters = new Rect();
+        private final Path question = new Path();
+        LearningCue(Cell cell) {
+            this.cell = cell;
+            radius = cell.label.getTextSize() * .5f;
+            float stroke = Math.max(1, ui.dp(1.5f));
+            circle.setColor(ui.blue);
+            circle.setStyle(Paint.Style.STROKE);
+            circle.setStrokeWidth(stroke);
+            ring.setColor(ui.blue);
+            ring.setStyle(Paint.Style.STROKE);
+            ring.setStrokeWidth(stroke);
+            mark.setColor(ui.blue);
+            mark.setStyle(Paint.Style.STROKE);
+            mark.setStrokeCap(Paint.Cap.ROUND);
+            mark.setStrokeJoin(Paint.Join.ROUND);
+            // The question mark, drawn in a 24-unit square (no text, so no font or language decides its shape): a hook,
+            // its stem, and the dot below.
+            question.addArc(new RectF(8.2f, 4.6f, 15.8f, 12.2f), 180, 225);
+            question.quadTo(12, 12.4f, 12, 14.6f);
+            frame.getOverlay().add(this);
+            frame.getViewTreeObserver().addOnGlobalLayoutListener(this);
+        }
+        /** The rings reach this many radii: a little short of the odometer cue's, so they stay off most of the name. */
+        static final float RING_REACH = 2.4f;
+        /** The room the name leaves at its end: the circle and a gap either side. */
+        int room() { return Math.round(2 * radius + ui.dp(12)); }
+        void dispose() {
+            frame.getViewTreeObserver().removeOnGlobalLayoutListener(this);
+            frame.getOverlay().remove(this);
+        }
+        @Override public void onGlobalLayout() { place(); }
+        /** Just past the end of the name's line, its centre a little above the middle of the name's capitals. */
+        void place() {
+            TextView label = cell.label;
+            android.text.Layout layout = label.getLayout();
+            at.set(0, 0, 0, 0);
+            boolean inside = label.isShown() && layout != null && layout.getLineCount() > 0;
+            if (inside) try { frame.offsetDescendantRectToMyCoords(label, at); } catch (IllegalArgumentException gone) { inside = false; }
+            if (!inside) { placed = false; setBounds(0, 0, 0, 0); return; }
+            boolean rtl = label.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+            float gap = ui.dp(6);
+            float left = label.getTotalPaddingLeft() + layout.getLineLeft(0), right = label.getTotalPaddingLeft() + layout.getLineRight(0);
+            // The top of the name's first letter (an icon alone: most of the way up its line).
+            CharSequence name = label.getText();
+            float top = label.getPaint().ascent() * .72f;
+            if (name.length() > 0) { label.getPaint().getTextBounds(name.toString(), 0, 1, letters); top = letters.top; }
+            cx = at.left + (rtl ? left - gap - radius : right + gap + radius);
+            cy = at.top + label.getTotalPaddingTop() + layout.getLineBaseline(0) + top + radius * .15f;
+            float room = Math.min(Math.min(cx, frame.getWidth() - cx), Math.min(cy, frame.getHeight() - cy)) - ring.getStrokeWidth();
+            reach = Math.max(radius, Math.min(radius * RING_REACH, room));
+            int r = (int) Math.ceil(reach + ring.getStrokeWidth() + 1);
+            placed = true;
+            setBounds((int) Math.floor(cx) - r, (int) Math.floor(cy) - r, (int) Math.ceil(cx) + r, (int) Math.ceil(cy) + r);
+            invalidateSelf();
+        }
+        void frame(float progress) {
+            this.progress = progress;
+            if (placed) invalidateSelf();
+        }
+        @Override public void draw(Canvas canvas) {
+            if (!placed) return;
+            float alpha = cell.label.getAlpha();
+            if (ringing) for (float p : new float[]{progress, (progress + .5f) % 1}) {
+                ring.setAlpha(Math.round(255 * alpha * .8f * OdometerAttention.ringAlpha(p)));
+                canvas.drawCircle(cx, cy, OdometerAttention.ringRadius(radius, reach, p), ring);
+            }
+            circle.setAlpha(Math.round(255 * alpha));
+            mark.setAlpha(Math.round(255 * alpha));
+            canvas.drawCircle(cx, cy, radius, circle);
+            float unit = radius * 1.75f / 24;
+            canvas.save();
+            canvas.translate(cx - 12 * unit, cy - 12 * unit);
+            canvas.scale(unit, unit);
+            mark.setStrokeWidth(2.6f);
+            mark.setStyle(Paint.Style.STROKE);
+            canvas.drawPath(question, mark);
+            mark.setStyle(Paint.Style.FILL);
+            canvas.drawCircle(12, 18.6f, 1.6f, mark);
+            canvas.restore();
+        }
+        @Override public void setAlpha(int alpha) { }
+        @Override public void setColorFilter(ColorFilter filter) { circle.setColorFilter(filter); mark.setColorFilter(filter); ring.setColorFilter(filter); }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    }
+
+    /**
+     * The "?"s' rings: they pulse until the rider first opens the sheet, only while stopped (the tune disc's gate), never
+     * with animations off (Reduce motion, Remove animations), and only while Volt is on screen. One animator drives every
+     * ringing cue.
+     */
+    private void showCues(boolean stopped) {
+        boolean seen = preferences.getBoolean(RangeLearning.SEEN_KEY, false), motion = Ui.endlessMotionEnabled(), any = false;
+        boolean onScreen = host.resumed();
+        for (LearningCue cue : cues) {
+            boolean ringing = RangeLearning.rings(cue.cell.learning, seen, stopped, motion, onScreen);
+            if (ringing != cue.ringing) { cue.ringing = ringing; cue.invalidateSelf(); }
+            any |= ringing;
+        }
+        if (!any) { stopCuePulse(); return; }
+        if (learningPulse != null) return;
+        ValueAnimator pulse = ValueAnimator.ofFloat(0, 1);
+        pulse.setDuration(OdometerAttention.RING_MS);
+        pulse.setRepeatCount(ValueAnimator.INFINITE);
+        pulse.setInterpolator(new android.view.animation.LinearInterpolator());
+        pulse.addUpdateListener(a -> {
+            if (closed) { a.cancel(); return; }
+            float progress = a.getAnimatedFraction();
+            for (LearningCue cue : cues) cue.frame(progress);
+        });
+        learningPulse = pulse;
+        pulse.start();
+    }
+
+    private void stopCuePulse() {
+        if (learningPulse != null) learningPulse.cancel();
+        learningPulse = null;
+    }
+
+    /**
+     * A tap on Range at this pace while it carries its "?": only while stopped (the tune disc's gate) and below the
+     * sheet's close speed, read live (RangeLearning.opens), it opens the sheet that says what's missing. The first time
+     * stops the rings for good.
+     */
+    private void learningTap(RangeLearning.Why why, String title) {
+        if (closed || host.activity() == null || learningSheet != null || sheet != null) return;
+        long now = SystemClock.elapsedRealtime();
+        boolean stopped = controlsShown(now);
+        BleController ble = service == null ? null : service.ble;
+        Double kmh = ble == null || !ble.connected() ? null : ble.telemetry.liveSpeedKmh(now);
+        if (!RangeLearning.opens(why, stopped, kmh)) return;
+        if (!preferences.getBoolean(RangeLearning.SEEN_KEY, false)) preferences.edit().putBoolean(RangeLearning.SEEN_KEY, true).apply();
+        showCues(stopped);
+        LinearLayout body = host.sheetContent(title != null ? title : T.ridingLabelRangeAtPace(), null, this::dismissLearning);
+        body.setTag("riding_range_learning");
+        List<String> lines = learningLines(why, units());
+        for (int i = 0; i < lines.size(); i++) {
+            TextView line = ui.text(lines.get(i), 15, false);
+            line.setTextColor(i == 1 && why == RangeLearning.Why.LEARNING ? ui.text : ui.muted);
+            line.setLineSpacing(ui.dp(3), 1);
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+            p.bottomMargin = ui.dp(12);
+            body.addView(line, p);
+        }
+        AlertDialog shown = host.showSheet(body);
+        if (shown == null) return;
+        learningSheet = shown;
+        shown.setOnDismissListener(d -> { if (learningSheet == shown) learningSheet = null; });
+    }
+
+    /** The sheet's lines: why there's no Range at this pace yet, what's missing, and the 90-day window when rides aged out. */
+    private List<String> learningLines(RangeLearning.Why why, String units) {
+        List<String> out = new ArrayList<>();
+        if (why == RangeLearning.Why.NO_POWER) { out.add(T.ridingRangeLearningNoPower()); return out; }
+        out.add(T.ridingRangeLearningBody());
+        RangeLearning.Gap gap = RangeLearning.gap(session.learning());
+        int rides = gap.rides;
+        CharSequence battery = Fmt.percent(Fmt.integerNumber(gap.batteryPoints));
+        switch (gap.line) {
+            case RIDES_AND_BATTERY: out.add(T.ridingRangeLearningRidesBattery(rides, rides, battery)); break;
+            case RIDES: out.add(T.ridingRangeLearningRides(rides, rides)); break;
+            case BATTERY: out.add(T.ridingRangeLearningBattery(battery)); break;
+            case DISTANCE:
+                out.add(T.ridingRangeLearningDistance(Fmt.quantity(Fmt.decimalNumber(Locale.US, RangeLearning.tenthsUp(gap.km, units), 1), Fmt.unit(distanceUnit(units)))));
+                break;
+            default: break;
+        }
+        int days = LearnedRangeEstimate.WINDOW_DAYS;
+        if (gap.olderRides) out.add(T.ridingRangeLearningWindow(days, days));
+        return out;
+    }
+
+    /** Closes the still-learning sheet if it's showing; safe while the activity is going away. */
+    private void dismissLearning() {
+        AlertDialog d = learningSheet;
+        learningSheet = null;
+        if (d != null && d.isShowing()) {
+            try { d.dismiss(); } catch (IllegalArgumentException ignored) {}
         }
     }
 

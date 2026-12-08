@@ -23,21 +23,49 @@ public struct SavedScooter: Codable, Equatable, Identifiable, Sendable {
     public var advertisedPid: String
     /// The serial read after the owner check, once connected.
     public var serial: String?
+    /// The owner's answer to "Which model is it?" (Android's ScooterProfiles.Profile.ownerModel, `owner_model` in the
+    /// profiles JSON), "" for none. It names and pictures the scooter only until Volt can identify it itself
+    /// (ModelRegistry.ownerModel), and travels in backups as Android's field.
+    public var ownerModel: String
 
     public init(id: UUID = UUID(), name: String = "", peripheralID: UUID? = nil, hardwareAddress: String? = nil,
-                advertisedPid: String = "", serial: String? = nil) {
+                advertisedPid: String = "", serial: String? = nil, ownerModel: String = "") {
         self.id = id
         self.name = name
         self.peripheralID = peripheralID
         self.hardwareAddress = hardwareAddress
         self.advertisedPid = advertisedPid
         self.serial = serial
+        self.ownerModel = ownerModel
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, name, peripheralID, hardwareAddress, advertisedPid, serial, ownerModel }
+
+    /// A list saved before the owner's answer was kept decodes with none.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        peripheralID = try c.decodeIfPresent(UUID.self, forKey: .peripheralID)
+        hardwareAddress = try c.decodeIfPresent(String.self, forKey: .hardwareAddress)
+        advertisedPid = try c.decode(String.self, forKey: .advertisedPid)
+        serial = try c.decodeIfPresent(String.self, forKey: .serial)
+        ownerModel = try c.decodeIfPresent(String.self, forKey: .ownerModel) ?? ""
     }
 
     public var identity: DeviceIdentity { DeviceIdentity(serial: serial, advertisedPid: advertisedPid) }
     public var address: HardwareAddress? { hardwareAddress.flatMap { HardwareAddress(text: $0) } }
-    /// ModelNames' name for it, "" when Volt doesn't know the model.
-    public var modelName: String { ModelNames.modelName(identity) }
+    /// Android's Profile.savedDescriptor(): the saved model evidence with the owner's answer, for names and pictures.
+    public var descriptor: DeviceDescriptor {
+        DeviceDescriptor.of(serial: serial, advertisedPid: advertisedPid, advertisedWallMs: advertisedPid.isEmpty ? 0 : 1)
+            .withOwnerModel(ownerModel)
+    }
+    /// ModelNames' name for it, else the owner's answer while Volt can't name it itself (ModelRegistry.modelName), ""
+    /// when neither.
+    public var modelName: String {
+        let named = ModelNames.modelName(identity)
+        return named.isEmpty ? ModelRegistry.ownerModel(descriptor) : named
+    }
 }
 
 /// A scooter in range: what a scan or a known peripheral says about it before connecting.
