@@ -27,7 +27,8 @@ import com.jjricks.volt.*;
  *                  so these in-process renders are the visual record of the screen.
  * -e mode render-damaged  same setup, but corrupts local profile JSON after pausing the app;
  *                  a valid complete backup still reaches explicit Replace review, partial
- *                  merges refuse it, and a genuinely wrong password still reports bad file.
+ *                  merges refuse it, a genuinely wrong password still reports bad file, and Back up
+ *                  still opens and says some saved scooters can't be read.
  * -e mode render-scooters  checks Scooters-only destination choices and Don't restore.
  */
 public final class BackupScenarioValidation extends ValidationInstrumentation {
@@ -162,7 +163,14 @@ public final class BackupScenarioValidation extends ValidationInstrumentation {
             require(text(backup, "Replaces everything on this phone") && !text(backup, "Wrong password or bad file."), "Valid backup review is not mislabeled as a password failure");
             require("[{broken profile JSON".equals(prefs("profiles").getString("items", "")), "Review altered the unreadable source instead of preserving it for rollback");
             shot(backup, "restore-damaged-review.png");
-            result.putString("renders", "restore-bad-file, restore-damaged-review");
+            // Back up beside a saved list Volt keeps but can't read (2.0.8): it still opens, and says some saved scooters
+            // can't be read (they stay on the phone, out of the backup) instead of stopping at "can't be read".
+            runOnMainSync(() -> { try { java.lang.reflect.Method form = BackupActivity.class.getDeclaredMethod("backupForm"); form.setAccessible(true); form.invoke(backup); } catch (Exception e) { throw new RuntimeException(e); } });
+            await(() -> view(backup, "backup-create") != null, "Back up did not open beside unreadable saved scooters");
+            require(view(backup, "backup-scooters-unreadable") != null && text(backup, "Saved scooters on this phone can't be read."), "Back up does not say saved scooters were left out");
+            require("[{broken profile JSON".equals(prefs("profiles").getString("items", "")), "Back up changed the unreadable saved list");
+            shot(backup, "restore-damaged-backup-note.png");
+            result.putString("renders", "restore-bad-file, restore-damaged-review, restore-damaged-backup-note");
             bad.delete(); good.delete(); return;
         }
         runOnMainSync(() -> { replace.setChecked(true); replace.setChecked(false); }); waitForIdleSync();
