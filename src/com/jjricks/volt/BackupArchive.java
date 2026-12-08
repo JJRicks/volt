@@ -152,7 +152,7 @@ final class BackupArchive {
         Map<String, Map<String, Object>> live = storage.preferences();
         LinkedHashMap<String, long[]> result = new LinkedHashMap<>();
         for (String category : CATEGORIES) result.put(category, new long[2]);
-        result.get(BackupRegistry.SCOOTERS)[0] = profiles(live).size();
+        result.get(BackupRegistry.SCOOTERS)[0] = profiles(backupView(live)).size();
         result.get(BackupRegistry.DASHBOARDS)[0] = perProfile(live, BackupRegistry.DASHBOARDS).size();
         result.get(BackupRegistry.SCOOTER_PREFERENCES)[0] = perProfile(live, BackupRegistry.SCOOTER_PREFERENCES).size();
         result.get(BackupRegistry.PREFERENCES)[0] = subset(live, BackupRegistry.PREFERENCES).get("app_settings").size();
@@ -167,6 +167,7 @@ final class BackupArchive {
      * backup must remain usable for repair without trusting the destination's profile JSON. */
     static boolean hasData(Storage storage) {
         try {
+            if (!ScooterProfiles.unreadableTexts(unreadable(backupView(storage.preferences()))).isEmpty()) return true;
             Map<String, long[]> counts = inventory(storage);
             for (String category : new String[]{BackupRegistry.SCOOTERS, BackupRegistry.RIDES, BackupRegistry.CHARGES, BackupRegistry.HISTORY})
                 if (counts.get(category)[0] > 0) return true;
@@ -181,7 +182,9 @@ final class BackupArchive {
         for (String category : CATEGORIES) if (selected.contains(category)) categories.add(category);
         if (categories.isEmpty() || categories.size() != new HashSet<>(selected).size()) throw new BackupException(M.backupEngineChooseWhatBackUp());
         boolean complete = categories.size() == CATEGORIES.length;
-        Map<String, Map<String, Object>> live = copy(storage.preferences());
+        // Saved scooters Volt holds (ScooterProfiles.held) go in as Set aside would leave them: items every restore takes,
+        // and the rest, byte for byte, in profiles.unreadable. Only the backup's copy changes.
+        Map<String, Map<String, Object>> live = backupView(copy(storage.preferences()));
         // A phone still holding the retired Route CSV switch backs it up as the one switch (the ride JSON key), so an
         // older Volt restores auto-save as its ride JSON switch. Only the backup's copy changes.
         RideAutoExport.normalize(live.get("app_settings"));
@@ -601,7 +604,7 @@ final class BackupArchive {
             // An owner key this phone holds that the backup lacks is gone once everything is replaced (KeyBackups):
             // without a backup of it saved here, that is the only copy Volt has.
             for (BackupProfiles.Profile dropped : KeyBackups.dropped(live, prepared.profiles))
-                if (KeyBackups.savedAt(live.get("app_settings"), dropped.id, dropped.identity) == 0)
+                if (!KeyBackups.saved(live, dropped))
                     throw new BackupException(M.backupEngineReplaceOwnerKeyUnsaved());
             result = replacement(live, prepared.preferences);
             // A made key's record (NewOwnerKey) for a key this phone and the backup hold under one profile ID: replacing
@@ -952,10 +955,52 @@ final class BackupArchive {
     static void checkStage(Storage storage, Prepared prepared) throws IOException {
         if (prepared == null || prepared.consumed || !AppDataArchive.isStage(storage, prepared.directory) || !prepared.data.isDirectory()) throw new BackupException(M.backupEngineChooseBackupAgain());
     }
+    /**
+     * This phone's saved scooters, read by the rule a restore uses (model evidence included), so Back up never records keys
+     * from a list that wouldn't restore. A held list (ScooterProfiles.held) is refused: set aside first, or read through
+     * {@link #backupView}.
+     */
     static List<BackupProfiles.Profile> profiles(Map<String, Map<String, Object>> prefs) throws IOException {
         Map<String, Object> profiles = prefs.get("profiles");
-        try { return BackupProfiles.parse(profiles == null ? null : profiles.get("items")); }
+        Object items = profiles == null ? null : profiles.get("items");
+        if (items instanceof String && ScooterProfiles.held((String) items)) throw new BackupException(M.moreScootersUnreadableFirst());
+        try { return BackupProfiles.parse(items, true); }
         catch (IOException unreadable) { throw new BackupException(M.backupEngineSavedScootersPhoneCantRead(), unreadable); }
+    }
+    /**
+     * Back up's view of the phone's preferences (design A, A5): while the saved scooters are held, a copy with
+     * ScooterProfiles.setAside applied (items clean, the rest in profiles.unreadable); otherwise the preferences themselves.
+     * The count, the file, the keys recorded and the note all read this one view.
+     */
+    static Map<String, Map<String, Object>> backupView(Map<String, Map<String, Object>> prefs) {
+        Map<String, Object> profiles = prefs.get("profiles");
+        Object items = profiles == null ? null : profiles.get("items");
+        if (!(items instanceof String) || !ScooterProfiles.held((String) items)) return prefs;
+        Object unreadable = profiles.get(ScooterProfiles.UNREADABLE);
+        String[] aside = ScooterProfiles.setAside((String) items, unreadable instanceof String ? (String) unreadable : null);
+        Map<String, Map<String, Object>> view = copy(prefs);
+        view.get("profiles").put("items", aside[0]);
+        if (aside[1] != null) view.get("profiles").put(ScooterProfiles.UNREADABLE, aside[1]);
+        return view;
+    }
+    /** The saved scooter text set aside in these preferences (profiles.unreadable), or null. */
+    static String unreadable(Map<String, Map<String, Object>> prefs) {
+        Map<String, Object> profiles = prefs.get("profiles");
+        Object text = profiles == null ? null : profiles.get(ScooterProfiles.UNREADABLE);
+        return text instanceof String ? (String) text : null;
+    }
+    /** Back up holds saved scooter data Volt can't read (its note): the one rule the file and the note share. */
+    static boolean keepsUnreadable(Map<String, Map<String, Object>> prefs) { return !ScooterProfiles.unreadableTexts(unreadable(backupView(prefs))).isEmpty(); }
+    /**
+     * What a backup of Scooters & setup keys records once its file is saved (KeyBackups): each owner key its list holds,
+     * and the fingerprint of the text set aside when there is any.
+     */
+    static Map<String, String> heldKeys(Map<String, Map<String, Object>> prefs) throws IOException {
+        Map<String, Map<String, Object>> view = backupView(prefs);
+        Map<String, String> result = KeyBackups.held(profiles(view));
+        String unreadable = unreadable(view);
+        if (!ScooterProfiles.unreadableTexts(unreadable).isEmpty()) result.put(KeyBackups.UNREADABLE, KeyBackups.fingerprint(unreadable));
+        return result;
     }
     /** Keys of one category, by namespace; every namespace is present. */
     static Map<String, Map<String, Object>> subset(Map<String, Map<String, Object>> prefs, String category) {

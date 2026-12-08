@@ -90,7 +90,7 @@ public final class MyScootersValidation extends ValidationInstrumentation {
             bluetoothPrompt = addMonitor(new IntentFilter(BluetoothAdapter.ACTION_REQUEST_ENABLE), new ActivityResult(Activity.RESULT_CANCELED, null), true);
             openMenu();
             expectedLayout();
-            visibleCards(); accountNumberRow(); heldReleaseOnEveryCard(); offlineSelectionAndConnection(); savedScannerLabels(); guards(); simulationSwitches(); forgetWithConfirmation(); onboardingCancellation();
+            visibleCards(); accountNumberRow(); heldReleaseOnEveryCard(); offlineSelectionAndConnection(); savedScannerLabels(); guards(); simulationSwitches(); forgetWithConfirmation(); heldList(); onboardingCancellation();
             shizukuSetup();
             result.putString("result", "PASS");
         } catch (Throwable error) {
@@ -465,6 +465,62 @@ public final class MyScootersValidation extends ValidationInstrumentation {
             require("learned".equals(prefs("app_settings").getString("range_source_" + b.id, "")), "Forget erased saved per-scooter preferences");
             require(!prefs("app_settings").contains("key_backup" + b.id), "Forget kept the scooter's backup record");
         });
+    }
+    /**
+     * Saved scooters Volt can't read (design A, 2.0.8): an entry with an owner key and no ID holds the list. The notice
+     * and its Set it aside button show; Forget is refused and the stored text stays byte for byte; Set it aside asks,
+     * then moves the entry byte for byte to profiles.unreadable, the list is clean, and Forget opens again.
+     */
+    private void heldList() throws Exception {
+        final String entry = "{\"identity\":\"0123456789AB\",\"role\":0}";
+        final AtomicReference<String> stored = new AtomicReference<>();
+        main(() -> {
+            String items = prefs("profiles").getString("items", "[]");
+            stored.set("[" + entry + "," + items.substring(1));
+            require(prefs("profiles").edit().putString("items", stored.get()).commit(), "Damaged list not saved");
+            ScooterProfiles held = new ScooterProfiles(getTargetContext());
+            require(held.held() && held.all().size() == 1 && held.all().get(0).id.equals(a.id), "The damaged list is held, its scooter read");
+            ScooterService s = activity.service(); set(s, "profiles", held); set(s.ble, "profiles", held);
+            more().refresh();
+        });
+        await(() -> tag("scooters-held") != null && tag("scooters-held").isShown() && tag("scooters-set-aside").isShown(), "Held notice and Set it aside missing");
+        SystemClock.sleep(400); waitForIdleSync();
+        screenshot("held-notice-" + theme + ".png");
+        click("scooter-edit-" + a.id); final AlertDialog edit = dialog();
+        main(() -> edit.getWindow().getDecorView().findViewWithTag("scooter-forget-" + a.id).performClick());
+        waitForIdleSync();
+        main(() -> require(find(a.id) != null && stored.get().equals(prefs("profiles").getString("items", null)) && showingDialogs() == 0, "Forget changed a held list or opened its dialog"));
+        click("scooters-set-aside");
+        final AlertDialog confirm = dialog();
+        await(() -> confirm.isShowing() && confirm.getWindow().getDecorView().hasWindowFocus(), "Set it aside confirmation missing");
+        SystemClock.sleep(500); waitForIdleSync();
+        File dir = new File(getTargetContext().getExternalFilesDir(null), "my-scooters-validation");
+        require(dir.mkdirs() || dir.isDirectory(), "Screenshot directory");
+        Bitmap shot = getUiAutomation().takeScreenshot();
+        require(shot != null, "Confirmation screenshot");
+        File confirmFile = new File(dir, "held-confirm-" + theme + ".png");
+        try (FileOutputStream out = new FileOutputStream(confirmFile)) { shot.compress(Bitmap.CompressFormat.PNG, 100, out); } finally { shot.recycle(); }
+        main(() -> { require(prefix(confirm.getWindow().getDecorView(), "Scooters Volt can read stay") != null, "Confirmation body missing"); TextCensus.write(this, confirmFile); });
+        main(() -> {
+            TextView action = null; for (TextView t : texts(confirm.getWindow().getDecorView(), "Set it aside")) action = t;
+            require(action != null, "Set it aside button missing"); action.performClick();
+        });
+        await(() -> !activity.service().profiles.held() && !tag("scooters-held").isShown(), "Set it aside left the list held");
+        main(() -> {
+            String items = prefs("profiles").getString("items", ""), unreadable = prefs("profiles").getString("unreadable", "");
+            require(!items.contains("0123456789AB") && items.contains(a.id) && !new ScooterProfiles(getTargetContext()).held(), "The list is clean, its scooter kept: " + items);
+            require(unreadable.equals("[\"" + entry.replace("\"", "\\\"") + "\"]"), "The entry is set aside byte for byte: " + unreadable);
+        });
+        screenshot("held-after-" + theme + ".png");
+        final AlertDialog forget = openForget(a.id);
+        main(() -> { require(forget.isShowing() && text(forget.getWindow().getDecorView(), "Cancel") != null, "Forget opens again after Set it aside"); text(forget.getWindow().getDecorView(), "Cancel").performClick(); });
+        main(() -> require(find(a.id) != null, "Cancel forgot the scooter"));
+    }
+    private List<TextView> texts(View root, String text) {
+        List<TextView> found = new java.util.ArrayList<>();
+        if (root instanceof TextView && ((TextView) root).getText().toString().equals(text)) found.add((TextView) root);
+        if (root instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) root).getChildCount(); i++) found.addAll(texts(((ViewGroup) root).getChildAt(i), text));
+        return found;
     }
     private AlertDialog openForget(String id) {
         click("scooter-edit-" + id); final AlertDialog edit = dialog();

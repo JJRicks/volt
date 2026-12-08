@@ -6000,7 +6000,11 @@ public final class MainActivity extends Activity implements ScreenHost {
             if(onboarding!=null){onboarding.onOwnerImported(true);pending.delete();importWaitNotified=false;return;}
             pending.delete();importWaitNotified=false;
             showPage(HubPages.HOME);scrollPositions.put(HubPages.HOME,0);scrollPage=PAGE_HOME;if(scroll!=null)scroll.scrollTo(0,0);rebuild();toast(M.mainImportImportedOwner());scooterService.ble.connectLast();if(match.mac.isEmpty())showScanner(false);
-        }catch(IllegalArgumentException e){pending.delete();if(onboarding==null)toast(SetupException.shown(e));else onboarding.onOwnerImported(false);}
+        // A held list (ScooterProfiles.held) takes no new scooter: the import waits, its staged key file kept, until the
+        // unreadable data is set aside.
+        }catch(ScooterProfiles.Held held){if(!importWaitNotified){toast(T.moreScootersUnreadableFirst());importWaitNotified=true;}
+        // Refused, but the staged file stays: it may hold the only copy of the captured key (2.0.8). Said once per wait.
+        }catch(IllegalArgumentException e){if(importWaitNotified)return;importWaitNotified=true;if(onboarding==null)toast(SetupException.shown(e));else onboarding.onOwnerImported(false);}
         catch(Exception e){if(!importWaitNotified){toast(T.mainImportPaused());importWaitNotified=true;}}
         finally{applyingOwnerImport=false;}
     }

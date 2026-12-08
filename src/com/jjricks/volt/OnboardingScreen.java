@@ -53,7 +53,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
-import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
@@ -393,13 +392,9 @@ public final class OnboardingScreen implements AppScreen {
         }
         // Read-only look at the stored list so an unbound service never triggers a write here.
         SharedPreferences stored = context.getSharedPreferences("profiles", Context.MODE_PRIVATE);
+        // As ScooterProfiles reads it: every entry it can read counts, past any it can't (design A).
         try {
-            JSONArray items = new JSONArray(stored.getString("items", "[]"));
-            for (int i = 0; i < items.length(); i++) {
-                JSONObject o = items.getJSONObject(i);
-                int role = o.optInt("role", 0);
-                if (o.optString("identity", "").matches("(?i)[0-9a-f]{12}") && (role == 0 || role == 1)) return true;
-            }
+            for (ScooterProfiles.Profile p : ScooterProfiles.read(stored.getString("items", "[]")).profiles) if (p.configured()) return true;
         } catch (Exception ignored) { }
         if (!stored.getBoolean("legacy_migrated", false)) {
             String legacy = context.getSharedPreferences("scooter", Context.MODE_PRIVATE).getString("identity", "");
@@ -1336,6 +1331,8 @@ public final class OnboardingScreen implements AppScreen {
                 // Its record first, under the new profile's ID, as a made key's: the connection ties it to the first
                 // scooter offered it. Then the profile, on disk (commit), before anything can send it. If either can't
                 // be saved, nothing changes and nothing is sent: an unowned scooter may keep a key Volt has no record of.
+                // Nothing is added to a held list (ScooterProfiles.held): no record, no profile, nothing sent.
+                if (store.held()) { host.toast(T.moreScootersUnreadableFirst()); return; }
                 String id = UUID.randomUUID().toString();
                 if (!recordSetupKey(id)) { keyNotSaved(); return; }
                 ScooterProfiles.Profile active = store.active();
@@ -1354,6 +1351,7 @@ public final class OnboardingScreen implements AppScreen {
             }
             prefs.edit().putString(KEY_PROFILE, profile.id).putString(KEY_CREATED, profile.id).apply();
             scooterSwitched();
+        } catch (ScooterProfiles.Held held) { host.toast(T.moreScootersUnreadableFirst()); return; // held since the check above: nothing was saved
         } catch (IllegalArgumentException invalid) { host.toast(String.valueOf(SetupException.shown(invalid))); return; }
         identityField.setText("");
         hideKeyboard();
@@ -1479,6 +1477,8 @@ public final class OnboardingScreen implements AppScreen {
                 }
             } else {
                 ScooterProfiles.Profile active = store.active();
+                // Nothing is added to a held list (ScooterProfiles.held): no key made, no record, nothing sent.
+                if (store.held()) { host.toast(T.moreScootersUnreadableFirst()); return; }
                 String id = UUID.randomUUID().toString();
                 if (!recordMade(id)) { keyNotSaved(); return; }
                 profile = store.createMade(id, name, NewOwnerKey.generate());
@@ -1501,6 +1501,7 @@ public final class OnboardingScreen implements AppScreen {
             // never an owner's own, and never the made key itself (a typed key saved after a made key was kept leaves both).
             if (earlier != null && !earlier.id.equals(profile.id) && mayRemoveCreated(earlier)) store.remove(earlier.id);
             scooterSwitched();
+        } catch (ScooterProfiles.Held held) { host.toast(T.moreScootersUnreadableFirst()); return; // held since the check above: nothing was saved
         } catch (IllegalArgumentException invalid) { host.toast(String.valueOf(SetupException.shown(invalid))); return; }
         hideKeyboard();
         afterProfile();

@@ -2674,6 +2674,8 @@ public final class ScooterService extends Service {
      * profile, maintenance and charge evidence. Saved rides and charge recordings stay.
      */
     void forgetScooter(String id){
+        // A held list (ScooterProfiles.held) loses nothing: MoreScreen says why; this is the backstop.
+        if(profiles.held())return;
         ScooterProfiles.Profile selected=profiles.active();boolean current=selected!=null&&selected.id.equals(id);
         if(current&&simulating())setSimulation(false);
         if(current)ble.disconnect();
@@ -2682,7 +2684,8 @@ public final class ScooterService extends Service {
     /** The profile's part of forgetting: its profile, maintenance and evidence; the link is already closed. */
     private void forgetProfile(String id,boolean current){
         ScooterProfiles.Profile forgotten=null;for(ScooterProfiles.Profile p:profiles.all())if(p.id.equals(id))forgotten=p;
-        profiles.remove(id);
+        // Refused while held: the profile stays, and so do its backup record, maintenance and evidence.
+        if(!profiles.remove(id))return;
         settings.edit().remove(KeyBackups.key(id)).apply();
         if(maintenance!=null)maintenance.forget(id);
         if(odometerRecords!=null)odometerRecords.forget(id,forgotten==null?null:forgotten.serial);
