@@ -88,8 +88,8 @@ public enum PrefsRegistry {
             about: "Record rides automatically.")
         public static let ridingAutoOpen = Pref<Bool>("app_settings", "riding_auto_open", .preferences, fallback: .boolean(false), reads: ["false"],
             about: "Open riding mode when a ride starts.")
-        public static let ridingRangeLearningSeen = Pref<Bool>("app_settings", "riding_range_learning_seen", .preferences, fallback: .boolean(false), reads: ["false"],
-            about: "Riding mode: Range at this pace's still-learning ? has been opened once, so its rings stop.")
+        // Riding mode: Range at this pace's still-learning "?" has been opened once, so its rings stop (Android's RangeLearning).
+        public static let ridingRangeLearningSeen = Pref<Bool>("app_settings", "riding_range_learning_seen", .preferences, fallback: .boolean(false), reads: ["false"])
         public static let autoRecordBackground = Pref<Bool>("app_settings", "auto_record_background", .preferences, fallback: .boolean(false), reads: ["false"],
             about: "Start ride recording in the background too.")
         public static let autoRecordLocationAsked = Pref<Bool>("app_settings", "auto_record_location_asked", nil, reason: "Tied to this installation's Android permission prompts", fallback: .boolean(false), reads: ["false"],
