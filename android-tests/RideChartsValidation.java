@@ -50,8 +50,9 @@ import com.jjricks.volt.ScooterService;
  *
  * -e part live (2.0.8): a 40-minute ride still recording (-e minutes for another length), as the Ride page's live chart
  * shows it. The chart's preview thins to points 4 s apart past 20 minutes; checks that none of them stands alone as a
- * dot (the chart's own rule, read from the drawn chart), so the line is whole. Run it on an older build to see the dots:
- * -e expect dots reports them instead of failing.
+ * dot (the chart's own rule, read from the drawn chart), so the line is whole. Then, on the same chart and data, it puts
+ * back the rule older builds drew with (a break at any 3.5 s between points; this ride has no recorded gaps, so that is
+ * the whole difference) and checks that most points stand alone, with a screenshot of each ("before" and "after").
  *
  * -e part loading (2.0.8): 250 saved rides (-e rides) of 20 minutes each read cold, with no saved index. The Ride page,
  * then All rides (two panes on the unfolded Fold): under the placeholder rows, nothing for 1.5 s, then "Reading rides… N
@@ -211,7 +212,6 @@ public final class RideChartsValidation extends ValidationInstrumentation {
     // ---- The live chart on a long ride (2.0.8) ----------------------------------------------------------------------
 
     private void live() throws Exception {
-        boolean dotsExpected = "dots".equals(args.getString("expect", ""));
         int minutes = Integer.parseInt(args.getString("minutes", "40"));
         store = new RideStore(new File(getTargetContext().getFilesDir(), "rides"));
         // Ending now, so the card reads as a ride in progress; the readings' own clock starts at 1 s.
@@ -240,15 +240,21 @@ public final class RideChartsValidation extends ValidationInstrumentation {
             int[] drawn = liveDots();
             note(theme + " live " + minutes + " min: " + drawn[0] + " points, " + drawn[1] + " standing alone as dots, " + drawn[2]
                     + " runs, closest points " + drawn[3] + " ms apart, gap rule " + drawn[4] + " ms");
-            if (dotsExpected) require(drawn[1] > drawn[0] / 2, "an older build should show the dots: " + drawn[1] + " of " + drawn[0]);
-            else {
-                require(drawn[0] > 400, "the preview's points are drawn: " + drawn[0]);
-                require(drawn[1] == 0, drawn[1] + " of " + drawn[0] + " points stand alone as dots");
-                require(drawn[2] <= 2, "the line is whole (a service heartbeat may add one break at the end): " + drawn[2] + " runs");
-            }
+            require(drawn[0] > 400, "the preview's points are drawn: " + drawn[0]);
+            require(drawn[1] == 0, drawn[1] + " of " + drawn[0] + " points stand alone as dots");
+            require(drawn[2] <= 2, "the line is whole (a service heartbeat may add one break at the end): " + drawn[2] + " runs");
             main(() -> { View c = (View) liveChart(); c.requestRectangleOnScreen(new Rect(0, -dp(220), c.getWidth(), c.getHeight()), true); });
             settle();
-            shot("live-" + theme);
+            shot("live-" + theme + "-after");
+            // Before: the 3.5 s rule older builds drew with, on the same chart.
+            main(() -> call(liveChart(), "setGapThresholdMs", new Class<?>[]{long.class}, 3500L));
+            settle();
+            int[] old = liveDots();
+            note(theme + " live, older builds' 3.5 s rule: " + old[1] + " of " + old[0] + " points standing alone as dots, " + old[2] + " runs");
+            require(old[1] > old[0] / 2, "the old rule's dots (the bug this fixes): " + old[1] + " of " + old[0]);
+            shot("live-" + theme + "-before-3.5s-rule");
+            main(() -> call(liveChart(), "setGapThresholdMs", new Class<?>[]{long.class}, Long.MAX_VALUE));
+            settle();
         }
     }
 
