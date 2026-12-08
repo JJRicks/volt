@@ -222,6 +222,7 @@ STEPS += [
     inst('widgets-edit-412-light', T + 'WidgetsEditValidation', '-e', 'mode', 'edit', '-e', 'size_label', '412', '-e', 'theme', 'light', size='412x915'),
     inst('widgets-edit-344', T + 'WidgetsEditValidation', '-e', 'mode', 'edit', '-e', 'size_label', '344', '-e', 'theme', 'dark', size='344x882'),
     inst('widgets-edit-fold', T + 'WidgetsEditValidation', '-e', 'mode', 'edit', '-e', 'size_label', 'fold', '-e', 'theme', 'dark', size='790x820'),
+    inst('widgets-fallback-412', T + 'WidgetsEditValidation', '-e', 'mode', 'fallback', '-e', 'size_label', '412', '-e', 'theme', 'dark', size='412x915'),
     inst('widgets-tiles-412-large', T + 'WidgetsEditValidation', '-e', 'mode', 'tiles', '-e', 'size_label', '412', '-e', 'text_scale', '1.3', size='412x915'),
     inst('widgets-tiles-fold-large', T + 'WidgetsEditValidation', '-e', 'mode', 'tiles', '-e', 'size_label', 'fold', '-e', 'text_scale', '1.3', '-e', 'theme', 'light', size='790x820'),
     inst('charge-schedule-wire', PKG + '.ChargeScheduleWireValidation', hidden_api=True),

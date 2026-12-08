@@ -459,7 +459,7 @@ struct WidgetsPaletteSheet: View {
                 if typeSize.isAccessibilitySize {
                     WholeWordText(text: DashboardConfig.typeName(type)).font(VoltTypeSpec(.medium, 15, .body).font)
                         .foregroundStyle(present ? VoltPalette.muted : VoltPalette.text)
-                    if type == "capacity" { experimentalChip }
+                    if type == "capacity" { experimentalChip(stacked: true) }
                     if present { onHome }
                 } else {
                     HStack(spacing: 8) {
@@ -467,7 +467,7 @@ struct WidgetsPaletteSheet: View {
                             WholeWordText(text: DashboardConfig.typeName(type)).font(VoltTypeSpec(.medium, 15, .body).font)
                                 .foregroundStyle(present ? VoltPalette.muted : VoltPalette.text)
                         }
-                        if type == "capacity" { experimentalChip }
+                        if type == "capacity" { experimentalChip(stacked: false) }
                     }
                 }
             }
@@ -483,10 +483,20 @@ struct WidgetsPaletteSheet: View {
         .contentShape(Rectangle())
     }
 
-    /// Usable ride energy's Experimental chip (palette: tagChip, muted, 11 pt); its row's label says it too.
-    private var experimentalChip: some View {
-        Text(TextCatalog.string("dashboard_experimental")).font(VoltTypeSpec(.medium, 11, .caption2).font)
-            .lineLimit(1).fixedSize()
+    /// Usable ride energy's Experimental chip (palette: tagChip, muted, 11 pt); its row's label says it too. Beside the
+    /// name (below the accessibility sizes) it keeps its whole word at its own width, as before; under the name at the
+    /// accessibility sizes (`stacked`) its one word never breaks and never runs past the row (the + stays whole, G08): on a
+    /// narrow phone it steps down a text size instead.
+    @ViewBuilder private func experimentalChip(stacked: Bool) -> some View {
+        if stacked {
+            chip(WholeWordText(text: TextCatalog.string("dashboard_experimental")))
+        } else {
+            chip(Text(TextCatalog.string("dashboard_experimental")).lineLimit(1).fixedSize())
+        }
+    }
+
+    private func chip(_ word: some View) -> some View {
+        word.font(VoltTypeSpec(.medium, 11, .caption2).font)
             .foregroundStyle(VoltPalette.muted)
             .padding(.horizontal, 8).padding(.vertical, 3)
             .background(Capsule().fill(VoltPalette.muted.opacity(0.17)))

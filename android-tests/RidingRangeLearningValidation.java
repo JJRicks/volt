@@ -34,6 +34,10 @@ import java.util.function.BooleanSupplier;
  * Focus, Halo and Trace with the rings; the first tap opens the sheet ("Record 2 more rides, using about 13% more
  * battery.": 11 points still to count, plus each ride's first point the gauge never counts) and stops the rings for good; a later tap opens it again; the distance, 90-day and no-power sheets; riding
  * (no rings, a tap does nothing); Volt off screen (the rings' animator stops, and starts again on return); Reduce motion (no rings while stopped); and the ready model (no "?").
+ * The 2.0.8 follow-ups (council P3s): Halo's and Trace's big reading with its name hidden (the "?" beside the value, and
+ * the tap); a chip set to Range at this pace in Focus, Halo and Trace (the "?" after the dash, inside the chip, and the
+ * tap); a burst past the close speed between refreshes closes the sheet; and paused while in sight (split screen on
+ * Android 9) keeps the rings.
  *
  * <p>Arguments: {@code -e window phone|fold} (1080x2400 or the unfolded 2074x2153, both at 420 dpi; default phone)
  * and {@code -e theme dark|light} (default dark). Screenshots go to the app's files, riding-range-learning/.
@@ -119,7 +123,34 @@ public final class RidingRangeLearningValidation extends ValidationPart {
             layout(frame);
             require(range().equals(NAME + ", no reading"), frame + ": " + range());
             require(cue() != null && ringing(), frame + ": the ? rings");
+            require("name".equals(placedBy()), frame + ": the ? at the name: " + placedBy());
             shot(frame.equals("halo") ? "2-halo-rings" : "3-trace-rings");
+        }
+
+        // Council 2.0.8 P3: Halo's and Trace's big reading hides its name, so the ? sits beside the value, and takes the tap.
+        for (String frame : new String[]{"halo", "trace"}) {
+            layout(frame, "\"big\":\"range_at_pace\",\"highlight\":\"battery\"");
+            require(range().equals(NAME + ", no reading"), frame + " big: " + range());
+            require(cue() != null && ringing() && "value".equals(placedBy()), frame + " big: the ? rings beside the value: " + placedBy());
+            requireCueBeside();
+            shot(frame + "-big-rings");
+            tap();
+            require(sheetText().contains("Record 2 more rides, using about 13% more battery."), frame + " big: the tap opens the sheet");
+            closeSheet();
+            prefs("app_settings").edit().putBoolean("riding_range_learning_seen", false).commit();
+        }
+
+        // Council 2.0.8 P3: a chip set to Range at this pace gets the ? after its dash, sized for a chip, and the tap.
+        for (String frame : new String[]{"focus", "halo", "trace"}) {
+            layout(frame, "\"highlight\":\"battery\",\"chip_1\":\"range_at_pace\"");
+            require(range().equals(NAME + ", no reading"), frame + " chip: " + range());
+            require(cue() != null && ringing() && "chip".equals(placedBy()), frame + " chip: the ? rings on the chip: " + placedBy());
+            requireCueBeside();
+            shot(frame + "-chip-rings");
+            tap();
+            require(sheetText().contains("Record 2 more rides, using about 13% more battery."), frame + " chip: the tap opens the sheet");
+            closeSheet();
+            prefs("app_settings").edit().putBoolean("riding_range_learning_seen", false).commit();
         }
         layout("focus");
 
@@ -137,7 +168,13 @@ public final class RidingRangeLearningValidation extends ValidationPart {
         shot("5-after-first-tap");
         tap();
         require(sheetText().contains("Record 2 more rides"), "A later tap opens it again");
-        closeSheet();
+        // Council 2.0.8 P3: a burst past the close speed between refreshes closes the sheet, though the newest speed is
+        // back under it (the stopped script's 0): the tune menu's peak, not the newest reading.
+        burst(8.05);
+        long closeBy = SystemClock.uptimeMillis() + 3000;
+        while (sheet() != null && SystemClock.uptimeMillis() < closeBy) SystemClock.sleep(100);
+        require(sheet() == null, "A burst to 5 mph between refreshes closes the sheet");
+        SystemClock.sleep(1200);
 
         // Distance alone short: named in the rider's unit, rounded up to a tenth (0.6 km left is 0.4 mi).
         learning(true, 3, 25, 2.4, 0);
@@ -199,6 +236,14 @@ public final class RidingRangeLearningValidation extends ValidationPart {
         require(ringing() && learningPulse() != null, "Back on screen, never tapped: the rings again");
         require(range().equals(NAME + ", no reading"), "Back on screen: still riding mode's dash: " + range());
 
+        // Council 2.0.8 P3: paused while still in sight (split screen on Android 9 and earlier, where only the focused app
+        // is resumed): the rings keep going. This emulator keeps both split-screen apps resumed, so the pause is delivered
+        // to riding mode's lifecycle callback directly.
+        main(() -> ((android.app.Application.ActivityLifecycleCallbacks) field(screen(), "cueLifecycle")).onActivityPaused(activity));
+        SystemClock.sleep(1500);
+        require(ringing() && learningPulse() != null, "Paused but in sight: the rings keep going");
+        main(() -> ((android.app.Application.ActivityLifecycleCallbacks) field(screen(), "cueLifecycle")).onActivityResumed(activity));
+
         // Reduce motion: no rings while stopped.
         scaleChanged = true;
         shell("settings put global animator_duration_scale 0");
@@ -241,11 +286,73 @@ public final class RidingRangeLearningValidation extends ValidationPart {
         note("learning: rides " + rides + ", points " + points + ", km " + km + ", older " + older);
     }
 
-    private void layout(String frame) {
-        require(prefs("app_settings").edit().putString("riding_layout_v1_" + profileId, "{\"v\":1,\"frame\":\"" + frame + "\"}").commit(), "layout " + frame);
+    private void layout(String frame) { layout(frame, null); }
+    /** A frame, with these spots set (JSON members, or null for its defaults). */
+    private void layout(String frame, String spots) {
+        String json = spots == null ? "{\"v\":1,\"frame\":\"" + frame + "\"}"
+                : "{\"v\":1,\"frame\":\"" + frame + "\",\"frames\":{\"" + frame + "\":{\"spots\":{" + spots + "}}}}";
+        require(prefs("app_settings").edit().putString("riding_layout_v1_" + profileId, json).commit(), "layout " + frame);
+        note("layout: " + json);
         main(() -> activity.rebuild());
         settle();
         SystemClock.sleep(2500);
+    }
+
+    /** What the first ? was placed against: "name", "value", "chip", or "" when it isn't drawn (LearningCue.placedBy). */
+    private String placedBy() {
+        AtomicReference<String> by = new AtomicReference<>("");
+        main(() -> {
+            Object c = cue();
+            int at = c == null || !(Boolean) field(c, "placed") ? 0 : (Integer) field(c, "placedBy");
+            by.set(new String[]{"", "name", "value", "chip"}[at]);
+        });
+        return by.get();
+    }
+
+    /**
+     * The ? is drawn beside its reading: inside the reading's view (the cell, or the chip with its whole circle), just
+     * after where the value or name ends, never over it.
+     */
+    private void requireCueBeside() {
+        main(() -> {
+            Object c = cue();
+            View frame = (View) field(screen(), "frame");
+            View owner = (View) (field(c, "chip") != null ? field(c, "chip") : field(c, "cell"));
+            android.graphics.Rect box = new android.graphics.Rect(0, 0, owner.getWidth(), owner.getHeight());
+            ((ViewGroup) frame).offsetDescendantRectToMyCoords(owner, box);
+            float cx = (Float) field(c, "cx"), cy = (Float) field(c, "cy"), r = (Float) field(c, "radius");
+            boolean chip = field(c, "chip") != null;
+            note("cue at " + Math.round(cx) + "," + Math.round(cy) + " r " + Math.round(r) + " in " + box.toShortString());
+            require(cx - r >= box.left && cx + r <= box.right && (chip ? cy - r >= box.top && cy + r <= box.bottom : cy >= box.top - r && cy <= box.bottom),
+                    "The ? sits inside its reading: " + cx + "," + cy + " r " + r + " in " + box.toShortString());
+            if (chip) {
+                TextView text = (TextView) field(field(c, "chip"), "text");
+                android.graphics.Rect t = new android.graphics.Rect(0, 0, text.getWidth(), text.getHeight());
+                ((ViewGroup) frame).offsetDescendantRectToMyCoords(text, t);
+                float dashEnd = t.left + text.getTotalPaddingLeft() + text.getLayout().getLineRight(0);
+                require(cx - r > dashEnd && cx + r <= t.right + 1, "Chip: the ? after the dash, in the room the value leaves: dash ends " + dashEnd + ", ? " + (cx - r) + ".." + (cx + r) + ", text " + t.toShortString());
+                require(r <= text.getTextSize() * .5f, "Chip: the ? sized for a chip (r " + r + ")");
+            } else {
+                View number = (View) field(field(c, "cell"), "number");
+                android.graphics.Rect n = new android.graphics.Rect(0, 0, number.getWidth(), number.getHeight());
+                ((ViewGroup) frame).offsetDescendantRectToMyCoords(number, n);
+                float valueEnd = n.left + (Float) field(number, "drawnRight");
+                require(cx - r > valueEnd, "Big reading: the ? after the value: value ends " + valueEnd + ", ? from " + (cx - r));
+            }
+        });
+    }
+
+    /** A speed past the close speed between two refreshes, as Telemetry notes it (km/h), with the newest reading unchanged. */
+    private void burst(double kmh) {
+        main(() -> {
+            Object telemetry = field(activity.service().ble, "telemetry");
+            try {
+                Method note = telemetry.getClass().getDeclaredMethod("noteSpeedPeak", double.class, long.class);
+                note.setAccessible(true);
+                synchronized (telemetry) { note.invoke(telemetry, kmh, SystemClock.elapsedRealtime()); }
+            } catch (Exception e) { throw new RuntimeException(e); }
+        });
+        note("burst: " + kmh + " km/h");
     }
 
     private Object screen() { return field(activity, "screen"); }

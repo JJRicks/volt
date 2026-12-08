@@ -24,6 +24,8 @@
 //   -voltRender widgets-capacity-details   the "All widgets" example at the capacity card, its Estimate details open
 //   -voltRender widgets-dock-open          the dock's All sheet open: Search and Settings, then the subjects
 //   -voltRender widgets-long-name          a saved scooter with a ten-letter name, not connected: the header's room
+//                                          (-voltHomeName <name> names it; -voltHomeSideways YES turns Home sideways)
+//   -voltRender clean-long-name            the same on Clean Home
 //   -voltRender widgets-named-edit         a saved scooter, not connected, being edited, an empty note card moved to the
 //                                          top-left: the rename pencil after the name, the note's tap target
 //   -voltRender widgets-named-edit-long    the same with a long name (the pencil never pushed off)
@@ -113,16 +115,26 @@ final class WidgetsArea: VoltArea {
                 if let note { editor.move(note, column: 0, row: 0) }
             }
         }
-        r.scene(["widgets-gt3", "widgets-long-name"], options: { screen in
+        r.scene(["widgets-gt3", "widgets-long-name", "clean-long-name"], options: { screen in
             AreaRegistry.ModelOptions(prepareModel: { model in
-                // A made-up ten-letter name (round 2 F01 on #769: the name's room beside RIDE and the gear).
-                let name = screen == "widgets-long-name" ? "Wanderlust" : "GT3 Max"
+                // A made-up ten-letter name (round 2 F01 on #769: the name's room beside RIDE and the gear), or the one
+                // -voltHomeName gives (the header name's cases: one long word, words, the longest a rename allows).
+                let given = UserDefaults.standard.string(forKey: "voltHomeName")
+                let name = screen == "widgets-gt3" ? "GT3 Max" : given ?? "Wanderlust"
                 let gt3 = SavedScooter(name: name, peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:03", advertisedPid: "24431")
                 model.store.put(gt3)
-                model.settings.set(HomeStyleChoice.widgets, forKey: HomeStyleChoice.key)
+                let style = screen == "clean-long-name" ? HomeStyleChoice.clean : HomeStyleChoice.widgets
+                model.settings.set(style, forKey: HomeStyleChoice.key)
             })
         }) { _, model, router in
             router.path = []
+            // -voltHomeSideways YES: Home turned sideways (the landscape the iPhone's Home turns to with Duo P5, #948).
+            if UserDefaults.standard.bool(forKey: "voltHomeSideways") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                    RidingOrientation.allowed = .landscapeRight
+                    RidingOrientation.apply(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+                }
+            }
         }
         #endif
     }

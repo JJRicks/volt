@@ -36,6 +36,9 @@ import com.jjricks.volt.*;
  *   the card's first words (its title, or the first text at its top) are not under a control (README #613: Max. speed,
  *   Record ride and Usable ride energy had their titles covered). The lock cards' centred words are left out. Pictures of
  *   the top and of the rest of Home.</li>
+ *   <li>fallback: a stored dashboard Volt can't read (#961's follow-up). Widgets Home shows the defaults and keeps the
+ *   stored form: opening, a rebuild (which finds the same widget IDs, so an open picker comes back) and a widget's options
+ *   Save with nothing changed never save over it; a real change does. A picture of the fallback in edit mode.</li>
  *   <li>tiles: the Reading tiles (#514 review, F02). A value that grows after layout (a stored trips text gaining
  *   words) in the same space makes the tiles fit their card again, dropping labels, rather than keep a mode that no
  *   longer fits and grow past the card; once they show values only nothing more is tried. A picture of the card with the
@@ -58,7 +61,7 @@ public final class WidgetsEditValidation extends ValidationPart {
         label = args.getString("size_label", getTargetContext().getResources().getConfiguration().screenWidthDp + "") + "-" + theme + "-" + text;
         boolean admitted = false;
         try {
-            require(mode.equals("edit") || mode.equals("tiles"), "Unknown -e mode " + mode + " (edit or tiles)");
+            require(mode.equals("edit") || mode.equals("tiles") || mode.equals("fallback"), "Unknown -e mode " + mode + " (edit, tiles or fallback)");
             admit(); admitted = true;
             require(settings().edit().putBoolean("auto_connect", false).putBoolean("background_connection", false)
                     .putBoolean("auto_record_rides", false).putBoolean("riding_auto_open", false).putBoolean("phone_gps", false)
@@ -70,13 +73,15 @@ public final class WidgetsEditValidation extends ValidationPart {
                 ScooterProfiles.Profile p = profiles.create("Synthetic UT5 MAX", "000000000000", 0);
                 p.serial = "X2538-SYNTHETIC"; profiles.update(p); profiles.select(p.id);
                 OnboardingScreen.markDone(getTargetContext());
+                profileId = p.id;
+                if (mode.equals("fallback")) require(settings().edit().putString("dashboard_v1_" + p.id, UNREADABLE).commit(), "Unreadable dashboard fixture failed");
             });
             activity = (MainActivity) startActivitySync(new Intent(getTargetContext(), MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             await(() -> activity.service() != null && root() != null && root().getWidth() > 0, "App did not launch");
             main(() -> { ScooterService s = activity.service(); require(s.simulating() || s.setSimulation(true), "Simulation did not start"); s.ble.setSimulationModel(""); s.ble.tickSimulation(); });
             SystemClock.sleep(1500); settle();
             await(() -> field(activity, "screen") instanceof DashboardScreen, "Widgets Home is not shown");
-            if (mode.equals("tiles")) tiles(); else edit();
+            if (mode.equals("tiles")) tiles(); else if (mode.equals("fallback")) fallback(); else edit();
             result.putString("result", "PASS");
         } catch (Throwable failure) {
             result.putString("result", "FAIL"); result.putString("error", String.valueOf(failure));
@@ -240,6 +245,78 @@ public final class WidgetsEditValidation extends ValidationPart {
     }
 
     // ===== Helpers =====
+
+    // ===== An unreadable stored dashboard is kept until the rider changes something =====
+
+    private static final String UNREADABLE = "[{\"id\":\"n1\",\"type\":\"note\"},{\"id\":\"b1\",\"type\":\"battery\",\"expandedLayouts\":5}]";
+    private String profileId;
+
+    private void fallback() throws Exception {
+        String key = "dashboard_v1_" + profileId;
+        require(UNREADABLE.equals(settings().getString(key, null)), label + ": opening Widgets Home saved over the unreadable dashboard");
+        List<String> ids = onMain(this::widgetIds);
+        require(ids.size() >= 4 && ids.get(0).equals("unreadable-fallback-0"), label + ": the fallback's widget IDs aren't stable: " + ids);
+        checks.add(label + ": Widgets Home shows the defaults for an unreadable dashboard and keeps the stored form");
+        // A rebuild (rotation, fold, theme) builds the page and its config again: the same IDs, so PickerMemo finds its widget.
+        Object before = onMain(this::dashboard);
+        main(() -> activity.rebuild());
+        settle();
+        await(() -> field(activity, "screen") instanceof DashboardScreen && field(activity, "screen") != before, "Widgets Home was not built again");
+        require(ids.equals(onMain(this::widgetIds)), label + ": a rebuild gave the fallback widgets new IDs");
+        require(UNREADABLE.equals(settings().getString(key, null)), label + ": a rebuild saved over the unreadable dashboard");
+        checks.add(label + ": after a rebuild the fallback widgets keep their IDs " + ids + " and the stored form stays");
+        // A widget's options, Save with nothing changed: nothing is written.
+        main(() -> { DashboardScreen d = dashboard(); if (!d.isEditing()) invoke(d, "toggleEditing"); });
+        SystemClock.sleep(1200); settle();
+        DashboardConfig.Widget first = onMain(() -> ((DashboardConfig) field(dashboard(), "config")).widgets.get(0));
+        main(() -> invoke(dashboard(), "options", DashboardConfig.Widget.class, first));
+        settle();
+        shot("fallback-options-" + label);
+        main(() -> require(click(sheet(), T.dashboardSaveWidgetOptions()), "The options sheet's Save is missing"));
+        settle();
+        require(UNREADABLE.equals(settings().getString(key, null)), label + ": an unchanged options Save replaced the unreadable dashboard");
+        checks.add(label + ": a widget's options Save with nothing changed keeps the stored form");
+        // A real change (a new title) is saved, and ends the fallback.
+        main(() -> invoke(dashboard(), "options", DashboardConfig.Widget.class, first));
+        settle();
+        main(() -> {
+            android.widget.EditText title = find(sheet(), android.widget.EditText.class);
+            require(title != null, "The options sheet's title field is missing");
+            title.setText("Fallback edited");
+            require(click(sheet(), T.dashboardSaveWidgetOptions()), "The options sheet's Save is missing");
+        });
+        settle();
+        String saved = settings().getString(key, null);
+        require(saved != null && saved.contains("Fallback edited") && DashboardConfig.parseWidgets(saved) != null, label + ": the rider's change wasn't saved: " + saved);
+        checks.add(label + ": a real change in the options is saved over the unreadable dashboard");
+        main(() -> { DashboardScreen d = dashboard(); if (d.isEditing()) invoke(d, "toggleEditing"); });
+        shot("fallback-saved-" + label);
+    }
+
+    private List<String> widgetIds() {
+        List<String> out = new ArrayList<>();
+        for (DashboardConfig.Widget w : ((DashboardConfig) field(dashboard(), "config")).widgets) out.add(w.id);
+        return out;
+    }
+    private View sheet() {
+        android.app.Dialog dialog = (android.app.Dialog) field(dashboard(), "dialog");
+        require(dialog != null && dialog.isShowing() && dialog.getWindow() != null, "No sheet is open");
+        return dialog.getWindow().getDecorView();
+    }
+    private static boolean click(View view, String description) {
+        if (description.contentEquals(view.getContentDescription() == null ? "" : view.getContentDescription())) return view.performClick();
+        if (view instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) view).getChildCount(); i++) if (click(((ViewGroup) view).getChildAt(i), description)) return true;
+        return false;
+    }
+    private static <V extends View> V find(View view, Class<V> type) {
+        if (type.isInstance(view)) return type.cast(view);
+        if (view instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) view).getChildCount(); i++) { V found = find(((ViewGroup) view).getChildAt(i), type); if (found != null) return found; }
+        return null;
+    }
+    private static Object invoke(Object target, String name, Class<?> parameter, Object argument) {
+        try { Method m = target.getClass().getDeclaredMethod(name, parameter); m.setAccessible(true); return m.invoke(target, argument); }
+        catch (Exception error) { throw new IllegalStateException("Method " + name, error); }
+    }
 
     private DashboardScreen dashboard() { return (DashboardScreen) field(activity, "screen"); }
     private void admit() {

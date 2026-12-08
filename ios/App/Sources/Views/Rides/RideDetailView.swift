@@ -159,14 +159,17 @@ private struct RideDetailContent: View {
                     .padding(.horizontal, 4).accessibilityIdentifier("ride-phone-fixes")
                 RideStatTiles(tiles: route.tiles, reasons: [nil, nil], descriptions: [nil, nil]) { rides.notify($0) }
             }
-            HStack(alignment: .center, spacing: 4) {
-                SettingsLabel(text: L.rideElectricalEnergy)
-                Button { rides.notify(d.directionReason) } label: {
-                    RidePill(text: d.directionChip, color: d.directionConfirmed ? VoltPalette.ok : RideColors.orange)
-                        .frame(minHeight: 48)
+            // RidesScreen.detailSections: the label with its Direction chip 4 points after it; where the two don't fit one
+            // line (the largest sizes), the chip goes under the label, so neither breaks a word.
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 4) {
+                    SettingsLabel(text: L.rideElectricalEnergy).fixedSize()
+                    directionChip(d).fixedSize()
                 }
-                .buttonStyle(.plain)
-                .accessibilityHint(d.directionReason)
+                VStack(alignment: .leading, spacing: 0) {
+                    SettingsLabel(text: L.rideElectricalEnergy, whole: true)
+                    directionChip(d)
+                }
             }
             SettingsGroup { rows(d.energyRows) }
             if let split = d.split, let ms = d.splitMs { DirectionSplit(words: split, confirmedMs: ms[0], unconfirmedMs: ms[1]) }
@@ -203,6 +206,16 @@ private struct RideDetailContent: View {
             .buttonStyle(RideDangerButtonStyle())
             .accessibilityIdentifier("ride-delete")
         }
+    }
+
+    /// The Direction ✓ / ? chip, which says its reason on a tap, in a 48-point target.
+    private func directionChip(_ d: RideHistoryText.Details) -> some View {
+        Button { rides.notify(d.directionReason) } label: {
+            RidePill(text: d.directionChip, color: d.directionConfirmed ? VoltPalette.ok : RideColors.orange)
+                .frame(minHeight: 48)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(d.directionReason)
     }
 
     /// RidesScreen.exportSheet: the ride's files read off the main thread, then the sheet; none without an analysis.

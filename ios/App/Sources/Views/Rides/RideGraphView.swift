@@ -79,16 +79,22 @@ struct RideChartPanel: View {
             } else {
                 RideChartChips(series: series, chosen: $chosen, settings: settings, miles: miles)
                 // RideChartView's layout, inline as in the full chart: each chosen line's own axis column (whole
-                // columns within a third of the width, the rest a drag away), then the plot.
+                // columns within a third of the width, the rest a drag away), then the plot with its time labels
+                // under it (0:00 … the end, thinned to fit: ChartTimeline).
                 GeometryReader { geo in
-                    let plotHeight = max(1, geo.size.height - RideChartAxes.above - RideChartAxes.below)
+                    let timeline = max(ChartTimeline.height, RideChartAxes.below)
+                    let plotHeight = max(1, geo.size.height - RideChartAxes.above - timeline)
                     let columns = RideChartAxes.columns(selected, typeSize: typeSize)
                     let strip = RideChartAxes.strip(columns, chartWidth: geo.size.width)
-                    HStack(alignment: .top, spacing: selected.isEmpty ? 0 : 8) {
+                    let gap: CGFloat = selected.isEmpty ? 0 : 8
+                    HStack(alignment: .top, spacing: gap) {
                         RideChartAxes(selected: selected, columns: columns, strip: strip, height: plotHeight, background: VoltPalette.surface)
-                        plot(selected, spokenSeries: spokenSeries, duration: duration)
-                            .frame(height: plotHeight)
-                            .padding(.top, RideChartAxes.above)
+                        VStack(alignment: .leading, spacing: 0) {
+                            plot(selected, spokenSeries: spokenSeries, duration: duration)
+                                .frame(height: plotHeight)
+                            ChartTimeline(from: from * duration, to: to * duration, width: max(1, geo.size.width - strip - gap))
+                        }
+                        .padding(.top, RideChartAxes.above)
                     }
                 }
                 .frame(height: 280)

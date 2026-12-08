@@ -7932,13 +7932,15 @@ public final class DashboardScreen implements AppScreen {
         list.addView(swatches, new LinearLayout.LayoutParams(-1, -2));
         TextView save = ui.button(T.dashboardSaveChecked(), () -> {
             applyTitle.run();
+            // Each change in the sheet (and a changed title, just above) saved itself: Save writes only a new widget, so an
+            // unchanged Save never replaces a kept unreadable dashboard (DashboardConfig.keepingUnreadable).
             if (!config.widgets.contains(widget)) {
                 DashboardEditHistory.Snapshot before = DashboardEditHistory.capture(config);
                 config.widgets.add(widget);
                 grid.settle(widget.id);
                 recordEdit(before);
+                config.save();
             }
-            config.save();
             dismiss();
             render();
             revealIfAdded(widget);
