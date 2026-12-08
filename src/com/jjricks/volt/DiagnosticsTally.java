@@ -66,6 +66,12 @@ final class DiagnosticsTally {
         }
     }
 
+    /**
+     * Whether a new current or power reading carries a real direction (PowerSign.signedNow) this connection: false for a
+     * scooter whose sign state says its current is unsigned (a GT3 Max's 254). True before any reading, as PowerSign is.
+     */
+    synchronized boolean currentSigned() { return sign.signedNow(); }
+
     /** A new connection, scooter or simulation: nothing seen yet. */
     synchronized void clear() {
         modes.clear(); mode = null; modesLeftOut = 0; sign = new PowerSign(); signStates = currents = 0;

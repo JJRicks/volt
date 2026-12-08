@@ -5966,8 +5966,11 @@ public final class DashboardScreen implements AppScreen {
                     Formatted text = shown(r);
                     amount.setText(styled && !key.equals("driving_mode") ? withUnit(text, live) : text);
                     amount.setTextColor(live ? ui.text : ui.muted);
-                    if (widget.type.equals("battery") && key.equals("power_w") && live && r.number != null)
-                        amount.setTextColor(r.number < 0 ? ui.ok : r.number > 0 ? ui.danger : ui.text);
+                    // Draw or regen only where the scooter signs its current (PowerSign): a GT3 Max's unsigned magnitude stays plain.
+                    if (widget.type.equals("battery") && key.equals("power_w") && live && r.number != null) {
+                        int tint = PowerSign.tint(r.number, service == null || service.ble.telemetry.tally.currentSigned());
+                        amount.setTextColor(tint < 0 ? ui.ok : tint > 0 ? ui.danger : ui.text);
+                    }
                     amount.setContentDescription(
                             overview != null && (r == null || r.value == null)
                                     // The overview's dash: a reading this scooter hasn't reported is read as such.

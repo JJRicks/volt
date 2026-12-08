@@ -46,6 +46,23 @@ System.out.println("ExperimentalControls tests passed: "+assertions+" assertions
         // Traction control is OEM-mapped on the ST3 Pro (version 18) and its owners verified it, so it is an ordinary, verified control there.
         expect("ST3 Pro 23452",model("23452"),"hill_start_assist","parking_assist","hill_descent_control","prompt_tone","speed_limit");
         expect("Group S 24431",model("24431"),"hill_start_assist","parking_assist","hill_descent_control","prompt_tone","speed_limit");
+        // The XT5 Max (2529, group S; version 21): its firmware acknowledged the speed cap and the three assists and kept its
+        // setting (a tester's diagnostics, December 2026), so Experimental controls stops offering them there. Group S's other
+        // prefixes keep them (24431 above), and every ordinary decision on 2529 is unchanged.
+        for(String pid:new String[]{"25292","25291"}){
+            DeviceDescriptor xt5=model(pid);
+            expect("XT5 Max "+pid,xt5,"prompt_tone");
+            for(String key:new String[]{"speed_limit","hill_descent_control","hill_start_assist","parking_assist"}){
+                ModelRegistry.Rule ignored=ModelRegistry.experimentalRule(key,xt5,null,StatusFields.NONE);
+                check(ModelRegistry.triedIgnored(key,xt5)&&ignored.oemNote.equals(ModelRegistry.IGNORED_NOTE)&&(ignored.variant==null||!ignored.variant.lab)
+                    &&!CapabilityResolver.decideExperimental(key,xt5,status(data()),parked()).experimental()
+                    &&!CapabilityResolver.decideTry(key,xt5,status(data()),parked()).available()
+                    &&!ModelRegistry.triedIgnored(key,model("24431"))&&!ModelRegistry.triedIgnored(key,ut5()),pid+": "+key+" is not tried again: "+ignored.oemNote);
+                CapabilityResolver.Decision usual=ordinary(key,xt5),sibling=ordinary(key,model("24431"));
+                check(usual.support==sibling.support&&usual.reason==sibling.reason&&usual.variant==sibling.variant,pid+": the ordinary "+key+" rule is group S's: "+usual);
+            }
+            check(!ModelRegistry.triedIgnored("prompt_tone",xt5)&&!ModelRegistry.triedIgnored("speed_limit",null),pid+": only the four ignored tries are recorded");
+        }
         // The GT3 Max (24182, group C): its official app sends traction control (version 18), so it leaves Experimental controls.
         expect("GT3 Max 24182 ES",OemControlsTest.model("24182","ES"),"hill_start_assist","parking_assist","hill_descent_control","prompt_tone","speed_limit");
         CapabilityResolver.Decision gt3Tcs=ordinary("traction_control",OemControlsTest.model("24182","ES"));
@@ -166,7 +183,7 @@ System.out.println("ExperimentalControls tests passed: "+assertions+" assertions
         // The never-added list is unchanged.
         Set<String> never=set(ModelRegistry.NEVER_EXPERIMENTAL);
         for(String key:new String[]{"maximum_speed","drive_speed_limit","overspeed_control"})check(never.contains(key),"Still never experimental: "+key);
-        check(ModelRegistry.VERSION==20,"Registry version 20");
+        check(ModelRegistry.VERSION==21,"Registry version 21");
         // The hint is catalog text, and only outside the low-start region.
         check(T.controlsExperimentalStartSpeedRegion().equals(ModelRegistry.experimentalCaution("start_speed",1,OemControlsTest.model("22131","ES")))
             &&T.controlsExperimentalStartSpeedRegion().equals(ModelRegistry.experimentalCaution("start_speed",0,null))
@@ -188,7 +205,7 @@ System.out.println("ExperimentalControls tests passed: "+assertions+" assertions
                 for(ScooterCommands.Feature f:ScooterCommands.catalog()){
                     CapabilityResolver.Decision usual=CapabilityResolver.decide(f.key,d,status(data()),parked());
                     boolean expected=r.layer==ModelRegistry.Layer.UT5_MAX?f.experimental
-                        :r.layer==ModelRegistry.Layer.OEM_GROUP&&allowed.contains(f.key)&&(usual.reason==CapabilityResolver.Reason.MODEL_EXCLUDED||usual.reason==CapabilityResolver.Reason.MODEL_NOT_MAPPED||regionStart(f.key,d,usual));
+                        :r.layer==ModelRegistry.Layer.OEM_GROUP&&allowed.contains(f.key)&&!ModelRegistry.triedIgnored(f.key,d)&&(usual.reason==CapabilityResolver.Reason.MODEL_EXCLUDED||usual.reason==CapabilityResolver.Reason.MODEL_NOT_MAPPED||regionStart(f.key,d,usual));
                     check(got.contains(f.key)==expected,pid+": "+f.key+" experimental="+got.contains(f.key));
                     if(r.layer!=ModelRegistry.Layer.UT5_MAX)check(!got.contains(f.key)||!never.contains(f.key),pid+": never-added "+f.key);
                 }

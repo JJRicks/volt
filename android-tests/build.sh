@@ -109,6 +109,7 @@ javac --release 8 -encoding UTF-8 \
     "$SCRIPT_DIR/ChargeTimeTileValidation.java" \
     "$SCRIPT_DIR/ChargeTimeSizeValidation.java" \
     "$SCRIPT_DIR/ScooterOffValidation.java" \
+    "$SCRIPT_DIR/ControlsTouchupsValidation.java" \
     "$SCRIPT_DIR/ChargingPillValidation.java" \
     "$SCRIPT_DIR/ChargeEstimatingFirstValidation.java" \
     "$SCRIPT_DIR/ChargeTimeSteadyValidation.java" \

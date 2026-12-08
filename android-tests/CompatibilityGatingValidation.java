@@ -99,7 +99,7 @@ public final class CompatibilityGatingValidation extends ValidationInstrumentati
             require(!linksTapped.isEmpty() && !linksAbsent.isEmpty(), "Sub-page links were not seen both offered and absent: tapped " + linksTapped + ", absent " + linksAbsent);
             checks.add("Rider routes by touch on every model: the five subject rows, and each sub-page link shown and tapped through exactly when its page has a row (tapped "
                     + linksTapped + "; absent " + linksAbsent + ")");
-            checks.add("Limited-model banner, clock row and lock switch follow the resolver; lock and unlock work on every standard model");
+            checks.add("No limited-model banner on an identified model (2.0.8); clock row and lock switch follow the resolver; lock and unlock work on every standard model");
             checks.add("Compatibility check (simulator): reads only, holds every write except the lock, finishes with a preview-only report");
             checks.add("Unmapped Quick access tiles show a muted dash, say \"not on this model\" (\"not offered for this region\" for a Top speed hidden by region) and stay in the saved layout");
             main(() -> activity.service().ble.setSimulationModel("")); settle();
@@ -214,10 +214,11 @@ public final class CompatibilityGatingValidation extends ValidationInstrumentati
                     if (HubTestPages.shownOnPage(activity, rowView) || HubTestPages.shownOnPage(activity, entry)) any = true;
                 }
                 pageShows.put(page, any);
+                // An identified model never shows the limited-model banner (owner, Dec 7 2026): a simulated model always advertises
+                // its Model ID, so no page shows it, the mapped and unknown models included (they showed it before 2.0.8).
                 View banner = HubTestPages.requireOnPage(activity, (View)field(screen, "readOnlyBanner"), label + ": " + page + "'s limited-model banner");
-                require((banner.getVisibility() == View.VISIBLE) == !ut5, label + ": " + page + " limited-model banner");
-                if (!ut5) HubTestPages.requireShown(activity, banner, label + ": " + page + "'s limited-model banner");
-                if (!ut5) require(texts(banner).contains(BleController.LIMITED_MODEL), label + ": banner copy");
+                require(banner.getVisibility() != View.VISIBLE, label + ": " + page + " shows the limited-model banner for an identified model");
+                require(!ble.limitedBanner() && !ble.modelUnidentified(), label + ": a simulated model is identified");
                 require(((View)field(screen, "identifyAction")).getVisibility() != View.VISIBLE, label + ": no Identify for a simulated advertised model");
                 // The clock row is on Lights & sound since the Hub layout; every other page leaves it out.
                 View clockCard = (View)field(field(screen, "clockLine"), "card");
