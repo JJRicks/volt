@@ -467,7 +467,7 @@ public final class RideChartsValidation extends ValidationInstrumentation {
             AtomicReference<Integer> children = new AtomicReference<>();
             main(() -> children.set(((ViewGroup) section).getChildCount()));
             require(children.get() == 0 && shown.isEmpty(), "a ride without codes shows nothing new: " + shown);
-            require(!texts(root()).contains("Scooter warning codes"), "no heading on a ride without codes");
+            require(!texts(root()).toUpperCase(Locale.ROOT).contains("SCOOTER WARNING CODES"), "no heading on a ride without codes");
         } else {
             StringBuilder expected = new StringBuilder("SCOOTER WARNING CODES | ");
             for (String[] row : rows) expected.append(row[0]).append(" | ").append(row[1]).append(" | ");
