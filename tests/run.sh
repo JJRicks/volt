@@ -209,6 +209,8 @@ sources+=("$APP_DIR/src/com/jjricks/volt/HomeReadings.java" "$TEST_DIR/HomeReadi
 sources+=("$APP_DIR/src/com/jjricks/volt/KeepOnCharging.java" "$TEST_DIR/KeepOnChargingTest.java")
 # The Ride page's riding totals (2.0.7): today, 3 days, this week and this month over the saved rides.
 sources+=("$APP_DIR/src/com/jjricks/volt/RideTotals.java" "$APP_DIR/src/com/jjricks/volt/RideTotalsLadder.java" "$TEST_DIR/RideTotalsTest.java")
+# One tap for the PIN and proximity switches (2.0.8): the wait for Volt's own PIN read, and where BleController applies it.
+sources+=("$APP_DIR/src/com/jjricks/volt/PinReadHold.java" "$TEST_DIR/PinReadHoldTest.java")
 # 2.0.8's Ride page: the live chart on a long ride, the Battery temperature line, and the rides list's loading count.
 sources+=("$APP_DIR/src/com/jjricks/volt/RideListProgress.java" "$TEST_DIR/RideReadingsTest.java")
 # Localization (l10n/README.md): the generated text catalog (T, M, EnglishText, AppLanguages), the Msg
@@ -365,6 +367,8 @@ for name in MaintenanceDistanceTest MaintenancePolicyTest MaintenanceStoreTest; 
 (cd "$APP_DIR" && "${backup_java[@]}" -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.MaintenanceBackupTest)
 (cd "$APP_DIR" && "${backup_java[@]}" -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.HomeReadingsTest)
 (cd "$APP_DIR" && "${backup_java[@]}" -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.KeepOnChargingTest)
+# From the repo root: it checks BleController's and More's wiring in their source.
+(cd "$APP_DIR" && java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.PinReadHoldTest)
 (cd "$APP_DIR" && "${backup_java[@]}" -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.DashboardConfigKeepTest)
 
 # From the repo root: ModelRegistryTest checks the bundled model photos.

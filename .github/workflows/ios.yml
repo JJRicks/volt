@@ -209,6 +209,7 @@ on:
       - 'src/com/jjricks/volt/OwnerRelease.java'
       - 'src/com/jjricks/volt/PendingControl.java'
       - 'src/com/jjricks/volt/PhoneRideStore.java'
+      - 'src/com/jjricks/volt/PinReadHold.java'
       - 'src/com/jjricks/volt/PowerSign.java'
       - 'src/com/jjricks/volt/Protocol.java'
       - 'src/com/jjricks/volt/ProximityFollowUp.java'
