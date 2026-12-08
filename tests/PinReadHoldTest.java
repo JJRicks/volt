@@ -188,7 +188,7 @@ public final class PinReadHoldTest {
         check(reply.contains("else if(pinHold.key()!=null){if(pinStateMs!=0)pinStateUnavailable();endHeld(PinReadHold.End.READ_FAILED);}"), "A refused read drops it and says so");
         check(ble.contains("pinReadMissing();endHeld(PinReadHold.End.READ_TIMED_OUT);}},4500);"), "The read's timeout says so and drops it");
         check(ble.contains("endHeld(PinReadHold.End.DISCONNECTED);clearMutation();endCommandSession();pinState=null;"), "Every closed link drops it");
-        check(ble.contains("if(left){applyHold();endHeld(PinReadHold.End.PAGE_LEFT);}"), "Volt leaving the screen drops it");
+        check(ble.contains("if(left)applyHold();if(left)endHeld(PinReadHold.End.PAGE_LEFT);"), "Volt leaving the screen drops it");
         check(ble.contains("public void securityLeft(){endHeld(PinReadHold.End.PAGE_LEFT);}") && more.contains("if (pinRow != null && service() != null) service().ble.securityLeft();"),
                 "Security closing drops it");
         String whileHeld = body(ble, "private boolean whileHeld(MutationGate.Request request){");
