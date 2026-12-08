@@ -1980,6 +1980,9 @@ final class SetupScreensTests: XCTestCase {
         let refusal = TextCatalog.string("ble_failed_other_saved", "Twin")
         XCTAssertEqual(c.phase, .stopped(refusal))
         XCTAssertEqual(c.findNotice, refusal)
+        // #975 F02: the activity keeps English words without the other scooter's name.
+        XCTAssertTrue(c.events.lines.contains { $0.hasSuffix("  Not the saved scooter") }, "\(c.events.lines)")
+        XCTAssertFalse(c.events.lines.contains { $0.contains("Twin") }, "\(c.events.lines)")
         XCTAssertEqual(m.store.scooter(s.id)?.hardwareAddress, oldAddress.text)
         XCTAssertNotEqual(m.store.scooter(s.id)?.peripheralID, peripheral)
         XCTAssertEqual(transport()?.findEnded, [false])

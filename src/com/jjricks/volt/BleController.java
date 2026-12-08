@@ -72,6 +72,8 @@ public final class BleController {
     /** Switched off but answering (ScooterPowerState, 2.0.5 item 5): this session's pushes, the latest one's time (now()), and the state last logged. */
     private final ScooterPowerState power=new ScooterPowerState();private long pushMs;private boolean offLogged;private int speedRaw=-1,driving=-1,warning;
     private Protocol.Frame statusFrame;private Mutation mutation;private ScooterCommands.PinState pinState;private long pinStateMs,mutationSequence,pinReadToken,pinReadSequence;private boolean pinReadPending;
+    /** A PIN or proximity switch change waiting for Volt's own PIN read (one tap, PinReadHold). Never sent from here. */
+    private final PinReadHold pinHold=new PinReadHold();
     /** Handshake responses stay private until the transport's hardware belongs to this profile. */
     private Protocol.Frame pendingStatusFrame,pendingSerialFrame;private long pendingStatusMs;
     /**
@@ -212,6 +214,10 @@ public final class BleController {
     public Double liveNumber(String key){for(Telemetry.Metric m:telemetry.metrics())if(m.key.equals(key))return StatusCadence.live(m.updatedMs,now(),readingFreshMs(TelemetryHistory.freshnessMs(key)))?m.numericValue:null;return null;}
     public boolean connected(){return simulating()?simulation!=null&&state==State.READY:gatt!=null&&authenticated;}public Boolean locked(){Integer n=featureValue("lock");return ready()&&n!=null?(n!=0):null;}
     public String pending(){return mutation==null?null:mutation.key;}
+    /** The PIN or proximity switch change waiting for its PIN read (PinReadHold): "pin", "proximity_key" or null. The Security page shows it as pending. */
+    public String heldChange(){return pinHold.key();}
+    /** The Security page closed (left, or built again): a change waiting for its PIN read is dropped, never sent. */
+    public void securityLeft(){endHeld(PinReadHold.End.PAGE_LEFT);}
     /** When the change in flight began (elapsed ms), else 0: a control's pending spinner counts from it (PendingControl). */
     public long pendingSinceMs(){return mutation==null?0:mutation.startedMs;}
     /**
@@ -459,8 +465,12 @@ public final class BleController {
     public ScooterCommands.PinState pinState(){return pinState;}
     /** Model rules for this scooter (simulated model while simulating). */
     public ModelRegistry.Resolution resolution(){return ModelRegistry.resolve(descriptor());}
-    /** Connected to a model outside the exact UT5 MAX layer: some controls are hidden or unavailable. */
-    public boolean limitedModel(){return ready()&&resolution().layer!=ModelRegistry.Layer.UT5_MAX;}
+    /**
+     * The scooter pages' "Limited controls on this model" banner, with its Identify pill: a ready link to a model Volt can't
+     * identify yet (modelUnidentified). An identified model never shows it (owner, Dec 7 2026), whatever Volt maps for it;
+     * it once showed for every model outside the UT5 MAX layer.
+     */
+    public boolean limitedBanner(){return ready()&&modelUnidentified();}
     /** No advertised model ID yet (and no conflict): Identify can capture it. */
     public boolean modelUnidentified(){DeviceDescriptor d=descriptor();ModelRegistry.Resolution r=ModelRegistry.resolve(d);return r.layer==ModelRegistry.Layer.SHARED&&!r.conflict&&d.pidSource()!=DeviceDescriptor.PidSource.ADVERTISED;}
     /**
@@ -572,7 +582,7 @@ public final class BleController {
      * Moving the poll also moves its silence check, so a switch checks silence itself first: requests and switches alone
      * (Volt in and out of sight) never keep a link that stopped answering, past the limits in awake time.
      */
-    public void visibility(boolean v,boolean r,long deadline){if(simulating()){visible=v;recording=false;backgroundDeadlineMs=0;cadence.cadence(v);if(v)tickSimulation();return;}boolean resumed=v&&!visible,left=!v&&visible,started=r&&!recording;if(resumed&&offHold.releaseAll())event("Volt opened: reconnects resume");visible=v;recording=r;backgroundDeadlineMs=deadline;if(left)applyHold();boolean switched=cadence.cadence(v||r);if(started&&discovering)stopDiscovery();if(!workAllowed())suspend();else if(switched&&authenticated&&gatt!=null&&lostToSilence())return;else if(resumed&&authenticated)refresh(false);if(switched)cadence.retime();}
+    public void visibility(boolean v,boolean r,long deadline){if(simulating()){visible=v;recording=false;backgroundDeadlineMs=0;cadence.cadence(v);if(v)tickSimulation();return;}boolean resumed=v&&!visible,left=!v&&visible,started=r&&!recording;if(resumed&&offHold.releaseAll())event("Volt opened: reconnects resume");visible=v;recording=r;backgroundDeadlineMs=deadline;if(left)applyHold();if(left)endHeld(PinReadHold.End.PAGE_LEFT);boolean switched=cadence.cadence(v||r);if(started&&discovering)stopDiscovery();if(!workAllowed())suspend();else if(switched&&authenticated&&gatt!=null&&lostToSilence())return;else if(resumed&&authenticated)refresh(false);if(switched)cadence.retime();}
     /**
      * Connects to the active scooter. Every automatic caller checks reconnectPaused() first (OffReconnectHold), so a call
      * that gets here is the rider's own (or a recording's) and ends that pause.
@@ -757,7 +767,7 @@ public final class BleController {
         queue.clear();discoveryQueue.clear();quietReads.clear();outstandingStatusReads=0;decoder.reset();invalidFrameNoted=checksumNoted=false;if(mutation!=null){result(mutation.key,mutation.dropResult!=null?mutation.dropResult:releaseSent(mutation)?ProximityFollowUp.NOT_CHECKED_RESULT:ProximityFollowUp.closedResult(mutation.key,mutation.sent,guided(mutation),false,false));
             // A guided write's interruption is its test's journalled outcome (testOutcome).
             if(!guided(mutation))logMutation(mutation,CommandLog.closed(mutation.sent,mutation.ack),-1,null);}
-        clearMutation();endCommandSession();pinState=null;pinStateMs=pinReadToken=0;pinReadPending=false;authenticated=writing=mtuRequested=discovered=subscribing=subscribed=challengePending=false;authRounds=0;statusFrame=pendingStatusFrame=pendingSerialFrame=null;pendingStatusMs=0;sessionFirmware=null;bondCheckedMs=0;statusMs=motionMs=warningMs=lastFrameMs=0;statusSleptMs=frameSleptMs=pendingStatusSleptMs=cadence.slept();power.reset();pushMs=0;offLogged=false;serial="";speedRaw=driving=-1;warning=0;state=next;changed();
+        endHeld(PinReadHold.End.DISCONNECTED);clearMutation();endCommandSession();pinState=null;pinStateMs=pinReadToken=0;pinReadPending=false;authenticated=writing=mtuRequested=discovered=subscribing=subscribed=challengePending=false;authRounds=0;statusFrame=pendingStatusFrame=pendingSerialFrame=null;pendingStatusMs=0;sessionFirmware=null;bondCheckedMs=0;statusMs=motionMs=warningMs=lastFrameMs=0;statusSleptMs=frameSleptMs=pendingStatusSleptMs=cadence.slept();power.reset();pushMs=0;offLogged=false;serial="";speedRaw=driving=-1;warning=0;state=next;changed();
     }
     private void failed(String text,boolean retry,ConnectionEventLog.Reason reason,int code){
         if(simulating())return;
@@ -877,7 +887,7 @@ public final class BleController {
         if(frame.length==7&&readPolicy!=null)readPolicy.requested(cmd,awake(),quiet&&!(visible||recording||batteryWatch()));
         if(frame.length==7&&cmd==0x70){outstandingStatusReads++;if(test!=null&&!test.terminal())test.onReadRequested(cmd,now());}
         writing=true;if(mutation!=null&&Arrays.equals(frame,mutation.bytes)){mutation.sent=true;mutation.sentMs=now();long token=mutation.token;int s=generation;handler.postDelayed(()->mutationTimeout(s,token),6500);}
-        if(cmd==0x7a){pinReadPending=true;pinReadToken=mutation!=null&&mutation.ack?mutation.token:0;int s=generation;long request=++pinReadSequence;handler.postDelayed(()->{if(s==generation&&request==pinReadSequence&&pinReadPending){pinReadPending=false;logCommand(CommandLog.Kind.READ,null,"pin",-1,CommandLog.Outcome.TIMEOUT,-1,null,null,4500);notice(M.blePinStatusMissing());}},4500);}
+        if(cmd==0x7a){pinReadPending=true;pinReadToken=mutation!=null&&mutation.ack?mutation.token:0;int s=generation;long request=++pinReadSequence;handler.postDelayed(()->{if(s==generation&&request==pinReadSequence&&pinReadPending){pinReadPending=false;logCommand(CommandLog.Kind.READ,null,"pin",-1,CommandLog.Outcome.TIMEOUT,-1,null,null,4500);pinReadMissing();endHeld(PinReadHold.End.READ_TIMED_OUT);}},4500);}
         if(!ScooterCommands.sensitiveCommand(cmd))event(String.format(Locale.ROOT,"Send 0x%02X (%d bytes)",cmd,frame.length));
         int result;if(Build.VERSION.SDK_INT>=33)result=gatt.writeCharacteristic(writer,frame,type);else{writer.setWriteType(type);writer.setValue(frame);result=gatt.writeCharacteristic(writer)?0:-1;}
         if(result!=0){writing=false;if(mutation!=null&&Arrays.equals(frame,mutation.bytes))mutation.sent=false;failed("Send failed",true,ConnectionEventLog.Reason.WRITE_FAILED,result);return;}
@@ -950,10 +960,14 @@ public final class BleController {
                 // A push (0x90, 0x91, 0x92) says the scooter is switched on (ScooterPowerState).
                 if(f.error()==0&&power.frame(f.cmd,awake()))pushed();
                 if(f.cmd==0x7a&&profile.role==0){pinReadPending=false;try{pinState=ScooterCommands.parsePin(f,true);pinStateMs=now();logCommand(CommandLog.Kind.READ,null,"pin",-1,CommandLog.Outcome.ACK,-1,null,null,-1);}
-                    catch(Exception e){pinState=null;pinStateMs=0;logCommand(CommandLog.Kind.READ,null,"pin",-1,CommandLog.Outcome.REJECTED,f.error()&255,null,null,-1);notice(M.blePinStateUnavailable());}
+                    catch(Exception e){pinState=null;pinStateMs=0;logCommand(CommandLog.Kind.READ,null,"pin",-1,CommandLog.Outcome.REJECTED,f.error()&255,null,null,-1);pinStateUnavailable();endHeld(PinReadHold.End.READ_FAILED);}
                     if(mutation!=null&&mutation.key.equals("pin")&&mutation.sent&&mutation.ack&&pinReadToken==mutation.token&&ScooterCommands.pinReadbackMatches(f,mutation.target==1,mutation.desiredPin,true)){
                         logMutation(mutation,CommandLog.Outcome.READBACK_SAME,-1,null);finishMutation(M.blePinConfirmed());
                     }
+                    // One tap: the change that waited for this read runs every usual check again, now on the fresh state.
+                    // A read the scooter refused (an error status) is a failed read: the change ends there, unsent.
+                    if(pinStateMs!=0&&pinState!=null&&pinState.status==0){PinReadHold.Change held=pinHold.release(generation);if(held!=null)resumeHeld(held);}
+                    else if(pinHold.key()!=null){if(pinStateMs!=0)pinStateUnavailable();endHeld(PinReadHold.End.READ_FAILED);}
                 }
                 // Release this scooter's reply ends it here; once released the link is closed, so later frames are not read.
                 if(releasing(mutation)&&mutation.sent&&f.cmd==mutation.cmd){if(releaseReply(f))return;changed();continue;}
@@ -1088,7 +1102,9 @@ public final class BleController {
      */
     public void holdUnsent(String key,java.util.function.BooleanSupplier condition,Runnable closed){if(mutation!=null&&!mutation.sent&&mutation.key.equals(key)){mutation.sendCondition=new LatchedCondition(condition);mutation.conditionClosed=closed;}}
     private boolean completed(Consumer<Boolean> completion,boolean success){if(completion!=null)handler.post(()->completion.accept(success));return success;}
-    private boolean set(String key,int value,MutationGate.Origin origin,boolean force,Consumer<Boolean> completion){ScooterCommands.Feature f=ScooterCommands.find(key);
+    private boolean set(String key,int value,MutationGate.Origin origin,boolean force,Consumer<Boolean> completion){return set(key,value,origin,force,completion,false);}
+    /** resumed: the proximity change a fresh PIN read released (PinReadHold), run through every check again. */
+    private boolean set(String key,int value,MutationGate.Origin origin,boolean force,Consumer<Boolean> completion,boolean resumed){ScooterCommands.Feature f=ScooterCommands.find(key);
         if(discovering&&key.equals("lock")&&origin==MutationGate.Origin.USER)stopDiscovery();
         MutationGate.Request request=new MutationGate.Request(key.equals("proximity_key")?MutationGate.Kind.PROXIMITY:MutationGate.Kind.SET,key,value,origin);
         if(simulating()){
@@ -1100,15 +1116,17 @@ public final class BleController {
                 logCommand(request,CommandLog.Outcome.READBACK_SAME,-1,null,featureValue(key),0);quiet();return completed(completion,true);}
             catch(IllegalArgumentException invalid){notice(refusal(invalid));return completed(completion,false);}
         }
-        CapabilityResolver.Decision d=check(request);boolean proximity=request.kind==MutationGate.Kind.PROXIMITY;
+        boolean proximity=request.kind==MutationGate.Kind.PROXIMITY;
+        if(proximity&&!resumed&&whileHeld(request))return completed(completion,false);
+        CapabilityResolver.Decision d=check(request);
         // Proximity: a stale PIN state is refreshed first (below), as before; every other refusal stops here.
         boolean pinWait=proximity&&value==1&&(d.reason==CapabilityResolver.Reason.NEEDS_PIN||d.reason==CapabilityResolver.Reason.NEEDS_BOND);
         if(!d.available()&&!pinWait){refused(request,d);return completed(completion,false);}
         userChanged(origin,key);
-        Integer current=featureValue(key);if(!force&&current!=null&&current==value){notice(M.bleAlreadySet(f.label()));return completed(completion,true);}
+        Integer current=featureValue(key);if(!force&&current!=null&&current==value){alreadySet(f.label());return completed(completion,true);}
         try{
             byte[] bytes;
-            if(proximity){if(ProximityFollowUp.pinReadFirst(value,pinFresh())){readPin();notice(M.bleProximityReadPin());return completed(completion,false);}if(!d.available()){refused(request,d);return completed(completion,false);}boolean bonded=gatt.getDevice().getBondState()==BluetoothDevice.BOND_BONDED;bytes=ScooterCommands.setProximity(value==1,profile.role==0,bonded,pinState);}
+            if(proximity){PinReadHold.Tap tap=pinHold.tap(key,ProximityFollowUp.pinReadFirst(value,pinFresh()&&!pinReadPending),resumed);if(tap==PinReadHold.Tap.HOLD){holdForRead(request,completion);return false;}if(tap!=PinReadHold.Tap.NOW){pinReadMissing();return completed(completion,false);}if(!d.available()){refused(request,d);return completed(completion,false);}boolean bonded=gatt.getDevice().getBondState()==BluetoothDevice.BOND_BONDED;bytes=ScooterCommands.setProximity(value==1,profile.role==0,bonded,pinState);}
             else if(d.variant.decode==FeatureVariant.Decode.UT5_FEATURE)bytes=ScooterCommands.set(key,value,statusFrame);
             else bytes=d.variant.encode(value);
             return begin(request,d.variant,value,bytes,null,completion);
@@ -1155,12 +1173,64 @@ public final class BleController {
     public void syncClock(Consumer<Boolean> completion){MutationGate.Request request=new MutationGate.Request(MutationGate.Kind.CLOCK,"clock_sync",0,MutationGate.Origin.USER);
         if(simulating()){if(!ready()){notice(M.bleConnectSimulatedFirst());completed(completion,false);return;}CapabilityResolver.Decision d=check(request);if(!d.available()){logCommand(request,CommandLog.Outcome.REFUSED,-1,d.reason,null,-1);notice(d.reasonMessage());completed(completion,false);return;}long now=System.currentTimeMillis();int nowOffset=TimeZone.getDefault().getOffset(now)/1000;logCommand(commandKind(request),request.origin,request.feature,request.value,CommandLog.Outcome.ACK,-1,null,null,0,now/1000+nowOffset,nowOffset);quiet();completed(completion,true);return;}
         if(!gate(request)){completed(completion,false);return;}long wall=System.currentTimeMillis();int offset=TimeZone.getDefault().getOffset(wall)/1000;nextLogTime=wall/1000+offset;nextLogOffset=offset;begin(request,null,0,ScooterCommands.setClock(wall/1000,offset),null,completion);}
-    public void readPin(){if(simulating()){simulationUnavailable("Handlebar PIN access");return;}
+    public void readPin(){requestPinRead();}
+    /** Asks the scooter for its PIN state; false when no read was asked for (refused, one already on its way, a change in flight). */
+    private boolean requestPinRead(){if(simulating()){simulationUnavailable("Handlebar PIN access");return false;}
         CapabilityResolver.Decision d=check(new MutationGate.Request(MutationGate.Kind.PIN_READ,"pin",0,MutationGate.Origin.USER));
-        if(!d.available()){if(d.reason==CapabilityResolver.Reason.NOT_CONNECTED||d.reason==CapabilityResolver.Reason.OWNER_ONLY)notice(M.blePinConnectOwner());else if(d.reason!=CapabilityResolver.Reason.BUSY)notice(d.reasonMessage());return;}
-        if(pinReadPending||mutation!=null)return;send(ScooterCommands.readPin(true));}
+        if(!d.available()){if(d.reason==CapabilityResolver.Reason.NOT_CONNECTED||d.reason==CapabilityResolver.Reason.OWNER_ONLY)notice(M.blePinConnectOwner());else if(d.reason!=CapabilityResolver.Reason.BUSY)notice(d.reasonMessage());return false;}
+        if(pinReadPending||mutation!=null)return false;send(ScooterCommands.readPin(true));return true;}
     public void setPin(String digits){if(simulating()){simulationUnavailable("Handlebar PIN changes");return;}MutationGate.Request request=new MutationGate.Request(MutationGate.Kind.PIN_SET,"pin",1,MutationGate.Origin.USER);if(!gate(request)||pinReadPending)return;try{if(begin(request,null,1,ScooterCommands.setPin(digits,true),null))mutation.desiredPin=digits.toCharArray();}catch(Exception e){notice(e.getMessage());}}
-    public void enablePin(boolean enabled){if(simulating()){simulationUnavailable("Handlebar PIN changes");return;}MutationGate.Request request=new MutationGate.Request(MutationGate.Kind.PIN_ENABLE,"pin",enabled?1:0,MutationGate.Origin.USER);if(!gate(request)||pinReadPending)return;if(!enabled&&Integer.valueOf(1).equals(featureValue("proximity_key"))){notice(M.blePinProximityFirst());return;}if(!pinFresh()){readPin();notice(M.blePinReadFirst());return;}try{begin(request,null,enabled?1:0,ScooterCommands.enablePin(enabled,true,pinState!=null&&pinState.status==0&&pinState.configured),null);}catch(Exception e){notice(e.getMessage());}}
+    public void enablePin(boolean enabled){enablePin(enabled,false);}
+    /**
+     * Handlebar PIN on or off. It needs a PIN read from the last 10 s; with an older one (or a read on its way) the change
+     * waits for Volt's own read (PinReadHold) and, once that read is back fresh, comes here again with resumed and runs
+     * every check below on the fresh state. A stale read is never trusted and never sent on.
+     */
+    private void enablePin(boolean enabled,boolean resumed){if(simulating()){simulationUnavailable("Handlebar PIN changes");return;}int value=enabled?1:0;MutationGate.Request request=new MutationGate.Request(MutationGate.Kind.PIN_ENABLE,"pin",value,MutationGate.Origin.USER);
+        if(!resumed&&whileHeld(request))return;
+        if(!gate(request))return;
+        if(!enabled&&Integer.valueOf(1).equals(featureValue("proximity_key"))){notice(M.blePinProximityFirst());return;}
+        PinReadHold.Tap tap=pinHold.tap(request.feature,!pinFresh()||pinReadPending,resumed);
+        if(tap==PinReadHold.Tap.HOLD){holdForRead(request,null);return;}
+        if(tap!=PinReadHold.Tap.NOW){pinReadMissing();return;}
+        // The fresh read already shows it as asked: nothing to send.
+        if(PinReadHold.pinAlreadyInPlace(pinState,value)){alreadySet(ScooterCommands.find("pin").label());return;}
+        try{begin(request,null,value,ScooterCommands.enablePin(enabled,true,pinState!=null&&pinState.status==0&&pinState.configured),null);}catch(Exception e){notice(e.getMessage());}}
+    /**
+     * A tap on the PIN or proximity switch while a change waits for its PIN read: the same switch again drops it (nothing
+     * is sent; it says so), the other switch waits as for any change in flight. True when the tap ends here.
+     */
+    private boolean whileHeld(MutationGate.Request request){
+        PinReadHold.Tap tap=pinHold.key()==null?PinReadHold.Tap.NOW:pinHold.tap(request.feature,true,false);
+        if(tap==PinReadHold.Tap.CANCEL){endHeld(PinReadHold.End.SECOND_TAP);return true;}
+        if(tap==PinReadHold.Tap.WAIT){refused(request,CapabilityResolver.withReason(check(request),CapabilityResolver.Reason.BUSY));return true;}
+        return false;
+    }
+    /** Remembers the change and reads the PIN state (a read on its way counts); shows it as pending meanwhile. */
+    private void holdForRead(MutationGate.Request request,Consumer<Boolean> completion){
+        boolean reading=pinReadPending;PinReadHold.Change held=pinHold.hold(request.feature,request.value,request.origin,generation,now(),completion);
+        if(!reading&&!requestPinRead()){pinHold.drop();completed(completion,false);return;}
+        // A send that failed on the spot closed the link, and the close dropped the change: its notice stays.
+        if(!pinHold.waiting(held.token))return;
+        event("Reading the PIN state before the change");message=applying(request.feature);changed();heldBackstop(held.token);
+    }
+    /** Ends a wait whose read never went out or never ended; a read on its way has its own 4.5 s answer window first. */
+    private void heldBackstop(long token){handler.postDelayed(()->{if(!pinHold.waiting(token))return;if(pinReadPending){heldBackstop(token);return;}PinReadHold.Change c=pinHold.expire(token);if(c!=null){pinReadMissing();completed(c.completion,false);}},PinReadHold.EXPIRY_MS);}
+    /** The change a fresh read released: the same entry point as the tap, with every check run again. */
+    private void resumeHeld(PinReadHold.Change held){
+        if(held.key.equals("pin"))enablePin(held.value==1,true);
+        else set(held.key,held.value,held.origin,false,held.completion,true);
+    }
+    /** A wait ends with nothing sent. A second tap says so; a failed or missing read has already said so; a closed link or page is quiet. */
+    private void endHeld(PinReadHold.End why){
+        PinReadHold.Change held=pinHold.drop();if(held==null)return;
+        event("PIN-read wait ended, nothing sent: "+why.name().toLowerCase(Locale.ROOT));
+        if(why==PinReadHold.End.SECOND_TAP){result(held.key,RESULT_CANCELLED);notice(displayResult(held.key));}
+        completed(held.completion,false);
+    }
+    private void pinReadMissing(){notice(M.blePinStatusMissing());}
+    private void pinStateUnavailable(){notice(M.blePinStateUnavailable());}
+    private void alreadySet(CharSequence label){notice(M.bleAlreadySet(label));}
     // ---- Release this scooter (OwnerRelease) -------------------------------------------------
 
     /** Whether Release this scooter may be sent now (MutationGate's RELEASE rule, CapabilityResolver.decideRelease). Read-only. */
@@ -1515,6 +1585,8 @@ public final class BleController {
      * before transmission; a request that became unsafe while queued is cancelled.
      */
     private boolean begin(MutationGate.Request request,FeatureVariant variant,int target,byte[] bytes,Long time){return begin(request,variant,target,bytes,time,null);}
+    /** What the connection line says while a change is pending. */
+    private Msg applying(String key){return key.equals("clock_sync")?M.bleStatusSettingClock():M.bleApplying(ScooterCommands.find(key).label.toLowerCase(Locale.ROOT));}
     /** What the next begin() sends for the command log (a charge start's wire start, a clock sync's wall seconds) and its offset; taken once. */
     private Long nextLogTime;private Integer nextLogOffset;
     private boolean begin(MutationGate.Request request,FeatureVariant variant,int target,byte[] bytes,Long time,Consumer<Boolean> completion){return begin(request,variant,target,bytes,time,completion,null);}
@@ -1525,7 +1597,7 @@ public final class BleController {
         if(!again.available()){if(request.feature.equals("pin"))Arrays.fill(bytes,(byte)0);refused(request,again);return completed(completion,false);}
         String key=request.feature;
         mutation=new Mutation(key,bytes[3]&255,target,++mutationSequence);Mutation pending=mutation;mutation.time=time;mutation.logTime=logTime;mutation.logOffset=logOffset;mutation.bytes=bytes;mutation.request=request;mutation.variant=variant;mutation.completion=completion;mutation.sentHook=sent;
-        message=key.equals("clock_sync")?M.bleStatusSettingClock():M.bleApplying(ScooterCommands.find(key).label.toLowerCase(Locale.ROOT));changed();send(bytes);
+        message=applying(key);changed();send(bytes);
         return mutation==pending;
     }
     private void mutationTimeout(int session,long token){if(simulating())return;if(session!=generation||mutation==null||mutation.token!=token)return;if(guided(mutation)&&test!=null)test.onMutationTimeout(mutation.ack,now());String key=mutation.key;boolean missing=key.equals("clock_sync")||statusFrame==null||ScooterCommands.find(key).payloadOffset>=statusFrame.data.length-1;String text=mutation.ack&&missing?RESULT_ACCEPTED_UNREADABLE:RESULT_NOT_CONFIRMED;result(key,text);

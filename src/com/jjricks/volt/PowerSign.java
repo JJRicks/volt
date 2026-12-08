@@ -49,6 +49,12 @@ final class PowerSign {
     /** Whether a recording's still-unsettled time counts as signed: anything but a sign state that was never 0 or 1 with no negative current. */
     boolean signedRide() { return (state & KNOWN) != 0 || (state & NEGATIVE) != 0 || (state & PRESENT) == 0; }
 
+    /**
+     * The direction a live power reading is tinted by (Widgets Home's Battery card): -1 regen, 1 draw, 0 neither, for zero
+     * or for a current that isn't signed (signedNow false), whose sign says nothing about the direction.
+     */
+    static int tint(double watts, boolean signed) { return !signed || watts == 0 ? 0 : watts < 0 ? -1 : 1; }
+
     /** The whole state as one value, for a saved ride summary. */
     int state() { return state; }
     void restore(int saved) { state = saved; }

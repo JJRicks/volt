@@ -36,6 +36,14 @@ public final class RideStoreTest {
         deferredStartReadsOnlyUnfinishedJournals();
         unsignedCurrentIsDirectionUnconfirmed();
         signTransitionsAreCountedByInterval();
+        retrySaveAfterATornRowEndsTheRide();
+        retrySaveAfterAFailedWriteRepairsATornQuote();
+        retrySaveAfterAFailedStopWritesOneStop();
+        cleanJournalStopsWithoutARewrite();
+        wholeLastRowWithoutNewlineIsDropped();
+        retrySaveWhenTheRepairCannotCopyStillEnds();
+        repairThatCannotCopyClosesATornQuote();
+        writesAfterAFailedWriteAreReadable();
         System.out.println("RideStoreTest: " + assertions + " assertions passed");
     }
     private static File directory() throws Exception { return Files.createTempDirectory("navee-rides-test-").toFile(); }
@@ -602,6 +610,176 @@ public final class RideStoreTest {
         for (int i = 0; i < a.size(); i++)
             if (a.get(i).elapsedMs != b.get(i).elapsedMs || a.get(i).segment != b.get(i).segment || !a.get(i).powerW.equals(b.get(i).powerW)) return false;
         return true;
+    }
+    // ---- Retry save: STOP never joins a torn last row (2.0.8, A4) ----
+    private static void appendText(File file, String text) throws Exception {
+        try (FileOutputStream out = new FileOutputStream(file, true)) { out.write(text.getBytes(StandardCharsets.UTF_8)); }
+    }
+    private static String text(File file) throws Exception { return new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8); }
+    private static int stopRows(String journal) {
+        int n = 0;
+        for (String line : journal.split("\n", -1)) if (line.startsWith("1,STOP,")) n++;
+        return n;
+    }
+    /** Runs a write with the journal's path taken by a folder, so it fails as a full disk's would; then puts the journal back. */
+    private static void failingWrite(File journal, java.util.concurrent.Callable<?> write) throws Exception {
+        File aside = new File(journal.getPath() + ".aside");
+        check(journal.renameTo(aside) && journal.mkdir(), "fixture: the journal's path is a folder");
+        boolean failed = false;
+        try { write.call(); } catch (java.io.IOException expected) { failed = true; }
+        check(journal.delete() && aside.renameTo(journal), "fixture: the journal is back");
+        check(failed, "fixture: the write failed");
+    }
+    /** A ride with two committed frames, stopped later; its journal. */
+    private static File twoFrames(File dir, RideStore store, String label) throws Exception {
+        String id = store.start("UT5", label, WALL, 0);
+        store.sample(WALL, 0, snapshot(0, 100, 20, 1));
+        store.sample(WALL + 1000, 1000, snapshot(1000, 100, 20, 1.01));
+        return new File(dir, id + ".csv");
+    }
+    private static String rideId(File journal) { return journal.getName().substring(0, journal.getName().length() - 4); }
+    private static void retrySaveAfterATornRowEndsTheRide() throws Exception {
+        File dir = directory(); RideStore store = new RideStore(dir);
+        File journal = twoFrames(dir, store, "Torn row");
+        // What a write cut short leaves: half a row, no newline (sample() failed with it; the service then offers Retry save).
+        appendText(journal, "1,HEARTBEAT,2026-10-12T12:00:02.000Z," + (WALL + 2000) + ",20");
+        RideStore.Summary stopped = store.stop(WALL + 3000, 3000);
+        String after = text(journal);
+        check(stopped != null && after.endsWith("\n") && stopRows(after) == 1 && !after.contains("HEARTBEAT"),
+                "Torn row before STOP: the half row is dropped as the recovery drops it, and STOP is a row of its own");
+        RideStore reopened = new RideStore(dir);
+        RideStore.Summary saved = reopened.get(rideId(journal));
+        check(reopened.activeId() == null && saved != null && !saved.active && saved.sampleCount == 2,
+                "Torn row before STOP: the next launch finds the ride finished, not recovered as unfinished");
+        check(saved.toJson().equals(stopped.toJson()), "Torn row before STOP: the saved ride replays as the stop summed it");
+        check(!new File(journal.getPath() + ".repair").exists(), "Torn row before STOP: no repair copy is left");
+    }
+    private static void retrySaveAfterAFailedWriteRepairsATornQuote() throws Exception {
+        File dir = directory(); RideStore store = new RideStore(dir);
+        File journal = twoFrames(dir, store, "Torn quote");
+        failingWrite(journal, () -> { store.setNotes("first line\nsecond line"); return null; });
+        // The cut came just after the note's own newline: the file ends with one, inside an open quote.
+        appendText(journal, "1,NOTE,2026-10-12T12:00:01.000Z," + (WALL + 1000) + ",1000,,,,,,,,,,\"first line\n");
+        RideStore.Summary stopped = store.stop(WALL + 3000, 3000);
+        RideStore reopened = new RideStore(dir);
+        RideStore.Summary saved = reopened.get(rideId(journal));
+        check(stopped != null && reopened.activeId() == null && saved != null && !saved.active && saved.sampleCount == 2,
+                "After a failed write, a torn quoted row ending in a newline is still repaired before STOP");
+        check(stopRows(text(journal)) == 1 && !text(journal).contains("first line"), "Torn quote: the half note is gone, one STOP");
+    }
+    private static void retrySaveAfterAFailedStopWritesOneStop() throws Exception {
+        File dir = directory(); RideStore store = new RideStore(dir);
+        File journal = twoFrames(dir, store, "Failed stop");
+        failingWrite(journal, () -> store.stop(WALL + 3000, 3000));
+        check(store.activeId() != null, "A failed stop keeps the ride recording, for Retry save");
+        appendText(journal, "1,STOP,2026-10-12T12:00:0");
+        RideStore.Summary stopped = store.stop(WALL + 4000, 4000);
+        RideStore reopened = new RideStore(dir);
+        check(stopped != null && stopRows(text(journal)) == 1 && reopened.activeId() == null && !reopened.get(rideId(journal)).active,
+                "Retry save after a torn STOP: one whole STOP, and the ride is finished");
+        // Process death after the failure: the launch's own recovery repairs the tail (no Retry save).
+        File crashDir = directory(); RideStore crashed = new RideStore(crashDir);
+        File crashJournal = twoFrames(crashDir, crashed, "Crash after a torn row");
+        appendText(crashJournal, "1,SAMPLE,2026-10-12T12:00:0");
+        RideStore relaunched = new RideStore(crashDir);
+        check(rideId(crashJournal).equals(relaunched.activeId()) && relaunched.activeSummary().recovered,
+                "A torn tail at launch is recovered as before");
+        relaunched.stop(WALL + 5000, 5000);
+        check(stopRows(text(crashJournal)) == 1 && new RideStore(crashDir).activeId() == null, "and its stop finishes it");
+    }
+    private static void cleanJournalStopsWithoutARewrite() throws Exception {
+        File dir = directory(); RideStore store = new RideStore(dir);
+        File journal = twoFrames(dir, store, "Clean");
+        // A short row repairTail would drop: it stays, so a clean stop only appends (the journal is never copied).
+        appendText(journal, "x,y,z\n");
+        String before = text(journal);
+        RideStore.Summary stopped = store.stop(WALL + 3000, 3000);
+        String after = text(journal);
+        check(stopped != null && after.startsWith(before) && stopRows(after) == 1 && after.substring(before.length()).startsWith("1,STOP,"),
+                "A clean journal: STOP is appended, nothing before it is rewritten");
+        check(new RideStore(dir).activeId() == null, "A clean journal: the ride is finished");
+    }
+    private static void wholeLastRowWithoutNewlineIsDropped() throws Exception {
+        File dir = directory(); RideStore store = new RideStore(dir);
+        File journal = twoFrames(dir, store, "No newline");
+        // A whole row that lost only its newline. Its write failed, so the recording never counted it, and the recovery
+        // drops an unended last row (csvRecord): the stop does the same.
+        String note = "1,NOTE,2026-10-12T12:00:01.000Z," + (WALL + 1000) + ",1000,,,,,,,,,,unended note";
+        appendText(journal, note);
+        RideStore.Summary stopped = store.stop(WALL + 3000, 3000);
+        String after = text(journal);
+        check(stopped != null && !after.contains("unended note") && stopRows(after) == 1 && after.endsWith("\n"),
+                "No newline at the end: the unended row goes as the recovery drops it, and STOP is a row of its own");
+        RideStore reopened = new RideStore(dir);
+        RideStore.Summary saved = reopened.get(rideId(journal));
+        check(reopened.activeId() == null && saved.toJson().equals(stopped.toJson()), "No newline at the end: the ride is finished as the stop summed it");
+        check(RideStore.endsWithNewline(journal) && !RideStore.endsWithNewline(writeTemp("a")) && RideStore.endsWithNewline(writeTemp("")),
+                "endsWithNewline: an ended file, an unended one, an empty one");
+    }
+    private static void retrySaveWhenTheRepairCannotCopyStillEnds() throws Exception {
+        File dir = directory(); RideStore store = new RideStore(dir);
+        File journal = twoFrames(dir, store, "No room to copy");
+        appendText(journal, "1,HEARTBEAT,2026-10-12T12:00:02.000Z," + (WALL + 2000) + ",20");
+        // The repair's copy can't be written (as with storage still nearly full): STOP alone still saves the ride.
+        File copy = new File(journal.getPath() + ".repair");
+        check(copy.mkdir(), "fixture: the repair copy's path is taken");
+        RideStore.Summary stopped = store.stop(WALL + 3000, 3000);
+        String after = text(journal);
+        check(stopped != null && stopRows(after) == 1 && after.contains(",20\n1,STOP,") && !copy.exists(),
+                "A repair that can't copy: STOP starts its own line after the half row, and nothing is left behind");
+        RideStore reopened = new RideStore(dir);
+        check(reopened.activeId() == null && !reopened.get(rideId(journal)).active, "A repair that can't copy: the ride is still finished");
+    }
+    /** A note write that failed inside its quoted text, then a stop whose repair can't write its copy (#958 r1 F03). */
+    private static void repairThatCannotCopyClosesATornQuote() throws Exception {
+        String[] torn = {
+                // Torn in the note's own column (the 15th): closing it there would make a whole row, so a column is added.
+                "1,NOTE,2026-10-12T12:00:01.000Z," + (WALL + 1000) + ",1000,,,,,,,,,,\"first line\nsecond",
+                // Torn in an earlier quoted column.
+                "1,NOTE,2026-10-12T12:00:01.000Z," + (WALL + 1000) + ",1000,\"half",
+        };
+        for (String tail : torn) {
+            File dir = directory(); RideStore store = new RideStore(dir);
+            File journal = twoFrames(dir, store, "Torn quote, no room");
+            failingWrite(journal, () -> { store.setNotes("first line\nsecond line"); return null; });
+            appendText(journal, tail);
+            File copy = new File(journal.getPath() + ".repair");
+            check(copy.mkdir(), "fixture: the repair copy's path is taken");
+            RideStore.Summary stopped = store.stop(WALL + 3000, 3000);
+            check(stopped != null && !copy.exists() && RideStore.openQuotedFields(journal) == 0, "A torn quote the repair can't copy is closed before STOP");
+            RideStore reopened = new RideStore(dir);
+            RideStore.Summary saved = reopened.get(rideId(journal));
+            check(reopened.activeId() == null && saved != null && !saved.active && saved.sampleCount == 2 && !"first line\nsecond".equals(saved.notes),
+                    "Torn quote, no room to copy: after a restart the ride is finished, its rows readable, the half note not taken");
+            RideStore deferred = new RideStore(dir, true);
+            check(deferred.activeId() == null && deferred.list().stream().anyMatch(s -> s.id.equals(rideId(journal)) && !s.active),
+                    "Torn quote, no room to copy: the service's deferred start lists the ride");
+        }
+        check(RideStore.openQuotedFields(writeTemp("a,\"b\"\"c")) == 2 && RideStore.openQuotedFields(writeTemp("a,\"b\"\n")) == 0
+                && RideStore.openQuotedFields(writeTemp("\"x\ny\",\"")) == 2 && RideStore.openQuotedFields(writeTemp("")) == 0,
+                "openQuotedFields: inside a quote after an escaped one, a closed quote, a quote across lines, an empty file");
+    }
+    /** After a failed write, the next write repairs the tail first, so its rows stay readable (#958 r1 F04). */
+    private static void writesAfterAFailedWriteAreReadable() throws Exception {
+        for (boolean roomToCopy : new boolean[]{true, false}) {
+            File dir = directory(); RideStore store = new RideStore(dir);
+            File journal = twoFrames(dir, store, "Write after a failure");
+            failingWrite(journal, () -> { store.setNotes("first line\nsecond line"); return null; });
+            appendText(journal, "1,NOTE,2026-10-12T12:00:01.000Z," + (WALL + 1000) + ",1000,,,,,,,,,,\"first line");
+            File copy = new File(journal.getPath() + ".repair");
+            if (!roomToCopy) check(copy.mkdir(), "fixture: the repair copy's path is taken");
+            store.sample(WALL + 2000, 2000, snapshot(2000, 100, 20, 1.02));
+            check(!copy.exists() && RideStore.openQuotedFields(journal) == 0, "The next write ends the torn quote first (room to copy: " + roomToCopy + ")");
+            RideStore.Summary stopped = store.stop(WALL + 3000, 3000);
+            RideStore.Summary saved = new RideStore(dir).get(rideId(journal));
+            check(stopped.sampleCount == 3 && saved != null && !saved.active && saved.sampleCount == 3,
+                    "A frame written after a failed write is kept in the saved ride (room to copy: " + roomToCopy + ")");
+        }
+    }
+    private static File writeTemp(String content) throws Exception {
+        File f = File.createTempFile("navee-tail-", ".csv");
+        Files.write(f.toPath(), content.getBytes(StandardCharsets.UTF_8));
+        return f;
     }
     private static void near(double expected, Double actual, String message) {
         check(actual != null && Math.abs(expected - actual) <= Math.max(1e-8, Math.abs(expected) * 1e-10),

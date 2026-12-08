@@ -391,6 +391,9 @@ public final class DashboardConfig {
     private final boolean expanded;
     public final ArrayList<Widget> widgets = new ArrayList<>();
     private java.util.List<String> modelTiles;
+    /** The stored dashboard couldn't be read: the defaults are shown, and the stored form is kept until the rider changes
+     * something (a restore's one malformed field must not cost a later backup the recoverable widgets). */
+    private boolean keepingUnreadable;
 
     public DashboardConfig(SharedPreferences preferences, String profileId) {
         this(preferences, profileId, false);
@@ -427,8 +430,11 @@ public final class DashboardConfig {
                 loaded = true;
             } catch (Exception ignored) {
                 widgets.clear();
+                keepingUnreadable = true;
             }
-        if (!loaded) {
+        if (keepingUnreadable) {
+            loadDefaults(false, false);
+        } else if (!loaded) {
             // A new profile must not change another profile's global column choice.
             // Missing columns on an older installation mean Adaptive, so only a genuinely
             // first dashboard gets the release's five-column preference automatically.
@@ -436,7 +442,7 @@ public final class DashboardConfig {
             if (firstDashboard)
                 for (String key : preferences.getAll().keySet())
                     if (key.startsWith("dashboard_v1_")) { firstDashboard = false; break; }
-            loadDefaults(firstDashboard);
+            loadDefaults(firstDashboard, true);
         }
         for (Widget widget : widgets) widget.layouts(false);
         seedExampleSlot(exampleFactory);
@@ -556,14 +562,19 @@ public final class DashboardConfig {
 
     /** Explicit Restore defaults resets the column choice, but never any saved slots. */
     public void reset() {
-        loadDefaults(true);
+        loadDefaults(true, true);
     }
 
-    private void loadDefaults(boolean resetColumns) {
+    private void loadDefaults(boolean resetColumns, boolean persist) {
         widgets.clear();
         widgets.addAll(DefaultDashboard.create());
         adaptSettingTiles(modelTiles);
-        save(resetColumns);
+        if (persist) save(resetColumns);
+    }
+
+    /** True while the defaults stand in for a stored dashboard that couldn't be read; the next save replaces it. */
+    public boolean keepingUnreadable() {
+        return keepingUnreadable;
     }
     /** The model's Setting tiles for defaults created or restored from now on (Volt learned the model). */
     public void modelTiles(java.util.List<String> tiles) { modelTiles = tiles == null ? ModelTiles.DEFAULT : tiles; }
@@ -688,6 +699,7 @@ public final class DashboardConfig {
                     .putString(storageKey, writeWidgets(widgets).toString());
             if (resetColumns) edit.putInt(COLUMN_KEY, DefaultDashboard.COLUMNS);
             edit.apply();
+            keepingUnreadable = false;
         } catch (JSONException e) {
             throw new IllegalStateException(e);
         }
@@ -852,6 +864,7 @@ public final class DashboardConfig {
             }
             widgets.clear();
             widgets.addAll(restored);
+            keepingUnreadable = false;
             return true;
         } catch (JSONException | RuntimeException invalid) {
             return false;
@@ -983,6 +996,7 @@ public final class DashboardConfig {
             // The current screen's close()/save() must now save the restored definitions.
             widgets.clear();
             widgets.addAll(restored);
+            keepingUnreadable = false;
             return true;
         } catch (JSONException | RuntimeException invalid) {
             return false;

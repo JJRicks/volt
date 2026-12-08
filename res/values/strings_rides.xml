@@ -78,6 +78,8 @@
     <string name="rides_history_unreadable" volt:screen="Rides, history" volt:purpose="label">Could not read saved rides</string>
     <!-- Spoken by screen readers for the placeholder rows shown while saved rides load; the rows show no text. -->
     <string name="rides_history_loading" volt:screen="Rides, history" volt:purpose="accessibility description">Loading rides…</string>
+    <!-- One quiet line under those placeholder rows once loading has taken 1.5 seconds: %1$s rides read so far, of %2$s saved ("Reading rides… 42 of 135"). Screen readers hear it as the rows' value, after "Loading rides…". -->
+    <string name="rides_loading_progress" volt:screen="Rides, history" volt:purpose="status">Reading rides… %1$s of %2$s</string>
     <string name="rides_compare_two_selected" volt:screen="Rides, history" volt:purpose="label">Compare two rides, 2 rides selected</string>
     <!-- The compare row's value when two rides are chosen, "2" being the count: keep the check mark. Screen readers say rides_compare_two_selected instead. -->
     <string name="rides_compare_two_selected_value" volt:screen="Rides, history" volt:purpose="status" volt:dnt="✓">2 ✓</string>

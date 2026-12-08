@@ -265,6 +265,9 @@ final class BackupRegistry {
         {"no_backup/rides-index", null, DEVICE},
         // Short rides held a day for Undo (RideHold): this installation's only, never exported or restored.
         {"no_backup/rides-held", null, DEVICE},
+        // Whether a key setup saved from its identity step went to a scooter (SetupKeyOffers): this phone's setup state, never
+        // exported or restored, as the iPhone's AccountKeyOffers.
+        {"no_backup/setup-key-offers", null, DEVICE}, {"no_backup/setup-key-offers.tmp", null, DEVICE},
         // The map tiles Volt has shown (MapStore, MapTiles.store): this phone's rolling store, never in a backup. Its limit
         // (MapStore.LIMIT_KEY) travels with App preferences.
         {"no_backup/map_tiles", null, DEVICE},

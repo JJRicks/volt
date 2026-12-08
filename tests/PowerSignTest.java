@@ -53,6 +53,39 @@ public final class PowerSignTest {
             check(restored.state() == original.state() && restored.signedRide() == original.signedRide()
                     && restored.signedNow() == original.signedNow(), "state round-trips");
         }
+        batteryCardTint();
         System.out.println("PowerSignTest: " + checks + " checks passed");
+    }
+
+    /**
+     * Widgets Home's Battery card tints Power as draw (red) or regen (green) only when the current is signed (#850 r1 F03):
+     * a GT3 Max (sign state 254, an unsigned magnitude) showed a direction Volt doesn't know. DashboardScreen asks
+     * Telemetry's tally (DiagnosticsTally.currentSigned, PowerSign.signedNow) and PowerSign.tint.
+     */
+    private static void batteryCardTint() {
+        check(PowerSign.tint(-120, true) == -1 && PowerSign.tint(120, true) == 1 && PowerSign.tint(0, true) == 0 && PowerSign.tint(-0.0, true) == 0,
+                "signed: negative is regen, positive draw, zero neither");
+        check(PowerSign.tint(-120, false) == 0 && PowerSign.tint(120, false) == 0, "unsigned: no direction either way");
+        // The cases, through the tally Telemetry feeds every reading to.
+        DiagnosticsTally ut5 = new DiagnosticsTally();
+        check(ut5.currentSigned(), "no readings yet: signed, as PowerSign");
+        ut5.note("current_a", -3.0, 0x31, 1); ut5.note("current_a", 4.0, 0x31, 2);
+        check(ut5.currentSigned(), "UT5 MAX (no sign state): signed");
+        DiagnosticsTally gt3 = new DiagnosticsTally();
+        gt3.note("current_sign_state", 254.0, 0x79, 1); gt3.note("current_a", 4.0, 0x31, 2);
+        check(!gt3.currentSigned() && PowerSign.tint(150, gt3.currentSigned()) == 0, "GT3 Max (254, never negative): unsigned, no tint");
+        DiagnosticsTally signed = new DiagnosticsTally();
+        signed.note("current_sign_state", 1.0, 0x79, 1);
+        check(signed.currentSigned() && PowerSign.tint(-80, signed.currentSigned()) == -1, "sign state 1: signed, regen tinted");
+        signed.note("current_sign_state", 254.0, 0x79, 2);
+        check(!signed.currentSigned(), "the sign state lost (254 after a 1): unknown again, no tint");
+        signed.note("current_sign_state", 0.0, 0x79, 3);
+        check(signed.currentSigned(), "a 0 again: signed");
+        DiagnosticsTally negative = new DiagnosticsTally();
+        negative.note("current_sign_state", 254.0, 0x79, 1); negative.note("current_a", -2.0, 0x31, 2);
+        check(negative.currentSigned(), "254 but a negative current before any 0 or 1: the value's own sign bit, signed");
+        negative.clear();
+        negative.note("current_sign_state", 254.0, 0x79, 3);
+        check(!negative.currentSigned(), "a new connection forgets the earlier evidence");
     }
 }

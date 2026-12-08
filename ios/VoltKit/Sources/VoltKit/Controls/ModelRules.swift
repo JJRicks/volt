@@ -9,7 +9,7 @@
 
 extension ModelRegistry {
     /// Bump on ANY rule or table change (Java's ModelRegistry.VERSION).
-    public static let version = 20
+    public static let version = 21
 
     public enum Tri: String, Sendable { case yes = "YES", no = "NO", unknown = "UNKNOWN" }
 
@@ -520,7 +520,21 @@ extension ModelRegistry {
             }
         }
         guard let v else { return rule }
+        // Tried on this model and ignored by its firmware (triedIgnored): not offered again; the ordinary rule stays.
+        if triedIgnored(feature, d) { return Rule(rule.support, rule.reason, rule.evidence, ignoredNote, rule.preconditions, rule.variant) }
         return tryable(v, .voltLab, hidden ? "OEM 2.1.9 hides this for this model" : "Volt hasn't mapped whether the official app offers this here")
+    }
+    /// Java's TRIED_IGNORED (version 21): Experimental tries a model's firmware acknowledged and then read back unchanged, by
+    /// Model ID prefix. The XT5 Max (2529, a tester's diagnostics, December 4 2026): the speed cap, hill descent control,
+    /// hill start assist and parking assist. Group S's other prefixes (2416, 2443) haven't been tried, so they keep the tries.
+    static let triedIgnoredTries: [String: Set<String>] = ["2529": ["speed_limit", "hill_descent_control", "hill_start_assist", "parking_assist"]]
+    /// Java's IGNORED_NOTE: why Experimental controls doesn't offer an ignored try here.
+    static let ignoredNote = "Tried on this model: the scooter acknowledged it and kept its setting"
+    /// Java's triedIgnored: whether this model's firmware is known to ignore an Experimental try of this control.
+    static func triedIgnored(_ feature: String, _ d: DeviceDescriptor?) -> Bool {
+        guard let d else { return false }
+        let prefix = longestPrefix(d.rulePid, Array(triedIgnoredTries.keys))
+        return !prefix.isEmpty && triedIgnoredTries[prefix]?.contains(feature) == true
     }
     private static func offered(_ rule: Rule) -> Bool { rule.support == .knownEncoding && rule.reason == .none }
 
@@ -788,7 +802,7 @@ extension ModelRegistry {
     public static func ratedWh(_ d: DeviceDescriptor?) -> Double? { ut5Max(d) ? 716.04 : nil }
     public static func showsPhoto(_ d: DeviceDescriptor?) -> Bool { !photo(d).isEmpty }
     /// Exact advertised model IDs Volt already has a compatibility report for.
-    static let reportedIds: Set<String> = ["22131", "23452", "24162", "24182", "25462", "25852"]
+    static let reportedIds: Set<String> = ["22131", "23452", "24162", "24182", "25292", "25462", "25852"]
     public static func reported(_ d: DeviceDescriptor?) -> Bool { ut5Max(d) || d != nil && reportedIds.contains(d!.rulePid) }
     /// The bundled photo key ("ut5max", "n65i") for this model, or "" for none.
     public static func photo(_ d: DeviceDescriptor?) -> String {
@@ -809,6 +823,9 @@ extension ModelRegistry {
         guard knownModel(d) != nil, let pid = d?.rulePid else { return 0 }
         if pid == "23452" { return 23452 }
         if pid == "25852" { return 2538 }
+        // The XT5 Max (25292): its tester answered 11 = Walk, 2 = Drive, 3 = Sport (December 4 2026). The GT5 Max's table,
+        // whose 5 also reads as Sport; the XT5 Max has no acceleration setting, so 5 can't mean anything else there.
+        if pid == "25292" { return 25462 }
         return ["25462", "22131", "24162", "24182"].contains(pid) ? 25462 : 0
     }
     /// True when the settings read's byte 1 (0x70) is not this model's drive mode.

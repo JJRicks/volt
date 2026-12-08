@@ -1,6 +1,8 @@
 // The report diagnostics in the app: a connection's events reach the connection log, the file a report attaches is built
 // from the model with no key, serial, address or name in it, and the report email goes to Mail, or to the share sheet
 // where Mail can't send, with the file only while Include diagnostics is on.
+import SwiftUI
+import UIKit
 import XCTest
 import VoltKit
 @testable import Volt
@@ -142,6 +144,22 @@ final class DiagnosticsAppTests: XCTestCase {
             XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), draft.file)
         }
         XCTAssertEqual(ReportShareSheet.items(draft, attachment: draft.attachment(include: false), caches: caches, nowMs: 0).count, 1, "Include off: text only")
+    }
+
+    /// The report's font scale is the iPhone's text size exactly, as the page column reads it (VoltPageColumn.systemScale):
+    /// 19/17 at xLarge and 21/17 at xxLarge, which UIFontMetrics' pixel-rounded value read as 1 and 1.33 on a 3x screen;
+    /// so font_scale_percent is 112 and 124. An unspecified size is the default's 100.
+    func testTheReportsFontScaleIsTheBodyFontsRatio() {
+        let sizes: [(UIContentSizeCategory, Float)] = [(.large, 1), (.extraLarge, 19.0 / 17), (.extraExtraLarge, 21.0 / 17),
+                                                        (.extraExtraExtraLarge, 23.0 / 17), (.unspecified, 1)]
+        for (category, scale) in sizes {
+            XCTAssertEqual(AppModel.diagnosticsFontScale(category), scale, accuracy: 0.0001, category.rawValue)
+        }
+        for t: DynamicTypeSize in [.small, .large, .xLarge, .xxLarge, .accessibility3] {
+            XCTAssertEqual(AppModel.diagnosticsFontScale(UIContentSizeCategory(t)), Float(VoltPageColumn.systemScale(t)), accuracy: 0.0001)
+        }
+        XCTAssertEqual(Int((AppModel.diagnosticsFontScale(.extraLarge) * 100).rounded()), 112)
+        XCTAssertEqual(Int((AppModel.diagnosticsFontScale(.extraExtraLarge) * 100).rounded()), 124)
     }
 
     /// The logs' folder stays out of iCloud backups (Android keeps them in no-backup storage).

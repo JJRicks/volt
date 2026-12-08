@@ -50,10 +50,12 @@ final class WidgetAgeFooterRenderTests: XCTestCase {
         let c = try XCTUnwrap(model.connection)
         // The kept readings come from the history's latest snapshot, read on its worker and handed to the main queue
         // (AppModel.seedFromHistory). Wait for the read itself, then for its hand-off: a fixed two seconds ran out on a
-        // loaded GitHub runner (run 47481304130: no readings, so no footer at all; neither the clock nor the zone).
+        // loaded GitHub runner (run 47481304130: no readings, so no footer at all; neither the clock nor the zone), and
+        // so did a 30 s poll of the readings on the slow suite (Dec 5 2026). The read has queued its hand-off once
+        // drain() returns, so a marker queued on the main queue after that runs after the hand-off: the order, not time.
         model.history.drain()
-        let end = Date().addingTimeInterval(30)
-        while Date() < end && c.readings.batteryPercent == nil { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        XCTAssertTrue(MainQueueWait.drain(), "the main queue ran the history's hand-off")
+        MainQueueWait.until { c.readings.batteryPercent != nil }
         XCTAssertNotNil(c.readings.batteryPercent, "the history's kept readings never arrived")
         return c
     }

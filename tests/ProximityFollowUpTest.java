@@ -193,7 +193,7 @@ public final class ProximityFollowUpTest {
         check(ble.contains("String shown=ProximityFollowUp.dropNotice(text,dropped,") && ble.contains("mutation.dropResult=ProximityFollowUp.closedResult("),
                 "The drop's notice and row come from the rules");
         check(ble.contains("ProximityFollowUp.closedResult(mutation.key,mutation.sent,guided(mutation),false,false)"), "A pause or disconnect uses them too");
-        check(ble.contains("if(ProximityFollowUp.pinReadFirst(value,pinFresh())){readPin();"), "set() reads the PIN only before turning it on");
+        check(ble.contains("pinHold.tap(key,ProximityFollowUp.pinReadFirst(value,pinFresh()&&!pinReadPending),resumed)"), "set() reads the PIN only before turning it on (PinReadHoldTest: the wait for it)");
         check(ble.contains("Arrays.equals(frame,mutation.bytes))mutation.sent=false;failed(\"Send failed\",true,ConnectionEventLog.Reason.WRITE_FAILED"),
                 "A refused write is not marked sent");
         for (String end : new String[]{"disconnect(){", "suspend(){", "destroy(){"}) {

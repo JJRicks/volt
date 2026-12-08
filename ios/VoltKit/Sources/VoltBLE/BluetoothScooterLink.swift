@@ -12,9 +12,9 @@ import Foundation
 import VoltKit
 
 public enum ScooterGATT {
-    public static let service = CBUUID(string: "0000D0FF-3C17-D293-8E48-14FE2E4DA212")
-    public static let command = CBUUID(string: "0000B002-0000-1000-8000-00805F9B34FB")
-    public static let status = CBUUID(string: "0000B003-0000-1000-8000-00805F9B34FB")
+    public static let service = CBUUID(string: ScooterServices.service)
+    public static let command = CBUUID(string: ScooterServices.command)
+    public static let status = CBUUID(string: ScooterServices.status)
 }
 
 /// One scooter seen in a scan.
@@ -37,6 +37,9 @@ public final class BluetoothScooterLink: NSObject, ScooterLink {
         /// The connect failed (didFailToConnect), the link dropped (didDisconnect with an error), notifications
         /// failed: each with CoreBluetooth's error code (CBError or CBATTError), -1 without one.
         case connectFailed(Int), disconnected(Int), serviceMissing(Int), notificationsFailed(Int), writeRefused
+        /// Discovery succeeded and the scooter's service or a characteristic isn't there (ScooterServices.Verdict):
+        /// not a NAVEE scooter's link. Android's "Unsupported scooter", with BleController's code.
+        case unsupported(Int)
 
         /// The error's code, for the connection log's status_code (Android's GATT status).
         public static func code(_ error: Error?) -> Int { error.map { ($0 as NSError).code } ?? -1 }
@@ -252,7 +255,13 @@ extension BluetoothScooterLink: CBCentralManagerDelegate {
 extension BluetoothScooterLink: CBPeripheralDelegate {
     public func peripheral(_ p: CBPeripheral, didDiscoverServices error: Error?) {
         guard p == peripheral else { return } // a restored peripheral the app hasn't taken back
-        guard let service = p.services?.first(where: { $0.uuid == ScooterGATT.service }) else {
+        let services = p.services ?? []
+        switch ScooterServices.afterServices(failed: error != nil, found: services.map(\.uuid.uuidString)) {
+        case .retry: onLost?(.serviceMissing(LinkError.code(error))); close(); return
+        case .unsupported(let code): onLost?(.unsupported(code)); close(); return
+        case .supported: break
+        }
+        guard let service = services.first(where: { $0.uuid == ScooterGATT.service }) else {
             onLost?(.serviceMissing(LinkError.code(error))); close(); return
         }
         p.discoverCharacteristics([ScooterGATT.command, ScooterGATT.status], for: service)
@@ -262,6 +271,11 @@ extension BluetoothScooterLink: CBPeripheralDelegate {
         guard p == peripheral else { return }
         command = service.characteristics?.first { $0.uuid == ScooterGATT.command }
         statusCharacteristic = service.characteristics?.first { $0.uuid == ScooterGATT.status }
+        switch ScooterServices.afterCharacteristics(failed: error != nil, found: (service.characteristics ?? []).map(\.uuid.uuidString)) {
+        case .retry: onLost?(.serviceMissing(LinkError.code(error))); close(); return
+        case .unsupported(let code): onLost?(.unsupported(code)); close(); return
+        case .supported: break
+        }
         guard command != nil, let statusCharacteristic else { onLost?(.serviceMissing(LinkError.code(error))); close(); return }
         p.setNotifyValue(true, for: statusCharacteristic)
     }

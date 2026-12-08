@@ -152,12 +152,12 @@ public final class RideSummaryStoreTest {
         for (String id : f.all()) {
             RideStore.Summary replay = RideStore.inspectJournal(new File(rides, id + ".csv"));
             sameSummary(byId.get(id), replay, "summary " + id);
-            samePoints(previews.get(id), fresh.trend(id, RideStore.MAX_TREND_POINTS), "preview " + id);
+            samePoints(previews.get(id), fresh.trend(id, RideStore.MAX_TREND_POINTS), "preview " + id, true);
         }
         List<RideStore.AnalysisSnapshot> all = new ArrayList<>(ut5); all.addAll(ut6);
         for (RideStore.AnalysisSnapshot snapshot : all) {
             sameSummary(snapshot.summary, RideStore.inspectJournal(new File(rides, snapshot.summary.id + ".csv")), "snapshot " + snapshot.summary.id);
-            samePoints(snapshot.points, fresh.trend(snapshot.summary.id, RideStore.MAX_TREND_POINTS), "snapshot preview " + snapshot.summary.id);
+            samePoints(snapshot.points, fresh.trend(snapshot.summary.id, RideStore.MAX_TREND_POINTS), "snapshot preview " + snapshot.summary.id, true);
         }
         // The fixtures really are the kinds they claim to be.
         RideStore.Summary auto = byId.get(f.autoStopped), gaps = byId.get(f.gaps), merged = byId.get(f.merged);
@@ -170,6 +170,19 @@ public final class RideSummaryStoreTest {
         check(byId.get(f.scooter).directionChanges == 1 && byId.get(f.scooter).drawWh != null && previews.get(f.scooter).size() > 300,
                 "scooter fixture has a direction change, energy and a thinned preview");
         check(cold.trendCached(f.scooter) == previews.get(f.scooter), "a preview read from disk stays in memory");
+        // The Battery temperature line (2.0.8): the index keeps no temperatures, so a worker's trendWithTemperatures()
+        // replays each ride that recorded them, once; trend() above never did.
+        int warm = 0;
+        for (RideStore.Summary s : listed) if (s.maximumTemperatureC != null) warm++;
+        long beforeTemperatures = replays();
+        for (String id : f.all()) {
+            List<RideStore.Point> warmPoints = cold.trendWithTemperatures(id);
+            samePoints(warmPoints, fresh.trend(id, RideStore.MAX_TREND_POINTS), "temperature preview " + id);
+        }
+        check(warm > 0 && replays() - beforeTemperatures == warm, "trendWithTemperatures replays only the rides with temperatures: "
+                + (replays() - beforeTemperatures) + " of " + warm);
+        for (String id : f.all()) cold.trendWithTemperatures(id);
+        check(replays() - beforeTemperatures == warm, "once each");
         // Size: what service start reads, and the whole entry with its preview.
         long largest = 0, total = 0;
         for (String id : f.all()) { long size = new File(index, id + ".sum").length(); largest = Math.max(largest, size); total += size; }
@@ -390,11 +403,14 @@ public final class RideSummaryStoreTest {
         }
         check(compared >= 70 && a.toJson().equals(b.toJson()), what + ": all " + compared + " fields and the JSON match");
     }
-    private static void samePoints(List<RideStore.Point> a, List<RideStore.Point> b, String what) throws Exception {
+    private static void samePoints(List<RideStore.Point> a, List<RideStore.Point> b, String what) throws Exception { samePoints(a, b, what, false); }
+    /** fromIndex: a is the saved index's preview, which keeps no temperatures (every other field must match). */
+    private static void samePoints(List<RideStore.Point> a, List<RideStore.Point> b, String what, boolean fromIndex) throws Exception {
         check(a != null && b != null && a.size() == b.size() && !a.isEmpty(), what + ": same number of points");
         for (int i = 0; i < a.size(); i++)
             for (Field field : RideStore.Point.class.getDeclaredFields()) {
                 if (Modifier.isStatic(field.getModifiers())) continue;
+                if (fromIndex && field.getName().equals("temperatureC")) { check(a.get(i).temperatureC == null, what + ": the index keeps no temperature"); continue; }
                 field.setAccessible(true);
                 check(Objects.equals(field.get(a.get(i)), field.get(b.get(i))), what + ": point " + i + " " + field.getName());
             }

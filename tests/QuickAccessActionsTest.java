@@ -48,6 +48,34 @@ public final class QuickAccessActionsTest {
         }
         try { QuickAccessActions.catalog().clear(); throw new AssertionError("catalog mutable"); }
         catch (UnsupportedOperationException expected) { checks++; }
+        labelledValues();
         System.out.println("QuickAccessActionsTest: " + checks + " checks passed");
+    }
+
+    /**
+     * Home's tiles and Clean Home's circles (QuickAccessGrid) show a choice control's value by its label, as the Controls
+     * row does: a mapped choice, the variant's labelled sentinel (the charge limit's unset 0, "Default (80%)") or a shown
+     * setting (kick-start 0–2 km/h beside a 3–5 km/h row). Only a value with no label is unreadable (#933 F02; before 2.0.8
+     * the sentinel showed "—" and said ", unreadable value").
+     */
+    private static void labelledValues() {
+        DeviceDescriptor groupS = ModelRegistryTest.advertised("24431");
+        CapabilityResolver.Decision limit = CapabilityResolver.decide("charge_limit", groupS, StatusFields.NONE, null);
+        check(limit.variant != null && limit.variant.sentinel == 0 && limit.values().length > 0, "group S maps the charge limit with its sentinel: " + limit);
+        check(QuickAccessActions.labelled(limit, 0) && "Default (80%)".equals(limit.oemLabel(0)), "the charge limit's unset 0 is labelled Default (80%)");
+        for (int v : limit.values()) check(QuickAccessActions.labelled(limit, v), "an offered charge limit is labelled: " + v);
+        for (int v : new int[] {1, 79, 87, 101, 255}) check(!QuickAccessActions.labelled(limit, v), "a charge limit with no label stays unreadable: " + v);
+        // A shown setting: kick-start held to 3–5 km/h by region shows 0–2 km/h as the current value.
+        DeviceDescriptor eu = OemControlsTest.model("25462", "EU");
+        CapabilityResolver.Decision start = CapabilityResolver.decide("start_speed", eu, StatusFields.NONE, null);
+        check(start.variant != null && start.variant.shows(1) && !start.allows(1), "the EU GT5 Max shows kick-start below 3 km/h without offering it: " + start);
+        for (int v = 0; v <= 5; v++) check(QuickAccessActions.labelled(start, v), "a shown or offered kick-start is labelled: " + v);
+        check(!QuickAccessActions.labelled(start, 9), "a kick-start outside both stays unreadable");
+        // A variant with no sentinel and no shown values: only its choices (a Top speed reading 0 stays unreadable).
+        CapabilityResolver.Decision speed = CapabilityResolver.decide("maximum_speed", ModelRegistryTest.advertised("24431"), StatusFields.NONE, null);
+        if (speed.variant != null && speed.values().length > 0) {
+            check(speed.variant.sentinel < 0 && !QuickAccessActions.labelled(speed, 0), "Top speed 0 is unreadable");
+            for (int v : speed.values()) check(QuickAccessActions.labelled(speed, v), "an offered Top speed is labelled: " + v);
+        }
     }
 }
