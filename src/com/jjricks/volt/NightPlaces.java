@@ -58,7 +58,7 @@ final class NightPlaces {
      * The first good fix of the newest phone journal (…-phone.csv) that has one, rounded; null when no
      * recent ride was recorded with location. Newest by the journal's own START time, not its file date: a
      * restore doesn't keep phone journals' dates. A journal with no readable START (a torn first write) is
-     * placed by its file date instead.
+     * placed by its first fix's time, and only without one by its file date (which a restore resets).
      */
     static NightSchedule.Place lastRide(File directory) {
         File[] journals = directory == null ? null : directory.listFiles((dir, name) -> name.endsWith("-phone.csv"));
@@ -66,6 +66,7 @@ final class NightPlaces {
         Map<File, long[]> keys = new HashMap<>();
         for (File journal : journals) {
             long start = startWall(journal), modified = journal.lastModified();
+            if (start == Long.MIN_VALUE) start = firstFixWall(journal);
             keys.put(journal, new long[]{start == Long.MIN_VALUE ? modified : start, modified});
         }
         Arrays.sort(journals, (a, b) -> {
@@ -107,6 +108,28 @@ final class NightPlaces {
                 return wall > 0 ? wall : Long.MIN_VALUE;
             } catch (RuntimeException malformed) { return Long.MIN_VALUE; }
         }
+        return Long.MIN_VALUE;
+    }
+
+    /**
+     * The wall time of a phone journal's first GPS row (GPS,wall,…) within READ_BYTES, or Long.MIN_VALUE when none
+     * has a readable one: when START is unreadable, the ride's own time, which a restore keeps.
+     */
+    static long firstFixWall(File journal) {
+        try (BufferedReader in = new BufferedReader(new InputStreamReader(new FileInputStream(journal), StandardCharsets.UTF_8))) {
+            int read = 0;
+            for (String line; (line = in.readLine()) != null && read < READ_BYTES; ) {
+                read += line.length() + 1;
+                if (!line.startsWith("GPS,")) continue;
+                // Only a wall time a comma ends: the last line may be a torn write.
+                int end = line.indexOf(',', 4);
+                if (end < 0) continue;
+                try {
+                    long wall = Long.parseLong(line.substring(4, end));
+                    if (wall > 0) return wall;
+                } catch (NumberFormatException malformed) { }
+            }
+        } catch (IOException | RuntimeException unreadable) { }
         return Long.MIN_VALUE;
     }
 
