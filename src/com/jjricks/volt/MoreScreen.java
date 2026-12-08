@@ -322,6 +322,7 @@ public final class MoreScreen implements AppScreen {
     @Override public void close() {
         closed = true;
         if (accountPauseWatched) { host.activity().getApplication().unregisterActivityLifecycleCallbacks(accountPause); accountPauseWatched = false; }
+        if (accountFocusObserver != null) { if (accountFocusObserver.isAlive()) accountFocusObserver.removeOnWindowFocusChangeListener(accountFocus); accountFocusObserver = null; }
         // Leaving Security (or its page built again) drops a switch change still waiting for its PIN read: never sent.
         if (pinRow != null && service() != null) service().ble.securityLeft();
         if (chargeHistoryDialog != null) chargeHistoryDialog.close();
@@ -1023,29 +1024,27 @@ public final class MoreScreen implements AppScreen {
             model = ui.caption(""); model.setPadding(0, ui.dp(8), 0, 0); card.addView(model);
             lastSeen = ui.caption(""); lastSeen.setPadding(0, ui.dp(5), 0, 0); card.addView(lastSeen);
             // The NAVEE account number (AccountNumber): key material, so hidden until the rider taps Show. Never logged or
-            // reported; no screenshot blocking (owner's rule). It hides again when Volt pauses (accountPause), before Recents
-            // keeps its picture.
+            // reported; no screenshot blocking (owner's rule). It hides again when Volt pauses (accountPause) or its window
+            // loses focus (accountFocus: a gesture swipe to Recents starts before the pause), before Recents keeps its picture.
             // Tags (lower-case ids, looked up inside this card): account_row, account_value, account_show, account_copy.
             account = column(); account.setPadding(0, ui.dp(10), 0, 0);
             account.setTag("account_row");
             account.addView(ui.caption(T.moreScootersAccountNumber()));
-            LinearLayout accountLine = row(); accountLine.setGravity(Gravity.CENTER_VERTICAL);
             accountValue = new TextView(host.activity());
             accountValue.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16 * ui.textScale); accountValue.setTypeface(ui.semibold());
             accountValue.setTextColor(ui.text); accountValue.setIncludeFontPadding(false); accountValue.setSaveEnabled(false);
             accountValue.setTextDirection(View.TEXT_DIRECTION_LTR);
+            // One line, never broken (AccountLine puts the buttons below when the digits don't fit beside them).
+            accountValue.setSingleLine(true);
+            // Content capture (Android 11 and newer) never gets the shown number (#959 review).
+            if (Build.VERSION.SDK_INT >= 30) accountValue.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
             accountValue.setTag("account_value");
-            accountLine.addView(accountValue, new LinearLayout.LayoutParams(0, -2, 1));
             accountShow = ui.chip(T.moreScootersAccountShow(), false, () -> toggleAccount(id));
             accountShow.setTag("account_show");
             accountCopy = ui.chip(T.onboardingHelperCopy(), false, () -> copyAccount(id));
             accountCopy.setTag("account_copy");
-            for (TextView pill : new TextView[]{accountShow, accountCopy}) {
-                pill.setMinHeight(ui.dp(48));
-                LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-2, -2); cp.leftMargin = ui.dp(8);
-                accountLine.addView(pill, cp);
-            }
-            account.addView(accountLine);
+            for (TextView pill : new TextView[]{accountShow, accountCopy}) pill.setMinHeight(ui.dp(48));
+            account.addView(new AccountLine(accountValue, accountShow, accountCopy), new LinearLayout.LayoutParams(-1, -2));
             card.addView(account);
             LinearLayout actions = row(); actions.setPadding(0, ui.dp(12), 0, 0);
             connect = ui.button(T.moreConnect(), () -> connectScooter(id)); connect.setTag("scooter-connect-" + id);
@@ -1053,6 +1052,60 @@ public final class MoreScreen implements AppScreen {
             actions.addView(connect, new LinearLayout.LayoutParams(-1, -2));
             actions.addView(use, new LinearLayout.LayoutParams(-1, -2));
             card.addView(actions);
+        }
+    }
+
+    /**
+     * A card's account line (#959 review): the digits (or dots) on one line, never broken, with Show/Hide and Copy at the
+     * line's end while they fit beside them, else on the line below, at the start (AccountNumber.buttonsBelow). Follows
+     * the layout direction; the digits themselves stay left to right.
+     */
+    private final class AccountLine extends ViewGroup {
+        private final TextView value; private final TextView[] buttons;
+        /** Whether the buttons are on the line below (read by the validation). */
+        boolean below;
+        AccountLine(TextView value, TextView... buttons) {
+            super(host.activity()); this.value = value; this.buttons = buttons;
+            addView(value); for (TextView b : buttons) addView(b);
+            setTag("account_line");
+        }
+        @Override protected void onMeasure(int widthSpec, int heightSpec) {
+            int width = MeasureSpec.getMode(widthSpec) == MeasureSpec.UNSPECIFIED ? Integer.MAX_VALUE : MeasureSpec.getSize(widthSpec), gap = ui.dp(8);
+            int free = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
+            value.measure(free, free);
+            int natural = value.getMeasuredWidth();
+            // Wider than the line on its own (only past the largest text sizes): it keeps the line's width and stays one line.
+            if (natural > width) value.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), free);
+            int[] widths = new int[visible()]; int n = 0, tall = 0, row = 0;
+            for (TextView b : buttons) {
+                if (b.getVisibility() == GONE) continue;
+                b.measure(MeasureSpec.makeMeasureSpec(width == Integer.MAX_VALUE ? 0 : width, width == Integer.MAX_VALUE ? MeasureSpec.UNSPECIFIED : MeasureSpec.AT_MOST), free);
+                widths[n++] = b.getMeasuredWidth(); tall = Math.max(tall, b.getMeasuredHeight()); row += (row > 0 ? gap : 0) + b.getMeasuredWidth();
+            }
+            below = n > 0 && AccountNumber.buttonsBelow(width, natural, widths, gap);
+            int used = below ? Math.max(value.getMeasuredWidth(), row) : value.getMeasuredWidth() + row + n * gap;
+            int height = below ? value.getMeasuredHeight() + ui.dp(4) + tall : Math.max(value.getMeasuredHeight(), tall);
+            setMeasuredDimension(MeasureSpec.getMode(widthSpec) == MeasureSpec.UNSPECIFIED ? used : MeasureSpec.getSize(widthSpec), resolveSize(height, heightSpec));
+        }
+        private int visible() { int n = 0; for (TextView b : buttons) if (b.getVisibility() != GONE) n++; return n; }
+        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            int width = r - l, gap = ui.dp(8), tall = 0;
+            boolean rtl = getLayoutDirection() == LAYOUT_DIRECTION_RTL;
+            for (TextView button : buttons) if (button.getVisibility() != GONE) tall = Math.max(tall, button.getMeasuredHeight());
+            int valueTop = below ? 0 : Math.max(0, (Math.max(tall, value.getMeasuredHeight()) - value.getMeasuredHeight()) / 2);
+            place(value, 0, valueTop, width, rtl);
+            int top = below ? value.getMeasuredHeight() + ui.dp(4) : 0, x = 0;
+            if (!below) { int row = 0; for (TextView button : buttons) if (button.getVisibility() != GONE) row += gap + button.getMeasuredWidth(); x = width - row + gap; }
+            for (TextView button : buttons) {
+                if (button.getVisibility() == GONE) continue;
+                place(button, x, top + (tall - button.getMeasuredHeight()) / 2, width, rtl);
+                x += button.getMeasuredWidth() + gap;
+            }
+        }
+        /** Lays a child out at x from the line's start (its left, or its right in a right-to-left layout). */
+        private void place(View child, int x, int y, int width, boolean rtl) {
+            int w = child.getMeasuredWidth(), left = rtl ? width - x - w : x;
+            child.layout(left, y, left + w, y + child.getMeasuredHeight());
         }
     }
 
@@ -1080,6 +1133,13 @@ public final class MoreScreen implements AppScreen {
         @Override public void onActivityDestroyed(android.app.Activity a) { }
     };
     private boolean accountPauseWatched;
+    /**
+     * Volt's window lost focus with a number shown: back to dots at once. A gesture swipe to Recents takes the window's
+     * focus before Volt pauses, so the dots are back before Recents keeps its picture (#959 review). Registered with
+     * accountPause, removed in close(). No screenshot blocking (owner's rule).
+     */
+    private final android.view.ViewTreeObserver.OnWindowFocusChangeListener accountFocus = focused -> { if (!focused) hideAccounts(); };
+    private android.view.ViewTreeObserver accountFocusObserver;
     private void hideAccounts() {
         for (ScooterCard card : scooterCards.values()) if (card.accountShown) { card.accountShown = false; showAccount(card, null); }
     }
@@ -1103,6 +1163,8 @@ public final class MoreScreen implements AppScreen {
         card.accountShown = !card.accountShown && number != null;
         if (card.accountShown && !accountPauseWatched) {
             host.activity().getApplication().registerActivityLifecycleCallbacks(accountPause); accountPauseWatched = true;
+            accountFocusObserver = host.activity().getWindow().getDecorView().getViewTreeObserver();
+            accountFocusObserver.addOnWindowFocusChangeListener(accountFocus);
         }
         showAccount(card, number);
     }
@@ -3512,6 +3574,13 @@ public final class MoreScreen implements AppScreen {
         // A switch change waiting for Volt's own PIN read (one tap) shows as pending, as a change in flight does.
         String pending = s.ble.pending() != null ? s.ble.pending() : s.ble.heldChange();
         ScooterCommands.PinState pin = s.ble.pinState(); boolean owner = ownerReady(), busy = pending != null;
+        // The switch whose change waits for its read stays tappable: a second tap reaches the controller and cancels it,
+        // with nothing sent (PinReadHold.Tap.CANCEL; #964 review). The other switch waits, as for any change in flight.
+        String held = s.ble.pending() == null ? s.ble.heldChange() : null;
+        // A wait that ended after the tap (its read timed out or failed, or the fresh read showed the change refused or
+        // already in place) says why once, as the tap says its own (#964 review).
+        CharSequence heldEnded = s.ble.takeHeldOutcome();
+        if (heldEnded != null && "Security".equals(shownSection())) host.toast(heldEnded.toString());
         pinRow.sub(pinStatus(pin));
         setPinRow.enabled(owner && !busy);
         pinRefresh.setEnabled(owner && !busy); pinRefresh.setAlpha(owner && !busy ? 1f : .35f);
@@ -3519,14 +3588,14 @@ public final class MoreScreen implements AppScreen {
         pinSpinner.setVisibility(pinPending ? View.VISIBLE : View.GONE);
         pinRefresh.setVisibility(pinPending ? View.GONE : View.VISIBLE);
         refreshSwitch(pinRow, pin == null || pin.status != 0 ? null : pin.enabled,
-                owner && !busy && pin != null && pin.status == 0 && pin.configured);
+                owner && (!busy || "pin".equals(held)) && pin != null && pin.status == 0 && pin.configured);
         Integer proximity = s.ble.featureValue("proximity_key"); boolean paired = s.ble.bonded();
         boolean pinOn = pin != null && pin.status == 0 && pin.configured && Boolean.TRUE.equals(pin.enabled);
         boolean enablePrerequisites = paired && pinOn;
         boolean confirming = s.ble.confirmingProximity();
         // Turning proximity off never waits for the pairing (or the PIN); turning it on needs both.
         refreshSwitch(proximityRow, proximity == null ? null : proximity == 1,
-                ProximityFollowUp.switchEnabled(owner, busy, proximity, paired, pinOn));
+                ProximityFollowUp.switchEnabled(owner, busy && !ProximityFollowUp.KEY.equals(held), proximity, paired, pinOn));
         proximitySpinner.setVisibility("proximity_key".equals(pending) || confirming ? View.VISIBLE : View.GONE);
         // Proximity on without this phone's pairing is said plainly; Volt only offers Pair or Off, it never writes by itself.
         proximityRow.sub(ProximityFollowUp.sectionNote(owner, s.ble.ready(), proximity, paired, confirming, s.ble.pairingEndedWithoutBond()));

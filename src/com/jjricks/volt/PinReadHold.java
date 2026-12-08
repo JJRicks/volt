@@ -1,5 +1,7 @@
 package com.jjricks.volt;
 
+import java.util.ArrayDeque;
+import java.util.Iterator;
 import java.util.function.Consumer;
 
 /**
@@ -62,12 +64,17 @@ final class PinReadHold {
         final long token;
         /** Monotonic: when it was tapped. */
         final long startedMs;
+        /**
+         * The first PIN read whose answer may release it (Reads' sequence): the read on its way when it was tapped, else
+         * the next one sent. An answer to an earlier read never releases it (#964 review, finding 1).
+         */
+        final long readSeq;
         /** set()'s completion, carried to the change's real outcome; null for the switches. */
         final Consumer<Boolean> completion;
 
-        Change(String key, int value, MutationGate.Origin origin, int generation, long token, long startedMs, Consumer<Boolean> completion) {
+        Change(String key, int value, MutationGate.Origin origin, int generation, long token, long startedMs, long readSeq, Consumer<Boolean> completion) {
             this.key = key; this.value = value; this.origin = origin; this.generation = generation; this.token = token; this.startedMs = startedMs;
-            this.completion = completion;
+            this.readSeq = readSeq; this.completion = completion;
         }
     }
 
@@ -89,17 +96,28 @@ final class PinReadHold {
         return needsRead ? Tap.HOLD : Tap.NOW;
     }
 
-    /** Remembers the change (only after tap() said HOLD); the controller reads the PIN state unless a read is on its way. */
-    Change hold(String key, int value, MutationGate.Origin origin, int generation, long now, Consumer<Boolean> completion) {
+    /**
+     * Remembers the change (only after tap() said HOLD); the controller reads the PIN state unless a read is on its way.
+     * readSeq: the read it waits for (Change.readSeq).
+     */
+    Change hold(String key, int value, MutationGate.Origin origin, int generation, long now, long readSeq, Consumer<Boolean> completion) {
         if (held != null) throw new IllegalStateException();
-        held = new Change(key, value, origin, generation, ++sequence, now, completion);
+        held = new Change(key, value, origin, generation, ++sequence, now, readSeq, completion);
         return held;
     }
 
-    /** A fresh PIN read arrived on this link: the change to run now (no longer waiting), else null. Once only. */
-    Change release(int generation) {
-        if (held == null || held.generation != generation) return null;
+    /**
+     * A fresh PIN read arrived on this link, answering read {@code answered} (Reads.reply): the change to run now (no
+     * longer waiting), else null. Once only, and only by an answer to its own read or a later one.
+     */
+    Change release(int generation, long answered) {
+        if (!answeredBy(generation, answered)) return null;
         Change c = held; held = null; return c;
+    }
+
+    /** Whether an answer to read {@code answered} on this link is the waiting change's own read (or a later one). */
+    boolean answeredBy(int generation, long answered) {
+        return held != null && held.generation == generation && answered >= held.readSeq && held.readSeq > 0;
     }
 
     /** The wait ends with nothing sent: the dropped change (to complete with false and say why), else null. */
@@ -110,6 +128,65 @@ final class PinReadHold {
 
     /** The backstop for one change: drops it only while it is still the one waiting. */
     Change expire(long token) { return waiting(token) ? drop() : null; }
+
+    /**
+     * Which PIN read a 0x7a answer belongs to (#964 review, finding 1). The scooter's answers carry no number, so they are
+     * matched to Volt's reads in order: an answer belongs to the oldest read still open. A read that timed out stays open
+     * for LATE_MS, in case its answer comes late; an answer that belongs to it is ignored, so it can never release (or
+     * end) a change that waits for a newer read. If that late answer never comes (the read was lost), the newer read's
+     * answer is the one taken for it: the newer read then times out and its change ends unsent, saying so, never sent on
+     * the wrong answer. A read whose answer may have been taken that way leaves no late window of its own when it times
+     * out, so one lost read costs at most one retry. Pure; one per link (reset on every disconnect).
+     */
+    static final class Reads {
+        /** How long after its timeout a read's late answer is still expected. */
+        static final long LATE_MS = 6_000;
+        /** At most this many reads open; the oldest go first (a backstop; reads go one at a time). */
+        static final int MAX_OPEN = 8;
+        /** An answer that belongs to a read that already timed out: ignored. */
+        static final long LATE = -1;
+        /** An answer with no read open: no read of Volt's asked for it. */
+        static final long UNASKED = 0;
+
+        private static final class Read {
+            final long seq; long timedOutMs = -1; boolean ambiguous;
+            Read(long seq) { this.seq = seq; }
+        }
+        private final ArrayDeque<Read> open = new ArrayDeque<>();
+
+        /** A PIN read went out with this sequence number (increasing). */
+        void sent(long seq) {
+            while (open.size() >= MAX_OPEN) open.removeFirst();
+            open.addLast(new Read(seq));
+        }
+
+        /** Read seq got no answer within its window. One whose answer may already have been taken leaves no late window. */
+        void timedOut(long seq, long now) {
+            for (Iterator<Read> it = open.iterator(); it.hasNext(); ) {
+                Read r = it.next();
+                if (r.seq != seq || r.timedOutMs >= 0) continue;
+                if (r.ambiguous) it.remove(); else r.timedOutMs = now;
+                return;
+            }
+        }
+
+        /** An answer arrived: the read it answers (its sequence), LATE for a read that already timed out, or UNASKED. */
+        long reply(long now) {
+            for (Iterator<Read> it = open.iterator(); it.hasNext(); ) {
+                Read r = it.next();
+                if (r.timedOutMs >= 0 && now - r.timedOutMs > LATE_MS) it.remove();
+            }
+            Read r = open.pollFirst();
+            if (r == null) return UNASKED;
+            if (r.timedOutMs < 0) return r.seq;
+            // A late answer: the reads after it may have lost theirs to it if it was really lost.
+            for (Read newer : open) newer.ambiguous = true;
+            return LATE;
+        }
+
+        /** The link closed: no read is open any more. */
+        void reset() { open.clear(); }
+    }
 
     /** Whether a fresh PIN read shows the PIN already as asked (on: 1, off: 0), so nothing is sent. */
     static boolean pinAlreadyInPlace(ScooterCommands.PinState s, int value) {

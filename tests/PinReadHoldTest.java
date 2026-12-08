@@ -29,6 +29,12 @@ public final class PinReadHoldTest {
         backstop();
         anotherLinkNeverReleases();
         proximityOffNeverWaits();
+        lateAnswerNeverSettlesARetry();
+        lateAnswerWindow();
+        lostReadCostsOneRetry();
+        heldWaitsForItsOwnRead();
+        pinAlreadyInPlaceSaysWhichWay();
+        heldOutcomeAndSecondTapWiring();
         controllerWiring();
         System.out.println("PinReadHoldTest: " + checks + " checks passed");
     }
@@ -38,17 +44,17 @@ public final class PinReadHoldTest {
         for (String key : new String[]{PIN, NEAR}) {
             PinReadHold h = new PinReadHold();
             check(h.tap(key, true, false) == PinReadHold.Tap.HOLD, key + ": a stale read holds the change");
-            PinReadHold.Change c = h.hold(key, 1, USER, 7, 1_000, null);
+            PinReadHold.Change c = h.hold(key, 1, USER, 7, 1_000, 1, null);
             check(key.equals(h.key()) && h.sinceMs() == 1_000, key + ": the Security page sees it as pending");
-            PinReadHold.Change released = h.release(7);
+            PinReadHold.Change released = h.release(7, 1);
             check(released == c && released.value == 1 && released.origin == USER, key + ": the fresh read releases the same change");
-            check(h.key() == null && h.release(7) == null, key + ": released once only: a second read sends nothing more");
+            check(h.key() == null && h.release(7, 1) == null, key + ": released once only: a second read sends nothing more");
             check(h.tap(key, false, true) == PinReadHold.Tap.NOW, key + ": the released change runs its checks on the fresh state");
         }
         // Off is the same for the PIN.
         PinReadHold h = new PinReadHold();
-        h.hold(PIN, 0, USER, 1, 0, null);
-        check(h.release(1).value == 0, "PIN off waits and is released the same way");
+        h.hold(PIN, 0, USER, 1, 0, 1, null);
+        check(h.release(1, 1).value == 0, "PIN off waits and is released the same way");
     }
 
     /** A read already on its way (Read PIN state, or an earlier read) holds the change without asking again. */
@@ -56,7 +62,7 @@ public final class PinReadHoldTest {
         PinReadHold h = new PinReadHold();
         // needsRead is !pinFresh()||pinReadPending: a fresh state with a read on its way still waits for that read.
         check(h.tap(PIN, true, false) == PinReadHold.Tap.HOLD, "A read on its way holds the change");
-        h.hold(PIN, 1, USER, 1, 0, null);
+        h.hold(PIN, 1, USER, 1, 0, 1, null);
         check(h.tap(PIN, true, false) == PinReadHold.Tap.CANCEL, "A held change never asks for a second hold (or a second read)");
     }
 
@@ -70,15 +76,15 @@ public final class PinReadHoldTest {
     private static void readFails() {
         List<Boolean> done = new ArrayList<>();
         PinReadHold h = new PinReadHold();
-        h.hold(NEAR, 1, USER, 3, 0, done::add);
+        h.hold(NEAR, 1, USER, 3, 0, 1, done::add);
         PinReadHold.Change c = h.drop();
-        check(c != null && c.completion != null && h.key() == null && h.release(3) == null, "A failed read drops the change; a later read never sends it");
+        check(c != null && c.completion != null && h.key() == null && h.release(3, 1) == null, "A failed read drops the change; a later read never sends it");
     }
 
     private static void readTimesOut() {
         PinReadHold h = new PinReadHold();
-        h.hold(PIN, 1, USER, 3, 0, null);
-        check(h.drop() != null && h.release(3) == null, "A timed-out read drops the change; a late answer never sends it");
+        h.hold(PIN, 1, USER, 3, 0, 1, null);
+        check(h.drop() != null && h.release(3, 1) == null, "A timed-out read drops the change; a late answer never sends it");
         check(h.drop() == null, "Dropping twice is harmless");
     }
 
@@ -93,36 +99,36 @@ public final class PinReadHoldTest {
 
     private static void disconnectMidWait() {
         PinReadHold h = new PinReadHold();
-        PinReadHold.Change c = h.hold(PIN, 1, USER, 4, 0, null);
-        check(h.drop() == c && h.release(4) == null && h.release(5) == null, "A disconnect drops it: no read on this or the next link sends it");
+        PinReadHold.Change c = h.hold(PIN, 1, USER, 4, 0, 1, null);
+        check(h.drop() == c && h.release(4, 1) == null && h.release(5, 1) == null, "A disconnect drops it: no read on this or the next link sends it");
     }
 
     /** The same switch again: CANCEL, nothing sent, and no new read. */
     private static void secondTap() {
         for (String key : new String[]{PIN, NEAR}) {
             PinReadHold h = new PinReadHold();
-            h.hold(key, 1, USER, 1, 0, null);
+            h.hold(key, 1, USER, 1, 0, 1, null);
             check(h.tap(key, true, false) == PinReadHold.Tap.CANCEL && h.tap(key, false, false) == PinReadHold.Tap.CANCEL,
                     key + ": a second tap cancels, fresh or not");
             h.drop();
-            check(h.release(1) == null, key + ": the cancelled change is never sent");
+            check(h.release(1, 1) == null, key + ": the cancelled change is never sent");
         }
     }
 
     /** The other switch while a change waits: refused as busy; the waiting change stays and still runs once. */
     private static void otherSwitch() {
         PinReadHold h = new PinReadHold();
-        PinReadHold.Change c = h.hold(PIN, 1, USER, 1, 0, null);
+        PinReadHold.Change c = h.hold(PIN, 1, USER, 1, 0, 1, null);
         check(h.tap(NEAR, false, false) == PinReadHold.Tap.WAIT && h.tap(NEAR, true, false) == PinReadHold.Tap.WAIT, "Proximity while the PIN waits: wait");
-        check(h.key().equals(PIN) && h.release(1) == c, "The PIN change still runs on the fresh read");
-        h.hold(NEAR, 1, USER, 1, 0, null);
+        check(h.key().equals(PIN) && h.release(1, 1) == c, "The PIN change still runs on the fresh read");
+        h.hold(NEAR, 1, USER, 1, 0, 1, null);
         check(h.tap(PIN, true, false) == PinReadHold.Tap.WAIT, "The PIN while proximity waits: wait");
     }
 
     private static void pageLeft() {
         PinReadHold h = new PinReadHold();
-        h.hold(NEAR, 1, USER, 1, 0, null);
-        check(h.drop() != null && h.release(1) == null, "Leaving the page drops it; the read that follows sends nothing");
+        h.hold(NEAR, 1, USER, 1, 0, 1, null);
+        check(h.drop() != null && h.release(1, 1) == null, "Leaving the page drops it; the read that follows sends nothing");
     }
 
     /** Released, yet the state is still not fresh: never trusted, never held (or read) again. */
@@ -134,20 +140,20 @@ public final class PinReadHoldTest {
 
     private static void backstop() {
         PinReadHold h = new PinReadHold();
-        PinReadHold.Change first = h.hold(PIN, 1, USER, 1, 0, null);
+        PinReadHold.Change first = h.hold(PIN, 1, USER, 1, 0, 1, null);
         check(h.waiting(first.token) && h.expire(first.token) == first && h.key() == null, "The backstop drops a wait whose read never came");
-        PinReadHold.Change second = h.hold(PIN, 0, USER, 1, 10, null);
+        PinReadHold.Change second = h.hold(PIN, 0, USER, 1, 10, 1, null);
         check(second.token != first.token && h.expire(first.token) == null && h.key().equals(PIN), "An old backstop never drops a newer change");
         check(PinReadHold.EXPIRY_MS > 4_500, "The backstop waits past the read's own answer window");
         boolean threw = false;
-        try { h.hold(NEAR, 1, USER, 1, 0, null); } catch (IllegalStateException expected) { threw = true; }
+        try { h.hold(NEAR, 1, USER, 1, 0, 1, null); } catch (IllegalStateException expected) { threw = true; }
         check(threw, "Never two changes waiting");
     }
 
     private static void anotherLinkNeverReleases() {
         PinReadHold h = new PinReadHold();
-        h.hold(PIN, 1, USER, 8, 0, null);
-        check(h.release(9) == null && h.key().equals(PIN), "A read on another link never releases it");
+        h.hold(PIN, 1, USER, 8, 0, 1, null);
+        check(h.release(9, 1) == null && h.key().equals(PIN), "A read on another link never releases it");
     }
 
     /** Proximity off never needs a PIN read (ProximityFollowUp.pinReadFirst), so it never waits. */
@@ -179,15 +185,24 @@ public final class PinReadHoldTest {
         String resume = body(ble, "private void resumeHeld(PinReadHold.Change held){");
         check(resume.contains("enablePin(held.value==1,true)") && resume.contains("set(held.key,held.value,held.origin,false,held.completion,true)"),
                 "The released change re-enters the tap's own path: every check runs again");
-        int read = ble.indexOf("if(f.cmd==0x7a&&profile.role==0){pinReadPending=false;");
+        int read = ble.indexOf("if(f.cmd==0x7a&&profile.role==0&&answered!=PinReadHold.Reads.LATE){pinReadPending=false;");
         String reply = read < 0 ? "" : ble.substring(read, ble.indexOf("// Release this scooter's reply", read));
-        check(reply.contains("if(pinStateMs!=0&&pinState!=null&&pinState.status==0){PinReadHold.Change held=pinHold.release(generation);if(held!=null)resumeHeld(held);}"),
-                "Only a read that parsed with status 0 releases the change, on this link");
-        check(reply.contains("endHeld(PinReadHold.End.READ_FAILED)") && reply.indexOf("endHeld(PinReadHold.End.READ_FAILED)") < reply.indexOf("pinHold.release(generation)"),
+        check(reply.contains("if(pinStateMs!=0&&pinState!=null&&pinState.status==0){PinReadHold.Change held=pinHold.release(generation,answered);if(held!=null)resumeHeld(held);}"),
+                "Only a read that parsed with status 0 releases the change, on this link, answering its own read");
+        check(reply.contains("endHeld(PinReadHold.End.READ_FAILED)") && reply.indexOf("endHeld(PinReadHold.End.READ_FAILED)") < reply.indexOf("pinHold.release(generation,answered)"),
                 "A read that fails to parse drops the change before anything could release it");
-        check(reply.contains("else if(pinHold.key()!=null){if(pinStateMs!=0)pinStateUnavailable();endHeld(PinReadHold.End.READ_FAILED);}"), "A refused read drops it and says so");
+        check(reply.contains("else if(pinHold.answeredBy(generation,answered)){if(pinStateMs!=0)pinStateUnavailable();endHeld(PinReadHold.End.READ_FAILED);}"), "A refused read drops it and says so");
+        // #964 review, finding 1: every answer is matched to its read first; a late one touches nothing (no state, no release).
+        int match = ble.indexOf("long answered=f.cmd==0x7a&&profile.role==0?pinReads.reply(now()):PinReadHold.Reads.UNASKED;");
+        check(match >= 0 && read > match && ble.indexOf("\n", match) < read && ble.indexOf("\n", ble.indexOf("\n", match) + 1) > read,
+                "A late answer is told apart first, and then touches nothing: no state, no pending flag, no release");
+        check(ble.contains("long request=++pinReadSequence;pinReads.sent(request);") && ble.contains("if(s!=generation)return;pinReads.timedOut(request,now());"),
+                "Every PIN read sent and timed out is counted, so its late answer is known");
         check(ble.contains("pinReadMissing();endHeld(PinReadHold.End.READ_TIMED_OUT);}},4500);"), "The read's timeout says so and drops it");
-        check(ble.contains("endHeld(PinReadHold.End.DISCONNECTED);clearMutation();endCommandSession();pinState=null;"), "Every closed link drops it");
+        check(ble.contains("endHeld(PinReadHold.End.DISCONNECTED);clearMutation();endCommandSession();pinState=null;") && ble.contains("pinReadPending=false;pinReads.reset();"),
+                "Every closed link drops it, and its reads");
+        check(ble.contains("pinHold.hold(request.feature,request.value,request.origin,generation,now(),reading?pinReadSequence:pinReadSequence+1,completion)"),
+                "A held change waits for the read on its way, else the next one sent");
         check(ble.contains("if(left)applyHold();if(left)endHeld(PinReadHold.End.PAGE_LEFT);"), "Volt leaving the screen drops it");
         check(ble.contains("public void securityLeft(){endHeld(PinReadHold.End.PAGE_LEFT);}") && more.contains("if (pinRow != null && service() != null) service().ble.securityLeft();"),
                 "Security closing drops it");
@@ -202,6 +217,130 @@ public final class PinReadHoldTest {
                 "Holding reads once (none when a read is on its way) and never writes; a refused read ends the wait");
         check(more.contains("String pending = s.ble.pending() != null ? s.ble.pending() : s.ble.heldChange();") && more.contains("busy = pending != null;"),
                 "Security shows the waiting change as pending (spinner, switches held)");
+    }
+
+    /**
+     * #964 review, finding 1: a read times out, the rider taps again (a second read goes out), then the first read's
+     * answer arrives late. It belongs to the first read: it neither releases nor ends the retry; the retry's own answer
+     * releases it. Fails on the code before (answers matched by link only).
+     */
+    private static void lateAnswerNeverSettlesARetry() {
+        PinReadHold h = new PinReadHold();
+        PinReadHold.Reads reads = new PinReadHold.Reads();
+        reads.sent(1);
+        PinReadHold.Change first = h.hold(PIN, 1, USER, 2, 0, 1, null);
+        reads.timedOut(1, 4_500);
+        check(h.drop() == first, "The first read's timeout drops its change");
+        // The retry: no read on its way, so it waits for the next one sent (2).
+        PinReadHold.Change retry = h.hold(PIN, 1, USER, 2, 5_000, 2, null);
+        reads.sent(2);
+        long late = reads.reply(5_200);
+        check(late == PinReadHold.Reads.LATE, "The first answer belongs to the read that timed out: late");
+        check(h.release(2, late) == null && !h.answeredBy(2, late) && h.key().equals(PIN), "A late answer neither releases nor ends the retry");
+        long own = reads.reply(5_300);
+        check(own == 2 && h.answeredBy(2, own) && h.release(2, own) == retry, "The retry's own answer releases it, once");
+        // Off, and proximity, the same.
+        for (String key : new String[]{PIN, NEAR}) {
+            PinReadHold k = new PinReadHold(); PinReadHold.Reads r = new PinReadHold.Reads();
+            r.sent(5); r.timedOut(5, 100); k.hold(key, 0, USER, 1, 200, 6, null); r.sent(6);
+            long a = r.reply(300);
+            check(k.release(1, a) == null && k.key() != null, key + " off: a late answer leaves the retry waiting");
+            check(k.release(1, r.reply(400)) != null, key + " off: its own answer releases it");
+        }
+        // An answer to an older read that hadn't timed out (the read on its way when tapped) is the change's own.
+        PinReadHold i = new PinReadHold(); PinReadHold.Reads ir = new PinReadHold.Reads();
+        ir.sent(3); i.hold(PIN, 1, USER, 1, 0, 3, null);
+        check(i.release(1, ir.reply(50)) != null, "The read on its way when tapped releases it");
+    }
+
+    /** A read's late answer is expected for Reads.LATE_MS after its timeout; after that an answer is the next read's again. */
+    private static void lateAnswerWindow() {
+        PinReadHold.Reads reads = new PinReadHold.Reads();
+        reads.sent(1); reads.timedOut(1, 4_500);
+        reads.sent(2);
+        check(reads.reply(4_500 + PinReadHold.Reads.LATE_MS + 1) == 2, "Past the late window, the answer is the newer read's");
+        check(reads.reply(20_000) == PinReadHold.Reads.UNASKED, "No read open: an answer nobody asked for");
+        PinReadHold h = new PinReadHold(); h.hold(PIN, 1, USER, 1, 0, 1, null);
+        check(h.release(1, PinReadHold.Reads.UNASKED) == null && !h.answeredBy(1, PinReadHold.Reads.UNASKED), "An answer nobody asked for never releases a change");
+        // A timed-out read with no newer read: its late answer is ignored too.
+        PinReadHold.Reads alone = new PinReadHold.Reads();
+        alone.sent(4); alone.timedOut(4, 0);
+        check(alone.reply(1_000) == PinReadHold.Reads.LATE && alone.reply(1_100) == PinReadHold.Reads.UNASKED, "A late answer alone is ignored, once");
+        // Timing out twice or after the answer changes nothing.
+        PinReadHold.Reads twice = new PinReadHold.Reads();
+        twice.sent(7); check(twice.reply(10) == 7, "An answer in time is its read's");
+        twice.timedOut(7, 4_500);
+        twice.sent(8);
+        check(twice.reply(4_600) == 8, "A read answered in time leaves no late window when its timer fires");
+        // Reset (a closed link) forgets every open read.
+        PinReadHold.Reads gone = new PinReadHold.Reads();
+        gone.sent(9); gone.timedOut(9, 0); gone.reset(); gone.sent(10);
+        check(gone.reply(100) == 10, "A closed link forgets its reads' late answers");
+        // At most MAX_OPEN open reads: the oldest go first.
+        PinReadHold.Reads many = new PinReadHold.Reads();
+        for (int i = 1; i <= PinReadHold.Reads.MAX_OPEN + 3; i++) many.sent(i);
+        check(many.reply(0) == 4, "The oldest open reads go first past MAX_OPEN");
+    }
+
+    /**
+     * The first read was really lost (its late answer never comes): the retry's answer is taken for it, so the retry
+     * times out and ends unsent, saying so; that retry leaves no late window, so the next tap works. Never sent on an
+     * answer that might not be its own.
+     */
+    private static void lostReadCostsOneRetry() {
+        PinReadHold h = new PinReadHold();
+        PinReadHold.Reads reads = new PinReadHold.Reads();
+        reads.sent(1); reads.timedOut(1, 4_500);
+        h.hold(PIN, 1, USER, 1, 5_000, 2, null); reads.sent(2);
+        long taken = reads.reply(5_100);
+        check(taken == PinReadHold.Reads.LATE && h.release(1, taken) == null, "The retry's answer, taken for the lost read, sends nothing");
+        reads.timedOut(2, 9_600);
+        check(h.drop() != null, "The retry's read times out: it ends unsent");
+        PinReadHold.Change next = h.hold(PIN, 1, USER, 1, 10_000, 3, null); reads.sent(3);
+        long own = reads.reply(10_100);
+        check(own == 3 && h.release(1, own) == next, "The next tap's read is answered and released: one lost read costs one retry");
+    }
+
+    /** The read a change waits for: never an earlier one, even one answered in time on this link. */
+    private static void heldWaitsForItsOwnRead() {
+        PinReadHold h = new PinReadHold();
+        PinReadHold.Change c = h.hold(PIN, 1, USER, 1, 0, 5, null);
+        check(c.readSeq == 5 && !h.answeredBy(1, 4) && h.release(1, 4) == null, "An answer to an earlier read never releases it");
+        check(!h.answeredBy(2, 5) && h.answeredBy(1, 5) && h.answeredBy(1, 6), "Its own read (or a later one) on its own link releases it");
+        check(h.release(1, 6) == c, "A later read releases it too (it is fresher still)");
+    }
+
+    /** #964 review, finding 2: "already in place" says which way: on or off, never "already set" for off. */
+    private static void pinAlreadyInPlaceSaysWhichWay() {
+        String ble = source("src/com/jjricks/volt/BleController.java"), en = source("res/values/strings_ble.xml");
+        String enable = body(ble, "private void enablePin(boolean enabled,boolean resumed){");
+        check(enable.contains("if(PinReadHold.pinAlreadyInPlace(pinState,value)){pinAlreadyInPlace(enabled);return;}") && !enable.contains("alreadySet("),
+                "The PIN switch's already-in-place notice is its own, not \"already set\"");
+        check(ble.contains("private void pinAlreadyInPlace(boolean enabled){notice(enabled?M.blePinAlreadyOn():M.blePinAlreadyOff());}"), "On says on; off says off");
+        check(en.contains(">Handlebar PIN is already on.</string>") && en.contains(">Handlebar PIN is already off.</string>"), "Both notices are in the catalog");
+    }
+
+    /**
+     * #964 review, findings 4 and 5: a wait that ends after the tap by a timed-out or failed read, the backstop, or a
+     * refusal on the fresh read, is said once on Security; the held switch stays tappable so a second tap cancels it.
+     */
+    private static void heldOutcomeAndSecondTapWiring() {
+        String ble = source("src/com/jjricks/volt/BleController.java"), more = source("src/com/jjricks/volt/MoreScreen.java");
+        String end = body(ble, "private void endHeld(PinReadHold.End why){");
+        check(end.contains("if(why==PinReadHold.End.READ_TIMED_OUT||why==PinReadHold.End.READ_FAILED)heldOutcome=message;"),
+                "A held change's timed-out or failed read is kept for Security to say");
+        check(!end.contains("PAGE_LEFT)heldOutcome") && !end.contains("DISCONNECTED)heldOutcome") && !end.contains("SECOND_TAP)heldOutcome"),
+                "A closed page or link stays quiet; a second tap says its own words at the tap");
+        check(body(ble, "private void heldBackstop(long token){").contains("pinReadMissing();heldOutcome=message;"), "The backstop says so too");
+        check(body(ble, "private void resumeHeld(PinReadHold.Change held){").contains("if(mutation==null&&message!=null&&message!=before)heldOutcome=message;"),
+                "A released change refused (or already in place) on the fresh read says why");
+        check(ble.contains("public CharSequence takeHeldOutcome(){CharSequence t=heldOutcome;heldOutcome=null;return t;}"), "Said once");
+        check(more.contains("CharSequence heldEnded = s.ble.takeHeldOutcome();") && more.contains("if (heldEnded != null && \"Security\".equals(shownSection())) host.toast(heldEnded.toString());"),
+                "Security shows it");
+        check(more.contains("String held = s.ble.pending() == null ? s.ble.heldChange() : null;")
+                && more.contains("owner && (!busy || \"pin\".equals(held)) && pin != null && pin.status == 0 && pin.configured)")
+                && more.contains("ProximityFollowUp.switchEnabled(owner, busy && !ProximityFollowUp.KEY.equals(held), proximity, paired, pinOn)"),
+                "The held switch stays tappable (the other waits), so a second tap cancels");
     }
 
     /** The method body that starts at signature (to its first line that closes at the method's indent). */

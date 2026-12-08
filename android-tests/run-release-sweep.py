@@ -125,7 +125,8 @@ def runner(name, script, covers, *extra):
 PARTS = ('ChargeTimeSizeValidation', 'ChargeTimeSteadyValidation', 'ChargingWordingValidation', 'MaintenanceSpecsValidation',
          'ModelHomeValidation', 'ModelPhotosValidation', 'OwnerModelValidation', 'ReportShortcutsValidation',
          'RidingBatteryGaugeValidation', 'RidingChipRowValidation', 'RidingFromZeroValidation', 'RidingRangeLearningValidation', 'RidingRangeStartValidation',
-         'ScooterOffValidation', 'UnlockGuideValidation', 'WidgetsEditValidation', 'ControlsTouchupsValidation')
+         'ScooterOffValidation', 'UnlockGuideValidation', 'WidgetsEditValidation', 'ControlsTouchupsValidation',
+         'SecurityHoldValidation')
 
 
 def inst(name, cls, *extra, grant=ALL, size=None, hidden_api=False, pseudo=False, report_only=False):
@@ -201,6 +202,11 @@ for case in SIZES:
               # Setup's Make a new owner key route: keys kept or deleted, refusal, done note.
               inst(f'new-owner-key-{w}', T + 'NewOwnerKeyValidation', '-e', 'theme', theme, '-e', 'text_scale', text,
                    '-e', 'label', w, size=size)]
+    if case is PHONE:
+        # The account number line at 344 dp with 1.4x Volt text and a large system font (#959 review): the digits on one
+        # line, never broken, with Hide and Copy moved below them.
+        STEPS += [inst('my-scooters-344-large', T + 'MyScootersValidation', '-e', 'theme', theme, '-e', 'text_scale', '1.4',
+                       '-e', 'font_scale', '1.3', '-e', 'layout', 'phone', '-e', 'account_below', 'true', size=size)]
     # The Record charges automatically switch beside the recording controls, off and on.
     STEPS += [inst(f'charge-auto-record-page-{w}', PKG + '.ChargeAutoRecordValidation', '-e', 'mode', 'page', '-e', 'theme', theme,
                    '-e', 'text_scale', text, size=size, hidden_api=True)]
@@ -360,6 +366,11 @@ STEPS += [
     inst('model-photos-fold', T + 'ModelPhotosValidation', '-e', 'theme', 'light', '-e', 'size_label', 'fold', size='790x820'),
     # Security's Unlock without phone guide and its handlebar drawing (owner, Nov 17 2026): light, dark and large text
     # at 412 dp, at 344 dp and on the unfolded Fold.
+    # Scooter › Security's one-tap PIN switch with a change waiting for Volt's own read (#964 review): the switch stays
+    # tappable and a second tap cancels; a timed-out read is said; a late answer never settles a retry; "already on/off".
+    inst('security-held-412', T + 'SecurityHoldValidation', '-e', 'size_label', '412', size='412x915', hidden_api=True),
+    inst('security-held-412-light', T + 'SecurityHoldValidation', '-e', 'size_label', '412', '-e', 'theme', 'light', size='412x915', hidden_api=True),
+    inst('security-held-fold', T + 'SecurityHoldValidation', '-e', 'size_label', 'fold', size='790x820', hidden_api=True),
     inst('unlock-guide-412', T + 'UnlockGuideValidation', '-e', 'size_label', '412', size='412x915'),
     inst('unlock-guide-344', T + 'UnlockGuideValidation', '-e', 'size_label', '344', size='344x882'),
     inst('unlock-guide-fold', T + 'UnlockGuideValidation', '-e', 'size_label', 'fold', size='790x820'),

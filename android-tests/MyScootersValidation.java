@@ -44,6 +44,8 @@ import com.jjricks.volt.ScooterService;
  * Fresh emulator only. Real menu actions and local stores; Bluetooth stays disabled.
  *   -e theme dark|light   -e text_scale 1|1.4   -e layout wide|phone (optional: the side rail and More's two
  *   columns must be shown, or the bottom bar and one column; the release sweep's 725 dp steps set it)
+ *   -e font_scale 1.3 (optional: the system's font size, set after the checks that refuse and put back in finally)
+ *   -e account_below true|false (optional: the account line's Hide and Copy must sit below the digits, or beside them)
  */
 public final class MyScootersValidation extends ValidationInstrumentation {
     private MainActivity activity;
@@ -53,18 +55,30 @@ public final class MyScootersValidation extends ValidationInstrumentation {
     private boolean admitted;
     private String theme = "dark";
     private float textScale = 1f;
-    private String layout = "";
+    private String layout = "", fontScale = "", accountBelow = "";
+    private String fontScaleBefore;
+    private boolean fontScaleSet;
     private File rideSentinel;
     private final byte[] durable = "Synthetic saved ride must survive forgetting its scooter\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
 
     @Override public void onCreate(Bundle args) {
-        if (args != null) { theme = args.getString("theme", "dark"); textScale = Float.parseFloat(args.getString("text_scale", "1")); layout = args.getString("layout", ""); }
+        if (args != null) { theme = args.getString("theme", "dark"); textScale = Float.parseFloat(args.getString("text_scale", "1")); layout = args.getString("layout", "");
+            fontScale = args.getString("font_scale", ""); accountBelow = args.getString("account_below", ""); }
         start();
     }
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
             admit(); admitted = true;
+            // The system's font size, read only now that the run is admitted, and put back in finally (only if changed here).
+            if (!fontScale.isEmpty()) {
+                require(Float.parseFloat(fontScale) > 0, "-e font_scale must be a positive number");
+                fontScaleBefore = shell("settings get system font_scale").trim();
+                shell("settings put system font_scale " + fontScale); fontScaleSet = true;
+                long until = SystemClock.uptimeMillis() + 10000;
+                while (Math.abs(android.content.res.Resources.getSystem().getConfiguration().fontScale - Float.parseFloat(fontScale)) > .01f && SystemClock.uptimeMillis() < until) SystemClock.sleep(100);
+                require(Math.abs(android.content.res.Resources.getSystem().getConfiguration().fontScale - Float.parseFloat(fontScale)) < .01f, "The font size did not change to " + fontScale);
+            }
             main(() -> {
                 prefs("app_settings").edit().putBoolean("auto_connect", false).putBoolean("background_connection", false)
                         .putString("theme", theme).putFloat("text_scale", textScale).putString("last_page", "more")
@@ -110,6 +124,10 @@ public final class MyScootersValidation extends ValidationInstrumentation {
                     getTargetContext().stopService(new Intent(getTargetContext(), ScooterService.class));
                 });
             } catch (Throwable error) { result.putString("result", "FAIL"); result.putString("cleanup_error", error.toString()); }
+            if (fontScaleSet) try {
+                shell(fontScaleBefore == null || fontScaleBefore.isEmpty() || fontScaleBefore.equals("null") ? "settings delete system font_scale"
+                        : "settings put system font_scale " + fontScaleBefore);
+            } catch (Throwable ignored) { }
             finish("PASS".equals(result.getString("result")) ? 0 : 1, result);
         }
     }
@@ -223,6 +241,20 @@ public final class MyScootersValidation extends ValidationInstrumentation {
             require("Hide My UT5 MAX".contentEquals(show.getContentDescription()) && "Copy My UT5 MAX".contentEquals(copy.getContentDescription()),
                     "Hide and Copy don't name their scooter");
             require(value.getLayout() != null && value.getLayout().getEllipsisCount(0) == 0 && value.getLayout().getLineCount() == 1, "The digits are cut or wrapped");
+            // #959 review: one line, never broken, and whole inside the card; Hide and Copy beside them, or below when they don't fit.
+            require(value.getLayout().getLineWidth(0) <= value.getWidth() + 1, "The digits are wider than their view: " + value.getLayout().getLineWidth(0) + " > " + value.getWidth());
+            int[] vp = new int[2], c0 = new int[2]; value.getLocationOnScreen(vp); card.getLocationOnScreen(c0);
+            require(vp[0] >= c0[0] && vp[0] + value.getWidth() <= c0[0] + card.getWidth(), "The digits run off their card");
+            View line = account(a.id, "line");
+            boolean below = Boolean.TRUE.equals(field(line, "below"));
+            int[] s0 = new int[2]; show.getLocationOnScreen(s0);
+            if (below) require(s0[1] >= vp[1] + value.getHeight(), "Below: Hide sits under the digits");
+            else require(s0[1] < vp[1] + value.getHeight() && (show.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL || s0[0] >= vp[0] + value.getWidth()), "Beside: Hide sits after the digits on their line");
+            if (!accountBelow.isEmpty()) require(below == Boolean.parseBoolean(accountBelow), "Account line buttons below=" + below + ", expected " + accountBelow
+                    + " at " + activity.getResources().getConfiguration().screenWidthDp + " dp, " + textScale + "x text, font " + activity.getResources().getConfiguration().fontScale);
+            checks++;
+            // Content capture (Android 11 and newer) never gets the number.
+            if (Build.VERSION.SDK_INT >= 30) require(value.getImportantForContentCapture() == View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS, "The digits are offered to content capture");
             for (View v : new View[]{show, copy}) {
                 int[] at = new int[2], c = new int[2]; v.getLocationOnScreen(at); card.getLocationOnScreen(c);
                 require(at[0] >= c[0] && at[0] + v.getWidth() <= c[0] + card.getWidth() && v.getHeight() >= dp(48), "A button runs off its card or is small");
@@ -257,6 +289,17 @@ public final class MyScootersValidation extends ValidationInstrumentation {
             ((android.app.Application.ActivityLifecycleCallbacks) watch).onActivityPaused(activity);
             require(!anyText(root(), digits) && !account(a.id, "copy").isShown(), "A pause left the number shown");
         });
+        // The window losing focus (a gesture swipe to Recents takes it before the pause; here a dialog over Volt takes it):
+        // the number goes back to dots at once (#959 review).
+        main(() -> account(a.id, "show").performClick()); waitForIdleSync();
+        main(() -> require(anyText(root(), digits), "Show before the focus loss"));
+        java.util.concurrent.atomic.AtomicReference<android.app.AlertDialog> over = new java.util.concurrent.atomic.AtomicReference<>();
+        main(() -> over.set(new android.app.AlertDialog.Builder(activity).setMessage("Synthetic dialog").show()));
+        await(() -> !activity.getWindow().getDecorView().hasWindowFocus(), "The dialog did not take the window's focus");
+        main(() -> require(!anyText(root(), digits) && !account(a.id, "copy").isShown(), "Losing the window's focus left the number shown"));
+        main(() -> over.get().dismiss());
+        await(() -> activity.getWindow().getDecorView().hasWindowFocus(), "The window's focus did not come back");
+        main(() -> require(!anyText(root(), digits) && "Show".contentEquals(((TextView) account(a.id, "show")).getText()), "The number came back by itself"));
         // A shared scooter: its key is the sharing owner's account, so no row (#959 review, F05).
         main(() -> {
             ScooterProfiles.Profile pa = find(a.id); pa.role = 1; activity.service().profiles.update(pa); more().refresh();
@@ -753,6 +796,14 @@ public final class MyScootersValidation extends ValidationInstrumentation {
     private View description(View root,String text){if(text.contentEquals(root.getContentDescription()==null?"":root.getContentDescription()))return root;if(root instanceof ViewGroup)for(int i=0;i<((ViewGroup)root).getChildCount();i++){View found=description(((ViewGroup)root).getChildAt(i),text);if(found!=null)return found;}return null;}
     private <T extends View>T first(View root,Class<T> type){if(type.isInstance(root))return type.cast(root);if(root instanceof ViewGroup)for(int i=0;i<((ViewGroup)root).getChildCount();i++){T found=first(((ViewGroup)root).getChildAt(i),type);if(found!=null)return found;}return null;}
     private void screenshot(String name)throws Exception{AtomicReference<Bitmap> image=new AtomicReference<>();main(()->{Bitmap bmp=Bitmap.createBitmap(root().getWidth(),root().getHeight(),Bitmap.Config.ARGB_8888);root().draw(new Canvas(bmp));image.set(bmp);});File dir=new File(getTargetContext().getExternalFilesDir(null),"my-scooters-validation");require(dir.mkdirs()||dir.isDirectory(),"Screenshot directory");try(FileOutputStream out=new FileOutputStream(new File(dir,name))){image.get().compress(Bitmap.CompressFormat.PNG,100,out);}image.get().recycle();TextCensus.write(this,new File(dir,name));}
+    private String shell(String command) throws Exception {
+        StringBuilder out = new StringBuilder();
+        try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(
+                new android.os.ParcelFileDescriptor.AutoCloseInputStream(getUiAutomation().executeShellCommand(command))))) {
+            for (String line; (line = reader.readLine()) != null; ) out.append(line).append('\n');
+        }
+        return out.toString();
+    }
     private int dp(int value){return Math.round(value*getTargetContext().getResources().getDisplayMetrics().density);}
     private SharedPreferences prefs(String name){return getTargetContext().getSharedPreferences(name,Context.MODE_PRIVATE);}
     private void require(boolean good,String message){checks++;if(!good)throw new AssertionError(message);}
