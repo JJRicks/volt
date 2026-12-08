@@ -313,7 +313,7 @@ final class AppDataArchive {
             try{copy(in,out,new byte[BLOCK],limit);out.getFD().sync();out.close();}
             catch(IOException|RuntimeException failure){
                 try{out.close();}catch(IOException closing){failure.addSuppressed(closing);}
-                if(!to.delete()&&to.exists())failure.addSuppressed(new IOException("Partial copy not removed"));
+                to.delete();
                 throw failure;
             }
         }
