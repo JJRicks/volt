@@ -232,8 +232,9 @@ and refuses every such frame.
     automatically on.
   - Android's sheet also links to the release page, which the iPhone app doesn't have yet, so a cut list doesn't say
     "The release page has them all".
-  - The notes show once after an update to a version with notes, never on a first install. No version has notes yet,
-    so they don't show.
+  - The notes show once after an update to a version with notes, never on a first install. The file holds the first
+    release's notes, under Android's current version (the iPhone's `MARKETING_VERSION` is Android's `versionName`), so
+    they show only to a tester who updates to it from an earlier numbered build.
 
 ## The app (`App/`)
 
