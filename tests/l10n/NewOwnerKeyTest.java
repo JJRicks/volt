@@ -759,7 +759,7 @@ public final class NewOwnerKeyTest {
         }
         check(removals == guarded + undo && undo == 2 && guarded >= 3, "setup removals: " + guarded + " through mayRemoveCreated, " + undo + " failed-save undos");
         String may2 = body(screen, "private boolean mayRemoveCreated(ScooterProfiles.Profile created) {", "\n    }\n");
-        check(may2.indexOf("if (!created.mac.isEmpty()) return false;") >= 0 && may2.indexOf("if (!removableMade(created)) return false;") > 0, "mayRemoveCreated: accepted or offered made keys stay");
+        check(may2.indexOf("if (!created.mac.isEmpty()) return false;") >= 0 && may2.indexOf("if (!removableMade(created) || NewOwnerKey.offered(setupKeyRecord(host.activity(), created.id))) return false;") > 0, "mayRemoveCreated: accepted or offered made keys stay");
         check(body(screen, "private boolean removableMade(ScooterProfiles.Profile made) {", "\n    }\n").contains("record == null || NewOwnerKey.offered(record)"),
                 "a made key without a readable record counts as offered");
         String registry = read("src/com/jjricks/volt/BackupRegistry.java");
