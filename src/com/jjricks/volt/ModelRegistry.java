@@ -413,9 +413,13 @@ public final class ModelRegistry {
      */
     static final String[] RIDE_READ_SPEED={"2585"};
     static final int[] RIDE_READ_SPEED_2585={14,0};
-    /** The 0x71 speed layout for this scooter ({length, offset}), or null: unidentified, an identity conflict, or not known. */
+    /** The 0x71 speed layout for this scooter ({length, offset}), or null: the simulator, unidentified, an identity conflict, or not known. */
     static int[] rideReadSpeed(DeviceDescriptor d){
-        if(d==null||d.simulated||d.pidSource()==DeviceDescriptor.PidSource.NONE||resolve(d).conflict||!any(d,RIDE_READ_SPEED))return null;
+        return d==null||d.simulated?null:rideReadSpeedKnown(d);
+    }
+    /** As rideReadSpeed, the simulator included: the Lab shows the switch for a simulated model too (it never reads there). */
+    static int[] rideReadSpeedKnown(DeviceDescriptor d){
+        if(d==null||d.pidSource()==DeviceDescriptor.PidSource.NONE||resolve(d).conflict||!any(d,RIDE_READ_SPEED))return null;
         return RIDE_READ_SPEED_2585.clone();
     }
     /** Eco/Turbo: OEM 2.1.9 offers it for these prefixes plus groups D and O (not group Q). */
