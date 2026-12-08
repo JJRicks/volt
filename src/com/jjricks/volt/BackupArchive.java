@@ -734,13 +734,17 @@ final class BackupArchive {
         // A made key's record (NewOwnerKey), and a typed key's (SetupKeyOffers), goes where its key does: under the backup profile's own ID when that profile is
         // added or already here, or onto the chosen profile only when that holds the same key (a record describes a key,
         // and a merge never copies a key onto another profile). This phone's record is never loosened (NewOwnerKey.merged).
+        // Each merges against the running result, not this phone's record alone, so two backup profiles mapped onto one
+        // profile here can't undo each other's tie (#989 round 1, F02). A profile can then hold both kinds of record;
+        // the connection gate reads both before writing either (OnboardingScreen.keyOffered, F03).
         for (BackupProfiles.Profile p : prepared.profiles) {
             String target = mapping.get(p.id);
             if (target == null || target.equals(SKIP)) continue;
             BackupProfiles.Profile mine = BackupProfiles.find(local, target);
             if (mine == null ? !target.equals(p.id) : !sameKey(mine, p)) continue;
-            madeKeyRecord(result, target, live.get("app_settings").get(NewOwnerKey.key(target)), prepared.preferences.get("app_settings").get(NewOwnerKey.key(p.id)));
-            setupKeyRecord(result, target, live.get("app_settings").get(SetupKeyOffers.key(target)), prepared.preferences.get("app_settings").get(SetupKeyOffers.key(p.id)));
+            Map<String, Object> running = result.get("app_settings");
+            madeKeyRecord(result, target, running.get(NewOwnerKey.key(target)), prepared.preferences.get("app_settings").get(NewOwnerKey.key(p.id)));
+            setupKeyRecord(result, target, running.get(SetupKeyOffers.key(target)), prepared.preferences.get("app_settings").get(SetupKeyOffers.key(p.id)));
         }
         // The odometer record (OdometerCarry) goes only to the profile with the backup's own ID (added or already here),
         // never onto another scooter's profile; the record whose last reading is newer stays (this phone's on a tie).

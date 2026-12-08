@@ -269,7 +269,7 @@ final class BackupRegistry {
         // Short rides held a day for Undo (RideHold): this installation's only, never exported or restored.
         {"no_backup/rides-held", null, DEVICE},
         // Where 2.0.8's development builds kept setup keys' records (SetupKeyOffers.LEGACY_FILE): folded into app_settings
-        // and deleted on first use, never exported or restored.
+        // on first use and deleted once every record is stored (SetupKeyOffers.fold), never exported or restored.
         {"no_backup/setup-key-offers", null, DEVICE}, {"no_backup/setup-key-offers.tmp", null, DEVICE},
         // The map tiles Volt has shown (MapStore, MapTiles.store): this phone's rolling store, never in a backup. Its limit
         // (MapStore.LIMIT_KEY) travels with App preferences.
