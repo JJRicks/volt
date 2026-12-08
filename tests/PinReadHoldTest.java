@@ -35,6 +35,7 @@ public final class PinReadHoldTest {
         heldWaitsForItsOwnRead();
         pinAlreadyInPlaceSaysWhichWay();
         heldOutcomeAndSecondTapWiring();
+        readOnOpen();
         controllerWiring();
         System.out.println("PinReadHoldTest: " + checks + " checks passed");
     }
@@ -204,7 +205,7 @@ public final class PinReadHoldTest {
         check(ble.contains("pinHold.hold(request.feature,request.value,request.origin,generation,now(),reading?pinReadSequence:pinReadSequence+1,completion)"),
                 "A held change waits for the read on its way, else the next one sent");
         check(ble.contains("if(left)applyHold();if(left)endHeld(PinReadHold.End.PAGE_LEFT);"), "Volt leaving the screen drops it");
-        check(ble.contains("public void securityLeft(){endHeld(PinReadHold.End.PAGE_LEFT);}") && more.contains("if (pinRow != null && service() != null) service().ble.securityLeft();"),
+        check(ble.contains("public void securityLeft(){endHeld(PinReadHold.End.PAGE_LEFT);heldOutcome=null;openReadLink=-1;}") && more.contains("if (pinRow != null && service() != null) service().ble.securityLeft();"),
                 "Security closing drops it");
         String whileHeld = body(ble, "private boolean whileHeld(MutationGate.Request request){");
         check(whileHeld.contains("if(tap==PinReadHold.Tap.CANCEL){endHeld(PinReadHold.End.SECOND_TAP);return true;}")
@@ -343,6 +344,27 @@ public final class PinReadHoldTest {
                 && more.contains("owner && (!busy || PinReadHold.PIN.equals(held)) && pin != null && pin.status == 0 && pin.configured)")
                 && more.contains("ProximityFollowUp.switchEnabled(owner, busy && !ProximityFollowUp.KEY.equals(held), proximity, paired, pinOn)"),
                 "The held switch stays tappable (the other waits), so a second tap cancels");
+    }
+
+    /**
+     * Security on screen reads the PIN state itself (owner's Ultra X, Dec 8): only for the owner on a ready, real link,
+     * not riding, once per visit and link, never while simulating, fresh, reading or busy. Read-only: it never writes.
+     */
+    private static void readOnOpen() {
+        check(PinReadHold.readOnOpen(false, true, true, true, false, false, false, false, false), "Owner, ready, parked, stale: Security reads");
+        boolean[] base = {false, true, true, true, false, false, false, false, false};
+        String[] why = {"simulating", "not ready", "not the owner", "PIN read not offered", "riding", "already fresh", "a read on its way", "a change in flight or waiting", "already read this visit"};
+        for (int i = 0; i < base.length; i++) {
+            boolean[] a = base.clone(); a[i] = !a[i];
+            check(!PinReadHold.readOnOpen(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8]), "No read when " + why[i]);
+        }
+        String ble = source("src/com/jjricks/volt/BleController.java"), more = source("src/com/jjricks/volt/MoreScreen.java");
+        String shown = body(ble, "public boolean securityShown(){");
+        check(shown.contains("openReadLink=generation;send(ScooterCommands.readPin(true));return true;") && !shown.contains("begin(") && !shown.contains("notice(")
+                && !shown.contains("enablePin(") && !shown.contains("set("), "Security's own read sends only the PIN read, quietly");
+        check(shown.indexOf("PinReadHold.readOnOpen(!real,ready(),owner,") < shown.indexOf("send("), "The rule comes before the read");
+        check(more.contains("if (pinRow.view.isShown()) s.ble.securityShown(); else s.ble.securityHidden();"), "Security asks for it while on screen; leaving resets the visit");
+        check(ble.contains("public void securityHidden(){openReadLink=-1;}"), "A new visit reads again");
     }
 
     /** The method body that starts at signature (to its first line that closes at the method's indent). */

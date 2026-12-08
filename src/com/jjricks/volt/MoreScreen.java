@@ -3581,6 +3581,9 @@ public final class MoreScreen implements AppScreen {
         // already in place) says why once, as the tap says its own (#964 review).
         CharSequence heldEnded = s.ble.takeHeldOutcome();
         if (heldEnded != null && pinRow.view.isShown()) host.toast(heldEnded.toString());
+        // Security on screen reads the PIN state itself, once per visit and link, so its switch is usable at once
+        // (PinReadHold.readOnOpen; owner's Ultra X, Dec 8). Read-only; nothing while simulating.
+        if (pinRow.view.isShown()) s.ble.securityShown(); else s.ble.securityHidden();
         pinRow.sub(pinStatus(pin));
         setPinRow.enabled(owner && !busy);
         pinRefresh.setEnabled(owner && !busy); pinRefresh.setAlpha(owner && !busy ? 1f : .35f);

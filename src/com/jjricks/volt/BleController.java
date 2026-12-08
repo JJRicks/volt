@@ -221,7 +221,23 @@ public final class BleController {
     /** The PIN or proximity switch change waiting for its PIN read (PinReadHold): "pin", "proximity_key" or null. The Security page shows it as pending. */
     public String heldChange(){return pinHold.key();}
     /** The Security page closed (left, or built again): a change waiting for its PIN read is dropped, never sent. */
-    public void securityLeft(){endHeld(PinReadHold.End.PAGE_LEFT);heldOutcome=null;}
+    public void securityLeft(){endHeld(PinReadHold.End.PAGE_LEFT);heldOutcome=null;openReadLink=-1;}
+    /** The link Security's own PIN read went out on during this visit, or -1 (PinReadHold.readOnOpen). */
+    private int openReadLink=-1;
+    /**
+     * Security is on screen: Volt's own PIN read, once per visit and link, so the switches are usable at once
+     * (PinReadHold.readOnOpen). Read-only (0x7a) and quiet: no notice when it doesn't apply. True when a read was asked.
+     */
+    public boolean securityShown(){
+        boolean real=!simulating(),owner=real&&profile!=null&&profile.role==0;
+        CapabilityResolver.Decision read=owner?check(new MutationGate.Request(MutationGate.Kind.PIN_READ,PinReadHold.PIN,0,MutationGate.Origin.USER)):null;
+        CapabilityResolver.Decision change=owner?check(new MutationGate.Request(MutationGate.Kind.PIN_ENABLE,PinReadHold.PIN,1,MutationGate.Origin.USER)):null;
+        if(!PinReadHold.readOnOpen(!real,ready(),owner,read!=null&&read.available(),change!=null&&change.blockedByRide(),pinFresh(),pinReadPending,
+                mutation!=null||pinHold.key()!=null,openReadLink==generation))return false;
+        openReadLink=generation;send(ScooterCommands.readPin(true));return true;
+    }
+    /** Security left the screen: its next visit reads again. */
+    public void securityHidden(){openReadLink=-1;}
     /**
      * Once: what ended the last held change's wait, when that happened after the tap (its read timed out or failed, or the
      * change it released was refused or already in place); null otherwise. Security shows it, as the tap shows its own (#964 review).

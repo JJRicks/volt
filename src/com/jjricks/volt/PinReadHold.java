@@ -186,6 +186,19 @@ final class PinReadHold {
         }
     }
 
+    /**
+     * Whether Security, on screen, starts Volt's own PIN read by itself (owner's Ultra X, Dec 8: the page opened with the
+     * PIN "Not read" and its switch disabled until Read PIN state was tapped). A read changes nothing on the scooter
+     * (0x7a); it only makes the switches usable at once, and every change still waits for a fresh read of its own. It
+     * reads once per visit and link, and never: while simulating (a simulated session sends nothing), before the link is
+     * ready, for a scooter this phone isn't the owner of, when the PIN read isn't offered for the model, while riding,
+     * when the state is already fresh, while a read is on its way, or while a change is in flight or waiting.
+     */
+    static boolean readOnOpen(boolean simulating, boolean ready, boolean owner, boolean offered, boolean riding, boolean fresh,
+                              boolean reading, boolean busy, boolean readThisVisit) {
+        return !simulating && ready && owner && offered && !riding && !fresh && !reading && !busy && !readThisVisit;
+    }
+
     /** Whether a fresh PIN read shows the PIN already as asked (on: 1, off: 0), so nothing is sent. */
     static boolean pinAlreadyInPlace(ScooterCommands.PinState s, int value) {
         return s != null && s.status == 0 && s.enabled != null && s.enabled == (value == 1);

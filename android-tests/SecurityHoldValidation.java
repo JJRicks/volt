@@ -45,6 +45,8 @@ import com.jjricks.volt.*;
  *   <li>finding 2: turning off a PIN the fresh read shows already off says "already off", never "already set" (turning
  *       on one already on keeps "already set");</li>
  * </ul>
+ * Before those: Security opened while connected as the owner reads the PIN state by itself, once (read-only), so the
+ * switch is usable at once (owner's Ultra X, Dec 8).
  * The synthetic link answers nothing by itself: each PIN answer is sent by this step. It records every frame Volt
  * writes; no PIN change frame may ever be written. Synthetic profile and PIN state only; nothing reaches a scooter.
  *   -e size_label 412   -e theme dark|light
@@ -114,13 +116,16 @@ public final class SecurityHoldValidation extends ValidationPart {
         int enableCmd = enableFrame[3] & 255;
         require(enableCmd != 0x7a && enableCmd != 0x70, "The PIN switch's frame is a read");
 
-        // A first PIN read (Read PIN state), answered: the PIN is off.
-        main(() -> service.ble.readPin());
-        await(() -> link.count(0x7a) == 1, "Read PIN state sent no read", 5000);
+        // Security opened while connected as the owner reads the PIN state by itself (owner's Ultra X, Dec 8), once: the
+        // switch is usable without Read PIN state. Nothing but the read goes out.
+        await(() -> link.count(0x7a) == 1, "Security opened without reading the PIN state", 5000);
         link.pin(0);
         await(() -> service.ble.pinState() != null && Boolean.FALSE.equals(service.ble.pinState().enabled), "The PIN answer was not read", 5000);
-        refresh();
-        main(() -> require(pinSwitch.isEnabled() && !pinSwitch.isChecked(), label + ": the PIN switch is not offered off"));
+        refresh(); refresh();
+        main(() -> require(pinSwitch.isEnabled() && !pinSwitch.isChecked(), label + ": the PIN switch is not offered off after Security's own read"));
+        require(link.count(0x7a) == 1 && link.count(enableCmd) == 0, label + ": Security read more than once, or wrote: " + link.writes());
+        shot(label + "-security-read-on-open");
+        checks.add(label + ": Security opened as the owner reads the PIN state once by itself; the switch is usable at once");
 
         // Stale, one tap: the change waits for Volt's own read; the switch stays tappable (finding 5).
         stale();
