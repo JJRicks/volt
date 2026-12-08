@@ -232,8 +232,11 @@ public final class BackupUiValidation extends ValidationInstrumentation {
         require(text(root(main),"A computer with ADB and Python 3")!=null,"Upgrading changed an unfinished legacy default ADB route");
         require(text(root(main),"The Volt source, extracted")!=null,"The ADB checklist does not say where the capture helper comes from");
         require("capture".equals(getTargetContext().getSharedPreferences("onboarding",0).getString("path","")),"Legacy resumed route was not preserved durably");
-        onMain(()->((OnboardingScreen)field(main,"onboarding")).back());
-        onMain(()->((OnboardingScreen)field(main,"onboarding")).back());
+        // Back to Welcome: through the ways page and setup's questions (2.0.8).
+        for(int i=0;i<6&&getTargetContext().getSharedPreferences("onboarding",0).getInt("step",0)!=0;i++){
+            onMain(()->((OnboardingScreen)field(main,"onboarding")).back());SystemClock.sleep(450);waitForIdleSync();
+        }
+        require(getTargetContext().getSharedPreferences("onboarding",0).getInt("step",-1)==0,"Back did not return to Welcome");
         checks.add("Fresh onboarding recommends Chrome/USB; the new default, a chosen alternative and an unfinished legacy default ADB route all survive resuming setup");
     }
     /** The success screen must route to the same encrypted, all-category backup, not plaintext pairing export. */

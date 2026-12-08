@@ -657,10 +657,15 @@ public final class MyScootersValidation extends ValidationInstrumentation {
             }
             if (setup != null && !setup.isDestroyed()) { Activity open = setup; main(open::finish); }
         }
-        main(() -> {
-            require(field(activity, "onboarding") != null, "Leaving Shizuku setup also left the setup choices");
-            ((OnboardingScreen) field(activity, "onboarding")).back();
-        });
+        main(() -> require(field(activity, "onboarding") != null, "Leaving Shizuku setup also left the setup choices"));
+        // 2.0.8: Back walks the ways page and setup's questions, then leaves the adding flow from the first question.
+        for (int i = 0; i < 5; i++) {
+            AtomicReference<Boolean> open = new AtomicReference<>();
+            main(() -> open.set(field(activity, "onboarding") != null));
+            if (!open.get()) break;
+            main(() -> ((OnboardingScreen) field(activity, "onboarding")).back());
+            SystemClock.sleep(450); waitForIdleSync();
+        }
         await(() -> field(activity, "onboarding") == null, "Back did not leave adding flow after Shizuku setup");
         main(() -> require(activity.service().profiles.all().size() == 1 && activity.service().profiles.active().id.equals(a.id),
                 "Shizuku setup altered existing scooters"));
