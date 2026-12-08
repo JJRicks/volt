@@ -1966,8 +1966,9 @@ final class RidingScreen implements AppScreen {
             super.onInitializeAccessibilityNodeInfo(info);
             String now = spokenNow(content);
             if (now != null) info.setContentDescription(now);
-            if (cue != null) info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(
-                    android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, T.ridingRangeLearningOpen()));
+            if (cue == null) return;
+            String explain = T.ridingRangeLearningOpen();
+            info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, explain));
         }
     }
 
@@ -1985,6 +1986,7 @@ final class RidingScreen implements AppScreen {
         private boolean placed;
         private final Paint circle = new Paint(Paint.ANTI_ALIAS_FLAG), mark = new Paint(Paint.ANTI_ALIAS_FLAG), ring = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Rect at = new Rect(), letters = new Rect();
+        private final Path question = new Path();
         LearningCue(Cell cell) {
             this.cell = cell;
             radius = cell.label.getTextSize() * .5f;
@@ -1996,9 +1998,13 @@ final class RidingScreen implements AppScreen {
             ring.setStyle(Paint.Style.STROKE);
             ring.setStrokeWidth(stroke);
             mark.setColor(ui.blue);
-            mark.setTypeface(ui.semibold());
-            mark.setTextAlign(Paint.Align.CENTER);
-            mark.setTextSize(radius * 1.35f);
+            mark.setStyle(Paint.Style.STROKE);
+            mark.setStrokeCap(Paint.Cap.ROUND);
+            mark.setStrokeJoin(Paint.Join.ROUND);
+            // The question mark, drawn in a 24-unit square (no text, so no font or language decides its shape): a hook,
+            // its stem, and the dot below.
+            question.addArc(new RectF(8.2f, 4.6f, 15.8f, 12.2f), 180, 225);
+            question.quadTo(12, 12.4f, 12, 14.6f);
             frame.getOverlay().add(this);
             frame.getViewTreeObserver().addOnGlobalLayoutListener(this);
         }
@@ -2020,9 +2026,12 @@ final class RidingScreen implements AppScreen {
             boolean rtl = label.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
             float gap = ui.dp(4);
             float left = label.getTotalPaddingLeft() + layout.getLineLeft(0), right = label.getTotalPaddingLeft() + layout.getLineRight(0);
-            label.getPaint().getTextBounds("H", 0, 1, letters);
+            // The top of the name's first letter (an icon alone: most of the way up its line).
+            CharSequence name = label.getText();
+            float top = label.getPaint().ascent() * .72f;
+            if (name.length() > 0) { label.getPaint().getTextBounds(name.toString(), 0, 1, letters); top = letters.top; }
             cx = at.left + (rtl ? left - gap - radius : right + gap + radius);
-            cy = at.top + label.getTotalPaddingTop() + layout.getLineBaseline(0) + letters.top + radius * .55f;
+            cy = at.top + label.getTotalPaddingTop() + layout.getLineBaseline(0) + top + radius * .55f;
             float room = Math.min(Math.min(cx, frame.getWidth() - cx), Math.min(cy, frame.getHeight() - cy)) - ring.getStrokeWidth();
             reach = Math.max(radius, Math.min(radius * OdometerAttention.RING_REACH, room));
             int r = (int) Math.ceil(reach + ring.getStrokeWidth() + 1);
@@ -2044,8 +2053,16 @@ final class RidingScreen implements AppScreen {
             circle.setAlpha(Math.round(255 * alpha));
             mark.setAlpha(Math.round(255 * alpha));
             canvas.drawCircle(cx, cy, radius, circle);
-            Paint.FontMetrics m = mark.getFontMetrics();
-            canvas.drawText("?", cx, cy - (m.ascent + m.descent) / 2, mark);
+            float unit = radius * 1.75f / 24;
+            canvas.save();
+            canvas.translate(cx - 12 * unit, cy - 12 * unit);
+            canvas.scale(unit, unit);
+            mark.setStrokeWidth(2.6f);
+            mark.setStyle(Paint.Style.STROKE);
+            canvas.drawPath(question, mark);
+            mark.setStyle(Paint.Style.FILL);
+            canvas.drawCircle(12, 18.6f, 1.6f, mark);
+            canvas.restore();
         }
         @Override public void setAlpha(int alpha) { }
         @Override public void setColorFilter(ColorFilter filter) { circle.setColorFilter(filter); mark.setColorFilter(filter); ring.setColorFilter(filter); }
