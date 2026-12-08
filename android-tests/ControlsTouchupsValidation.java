@@ -202,10 +202,13 @@ public final class ControlsTouchupsValidation extends ValidationPart {
      */
     private void narrowChargeLimitTile() throws Exception {
         main(() -> {
-            DashboardConfig config = new DashboardConfig(settings(), profileId);
+            // The live Home's own config (as ModelHomeValidation changes it): a fresh DashboardConfig isn't what it renders.
+            DashboardConfig config = (DashboardConfig) field(field(activity, "screen"), "config");
             DashboardConfig.Widget tiles = null; for (DashboardConfig.Widget w : config.widgets) if (w.type.equals("shortcuts")) tiles = w;
             require(tiles != null, "No Setting tiles");
             tiles.quickActions.clear(); tiles.quickActions.addAll(Arrays.asList("feature:charge_limit", "feature:headlight", "feature:auto_sensor", "feature:turn_sound"));
+            // One grid row tall, so the four stay on one row (QuickAccessGrid.measureTiles wraps only into rows the height holds).
+            for (DashboardLayout.Cell cell : tiles.layouts.values()) cell.h = 1;
             config.save(); invoke(field(activity, "screen"), "render", new Class<?>[0]);
         });
         settle();
