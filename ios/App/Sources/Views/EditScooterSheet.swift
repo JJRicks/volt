@@ -109,12 +109,12 @@ struct EditScooterSheet: View {
             dismiss()
             next(then)
         } label: {
-            HStack(spacing: 12) {
-                if let symbol {
-                    Image(systemName: symbol).voltSymbol(17).frame(width: 24, height: 24)
-                        .foregroundStyle(filled ? Color.white : VoltPalette.accentText)
-                }
-                Text(label).fixedSize(horizontal: false, vertical: true)
+            // Ui.decorate: the glyph in a dark rounded square at the start, the words centred (the square balanced on the
+            // other side, as My scooters' Add a scooter).
+            HStack(spacing: VoltMetrics.rowIconGap) {
+                if let symbol { VoltIconSquare(symbol: symbol, tint: filled ? Color.white : VoltPalette.accentText) }
+                Text(label).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity)
+                if symbol != nil { Color.clear.frame(width: 1, height: 1) }
             }
         }
         .buttonStyle(EditScooterButtonStyle(filled: filled))

@@ -83,7 +83,9 @@ public final class AppBackupStorage: BackupRestoreStorage {
 
     /// UserDefaults keys this storage owns (never Android's names): settings an iPhone doesn't register, carried as
     /// they are; a scooter's other profile fields; a namespace write in progress.
-    static let CARRIED = "volt.backup.carried.v1", EXTRAS = "volt.backup.profileExtras.v1", PENDING = "volt.backup.namespaceWrite.v1"
+    static let CARRIED = "volt.backup.carried.v1", PENDING = "volt.backup.namespaceWrite.v1"
+    /// Android's other profile fields per scooter (public for the app's tests, which seed a restored profile's flags).
+    public static let EXTRAS = "volt.backup.profileExtras.v1"
     /// The app's own selected scooter (AppModel.activeKey), Android's profiles/active.
     static let ACTIVE = "active"
     /// The Keychain account of the pre-profile setup's owner identity (Android's scooter/identity).
