@@ -217,11 +217,19 @@ copies separately, and revoke USB/Shizuku authorizations if no longer needed.
 ## Volt for iPhone
 
 Volt for iPhone keeps the same data for the same purposes as the tables above, in its
-own private storage on the iPhone. It has no account, no server, no analytics or
-advertising SDK, no automatic crash uploader and no automatic ride upload. **Volt makes
-no network calls of its own:** Volt itself sends nothing; your data leaves the phone only
-when you send, share or export it, or in the iPhone's own iCloud or computer backup (see
-"iCloud and computer backups" below; owner keys are never in it). Its App Store privacy label is "Data Not Collected", and it does no tracking.
+own private storage on the iPhone. It has no account and no server of its own, and it
+includes no analytics or advertising SDK, crash uploader or ride upload. Its App Store
+privacy label is "Data Not Collected", and it does no tracking.
+
+**What leaves the phone, and when:**
+
+- **Files you send, share or export:** report emails, exports, backups you save and
+  Auto-save rides, each going where you choose (below).
+- **The ride map, if you turn it on:** Apple's map servers receive your network address
+  and the map area and zoom being shown (below).
+- **The iPhone's own backups:** an iCloud or computer backup of the iPhone includes
+  Volt's data (below). Owner keys are Keychain items tied to this iPhone: an encrypted
+  backup holds them, but they restore to the same iPhone and not to another one.
 
 **Permissions.** iOS asks for each one the first time Volt needs it. You can change
 them in the iPhone's Settings › Volt. Volt's About & permissions shows the state of
@@ -229,11 +237,11 @@ Bluetooth, Location and Notifications.
 
 | Permission | Why Volt uses it |
 | --- | --- |
-| Bluetooth | Find and connect to your scooter over Bluetooth LE. Out of sight, Volt keeps the connection only while it records a ride or a charge, waits for a charge alert you set, shows Live charging, or measures or tests a charge schedule (Charge done by's Measure first, or a Scheduled charging test, for up to 12 minutes), or when you turn on **Stay connected in background** (off by default). Otherwise it disconnects ten seconds after you leave the app. |
-| Location (While Using the App only) | Record a ride's route with the phone's GPS, only while a ride records with phone GPS on. While Volt is out of sight, iOS shows its location indicator. GPS stops when the ride stops. Volt never asks for Always access, and it doesn't use Bluetooth to find where you are. |
-| Motion & Fitness | Read the barometer for a ride's elevation, only while a ride records. |
-| Camera | Read an owner key from a QR code, only while that scanner is open. No photo is taken or kept. |
-| Notifications | Ride, charging and maintenance alerts. They are made on the phone; no push service is used. |
+| Bluetooth | Find and connect to your scooter over Bluetooth LE. While Volt is out of sight, it keeps the connection when something needs it, for example: recording a ride or a charge; a charge alert you set; Live charging; a charge schedule's Measure first or test (up to 12 minutes); the minute after a charge ends a ride, for that charge's recording; or **Stay connected in background** (off by default). With none of those, it disconnects ten seconds after you leave the app. |
+| Location (While Using the App) | Record a ride's route with the phone's GPS, while a ride records with phone GPS on. While Volt is out of sight, iOS shows its location indicator. GPS stops when the ride stops. Volt asks for While Using the App, not Always, and doesn't use Bluetooth to find where you are. |
+| Motion & Fitness | Read the barometer for a ride's elevation, while a ride records. |
+| Camera | Read an owner key from a QR code while that scanner is open. Volt doesn't take or keep a photo. |
+| Notifications | Ride, charging and maintenance alerts. The phone makes them; Volt uses no push service. |
 
 Volt also asks iOS for one background refresh a day, while maintenance reminders need
 it. The refresh reads the reminders on the phone and may post one notification.
@@ -244,8 +252,8 @@ starts off, and the first time you turn it on, Volt says that Apple will see you
 address and the map area. Once you agree, Apple's servers receive what any map app's
 requests carry: your network address and the area and zoom being shown. Apple handles
 that under [its own privacy policy](https://www.apple.com/legal/privacy/). The route is
-drawn on the phone; Volt never uploads it. The map choices are kept and backed up as on
-Android.
+drawn on the phone; Volt doesn't upload the route file. The map choices are kept and
+backed up as on Android.
 
 **Reports go through Mail.** Report an issue, the compatibility and connection reports,
 and charge recordings you choose to email open a draft in Apple's Mail, addressed to
@@ -253,28 +261,28 @@ and charge recordings you choose to email open a draft in Apple's Mail, addresse
 an issue and the compatibility report's **Email to Volt** offer the same **Include
 diagnostics** choice; the connection report and the charge recordings email don't attach
 a diagnostics file. In place of Android's version and phone model, they carry the iOS
-version and iPhone model. Without a Mail account, Volt offers iOS's share
-sheet with the address at the top of the text. Either way you can read, edit or discard
-it, and you send it, not Volt. Your mail provider handles it like any other email.
+version and iPhone model. Without a Mail account, Volt offers iOS's share sheet with the
+address at the top of the text. Either way you can read, edit or discard it, and you send
+it, not Volt. Your mail provider handles it like any other email.
 
 **No update checks.** The App Store and TestFlight update Volt for iPhone, so it has no
-update check and never contacts GitHub. External links (setup guides, this policy) open
+update check and doesn't contact GitHub. External links (setup guides, this policy) open
 in your browser.
 
-**Owner keys.** Owner keys are kept in the iOS Keychain, readable only by Volt and only
-after the iPhone's first unlock since it started. They're never synced to iCloud Keychain,
-and they never move to another iPhone through an iCloud or computer backup. To move a key
-to a new phone, use Volt's own **Back up & restore** with a password, or write the key
-down.
+**Owner keys.** Owner keys are kept in the iOS Keychain, for Volt, readable after the
+iPhone's first unlock since it started. They aren't synced to iCloud Keychain. An encrypted
+iCloud or computer backup holds them, but they restore to the same iPhone and not to a
+new one. To move a key to a new phone, use Volt's own **Back up & restore** with a
+password, or write the key down.
 
 **iCloud and computer backups.** Unlike Android, where Volt opts out of cloud backup,
-the iPhone's own iCloud or computer backup includes Volt's data: settings, saved scooters
-(without their owner keys), rides, charge recordings and history. A few rebuildable or
-temporary folders are left out: the ride list's index, the short-ride Undo hold, the
-diagnostics logs, and the working files of a backup or restore. Turn off iCloud Backup
-for Volt in the iPhone's Settings if you don't want it there.
+the iPhone's own iCloud or computer backup includes Volt's data: settings, saved scooters,
+rides, charge recordings and history, and the owner keys as described above. A few
+rebuildable or temporary folders are left out: the ride list's index, the short-ride Undo
+hold, the diagnostics logs, and the working files of a backup or restore. Turn off iCloud
+Backup for Volt in the iPhone's Settings if you don't want it there.
 
-**Exports and Auto-save rides** go only where you pick through iOS's file picker or share
+**Exports and Auto-save rides** go where you pick through iOS's file picker or share
 sheet. Auto-save rides keeps access to the one folder you chose, and gives it up when the
 switch is turned off. A folder in iCloud Drive or another cloud service syncs like any
 other file there.

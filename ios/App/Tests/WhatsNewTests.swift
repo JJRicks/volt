@@ -1,8 +1,8 @@
 // Home's one-time What's new sheet (Areas/WhatsNewArea.swift): the bundled release notes file holds the installed
-// version's notes, whole and uncut, a first install records its version without showing, an update with notes shows them
-// once on a clear Home, and the person's answer records them so they never show twice. A restore's background-recording
-// notice (HomeStyle.RESTORED_NOTICE_KEY) shows first, above the notes or alone, only while Record rides automatically is
-// on; otherwise it is cleared unseen.
+// version's notes, whole and uncut, and the first release's five or more points; a first install records its version
+// without showing, an update with notes shows them once on a clear Home, and the person's answer records them so they
+// never show twice. A restore's background-recording notice (HomeStyle.RESTORED_NOTICE_KEY) shows first, above the
+// notes or alone, only while Record rides automatically is on; otherwise it is cleared unseen.
 import SwiftUI
 import XCTest
 import VoltKit
@@ -29,12 +29,17 @@ final class WhatsNewTests: XCTestCase {
     func testTheBundledFileHoldsTheFirstReleasesNotes() throws {
         let bundled = try XCTUnwrap(WhatsNewHost.bundledNotes(), "RELEASE-NOTES.md is in the app")
         XCTAssertTrue(bundled.hasPrefix("# Volt for iPhone: release notes"))
-        // The installed version (MARKETING_VERSION, Android's versionName) has its notes, whole.
+        // The installed version (MARKETING_VERSION, Android's versionName) has its notes, whole and not empty.
         let version = AppVersionName.number
         let notes = try XCTUnwrap(PhoneWhatsNew.notes(releaseNotes: bundled, installed: version), "\(version)'s section")
         XCTAssertEqual(notes.version, version)
         XCTAssertFalse(notes.cut, "the whole note fits the sheet")
-        XCTAssertGreaterThanOrEqual(notes.items.filter(\.bullet).count, 5)
+        XCTAssertFalse(notes.items.filter(\.bullet).isEmpty, "at least one point")
+        // The iPhone's first release (the file's last section) introduces the app: at least five points.
+        let headings = bundled.components(separatedBy: .newlines).compactMap { WhatsNewNotes.headingVersion($0) }
+        let first = try XCTUnwrap(headings.last)
+        let firstNotes = try XCTUnwrap(PhoneWhatsNew.notes(releaseNotes: bundled, installed: first))
+        XCTAssertGreaterThanOrEqual(firstNotes.items.filter(\.bullet).count, 5)
         XCTAssertNil(PhoneWhatsNew.notes(releaseNotes: bundled, installed: "0.0.9"), "no other version's notes")
         // An update to a build of this version (a dev build counts as its version) shows them once.
         host.installed = version + "-dev+abc1234"

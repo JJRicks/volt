@@ -1,6 +1,7 @@
 // The iPhone carries Android's version numbers (owner, Dec 8 2026): the app's MARKETING_VERSION (ios/App/project.yml) is
 // AndroidManifest.xml's versionName, and ios/RELEASE-NOTES.md's first heading names that version, so What's new has
-// notes for the version the app installs as. Android's release bump moves all three (RELEASING.md, step 1).
+// notes for the version the app installs as. Android's release bump moves MARKETING_VERSION with versionName and adds
+// a new notes section on top for it; earlier sections stay (RELEASING.md, step 1).
 // Reads the repository's files, so it runs on Linux too.
 
 import Foundation
