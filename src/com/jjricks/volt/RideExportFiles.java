@@ -269,12 +269,6 @@ final class RideExportFiles {
     }
     static Payload payload(Format format, String rideId, RideStore rides, RideStore.Summary summary,
                            PhoneRideStore phone, PhoneRideStore.Track track, File cacheDir, String appVersion) throws IOException {
-        // A summary from the saved index keeps no warning codes; the analysis in these files lists them (Summary.warningCodes).
-        if (summary != null && summary.warningCodes == null && rides != null
-                && (format == Format.EVERYTHING_JSON || format == Format.ANALYSIS_JSON || format == Format.COMBINED_JSON)) {
-            RideStore.Summary known = rides.withWarningCodes(rideId);
-            if (known != null) summary = known;
-        }
         switch (format) {
             case EVERYTHING_JSON: {
                 File own = newStaging(cacheDir, System.currentTimeMillis());

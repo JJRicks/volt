@@ -163,11 +163,6 @@ public final class RideStore {
         WarningCode(int code, long startWallMs, long durationMs, boolean toEnd) {
             this.code = code; this.startWallMs = startWallMs; this.durationMs = Math.max(0, durationMs); this.toEnd = toEnd;
         }
-        Map<String, Object> fields() {
-            LinkedHashMap<String, Object> m = new LinkedHashMap<String, Object>();
-            m.put("code", code); m.put("start_wall_ms", startWallMs); m.put("duration_ms", durationMs); m.put("to_end", toEnd);
-            return Collections.unmodifiableMap(m);
-        }
     }
     /** The journal's warning code reading (Telemetry); 0 is no warning. */
     static final String WARNING_KEY = "warning_code";
@@ -367,14 +362,6 @@ public final class RideStore {
             m.put("stopReason", stopReason == null ? null : STOP_AUTO_QUIET.equals(stopReason) ? "automatic_quiet_disconnect"
                     : automaticStop ? "automatic_parked_disconnect" : stopReason.isEmpty() ? "rider" : stopReason);
             m.put("shownEndWallMs", shownEndWallMs); m.put("shownElapsedMs", shownElapsedMs);
-            // Only on a ride with codes, so every other ride's analysis stays as it was. Its keys are snake_case: a feature
-            // that adds English (feature-text) may add only lower-case key literals to src.
-            if (warningCodes != null && !warningCodes.isEmpty()) {
-                ArrayList<Map<String, Object>> codes = new ArrayList<Map<String, Object>>();
-                for (WarningCode code : warningCodes) codes.add(code.fields());
-                m.put("warning_codes", Collections.unmodifiableList(codes));
-                if (warningCodesOmitted > 0) m.put("warning_codes_omitted", warningCodesOmitted);
-            }
             return Collections.unmodifiableMap(m);
         }
         public String toJson() { return json(fields()); }
@@ -1912,16 +1899,7 @@ public final class RideStore {
         for (Map.Entry<String, Object> e : values.entrySet()) {
             if (out.length() > 1) out.append(','); out.append(quote(e.getKey())).append(':');
             Object v = e.getValue();
-            if (v instanceof List) {
-                out.append('[');
-                int n = 0;
-                for (Object item : (List<?>) v) {
-                    if (n++ > 0) out.append(',');
-                    @SuppressWarnings("unchecked") Map<String, Object> fields = (Map<String, Object>) item;
-                    out.append(json(fields));
-                }
-                out.append(']');
-            } else out.append(v == null ? "null" : v instanceof Number || v instanceof Boolean ? v.toString() : quote(v.toString()));
+            out.append(v == null ? "null" : v instanceof Number || v instanceof Boolean ? v.toString() : quote(v.toString()));
         }
         return out.append('}').toString();
     }
