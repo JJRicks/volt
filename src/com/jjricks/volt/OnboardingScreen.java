@@ -396,7 +396,7 @@ public final class OnboardingScreen implements AppScreen {
 
     @Override public void close() {
         closed = true;
-        if (accountField != null) accountField.setText("");
+        if (accountField != null) accountField.getText().clear();
         if (identityField != null) identityField.setText("");
         for (AlertDialog dialog : new ArrayList<>(dialogs)) dialog.dismiss();
         dialogs.clear();
@@ -659,7 +659,7 @@ public final class OnboardingScreen implements AppScreen {
         String keepName = nameField != null ? nameField.getText().toString() : null;
         int keepStep = renderedKey.isEmpty() ? -1 : Integer.parseInt(renderedKey.substring(0, renderedKey.indexOf('|')));
         if (identityField != null) identityField.setText("");
-        if (accountField != null) accountField.setText("");
+        if (accountField != null) accountField.getText().clear();
         accountField = null;
         updaters.clear(); identityField = null; nameField = null; title = null; sheet = null;
         tickChanged = null;
