@@ -1162,11 +1162,45 @@ public final class RidesScreen implements AppScreen {
             energy.get(0).setContentDescription((batteryGain ? T.ridesBatteryGainDescriptionCount(Math.round(Math.abs(ride.batteryDropPercent)), Math.round(Math.abs(ride.batteryDropPercent)))
                     : T.ridesBatteryDropDescriptionCount(Math.round(Math.abs(ride.batteryDropPercent)), Math.round(Math.abs(ride.batteryDropPercent)))));
         reasonOnTap(energy.get(1), efficiencyReason(ride));
+        LinearLayout codes = vertical(); codes.setTag("ride-warning-codes"); body.addView(codes);
+        warningCodes(codes, ride);
         LinearLayout phone = vertical(); body.addView(phone);
         detailSections(body, ride.id, ride, measured, afterDelete);
         if (service.phoneRides != null) new PhoneOverview(ride.id, route, phone, graph);
         // No phone readings will come for this ride: the kept view is final now (council round 2).
         if (!phoneComing(ride.id)) graph.keptView = null;
+    }
+    /**
+     * Scooter warning codes, under Battery and energy: only on a ride where the scooter sent one (RideStore.WarningCode),
+     * one row per occurrence in time order, worded as riding mode's chip ("Code 36"). A summary from the saved index
+     * keeps none, so its codes are read on chartLoader (RideStore.withWarningCodes) and the section fills in then.
+     */
+    private void warningCodes(LinearLayout section, RideStore.Summary ride) {
+        if (ride.warningCodes != null) { warningRows(section, ride.warningCodes); return; }
+        final RideStore store = service.rides; final String id = ride.id;
+        try {
+            chartLoader.execute(() -> {
+                RideStore.Summary known;
+                try { known = store.withWarningCodes(id); } catch (IOException | RuntimeException unreadable) { known = null; }
+                final List<RideStore.WarningCode> codes = known == null ? null : known.warningCodes;
+                if (codes == null || codes.isEmpty()) return;
+                host.activity().runOnUiThread(() -> { if (!closed) warningRows(section, codes); });
+            });
+        } catch (java.util.concurrent.RejectedExecutionException screenClosed) { }
+    }
+    private void warningRows(LinearLayout section, List<RideStore.WarningCode> codes) {
+        section.removeAllViews();
+        if (codes.isEmpty()) return;
+        section.addView(ui.sectionLabel(T.ridesWarningCodes()));
+        LinearLayout card = ui.groupCard();
+        for (RideStore.WarningCode code : codes) {
+            String start = DisplayTime.clockSeconds(service, preferences, code.startWallMs)[0];
+            // Whole seconds, and never "0s": a code seen at a single reading still showed.
+            String lasted = code.toEnd ? T.ridesWarningCodeToEnd() : duration(Math.max(1000, (code.durationMs + 500) / 1000 * 1000L));
+            valueRow(card, T.ridingWarningCodeShort(Fmt.integer(code.code)), start + " · " + lasted);
+        }
+        section.addView(card);
+        note(section, T.ridesWarningCodesNote());
     }
     /** A phone overview for this ride is still loading its readings and map. */
     private boolean phoneComing(String id) {

@@ -594,5 +594,15 @@
     <!-- Screen-reader text of a riding totals tile where some rides have no measured distance: %1$s is the period, %2$s the
          distance of the others ("26.7 mi"), %3$s the ride count, %4$s the riding time in words. -->
     <string name="rides_totals_description_partial" volt:screen="Ride page, riding totals" volt:purpose="accessibility description">%1$s: at least %2$s, %3$s, %4$s</string>
+    <!-- Ride details: the section listing the warning codes the scooter sent during the ride (riding mode's "Scooter code
+         36" chip), shown only on a ride with one. Each row is "Code 36" (riding_warning_code_short) and its start time
+         and duration. -->
+    <string name="rides_warning_codes" volt:screen="Rides, ride details" volt:purpose="label">Scooter warning codes</string>
+    <!-- Ride details, Scooter warning codes: in place of a row's duration ("3:42:18 PM · to the end") when the code was
+         still showing when the recording stopped. Lowercase: it follows the time. -->
+    <string name="rides_warning_code_to_end" volt:screen="Rides, ride details" volt:purpose="value">to the end</string>
+    <!-- Ride details, the quiet line under Scooter warning codes. Volt doesn't know what each code number means, and
+         says so instead of guessing. -->
+    <string name="rides_warning_codes_note" volt:screen="Rides, ride details" volt:purpose="caption">The number the scooter sent, when it showed and for how long. Volt doesn\'t know what each number means.</string>
 
 </resources>

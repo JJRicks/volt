@@ -142,6 +142,40 @@ public final class RideStore {
     }
 
     /** Immutable, unit-explicit values; JSON null means insufficient evidence. */
+    /**
+     * One stretch of a warning code the scooter reported during a ride (the home report's byte 0, Telemetry's
+     * warning_code; riding mode's "Scooter code N" chip). Derived from the journal's own warning_code readings, so every
+     * ride recorded since that reading existed has them, and no new rows are written. Volt doesn't know what the numbers mean.
+     */
+    public static final class WarningCode {
+        /** The number the scooter sent, 1 to 255. */
+        public final int code;
+        /** When the first reading of it was taken (wall clock). */
+        public final long startWallMs;
+        /**
+         * Until the first reading of another value (0 or another code); after a link gap, a reboot or a recovered
+         * recording, until Volt last saw it (at most MAX_SENSOR_AGE_MS past its last reading). With {@link #toEnd}, from
+         * the first to the last reading of it.
+         */
+        public final long durationMs;
+        /** It was still showing when the recording stopped (or, for a recording in progress, it is showing now). */
+        public final boolean toEnd;
+        WarningCode(int code, long startWallMs, long durationMs, boolean toEnd) {
+            this.code = code; this.startWallMs = startWallMs; this.durationMs = Math.max(0, durationMs); this.toEnd = toEnd;
+        }
+        Map<String, Object> fields() {
+            LinkedHashMap<String, Object> m = new LinkedHashMap<String, Object>();
+            m.put("code", code); m.put("startWallMs", startWallMs); m.put("durationMs", durationMs); m.put("toEnd", toEnd);
+            return Collections.unmodifiableMap(m);
+        }
+    }
+    /** The journal's warning code reading (Telemetry); 0 is no warning. */
+    static final String WARNING_KEY = "warning_code";
+    /** A code that clears and comes back sooner than this is one occurrence (a flicker), not two. */
+    static final long WARNING_MERGE_MS = 1000;
+    /** At most this many occurrences are kept per ride; the rest are only counted (Summary.warningCodesOmitted). */
+    static final int MAX_WARNING_CODES = 100;
+
     public static final class Summary {
         public final String id, scooterId, label, notes, currentDirection, energyInterpretation;
         /** START record clocks; with the scooter they identify a recording across UUIDs. */
@@ -198,8 +232,17 @@ public final class RideStore {
         public final long stopLastReadingMonotonicMs;
         public final int stopDisconnectCode;
         public final boolean stopPhoneBluetoothOff;
+        /**
+         * The warning codes the scooter reported, in time order (WarningCode); empty for a ride without any. Null when
+         * this summary came from the saved index, which keeps none: {@link RideStore#withWarningCodes} replays it.
+         */
+        public final List<WarningCode> warningCodes;
+        /** Occurrences past MAX_WARNING_CODES, counted but not listed (0 when warningCodes is null). */
+        public final long warningCodesOmitted;
         private Summary(Accumulator a) {
             id = a.id; scooterId = a.scooterId; label = a.label; notes = a.notes;
+            warningCodes = a.warningsKnown ? a.warningCodes() : null;
+            warningCodesOmitted = !a.warningsKnown ? 0 : a.warningsOmitted + (a.warningCode != 0 && a.warnings.size() >= MAX_WARNING_CODES ? 1 : 0);
             currentDirection = a.direction.name(); startWallMs = a.startWall; startMonotonicMs = a.startMono;
             endWallMs = a.lastWall; elapsedMs = a.elapsed;
             electricalCoverageMs = a.electricalMs;
@@ -324,6 +367,13 @@ public final class RideStore {
             m.put("stopReason", stopReason == null ? null : STOP_AUTO_QUIET.equals(stopReason) ? "automatic_quiet_disconnect"
                     : automaticStop ? "automatic_parked_disconnect" : stopReason.isEmpty() ? "rider" : stopReason);
             m.put("shownEndWallMs", shownEndWallMs); m.put("shownElapsedMs", shownElapsedMs);
+            // Only on a ride with codes, so every other ride's analysis stays as it was.
+            if (warningCodes != null && !warningCodes.isEmpty()) {
+                ArrayList<Map<String, Object>> codes = new ArrayList<Map<String, Object>>();
+                for (WarningCode code : warningCodes) codes.add(code.fields());
+                m.put("warningCodes", Collections.unmodifiableList(codes));
+                if (warningCodesOmitted > 0) m.put("warningCodesOmitted", warningCodesOmitted);
+            }
             return Collections.unmodifiableMap(m);
         }
         public String toJson() { return json(fields()); }
@@ -907,6 +957,21 @@ public final class RideStore {
         synchronized (this) { summaryCache.put(id, new CachedSummary(length, modified, summary)); }
         return summary;
     }
+    /**
+     * get(id) with its {@link Summary#warningCodes} known, for a worker (it may replay a journal): a summary from the saved
+     * index, which keeps no warning codes, is replaced by a replay of the journal, cached like any other.
+     */
+    public Summary withWarningCodes(String id) throws IOException {
+        Summary summary = get(id);
+        if (summary == null || summary.warningCodes != null) return summary;
+        File source = file(id);
+        long length = source.length(), modified = source.lastModified();
+        Accumulator parsed = read(source);
+        if (parsed == null) return summary;
+        if (parsed.stopped && source.length() == length && source.lastModified() == modified)
+            return cacheFinished(id, length, modified, parsed).summary;
+        return new Summary(parsed);
+    }
     /** Not synchronized as a whole: each get() takes the monitor only to read or fill the cache. */
     public List<Summary> list() throws IOException { return list(null); }
     /** How far list() has got: the journals read so far and how many there are (the Rides list's "Reading rides…"). */
@@ -1203,20 +1268,64 @@ public final class RideStore {
         final ArrayList<Point> points = new ArrayList<Point>();
         boolean keepAllPoints;
         LearnedRangeEstimate.Inspector rangeInspector;
+        /** Warning codes (WarningCode): false for a state from the saved index, which keeps none. */
+        boolean warningsKnown = true;
+        final ArrayList<WarningCode> warnings = new ArrayList<WarningCode>();
+        long warningsOmitted;
+        /** The code showing now (0 for none), its first and last reading, and the last reading taken (its sensor clock). */
+        int warningCode; long warningStart, warningSeen, warningReading = Long.MIN_VALUE;
+        /** The newest listed occurrence ended at a reading of another value (so a flicker may join it again). */
+        boolean warningClosedByReading;
         Accumulator(String id, String scooterId, String label, long wall, long mono) {
             this.id = id; this.scooterId = scooterId; this.label = label;
             startWall = lastWall = wall; lastMono = startMono = mono;
         }
         void breakAnchor() { previousPower = null; previousSpeed = null; }
-        void recover() { recovered = true; gaps++; breakAnchor(); gapBegins(); }
+        void recover() { recovered = true; gaps++; breakAnchor(); gapBegins(); warningLost(warningSeen); }
         long advance(long wall, long mono) {
             long dt = mono >= lastMono ? mono - lastMono : 0;
-            if (mono < lastMono) { clockDiscontinuities++; gaps++; breakAnchor(); gapBegins(); }
+            if (mono < lastMono) { clockDiscontinuities++; gaps++; breakAnchor(); gapBegins(); warningLost(warningSeen); }
             // On a reboot use wall time only for the missing coverage, never for energy.
             if (mono < lastMono && wall > lastWall) dt = wall - lastWall;
             elapsed += dt; lastWall = wall; lastMono = mono; return dt;
         }
-        void gap(long wall, long mono) { advance(wall, mono); gaps++; breakAnchor(); gapBegins(); }
+        void gap(long wall, long mono) {
+            advance(wall, mono); gaps++; breakAnchor(); gapBegins();
+            // Volt can't see past a link gap: a code showing then lasted until the gap, at most a reading's age past its last one.
+            warningLost(Math.max(warningSeen, Math.min(wall, warningSeen + MAX_SENSOR_AGE_MS)));
+        }
+        /** A reading of the warning code taken at wall time {@code at}: opens, extends or ends an occurrence. */
+        void warning(double value, long at) {
+            if (value < 0 || value > 255 || value != Math.rint(value)) return;
+            int code = (int) value;
+            if (warningCode != 0) at = Math.max(at, warningSeen);
+            if (code == warningCode) { if (code != 0) warningSeen = at; return; }
+            if (warningCode != 0) { listWarning(new WarningCode(warningCode, warningStart, at - warningStart, false)); warningClosedByReading = true; warningCode = 0; }
+            if (code == 0) return;
+            WarningCode last = warnings.isEmpty() ? null : warnings.get(warnings.size() - 1);
+            if (warningClosedByReading && last != null && last.code == code && at - (last.startWallMs + last.durationMs) < WARNING_MERGE_MS) {
+                // A flicker: the same code back within a second of clearing continues its occurrence.
+                warnings.remove(warnings.size() - 1); warningStart = last.startWallMs;
+            } else warningStart = at;
+            warningCode = code; warningSeen = at;
+        }
+        /** The link, clock or recording broke while a code showed: its occurrence ends at {@code end}. */
+        void warningLost(long end) {
+            if (warningCode == 0) return;
+            listWarning(new WarningCode(warningCode, warningStart, end - warningStart, false));
+            warningCode = 0; warningClosedByReading = false;
+        }
+        private void listWarning(WarningCode code) {
+            if (warnings.size() < MAX_WARNING_CODES) warnings.add(code); else warningsOmitted++;
+            warningClosedByReading = false;
+        }
+        /** The listed occurrences, and the one still showing (to the end). */
+        List<WarningCode> warningCodes() {
+            if (warnings.isEmpty() && warningCode == 0) return Collections.<WarningCode>emptyList();
+            ArrayList<WarningCode> all = new ArrayList<WarningCode>(warnings);
+            if (warningCode != 0 && all.size() < MAX_WARNING_CODES) all.add(new WarningCode(warningCode, warningStart, warningSeen - warningStart, true));
+            return Collections.unmodifiableList(all);
+        }
         void heartbeat(long wall, long mono) { advance(wall, mono); breakAnchor(); }
         void stop(long wall, long mono) { advance(wall, mono); stopped = true; breakAnchor(); }
         void accept(long wall, long mono, Map<String, Sample> m) {
@@ -1225,6 +1334,12 @@ public final class RideStore {
             // A reading after a gap: it reconnected (covered).
             if (gapOpen) { gapReconnected = true; gapOpen = false; openGapSwitchedOff = false; }
             boolean sameClock = mono >= previousMono;
+            // Each new warning code reading once, at the time it was taken (its sample's age taken off).
+            Double warning = number(m, WARNING_KEY, mono);
+            if (warning != null) {
+                long taken = m.get(WARNING_KEY).updatedMonoMs;
+                if (taken != warningReading) { warningReading = taken; warning(warning, Math.max(startWall, wall - (mono - taken))); }
+            }
             Double voltage = number(m, "voltage_v", mono), current = number(m, "current_a", mono);
             if (voltage != null && (voltage <= 0 || voltage > 200)) voltage = null;
             if (current != null && Math.abs(current) > 500) current = null;
@@ -1401,6 +1516,8 @@ public final class RideStore {
         a.throughputWh = e[0]; a.drawWh = e[1]; a.regeneratedWh = e[2]; a.speedDistance = e[3]; a.movingDistance = e[4];
         a.movingThroughputWh = e[5]; a.stationaryThroughputWh = e[6]; a.unknownMotionThroughputWh = e[7]; a.heldDrawWh = e[8]; a.heldRegeneratedWh = e[9];
         a.motionWall = still[0]; a.motionElapsed = still[1]; a.motionGaps = still[2];
+        // The saved state keeps no warning codes (its layout is shared with the iPhone): withWarningCodes replays the journal.
+        a.warningsKnown = false;
         return a;
     }
     /**
@@ -1794,7 +1911,16 @@ public final class RideStore {
         for (Map.Entry<String, Object> e : values.entrySet()) {
             if (out.length() > 1) out.append(','); out.append(quote(e.getKey())).append(':');
             Object v = e.getValue();
-            out.append(v == null ? "null" : v instanceof Number || v instanceof Boolean ? v.toString() : quote(v.toString()));
+            if (v instanceof List) {
+                out.append('[');
+                int n = 0;
+                for (Object item : (List<?>) v) {
+                    if (n++ > 0) out.append(',');
+                    @SuppressWarnings("unchecked") Map<String, Object> fields = (Map<String, Object>) item;
+                    out.append(json(fields));
+                }
+                out.append(']');
+            } else out.append(v == null ? "null" : v instanceof Number || v instanceof Boolean ? v.toString() : quote(v.toString()));
         }
         return out.append('}').toString();
     }
