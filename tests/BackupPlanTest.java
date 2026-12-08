@@ -175,7 +175,12 @@ public final class BackupPlanTest {
             bad.put("profiles", "items", "[" + item.replace(change[0], change[1]) + "]");
             byte[] bytes = bad.export(set(BackupRegistry.SCOOTERS));
             BackupTestStore target = new BackupTestStore(new File(root, "evidence-target-" + n));
-            rejects(() -> target.stage(bytes), "a backup profile with " + change[1] + " is refused");
+            // Since 2.0.8 Back up leaves an entry a restore would refuse on the phone, out of the backup, and says so
+            // (BackupProfiles.backable), so this phone's backup still restores; a backup list holding one is still refused,
+            // by the same read staging gives every backup's list.
+            check(target.stage(bytes).profiles.isEmpty() && BackupArchive.unbacked(bad.preferences()) == 1, "Back up leaves out a profile with " + change[1]);
+            String hostileList = "[" + item.replace(change[0], change[1]) + "]";
+            rejects(() -> BackupProfiles.parse(hostileList, true), "a backup profile with " + change[1] + " is refused");
         }
     }
 
