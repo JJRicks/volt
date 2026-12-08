@@ -511,6 +511,9 @@ STEPS += [inst('gps-accuracy-graph' + ('-' + tag if tag else ''), T + 'GpsAccura
 # RideChartsValidation sets its own window (1080x2400 or 2074x2153 at 420 dpi) and puts it back.
 STEPS += [inst(f'ride-charts-{size}', T + 'RideChartsValidation', '-e', 'part', 'ride', '-e', 'size', size) for size in ('phone', 'fold')]
 STEPS += [inst('charge-trace-detail', T + 'RideChartsValidation', '-e', 'part', 'charge', '-e', 'size', 'phone')]
+# 2.0.8: the Ride page's live chart on a 40-minute ride, and the rides list's "Reading rides… N of M" (same window rule).
+STEPS += [inst(f'ride-live-chart-{size}', T + 'RideChartsValidation', '-e', 'part', 'live', '-e', 'size', size) for size in ('phone', 'fold')]
+STEPS += [inst(f'rides-loading-{size}', T + 'RideChartsValidation', '-e', 'part', 'loading', '-e', 'size', size) for size in ('phone', 'fold')]
 STEPS += [inst('riding-config-menu', T + 'RidingConfigMenuValidation'),
           inst('riding-config-menu-narrow', T + 'RidingConfigMenuValidation', '-e', 'label', 'narrow', size='344x882')]
 STEPS += [inst('riding-stopped-motion', T + 'RidingStoppedMotionValidation', size='344x882')]

@@ -45,6 +45,19 @@ import com.jjricks.volt.ScooterService;
  * least three on a phone; and that the expanded graph fills its page down to Done, with no empty band above it. -e size
  * phone (1080x2400) or fold (2074x2153), both at 420 dpi; dark and light.
  *
+ * The ride's battery also reads 30 °C rising to 44 °C: after those checks the graph shows Power and Battery temperature
+ * (2.0.8, off unless chosen), the temperature line in °C with data, before Distance, and the cursor reads it.
+ *
+ * -e part live (2.0.8): a 40-minute ride still recording (-e minutes for another length), as the Ride page's live chart
+ * shows it. The chart's preview thins to points 4 s apart past 20 minutes; checks that none of them stands alone as a
+ * dot (the chart's own rule, read from the drawn chart), so the line is whole. Run it on an older build to see the dots:
+ * -e expect dots reports them instead of failing.
+ *
+ * -e part loading (2.0.8): 250 saved rides (-e rides) of 20 minutes each read cold, with no saved index. The Ride page,
+ * then All rides (two panes on the unfolded Fold): under the placeholder rows, nothing for 1.5 s, then "Reading rides… N
+ * of M"; the count never goes back and changes at most about four times a second; its room never changes height; the
+ * rows still say "Loading rides…" to TalkBack, with the line as their value; and the list arrives once read.
+ *
  * -e part charge: a charge recording whose saved estimates name the estimator's real (long) version, from a personal
  * curve learned from four charges with an 80% limit. Checks that the cursor's estimate detail, inline and expanded,
  * stays inside its row: no line wider than the row, none clipped, no word broken, and the full detail still its spoken
@@ -74,7 +87,7 @@ public final class RideChartsValidation extends ValidationInstrumentation {
         boolean admitted = false;
         Map<String, Map<String, ?>> before = snapshot();
         try {
-            require(part.equals("ride") || part.equals("charge"), "Use -e part ride or charge");
+            require(part.equals("ride") || part.equals("charge") || part.equals("live") || part.equals("loading"), "Use -e part ride, live, loading or charge");
             require(size.equals("phone") || size.equals("fold"), "Use -e size phone or fold");
             guard();
             admitted = true;
@@ -97,7 +110,7 @@ public final class RideChartsValidation extends ValidationInstrumentation {
             await(() -> activity.service() != null && activity.getWindow().getDecorView().getWidth() > 0, "launch", 10000);
             service = activity.service();
             settle();
-            if (part.equals("ride")) ride(); else charge();
+            if (part.equals("ride")) ride(); else if (part.equals("live")) live(); else if (part.equals("loading")) loading(); else charge();
             result.putString("result", "PASS");
         } catch (Throwable error) {
             result.putString("result", "FAIL");
@@ -169,7 +182,202 @@ public final class RideChartsValidation extends ValidationInstrumentation {
             shot("expanded-" + theme);
             main(() -> expandedDialog(inlinePanel).dismiss());
             settle();
+            temperature(theme);
         }
+    }
+
+    /** Battery temperature (2.0.8): offered after GPS accuracy and before Distance, off until chosen; chosen, it draws in °C. */
+    private void temperature(String theme) throws Exception {
+        List<RideChartData.Series> offered = data(panel());
+        int at = -1;
+        for (int i = 0; i < offered.size(); i++) if (offered.get(i).key.equals(RideChartData.TEMPERATURE_KEY)) at = i;
+        require(at >= 0 && at == offered.size() - 2, "Battery temperature comes just before Distance: " + keys(offered));
+        require(!RideChartData.defaults().contains(RideChartData.TEMPERATURE_KEY), "off unless chosen");
+        RideChartData.Series line = offered.get(at);
+        require(line.available() && line.unit.equals("°C") && line.displayLabel().equals("Battery temperature"), "the line: " + line.displayLabel() + " " + line.unit);
+        require(line.min <= 30 && line.max >= 44, "its scale holds 30–44 °C: " + line.min + "–" + line.max);
+        Object kept = service.settings.getStringSet("ride_chart_series", null);
+        main(() -> service.settings.edit().putStringSet("ride_chart_series", new LinkedHashSet<>(Arrays.asList("power_w", RideChartData.TEMPERATURE_KEY))).commit());
+        openRide(theme);
+        inspect(chart(panel()), 312_000);
+        String shown = texts(panel());
+        require(shown.contains("Battery temperature") && shown.contains("°C"), "the cursor reads the battery's temperature: " + shown);
+        note(theme + " temperature: " + shown);
+        shotChart("temperature-" + theme);
+        @SuppressWarnings("unchecked") java.util.Set<String> back = (java.util.Set<String>) kept;
+        main(() -> service.settings.edit().putStringSet("ride_chart_series", new LinkedHashSet<>(back)).commit());
+    }
+
+    // ---- The live chart on a long ride (2.0.8) ----------------------------------------------------------------------
+
+    private void live() throws Exception {
+        boolean dotsExpected = "dots".equals(args.getString("expect", ""));
+        int minutes = Integer.parseInt(args.getString("minutes", "40"));
+        store = new RideStore(new File(getTargetContext().getFilesDir(), "rides"));
+        // Ending now, so the card reads as a ride in progress; the readings' own clock starts at 1 s.
+        long seconds = minutes * 60L, wall = System.currentTimeMillis() - seconds * 1000L;
+        rideId = store.start(profileId, "Long live ride", wall, 1000);
+        for (int t = 0; t < seconds; t++) {
+            long mono = 1000 + t * 1000L;
+            Map<String, RideStore.Sample> row = new java.util.LinkedHashMap<>();
+            double kmh = t < 10 ? t * 2 : 21 + 6 * Math.sin(t / 40.0);
+            row.put("voltage_v", new RideStore.Sample(52 - t * 0.001 - kmh * 0.03, "", "V", 0x72, mono));
+            row.put("current_a", new RideStore.Sample(3 + kmh * 0.5 + 4 * Math.sin(t / 25.0), "", "A", 0x72, mono));
+            row.put("speed_kmh", new RideStore.Sample(kmh, mono));
+            row.put("battery_percent", new RideStore.Sample(Math.floor(90 - t / 60.0), mono));
+            store.sample(wall + t * 1000L, mono, row);
+        }
+        main(() -> setField(service, "rides", store));
+        for (String theme : new String[]{"dark", "light"}) {
+            require(prefs("app_settings").edit().putString("theme", theme).commit(), "theme");
+            SystemClock.sleep(500);
+            main(() -> activity.rebuild());
+            settle();
+            main(() -> call(activity, "select", new Class<?>[]{String.class}, "rides"));
+            settle();
+            await(() -> { Object c = liveChart(); return c != null && (Integer) call(c, "pointCount", new Class<?>[0]) > 0; }, "the live chart never drew", 10000);
+            SystemClock.sleep(1500);
+            int[] drawn = liveDots();
+            note(theme + " live " + minutes + " min: " + drawn[0] + " points, " + drawn[1] + " standing alone as dots, " + drawn[2]
+                    + " runs, closest points " + drawn[3] + " ms apart, gap rule " + drawn[4] + " ms");
+            if (dotsExpected) require(drawn[1] > drawn[0] / 2, "an older build should show the dots: " + drawn[1] + " of " + drawn[0]);
+            else {
+                require(drawn[0] > 400, "the preview's points are drawn: " + drawn[0]);
+                require(drawn[1] == 0, drawn[1] + " of " + drawn[0] + " points stand alone as dots");
+                require(drawn[2] <= 2, "the line is whole (a service heartbeat may add one break at the end): " + drawn[2] + " runs");
+            }
+            main(() -> { View c = (View) liveChart(); c.requestRectangleOnScreen(new Rect(0, -dp(220), c.getWidth(), c.getHeight()), true); });
+            settle();
+            shot("live-" + theme);
+        }
+    }
+
+    private Object liveChart() { return field(field(activity, "screen"), "liveChart"); }
+
+    /** {points, points standing alone, runs, closest points' spacing, gap rule}: the drawn chart's own fields and rule. */
+    private int[] liveDots() {
+        AtomicReference<int[]> out = new AtomicReference<>();
+        main(() -> {
+            Object chart = liveChart();
+            List<?> points = (List<?>) field(chart, "points");
+            long rule = (Long) field(chart, "gapThresholdMs");
+            int alone = 0, runs = 0; long closest = Long.MAX_VALUE;
+            for (int i = 0; i < points.size(); i++) {
+                long at = (Long) field(points.get(i), "millis");
+                boolean before = i == 0 || (Boolean) field(points.get(i), "gapBefore") || at - (Long) field(points.get(i - 1), "millis") > rule;
+                boolean after = i == points.size() - 1 || (Boolean) field(points.get(i + 1), "gapBefore") || (Long) field(points.get(i + 1), "millis") - at > rule;
+                if (before) runs++;
+                if (before && after && points.size() > 1) alone++;
+                if (i > 0) closest = Math.min(closest, at - (Long) field(points.get(i - 1), "millis"));
+            }
+            out.set(new int[]{points.size(), alone, runs, (int) Math.min(Integer.MAX_VALUE, closest), (int) Math.min(Integer.MAX_VALUE, rule)});
+        });
+        return out.get();
+    }
+
+    // ---- "Reading rides… N of M" (2.0.8) -----------------------------------------------------------------------------
+
+    private void loading() throws Exception {
+        int rides = Integer.parseInt(args.getString("rides", "250"));
+        File folder = new File(getTargetContext().getFilesDir(), "rides");
+        // One 20-minute ride, then copies of its journal under new ids: each is replayed in full on a cold read.
+        RideStore seeding = new RideStore(folder);
+        String first = seeding.start(profileId, "Read me", WALL, 1000);
+        for (int t = 0; t < 1200; t++) {
+            long mono = 1000 + t * 1000L;
+            Map<String, RideStore.Sample> row = new java.util.LinkedHashMap<>();
+            row.put("voltage_v", new RideStore.Sample(50.0 - t * 0.002, "", "V", 0x72, mono));
+            row.put("current_a", new RideStore.Sample(8 + 3 * Math.sin(t / 30.0), "", "A", 0x72, mono));
+            row.put("speed_kmh", new RideStore.Sample(20 + 4 * Math.sin(t / 50.0), mono));
+            row.put("battery_percent", new RideStore.Sample(Math.floor(90 - t / 60.0), mono));
+            row.put("temperature_c", new RideStore.Sample(30.0, mono));
+            seeding.sample(WALL + t * 1000L, mono, row);
+        }
+        seeding.stop(WALL + 1_200_000L, 1_201_000L);
+        File journal = null;
+        for (File f : folder.listFiles()) if (f.getName().startsWith(first)) journal = f;
+        require(journal != null, "the seeded journal");
+        byte[] bytes = java.nio.file.Files.readAllBytes(journal.toPath());
+        String suffix = journal.getName().substring(first.length());
+        for (int i = 1; i < rides; i++) java.nio.file.Files.write(new File(folder, java.util.UUID.randomUUID() + suffix).toPath(), bytes);
+        loadingIds.addAll(Arrays.asList(folder.list()));
+        note("seeded " + rides + " rides of " + bytes.length + " bytes");
+        for (String theme : new String[]{"dark", "light"})
+            for (String page : new String[]{"ride", ALL_RIDES}) watchLoading(theme, page, folder, rides);
+    }
+    private final List<String> loadingIds = new ArrayList<>();
+    private static final String ALL_RIDES = "ride.rides";
+
+    /** Opens page with a cold store (no cache, no index) and watches the placeholder rows' line until the list arrives. */
+    private void watchLoading(String theme, String page, File folder, int rides) throws Exception {
+        require(prefs("app_settings").edit().putString("theme", theme).commit(), "theme");
+        SystemClock.sleep(300);
+        RideStore cold = new RideStore(folder, true, null);
+        store = cold;
+        main(() -> { setField(service, "rides", cold); activity.rebuild(); });
+        settle();
+        long opened = SystemClock.uptimeMillis();
+        if (page.equals("ride")) main(() -> call(activity, "select", new Class<?>[]{String.class}, "rides"));
+        else HubTestPages.reach(this, activity, page);
+        List<String> seen = new ArrayList<>(); List<Long> changes = new ArrayList<>();
+        String last = null, label = null, value = null; int roomHeight = -1; boolean roomSteady = true, shotTaken = false, wide = false;
+        long firstShown = -1, started = -1;
+        while (SystemClock.uptimeMillis() - opened < 120_000) {
+            AtomicReference<Object[]> probe = new AtomicReference<>();
+            main(() -> {
+                Object screen = HubTestPages.part(activity, "RidesScreen");
+                Object line = field(screen, "loadingLine"), room = field(screen, "loadingRoom"), progress = field(screen, "listProgress");
+                boolean loaded = (Boolean) field(screen, "historyLoaded");
+                String text = line == null ? null : String.valueOf(((TextView) line).getText());
+                int height = room == null ? -1 : ((View) room).getHeight();
+                String spoken = null, state = null;
+                if (line != null) {
+                    View rows = (View) ((ViewGroup) ((View) room).getParent()).getChildAt(((ViewGroup) ((View) room).getParent()).indexOfChild((View) room) - 1);
+                    android.view.accessibility.AccessibilityNodeInfo info = rows.createAccessibilityNodeInfo();
+                    spoken = String.valueOf(info.getContentDescription());
+                    state = Build.VERSION.SDK_INT >= 30 && info.getStateDescription() != null ? info.getStateDescription().toString() : "";
+                }
+                long since = progress == null ? -1 : (Long) field(progress, "startedMs");
+                probe.set(new Object[]{loaded, text, height, spoken, state, since, field(screen, "wide")});
+            });
+            Object[] p = probe.get();
+            long now = SystemClock.uptimeMillis();
+            wide = Boolean.TRUE.equals(p[6]);
+            if ((Long) p[5] > 0) started = (Long) p[5];
+            if ((Boolean) p[0] && p[1] == null) break;
+            String text = (String) p[1];
+            if (text == null) { SystemClock.sleep(40); continue; }
+            if ((Integer) p[2] > 0) { if (roomHeight < 0) roomHeight = (Integer) p[2]; else if (roomHeight != (Integer) p[2]) roomSteady = false; }
+            if (!text.equals(last)) {
+                last = text; seen.add(text); changes.add(now);
+                if (!text.isEmpty() && firstShown < 0) firstShown = now;
+            }
+            label = (String) p[3]; if (!text.isEmpty()) value = (String) p[4];
+            if (!text.isEmpty() && !shotTaken && now - firstShown > 600) { shot("loading-" + page.replace('.', '-') + "-" + theme); shotTaken = true; }
+            SystemClock.sleep(40);
+        }
+        note(theme + " " + page + (wide ? " (two panes)" : "") + ": shown after " + (firstShown < 0 ? "never" : (firstShown - started) + " ms") + "; " + seen.size()
+                + " changes " + seen + "; room " + roomHeight + " px" + (roomSteady ? "" : " (moved)") + "; TalkBack " + label + " / " + value);
+        require(started > 0, "the load started");
+        require(firstShown > 0, "the line showed (the load took longer than 1.5 s)");
+        require(firstShown - started >= 1500 - 50, "not before 1.5 s: " + (firstShown - started) + " ms");
+        require(roomSteady && roomHeight > 0, "its room is kept from the start and never moves");
+        int previous = -1;
+        for (int i = 0; i < seen.size(); i++) {
+            String text = seen.get(i);
+            if (text.isEmpty()) continue;
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("^Reading rides… (\\d+) of (\\d+)$").matcher(text);
+            require(m.matches(), "the words: " + text);
+            require(Integer.parseInt(m.group(2)) == rides, "of every ride: " + text);
+            int count = Integer.parseInt(m.group(1));
+            require(count >= previous, "the count never goes back: " + seen);
+            previous = count;
+            if (i > 0 && !seen.get(i - 1).isEmpty()) require(changes.get(i) - changes.get(i - 1) >= 150, "at most about four changes a second: " + (changes.get(i) - changes.get(i - 1)) + " ms");
+        }
+        require("Loading rides…".equals(label), "TalkBack keeps Loading rides…: " + label);
+        if (Build.VERSION.SDK_INT >= 30) require(value != null && value.startsWith("Reading rides… "), "with the line as its value: " + value);
+        if (page.equals(ALL_RIDES) && size.equals("fold")) require(wide, "All rides on the unfolded Fold shows two panes");
+        await(() -> (Boolean) field(HubTestPages.part(activity, "RidesScreen"), "historyLoaded"), "the list never arrived", 60_000);
     }
 
     /** A ten-minute ride: rolling hills, an odometer in tenths of a km, and a phone journal with GPS and a barometer. */
@@ -187,6 +395,7 @@ public final class RideChartsValidation extends ValidationInstrumentation {
             row.put("speed_kmh", new RideStore.Sample(kmh, mono));
             row.put("battery_percent", new RideStore.Sample(Math.floor(84 - t / 45.0), mono));
             row.put("odometer_km", new RideStore.Sample(odometer, mono));
+            row.put("temperature_c", new RideStore.Sample(30 + Math.floor(t / (SECONDS / 14.0)), mono));
             store.sample(WALL + t * 1000L, mono, row);
         }
         store.stop(WALL + SECONDS * 1000L, 1000 + SECONDS * 1000L);
@@ -447,6 +656,7 @@ public final class RideChartsValidation extends ValidationInstrumentation {
                     try { store.delete(rideId); } catch (Throwable ignored) { }
                     try { service.phoneRides.delete(rideId); } catch (Throwable ignored) { }
                 }
+                for (String name : loadingIds) try { new File(getTargetContext().getFilesDir(), "rides/" + name).delete(); } catch (Throwable ignored) { }
                 if (chargeId != null) try { new File(getTargetContext().getFilesDir(), "charge-recordings/" + chargeId + ".csv").delete(); } catch (Throwable ignored) { }
                 main(() -> { activity.finish(); ScooterService.setUiVisible(false); getTargetContext().stopService(new Intent(getTargetContext(), ScooterService.class)); });
                 await(activity::isDestroyed, "the Activity did not finish", 8000);

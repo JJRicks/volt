@@ -112,12 +112,24 @@ public final class RideStore {
         /** Journal-derived cumulative coverage at this point, excluding later partial readings. */
         final long speedCoverageMs;
         public final Double voltageV, powerW, speedKmh, batteryPercent, odometerKm, chargingState;
+        /**
+         * The battery's temperature in °C (the journal's temperature_c, fresh and in range as the summary's minimum and
+         * maximum take it), or null. A replay carries it; the saved index's preview doesn't (its layout is shared with
+         * the iPhone), so trend() replays a ride with temperatures rather than serve that preview (missingTemperature).
+         */
+        public final Double temperatureC;
         private Point(long wallMs, long monotonicMs, long elapsedMs, int segment, Double voltageV, Double powerW,
                 Double speedKmh, Double batteryPercent, Double odometerKm, Double chargingState, long speedCoverageMs) {
+            this(wallMs, monotonicMs, elapsedMs, segment, voltageV, powerW, speedKmh, batteryPercent, odometerKm, chargingState,
+                    speedCoverageMs, null);
+        }
+        private Point(long wallMs, long monotonicMs, long elapsedMs, int segment, Double voltageV, Double powerW,
+                Double speedKmh, Double batteryPercent, Double odometerKm, Double chargingState, long speedCoverageMs,
+                Double temperatureC) {
             this.wallMs = wallMs; this.monotonicMs = monotonicMs; this.elapsedMs = elapsedMs; this.segment = segment;
             this.voltageV = voltageV; this.powerW = powerW; this.speedKmh = speedKmh;
             this.batteryPercent = batteryPercent; this.odometerKm = odometerKm; this.chargingState = chargingState;
-            this.speedCoverageMs = speedCoverageMs;
+            this.speedCoverageMs = speedCoverageMs; this.temperatureC = temperatureC;
         }
         public Map<String, Object> fields() {
             LinkedHashMap<String, Object> result = new LinkedHashMap<String, Object>();
@@ -422,9 +434,12 @@ public final class RideStore {
         private AnalysisSnapshot(Accumulator accumulator) {
             summary = new Summary(accumulator);
             points = trendPoints(accumulator, MAX_TREND_POINTS);
+            savedPreview = false;
         }
+        /** True for a preview read back from the saved index, which keeps no temperatures (Point.temperatureC). */
+        private final boolean savedPreview;
         /** A saved summary with its saved preview (RideSummaryStore). */
-        private AnalysisSnapshot(Summary summary, List<Point> points) { this.summary = summary; this.points = points; }
+        private AnalysisSnapshot(Summary summary, List<Point> points) { this.summary = summary; this.points = points; savedPreview = true; }
     }
     /**
      * One cache for every finished journal, keyed by its length and modified time: get(), list(), trend() and
@@ -890,15 +905,23 @@ public final class RideStore {
         return summary;
     }
     /** Not synchronized as a whole: each get() takes the monitor only to read or fill the cache. */
-    public List<Summary> list() throws IOException {
+    public List<Summary> list() throws IOException { return list(null); }
+    /** How far list() has got: the journals read so far and how many there are (the Rides list's "Reading rides…"). */
+    public interface ListProgress { void read(int done, int total); }
+    /** list(), telling progress (when not null) the count once the folder is listed and again after each journal. */
+    public List<Summary> list(ListProgress progress) throws IOException {
         ArrayList<Summary> result = new ArrayList<Summary>();
         File[] files = directory.listFiles();
         if (files == null) throw new IOException("Cannot list rides");
+        int total = 0, done = 0;
+        for (File f : files) if (isJournal(f)) total++;
+        if (progress != null) progress.read(0, total);
         java.util.HashSet<String> existing = new java.util.HashSet<>();
         for (File f : files) if (isJournal(f)) {
             String id = f.getName().substring(0, f.getName().length() - 4);
             existing.add(id);
             Summary summary = get(id); if (summary != null) result.add(summary);
+            if (progress != null) progress.read(++done, total);
         }
         retainCached(existing);
         Collections.sort(result, NEWEST_FIRST);
@@ -1058,8 +1081,11 @@ public final class RideStore {
         if (preview && !matches && (cached = savedEntry(id, source, length, modified)) != null) matches = true;
         AnalysisSnapshot hit = matches ? cached.snapshot : null;
         if (hit == null && matches) hit = savedPreview(id, cached);
-        if (hit != null) return hit.points;
-        Accumulator parsed = read(source);
+        if (hit != null && !missingTemperature(hit)) return hit.points;
+        Accumulator parsed;
+        // A replay for temperatures that can't run still has the saved preview to show.
+        try { parsed = read(source); } catch (IOException | RuntimeException unreadable) { if (hit != null) return hit.points; throw unreadable; }
+        if (parsed == null && hit != null) return hit.points;
         // Only an unchanged, completed journal is cached; a rename during the replay just misses next time.
         if (parsed != null && parsed.stopped && source.length() == length && source.lastModified() == modified) {
             AnalysisSnapshot replayed = cacheFinished(id, length, modified, parsed).snapshot;
@@ -1077,7 +1103,15 @@ public final class RideStore {
         }
         if (cached == null || !cached.matches(source.length(), source.lastModified())) return null;
         AnalysisSnapshot hit = cached.snapshot;
-        return hit == null ? null : hit.points;
+        return hit == null || missingTemperature(hit) ? null : hit.points;
+    }
+    /**
+     * A preview from the saved index for a ride that recorded battery temperatures: the index keeps none, so a chart
+     * would show the Battery temperature line empty. trend() replays it instead, once per process (the replay's
+     * preview then stays in memory); a ride without temperatures keeps the saved preview.
+     */
+    private static boolean missingTemperature(AnalysisSnapshot snapshot) {
+        return snapshot.savedPreview && snapshot.summary.maximumTemperatureC != null;
     }
     /** Replay a finished journal without the preview cap or holding the recorder monitor. */
     public List<Point> fullTrend(String id) throws IOException {
@@ -1261,7 +1295,8 @@ public final class RideStore {
                 readingWall = wall; readingMono = mono; readingElapsed = elapsed; readingGaps = gaps;
             }
             if (moved) { motionWall = wall; motionElapsed = elapsed; motionGaps = gaps; speedAtMotion = lastSpeedMeasured; skippedAtMotion = speedSkipped; }
-            Point point = new Point(wall, mono, elapsed, (int)Math.min(Integer.MAX_VALUE, gaps), voltage, power, speed, soc, odo, chargingState, speedMs);
+            Point point = new Point(wall, mono, elapsed, (int)Math.min(Integer.MAX_VALUE, gaps), voltage, power, speed, soc, odo, chargingState, speedMs,
+                    temperature);
             lastPoint = point;
             if (rangeInspector != null) rangeInspector.accept(point);
             if (keepAllPoints) points.add(point);

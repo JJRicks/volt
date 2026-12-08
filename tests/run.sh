@@ -207,6 +207,8 @@ sources+=("$APP_DIR/src/com/jjricks/volt/HomeReadings.java" "$TEST_DIR/HomeReadi
 sources+=("$APP_DIR/src/com/jjricks/volt/KeepOnCharging.java" "$TEST_DIR/KeepOnChargingTest.java")
 # The Ride page's riding totals (2.0.7): today, 3 days, this week and this month over the saved rides.
 sources+=("$APP_DIR/src/com/jjricks/volt/RideTotals.java" "$APP_DIR/src/com/jjricks/volt/RideTotalsLadder.java" "$TEST_DIR/RideTotalsTest.java")
+# 2.0.8's Ride page: the live chart on a long ride, the Battery temperature line, and the rides list's loading count.
+sources+=("$APP_DIR/src/com/jjricks/volt/RideListProgress.java" "$TEST_DIR/RideReadingsTest.java")
 # Localization (l10n/README.md): the generated text catalog (T, M, EnglishText, AppLanguages), the Msg
 # that M needs, and every tests/l10n/*.sources list. Each line of a list is a repository path to compile
 # ("#" starts a comment); every listed tests/l10n/**Test.java then runs from the repository root as
@@ -262,6 +264,7 @@ java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.ChargeCurrentAverageTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.ChargeMeasureWindowTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.ChargeAlertPolicyTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.RideTotalsTest
+java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.RideReadingsTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.NotificationPacerTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.LiveRangeEstimatorTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.FastChargeTaperTest "$APP_DIR/docs/validation/data/fast-charge-taper-v7"

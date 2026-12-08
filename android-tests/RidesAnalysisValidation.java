@@ -69,6 +69,9 @@ public final class RidesAnalysisValidation extends ValidationInstrumentation {
             List<?> data = (List<?>)field(panel, "data"); List<String> offered = new ArrayList<>();
             for (Object series : data) offered.add(((RideChartData.Series)series).key);
             List<String> expected = new ArrayList<>(Arrays.asList(RideChartData.KEYS)); expected.add(GpsAccuracy.KEY);
+            // Then Battery temperature (2.0.8), also off unless chosen.
+            expected.add(RideChartData.TEMPERATURE_KEY);
+            check(!selected.contains(RideChartData.TEMPERATURE_KEY), "Battery temperature stays off until chosen");
             // Then the distance line (2.0.5), whichever source draws it; nothing else.
             if (offered.size() > expected.size()) expected.add(RideChartData.DISTANCE_KEY);
             check(offered.equals(expected), "Graph offers every reading line, then GPS accuracy, then distance: " + offered);

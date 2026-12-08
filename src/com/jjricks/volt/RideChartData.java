@@ -255,6 +255,28 @@ public final class RideChartData {
         }
         return Collections.unmodifiableList(result);
     }
+    /**
+     * The Rides page's live chart line for key (power_w, voltage_v, speed_kmh in mph with imperial, battery_percent):
+     * each point's reading at its wall time, numbered by run. A new run starts where the recording has a gap (a new
+     * segment, as connects() breaks a saved ride's line) or the reading is missing, and nowhere else. The live preview
+     * thins itself as the ride grows (RideStore's pointStride doubles past 600 points), so after about 20 minutes its
+     * points are 4 s or more apart: a rule on the time between points would break every one of them apart.
+     */
+    public static List<Value> live(List<RideStore.Point> source, String key, boolean imperial) {
+        List<Value> result = new ArrayList<>();
+        int run = 0, segment = 0; boolean broken = false;
+        for (RideStore.Point p : source) {
+            Double value = "voltage_v".equals(key) ? p.voltageV : "speed_kmh".equals(key) ? p.speedKmh
+                    : "battery_percent".equals(key) ? p.batteryPercent : p.powerW;
+            if (!result.isEmpty() && p.segment != segment) broken = true;
+            segment = p.segment;
+            if (value == null || !Double.isFinite(value)) { broken |= !result.isEmpty(); continue; }
+            if (broken) run++;
+            broken = false;
+            result.add(new Value(p.wallMs, "speed_kmh".equals(key) && imperial ? value / RideStore.KM_PER_MILE : value, run));
+        }
+        return result;
+    }
     /** The lines Ride details' Ride readings graph offers: build()'s eight, then GPS accuracy and distance (off unless chosen). */
     public static List<Series> forRide(List<RideStore.Point> scooter, PhoneRideStore.Track phone, boolean miles, boolean fullDetail, boolean inferRegen) {
         return forRide(scooter, phone, miles, fullDetail, inferRegen, null);
@@ -266,6 +288,55 @@ public final class RideChartData {
         lines.add(gpsAccuracy(scooter, phone, miles, fullDetail, T.READINGS_CHART_GPS_ACCURACY));
         lines.add(distance(scooter, phone, miles, fullDetail, ride, T.READINGS_CHART_DISTANCE, T.READINGS_CHART_GPS_DISTANCE));
         return Collections.unmodifiableList(lines);
+    }
+    /**
+     * The lines Ride details' Ride readings graph shows: forRide()'s, with Battery temperature (off unless chosen, as
+     * GPS accuracy and distance are) after GPS accuracy, so distance stays last. temperatureUnit is the Units setting's
+     * temperature_unit ("f" for °F; anything else, null included, is °C), read as the charge graph reads it
+     * (DisplayTemperature).
+     */
+    public static List<Series> forRide(List<RideStore.Point> scooter, PhoneRideStore.Track phone, boolean miles, boolean fullDetail, boolean inferRegen,
+                                       RideStore.Summary ride, String temperatureUnit) {
+        return withTemperature(forRide(scooter, phone, miles, fullDetail, inferRegen, ride), scooter, temperatureUnit, fullDetail);
+    }
+    /** forRide()'s lines with Battery temperature from scooter's points added before the last (distance). */
+    static List<Series> withTemperature(List<Series> forRide, List<RideStore.Point> scooter, String temperatureUnit, boolean fullDetail) {
+        List<Series> lines = new ArrayList<>(forRide);
+        lines.add(Math.max(0, lines.size() - 1), temperature(scooter, temperatureUnit, fullDetail, T.READINGS_TEMPERATURE_C));
+        return Collections.unmodifiableList(lines);
+    }
+    /** True when lines already hold the Battery temperature line. */
+    static boolean hasTemperature(List<Series> lines) {
+        for (Series line : lines) if (TEMPERATURE_KEY.equals(line.key)) return true;
+        return false;
+    }
+    /** The Battery temperature line's key: the journal's own, as the charge graph's Temperature line. */
+    public static final String TEMPERATURE_KEY = "temperature_c";
+    /**
+     * Its colour, a warm red no other ride line uses, and its pattern slot (10: dashed, index % 3 == 1, as Wheel speed,
+     * Battery % and Energy / distance, whose blue, yellow and grey it stands apart from).
+     */
+    public static final int TEMPERATURE_COLOR = 0xffe8675f, TEMPERATURE_INDEX = 10;
+    /**
+     * The battery's temperature at each scooter point (RideStore.Point.temperatureC), shown in °C or °F as the charge
+     * graph's Temperature line (DisplayTemperature.fromCelsius), with its scale (ChartScale.range for a temperature, which
+     * may go below zero). A point without a reading is a break, and a recorded gap stays one (connects()), as the other
+     * scooter lines. A ride that recorded none has no values ("no data"). labelId is its legend name's catalog id.
+     */
+    static Series temperature(List<RideStore.Point> scooter, String temperatureUnit, boolean fullDetail, int labelId) {
+        String unit = DisplayTemperature.unit(temperatureUnit);
+        List<Value> values = new ArrayList<>(scooter.size());
+        double low = Double.POSITIVE_INFINITY, high = Double.NEGATIVE_INFINITY;
+        for (RideStore.Point p : scooter) {
+            checkCanceled(); if (fullDetail) RideStore.checkDetailMemory();
+            Double shown = p.temperatureC == null ? null : DisplayTemperature.fromCelsius(p.temperatureC, temperatureUnit);
+            if (shown != null && !Double.isFinite(shown)) shown = null;
+            if (shown != null) { low = Math.min(low, shown); high = Math.max(high, shown); }
+            values.add(new Value(p.elapsedMs, shown, p.segment));
+        }
+        if (!Double.isFinite(low)) { low = 0; high = 1; }
+        return new Series(TEMPERATURE_KEY, TEMPERATURE_KEY, labelId, unit, TEMPERATURE_COLOR, TEMPERATURE_INDEX, values,
+                ChartScale.range(TEMPERATURE_KEY, unit, false, low, high));
     }
     /**
      * The GPS accuracy line: each fix's reported accuracy (metres, or feet for miles), on the scooter's timeline like
