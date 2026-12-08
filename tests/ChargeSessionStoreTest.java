@@ -408,6 +408,14 @@ public final class ChargeSessionStoreTest {
         dir=interrupted(t->t+"end,COMPLETE");
         got=new ChargeSessionStore(dir).recordings("one");
         check(got.size()==1&&got.get(0).stop==ChargeSessionStore.Stop.COMPLETE&&!journal(dir).contains("INTERRUPTED"),"A whole end line keeps its reason");
+        // No room for the newline (#958 r1 F01): the store still opens, and the whole end line keeps its reason.
+        dir=interrupted(t->t+"end,COMPLETE");
+        File locked=dir.listFiles()[0];
+        if(locked.setWritable(false)&&!locked.canWrite()){
+            got=new ChargeSessionStore(dir).recordings("one");
+            check(got.size()==1&&got.get(0).stop==ChargeSessionStore.Stop.COMPLETE,"A newline that can't be written doesn't stop the store opening");
+            for(File f:dir.listFiles())f.setWritable(true);
+        }else System.out.println("ChargeSessionStoreTest: read-only files are writable here (root?); the failing-newline case was not run");
         // Only a torn header: nothing to repair; the bytes stay, ended, and recovery goes on.
         dir=interrupted(t->"charge-v2,one,STO");
         new ChargeSessionStore(dir);

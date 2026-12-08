@@ -636,7 +636,7 @@ public final class RideStore {
                 "", "", "", "", candidate.direction.name(), timeZoneDetail(timeZone));
         writeNew(file(id), HEADER + start);
         active = candidate;
-        repairBeforeStop = false;
+        tailTorn = false;
         return id;
     }
 
@@ -720,20 +720,7 @@ public final class RideStore {
                 : isQuietStop(reason) ? quietDetails(reason, active.readingElapsed >= 0 ? active.readingMono : -1) : "";
         // After a failed write (Retry save), or with a tail that doesn't end its last row, the torn tail is repaired as the
         // recovery at the next launch would (repairTail), so STOP starts its own row instead of joining half of one.
-        File journal = file(active.id);
-        String stop = row("STOP", wallMillis, monotonicMillis, "", "", "", "", "", "", "", "", "", details);
-        if (journal.isFile() && (repairBeforeStop || !endsWithNewline(journal))) {
-            try { repairTail(journal); }
-            catch (IOException | RuntimeException failed) {
-                // The repair copies the journal, so it can fail where STOP alone fits (storage still nearly full). Its
-                // copy isn't left behind, and STOP still starts a row of its own: the half row ends before it, as a
-                // short row the reader skips.
-                new File(journal.getPath() + ".repair").delete();
-                if (!endsWithNewline(journal)) stop = "\n" + stop;
-            }
-        }
-        appendActive(stop);
-        repairBeforeStop = false;
+        appendActive(row("STOP", wallMillis, monotonicMillis, "", "", "", "", "", "", "", "", "", details), true);
         active.stop(wallMillis, monotonicMillis); active.stopReason = details;
         Summary result = new Summary(active);
         EndKind end = endKind(result);
@@ -1624,14 +1611,60 @@ public final class RideStore {
         if (!replacement.renameTo(file)) throw new IOException("Could not recover interrupted ride journal");
     }
     /**
-     * A write to the recording's journal failed since its start, so its tail may hold half a row or half a frame: the
-     * stop repairs it first (iPhone: RideRecorder.repairBeforeStop).
+     * A write to the recording's journal failed and its tail hasn't been repaired since, so it may end in half a row or
+     * half a frame: the next write repairs it first (the iPhone repairs at the stop: RideRecorder.repairBeforeStop).
      */
-    private boolean repairBeforeStop;
-    /** Appends to the recording's journal; a failed write leaves the tail for the stop to repair (repairBeforeStop). */
-    private void appendActive(String text) throws IOException {
-        try { append(file(active.id), text); }
-        catch (IOException | RuntimeException failed) { repairBeforeStop = true; throw failed; }
+    private boolean tailTorn;
+    private void appendActive(String text) throws IOException { appendActive(text, false); }
+    /**
+     * Appends to the recording's journal. After a failed write ({@link #tailTorn}), or with checkTail (the stop) when the
+     * journal doesn't end its last row, the tail is repaired first ({@link #endTornTail}), so the new rows are read as
+     * their own. A failed write leaves the tail for the next one.
+     */
+    private void appendActive(String text, boolean checkTail) throws IOException {
+        File journal = file(active.id);
+        try {
+            if (journal.isFile() && (tailTorn || checkTail && !endsWithNewline(journal))) text = endTornTail(journal) + text;
+            append(journal, text);
+            tailTorn = false;
+        } catch (IOException | RuntimeException failed) { tailTorn = true; throw failed; }
+    }
+    /**
+     * Repairs a torn tail as the recovery at the next launch would (repairTail) and returns "". The repair copies the
+     * journal, so it can fail where a row alone fits (storage still nearly full): then no copy is left behind, and this
+     * returns what ends the torn row so the next row is read as its own. Inside an open quoted field that is a closing
+     * quote, plus a column when the row would otherwise have the 15 of a whole one, so the reader skips it; after an
+     * unended row, a newline.
+     */
+    private static String endTornTail(File journal) throws IOException {
+        try { repairTail(journal); return ""; }
+        catch (IOException | RuntimeException failed) {
+            new File(journal.getPath() + ".repair").delete();
+            int open = openQuotedFields(journal);
+            if (open > 0) return open == 15 ? "\",\n" : "\"\n";
+            return endsWithNewline(journal) ? "" : "\n";
+        }
+    }
+    /**
+     * When the file ends inside a quoted field (as csvRecord reads it), the number of fields its unended row has so far,
+     * that one included; otherwise 0.
+     */
+    static int openQuotedFields(File file) throws IOException {
+        Reader reader = new BufferedReader(new InputStreamReader(new FileInputStream(file), "UTF-8"));
+        boolean quoted = false, afterQuote = false, empty = true;
+        int fields = 1, c;
+        try {
+            while ((c = reader.read()) != -1) {
+                if (quoted) { if (c == '"') { quoted = false; afterQuote = true; } else empty = false; }
+                else if (afterQuote && c == '"') { quoted = true; afterQuote = false; empty = false; }
+                else if (c == ',') { fields++; empty = true; afterQuote = false; }
+                else if (c == '\n') { fields = 1; empty = true; afterQuote = false; }
+                else if (c == '\r') { }
+                else if (c == '"' && empty && !afterQuote) quoted = true;
+                else { empty = false; afterQuote = false; }
+            }
+        } finally { reader.close(); }
+        return quoted ? fields : 0;
     }
     /** Whether the file is empty or its last byte ends a line. */
     static boolean endsWithNewline(File file) throws IOException {

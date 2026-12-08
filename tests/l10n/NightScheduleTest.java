@@ -428,6 +428,9 @@ public final class NightScheduleTest {
                     && NightPlaces.startWall(write(dir, "z-phone.csv", "event\nSTART,17000", 1)) == Long.MIN_VALUE
                     && NightPlaces.startWall(write(dir, "w-phone.csv", "event\r\nSTART,1700000000000,1\r\n", 1)) == 1_700_000_000_000L,
                     "no START, a malformed one, a cut-off one, and CRLF lines");
+            // A journal whose first write tore START (the next start repaired it and wrote a GAP) is placed by its file date.
+            write(dir, "ride-torn-phone.csv", "event,wall_ms,monotonic_ms\nGAP,2000000000000,5\nGPS,1,1,48.86,2.35,8\n", 2_000_000_000_000L);
+            check(NightPlaces.lastRide(dir).latitude == 48.9, "a journal without START, newer by its file date than every START, wins");
         } finally {
             File[] left = dir.listFiles();
             if (left != null) for (File f : left) f.delete();

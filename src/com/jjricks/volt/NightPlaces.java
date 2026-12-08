@@ -57,14 +57,17 @@ final class NightPlaces {
     /**
      * The first good fix of the newest phone journal (…-phone.csv) that has one, rounded; null when no
      * recent ride was recorded with location. Newest by the journal's own START time, not its file date: a
-     * restore doesn't keep phone journals' dates. A journal with no readable START comes after those with one,
-     * newest file first.
+     * restore doesn't keep phone journals' dates. A journal with no readable START (a torn first write) is
+     * placed by its file date instead.
      */
     static NightSchedule.Place lastRide(File directory) {
         File[] journals = directory == null ? null : directory.listFiles((dir, name) -> name.endsWith("-phone.csv"));
         if (journals == null || journals.length == 0) return null;
         Map<File, long[]> keys = new HashMap<>();
-        for (File journal : journals) keys.put(journal, new long[]{startWall(journal), journal.lastModified()});
+        for (File journal : journals) {
+            long start = startWall(journal), modified = journal.lastModified();
+            keys.put(journal, new long[]{start == Long.MIN_VALUE ? modified : start, modified});
+        }
         Arrays.sort(journals, (a, b) -> {
             long[] x = keys.get(a), y = keys.get(b);
             if (x[0] != y[0]) return Long.compare(y[0], x[0]);

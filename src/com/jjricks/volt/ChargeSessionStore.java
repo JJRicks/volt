@@ -573,8 +573,9 @@ public final class ChargeSessionStore {
             // A process restart never silently resumes a capture. Interrupted journals remain inspectable,
             // but do not enter learned curves because their stop/continuity was not observed.
             File file=new File(directory,name);
-            // A torn last line first (a write cut short): the end marker never joins it.
-            repairTail(file);
+            // A torn last line first (a write cut short): the end marker never joins it. Best effort: with no room for a
+            // newline, a whole end line without one is still read (ended), and the store must open.
+            try{repairTail(file);}catch(IOException|RuntimeException unrepaired){}
             // A stop that a process death cut short after its end line keeps that line: a second one would make it unreadable.
             if(!ended(file))append(file,"end,INTERRUPTED\n");
             File recovered=new File(directory,name.replace(".active",".csv"));
