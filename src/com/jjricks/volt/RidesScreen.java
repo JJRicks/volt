@@ -130,6 +130,13 @@ public final class RidesScreen implements AppScreen {
     /** A finished background read, handed to the next refreshHistory() or chooseComparison(); null when none. */
     private List<RideStore.Summary> loadedHistory, loadedComparison;
     private IOException historyFailure, comparisonFailure;
+    /** The running list read's progress ("Reading rides… N of M" under the placeholder rows); null when none. */
+    private RideListProgress listProgress;
+    /** The placeholder rows' loading line and the room kept for it; null while no placeholder shows. */
+    private TextView loadingLine; private View loadingRoom;
+    /** The line as last shown ("" before it shows): the placeholder rows' value for screen readers. */
+    private String loadingLineShown = "";
+    private final Runnable loadingTick = this::tickLoadingLine;
     /** The wide pane's key whose chart preview is loading on rideListLoader, then its result; null when none. */
     private String detailWanted, detailLoadedKey;
     private List<RideStore.Point> detailLoaded;
@@ -232,6 +239,8 @@ public final class RidesScreen implements AppScreen {
         int liveChoice = 0; for (int i = 0; i < liveKeys.length; i++) if (liveKeys[i].equals(chartKey)) liveChoice = i;
         liveChips.select(liveChoice, false); activeCard.addView(liveChips);
         liveChart = ui.new ChartView(); activeCard.addView(liveChart, new LinearLayout.LayoutParams(-1, ui.dp(180)));
+        // Its breaks are the recording's own (points()): the 3.5 s rule would break a long ride's thinned preview apart.
+        liveChart.setGapThresholdMs(Long.MAX_VALUE);
         reconnectButton = ui.secondaryButton(T.ridesReconnect(), host::connect); iconize(reconnectButton, "bluetooth");
         reconnectButton.setContentDescription(T.ridesReconnectDescription()); reconnectButton.setVisibility(View.GONE);
         activeCard.addView(reconnectButton);
@@ -704,6 +713,8 @@ public final class RidesScreen implements AppScreen {
     }
     private void loadHistory() {
         if (historyLoading) { historyReload = true; return; }
+        final RideListProgress progress = new RideListProgress(android.os.SystemClock.uptimeMillis());
+        listProgress = progress;
         if (!historyLoaded) showHistorySkeleton();
         historyLoading = true;
         final int generation = ++historyGeneration;
@@ -712,7 +723,7 @@ public final class RidesScreen implements AppScreen {
         try {
             rideListLoader.execute(() -> {
                 List<RideStore.Summary> loaded = null; IOException failure = null;
-                try { loaded = store.list(); } catch (IOException unreadable) { failure = unreadable; }
+                try { loaded = store.list(progress); } catch (IOException unreadable) { failure = unreadable; }
                 // The wide pane's chart preview comes from the same worker, so the pane never replays on the UI thread.
                 String chosen = loaded == null || remembered == null ? null : chosenRide(stoppedRides(loaded), remembered);
                 if (chosen != null) {
@@ -759,9 +770,47 @@ public final class RidesScreen implements AppScreen {
         }
         group.setFocusable(true); group.setContentDescription(T.ridesHistoryLoading());
         history.addView(group);
+        loadingLine(group);
         // The link stays reachable while the rides load, under the loading card.
         if (mode == SUMMARY) { LinearLayout link = ui.groupCard(); allRidesLink(link); history.addView(link); }
         if (wide) detailSkeleton();
+    }
+    /**
+     * Under the placeholder rows: "Reading rides… 42 of 135" once the read has run 1.5 s (RideListProgress), changing
+     * at most four times a second. Its room is kept from the start, so nothing moves when it shows. Screen readers keep
+     * hearing the rows' "Loading rides…", with the line as their value (read when they reach the rows, never announced
+     * on each change). As the iPhone's RideSkeleton.
+     */
+    private void loadingLine(View rows) {
+        FrameLayout frame = new FrameLayout(host.activity());
+        frame.setPadding(ui.dp(4), ui.dp(6), ui.dp(4), 0);
+        frame.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        String room = Fmt.integer(RideListProgress.ROOM);
+        TextView kept = ui.caption(T.ridesLoadingProgress(room, room)); kept.setVisibility(View.INVISIBLE);
+        frame.addView(kept, new FrameLayout.LayoutParams(-1, -2));
+        TextView line = ui.caption("");
+        frame.addView(line, new FrameLayout.LayoutParams(-1, -2));
+        history.addView(frame);
+        loadingLine = line; loadingRoom = frame; loadingLineShown = "";
+        rows.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                if (loadingLineShown.isEmpty()) return;
+                if (Build.VERSION.SDK_INT >= 30) info.setStateDescription(loadingLineShown);
+                else info.setContentDescription(T.ridesChartCellDescription(String.valueOf(host.getContentDescription()), loadingLineShown));
+            }
+        });
+        history.removeCallbacks(loadingTick);
+        tickLoadingLine();
+    }
+    /** The loading line's next step; it stops once the placeholder rows are gone (the list, or its error, replaced them). */
+    private void tickLoadingLine() {
+        if (closed || loadingLine == null || loadingRoom.getParent() != history) { loadingLine = null; loadingRoom = null; return; }
+        RideListProgress progress = listProgress;
+        int[] shown = progress == null ? null : progress.shown(android.os.SystemClock.uptimeMillis());
+        String text = shown == null ? "" : T.ridesLoadingProgress(Fmt.integer(shown[0]), Fmt.integer(shown[1]));
+        if (!text.equals(loadingLineShown)) { loadingLine.setText(text); loadingLineShown = text; }
+        history.postDelayed(loadingTick, RideListProgress.TICK_MS);
     }
     private View skeletonBlock(float radius) {
         View block = new View(host.activity()); block.setBackground(ui.shape(ui.raised, radius, 0));
@@ -1209,6 +1258,17 @@ public final class RidesScreen implements AppScreen {
         int overlayLimit = ui.dp(112); ScrollView overlayScroll;
         /** The ride's summary: its first odometer reading is the distance line's zero (RideChartData.distance). */
         final RideStore.Summary ride;
+        /**
+         * The Battery temperature line's points when measured came from the saved index, which keeps no temperatures:
+         * read on chartLoader (RideStore.trendWithTemperatures, which may replay the journal), never on the UI thread;
+         * null until they arrive, and the line is added then. Read only while the rider has the line chosen and the panel
+         * is on screen (RideChartData.replayTemperatures); temperatureLoad is that read, cancelled (and cleared, so a
+         * later choice or a reopened panel reads again) when the panel leaves the screen or the line is unchosen, and
+         * temperatureGeneration drops a cancelled read's late result (#969 round 2, F03).
+         */
+        List<RideStore.Point> temperaturePoints; java.util.concurrent.Future<?> temperatureLoad; int temperatureGeneration;
+        /** This panel's latest expanded copy (current while expandedDialog is set): a temperature read that lands then fills its preview too. */
+        ChartPanel expandedPanel;
         ChartPanel(String rideId, List<RideStore.Point> measured, PhoneRideStore.Track phone, boolean full, boolean inferRegen, RideStore.Summary ride) {
             super(host.activity()); this.ride = ride; this.rideId = rideId; this.measured = measured; this.phone = phone; this.full = full;
             this.inferRegen = inferRegen;
@@ -1288,7 +1348,41 @@ public final class RidesScreen implements AppScreen {
         void update() {
             applyData(RideChartData.forRide(measured, phone, !"km".equals(preferences.getString("units", "mi")), false, inferRegen, ride));
         }
+        /**
+         * Starts or cancels the Battery temperature read to match RideChartData.replayTemperatures: a ride that recorded
+         * temperatures whose preview has none (the saved index's), with the line chosen and the panel on screen. Its
+         * temperatures come off the UI thread; a read that fails leaves the line at "no data" for this panel.
+         */
+        void loadTemperatures() {
+            boolean wanted = !closed && measured != null && ride != null && RideChartData.replayTemperatures(chosen.contains(RideChartData.TEMPERATURE_KEY),
+                    full, isAttachedToWindow(), RideChartData.anyTemperature(measured), ride.maximumTemperatureC);
+            if (!wanted) { cancelTemperatures(); return; }
+            if (temperatureLoad != null || temperaturePoints != null) return;
+            final RideStore store = service.rides; final int generation = ++temperatureGeneration;
+            try {
+                temperatureLoad = chartLoader.submit(() -> {
+                    List<RideStore.Point> loaded;
+                    try { loaded = store.trendWithTemperatures(rideId); } catch (IOException | RuntimeException unreadable) { loaded = null; }
+                    final List<RideStore.Point> result = loaded;
+                    host.activity().runOnUiThread(() -> {
+                        if (closed || generation != temperatureGeneration) return;
+                        temperatureLoad = null; temperaturePoints = result != null ? result : measured; update();
+                        // Expand tapped while this read ran: its preview (and Preview · Retry, F05) gets the line too.
+                        ChartPanel expanded = expandedDialog != null ? expandedPanel : null;
+                        if (expanded != null && !expanded.fullDataLoaded && expanded.temperaturePoints == null) { expanded.temperaturePoints = temperaturePoints; expanded.update(); }
+                    });
+                });
+            } catch (java.util.concurrent.RejectedExecutionException screenClosed) { temperatureLoad = null; }
+        }
+        void cancelTemperatures() {
+            temperatureGeneration++;
+            if (temperatureLoad != null) { temperatureLoad.cancel(true); temperatureLoad = null; }
+        }
         void applyData(List<RideChartData.Series> prepared) {
+            // update()'s lines come without Battery temperature: it joins them from this panel's points (the full load's have it).
+            if (!RideChartData.hasTemperature(prepared))
+                prepared = RideChartData.withTemperature(prepared, temperaturePoints != null ? temperaturePoints : measured, temperatureUnit(), false);
+            loadTemperatures();
             data = prepared;
             choices.removeAllViews();
             for (RideChartData.Series series : data) {
@@ -1303,6 +1397,7 @@ public final class RidesScreen implements AppScreen {
                 style.run(); toggle.setOnCheckedChangeListener((button, checked) -> {
                     if (checked) chosen.add(series.key); else chosen.remove(series.key);
                     preferences.edit().putStringSet("ride_chart_series", new LinkedHashSet<>(chosen)).apply(); style.run(); chart.set(data, chosen);
+                    if (RideChartData.TEMPERATURE_KEY.equals(series.key)) loadTemperatures();
                 }); choices.addView(toggle);
             }
             chart.set(data, chosen);
@@ -1327,6 +1422,9 @@ public final class RidesScreen implements AppScreen {
         void expand() {
             if (closed || !isAttachedToWindow() || (expandedDialog != null && expandedDialog.isShowing())) return;
             ChartPanel expanded = new ChartPanel(rideId, measured, phone, true, inferRegen, ride);
+            // Temperatures this panel already read: the expanded preview, and Preview · Retry if the full load is refused (F05).
+            if (temperaturePoints != null) { expanded.temperaturePoints = temperaturePoints; expanded.update(); }
+            expandedPanel = expanded;
             // Opened again by a fold: the span and cursor it had (the full journal's load keeps them, clamped).
             if (arriving != null && rideId.equals(arriving.ride) && arriving.chartView instanceof RideChartView.State)
                 expanded.keepView((RideChartView.State) arriving.chartView);
@@ -1371,12 +1469,13 @@ public final class RidesScreen implements AppScreen {
                 fullLoadRetry = retry; phoneRefreshers.add(retry); return;
             }
             final boolean miles = !"km".equals(preferences.getString("units", "mi"));
+            final String temperatureUnit = temperatureUnit();
             final RideStore rideStore = service.rides; final PhoneRideStore phoneStore = service.phoneRides;
             fullLoad = chartLoader.submit(() -> {
                 try {
                     List<RideStore.Point> all = rideStore.fullTrend(rideId);
                     PhoneRideStore.Track track = phoneStore == null ? null : phoneStore.loadSnapshot(rideId);
-                    List<RideChartData.Series> prepared = RideChartData.forRide(all, track, miles, true, inferRegen, ride);
+                    List<RideChartData.Series> prepared = RideChartData.forRide(all, track, miles, true, inferRegen, ride, temperatureUnit);
                     host.activity().runOnUiThread(() -> {
                         if (!currentLoad(generation, expanded, dialog)) return;
                         fullLoad = null; expanded.fullDataLoaded = true;
@@ -1412,8 +1511,10 @@ public final class RidesScreen implements AppScreen {
             loadGeneration++; if (fullLoad != null) { fullLoad.cancel(true); fullLoad = null; }
             if (fullLoadRetry != null) { phoneRefreshers.remove(fullLoadRetry); fullLoadRetry = null; }
         }
+        @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); loadTemperatures(); }
         @Override protected void onDetachedFromWindow() {
-            cancelFullLoad(); if (expandedDialog != null) expandedDialog.dismiss(); super.onDetachedFromWindow();
+            // The temperature read is cancelled last: closing the dialog may refresh this panel, which would start one.
+            cancelFullLoad(); if (expandedDialog != null) expandedDialog.dismiss(); cancelTemperatures(); super.onDetachedFromWindow();
         }
     }
     /** Energy, quality, sensor history, notes, exports and Delete: shared by the details page and the wide detail pane. */
@@ -2838,17 +2939,24 @@ public final class RidesScreen implements AppScreen {
         @Override public void updateMeasureState(TextPaint paint) { paint.setTypeface(typeface); }
     }
 
+    /** The live chart's line: it breaks where the recording does (RideChartData.live), and nowhere else. */
     private List<Ui.Point> points(List<RideStore.Point> source, String key) {
         List<Ui.Point> result = new ArrayList<Ui.Point>(); boolean imperial = !"km".equals(preferences.getString("units", "mi"));
         for (RideStore.Point p : source) {
             Double value = key.equals("voltage_v") ? p.voltageV : key.equals("speed_kmh") ? p.speedKmh : key.equals("battery_percent") ? p.batteryPercent : p.powerW;
             if (value != null) result.add(new Ui.Point(p.wallMs, key.equals("speed_kmh") && imperial ? value / RideStore.KM_PER_MILE : value));
         }
+        // The same points, numbered by run: a recorded gap or a missing reading starts a new one.
+        List<RideChartData.Value> runs = RideChartData.live(source, key, imperial);
+        for (int i = 1; i < result.size() && i < runs.size(); i++)
+            if (runs.get(i).segment != runs.get(i - 1).segment) result.set(i, new Ui.Point(result.get(i).millis, result.get(i).value, true));
         return result;
     }
     private String chartUnit(String key) { return key.equals("voltage_v") ? "V" : key.equals("battery_percent") ? "%" : key.equals("speed_kmh") ? !"km".equals(preferences.getString("units", "mi")) ? "mph" : "km/h" : "W"; }
     private int chartColor(String key) { return key.equals("voltage_v") ? ui.blue : key.equals("speed_kmh") ? ui.orange : ui.accent; }
     private boolean miles() { return !"km".equals(preferences.getString("units", "mi")); }
+    /** The Units setting's temperature (DisplayTemperature reads it: °F, or °C when unset): the ride graph's Battery temperature line. */
+    private String temperatureUnit() { return preferences.getString("temperature_unit", null); }
     private String shortDate(long wall) { return new SimpleDateFormat(datePattern(RIDE_DATE), Fmt.locale(Locale.getDefault())).format(new Date(wall)) + " · " + DisplayTime.clock(host.activity(), preferences, wall); }
     private String longDate(long wall) { return new SimpleDateFormat(datePattern(RIDE_DAY_DATE), Fmt.locale(Locale.getDefault())).format(new Date(wall)) + " · " + DisplayTime.clock(host.activity(), preferences, wall); }
     private static int blend(int a, int b, double fraction) {
@@ -3125,6 +3233,7 @@ public final class RidesScreen implements AppScreen {
     @Override public void close() {
         if (wide && !closed) wideListScroll = scroll.getScrollY();
         closed = true; phoneRefreshers.clear(); phoneLoader.shutdownNow(); chartLoader.shutdownNow();
+        if (history != null) history.removeCallbacks(loadingTick);
         if (totals != null) totals.close();
         // Not interrupted: a read in progress finishes and fills the ride cache for the next visit.
         rideListLoader.shutdown(); thumbLoader.shutdownNow(); for (RouteMapView map : maps) map.close(); maps.clear();

@@ -770,10 +770,12 @@ final class BackupArchive {
         String kept = OdometerCarry.merged(here instanceof String ? (String) here : null, incoming instanceof String ? (String) incoming : null);
         if (kept != null) result.get("app_settings").put(OdometerCarry.key(id), kept);
     }
-    /** Dashboards or scooter preferences: each mapped scooter's entries are replaced as a set. */
+    /** Dashboards or scooter preferences: each mapped scooter's entries are replaced as a set. A layout file carries only
+     * Widgets Home's {@code dashboard_} keys, so it replaces only those: riding mode's layout and power scale stay. */
     private static void perScooter(String category, Prepared prepared, Map<String, String> mapping, Map<String, Integer> uses, Map<String, String> names,
             Map<String, Map<String, Object>> result, List<CharSequence> lines) {
         Set<String> sources = perProfile(prepared.preferences, category), replaced = new LinkedHashSet<>(), shared = new LinkedHashSet<>(); int skipped = 0;
+        boolean layoutFile = prepared.kind.equals("layout");
         for (String source : sources) {
             String target = mapping.get(source);
             if (target == null || target.equals(SKIP)) { skipped++; continue; }
@@ -781,7 +783,8 @@ final class BackupArchive {
             replaced.add(target);
             for (String name : BackupRegistry.NAMESPACES) {
                 result.get(name).keySet().removeIf(key -> { BackupRegistry.Rule rule = BackupRegistry.rule(name, key);
-                    return rule != null && rule.perProfile && target.equals(rule.profile(key)) && (category.equals(rule.category) || (category.equals(BackupRegistry.DASHBOARDS) && rule.excluded() && rule.key.startsWith("dashboard_"))); });
+                    return rule != null && rule.perProfile && target.equals(rule.profile(key)) && (!layoutFile || rule.key.startsWith("dashboard_"))
+                            && (category.equals(rule.category) || (category.equals(BackupRegistry.DASHBOARDS) && rule.excluded() && rule.key.startsWith("dashboard_"))); });
                 for (Map.Entry<String, Object> entry : prepared.preferences.get(name).entrySet()) {
                     BackupRegistry.Rule rule = BackupRegistry.rule(name, entry.getKey());
                     if (rule != null && category.equals(rule.category) && rule.perProfile && source.equals(rule.profile(entry.getKey())))
@@ -875,9 +878,16 @@ final class BackupArchive {
         File kept = AppDataArchive.contained(new File(prepared.directory, ORIGINALS), path);
         if (kept.exists()) return;
         File journal = AppDataArchive.contained(prepared.data, "files/" + path), partial = new File(kept.getPath() + ".partial");
-        AppDataArchive.copyFile(journal, partial, AppDataArchive.MAX_FILE_BYTES);
-        partial.setLastModified(journal.lastModified());
-        Files.move(partial.toPath(), kept.toPath(), StandardCopyOption.ATOMIC_MOVE);
+        try {
+            AppDataArchive.copyFile(journal, partial, AppDataArchive.MAX_FILE_BYTES);
+            partial.setLastModified(journal.lastModified());
+            Files.move(partial.toPath(), kept.toPath(), StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException failure) {
+            // A copy cut short (no space) is removed at once: left in the stage, it would hold that space until the stage
+            // goes, and a retry in this session would need it on top (BackupTransaction's margin). Council P3 on #966.
+            try { AppDataArchive.deleteTree(partial); } catch (IOException cleanup) { failure.addSuppressed(cleanup); }
+            throw failure;
+        }
     }
     /** Puts one kept journal back in the stage; false when none was kept. */
     private static boolean restoreOriginal(Prepared prepared, String path) throws IOException {

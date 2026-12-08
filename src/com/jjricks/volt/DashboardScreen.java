@@ -9647,6 +9647,8 @@ public final class DashboardScreen implements AppScreen {
     private boolean reconcileModelTiles(java.util.List<String> tiles, java.util.List<String> previous) {
         String before = config.storedWidgetsJson();
         if (!config.adaptSettingTiles(tiles, previous)) return false;
+        // Defaults standing in for an unreadable stored dashboard follow the model on screen only: the stored form stays.
+        if (config.keepingUnreadable()) return true;
         config.save();
         if (before != null && preferences.contains(restoreUndoKey)) {
             try {

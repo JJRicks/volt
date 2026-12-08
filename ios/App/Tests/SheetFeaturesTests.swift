@@ -171,7 +171,7 @@ final class SheetFeaturesTests: XCTestCase {
         XCTAssertEqual(held.held, SecurityText.released, "held while a sheet is up")
         XCTAssertNotEqual(model.rides.message?.text, SecurityText.released, "not drawn under it")
         sheet = false
-        let end = Date().addingTimeInterval(3)
+        let end = Date().addingTimeInterval(30) // returns early; only bounds a hang
         while model.rides.message?.text != SecurityText.released && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
         XCTAssertEqual(model.rides.message?.text, SecurityText.released, "shown once the sheet closes")
         XCTAssertNil(held.held)

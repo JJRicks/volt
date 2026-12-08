@@ -259,7 +259,8 @@ final class ChargePictureTests: XCTestCase {
             let w = UIWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 100))
             w.rootViewController = UIHostingController(rootView: row)
             w.makeKeyAndVisible()
-            for _ in 0..<50 where box.width < 0 { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+            // Until laid out (a fixed second can run out on a loaded runner); 30 s only bounds a hang.
+            XCTAssertTrue(MainQueueWait.until { box.width >= 0 }, "laid out")
             XCTAssertEqual(200 - box.width, TimeCaptionLayout.room(dots: dots), accuracy: 0.5, dots ? "two readings" : "one reading")
             w.isHidden = true
         }
@@ -349,28 +350,65 @@ final class ChargePictureTests: XCTestCase {
     func testTheTakeoverClipKeepsTheHeroAcrossItsChanges() {
         let flag = ClipFlag()
         ClipProbe.made = 0
+        ClipProbe.drawn = 0
         let host = UIHostingController(rootView: ClipHolder(flag: flag))
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 400))
         window.rootViewController = host
         window.makeKeyAndVisible()
         defer { window.isHidden = true; window.rootViewController = nil }
-        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        ClipProbe.awaitDrawn(after: 0)
         XCTAssertEqual(ClipProbe.made, 1)
+        // Each flip is drawn before the next: a fixed 0.1 s could pass without a redraw on a loaded runner, and then a
+        // hero made again would go unseen (a false pass).
         for on in [false, true, false, true] {
+            let drawn = ClipProbe.drawn
             flag.on = on
-            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            ClipProbe.awaitDrawn(after: drawn)
         }
         XCTAssertEqual(ClipProbe.made, 1, "the hero was never made again")
         let rect = CGRect(x: 0, y: 0, width: 100, height: 50)
         XCTAssertEqual(TakeoverClip.Bounds(bounded: true).path(in: rect).boundingRect, rect)
         XCTAssertTrue(TakeoverClip.Bounds(bounded: false).path(in: rect).boundingRect.contains(CGRect(x: -5_000, y: -5_000, width: 10_000, height: 10_000)))
     }
+
+    /// The wait above, in a forced order: the holder goes on screen only after 0.5 s, past the fixed 0.2 s the test
+    /// used to allow (which then read no hero at all, as on the loaded runner). The wait sees the first draw whenever it
+    /// comes, and a flip published late is drawn before the next is checked.
+    @MainActor
+    func testTheClipWaitHoldsForALateDraw() {
+        let flag = ClipFlag()
+        ClipProbe.made = 0
+        ClipProbe.drawn = 0
+        let host = UIHostingController(rootView: ClipHolder(flag: flag))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 400))
+        defer { window.isHidden = true; window.rootViewController = nil }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+        }
+        XCTAssertEqual(ClipProbe.drawn, 0, "not on screen yet")
+        ClipProbe.awaitDrawn(after: 0)
+        XCTAssertEqual(ClipProbe.made, 1)
+        let drawn = ClipProbe.drawn
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { flag.on = false }
+        ClipProbe.awaitDrawn(after: drawn)
+        XCTAssertFalse(flag.on, "the late flip is what was drawn")
+        XCTAssertEqual(ClipProbe.made, 1)
+    }
 }
 
 private final class ClipFlag: ObservableObject { @Published var on = true }
 private final class ClipProbe: ObservableObject {
     @MainActor static var made = 0
+    /// How many times the holder's body has been drawn: a flip is on screen once this has moved past its count before.
+    @MainActor static var drawn = 0
     @MainActor init() { ClipProbe.made += 1 }
+
+    /// Runs the main queue until the holder has been drawn past `count` times, 30 s at most (a ceiling, not a budget:
+    /// the slow suite's fixed 0.2 s ran out before the first draw, Dec 5 2026; GitHub run 47549229353).
+    @MainActor static func awaitDrawn(after count: Int, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(MainQueueWait.until { drawn > count }, "drawn", file: file, line: line)
+    }
 }
 private struct ClipProbeView: View {
     @StateObject private var probe = ClipProbe()
@@ -378,5 +416,8 @@ private struct ClipProbeView: View {
 }
 private struct ClipHolder: View {
     @ObservedObject var flag: ClipFlag
-    var body: some View { ClipProbeView().modifier(TakeoverClip(on: flag.on)) }
+    var body: some View {
+        ClipProbe.drawn += 1
+        return ClipProbeView().modifier(TakeoverClip(on: flag.on))
+    }
 }

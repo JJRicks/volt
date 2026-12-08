@@ -23,8 +23,8 @@ import com.jjricks.volt.*;
  * -e mode render [-e theme dark|light]  fresh app: seeds the target phone, then opens Restore with
  *                  a stubbed picker (scenario-corrupted, then scenario-complete pushed to the external
  *                  files folder) and renders the bad-file, category, destination and merge review
- *                  screens to restore-*.png. Closes without applying. FLAG_SECURE blocks screencap,
- *                  so these in-process renders are the visual record of the screen.
+ *                  screens to restore-*.png. Closes without applying. These in-process renders
+ *                  are the visual record of the screen (written when the screen still blocked screenshots).
  * -e mode render-damaged  same setup, but corrupts local profile JSON after pausing the app;
  *                  a valid complete backup still reaches explicit Replace review, partial
  *                  merges refuse it, a genuinely wrong password still reports bad file, and Back up

@@ -70,10 +70,18 @@ final class SecurityScreensTests: XCTestCase {
 
     private func t(_ key: String) -> String { TextCatalog.string(key) }
 
+    /// Connects with both libraries open: a Release refuses with "Your local scooter service is starting." until the
+    /// ride library has opened, and the charge store's first open says its storage is unavailable ahead of a Release's
+    /// hold. Both land on the main thread; waited for, bounded (the slow suite, Dec 5 2026: eleven release tests got the
+    /// starting words on a loaded runner, and the wait timed out without saying so).
     private func connect() throws -> ScooterConnection {
         model.appVisible(true)
         let end = Date().addingTimeInterval(30)
-        while model.rides.opening_ && Date() < end { model.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        while (model.rides.opening_ || !model.rides.storageReady) && Date() < end {
+            model.rides.drain(); MainQueueWait.drain(timeout: max(0, end.timeIntervalSinceNow))
+        }
+        XCTAssertTrue(model.rides.storageReady, "the ride library opened")
+        awaitChargeStore()
         let c = try XCTUnwrap(model.connect(scooter.id))
         clock.advance(3_000)
         XCTAssertEqual(c.phase, .ready)
@@ -102,7 +110,7 @@ final class SecurityScreensTests: XCTestCase {
     private func awaitChargeStore() {
         let deadline = Date().addingTimeInterval(30)
         while (!model.charges.storageReady || model.charges.loading) && Date() < deadline {
-            model.charges.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            model.charges.drain(); MainQueueWait.drain(timeout: max(0, deadline.timeIntervalSinceNow))
         }
         XCTAssertTrue(model.charges.storageReady, "the charge library opened")
     }
@@ -599,7 +607,7 @@ extension SecurityScreensTests {
         XCTAssertEqual(held.held, t("ble_change_rejected"), "held while the sheet is up")
         XCTAssertNotEqual(model.rides.message?.text, t("ble_change_rejected"), "not drawn under it")
         sheet = false
-        let end = Date().addingTimeInterval(3)
+        let end = Date().addingTimeInterval(30) // returns early; only bounds a hang
         while model.rides.message?.text != t("ble_change_rejected") && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
         XCTAssertEqual(model.rides.message?.text, t("ble_change_rejected"), "shown once the sheet closes")
         XCTAssertNil(held.held)
@@ -623,7 +631,7 @@ extension SecurityScreensTests {
         XCTAssertEqual(held.held, SecurityText.releasing, "waits behind the closing sheet")
         XCTAssertNotEqual(model.rides.message?.text, SecurityText.releasing, "not drawn under it")
         sheet = false
-        let end = Date().addingTimeInterval(3)
+        let end = Date().addingTimeInterval(30) // returns early; only bounds a hang
         while model.rides.message?.text != SecurityText.releasing && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
         XCTAssertEqual(model.rides.message?.text, SecurityText.releasing, "shown once the sheet has closed")
         XCTAssertNil(held.held)
@@ -691,10 +699,54 @@ extension SecurityScreensTests {
         held.show(pinWords) { shown.append($0) }
         XCTAssertEqual(held.held, pinWords, "an outcome replaces waiting progress")
         sheet = false
-        let end = Date().addingTimeInterval(3)
+        let end = Date().addingTimeInterval(30) // returns early; only bounds a hang
         while held.held != nil && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
         XCTAssertFalse(shown.contains(SecurityText.releasing))
         XCTAssertEqual(shown.last, pinWords)
+    }
+
+    /// The slow suite (Dec 5 2026), in a forced order: an earlier test leaves a look scheduled (here an hour away) when
+    /// the next test's clear() runs. The next notice must not wait behind it: it schedules its own look and shows once
+    /// the sheet is gone. Before clear() reset `waiting`, it never showed until that old look came.
+    @MainActor
+    func testANoticeAfterClearIsNotHeldBehindAnEarlierLook() {
+        let held = HeldSecurityNotice.shared
+        var sheet = true
+        held.presenting = { sheet }
+        held.poll = 3_600
+        defer { held.presenting = HeldSecurityNotice.defaultPresenting; held.poll = 0.5; held.clear() }
+        held.show(SecurityText.releaseRefused) { _ in XCTFail("an earlier test's notice") }
+        held.clear()
+        held.poll = 0.05
+        var shown: [String] = []
+        held.show(SecurityText.released) { shown.append($0) }
+        XCTAssertEqual(held.held, SecurityText.released, "held while the sheet is up")
+        sheet = false
+        XCTAssertTrue(MainQueueWait.until { !shown.isEmpty }, "shown once the sheet closes")
+        XCTAssertEqual(shown, [SecurityText.released])
+    }
+
+    /// The same, the other way round: the earlier test's look comes due during the next test (0.1 s here). It must do
+    /// nothing, so the new notice keeps waiting for its own look (an hour here). A marker queued after the old look's
+    /// time runs after it, so nothing here waits on a fixed time.
+    @MainActor
+    func testAnEarlierLookDoesNothingAfterClear() {
+        let held = HeldSecurityNotice.shared
+        var sheet = true
+        held.presenting = { sheet }
+        held.poll = 0.1
+        defer { held.presenting = HeldSecurityNotice.defaultPresenting; held.poll = 0.5; held.clear() }
+        held.show(SecurityText.releaseRefused) { _ in XCTFail("an earlier test's notice") }
+        held.clear()
+        held.poll = 3_600
+        var shown: [String] = []
+        held.show(SecurityText.released) { shown.append($0) }
+        sheet = false
+        var past = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { past = true }
+        XCTAssertTrue(MainQueueWait.until { past }, "past the earlier look's time")
+        XCTAssertEqual(held.held, SecurityText.released, "still waiting for its own look")
+        XCTAssertTrue(shown.isEmpty, "the earlier test's look released nothing")
     }
 
     @MainActor
