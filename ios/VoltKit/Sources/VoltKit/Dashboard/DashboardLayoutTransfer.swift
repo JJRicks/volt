@@ -106,6 +106,7 @@ extension DashboardConfig {
             }
             guard store.commit(changes) else { return false }
             widgets = restored
+            keepingUnreadable = false
             return true
         } catch {
             return false

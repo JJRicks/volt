@@ -209,11 +209,17 @@ public final class OnboardingScreen implements AppScreen {
      * commit(), on disk before the frame can leave: an unowned scooter may take it, so setup must never delete it after
      * this (NewOwnerKey.removable), and no other scooter is offered it while the tie stands. Returns SEND, ELSEWHERE
      * (tied to another scooter) or UNSAVED (the write failed, with the old record back in memory, or anything threw):
-     * the controller sends the owner check only on SEND. One in-memory read for any other key.
+     * the controller sends the owner check only on SEND. A key setup saved from its identity step (typed, or an owner
+     * file's text pasted there) has the same record in its own store ({@link SetupKeyOffers}), tied and refused by the
+     * same rules, so setup never deletes it while a scooter may hold it (saveIdentity, mayRemoveCreated). One in-memory
+     * read per store for any other key.
      */
     static NewOwnerKey.Offer keyOffered(Context context, String profileId, String savedMac, String address) {
-        try { return NewOwnerKey.offerTo(madeKeyRecords(context), profileId, savedMac, address); }
-        catch (RuntimeException failed) { return NewOwnerKey.Offer.UNSAVED; }
+        try {
+            NewOwnerKey.Offer made = NewOwnerKey.offerTo(madeKeyRecords(context), profileId, savedMac, address);
+            if (made != NewOwnerKey.Offer.SEND) return made;
+            return NewOwnerKey.offerTo(setupKeyRecords(context), profileId, savedMac, address);
+        } catch (RuntimeException failed) { return NewOwnerKey.Offer.UNSAVED; }
     }
 
     /**
@@ -224,6 +230,19 @@ public final class OnboardingScreen implements AppScreen {
      */
     static void keyRefused(Context context, String profileId, String address) {
         try { NewOwnerKey.refusedBy(madeKeyRecords(context), profileId, address); } catch (RuntimeException ignored) { }
+        try { NewOwnerKey.refusedBy(setupKeyRecords(context), profileId, address); } catch (RuntimeException ignored) { }
+    }
+
+    /** Setup keys' records (SetupKeyOffers): this phone's no-backup storage, never a backup, never the made keys' store. */
+    static NewOwnerKey.Records setupKeyRecords(Context context) {
+        return SetupKeyOffers.records(new File(context.getNoBackupFilesDir(), SetupKeyOffers.FILE));
+    }
+
+    /** A setup key's record for this profile (SetupKeyOffers), or null for none; unreadable counts as none (kept). */
+    static String setupKeyRecord(Context context, String profileId) {
+        if (profileId == null || profileId.isEmpty()) return null;
+        try { return setupKeyRecords(context).get(NewOwnerKey.key(profileId)); }
+        catch (RuntimeException unreadable) { return null; }
     }
 
     /**
@@ -1314,8 +1333,24 @@ public final class OnboardingScreen implements AppScreen {
                 if (!name.trim().isEmpty()) { earlier.name = name.trim(); earlier.nameDefault = false; }
                 store.update(earlier); store.select(earlier.id); profile = earlier;
             } else {
+                // Its record first, under the new profile's ID, as a made key's: the connection ties it to the first
+                // scooter offered it. Then the profile, on disk (commit), before anything can send it. If either can't
+                // be saved, nothing changes and nothing is sent: an unowned scooter may keep a key Volt has no record of.
+                String id = UUID.randomUUID().toString();
+                if (!recordSetupKey(id)) { keyNotSaved(); return; }
+                ScooterProfiles.Profile active = store.active();
+                profile = store.createWithRecord(id, name, parsed.identity, parsed.role, KeyRoute.ofIdentityInput(entered));
+                if (!store.saveNow()) {
+                    // Never offered, so it goes with its record; the scooter chosen before comes back.
+                    store.remove(profile.id);
+                    forgetSetupKey(id);
+                    if (active != null && find(store, active.id) != null) store.select(active.id);
+                    keyNotSaved();
+                    return;
+                }
+                // The key it corrects goes only while no scooter may hold it (mayRemoveCreated): a mistyped key an
+                // unowned scooter took, its reply lost, is one the rider doesn't know.
                 if (earlier != null && mayRemoveCreated(earlier)) store.remove(earlier.id);
-                profile = store.create(name, parsed.identity, parsed.role, KeyRoute.ofIdentityInput(entered));
             }
             prefs.edit().putString(KEY_PROFILE, profile.id).putString(KEY_CREATED, profile.id).apply();
             scooterSwitched();
@@ -1439,13 +1474,13 @@ public final class OnboardingScreen implements AppScreen {
                 if (!name.isEmpty()) { profile.name = name; profile.nameDefault = false; }
                 store.update(profile); store.select(profile.id);
                 if (!prefs.edit().putString(KEY_PROFILE, profile.id).putString(KEY_CREATED, profile.id).commit()) {
-                    host.toast(T.onboardingNewSaveFailed());
+                    keyNotSaved();
                     return;
                 }
             } else {
                 ScooterProfiles.Profile active = store.active();
                 String id = UUID.randomUUID().toString();
-                if (!recordMade(id)) { host.toast(T.onboardingNewSaveFailed()); return; }
+                if (!recordMade(id)) { keyNotSaved(); return; }
                 profile = store.createMade(id, name, NewOwnerKey.generate());
                 boolean saved = store.saveNow() && prefs.edit().putString(KEY_GENERATED, profile.id)
                         .putString(KEY_PROFILE, profile.id).putString(KEY_CREATED, profile.id).commit();
@@ -1458,7 +1493,7 @@ public final class OnboardingScreen implements AppScreen {
                     if (earlierProfile == null) undo.remove(KEY_PROFILE); else undo.putString(KEY_PROFILE, earlierProfile);
                     if (earlierCreated == null) undo.remove(KEY_CREATED); else undo.putString(KEY_CREATED, earlierCreated);
                     undo.apply();
-                    host.toast(T.onboardingNewSaveFailed());
+                    keyNotSaved();
                     return;
                 }
             }
@@ -1471,6 +1506,20 @@ public final class OnboardingScreen implements AppScreen {
         afterProfile();
     }
 
+    /** Setup couldn't save a key's record or profile, so nothing is sent ("Free up some storage and try again"). */
+    private void keyNotSaved() { host.toast(T.onboardingNewSaveFailed()); }
+
+    /** The record of a setup key whose profile couldn't be saved: never offered, so it goes too. */
+    private void forgetSetupKey(String id) {
+        try { setupKeyRecords(host.activity()).write(NewOwnerKey.key(id), null); } catch (RuntimeException ignored) { }
+    }
+
+    /** A setup key's record under the new profile ID it is about to be saved with: never offered yet. False if not saved. */
+    private boolean recordSetupKey(String id) {
+        try { return NewOwnerKey.recordNew(setupKeyRecords(host.activity()), id); }
+        catch (RuntimeException failed) { return false; }
+    }
+
     /** The record of a key about to be made under this new profile ID: never offered (NewOwnerKey.MADE), on disk. */
     private boolean recordMade(String id) {
         // A failed write leaves no record in memory either (NewOwnerKey.save): the key is never made.
@@ -1480,12 +1529,20 @@ public final class OnboardingScreen implements AppScreen {
 
     /**
      * Whether setup may replace a profile it created earlier in this flow (saveIdentity, makeNewKey). Never one a
-     * scooter accepted (it has a saved scooter address), typed or made; and a key setup made only while it was never
-     * offered to any scooter (NewOwnerKey.removable), because an unowned scooter may have taken it.
+     * scooter accepted (it has a saved scooter address), typed or made; a key setup made only while it was never
+     * offered to any scooter (NewOwnerKey.removable), because an unowned scooter may have taken it; and a typed key only
+     * while no scooter may hold it (SetupKeyOffers.releasable: never offered, or refused by the scooter it was tied to).
+     * A typed key tied to a scooter whose reply was lost stays, whole: that scooter may now hold it, and the rider, who
+     * is correcting it, may not know it. One with no record (saved by an older Volt, or its record couldn't be saved or
+     * read) stays too.
      */
     private boolean mayRemoveCreated(ScooterProfiles.Profile created) {
         if (!created.mac.isEmpty()) return false;
-        if (!madeKey(created)) return true;
+        if (!madeKey(created)) {
+            if (!SetupKeyOffers.releasable(setupKeyRecord(host.activity(), created.id))) return false;
+            try { setupKeyRecords(host.activity()).write(NewOwnerKey.key(created.id), null); } catch (RuntimeException ignored) { }
+            return true;
+        }
         if (!removableMade(created)) return false;
         if (madeHere(created)) prefs.edit().remove(KEY_GENERATED).apply();
         try { madeKeys(host.activity()).edit().remove(NewOwnerKey.key(created.id)).apply(); } catch (RuntimeException ignored) { }

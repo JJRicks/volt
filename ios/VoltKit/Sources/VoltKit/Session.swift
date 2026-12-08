@@ -269,6 +269,17 @@ public final class Session {
     }
     private var mutation: Pending?
     private var mutationSequence = 0
+    /// The change in flight when the session failed (BleController.failed's `mutation`), set just before `.failed` is
+    /// reported, so the connection can word the drop as Android's dropNotice does ("· change cancelled"); nil when none.
+    public private(set) var failedChange: FailedChange?
+    public struct FailedChange: Equatable, Sendable {
+        public let feature: String
+        public let kind: MutationGate.Kind
+        public let origin: MutationGate.Origin
+        public let sent: Bool
+        /// BleController.guided: a guided test's or restore's write.
+        public var guided: Bool { origin == .guidedTest || origin == .guidedRestore }
+    }
     /// How the last release ended, for its command event (ChangeOutcome.release carries only OwnerRelease's outcome):
     /// set just before the delegate hears that outcome.
     public private(set) var releaseEnd: CommandLog.ReleaseEnd?
@@ -364,6 +375,7 @@ public final class Session {
         endDiscoveryWithLink()
         let pending = mutation
         mutation = nil
+        failedChange = Session.inFlight(pending)
         power.reset()
         clearPin()
         interruptTest()
@@ -1349,6 +1361,10 @@ public final class Session {
         endDiscoveryWithLink()
         let pending = mutation
         mutation = nil
+        // Before `.failed` is reported (#975 F09): link lost, signal lost, a write failed or timed out, any failure with
+        // a change in flight words its line in Android's drop form. A change with no readback in time was cleared
+        // before this (changeTimedOut), as BleController.mutationTimeout clears it before failed: no drop form.
+        failedChange = Session.inFlight(pending)
         power.reset()
         clearPin()
         interruptTest()
@@ -1356,6 +1372,11 @@ public final class Session {
         if closeLink { link.close() }
         // Terminal first (as above).
         if let pending { finishEnded(pending) }
+    }
+
+    /// The change in flight as the session ends (BleController.failed's `mutation`), nil for none.
+    private static func inFlight(_ pending: Pending?) -> FailedChange? {
+        pending.map { FailedChange(feature: $0.frame.request.feature, kind: $0.frame.request.kind, origin: $0.frame.request.origin, sent: $0.sent) }
     }
 
     /// A change ending with its session; a release's end is logged as BleController's close logs it (CommandLog.closed).

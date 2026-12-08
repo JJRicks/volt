@@ -55,6 +55,13 @@ struct ConnectionDetailsSheet: View {
                 if let seen = state.lastSeen.map(ConnectionDetailsSheet.lastConnected), !seen.isEmpty {
                     row(TextCatalog.string("main_connection_last_connected")) { value(seen) }
                 }
+                // Retrying after a failure (Android's WAITING with a message that isn't a plain state): the reason in red.
+                if link == .retrying, let note = connection.retryNote {
+                    Text(note).font(VoltType.body.font).foregroundStyle(VoltPalette.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 10).padding(.bottom, 2)
+                        .accessibilityIdentifier("connection-retry-note")
+                }
                 if !ConnectionDetails.active(link), let reason = state.stoppedReason {
                     Text(reason).font(VoltType.body.font).foregroundStyle(VoltPalette.danger)
                         .fixedSize(horizontal: false, vertical: true)

@@ -48,10 +48,12 @@ import java.util.Set;
  * Version 20 names and pictures every scooter in NAVEE's model catalog (the maintainer's copy, 17 November 2026) by its
  * exact advertised Model ID (KNOWN). Naming changes no rule: each model keeps its OEM group's map, or Volt's shared
  * default where OEM 2.1.9 doesn't list its ID, and only owner-checked controls are verified.
+ * Version 21 stops offering four Experimental tries on the XT5 Max's prefix (2529) that its firmware acknowledged and then
+ * read back unchanged (TRIED_IGNORED, a tester's diagnostics, December 2026), and names the XT5 Max's (25292) drive modes.
  */
 public final class ModelRegistry {
     /** Bump on ANY rule or table change; recorded in reports and test journals. */
-    public static final int VERSION=20;
+    public static final int VERSION=21;
     public enum Layer { UT5_MAX, OEM_GROUP, SHARED, UNSUPPORTED_PRODUCT, UNSUPPORTED_TRANSPORT }
     public enum Tri { YES, NO, UNKNOWN }
 
@@ -761,7 +763,31 @@ public final class ModelRegistry {
             if(v!=null)v=KickStartTry.OEM;
             else if(rule.variant==START_3_5&&offered(rule))return tryable(KickStartTry.OEM,CapabilityResolver.Evidence.VOLT_LAB,rule.oemNote);
         }
+        // Tried on this model and ignored by its firmware (TRIED_IGNORED): not offered again; the ordinary rule stays.
+        if(v!=null&&triedIgnored(feature,d))return new Rule(rule.support,rule.reason,rule.evidence,IGNORED_NOTE,rule.preconditions,rule.variant);
         return v==null?rule:tryable(v,CapabilityResolver.Evidence.VOLT_LAB,hidden?"OEM 2.1.9 hides this for this model":"Volt hasn't mapped whether the official app offers this here");
+    }
+    /**
+     * Experimental tries a model's firmware ignores, by Model ID prefix: each was acknowledged and then read back unchanged,
+     * so Experimental controls stops offering it there (version 21). The XT5 Max (2529, from 25292's diagnostics, a
+     * tester's two sessions, December 4 2026): the speed cap (22, 20, 20 and 25 km/h tried, each read back Off), hill
+     * descent control (3 of 3 tries), hill start assist (3 of 3) and parking assist (2 of 2). Every ordinary control stuck
+     * there. Only 2529 is listed: group S's other prefixes (2416, 2443) haven't been tried, so they keep the tries.
+     */
+    static final Map<String,Set<String>> TRIED_IGNORED;
+    static{
+        Map<String,Set<String>> ignored=new LinkedHashMap<>();
+        ignored.put("2529",Collections.unmodifiableSet(new HashSet<>(java.util.Arrays.asList("speed_limit","hill_descent_control","hill_start_assist","parking_assist"))));
+        TRIED_IGNORED=Collections.unmodifiableMap(ignored);
+        for(Set<String> keys:TRIED_IGNORED.values())for(String key:keys)if(!contains(EXPERIMENTAL,key))throw new IllegalStateException(key);
+    }
+    /** The note an ignored try's rule carries (reports and test journals): why Experimental controls doesn't offer it here. */
+    static final String IGNORED_NOTE="Tried on this model: the scooter acknowledged it and kept its setting";
+    /** Whether this model's firmware is known to ignore an Experimental try of this control (TRIED_IGNORED). */
+    static boolean triedIgnored(String feature,DeviceDescriptor d){
+        if(d==null)return false;
+        String prefix=longestPrefix(d.rulePid(),TRIED_IGNORED.keySet().toArray(new String[0]));
+        return !prefix.isEmpty()&&TRIED_IGNORED.get(prefix).contains(feature);
     }
     private static boolean offered(Rule rule){return rule.support==CapabilityResolver.Support.KNOWN_ENCODING&&rule.reason==CapabilityResolver.Reason.NONE;}
     /**
@@ -1086,7 +1112,7 @@ public final class ModelRegistry {
     public static Double ratedWh(DeviceDescriptor d){return ut5Max(d)?716.04:null;}
     public static boolean showsPhoto(DeviceDescriptor d){return !photo(d).isEmpty();}
     /** Exact advertised Model IDs Volt already has a compatibility report for; extend it each release. */
-    static final Set<String> REPORTED=new HashSet<>(java.util.Arrays.asList("22131","23452","24162","24182","25462","25852"));
+    static final Set<String> REPORTED=new HashSet<>(java.util.Arrays.asList("22131","23452","24162","24182","25292","25462","25852"));
     /** True when Volt needs no new compatibility report for this model (the UT5 MAX is the reference). */
     public static boolean reported(DeviceDescriptor d){return ut5Max(d)||d!=null&&REPORTED.contains(d.rulePid());}
     /** Bundled photo key ("ut5max", "n65i") for this model, or "" for none. */
@@ -1106,7 +1132,8 @@ public final class ModelRegistry {
      * codes) from owner reports, and the N65i (22131), assumed by the maintainer to match the GT5 Max until an owner
      * reports otherwise, the GT3 Max (24182), whose owner answered Drive 2, Sport 3, Walk 11, and, with a table of its
      * own (23452), the ST3 Pro, whose owner answered Walk 11, Drive 2, Sport 3 in November 2026; and the UT5 Ultra X
-     * (25852), assumed by the maintainer (November 2026) to use the UT5 MAX's names until an owner reports otherwise.
+     * (25852), assumed by the maintainer (November 2026) to use the UT5 MAX's names until an owner reports otherwise; and the
+     * XT5 Max (25292), whose tester answered Walk 11, Drive 2, Sport 3 in December 2026, on the GT5 Max's table.
      * 0 keeps raw codes.
      */
     public static int driveModeLabelProduct(DeviceDescriptor d){
@@ -1119,6 +1146,10 @@ public final class ModelRegistry {
         // The UT5 Ultra X (25852, the UT5 MAX's OEM group): assumed to share the UT5 MAX's codes, 11 Walk, 2 Eco, 3 Sport
         // (maintainer, 17 November 2026), until its owner reports otherwise. Names only: nothing else of the UT5 MAX applies.
         if("25852".equals(pid))return 2538;
+        // The XT5 Max (25292): its tester answered 11 = Walk, 2 = Drive, 3 = Sport (December 4 2026; Boost didn't change the
+        // code). The GT5 Max's table, whose 5 also reads as Sport, guards against a 3/5 flicker: no 5 has been seen, and 5
+        // can't mean anything else here, as the XT5 Max has no acceleration setting (settingsByteIsAcceleration is false).
+        if("25292".equals(pid))return 25462;
         return "25462".equals(pid)||"22131".equals(pid)||"24162".equals(pid)||"24182".equals(pid)?25462:0;
     }
     /**

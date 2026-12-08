@@ -16,6 +16,8 @@ struct SetupPage<Content: View, Bottom: View>: View {
     var centred = false
     @ViewBuilder let content: Content
     @ViewBuilder let bottom: Bottom
+    /// The scrolling body's visible height, between the header and the footer.
+    @State private var visibleHeight: CGFloat = 0
 
     var body: some View {
         let header = SetupLayout.hasHeader(page)
@@ -28,7 +30,11 @@ struct SetupPage<Content: View, Bottom: View>: View {
             .padding(.top, SetupLayout.contentTop(header: header))
             .padding(.bottom, SetupLayout.contentBottom)
             .setupColumn()
+            .environment(\.setupVisibleHeight, visibleHeight)
         }
+        .onGeometryChange(for: CGFloat.self) { proxy -> CGFloat in
+            proxy.size.height - proxy.safeAreaInsets.top - proxy.safeAreaInsets.bottom
+        } action: { (height: CGFloat) in visibleHeight = height }
         .scrollDismissesKeyboard(.interactively)
         #if DEBUG
         // Renders only (-voltScroll bottom, and onboarding-style*: the last step's Home style choice): the page's end in sight.
@@ -106,6 +112,16 @@ extension SetupPage where Bottom == EmptyView {
     init(page: SetupLayout.Page, title: String = "", subtitle: String? = nil, @ViewBuilder content: () -> Content) {
         self.page = page; self.title = title; self.subtitle = subtitle
         self.content = content(); self.bottom = EmptyView()
+    }
+}
+
+private struct SetupVisibleHeightKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
+
+extension EnvironmentValues {
+    /// The setup page's visible scrolling height (0 until measured): what a tall picture must fit to be seen whole.
+    var setupVisibleHeight: CGFloat {
+        get { self[SetupVisibleHeightKey.self] }
+        set { self[SetupVisibleHeightKey.self] = newValue }
     }
 }
 

@@ -47,8 +47,10 @@ final class NewOwnerKey {
      * kept outside setup's own preferences, so it outlives setup (finished, skipped or started again with Add a scooter).
      * It travels with its profile in backups (Scooters & setup keys; BackupRegistry, BackupArchive's {@link #merged}).
      * Its value is one of: {@link #MADE} (never offered), {@link #OFFERED} (offered, tied to no scooter: the one it was
-     * tied to refused it), or a scooter address: offered to that scooter, and tied to it. Only made keys have a record;
-     * a typed, imported or captured key never does, so none of the rules below touch them.
+     * tied to refused it), or a scooter address: offered to that scooter, and tied to it. Only made keys have a record
+     * here. A key setup saved from its identity step (typed, or pasted) has the same record in a store of its own
+     * (SetupKeyOffers), under the same rules for offers and refusals; an imported or captured key, or any other profile,
+     * has none, so none of the rules below touch it.
      */
     static final String PREFIX = "made_owner_key";
     static final String MADE = "made", OFFERED = "offered";

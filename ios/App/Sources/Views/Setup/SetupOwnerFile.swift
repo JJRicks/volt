@@ -14,6 +14,28 @@ struct SetupOwnerFile: Equatable {
     let name: String
     let role: Int
 
+    /// Why a picked file wasn't taken, in Android's words (MainActivity's IMPORT_OWNER result): over 1 MiB
+    /// (readLimited: main_import_too_big), unreadable (main_import_setup_unreadable), or no owner key in it.
+    enum Refusal: Error, Equatable {
+        case tooBig, unreadable, notOwnerFile
+        var words: String {
+            switch self {
+            case .tooBig: return SetupText.importTooBig
+            case .unreadable: return SetupText.importUnreadable
+            case .notOwnerFile: return SetupText.importNotOwnerFile
+            }
+        }
+    }
+
+    /// A picked file's bytes (nil: it couldn't be read) as Android's readLimited and stageOwnerImport take them.
+    static func load(_ data: Data?) -> Result<SetupOwnerFile, Refusal> {
+        guard let data else { return .failure(.unreadable) }
+        // readLimited: more than 1 MiB is refused before anything is parsed.
+        guard data.count <= OwnerIdentityParser.maxInput else { return .failure(.tooBig) }
+        guard let file = read(data) else { return .failure(.notOwnerFile) }
+        return .success(file)
+    }
+
     /// The file read as Android reads a picked owner file: at most OwnerIdentityParser.maxInput, an owner key in it.
     static func read(_ data: Data) -> SetupOwnerFile? {
         guard data.count <= OwnerIdentityParser.maxInput else { return nil }
@@ -67,14 +89,14 @@ struct SetupOwnerFileView: View {
     @ViewBuilder private var choose: some View {
         SetupParagraph(text: SetupText.importPick)
         SetupFileCard(heading: SetupText.importNoFile).padding(.top, 18)
-        if session.ownerFileFailed { SetupFine(text: SetupText.importNotOwnerFile, color: VoltPalette.accentText) }
+        if let refusal = session.ownerFileRefusal { SetupFine(text: refusal.words, color: VoltPalette.accentText) }
         SetupFine(text: SetupText.importKeepPrivate)
     }
 
     @ViewBuilder private func found(_ file: SetupOwnerFile) -> some View {
         SetupFoundCard(summary: Self.summary(file)).padding(.top, 18)
         // A re-picked file that failed keeps this one; say so here too.
-        if session.ownerFileFailed { SetupFine(text: SetupText.importNotOwnerFile, color: VoltPalette.accentText) }
+        if let refusal = session.ownerFileRefusal { SetupFine(text: refusal.words, color: VoltPalette.accentText) }
         SetupNameField(name: $session.name)
         SetupFine(text: SetupText.importKeepPrivate)
     }
@@ -90,13 +112,15 @@ struct SetupOwnerFileView: View {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let data = try? Data(contentsOf: url, options: .mappedIfSafe)
-        guard let data, let file = SetupOwnerFile.read(data) else { session.ownerFileFailed = true; return }
-        SetupOwnerFileView.take(file, session: session)
+        switch SetupOwnerFile.load(data) {
+        case .success(let file): SetupOwnerFileView.take(file, session: session)
+        case .failure(let refusal): session.ownerFileRefusal = refusal
+        }
     }
 
     /// A file that holds a key: it replaces any earlier one, and its name fills the name field (nameInput's 60 limit).
     static func take(_ file: SetupOwnerFile, session: SetupSession) {
-        session.ownerFileFailed = false
+        session.ownerFileRefusal = nil
         session.ownerFile = file
         session.name = String(file.name.prefix(60))
     }

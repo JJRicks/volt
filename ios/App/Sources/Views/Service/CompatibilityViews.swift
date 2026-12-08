@@ -72,8 +72,12 @@ struct CompatibilityView: View {
                     .buttonStyle(VoltSecondaryButtonStyle()).accessibilityIdentifier("compat-preview")
                 }
             }
-            // Android's footer (compat_footer) sends tries to Service › Experimental controls, which the iPhone doesn't have
-            // yet: it returns with them (IOS-ANDROID-DIFFERENCES.md).
+            // Android's footer (CompatibilityPanel: ui.caption, 4/8/4/12 dp): the check only reads, tries are in Service ›
+            // Experimental controls, and it never changes firmware.
+            Text(TextCatalog.string("compat_footer")).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(EdgeInsets(top: 8 - VoltMetrics.cardGap, leading: 4, bottom: 12, trailing: 4))
+                .accessibilityIdentifier("compat-footer")
           }
         }
         // CompatibilityPanel.refresh: a preview whose tries changed (a review card resolved one, a try finished) is

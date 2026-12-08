@@ -128,7 +128,7 @@ private struct BatteryOverviewCard: View {
     }
 
     private var ring: some View {
-        BatteryRingView(percent: overview.ringPercent, caption: overview.ringCaption, live: overview.ringLive)
+        BatteryRingView(percent: overview.ringPercent, caption: overview.ringCaption, live: overview.ringLive, spoken: overview.ringSpoken)
             .frame(width: 120, height: 136)
     }
 
@@ -168,6 +168,8 @@ struct BatteryRingView: View {
     let percent: Double?
     let caption: String
     let live: Bool
+    /// Ui.BatteryRing's description (StatsOverview.ringSpoken): the level, charging or last seen, and the caption.
+    let spoken: String
 
     var body: some View {
         let level = max(0, min(100, percent ?? 0)) / 100
@@ -195,8 +197,7 @@ struct BatteryRingView: View {
         }
         .padding(12)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(L.battery)
-        .accessibilityValue(percent.map { String(Int($0.rounded())) + " %" + (caption.isEmpty ? "" : ", " + caption) } ?? caption)
+        .accessibilityLabel(spoken)
     }
 }
 

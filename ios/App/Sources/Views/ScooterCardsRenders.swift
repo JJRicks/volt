@@ -18,10 +18,13 @@ enum ScooterCardsRenders {
             connect(model, answers: screen == "scooters-connected")
             router.path = [.settings, .scooters]
         }
-        r.scene(["home-connection-offline", "home-connection-refused"], savedScooters: true) { screen, model, router in
+        r.scene(["home-connection-offline", "home-connection-refused", "home-connection-timedout"], savedScooters: true) { screen, model, router in
             seed(model)
             guard let saved = model.activeScooter else { return }
-            if screen == "home-connection-refused" {
+            if screen == "home-connection-timedout" {
+                // F4: a pending connect that never answers; after Android's 18 s the details say "Timed out · retrying".
+                connect(model, answers: false)
+            } else if screen == "home-connection-refused" {
                 // A made-up key the simulated scooter (the demo key's) refuses.
                 try? model.keys.save("AAAAAAAAAAAA", for: saved.id)
                 connect(model, answers: true)

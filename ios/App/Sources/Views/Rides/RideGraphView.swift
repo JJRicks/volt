@@ -52,6 +52,8 @@ struct RideChartPanel: View {
             RideChartData.forRide($0, phone: phone, miles: miles, inferRegen: ride.unsignedCurrent, ride: ride)
         } ?? []
         let selected = series.filter { chosen.contains($0.key) && $0.available }
+        // What VoiceOver reads: every chosen line, one without data too ("No reading"), as RideChartView's series.
+        let spokenSeries = series.filter { chosen.contains($0.key) }
         let duration = max(1, Double(series.map(\.endTime).max() ?? 1))
         VStack(alignment: .leading, spacing: 8) {
             // The narrow-label ladder: Expand with its word while the title fits whole beside it, else its icon alone
@@ -78,7 +80,7 @@ struct RideChartPanel: View {
                     HStack(alignment: .top, spacing: gap) {
                         RideChartAxes(selected: selected, columns: columns, strip: strip, height: plotHeight, background: VoltPalette.surface)
                         VStack(alignment: .leading, spacing: 0) {
-                            plot(selected, duration: duration)
+                            plot(selected, spokenSeries: spokenSeries, duration: duration)
                                 .frame(height: plotHeight)
                             ChartTimeline(from: from * duration, to: to * duration, width: max(1, geo.size.width - strip - gap))
                         }
@@ -121,7 +123,7 @@ struct RideChartPanel: View {
 
     // MARK: plot
 
-    private func plot(_ selected: [RideChartData.Series], duration: Double) -> some View {
+    private func plot(_ selected: [RideChartData.Series], spokenSeries: [RideChartData.Series], duration: Double) -> some View {
         GeometryReader { geo in
             let size = geo.size
             let start = from * duration, end = to * duration
@@ -152,7 +154,7 @@ struct RideChartPanel: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L.chartRide)
-        .accessibilityValue(spoken(selected))
+        .accessibilityValue(Self.spoken(spokenSeries, at: inspected))
         .accessibilityAdjustableAction { direction in
             let step = (to - from) * duration / 20
             let base = inspected.isFinite ? inspected : to * duration
@@ -239,18 +241,40 @@ struct RideChartPanel: View {
         .frame(minHeight: 68)
     }
 
-    private func spoken(_ selected: [RideChartData.Series]) -> String { Self.spoken(selected, at: inspected) }
-
-    /// The chart's spoken value, shared with the full chart: each chosen line's label, with its value at the cursor once
-    /// there is one, and where GPS accuracy's scale is clipped, that its top is a floor (#801 r1 F02: the "≥40" axis
-    /// mark is hidden from VoiceOver with the rest of the axes).
-    static func spoken(_ selected: [RideChartData.Series], at time: Double) -> String {
-        selected.map { s in
-            var text = notedLabel(s)
-            if time.isFinite { text += ": " + sampleValue(s, s.sampleAt(time)) }
-            if let clipped = clippedSpoken(s) { text += ", " + clipped }
-            return text
-        }.joined(separator: ", ")
+    /// The chart's spoken value, shared with the full chart: RideChartView.updateAccessibilityDescription's sentences
+    /// after the chart's name (the label): "No readings selected", "No recorded samples", or "At 1:05.250" and each
+    /// chosen line's value there ("No reading", or the value with its nearest sample's time when that isn't the
+    /// cursor's). Where GPS accuracy's scale is clipped, that its top is a floor (#801 r1 F02: the "≥40" axis mark is
+    /// hidden from VoiceOver with the rest of the axes).
+    /// `selected` is every CHOSEN line, one without data included (Android's series list: it reads "No reading", and
+    /// a chart of only such lines "No recorded samples", never "No readings selected"). `cursor` is the rider's
+    /// inspected time; with none yet, the time the readout shows: the latest sample every chosen line has
+    /// (RideChartView.set starts inspectedTime at lastSampleTime), so a chart drawing lines never says "No recorded
+    /// samples" (#975 F05).
+    static func spoken(_ selected: [RideChartData.Series], at cursor: Double) -> String {
+        let time = cursor.isFinite ? cursor : RideChartData.lastSampleTime(selected)
+        var text: String
+        if selected.isEmpty { text = TextCatalog.string("maps_chart_desc_no_readings") }
+        else if !time.isFinite {
+            text = TextCatalog.string("maps_chart_desc_no_samples")
+            for clipped in selected.compactMap(clippedSpoken) { text += ", " + clipped }
+        }
+        else {
+            text = TextCatalog.string("maps_chart_desc_at") + sampleTime(javaLong(time))
+            for s in selected {
+                let value = s.sampleAt(time)
+                text += TextCatalog.string("maps_chart_desc_reading", notedLabel(s))
+                if let v = value, let number = v.value, number.isFinite {
+                    text += sampleValue(s, v)
+                    if Double(v.time) != time { text += TextCatalog.string("maps_chart_desc_value_at") + sampleTime(v.time) }
+                } else {
+                    text += TextCatalog.string("maps_chart_desc_no_reading")
+                }
+                if let clipped = clippedSpoken(s) { text += ", " + clipped }
+            }
+        }
+        // The label already says the chart's name: the value starts at the first sentence, without its ". ".
+        return text.hasPrefix(". ") ? String(text.dropFirst(2)) : text
     }
 
     /// "the scale stops at 40 ft; higher readings are drawn at its top" for a clipped GPS accuracy line, else nil.
@@ -294,6 +318,15 @@ struct RideChartPanel: View {
     /// RideChartLabels.axisNumber.
     static func axisText(_ s: RideChartData.Series, _ value: Double) -> String {
         s.key == GpsAccuracy.key ? GpsAccuracy.axisText(s, value) : RideChartLabels.axisNumber(unit: s.unit, value)
+    }
+
+    /// Java's (long) cast: toward zero, NaN as 0, saturating at Long's ends, so an absurd restored time never traps
+    /// (Int64(Double) does at 2^63; #975 F06).
+    static func javaLong(_ x: Double) -> Int64 {
+        if x.isNaN { return 0 }
+        if x >= 9.223372036854775807e18 { return Int64.max }
+        if x <= -9.223372036854775808e18 { return Int64.min }
+        return Int64(x.rounded(.towardZero))
     }
 
     /// RideChartView.sampleTime: "m:ss.mmm" from the ride's start.

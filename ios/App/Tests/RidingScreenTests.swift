@@ -113,12 +113,15 @@ final class RidingScreenTests: XCTestCase {
     /// The rides' work and the learned-range replay done, and their answers delivered on the main thread: riding
     /// mode asks for Range at this pace's starting point on rides.rangeQueue when it opens, and a slow runner could read
     /// the chip before that answer landed (#776's CI). As RangeSourceAppTests waits for it. `range: false` while a test
-    /// holds the replay's queue (suspended), which a wait on it would never get past.
+    /// holds the replay's queue (suspended), which a wait on it would never get past. Each turn ends with the main queue
+    /// drained (everything the queues handed it has run), not only a 10 ms slice: on a loaded runner a slice could end
+    /// before a hand-off ran (the slow suite, Dec 5 2026).
     private func settle(range: Bool = true) {
         for _ in 0..<5 {
             app.rides.drain()
             if range { app.rides.rangeQueue.sync {} }
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            MainQueueWait.drain()
         }
     }
 
@@ -572,7 +575,13 @@ final class RidingScreenTests: XCTestCase {
             transport.ride(speedTenths: 0); clock.advance(1_000); app.rides.tick()
             if i % 30 == 0 { settle() }
         }
-        settle(); clock.advance(1_000); settle()
+        // The end's own hand-offs (the rides' queue, the phone's save, riding mode closing, the phone put back), waited
+        // for rather than given a fixed number of turns (the slow suite, Dec 5 2026: still recording after them on a
+        // loaded runner). Real time only bounds a hang.
+        settle(); clock.advance(1_000)
+        MainQueueWait.until(step: { settle(); app.awaitPhoneSaved() }) {
+            !app.rides.recording && host.model == nil && m.session.closed && !phone.idle && phone.brightness == 0.5
+        }
         XCTAssertFalse(app.rides.recording, "ended by itself")
         XCTAssertNil(host.model, "riding mode closed with it")
         XCTAssertTrue(m.session.closed)
@@ -728,7 +737,10 @@ final class RidingScreenTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(began), 2, "no wait on the replay")
         XCTAssertTrue(app.rides.recording)
         app.rides.rangeQueue.resume()
-        app.rides.drain(); settle()
+        // The replay's answer reaches the session through the main queue: waited for (bounded), not a fixed settle(),
+        // which a loaded runner outran (the slow suite, Dec 5 2026: :732 and then the cache check, whose answer is kept
+        // in that same hand-off).
+        awaitPrior(m)
         XCTAssertTrue(m.session.priorSet, "and its answer lands afterwards")
         // A second ask is answered from the cache without another replay.
         app.rides.rangeQueue.suspend()

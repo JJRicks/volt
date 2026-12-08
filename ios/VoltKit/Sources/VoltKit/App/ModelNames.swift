@@ -26,6 +26,8 @@ public enum ModelNames {
         // The ST3 Pro's own table; the UT5 Ultra X assumed to share the UT5 MAX's names (maintainer, Nov 2026).
         if pid == "23452" { return 23452 }
         if pid == "25852" { return 2538 }
+        // The XT5 Max: its tester answered 11 Walk, 2 Drive, 3 Sport (Dec 2026), on the GT5 Max's table.
+        if pid == "25292" { return 25462 }
         return ["25462", "22131", "24162", "24182"].contains(pid) ? 25462 : 0
     }
 

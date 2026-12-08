@@ -125,8 +125,9 @@ final class QuickAccessGrid extends ViewGroup {
             boolean unmapped = decision != null && ShortcutPicker.unmapped(feature.key, decision, ble.controlOffered(feature.key));
             if (unmapped) { value = null; featureLive = false; }
             // A choice value outside the model's choices (e.g. a Top speed reading 0) is unreadable, not a setting to show,
-            // whatever else holds the control right now (moving, locked).
-            boolean unreadable = !unmapped && value != null && decision != null && feature.type == ScooterCommands.Type.CHOICE && !offers(decision, value);
+            // whatever else holds the control right now (moving, locked). A value the variant labels without offering it (the
+            // charge limit's unset 0, "Default (80%)", or a shown setting) is shown and said by its label, as the Controls row does.
+            boolean unreadable = !unmapped && value != null && decision != null && feature.type == ScooterCommands.Type.CHOICE && !QuickAccessActions.labelled(decision, value);
             if (unreadable) value = null;
             // A change the scooter hasn't confirmed: the old value stays for a second (a quicker answer shows nothing new),
             // then "Updating" and a spinner on the tile's cue or the round action's circle (PendingControl). A charge
@@ -760,12 +761,6 @@ final class QuickAccessGrid extends ViewGroup {
         return feature.offValue();
     }
 
-    /** The model's mapped choices include this value (no choices known means nothing to judge it by). */
-    private static boolean offers(CapabilityResolver.Decision decision, int value) {
-        int[] choices = decision.values(); if (choices.length == 0) return true;
-        for (int choice : choices) if (choice == value) return true;
-        return false;
-    }
     /**
      * A round action's names on Clean, for QuickActionLayout's ladder (the contributor's decisions on #383: one short
      * name on one line, "Cruise" for Cruise control, "Charge by" for Charge done by). First part 10's one short name
