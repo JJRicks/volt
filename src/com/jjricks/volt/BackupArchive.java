@@ -152,7 +152,7 @@ final class BackupArchive {
         Map<String, Map<String, Object>> live = storage.preferences();
         LinkedHashMap<String, long[]> result = new LinkedHashMap<>();
         for (String category : CATEGORIES) result.put(category, new long[2]);
-        result.get(BackupRegistry.SCOOTERS)[0] = profiles(live).size();
+        result.get(BackupRegistry.SCOOTERS)[0] = backedUp(live).size();
         result.get(BackupRegistry.DASHBOARDS)[0] = perProfile(live, BackupRegistry.DASHBOARDS).size();
         result.get(BackupRegistry.SCOOTER_PREFERENCES)[0] = perProfile(live, BackupRegistry.SCOOTER_PREFERENCES).size();
         result.get(BackupRegistry.PREFERENCES)[0] = subset(live, BackupRegistry.PREFERENCES).get("app_settings").size();
@@ -170,7 +170,7 @@ final class BackupArchive {
             Map<String, long[]> counts = inventory(storage);
             for (String category : new String[]{BackupRegistry.SCOOTERS, BackupRegistry.RIDES, BackupRegistry.CHARGES, BackupRegistry.HISTORY})
                 if (counts.get(category)[0] > 0) return true;
-            return false;
+            return unbacked(storage.preferences()) > 0;
         } catch (IOException unreadable) { return true; }
     }
 
@@ -185,6 +185,10 @@ final class BackupArchive {
         // A phone still holding the retired Route CSV switch backs it up as the one switch (the ride JSON key), so an
         // older Volt restores auto-save as its ride JSON switch. Only the backup's copy changes.
         RideAutoExport.normalize(live.get("app_settings"));
+        // A saved scooter entry a restore would refuse (one ScooterProfiles keeps but can't read) stays on this phone, out of
+        // the backup, which holds every other scooter and its key (BackupProfiles.backable). Only the backup's copy changes.
+        Map<String, Object> saved = live.get("profiles");
+        if (saved != null && saved.get("items") instanceof String) saved.put("items", BackupProfiles.backable(saved.get("items")).items);
         LinkedHashMap<String, byte[]> prefs = new LinkedHashMap<>();
         try {
             for (String category : categories) { Map<String, Map<String, Object>> values = subset(live, category); if (count(values) > 0) prefs.put("prefs/" + category + ".bin", encode(values)); }
@@ -946,6 +950,16 @@ final class BackupArchive {
         Map<String, Object> profiles = prefs.get("profiles");
         try { return BackupProfiles.parse(profiles == null ? null : profiles.get("items")); }
         catch (IOException unreadable) { throw new BackupException(M.backupEngineSavedScootersPhoneCantRead(), unreadable); }
+    }
+    /** The saved scooters a backup made now holds (BackupProfiles.backable): what Back up counts, and whose keys it records. */
+    static List<BackupProfiles.Profile> backedUp(Map<String, Map<String, Object>> prefs) {
+        Map<String, Object> profiles = prefs.get("profiles");
+        return BackupProfiles.backable(profiles == null ? null : profiles.get("items")).profiles;
+    }
+    /** How many saved scooter entries a backup made now leaves out because a restore would refuse them. */
+    static int unbacked(Map<String, Map<String, Object>> prefs) {
+        Map<String, Object> profiles = prefs.get("profiles");
+        return BackupProfiles.backable(profiles == null ? null : profiles.get("items")).left;
     }
     /** Keys of one category, by namespace; every namespace is present. */
     static Map<String, Map<String, Object>> subset(Map<String, Map<String, Object>> prefs, String category) {

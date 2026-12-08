@@ -59,22 +59,26 @@ public final class ScooterProfiles {
      * can't take an owner key saved after it (before 2.0.8 the first such entry ended the read, and the next save deleted
      * it and every scooter after it). The backup's reader (BackupJson) splits the list so each entry keeps its exact text;
      * a list only Android's reader can split keeps its own spelling of each entry; a list neither can split is kept whole,
-     * as one text entry, so no save writes over it. Never throws.
+     * as one text entry, so no save writes over it; so is a list with an entry that has no text form (a non-finite number
+     * Android's lenient reader let in, which its writer refuses). Never throws: Volt reads this list at every start.
      */
     static Stored read(String items){
         Stored result=new Stored();
         if(items==null||items.trim().isEmpty())return result;
         List<String> elements=null;
-        try{elements=BackupJson.elements(items,BackupProfiles.MAX_DEPTH);}catch(java.io.IOException|RuntimeException notSplit){/* Android's reader below */}
+        try{elements=BackupJson.elements(items,BackupProfiles.SPLIT_DEPTH);}catch(java.io.IOException|RuntimeException notSplit){/* Android's reader below */}
         if(elements!=null){for(String element:elements){Profile p;try{p=profile(new JSONObject(element));}catch(JSONException|RuntimeException bad){p=null;}keep(result,p,element);}return result;}
         JSONArray array;
-        try{array=new JSONArray(items);}catch(JSONException|RuntimeException whole){result.unreadable.add(JSONObject.quote(items));return result;}
-        for(int i=0;i<array.length();i++){Object value=array.opt(i);Profile p;try{p=value instanceof JSONObject?profile((JSONObject)value):null;}catch(JSONException|RuntimeException bad){p=null;}keep(result,p,p==null?text(value):null);}
+        try{array=new JSONArray(items);}catch(JSONException|RuntimeException whole){return whole(items);}
+        for(int i=0;i<array.length();i++){Object value=array.opt(i);Profile p;try{p=value instanceof JSONObject?profile((JSONObject)value):null;}catch(JSONException|RuntimeException bad){p=null;}
+            String text=p==null?text(value):null;if(p==null&&text==null)return whole(items);keep(result,p,text);}
         return result;
     }
+    /** The whole stored list kept as one text entry, nothing read. */
+    private static Stored whole(String items){Stored result=new Stored();result.unreadable.add(JSONObject.quote(items));return result;}
     private static void keep(Stored into,Profile p,String text){if(p!=null)into.profiles.add(p);else into.unreadable.add(text);}
-    /** One element as Android's writer spells it. */
-    private static String text(Object value){String list=new JSONArray().put(value).toString();return list.substring(1,list.length()-1);}
+    /** One element as Android's writer spells it, or null if it has no text form (a non-finite number, inside it or alone). */
+    private static String text(Object value){try{String list=new JSONArray().put(value).toString();return list==null||list.length()<2?null:list.substring(1,list.length()-1);}catch(RuntimeException none){return null;}}
     private static Profile profile(JSONObject o)throws JSONException{Profile p=new Profile(o.getString("id"),o.optString("name","UT5 MAX"),o.optString("identity",""),o.optInt("role",0),o.optString("mac",""),o.optString("serial",""),o.optLong("lastConnected",0));p.advertisedPid=o.optString("pid_advertised","");p.advertisedPidWall=o.optLong("pid_advertised_wall",0);p.nameDefault=o.optBoolean("name_default",false);p.fwMeter=o.optString("fw_meter","");p.fwController=o.optString("fw_controller","");p.fwBms=o.optString("fw_bms","");p.fwScreen=o.optString("fw_screen","");p.fwUwb=o.optString("fw_uwb","");p.fwWall=o.optLong("fw_wall",0);p.ownerModel=o.optString("owner_model","");p.keyRoute=KeyRoute.kept(o.optString("key_route",""));p.pushesSeen=o.optBoolean("pushes_seen",false);return p;}
     public ScooterProfiles(Context context){
         prefs=context.getSharedPreferences("profiles",Context.MODE_PRIVATE);legacy=context.getSharedPreferences("scooter",Context.MODE_PRIVATE);

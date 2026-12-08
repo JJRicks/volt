@@ -7,6 +7,9 @@ import java.util.*;
  * added by newer versions are tolerated and kept, because items are spliced as exact source text. */
 final class BackupProfiles {
     static final int MAX_PROFILES = 2000, MAX_DEPTH = 8;
+    /** Nesting a saved list may have and still be split into entries (readable, backable, ScooterProfiles.read): one entry
+     * nested past MAX_DEPTH is refused on its own, never hiding the others. */
+    static final int SPLIT_DEPTH = 64;
     static final class Profile {
         final String id, name, identity, mac, serial, raw;
         final int role;
@@ -77,12 +80,33 @@ final class BackupProfiles {
         List<Profile> result=new ArrayList<>();
         if(!(items instanceof String))return result;
         List<String> raw;
-        try{raw=BackupJson.elements((String)items,MAX_DEPTH);}catch(IOException unreadable){return result;}
-        for(String element:raw){
-            List<Profile> one=Collections.singletonList(new Profile(null,null,null,0,null,null,element));
-            try{result.addAll(parse(join(one,Collections.<Profile>emptyList())));}catch(IOException skipped){/* left out */}
-        }
+        try{raw=BackupJson.elements((String)items,SPLIT_DEPTH);}catch(IOException unreadable){return result;}
+        for(String element:raw){Profile p=one(element,false);if(p!=null)result.add(p);}
         return result;
+    }
+    /** One entry as parse() reads it in a list of its own (so MAX_DEPTH counts the list), or null if parse() refuses it. */
+    private static Profile one(String element,boolean modelEvidence){
+        List<Profile> one=Collections.singletonList(new Profile(null,null,null,0,null,null,element));
+        try{return parse(join(one,Collections.<Profile>emptyList()),modelEvidence).get(0);}catch(IOException|RuntimeException refused){return null;}
+    }
+    /** A backup's copy of the saved list (backable): its text, the profiles in it, and how many saved entries it leaves out. */
+    static final class Backable{final String items;final List<Profile> profiles;final int left;Backable(String items,List<Profile> profiles,int left){this.items=items;this.profiles=profiles;this.left=left;}}
+    /**
+     * The saved list as a backup holds it (BackupArchive.write): unchanged when a restore accepts it whole (parse() with
+     * the model evidence a staged backup is read with); else every entry a restore accepts on its own, the first of each
+     * ID, each as its exact text, and the rest left out. ScooterProfiles keeps an entry it can't read instead of deleting
+     * it, so without this one such entry would stop every backup; the scooters and keys it can read are backed up, and the
+     * Back up screen says some saved scooters can't be read (left). A list that can't be split gives none, all left out.
+     */
+    static Backable backable(Object items){
+        if(!(items instanceof String))return new Backable(null,new ArrayList<>(),0);
+        String text=(String)items;
+        try{return new Backable(text,parse(text,true),0);}catch(IOException|RuntimeException notWhole){/* entry by entry */}
+        List<String> raw;
+        try{raw=BackupJson.elements(text,SPLIT_DEPTH);}catch(IOException|RuntimeException unsplit){return new Backable("[]",new ArrayList<>(),1);}
+        List<Profile> kept=new ArrayList<>();Set<String> ids=new HashSet<>();int left=0;
+        for(String element:raw){Profile p=kept.size()<MAX_PROFILES?one(element,true):null;if(p!=null&&ids.add(p.id))kept.add(p);else left++;}
+        return new Backable(join(kept,Collections.<Profile>emptyList()),kept,left);
     }
     private static String text(Map<String,Object> p,String key){Object v=p.get(key);return v instanceof String?(String)v:"";}
 }

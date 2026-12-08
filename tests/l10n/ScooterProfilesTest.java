@@ -31,8 +31,10 @@ public final class ScooterProfilesTest {
         wholeListUnreadable();
         emptyList();
         saveKeepsUnreadable();
+        noTextForm();
+        nestedTooDeep();
         File root = Files.createTempDirectory("volt-scooter-profiles-").toFile();
-        try { restoreBringsOne(root); } finally { AppDataArchive.deleteTree(root); }
+        try { restoreBringsOne(root); backUpWithKept(root); } finally { AppDataArchive.deleteTree(root); }
         System.out.println("ScooterProfilesTest: " + checks + " checks passed (unreadable entries kept, later owner keys survive load and save)");
     }
 
@@ -234,23 +236,93 @@ public final class ScooterProfilesTest {
     }
 
     /**
-     * Row 9: a restore can't bring an unreadable entry in. A backup made on a phone that holds one carries the saved list
-     * exactly; staging it on another phone refuses before anything is written, and that phone's list is untouched.
+     * Row 9: a restore can't bring an unreadable entry in. A backup made on a phone that holds one leaves it out (the
+     * phone keeps it); staging that backup elsewhere accepts it, and what it would write holds no such entry. A backup
+     * list that does hold one is refused whole at staging.
      */
     private static void restoreBringsOne(File root) throws Exception {
         BackupTestStore source = BackupArchiveTest.phone(new File(root, "source"));
         String damaged = list(item(A, OWNER, 0), "{\"name\":\"no id\"}", item(L, LATER, 0));
-        Map<String, Map<String, Object>> prefs = source.preferences();
-        prefs.get("profiles").put("items", damaged);
-        source.preferences(prefs);
+        source.put("profiles", "items", damaged);
         byte[] backup = source.export(BackupTestStore.all());
         BackupTestStore target = BackupArchiveTest.phone(new File(root, "target"));
-        Map<String, Map<String, Object>> before = target.preferences();
+        BackupArchive.Prepared staged = target.stage(backup);
+        String carried = BackupProfiles.join(staged.profiles, Collections.<BackupProfiles.Profile>emptyList());
+        check(ScooterProfiles.read(carried).unreadable.isEmpty() && staged.profiles.size() == 2, "the backup holds the two scooters, not the unreadable entry");
+        laterOwnerKey(ScooterProfiles.read(carried).profiles, "the backup made beside it");
+        check(source.preferences().get("profiles").get("items").equals(damaged), "the backed-up phone keeps its list as it was");
+        // A list holding one, as an older Volt's backup carried it exactly: staging reads a backup's list with parse(), which refuses it whole.
         boolean refused = false;
-        try { target.stage(backup); } catch (IOException expected) { refused = true; }
-        check(refused, "a backup whose saved list has an unreadable entry is refused at staging");
-        check(target.preferences().equals(before), "the refused restore wrote nothing on this phone");
-        // The source phone's own list, as a restore or an older version may have left it, keeps the later owner key.
-        laterOwnerKey(roundTrip(phone((String) source.preferences().get("profiles").get("items"))).profiles, "the backed-up phone");
+        try { BackupProfiles.parse(damaged, true); } catch (IOException expected) { refused = true; }
+        check(refused, "a backup whose list holds an unreadable entry is refused at staging, before anything is written");
+    }
+
+    /**
+     * Row N (round 1, F02): an element Android's lenient reader lets in but its writer has no text for (1e400, NaN, alone or
+     * nested in a list) never throws while loading: the whole list is kept as one text entry, exactly. Before the fix
+     * keeping it threw at every start.
+     */
+    private static void noTextForm() throws Exception {
+        String owner = item(L, LATER, 0);
+        for (String items : new String[]{list(owner, "1e400"), list(owner, "NaN"), list(owner, "[1,[NaN]]"), list(owner, "-Infinity"),
+                list(owner, "{\"id\":\"n\",\"v\":NaN}"), list("NaN", owner)}) {
+            ScooterProfiles.Stored s = ScooterProfiles.read(items);
+            check(s.profiles.isEmpty() && s.unreadable.size() == 1, "an element with no text form keeps the whole list: " + items);
+            Phone phone = phone(items);
+            ScooterProfiles store = new ScooterProfiles(phone);
+            check(store.all().isEmpty(), "loading never throws: " + items);
+            store.save();
+            check(items.equals(new org.json.JSONArray(phone.items()).get(0)), "the list is written back exactly, as one entry: " + phone.items());
+            check(new ScooterProfiles(phone).all().isEmpty() && ScooterProfiles.read(phone.items()).unreadable.size() == 1, "and a restart reads it the same");
+        }
+    }
+
+    /** Row D (round 1, F05): an entry nested past the backup reader's depth is refused alone; the others stay readable to every reader. */
+    private static void nestedTooDeep() {
+        String deep = "{\"id\":\"deep\",\"identity\":\"" + OTHER + "\",\"x\":[[[[[[[[[[1]]]]]]]]]]}";
+        String items = list(item(A, OWNER, 0), deep, item(L, LATER, 0));
+        ScooterProfiles.Stored s = ScooterProfiles.read(items);
+        check(ids(s.profiles).equals(Arrays.asList(A, "deep", L)) && s.unreadable.isEmpty(), "Volt reads a deep entry as before");
+        List<BackupProfiles.Profile> strict = BackupProfiles.readable(items);
+        check(strict.size() == 2 && strict.get(0).id.equals(A) && strict.get(1).id.equals(L), "the backup reader refuses only the deep entry, not the list: " + strict.size());
+        BackupProfiles.Backable b = BackupProfiles.backable(items);
+        check(b.profiles.size() == 2 && b.left == 1, "a backup holds the other two and leaves the deep one out");
+    }
+
+    /**
+     * Back up, Forget and merge restore with kept entries (round 1, F01): Back up still works and holds every scooter and
+     * key a restore accepts; the kept entries stay on the phone, out of the backup, and Back up says so; the backup
+     * restores on another phone; the keys it holds are the ones it records, so Forget's "Save backup first" can be met;
+     * a merge restore onto the phone still refuses before writing anything.
+     */
+    private static void backUpWithKept(File root) throws Exception {
+        String keyBearing = "{\"identity\":\"" + LATER + "\",\"role\":0}", junk = "\"not a scooter\"";
+        for (String kept : new String[]{junk, keyBearing, "{\"id\":\"deep\",\"x\":[[[[[[[[[[1]]]]]]]]]]}", "{\"id\":\"" + B + "\",\"role\":5}"}) {
+            BackupTestStore phone = BackupArchiveTest.phone(new File(root, "kept-" + Math.abs(kept.hashCode())));
+            String own = (String) phone.preferences().get("profiles").get("items");
+            String items = "[" + kept + "," + own.substring(1, own.length() - 1) + "," + item(L, LATER, 0) + "]";
+            phone.put("profiles", "items", items);
+            Map<String, Map<String, Object>> prefs = phone.preferences();
+            check(BackupArchive.inventory(phone).get(BackupRegistry.SCOOTERS)[0] == 2, "Back up counts the two scooters it can hold: " + kept);
+            check(BackupArchive.unbacked(prefs) == 1 && BackupArchive.hasData(phone), "one entry left out, and the phone still has data");
+            Map<String, String> held = KeyBackups.held(BackupArchive.backedUp(prefs));
+            check(held.containsKey(KeyBackups.key(BackupArchiveTest.C)) && held.containsKey(KeyBackups.key(L)), "the keys the backup holds are recorded, so Forget can go ahead: " + held.keySet());
+            byte[] backup = phone.export(BackupTestStore.all());
+            check(phone.preferences().get("profiles").get("items").equals(items), "backing up leaves the saved list on this phone as it was");
+            BackupTestStore other = new BackupTestStore(new File(root, "other-" + Math.abs(kept.hashCode())));
+            BackupArchive.Prepared staged = other.stage(backup);
+            check(staged.profiles.size() == 2, "the backup restores on another phone: " + staged.profiles.size());
+            BackupTransaction.apply(other, BackupArchive.plan(other, staged, BackupTestStore.all(), true, Collections.<String, String>emptyMap()));
+            ScooterProfiles.Stored restored = ScooterProfiles.read((String) other.preferences().get("profiles").get("items"));
+            check(ids(restored.profiles).equals(Arrays.asList(BackupArchiveTest.C, L)) && restored.unreadable.isEmpty(), "the restored phone has both scooters and their keys, nothing kept: " + ids(restored.profiles));
+            laterOwnerKey(restored.profiles, "restored from a backup made beside a kept entry");
+            // Merge restore onto the phone with the kept entry: refused before anything is written.
+            Map<String, Map<String, Object>> before = phone.preferences();
+            boolean refused = false;
+            try { BackupArchive.plan(phone, phone.stage(backup), Collections.singleton(BackupRegistry.PREFERENCES), false, Collections.<String, String>emptyMap()); }
+            catch (IOException expected) { refused = true; }
+            check(refused, "a merge restore onto a phone with an entry a restore would refuse is refused: " + kept);
+            check(phone.preferences().equals(before), "and writes nothing");
+        }
     }
 }
