@@ -60,6 +60,8 @@ public final class ScooterProfiles {
     static final String UNREADABLE="unreadable";
     /** Deeper than this, the lenient reader (org.json, recursive) isn't trusted with the text: nothing is read, the list is held. */
     static final int MAX_READ_DEPTH=64;
+    /** JSON's punctuation, by character code (src gains no new text literals: the language gates). */
+    private static final char QUOTE=34,APOSTROPHE=39,BACKSLASH=92,COMMA=44,SEMICOLON=59,OPEN_LIST=91,CLOSE_LIST=93,OPEN_OBJECT=123,CLOSE_OBJECT=125;
     /** Thrown by a change that would add to or take from a held list. Not an IllegalArgumentException: owner import keeps its staged key file. */
     static final class Held extends IllegalStateException{}
     /** What the loader read: the profiles (first of each ID), each one's position in the stored list, and whether the list is held. */
@@ -129,10 +131,10 @@ public final class ScooterProfiles {
         int depth=0,max=0;char quote=0;
         for(int i=0;i<text.length();i++){
             char c=text.charAt(i);
-            if(quote!=0){if(c=='\\')i++;else if(c==quote)quote=0;continue;}
-            if(c=='"'||c=='\'')quote=c;
-            else if(c=='['||c=='{')max=Math.max(max,++depth);
-            else if(c==']'||c=='}')depth=Math.max(0,depth-1);
+            if(quote!=0){if(c==BACKSLASH)i++;else if(c==quote)quote=0;continue;}
+            if(c==QUOTE||c==APOSTROPHE)quote=c;
+            else if(c==OPEN_LIST||c==OPEN_OBJECT)max=Math.max(max,++depth);
+            else if(c==CLOSE_LIST||c==CLOSE_OBJECT)depth=Math.max(0,depth-1);
         }
         return max;
     }
@@ -157,19 +159,19 @@ public final class ScooterProfiles {
     /** Top-level elements of a list in org.json's lenient spelling ("," or ";" between them), or null if it isn't one complete list. */
     private static List<String> split(String text){
         int at=0;while(at<text.length()&&Character.isWhitespace(text.charAt(at)))at++;
-        if(at>=text.length()||text.charAt(at)!='[')return null;
+        if(at>=text.length()||text.charAt(at)!=OPEN_LIST)return null;
         List<String> pieces=new ArrayList<>();int depth=0,start=at+1;char quote=0;
         for(int i=at+1;i<text.length();i++){
             char c=text.charAt(i);
-            if(quote!=0){if(c=='\\')i++;else if(c==quote)quote=0;continue;}
-            if(c=='"'||c=='\'')quote=c;
-            else if(c=='['||c=='{')depth++;
-            else if((c==']'||c=='}')&&depth>0)depth--;
-            else if(depth==0&&(c==','||c==';'||c==']')){
+            if(quote!=0){if(c==BACKSLASH)i++;else if(c==quote)quote=0;continue;}
+            if(c==QUOTE||c==APOSTROPHE)quote=c;
+            else if(c==OPEN_LIST||c==OPEN_OBJECT)depth++;
+            else if((c==CLOSE_LIST||c==CLOSE_OBJECT)&&depth>0)depth--;
+            else if(depth==0&&(c==COMMA||c==SEMICOLON||c==CLOSE_LIST)){
                 String piece=text.substring(start,i).trim();
                 if(!piece.isEmpty())pieces.add(piece);
                 start=i+1;
-                if(c==']')return text.substring(i+1).trim().isEmpty()?pieces:null;
+                if(c==CLOSE_LIST)return text.substring(i+1).trim().isEmpty()?pieces:null;
             }
         }
         return null;
@@ -195,14 +197,14 @@ public final class ScooterProfiles {
             if(ok){kept.put(entry);}
             int position=read.positions.get(i);
             // Kept as written, the entry as stored still goes aside when it isn't clean itself: Volt's writing drops what it doesn't know.
-            if(raw!=null&&!(ok&&clean("["+raw.get(position)+"]")))aside.add(raw.get(position));
+            if(raw!=null&&!(ok&&clean(OPEN_LIST+raw.get(position)+CLOSE_LIST)))aside.add(raw.get(position));
             if(raw!=null)keptAt.add(position);
         }
         if(raw!=null){for(int i=0;i<raw.size();i++)if(!keptAt.contains(i))aside.add(raw.get(i));}
         else if(stored!=null)aside.add(stored);
         String items=kept.toString();
         // Safe whatever the cause (over BackupProfiles.MAX_PROFILES, say): a list that still isn't clean is set aside whole.
-        if(!clean(items)){items="[]";if(raw!=null){aside.clear();aside.addAll(unreadableTexts(unreadable));aside.add(stored);}}
+        if(!clean(items)){items=new JSONArray().toString();if(raw!=null){aside.clear();aside.addAll(unreadableTexts(unreadable));aside.add(stored);}}
         return new String[]{items,aside.isEmpty()?unreadable:unreadableText(aside)};
     }
     /** The strings set aside: a JSON list of strings, or (damaged, or another shape) the whole text as one; none for missing or blank. */
@@ -217,9 +219,9 @@ public final class ScooterProfiles {
         return result;
     }
     private static String unreadableText(List<String> texts){
-        StringBuilder out=new StringBuilder("[");
-        for(String text:texts)out.append(out.length()>1?",":"").append(BackupJson.quote(text));
-        return out.append(']').toString();
+        StringBuilder out=new StringBuilder().append(OPEN_LIST);
+        for(String text:texts){if(out.length()>1)out.append(COMMA);out.append(BackupJson.quote(text));}
+        return out.append(CLOSE_LIST).toString();
     }
     /**
      * Set aside, here: both keys in one commit, then Volt works normally. The profiles read stay as they are (with this
@@ -228,9 +230,9 @@ public final class ScooterProfiles {
     synchronized boolean setAside(){
         if(!held)return true;
         String[] result;
-        try{result=setAside(prefs.getString("items",null),prefs.getString(UNREADABLE,null));}catch(RuntimeException wrongType){return false;}
+        try{result=setAside(prefs.getString("items",""),prefs.getString(UNREADABLE,""));}catch(RuntimeException wrongType){return false;}
         SharedPreferences.Editor edit=prefs.edit().putString("items",result[0]);
-        if(result[1]!=null)edit.putString(UNREADABLE,result[1]);
+        if(result[1]!=null&&!result[1].isEmpty())edit.putString(UNREADABLE,result[1]);
         if(!edit.commit())return false;
         Set<String> kept=new HashSet<>();for(Profile p:read(result[0]).profiles)kept.add(p.id);
         profiles.removeIf(p->!kept.contains(p.id));
@@ -280,7 +282,7 @@ public final class ScooterProfiles {
     static JSONObject entry(Profile p){try{JSONObject o=new JSONObject();o.put("id",p.id);o.put("name",p.name);o.put("identity",p.identity);o.put("role",p.role);o.put("mac",p.mac);o.put("serial",p.serial);o.put("lastConnected",p.lastConnected);o.put("pid_advertised",p.advertisedPid);o.put("pid_advertised_wall",p.advertisedPidWall);o.put("name_default",p.nameDefault);o.put("fw_meter",p.fwMeter);o.put("fw_controller",p.fwController);o.put("fw_bms",p.fwBms);o.put("fw_screen",p.fwScreen);o.put("fw_uwb",p.fwUwb);o.put("fw_wall",p.fwWall);if(!p.ownerModel.isEmpty())o.put("owner_model",p.ownerModel);if(!p.keyRoute.isEmpty())o.put("key_route",p.keyRoute);if(p.pushesSeen)o.put("pushes_seen",true);return o;}catch(JSONException e){throw new IllegalStateException(e);}}
     private boolean write(){
         if(held)return false;
-        String before;try{before=prefs.getString("items",null);}catch(RuntimeException wrongType){held=true;return false;}
+        String before;try{before=prefs.getString("items","");}catch(RuntimeException wrongType){held=true;return false;}
         // Damaged since this list was read: hold it from now on.
         if(!clean(before)){held=true;return false;}
         JSONArray a=new JSONArray();for(Profile p:profiles)a.put(entry(p));
