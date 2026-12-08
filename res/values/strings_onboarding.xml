@@ -693,4 +693,119 @@
     <!-- Spoken description of the scooter picture on the welcome screens. UT5 MAX is a model name. -->
     <string name="onboarding_hero" volt:screen="Welcome" volt:purpose="accessibility description"
         volt:dnt="NAVEE UT5 MAX">NAVEE UT5 MAX scooter</string>
+
+    <!-- ===================================================================== setup's questions (2.0.8)
+         Setup asks one question a page before it lists the ways in: whether the rider already has a key or a backup,
+         whether they keep using the NAVEE app with this scooter, and what they have. Then it ranks the ways, best first,
+         and lists every other way below. A new owner key only works on a scooter that isn't in the NAVEE app, so keep the
+         NAVEE question's words plain: "No, Volt only" means the NAVEE app stops working with this scooter. -->
+    <!-- First question's heading. "a key" is an owner key. -->
+    <string name="onboarding_have_title" volt:screen="Setup question: have a key" volt:purpose="title"
+        volt:safety="owner-key">Already have a key or a backup?</string>
+    <!-- Under that heading: what counts as having one. -->
+    <string name="onboarding_have_body" volt:screen="Setup question: have a key" volt:purpose="instruction"
+        volt:safety="owner-key" volt:dnt="Volt">An owner key, an owner file, a Volt backup, or Volt on another phone.</string>
+    <!-- Answer card: the rider has one. -->
+    <string name="onboarding_have_yes" volt:screen="Setup question: have a key" volt:purpose="option">Yes, I have one</string>
+    <!-- Under "Yes, I have one": the kinds it covers. The account number is the NAVEE account's number Volt can make the key from. -->
+    <string name="onboarding_have_yes_detail" volt:screen="Setup question: have a key" volt:purpose="option detail"
+        volt:safety="owner-key" volt:dnt="Volt">Key, file, account number or Volt backup</string>
+    <!-- Answer card: the rider has none yet. -->
+    <string name="onboarding_have_no" volt:screen="Setup question: have a key" volt:purpose="option">No, this is my first time</string>
+    <!-- Under "No, this is my first time". -->
+    <string name="onboarding_have_no_detail" volt:screen="Setup question: have a key" volt:purpose="option detail"
+        volt:dnt="Volt">Volt helps you get a key</string>
+    <!-- Second question's heading. A scooter with Volt's own new key no longer works with the NAVEE app. -->
+    <string name="onboarding_navee_title" volt:screen="Setup question: NAVEE app" volt:purpose="title"
+        volt:safety="owner-key" volt:dnt="NAVEE">Keep using the NAVEE app with this scooter?</string>
+    <!-- Under that heading: what each answer means. Never soften "stops working". -->
+    <string name="onboarding_navee_body" volt:screen="Setup question: NAVEE app" volt:purpose="instruction"
+        volt:safety="owner-key" volt:dnt="NAVEE|Volt">Volt can share the NAVEE app\'s key, so both apps work. Or Volt makes its own key, and the NAVEE app stops working with this scooter.</string>
+    <!-- Answer card: keep the NAVEE app. -->
+    <string name="onboarding_navee_keep" volt:screen="Setup question: NAVEE app" volt:purpose="option">Yes, keep it</string>
+    <!-- Under "Yes, keep it". -->
+    <string name="onboarding_navee_keep_detail" volt:screen="Setup question: NAVEE app" volt:purpose="option detail"
+        volt:safety="owner-key" volt:dnt="NAVEE|Volt">Volt copies the NAVEE app\'s key</string>
+    <!-- Answer card: stop using the NAVEE app; Volt makes its own key. -->
+    <string name="onboarding_navee_volt_only" volt:screen="Setup question: NAVEE app" volt:purpose="option"
+        volt:safety="owner-key" volt:dnt="Volt">No, Volt only</string>
+    <!-- Under "No, Volt only": that way is a new owner key, which needs no computer or cable. -->
+    <string name="onboarding_navee_volt_only_detail" volt:screen="Setup question: NAVEE app" volt:purpose="option detail"
+        volt:safety="owner-key">Make a new owner key · needs nothing</string>
+    <!-- Link under the answers: counts as keeping the NAVEE app, so Volt offers the ways that copy its key. -->
+    <string name="onboarding_navee_not_sure" volt:screen="Setup question: NAVEE app" volt:purpose="link"
+        volt:safety="owner-key">Not sure? Keep it for now</string>
+    <!-- Third question's heading: a checklist of what the rider can use. -->
+    <string name="onboarding_kit_title" volt:screen="Setup question: what you have" volt:purpose="title">What do you have?</string>
+    <!-- Under that heading. -->
+    <string name="onboarding_kit_body" volt:screen="Setup question: what you have" volt:purpose="instruction"
+        volt:dnt="Volt">Tick everything you can use. Volt picks the easiest way.</string>
+    <!-- Checklist row, always ticked: the phone Volt runs on. -->
+    <string name="onboarding_kit_phone" volt:screen="Setup question: what you have" volt:purpose="checklist item"
+        volt:dnt="Android">Android phone</string>
+    <!-- Under "Android phone". -->
+    <string name="onboarding_kit_phone_detail" volt:screen="Setup question: what you have" volt:purpose="checklist detail">This phone</string>
+    <!-- Main button: show the ranked ways in. -->
+    <string name="onboarding_kit_show" volt:screen="Setup question: what you have" volt:purpose="button">Show my ways</string>
+    <!-- Heading of the ranked list of setup methods. -->
+    <string name="onboarding_ways_title" volt:screen="Best ways for you" volt:purpose="title">Best ways for you</string>
+    <!-- Section label above the methods that fit the answers less well. Shown in capitals. -->
+    <string name="onboarding_ways_other" volt:screen="Best ways for you" volt:purpose="section label">Other ways</string>
+    <!-- Link beside the answers' summary: back to the first question. -->
+    <string name="onboarding_ways_change" volt:screen="Best ways for you" volt:purpose="link">Change</string>
+    <!-- Summary of the answers: the rider has a key, a file or a backup. -->
+    <string name="onboarding_ways_summary_key" volt:screen="Best ways for you" volt:purpose="caption"
+        volt:safety="owner-key">You have a key or a backup</string>
+    <!-- Summary of the answers: Volt only, the NAVEE app won't be used. -->
+    <string name="onboarding_ways_summary_volt_only" volt:screen="Best ways for you" volt:purpose="caption"
+        volt:safety="owner-key" volt:dnt="Volt|NAVEE">Volt only · no NAVEE app</string>
+    <!-- Summary of the answers: keeping the NAVEE app, with a computer and a cable. -->
+    <string name="onboarding_ways_summary_kit" volt:screen="Best ways for you" volt:purpose="caption"
+        volt:dnt="NAVEE">Keeping the NAVEE app · computer and cable</string>
+    <!-- Summary of the answers: keeping the NAVEE app, with only this phone. -->
+    <string name="onboarding_ways_summary_phone" volt:screen="Best ways for you" volt:purpose="caption"
+        volt:dnt="NAVEE">Keeping the NAVEE app · just this phone</string>
+    <!-- Summary of the answers: keeping the NAVEE app, with a computer or a cable but not both. -->
+    <string name="onboarding_ways_summary_keep" volt:screen="Best ways for you" volt:purpose="caption"
+        volt:dnt="NAVEE">Keeping the NAVEE app</string>
+    <!-- Under a method that needs both a computer and a cable, when the rider didn't tick both. -->
+    <string name="onboarding_ways_needs_kit" volt:screen="Best ways for you" volt:purpose="option detail"
+        volt:dnt="USB">Needs a computer and a USB cable</string>
+    <!-- Under "Make a new owner key" for a rider who keeps the NAVEE app (it would stop working). -->
+    <string name="onboarding_ways_only_without_navee" volt:screen="Best ways for you" volt:purpose="option detail"
+        volt:safety="owner-key" volt:dnt="NAVEE">Only if you stop using the NAVEE app</string>
+    <!-- Under a method that copies the NAVEE app's key, for a rider who chose Volt only. -->
+    <string name="onboarding_ways_keeps_navee" volt:screen="Best ways for you" volt:purpose="option detail"
+        volt:safety="owner-key" volt:dnt="NAVEE">Keeps the NAVEE app working</string>
+    <!-- Warning card above "Make a new owner key": a scooter still in the NAVEE app has an owner and refuses a new key.
+         Never soften it. -->
+    <string name="onboarding_ways_remove_first" volt:screen="Best ways for you" volt:purpose="warning"
+        volt:safety="owner-key" volt:dnt="NAVEE">First, remove this scooter in the NAVEE app. A scooter that still has an owner there refuses a new key.</string>
+    <!-- Setup method: type the NAVEE account's number, and Volt makes the key the NAVEE app sends from it. Also the heading of its page. -->
+    <string name="onboarding_ways_account" volt:screen="Best ways for you, Account number" volt:purpose="option"
+        volt:safety="owner-key" volt:dnt="NAVEE">Use your NAVEE account number</string>
+    <!-- Under that method: where the number comes from (My scooters shows it in Volt on another phone). -->
+    <string name="onboarding_ways_account_detail" volt:screen="Best ways for you" volt:purpose="option detail"
+        volt:safety="owner-key" volt:dnt="Volt">Shown in My scooters in Volt on another phone</string>
+    <!-- Step list on wide screens, during the questions: the four question steps. -->
+    <string name="onboarding_step_your_key" volt:screen="Setup step list" volt:purpose="step name">Your key</string>
+    <string name="onboarding_step_navee_app" volt:screen="Setup step list" volt:purpose="step name"
+        volt:dnt="NAVEE">NAVEE app</string>
+    <string name="onboarding_step_what_you_have" volt:screen="Setup step list" volt:purpose="step name">What you have</string>
+    <string name="onboarding_step_your_way" volt:screen="Setup step list" volt:purpose="step name">Your way in</string>
+    <!-- Account number page, under its heading. The number is as private as the key. -->
+    <string name="onboarding_account_body" volt:screen="Account number" volt:purpose="instruction"
+        volt:safety="owner-key" volt:dnt="NAVEE|Volt">Volt makes your owner key from your NAVEE account\'s number. It\'s the key the NAVEE app already uses, so the NAVEE app keeps working.</string>
+    <!-- Refusals of the typed number, the iPhone's rules. -->
+    <string name="onboarding_account_not_a_number" volt:screen="Account number" volt:purpose="error"
+        volt:dnt="0–9">Only the digits 0–9.</string>
+    <string name="onboarding_account_zero" volt:screen="Account number" volt:purpose="error">0 isn\'t an account number.</string>
+    <string name="onboarding_account_too_long" volt:screen="Account number" volt:purpose="error">That number is too long for an account number.</string>
+    <!-- The typed number has 13 digits or more: the 13-digit "NAVEE ID" the NAVEE app's settings show, not the account's
+         user ID (usually 8 digits) the key is made from. Keep "NAVEE ID" as the NAVEE app writes it. -->
+    <string name="onboarding_account_navee_id" volt:screen="Account number" volt:purpose="error"
+        volt:safety="owner-key" volt:dnt="NAVEE ID|NAVEE|Volt">That looks like the NAVEE ID from the NAVEE app\'s settings. Volt needs your account\'s user ID, a shorter number.</string>
+    <!-- Find your scooter, after the account number route: the scooter refused the key made from the number. -->
+    <string name="onboarding_account_refused" volt:screen="Find your scooter" volt:purpose="status"
+        volt:safety="owner-key">The scooter refused this key, and nothing changed on it. Check the account number and try again.</string>
 </resources>

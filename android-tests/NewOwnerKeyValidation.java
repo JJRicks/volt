@@ -78,7 +78,8 @@ import com.jjricks.volt.ScooterService;
  *   -e theme dark|light   -e text_scale 1|1.4   -e label <screen-size label for screenshot names>
  */
 public final class NewOwnerKeyValidation extends ValidationInstrumentation {
-    private static final int PATH = 1, IMPORT = 6, IDENTITY = 7, CONNECT = 9, DONE = 10;
+    /** PATH is setup's route list: since 2.0.8 the ways page (WAYS, 13), after the questions (FIRST_QUESTION 1, KEEP 11). */
+    private static final int PATH = 13, IMPORT = 6, IDENTITY = 7, CONNECT = 9, DONE = 10, FIRST_QUESTION = 1, KEEP = 11;
     private static final int PREPARE = 2;
     private static final String COPY_INSTEAD = "onboarding_new_copy_instead";
     private static final String COPY_FULL = "Already in the NAVEE app? Copy its key instead", COPY_SHORT = "In the NAVEE app? Copy its key";
@@ -119,7 +120,7 @@ public final class NewOwnerKeyValidation extends ValidationInstrumentation {
             main(() -> {
                 prefs("app_settings").edit().putBoolean("auto_connect", false).putBoolean("background_connection", false)
                         .putString("theme", theme).putFloat("text_scale", textScale).commit();
-                prefs("onboarding").edit().putInt("step", PATH).commit();
+                prefs("onboarding").edit().putInt("step", FIRST_QUESTION).commit();
             });
             activity = (MainActivity) startActivitySync(new Intent(Intent.ACTION_MAIN)
                     .setClass(getTargetContext(), MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -174,13 +175,25 @@ public final class NewOwnerKeyValidation extends ValidationInstrumentation {
         require(files != null && files.length == 0, "Existing app data refused");
     }
 
-    /** The route list offers the new route second, and choosing it makes nothing until the new-key page's Continue. */
+    /**
+     * 2.0.8: setup asks first. "No, this is my first time", then "No, Volt only" ranks the new route first, with the warning
+     * to remove the scooter from the NAVEE app; every other route is listed below. Choosing it makes nothing until the
+     * new-key page's Continue.
+     */
     private void routeList() throws Exception {
-        await(() -> step() == PATH && tag(NEW_ROUTE) != null, "Setup did not open on the route list");
+        await(() -> step() == FIRST_QUESTION && tag("setup-have-no") != null, "Setup did not open on its first question");
+        main(() -> require(profiles().all().isEmpty(), "A question made a key"));
+        shot("question-have");
+        click("setup-have-no");
+        await(() -> step() == KEEP && tag("setup-navee-volt-only") != null, "No did not open the NAVEE question");
+        shot("question-navee");
+        click("setup-navee-volt-only");
+        await(() -> step() == PATH && tag(NEW_ROUTE) != null && tag("setup-remove-from-navee") != null, "Volt only did not open the ways");
         main(() -> {
             List<String> order = new ArrayList<>(); routes(root(), order);
-            require(order.size() >= 2 && "onboarding-path-webadb".equals(order.get(0)) && NEW_ROUTE.equals(order.get(1)),
-                    "The new route is not second, after the recommended route: " + order);
+            require(order.size() == 8 && NEW_ROUTE.equals(order.get(0)), "The new route is not first after No, Volt only: " + order);
+            require(checked(tag(NEW_ROUTE)) && profiles().all().isEmpty(), "Volt only: the new route starts chosen, and nothing is made");
+            require(top(tag("setup-remove-from-navee")) < top(tag(NEW_ROUTE)), "The remove-from-NAVEE warning is not above the new route");
             View option = tag(NEW_ROUTE);
             require(text(option, "Make a new owner key") != null && text(option, "Not in the NAVEE app\u00a0· no\u00a0computer") != null,
                     "New route copy");

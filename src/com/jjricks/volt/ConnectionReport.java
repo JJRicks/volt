@@ -88,6 +88,18 @@ final class ConnectionReport {
      */
     static String json(String appVersion, int sdk, String phone, String modelId, String transport, int mtu,
             List<ConnectionEventLog.Record> records, List<String> activity) {
+        return json(appVersion, sdk, phone, modelId, transport, mtu, records, activity, null, null);
+    }
+
+    /**
+     * The same, with how the scooter was set up (approved Dec 7; 2.0.8): {@code keyRoute} its key's route as diagnostics
+     * report it (KeyRoute.reported, null to leave the section out), the route group the owner reads (made, typed, account,
+     * file, captured or unknown), and setup's record for it ({@code setupRecord}, SetupWays.record: the way setup was on,
+     * the rider's "keep using the NAVEE app" answer, and the refusal line Connect showed). Fixed words only: never the key,
+     * the account number or a name.
+     */
+    static String json(String appVersion, int sdk, String phone, String modelId, String transport, int mtu,
+            List<ConnectionEventLog.Record> records, List<String> activity, String keyRoute, String setupRecord) {
         Map<String, Object> tree = new LinkedHashMap<>();
         tree.put("format", "volt-connection-report-v1");
         tree.put("app_version", appVersion);
@@ -98,6 +110,14 @@ final class ConnectionReport {
         scooter.put("pid", modelId == null || modelId.isEmpty() ? "unknown" : modelId);
         scooter.put("transport", transport); scooter.put("mtu", (long) mtu);
         tree.put("scooter", scooter);
+        if (keyRoute != null) {
+            Map<String, Object> setup = new LinkedHashMap<>();
+            String route = KeyRoute.known(keyRoute);
+            setup.put("key_route", route);
+            setup.put("route", routeGroup(route));
+            setup.putAll(SetupWays.report(setupRecord));
+            tree.put("setup", setup);
+        }
         List<Object> events = new ArrayList<>();
         int from = Math.max(0, records.size() - MAX_EVENTS);
         long start = records.isEmpty() ? 0 : records.get(from).elapsedMs;
@@ -115,6 +135,18 @@ final class ConnectionReport {
         for (String line : activity) if (safe(line)) lines.add(line.substring(10));
         tree.put("activity", lines.size() > MAX_ACTIVITY ? new ArrayList<>(lines.subList(lines.size() - MAX_ACTIVITY, lines.size())) : lines);
         return CompatibilityReport.json(tree);
+    }
+
+    /** The owner's groups (Dec 7): made, typed, account (typed as a number), file, captured, or unknown. */
+    static String routeGroup(String route) {
+        switch (KeyRoute.known(route)) {
+            case KeyRoute.MADE: return "made";
+            case KeyRoute.TYPED: return "typed";
+            case KeyRoute.ACCOUNT_ID: return "account";
+            case KeyRoute.HELPER_FILE: case KeyRoute.SETUP_FILE: return "file";
+            case KeyRoute.SHIZUKU: case KeyRoute.CHROME_USB: case KeyRoute.DESKTOP_HELPER: return "captured";
+            default: return "unknown";
+        }
     }
 
     static String subject(String modelId) {

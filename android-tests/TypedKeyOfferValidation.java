@@ -25,6 +25,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -60,7 +61,8 @@ import com.jjricks.volt.ScooterService;
  *   -e theme dark|light   -e text_scale 1|1.4   -e label <screen-size label for screenshot names>
  */
 public final class TypedKeyOfferValidation extends ValidationInstrumentation {
-    private static final int PATH = 1, IDENTITY = 7, CONNECT = 9;
+    /** PATH is setup's route list: since 2.0.8 the ways page (WAYS, 13), after the questions (FIRST_QUESTION 1, KEEP 11, KIT 12). */
+    private static final int PATH = 13, IDENTITY = 7, CONNECT = 9, FIRST_QUESTION = 1, KEEP = 11, KIT = 12;
     private static final String TYPO = "0000000000A1", RIGHT = "0000000000A2", AGAIN = "0000000000A3", LAST = "0000000000A4";
     private static final String ELSEWHERE = "This new key went to another scooter first. Turn that scooter on nearby and try again.";
     /** Synthetic scooter addresses: A takes the typo (its reply lost), B is another scooter. */
@@ -168,8 +170,69 @@ public final class TypedKeyOfferValidation extends ValidationInstrumentation {
         main(() -> require(A.equals(record(typo[0])) && profileById(typo[0]).mac.isEmpty(), "A4: the lost reply changed the tie or saved an address"));
         shot("typo-timed-out");
         backToRoutes();
+        changeAnswersKeepsKey(typo[0]);
         saveTypedKey(RIGHT);
         return typo[0];
+    }
+
+    /**
+     * 2.0.8 setup redesign: after a typed key was sent (the typo, tied to A), the rider goes back through setup's questions
+     * and changes an answer, twice: "No, Volt only" ranks a new key first, then "Yes, keep it" ranks the copy routes again.
+     * Neither answer touches a key: the typo's profile stays whole with its tie, setup still points at it, no profile or
+     * record is added or removed, and the ways page lists every route each time.
+     */
+    private void changeAnswersKeepsKey(String typo) throws Exception {
+        String[] before = new String[1];
+        main(() -> before[0] = keyState(typo));
+        click("setup-ways-change");
+        await(() -> step() == FIRST_QUESTION && tag("setup-have-no") != null, "Change did not open the first question");
+        click("setup-have-no");
+        await(() -> step() == KEEP && tag("setup-navee-volt-only") != null, "No did not open the NAVEE question");
+        click("setup-navee-volt-only");
+        await(() -> step() == PATH && tag("setup-remove-from-navee") != null, "Volt only did not open the ways with the warning");
+        main(() -> {
+            List<String> order = routeOrder();
+            require(!order.isEmpty() && "onboarding-path-new_key".equals(order.get(0)) && order.size() == 8, "Volt only: a new key first, all eight routes: " + order);
+            require("new_key".equals(onboarding().getString("path", "")), "Volt only: a new key starts chosen");
+            require(before[0].equals(keyState(typo)), "Changing an answer changed a key: " + keyState(typo));
+        });
+        shot("changed-to-volt-only");
+        click("setup-ways-change");
+        await(() -> step() == FIRST_QUESTION, "Change did not open the first question again");
+        click("setup-have-no");
+        await(() -> step() == KEEP && tag("setup-navee-keep") != null, "No did not open the NAVEE question again");
+        click("setup-navee-keep");
+        await(() -> step() == KIT && tag("setup-show-ways") != null, "Keep did not open the checklist");
+        click("setup-show-ways");
+        await(() -> step() == PATH && tag("onboarding-path-identity") != null && tag("setup-remove-from-navee") == null, "Show my ways");
+        main(() -> {
+            List<String> order = routeOrder();
+            require(order.size() == 8 && order.indexOf("onboarding-path-new_key") > 0 && !"onboarding-path-new_key".equals(order.get(0)),
+                    "Keep: the new key is not first: " + order);
+            require(!"new_key".equals(onboarding().getString("path", "")), "Keep: a new key is still chosen");
+            require(before[0].equals(keyState(typo)), "Changing the answer back changed a key: " + keyState(typo));
+        });
+    }
+
+    /** Every profile's key, address and setup record, and what setup points at: what an answer must never change. */
+    private String keyState(String typo) {
+        StringBuilder out = new StringBuilder();
+        for (ScooterProfiles.Profile p : profiles().all()) out.append(p.id).append('=').append(p.identity).append('/').append(p.mac).append('/').append(record(p.id)).append(';');
+        return out.append(" profile=").append(onboarding().getString("profile_id", "")).append(" created=")
+                .append(onboarding().getString("created_profile_id", "")).append(" typo=").append(record(typo)).toString();
+    }
+
+    /** The ways page's route cards, top to bottom (their tags). */
+    private List<String> routeOrder() {
+        List<String> out = new ArrayList<>();
+        collect(root(), out);
+        return out;
+    }
+
+    private static void collect(View v, List<String> out) {
+        Object t = v.getTag();
+        if (t instanceof String && ((String) t).startsWith("onboarding-path-")) out.add((String) t);
+        if (v instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) collect(((ViewGroup) v).getChildAt(i), out);
     }
 
     /** C2: the typo's profile stays whole and tied; the right key is a new, never-offered profile setup points at. */
