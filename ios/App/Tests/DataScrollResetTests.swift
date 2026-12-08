@@ -16,6 +16,7 @@ final class DataScrollResetTests: XCTestCase {
         suite = "volt-data-scroll-\(UUID().uuidString)"
         settings = UserDefaults(suiteName: suite)!
         _ = PageTop.shared.take(HubPages.data)
+        Sentinel.made = 0
     }
 
     override func tearDown() {
@@ -95,10 +96,11 @@ final class DataScrollResetTests: XCTestCase {
         waitFor("Data at its top") { down(window) < 1 }
         XCTAssertLessThan(down(window), 1, "Data brought back shows its top")
         XCTAssertNil(PageTop.shared.pending, "taken")
+        XCTAssertEqual(Sentinel.made, 1, "scrolled, not rebuilt: the page's state is kept")
     }
 
-    /// Data on screen (Volt back in front over it after its ten seconds): it goes to its top at once. An ask for another
-    /// page changes nothing.
+    /// Data on screen (Volt back in front over it after its ten seconds): it goes to its top at once, keeping its contents'
+    /// state (Android only scrolls). An ask for another page changes nothing.
     func testDataOnScreenGoesToItsTopWhenAsked() throws {
         let stack = Stack()
         let window = try hostedWindow(Host(stack: stack))
@@ -117,6 +119,7 @@ final class DataScrollResetTests: XCTestCase {
         waitFor("Data at its top") { down(window) < 1 }
         XCTAssertLessThan(down(window), 1)
         XCTAssertNil(PageTop.shared.pending)
+        XCTAssertEqual(Sentinel.made, 1, "scrolled, not rebuilt: the page's state is kept")
     }
 
     /// A Data drawn for the first time takes an ask left for it (Volt's launch expiry, the row opening a new Data) and
@@ -137,6 +140,17 @@ final class DataScrollResetTests: XCTestCase {
 
     private final class Stack: ObservableObject { @Published var path: [String] = [] }
 
+    /// Stands in for state a page's contents hold (DataChartState's live samples, a sheet's binding): counts how often
+    /// SwiftUI makes it. A reset that rebuilt the page would make a second one.
+    private final class Sentinel: ObservableObject {
+        @MainActor static var made = 0
+        @MainActor init() { Sentinel.made += 1 }
+    }
+    private struct SentinelView: View {
+        @StateObject private var sentinel = Sentinel()
+        var body: some View { Text("sentinel").frame(height: 44) }
+    }
+
     /// Data's page has 80 rows, Service's 30, so each page's scroll view is known by its height.
     private struct Host: View {
         @ObservedObject var stack: Stack
@@ -145,6 +159,7 @@ final class DataScrollResetTests: XCTestCase {
                 Text("root").navigationDestination(for: String.self) { page in
                     // The page id from the route (\.searchPage), as AreaRegistry gives it; no `page`, so no connection line.
                     VoltPage(title: page) {
+                        if page == HubPages.data { SentinelView() }
                         ForEach(0..<(page == HubPages.data ? 80 : 30), id: \.self) { Text("Row \($0)").frame(height: 44) }
                     }
                     .environment(\.searchPage, page)

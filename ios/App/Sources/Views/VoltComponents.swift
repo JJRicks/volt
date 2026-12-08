@@ -51,12 +51,14 @@ struct VoltPage<Content: View, Bottom: View>: View {
             .padding(.horizontal, VoltMetrics.pageSide)
             // The content keeps to the column, centred; the scroll view and the page's background keep the window.
             .pageColumn(columnMax)
+            // The page's top, where PageTopReset scrolls (a background: it takes no room).
+            .background(alignment: .top) { Color.clear.frame(height: 1).id(PageTop.topAnchor) }
             .padding(.bottom, 24)
         }
         .modifier(SearchLandingScroll(proxy: proxy))
-        }
         // Asked to show from its top (PageTop: Data from Service's Diagnostics row, or after Live Stats' return expired).
-        .modifier(PageTopReset(page: page ?? routedPage))
+        .modifier(PageTopReset(page: page ?? routedPage, proxy: proxy))
+        }
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom) {
             bottom

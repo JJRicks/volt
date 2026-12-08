@@ -5,14 +5,17 @@
 //   - expireStatsSection, whenever it finds Live Stats' return expired: Data opened again, or Volt back in front over
 //     Data or Data & history, after its ten seconds away (DataChoices.expireSection);
 //   - openSearchResult's reading: the iPhone's search opens a new Data, which starts at its top anyway.
-// VoltPage draws its scroll view afresh, at its top, when its page was asked for: at once while it is in the stack, or as
-// it shows again. A page drawn for the first time is at its top already, so it only takes the ask.
+// VoltPage scrolls to its top when its page is asked for, keeping everything on it (Android only scrolls): at once while
+// it is on screen, or as it shows again. A page drawn for the first time is at its top already, so it only takes the ask.
 
 import SwiftUI
 
 @MainActor
 final class PageTop: ObservableObject {
     static let shared = PageTop()
+
+    /// VoltPage's top: the id PageTopReset scrolls to.
+    nonisolated static let topAnchor = "volt-page-top"
 
     /// The page (its HubPages id) to show from its top, until that page takes it.
     @Published private(set) var pending: String?
@@ -37,26 +40,35 @@ final class PageTop: ObservableObject {
     }
 }
 
-/// VoltPage's part: the page's scroll view drawn afresh (so at its top) when PageTop asks for this page.
+/// VoltPage's part: the page scrolled to its top, nothing rebuilt (Android only scrolls: scrollTo(0,0), resetScroll),
+/// when PageTop asks for this page. On screen, at once. Under another page, the ask waits for the page to show again: a
+/// scroll view out of sight isn't scrolled reliably.
 struct PageTopReset: ViewModifier {
     let page: String?
+    let proxy: ScrollViewProxy
     @ObservedObject private var top = PageTop.shared
-    /// The scroll view's identity: a new one starts at its top.
-    @State private var fresh = 0
     /// Whether the page has shown before. A first showing is at its top already.
     @State private var shown = false
+    /// Whether the page is on screen now (between its onAppear and onDisappear).
+    @State private var onScreen = false
 
-    init(page: String?) { self.page = page }
+    init(page: String?, proxy: ScrollViewProxy) {
+        self.page = page
+        self.proxy = proxy
+    }
 
     func body(content: Content) -> some View {
         content
-            .id(fresh)
-            // In the stack, under another page: reset at once.
-            .onChange(of: top.pending) { if shown, top.take(page) { fresh += 1 } }
-            // Shown (again): an ask left for it is taken here.
+            .onChange(of: top.pending) { if onScreen, top.take(page) { toTop() } }
             .onAppear {
-                if top.take(page), shown { fresh += 1 }
+                if top.take(page), shown { toTop() }
                 shown = true
+                onScreen = true
             }
+            .onDisappear { onScreen = false }
+    }
+
+    private func toTop() {
+        proxy.scrollTo(PageTop.topAnchor, anchor: .top)
     }
 }
