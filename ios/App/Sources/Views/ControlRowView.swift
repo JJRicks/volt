@@ -123,7 +123,9 @@ struct ControlRowView: View {
             HStack(spacing: VoltMetrics.rowIconGap) {
                 // Battery & charging's rows have no icon tile (SettingLine.bare).
                 if !bare { VoltIconSquare(symbol: ControlIcons.symbol(row.key)) }
-                words
+                // An Experimental row's name is offered the whole line first, so its tag can sit beside it where both
+                // fit (SettingLine.tag), rather than a share of the line split with the spacer.
+                words.layoutPriority(row.kind == .experimental ? 1 : 0)
                 Spacer(minLength: 8)
                 status
                 control
