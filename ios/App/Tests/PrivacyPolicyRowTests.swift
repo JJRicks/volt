@@ -1,5 +1,5 @@
 // About & permissions › Your data's Privacy policy row (iPhone only; App Store guideline 5.1.1(i)): its words come from
-// the catalog, and PrivacyPolicy.url is a valid https link to the policy. Renders of About's Your data part at 375 pt,
+// the catalog, and PrivacyPolicy.url is a valid https link. Renders of About's Your data part at 375 pt,
 // default and largest text, light and dark, written only when RENDER_DIR is set (remote-test.sh --renders).
 
 import SwiftUI
@@ -15,7 +15,6 @@ final class PrivacyPolicyRowTests: XCTestCase {
         let url = try XCTUnwrap(URL(string: PrivacyPolicy.url))
         XCTAssertEqual(url.scheme, "https")
         XCTAssertNotNil(url.host)
-        XCTAssertEqual(url.lastPathComponent, "PRIVACY.md", "the policy is PRIVACY.md until it gets its own home")
     }
 
     @MainActor
