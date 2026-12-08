@@ -20,6 +20,14 @@ struct RideChartPanel: View {
     var expand: (() -> Void)? = nil
     /// Changed when the full chart closes: the choice made there is read again.
     var reread = 0
+    /// The Battery temperature line's points once read (RideStore.trendWithTemperatures); nil uses `points` (#969).
+    var temperaturePoints: [RideStore.Point]? = nil
+    /// The Units setting's temperature_unit, as the charge graph reads it (DisplayTemperature).
+    var temperatureUnit: String? = nil
+    /// Asked whenever the answer may change: whether this panel wants its ride's temperatures read now
+    /// (RideChartData.replayTemperatures). Nil never reads them.
+    var wantTemperatures: ((Bool) -> Void)? = nil
+    @State private var onScreen = false
     @State private var chosen: Set<String> = []
     @State private var from = 0.0
     @State private var to = 1.0
@@ -48,8 +56,10 @@ struct RideChartPanel: View {
         let miles = units != "km"
         // An unsigned-current ride (the GT3 Max) plots inferred braking below zero, and Power says its direction is unconfirmed.
         let series: [RideChartData.Series] = points.map {
-            // RidesScreen.java:1289: forRide, build()'s eight then GPS accuracy and the distance line (off unless chosen).
-            RideChartData.forRide($0, phone: phone, miles: miles, inferRegen: ride.unsignedCurrent, ride: ride)
+            // RidesScreen.java:1349: forRide, build()'s eight then GPS accuracy, Battery temperature (from the points read
+            // for it, #969) and the distance line (those three off unless chosen).
+            RideChartData.withTemperature(RideChartData.forRide($0, phone: phone, miles: miles, inferRegen: ride.unsignedCurrent, ride: ride),
+                                          temperaturePoints ?? $0, temperatureUnit: temperatureUnit)
         } ?? []
         let selected = series.filter { chosen.contains($0.key) && $0.available }
         // What VoiceOver reads: every chosen line, one without data too ("No reading"), as RideChartView's series.
@@ -89,9 +99,22 @@ struct RideChartPanel: View {
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(VoltPalette.surface))
         .accessibilityIdentifier("ride-chart")
-        .onChange(of: points?.count) { _, _ in from = 0; to = 1; inspected = .nan }
-        .onAppear { chosen = Self.readChoice(settings) }
+        .onChange(of: points?.count) { _, _ in from = 0; to = 1; inspected = .nan; askTemperatures() }
+        .onAppear { chosen = Self.readChoice(settings); onScreen = true; askTemperatures() }
+        .onDisappear { onScreen = false; askTemperatures() }
         .onChange(of: reread) { _, _ in chosen = Self.readChoice(settings) }
+        .onChange(of: chosen) { _, _ in askTemperatures() }
+    }
+
+    /// RidesScreen.ChartPanel.loadTemperatures: the inline panel wants the ride's temperatures read while the line is
+    /// chosen, the panel on screen, and the preview (the saved index's) has none of a ride that recorded some.
+    private func askTemperatures() {
+        guard let wantTemperatures else { return }
+        let wanted = points != nil && temperaturePoints == nil
+            && RideChartData.replayTemperatures(chosen: chosen.contains(RideChartData.temperatureKey), expandedPanel: false, onScreen: onScreen,
+                                                previewHasTemperatures: RideChartData.anyTemperature(points),
+                                                recordedMaximumC: ride.maximumTemperatureC)
+        wantTemperatures(wanted)
     }
 
     private func header(labelled: Bool) -> some View {

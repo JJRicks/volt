@@ -102,8 +102,10 @@ extension ScooterConnection {
         let ownerRole = s.runtime.owner ? 0 : 1
         out.shared = ownerRole != 0
         out.owner = ownerRole == 0 && (pin.available || pin.blockedByRide || pin.reason == .busy)
-        out.pending = s.pendingChange?.request.feature
-        out.busy = s.pendingChange != nil
+        // A switch change waiting for Volt's own PIN read (one tap, PinReadHold) shows as pending, as a change in flight
+        // does (MoreScreen: pending() else heldChange()).
+        out.pending = s.pendingChange?.request.feature ?? s.heldChange
+        out.busy = out.pending != nil
         out.pin = s.pinState
         out.pinReadPending = s.pinReadPending
         let near = s.decision("proximity_key")
@@ -128,7 +130,16 @@ extension ScooterConnection {
         shown(s.readPin(), toast: false)
     }
 
-    /// The PIN switch (BleController.enablePin; MoreScreen toasts the result).
+    /// The Security page closed or Volt left the screen (BleController.securityLeft): a switch change still waiting for its
+    /// PIN read is dropped, never sent.
+    func securityLeft() {
+        guard let s = session, s.heldChange != nil else { return }
+        s.securityLeft()
+        publishControls()
+    }
+
+    /// The PIN switch (BleController.enablePin; MoreScreen toasts the result). With a PIN read older than 10 s the change
+    /// waits for Volt's own read and goes out after it, one tap (PinReadHold, #964).
     func enablePin(_ enabled: Bool) {
         guard !isSimulated else { securityMessage = SecurityText.pinChangeSimulation; return }
         guard let s = session else { securityMessage = TextCatalog.string("ble_status_not_connected"); return }
@@ -149,11 +160,12 @@ extension ScooterConnection {
             securityMessage = applying("pin")
             return nil
         case .notice(let words), .readingFirst(let words): return SecurityText.pinNotStarted(words)
-        case .reading, .nothing: return SecurityText.pinNotStarted(TextCatalog.string("ble_wait_current_change"))
+        case .reading, .nothing, .held: return SecurityText.pinNotStarted(TextCatalog.string("ble_wait_current_change"))
         }
     }
 
-    /// The proximity switch (BleController.set for "proximity_key").
+    /// The proximity switch (BleController.set for "proximity_key"); turning it on waits for a fresh PIN read as the PIN
+    /// switch does (one tap).
     func setProximity(_ on: Bool) {
         guard !isSimulated else { securityMessage = SecurityText.proximitySimulation; return }
         guard let s = session else { securityMessage = TextCatalog.string("ble_status_not_connected"); return }
@@ -174,6 +186,8 @@ extension ScooterConnection {
     private func shown(_ request: SecurityRequest, toast: Bool) {
         switch request {
         case .sent(let frame): if toast { securityMessage = applying(frame.request.feature) }
+        // Waiting for Volt's own PIN read: "Applying …" already, as BleController.holdForRead says.
+        case .held(let feature): securityMessage = applying(feature)
         case .notice(let words), .readingFirst(let words): securityMessage = words
         case .reading, .nothing: break
         }

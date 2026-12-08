@@ -119,12 +119,15 @@ struct DataChartCanvas: View {
 
     /// ChartView's gapThresholdMs: 3.5 s live, none in history mode (only explicit gaps break the line).
     static func gapMs(live: Bool) -> Int64 { live ? 3500 : Int64.max }
+    /// ChartView.setGapThresholdMs: a chart whose breaks are all marked in its points (the Ride page's live card, #969:
+    /// RideLiveChart.points) sets Int64.max; nil keeps the mode's own rule.
+    var gapThresholdMs: Int64? = nil
     /// Whether the line starts afresh at point `i` (ChartView.onDraw): the first point, a marked gap, or more than the
     /// gap threshold since the point before.
-    static func breaks(_ points: [StatsChartPoint], _ i: Int, live: Bool) -> Bool {
-        i == 0 || points[i].gapBefore || points[i].wallMs - points[i - 1].wallMs > gapMs(live: live)
+    static func breaks(_ points: [StatsChartPoint], _ i: Int, live: Bool, thresholdMs: Int64? = nil) -> Bool {
+        i == 0 || points[i].gapBefore || points[i].wallMs - points[i - 1].wallMs > (thresholdMs ?? gapMs(live: live))
     }
-    private func breaks(_ i: Int) -> Bool { DataChartCanvas.breaks(series.points, i, live: live) }
+    private func breaks(_ i: Int) -> Bool { DataChartCanvas.breaks(series.points, i, live: live, thresholdMs: gapThresholdMs) }
 
     private func drawLine(_ context: inout GraphicsContext, _ f: PlotFrame) {
         let zero = max(f.top, min(f.bottom, y(0, f)))

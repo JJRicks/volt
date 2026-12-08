@@ -277,13 +277,20 @@ final class RidesParityTests: XCTestCase {
             XCTAssertEqual(Int64(points.count), R.int(c["points"]), "ride \(index) points")
             var series = RideChartData.build(points, miles: miles)
             let distance = RideChartData.odometerDistance(points, miles: miles, ride: RideStore.Summary(a))
-            let expected = c["series"] as! [[String: Any]]
-            if let distance { series.append(distance) } else { XCTAssertEqual(expected.last?["label"] as? String, "gps_distance"); }
+            var expected = c["series"] as! [[String: Any]]
+            // The GPS distance line needs PhoneRideStore: the odometer's is compared, the GPS one left out.
+            if let distance { series.append(distance) } else {
+                XCTAssertEqual(expected[expected.count - 2]["label"] as? String, "gps_distance")
+                expected.remove(at: expected.count - 2)
+            }
+            // The Battery temperature line (#969), after distance in the export: °F with miles, °C without.
+            series.append(RideChartData.temperature(points, temperatureUnit: miles ? "f" : nil))
+            XCTAssertEqual(series.count, expected.count, "ride \(index) lines")
             for (line, e) in zip(series, expected) {
                 let at = "ride \(index) full \(full) miles \(miles) \(line.key)"
                 XCTAssertEqual(line.key, e["key"] as? String, at)
                 XCTAssertEqual(line.unit, e["unit"] as? String, at)
-                let custom = line.key == RideChartData.distanceKey
+                let custom = line.key == RideChartData.distanceKey || line.key == RideChartData.temperatureKey
                 XCTAssertTrue(custom ? R.close(line.min, R.double(e["min"])) : R.same(line.min, R.double(e["min"])), "\(at) min")
                 XCTAssertTrue(custom ? R.close(line.max, R.double(e["max"])) : R.same(line.max, R.double(e["max"])), "\(at) max")
                 XCTAssertEqual(line.endTime, R.int(e["endTime"]), at)

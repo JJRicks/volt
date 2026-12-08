@@ -406,14 +406,39 @@ public final class RideLibrary {
     /// preview from memory, else from its saved entry, else a replay that caches and saves it. A smaller `maxPoints`
     /// is spread from a replay, as Android does. Empty when there is no such journal.
     public func trend(_ id: String, maxPoints: Int = RideStore.maxTrendPoints) throws -> [RideStore.Point] {
+        try trend(id, maxPoints: maxPoints, temperatures: false)
+    }
+
+    /// RideStore.trendWithTemperatures: trend(id) with battery temperatures, for the rides queue only (it may replay a
+    /// journal). A preview from the saved index, which keeps none (its layout is shared with Android), is replaced by a
+    /// replay of the journal once per launch when the ride recorded temperatures (missingTemperature); the replay's
+    /// preview then stays in memory. A replay that can't run still has the saved preview to show. The Battery
+    /// temperature line's points (#969).
+    public func trendWithTemperatures(_ id: String) throws -> [RideStore.Point] {
+        try trend(id, maxPoints: RideStore.maxTrendPoints, temperatures: true)
+    }
+
+    private func trend(_ id: String, maxPoints: Int, temperatures: Bool) throws -> [RideStore.Point] {
         if let active, active.id == id { return RideLibrary.trendPoints(active, maxPoints) }
         let url = try file(checked: id)
         guard let (length, modified) = RideFileTime.of(url) else { return [] }
         let preview = maxPoints >= RideStore.maxTrendPoints
         var entry = preview ? cached(id, length, modified) : nil
         if preview && entry == nil { entry = savedEntry(id, url, length, modified) }
-        if let entry, let points = entry.preview ?? savedPreview(id, entry) { return points }
-        guard let parsed = try read(url, id: id) else { return [] }
+        var hit: [RideStore.Point]?
+        if let entry {
+            // From the saved index: an entry with no preview in memory yet, or one filled from the index.
+            let fromIndex = entry.preview == nil || entry.savedPreview
+            if let points = entry.preview ?? savedPreview(id, entry) {
+                let missingTemperature = fromIndex && entry.summary.maximumTemperatureC != nil
+                if !(temperatures && missingTemperature) { return points }
+                hit = points
+            }
+        }
+        let parsed: RideStore.Accumulator?
+        do { parsed = try read(url, id: id) } catch { if let hit { return hit }; throw error }
+        if parsed == nil, let hit { return hit }
+        guard let parsed else { return [] }
         if parsed.stopped, let after = RideFileTime.of(url), after == (length, modified) {
             let replayed = cacheFinished(id, length, modified, parsed)
             if preview, let points = replayed.preview { return points }
@@ -481,6 +506,8 @@ public final class RideLibrary {
         let summary: RideStore.Summary
         /// Nil until read from disk, or once trimmed past previewCap; the summary stays.
         var preview: [RideStore.Point]?
+        /// The preview was read back from the saved index, which keeps no temperatures (RideStore's savedPreview).
+        var savedPreview = false
         var used = 0
         init(_ length: Int64, _ modified: Int64, _ summary: RideStore.Summary, _ preview: [RideStore.Point]?) {
             self.length = length; self.modified = modified; self.summary = summary; self.preview = preview
@@ -541,6 +568,7 @@ public final class RideLibrary {
         }
         if cache[id] === entry {
             let full = CachedAnalysis(entry.length, entry.modified, entry.summary, points)
+            full.savedPreview = true
             putAnalysis(id, full)
         }
         return points

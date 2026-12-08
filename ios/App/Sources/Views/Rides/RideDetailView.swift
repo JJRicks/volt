@@ -27,6 +27,10 @@ private struct RideDetailContent: View {
     /// The phone recording's read has answered (the route map's placeholder until then).
     @State private var phoneLoaded = false
     @State private var trend: RideController.TrendLoad?
+    /// The Battery temperature line's points (RideStore.trendWithTemperatures) once read, and that read while it runs:
+    /// started only while the chart wants it (RideChartData.replayTemperatures), cancelled when it stops wanting it (#969).
+    @State private var temperaturePoints: [RideStore.Point]?
+    @State private var temperatureLoad: RideController.TrendLoad?
     @State private var renaming = false
     @State private var deleting = false
     @State private var exporting: RideController.ExportRide?
@@ -56,7 +60,7 @@ private struct RideDetailContent: View {
         .onAppear { if RideExportRender.scene != nil { RideExportRender.seed(id, in: rides); openExport() } }
         .onChange(of: points?.count) { _, count in if count != nil, RideExportRender.chartScene { expanding = true } }
         // Leaving the page drops a chart preview still being read.
-        .onDisappear { trend?.cancel(); trend = nil }
+        .onDisappear { trend?.cancel(); trend = nil; wantTemperatures(false) }
         // A rename or the list reloading (a delete, a new save) brings the ride's current summary.
         .onChange(of: rides.rides.first { $0.id == id }?.label) { _, _ in reloadSummary() }
         .sheet(isPresented: $renaming) {
@@ -73,7 +77,8 @@ private struct RideDetailContent: View {
         // The full chart: the preview at once, then every kept point (RidesScreen.expand).
         .fullScreenCover(isPresented: $expanding, onDismiss: { chartClosed += 1 }) {
             if let ride, let points {
-                RideChartFullView(id: id, ride: ride, preview: points, phone: phone, units: units, settings: rides.settings, rides: rides)
+                RideChartFullView(id: id, ride: ride, preview: points, phone: phone, units: units, settings: rides.settings, rides: rides,
+                                  temperaturePoints: temperaturePoints, temperatureUnit: temperature)
             }
         }
         #if DEBUG
@@ -114,6 +119,18 @@ private struct RideDetailContent: View {
         rides.loadPhoneTrack(id) { phone = $0; phoneLoaded = true }
     }
 
+    /// RidesScreen.ChartPanel.loadTemperatures / cancelTemperatures: the chart says whether it wants the ride's
+    /// temperatures read (RideChartData.replayTemperatures); a read once answered is kept, and a failed one leaves the
+    /// line on the preview's own points ("no data").
+    private func wantTemperatures(_ wanted: Bool) {
+        guard wanted else { temperatureLoad?.cancel(); temperatureLoad = nil; return }
+        guard temperatureLoad == nil, temperaturePoints == nil else { return }
+        temperatureLoad = rides.loadTemperatureTrend(id) { loaded in
+            temperatureLoad = nil
+            temperaturePoints = loaded ?? points ?? []
+        }
+    }
+
     private func reloadSummary() {
         rides.summary(id) { summary in
             if let summary { ride = summary } else { missing = ride == nil }
@@ -126,7 +143,8 @@ private struct RideDetailContent: View {
             if showsTop {
                 heading(s, d)
                 RideRouteMap(id: id, phone: phone, loaded: phoneLoaded, units: units, rides: rides, files: openExport)
-                RideChartPanel(points: points, phone: phone, ride: s, units: units, settings: rides.settings, expand: { expanding = true }, reread: chartClosed)
+                RideChartPanel(points: points, phone: phone, ride: s, units: units, settings: rides.settings, expand: { expanding = true }, reread: chartClosed,
+                               temperaturePoints: temperaturePoints, temperatureUnit: temperature, wantTemperatures: wantTemperatures)
                 SettingsLabel(text: L.rideJourney)
                 RideStatTiles(tiles: d.journey, reasons: [d.journeyReason, nil, nil, nil], descriptions: [nil, nil, nil, nil]) { rides.notify($0) }
                 SettingsLabel(text: L.rideBatteryEnergy)

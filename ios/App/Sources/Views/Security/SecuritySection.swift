@@ -52,6 +52,8 @@ struct SecuritySection: View {
                 SecurityActionRow(symbol: "info.circle", title: SecurityText.guideRow, enabled: true, identifier: "security-guide") { guide = true }
             }
         }
+        // Leaving Security drops a switch change still waiting for its PIN read: never sent (MoreScreen.close).
+        .onDisappear { connection.securityLeft() }
         #if DEBUG
         .onAppear {
             switch SecurityRenderScenes.sheet() {
