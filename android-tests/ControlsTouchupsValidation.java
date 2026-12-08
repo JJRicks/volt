@@ -210,10 +210,16 @@ public final class ControlsTouchupsValidation extends ValidationPart {
         });
         settle();
         setChargeLimit(0);
-        String spoken = "Charge limit, Default (80%), unknown value · can't change safely";
+        // The simulator keeps the variant's domain (CapabilityResolver.decide's simulation branch never answers VALUE_UNKNOWN),
+        // so here the resolver doesn't refuse the sentinel; on a real scooter it does, and QuickAccessActionsTest holds that
+        // case. Whatever the decision, the tile must match it: refused, it says the Controls row's words, muted; otherwise
+        // it reads as a plain value.
+        AtomicReference<Boolean> refusedHere = new AtomicReference<>(false);
+        main(() -> refusedHere.set(com.jjricks.volt.QuickAccessActions.sentinelRefused(activity.service().ble.decision("charge_limit"), 0)));
+        String spoken = refusedHere.get() ? "Charge limit, Default (80%), unknown value · can't change safely" : "Charge limit, Default (80%), open";
         await(() -> { AtomicReference<Boolean> ok = new AtomicReference<>(false); main(() -> {
             View grid = root().findViewWithTag("setting-tiles"); ok.set(grid != null && described(grid, spoken)); }); return ok.get(); },
-                "The unset charge limit's tile does not say the Controls row's words");
+                "The unset charge limit's tile does not say \"" + spoken + "\" (refused here: " + refusedHere.get() + ")");
         main(() -> {
             View grid = root().findViewWithTag("setting-tiles");
             List<?> cells = (List<?>) field(grid, "cells");
@@ -228,13 +234,18 @@ public final class ControlsTouchupsValidation extends ValidationPart {
             require(value.getPaint().measureText(shown) <= room + 1 && (value.getLayout() == null || value.getLayout().getEllipsisCount(0) == 0),
                     "The tile's value is cut: " + shown + " in " + room + " px");
             if (args.getString("size_label", "").equals("344")) require(shown.equals("80%"), "At 344 dp the narrow tile shows " + shown + ", not its short form");
-            require(value.getCurrentTextColor() == activity.ui().muted && !(boolean) field(cell, "highlighted"), "The refused sentinel isn't muted: " + Integer.toHexString(value.getCurrentTextColor()));
-            checks.add(theme() + " " + args.getString("size_label", "") + ": a one-row card of four shows the unset charge limit as " + shown + ", whole, muted");
+            if (refusedHere.get())
+                require(value.getCurrentTextColor() == activity.ui().muted && !(boolean) field(cell, "highlighted"), "The refused sentinel isn't muted: " + Integer.toHexString(value.getCurrentTextColor()));
+            else require(!descriptionContains(grid, "can't change"), "A sentinel the resolver allows here still reads as refused");
+            checks.add(theme() + " " + args.getString("size_label", "") + ": a one-row card of four shows the unset charge limit as " + shown + ", whole"
+                    + (refusedHere.get() ? ", muted, with the row's words" : " (the simulator doesn't refuse it, so it reads as a plain value)"));
         });
         screenshot("home-charge-limit-narrow");
-        main(() -> invoke(activity, "quickAction", new Class<?>[]{String.class}, "feature:charge_limit")); settle();
-        main(() -> require(field(activity, "choiceSheet") == null && field(activity, "controlDialog") == null, "A tap on the refused sentinel opened choices"));
-        checks.add(theme() + ": its tap opens no choices (it says why, as the row does)");
+        if (refusedHere.get()) {
+            main(() -> invoke(activity, "quickAction", new Class<?>[]{String.class}, "feature:charge_limit")); settle();
+            main(() -> require(field(activity, "choiceSheet") == null && field(activity, "controlDialog") == null, "A tap on the refused sentinel opened choices"));
+            checks.add(theme() + ": its tap opens no choices (it says why, as the row does)");
+        }
         setChargeLimit(80);
         await(() -> { AtomicReference<Boolean> ok = new AtomicReference<>(false); main(() -> {
             View grid = root().findViewWithTag("setting-tiles"); ok.set(grid != null && described(grid, "Charge limit, 80%") && !descriptionContains(grid, "can't change")); }); return ok.get(); },
