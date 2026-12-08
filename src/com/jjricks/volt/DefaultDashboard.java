@@ -10,32 +10,27 @@ final class DefaultDashboard {
     private DefaultDashboard() {}
 
     static ArrayList<DashboardConfig.Widget> create() {
-        return create(null);
-    }
-
-    /** With these widget IDs, in order (null: random ones). */
-    static ArrayList<DashboardConfig.Widget> create(java.util.function.Supplier<String> ids) {
         ArrayList<DashboardConfig.Widget> result = new ArrayList<>();
         // Keep the existing compact cards in place, including their six-column arrangement.
-        DashboardConfig.Widget overview = add(result, ids, "overview", "Scooter overview",
+        DashboardConfig.Widget overview = add(result, "overview", "Scooter overview",
                 "power_w", 86400000L, stack(0, 4, 0, 0, 3, 4));
         overview.keys.clear();
         overview.keys.addAll(Arrays.asList("odometer_km", "driving_mode"));
-        DashboardConfig.Widget lock = add(result, ids, "lockbar", "Lock bar",
+        DashboardConfig.Widget lock = add(result, "lockbar", "Lock bar",
                 "power_w", 86400000L, stack(4, 1, 0, 4, 3, 1));
         lock.showDisconnect = false;
-        DashboardConfig.Widget readings = add(result, ids, "tiles", "Reading tiles",
+        DashboardConfig.Widget readings = add(result, "tiles", "Reading tiles",
                 "power_w", 86400000L, stack(5, 2, 3, 0, 3, 2));
         readings.keys.clear();
         readings.keys.addAll(Arrays.asList("power_w", "temperature_c", "battery_health_percent"));
-        DashboardConfig.Widget settings = add(result, ids, "shortcuts", "Setting tiles",
+        DashboardConfig.Widget settings = add(result, "shortcuts", "Setting tiles",
                 "power_w", 86400000L, stack(7, 1, 3, 2, 3, 1));
         settings.quickActions.clear();
         settings.quickActions.addAll(ModelTiles.DEFAULT);
-        add(result, ids, "ride", "Ride recorder",
+        add(result, "ride", "Ride recorder",
                 "power_w", 86400000L, stack(8, 1, 3, 3, 3, 1));
         // Six columns need to clear the overview/lock stack before spanning the whole grid.
-        add(result, ids, "capacity", "Usable ride energy",
+        add(result, "capacity", "Usable ride energy",
                 "power_w", 90 * 86400000L, stack(9, 4, 0, 5, 6, 4));
         setExpandedLayouts(result);
         return result;
@@ -83,9 +78,9 @@ final class DefaultDashboard {
         return placements;
     }
 
-    private static DashboardConfig.Widget add(ArrayList<DashboardConfig.Widget> result, java.util.function.Supplier<String> ids,
+    private static DashboardConfig.Widget add(ArrayList<DashboardConfig.Widget> result,
             String type, String title, String metric, long windowMs, int[][] placements) {
-        DashboardConfig.Widget widget = ids == null ? new DashboardConfig.Widget(type) : new DashboardConfig.Widget(ids.get(), type);
+        DashboardConfig.Widget widget = new DashboardConfig.Widget(type);
         widget.title = title;
         widget.metric = metric;
         widget.note = "";

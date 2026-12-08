@@ -571,10 +571,20 @@ public final class DashboardConfig {
         widgets.clear();
         // Unsaved defaults standing in for an unreadable dashboard get the same IDs on every rebuild, so an open picker
         // (DashboardScreen's PickerMemo) finds its widget again after a rotation, fold or theme change.
-        int[] next = {0};
-        widgets.addAll(persist ? DefaultDashboard.create() : DefaultDashboard.create(() -> FALLBACK_ID + next[0]++));
+        widgets.addAll(persist ? DefaultDashboard.create() : withFallbackIds(DefaultDashboard.create()));
         adaptSettingTiles(modelTiles);
         if (persist) save(resetColumns);
+    }
+
+    /** The same widgets with the fallback's IDs (FALLBACK_ID and their position), through their storage form. */
+    private static ArrayList<Widget> withFallbackIds(List<Widget> defaults) {
+        try {
+            JSONArray stored = writeWidgets(defaults);
+            for (int i = 0; i < stored.length(); i++) stored.getJSONObject(i).put("id", FALLBACK_ID + i);
+            return readWidgets(stored);
+        } catch (JSONException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /** True while the defaults stand in for a stored dashboard that couldn't be read; the next save replaces it. */
