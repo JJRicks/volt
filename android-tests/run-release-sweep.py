@@ -205,6 +205,9 @@ for case in SIZES:
     STEPS += [inst(f'charge-auto-record-page-{w}', PKG + '.ChargeAutoRecordValidation', '-e', 'mode', 'page', '-e', 'theme', theme,
                    '-e', 'text_scale', text, size=size, hidden_api=True)]
     if case is not WIDE_LARGE:
+        # Setup's typed key: a key a scooter may hold (its reply lost) stays when the rider corrects it (#823 r1 F02).
+        STEPS += [inst(f'typed-key-offer-{w}', T + 'TypedKeyOfferValidation', '-e', 'theme', theme, '-e', 'text_scale', text,
+                       '-e', 'label', w, size=size)]
         STEPS += [inst(f'developer-settings-{w}', T + 'DeveloperSettingsValidation', '-e', 'theme', theme, size=size),
                   inst(f'dashboard-offline-lock-{w}', T + 'DashboardValidation', '-e', 'mode', 'offline-lock', '-e', 'theme', theme, size=size)]
 STEPS += [
@@ -511,6 +514,9 @@ STEPS += [inst('gps-accuracy-graph' + ('-' + tag if tag else ''), T + 'GpsAccura
 # RideChartsValidation sets its own window (1080x2400 or 2074x2153 at 420 dpi) and puts it back.
 STEPS += [inst(f'ride-charts-{size}', T + 'RideChartsValidation', '-e', 'part', 'ride', '-e', 'size', size) for size in ('phone', 'fold')]
 STEPS += [inst('charge-trace-detail', T + 'RideChartsValidation', '-e', 'part', 'charge', '-e', 'size', 'phone')]
+# 2.0.8: the Ride page's live chart on a 40-minute ride, and the rides list's "Reading rides… N of M" (same window rule).
+STEPS += [inst(f'ride-live-chart-{size}', T + 'RideChartsValidation', '-e', 'part', 'live', '-e', 'size', size) for size in ('phone', 'fold')]
+STEPS += [inst(f'rides-loading-{size}', T + 'RideChartsValidation', '-e', 'part', 'loading', '-e', 'size', size) for size in ('phone', 'fold')]
 STEPS += [inst('riding-config-menu', T + 'RidingConfigMenuValidation'),
           inst('riding-config-menu-narrow', T + 'RidingConfigMenuValidation', '-e', 'label', 'narrow', size='344x882')]
 STEPS += [inst('riding-stopped-motion', T + 'RidingStoppedMotionValidation', size='344x882')]

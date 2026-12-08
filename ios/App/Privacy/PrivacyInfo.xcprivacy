@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+Volt's privacy manifest (Apple: "Privacy manifest files"). Volt collects no data and does no tracking: it has no server and
+makes no network call of its own, and nothing leaves the phone unless the rider shares it.
+
+The required-reason APIs the app uses, its own code and VoltKit's (linked into the app). Checked Dec 8 2026; when code starts
+using another API from Apple's list (Describing use of required reason API), add it here. App/Tests/PrivacyManifestTests.swift
+checks this file against the sources. The VoltLive extension uses none of them, so it has no manifest.
+- UserDefaults: the app's own settings and memory (CA92.1). No App Group defaults: the widgets read a file.
+- File timestamps: modification dates and sizes of the app's own files, all inside its container (C617.1):
+  recordings, backups, logs, the ride list's thumbnail cache.
+- Disk space: a restore checks there is room before it writes (E174.1); the diagnostics file a report email attaches, which
+  the rider sees and chooses to send, carries a rough free-space class (7D9E.1).
+- System boot time: elapsed time between the app's own events, e.g. sensor readings and refresh gates (35F9.1); the connection
+  log's elapsed times go into that same optional report (3D61.1).
+-->
+<plist version="1.0">
+<dict>
+	<key>NSPrivacyTracking</key>
+	<false/>
+	<key>NSPrivacyTrackingDomains</key>
+	<array/>
+	<key>NSPrivacyCollectedDataTypes</key>
+	<array/>
+	<key>NSPrivacyAccessedAPITypes</key>
+	<array>
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryUserDefaults</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>CA92.1</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryFileTimestamp</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>C617.1</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryDiskSpace</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>E174.1</string>
+				<string>7D9E.1</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategorySystemBootTime</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>35F9.1</string>
+				<string>3D61.1</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

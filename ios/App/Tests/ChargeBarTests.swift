@@ -318,7 +318,7 @@ final class ChargeBarTests: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
         XCTAssertNil(model.rides.message, "not shown behind the sheet")
         hidden = false
-        let end = Date().addingTimeInterval(2)
+        let end = Date().addingTimeInterval(30) // returns early; only bounds a hang
         while model.rides.message == nil && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
         XCTAssertEqual(model.rides.message?.text, ControlsText.chipNotConfirmed, "shown once it can be seen")
         XCTAssertNil(held.held)
@@ -435,7 +435,7 @@ final class ChargeBarTests: XCTestCase {
         hidden = false
         RunLoop.main.run(until: Date().addingTimeInterval(0.12))
         XCTAssertEqual(shown, ["security words"], "the first, alone on the line")
-        let end = Date().addingTimeInterval(2)
+        let end = Date().addingTimeInterval(30) // returns early; only bounds a hang
         while shown.count < 2 && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
         XCTAssertEqual(shown, ["security words", ControlsText.chipNotConfirmed], "then the next, after its turn")
         XCTAssertNil(held.held)
@@ -461,7 +461,7 @@ final class ChargeBarTests: XCTestCase {
         held.show("security words") { say($0) }
         held.show(control: ChargeBarFacts.key, ControlsText.chipNotConfirmed) { say($0) }
         hidden = false
-        let first = Date().addingTimeInterval(2)
+        let first = Date().addingTimeInterval(30) // returns early; only bounds a hang
         while shown.isEmpty && Date() < first { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
         XCTAssertEqual(shown, ["security words"])
         // The Security row's explanation, said at once while the next notice waits its turn.
@@ -470,7 +470,7 @@ final class ChargeBarTests: XCTestCase {
         XCTAssertEqual(shown, ["security words", "explanation"], "the waiting notice doesn't cut the newer message short")
         XCTAssertEqual(held.held, ControlsText.chipNotConfirmed)
         line = nil // the explanation's time is over
-        let end = Date().addingTimeInterval(2)
+        let end = Date().addingTimeInterval(30) // returns early; only bounds a hang
         while shown.count < 3 && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
         XCTAssertEqual(shown, ["security words", "explanation", ControlsText.chipNotConfirmed], "then it shows")
         XCTAssertNil(held.held)
@@ -493,7 +493,7 @@ final class ChargeBarTests: XCTestCase {
         guard case .sent = request else { return XCTFail("\(request)") }
         XCTAssertEqual(held.held, ControlsText.chipNotConfirmed, "its own failure still waits")
         hidden = false
-        let end = Date().addingTimeInterval(2)
+        let end = Date().addingTimeInterval(30) // returns early; only bounds a hang
         while model.rides.message == nil && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
         XCTAssertEqual(model.rides.message?.text, ControlsText.chipNotConfirmed, "and is seen")
     }

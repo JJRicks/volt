@@ -211,6 +211,9 @@ public final class DashboardConfig {
     public let expanded: Bool
     public internal(set) var widgets: [Widget] = []
     var modelTiles: [String]
+    /// The stored dashboard couldn't be read: the defaults are shown, and the stored form is kept until the rider changes
+    /// something (a restore's one malformed field must not cost a later backup the recoverable widgets).
+    public internal(set) var keepingUnreadable = false
     /// New widgets' random ids (UUID.randomUUID) and the example's (DashboardExampleIds.create).
     let newId: () -> String
     let newExampleId: () -> String
@@ -234,12 +237,15 @@ public final class DashboardConfig {
         var loaded = false
         if case .string(let saved)? = store.value(storageKey) {
             if let read = try? DashboardConfig.readWidgets(AndroidJSON.array(saved)) { widgets = read; loaded = true }
+            else { keepingUnreadable = true }
         }
-        if !loaded {
+        if keepingUnreadable {
+            loadDefaults(false, false)
+        } else if !loaded {
             // A new profile must not change another profile's column choice; only a first dashboard gets five columns.
             var firstDashboard = store.value(DashboardConfig.columnKey) == nil
             if firstDashboard { for key in store.keys() where key.hasPrefix("dashboard_v1_") { firstDashboard = false; break } }
-            loadDefaults(firstDashboard)
+            loadDefaults(firstDashboard, true)
         }
         for w in widgets { w.initializeExpanded() }
         seedExampleSlot()
@@ -258,12 +264,12 @@ public final class DashboardConfig {
     public func widgetLayouts(_ widget: Widget) -> [Int: DashboardLayout.Cell] { widget.layouts(expanded) }
 
     /// Restore defaults: resets the column choice too, never a saved slot.
-    public func reset() { loadDefaults(true) }
+    public func reset() { loadDefaults(true, true) }
 
-    private func loadDefaults(_ resetColumns: Bool) {
+    private func loadDefaults(_ resetColumns: Bool, _ persist: Bool) {
         widgets = DefaultDashboard.create(newId)
         _ = adaptSettingTiles(modelTiles)
-        save(resetColumns)
+        if persist { save(resetColumns) }
     }
 
     /// The model's Setting tiles for defaults made from now on (Volt learned the model).
@@ -365,6 +371,7 @@ public final class DashboardConfig {
         var changes: [(String, DashboardPref?)] = [(storageKey, .string(widgetsJson()))]
         if resetColumns { changes.append((DashboardConfig.columnKey, .int(Int32(DefaultDashboard.columns)))) }
         store.commit(changes)
+        keepingUnreadable = false
     }
 
     // MARK: reading and writing (readWidgets / writeWidgets)
@@ -517,6 +524,7 @@ public final class DashboardConfig {
               let restored = try? DashboardConfig.readWidgets(saved), let columns = try? snapshot.getInt("columns") else { return false }
         guard store.commit([(storageKey, .string(saved.jsonText)), (DashboardConfig.columnKey, .int(columns))]) else { return false }
         widgets = restored
+        keepingUnreadable = false
         return true
     }
 

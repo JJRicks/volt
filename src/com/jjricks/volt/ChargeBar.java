@@ -121,11 +121,6 @@ final class ChargeBar extends View {
     boolean unconfirmed;
     /** The Charge limit row's note for this scooter, shown beside the dragged value and spoken (null: none). */
     String note;
-    /**
-     * In simulation an alert level dragged here is not kept: the mark holds it until simulation ends, and the owner's
-     * real alert settings are never written (nothing done to a simulated scooter is kept).
-     */
-    Integer simulatedAlert;
     /** Where the mark is drawn, in percent (moves to the resting value when it changes). */
     float drawn = Float.NaN;
     /** 0 at rest, 1 fully thickened under the finger. */
@@ -198,9 +193,10 @@ final class ChargeBar extends View {
                 rowNote = words.note(service);
             } else if (next == ChargeBarDrag.ALERT) {
                 values = alertValues();
-                value = service.simulating() && simulatedAlert != null ? simulatedAlert : Integer.valueOf(alerts.chargeAt);
+                // In simulation this is the simulation's own choice (ScooterService.setChargeAlerts keeps it in memory
+                // until the simulation ends); the owner's real alert settings are never written.
+                value = alerts.chargeAt;
             }
-            if (!service.simulating()) simulatedAlert = null;
         }
         if (next != kind) { reset(); kind = next; }
         allowed = values; gate = nextGate; blocked = why; otherPending = other; unconfirmed = kept; note = rowNote;
@@ -556,9 +552,8 @@ final class ChargeBar extends View {
             ChargeAlertPolicy.Settings alerts = service == null ? null : service.chargeAlerts();
             // The alert sheet's own check (ChargeAlertSheet.current): still offered here and the alert still on.
             boolean open = alerts != null && alerts.charge && service.chargeAlertsOffered();
-            boolean saved;
-            if (open && service.simulating()) { simulatedAlert = value; saved = true; }
-            else saved = open && service.setChargeAlerts(alerts.charge(true, value));
+            // While simulating the service holds it for the simulation only, as the alert sheet's choices.
+            boolean saved = open && service.setChargeAlerts(alerts.charge(true, value));
             if (saved) { commit.report(value); confirm(); }
             settleTo(commit.shown(), false);
             describe();

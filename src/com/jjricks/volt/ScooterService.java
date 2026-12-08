@@ -139,6 +139,8 @@ public final class ScooterService extends Service {
     static final String RIDE_AUTO_STOP = "ride_auto_stop",RIDE_AUTO_ENDS = "ride_auto_ends",RIDE_AUTO_ENDS_COUNTED = "ride_auto_ends_counted";private static final String START_SENT_NOTICE = "charge_start_sent_notice", START_SENT_SCOPE = "charge_start_sent_scope";private static final int AUTO_STOP_NOTICE = 72, CHARGE_DONE_NOTICE = 73, MISSED_START_NOTICE = 74, SCHEDULE_TEST_NOTICE = 75, CHARGE_ALERT_NOTICE = 76, ALERT_PAUSED_NOTICE = 77;
     /** Battery alerts for the selected scooter (ChargeAlertPolicy); its settings and session state are per scooter. */
     private ChargeAlertPolicy alertPolicy;private String alertProfile="",alertNoticeKey="",alertTitle="",alertText="";
+    /** The alert choices made while simulating (setChargeAlerts): in memory only, gone when the simulation ends. */
+    private final ChargeAlertPolicy.Simulated simulatedAlerts=new ChargeAlertPolicy.Simulated();
     private boolean alertUpdating,alertHeld,alertNoticeKept;
     /**
      * The last alert that fired (its notices show it), and one that fired in sight and waits for MainActivity's dialog.
@@ -535,6 +537,8 @@ public final class ScooterService extends Service {
         rangeFollowPolicy.forgetSimulation();
         // The simulator's keep-on note never outlives its session (a write in flight ends with it).
         keepOn().forget(KeepOnCharging.SIMULATION);
+        // The simulation's alert choices never outlive it, nor carry into the next one.
+        simulatedAlerts.clear();
         ble.setSimulation(enabled);
         cancelBackgroundDeadline();
         applyWorkPolicy(false);
@@ -1803,11 +1807,20 @@ public final class ScooterService extends Service {
     }
     public ChargeAlertPolicy.Settings chargeAlerts(){
         if(destroyed||settings==null)return ChargeAlertPolicy.Settings.OFF;
-        ensureAlertPolicy();return alertPolicy==null?ChargeAlertPolicy.Settings.OFF:alertPolicy.settings();
+        ensureAlertPolicy();ChargeAlertPolicy.Settings saved=alertPolicy==null?ChargeAlertPolicy.Settings.OFF:alertPolicy.settings();
+        return simulating()?simulatedAlerts.shown(activeProfileId(),simulatedAlertModel(),saved):saved;
     }
-    /** Saved per scooter at once and kept for every later charge; a level already passed this charge never alerts on saving. */
+    /**
+     * Saved per scooter at once and kept for every later charge; a level already passed this charge never alerts on saving.
+     * While simulating, the choice is held in memory for the simulation only (as ChargeBar's drag): the scooter's own
+     * saved alerts are never written (#861 round 1 F01).
+     */
     public boolean setChargeAlerts(ChargeAlertPolicy.Settings next){
         if(destroyed||dataMaintenance||next==null||activeProfileId().isEmpty())return false;
+        if(simulating()){
+            if(!simulatedAlerts.set(activeProfileId(),simulatedAlertModel(),next))return false;
+            changed();return true;
+        }
         ensureAlertPolicy();
         settings.edit().putString("charge_alerts_"+alertProfile,next.encode()).apply();
         alertPolicy.settings(next);saveAlertState();
@@ -1815,6 +1828,8 @@ public final class ScooterService extends Service {
         try{alertChannel(getSystemService(NotificationManager.class));}catch(RuntimeException unavailable){}
         changed();return true;
     }
+    /** The simulated model the alert choices were made for: another model starts from the scooter's own alerts. */
+    private String simulatedAlertModel(){return ble.simulationModel()+"|"+ble.simulationRegion();}
     /** A charge alert is armed for this charge (whether or not Volt may hold the connection for it). */
     public boolean chargeAlertWatching(){return !destroyed&&!simulating()&&alertPolicy!=null&&alertPolicy.watching();}
     /** Android shows Volt's battery alerts: app notifications on and the Battery alerts channel not blocked. */
@@ -3517,7 +3532,7 @@ public final class ScooterService extends Service {
             };
 
     private void addTrend(ArrayDeque<Ui.Point> values,String key,long now){for(Telemetry.Metric m:ble.telemetry.metrics())if(m.key.equals(key)&&m.numericValue!=null&&m.updatedMs>=0&&now>=m.updatedMs&&now-m.updatedMs<2500){if(values.isEmpty()||values.peekLast().millis<m.updatedMs)values.add(new Ui.Point(m.updatedMs,m.numericValue));break;}while(!values.isEmpty()&&now-values.peek().millis>120000)values.remove();while(values.size()>240)values.remove();}
-    private void changed(){if(destroyed)return;if(simulating())ble.setSimulationFastCharger(chargeCharger()==ChargeSessionStore.Charger.HIGH_SPEED);observeLink();if(chargeScheduleController!=null){chargeScheduleController.observe();noticeMissedStart();retireStartSentNotice();}observeEvidence();updateChargerDetection();updateChargeAlerts();observeKeepOn();updateChargeLive();if(!canRetainStockReference())chargeReferenceGate.reset();updateChargeCapture(SystemClock.elapsedRealtime(),System.currentTimeMillis());observeChargeEndsRide(SystemClock.elapsedRealtime());observeAutoCharge(SystemClock.elapsedRealtime());observeRideAutoStop(SystemClock.elapsedRealtime());observeAutoStart(SystemClock.elapsedRealtime());if(workPolicyAfterAutoStart){workPolicyAfterAutoStart=false;applyWorkPolicy(false);}observeTelemetry();observeMaintenance();followRangeMode();for(Runnable r:new ArrayList<>(listeners))r.run();}
+    private void changed(){if(destroyed)return;if(simulating())simulatedAlerts.model(simulatedAlertModel());if(simulating())ble.setSimulationFastCharger(chargeCharger()==ChargeSessionStore.Charger.HIGH_SPEED);observeLink();if(chargeScheduleController!=null){chargeScheduleController.observe();noticeMissedStart();retireStartSentNotice();}observeEvidence();updateChargerDetection();updateChargeAlerts();observeKeepOn();updateChargeLive();if(!canRetainStockReference())chargeReferenceGate.reset();updateChargeCapture(SystemClock.elapsedRealtime(),System.currentTimeMillis());observeChargeEndsRide(SystemClock.elapsedRealtime());observeAutoCharge(SystemClock.elapsedRealtime());observeRideAutoStop(SystemClock.elapsedRealtime());observeAutoStart(SystemClock.elapsedRealtime());if(workPolicyAfterAutoStart){workPolicyAfterAutoStart=false;applyWorkPolicy(false);}observeTelemetry();observeMaintenance();followRangeMode();for(Runnable r:new ArrayList<>(listeners))r.run();}
     public boolean followsRidingMode() {
         return settings.getBoolean("range_follow_mode_" + activeProfileId(), true);
     }

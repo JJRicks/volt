@@ -573,6 +573,9 @@ public final class ChargeSessionStore {
             // A process restart never silently resumes a capture. Interrupted journals remain inspectable,
             // but do not enter learned curves because their stop/continuity was not observed.
             File file=new File(directory,name);
+            // A torn last line first (a write cut short): the end marker never joins it. Best effort: with no room for a
+            // newline, a whole end line without one is still read (ended), and the store must open.
+            try{repairTail(file);}catch(IOException|RuntimeException unrepaired){}
             // A stop that a process death cut short after its end line keeps that line: a second one would make it unreadable.
             if(!ended(file))append(file,"end,INTERRUPTED\n");
             File recovered=new File(directory,name.replace(".active",".csv"));
@@ -1181,6 +1184,26 @@ public final class ChargeSessionStore {
         Map<File,Long> times=new HashMap<>();for(File item:items)times.put(item,item.lastModified());
         List<File> result=new ArrayList<>(Arrays.asList(items));
         result.sort(Comparator.comparingLong((File file)->times.get(file)).thenComparing(File::getName));return result;
+    }
+    /**
+     * An interrupted journal whose last line has no newline (a write cut short): the line is kept, ended, when the
+     * journal reads with it, as a whole line that only lost its newline does; otherwise it is cut off, since one torn
+     * line would leave the whole recording unreadable. A journal with no whole line is only ended.
+     */
+    static void repairTail(File file)throws IOException{
+        long length=file.length();
+        if(length==0)return;
+        try(java.io.RandomAccessFile in=new java.io.RandomAccessFile(file,"r")){in.seek(length-1);if(in.read()=='\n')return;}
+        byte[] bytes=length>MAX_FILE_BYTES+1024?null:java.nio.file.Files.readAllBytes(file.toPath());
+        int last=-1;
+        if(bytes!=null)for(int i=bytes.length-1;i>=0;i--)if(bytes[i]=='\n'){last=i;break;}
+        boolean keep=bytes==null||last<0;
+        if(!keep){
+            byte[] ended=java.util.Arrays.copyOf(bytes,bytes.length+1);ended[bytes.length]='\n';
+            keep=parse(ended)!=null;
+        }
+        if(keep){append(file,"\n");return;}
+        try(java.io.RandomAccessFile out=new java.io.RandomAccessFile(file,"rw")){out.setLength(last+1);}
     }
     /** Whether a journal already has its end line (a stop wrote it before a process death cut the stop short). */
     private static boolean ended(File file)throws IOException{

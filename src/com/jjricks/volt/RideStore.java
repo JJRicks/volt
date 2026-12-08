@@ -112,12 +112,24 @@ public final class RideStore {
         /** Journal-derived cumulative coverage at this point, excluding later partial readings. */
         final long speedCoverageMs;
         public final Double voltageV, powerW, speedKmh, batteryPercent, odometerKm, chargingState;
+        /**
+         * The battery's temperature in °C (the journal's temperature_c, fresh and in range as the summary's minimum and
+         * maximum take it), or null. A replay carries it; the saved index's preview doesn't (its layout is shared with
+         * the iPhone): trendWithTemperatures() replays such a ride on a worker (missingTemperature).
+         */
+        public final Double temperatureC;
         private Point(long wallMs, long monotonicMs, long elapsedMs, int segment, Double voltageV, Double powerW,
                 Double speedKmh, Double batteryPercent, Double odometerKm, Double chargingState, long speedCoverageMs) {
+            this(wallMs, monotonicMs, elapsedMs, segment, voltageV, powerW, speedKmh, batteryPercent, odometerKm, chargingState,
+                    speedCoverageMs, null);
+        }
+        private Point(long wallMs, long monotonicMs, long elapsedMs, int segment, Double voltageV, Double powerW,
+                Double speedKmh, Double batteryPercent, Double odometerKm, Double chargingState, long speedCoverageMs,
+                Double temperatureC) {
             this.wallMs = wallMs; this.monotonicMs = monotonicMs; this.elapsedMs = elapsedMs; this.segment = segment;
             this.voltageV = voltageV; this.powerW = powerW; this.speedKmh = speedKmh;
             this.batteryPercent = batteryPercent; this.odometerKm = odometerKm; this.chargingState = chargingState;
-            this.speedCoverageMs = speedCoverageMs;
+            this.speedCoverageMs = speedCoverageMs; this.temperatureC = temperatureC;
         }
         public Map<String, Object> fields() {
             LinkedHashMap<String, Object> result = new LinkedHashMap<String, Object>();
@@ -422,9 +434,12 @@ public final class RideStore {
         private AnalysisSnapshot(Accumulator accumulator) {
             summary = new Summary(accumulator);
             points = trendPoints(accumulator, MAX_TREND_POINTS);
+            savedPreview = false;
         }
+        /** True for a preview read back from the saved index, which keeps no temperatures (Point.temperatureC). */
+        private final boolean savedPreview;
         /** A saved summary with its saved preview (RideSummaryStore). */
-        private AnalysisSnapshot(Summary summary, List<Point> points) { this.summary = summary; this.points = points; }
+        private AnalysisSnapshot(Summary summary, List<Point> points) { this.summary = summary; this.points = points; savedPreview = true; }
     }
     /**
      * One cache for every finished journal, keyed by its length and modified time: get(), list(), trend() and
@@ -636,6 +651,7 @@ public final class RideStore {
                 "", "", "", "", candidate.direction.name(), timeZoneDetail(timeZone));
         writeNew(file(id), HEADER + start);
         active = candidate;
+        tailTorn = false;
         return id;
     }
 
@@ -667,13 +683,13 @@ public final class RideStore {
                     Integer.toString(s.sourceCmd), Long.toString(s.updatedMonoMs), age, "", ""));
         }
         rows.append(row("COMMIT", wallMillis, monotonicMillis, frame, "", Integer.toString(bounded.size()), "", "", "", "", "", "", ""));
-        append(file(active.id), rows.toString());
+        appendActive(rows.toString());
         active.accept(wallMillis, monotonicMillis, bounded);
     }
 
     public synchronized void markGap(long wallMillis, long monotonicMillis, String reason) throws IOException {
         if (active == null) return;
-        append(file(active.id), row("GAP", wallMillis, monotonicMillis, "", "", "", "", "", "", "", "", "", trim(reason, 500)));
+        appendActive(row("GAP", wallMillis, monotonicMillis, "", "", "", "", "", "", "", "", "", trim(reason, 500)));
         active.gap(wallMillis, monotonicMillis);
     }
     /**
@@ -686,7 +702,7 @@ public final class RideStore {
     /** Advance missing exposure during one ongoing gap without inventing samples or new gaps. */
     public synchronized void heartbeat(long wallMillis, long monotonicMillis) throws IOException {
         if (active == null) return;
-        append(file(active.id), row("HEARTBEAT", wallMillis, monotonicMillis, "", "", "", "", "", "", "", "", "", ""));
+        appendActive(row("HEARTBEAT", wallMillis, monotonicMillis, "", "", "", "", "", "", "", "", "", ""));
         active.heartbeat(wallMillis, monotonicMillis);
     }
 
@@ -717,7 +733,9 @@ public final class RideStore {
         if (active == null) return null;
         String details = STOP_AUTO_PARKED.equals(reason) || STOP_AUTO_NO_MOTION.equals(reason) || STOP_CHARGING.equals(reason) ? reason
                 : isQuietStop(reason) ? quietDetails(reason, active.readingElapsed >= 0 ? active.readingMono : -1) : "";
-        append(file(active.id), row("STOP", wallMillis, monotonicMillis, "", "", "", "", "", "", "", "", "", details));
+        // After a failed write (Retry save), or with a tail that doesn't end its last row, the torn tail is repaired as the
+        // recovery at the next launch would (repairTail), so STOP starts its own row instead of joining half of one.
+        appendActive(row("STOP", wallMillis, monotonicMillis, "", "", "", "", "", "", "", "", "", details), true);
         active.stop(wallMillis, monotonicMillis); active.stopReason = details;
         Summary result = new Summary(active);
         EndKind end = endKind(result);
@@ -793,7 +811,7 @@ public final class RideStore {
     public synchronized void setCurrentDirection(CurrentDirection direction) throws IOException {
         if (direction == null) direction = CurrentDirection.UNCONFIRMED;
         if (active != null && direction != active.direction) {
-            append(file(active.id), row("DIRECTION", active.lastWall, active.lastMono, "", "", "", "", "", "", "", "", direction.name(), ""));
+            appendActive(row("DIRECTION", active.lastWall, active.lastMono, "", "", "", "", "", "", "", "", direction.name(), ""));
             if (active.samples > 0) active.directionChanges++; active.direction = direction; active.breakAnchor();
         }
         defaultDirection = direction;
@@ -807,7 +825,7 @@ public final class RideStore {
     public synchronized void markChargeExemption(String standing) throws IOException {
         if (active == null) return;
         String clean = trim(standing == null ? "" : standing, 40);
-        append(file(active.id), row(CHARGE_ROW, active.lastWall, active.lastMono, "", "", "", "", "", "", "", "", "", clean));
+        appendActive(row(CHARGE_ROW, active.lastWall, active.lastMono, "", "", "", "", "", "", "", "", "", clean));
         active.chargeExemption = clean;
     }
     /** The active ride's last CHARGE row (see markChargeExemption), or null for none or no active ride. */
@@ -816,7 +834,7 @@ public final class RideStore {
     public synchronized void setNotes(String notes) throws IOException {
         if (active == null) return;
         String clean = trim(notes, 2000);
-        append(file(active.id), row("NOTE", active.lastWall, active.lastMono, "", "", "", "", "", "", "", "", "", clean));
+        appendActive(row("NOTE", active.lastWall, active.lastMono, "", "", "", "", "", "", "", "", "", clean));
         active.notes = clean;
     }
 
@@ -890,15 +908,23 @@ public final class RideStore {
         return summary;
     }
     /** Not synchronized as a whole: each get() takes the monitor only to read or fill the cache. */
-    public List<Summary> list() throws IOException {
+    public List<Summary> list() throws IOException { return list(null); }
+    /** How far list() has got: the journals read so far and how many there are (the Rides list's "Reading rides…"). */
+    public interface ListProgress { void read(int done, int total); }
+    /** list(), telling progress (when not null) the count once the folder is listed and again after each journal. */
+    public List<Summary> list(ListProgress progress) throws IOException {
         ArrayList<Summary> result = new ArrayList<Summary>();
         File[] files = directory.listFiles();
         if (files == null) throw new IOException("Cannot list rides");
+        int total = 0, done = 0;
+        for (File f : files) if (isJournal(f)) total++;
+        if (progress != null) progress.read(0, total);
         java.util.HashSet<String> existing = new java.util.HashSet<>();
         for (File f : files) if (isJournal(f)) {
             String id = f.getName().substring(0, f.getName().length() - 4);
             existing.add(id);
             Summary summary = get(id); if (summary != null) result.add(summary);
+            if (progress != null) progress.read(++done, total);
         }
         retainCached(existing);
         Collections.sort(result, NEWEST_FIRST);
@@ -1045,7 +1071,14 @@ public final class RideStore {
      * reopening a long ride (the wide Rides pane rebuilds on every visit) never replays the journal
      * again. A miss replays outside the recorder monitor, as analysisSnapshots does.
      */
-    public List<Point> trend(String id, int maxPoints) throws IOException {
+    public List<Point> trend(String id, int maxPoints) throws IOException { return trend(id, maxPoints, false); }
+    /**
+     * trend(id, MAX_TREND_POINTS) with battery temperatures, for a worker only (it may replay a journal): a preview from
+     * the saved index, which keeps none (its layout is shared with the iPhone), is replaced by a replay of the journal
+     * once per process when the ride recorded temperatures (missingTemperature). The Battery temperature line's points.
+     */
+    public List<Point> trendWithTemperatures(String id) throws IOException { return trend(id, MAX_TREND_POINTS, true); }
+    private List<Point> trend(String id, int maxPoints, boolean temperatures) throws IOException {
         File source = file(id);
         CachedAnalysis cached;
         synchronized (this) {
@@ -1058,8 +1091,11 @@ public final class RideStore {
         if (preview && !matches && (cached = savedEntry(id, source, length, modified)) != null) matches = true;
         AnalysisSnapshot hit = matches ? cached.snapshot : null;
         if (hit == null && matches) hit = savedPreview(id, cached);
-        if (hit != null) return hit.points;
-        Accumulator parsed = read(source);
+        if (hit != null && !(temperatures && missingTemperature(hit))) return hit.points;
+        Accumulator parsed;
+        // A replay for temperatures that can't run still has the saved preview to show.
+        try { parsed = read(source); } catch (IOException | RuntimeException unreadable) { if (hit != null) return hit.points; throw unreadable; }
+        if (parsed == null && hit != null) return hit.points;
         // Only an unchanged, completed journal is cached; a rename during the replay just misses next time.
         if (parsed != null && parsed.stopped && source.length() == length && source.lastModified() == modified) {
             AnalysisSnapshot replayed = cacheFinished(id, length, modified, parsed).snapshot;
@@ -1078,6 +1114,14 @@ public final class RideStore {
         if (cached == null || !cached.matches(source.length(), source.lastModified())) return null;
         AnalysisSnapshot hit = cached.snapshot;
         return hit == null ? null : hit.points;
+    }
+    /**
+     * A preview from the saved index for a ride that recorded battery temperatures: the index keeps none, so the
+     * Battery temperature line would be empty. trendWithTemperatures() replays it instead, once per process (the
+     * replay's preview then stays in memory); trend() and trendCached() keep serving it as is, never reading a journal.
+     */
+    private static boolean missingTemperature(AnalysisSnapshot snapshot) {
+        return snapshot.savedPreview && snapshot.summary.maximumTemperatureC != null;
     }
     /** Replay a finished journal without the preview cap or holding the recorder monitor. */
     public List<Point> fullTrend(String id) throws IOException {
@@ -1261,7 +1305,8 @@ public final class RideStore {
                 readingWall = wall; readingMono = mono; readingElapsed = elapsed; readingGaps = gaps;
             }
             if (moved) { motionWall = wall; motionElapsed = elapsed; motionGaps = gaps; speedAtMotion = lastSpeedMeasured; skippedAtMotion = speedSkipped; }
-            Point point = new Point(wall, mono, elapsed, (int)Math.min(Integer.MAX_VALUE, gaps), voltage, power, speed, soc, odo, chargingState, speedMs);
+            Point point = new Point(wall, mono, elapsed, (int)Math.min(Integer.MAX_VALUE, gaps), voltage, power, speed, soc, odo, chargingState, speedMs,
+                    temperature);
             lastPoint = point;
             if (rangeInspector != null) rangeInspector.accept(point);
             if (keepAllPoints) points.add(point);
@@ -1606,6 +1651,71 @@ public final class RideStore {
             }
         } finally { reader.close(); writer.close(); }
         if (!replacement.renameTo(file)) throw new IOException("Could not recover interrupted ride journal");
+    }
+    /**
+     * A write to the recording's journal failed and its tail hasn't been repaired since, so it may end in half a row or
+     * half a frame: the next write repairs it first (the iPhone repairs at the stop: RideRecorder.repairBeforeStop).
+     */
+    private boolean tailTorn;
+    private void appendActive(String text) throws IOException { appendActive(text, false); }
+    /**
+     * Appends to the recording's journal. After a failed write ({@link #tailTorn}), or with checkTail (the stop) when the
+     * journal doesn't end its last row, the tail is repaired first ({@link #endTornTail}), so the new rows are read as
+     * their own. A failed write leaves the tail for the next one.
+     */
+    private void appendActive(String text, boolean checkTail) throws IOException {
+        File journal = file(active.id);
+        try {
+            if (journal.isFile() && (tailTorn || checkTail && !endsWithNewline(journal))) text = endTornTail(journal) + text;
+            append(journal, text);
+            tailTorn = false;
+        } catch (IOException | RuntimeException failed) { tailTorn = true; throw failed; }
+    }
+    /**
+     * Repairs a torn tail as the recovery at the next launch would (repairTail) and returns "". The repair copies the
+     * journal, so it can fail where a row alone fits (storage still nearly full): then no copy is left behind, and this
+     * returns what ends the torn row so the next row is read as its own. Inside an open quoted field that is a closing
+     * quote, plus a column when the row would otherwise have the 15 of a whole one, so the reader skips it; after an
+     * unended row, a newline.
+     */
+    private static String endTornTail(File journal) throws IOException {
+        try { repairTail(journal); return ""; }
+        catch (IOException | RuntimeException failed) {
+            new File(journal.getPath() + ".repair").delete();
+            int open = openQuotedFields(journal);
+            if (open > 0) return open == 15 ? "\",\n" : "\"\n";
+            return endsWithNewline(journal) ? "" : "\n";
+        }
+    }
+    /**
+     * When the file ends inside a quoted field (as csvRecord reads it), the number of fields its unended row has so far,
+     * that one included; otherwise 0.
+     */
+    static int openQuotedFields(File file) throws IOException {
+        Reader reader = new BufferedReader(new InputStreamReader(new FileInputStream(file), "UTF-8"));
+        boolean quoted = false, afterQuote = false, empty = true;
+        int fields = 1, c;
+        try {
+            while ((c = reader.read()) != -1) {
+                if (quoted) { if (c == '"') { quoted = false; afterQuote = true; } else empty = false; }
+                else if (afterQuote && c == '"') { quoted = true; afterQuote = false; empty = false; }
+                else if (c == ',') { fields++; empty = true; afterQuote = false; }
+                else if (c == '\n') { fields = 1; empty = true; afterQuote = false; }
+                else if (c == '\r') { }
+                else if (c == '"' && empty && !afterQuote) quoted = true;
+                else { empty = false; afterQuote = false; }
+            }
+        } finally { reader.close(); }
+        return quoted ? fields : 0;
+    }
+    /** Whether the file is empty or its last byte ends a line. */
+    static boolean endsWithNewline(File file) throws IOException {
+        try (java.io.RandomAccessFile in = new java.io.RandomAccessFile(file, "r")) {
+            long length = in.length();
+            if (length == 0) return true;
+            in.seek(length - 1);
+            return in.read() == '\n';
+        }
     }
     private static void writeNew(File file, String text) throws IOException {
         if (file.exists()) throw new IOException("Ride ID already exists");

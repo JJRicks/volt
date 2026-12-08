@@ -23,8 +23,6 @@ import android.widget.Switch;
 import android.widget.TextView;
 
 import java.text.DateFormat;
-import java.text.NumberFormat;
-import java.text.ParsePosition;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -470,7 +468,7 @@ final class MaintenanceScreen {
         field.setBackground(ui.shape(ui.surface, 14, ui.raised));
         if (number) {
             field.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
-            if (Build.VERSION.SDK_INT >= 26) field.setKeyListener(android.text.method.DigitsKeyListener.getInstance(Fmt.locale(Locale.getDefault()), false, true));
+            if (Build.VERSION.SDK_INT >= 26) field.setKeyListener(android.text.method.DigitsKeyListener.getInstance(MaintenanceView.fieldLocale(), false, true));
         }
         return field;
     }
@@ -502,16 +500,8 @@ final class MaintenanceScreen {
         }
     }
 
-    /** A typed number in the phone's language (2.5 or 2,5), or NaN. Empty is NaN. */
-    private static double parse(String text) {
-        String trimmed = text == null ? "" : text.trim();
-        if (trimmed.isEmpty()) return Double.NaN;
-        ParsePosition at = new ParsePosition(0);
-        Number n = NumberFormat.getInstance(Fmt.locale(Locale.getDefault())).parse(trimmed, at);
-        if (n == null || at.getIndex() != trimmed.length()) return Double.NaN;
-        double v = n.doubleValue();
-        return Double.isInfinite(v) || v < 0 ? Double.NaN : v;
-    }
+    /** A typed number in the fields' locale (2.5 or 2,5), or NaN. Empty is NaN (MaintenanceView.parseNumber). */
+    private static double parse(String text) { return MaintenanceView.parseNumber(text); }
 
     /** A picked calendar day at noon in the phone's zone, never after now. */
     private static long noon(int year, int month, int day) {
@@ -585,11 +575,15 @@ final class MaintenanceScreen {
         LinearLayout distanceBox = column();
         distanceBox.addView(fieldLabel(T.maintenanceDistanceField(MaintenanceView.unit(units))));
         EditText distance = field(null, true); distance.setTag(TAG_DISTANCE); distanceBox.addView(distance, new LinearLayout.LayoutParams(-1, -2));
-        if (shown != null && shown.byDistance()) distance.setText(MaintenanceView.editNumber(MaintenanceView.fromKm(shown.km, units)));
+        // Filled in the locale Save parses it in; left as filled, Save keeps the reminder's own distance (no rounding).
+        // A shortcut chip is a change (filledDistance[0] null): its exact value is saved, even when its label equals the prefill.
+        final String[] filledDistance = {shown != null && shown.byDistance() ? MaintenanceView.editNumber(MaintenanceView.fromKm(shown.km, units)) : null};
+        final Double filledKm = filledDistance[0] == null ? null : shown.km;
+        if (filledDistance[0] != null) distance.setText(filledDistance[0]);
         Flow distanceChips = new Flow();
         for (int value : MaintenanceView.DISTANCE_CHIPS) {
             String label = T.fmtQuantity(Fmt.groupedInteger(Locale.US, value), MaintenanceView.unit(units));
-            distanceChips.addView(ui.chip(label, false, () -> { distance.setText(Fmt.integer(value)); distance.setSelection(distance.length()); distance.setError(null); }));
+            distanceChips.addView(ui.chip(label, false, () -> { filledDistance[0] = null; distance.setText(Fmt.integer(value)); distance.setSelection(distance.length()); distance.setError(null); }));
         }
         distanceBox.addView(distanceChips);
         TextView wholeKm = ui.caption(T.maintenanceWholeKm()); wholeKm.setPadding(ui.dp(2), ui.dp(6), ui.dp(2), 0);
@@ -651,7 +645,11 @@ final class MaintenanceScreen {
             odometerLabel.setVisibility(offerOdometer ? View.VISIBLE : View.GONE); odometer.setVisibility(offerOdometer ? View.VISIBLE : View.GONE);
             odometerNote.setVisibility(offerOdometer ? View.VISIBLE : View.GONE);
             // The date and odometer rows fade in and out while the rest of the sheet, and its height, glide.
-            now.setOnClickListener(v -> { earlier[0] = false; ui.styleChip(now, true); ui.styleChip(past, false); Motion.reveal(content, pastBox, false); fromWall[0] = System.currentTimeMillis(); });
+            // Now counts from today: the date and its button both go back to today, so Earlier again shows the date it uses.
+            now.setOnClickListener(v -> {
+                earlier[0] = false; ui.styleChip(now, true); ui.styleChip(past, false); Motion.reveal(content, pastBox, false);
+                fromWall[0] = System.currentTimeMillis(); dateButton.setText(date(fromWall[0])); dateButton.setContentDescription(date(fromWall[0]));
+            });
             past.setOnClickListener(v -> { earlier[0] = true; ui.styleChip(now, false); ui.styleChip(past, true); Motion.reveal(content, pastBox, true); });
             fromBox.addView(pastBox);
             content.addView(fromBox);
@@ -680,8 +678,7 @@ final class MaintenanceScreen {
             if (task[0].isEmpty() && typed.isEmpty()) { name.setError(T.maintenanceNameEmpty()); return; }
             Double km = null; int days = 0, months = 0;
             if (mode[0] != 1) {
-                double value = parse(distance.getText().toString());
-                double inKm = Double.isNaN(value) ? Double.NaN : MaintenanceView.toKm(value, units);
+                double inKm = MaintenanceView.distanceKm(distance.getText().toString(), filledDistance[0], filledKm, units);
                 if (Double.isNaN(inKm) || inKm <= 0 || inKm > MaintenancePolicy.MAX_KM) { distance.setError(T.maintenanceNumberInvalid()); return; }
                 km = inKm;
             }

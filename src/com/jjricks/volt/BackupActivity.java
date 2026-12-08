@@ -75,7 +75,6 @@ public final class BackupActivity extends Activity {
             dark=theme.equals("dark")||(theme.equals("system")&&(getResources().getConfiguration().uiMode&android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES);
             float scale=settings.getFloat("text_scale",1f);if(Float.isFinite(scale)&&scale>=.5f&&scale<=3f)textScale=scale;}catch(RuntimeException unreadable){/* Defaults during recovery. */}
         setTheme(dark?R.style.VoltDark:R.style.VoltLight);super.onCreate(state);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         shownLocales=locales();noteErrors();
         ui=new Ui(this,dark,textScale);
         if(Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(false);
