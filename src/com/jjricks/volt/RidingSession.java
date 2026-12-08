@@ -290,15 +290,12 @@ final class RidingSession {
     }
 
     /**
-     * As requestPrior, with the learned result itself: its prior for the live range, and its counts for Range at this
-     * pace's "?" (RangeLearning), set together under the same rule.
+     * The learned result's counts for Range at this pace's "?" (RangeLearning), kept under requestPrior's rule: call it
+     * with the answer just before handing its prior to requestPrior's callback, so the two land together or not at all.
      */
-    void requestLearned(Consumer<Consumer<LearnedRangeEstimate.Result>> request, Supplier<String> activeProfile) {
-        request.accept(result -> {
-            if (closed || priorSet || !profileId.equals(activeProfile.get())) return;
-            learning = RangeLearning.Progress.of(result);
-            setPrior(LiveRangeEstimator.Prior.of(result));
-        });
+    void noteLearned(LearnedRangeEstimate.Result result, Supplier<String> activeProfile) {
+        if (closed || priorSet || !profileId.equals(activeProfile.get())) return;
+        learning = RangeLearning.Progress.of(result);
     }
 
     /** The learned model's counts, or null before its answer (or with a synthetic prior). */

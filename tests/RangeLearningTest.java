@@ -126,14 +126,14 @@ public final class RangeLearningTest {
         LearnedRangeEstimate.Result insufficient = LearnedRangeEstimate.unavailable("p1", "x");
         RidingSession session = new RidingSession("p1", new RidingValues.PowerScale(), 0);
         check(session.paceModel() && session.learning() == null, "before the answer: the live model is assumed, no counts");
-        session.requestLearned(answer -> answer.accept(insufficient), () -> "p1");
+        learned(session, insufficient, () -> "p1");
         check(!session.paceModel() && session.learning() != null && !session.learning().readable, "the answer lands: counts and no live model");
         RidingSession other = new RidingSession("p1", new RidingValues.PowerScale(), 0);
-        other.requestLearned(answer -> answer.accept(insufficient), () -> "p2");
+        learned(other, insufficient, () -> "p2");
         check(other.learning() == null && other.paceModel(), "another scooter active: nothing lands");
         RidingSession closed = new RidingSession("p1", new RidingValues.PowerScale(), 0);
         closed.close();
-        closed.requestLearned(answer -> answer.accept(insufficient), () -> "p1");
+        learned(closed, insufficient, () -> "p1");
         check(closed.learning() == null, "a closed riding mode drops a late answer");
 
         ScooterSimulation sim = new ScooterSimulation();
@@ -165,6 +165,11 @@ public final class RangeLearningTest {
         BackupArchive.Plan plan = fresh.plan(fresh.stage(backup), Collections.singleton(BackupRegistry.PREFERENCES), false, BackupArchiveTest.C);
         BackupTransaction.apply(fresh, plan);
         check(Boolean.TRUE.equals(fresh.preferences().get("app_settings").get(RangeLearning.SEEN_KEY)), "restored: seen, so no rings");
+    }
+
+    /** As MainActivity.openRidingSession asks: the counts noted, then the prior handed to requestPrior's callback. */
+    private static void learned(RidingSession session, LearnedRangeEstimate.Result result, java.util.function.Supplier<String> active) {
+        session.requestPrior(answer -> { session.noteLearned(result, active); answer.accept(LiveRangeEstimator.Prior.of(result)); }, active);
     }
 
     private static RangeLearning.Gap gap(String profile, List<LearnedRangeEstimate.Evidence> evidence) {

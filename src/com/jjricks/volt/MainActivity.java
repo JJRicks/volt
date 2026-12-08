@@ -1488,8 +1488,11 @@ public final class MainActivity extends Activity implements ScreenHost {
         if(scooterService.simulating()){
             // Sample data has no ride history: a synthetic battery model, so Range at this pace shows (never persisted).
             session.setPrior(LiveRangeEstimator.Prior.synthetic(18,1000,null));
-        }else session.requestLearned(answer->scooterService.requestLearnedRangeEstimate(answer::accept),
-                ()->destroyed||scooterService==null||riding!=session?null:ridingProfileId());
+        }else{
+            java.util.function.Supplier<String> active=()->destroyed||scooterService==null||riding!=session?null:ridingProfileId();
+            // The learned counts land with the prior, under the same rule, for Range at this pace's "?" (RangeLearning).
+            session.requestPrior(answer->scooterService.requestLearnedRangeEstimate(result->{session.noteLearned(result,active);answer.accept(LiveRangeEstimator.Prior.of(result));}),active);
+        }
     }
     private String ridingProfileId(){
         ScooterProfiles.Profile profile=scooterService.profiles==null?null:scooterService.profiles.active();
