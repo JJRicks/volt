@@ -536,7 +536,7 @@ public final class FindNearbyTest {
         String setup = read("src/com/jjricks/volt/OnboardingScreen.java");
         check(setup.contains("private void scooterSwitched() {\n        ScooterService service = host.service();\n        if (service != null) service.ble.scooterSwitched();"), "setup tells the controller");
         check(body(setup, "profile = store.createMade(id, name, NewOwnerKey.generate());", "hideKeyboard();").contains("scooterSwitched();"), "after a made key");
-        check(body(setup, "profile = store.create(name, parsed.identity, parsed.role", "identityField.setText(\"\");").contains("scooterSwitched();"), "after a typed key");
+        check(body(setup, "profile = store.createWithRecord(id, name, parsed.identity, parsed.role", "identityField.setText(\"\");").contains("scooterSwitched();"), "after a typed key");
         check(setup.contains("if (mayRemoveCreated(made)) { store.remove(made.id); scooterSwitched(); }"), "after leaving a made key");
         // The tally the rule protects: A, then B, then A again starts A from zero.
         FindNearby.Timeouts t = new FindNearby.Timeouts();
