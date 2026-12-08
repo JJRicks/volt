@@ -891,13 +891,13 @@ final class BackupArchive {
         }
         AppDataArchive.deleteTree(originals);
     }
-    /** This phone's recordings folders, each as its file count, newest change and total size. */
-    static String recordingsSeen(Storage storage) throws IOException {
+    /** This phone's recordings folders, each as its file count, newest change and total size. A folder that can't be listed
+     * counts as -1 here; Replace everything then refuses at its rollback copy, before any change (BackupTransaction). */
+    static String recordingsSeen(Storage storage) {
         StringBuilder seen = new StringBuilder();
         for (String folder : RECORDING_FOLDERS) {
             File directory = new File(storage.files(), folder); File[] files = directory.listFiles();
-            if (directory.exists() && files == null) throw new BackupException(M.backupEngineSavedRecordingsCannotRead());
-            long newest = 0, bytes = 0; int count = files == null ? 0 : files.length;
+            long newest = 0, bytes = 0; int count = files == null ? directory.exists() ? -1 : 0 : files.length;
             if (files != null) for (File file : files) { newest = Math.max(newest, file.lastModified()); bytes += file.length(); }
             seen.append(folder).append(':').append(count).append(':').append(newest).append(':').append(bytes).append(';');
         }
