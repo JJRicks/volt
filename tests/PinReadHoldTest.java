@@ -170,7 +170,7 @@ public final class PinReadHoldTest {
         check(enable.indexOf("holdForRead(request,null);return;") > tap && enable.indexOf("holdForRead(request,null);return;") < same, "A stale read holds; nothing is sent");
         check(enable.contains("if(tap!=PinReadHold.Tap.NOW){pinReadMissing();return;}"), "Anything but NOW sends nothing");
         String set = body(ble, "private boolean set(String key,int value,MutationGate.Origin origin,boolean force,Consumer<Boolean> completion,boolean resumed){");
-        int setHeld = set.indexOf("if(proximity&&!resumed&&whileHeld(request))"), setCheck = set.indexOf("CapabilityResolver.Decision d=check(request);"),
+        int setHeld = set.indexOf("if(proximity&&!resumed&&whileHeld(request))"), setCheck = set.indexOf("CapabilityResolver.Decision d=check(request);", Math.max(setHeld, 0)) /* past the simulator's own branch */,
                 setTap = set.indexOf("pinHold.tap(key,ProximityFollowUp.pinReadFirst(value,pinFresh()&&!pinReadPending),resumed)"),
                 setBuild = set.indexOf("ScooterCommands.setProximity(value==1,profile.role==0,bonded,pinState)");
         check(setHeld >= 0 && setHeld < setCheck && setCheck < setTap && setTap < setBuild, "set(): the waiting change's tap, the gate, the fresh-read rule, then the builder");
