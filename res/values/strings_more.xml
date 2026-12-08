@@ -1054,6 +1054,14 @@
     <string name="more_scooters_action_named" volt:screen="My scooters" volt:purpose="accessibility">%1$s %2$s</string>
     <!-- Screen-reader label of Use this scooter. %1$s is the scooter's name. -->
     <string name="more_scooters_use_named" volt:screen="My scooters" volt:purpose="accessibility">Use %1$s. View saved data without connecting</string>
+    <!-- Card line above the rider's NAVEE account number (in digits, read from the owner key the NAVEE app sent). The number is hidden until the rider taps Show. NAVEE is a name. -->
+    <string name="more_scooters_account_number" volt:screen="My scooters" volt:purpose="caption" volt:safety="owner-key,privacy" volt:dnt="NAVEE">NAVEE account number</string>
+    <!-- Small button beside the hidden account number: show its digits. -->
+    <string name="more_scooters_account_show" volt:screen="My scooters" volt:purpose="button" volt:safety="owner-key,privacy" volt:max="90dp@12.5sp">Show</string>
+    <!-- The same button while the digits show: hide them again. -->
+    <string name="more_scooters_account_hide" volt:screen="My scooters" volt:purpose="button" volt:safety="owner-key,privacy" volt:max="90dp@12.5sp">Hide</string>
+    <!-- Toast after copying the account number (Android 12 and older; newer Android confirms copies itself). -->
+    <string name="more_scooters_account_copied" volt:screen="My scooters" volt:purpose="message" volt:safety="owner-key,privacy">Account number copied.</string>
     <!-- A permission's state. -->
     <string name="more_permission_allowed" volt:screen="About &amp; permissions" volt:purpose="value">Allowed</string>
     <!-- A permission's state. -->
