@@ -66,6 +66,8 @@ final class BackupRegistry {
         // problem belong to this phone.
         add(app, "auto_record_rides", Boolean.class, PREFERENCES);
         add(app, "riding_auto_open", Boolean.class, PREFERENCES);
+        // Range at this pace's "?" has been opened once, so its rings stop (RangeLearning); travels so a restore doesn't ring again.
+        add(app, RangeLearning.SEEN_KEY, Boolean.class, PREFERENCES);
         // Auto-record's background switch (AutoStartPolicy.AUTO_RECORD_BACKGROUND_KEY) travels with it; absent is off.
         add(app, "auto_record_background", Boolean.class, PREFERENCES);
         exclude(app, AutoStartPolicy.LOCATION_ASKED_KEY, Boolean.class, PERMISSION);

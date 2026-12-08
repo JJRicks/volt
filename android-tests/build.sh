@@ -80,6 +80,7 @@ javac --release 8 -encoding UTF-8 \
     "$SCRIPT_DIR/ControlPendingValidation.java" \
     "$SCRIPT_DIR/RidingFromZeroValidation.java" \
     "$SCRIPT_DIR/RidingRangeStartValidation.java" \
+    "$SCRIPT_DIR/RidingRangeLearningValidation.java" \
     "$SCRIPT_DIR/RegenDisplayValidation.java" \
     "$SCRIPT_DIR/GpsAccuracyValidation.java" \
     "$SCRIPT_DIR/RideChartsValidation.java" \

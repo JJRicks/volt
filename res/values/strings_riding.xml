@@ -245,4 +245,30 @@
     <!-- A switch: show speed and range to one decimal place (18.4 rather than 18). On by default (owner). -->
     <string name="riding_switch_tenths" volt:screen="Riding layout editor" volt:purpose="switch">Tenths</string>
     <string name="riding_switch_tenths_summary" volt:screen="Riding layout editor" volt:purpose="summary">Speed and range to one decimal place</string>
+    <!-- Range at this pace while Volt is still learning the scooter (owner, Dec 7 2026): a "?" beside the name opens a
+         sheet. Spoken as the action a tap on the range reading does. -->
+    <string name="riding_range_learning_open" volt:screen="Riding mode range" volt:purpose="accessibility action">About this range</string>
+    <!-- The sheet's first line: why there is no Range at this pace yet. -->
+    <string name="riding_range_learning_body" volt:screen="Riding mode range sheet" volt:purpose="message">Volt learns this scooter\'s range at your pace from rides you record with it.</string>
+    <!-- What is still missing. %1$d is a number of recorded rides; %2$s is a share of the battery, such as "15%". -->
+    <plurals name="riding_range_learning_rides_battery" volt:screen="Riding mode range sheet" volt:purpose="message">
+        <item quantity="one">Record %1$d more ride, using about %2$s more battery.</item>
+        <item quantity="other">Record %1$d more rides, using about %2$s more battery.</item>
+    </plurals>
+    <!-- What is still missing: only rides. %1$d is a number of recorded rides. -->
+    <plurals name="riding_range_learning_rides" volt:screen="Riding mode range sheet" volt:purpose="message">
+        <item quantity="one">Record %1$d more ride.</item>
+        <item quantity="other">Record %1$d more rides.</item>
+    </plurals>
+    <!-- What is still missing: only battery used. %1$s is a share of the battery, such as "15%". -->
+    <string name="riding_range_learning_battery" volt:screen="Riding mode range sheet" volt:purpose="message">Record rides using about %1$s more battery.</string>
+    <!-- What is still missing: only distance. %1$s is a distance with its unit, such as "1.2 km". -->
+    <string name="riding_range_learning_distance" volt:screen="Riding mode range sheet" volt:purpose="message">Record rides covering about %1$s more.</string>
+    <!-- Shown when older recorded rides no longer count. %1$d is a number of days (90). -->
+    <plurals name="riding_range_learning_window" volt:screen="Riding mode range sheet" volt:purpose="message">
+        <item quantity="one">Only rides from the last %1$d day count.</item>
+        <item quantity="other">Only rides from the last %1$d days count.</item>
+    </plurals>
+    <!-- A scooter that reports no power readings never gets Range at this pace; Volt shows an approximate range instead. -->
+    <string name="riding_range_learning_no_power" volt:screen="Riding mode range sheet" volt:purpose="message">This scooter doesn\'t report its power use, so Volt can\'t learn its range at your pace. Instead, it estimates an approximate range from your recorded rides.</string>
 </resources>

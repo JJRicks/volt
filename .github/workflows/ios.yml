@@ -217,6 +217,7 @@ on:
       - 'src/com/jjricks/volt/QuickActionLayout.java'
       - 'src/com/jjricks/volt/RangeFigure.java'
       - 'src/com/jjricks/volt/RangeFollowPolicy.java'
+      - 'src/com/jjricks/volt/RangeLearning.java'
       - 'src/com/jjricks/volt/RangeReadout.java'
       - 'src/com/jjricks/volt/RangeSource.java'
       - 'src/com/jjricks/volt/ReadPolicy.java'
