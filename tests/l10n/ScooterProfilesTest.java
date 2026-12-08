@@ -34,7 +34,7 @@ public final class ScooterProfilesTest {
         noTextForm();
         nestedTooDeep();
         File root = Files.createTempDirectory("volt-scooter-profiles-").toFile();
-        try { restoreBringsOne(root); backUpWithKept(root); } finally { AppDataArchive.deleteTree(root); }
+        try { restoreBringsOne(root); backUpWithKept(root); guardWithKept(root); } finally { AppDataArchive.deleteTree(root); }
         System.out.println("ScooterProfilesTest: " + checks + " checks passed (unreadable entries kept, later owner keys survive load and save)");
     }
 
@@ -323,6 +323,63 @@ public final class ScooterProfilesTest {
             catch (IOException expected) { refused = true; }
             check(refused, "a merge restore onto a phone with an entry a restore would refuse is refused: " + kept);
             check(phone.preferences().equals(before), "and writes nothing");
+        }
+    }
+
+    private static Map<String, Map<String, Object>> live(String items) {
+        Map<String, Map<String, Object>> live = new HashMap<>(); Map<String, Object> profiles = new HashMap<>();
+        profiles.put("items", items); live.put("profiles", profiles); return live;
+    }
+    private static Set<String> keys(List<BackupProfiles.Profile> dropped) { Set<String> r = new TreeSet<>(); for (BackupProfiles.Profile p : dropped) r.add(p.identity.toUpperCase(Locale.ROOT)); return r; }
+
+    /**
+     * Replace everything's owner-key guard (KeyBackups.dropped with #972's salvaged) beside every kind of kept entry (round
+     * 1, F05): it never goes blind. A readable owner key stays guarded whatever sits beside it; a key in a kept entry is
+     * guarded too, and with no profile ID beside it no backup can keep it, so the guard refuses (fail closed); a kept
+     * entry with no key in it guards nothing, so Replace everything stays open once the readable keys are backed up.
+     */
+    private static void guardWithKept(File root) throws Exception {
+        List<BackupProfiles.Profile> none = Collections.emptyList();
+        List<BackupProfiles.Profile> holdsBoth = BackupProfiles.parse(list(item(A, OWNER, 0), item(L, LATER, 0)));
+        // Nested past the backup reader's depth, with no ID: ScooterProfiles keeps it exactly (round 1, F05's trigger).
+        String deep = "{\"identity\":\"" + OTHER + "\",\"role\":0,\"x\":[[[[[[[[[[1]]]]]]]]]]}", deepNoKey = "{\"x\":[[[[[[[[[[1]]]]]]]]]]}";
+        String[][] rows = {
+            // kept entry, owner keys a backup lacking them drops (sorted), owner keys a backup holding A and L still drops
+            {"\"not a scooter\"", OWNER + "," + LATER, ""},
+            {"{\"identity\":\"" + OTHER + "\",\"role\":0}", OTHER + "," + OWNER + "," + LATER, OTHER},
+            {deep, OTHER + "," + OWNER + "," + LATER, OTHER},
+            {deepNoKey, OWNER + "," + LATER, ""},
+            {"{\"id\":\"" + B + "\",\"identity\":\"" + OTHER + "\",\"role\":5}", OWNER + "," + LATER, ""},
+        };
+        for (String[] row : rows) {
+            Phone phone = phone(list(item(A, OWNER, 0), row[0], item(L, LATER, 0)));
+            new ScooterProfiles(phone).save();
+            String items = phone.items();
+            check(ScooterProfiles.read(items).unreadable.size() == (row[0].contains("\"id\"") ? 0 : 1), "the saved list keeps what Volt can't read: " + row[0]);
+            check(keys(KeyBackups.dropped(live(items), none)).equals(new TreeSet<>(Arrays.asList(row[1].split(",")))), "guard beside " + row[0] + ": " + keys(KeyBackups.dropped(live(items), none)));
+            check(keys(KeyBackups.dropped(live(items), holdsBoth)).equals(row[2].isEmpty() ? new TreeSet<String>() : new TreeSet<>(Arrays.asList(row[2].split(",")))), "a backup holding both readable keys, beside " + row[0] + ": " + keys(KeyBackups.dropped(live(items), holdsBoth)));
+        }
+        // The whole list kept as one text entry (no reader could split it, or a number with no text form): every key in it stays guarded.
+        for (String damaged : new String[]{"[" + item(A, OWNER, 0) + "," + item(L, LATER, 0), list(item(A, OWNER, 0), item(L, LATER, 0), "1e400")}) {
+            Phone phone = phone(damaged);
+            ScooterProfiles store = new ScooterProfiles(phone);
+            store.create("New", OTHER, 0);
+            String items = phone.items();
+            Set<String> guarded = keys(KeyBackups.dropped(live(items), BackupProfiles.parse(list(item(A, OWNER, 0), item(L, LATER, 0)))));
+            check(guarded.contains(OWNER) && guarded.contains(LATER), "keys in a list kept whole stay guarded even when the backup holds them: " + guarded);
+        }
+        // Through BackupArchive.plan: a phone whose readable owner key has a saved backup, beside a kept entry with no key, may be replaced; beside one with a key, it may not.
+        for (String kept : new String[]{"\"not a scooter\"", "{\"identity\":\"" + OTHER + "\",\"role\":0}"}) {
+            BackupTestStore phone = BackupArchiveTest.phone(new File(root, "guard-" + Math.abs(kept.hashCode())));
+            String own = (String) phone.preferences().get("profiles").get("items");
+            phone.put("profiles", "items", "[" + own.substring(1, own.length() - 1) + "," + kept + "]");
+            byte[] complete = BackupTestStore.rich(new File(root, "rich-" + Math.abs(kept.hashCode()))).export(BackupTestStore.all());
+            Map<String, Map<String, Object>> before = phone.preferences();
+            boolean refused = false;
+            try { BackupArchive.plan(phone, phone.stage(complete), BackupTestStore.all(), true, Collections.<String, String>emptyMap()); }
+            catch (IOException guard) { refused = true; }
+            check(refused == kept.contains("identity"), "Replace everything beside " + kept + (refused ? " refused" : " allowed"));
+            if (refused) check(phone.preferences().equals(before), "the refusal wrote nothing");
         }
     }
 }
