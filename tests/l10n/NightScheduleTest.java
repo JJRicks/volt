@@ -43,6 +43,7 @@ public final class NightScheduleTest {
         normalizing();
         zoneTable();
         rideFix();
+        rideFixFiniteAndJournalOrder();
         nightVision();
         System.out.println("NightScheduleTest: " + checks + " checks passed");
     }
@@ -397,6 +398,41 @@ public final class NightScheduleTest {
         String store = new String(Files.readAllBytes(new File("src/com/jjricks/volt/PhoneRideStore.java").toPath()), StandardCharsets.UTF_8);
         check(store.contains("return file(id, \"-phone.csv\");") && store.contains("event.equals(\"GPS\")") && store.contains("q.lat = required(v, 3);")
                 && store.contains("q.lon = required(v, 4);") && store.contains("q.accuracy = required(v, 5);"), "the journal layout NightPlaces reads");
+    }
+
+    /** 2.0.8 (A4): a non-finite fix is skipped, and the newest ride is the newest START, whatever the file dates say. */
+    private static void rideFixFiniteAndJournalOrder() throws IOException {
+        String header = "event,wall_ms,monotonic_ms,a,b,c,d,e,f,g,h,i,j\nSTART,1,1,\n";
+        for (String bad : new String[]{"NaN,-111.89", "40.76,NaN", "NaN,NaN", "Infinity,-111.89", "-Infinity,-111.89", "40.76,Infinity", "40.76,-Infinity"}) {
+            String journal = header + "GPS,2,2," + bad + ",5\nGPS,3,3,40.76,-111.89,5\n";
+            NightSchedule.Place p = NightPlaces.firstFix(new ByteArrayInputStream(journal.getBytes(StandardCharsets.UTF_8)));
+            check(p != null && p.latitude == 40.8 && p.longitude == -111.9, "a non-finite fix (" + bad + ") is skipped for the next good one");
+            String only = header + "GPS,2,2," + bad + ",5\n";
+            check(NightPlaces.firstFix(new ByteArrayInputStream(only.getBytes(StandardCharsets.UTF_8))) == null, "a non-finite fix alone gives no place (" + bad + ")");
+        }
+        File dir = Files.createTempDirectory("night-order").toFile();
+        try {
+            // A restore wrote the older ride last: its file is the newest, its START the oldest.
+            write(dir, "ride-old-phone.csv", "event,wall_ms,monotonic_ms\nSTART,1700000000000,5,\nGPS,1,1,10.04,20.04,5\n", 9_000_000);
+            write(dir, "ride-new-phone.csv", "event,wall_ms,monotonic_ms\nSTART,1800000000000,5,\nGPS,1,1,-33.87,151.21,9\n", 1_000_000);
+            check(NightPlaces.lastRide(dir).latitude == -33.9, "after a restore scrambled the file dates, the ride that started last wins");
+            // The newest five by START are read: a fix in the sixth newest is not used, whatever its file date.
+            for (int i = 0; i < NightPlaces.JOURNALS; i++)
+                write(dir, "ride-n" + i + "-phone.csv", "event,wall_ms,monotonic_ms\nSTART," + (1_900_000_000_000L + i) + ",5,\n", 1_000_000 + i);
+            check(NightPlaces.lastRide(dir) == null, "the five newest by START have no fix: the older ride's is not read");
+            File plain = write(dir, "ride-n0-phone.csv", "event,wall_ms,monotonic_ms\nSTART,1900000000000,5,\nGPS,1,1,51.5,-0.13,8\n", 1);
+            check(NightPlaces.lastRide(dir).latitude == 51.5, "one of the newest five by START has a fix, though its file is the oldest");
+            check(NightPlaces.startWall(plain) == 1_900_000_000_000L, "START's wall time");
+            check(NightPlaces.startWall(write(dir, "x-phone.csv", "", 1)) == Long.MIN_VALUE
+                    && NightPlaces.startWall(write(dir, "y-phone.csv", "event\nSTART,abc,1\n", 1)) == Long.MIN_VALUE
+                    && NightPlaces.startWall(write(dir, "z-phone.csv", "event\nSTART,17000", 1)) == Long.MIN_VALUE
+                    && NightPlaces.startWall(write(dir, "w-phone.csv", "event\r\nSTART,1700000000000,1\r\n", 1)) == 1_700_000_000_000L,
+                    "no START, a malformed one, a cut-off one, and CRLF lines");
+        } finally {
+            File[] left = dir.listFiles();
+            if (left != null) for (File f : left) f.delete();
+            dir.delete();
+        }
     }
 
     private static File write(File dir, String name, String text, long modified) throws IOException {

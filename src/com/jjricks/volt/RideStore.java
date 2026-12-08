@@ -636,6 +636,7 @@ public final class RideStore {
                 "", "", "", "", candidate.direction.name(), timeZoneDetail(timeZone));
         writeNew(file(id), HEADER + start);
         active = candidate;
+        repairBeforeStop = false;
         return id;
     }
 
@@ -667,13 +668,13 @@ public final class RideStore {
                     Integer.toString(s.sourceCmd), Long.toString(s.updatedMonoMs), age, "", ""));
         }
         rows.append(row("COMMIT", wallMillis, monotonicMillis, frame, "", Integer.toString(bounded.size()), "", "", "", "", "", "", ""));
-        append(file(active.id), rows.toString());
+        appendActive(rows.toString());
         active.accept(wallMillis, monotonicMillis, bounded);
     }
 
     public synchronized void markGap(long wallMillis, long monotonicMillis, String reason) throws IOException {
         if (active == null) return;
-        append(file(active.id), row("GAP", wallMillis, monotonicMillis, "", "", "", "", "", "", "", "", "", trim(reason, 500)));
+        appendActive(row("GAP", wallMillis, monotonicMillis, "", "", "", "", "", "", "", "", "", trim(reason, 500)));
         active.gap(wallMillis, monotonicMillis);
     }
     /**
@@ -686,7 +687,7 @@ public final class RideStore {
     /** Advance missing exposure during one ongoing gap without inventing samples or new gaps. */
     public synchronized void heartbeat(long wallMillis, long monotonicMillis) throws IOException {
         if (active == null) return;
-        append(file(active.id), row("HEARTBEAT", wallMillis, monotonicMillis, "", "", "", "", "", "", "", "", "", ""));
+        appendActive(row("HEARTBEAT", wallMillis, monotonicMillis, "", "", "", "", "", "", "", "", "", ""));
         active.heartbeat(wallMillis, monotonicMillis);
     }
 
@@ -717,7 +718,22 @@ public final class RideStore {
         if (active == null) return null;
         String details = STOP_AUTO_PARKED.equals(reason) || STOP_AUTO_NO_MOTION.equals(reason) || STOP_CHARGING.equals(reason) ? reason
                 : isQuietStop(reason) ? quietDetails(reason, active.readingElapsed >= 0 ? active.readingMono : -1) : "";
-        append(file(active.id), row("STOP", wallMillis, monotonicMillis, "", "", "", "", "", "", "", "", "", details));
+        // After a failed write (Retry save), or with a tail that doesn't end its last row, the torn tail is repaired as the
+        // recovery at the next launch would (repairTail), so STOP starts its own row instead of joining half of one.
+        File journal = file(active.id);
+        String stop = row("STOP", wallMillis, monotonicMillis, "", "", "", "", "", "", "", "", "", details);
+        if (journal.isFile() && (repairBeforeStop || !endsWithNewline(journal))) {
+            try { repairTail(journal); }
+            catch (IOException | RuntimeException failed) {
+                // The repair copies the journal, so it can fail where STOP alone fits (storage still nearly full). Its
+                // copy isn't left behind, and STOP still starts a row of its own: the half row ends before it, as a
+                // short row the reader skips.
+                new File(journal.getPath() + ".repair").delete();
+                if (!endsWithNewline(journal)) stop = "\n" + stop;
+            }
+        }
+        appendActive(stop);
+        repairBeforeStop = false;
         active.stop(wallMillis, monotonicMillis); active.stopReason = details;
         Summary result = new Summary(active);
         EndKind end = endKind(result);
@@ -793,7 +809,7 @@ public final class RideStore {
     public synchronized void setCurrentDirection(CurrentDirection direction) throws IOException {
         if (direction == null) direction = CurrentDirection.UNCONFIRMED;
         if (active != null && direction != active.direction) {
-            append(file(active.id), row("DIRECTION", active.lastWall, active.lastMono, "", "", "", "", "", "", "", "", direction.name(), ""));
+            appendActive(row("DIRECTION", active.lastWall, active.lastMono, "", "", "", "", "", "", "", "", direction.name(), ""));
             if (active.samples > 0) active.directionChanges++; active.direction = direction; active.breakAnchor();
         }
         defaultDirection = direction;
@@ -807,7 +823,7 @@ public final class RideStore {
     public synchronized void markChargeExemption(String standing) throws IOException {
         if (active == null) return;
         String clean = trim(standing == null ? "" : standing, 40);
-        append(file(active.id), row(CHARGE_ROW, active.lastWall, active.lastMono, "", "", "", "", "", "", "", "", "", clean));
+        appendActive(row(CHARGE_ROW, active.lastWall, active.lastMono, "", "", "", "", "", "", "", "", "", clean));
         active.chargeExemption = clean;
     }
     /** The active ride's last CHARGE row (see markChargeExemption), or null for none or no active ride. */
@@ -816,7 +832,7 @@ public final class RideStore {
     public synchronized void setNotes(String notes) throws IOException {
         if (active == null) return;
         String clean = trim(notes, 2000);
-        append(file(active.id), row("NOTE", active.lastWall, active.lastMono, "", "", "", "", "", "", "", "", "", clean));
+        appendActive(row("NOTE", active.lastWall, active.lastMono, "", "", "", "", "", "", "", "", "", clean));
         active.notes = clean;
     }
 
@@ -1606,6 +1622,25 @@ public final class RideStore {
             }
         } finally { reader.close(); writer.close(); }
         if (!replacement.renameTo(file)) throw new IOException("Could not recover interrupted ride journal");
+    }
+    /**
+     * A write to the recording's journal failed since its start, so its tail may hold half a row or half a frame: the
+     * stop repairs it first (iPhone: RideRecorder.repairBeforeStop).
+     */
+    private boolean repairBeforeStop;
+    /** Appends to the recording's journal; a failed write leaves the tail for the stop to repair (repairBeforeStop). */
+    private void appendActive(String text) throws IOException {
+        try { append(file(active.id), text); }
+        catch (IOException | RuntimeException failed) { repairBeforeStop = true; throw failed; }
+    }
+    /** Whether the file is empty or its last byte ends a line. */
+    static boolean endsWithNewline(File file) throws IOException {
+        try (java.io.RandomAccessFile in = new java.io.RandomAccessFile(file, "r")) {
+            long length = in.length();
+            if (length == 0) return true;
+            in.seek(length - 1);
+            return in.read() == '\n';
+        }
     }
     private static void writeNew(File file, String text) throws IOException {
         if (file.exists()) throw new IOException("Ride ID already exists");

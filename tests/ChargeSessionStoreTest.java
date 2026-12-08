@@ -372,7 +372,49 @@ public final class ChargeSessionStoreTest {
         near(225,r.remainingMinutesToLimit,"The time to the limit is unchanged");near(217.5,r.remainingMinutesToFull,"The estimate's time to 100% is unchanged");
     }
 
+    // ---- Recovery's end marker never joins a torn last line (2.0.8, A4) ----
+    /** A recording a process death left open after two samples, its journal rewritten as `tail` makes it; the folder. */
+    static File interrupted(java.util.function.UnaryOperator<String> tail)throws Exception{
+        File dir=Files.createTempDirectory("charge-torn-").toFile();ChargeSessionStore store=new ChargeSessionStore(dir);
+        store.start("one",ChargeSessionStore.Charger.STOCK,WALL,MONO);
+        check(store.sample(frame(MONO,50))&&store.sample(frame(MONO+10000,51)),"fixture: two samples");
+        File active=dir.listFiles()[0];check(active.getName().endsWith(".active"),"fixture: the journal is open");
+        String text=new String(Files.readAllBytes(active.toPath()),StandardCharsets.UTF_8);
+        check(text.endsWith("\n"),"fixture: a whole journal ends with a newline");
+        Files.write(active.toPath(),tail.apply(text).getBytes(StandardCharsets.UTF_8));
+        return dir;
+    }
+    static String journal(File dir)throws Exception{File[] files=dir.listFiles();check(files.length==1,"one journal");return new String(Files.readAllBytes(files[0].toPath()),StandardCharsets.UTF_8);}
+    static void recoveryEndsATornTailOnItsOwnLine()throws Exception{
+        // A torn row: the second sample cut short, no newline. One torn line makes the whole recording unreadable, so it goes.
+        File dir=interrupted(t->t.substring(0,t.length()-12));
+        List<ChargeSessionStore.HistorySession> got=new ChargeSessionStore(dir).recordings("one");
+        check(got.size()==1&&got.get(0).stop==ChargeSessionStore.Stop.INTERRUPTED&&got.get(0).points.size()==1,"Torn sample at recovery: dropped, and the recording ends INTERRUPTED");
+        check(journal(dir).endsWith("\nend,INTERRUPTED\n")&&journal(dir).split("\n").length==3,"Torn sample at recovery: the end marker is a line of its own");
+        // No newline at the end of a whole row: it is kept, and the marker starts on the next line.
+        dir=interrupted(t->t.substring(0,t.length()-1));
+        got=new ChargeSessionStore(dir).recordings("one");
+        check(got.size()==1&&got.get(0).stop==ChargeSessionStore.Stop.INTERRUPTED&&got.get(0).points.size()==2,"Whole last row without a newline: kept, the marker on the next line");
+        // A clean journal: only the marker is added.
+        String[] clean=new String[1];
+        dir=interrupted(t->clean[0]=t);
+        got=new ChargeSessionStore(dir).recordings("one");
+        check(got.size()==1&&got.get(0).points.size()==2&&journal(dir).equals(clean[0]+"end,INTERRUPTED\n"),"Clean journal: unchanged, then the marker");
+        // A stop's end line cut short: it goes, and the recording ends INTERRUPTED (it was unreadable before).
+        dir=interrupted(t->t+"end,COMPL");
+        got=new ChargeSessionStore(dir).recordings("one");
+        check(got.size()==1&&got.get(0).stop==ChargeSessionStore.Stop.INTERRUPTED&&got.get(0).points.size()==2&&!journal(dir).contains("COMPL"),"A torn end line is replaced");
+        // A stop's whole end line that lost its newline keeps its reason, with no second end line.
+        dir=interrupted(t->t+"end,COMPLETE");
+        got=new ChargeSessionStore(dir).recordings("one");
+        check(got.size()==1&&got.get(0).stop==ChargeSessionStore.Stop.COMPLETE&&!journal(dir).contains("INTERRUPTED"),"A whole end line keeps its reason");
+        // Only a torn header: nothing to repair; the bytes stay, ended, and recovery goes on.
+        dir=interrupted(t->"charge-v2,one,STO");
+        new ChargeSessionStore(dir);
+        check(journal(dir).equals("charge-v2,one,STO\nend,INTERRUPTED\n"),"A journal with no whole line is only ended");
+    }
     public static void main(String[] args)throws Exception{
+        recoveryEndsATornTailOnItsOwnLine();
         gaugeChargeCheck();
         tilePairOrder();
         ChargeSessionStore a=store();

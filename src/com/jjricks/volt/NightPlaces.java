@@ -9,7 +9,6 @@ import java.io.InputStreamReader;
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -57,12 +56,21 @@ final class NightPlaces {
 
     /**
      * The first good fix of the newest phone journal (…-phone.csv) that has one, rounded; null when no
-     * recent ride was recorded with location.
+     * recent ride was recorded with location. Newest by the journal's own START time, not its file date: a
+     * restore doesn't keep phone journals' dates. A journal with no readable START comes after those with one,
+     * newest file first.
      */
     static NightSchedule.Place lastRide(File directory) {
         File[] journals = directory == null ? null : directory.listFiles((dir, name) -> name.endsWith("-phone.csv"));
         if (journals == null || journals.length == 0) return null;
-        Arrays.sort(journals, Comparator.comparingLong(File::lastModified).reversed());
+        Map<File, long[]> keys = new HashMap<>();
+        for (File journal : journals) keys.put(journal, new long[]{startWall(journal), journal.lastModified()});
+        Arrays.sort(journals, (a, b) -> {
+            long[] x = keys.get(a), y = keys.get(b);
+            if (x[0] != y[0]) return Long.compare(y[0], x[0]);
+            if (x[1] != y[1]) return Long.compare(y[1], x[1]);
+            return a.getName().compareTo(b.getName());
+        });
         for (int i = 0; i < Math.min(JOURNALS, journals.length); i++) {
             try (InputStream in = new FileInputStream(journals[i])) {
                 NightSchedule.Place place = firstFix(in);
@@ -70,6 +78,33 @@ final class NightPlaces {
             } catch (IOException | RuntimeException ignored) { }
         }
         return null;
+    }
+
+    /** How much of a journal's start is read for its START row (the header line, then START). */
+    static final int START_BYTES = 1024;
+
+    /**
+     * A phone journal's START wall time (PhoneRideStore.start: the header line, then START,wall,mono,…), or
+     * Long.MIN_VALUE when its first lines hold no readable one.
+     */
+    static long startWall(File journal) {
+        byte[] head = new byte[START_BYTES];
+        int length = 0;
+        try (InputStream in = new FileInputStream(journal)) {
+            for (int n; length < head.length && (n = in.read(head, length, head.length - length)) > 0; ) length += n;
+        } catch (IOException | RuntimeException unreadable) { return Long.MIN_VALUE; }
+        String[] lines = new String(head, 0, length, StandardCharsets.UTF_8).split("\n", -1);
+        // The last piece may be cut off by the read; only whole lines count.
+        for (int i = 0; i < Math.min(3, lines.length - 1); i++) {
+            String line = lines[i].endsWith("\r") ? lines[i].substring(0, lines[i].length() - 1) : lines[i];
+            if (!line.startsWith("START,")) continue;
+            String[] v = line.split(",", -1);
+            try {
+                long wall = Long.parseLong(v[1]);
+                return wall > 0 ? wall : Long.MIN_VALUE;
+            } catch (RuntimeException malformed) { return Long.MIN_VALUE; }
+        }
+        return Long.MIN_VALUE;
     }
 
     /** The first GPS row of a phone journal: GPS,wall,mono,latitude,longitude,accuracy,… */
@@ -83,6 +118,8 @@ final class NightPlaces {
             if (v.length < 6) continue;
             try {
                 double latitude = Double.parseDouble(v[3]), longitude = Double.parseDouble(v[4]), accuracy = Double.parseDouble(v[5]);
+                // NaN passes every range test below (and rounds to 0), so a fix must be finite first.
+                if (!Double.isFinite(latitude) || !Double.isFinite(longitude)) continue;
                 if (Math.abs(latitude) > 90 || Math.abs(longitude) > 180 || !(accuracy >= 0) || accuracy > ACCURACY_M) continue;
                 if (latitude == 0 && longitude == 0) continue;
                 return new NightSchedule.Place(latitude, longitude, NightSchedule.Source.RIDE);
