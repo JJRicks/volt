@@ -86,6 +86,8 @@ struct RidingSnapshot: Equatable {
     /// The brightness slider: shown, and its notch.
     var sliderShown = false
     var notch = -1
+    /// Range at this pace's "?" has been opened once (RangeLearning.SEEN_KEY): its rings stop for good.
+    var learningSeen = false
 }
 
 final class RidingModel: ObservableObject {
@@ -93,6 +95,16 @@ final class RidingModel: ObservableObject {
     /// A short message (a refused start, Android's toast).
     @Published private(set) var message: String?
     @Published private(set) var closed = false
+    /// Range at this pace's still-learning sheet (RangeLearning), apart from the tune menu: a rebuild never reopens it.
+    @Published var learningSheet: LearningSheet?
+
+    /// The still-learning sheet's content, worked out when it opens (RidingScreen.learningTap).
+    struct LearningSheet: Identifiable, Equatable {
+        let id = UUID()
+        let why: RangeLearning.Why
+        let title: String
+        let lines: [String]
+    }
 
     let session: RidingSession
     let config: RidingConfig
@@ -283,8 +295,15 @@ final class RidingModel: ObservableObject {
             session.setPrior(LiveRangeEstimator.Prior.synthetic(whPerKm: 18, fullWh: 1000, lowestSeen: nil))
         } else {
             let rides = app.rides
-            session.requestPrior({ answer in rides.learnedRangeEstimate(profile: profile) { answer(LiveRangeEstimator.Prior.of($0)) } },
-                                 activeProfile: { [weak app] in app?.connection?.scooterID?.uuidString ?? app?.activeScooter?.id.uuidString ?? "simulation" })
+            let active: () -> String? = { [weak app] in app?.connection?.scooterID?.uuidString ?? app?.activeScooter?.id.uuidString ?? "simulation" }
+            let session = self.session
+            // The learned counts land with the prior, under the same rule, for Range at this pace's "?" (RangeLearning).
+            session.requestPrior({ answer in
+                rides.learnedRangeEstimate(profile: profile) { result in
+                    session.noteLearned(result, activeProfile: active)
+                    answer(LiveRangeEstimator.Prior.of(result))
+                }
+            }, activeProfile: active)
         }
         // An iPhone has no ambient-light reading: a saved "auto" acts as the phone's own and stays saved.
         let level = LevelBox()
@@ -377,6 +396,7 @@ final class RidingModel: ObservableObject {
         token += 1
         hideToken += 1
         picker.close()
+        learningSheet = nil
         session.close()
         brightness.stop()
         phone.leave()
@@ -491,6 +511,9 @@ final class RidingModel: ObservableObject {
             : saving ? TextCatalog.string("dashboard_record_saving")
             : ready ? TextCatalog.string("dashboard_record_ride") : TextCatalog.string("dashboard_record_connect")
         if picker.update(speedKmh: ready ? live : nil) { message = nil }
+        // Riding off closes the still-learning sheet at the tune menu's close speed.
+        if learningSheet != nil && RangeLearning.closes(kmh: ready ? live : nil) { learningSheet = nil }
+        next.learningSeen = settings.bool(forKey: RangeLearning.SEEN_KEY)
         // Night: the schedule for the place the rules give, the moon's override until the next switch.
         nightState = nightNow(wallNow)
         next.night = NightSchedule.shown(nightState, override, wallNow)
@@ -885,6 +908,22 @@ final class RidingModel: ObservableObject {
     /// The brightness slider's − and + (this screen's look only).
     func brightnessStep(_ delta: Int) {
         brightness.step(delta, clock.nowMs)
+        refresh()
+    }
+
+    /// A tap on Range at this pace while it carries its "?" (RidingScreen.learningTap): only while stopped (the tune
+    /// disc's gate) and below the sheet's close speed, read live (RangeLearning.opens), it opens the sheet that says
+    /// what's missing. The first time stops the rings for good.
+    func learningTap(_ why: RangeLearning.Why, title: String?) {
+        guard !closed, learningSheet == nil, !picker.isOpen else { return }
+        let now = clock.nowMs
+        let c = app?.connection
+        let kmh = c?.phase == .ready ? liveKmh(c?.session, now: now) : nil
+        guard RangeLearning.opens(why, stopped: snapshot.stoppedShown, kmh: kmh) else { return }
+        if !settings.bool(forKey: RangeLearning.SEEN_KEY) { settings.set(true, forKey: RangeLearning.SEEN_KEY) }
+        let units = UnitPreferences.units(settings)
+        learningSheet = LearningSheet(why: why, title: title ?? TextCatalog.string("riding_label_range_at_pace"),
+                                      lines: RangeLearning.lines(why, session.learning, units: units))
         refresh()
     }
 

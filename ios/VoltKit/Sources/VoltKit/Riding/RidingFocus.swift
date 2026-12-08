@@ -120,6 +120,16 @@ public enum RidingFocus {
         return paceModel ? none() : scooter(scooterKm, scooterStale, units)
     }
 
+    /// The range spot as riding mode shows it (owner, Dec 7 2026): Range at this pace is never a silent stand-in for the
+    /// scooter's own range, which stays a choice of its own (RANGE_SCOOTER). Without Volt's live energy model it keeps
+    /// its name over a greyed dash, with a "?" that says why (RangeLearning), or shows Volt's approximate distance
+    /// estimate where there is one. range() with paceModel false still answers with the scooter's range.
+    public static func shown(_ content: String?, _ live: RangeReadout.Value?, scooterKm: Double?, scooterStale: Bool, learnedKm: Double?,
+                             batteryPercent: Double?, batteryStale: Bool, units: String?) -> RangeShown {
+        range(content, live, scooterKm: scooterKm, scooterStale: scooterStale, learnedKm: learnedKm, batteryPercent: batteryPercent,
+              batteryStale: batteryStale, paceModel: true, units: units)
+    }
+
     static func none() -> RangeShown { RangeShown(kind: .NONE, value: nil, decimals: 0, approx: false, amber: false, dim: false) }
 
     static func volt(_ learnedKm: Double?, _ batteryPercent: Double?, _ stale: Bool, _ units: String?) -> RangeShown {
