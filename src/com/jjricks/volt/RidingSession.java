@@ -27,8 +27,12 @@ final class RidingSession {
     private LiveRangeEstimator.Prior prior;
     /** The learned model's counts, for Range at this pace's still-learning sheet (RangeLearning); null before its answer. */
     private RangeLearning.Progress learning;
-    /** This riding mode has had a power reading, and a battery reading, from the scooter. */
-    private boolean powerSeen, batterySeen;
+    /** This riding mode has had a power reading from the scooter. */
+    private boolean powerSeen;
+    /** When this riding mode first had a battery reading from the scooter; -1 before one. */
+    private long batteryFirstMs = -1;
+    /** ScooterService.learnedRangeRevision() when the learned counts were last asked for; MIN_VALUE before the first look. */
+    private long learnedRevision = Long.MIN_VALUE;
     /** The recording's distance so far, or null without a recording that has one. */
     private Double recordingKm;
     /** Distance banked from earlier stretches of this session. */
@@ -298,12 +302,44 @@ final class RidingSession {
         learning = RangeLearning.Progress.of(result);
     }
 
+    /**
+     * Whether the learned counts should be asked for again: the ride history changed (ScooterService.learnedRangeRevision,
+     * which a recording's stop moves) since they were last asked for. The first look only notes the revision, as riding
+     * mode's opening request is already on its way (council 2.0.8 P3: a ride recorded and stopped from riding mode).
+     */
+    boolean relearnDue(long revision) {
+        if (learnedRevision == revision) return false;
+        boolean due = learnedRevision != Long.MIN_VALUE;
+        learnedRevision = revision;
+        return due && !closed;
+    }
+
+    /**
+     * A fresh learned answer for this open riding mode, after the ride history changed: its counts replace the old ones,
+     * so the "?" sheet's countdown follows a ride just recorded. Only after the opening answer has landed (until then that
+     * one is still coming, from the changed history), only for this scooter, and never once closed. A result that now has
+     * the live energy model takes the place of a prior without one, so Range at this pace starts at once; an energy prior
+     * already running is kept.
+     */
+    void relearned(LearnedRangeEstimate.Result result) {
+        if (closed || !priorSet || result == null || !profileId.equals(result.profileId)) return;
+        learning = RangeLearning.Progress.of(result);
+        LiveRangeEstimator.Prior fresh = LiveRangeEstimator.Prior.of(result);
+        if ((prior == null || !prior.energy()) && fresh != null && fresh.energy()) setPrior(fresh);
+    }
+
     /** The learned model's counts, or null before its answer (or with a synthetic prior). */
     RangeLearning.Progress learning() { return learning; }
     /** Whether this riding mode has had a power reading from the scooter. */
     boolean powerSeen() { return powerSeen; }
-    /** Whether this riding mode has had a battery reading from the scooter. */
-    boolean batterySeen() { return batterySeen; }
+    /**
+     * Battery readings have come for RangeLearning.noPowerWaitMs with no power reading: the scooter reports none. Never
+     * on the first battery reading, which can land before the first power reading (council 2.0.8 P3).
+     */
+    boolean powerMissing(long nowMs) {
+        return !powerSeen && batteryFirstMs >= 0
+                && nowMs - batteryFirstMs >= RangeLearning.noPowerWaitMs(values.intervalMs(RidingValues.POWER_KEY));
+    }
 
     /** Riding mode left: a late prior is dropped. */
     void close() { closed = true; }
@@ -319,7 +355,7 @@ final class RidingSession {
     void feed(List<Telemetry.Metric> metrics, long nowMs, boolean charging, String units, boolean tenths) {
         values.update(metrics);
         if (values.reading(RidingValues.POWER_KEY, nowMs) != null) powerSeen = true;
-        if (values.reading(RidingValues.BATTERY_KEY, nowMs) != null) batterySeen = true;
+        if (batteryFirstMs < 0 && values.reading(RidingValues.BATTERY_KEY, nowMs) != null) batteryFirstMs = nowMs;
         trackDistance(nowMs);
         trackSpeed(nowMs);
         long newest = -1;
