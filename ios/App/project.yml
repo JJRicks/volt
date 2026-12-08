@@ -15,7 +15,7 @@ settings:
   base:
     # Android's versionName (AndroidManifest.xml): the iPhone carries Android's version numbers, and a release bump moves
     # both (RELEASING.md; VoltKit's AppVersionMatchesAndroidTests checks it).
-    MARKETING_VERSION: "2.0.7"
+    MARKETING_VERSION: "2.0.8"
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.0"
 targets:

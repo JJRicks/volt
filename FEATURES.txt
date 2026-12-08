@@ -1,5 +1,5 @@
 VOLT — MODEL-AWARE FEATURE AVAILABILITY
-Current version: 2.0.7 (versionCode 67)
+Current version: 2.0.8 (versionCode 68)
 Recognised: every scooter in NAVEE's model catalog, by the Model ID it
 advertises, and pictured where a photo exists. Controls follow the official
 app's per-model list (the two S2 Model IDs, newer than that list, get the
@@ -29,7 +29,36 @@ or sponsored by NAVEE.
 That historical release introduced no new scooter command or decoded telemetry field.
 See VERIFICATION.txt for executed checks and physical validation limits.
 
-NEW IN 2.0.7
+NEW IN 2.0.8
+------------
+- Riding mode: Range at this pace no longer falls back to the scooter's
+  own range while the energy model is still learning; it stays greyed
+  with a "?" (pulsing rings until the first tap, none while moving or with
+  animations off). Stopped, a tap opens a sheet with what is missing: rides,
+  battery used, distance, the 90-day window, or no power readings.
+- Rides: Battery temperature line in Ride readings (off unless chosen;
+  past rides replayed once); the live chart stays a line past 20 minutes;
+  "Reading rides... N of M" under the loading rows.
+- My scooters: NAVEE account number row for owner keys from NAVEE's app
+  (hidden until Show; Copy; never stored or logged; no screenshot block).
+- PIN and proximity unlock: one tap; a stale PIN read is refreshed and the
+  change re-checked on the fresh state before anything is sent.
+- Controls: the Limited controls banner only for unidentified models;
+  XT5 Max (25292) reported, Walk/Drive/Sport, four ignored tries removed;
+  Power tinted only when the current is signed; labelled defaults on Home
+  tiles; Unlocked contrast; control names in Volt's language in Applying,
+  Reading and confirmations.
+- Fixes: Replace everything after an Add preview, after a newly saved
+  recording, and with an unreadable scooter list (owner keys guarded);
+  layout files keep riding mode's layout; an unreadable stored dashboard
+  is kept until changed; Retry save and charge recovery after a torn
+  write; night places by ride start; a corrected typed key kept while a
+  scooter may hold it; alerts never saved while simulating; Maintenance
+  numbers in comma regions. Back up & restore no longer blocks
+  screenshots. All new and changed text is translated in all ten beta
+  languages. Full list: CHANGELOG.md.
+
+PREVIOUSLY IN 2.0.7
 ------------
 - Ride page: Totals tiles for Today, 3 days, This week and This month
   (distance, rides, riding time) above Recent rides, from saved rides only,
