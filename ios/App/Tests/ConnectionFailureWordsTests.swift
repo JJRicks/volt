@@ -61,13 +61,16 @@ final class ConnectionFailureWordsTests: XCTestCase {
         XCTAssertEqual(SetupConnectState.of(c.phase), .stage(.connecting), "setup keeps its Cancel")
         settle(ScooterConnection.retryDelayMs(0))
         XCTAssertNil(c.retryNote, "the next attempt began (BleController.connect: Connecting…)")
+        XCTAssertEqual(c.phase, .connecting, "and it is Connecting again")
         // The next window ends the same way, once.
         settle(ScooterConnection.attemptTimeoutMs)
         XCTAssertEqual(c.retryNote, "Timed out · retrying")
         XCTAssertEqual(said.filter { $0 == "Timed out · retrying" }.count, 2)
         // CoreBluetooth's connect finally answers: the words go with the attempt they described.
+        XCTAssertEqual(c.phase, .reconnecting)
         transport.linkNow()
         XCTAssertNil(c.retryNote)
+        XCTAssertEqual(c.phase, .connecting, "linked, not ready: Connecting")
         XCTAssertEqual(transport.opens, 1)
     }
 
@@ -175,8 +178,9 @@ final class ConnectionFailureWordsTests: XCTestCase {
         let c = connection(.connectFails)
         c.start()
         settle(400)
-        XCTAssertEqual(c.phase, .reconnecting)
+        XCTAssertTrue(ScooterConnection.trying(c.phase), "retrying: \(c.phase)")
         assertShared("Connection failed · retrying (\(ReachTransport.failCode))")
+        XCTAssertGreaterThanOrEqual(transport.opens, 2, "reopened")
     }
 
     func testSilenceSaysSignalLostAndRetries() {

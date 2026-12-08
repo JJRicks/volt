@@ -541,7 +541,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
 
     func transportLinked() {
         guard !userClosed, !isStopped else { return }
-        retryNote = nil
+        endRetryWait()
         linkUp()
     }
 
@@ -1435,8 +1435,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             let next = self.attemptToken
             self.scheduler.after(delay) { [weak self] in
                 guard let self, self.attemptToken == next else { return }
-                // The next attempt after Android's delay: BleController.connect sets its message back to "Connecting…".
-                self.retryNote = nil
+                // The next attempt after Android's delay: BleController.connect is CONNECTING again, "Connecting…".
+                self.endRetryWait()
                 self.beginAttempt()
             }
         }
@@ -1453,6 +1453,13 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         retryNote = TextCatalog.string("ble_drop_retrying", TextCatalog.string("ble_failed_timed_out"))
         // Android's WAITING: not connecting any more, retrying. A link that is up keeps its owner-check phase.
         if phase == .connecting { phase = .reconnecting }
+    }
+
+    /// The wait after a timeout is over (the next attempt, or the pending connect answering): the words go, and a
+    /// connection that has never been ready is Connecting again, as BleController.connect's close(State.CONNECTING).
+    private func endRetryWait() {
+        retryNote = nil
+        if !opened && phase == .reconnecting { phase = .connecting }
     }
 
     /// The open attempt ended without the scooter: told once (a later report for the same attempt isn't another). The
