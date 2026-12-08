@@ -1128,9 +1128,9 @@
          stays on the phone and is carried by the next backup. -->
     <string name="more_scooters_unreadable_confirm_body" volt:screen="My scooters" volt:purpose="dialog" volt:safety="owner-key"
         volt:dnt="Volt">Scooters Volt can read stay in your list. The rest stays on this phone, unchanged, and goes into your next backup.</string>
-    <!-- Refusal while that data hasn't been set aside: a toast in setup (adding a scooter, importing an owner setup), a
-         toast for Forget, and the reason a merge restore stops. Toast width, up to about 300 dp, two or three lines; no
-         shorter rung. "My scooters" is the page's name. -->
+    <!-- Refusal while that data hasn't been set aside: a toast in setup (adding a scooter, importing an owner setup) and
+         a toast for Forget. Toast width, up to about 300 dp, two or three lines; no shorter rung. "My scooters" is the
+         page's name. -->
     <string name="more_scooters_unreadable_first" volt:screen="My scooters" volt:purpose="reason" volt:safety="owner-key"
         volt:dnt="Volt">First set aside the saved scooter data Volt can\'t read, in My scooters.</string>
 </resources>

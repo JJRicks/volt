@@ -176,7 +176,7 @@
     {"namespace":"app_settings","key":"scooter_menu_editing","prefix":false,"type":"boolean","category":null,"reason":"Device, window or boot-session state","perProfile":false,"slot":false,"replaceOnly":false,"reads":[]},
     {"namespace":"app_settings","key":"app_language","prefix":false,"type":"string","category":null,"reason":"Device, window or boot-session state","perProfile":false,"slot":false,"replaceOnly":false,"reads":["\"\""]},
     {"namespace":"app_settings","key":"app_language_migrated","prefix":false,"type":"boolean","category":null,"reason":"Device, window or boot-session state","perProfile":false,"slot":false,"replaceOnly":false,"reads":["false"]},
-    {"namespace":"profiles","key":"items","prefix":false,"type":"string","category":"scooters","reason":null,"perProfile":false,"slot":false,"replaceOnly":false,"reads":["\"\"","\"[]\"","null"]},
+    {"namespace":"profiles","key":"items","prefix":false,"type":"string","category":"scooters","reason":null,"perProfile":false,"slot":false,"replaceOnly":false,"reads":["\"\"","\"[]\""]},
     {"namespace":"profiles","key":"active","prefix":false,"type":"string","category":"scooters","reason":null,"perProfile":false,"slot":false,"replaceOnly":false,"reads":["\"\""]},
     {"namespace":"profiles","key":"legacy_migrated","prefix":false,"type":"boolean","category":"scooters","reason":null,"perProfile":false,"slot":false,"replaceOnly":false,"reads":["false"]},
     {"namespace":"profiles","key":"unreadable","prefix":false,"type":"string","category":"scooters","reason":null,"perProfile":false,"slot":false,"replaceOnly":false,"reads":["\"\""]},

@@ -458,7 +458,7 @@ public final class ScooterProfilesTest {
         Map<String, Map<String, Object>> before = phone.preferences();
         BackupArchive.Prepared prepared = phone.stage(scooters);
         try { BackupArchive.destinations(phone, prepared, Collections.singleton(BackupRegistry.SCOOTERS)); throw new AssertionError("a merge into a held list is refused"); }
-        catch (BackupException refused) { check(String.valueOf(refused.getMessage()).contains("set aside"), "the refusal says to set the data aside first: " + refused.getMessage()); }
+        catch (BackupException refused) { check(String.valueOf(refused.getMessage()).contains("can't be read"), "the refusal says the saved scooters can't be read: " + refused.getMessage()); }
         check(phone.preferences().equals(before), "the refused merge wrote nothing");
         String items = (String) before.get("profiles").get("items");
         String[] result = ScooterProfiles.setAside(items, null);

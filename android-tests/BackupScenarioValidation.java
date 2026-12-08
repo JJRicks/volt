@@ -155,7 +155,7 @@ public final class BackupScenarioValidation extends ValidationInstrumentation {
         if (damaged) {
             require(AppDataBackup.hasData(app), "Malformed live profiles still count as existing data");
             click(backup, "restore-next");
-            await(() -> text(backup, "First set aside the saved scooter data Volt can't read, in My scooters."), "Partial restore should refuse a held destination list (set it aside first)");
+            await(() -> text(backup, "Saved scooters on this phone can't be read."), "Partial restore should refuse malformed destination identities");
             require("[{broken profile JSON".equals(prefs("profiles").getString("items", "")), "Partial refusal changed local profiles");
             runOnMainSync(() -> replace.setChecked(true)); waitForIdleSync();
             click(backup, "restore-next"); await(() -> view(backup, "restore-apply") != null, "Damaged live profiles prevented complete replacement review");

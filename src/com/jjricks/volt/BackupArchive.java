@@ -969,12 +969,12 @@ final class BackupArchive {
         catch (IOException unreadable) { throw new BackupException(M.backupEngineSavedScootersPhoneCantRead(), unreadable); }
     }
     /**
-     * A held list (ScooterProfiles.held) is refused with the set-aside message. Held means the restore rule (model evidence
+     * A held list (ScooterProfiles.held) is refused, with the engine's message as before 2.0.8 (My scooters says how to set it aside). Held means the restore rule (model evidence
      * included) refuses it, so a list that passes here also passes that rule: profiles() reads by it.
      */
     private static void refuseHeld(Map<String, Object> profiles) throws IOException {
         Object items = profiles == null ? null : profiles.get("items");
-        if (items instanceof String && ScooterProfiles.held((String) items)) throw new BackupException(M.moreScootersUnreadableFirst());
+        if (items instanceof String && ScooterProfiles.held((String) items)) throw new BackupException(M.backupEngineSavedScootersPhoneCantRead());
     }
     /**
      * Back up's view of the phone's preferences (design A, A5): while the saved scooters are held, a copy with
