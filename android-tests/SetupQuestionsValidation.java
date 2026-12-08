@@ -182,7 +182,8 @@ public final class SetupQuestionsValidation extends ValidationInstrumentation {
             require("shizuku".equals(onboarding().getString("path", "")), "Shizuku starts chosen");
             require(text(tag("setup_way_webadb"), "Needs a computer and a USB cable") != null
                     && text(tag("setup_way_capture"), "Needs a computer and a USB cable") != null, "The computer routes say what they need");
-            require(shown("Keeping the NAVEE app · just this phone") && "not_sure".equals(onboarding().getString("setup_navee", "")), "Not sure");
+            require(shown("Keeping the NAVEE app · just this phone") && onboarding().getBoolean("tick_navee_not_sure", false)
+                    && !onboarding().getBoolean("tick_navee_keep", false), "Not sure replaces Keep");
         });
         shot("4-ways-phone");
     }
@@ -259,8 +260,9 @@ public final class SetupQuestionsValidation extends ValidationInstrumentation {
             id[0] = p.id;
             require(KEY.equals(p.identity) && p.role == 0 && "account_id".equals(p.keyRoute) && p.mac.isEmpty(), "The NAVEE app's key, route account_id");
             require("made".equals(record("setup-key-offers", p.id)), "The account key is recorded never offered, as a typed key is");
-            require("account".equals(record("setup_way", p.id)) && "not_asked".equals(record("setup_navee", p.id))
-                    && "none".equals(record("setup_shown", p.id)), "The connection report's setup record");
+            require(setupReport(p.id).equals("{recorded=true, way=account, keeps_navee=not_asked, refusal_shown=none}"),
+                    "The connection report's setup record: " + setupReport(p.id));
+            require(setupReport("someone-else").equals("{recorded=false}"), "Another scooter has no setup record");
             require(p.id.equals(onboarding().getString("created_profile_id", "")), "Setup points at the account key");
         });
         noNumberAnywhere();
@@ -268,8 +270,8 @@ public final class SetupQuestionsValidation extends ValidationInstrumentation {
         drive(s -> invoke(s.ble, "ownerRefused", new Class<?>[]{String.class, int.class}, "C0:FF:EE:00:00:0A", 2));
         String refused = "The scooter refused this key, and nothing changed on it. Check the account number and try again.";
         await(() -> shown(refused), "Connect did not show the account refusal");
-        main(() -> require("account_refused".equals(record("setup_shown", id[0])) && "account".equals(record("setup_way", id[0])),
-                "The refusal line was not recorded: " + record("setup_shown", id[0])));
+        main(() -> require(setupReport(id[0]).equals("{recorded=true, way=account, keeps_navee=not_asked, refusal_shown=account_refused}"),
+                "The refusal line was not recorded: " + setupReport(id[0])));
         shot("6-account-refused");
         noNumberAnywhere();
     }
@@ -327,6 +329,15 @@ public final class SetupQuestionsValidation extends ValidationInstrumentation {
             ((ScrollView) v).scrollBy(0, at[1] - top[1] - 8);
         });
         waitForIdleSync();
+    }
+
+    /** OnboardingScreen.setupReport, as the connection report reads it. */
+    private String setupReport(String profileId) {
+        try {
+            Method m = OnboardingScreen.class.getDeclaredMethod("setupReport", Context.class, String.class);
+            m.setAccessible(true);
+            return String.valueOf(m.invoke(null, getTargetContext(), profileId));
+        } catch (Exception e) { throw new IllegalStateException(e); }
     }
 
     /** A setup record from its file in no-backup storage (SetupKeyOffers' format: key, a tab, value). */

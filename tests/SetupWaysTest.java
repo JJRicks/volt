@@ -72,7 +72,7 @@ public final class SetupWaysTest {
         expect(SetupWays.rank(g, "no", "keep", false, false, true),
                 "best [shizuku] other [webadb(NEEDS_COMPUTER_CABLE), capture(NEEDS_COMPUTER_CABLE), new_key(ONLY_WITHOUT_NAVEE), restore, backup, identity, account]");
         // A computer without a cable (or a cable without a computer) is just this phone for these routes.
-        expect(SetupWays.rank(g, "no", "keep", true, false, true), describe(SetupWays.rank(g, "no", "keep", false, false, true))));
+        expect(SetupWays.rank(g, "no", "keep", true, false, true), describe(SetupWays.rank(g, "no", "keep", false, false, true)));
         expect(SetupWays.rank(g, "no", "keep", false, true, true), describe(SetupWays.rank(g, "no", "keep", false, false, true)));
         // Done with the NAVEE app: a new key, with the warning; the copy routes keep the NAVEE app working.
         expect(SetupWays.rank(g, "no", "volt_only", false, false, true),

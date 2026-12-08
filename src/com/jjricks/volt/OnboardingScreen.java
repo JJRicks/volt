@@ -105,13 +105,17 @@ public final class OnboardingScreen implements AppScreen {
      * step's place. New numbers after DONE, so a setup saved by an older Volt resumes where it was.
      */
     static final int KEEP = 11, KIT = 12, WAYS = 13, ACCOUNT = 14;
-    /** The questions' answers, kept with setup's progress (SetupWays' words); the kit ticks are tick rows (KEY_TICK + KIT_*). */
-    private static final String KEY_HAVE = "setup_have", KEY_NAVEE = "setup_navee", KIT_COMPUTER = "kit_computer",
-            KIT_CABLE = "kit_cable", KIT_PHONE = "kit_phone";
+    /**
+     * The questions' answers and the refusal line Connect showed, kept with setup's progress as tick flags (KEY_TICK + one
+     * of these), so backups classify them as setup's own, as every tick is, and finishing setup clears them. One answer
+     * per question is set at a time (answer()).
+     */
+    private static final String KIT_COMPUTER = "kit_computer", KIT_CABLE = "kit_cable", KIT_PHONE = "kit_phone",
+            HAVE_YES = "have_yes", HAVE_NO = "have_no", NAVEE_KEEP = "navee_keep", NAVEE_VOLT_ONLY = "navee_volt_only",
+            NAVEE_NOT_SURE = "navee_not_sure", SHOWN_NEW_KEY = "shown_new_key_refused", SHOWN_ACCOUNT = "shown_account_refused",
+            SHOWN_REJECTED = "shown_owner_rejected";
     /** The account number route (AccountNumber.key): the key the NAVEE app sends, made from its account's number. */
     private static final String ACCOUNT_ROUTE = SetupWays.ACCOUNT;
-    /** The setup record the connection report reads (setupRecord), in no-backup storage like SetupKeyOffers' own file. */
-    static final String SETUP_WAY = "setup_way", SETUP_NAVEE = "setup_navee", SETUP_SHOWN = "setup_shown";
     private static final String CAPTURE = "capture", WEBADB = "webadb", BACKUP = "backup", RESTORE = "restore", TYPED = "identity", SHIZUKU = "shizuku";
     /** Setup's own owner key for a scooter with no owner yet (NewOwnerKey). */
     private static final String NEW_KEY = "new_key";
@@ -328,7 +332,6 @@ public final class OnboardingScreen implements AppScreen {
         // MainActivity keeps the recovery file until this profile/step binding is durable.
         if (!edit.commit()) throw new IllegalStateException("Could not save setup progress");
         applyPendingName();
-        recordSetup(active.id);
         if (moveToImport) go(IMPORT); else refresh();
     }
 
@@ -1019,7 +1022,7 @@ public final class OnboardingScreen implements AppScreen {
         heading(T.onboardingHaveTitle(), false, false);
         paragraph(T.onboardingHaveBody(), false);
         LinearLayout group = answers();
-        String have = prefs.getString(KEY_HAVE, null);
+        String have = have();
         group.addView(answer("setup_have_yes", "lock", T.onboardingHaveYes(), T.onboardingHaveYesDetail(),
                 SetupWays.HAVE_YES.equals(have), () -> answerHave(SetupWays.HAVE_YES)));
         group.addView(answer("setup_have_no", "plus", T.onboardingHaveNo(), T.onboardingHaveNoDetail(),
@@ -1028,7 +1031,7 @@ public final class OnboardingScreen implements AppScreen {
 
     /** An answer changes only the questions and which way starts chosen: never a key, a profile or a record. */
     private void answerHave(String have) {
-        prefs.edit().putString(KEY_HAVE, have).apply();
+        prefs.edit().putBoolean(KEY_TICK + HAVE_YES, SetupWays.HAVE_YES.equals(have)).putBoolean(KEY_TICK + HAVE_NO, SetupWays.HAVE_NO.equals(have)).apply();
         if (SetupWays.asksNavee(have)) go(KEEP); else showWays();
     }
 
@@ -1041,7 +1044,7 @@ public final class OnboardingScreen implements AppScreen {
         heading(T.onboardingNaveeTitle(), false, false);
         paragraph(T.onboardingNaveeBody(), false);
         LinearLayout group = answers();
-        String navee = prefs.getString(KEY_NAVEE, null);
+        String navee = navee();
         group.addView(answer("setup_navee_keep", "screen", T.onboardingNaveeKeep(), T.onboardingNaveeKeepDetail(),
                 SetupWays.NAVEE_KEEP.equals(navee), () -> answerNavee(SetupWays.NAVEE_KEEP)));
         group.addView(answer("setup_navee_volt_only", "plus", T.onboardingNaveeVoltOnly(), T.onboardingNaveeVoltOnlyDetail(),
@@ -1050,8 +1053,10 @@ public final class OnboardingScreen implements AppScreen {
     }
 
     private void answerNavee(String navee) {
-        prefs.edit().putString(KEY_NAVEE, navee).apply();
-        if (SetupWays.asksKit(prefs.getString(KEY_HAVE, null), navee)) go(KIT); else showWays();
+        prefs.edit().putBoolean(KEY_TICK + NAVEE_KEEP, SetupWays.NAVEE_KEEP.equals(navee))
+                .putBoolean(KEY_TICK + NAVEE_VOLT_ONLY, SetupWays.NAVEE_VOLT_ONLY.equals(navee))
+                .putBoolean(KEY_TICK + NAVEE_NOT_SURE, SetupWays.NAVEE_NOT_SURE.equals(navee)).apply();
+        if (SetupWays.asksKit(have(), navee)) go(KIT); else showWays();
     }
 
     /** "What do you have?" A checklist: this phone, always ticked, then a computer with Chrome or Edge and a USB data cable. */
@@ -1070,6 +1075,19 @@ public final class OnboardingScreen implements AppScreen {
         primary(T.onboardingKitShow(), this::showWays).setTag("setup_show_ways");
     }
 
+    /** "Already have a key or a backup?": SetupWays.HAVE_YES, HAVE_NO, or null before an answer. */
+    private String have() {
+        return prefs.getBoolean(KEY_TICK + HAVE_YES, false) ? SetupWays.HAVE_YES : prefs.getBoolean(KEY_TICK + HAVE_NO, false) ? SetupWays.HAVE_NO : null;
+    }
+
+    /** "Keep using the NAVEE app with this scooter?": SetupWays' word, or null before an answer. */
+    private String navee() { return navee(prefs); }
+
+    private static String navee(SharedPreferences p) {
+        return p.getBoolean(KEY_TICK + NAVEE_KEEP, false) ? SetupWays.NAVEE_KEEP : p.getBoolean(KEY_TICK + NAVEE_VOLT_ONLY, false)
+                ? SetupWays.NAVEE_VOLT_ONLY : p.getBoolean(KEY_TICK + NAVEE_NOT_SURE, false) ? SetupWays.NAVEE_NOT_SURE : null;
+    }
+
     /** To the ways page with the best way for these answers chosen. Coming back to it (Back) keeps the way the rider picked. */
     private void showWays() {
         prefs.edit().putString(KEY_PATH, ranking().first()).apply();
@@ -1078,13 +1096,13 @@ public final class OnboardingScreen implements AppScreen {
 
     /** The ways for the answers given so far (SetupWays). Android has one build, the GitHub one. */
     private SetupWays.Ranking ranking() {
-        return SetupWays.rank(SetupWays.Build.GITHUB, prefs.getString(KEY_HAVE, null), prefs.getString(KEY_NAVEE, null),
+        return SetupWays.rank(SetupWays.Build.GITHUB, have(), navee(),
                 prefs.getBoolean(KEY_TICK + KIT_COMPUTER, false), prefs.getBoolean(KEY_TICK + KIT_CABLE, false), Build.VERSION.SDK_INT >= 30);
     }
 
     /** Back from the ways page: the last question this rider was asked. */
     private int waysBack() {
-        String have = prefs.getString(KEY_HAVE, null), navee = prefs.getString(KEY_NAVEE, null);
+        String have = have(), navee = navee();
         if (!SetupWays.asksNavee(have)) return PATH;
         return SetupWays.asksKit(have, navee) ? KIT : KEEP;
     }
@@ -1126,7 +1144,7 @@ public final class OnboardingScreen implements AppScreen {
 
     /** The answers in one line above the ways (null before any answer): which of today's words fits them. */
     private String waysSummary() {
-        String have = prefs.getString(KEY_HAVE, null), navee = prefs.getString(KEY_NAVEE, null);
+        String have = have(), navee = navee();
         if (have == null) return null;
         if (!SetupWays.asksNavee(have)) return T.onboardingWaysSummaryKey();
         if (SetupWays.NAVEE_VOLT_ONLY.equals(navee)) return T.onboardingWaysSummaryVoltOnly();
@@ -1271,7 +1289,7 @@ public final class OnboardingScreen implements AppScreen {
         String[] labels = {T.onboardingStepYourKey(), T.onboardingStepNaveeApp(), T.onboardingStepWhatYouHave(),
                 T.onboardingStepYourWay(), T.onboardingStepNearby(), T.onboardingStepConnectScooter()};
         int current = step == PATH ? 1 : step == KEEP ? 2 : step == KIT ? 3 : 4;
-        String have = prefs.getString(KEY_HAVE, null), navee = prefs.getString(KEY_NAVEE, null);
+        String have = have(), navee = navee();
         for (int n = 1; n <= labels.length; n++) {
             // The questions this rider skips show a dash, as the computer steps do on the other routes.
             boolean applies = (n != 2 || SetupWays.asksNavee(have)) && (n != 3 || SetupWays.asksKit(have, navee));
@@ -1416,7 +1434,7 @@ public final class OnboardingScreen implements AppScreen {
     /** The refusal line last recorded (its profile and word), so a refresh that shows the same line writes nothing. */
     private String refusalRecordedFor, refusalRecorded;
 
-    /** Connect showed a refusal: which line (SetupWays.SHOWN_*) goes into this profile's setup record. */
+    /** Connect showed a refusal: which line (SetupWays.SHOWN_*) the connection report names, for setup's current profile. */
     private void refusalShown(ScooterService service, String problem) {
         if (service == null || problem == null || !problem.startsWith(BleController.OWNER_REJECTED)) return;
         ScooterProfiles.Profile active = service.profiles.active();
@@ -1425,44 +1443,30 @@ public final class OnboardingScreen implements AppScreen {
                 : refusedSetupKey(service, ACCOUNT_ROUTE) ? SetupWays.SHOWN_ACCOUNT_REFUSED : SetupWays.SHOWN_OWNER_REJECTED;
         if (active.id.equals(refusalRecordedFor) && word.equals(refusalRecorded)) return;
         refusalRecordedFor = active.id; refusalRecorded = word;
-        recordSetup(active.id, word);
+        prefs.edit().putBoolean(KEY_TICK + SHOWN_NEW_KEY, SetupWays.SHOWN_NEW_KEY_REFUSED.equals(word))
+                .putBoolean(KEY_TICK + SHOWN_ACCOUNT, SetupWays.SHOWN_ACCOUNT_REFUSED.equals(word))
+                .putBoolean(KEY_TICK + SHOWN_REJECTED, SetupWays.SHOWN_OWNER_REJECTED.equals(word)).apply();
     }
-
-    private void recordSetup(String profileId) { recordSetup(profileId, null); }
 
     /**
-     * This profile's setup record for the connection report: the route setup was on, the rider's "keep using the NAVEE
-     * app" answer, and the refusal line Connect last showed ({@code shown}, or the one already recorded). Fixed words only
-     * (SetupWays' allow-lists), never the key or the account number, each in its own file in no-backup storage, as
-     * SetupKeyOffers' own file. A failed write changes nothing else.
+     * How setup is setting up this profile, for the connection report (approved Dec 7): the way setup is on, the rider's
+     * "keep using the NAVEE app" answer, and the refusal line Connect last showed (SetupWays.report: fixed words only,
+     * never the key or the account number). Only while setup is under way and this is its scooter ("recorded" false
+     * otherwise): a scooter that never connected is the one the report is offered for, and finishing setup needs a
+     * connection. Read-only.
      */
-    private void recordSetup(String profileId, String shown) {
-        if (profileId == null || profileId.isEmpty()) return;
-        try {
-            Context c = host.activity();
-            String key = NewOwnerKey.key(profileId);
-            NewOwnerKey.Records shownRecords = setupRecords(c, SETUP_SHOWN);
-            String keepShown = SetupWays.shown(shown != null ? shown : shownRecords.get(key));
-            setupRecords(c, SETUP_WAY).write(key, SetupWays.way(path()));
-            setupRecords(c, SETUP_NAVEE).write(key, SetupWays.keepsNavee(prefs.getString(KEY_HAVE, null), prefs.getString(KEY_NAVEE, null)));
-            shownRecords.write(key, keepShown);
-        } catch (RuntimeException ignored) { }
-    }
-
-    private static NewOwnerKey.Records setupRecords(Context context, String file) {
-        return SetupKeyOffers.records(new File(context.getNoBackupFilesDir(), file));
-    }
-
-    /** A profile's setup record for the connection report (SetupWays.report); "recorded" false when setup saved none for it. */
     static java.util.Map<String, Object> setupReport(Context context, String profileId) {
-        String way = null, navee = null, shown = null;
-        if (profileId != null && !profileId.isEmpty()) try {
-            String key = NewOwnerKey.key(profileId);
-            way = setupRecords(context, SETUP_WAY).get(key);
-            navee = setupRecords(context, SETUP_NAVEE).get(key);
-            shown = setupRecords(context, SETUP_SHOWN).get(key);
-        } catch (RuntimeException unreadable) { way = null; }
-        return SetupWays.report(way, navee, shown);
+        SharedPreferences p;
+        try { p = prefs(context); } catch (RuntimeException unreadable) { return SetupWays.report(null, null, null); }
+        String current = p.getString(KEY_PROFILE, "");
+        if (profileId == null || profileId.isEmpty() || p.getBoolean(KEY_DONE, false)
+                || !(profileId.equals(current) || profileId.equals(p.getString(KEY_CREATED, "")))) return SetupWays.report(null, null, null);
+        boolean hasKey = p.getBoolean(KEY_TICK + HAVE_YES, false);
+        String shown = p.getBoolean(KEY_TICK + SHOWN_NEW_KEY, false) ? SetupWays.SHOWN_NEW_KEY_REFUSED
+                : p.getBoolean(KEY_TICK + SHOWN_ACCOUNT, false) ? SetupWays.SHOWN_ACCOUNT_REFUSED
+                : p.getBoolean(KEY_TICK + SHOWN_REJECTED, false) ? SetupWays.SHOWN_OWNER_REJECTED : SetupWays.SHOWN_NONE;
+        return SetupWays.report(SetupWays.way(p.getString(KEY_PATH, null)),
+                SetupWays.keepsNavee(hasKey ? SetupWays.HAVE_YES : SetupWays.HAVE_NO, navee(p)), shown);
     }
 
     private void prepare() {
@@ -1853,7 +1857,6 @@ public final class OnboardingScreen implements AppScreen {
                 if (earlier != null && mayRemoveCreated(earlier)) store.remove(earlier.id);
             }
             prefs.edit().putString(KEY_PROFILE, profile.id).putString(KEY_CREATED, profile.id).apply();
-            recordSetup(profile.id);
             scooterSwitched();
         } catch (IllegalArgumentException invalid) { host.toast(String.valueOf(SetupException.shown(invalid))); return; }
         identityField.setText("");
@@ -2001,7 +2004,6 @@ public final class OnboardingScreen implements AppScreen {
             // A profile this flow made from a typed key goes, as saveIdentity replaces it, unless a scooter accepted it;
             // never an owner's own, and never the made key itself (a typed key saved after a made key was kept leaves both).
             if (earlier != null && !earlier.id.equals(profile.id) && mayRemoveCreated(earlier)) store.remove(earlier.id);
-            recordSetup(profile.id);
             scooterSwitched();
         } catch (IllegalArgumentException invalid) { host.toast(String.valueOf(SetupException.shown(invalid))); return; }
         hideKeyboard();
