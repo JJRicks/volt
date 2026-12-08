@@ -118,6 +118,13 @@ public final class RideStore {
          * the iPhone): trendWithTemperatures() replays such a ride on a worker (missingTemperature).
          */
         public final Double temperatureC;
+        /**
+         * The live readings (LIVE_* bits) missing on points a preview thinned away just before this one (#969 round 3):
+         * the live line breaks here as it would have there (RideChartData.live; keepThinned). In memory only: the saved
+         * index keeps none, and a point that kept every one is 0.
+         */
+        final int thinnedMissing;
+        static final int LIVE_VOLTAGE = 1, LIVE_POWER = 2, LIVE_SPEED = 4, LIVE_BATTERY = 8;
         private Point(long wallMs, long monotonicMs, long elapsedMs, int segment, Double voltageV, Double powerW,
                 Double speedKmh, Double batteryPercent, Double odometerKm, Double chargingState, long speedCoverageMs) {
             this(wallMs, monotonicMs, elapsedMs, segment, voltageV, powerW, speedKmh, batteryPercent, odometerKm, chargingState,
@@ -126,10 +133,34 @@ public final class RideStore {
         private Point(long wallMs, long monotonicMs, long elapsedMs, int segment, Double voltageV, Double powerW,
                 Double speedKmh, Double batteryPercent, Double odometerKm, Double chargingState, long speedCoverageMs,
                 Double temperatureC) {
+            this(wallMs, monotonicMs, elapsedMs, segment, voltageV, powerW, speedKmh, batteryPercent, odometerKm, chargingState,
+                    speedCoverageMs, temperatureC, 0);
+        }
+        private Point(long wallMs, long monotonicMs, long elapsedMs, int segment, Double voltageV, Double powerW,
+                Double speedKmh, Double batteryPercent, Double odometerKm, Double chargingState, long speedCoverageMs,
+                Double temperatureC, int thinnedMissing) {
             this.wallMs = wallMs; this.monotonicMs = monotonicMs; this.elapsedMs = elapsedMs; this.segment = segment;
             this.voltageV = voltageV; this.powerW = powerW; this.speedKmh = speedKmh;
             this.batteryPercent = batteryPercent; this.odometerKm = odometerKm; this.chargingState = chargingState;
-            this.speedCoverageMs = speedCoverageMs; this.temperatureC = temperatureC;
+            this.speedCoverageMs = speedCoverageMs; this.temperatureC = temperatureC; this.thinnedMissing = thinnedMissing;
+        }
+        /** The LIVE_* bit of a live chart key (RideChartData.live's: power for anything else). */
+        static int liveBit(String key) {
+            return "voltage_v".equals(key) ? LIVE_VOLTAGE : "speed_kmh".equals(key) ? LIVE_SPEED
+                    : "battery_percent".equals(key) ? LIVE_BATTERY : LIVE_POWER;
+        }
+        /** True when a point thinned away just before this one was missing key's live reading. */
+        boolean missedBefore(String key) { return (thinnedMissing & liveBit(key)) != 0; }
+        /** The live readings this point misses (null or not finite), with those its thinned-away neighbours missed. */
+        int missingLive() {
+            return thinnedMissing | (absent(voltageV) ? LIVE_VOLTAGE : 0) | (absent(powerW) ? LIVE_POWER : 0)
+                    | (absent(speedKmh) ? LIVE_SPEED : 0) | (absent(batteryPercent) ? LIVE_BATTERY : 0);
+        }
+        private static boolean absent(Double value) { return value == null || !Double.isFinite(value); }
+        /** This point, also missing missing's readings before it, with temperature as its battery temperature. */
+        Point thinned(int missing, Double temperature) {
+            return new Point(wallMs, monotonicMs, elapsedMs, segment, voltageV, powerW, speedKmh, batteryPercent, odometerKm,
+                    chargingState, speedCoverageMs, temperature, thinnedMissing | missing);
         }
         public Map<String, Object> fields() {
             LinkedHashMap<String, Object> result = new LinkedHashMap<String, Object>();
@@ -1196,15 +1227,42 @@ public final class RideStore {
     private static List<Point> trendPoints(Accumulator a, int maxPoints) {
         if (a == null || maxPoints <= 0) return Collections.emptyList();
         List<Point> source = new ArrayList<Point>(a.points);
+        // The latest sample, when the stride skipped it, takes what the samples skipped before it held.
         if (a.lastPoint != null && (source.isEmpty() || source.get(source.size() - 1) != a.lastPoint))
-            source.add(a.lastPoint);
+            source.add(keepThinned(source, source.size() - 1, a.lastPoint, a.thinnedMissing, a.thinnedWarm));
         ArrayList<Point> result = new ArrayList<Point>();
         int count = Math.min(Math.min(maxPoints, MAX_TREND_POINTS), source.size());
-        for (int i = 0; i < count; i++) {
+        for (int i = 0, taken = -1; i < count; i++) {
             int index = count <= 1 ? source.size() - 1 : (int) ((long) i * (source.size() - 1) / (count - 1));
-            result.add(source.get(index));
+            int missing = 0; Point warm = null;
+            for (int skipped = taken + 1; skipped < index; skipped++) {
+                Point dropped = source.get(skipped);
+                missing |= dropped.missingLive(); if (dropped.temperatureC != null) warm = dropped;
+            }
+            result.add(keepThinned(result, result.size() - 1, source.get(index), missing, warm));
+            taken = index;
         }
         return Collections.unmodifiableList(result);
+    }
+    /**
+     * What a preview keeps of the points it thins away (#969 round 3): next, the kept point after them, takes their
+     * missing live readings (Point.thinnedMissing), so the live line still breaks there, and, with no battery temperature
+     * of its own, the latest one among them (warm) from its own recorded stretch, so a ride with only a few temperatures
+     * keeps them. A temperature from before a recorded gap goes to the kept point before them instead (kept's previous
+     * index, -1 for none), if that one has none. The reading then shows at that kept point's time, at most a stride from
+     * its own. Returns next as kept.
+     */
+    private static Point keepThinned(List<Point> kept, int previous, Point next, int missing, Point warm) {
+        Double temperature = next.temperatureC;
+        if (warm != null) {
+            if (warm.segment == next.segment) { if (temperature == null) temperature = warm.temperatureC; }
+            else if (previous >= 0) {
+                Point before = kept.get(previous);
+                if (before.temperatureC == null && before.segment == warm.segment) kept.set(previous, before.thinned(0, warm.temperatureC));
+            }
+        }
+        missing &= ~next.missingLive();
+        return missing == 0 && temperature == next.temperatureC ? next : next.thinned(missing, temperature);
     }
 
     private static final class Accumulator {
@@ -1252,6 +1310,8 @@ public final class RideStore {
         double heldDrawWh, heldRegeneratedWh;
         boolean previousSignUnknown;
         Point lastPoint;
+        /** What the samples the stride skipped since the last kept point held (keepThinned): missing live readings, the latest temperature. */
+        int thinnedMissing; Point thinnedWarm;
         double throughputWh, drawWh, regeneratedWh, speedDistance, movingDistance;
         double movingThroughputWh, stationaryThroughputWh, unknownMotionThroughputWh;
         final ArrayList<Point> points = new ArrayList<Point>();
@@ -1426,10 +1486,19 @@ public final class RideStore {
             if (keepAllPoints) points.add(point);
             else if ((samples - 1) % pointStride == 0) {
                 if (points.size() >= MAX_TREND_POINTS) {
-                    for (int i = points.size() - 2; i > 0; i -= 2) points.remove(i);
+                    // Halving: each dropped point's missing readings and temperature go to the kept ones beside it.
+                    for (int i = points.size() - 2; i > 0; i -= 2) {
+                        Point dropped = points.remove(i);
+                        points.set(i, keepThinned(points, i - 1, points.get(i), dropped.missingLive(), dropped.temperatureC != null ? dropped : null));
+                    }
                     pointStride *= 2;
                 }
+                lastPoint = point = keepThinned(points, points.size() - 1, point, thinnedMissing, thinnedWarm);
+                thinnedMissing = 0; thinnedWarm = null;
                 points.add(point);
+            } else {
+                thinnedMissing |= point.missingLive();
+                if (point.temperatureC != null) thinnedWarm = point;
             }
         }
     }

@@ -169,6 +169,8 @@ public final class RidesScreen implements AppScreen {
     private AlertDialog comparisonDialog; private ScrollView comparisonScroller;
     /** The order the details page and the comparison last opened in (windowOrder): the later one is in front (round 2). */
     private int windowOrder, detailsOrder, comparisonOrder;
+    /** The Ride readings panels on screen now: a page opening over them or closing again rechecks their temperature reads. */
+    private final Set<ChartPanel> attachedCharts = new LinkedHashSet<ChartPanel>();
     /** A kept place still arriving: its ride's details or pane are built, its map or expanded chart not yet (restorePlace). */
     private KeptPlace.RidePlace arriving;
     /** True while a kept place opens its windows again: they are simply there, without their entrance motion. */
@@ -1112,9 +1114,9 @@ public final class RidesScreen implements AppScreen {
             holder[0] = dialog; show(dialog, PAGE, () -> {
                 if (detailsDialog == dialog) { detailsRide = null; detailsDialog = null; detailsScroller = null; detailsClosed = null; }
                 if (arriving != null && id.equals(arriving.ride)) arriving = null;
-                warningsCovered();
+                chartsCovered(); warningsCovered();
             });
-            warningsCovered();
+            chartsCovered(); warningsCovered();
             if (arriving != null && id.equals(arriving.ride)) arrived(scroller, body);
         } catch (IOException e) { host.toast(T.ridesToastRecordingUnreadable()); }
     }
@@ -1326,6 +1328,8 @@ public final class RidesScreen implements AppScreen {
         frame.setFocusable(true);
         return frame;
     }
+    /** A page opened or closed: each Ride readings panel it covers or uncovers cancels or restarts its temperature read. */
+    private void chartsCovered() { for (ChartPanel panel : new ArrayList<ChartPanel>(attachedCharts)) panel.loadTemperatures(); }
     /**
      * True when view sits under a page opened after the window holding it (#969 round 3): the comparison or a ride's
      * details over the wide panes, or over an earlier details page. A panel's own expanded chart isn't one.
@@ -1358,8 +1362,9 @@ public final class RidesScreen implements AppScreen {
          * The Battery temperature line's points when measured came from the saved index, which keeps no temperatures:
          * read on chartLoader (RideStore.trendWithTemperatures, which may replay the journal), never on the UI thread;
          * null until they arrive, and the line is added then. Read only while the rider has the line chosen and the panel
-         * is on screen (RideChartData.replayTemperatures); temperatureLoad is that read, cancelled (and cleared, so a
-         * later choice or a reopened panel reads again) when the panel leaves the screen or the line is unchosen, and
+         * is on screen (RideChartData.replayTemperatures: attached, shown, its window visible and no page over it, as the
+         * comparison over a wide pane; #969 round 3); temperatureLoad is that read, cancelled (and cleared, so a
+         * later choice or an uncovered panel reads again) when the panel leaves the screen or the line is unchosen, and
          * temperatureGeneration drops a cancelled read's late result (#969 round 2, F03).
          */
         List<RideStore.Point> temperaturePoints; java.util.concurrent.Future<?> temperatureLoad; int temperatureGeneration;
@@ -1450,8 +1455,10 @@ public final class RidesScreen implements AppScreen {
          * temperatures come off the UI thread; a read that fails leaves the line at "no data" for this panel.
          */
         void loadTemperatures() {
+            if (chosen == null) return; // still being built
+            boolean onScreen = isAttachedToWindow() && isShown() && getWindowVisibility() == VISIBLE && !coveredByPage(this);
             boolean wanted = !closed && measured != null && ride != null && RideChartData.replayTemperatures(chosen.contains(RideChartData.TEMPERATURE_KEY),
-                    full, isAttachedToWindow(), RideChartData.anyTemperature(measured), ride.maximumTemperatureC);
+                    full, onScreen, RideChartData.anyTemperature(measured), ride.maximumTemperatureC);
             if (!wanted) { cancelTemperatures(); return; }
             if (temperatureLoad != null || temperaturePoints != null) return;
             final RideStore store = service.rides; final int generation = ++temperatureGeneration;
@@ -1486,9 +1493,11 @@ public final class RidesScreen implements AppScreen {
                 CheckBox toggle = new CheckBox(host.activity()); toggle.setButtonDrawable(null); toggle.setMinHeight(ui.dp(48));
                 // Energy / distance exists only above walking pace; the chip says where, and the chart hatches the rest.
                 String limit = "wh_per_distance".equals(series.key) ? (miles() ? T.ridesChartChipFromMph() : T.ridesChartChipFromKmh()) : "";
-                toggle.setText((series.index % 3 == 0 ? MARK_SOLID : series.index % 3 == 1 ? MARK_DASH : MARK_DOT) + series.notedLabel() + limit + (series.available() ? "" : T.ridesChartChipNoData()));
+                // A ride that recorded temperatures not read yet offers Battery temperature with data: choosing it reads them.
+                boolean offered = RideChartData.offersData(series, ride == null ? null : ride.maximumTemperatureC, temperaturePoints != null);
+                toggle.setText((series.index % 3 == 0 ? MARK_SOLID : series.index % 3 == 1 ? MARK_DASH : MARK_DOT) + series.notedLabel() + limit + (offered ? "" : T.ridesChartChipNoData()));
                 toggle.setTextSize(12 * ui.textScale); toggle.setTypeface(ui.semibold()); toggle.setPadding(ui.dp(10), ui.dp(8), ui.dp(10), ui.dp(8));
-                toggle.setChecked(chosen.contains(series.key)); toggle.setContentDescription(WH_PER_DISTANCE.equals(series.key) ? (miles() ? (series.available() ? T.ridesChartSeriesOnlyAtMph(series.displayLabel()) : T.ridesChartSeriesOnlyAtMphNoSamples(series.displayLabel())) : (series.available() ? T.ridesChartSeriesOnlyAtKmh(series.displayLabel()) : T.ridesChartSeriesOnlyAtKmhNoSamples(series.displayLabel()))) : (series.available() ? T.ridesChartSeries(series.notedLabel()) : T.ridesChartSeriesNoSamples(series.displayLabel())));
+                toggle.setChecked(chosen.contains(series.key)); toggle.setContentDescription(WH_PER_DISTANCE.equals(series.key) ? (miles() ? (offered ? T.ridesChartSeriesOnlyAtMph(series.displayLabel()) : T.ridesChartSeriesOnlyAtMphNoSamples(series.displayLabel())) : (offered ? T.ridesChartSeriesOnlyAtKmh(series.displayLabel()) : T.ridesChartSeriesOnlyAtKmhNoSamples(series.displayLabel()))) : (offered ? T.ridesChartSeries(series.notedLabel()) : T.ridesChartSeriesNoSamples(series.displayLabel())));
                 Runnable style = () -> { toggle.setTextColor(toggle.isChecked() ? ui.text : ui.muted); toggle.setBackground(ui.shape(toggle.isChecked() ? Ui.withAlpha(series.color, 50) : ui.raised, 12, toggle.isChecked() ? series.color : ui.outline)); };
                 style.run(); toggle.setOnCheckedChangeListener((button, checked) -> {
                     if (checked) chosen.add(series.key); else chosen.remove(series.key);
@@ -1607,11 +1616,15 @@ public final class RidesScreen implements AppScreen {
             loadGeneration++; if (fullLoad != null) { fullLoad.cancel(true); fullLoad = null; }
             if (fullLoadRetry != null) { phoneRefreshers.remove(fullLoadRetry); fullLoadRetry = null; }
         }
-        @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); loadTemperatures(); }
+        @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); attachedCharts.add(this); loadTemperatures(); }
         @Override protected void onDetachedFromWindow() {
             // The temperature read is cancelled last: closing the dialog may refresh this panel, which would start one.
+            attachedCharts.remove(this);
             cancelFullLoad(); if (expandedDialog != null) expandedDialog.dismiss(); cancelTemperatures(); super.onDetachedFromWindow();
         }
+        /** Hidden (the app in the background, or a parent gone) cancels the temperature read; shown again restarts it. */
+        @Override protected void onWindowVisibilityChanged(int visibility) { super.onWindowVisibilityChanged(visibility); loadTemperatures(); }
+        @Override protected void onVisibilityChanged(View changed, int visibility) { super.onVisibilityChanged(changed, visibility); loadTemperatures(); }
     }
     /** Energy, quality, sensor history, notes, exports and Delete: shared by the details page and the wide detail pane. */
     private void detailSections(LinearLayout body, String id, RideStore.Summary s, List<RideStore.Point> measured, Runnable afterDelete) {
@@ -2435,8 +2448,8 @@ public final class RidesScreen implements AppScreen {
             });
             AlertDialog comparison = new AlertDialog.Builder(host.activity()).setCustomTitle(titleView(T.ridesCompareSheetRides(), T.ridesCompareSheetTitle())).setView(scroller).setPositiveButton(T.commonDone(), null).create();
             comparisonDialog = comparison; comparisonScroller = scroller; comparisonOrder = ++windowOrder;
-            show(comparison, PAGE, () -> { if (comparisonDialog == comparison) comparisonDialog = null; warningsCovered(); });
-            warningsCovered();
+            show(comparison, PAGE, () -> { if (comparisonDialog == comparison) comparisonDialog = null; chartsCovered(); warningsCovered(); });
+            chartsCovered(); warningsCovered();
         } catch (IOException e) { host.toast(T.ridesToastCompareFailed()); }
     }
     /** A ride's name: the owner's, or the default name (also Hub search's ride results). */
