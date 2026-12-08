@@ -728,7 +728,8 @@ public final class GpsAccuracyValidation extends ValidationInstrumentation {
         List<RideChartData.Series> data = data();
         // After the readings; the distance line (2.0.5) may follow it.
         require(data.size() > GPS_LINE && data.get(GPS_LINE).key.equals(GpsAccuracy.KEY) && data.get(GPS_LINE).index == GpsAccuracy.CHART_INDEX, "the line is not right after the readings: " + keys(data));
-        for (int i = GPS_LINE + 1; i < data.size(); i++) require(data.get(i).key.equals(RideChartData.DISTANCE_KEY), "an unknown line after GPS accuracy: " + keys(data));
+        // Then Battery temperature (2.0.8) and distance.
+        for (int i = GPS_LINE + 1; i < data.size(); i++) require(data.get(i).key.equals(RideChartData.TEMPERATURE_KEY) || data.get(i).key.equals(RideChartData.DISTANCE_KEY), "an unknown line after GPS accuracy: " + keys(data));
         require(!RideChartData.defaults().contains("gps_accuracy"), "the line is on by default");
         CheckBox chip = toggle(GPS_LINE);
         AtomicReference<Boolean> checked = new AtomicReference<>();

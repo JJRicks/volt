@@ -12,6 +12,7 @@ public final class RideChartDataTest {
         signedRideIsNotInferred();
         noRegenAcrossARecordedGap();
         distanceLine();
+        temperatureReplayDecision();
         near(50, RideChartData.energyPerDistance(1000d, 20d, false), "W divided by km/h yields Wh/km");
         near(80.4672, RideChartData.energyPerDistance(1000d, 20d, true), "Imperial conversion preserves energy");
         near(-10, RideChartData.energyPerDistance(-200d, 20d, false), "Battery input keeps negative sign");
@@ -204,6 +205,35 @@ public final class RideChartDataTest {
         return phones.load(id);
     }
     /** The distance line (owner, Nov 23 2026): the scooter's odometer, else the phone's GPS distance, never both. */
+    /**
+     * #969 round 2, F03: a panel replays a journal for Battery temperature only when the rider chose the line, on the
+     * inline panel while it is on screen, for a ride that recorded temperatures whose preview has none. Every other cell
+     * of the grid is no (and a panel that stops wanting it cancels its read).
+     */
+    private static void temperatureReplayDecision() throws Exception {
+        check(RideChartData.replayTemperatures(true, false, true, false, 31d), "chosen, inline, on screen, index preview without temperatures: replay");
+        check(!RideChartData.replayTemperatures(false, false, true, false, 31d), "not chosen (the default): no replay, the F03 case");
+        check(!RideChartData.replayTemperatures(true, true, true, false, 31d), "the expanded panel never replays: its full load reads the journal");
+        check(!RideChartData.replayTemperatures(true, false, false, false, 31d), "off screen (built but not attached, or closed): no replay");
+        check(!RideChartData.replayTemperatures(true, false, true, true, 31d), "a preview that already has temperatures (reopened, from memory): no replay");
+        check(!RideChartData.replayTemperatures(true, false, true, false, null), "a ride that recorded none: no replay");
+        int wanted = 0;
+        for (int bits = 0; bits < 32; bits++)
+            if (RideChartData.replayTemperatures((bits & 1) != 0, (bits & 2) != 0, (bits & 4) != 0, (bits & 8) != 0, (bits & 16) != 0 ? 31d : null)) wanted++;
+        check(wanted == 1, "exactly one of the 32 cells replays: " + wanted);
+        check(!RideChartData.anyTemperature(null) && !RideChartData.anyTemperature(Collections.<RideStore.Point>emptyList()), "no points, no temperatures");
+        File dir = Files.createTempDirectory("ride-chart-temperature").toFile(); RideStore store = new RideStore(dir);
+        String cold = store.start("fixture", "Cold", 5000000, 1000), warm;
+        for (int i = 0; i < 3; i++) { long mono = 1000 + i * 1000; Map<String,RideStore.Sample> row = new HashMap<>();
+            row.put("speed_kmh", new RideStore.Sample(20d, mono)); store.sample(5000000 + i * 1000, mono, row); }
+        store.stop(5003000, 4000);
+        warm = store.start("fixture", "Warm", 6000000, 1000);
+        for (int i = 0; i < 3; i++) { long mono = 1000 + i * 1000; Map<String,RideStore.Sample> row = new HashMap<>();
+            row.put("speed_kmh", new RideStore.Sample(20d, mono)); if (i == 1) row.put("temperature_c", new RideStore.Sample(24d, mono)); store.sample(6000000 + i * 1000, mono, row); }
+        store.stop(6003000, 4000);
+        check(!RideChartData.anyTemperature(store.trend(cold, 600)), "a ride without temperature readings has none");
+        check(RideChartData.anyTemperature(store.trend(warm, 600)), "one reading among the points is enough");
+    }
     private static void distanceLine() throws Exception {
         File dir = Files.createTempDirectory("ride-chart-distance").toFile(); RideStore store = new RideStore(dir);
         PhoneRideStore phones = new PhoneRideStore(Files.createTempDirectory("ride-chart-distance-phone").toFile());
