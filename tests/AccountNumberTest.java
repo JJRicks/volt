@@ -1,0 +1,162 @@
+package com.jjricks.volt;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.*;
+
+/**
+ * My scooters' NAVEE account number (AccountNumber): the number a key from the NAVEE app carries, none for a made key or
+ * a key no account sent, the iPhone's number-to-key rule run backwards, and the number kept out of every text form and
+ * every log, report and diagnostics path. Synthetic keys and numbers only. Run from the repository root.
+ */
+public final class AccountNumberTest {
+    private static int checks;
+
+    public static void main(String[] args) throws Exception {
+        derivation();
+        notAccountKeys();
+        roundTrip();
+        madeKeys();
+        otherRoutes();
+        hiddenInText();
+        noLogging();
+        System.out.println("AccountNumber tests passed: " + checks + " assertions");
+    }
+
+    /** Keys starting 88: the other ten hex digits read as decimal, any case. */
+    private static void derivation() {
+        require(digits("88003B9ACA00").equals("1000000000"), "the brief's example: 88003B9ACA00 is 1000000000");
+        require(digits("88003b9aca00").equals("1000000000"), "lower-case hex reads the same");
+        require(digits("880000BC614E").equals("12345678"), "docs/iphone-account-number.md's example, backwards");
+        require(digits("880000000001").equals("1"), "the smallest account number");
+        require(digits("880005E30A78").equals("98765432"), "an ordinary 8-digit number");
+        require(digits("88E8D4A50FFF").equals("999999999999"), "the largest number shown: 12 digits");
+    }
+
+    /** No number: not twelve hex digits, a top byte other than 88, 88 and zeros, or 13 digits and more. */
+    private static void notAccountKeys() {
+        for (String key : new String[]{null, "", "88", "8800000000", "88003B9ACA0", "88003B9ACA000", "88003B9ACA0G", "88:00:3B:9A:CA:00",
+                " 88003B9ACA00", "88003B9ACA00 ", "+88003B9ACA0", "880000000000", "88E8D4A51000", "88FFFFFFFFFF",
+                "000000000000", "003B9ACA0000", "873B9ACA0000", "893B9ACA0000", "FF003B9ACA00", "08003B9ACA00", "800000000001"})
+            require(AccountNumber.of(key) == null, "no account number for " + key);
+        // The floor is the iPhone's (ios AccountNumberKey.naveeIDFloor): every 13-digit number is the NAVEE ID, not an account's.
+        require(AccountNumber.NAVEE_ID_FLOOR == 1_000_000_000_000L, "the 13-digit floor");
+    }
+
+    /**
+     * Every number shown, made into a key the way the NAVEE app does (and the iPhone's account number route), gives back
+     * the same key; and every number from 1 to 10^12 - 1 shows from its key.
+     */
+    private static void roundTrip() {
+        Random random = new Random(20261208L);
+        long[] edges = {1, 2, 255, 256, 65535, 12345678, 99999999, 100000000, 4294967295L, 4294967296L, 999999999999L};
+        for (long n : edges) require(digits(naveeKey(n)).equals(Long.toString(n)), "number to key and back: " + n);
+        for (int i = 0; i < 20000; i++) {
+            long n = 1 + Math.floorMod(random.nextLong(), AccountNumber.NAVEE_ID_FLOOR - 1);
+            require(digits(naveeKey(n)).equals(Long.toString(n)), "number to key and back: " + n);
+            String key = String.format(Locale.ROOT, "88%010X", random.nextLong() & 0xFF_FFFF_FFFFL);
+            AccountNumber.Shown shown = AccountNumber.of(key);
+            if (shown != null) require(naveeKey(Long.parseLong(shown.digits())).equals(key), "key to number and back: " + key);
+            else { long v = Long.parseLong(key.substring(2), 16); require(v == 0 || v >= AccountNumber.NAVEE_ID_FLOOR, "only zero and 13 digits hide: " + key); }
+        }
+    }
+
+    /** A key Volt made never shows a number, by its route word or by its record alone (2.0.0 to 2.0.2 saved no route). */
+    private static void madeKeys() {
+        Random random = new Random(42);
+        String[] records = {NewOwnerKey.MADE, NewOwnerKey.OFFERED, "C0:FF:EE:12:34:56"};
+        for (int i = 0; i < 500; i++) {
+            String key = NewOwnerKey.generate(random);
+            require(AccountNumber.of(key, KeyRoute.MADE, null) == null, "a made key (route word) has no account number");
+            for (String record : records) {
+                require(AccountNumber.of(key, "", record) == null, "a made key (record only) has no account number: " + record);
+                require(AccountNumber.of(key, KeyRoute.MADE, record) == null, "a made key (both) has no account number");
+                // A route word another route set never hides a made key's record (KeyRoute.reported: the record wins).
+                require(AccountNumber.of(key, KeyRoute.TYPED, record) == null, "a record marks a made key whatever the word");
+            }
+        }
+        require(AccountNumber.of("88003B9ACA00", KeyRoute.MADE, null) == null, "an account-shaped made key shows nothing");
+    }
+
+    /** Captured, typed, picked from a file, restored, saved before routes or from the iPhone: the number shows. */
+    private static void otherRoutes() {
+        List<String> words = new ArrayList<>(KeyRoute.ROUTES);
+        words.remove(KeyRoute.MADE);
+        words.addAll(Arrays.asList("", null, "account_id", "a_newer_route"));
+        for (String word : words) {
+            AccountNumber.Shown shown = AccountNumber.of("88003B9ACA00", word, null);
+            require(shown != null && shown.digits().equals("1000000000"), "a key from the NAVEE app shows its number: " + word);
+            require(AccountNumber.of("000000000000", word, null) == null && AccountNumber.of("FF003B9ACA00", word, null) == null,
+                    "a key no account sent shows nothing: " + word);
+        }
+    }
+
+    /** Joined into a string, formatted or printed, the number is "hidden"; only digits() gives it. */
+    private static void hiddenInText() {
+        AccountNumber.Shown shown = AccountNumber.of("880005E30A78");
+        for (String text : new String[]{String.valueOf(shown), "" + shown, Objects.toString(shown), String.format(Locale.ROOT, "%s", shown),
+                Arrays.asList(shown).toString(), Collections.singletonMap("n", shown).toString()})
+            require(text.contains("hidden") && !text.contains("98765432") && !text.contains("5E30A78") && !text.contains("5e30a78"),
+                    "a text form carries the number: " + text);
+        require(shown.equals(AccountNumber.of("880005e30a78")) && !shown.equals(AccountNumber.of("880000BC614E")), "equal by number");
+    }
+
+    /**
+     * The number is never stored, logged or reported: AccountNumber has no log, print, preference or file call; only My
+     * scooters asks for it, and only its own account row reads the digits (to show them and to copy them); no report,
+     * diagnostics or log class names it.
+     */
+    private static void noLogging() throws Exception {
+        Path src = Paths.get("src/com/jjricks/volt");
+        String own = read(src.resolve("AccountNumber.java"));
+        for (String banned : new String[]{"Log.", "System.out", "System.err", "printStackTrace", "SharedPreferences", "putString", "java.io",
+                "FileOutputStream", "Writer", "CommandLog", "ConnectionEventLog", "Diagnostics", "Report"})
+            require(!code(own).contains(banned), "AccountNumber has no " + banned);
+        List<String> users = new ArrayList<>();
+        try (DirectoryStream<Path> files = Files.newDirectoryStream(src, "*.java")) {
+            for (Path file : files) {
+                String name = file.getFileName().toString();
+                if (name.equals("AccountNumber.java")) continue;
+                String text = code(read(file));
+                if (text.contains("AccountNumber")) users.add(name);
+            }
+        }
+        require(users.equals(Collections.singletonList("MoreScreen.java")), "only My scooters asks for the account number: " + users);
+        String more = read(src.resolve("MoreScreen.java"));
+        int start = more.indexOf("private AccountNumber.Shown accountNumber("), end = more.indexOf("private ScooterProfiles.Profile findScooter(");
+        require(start > 0 && end > start, "My scooters' account row methods are where this test reads them");
+        String row = code(more.substring(start, end));
+        for (String banned : new String[]{"Log.", "System.out", "System.err", "printStackTrace", "putString", "edit()", "report", "Report",
+                "diagnostic", "Diagnostic", "event(", "toast(number"})
+            require(!row.contains(banned), "My scooters' account row has no " + banned);
+        int digitsCalls = 0;
+        for (String line : code(more).split("\n")) if (line.contains(".digits()")) {
+            digitsCalls++;
+            require(line.contains("setText(") || line.contains("ClipData.newPlainText("), "the digits go only on screen or to Copy: " + line.trim());
+        }
+        require(digitsCalls == 2, "the digits are read in two places: shown and copied (" + digitsCalls + ")");
+        require(!more.contains("FLAG_SECURE") && !more.contains("setSecure"), "no screenshot blocking (owner's rule)");
+    }
+
+    /** The key the NAVEE app sends for an account number: six big-endian bytes, 0x88 on top when the number leaves it zero. */
+    private static String naveeKey(long number) {
+        byte[] bytes = new byte[6];
+        for (int i = 0; i < 6; i++) bytes[i] = (byte) (number >>> (8 * (5 - i)));
+        if (bytes[0] == 0) bytes[0] = (byte) 0x88;
+        StringBuilder hex = new StringBuilder();
+        for (byte b : bytes) hex.append(String.format(Locale.ROOT, "%02X", b & 0xFF));
+        return hex.toString();
+    }
+
+    private static String digits(String key) {
+        AccountNumber.Shown shown = AccountNumber.of(key);
+        require(shown != null, "an account number for " + key);
+        return shown.digits();
+    }
+    private static String read(Path file) throws Exception { return new String(Files.readAllBytes(file), StandardCharsets.UTF_8); }
+    /** Source without its comments, so a note that names a word isn't taken for a call. */
+    private static String code(String source) {
+        return source.replaceAll("(?s)/\\*.*?\\*/", "").replaceAll("//[^\n]*", "");
+    }
+    private static void require(boolean ok, String message) { checks++; if (!ok) throw new AssertionError(message); }
+}

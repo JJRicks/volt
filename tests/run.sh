@@ -159,6 +159,8 @@ sources+=("$APP_DIR/src/com/jjricks/volt/SnapshotColumns.java" "$TEST_DIR/Snapsh
 # A scooter switched off but answering: its words seam (ScooterPowerState runs with the compat suites).
 sources+=("$APP_DIR/src/com/jjricks/volt/ScooterOffWords.java")
 sources+=("$APP_DIR/src/com/jjricks/volt/KeyRoute.java" "$APP_DIR/src/com/jjricks/volt/NewOwnerKey.java" "$TEST_DIR/KeyRouteTest.java")
+# My scooters' NAVEE account number (2.0.8): derived from a key the NAVEE app sent, never for a made key, never logged.
+sources+=("$APP_DIR/src/com/jjricks/volt/AccountNumber.java" "$TEST_DIR/AccountNumberTest.java")
 # The iPhone parity kit's exporter (reads ProtocolTest's and TelemetryTest's fixtures; run after javac, below).
 sources+=("$TEST_DIR/ParityExport.java" "$TEST_DIR/ParityExportCharging.java")
 # Every exporter tests/parity-exports.tsv lists (one line per file, sorted: add a line there, not here). Extra sources an
@@ -364,6 +366,7 @@ for name in "${COMPAT_TESTS[@]}" OemControls ExperimentalControls; do (cd "$APP_
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.DualChargerEstimateTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.ChargeEvidenceTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.KeyRouteTest
+(cd "$APP_DIR" && java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.AccountNumberTest)
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.Ut5MaxFastChargeReferenceTest "$TEST_DIR/fixtures/ut5-max-fast-charge-calibration.csv"
 
 for name in StockVoltageReferenceTest; do java -cp "$TEST_BUILD_DIR/classes" "com.jjricks.volt.$name"; done
