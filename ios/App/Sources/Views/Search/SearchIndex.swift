@@ -133,6 +133,7 @@ enum SearchDestination {
         HubSearchTables.settingMapStyle,           // Map settings is a sheet over Recording settings (#800): no row to land on
         HubSearchTables.settingJustBackMap,
         HubSearchTables.settingMapStorage,
+        HubSearchTables.rowScooterName,            // My scooters has no rename yet
     ]
 
     /// Results with no anchor of Android's that land on a row the iPhone marks: the lock, the handlebar PIN and proximity
@@ -140,8 +141,8 @@ enum SearchDestination {
     static let phoneAnchor: [String: String] = ["lock": "lock", "pin": "pin", "proximity_key": "proximity_key"]
 
     /// Results that stand for a whole page, with no row to land on (ControlsPages.retired, as on Android): Maintenance
-    /// reminders opens its own page, the Security link Security, Scooter name My scooters (renamed from its scooter there).
-    static let wholePage: Set<String> = [HubSearchTables.rowMaintenance, HubSearchTables.rowSecurityLink, HubSearchTables.rowScooterName]
+    /// reminders opens its own page, the Security link Security.
+    static let wholePage: Set<String> = [HubSearchTables.rowMaintenance, HubSearchTables.rowSecurityLink]
 
     static func place(_ entry: HubSearch.Entry, has: (String) -> Bool = AreaRegistry.shared.hasPage) -> Place? {
         if let anchor = entry.anchor, notOnPhone.contains(anchor) { return nil }

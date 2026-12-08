@@ -257,11 +257,11 @@ final class SearchTests: XCTestCase {
     }
 
     /// Round 1 F09: what the iPhone doesn't draw is never listed, whatever the query; the lock lands on Security's lock
-    /// bar. Census (Dec 5): the handlebar PIN, proximity unlock, the Security link and Scooter name are listed now, as
-    /// Android's search lists them (Security draws the PIN and proximity rows, My scooters renames): the PIN and proximity
-    /// unlock land on their own rows on Security, the Security link opens Security and Scooter name My scooters. Every
-    /// result for a row lands on a row its page draws (testEveryLandingRowIsDrawnAndTheMissingOnesAreNot) or stands for a
-    /// whole page.
+    /// bar. Census (Dec 5): the handlebar PIN, proximity unlock and the Security link are listed now, as Android's search
+    /// lists them (Security draws the PIN and proximity rows): the PIN and proximity unlock land on their own rows on
+    /// Security, and the Security link opens Security. Scooter name stays out until My scooters can rename (#955 r1 F03).
+    /// Every result for a row lands on a row its page draws (testEveryLandingRowIsDrawnAndTheMissingOnesAreNot) or stands
+    /// for a whole page.
     func testRowsTheIPhoneDoesntDrawAreNeverListed() {
         simulate()
         let all = index
@@ -275,10 +275,10 @@ final class SearchTests: XCTestCase {
             XCTAssertEqual(place(key), SearchDestination.Place(route: Route(HubPages.security), anchor: key), key)
         }
         XCTAssertEqual(place(HubSearchTables.rowSecurityLink), SearchDestination.Place(route: Route(HubPages.security), anchor: nil))
-        XCTAssertEqual(place(HubSearchTables.rowScooterName), SearchDestination.Place(route: Route(HubPages.settingsScooters), anchor: nil))
+        XCTAssertFalse(all.contains { $0.key == HubSearchTables.rowScooterName }, "My scooters has no rename yet")
         XCTAssertTrue(HubSearch.search(all, "pin").contains { $0.key == "pin" }, "PIN finds the handlebar PIN")
         XCTAssertTrue(HubSearch.search(all, "proximity").contains { $0.key == "proximity_key" })
-        XCTAssertTrue(HubSearch.search(all, "rename").contains { $0.key == HubSearchTables.rowScooterName }, "rename finds Scooter name")
+        XCTAssertFalse(HubSearch.search(all, "rename").contains { $0.key == HubSearchTables.rowScooterName }, "rename doesn't list Scooter name")
         XCTAssertEqual(Set(all.map(\.id)).count, all.count, "every result has its own id (round 1 F03)")
     }
 }
