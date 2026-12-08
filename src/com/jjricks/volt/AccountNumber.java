@@ -50,7 +50,8 @@ final class AccountNumber {
 
     /** The account number an owner key carries by NAVEE's rule, or null when it isn't an account's key (above). */
     static Shown of(String identity) {
-        if (identity == null || !identity.matches("[0-9A-Fa-f]{12}")) return null;
+        if (identity == null || identity.length() != 12) return null;
+        for (int i = 0; i < 12; i++) if (Character.digit(identity.charAt(i), 16) < 0 || identity.charAt(i) > 0x7F) return null;
         if (Integer.parseInt(identity.substring(0, 2), 16) != NewOwnerKey.MARKER) return null;
         long number = Long.parseLong(identity.substring(2), 16);
         return number >= 1 && number < NAVEE_ID_FLOOR ? new Shown(number) : null;

@@ -193,7 +193,7 @@ public final class MyScootersValidation extends ValidationInstrumentation {
         final String key = "880005E30A78", digits = "98765432", madeKey = "88A1B2C3D4E5", record = "made_owner_key" + b.id;
         main(() -> {
             for (String id : new String[]{a.id, b.id})
-                require(tag("scooter-account-" + id) != null && !tag("scooter-account-" + id).isShown(), "A key no account sent shows an account number");
+                require(account(id, "row") != null && !account(id, "row").isShown(), "A key no account sent shows an account number");
             ScooterProfiles.Profile pa = find(a.id), pb = find(b.id);
             require(pa.identity.equals("000000000000") && pa.keyRoute.isEmpty() && pb.identity.equals("000000000000") && pb.keyRoute.isEmpty()
                     && prefs("app_settings").getString(record, null) == null, "Unexpected starting keys");
@@ -202,21 +202,21 @@ public final class MyScootersValidation extends ValidationInstrumentation {
         });
         waitForIdleSync();
         main(() -> {
-            View row = tag("scooter-account-" + a.id);
-            TextView value = (TextView) tag("scooter-account-value-" + a.id), show = (TextView) tag("scooter-account-show-" + a.id);
+            View row = account(a.id, "row");
+            TextView value = (TextView) account(a.id, "value"), show = (TextView) account(a.id, "show");
             require(row.isShown() && text(row, "NAVEE account number") != null, "A typed key's card lacks its account number row");
             require(!value.getText().toString().contains(digits) && value.getText().toString().matches("\u2022+"), "The account number shows before Show");
-            require(show.isShown() && show.getText().toString().equals("Show") && !tag("scooter-account-copy-" + a.id).isShown(), "Hidden: Show only");
+            require(show.isShown() && show.getText().toString().equals("Show") && !account(a.id, "copy").isShown(), "Hidden: Show only");
             require(show.getHeight() >= dp(48), "Small Show target");
             require(prefix(root(), digits) == null && !anyText(root(), digits), "The digits are somewhere on screen before Show");
-            require(!tag("scooter-account-" + b.id).isShown(), "A made key (route word) shows an account number");
+            require(!account(b.id, "row").isShown(), "A made key (route word) shows an account number");
         });
         SystemClock.sleep(400); waitForIdleSync();
         screenshot("my-scooters-account-hidden-" + theme + ".png");
-        click("scooter-account-show-" + a.id);
+        main(() -> account(a.id, "show").performClick()); waitForIdleSync();
         main(() -> {
-            TextView value = (TextView) tag("scooter-account-value-" + a.id), show = (TextView) tag("scooter-account-show-" + a.id);
-            View copy = tag("scooter-account-copy-" + a.id), card = tag("scooter-card-" + a.id);
+            TextView value = (TextView) account(a.id, "value"), show = (TextView) account(a.id, "show");
+            View copy = account(a.id, "copy"), card = tag("scooter-card-" + a.id);
             require(value.getText().toString().equals(digits) && value.isShown(), "Show did not show the account number");
             require(show.getText().toString().equals("Hide") && copy.isShown(), "Shown: Hide and Copy");
             require(value.getLayout() != null && value.getLayout().getEllipsisCount(0) == 0 && value.getLayout().getLineCount() == 1, "The digits are cut or wrapped");
@@ -225,11 +225,11 @@ public final class MyScootersValidation extends ValidationInstrumentation {
                 require(at[0] >= c[0] && at[0] + v.getWidth() <= c[0] + card.getWidth() && v.getHeight() >= dp(48), "A button runs off its card or is small");
                 TextView t = (TextView) v; require(t.getLayout() != null && t.getLayout().getEllipsisCount(0) == 0, "A button's word is cut");
             }
-            require(!tag("scooter-account-" + b.id).isShown(), "Showing one card's number showed another's");
+            require(!account(b.id, "row").isShown(), "Showing one card's number showed another's");
         });
         SystemClock.sleep(300); waitForIdleSync();
         screenshot("my-scooters-account-shown-" + theme + ".png");
-        click("scooter-account-copy-" + a.id);
+        main(() -> account(a.id, "copy").performClick()); waitForIdleSync();
         main(() -> {
             android.content.ClipboardManager clipboard = getTargetContext().getSystemService(android.content.ClipboardManager.class);
             android.content.ClipData clip = clipboard.getPrimaryClip();
@@ -238,21 +238,21 @@ public final class MyScootersValidation extends ValidationInstrumentation {
             require(extras != null && extras.getBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE), "The copy is not marked sensitive");
             clipboard.clearPrimaryClip();
         });
-        click("scooter-account-show-" + a.id);
-        main(() -> require(!((TextView) tag("scooter-account-value-" + a.id)).getText().toString().contains(digits)
-                && !tag("scooter-account-copy-" + a.id).isShown() && !anyText(root(), digits), "Hide left the digits on screen"));
+        main(() -> account(a.id, "show").performClick()); waitForIdleSync();
+        main(() -> require(!((TextView) account(a.id, "value")).getText().toString().contains(digits)
+                && !account(a.id, "copy").isShown() && !anyText(root(), digits), "Hide left the digits on screen"));
         // Shown, then the page built again (as a fold, rotation or theme change does): it starts hidden.
-        click("scooter-account-show-" + a.id);
+        main(() -> account(a.id, "show").performClick()); waitForIdleSync();
         main(() -> { require(anyText(root(), digits), "Show again"); activity.rebuild(); });
-        await(() -> tag("scooter-account-value-" + a.id) != null && tag("scooter-account-value-" + a.id).isShown(), "My scooters did not come back");
-        main(() -> require(!anyText(root(), digits) && !tag("scooter-account-copy-" + a.id).isShown(), "A rebuilt page kept the number shown"));
+        await(() -> account(a.id, "value") != null && account(a.id, "value").isShown(), "My scooters did not come back");
+        main(() -> require(!anyText(root(), digits) && !account(a.id, "copy").isShown(), "A rebuilt page kept the number shown"));
         // A made key with its record and no route word (made in 2.0.0 to 2.0.2): no row either.
         main(() -> {
             ScooterProfiles.Profile pb = find(b.id); pb.keyRoute = ""; activity.service().profiles.update(pb);
             require(prefs("app_settings").edit().putString(record, "made").commit(), "Synthetic made-key record");
             more().refresh();
-            require(!tag("scooter-account-" + b.id).isShown(), "A made key (record only) shows an account number");
-            require(tag("scooter-account-" + a.id).isShown(), "The typed key's row went");
+            require(!account(b.id, "row").isShown(), "A made key (record only) shows an account number");
+            require(account(a.id, "row").isShown(), "The typed key's row went");
         });
         // The digits never reached this process's log.
         Process logcat = Runtime.getRuntime().exec(new String[]{"logcat", "-d", "--pid=" + android.os.Process.myPid()});
@@ -265,10 +265,12 @@ public final class MyScootersValidation extends ValidationInstrumentation {
             activity.service().profiles.update(pa);
             require(prefs("app_settings").edit().remove(record).commit(), "Remove the synthetic record");
             more().refresh();
-            for (String id : new String[]{a.id, b.id}) require(!tag("scooter-account-" + id).isShown(), "The row stayed after the keys were put back");
+            for (String id : new String[]{a.id, b.id}) require(!account(id, "row").isShown(), "The row stayed after the keys were put back");
         });
         waitForIdleSync();
     }
+    /** A view of a card's account row by its tag inside the card (account_row, account_value, account_show, account_copy). */
+    private View account(String id, String part) { View card = tag("scooter-card-" + id); return card == null ? null : card.findViewWithTag("account_" + part); }
     private static byte[] readAll(java.io.InputStream in) throws java.io.IOException {
         java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(); byte[] buffer = new byte[8192];
         for (int n; (n = in.read(buffer)) > 0; ) out.write(buffer, 0, n);

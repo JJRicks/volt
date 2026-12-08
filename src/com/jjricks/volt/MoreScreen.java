@@ -1021,7 +1021,9 @@ public final class MoreScreen implements AppScreen {
             lastSeen = ui.caption(""); lastSeen.setPadding(0, ui.dp(5), 0, 0); card.addView(lastSeen);
             // The NAVEE account number (AccountNumber): key material, so hidden until the rider taps Show. Never logged or
             // reported; no screenshot blocking (owner's rule). It hides again when Volt leaves the screen.
-            account = column(); account.setPadding(0, ui.dp(10), 0, 0); account.setTag("scooter-account-" + id);
+            // Tags (lower-case ids, looked up inside this card): account_row, account_value, account_show, account_copy.
+            account = column(); account.setPadding(0, ui.dp(10), 0, 0);
+            account.setTag("account_row");
             account.addView(ui.caption(T.moreScootersAccountNumber()));
             LinearLayout accountLine = row(); accountLine.setGravity(Gravity.CENTER_VERTICAL);
             accountValue = new TextView(host.activity()) {
@@ -1032,10 +1034,13 @@ public final class MoreScreen implements AppScreen {
             };
             accountValue.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16 * ui.textScale); accountValue.setTypeface(ui.semibold());
             accountValue.setTextColor(ui.text); accountValue.setIncludeFontPadding(false); accountValue.setSaveEnabled(false);
-            accountValue.setTextDirection(View.TEXT_DIRECTION_LTR); accountValue.setTag("scooter-account-value-" + id);
+            accountValue.setTextDirection(View.TEXT_DIRECTION_LTR);
+            accountValue.setTag("account_value");
             accountLine.addView(accountValue, new LinearLayout.LayoutParams(0, -2, 1));
-            accountShow = ui.chip(T.moreScootersAccountShow(), false, () -> toggleAccount(id)); accountShow.setTag("scooter-account-show-" + id);
-            accountCopy = ui.chip(T.onboardingHelperCopy(), false, () -> copyAccount(id)); accountCopy.setTag("scooter-account-copy-" + id);
+            accountShow = ui.chip(T.moreScootersAccountShow(), false, () -> toggleAccount(id));
+            accountShow.setTag("account_show");
+            accountCopy = ui.chip(T.onboardingHelperCopy(), false, () -> copyAccount(id));
+            accountCopy.setTag("account_copy");
             for (TextView pill : new TextView[]{accountShow, accountCopy}) {
                 pill.setMinHeight(ui.dp(48));
                 LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-2, -2); cp.leftMargin = ui.dp(8);
@@ -1052,6 +1057,9 @@ public final class MoreScreen implements AppScreen {
         }
     }
 
+    /** Eight bullets (U+2022) in place of the hidden digits, the same for every number so it says nothing of its length. */
+    private static final String ACCOUNT_MASK = bullets(8);
+    private static String bullets(int count) { int[] dots = new int[count]; Arrays.fill(dots, 0x2022); return new String(dots, 0, count); }
     /** A saved scooter's NAVEE account number, or null: none for a made key or a key no account sent (AccountNumber). */
     private AccountNumber.Shown accountNumber(ScooterProfiles.Profile p) {
         return p == null ? null : AccountNumber.of(p.identity, p.keyRoute, settings().getString(NewOwnerKey.key(p.id), null));
@@ -1059,7 +1067,7 @@ public final class MoreScreen implements AppScreen {
     /** The card's account line: dots until shown, then the digits and Copy; Show says Hide while they show. */
     private void showAccount(ScooterCard card, AccountNumber.Shown number) {
         boolean shown = card.accountShown && number != null;
-        card.accountValue.setText(shown ? number.digits() : "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022");
+        card.accountValue.setText(shown ? number.digits() : ACCOUNT_MASK);
         card.accountValue.setLetterSpacing(shown ? 0.04f : 0.12f);
         // The dots mean nothing read aloud: the row's name and its Show button say it all.
         card.accountValue.setImportantForAccessibility(shown ? View.IMPORTANT_FOR_ACCESSIBILITY_YES : View.IMPORTANT_FOR_ACCESSIBILITY_NO);
