@@ -1,0 +1,9 @@
+# Saved scooters (ScooterProfiles, 2.0.8): an entry Volt can't read is kept and never ends the read, so no save drops an
+# owner key saved after it. Runs the real class against tests/shizuku-stubs' Context and SharedPreferences and the
+# test-only org.json; BackupTestStore and BackupArchiveTest (the restore row) are compiled by tests/run.sh.
+src/com/jjricks/volt/ScooterProfiles.java
+src/com/jjricks/volt/SetupException.java
+src/com/jjricks/volt/BackupJson.java
+src/com/jjricks/volt/BackupProfiles.java
+src/com/jjricks/volt/BackupException.java
+tests/l10n/ScooterProfilesTest.java

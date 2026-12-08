@@ -49,9 +49,36 @@ public final class ScooterProfiles {
     }
     private final SharedPreferences prefs,legacy;
     private final ArrayList<Profile> profiles=new ArrayList<>();
+    /** Saved entries this version can't read, as stored: never dropped, save() writes them back unchanged (read()). */
+    private final ArrayList<String> unreadable=new ArrayList<>();
+    /** The saved list as read(): the profiles Volt can read, in order, and the text of every entry it can't. */
+    static final class Stored{final List<Profile> profiles=new ArrayList<>();final List<String> unreadable=new ArrayList<>();}
+    /**
+     * The saved list, read entry by entry. An entry Volt can't read (not an object, no "id", or a value Android's reader
+     * refuses) is kept as its stored text, never dropped: save() writes it back after the profiles, so one damaged entry
+     * can't take an owner key saved after it (before 2.0.8 the first such entry ended the read, and the next save deleted
+     * it and every scooter after it). The backup's reader (BackupJson) splits the list so each entry keeps its exact text;
+     * a list only Android's reader can split keeps its own spelling of each entry; a list neither can split is kept whole,
+     * as one text entry, so no save writes over it. Never throws.
+     */
+    static Stored read(String items){
+        Stored result=new Stored();
+        if(items==null||items.trim().isEmpty())return result;
+        List<String> elements=null;
+        try{elements=BackupJson.elements(items,BackupProfiles.MAX_DEPTH);}catch(java.io.IOException|RuntimeException notSplit){/* Android's reader below */}
+        if(elements!=null){for(String element:elements){Profile p;try{p=profile(new JSONObject(element));}catch(JSONException|RuntimeException bad){p=null;}keep(result,p,element);}return result;}
+        JSONArray array;
+        try{array=new JSONArray(items);}catch(JSONException|RuntimeException whole){result.unreadable.add(JSONObject.quote(items));return result;}
+        for(int i=0;i<array.length();i++){Object value=array.opt(i);Profile p;try{p=value instanceof JSONObject?profile((JSONObject)value):null;}catch(JSONException|RuntimeException bad){p=null;}keep(result,p,p==null?text(value):null);}
+        return result;
+    }
+    private static void keep(Stored into,Profile p,String text){if(p!=null)into.profiles.add(p);else into.unreadable.add(text);}
+    /** One element as Android's writer spells it. */
+    private static String text(Object value){String list=new JSONArray().put(value).toString();return list.substring(1,list.length()-1);}
+    private static Profile profile(JSONObject o)throws JSONException{Profile p=new Profile(o.getString("id"),o.optString("name","UT5 MAX"),o.optString("identity",""),o.optInt("role",0),o.optString("mac",""),o.optString("serial",""),o.optLong("lastConnected",0));p.advertisedPid=o.optString("pid_advertised","");p.advertisedPidWall=o.optLong("pid_advertised_wall",0);p.nameDefault=o.optBoolean("name_default",false);p.fwMeter=o.optString("fw_meter","");p.fwController=o.optString("fw_controller","");p.fwBms=o.optString("fw_bms","");p.fwScreen=o.optString("fw_screen","");p.fwUwb=o.optString("fw_uwb","");p.fwWall=o.optLong("fw_wall",0);p.ownerModel=o.optString("owner_model","");p.keyRoute=KeyRoute.kept(o.optString("key_route",""));p.pushesSeen=o.optBoolean("pushes_seen",false);return p;}
     public ScooterProfiles(Context context){
         prefs=context.getSharedPreferences("profiles",Context.MODE_PRIVATE);legacy=context.getSharedPreferences("scooter",Context.MODE_PRIVATE);
-        try{JSONArray array=new JSONArray(prefs.getString("items","[]"));for(int i=0;i<array.length();i++){JSONObject o=array.getJSONObject(i);profiles.add(new Profile(o.getString("id"),o.optString("name","UT5 MAX"),o.optString("identity",""),o.optInt("role",0),o.optString("mac",""),o.optString("serial",""),o.optLong("lastConnected",0)));Profile p=profiles.get(profiles.size()-1);p.advertisedPid=o.optString("pid_advertised","");p.advertisedPidWall=o.optLong("pid_advertised_wall",0);p.nameDefault=o.optBoolean("name_default",false);p.fwMeter=o.optString("fw_meter","");p.fwController=o.optString("fw_controller","");p.fwBms=o.optString("fw_bms","");p.fwScreen=o.optString("fw_screen","");p.fwUwb=o.optString("fw_uwb","");p.fwWall=o.optLong("fw_wall",0);p.ownerModel=o.optString("owner_model","");p.keyRoute=KeyRoute.kept(o.optString("key_route",""));p.pushesSeen=o.optBoolean("pushes_seen",false);}}catch(JSONException ignored){}
+        Stored stored=read(prefs.getString("items","[]"));profiles.addAll(stored.profiles);unreadable.addAll(stored.unreadable);
         if(profiles.isEmpty()&&!prefs.getBoolean("legacy_migrated",false)){
             SharedPreferences old=context.getSharedPreferences("scooter",Context.MODE_PRIVATE);
             String identity=old.getString("identity","");
@@ -91,7 +118,9 @@ public final class ScooterProfiles {
     synchronized Profile createMade(String id,String name,String identity){return createWithId(id,name,identity,0,KeyRoute.MADE);}
     public synchronized void update(Profile p){save();}
     public synchronized void remove(String id){String identity="";for(Profile p:profiles)if(p.id.equals(id))identity=p.identity;profiles.removeIf(p->p.id.equals(id));boolean retained=false;for(Profile p:profiles)retained|=p.identity.equalsIgnoreCase(identity);if(!retained&&!identity.isEmpty()&&identity.equalsIgnoreCase(legacy.getString("identity","")))legacy.edit().remove("identity").remove("role").apply();prefs.edit().putBoolean("legacy_migrated",true).apply();if(active()!=null)select(active().id);save();}
-    public synchronized void save(){try{JSONArray a=new JSONArray();for(Profile p:profiles){JSONObject o=new JSONObject();o.put("id",p.id);o.put("name",p.name);o.put("identity",p.identity);o.put("role",p.role);o.put("mac",p.mac);o.put("serial",p.serial);o.put("lastConnected",p.lastConnected);o.put("pid_advertised",p.advertisedPid);o.put("pid_advertised_wall",p.advertisedPidWall);o.put("name_default",p.nameDefault);o.put("fw_meter",p.fwMeter);o.put("fw_controller",p.fwController);o.put("fw_bms",p.fwBms);o.put("fw_screen",p.fwScreen);o.put("fw_uwb",p.fwUwb);o.put("fw_wall",p.fwWall);if(!p.ownerModel.isEmpty())o.put("owner_model",p.ownerModel);if(!p.keyRoute.isEmpty())o.put("key_route",p.keyRoute);if(p.pushesSeen)o.put("pushes_seen",true);a.put(o);}prefs.edit().putString("items",a.toString()).apply();}catch(JSONException e){throw new IllegalStateException(e);}}
+    public synchronized void save(){try{JSONArray a=new JSONArray();for(Profile p:profiles){JSONObject o=new JSONObject();o.put("id",p.id);o.put("name",p.name);o.put("identity",p.identity);o.put("role",p.role);o.put("mac",p.mac);o.put("serial",p.serial);o.put("lastConnected",p.lastConnected);o.put("pid_advertised",p.advertisedPid);o.put("pid_advertised_wall",p.advertisedPidWall);o.put("name_default",p.nameDefault);o.put("fw_meter",p.fwMeter);o.put("fw_controller",p.fwController);o.put("fw_bms",p.fwBms);o.put("fw_screen",p.fwScreen);o.put("fw_uwb",p.fwUwb);o.put("fw_wall",p.fwWall);if(!p.ownerModel.isEmpty())o.put("owner_model",p.ownerModel);if(!p.keyRoute.isEmpty())o.put("key_route",p.keyRoute);if(p.pushesSeen)o.put("pushes_seen",true);a.put(o);}prefs.edit().putString("items",withUnreadable(a.toString())).apply();}catch(JSONException e){throw new IllegalStateException(e);}}
+    /** The list with every entry read() couldn't read written back after the profiles, as it was stored. */
+    private String withUnreadable(String list){if(unreadable.isEmpty())return list;StringBuilder out=new StringBuilder(list.substring(0,list.length()-1));for(String raw:unreadable)out.append(out.length()>1?",":"").append(raw);return out.append(']').toString();}
     /**
      * save(), then waits for the disk write and reports it: an empty commit() writes, or waits for, everything applied
      * before it and returns false if that never reached the disk. For a key that exists nowhere else, before it is used.
