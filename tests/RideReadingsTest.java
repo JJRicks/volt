@@ -286,7 +286,19 @@ public final class RideReadingsTest {
         check(second.trendCached(warm) == fromIndex, "a UI-thread read gets the index's preview");
         check(RideStore.replays.get() == before, "trend() and trendCached() on an index hit never read the journal (#969 review, F03)");
         check(fromIndex.size() == replayed.size() && fromIndex.get(0).temperatureC == null, "the index's preview keeps no temperatures");
+        // The owner's Pixel, Dec 8: before the line is chosen (nothing read yet), its chip said "no data" on a ride that
+        // recorded temperatures. The chip offers it with data while the ride's summary says it recorded some.
+        int at = RideChartData.KEYS.length + 1;
+        RideChartData.Series unread = RideChartData.forRide(fromIndex, null, false, false, false, second.get(warm), "c").get(at);
+        check(unread.key.equals(RideChartData.TEMPERATURE_KEY) && !unread.available(), "the index's preview alone has no temperature values");
+        check(RideChartData.offersData(unread, second.get(warm).maximumTemperatureC, false), "its chip offers Battery temperature with data, unread");
+        check(!RideChartData.offersData(unread, second.get(warm).maximumTemperatureC, true), "a read that found none says no data");
+        check(!RideChartData.offersData(unread, null, false), "a ride that recorded none says no data");
+        RideChartData.Series power = RideChartData.forRide(fromIndex, null, false, false, false, second.get(warm), "c").get(0);
+        check(RideChartData.offersData(power, null, true), "other lines go by their own values");
         List<RideStore.Point> again = second.trendWithTemperatures(warm);
+        check(RideChartData.offersData(RideChartData.forRide(again, null, false, false, false, second.get(warm), "c").get(at),
+                second.get(warm).maximumTemperatureC, true), "read, the line has its own temperatures");
         check(RideStore.replays.get() - before == 1, "a worker's trendWithTemperatures() replays the ride once");
         check(again.size() == replayed.size(), "the same preview");
         for (int i = 0; i < again.size(); i++)

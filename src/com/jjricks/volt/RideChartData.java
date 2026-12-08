@@ -316,6 +316,15 @@ public final class RideChartData {
     static boolean replayTemperatures(boolean chosen, boolean expandedPanel, boolean onScreen, boolean previewHasTemperatures, Double recordedMaximumC) {
         return chosen && !expandedPanel && onScreen && !previewHasTemperatures && recordedMaximumC != null;
     }
+    /**
+     * Whether a line's chip offers it with data (no "· no data"): its own values, or Battery temperature on a ride whose
+     * summary recorded temperatures (recordedMaximumC) that this panel hasn't read yet (temperaturesRead false): its
+     * preview from the saved index has none, and choosing the line reads them (replayTemperatures). Once read, the line's
+     * own values decide, so a read that finds none says no data.
+     */
+    static boolean offersData(Series series, Double recordedMaximumC, boolean temperaturesRead) {
+        return series.available() || TEMPERATURE_KEY.equals(series.key) && recordedMaximumC != null && !temperaturesRead;
+    }
     /** True when any of points carries a battery temperature. */
     static boolean anyTemperature(List<RideStore.Point> points) {
         if (points != null) for (RideStore.Point p : points) if (p.temperatureC != null) return true;

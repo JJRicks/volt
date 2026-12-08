@@ -49,7 +49,8 @@ import com.jjricks.volt.ScooterService;
  * (2.0.8, off unless chosen), the temperature line in °C with data, before Distance, and the cursor reads it. Last,
  * from the saved index (whose preview keeps no temperatures, so choosing the line reads the journal off the UI thread),
  * the comparison opened over the ride's graph (the wide pane unfolded, its details page on a phone) cancels that read and
- * drops its result, and closing the comparison reads again (#969 round 3).
+ * drops its result, and closing the comparison reads again (#969 round 3). Before it's chosen, that ride's Battery
+ * temperature chip doesn't say "no data": the ride recorded temperatures, read once chosen.
  *
  * -e part live (2.0.8): a 40-minute ride still recording (-e minutes for another length), as the Ride page's live chart
  * shows it. The chart's preview thins to points 4 s apart past 20 minutes; checks that none of them stands alone as a
@@ -219,7 +220,7 @@ public final class RideChartsValidation extends ValidationInstrumentation {
         AtomicReference<String> during = new AtomicReference<>();
         main(() -> {
             View toggle = choice(inline, "Battery temperature");
-            boolean found = toggle != null;
+            boolean found = toggle != null && !((TextView) toggle).getText().toString().contains("no data");
             if (found) toggle.performClick();
             boolean started = field(inline, "temperatureLoad") != null;
             Object screen = field(activity, "screen");
@@ -232,7 +233,7 @@ public final class RideChartsValidation extends ValidationInstrumentation {
         });
         note(theme + " covered: " + during.get());
         require(during.get().equals("chip true, read started true, comparison shown true, read cancelled true"),
-                "choosing the line starts the read, and the comparison over the graph cancels it: " + during.get());
+                "unread, the chip offers the line with data (no \"no data\"); choosing it starts the read, and the comparison over the graph cancels it: " + during.get());
         SystemClock.sleep(1500);
         settle();
         require(field(inline, "temperatureLoad") == null && field(inline, "temperaturePoints") == null, "under the comparison no read runs, and the cancelled one's result is dropped");
