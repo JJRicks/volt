@@ -78,7 +78,7 @@ public struct PinReadHold: Sendable {
 
     /// Remembers the change (only after tap said hold); the session reads the PIN state unless a read is on its way.
     public mutating func hold(_ key: String, value: Int, generation: Int, nowMs: Int64) -> Change {
-        precondition(held == nil, "one change waits at most")
+        precondition(held == nil) // one change waits at most
         sequence += 1
         let change = Change(key: key, value: value, generation: generation, token: sequence, startedMs: nowMs)
         held = change
