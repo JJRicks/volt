@@ -152,13 +152,14 @@ final class RidingScreen implements AppScreen {
     private static final long FAST_LOOK_MS = 100;
     private long fastShownMs = -1;
     private boolean fastLooking;
-    private final Runnable fastLook = () -> {
+    private final Runnable fastLook = this::lookAtFastSpeed;
+    private void lookAtFastSpeed() {
         fastLooking = false;
         if (closed || service == null) return;
         long at = service.ble.fastSpeedMs();
         if (at < 0) return;
         if (at != fastShownMs) refresh(); else lookForFastSpeed();
-    };
+    }
     private void lookForFastSpeed() {
         if (fastLooking || closed) return;
         fastLooking = true;
