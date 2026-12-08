@@ -18,7 +18,9 @@ public final class RideReadingsTest {
     public static void main(String[] args) throws Exception {
         aLongLiveRideStaysOneLine();
         liveLineBreaksOnlyWhereTheRecordingDoes();
+        thinnedAwayMissingReadingStillBreaksTheLiveLine();
         temperatureRidesThroughEachPoint();
+        fewTemperaturesSurviveThinning();
         temperatureLine();
         temperatureFromTheSavedIndex();
         listProgressCountsEveryJournal();
@@ -99,6 +101,43 @@ public final class RideReadingsTest {
         check(Math.abs(speed.get(0).value - 20 / RideStore.KM_PER_MILE) < 1e-9, "speed in mph with miles");
         check(RideChartData.live(Collections.<RideStore.Point>emptyList(), "power_w", false).isEmpty(), "no points, no line");
     }
+    /**
+     * #969 round 3, P3: past 600 points the preview drops points (the stride skips samples, and each halving drops every
+     * other kept point), and a missing reading on a dropped point was lost, so the live line joined across it. Long
+     * synthesized rides with one sample missing power (and voltage) at places each way of thinning drops: the power line
+     * breaks once, at the kept points either side of it; speed, which never went missing, stays one line.
+     */
+    private static void thinnedAwayMissingReadingStillBreaksTheLiveLine() throws Exception {
+        int seconds = 40 * 60;
+        // 300: kept at first, dropped by the first halving. 1001 and 1499: skipped by stride 2 and 4. 2001: skipped
+        // by stride 8. 2398: in the stretch after the last kept point, before the latest sample (lastPoint).
+        for (int missing : new int[] {300, 1001, 1499, 2001, 2398}) {
+            RideStore store = new RideStore(directory("thinned-" + missing));
+            String id = store.start("UT5", "Long", WALL, 0);
+            for (int i = 0; i < seconds; i++)
+                store.sample(WALL + i * 1000L, i * 1000L, row(i * 1000L, i == missing ? null : 200.0 + i % 50, 30.0));
+            List<RideStore.Point> preview = store.trend(id, RideStore.MAX_TREND_POINTS);
+            check(preview.size() <= RideStore.MAX_TREND_POINTS, missing + ": the preview keeps its cap: " + preview.size());
+            boolean kept = false;
+            for (RideStore.Point p : preview) kept |= p.wallMs == WALL + missing * 1000L;
+            check(!kept, missing + ": the sample without power is one the preview thinned away");
+            long at = WALL + missing * 1000L;
+            for (String key : new String[] {"power_w", "voltage_v"}) {
+                List<RideChartData.Value> line = RideChartData.live(preview, key, false);
+                check(line.size() == preview.size(), missing + " " + key + ": every kept point is still drawn: " + line.size() + " of " + preview.size());
+                check(runs(line) == 2, missing + " " + key + ": one break: " + runs(line));
+                int split = 1;
+                while (line.get(split).segment == line.get(split - 1).segment) split++;
+                check(line.get(split - 1).time < at && line.get(split).time > at,
+                        missing + " " + key + ": the break is where the reading went missing: " + line.get(split - 1).time + " < " + at + " < " + line.get(split).time);
+            }
+            List<RideChartData.Value> speed = RideChartData.live(preview, "speed_kmh", false);
+            check(runs(speed) == 1, missing + ": speed never went missing: one line");
+            store.stop(WALL + seconds * 1000L, seconds * 1000L);
+            check(runs(RideChartData.live(store.trend(id, RideStore.MAX_TREND_POINTS), "power_w", false)) == 2,
+                    missing + ": the finished ride's preview keeps the break");
+        }
+    }
     private static int runs(List<RideChartData.Value> line) {
         int runs = line.isEmpty() ? 0 : 1;
         for (int i = 1; i < line.size(); i++) if (line.get(i).segment != line.get(i - 1).segment) runs++;
@@ -129,6 +168,48 @@ public final class RideReadingsTest {
         // Past rides: a store opened later replays the journal and finds the same temperatures.
         RideStore reopened = new RideStore(folder);
         check(Objects.equals(reopened.trend(id, RideStore.MAX_TREND_POINTS).get(1).temperatureC, 32.0), "a past ride's journal gives its temperatures");
+    }
+
+    /**
+     * #969 rounds 2 and 3, P3: the Battery temperature line reads the thinned preview, so a long ride whose scooter sent
+     * only a few temperatures, all on points the preview dropped, said "no data". Each reading is fresh on its own
+     * sample only. Every one now reaches the preview (on a kept point near it, never across a recorded gap), and the
+     * line has data.
+     */
+    private static void fewTemperaturesSurviveThinning() throws Exception {
+        int seconds = 40 * 60;
+        int[] at = {301, 1001, 1499, 1802, 2001};
+        double[] celsius = {31, 32, 33, 34, 35};
+        // A recorded gap right after the fourth reading: its kept neighbour after it is past the gap.
+        RideStore store = new RideStore(directory("sparse"));
+        String id = store.start("UT5", "Sparse", WALL, 0);
+        for (int i = 0; i < seconds; i++) {
+            if (i == 1803) store.markGap(WALL + i * 1000L - 500, i * 1000L - 500, "Bluetooth disconnected");
+            Map<String, RideStore.Sample> values = row(i * 1000L, 200.0, null);
+            for (int r = 0; r < at.length; r++)
+                if (i == at[r]) values.put("temperature_c", new RideStore.Sample(celsius[r], i * 1000L - RideStore.MAX_SENSOR_AGE_MS));
+            store.sample(WALL + i * 1000L, i * 1000L, values);
+        }
+        store.stop(WALL + seconds * 1000L, seconds * 1000L);
+        List<RideStore.Point> full = store.fullTrend(id);
+        int recorded = 0;
+        for (RideStore.Point p : full) if (p.temperatureC != null) recorded++;
+        check(recorded == at.length, "each reading is fresh on its own sample only: " + recorded);
+        List<RideStore.Point> preview = store.trend(id, RideStore.MAX_TREND_POINTS);
+        check(preview.size() <= RideStore.MAX_TREND_POINTS, "the preview keeps its cap");
+        for (int r = 0; r < at.length; r++) {
+            RideStore.Point carrier = null;
+            for (RideStore.Point p : preview) if (p.temperatureC != null && p.temperatureC == celsius[r]) carrier = p;
+            check(carrier != null, celsius[r] + " °C reaches the preview");
+            long drift = Math.abs(carrier.elapsedMs - full.get(at[r]).elapsedMs);
+            check(drift <= 16_000, celsius[r] + " °C shows near its own time: " + drift + " ms away");
+            check(carrier.segment == full.get(at[r]).segment, celsius[r] + " °C stays on its side of the recorded gap");
+        }
+        RideChartData.Series line = RideChartData.forRide(preview, null, false, false, false, store.get(id), "c").get(RideChartData.KEYS.length + 1);
+        check(line.key.equals(RideChartData.TEMPERATURE_KEY) && line.available(), "Battery temperature has data, not no data");
+        check(line.min <= 31 && line.max >= 35, "its scale holds every reading: " + line.min + "–" + line.max);
+        // Thinning moves no other reading: every preview point's power is a recorded one.
+        for (RideStore.Point p : preview) check(p.powerW != null && p.powerW == 200.0, "power is untouched");
     }
 
     private static void temperatureLine() throws Exception {

@@ -46,7 +46,10 @@ import com.jjricks.volt.ScooterService;
  * phone (1080x2400) or fold (2074x2153), both at 420 dpi; dark and light.
  *
  * The ride's battery also reads 30 °C rising to 44 °C: after those checks the graph shows Power and Battery temperature
- * (2.0.8, off unless chosen), the temperature line in °C with data, before Distance, and the cursor reads it.
+ * (2.0.8, off unless chosen), the temperature line in °C with data, before Distance, and the cursor reads it. Last,
+ * from the saved index (whose preview keeps no temperatures, so choosing the line reads the journal off the UI thread),
+ * the comparison opened over the ride's graph (the wide pane unfolded, its details page on a phone) cancels that read and
+ * drops its result, and closing the comparison reads again (#969 round 3).
  *
  * -e part live (2.0.8): a 40-minute ride still recording (-e minutes for another length), as the Ride page's live chart
  * shows it. The chart's preview thins to points 4 s apart past 20 minutes; checks that none of them stands alone as a
@@ -73,7 +76,7 @@ public final class RideChartsValidation extends ValidationInstrumentation {
     private MainActivity activity;
     private ScooterService service;
     private String profileId, size, rideId, chargeId, fontWas;
-    private File evidence;
+    private File evidence, indexDir;
     private RideStore store;
     private final List<String> notes = new ArrayList<>();
     private int assertions;
@@ -185,6 +188,74 @@ public final class RideChartsValidation extends ValidationInstrumentation {
             settle();
             temperature(theme);
         }
+        covered("dark");
+    }
+
+    /**
+     * #969 round 3: a graph under the comparison reads no temperatures. A second copy of the ride makes two to compare;
+     * a store started from the saved index gives the ride's preview without temperatures. Choosing Battery temperature
+     * starts the read; the comparison, opened before that read can land (the main thread is held), cancels it, and its
+     * result is dropped; closing the comparison reads again and the line has data.
+     */
+    @SuppressWarnings("unchecked")
+    private void covered(String theme) throws Exception {
+        File folder = new File(getTargetContext().getFilesDir(), "rides");
+        File journal = null;
+        for (File f : folder.listFiles()) if (f.getName().startsWith(rideId)) journal = f;
+        require(journal != null, "the seeded journal");
+        String other = java.util.UUID.randomUUID().toString(), copy = other + journal.getName().substring(rideId.length());
+        loadingIds.add(copy);
+        java.nio.file.Files.copy(journal.toPath(), new File(folder, copy).toPath());
+        indexDir = new File(getTargetContext().getFilesDir(), "ride-charts-index");
+        call(new RideStore(folder, false, indexDir), "flushIndex", new Class<?>[0]);
+        RideStore cold = new RideStore(folder, true, indexDir);
+        call(cold, "flushIndex", new Class<?>[0]);
+        store = cold;
+        Object kept = service.settings.getStringSet("ride_chart_series", null);
+        main(() -> { setField(service, "rides", cold); service.settings.edit().putStringSet("ride_chart_series", new LinkedHashSet<>(Arrays.asList("power_w"))).commit(); });
+        openRide(theme);
+        View inline = panel();
+        require(field(inline, "temperatureLoad") == null && field(inline, "temperaturePoints") == null, "no read while the line isn't chosen");
+        AtomicReference<String> during = new AtomicReference<>();
+        main(() -> {
+            View toggle = choice(inline, "Battery temperature");
+            boolean found = toggle != null;
+            if (found) toggle.performClick();
+            boolean started = field(inline, "temperatureLoad") != null;
+            Object screen = field(activity, "screen");
+            java.util.Set<String> selected = (java.util.Set<String>) field(screen, "selected");
+            selected.clear(); selected.add(rideId); selected.add(other);
+            call(screen, "showComparison", new Class<?>[0]);
+            AlertDialog comparison = (AlertDialog) field(screen, "comparisonDialog");
+            during.set("chip " + found + ", read started " + started + ", comparison shown " + (comparison != null && comparison.isShowing())
+                    + ", read cancelled " + (field(inline, "temperatureLoad") == null));
+        });
+        note(theme + " covered: " + during.get());
+        require(during.get().equals("chip true, read started true, comparison shown true, read cancelled true"),
+                "choosing the line starts the read, and the comparison over the graph cancels it: " + during.get());
+        SystemClock.sleep(1500);
+        settle();
+        require(field(inline, "temperatureLoad") == null && field(inline, "temperaturePoints") == null, "under the comparison no read runs, and the cancelled one's result is dropped");
+        shot("covered-" + theme);
+        main(() -> ((AlertDialog) field(field(activity, "screen"), "comparisonDialog")).dismiss());
+        await(() -> field(inline, "temperaturePoints") != null, "the comparison closed, but the read never started again", 15000);
+        settle();
+        RideChartData.Series line = null;
+        for (RideChartData.Series s : data(inline)) if (s.key.equals(RideChartData.TEMPERATURE_KEY)) line = s;
+        require(line != null && line.available(), "uncovered, the line has its temperatures");
+        note(theme + " uncovered: the read ran again, Battery temperature " + line.min + "–" + line.max + " " + line.unit);
+        java.util.Set<String> back = (java.util.Set<String>) kept;
+        main(() -> service.settings.edit().putStringSet("ride_chart_series", new LinkedHashSet<>(back)).commit());
+    }
+    /** The series chip in panel whose text starts with label. */
+    private static View choice(View panel, String label) {
+        View choices = (View) field(panel, "choices");
+        if (!(choices instanceof ViewGroup)) return null;
+        for (int i = 0; i < ((ViewGroup) choices).getChildCount(); i++) {
+            View chip = ((ViewGroup) choices).getChildAt(i);
+            if (chip instanceof TextView && ((TextView) chip).getText().toString().contains(label)) return chip;
+        }
+        return null;
     }
 
     /** Battery temperature (2.0.8): offered after GPS accuracy and before Distance, off until chosen; chosen, it draws in °C. */
@@ -328,7 +399,7 @@ public final class RideChartsValidation extends ValidationInstrumentation {
         else HubTestPages.reach(this, activity, page);
         List<String> seen = new ArrayList<>(); List<Long> changes = new ArrayList<>();
         String last = null, label = null, value = null; int roomHeight = -1; boolean roomSteady = true, shotTaken = false, wide = false;
-        long firstShown = -1, started = -1, shownUntil = -1;
+        long firstShown = -1, started = -1, shownUntil = -1, polled = -1, poll = 0;
         while (SystemClock.uptimeMillis() - opened < 120_000) {
             AtomicReference<Object[]> probe = new AtomicReference<>();
             main(() -> { try {
@@ -350,6 +421,9 @@ public final class RideChartsValidation extends ValidationInstrumentation {
             Object[] p = probe.get();
             if (p == null) { SystemClock.sleep(40); continue; }
             long now = SystemClock.uptimeMillis();
+            // The longest wait between two reads of the line: when it first showed or last changed is known only that closely.
+            if (polled >= 0) poll = Math.max(poll, now - polled);
+            polled = now;
             wide = Boolean.TRUE.equals(p[6]);
             if ((Long) p[5] > 0) started = (Long) p[5];
             if ((Boolean) p[0] && p[1] == null) break;
@@ -382,8 +456,11 @@ public final class RideChartsValidation extends ValidationInstrumentation {
             previous = count; shownTexts++;
         }
         // On average (the line's 250 ms tick): one short gap on a busy emulator's main thread is no fault (#969 kit run 3).
+        // The span is measured from the first read that saw the line, which can come up to one poll after it showed, so
+        // one poll interval is slack too (#969 round 3).
         long shownFor = shownUntil - firstShown;
-        require(shownTexts * 250L <= shownFor + 250, "at most about four changes a second on average: " + shownTexts + " texts in " + shownFor + " ms");
+        require(shownTexts * 250L <= shownFor + 250 + poll, "at most about four changes a second on average: " + shownTexts + " texts in "
+                + shownFor + " ms (polled at most " + poll + " ms apart)");
         require("Loading rides…".equals(label), "TalkBack keeps Loading rides…: " + label);
         if (Build.VERSION.SDK_INT >= 30) require(value != null && value.startsWith("Reading rides… "), "with the line as its value: " + value);
         if (page.equals(ALL_RIDES) && size.equals("fold")) require(wide, "All rides on the unfolded Fold shows two panes");
@@ -667,6 +744,7 @@ public final class RideChartsValidation extends ValidationInstrumentation {
                     try { service.phoneRides.delete(rideId); } catch (Throwable ignored) { }
                 }
                 for (String name : loadingIds) try { new File(getTargetContext().getFilesDir(), "rides/" + name).delete(); } catch (Throwable ignored) { }
+                if (indexDir != null) try { java.nio.file.Files.walk(indexDir.toPath()).sorted(java.util.Comparator.reverseOrder()).forEach(path -> path.toFile().delete()); } catch (Throwable ignored) { }
                 if (chargeId != null) try { new File(getTargetContext().getFilesDir(), "charge-recordings/" + chargeId + ".csv").delete(); } catch (Throwable ignored) { }
                 main(() -> { activity.finish(); ScooterService.setUiVisible(false); getTargetContext().stopService(new Intent(getTargetContext(), ScooterService.class)); });
                 await(activity::isDestroyed, "the Activity did not finish", 8000);
