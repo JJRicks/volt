@@ -198,7 +198,7 @@ public final class AccountNumberTest {
         // Its text form never carries the key.
         String text = String.valueOf(AccountNumber.key("12345678"));
         require(text.equals("hidden") && !text.contains("BC614E"), "a typed number's key prints as hidden: " + text);
-        require(String.valueOf(AccountNumber.key("0")).equals("refused zero"), "a refusal prints its word");
+        require(String.valueOf(AccountNumber.key("0")).equals("zero"), "a refusal prints its word");
     }
 
     /**

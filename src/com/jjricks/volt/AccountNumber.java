@@ -86,7 +86,7 @@ final class AccountNumber {
         private Typed(String key, Refusal refusal) { this.key = key; this.refusal = refusal; }
         /** The owner key, or null when the number was refused. */
         String key() { return key; }
-        @Override public String toString() { return refusal == null ? "hidden" : "refused " + refusal.word; }
+        @Override public String toString() { return refusal == null ? "hidden" : refusal.word; }
     }
 
     /**
@@ -124,7 +124,7 @@ final class AccountNumber {
      * when the number leaves it zero, kept when the number fills it.
      */
     static String keyOf(long number) {
-        if (number < 1 || number > MAX_NUMBER) throw new IllegalArgumentException("account number out of range");
+        if (number < 1 || number > MAX_NUMBER) throw new IllegalArgumentException();
         StringBuilder hex = new StringBuilder(12);
         for (int shift = 40; shift >= 0; shift -= 8) {
             int b = (int) ((number >>> shift) & 0xFF);
