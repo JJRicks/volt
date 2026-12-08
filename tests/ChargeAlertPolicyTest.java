@@ -3,6 +3,7 @@ package com.jjricks.volt;
 import com.jjricks.volt.ChargeAlertPolicy.Event;
 import com.jjricks.volt.ChargeAlertPolicy.Link;
 import com.jjricks.volt.ChargeAlertPolicy.Settings;
+import com.jjricks.volt.ChargeAlertPolicy.Simulated;
 import com.jjricks.volt.ChargeAlertPolicy.State;
 
 public final class ChargeAlertPolicyTest {
@@ -59,6 +60,13 @@ public final class ChargeAlertPolicyTest {
         check(!sim.set("", "39991|", chosen) && !sim.set(null, "39991|", chosen) && !sim.set("a", "39991|", null) && sim.empty(),
                 "No scooter or no settings: nothing held");
         check(sim.shown(null, null, saved) == saved, "No scooter: saved");
+        // #967 F03: a model switch away and back between reads, told as it happens, does not bring the old choice back.
+        Simulated away = new Simulated();
+        away.set("a", "24182|", chosen);
+        away.model("24182|");
+        check(away.shown("a", "24182|", saved).equals(chosen), "Told the same model: the choice stays");
+        away.model("39991|"); away.model("24182|");
+        check(away.empty() && away.shown("a", "24182|", saved) == saved, "Away and back between reads: the scooter's own alerts");
     }
 
     /**
@@ -84,6 +92,9 @@ public final class ChargeAlertPolicyTest {
         int sim = source.indexOf("public boolean setSimulation(boolean enabled) {");
         check(sim >= 0 && source.substring(sim, source.indexOf("\n    }", sim)).contains("simulatedAlerts.clear();"),
                 "Starting or ending a simulation clears its alert choices");
+        int changed = source.indexOf("private void changed(){");
+        check(changed >= 0 && source.substring(changed, source.indexOf("\n", changed)).contains("if(simulating())simulatedAlerts.model(simulatedAlertModel());"),
+                "Every change tells the simulated choices the model, so a model change clears them at once (#967 F03)");
         check(source.split("putString\\(\"charge_alerts_\"", -1).length == 2, "setChargeAlerts is the only place the alerts are saved");
     }
 

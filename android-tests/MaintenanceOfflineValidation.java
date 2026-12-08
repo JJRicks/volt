@@ -63,6 +63,7 @@ public final class MaintenanceOfflineValidation extends ValidationInstrumentatio
     private String neverRead, stale;
     private int assertions;
     private final ArrayList<String> screenshots = new ArrayList<>();
+    private final ArrayList<String> skipped = new ArrayList<>();
 
     @Override public void onCreate(Bundle args) { arguments = args == null ? new Bundle() : args; start(); }
 
@@ -85,6 +86,7 @@ public final class MaintenanceOfflineValidation extends ValidationInstrumentatio
             result.putString("result", "FAIL"); result.putString("error", android.util.Log.getStackTraceString(error));
         } finally {
             result.putInt("assertions", assertions); result.putString("screenshots", screenshots.toString());
+            if (!skipped.isEmpty()) result.putString("skipped", skipped.toString());
             result.putBoolean("physical_device_tested", false);
             stop();
             if (foundLocales != null) try { restoreLocales(); } catch (Throwable ignored) { }
@@ -231,9 +233,9 @@ public final class MaintenanceOfflineValidation extends ValidationInstrumentatio
         click("maintenance_when_earlier");
         TextView button = (TextView) ((ViewGroup) sheetView("maintenance_earlier_rows")).getChildAt(1);
         String today = button.getText().toString();
-        require(java.time.LocalDate.now().getDayOfMonth() > 1, "Needs a day of the month after the 1st (the picker picks the 1st)");
         main(button::performClick); settle(); SystemClock.sleep(600);
-        pickFirstOfMonth();
+        // Always a day other than today: the 1st of this month, or on the 1st the previous month's 1st (#967 F01).
+        pickFirstOfMonth(java.time.LocalDate.now().getDayOfMonth() == 1);
         await(() -> !today.contentEquals(button.getText()), "The picked date did not reach the date button");
         String picked = button.getText().toString();
         screenshot("earlier-picked");
@@ -251,10 +253,21 @@ public final class MaintenanceOfflineValidation extends ValidationInstrumentatio
         require(reminder(neverRead, "Check the lights (synthetic)").getLong("baseWall") >= before - 1000, "Now did not count from today");
     }
 
-    /** In the system date picker on screen: the 1st of the shown month, then OK. */
-    private void pickFirstOfMonth() {
+    /** In the system date picker on screen: the 1st of the shown month (after Previous month when asked), then OK. */
+    private void pickFirstOfMonth(boolean previousMonth) {
         android.app.UiAutomation automation = getUiAutomation();
         android.view.accessibility.AccessibilityNodeInfo root = null;
+        if (previousMonth) {
+            List<android.view.accessibility.AccessibilityNodeInfo> prev = null;
+            long until = SystemClock.uptimeMillis() + 5000;
+            while (SystemClock.uptimeMillis() < until && (prev == null || prev.isEmpty())) {
+                root = automation.getRootInActiveWindow();
+                prev = root == null ? null : root.findAccessibilityNodeInfosByViewId("android:id/prev");
+                if (prev == null || prev.isEmpty()) SystemClock.sleep(200);
+            }
+            require(prev != null && !prev.isEmpty() && prev.get(0).performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK), "Could not go to the previous month");
+            SystemClock.sleep(800);
+        }
         long end = SystemClock.uptimeMillis() + 5000;
         android.view.accessibility.AccessibilityNodeInfo day = null;
         while (SystemClock.uptimeMillis() < end && day == null) {
@@ -284,7 +297,12 @@ public final class MaintenanceOfflineValidation extends ValidationInstrumentatio
      * the reminder's own distance. Pads (Either, 500 km) is edited in each language and unit; the manual's Add in miles.
      */
     private void commaRegions() throws Exception {
-        if (Build.VERSION.SDK_INT < 33) throw new IllegalStateException("The comma-region cases need API 33 (per-app languages)");
+        if (Build.VERSION.SDK_INT < 33) {
+            // Per-app languages need API 33; the rest of this validation still runs (#967 F02).
+            android.util.Log.w("MaintenanceOfflineValidation", "Skipped the comma-region cases: per-app languages need API 33, this is API " + Build.VERSION.SDK_INT);
+            skipped.add("comma-region cases (per-app languages need API 33; API " + Build.VERSION.SDK_INT + ")");
+            return;
+        }
         String pads = reminder(neverRead, "Pads (synthetic)").getString("id");
         require(reminder(neverRead, "Pads (synthetic)").getDouble("km") == 500, "Pads starts at 500 km");
         String[][] cases = {{"en-DE", ","}, {"de-DE", ","}, {"en-US", "."}};

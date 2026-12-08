@@ -180,7 +180,8 @@ final class MaintenanceView {
     /**
      * The distance Save writes, in km (NaN when the field isn't a number): the reminder's own distance while the field
      * still shows the text it was filled with, so an edit that leaves it alone never rounds it to one decimal (#715
-     * review); otherwise the typed number in the rider's units. filled is null when the field started empty.
+     * review); otherwise the typed number in the rider's units. filled is null when the field started empty or a
+     * shortcut chip has set it since: a shortcut is a change, even when its label equals the rounded prefill.
      */
     static double distanceKm(String typed, String filled, Double filledKm, String units) {
         if (filled != null && filledKm != null && filled.equals(typed)) return filledKm;

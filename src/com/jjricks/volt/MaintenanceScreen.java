@@ -576,13 +576,14 @@ final class MaintenanceScreen {
         distanceBox.addView(fieldLabel(T.maintenanceDistanceField(MaintenanceView.unit(units))));
         EditText distance = field(null, true); distance.setTag(TAG_DISTANCE); distanceBox.addView(distance, new LinearLayout.LayoutParams(-1, -2));
         // Filled in the locale Save parses it in; left as filled, Save keeps the reminder's own distance (no rounding).
-        final String filledDistance = shown != null && shown.byDistance() ? MaintenanceView.editNumber(MaintenanceView.fromKm(shown.km, units)) : null;
-        final Double filledKm = filledDistance == null ? null : shown.km;
-        if (filledDistance != null) distance.setText(filledDistance);
+        // A shortcut chip is a change (filledDistance[0] null): its exact value is saved, even when its label equals the prefill.
+        final String[] filledDistance = {shown != null && shown.byDistance() ? MaintenanceView.editNumber(MaintenanceView.fromKm(shown.km, units)) : null};
+        final Double filledKm = filledDistance[0] == null ? null : shown.km;
+        if (filledDistance[0] != null) distance.setText(filledDistance[0]);
         Flow distanceChips = new Flow();
         for (int value : MaintenanceView.DISTANCE_CHIPS) {
             String label = T.fmtQuantity(Fmt.groupedInteger(Locale.US, value), MaintenanceView.unit(units));
-            distanceChips.addView(ui.chip(label, false, () -> { distance.setText(Fmt.integer(value)); distance.setSelection(distance.length()); distance.setError(null); }));
+            distanceChips.addView(ui.chip(label, false, () -> { filledDistance[0] = null; distance.setText(Fmt.integer(value)); distance.setSelection(distance.length()); distance.setError(null); }));
         }
         distanceBox.addView(distanceChips);
         TextView wholeKm = ui.caption(T.maintenanceWholeKm()); wholeKm.setPadding(ui.dp(2), ui.dp(6), ui.dp(2), 0);
@@ -677,7 +678,7 @@ final class MaintenanceScreen {
             if (task[0].isEmpty() && typed.isEmpty()) { name.setError(T.maintenanceNameEmpty()); return; }
             Double km = null; int days = 0, months = 0;
             if (mode[0] != 1) {
-                double inKm = MaintenanceView.distanceKm(distance.getText().toString(), filledDistance, filledKm, units);
+                double inKm = MaintenanceView.distanceKm(distance.getText().toString(), filledDistance[0], filledKm, units);
                 if (Double.isNaN(inKm) || inKm <= 0 || inKm > MaintenancePolicy.MAX_KM) { distance.setError(T.maintenanceNumberInvalid()); return; }
                 km = inKm;
             }

@@ -83,6 +83,11 @@ public final class ChargeAlertPolicy {
         /** The simulation started or ended: every simulated choice goes. */
         public void clear() { chosen.clear(); model = null; }
         public boolean empty() { return chosen.isEmpty(); }
+        /**
+         * The simulated model as it is now, told on each change (ScooterService.changed): a different model clears the
+         * choices at once, so switching the model away and back between reads never brings the old choice back.
+         */
+        public void model(String next) { follow(next); }
         private void follow(String next) {
             String m = next == null ? "" : next;
             if (!m.equals(model)) { chosen.clear(); model = m; }
