@@ -2164,6 +2164,8 @@ public final class MoreScreen implements AppScreen {
      * its sheet (try, readback, "Did you see it change?") and Set back returns a kept try's earlier value in one tap.
      * Ordinary Scooter rows are unchanged. Rows rebuild when the model or the fields this scooter reports change.
      */
+    /** The Lab's Faster live readings card, shown only where the model's 0x71 speed layout is known. */
+    private LinearLayout fasterGroup;
     private void lab() {
         LinearLayout intro = ui.card(); intro.setOrientation(LinearLayout.HORIZONTAL); intro.setGravity(Gravity.TOP);
         intro.setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(16)); intro.setTag("lab-intro");
@@ -2187,6 +2189,10 @@ public final class MoreScreen implements AppScreen {
         cardDestination.addView(labNotice, np);
         labList = column(); cardDestination.addView(labList, new LinearLayout.LayoutParams(-1, -2));
         labFoot = footnote("");
+        // Faster live readings (FastSpeedReads): an app switch that only reads, offered where this scooter's ride read (0x71)
+        // speed layout is known (ModelRegistry.rideReadSpeed); hidden on every other model.
+        fasterGroup = group(); fasterGroup.setTag("lab_faster_readings");
+        preferenceToggle(fasterGroup, "speed", T.moreLabFasterReadings(), T.moreLabFasterReadingsSub(), FastSpeedReads.KEY, false);
         LinearLayout tools = group();
         row(tools, "stats", T.moreLabEvidence(), null, this::commandEvidence).view.setTag("lab-evidence");
         dangerRow(tools, T.moreLabClearTries(), this::clearTries).view.setTag("lab-clear");
@@ -2226,6 +2232,7 @@ public final class MoreScreen implements AppScreen {
                 : offeredElsewhere ? T.moreLabFootElsewhere() : T.moreLabFoot()) + kept);
         boolean offline = ble.state() == BleController.State.DISCONNECTED;
         reveal(labConnect, offline);
+        reveal(fasterGroup, ble.fasterReadingsOffered());
         CapabilityResolver.Reason held = null;
         List<String> live = new ArrayList<>(tryable); live.addAll(verify);
         for (String key : live) { CapabilityResolver.Reason reason = ble.tryDecision(key).reason; if (held == null && LAB_HELD.contains(reason)) held = reason; }
