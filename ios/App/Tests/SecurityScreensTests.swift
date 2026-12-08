@@ -458,7 +458,7 @@ extension SecurityScreensTests {
         c.enablePin(true)
         XCTAssertEqual(c.security.pending, "pin", "held for the read: pending, as a change in flight")
         XCTAssertTrue(c.security.busy)
-        XCTAssertEqual(c.securityMessage, TextCatalog.string("ble_applying", ScooterCommands.find("pin").label.lowercased()))
+        XCTAssertEqual(c.securityMessage, TextCatalog.string("ble_applying", (ScooterCommands.feature("pin")?.label ?? "pin").lowercased()))
         XCTAssertEqual(securityFrames().map { $0[3] }, [0x7a], "only the read so far")
         clock.advance(1_000)
         XCTAssertEqual(securityFrames().map { $0[3] }, [0x7a, 0x63, 0x7a], "the read, the change, its own read")
