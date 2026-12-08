@@ -396,6 +396,7 @@ public final class OnboardingScreen implements AppScreen {
 
     @Override public void close() {
         closed = true;
+        if (accountField != null) accountField.setText("");
         if (identityField != null) identityField.setText("");
         for (AlertDialog dialog : new ArrayList<>(dialogs)) dialog.dismiss();
         dialogs.clear();
@@ -658,6 +659,8 @@ public final class OnboardingScreen implements AppScreen {
         String keepName = nameField != null ? nameField.getText().toString() : null;
         int keepStep = renderedKey.isEmpty() ? -1 : Integer.parseInt(renderedKey.substring(0, renderedKey.indexOf('|')));
         if (identityField != null) identityField.setText("");
+        if (accountField != null) accountField.setText("");
+        accountField = null;
         updaters.clear(); identityField = null; nameField = null; title = null; sheet = null;
         tickChanged = null;
         root.removeAllViews();
@@ -1339,8 +1342,9 @@ public final class OnboardingScreen implements AppScreen {
     /**
      * "Use your NAVEE account number" (2.0.8; the iPhone's #773 route, its rules exactly: AccountNumber.key). Volt makes
      * the key the NAVEE app sends from its account's number, so the NAVEE app keeps working. The number is key material:
-     * it is never saved, logged or reported; only the key it makes is saved, by the typed key's rules (saveSetupKey), with
-     * route word account_id. The field is cleared like the typed key's when the page goes.
+     * it is never saved, logged or reported. Only the key it makes is saved, by the typed key's own save (saveIdentity, so
+     * #972's rules hold unchanged), then its route word becomes account_id. The key waits in setup's identity field, never
+     * shown; both fields are cleared when the page goes.
      */
     private void enterAccountNumber() {
         scaffold(true);
@@ -1351,7 +1355,10 @@ public final class OnboardingScreen implements AppScreen {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.topMargin = ui.dp(20);
         content.addView(label, lp);
         EditText field = new EditText(host.activity());
-        identityField = field;
+        accountField = field;
+        // The identity field Save reads: the key the number makes, or nothing. Never on screen.
+        EditText key = new EditText(host.activity());
+        identityField = key;
         // A text key listener under a number keyboard: a paste keeps what it brings, so the iPhone's refusals can say why.
         field.setKeyListener(android.text.method.TextKeyListener.getInstance());
         field.setRawInputType(InputType.TYPE_CLASS_NUMBER);
@@ -1379,6 +1386,8 @@ public final class OnboardingScreen implements AppScreen {
         View starting = spinnerOn(save);
         Runnable update = () -> {
             AccountNumber.Typed typed = AccountNumber.key(field.getText().toString());
+            String made = typed.key() == null ? "" : typed.key();
+            if (!made.contentEquals(key.getText())) key.setText(made);
             boolean storeReady = profiles() != null;
             save.setEnabled(typed.key() != null && storeReady);
             starting.setVisibility(storeReady ? View.GONE : View.VISIBLE);
@@ -1407,12 +1416,25 @@ public final class OnboardingScreen implements AppScreen {
         }
     }
 
-    /** Save and continue on the account number page: the key the number makes, saved as a typed key is (saveSetupKey). */
+    /** The account number page's field, while it is shown; cleared with the identity field. */
+    private EditText accountField;
+
+    /**
+     * Save and continue on the account number page: the key the number made goes through the typed key's own save
+     * (saveIdentity: its record first, its profile committed, #972's tie rules), then the profile it saved is marked as the
+     * account number route's (KeyRoute.ACCOUNT_ID), which only says where the key came from.
+     */
     private void saveAccountNumber() {
-        if (identityField == null) return;
-        String key = AccountNumber.key(identityField.getText().toString()).key();
-        if (key == null) return;
-        saveSetupKey(key, 0, KeyRoute.ACCOUNT_ID);
+        if (identityField == null || accountField == null) return;
+        String key = AccountNumber.key(accountField.getText().toString()).key();
+        if (key == null || !key.contentEquals(identityField.getText())) return;
+        saveIdentity();
+        ScooterProfiles store = profiles();
+        ScooterProfiles.Profile saved = find(store, prefs.getString(KEY_CREATED, ""));
+        if (saved != null && saved.identity.equalsIgnoreCase(key) && saved.role == 0 && KeyRoute.TYPED.equals(saved.keyRoute)) {
+            saved.keyRoute = KeyRoute.ACCOUNT_ID;
+            store.update(saved);
+        }
     }
 
     /**
@@ -1807,15 +1829,6 @@ public final class OnboardingScreen implements AppScreen {
         String entered = identityField.getText().toString();
         OwnerIdentityParser.Result parsed = parseIdentity(entered);
         if (parsed == null) return;
-        saveSetupKey(parsed.identity, parsed.role, KeyRoute.ofIdentityInput(entered));
-    }
-
-    /**
-     * Saves a key setup was given on its identity step (typed, or an owner file's text pasted there) or made from an account
-     * number on its account number page (AccountNumber.key, route KeyRoute.ACCOUNT_ID): the same rules for both, #972's
-     * included. The key it corrects goes only while no scooter may hold it (mayRemoveCreated).
-     */
-    private void saveSetupKey(String identity, int role, String route) {
         ScooterProfiles store = profiles();
         if (store == null) return;
         if (!prepareProfileChange()) return;
@@ -1833,7 +1846,7 @@ public final class OnboardingScreen implements AppScreen {
             // Replace only a profile this flow created earlier, never one the owner already had.
             ScooterProfiles.Profile earlier = find(store, prefs.getString(KEY_CREATED, ""));
             ScooterProfiles.Profile profile;
-            if (earlier != null && earlier.identity.equalsIgnoreCase(identity) && earlier.role == role) {
+            if (earlier != null && earlier.identity.equalsIgnoreCase(parsed.identity) && earlier.role == parsed.role) {
                 if (!name.trim().isEmpty()) { earlier.name = name.trim(); earlier.nameDefault = false; }
                 store.update(earlier); store.select(earlier.id); profile = earlier;
             } else {
@@ -1843,7 +1856,7 @@ public final class OnboardingScreen implements AppScreen {
                 String id = UUID.randomUUID().toString();
                 if (!recordSetupKey(id)) { keyNotSaved(); return; }
                 ScooterProfiles.Profile active = store.active();
-                profile = store.createWithRecord(id, name, identity, role, route);
+                profile = store.createWithRecord(id, name, parsed.identity, parsed.role, KeyRoute.ofIdentityInput(entered));
                 if (!store.saveNow()) {
                     // Never offered, so it goes with its record; the scooter chosen before comes back.
                     store.remove(profile.id);

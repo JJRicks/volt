@@ -225,7 +225,7 @@ public final class AccountNumberTest {
 
     /**
      * Setup asks AccountNumber only for a key (AccountNumber.key(...).key()) and its refusal: it never reads digits back,
-     * never stores the typed text, and saves the key by the typed key's rules (saveSetupKey) with the account_id word.
+     * never stores the typed text, and saves the key through the typed key's own save (saveIdentity), then the account_id word.
      */
     private static void setupNeverKeepsTheNumber() throws Exception {
         String setup = code(read(Paths.get("src/com/jjricks/volt/OnboardingScreen.java")));
@@ -235,8 +235,9 @@ public final class AccountNumberTest {
         String page = setup.substring(start, end);
         for (String banned : new String[]{"Log.", "System.out", "putString", "edit()", "report", "Report", "toast(", "ClipData"})
             require(!page.contains(banned), "the account number page has no " + banned);
-        require(page.contains("saveSetupKey(key, 0, KeyRoute.ACCOUNT_ID)"), "the key is saved as a typed key is, with the account_id word");
-        require(page.contains("identityField = field"), "the field is cleared with the typed key's when the page goes");
+        require(page.contains("saveIdentity();") && page.contains("saved.keyRoute = KeyRoute.ACCOUNT_ID;"),
+                "the key goes through the typed key's own save, then takes the account_id word");
+        require(page.contains("identityField = key;") && page.contains("accountField = field;"), "both fields are cleared with the typed key's when the page goes");
         require(!setup.contains("FLAG_SECURE") && !setup.contains("setSecure"), "no screenshot blocking (owner's rule)");
     }
 
