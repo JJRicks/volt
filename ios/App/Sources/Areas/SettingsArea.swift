@@ -89,6 +89,8 @@ final class SettingsArea: VoltArea {
             ScooterCardsRenders.seed(model)
             var target = model.store.scooters.first?.id
             if screen != "scooters-edit" {
+                // In the ST3 Pro's place, so the list shows it without scrolling.
+                if let spare = model.store.scooters.dropFirst().first { model.store.remove(spare.id) }
                 let answered = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:03", advertisedPid: "39991",
                                             ownerModel: "GT5 Max")
                 model.store.put(answered)

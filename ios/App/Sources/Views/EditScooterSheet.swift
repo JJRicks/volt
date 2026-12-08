@@ -23,6 +23,7 @@ struct EditScooterSheet: View {
     @State private var error: String?
     @State private var started = false
     @FocusState private var focused: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let saved = model.store.scooter(id)
@@ -61,14 +62,12 @@ struct EditScooterSheet: View {
                     action(FindText.entry, symbol: "magnifyingglass", id: "scooter-find",
                            spoken: TextCatalog.string("more_scooters_find_new_address_named", title), then: .find)
                 }
+                // At the accessibility sizes the dialog's buttons follow the words: pinned over the keyboard, stacked, they
+                // left the name a sliver of room.
+                if typeSize.isAccessibilitySize { dialogButtons.padding(.top, 12) }
             }
         } bottom: {
-            // The dialog's Cancel (muted) and Save name (red text), side by side at the end where both fit, else stacked.
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { Spacer(minLength: 0); cancelButton(full: false); saveButton(full: false) }
-                VStack(spacing: 6) { saveButton(full: true); cancelButton(full: true) }
-            }
-            .font(VoltType.button.font)
+            if !typeSize.isAccessibilitySize { dialogButtons }
         }
         // The sheet covers the window's overlay: a refusal shows on the sheet itself (Android's toast over the dialog).
         .overlay(alignment: .bottom) { RideOverlay() }
@@ -90,6 +89,15 @@ struct EditScooterSheet: View {
             .accessibilityLabel(TextCatalog.string("more_scooters_name"))
             .accessibilityIdentifier("scooter-name")
             .padding(.top, 6)
+    }
+
+    /// The dialog's Cancel (muted) and Save name (red text), side by side at the end where both fit, else stacked.
+    private var dialogButtons: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { Spacer(minLength: 0); cancelButton(full: false); saveButton(full: false) }
+            VStack(spacing: 6) { saveButton(full: true); cancelButton(full: true) }
+        }
+        .font(VoltType.button.font)
     }
 
     /// MoreScreen.note: Ui.caption, 12 sp muted, 7 dp above and below.

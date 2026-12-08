@@ -22,7 +22,6 @@ struct DriveModeStepView: View {
     @State private var finished = false
     /// Bumped on every change to the survey (a class), so the screen redraws.
     @State private var version = 0
-    @State private var pulse = false
     private let tick = Timer.publish(every: Double(DriveModeWatch.tickMs) / 1000, on: .main, in: .common).autoconnect()
 
     private static let choices: [DriveModeSurvey.Label] = [.WALK, .ECO, .DRIVE, .SPORT]
@@ -79,11 +78,14 @@ struct DriveModeStepView: View {
     private func liveCard(asking: Int?, live: Bool) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Circle().fill(VoltPalette.accent).frame(width: 9, height: 9)
-                    .opacity(pulse ? 0.25 : 1)
-                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: pulse)
-                    .onAppear { if !reduceMotion { pulse = true } }
-                    .accessibilityHidden(true)
+                // The dot pulses 1 ↔ 0.25 every 0.9 s (DriveModeStep's ObjectAnimator), still with Reduce Motion.
+                TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { context in
+                    let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.8) / 1.8
+                    Circle().fill(VoltPalette.accent).frame(width: 9, height: 9)
+                        .opacity(reduceMotion ? 1 : DriveModeStepView.pulse(phase))
+                }
+                .frame(width: 9, height: 9)
+                .accessibilityHidden(true)
                 Text(reported).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).fixedSize(horizontal: false, vertical: true)
             }
             Text(prompt(asking: asking, live: live)).font(VoltTypeSpec(.bold, 18, .title3).font).foregroundStyle(VoltPalette.text)
@@ -129,6 +131,9 @@ struct DriveModeStepView: View {
         .accessibilityAddTraits(used ? .isSelected : [])
         .accessibilityIdentifier("drive-mode-" + label.text.lowercased())
     }
+
+    /// The dot's opacity through one 1.8 s cycle: 1 down to 0.25 and back, eased.
+    static func pulse(_ phase: Double) -> Double { 0.625 + 0.375 * cos(phase * 2 * .pi) }
 
     // MARK: confirming
 
