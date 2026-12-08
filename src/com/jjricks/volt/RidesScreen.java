@@ -123,8 +123,9 @@ public final class RidesScreen implements AppScreen {
      * Ride details' warning code reads (WarningSection): their own low-priority thread, so the full chart load (Expand)
      * on chartLoader never waits behind them (#992 round 1, F05).
      */
-    private final ExecutorService warningLoader = Executors.newSingleThreadExecutor(r -> { Thread t = new Thread(r, WARNING_THREAD); t.setDaemon(true); t.setPriority(Thread.MIN_PRIORITY); return t; });
-    static final String WARNING_THREAD = "ride-warning-codes";
+    private final ExecutorService warningLoader = Executors.newSingleThreadExecutor(r -> { Thread t = new Thread(r); t.setDaemon(true); t.setPriority(Thread.MIN_PRIORITY); warningThread = t; return t; });
+    /** warningLoader's thread (the emulator validation tells its reads apart by it). */
+    private volatile Thread warningThread;
     /** The warning codes sections on screen now: a page opening over them or closing again rechecks their reads. */
     private final Set<WarningSection> attachedWarnings = new LinkedHashSet<WarningSection>();
     private final ExecutorService thumbLoader = Executors.newSingleThreadExecutor(r -> { Thread t = new Thread(r, "ride-thumbnails"); t.setDaemon(true); t.setPriority(Thread.MIN_PRIORITY); return t; });

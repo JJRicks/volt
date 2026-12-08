@@ -550,20 +550,18 @@ public final class RideChartsValidation extends ValidationInstrumentation {
         call(cold, "flushIndex", new Class<?>[0]);
         store = cold;
         main(() -> setField(service, "rides", cold));
-        Field nameField = Class.forName("com.jjricks.volt.RidesScreen").getDeclaredField("WARNING_THREAD");
-        nameField.setAccessible(true);
-        String thread = (String) nameField.get(null);
+        showRides("dark");
+        Object screen = field(activity, "screen");
         java.util.concurrent.atomic.AtomicInteger started = new java.util.concurrent.atomic.AtomicInteger(), interrupted = new java.util.concurrent.atomic.AtomicInteger();
         Field hook = RideStore.class.getDeclaredField("replayHook");
         hook.setAccessible(true);
         hook.set(null, (Runnable) () -> {
-            if (!thread.equals(Thread.currentThread().getName())) return;
+            if (Thread.currentThread() != field(screen, "warningThread")) return;
             started.incrementAndGet();
             try { Thread.sleep(8000); } catch (InterruptedException cancelled) { interrupted.incrementAndGet(); Thread.currentThread().interrupt(); }
         });
         try {
-            showRides("dark");
-            boolean wide = (Boolean) field(field(activity, "screen"), "wide");
+            boolean wide = (Boolean) field(screen, "wide");
             open(first);
             await(() -> started.get() == 1, "the first ride's codes read never started", 15000);
             require(((ViewGroup) warningSection(first)).getChildCount() == 0, "from the index, the codes aren't known yet");
