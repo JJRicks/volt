@@ -147,6 +147,7 @@ on:
       - 'src/com/jjricks/volt/DriveModeSurvey.java'
       - 'src/com/jjricks/volt/EndlessMotion.java'
       - 'src/com/jjricks/volt/FastChargeTaper.java'
+      - 'src/com/jjricks/volt/FastPowerReads.java'
       - 'src/com/jjricks/volt/FastSpeedReads.java'
       - 'src/com/jjricks/volt/FeatureVariant.java'
       - 'src/com/jjricks/volt/FindNearby.java'

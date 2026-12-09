@@ -221,7 +221,11 @@ final class FastSpeedReads {
     }
 
     /** The connection activity's line: numbers only. */
-    String summary() {
+    String summary() { return summary(null); }
+    /** The same with the power reads (FastPowerReads; null: none) counted in; the stop named is the speed reads'. */
+    String summary(FastPowerReads power) {
+        long reads = this.reads + (power == null ? 0 : power.reads()), answers = this.answers + (power == null ? 0 : power.answers()),
+                misses = this.misses + (power == null ? 0 : power.misses());
         return "Faster readings: " + reads + " reads, " + answers + " answers, " + misses + " misses"
                 + (stop == Stop.NONE ? "" : "; stopped (" + stop.name().toLowerCase(java.util.Locale.ROOT) + ")");
     }
