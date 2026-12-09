@@ -124,7 +124,8 @@
          the page after the restore reloads Volt's data. -->
     <string name="ios_backup_reloads_when_done" volt:screen="Restore review" volt:purpose="note"
         volt:dnt="Volt">Volt reloads when the restore is done.</string>
-    <!-- The status once a restore is done (Android's backup_restored): the page's Close button reloads Volt's data. -->
+    <!-- The status once a restore is done (Android's backup_restored): the page's Close button reloads Volt's data.
+         Close is that button's word: use the same word as common_close ("Close") in this language. -->
     <string name="ios_backup_restored" volt:screen="Restore review" volt:purpose="status"
         volt:dnt="Volt">Restored. Tap Close to reload Volt.</string>
     <string name="ios_backup_no_address">%1$s has no Bluetooth address in this file, so this iPhone can\'t find it yet. It can connect once Find it nearby comes to the iPhone.</string>
