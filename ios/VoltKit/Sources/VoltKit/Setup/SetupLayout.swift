@@ -29,6 +29,8 @@ public enum SetupLayout {
     /// The pages of the iPhone's setup guide.
     public enum Page: Sendable, Equatable {
         case welcome, path, qr, identity, newKey, ownerFile, connect, done
+        /// Setup's questions after the first (#994): "Keep using the NAVEE app with this scooter?" and "Best ways for you".
+        case keep, ways
     }
 
     /// number(step): the progress step a page shows. PATH 0; IMPORT and IDENTITY (typed key, made key, the QR code's key
@@ -37,7 +39,7 @@ public enum SetupLayout {
         switch page {
         case .qr, .identity, .newKey, .ownerFile: return 5
         case .connect: return 7
-        case .welcome, .path, .done: return 0
+        case .welcome, .path, .keep, .ways, .done: return 0
         }
     }
 
@@ -80,6 +82,15 @@ public enum SetupLayout {
     public static let optionTitle = 16.0, optionDetail = 12.5, optionDetailTop = 4.0
     public static let optionWordsLead = 14.0, optionWordsTrail = 10.0, optionRadio = 22.0, optionGap = 10.0, optionsTop = 16.0
     public static let chipText = 11.5, chipPaddingH = 9.0, chipPaddingV = 3.0, chipBelow = 6.0
+    /// The question pages' answer cards (OnboardingScreen.answer, #994): the option card with a 20 dp chevron in the dim
+    /// ink for the radio. The ways page's answer line (13 sp, its Change link 13 sp too, 4 dp under the heading) and its
+    /// warning card (13 sp, 2 dp extra line spacing, 12 by 10 dp padding, radius 14, 12 dp above; the 18 dp triangle 1 dp
+    /// down, 10 dp before the words; the orange at 31 of 255 dark, 26 light).
+    public static let answerChevron = 20.0
+    public static let waysSummaryText = 13.0, waysSummaryTop = 4.0
+    public static let warningText = 13.0, warningLineSpacing = 2.0, warningPaddingH = 12.0, warningPaddingV = 10.0
+    public static let warningRadius = 14.0, warningTop = 12.0, warningIcon = 18.0, warningIconTop = 1.0, warningGap = 10.0
+    public static func warningFillAlpha(dark: Bool) -> Double { (dark ? 31 : 26) / 255 }
 
     /// The card's fill when chosen: the surface blended toward the accent (9% dark, 6% light).
     public static func optionBlend(dark: Bool) -> Double { dark ? 0.09 : 0.06 }
@@ -95,8 +106,6 @@ public enum SetupLayout {
         return channel(16) | channel(8) | channel(0)
     }
 
-    /// choosePath's options: the "Recommended" chip is on the first route (WEBADB on Android, the QR code on the iPhone).
-    public static func recommended(_ path: SetupFlow.Path) -> Bool { path == .qr }
 
     // MARK: hero (OnboardingScreen.Hero)
 
@@ -174,10 +183,18 @@ public enum SetupLayout {
         /// Cancel while a connection is trying; Set up another way only after a scooter refused a key Volt made, or
         /// once an attempt stopped while setup's typed key is tied to a scooter that may hold it (#989 F06).
         public let cancel: Bool, otherWay: Bool
+        /// After a refused account number's key (#994 F07), while that key isn't tied to a scooter: Set up another way
+        /// back to the ways with the account number still chosen, so a corrected number replaces the refused key. Never
+        /// beside the link above.
+        public var numberWay = false
     }
 
-    public static func connectFooter(busy: Bool, tried: Bool, refusedMadeKey: Bool, tiedTypedKey: Bool = false) -> ConnectFooter {
-        ConnectFooter(connect: !busy, tryAgain: tried, cancel: busy, otherWay: !busy && (refusedMadeKey || tiedTypedKey))
+    public static func connectFooter(busy: Bool, tried: Bool, refusedMadeKey: Bool, tiedTypedKey: Bool = false,
+                                     refusedAccountKey: Bool = false) -> ConnectFooter {
+        let otherWay = !busy && (refusedMadeKey || tiedTypedKey)
+        var footer = ConnectFooter(connect: !busy, tryAgain: tried, cancel: busy, otherWay: otherWay)
+        footer.numberWay = !busy && refusedAccountKey && !tiedTypedKey && !otherWay
+        return footer
     }
 
     /// The checklist card: 20 dp corners, 16 by 4 dp padding, 18 dp under the heading; rows 56 dp at least, 10 dp above

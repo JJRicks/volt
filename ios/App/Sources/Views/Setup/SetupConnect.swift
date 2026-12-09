@@ -40,7 +40,8 @@ struct SetupConnectView: View {
 
     var body: some View {
         if let connection {
-            SetupConnectAttempt(connection: connection, made: session.made, fromAccount: session.fromAccount, retry: retry, otherWay: otherWay) {
+            SetupConnectAttempt(connection: connection, made: session.made, fromAccount: session.fromAccount, retry: retry, otherWay: otherWay,
+                                numberWay: numberWay) {
                 // Ready: on to You're connected, once.
                 if router.path.last != .setup(.done) { router.path.append(.setup(.done)) }
             }
@@ -443,7 +444,8 @@ struct SetupConnectView: View {
         model.connect(id, fresh: true)
     }
 
-    /// "Set up another way": back to the path page. This setup's scooter stays until the next pick decides
+    /// "Set up another way": back to the ways, re-ranked (#994 F06: after a refused made key the copy route leads and a
+    /// new key is no longer recommended), its questions behind it. This setup's scooter stays until the next pick decides
     /// (reuseOrRelease); the scan can offer it again. For a typed key tied to a scooter that may hold it (tiedTypedKey,
     /// #989 F06) only setup's pointer to that scooter goes: it stays in My scooters, whole (key, tie, identifiers), and
     /// the same key picked next gets a scooter and a record of its own. Nothing is released or deleted.
@@ -455,8 +457,19 @@ struct SetupConnectView: View {
         session.scooterID = nil
         session.notice = nil
         session.error = nil
-        // Back from the path page still returns where setup was opened (My scooters, Settings), as Cancel does.
-        router.path = session.returnPath + [.setup(.path)]
+        // Back from the first question still returns where setup was opened (My scooters, Settings), as Cancel does.
+        session.showWays(router: router)
+    }
+
+    private func numberWay() { Self.accountAnotherWay(model: model, session: session, router: router) }
+
+    /// "Set up another way" after a refused account number (#994 F07, accountAnotherWay): back to the ways with the
+    /// account number still chosen, so Continue opens the number page again. Setup keeps its pointers to the refused
+    /// key's scooter, as Back does, so a corrected number replaces it (reuseOrRelease) instead of leaving it saved.
+    static func accountAnotherWay(model: AppModel, session: SetupSession, router: Router) {
+        SetupBack.stopConnecting(model: model, session: session)
+        session.path = .account
+        router.path = session.returnPath + session.questionStack
     }
 }
 
@@ -532,6 +545,7 @@ struct SetupConnectAttempt: View {
     var fromAccount = false
     let retry: () -> Void
     let otherWay: () -> Void
+    var numberWay: () -> Void = {}
     let ready: () -> Void
     @EnvironmentObject private var model: AppModel
     @ObservedObject private var session = SetupSession.shared
@@ -546,7 +560,9 @@ struct SetupConnectAttempt: View {
         // OnboardingScreen: after an attempt, a WAITING controller's message is the problem to show ("Timed out ·
         // retrying") while Cancel stays.
         let problem = why.map { Self.stoppedText($0, made: made, fromAccount: fromAccount) } ?? connection.retryNote
-        let footer = SetupLayout.connectFooter(busy: busy, tried: true, refusedMadeKey: refused, tiedTypedKey: tied)
+        let shown = Self.shownWord(why, made: made, fromAccount: fromAccount)
+        let footer = SetupLayout.connectFooter(busy: busy, tried: true, refusedMadeKey: refused, tiedTypedKey: tied,
+                                               refusedAccountKey: shown == SetupWays.SHOWN_ACCOUNT_REFUSED)
         SetupPage(page: .connect, title: Self.title(state, connection: connection)) {
             // "Volt already has this key for <name>" (the account number route's pick of a saved scooter).
             if let notice = session.notice {
@@ -575,8 +591,24 @@ struct SetupConnectAttempt: View {
             if footer.otherWay {
                 SetupLink(title: SetupText.otherWay, action: otherWay).accessibilityIdentifier("setup-other-way")
             }
+            if footer.numberWay {
+                SetupLink(title: SetupText.otherWay, action: numberWay).accessibilityIdentifier("setup_account_other_way")
+            }
         }
         .onChange(of: connection.phase, initial: true) { _, phase in if phase == .ready { ready() } }
+        // The connection report says which refusal line the rider saw (never the key).
+        .onChange(of: shown, initial: true) { _, word in session.recordRefusal(word) }
+    }
+
+    /// Which refusal line the stop shows, for the connection report (SetupWays.SHOWN_*; OnboardingScreen.refusalShown):
+    /// a refused made key, a refused key from an account number (a refused pending key on that route too), any other
+    /// owner refusal; nil for a stop that isn't one.
+    static func shownWord(_ why: String?, made: Bool, fromAccount: Bool) -> String? {
+        guard let why else { return nil }
+        let rejected = why == L.failure(.ownerRejected(1))
+        if made && rejected { return SetupWays.SHOWN_NEW_KEY_REFUSED }
+        if fromAccount && (rejected || why == L.keptPreviousKey) { return SetupWays.SHOWN_ACCOUNT_REFUSED }
+        return rejected || why == L.keptPreviousKey ? SetupWays.SHOWN_OWNER_REJECTED : nil
     }
 
     /// The stop's words: a refused made key says the scooter has an owner; a refused key from an account number says
