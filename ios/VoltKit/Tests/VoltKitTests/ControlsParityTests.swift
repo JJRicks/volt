@@ -74,7 +74,8 @@ private enum Controls {
     static func describe(_ v: FeatureVariant) -> String {
         ["\(v.feature)", "\(v.cmd)", ints(v.selector), ints(v.values), v.labels.joined(separator: "/"), v.unit, "\(v.min)", "\(v.max)", "\(v.step)",
          "\(v.offset)", "\(v.mask)", "\(v.shift)", v.decode.rawValue, "\(v.parked)", "\(v.owner)", "\(v.lab)", "\(v.dynamicChoices)",
-         "\(v.readable)", "\(v.sentinel)", v.sentinelLabel, "\(v.valueMask)"].joined(separator: ",")
+         "\(v.readable)", "\(v.sentinel)", v.sentinelLabel + (v.sentinelShort.isEmpty ? "" : "|" + v.sentinelShort),
+         "\(v.valueMask)"].joined(separator: ",")
     }
     /// A frame's hex or "!" and the refusal; nil when Swift refuses an opcode Java builds (0x61, 0x63).
     static func built(_ body: () throws -> [UInt8]) -> String {
