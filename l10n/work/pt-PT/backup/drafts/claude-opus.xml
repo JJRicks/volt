@@ -96,4 +96,5 @@
     <string name="backup_restore_button" volt:src="fc408ea6948516eb021bacde18ce5b83fa08254e">Restaurar</string>
     <string name="backup_restoring" volt:src="85942b331a9789eb9474e531a6eebafda8315d87">A restaurar os teus dados…</string>
     <string name="backup_restored" volt:src="7f3417fcaf95f2fbf8052dcad9ad627bb10a60de">Restauro concluído. Volta a abrir a Volt.</string>
+    <string name="backup_scooters_unreadable_note" volt:src="488dce16086048564cc3a73ff05f1805cbc58067">Esta cópia de segurança também guarda, sem alterações, os dados de trotinetes guardados que a Volt não consegue ler.</string>
 </resources>

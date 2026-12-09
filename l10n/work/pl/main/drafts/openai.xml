@@ -412,6 +412,7 @@
     <string name="main_import_unavailable" volt:src="b6792feab65de72cf8c88aecba5c00a4daeaaebe">Zaimportowana hulajnoga jest niedostępna. Należy ponownie wybrać plik.</string>
     <string name="main_import_imported_owner" volt:src="bc9a29eef7f919ad9dba26459ee22661c6878627">Zaimportowano konfigurację właściciela</string>
     <string name="main_import_paused" volt:src="3d7629a8ac12cc759e89147261e9ffff67fdf8e1">Import wstrzymano. Nastąpi ponowna próba.</string>
+    <string name="main_import_too_many_scooters" volt:src="b13fde1d8c691a727f5e90642386a1e90f1bba9a">Zbyt wiele zapisanych hulajnóg. Aby dokończyć import, należy usunąć jedną z zapisanych hulajnóg.</string>
     <string name="main_import_too_big" volt:src="2b433aa41ee81ed77194f333fe5c0244b3b8ff3f">Pliki konfiguracji właściciela muszą być mniejsze niż 1 MiB.</string>
     <string name="main_import_replace_body" volt:src="945ba4cb3da60388775a84840764f9e06fb787e7">Spowoduje to zastąpienie pulpitu dla hulajnogi %1$s oraz wszystkich 3 miejsc na układy.</string>
     <string name="main_name_imported" volt:src="6eff3139294476aca4c67af9a2602e8a128ea0ac">Zaimportowana hulajnoga</string>
