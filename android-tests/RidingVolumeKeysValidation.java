@@ -247,6 +247,9 @@ public final class RidingVolumeKeysValidation extends ValidationPart {
         fontScale(f);
         main(() -> require(settings().edit().putString("theme", t).commit(), "theme"));
         String tag = label + "-" + t + "-font" + f;
+        // A level a rider might keep, so the pictures show the track part filled (the checks above leave it at the top).
+        await(() -> !panelShown(), "Android's volume panel did not go away", 10000);
+        volume(maxVolume / 2);
         setting("ignored");
         brightness("phone");
         layout("focus");
@@ -571,10 +574,20 @@ public final class RidingVolumeKeysValidation extends ValidationPart {
         float want = Float.parseFloat(value);
         if (Math.abs(android.content.res.Resources.getSystem().getConfiguration().fontScale - want) < .01f && !fontSet) return;
         fontSet = true;
-        shell("settings put system font_scale " + value);
-        long until = SystemClock.uptimeMillis() + 6000;
-        while (Math.abs(android.content.res.Resources.getSystem().getConfiguration().fontScale - want) > .01f && SystemClock.uptimeMillis() < until) SystemClock.sleep(100);
-        require(Math.abs(android.content.res.Resources.getSystem().getConfiguration().fontScale - want) < .01f, "The font size did not change to " + value);
+        // MainActivity doesn't handle a font size change itself: Android makes it again, so follow the new one.
+        android.app.Instrumentation.ActivityMonitor monitor = runner().addMonitor(MainActivity.class.getName(), null, false);
+        try {
+            shell("settings put system font_scale " + value);
+            long until = SystemClock.uptimeMillis() + 6000;
+            while (Math.abs(android.content.res.Resources.getSystem().getConfiguration().fontScale - want) > .01f && SystemClock.uptimeMillis() < until) SystemClock.sleep(100);
+            require(Math.abs(android.content.res.Resources.getSystem().getConfiguration().fontScale - want) < .01f, "The font size did not change to " + value);
+            android.app.Activity made = runner().waitForMonitorWithTimeout(monitor, 10000);
+            if (made instanceof MainActivity) activity = (MainActivity) made;
+        } finally {
+            runner().removeMonitor(monitor);
+        }
+        await(() -> activity.service() != null && activity.getWindow().getDecorView().hasWindowFocus(), "The app did not come back after the font change", 15000);
+        await(() -> activity.service().ble.ready(), "Simulation not ready after the font change", 15000);
         settle();
         SystemClock.sleep(800);
     }
