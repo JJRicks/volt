@@ -66,8 +66,8 @@ public enum UnitPreferences {
     public static let temperatureDefault = PrefsRegistry.App.temperatureUnit.defaultValue!
     public static let temperatureValues = PrefsRegistry.App.temperatureUnit.rule.choices
 
-    /// The settings rows' options, as MoreScreen.units lists them: (label, stored value). Worked out on each use, so
-    /// the words follow a language change (never cached in a static).
+    /// The settings rows' options, as MoreScreen.units lists them: (label, stored value). Worded when read, so the
+    /// choices follow a language switch (#1036 r2 F04).
     public static var unitsOptions: [(label: String, value: String)] {
         [(UnitWords.miles, "mi"), (UnitWords.kilometres, "km"), (UnitWords.both, "dual")]
     }
