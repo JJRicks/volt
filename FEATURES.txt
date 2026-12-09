@@ -37,7 +37,7 @@ NEW IN 2.0.8
   key; sent only to the scooter).
 - Saved scooters Volt can't read: the readable ones stay and connect,
   owner keys included; Set it aside keeps the rest on the phone and in
-  the next backup.
+  the next backup that includes scooters.
 - Back up: a saved file is read back and checked (and the backup test-
   restored first) before owner keys count as backed up.
 - Rides: scooter warning codes in ride details (code, when, how long).
@@ -53,8 +53,9 @@ NEW IN 2.0.8
   the region keeps a control (today, Top speed).
 - Riding mode: Range at this pace no longer falls back to the scooter's
   own range while the energy model is still learning; it stays greyed
-  with a "?" (pulsing rings until the first tap, none while moving or with
-  animations off). Stopped, a tap opens a sheet with what is missing: rides,
+  with a "?" (pulsing rings until the first tap, only when stopped or barely
+  rolling, none with animations off). Stopped, a tap opens a sheet with
+  what is missing: rides,
   battery used, distance, the 90-day window, or no power readings.
 - Rides: Battery temperature line in Ride readings (off unless chosen;
   past rides replayed once); the live chart stays a line past 20 minutes;
