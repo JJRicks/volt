@@ -303,14 +303,16 @@ final class AppDataArchive {
         File file=new File(base,relative);String parent=base.getCanonicalPath()+File.separator;
         if(!file.getCanonicalPath().startsWith(parent))throw new BackupException(M.backupEngineInvalidArchivePath());return file;
     }
-    static void copyFile(File from,File to,long limit)throws IOException {
+    static void copyFile(File from,File to,long limit)throws IOException {copyFile(from,to,limit,RestoreProgress.NONE);}
+    /** As copyFile, each block counted into the restore's current step as it is written (the safety copy's bytes, #1038 F05). */
+    static void copyFile(File from,File to,long limit,RestoreProgress progress)throws IOException {
         if(Files.isSymbolicLink(from.toPath())||!from.isFile())throw new BackupException(M.backupEngineRestoreFileUnavailable());
         mkdir(to.getParentFile());
         try(InputStream in=new FileInputStream(from)){
             // Once opened, the destination is this copy's: a copy cut short (no space, over the limit) is removed, so no
             // half file is left where a retry or the next start's recovery would find it, or hold its space.
             FileOutputStream out=new FileOutputStream(to);
-            try{copy(in,out,new byte[BLOCK],limit);out.getFD().sync();out.close();}
+            try{copy(in,progress.counting(out),new byte[BLOCK],limit);out.getFD().sync();out.close();}
             catch(IOException|RuntimeException failure){
                 try{out.close();}catch(IOException closing){failure.addSuppressed(closing);}
                 to.delete();

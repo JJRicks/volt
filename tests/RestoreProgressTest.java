@@ -49,10 +49,11 @@ public final class RestoreProgressTest {
             olderBackupUnpacks(root);
             rideFileUnpacks(root);
             comparisonCountsAfter(root, complete);
+            copyCountsAsItWrites(root);
             savingUntilCommit(root, complete);
             System.out.println("RestoreProgressTest: " + checks + " checks passed (bar rules, threads, byte counts, lock-free reader, "
                     + "steps of opening, review and restore, side-by-side checks, staged replay, remapping, failed safety copy, failed unpack, "
-                    + "older backup and ride file unpacking, comparison count, Saving until the commit)");
+                    + "older backup and ride file unpacking, comparison count, safety copy count, Saving until the commit)");
         } finally { AppDataArchive.deleteTree(root); }
     }
 
@@ -231,11 +232,12 @@ public final class RestoreProgressTest {
         p = phone.progress; p.finish(); phone.progress = RestoreProgress.NONE;
         seen = steps(trail);
         List<Long> ids = new ArrayList<>(); for (long[] s : trail) ids.add(s[0]);
-        check(ids.equals(Arrays.asList((long) IDLE, (long) MATCHING, (long) RIDES, (long) CHARGES, (long) HISTORY, (long) SAFETY_COPY, (long) SAVING)),
-                "the restore's steps in order: " + seen);
-        long[] copy = trail.get(5), saving = trail.get(6);
+        check(ids.equals(Arrays.asList((long) IDLE, (long) MATCHING, (long) RIDES, (long) CHARGES, (long) HISTORY, (long) SAFETY_COPY, (long) SAVING, (long) SAVING)),
+                "the restore's steps in order (Saving twice: the files moved in place, then the last writes): " + seen);
+        long[] copy = trail.get(5), saving = trail.get(6), last = trail.get(7);
         check(copy[1] == copy[2] && copy[2] > 0, "the safety copy counts every byte it copies (this phone's readings history): " + seen);
         check(saving[1] == plan.additions.size() && saving[2] == plan.additions.size() && saving[3] == ITEMS, "every file moved in place counts once: " + seen);
+        check(last[2] == 0 && last[3] == UNCOUNTED, "the last writes have no count: " + seen);
         check(near(p.now().fraction, 1.0), "the bar is full at the end");
         int onC = 0; for (RideStore.Summary ride : new RideStore(new File(phone.files(), "rides")).list()) if (ride.scooterId.equals(C)) onC++;
         check(onC == 4, "every restored ride is on the chosen scooter: " + onC);
@@ -470,6 +472,24 @@ public final class RestoreProgressTest {
         check(trail.get(2)[0] == RIDES && trail.get(2)[1] == prepared.rides.size() && trail.get(3)[0] == CHARGES && trail.get(3)[1] == prepared.charges.size(),
                 "each item still counts once: " + steps(trail));
         BackupArchive.discard(phone, prepared);
+    }
+
+    /**
+     * The safety copy counts each file's bytes as it writes them, not once the whole file is copied and synced, so one large
+     * file moves the count too (#1038 F05). AppDataArchive.copyFile with the restore's progress is what BackupTransaction's
+     * copies call: a whole copy counts its size once, and a copy cut short at its limit has counted the blocks it wrote.
+     */
+    private static void copyCountsAsItWrites(File root) throws Exception {
+        byte[] bytes = new byte[3 * AppDataArchive.BLOCK + 123]; new Random(1038).nextBytes(bytes);
+        File folder = new File(root, "copy-count"), from = new File(folder, "source.bin"), whole = new File(folder, "whole.bin"), cut = new File(folder, "cut.bin");
+        check(folder.mkdirs(), "a folder for the copies");
+        Files.write(from.toPath(), bytes);
+        RestoreProgress p = new RestoreProgress(); p.step(SAFETY_COPY, 2L * bytes.length, BYTES);
+        AppDataArchive.copyFile(from, whole, AppDataArchive.MAX_FILE_BYTES, p);
+        check(p.now().done == bytes.length && Arrays.equals(Files.readAllBytes(whole.toPath()), bytes), "a whole copy counts its size once, every byte in place: " + p.now().done);
+        rejects(() -> AppDataArchive.copyFile(from, cut, 2L * AppDataArchive.BLOCK, p), "a copy over its limit is refused");
+        check(p.now().done == bytes.length + 2L * AppDataArchive.BLOCK, "cut short after two blocks, it counted the two it wrote, as it wrote them: " + p.now().done);
+        check(!cut.exists(), "and left no half file");
     }
 
     /**
