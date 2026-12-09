@@ -5,6 +5,8 @@ import java.io.FileInputStream;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
@@ -23,19 +25,21 @@ import java.util.Set;
  * <li>{@link #written}: while the password is still held, the encrypted copy in Volt's cache goes through a restore's
  * own staging (BackupArchive.stage: every record authenticated, the terminal record and no trailing bytes, before any
  * ZIP parsing; then bounded extraction and validation into a stage folder that is removed afterwards). Its categories,
- * completeness and the owner keys it holds must be what was written.</li>
- * <li>{@link #matches}: after the storage framework write, the saved file is opened again and read to its end beside
- * the checked copy (still in the cache until the save counts). Only a file identical to it, byte for byte, passes; one
- * that can't be opened or read again fails too.</li>
+ * completeness and the owner keys it holds must be what was written. The length and SHA-256 of the bytes staged are
+ * kept, taken from the same read, so a later change to the cache copy can't move what the save is compared with.
+ * Before staging, the work folder must have room for the unpacked copy, or it fails as "Not enough free storage".</li>
+ * <li>{@link #matches}: after the storage framework write, the saved file is opened again and read to its end. Only a
+ * file of the checked length and SHA-256 passes; one that can't be opened or read again fails too, and so does a
+ * provider that makes no progress for {@link #STALL_MS} (the read is abandoned and the stream closed).</li>
  * </ol>
  * Only then are KeyBackups records written ({@link #evidence}). Live data is never touched.
  */
 final class BackupSaveCheck {
-    /** A checked copy: its file in the cache, its length when checked, and the KeyBackups records it may give (key → fingerprint). */
+    /** What a checked copy proves: the length and SHA-256 of the bytes staged, and the KeyBackups records it may give (key → fingerprint). */
     static final class Checked {
-        final File file; final long length; final Map<String, String> keys;
-        Checked(File file, long length, Map<String, String> keys) {
-            this.file = file; this.length = length; this.keys = Collections.unmodifiableMap(new LinkedHashMap<>(keys));
+        final long length; private final byte[] sha256; final Map<String, String> keys;
+        Checked(long length, byte[] sha256, Map<String, String> keys) {
+            this.length = length; this.sha256 = sha256.clone(); this.keys = Collections.unmodifiableMap(new LinkedHashMap<>(keys));
         }
     }
     /** Opens the saved file again; may return null or throw, as a provider that refuses can. */
@@ -44,19 +48,27 @@ final class BackupSaveCheck {
     interface Cancel { boolean cancelled(); }
 
     private static final int BLOCK = 64 * 1024;
+    /** Room kept free beyond the unpacked copy while staging. */
+    static final long MARGIN = 16L * 1024 * 1024;
+    /** A read-back that makes no progress for this long is abandoned: nothing is recorded and Save stays offered. */
+    static final long STALL_MS = 20_000;
 
     private BackupSaveCheck() { }
 
     /**
      * Stage the encrypted copy at file as a restore would, compare it with what was written (categories, completeness,
      * and keys: the KeyBackups records the backup would make, empty without Scooters & setup keys), then discard the
-     * staging. Throws if the copy fails any of it.
+     * staging. Throws if the copy fails any of it; NO_SPACE before staging when the work folder hasn't room for unpacked
+     * bytes (the selected categories' size) and MARGIN.
      */
-    static Checked written(BackupArchive.Storage storage, File file, char[] password, Collection<String> categories, Map<String, String> keys) throws IOException {
+    static Checked written(BackupArchive.Storage storage, File file, char[] password, Collection<String> categories, Map<String, String> keys, long unpacked) throws IOException {
+        if (storage.usableSpace(storage.work()) < MARGIN + Math.max(0, unpacked))
+            throw new BackupException(BackupException.Code.NO_SPACE, M.backupEngineNotEnoughFreeStorage());
         Set<String> selected = new LinkedHashSet<>(categories);
         BackupArchive.Prepared prepared = null;
+        MessageDigest digest = sha256();
         long length;
-        try (Counting in = new Counting(new FileInputStream(file))) {
+        try (Counting in = new Counting(new FileInputStream(file), digest)) {
             prepared = BackupArchive.stage(storage, in, password);
             byte[] rest = new byte[BLOCK]; while (in.read(rest) != -1) { /* A staged copy is read to its end; count the rest. */ }
             length = in.count;
@@ -65,7 +77,7 @@ final class BackupSaveCheck {
                     || !held(prepared, selected).equals(keys) || length != file.length())
                 throw new BackupException(M.backupEngineBackupIncompleteInconsistentContents());
         } finally { BackupArchive.discard(storage, prepared); }
-        return new Checked(file, length, keys);
+        return new Checked(length, digest.digest(), keys);
     }
 
     /** The KeyBackups records the staged backup gives: its owner keys, only when it holds Scooters & setup keys. */
@@ -74,24 +86,60 @@ final class BackupSaveCheck {
     }
 
     /**
-     * Read the saved file again to its end: true only when it is the checked copy, byte for byte. A file that can't be
-     * opened (null or an exception: some providers refuse), fails part way, is shorter or longer, differs anywhere, a
-     * checked copy that changed or is gone, or a cancelled read, is false.
+     * Read the saved file again to its end: true only when it has the checked copy's length and SHA-256. A file that
+     * can't be opened (null or an exception: some providers refuse), fails part way, is shorter or longer, differs
+     * anywhere, a cancelled read, or one that stalls (no bytes for {@link #STALL_MS}, opening included), is false.
      */
-    static boolean matches(Source saved, Checked checked, Cancel cancel) {
-        if (saved == null || checked == null || checked.file.length() != checked.length) return false;
-        try (InputStream in = saved.open(); InputStream copy = new FileInputStream(checked.file)) {
-            if (in == null) return false;
-            byte[] buffer = new byte[BLOCK], expected = new byte[BLOCK]; long total = 0;
-            for (int n; (n = in.read(buffer)) != -1; ) {
-                if (cancel != null && cancel.cancelled()) return false;
-                if (n == 0) continue;
-                total += n; if (total > checked.length) return false;
-                for (int got = 0, r; got < n; got += r) if ((r = copy.read(expected, got, n - got)) <= 0) return false;
-                for (int i = 0; i < n; i++) if (buffer[i] != expected[i]) return false;
+    static boolean matches(Source saved, Checked checked, Cancel cancel) { return matches(saved, checked, cancel, STALL_MS); }
+
+    static boolean matches(Source saved, Checked checked, Cancel cancel, long stallMillis) {
+        if (saved == null || checked == null) return false;
+        ReadBack job = new ReadBack(saved, checked, cancel);
+        Thread reader = new Thread(job, "volt-backup-read-back"); reader.setDaemon(true); reader.start();
+        try {
+            synchronized (job) {
+                while (!job.done) {
+                    long quiet = (System.nanoTime() - job.progressAt) / 1_000_000;
+                    if (quiet >= stallMillis || (cancel != null && cancel.cancelled())) break;
+                    job.wait(Math.max(1, Math.min(stallMillis - quiet, 500)));
+                }
+                if (job.done) return job.result;
             }
-            return total == checked.length && copy.read() == -1;
-        } catch (IOException | RuntimeException unreadable) { return false; } // SecurityException, a provider's own failure
+        } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+        job.abandon(); // Stalled, cancelled or interrupted: the reader may still be blocked in the provider.
+        return false;
+    }
+
+    /** The read-back itself, on its own thread so a provider that blocks can't hold the caller past the stall limit. */
+    private static final class ReadBack implements Runnable {
+        private final Source saved; private final Checked checked; private final Cancel cancel;
+        boolean done, result, abandoned; long progressAt = System.nanoTime(); private InputStream open;
+        ReadBack(Source saved, Checked checked, Cancel cancel) { this.saved = saved; this.checked = checked; this.cancel = cancel; }
+        @Override public void run() {
+            boolean same = false;
+            try (InputStream in = saved.open()) {
+                synchronized (this) { if (abandoned) return; open = in; progressAt = System.nanoTime(); }
+                if (in != null) {
+                    MessageDigest digest = sha256(); byte[] buffer = new byte[BLOCK]; long total = 0; boolean over = false;
+                    for (int n; (n = in.read(buffer)) != -1; ) {
+                        synchronized (this) { if (abandoned) return; progressAt = System.nanoTime(); }
+                        if (cancel != null && cancel.cancelled()) { over = true; break; }
+                        total += n; if (total > checked.length) { over = true; break; }
+                        digest.update(buffer, 0, n);
+                    }
+                    same = !over && total == checked.length && MessageDigest.isEqual(digest.digest(), checked.sha256);
+                }
+            } catch (IOException | RuntimeException unreadable) { same = false; } // SecurityException, a provider's own failure
+            finally { synchronized (this) { if (!abandoned) { result = same; done = true; } notifyAll(); } }
+        }
+        /** Give up on the read: no result counts from here, and the stream, if open, is closed off this thread. */
+        void abandon() {
+            InputStream in;
+            synchronized (this) { abandoned = true; in = open; open = null; }
+            if (in == null) return;
+            Thread closer = new Thread(() -> { try { in.close(); } catch (IOException | RuntimeException ignored) { } }, "volt-backup-read-back-close");
+            closer.setDaemon(true); closer.start();
+        }
     }
 
     /** The KeyBackups records to write: the checked copy's, only once the saved file matched it; otherwise none. */
@@ -99,12 +147,16 @@ final class BackupSaveCheck {
         return checked != null && savedMatches ? checked.keys : Collections.<String, String>emptyMap();
     }
 
-    /** Counts every byte read; mark and reset aren't offered, so nothing is counted twice. */
+    private static MessageDigest sha256() throws IOException {
+        try { return MessageDigest.getInstance("SHA-256"); } catch (NoSuchAlgorithmException missing) { throw new IOException(missing); }
+    }
+
+    /** Counts and digests every byte read; mark and reset aren't offered, so nothing is counted twice. */
     private static final class Counting extends FilterInputStream {
-        long count;
-        Counting(InputStream in) { super(in); }
-        @Override public int read() throws IOException { int b = super.read(); if (b >= 0) count++; return b; }
-        @Override public int read(byte[] b, int off, int len) throws IOException { int n = super.read(b, off, len); if (n > 0) count += n; return n; }
+        final MessageDigest digest; long count;
+        Counting(InputStream in, MessageDigest digest) { super(in); this.digest = digest; }
+        @Override public int read() throws IOException { int b = super.read(); if (b >= 0) { digest.update((byte) b); count++; } return b; }
+        @Override public int read(byte[] b, int off, int len) throws IOException { int n = super.read(b, off, len); if (n > 0) { digest.update(b, off, n); count += n; } return n; }
         @Override public long skip(long n) throws IOException { byte[] b = new byte[(int) Math.min(n, BLOCK)]; int r = read(b, 0, b.length); return Math.max(r, 0); }
         @Override public boolean markSupported() { return false; }
     }

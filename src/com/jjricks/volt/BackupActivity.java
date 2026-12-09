@@ -254,6 +254,9 @@ public final class BackupActivity extends Activity {
         for(CheckBox box:boxes.values())box.setEnabled(false);
         View all=content.findViewWithTag("backup-select-all");if(all!=null)all.setEnabled(false);
         setBusy(M.backupEncrypting());
+        // The check unpacks a copy of what is saved (BackupSaveCheck): its size, as the screen counted it.
+        long unpacked=0;if(inventory!=null)for(String id:categories){long[] count=inventory.get(id);if(count!=null)unpacked+=count[1];}
+        long unpackedBytes=unpacked;
         submit(()->{
             File file=null;
             try{file=File.createTempFile("volt-encrypted-",".voltbackup",getCacheDir());
@@ -261,7 +264,15 @@ public final class BackupActivity extends Activity {
                 Map<String,String> keys=categories.contains(BackupRegistry.SCOOTERS)?heldKeys():Collections.emptyMap();
                 // While the password is still held: the copy stages as a restore would, or the backup failed.
                 show(()->status.setText(M.backupCheckingBackup()));
-                BackupSaveCheck.Checked checked=AppDataBackup.check(this,file,secret,categories,keys);
+                BackupSaveCheck.Checked checked;
+                try{checked=AppDataBackup.check(this,file,secret,categories,keys,unpackedBytes);}
+                catch(BackupException refused){
+                    if(refused.code()!=BackupException.Code.NO_SPACE)throw refused;
+                    // No room to unpack the check's copy: say so ("Not enough free storage"), not "Backup failed".
+                    file.delete();Msg noRoom=refused.msg();
+                    show(()->{for(Map.Entry<String,CheckBox> e:boxes.entrySet())e.getValue().setEnabled(hasItems(e.getKey()));if(all!=null)all.setEnabled(true);retry(noRoom);});
+                    return;
+                }
                 runOnUiThread(()->{exportedKeys=keys;checkedCopy=checked;});
                 File ready=file;runOnUiThread(()->{if(isDestroyed()||isFinishing()){ready.delete();return;}exported=ready;busy=false;progress.setVisibility(View.GONE);getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);launchSave();});
             }catch(Exception failure){if(file!=null)file.delete();show(()->{for(Map.Entry<String,CheckBox> e:boxes.entrySet())e.getValue().setEnabled(hasItems(e.getKey()));if(all!=null)all.setEnabled(true);retry(M.backupFailed());});}

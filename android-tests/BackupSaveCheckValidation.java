@@ -127,7 +127,14 @@ public final class BackupSaveCheckValidation extends ValidationPart {
                     "Save backup is not offered again after an unchecked save");
             require(((TextView) field(backup, "closeAction")).isEnabled(), "Close Volt stayed disabled after an unchecked save");
             checks.add("Save backup stays for another try, with the prepared copy kept; Close Volt is enabled");
-            if (shot != null) { render(root(backup), shot + ".png"); checks.add("Render " + shot + ".png"); }
+            if (shot != null) {
+                // Scroll to the end of the page first, so the message (and Save below it) is in the render at every size.
+                onMain(() -> { android.widget.ScrollView scroll = (android.widget.ScrollView) field(backup, "scroll"); scroll.scrollTo(0, Math.max(0, scroll.getChildAt(0).getHeight() - scroll.getHeight())); });
+                require(onMainGet(() -> { TextView line = (TextView) field(backup, "status"); android.graphics.Rect shown = new android.graphics.Rect();
+                    return line.getLocalVisibleRect(shown) && shown.height() == line.getHeight() && shown.width() == line.getWidth(); }), "The message is not wholly on screen for the render");
+                checks.add("The message is wholly on screen for the render");
+                render(root(backup), shot + ".png"); checks.add("Render " + shot + ".png");
+            }
         } finally {
             removeMonitor(picker);
             // Old behaviour never reads back: release a provider still waiting to serve so its thread ends.

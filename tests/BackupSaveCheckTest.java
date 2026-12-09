@@ -3,6 +3,7 @@ package com.jjricks.volt;
 import java.io.*;
 import java.nio.file.*;
 import java.util.*;
+import java.util.concurrent.CountDownLatch;
 
 /**
  * A backup counts as saved only once its saved file is checked (BackupSaveCheck, 2.0.8): a truncated file, flipped
@@ -28,7 +29,7 @@ public final class BackupSaveCheckTest {
             File written = new File(root, "written.voltbackup"); Files.write(written.toPath(), phone.export(all));
             byte[] bytes = Files.readAllBytes(written.toPath());
 
-            BackupSaveCheck.Checked checked = BackupSaveCheck.written(phone, written, BackupTestStore.PASSWORD, all, keys);
+            BackupSaveCheck.Checked checked = BackupSaveCheck.written(phone, written, BackupTestStore.PASSWORD, all, keys, 0);
             check(checked.length == bytes.length && checked.keys.equals(keys), "the checked copy keeps its length and keys");
             untouched(phone, prefs, files, "a passing check");
             check(BackupSaveCheck.matches(saved(bytes), checked, null), "an intact saved file matches");
@@ -52,7 +53,7 @@ public final class BackupSaveCheckTest {
                 check(BackupSaveCheck.evidence(checked, matched).isEmpty(), "saved file " + copy.getKey() + " records nothing");
                 // The restore's own check refuses the same file: the byte comparison is no looser than staging it.
                 File bad = new File(root, "bad.voltbackup"); Files.write(bad.toPath(), copy.getValue());
-                rejects(() -> BackupSaveCheck.written(phone, bad, BackupTestStore.PASSWORD, all, keys), "staging refuses a copy " + copy.getKey());
+                rejects(() -> BackupSaveCheck.written(phone, bad, BackupTestStore.PASSWORD, all, keys, 0), "staging refuses a copy " + copy.getKey());
                 untouched(phone, prefs, files, copy.getKey());
             }
 
@@ -74,37 +75,85 @@ public final class BackupSaveCheckTest {
             check(!BackupSaveCheck.matches(saved(bytes), checked, () -> true), "a cancelled read-back records nothing");
 
             // The written copy itself: the wrong password, or a copy that isn't what was written, fails before the picker.
-            rejects(() -> BackupSaveCheck.written(phone, written, "a different password".toCharArray(), all, keys), "the wrong password fails the check");
+            rejects(() -> BackupSaveCheck.written(phone, written, "a different password".toCharArray(), all, keys, 0), "the wrong password fails the check");
             Map<String, String> extra = new LinkedHashMap<>(keys); extra.put(KeyBackups.key("d0000000-0000-4000-8000-00000000000d"), "a000000000000000");
-            rejects(() -> BackupSaveCheck.written(phone, written, BackupTestStore.PASSWORD, all, extra), "a key the backup doesn't hold fails the check");
+            rejects(() -> BackupSaveCheck.written(phone, written, BackupTestStore.PASSWORD, all, extra, 0), "a key the backup doesn't hold fails the check");
             Map<String, String> changed = new LinkedHashMap<>(); for (String k : keys.keySet()) changed.put(k, "a000000000000000");
-            rejects(() -> BackupSaveCheck.written(phone, written, BackupTestStore.PASSWORD, all, changed), "a changed key fails the check");
-            rejects(() -> BackupSaveCheck.written(phone, written, BackupTestStore.PASSWORD, Collections.singleton(BackupRegistry.SCOOTERS), keys), "other categories than written fail the check");
+            rejects(() -> BackupSaveCheck.written(phone, written, BackupTestStore.PASSWORD, all, changed, 0), "a changed key fails the check");
+            rejects(() -> BackupSaveCheck.written(phone, written, BackupTestStore.PASSWORD, Collections.singleton(BackupRegistry.SCOOTERS), keys, 0), "other categories than written fail the check");
             untouched(phone, prefs, files, "refused checks");
 
             // A backup without Scooters & setup keys records no key, and must hold none.
             Set<String> rides = Collections.singleton(BackupRegistry.RIDES);
             File ridesOnly = new File(root, "rides.voltbackup"); Files.write(ridesOnly.toPath(), phone.export(rides));
-            BackupSaveCheck.Checked ridesChecked = BackupSaveCheck.written(phone, ridesOnly, BackupTestStore.PASSWORD, rides, Collections.<String, String>emptyMap());
+            BackupSaveCheck.Checked ridesChecked = BackupSaveCheck.written(phone, ridesOnly, BackupTestStore.PASSWORD, rides, Collections.<String, String>emptyMap(), 0);
             check(ridesChecked.keys.isEmpty() && BackupSaveCheck.matches(saved(Files.readAllBytes(ridesOnly.toPath())), ridesChecked, null), "a rides-only backup checks and records no key");
-            rejects(() -> BackupSaveCheck.written(phone, ridesOnly, BackupTestStore.PASSWORD, rides, keys), "a rides-only backup can't claim owner keys");
+            rejects(() -> BackupSaveCheck.written(phone, ridesOnly, BackupTestStore.PASSWORD, rides, keys, 0), "a rides-only backup can't claim owner keys");
             // Scooters only, partial: the keys still check.
             Set<String> scooters = Collections.singleton(BackupRegistry.SCOOTERS);
             File scootersOnly = new File(root, "scooters.voltbackup"); Files.write(scootersOnly.toPath(), phone.export(scooters));
-            check(BackupSaveCheck.written(phone, scootersOnly, BackupTestStore.PASSWORD, scooters, keys).keys.equals(keys), "a scooters-only backup records its keys");
+            check(BackupSaveCheck.written(phone, scootersOnly, BackupTestStore.PASSWORD, scooters, keys, 0).keys.equals(keys), "a scooters-only backup records its keys");
             untouched(phone, prefs, files, "partial checks");
 
-            // The checked copy itself changed or gone (the cache cleared under it): nothing to compare with, nothing recorded.
-            Files.write(written.toPath(), flip(bytes, 40));
-            check(!BackupSaveCheck.matches(saved(bytes), checked, null), "a changed checked copy records nothing");
-            check(written.delete() && !BackupSaveCheck.matches(saved(bytes), checked, null), "a missing checked copy records nothing");
+            // The cache copy changed after the check, same length (from outside Volt): what gets saved now is not what was
+            // checked, so it doesn't match and records nothing. The comparison is with the digest taken while staging,
+            // never with the cache file as it is now; the bytes checked still match with the copy changed or gone.
+            byte[] tampered = flip(bytes, 40);
+            Files.write(written.toPath(), tampered);
+            check(tampered.length == checked.length && !BackupSaveCheck.matches(saved(tampered), checked, null), "a cache copy changed after the check (same length) doesn't match");
+            check(BackupSaveCheck.evidence(checked, BackupSaveCheck.matches(saved(tampered), checked, null)).isEmpty(), "a cache copy changed after the check records nothing");
+            check(BackupSaveCheck.matches(saved(bytes), checked, null), "the bytes checked still match with the cache copy changed");
+            check(written.delete() && BackupSaveCheck.matches(saved(bytes), checked, null), "the bytes checked still match with the cache copy gone");
+
+            // Not enough room to unpack the check's copy: NO_SPACE ("Not enough free storage") before any staging.
+            File roomy = new File(root, "room.voltbackup"); Files.write(roomy.toPath(), bytes);
+            long unpacked = 5L * 1024 * 1024;
+            phone.usable = BackupSaveCheck.MARGIN + unpacked - 1;
+            try { BackupSaveCheck.written(phone, roomy, BackupTestStore.PASSWORD, all, keys, unpacked); check(false, "a phone without room refuses the check"); }
+            catch (BackupException refused) { check(refused.code() == BackupException.Code.NO_SPACE, "a phone without room says not enough free storage: " + refused.code()); }
+            untouched(phone, prefs, files, "a check without room");
+            phone.usable = BackupSaveCheck.MARGIN + unpacked;
+            check(BackupSaveCheck.written(phone, roomy, BackupTestStore.PASSWORD, all, keys, unpacked).keys.equals(keys), "a phone with just enough room checks");
+            phone.usable = Long.MAX_VALUE;
+            untouched(phone, prefs, files, "a check with just enough room");
+
+            // A provider that stalls (opening, or part way) is abandoned after the stall limit: nothing recorded, and a
+            // stream it opened is closed. A slow provider that keeps making progress still matches.
+            long stall = 300;
+            CountDownLatch never = new CountDownLatch(1);
+            long t0 = System.nanoTime();
+            check(!BackupSaveCheck.matches(() -> { await(never); return new ByteArrayInputStream(bytes); }, checked, null, stall), "a provider that never opens records nothing");
+            long openMs = (System.nanoTime() - t0) / 1_000_000;
+            check(openMs >= stall && openMs < 10_000, "a provider that never opens is given up after the stall limit: " + openMs + " ms");
+            CountDownLatch closed = new CountDownLatch(1);
+            t0 = System.nanoTime();
+            check(!BackupSaveCheck.matches(() -> new FilterInputStream(new ByteArrayInputStream(bytes)) {
+                int reads;
+                @Override public int read(byte[] b, int off, int len) throws IOException {
+                    if (reads++ > 0) { await(closed); throw new IOException("closed under the read"); }
+                    return super.read(b, off, Math.min(len, 1024)); }
+                @Override public void close() { closed.countDown(); } }, checked, null, stall), "a provider that stalls part way records nothing");
+            long partMs = (System.nanoTime() - t0) / 1_000_000;
+            check(partMs >= stall && partMs < 10_000, "a provider that stalls part way is given up after the stall limit: " + partMs + " ms");
+            check(closed.await(5, java.util.concurrent.TimeUnit.SECONDS), "a stalled read-back's stream is closed");
+            check(BackupSaveCheck.matches(() -> new FilterInputStream(new ByteArrayInputStream(bytes)) {
+                @Override public int read(byte[] b, int off, int len) throws IOException {
+                    try { Thread.sleep(stall / 3); } catch (InterruptedException e) { throw new InterruptedIOException(); }
+                    return super.read(b, off, Math.min(len, Math.max(1, bytes.length / 6))); } }, checked, null, stall), "a slow provider that keeps making progress matches");
+            CountDownLatch held = new CountDownLatch(1);
+            t0 = System.nanoTime();
+            check(!BackupSaveCheck.matches(() -> { await(held); return null; }, checked, () -> true, 60_000), "a cancelled stalled read-back records nothing");
+            check((System.nanoTime() - t0) / 1_000_000 < 10_000, "a cancelled stalled read-back returns without waiting out the stall limit");
+            never.countDown(); held.countDown();
 
             String timing = System.getenv("VOLT_BACKUP_CHECK_TIMING");
             if (timing != null && !timing.isEmpty()) timed(new File(root, "big"), Integer.parseInt(timing));
-            System.out.println("BackupSaveCheckTest: " + checks + " checks passed (truncated, flipped, missing terminal, trailing, wrong password, refusing providers, cancel)");
+            System.out.println("BackupSaveCheckTest: " + checks + " checks passed (truncated, flipped, missing terminal, trailing, wrong password, refusing providers, cancel, changed cache copy, no room, stalled providers)");
         } finally { AppDataArchive.deleteTree(root); }
     }
 
+    /** Blocks as a stalled provider does, until the latch opens (a close, or the end of the test). */
+    private static void await(CountDownLatch latch) throws IOException { try { latch.await(); } catch (InterruptedException e) { throw new InterruptedIOException(); } }
     private static BackupSaveCheck.Source saved(byte[] bytes) { return () -> new ByteArrayInputStream(bytes); }
     private static byte[] flip(byte[] bytes, int at) { byte[] copy = bytes.clone(); copy[at] ^= 0x40; return copy; }
     /** Live data is the same, and no staging is left behind. */
@@ -123,7 +172,7 @@ public final class BackupSaveCheckTest {
         long t0 = System.nanoTime();
         try (OutputStream out = new FileOutputStream(written)) { BackupArchive.write(phone, out, BackupTestStore.PASSWORD, all); }
         long t1 = System.nanoTime();
-        BackupSaveCheck.Checked checked = BackupSaveCheck.written(phone, written, BackupTestStore.PASSWORD, all, keys);
+        BackupSaveCheck.Checked checked = BackupSaveCheck.written(phone, written, BackupTestStore.PASSWORD, all, keys, 0);
         long t2 = System.nanoTime();
         boolean matched; try (InputStream ignored = null) { matched = BackupSaveCheck.matches(() -> new FileInputStream(written), checked, null); }
         long t3 = System.nanoTime();

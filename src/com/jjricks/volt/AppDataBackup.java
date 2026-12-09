@@ -81,8 +81,8 @@ public final class AppDataBackup {
     }
     public static int sniff(byte[] head,int length){return BackupArchive.sniff(head,length);}
     /** Check a just-written encrypted copy as a restore stages it, before it may count as saved (BackupSaveCheck). */
-    static synchronized BackupSaveCheck.Checked check(Context context,File file,char[] password,Collection<String> categories,Map<String,String> keys)throws IOException {
-        return BackupSaveCheck.written(new AndroidStorage(context),file,password,categories,keys);
+    static synchronized BackupSaveCheck.Checked check(Context context,File file,char[] password,Collection<String> categories,Map<String,String> keys,long unpacked)throws IOException {
+        return BackupSaveCheck.written(new AndroidStorage(context),file,password,categories,keys,unpacked);
     }
     /** A password is needed only when {@link #sniff} reports an encrypted file. */
     public static synchronized PreparedRestore stage(Context context,InputStream source,char[] password)throws IOException {
