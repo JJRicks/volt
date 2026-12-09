@@ -4,6 +4,7 @@
 // night through the model, the record disc through Home's recorder path, every way out putting the phone back, and the
 // list of everything the scooter double received. Synthetic data only.
 
+import SwiftUI
 import XCTest
 import VoltKit
 @testable import Volt
@@ -642,6 +643,89 @@ final class RidingScreenTests: XCTestCase {
         sim.close()
     }
 
+    /// #968: with no recorded rides Range at this pace keeps its name over a dash with its "?" (never the scooter's own
+    /// range); a tap opens the still-learning sheet only while stopped and under the close speed, marks the "?" seen
+    /// (its rings stop for good), and riding off closes it. The tune menu open refuses it.
+    func testRangeAtThisPaceStillLearningOpensItsSheetOnlyWhileStopped() {
+        connect()
+        let m = open()
+        transport.ride(speedTenths: 200)
+        clock.advance(1_000); settle()
+        let pace = m.snapshot.readings[RidingLayout.RANGE_AT_PACE]
+        XCTAssertNotNil(pace, "the default layout shows Range at this pace")
+        XCTAssertFalse(m.session.paceModel, "no rides: no live energy model")
+        XCTAssertNotEqual(pace?.learning, RangeLearning.Why.NONE, "the \"?\" shows")
+        XCTAssertEqual(pace?.missing, true, "a dash, never the scooter's range")
+        XCTAssertEqual(pace?.rungs.first, TextCatalog.string("riding_label_range_at_pace"))
+        XCTAssertFalse(m.snapshot.learningSeen)
+        m.learningTap(.LEARNING, title: pace?.rungs.first)
+        XCTAssertNil(m.learningSheet, "moving: no sheet")
+        XCTAssertFalse(settings.bool(forKey: RangeLearning.SEEN_KEY), "nor seen")
+        standStill(m)
+        m.learningTap(.LEARNING, title: pace?.rungs.first)
+        let sheet = m.learningSheet
+        XCTAssertEqual(sheet?.title, TextCatalog.string("riding_label_range_at_pace"))
+        XCTAssertEqual(sheet?.lines, RangeLearning.lines(pace!.learning, m.session.learning, units: UnitPreferences.units(settings)))
+        if pace?.learning == .LEARNING {
+            XCTAssertEqual(sheet?.lines, [TextCatalog.string("riding_range_learning_body"), "Record 3 more rides, using about 23% more battery."],
+                           "a new scooter's countdown")
+        }
+        XCTAssertTrue(settings.bool(forKey: RangeLearning.SEEN_KEY), "the first open marks it seen")
+        XCTAssertTrue(m.snapshot.learningSeen, "so its rings stop")
+        m.learningTap(.LEARNING, title: nil)
+        XCTAssertEqual(m.learningSheet?.id, sheet?.id, "a second tap opens nothing more")
+        transport.ride(speedTenths: 200)
+        clock.advance(1_000); settle()
+        XCTAssertNil(m.learningSheet, "riding off closes it")
+        standStill(m)
+        XCTAssertTrue(m.openPicker())
+        m.learningTap(.LEARNING, title: nil)
+        XCTAssertNil(m.learningSheet, "not over the tune menu")
+        m.close()
+    }
+
+    /// #986 item 4: a burst past the close speed between two refreshes (newest speed 0 again by the refresh) still
+    /// closes the still-learning sheet, on the tune menu's speed peak (Telemetry.takeSpeedPeak), taken once a refresh.
+    func testABurstBetweenRefreshesClosesTheLearningSheet() throws {
+        connect()
+        let m = open()
+        standStill(m)
+        let pace = m.snapshot.readings[RidingLayout.RANGE_AT_PACE]
+        XCTAssertNotEqual(pace?.learning, RangeLearning.Why.NONE, "the \"?\" shows")
+        m.learningTap(pace!.learning, title: pace?.rungs.first)
+        XCTAssertNotNil(m.learningSheet, "opened while stopped")
+        let telemetry = try XCTUnwrap(app.connection?.session?.telemetry)
+        let at = clock.nowMs
+        telemetry.accept(cmd: 0x91, dataWithStatus: [0, 72, 1, 20, 38, 3, 12, 30, 15, 100], elapsedMs: at)
+        telemetry.accept(cmd: 0x91, dataWithStatus: [0, 72, 1, 0, 38, 3, 12, 30, 15, 100], elapsedMs: at)
+        m.refresh()
+        XCTAssertNil(m.learningSheet, "the burst closed it though the newest speed is 0")
+        XCTAssertNil(telemetry.takeSpeedPeak(at), "the refresh took the peak")
+        m.close()
+    }
+
+    /// #986 item 8: a ride recorded and stopped while riding mode is open moves the ride history's revision; riding
+    /// mode asks for the learned counts again, once per change, and never on the simulation.
+    func testAStoppedRecordingAsksForTheLearnedCountsAgain() {
+        connect()
+        let m = open()
+        settle()
+        let before = app.rides.rangeReplays
+        m.refresh(); settle()
+        XCTAssertEqual(app.rides.rangeReplays, before, "nothing changed: no new request")
+        app.rides.rangeGeneration += 1
+        m.refresh(); settle()
+        XCTAssertGreaterThan(app.rides.rangeReplays, before, "the history changed: asked again")
+        let after = app.rides.rangeReplays
+        m.refresh(); settle()
+        XCTAssertEqual(app.rides.rangeReplays, after, "asked once per change")
+        XCTAssertTrue(m.session.priorSet && m.session.learning != nil, "the counts are still there")
+        m.close()
+        app.rides.rangeGeneration += 1
+        m.refresh(); settle()
+        XCTAssertEqual(app.rides.rangeReplays, after, "closed: no request")
+    }
+
     /// F10: auto ride mode opens only over the pages Android lists as clear (HubPages.CLEAR_FOR_RIDING).
     func testAutoRideModeOpensOnlyOverClearPages() {
         XCTAssertTrue(RidingHost.clearForRiding([]))
@@ -778,6 +862,83 @@ final class RidingScreenTests: XCTestCase {
         XCTAssertFalse(m.lockQueue.waiting, "taken back")
         transport.ride(speedTenths: 0); for _ in 0..<4 { clock.advance(1_000); settle() }
         XCTAssertTrue(lockFrames().isEmpty, "nothing goes out")
+        m.close()
+    }
+
+    // MARK: Trace's chip column
+
+    /// Trace, with Range at this pace as its chip column's first chip (the temperature second, as shipped).
+    private func tracePaceChip() {
+        let config = RidingConfig(UserDefaultsPrefStorage(settings), profileId: scooter.id.uuidString)
+        let layout = config.layout()
+        _ = layout.setFrame(RidingLayout.TRACE)
+        XCTAssertTrue(layout.setContent(RidingLayout.TRACE, "chip_1", RidingLayout.RANGE_AT_PACE))
+        config.save(layout)
+    }
+
+    /// Trace with Range at this pace in its chip column (chip 1), still learning, as Android draws it: "Range —(?)" above
+    /// the temperature (volt-2-0-8/renders/b3/range-followups-phone-dark-trace-chip-rings.png). The whole riding screen,
+    /// dark, at 393 and 375 pt, written only with RENDER_DIR set (remote-test.sh --renders).
+    func testTraceColumnRangeAtThisPaceRender() throws {
+        guard let dir = ProcessInfo.processInfo.environment["RENDER_DIR"] else { throw XCTSkip("RENDER_DIR not set") }
+        tracePaceChip()
+        connect()
+        let m = open()
+        standStill(m)
+        XCTAssertEqual(m.layout.frame, RidingLayout.TRACE)
+        XCTAssertNotNil(m.snapshot.readings[RidingLayout.RANGE_AT_PACE])
+        for (width, height) in [(CGFloat(393), CGFloat(852)), (375, 667)] {
+            let host = UIHostingController(rootView: RidingView(model: m, leave: {}))
+            host.overrideUserInterfaceStyle = .dark
+            let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+            let window = UIWindow(frame: bounds)
+            window.overrideUserInterfaceStyle = .dark
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            host.view.frame = bounds
+            host.view.layoutIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 3
+            let image = UIGraphicsImageRenderer(bounds: bounds, format: format).image { _ in
+                host.view.drawHierarchy(in: bounds, afterScreenUpdates: true)
+            }
+            window.isHidden = true
+            window.rootViewController = nil
+            try image.pngData()?.write(to: URL(fileURLWithPath: dir).appendingPathComponent("trace-column-range-at-pace-w\(Int(width)).png"))
+        }
+        m.close()
+    }
+
+    /// Trace's column follows the value of a chip too wide to fit steadily (RidingScreen.fitColumn, Android a0acc718):
+    /// Range at this pace's widest value ("Almost empty") can't fit the column even alone at the tightest rung, so it was
+    /// never shown there; it now shows on the value it has (the dash and its "?" while learning, as Android's
+    /// "Range —(?)"), hides on a value too wide, and the temperature beside it stays sized from its widest values.
+    func testTraceColumnFollowsAChipTooWideToFitSteadily() throws {
+        tracePaceChip()
+        connect()
+        let m = open()
+        standStill(m)
+        let pace = try XCTUnwrap(m.snapshot.readings[RidingLayout.RANGE_AT_PACE])
+        let temperature = try XCTUnwrap(m.snapshot.readings[RidingLayout.BATTERY_TEMPERATURE])
+        XCTAssertNotEqual(pace.learning, RangeLearning.Why.NONE, "still learning: the dash and its \"?\"")
+        let samples = [m.chipSamples(RidingLayout.RANGE_AT_PACE), m.chipSamples(RidingLayout.BATTERY_TEMPERATURE)]
+        // The room an iPhone 16's Trace head leaves its column (the speed beside it), and an SE's.
+        for room in [144, 135] {
+            let widest = RidingChipMeasure.widths([pace, temperature], .large, samples: samples)
+            XCTAssertFalse(RidingChipFit.stack(widest, room: room).shown[0], "\(room): sized from its widest, it never showed")
+            let follows = RidingChipColumn.follows([pace, temperature], .large, samples: samples, room: room)
+            XCTAssertEqual(follows, [true, false], "\(room)")
+            let fit = RidingChipColumn.fit([pace, temperature], .large, samples: samples, follows: follows, room: room)
+            XCTAssertEqual(fit.shown, [true, true], "\(room): Range at this pace shows on its dash")
+            var empty = pace
+            empty.main = TextCatalog.string("riding_range_almost_empty"); empty.learning = .NONE
+            let wide = RidingChipColumn.fit([empty, temperature], .large, samples: samples, follows: follows, room: room)
+            XCTAssertEqual(wide.shown, [false, true], "\(room): a value too wide hides it, the temperature stays")
+            XCTAssertNotEqual(RidingChipColumn.followKey([pace, temperature], follows), RidingChipColumn.followKey([empty, temperature], follows),
+                              "a new value is fitted again")
+        }
+        XCTAssertEqual(RidingChipColumn.followKey([temperature], [false]), "", "nothing follows: the latch as before")
         m.close()
     }
 }

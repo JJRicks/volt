@@ -128,6 +128,9 @@ public final class ChargeLibrary {
     /// `.csv`, and deleted when it is an automatic one the rules would not keep. Returns whether it was kept.
     private func recover(_ name: String) throws -> Bool {
         let manager = FileManager.default, file = url(name)
+        // A torn last line first (a write cut short): the end marker never joins it. Best effort: with no room for a
+        // newline, a whole end line without one is still read (ended), and the library must open.
+        try? Self.repairTail(file)
         if !Self.ended(file) { try Self.append(file, "end,INTERRUPTED\n") }
         let recoveredName = String(name.dropLast(".active".count)) + ".csv"
         let recovered = url(recoveredName)
@@ -160,6 +163,42 @@ public final class ChargeLibrary {
     }
 
     // MARK: - Files
+
+    /// An interrupted journal whose last line has no newline (a write cut short): the line is kept, ended, when the
+    /// journal reads with it, as a whole line that only lost its newline does; otherwise it is cut off, since one torn
+    /// line would leave the whole recording unreadable. A journal with no whole line is only ended (Java's repairTail).
+    static func repairTail(_ file: URL) throws {
+        let size = length(file)
+        if size <= 0 { return }
+        let handle = try FileHandle(forReadingFrom: file)
+        try handle.seek(toOffset: UInt64(size - 1))
+        let lastByte = try handle.read(upToCount: 1)
+        try? handle.close()
+        if lastByte == Data([0x0a]) { return }
+        let bytes: Data? = size > Store.MAX_FILE_BYTES + 1024 ? nil : try Data(contentsOf: file)
+        var last = -1
+        if let bytes, let index = bytes.lastIndex(of: 0x0a) { last = index - bytes.startIndex }
+        var keep = bytes == nil || last < 0
+        if !keep, let bytes {
+            var ended = bytes
+            ended.append(0x0a)
+            keep = Store.Session.parse(ended) != nil
+        }
+        if keep { try append(file, "\n"); return }
+        let out = try FileHandle(forWritingTo: file)
+        defer { try? out.close() }
+        try out.truncate(atOffset: UInt64(last + 1))
+    }
+
+    /// Whether the journal's last pause line ("p,wall,mono,state") begins a pause, i.e. no line has closed it yet
+    /// (Java's pauseOpen). Lines split as BufferedReader.readLine does (\n, \r\n or \r).
+    static func pauseOpen(_ file: URL) throws -> Bool {
+        let text = String(decoding: try Data(contentsOf: file), as: UTF8.self)
+        var open = false
+        for line in text.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r\n" || $0 == "\r" })
+        where line.hasPrefix("p,") { open = !line.hasSuffix(",0") }
+        return open
+    }
 
     static func append(_ file: URL, _ text: String) throws {
         let data = Data(text.utf8)

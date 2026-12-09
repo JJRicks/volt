@@ -30,6 +30,25 @@ final class WidgetsLayoutFileTests: XCTestCase {
         XCTAssertEqual(target.config.profileId, "b")
     }
 
+    /// #973 F04: the options sheet's Save writes only a new card. With an unreadable stored dashboard kept, Save on a card
+    /// with nothing changed leaves the stored form; a new card is a change, so its Save saves.
+    func testOptionsSaveWritesOnlyANewCard() throws {
+        let unreadable = "{not a dashboard"
+        let store = MemoryDashboardStore()
+        store.values["dashboard_v1_u"] = .string(unreadable)
+        store.values[DashboardConfig.columnKey] = .int(3)
+        store.values["dashboard_empty_example_v1_u"] = .bool(true)
+        let editor = editor("u", store)
+        XCTAssertTrue(editor.config.keepingUnreadable, "fixture: the unreadable dashboard is kept")
+        let widget = try XCTUnwrap(editor.config.widgets.first)
+        let before = store.values
+        XCTAssertFalse(editor.optionsSave(widget, adding: false))
+        XCTAssertEqual(store.values, before, "an unchanged Save writes nothing: the stored form stays")
+        let added = try XCTUnwrap(editor.draft("note"))
+        XCTAssertTrue(editor.optionsSave(added, adding: true))
+        XCTAssertNotEqual(store.values["dashboard_v1_u"], .string(unreadable), "a new card's Save saves")
+    }
+
     func testARefusedFileChangesNothing() throws {
         let store = MemoryDashboardStore()
         let target = editor("b", store)

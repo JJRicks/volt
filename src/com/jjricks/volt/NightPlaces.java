@@ -58,7 +58,7 @@ final class NightPlaces {
      * The first good fix of the newest phone journal (…-phone.csv) that has one, rounded; null when no
      * recent ride was recorded with location. Newest by the journal's own START time, not its file date: a
      * restore doesn't keep phone journals' dates. A journal with no readable START (a torn first write) is
-     * placed by its file date instead.
+     * placed by its first fix's time, and only without one by its file date (which a restore resets).
      */
     static NightSchedule.Place lastRide(File directory) {
         File[] journals = directory == null ? null : directory.listFiles((dir, name) -> name.endsWith("-phone.csv"));
@@ -66,6 +66,7 @@ final class NightPlaces {
         Map<File, long[]> keys = new HashMap<>();
         for (File journal : journals) {
             long start = startWall(journal), modified = journal.lastModified();
+            if (start == Long.MIN_VALUE) start = firstFixWall(journal);
             keys.put(journal, new long[]{start == Long.MIN_VALUE ? modified : start, modified});
         }
         Arrays.sort(journals, (a, b) -> {
@@ -108,6 +109,36 @@ final class NightPlaces {
             } catch (RuntimeException malformed) { return Long.MIN_VALUE; }
         }
         return Long.MIN_VALUE;
+    }
+
+    /**
+     * The wall time of a phone journal's first GPS row (GPS,wall,…) within READ_BYTES, or Long.MIN_VALUE when none
+     * has a readable one: when START is unreadable, the ride's own time, which a restore keeps.
+     */
+    static long firstFixWall(File journal) {
+        try (Reader in = new BufferedReader(new InputStreamReader(new FileInputStream(journal), StandardCharsets.UTF_8))) {
+            // Read by characters within READ_BYTES: a corrupt journal's one huge line is never read whole. Each line keeps
+            // only its start, which holds the wall time.
+            StringBuilder line = new StringBuilder();
+            for (int read = 0, c; read < READ_BYTES && (c = in.read()) != -1; read++) {
+                if (c != '\n') { if (line.length() < 64) line.append((char) c); continue; }
+                long wall = gpsWall(line);
+                if (wall > 0) return wall;
+                line.setLength(0);
+            }
+            // The last line, unended or cut by the budget, may be a torn write: its wall time counts only if a comma ends it.
+            long wall = gpsWall(line);
+            if (wall > 0) return wall;
+        } catch (IOException | RuntimeException unreadable) { }
+        return Long.MIN_VALUE;
+    }
+    /** A GPS line's wall time (GPS,wall,…) when a comma ends it, else 0. */
+    private static long gpsWall(CharSequence line) {
+        String text = line.toString();
+        if (!text.startsWith("GPS,")) return 0;
+        int end = text.indexOf(',', 4);
+        if (end < 0) return 0;
+        try { return Long.parseLong(text.substring(4, end)); } catch (NumberFormatException malformed) { return 0; }
     }
 
     /** The first GPS row of a phone journal: GPS,wall,mono,latitude,longitude,accuracy,… */

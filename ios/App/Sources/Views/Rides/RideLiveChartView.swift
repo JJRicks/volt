@@ -1,6 +1,7 @@
 // The live recording card's chart (RidesScreen.activeCard): the "Live recording chart" chips (Power, Speed, Voltage,
 // Battery %; the choice saved as ride_chart_key) over a 180 dp ChartView in live mode drawing the recording's preview
-// points, "Waiting for readings" until the chosen reading has one.
+// points, "Waiting for readings" until the chosen reading has one. Its line breaks only where the recording does
+// (RideLiveChart.points, #969), never on the time between points: a long ride's thinned preview stays one line.
 
 import SwiftUI
 import VoltKit
@@ -15,7 +16,8 @@ struct RideLiveChartView: View {
         VStack(alignment: .leading, spacing: 0) {
             RideLiveChartChips(choice: RideLiveChart.choice(saved)) { saved = RideLiveChart.keys[$0] }
             DataChartCanvas(series: RideLiveChart.series(trend, key: key, units: units), color: RideLiveChartView.color(key),
-                            empty: TextCatalog.string("rides_chart_waiting"), loading: false, live: true, height: 180)
+                            empty: TextCatalog.string("rides_chart_waiting"), loading: false, live: true, height: 180,
+                            gapThresholdMs: Int64.max)
                 .accessibilityIdentifier("ride-live-chart")
         }
     }

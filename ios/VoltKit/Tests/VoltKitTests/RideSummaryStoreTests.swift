@@ -15,6 +15,17 @@ final class RideSummaryStoreTests: XCTestCase {
         return loaded
     }
     private func rides() throws -> [[String: Any]] { try json()["rides"] as! [[String: Any]] }
+    /// Two summaries as text (String(reflecting:)), without the warning codes when either is from the saved index (nil:
+    /// unknown), as Java's RideSummaryStoreTest skips them (#992); RideWarningCodesTests covers withWarningCodes' replay.
+    private func comparable(_ a: RideStore.Summary, _ b: RideStore.Summary) -> (String, String) {
+        guard a.warningCodes == nil || b.warningCodes == nil else { return (String(reflecting: a), String(reflecting: b)) }
+        func text(_ s: RideStore.Summary) -> String {
+            let kept = Mirror(reflecting: s).children.filter { !($0.label ?? "").hasPrefix("warningCodes") }
+            return kept.map { ($0.label ?? "") + ": " + String(reflecting: $0.value) }.joined(separator: ", ")
+        }
+        return (text(a), text(b))
+    }
+
     private func folder(_ name: String) throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("volt-summary-\(name)-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
@@ -64,6 +75,33 @@ final class RideSummaryStoreTests: XCTestCase {
 
     // ---------------------------------------------------------------- Java wrote it, Swift reads it
 
+    /// #969 (RideReadingsTest.temperatureFromTheSavedIndex): the saved index's preview keeps no temperatures, so
+    /// trendWithTemperatures replays a ride that recorded some, once per launch; trend() never replays for them.
+    func testTemperaturesFromTheSavedIndexReplayOnce() throws {
+        var replayed = 0
+        for ride in try rides() where ride["served"] as! Bool {
+            let id = ride["id"] as! String, kind = ride["kind"] as! String
+            let ridesDir = try folder("temp-rides"), index = try folder("temp-index")
+            _ = try plant(ride, rides: ridesDir, index: index)
+            let library = try RideLibrary(directory: ridesDir, heldDirectory: try folder("held"), summaryDirectory: index)
+            let recorded = try XCTUnwrap(library.get(id)).maximumTemperatureC != nil
+            let preview = try library.trend(id)
+            XCTAssertFalse(RideChartData.anyTemperature(preview), "\(kind): the index's preview has none")
+            XCTAssertEqual(library.replays, 0, kind)
+            let warm = try library.trendWithTemperatures(id)
+            XCTAssertEqual(library.replays, recorded ? 1 : 0, "\(kind): a replay only for a ride that recorded temperatures")
+            XCTAssertEqual(RideChartData.anyTemperature(warm), recorded, kind)
+            XCTAssertEqual(warm.count, preview.count, "\(kind): the same 600-point preview, with temperatures")
+            XCTAssertEqual(warm.map(\.wallMs), preview.map(\.wallMs), kind)
+            _ = try library.trendWithTemperatures(id)
+            XCTAssertEqual(library.replays, recorded ? 1 : 0, "\(kind): once per launch; the replay's preview stays in memory")
+            XCTAssertEqual(RideChartData.anyTemperature(try library.trend(id)), recorded, "\(kind): trend() serves the replayed preview")
+            XCTAssertEqual(library.replays, recorded ? 1 : 0, kind)
+            if recorded { replayed += 1 }
+        }
+        XCTAssertGreaterThan(replayed, 0, "at least one Java ride recorded temperatures")
+    }
+
     func testJavaEntriesReadInSwiftWithoutAReplay() throws {
         var served = 0
         for ride in try rides() {
@@ -102,7 +140,8 @@ final class RideSummaryStoreTests: XCTestCase {
                 let after = try XCTUnwrap(again.get(id))
                 XCTAssertEqual(again.replays, 0, "the re-finished ride was saved again when it stopped")
                 let replay = try XCTUnwrap(RideJournal.replay(file: journal, id: id))
-                XCTAssertEqual(String(reflecting: after), String(reflecting: RideStore.Summary(replay)))
+                let (afterText, replayText) = comparable(after, RideStore.Summary(replay))
+                XCTAssertEqual(afterText, replayText)
             }
         }
         XCTAssertEqual(served, 4)
@@ -161,8 +200,11 @@ final class RideSummaryStoreTests: XCTestCase {
             let cold = try RideLibrary(directory: ridesDir, heldDirectory: try folder("held"), summaryDirectory: index)
             let hit = try XCTUnwrap(cold.get(id)), hitPreview = try cold.trend(id)
             XCTAssertEqual(cold.replays, 0, kind)
-            XCTAssertEqual(String(reflecting: hit), String(reflecting: replayed), kind)
-            XCTAssertEqual(hitPreview, replayedPreview, kind)
+            let (hitText, replayedText) = comparable(hit, replayed)
+            XCTAssertEqual(hitText, replayedText, kind)
+            // The saved index keeps no temperatures (its layout is Android's): the same points otherwise (#969).
+            XCTAssertFalse(RideChartData.anyTemperature(hitPreview), kind)
+            XCTAssertEqual(hitPreview, replayedPreview.map { p -> RideStore.Point in var q = p; q.temperatureC = nil; return q }, kind)
             XCTAssertEqual(try cold.list().map(\.id), [id])
         }
     }
@@ -258,7 +300,8 @@ final class RideSummaryStoreTests: XCTestCase {
         cold.flushIndex()
         let rebuilt = try RideLibrary(directory: ridesDir, heldDirectory: try folder("held"), summaryDirectory: index)
         for id in ids {
-            XCTAssertEqual(String(reflecting: try XCTUnwrap(rebuilt.get(id))), String(reflecting: try XCTUnwrap(plain.get(id))))
+            let (rebuiltText, plainText) = comparable(try XCTUnwrap(rebuilt.get(id)), try XCTUnwrap(plain.get(id)))
+            XCTAssertEqual(rebuiltText, plainText)
             XCTAssertEqual(try rebuilt.trend(id), try plain.trend(id))
         }
         XCTAssertEqual(rebuilt.replays, 0, "every damaged entry was replaced by a whole one")

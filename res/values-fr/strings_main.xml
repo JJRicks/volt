@@ -268,6 +268,10 @@
     <string name="main_controls_identify">Identifier</string>
     <!-- src:3969a4abb9a765df45508c907767c4de1d0a3f72 -->
     <string name="main_controls_identify_description">Identifier le modèle de trottinette</string>
+    <!-- src:f15506bf1f498054a64bdd3a39a970ba2af091ce -->
+    <string name="main_controls_eu_models">Fonctionnalités limitées sur les modèles européens</string>
+    <!-- src:357f442668834b02cba4440476ab26e1438dc133 -->
+    <string name="main_controls_eu_models_dismiss">Ignorer la note sur les modèles européens</string>
     <!-- src:d652782cf5839a767a0f62a85d4a316a3da674b1 -->
     <string name="main_controls_unfinished_test">Test non terminé</string>
     <!-- src:3e30d82633f78b913bc67cff1197932813b3e9a4 -->
@@ -800,6 +804,8 @@
     <string name="main_import_imported_owner">Configuration de propriétaire importée</string>
     <!-- src:3d7629a8ac12cc759e89147261e9ffff67fdf8e1 -->
     <string name="main_import_paused">Importation en pause. Une nouvelle tentative sera effectuée.</string>
+    <!-- src:b13fde1d8c691a727f5e90642386a1e90f1bba9a -->
+    <string name="main_import_too_many_scooters">Trop de trottinettes enregistrées. Oubliez-en une pour terminer l’importation.</string>
     <!-- src:2b433aa41ee81ed77194f333fe5c0244b3b8ff3f -->
     <string name="main_import_too_big">Les fichiers de configuration de propriétaire doivent faire moins de 1 MiB.</string>
     <!-- src:945ba4cb3da60388775a84840764f9e06fb787e7 -->

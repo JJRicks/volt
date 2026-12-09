@@ -958,6 +958,14 @@
     <string name="more_scooters_action_named">%2$s: %1$s</string>
     <!-- src:e0c555963cb7c36a33b69480be2226d587632a3f -->
     <string name="more_scooters_use_named">%1$s verwenden. Gespeicherte Daten ohne Verbindung ansehen</string>
+    <!-- src:6e4c53758cb510c394fc5f676c0fc30948374f8e -->
+    <string name="more_scooters_account_number">NAVEE-Kontonummer</string>
+    <!-- src:155587b9630b340750348adf922b5518805e84b2 -->
+    <string name="more_scooters_account_show">Anzeigen</string>
+    <!-- src:403079455c996b2e03c488ed53b3897f5d941537 -->
+    <string name="more_scooters_account_hide">Verbergen</string>
+    <!-- src:7423870506ce769d548f7e21ba98fefb12663e03 -->
+    <string name="more_scooters_account_copied">Kontonummer kopiert.</string>
     <!-- src:ae8b411f528d25a893bf701e8797c5430da27a8e -->
     <string name="more_permission_allowed">Zugelassen</string>
     <!-- src:5d9e1e5a17373c3c4ab45e14a5c7f4585e022446 -->
@@ -1010,4 +1018,12 @@
     <string name="more_paired">Gekoppelt</string>
     <!-- src:3068c3e0ae9f2abb9ae3ed2527e82538eb6cc207 -->
     <string name="more_security_notice">Teste dies im geparkten Zustand. Nach dem Einschalten der Näherungsentsperrung kann der Scooter kurz die Verbindung trennen; Volt verbindet sich wieder und bestätigt die Änderung.</string>
+    <!-- src:50084e06e435726f12bf0298d990f49e48ed1d63 -->
+    <string name="more_scooters_unreadable_notice">Einige gespeicherte Scooter-Daten können nicht gelesen werden. Volt bewahrt sie unverändert auf. Änderungen an deinen Scootern werden erst gespeichert, wenn du diese Daten beiseitelegst.</string>
+    <!-- src:181a32c071eedbf0bf06d9d06ff8a927e74c8600 -->
+    <string name="more_scooters_unreadable_set_aside">Daten beiseitelegen</string>
+    <!-- src:df6033571207ddf96ea9b2ab5cf0441acbf46fae -->
+    <string name="more_scooters_unreadable_confirm_body">Scooter, deren Daten Volt lesen kann, bleiben in deiner Liste. Der Rest bleibt unverändert auf diesem Telefon und wird in dein nächstes Backup aufgenommen.</string>
+    <!-- src:e4a033a8c66af852e56ce85909d909c96cb122f9 -->
+    <string name="more_scooters_unreadable_first">Lege zuerst unter „Meine Scooter“ die gespeicherten Scooter-Daten beiseite, die Volt nicht lesen kann.</string>
 </resources>

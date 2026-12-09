@@ -49,6 +49,7 @@
     <string name="rides_no_rides_yet" volt:src="baddce1cfb732fa0b4903ce739fcbe19a136cbfc">Nog geen ritten</string>
     <string name="rides_history_unreadable" volt:src="bcf3000514915f3e10197d95080678471ab36ada">Opgeslagen ritten konden niet worden gelezen</string>
     <string name="rides_history_loading" volt:src="bada6acd13bc715a28fc41af65a143559cf9bb7b">Bezig met laden van ritten…</string>
+    <string name="rides_loading_progress" volt:src="8af010d1de9c6554cfb5f0dc5433db515bc8c350">Bezig met lezen van ritten… %1$s van %2$s</string>
     <string name="rides_compare_two_selected" volt:src="98613115f1c523bc7cede0c0bf60d3145806bf34">Twee ritten vergelijken, 2 ritten geselecteerd</string>
     <string name="rides_compare_two_selected_value" volt:src="8bd0903eb8267c637eb1809a01c474510dd90783">2 ✓</string>
     <string name="rides_toast_compare_needs_two" volt:src="037abcb59e7daef3ab37b93571ed3312d127037f">Sla twee ritten op om ze te vergelijken.</string>
@@ -362,4 +363,12 @@
     <string name="rides_totals_distance_partial" volt:src="c19948a14a0e989b0ca349d0fe8f7ad0c2a71486">≥%1$s</string>
     <string name="rides_totals_description_unmeasured" volt:src="b37aa422b846d9a3a283966c312aca19a361dba7">%1$s: afstand niet gemeten, %2$s, %3$s</string>
     <string name="rides_totals_description_partial" volt:src="30587e64f60a3e0d885ae08a20caac85bdccd92f">%1$s: minstens %2$s, %3$s, %4$s</string>
+    <string name="rides_warning_codes" volt:src="3d7ed15f425af78e1cfed2b265da80bcb570d977">Waarschuwingscodes van de step</string>
+    <string name="rides_warning_code_when" volt:src="67bd926cb6c9d0ec7c4153685f41d07a36cee715">%1$s · %2$s</string>
+    <string name="rides_warning_code_to_end" volt:src="8e62451aff729f98ecb9892f673f1bce784a13d7">tot het einde</string>
+    <plurals name="rides_warning_codes_more" volt:src="e2eb0083c575dad2c17330b4f3518b7db7d84d86">
+        <item quantity="one">Nog %1$d code niet vermeld</item>
+        <item quantity="other">Nog %1$d codes niet vermeld</item>
+    </plurals>
+    <string name="rides_warning_codes_note" volt:src="c1b6c0fd6d9b42d0a917f698294486542405b87f">Het nummer dat de step stuurde, wanneer het verscheen en hoe lang. Volt weet niet wat elk nummer betekent.</string>
 </resources>

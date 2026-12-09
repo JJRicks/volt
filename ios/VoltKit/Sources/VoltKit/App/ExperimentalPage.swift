@@ -306,7 +306,8 @@ public enum ExperimentalPage {
         // review (restore, keep or dismiss: MoreScreen.java:2241).
         let usable = review || (d.available || d.blockedByRide) && !inputs.pending
         let action: Action = review ? .review : back ? .setBack : .tryIt
-        let lower = f.label.lowercased()
+        // The name inside the spoken sentence: lower-cased in English only (Feature.inSentence, #981).
+        let lower = f.inSentence
         let actionSpoken = review ? s("more_lab_review_row", lower)
             : back ? s("more_lab_set_back_row", lower, value(key, d, before!, units: inputs.units)) : s("more_lab_try_row", lower)
         let spoken = text.isEmpty ? s("more_lab_row", f.label, status.spoken) : s("more_lab_row_value", f.label, status.spoken, text)
@@ -438,7 +439,9 @@ public enum ExperimentalPage {
     /// labWhy: where the official app offers this control instead, in plain words.
     static func whyWords(_ key: String, _ d: DeviceDescriptor?) -> String {
         if key == "start_speed" && ModelRegistry.lowStartBesideOrdinary(d) { return s("more_lab_why_region_start") }
-        let n = ModelRegistry.offeredElsewhere(key, d)
+        // Android's labWhy (version 22): energy recovery Off beside a Low–High settings row takes the standard caveat.
+        let energyOff = key == "energy_recovery" && ModelRegistry.energyOffBesideOrdinary(d)
+        let n = energyOff ? [0, 0, 0, 0] : ModelRegistry.offeredElsewhere(key, d)
         return n[2] > 0 ? TextCatalog.plural("more_lab_why_offered", n[2], n[2]) : s("more_lab_why_none")
     }
 

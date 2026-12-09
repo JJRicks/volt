@@ -92,6 +92,8 @@ public enum PrefsRegistry {
         public static let ridingRangeLearningSeen = Pref<Bool>("app_settings", "riding_range_learning_seen", .preferences, fallback: .boolean(false), reads: ["false"])
         public static let autoRecordBackground = Pref<Bool>("app_settings", "auto_record_background", .preferences, fallback: .boolean(false), reads: ["false"],
             about: "Start ride recording in the background too.")
+        // Faster live readings (Android's FastSpeedReads.KEY, Lab): also read 0x71 between pushes while riding mode shows; absent is off.
+        public static let fasterLiveReadings = Pref<Bool>("app_settings", "faster_live_readings", .preferences, fallback: .boolean(false), reads: ["false"])
         public static let autoRecordLocationAsked = Pref<Bool>("app_settings", "auto_record_location_asked", nil, reason: "Tied to this installation's Android permission prompts", fallback: .boolean(false), reads: ["false"],
             about: "This phone asked for background location (not backed up).")
         public static let autoRecordBackgroundNotice = Pref<String>("app_settings", "auto_record_background_notice", nil, reason: "Pending operation of this installation", reads: [],
@@ -176,6 +178,8 @@ public enum PrefsRegistry {
             about: "Answers to the 'help support your model' offer.")
         public static let connectReport = PrefFamily<String>("app_settings", "connect_report_", .scooterPreferences, perProfile: true, fallback: .string(""), reads: ["\"\""],
             about: "Per scooter: answer to the couldn't-connect report offer.")
+        public static let euModelsNoteHidden = PrefFamily<Bool>("app_settings", "eu_models_note_hidden", .scooterPreferences, perProfile: true, fallback: .boolean(false), reads: ["false"],
+            about: "Per scooter: the scooter pages' EU models note dismissed.")
         public static let dashboardV1 = PrefFamily<String>("app_settings", "dashboard_v1_", .dashboards, perProfile: true, reads: [],
             about: "Per scooter: the Widgets dashboard.")
         public static let dashboardSlotV1 = PrefFamily<String>("app_settings", "dashboard_slot_v1_", .dashboards, perProfile: true, slot: true, reads: [],
@@ -269,6 +273,10 @@ public enum PrefsRegistry {
             about: "Which owner keys a backup on this phone holds (this phone only).")
         public static let madeOwnerKey = PrefFamily<String>("app_settings", "made_owner_key", .scooters, perProfile: true, reads: ["null"],
             about: "Per scooter: a key Volt made, offered or tied.")
+        // A typed key's record (Android's SetupKeyOffers, #972's F01; the iPhone's AccountKeyOffers since the 2.0.8 port):
+        // it travels and restores with its profile as a made key's does, so a restored phone keeps the tie too.
+        public static let setupKeyOffer = PrefFamily<String>("app_settings", "setup_key_offer", .scooters, perProfile: true, reads: [],
+            about: "Per scooter: a key typed in setup, offered or tied (Android's record).")
         public static let madeKeyOwed = Pref<String>("app_settings", "made_key_owed", nil, reason: "Device, window or boot-session state", reads: ["null"],
             about: "A made key's popup still owed (this phone only).")
         public static let odometerRecord = PrefFamily<String>("app_settings", "odometer_record", .scooters, perProfile: true, reads: [],
@@ -327,6 +335,10 @@ public enum PrefsRegistry {
             about: "The active scooter's profile ID.")
         public static let legacyMigrated = Pref<Bool>("profiles", "legacy_migrated", .scooters, fallback: .boolean(false), reads: ["false"],
             about: "Pre-profile setup was migrated.")
+        // The saved scooter text Volt couldn't read, set aside byte for byte (design A, 2.0.8; Android's
+        // ScooterProfiles.UNREADABLE): carried by every Scooters backup, never read as scooters. It may hold owner keys,
+        // so the iPhone keeps it in the Keychain (SavedScooterList.UNREADABLE_ACCOUNT), never in UserDefaults.
+        public static let unreadable = Pref<String>("profiles", "unreadable", .scooters, fallback: .string(""), reads: ["\"\""])
     }
 
     /// The "scooter" namespace.
@@ -419,6 +431,7 @@ public enum PrefsRegistry {
         App.ridingAutoOpen.rule,
         App.ridingRangeLearningSeen.rule,
         App.autoRecordBackground.rule,
+        App.fasterLiveReadings.rule,
         App.autoRecordLocationAsked.rule,
         App.autoRecordBackgroundNotice.rule,
         App.chargeAutoRecord.rule,
@@ -461,6 +474,7 @@ public enum PrefsRegistry {
         App.dashboardColumns.rule,
         App.reportInvite.rule,
         App.connectReport.rule,
+        App.euModelsNoteHidden.rule,
         App.dashboardV1.rule,
         App.dashboardSlotV1.rule,
         App.dashboardEmptyExampleV1.rule,
@@ -511,6 +525,7 @@ public enum PrefsRegistry {
         App.maintenanceSeen.rule,
         App.keyBackup.rule,
         App.madeOwnerKey.rule,
+        App.setupKeyOffer.rule,
         App.madeKeyOwed.rule,
         App.odometerRecord.rule,
         App.odometerKept.rule,
@@ -538,6 +553,7 @@ public enum PrefsRegistry {
         Profiles.items.rule,
         Profiles.active.rule,
         Profiles.legacyMigrated.rule,
+        Profiles.unreadable.rule,
         Scooter.identity.rule,
         Scooter.mac.rule,
         Scooter.serial.rule,
@@ -649,6 +665,7 @@ public enum PrefsRegistry {
     public static let secret: [String: String] = [
         "profiles/items": "ScooterProfiles' list: each scooter's owner identity (its key) with its name, MAC and serial",
         "scooter/identity": "The pre-profile setup's owner identity (its key)",
+        "profiles/unreadable": "Saved scooter text set aside, byte for byte: Android's may hold owner keys",
     ]
 
     /// Android read sites the exporter can't tie to a key (a variable, an array element, a helper's parameter, or a

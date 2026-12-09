@@ -86,6 +86,8 @@ struct RidingSnapshot: Equatable {
     /// The brightness slider: shown, and its notch.
     var sliderShown = false
     var notch = -1
+    /// Range at this pace's "?" has been opened once (RangeLearning.SEEN_KEY): its rings stop for good.
+    var learningSeen = false
 }
 
 final class RidingModel: ObservableObject {
@@ -93,6 +95,16 @@ final class RidingModel: ObservableObject {
     /// A short message (a refused start, Android's toast).
     @Published private(set) var message: String?
     @Published private(set) var closed = false
+    /// Range at this pace's still-learning sheet (RangeLearning), apart from the tune menu: a rebuild never reopens it.
+    @Published var learningSheet: LearningSheet?
+
+    /// The still-learning sheet's content, worked out when it opens (RidingScreen.learningTap).
+    struct LearningSheet: Identifiable, Equatable {
+        let id = UUID()
+        let why: RangeLearning.Why
+        let title: String
+        let lines: [String]
+    }
 
     let session: RidingSession
     let config: RidingConfig
@@ -279,12 +291,28 @@ final class RidingModel: ObservableObject {
         // Range at this pace's starting point (MainActivity.openRidingSession): a synthetic battery model on the
         // simulation (never saved), the learned estimate from this scooter's rides otherwise; a late answer for another
         // scooter or a closed session is dropped (RidingSession.requestPrior).
-        if app.connection?.isSimulated == true && app.connection?.phase != .closed {
+        #if DEBUG
+        let renderLearning = RidingModel.renderLearning
+        #else
+        let renderLearning: RangeLearning.Progress? = nil
+        #endif
+        if let renderLearning {
+            // Renders only (-VoltRidingLearning): the simulation as a scooter Volt is still learning.
+            session.noteLearned(progress: renderLearning, activeProfile: { profile })
+            session.setPrior(nil)
+        } else if app.connection?.isSimulated == true && app.connection?.phase != .closed {
             session.setPrior(LiveRangeEstimator.Prior.synthetic(whPerKm: 18, fullWh: 1000, lowestSeen: nil))
         } else {
             let rides = app.rides
-            session.requestPrior({ answer in rides.learnedRangeEstimate(profile: profile) { answer(LiveRangeEstimator.Prior.of($0)) } },
-                                 activeProfile: { [weak app] in app?.connection?.scooterID?.uuidString ?? app?.activeScooter?.id.uuidString ?? "simulation" })
+            let active: () -> String? = { [weak app] in app?.connection?.scooterID?.uuidString ?? app?.activeScooter?.id.uuidString ?? "simulation" }
+            let session = self.session
+            // The learned counts land with the prior, under the same rule, for Range at this pace's "?" (RangeLearning).
+            session.requestPrior({ answer in
+                rides.learnedRangeEstimate(profile: profile) { result in
+                    session.noteLearned(result, activeProfile: active)
+                    answer(LiveRangeEstimator.Prior.of(result))
+                }
+            }, activeProfile: active)
         }
         // An iPhone has no ambient-light reading: a saved "auto" acts as the phone's own and stays saved.
         let level = LevelBox()
@@ -377,6 +405,7 @@ final class RidingModel: ObservableObject {
         token += 1
         hideToken += 1
         picker.close()
+        learningSheet = nil
         session.close()
         brightness.stop()
         phone.leave()
@@ -432,6 +461,10 @@ final class RidingModel: ObservableObject {
         var metrics: [Metric] = []
         if let s, ready {
             metrics = s.telemetry.metrics
+            #if DEBUG
+            // Renders only (-VoltRidingLearning nopower): a scooter that never reports power.
+            if RidingModel.renderNoPower { metrics = metrics.filter { $0.key != RidingValues.POWER_KEY } }
+            #endif
             let number = app.rides.connectionNumber(s)
             if generationStart?.0 != number {
                 // A new connection: Max and Avg stand, and the gap across it is never moving time (Telemetry's
@@ -490,7 +523,16 @@ final class RidingModel: ObservableObject {
         next.recordSpoken = recording ? TextCatalog.string("rides_end_description")
             : saving ? TextCatalog.string("dashboard_record_saving")
             : ready ? TextCatalog.string("dashboard_record_ride") : TextCatalog.string("dashboard_record_connect")
-        if picker.update(speedKmh: ready ? live : nil) { message = nil }
+        // Riding off closes the still-learning sheet at the tune menu's close speed, on the tune menu's peak since the
+        // last refresh, so a burst past it between refreshes closes it too (council 2.0.8 P3). takeSpeedPeak empties the
+        // peak, so it's taken once a refresh and used by the sheet that's open (each opens only without the other).
+        let peak = menuKmh(s, ready: ready, now: now)
+        if learningSheet != nil && !picker.isOpen {
+            if RangeLearning.closes(kmh: peak) { learningSheet = nil }
+        } else if picker.update(speedKmh: peak) { message = nil }
+        // The ride history changed (a recording stopped, from here or anywhere): ask again, so the "?" counts it.
+        if !simulating && session.relearnDue(app.learnedRangeRevision) { relearn() }
+        next.learningSeen = settings.bool(forKey: RangeLearning.SEEN_KEY)
         // Night: the schedule for the place the rules give, the moon's override until the next switch.
         nightState = nightNow(wallNow)
         next.night = NightSchedule.shown(nightState, override, wallNow)
@@ -519,6 +561,20 @@ final class RidingModel: ObservableObject {
         if next != snapshot { snapshot = next }
         pumpLock()
         onRefresh?(now)
+    }
+
+    /// The speed the tune menu's and the still-learning sheet's close rule looks at (RidingScreen.liveKmh): the fastest
+    /// reading from this connection since the last look (Telemetry.takeSpeedPeak), or nil while not connected.
+    private func menuKmh(_ s: Session?, ready: Bool, now: Int64) -> Double? {
+        RidingFrames.menuKmh(connected: ready, peakKmh: s?.telemetry.takeSpeedPeak(now))
+    }
+
+    /// Asks for the learned result again for this open riding mode (RidingSession.relearned: this scooter's answer
+    /// only, only after the opening answer has landed, never after closing).
+    private func relearn() {
+        guard let app else { return }
+        let session = self.session
+        app.rides.learnedRangeEstimate(profile: session.profileId) { result in session.relearned(result) }
     }
 
     /// The fastest live speed (Telemetry.liveSpeedKmh: no older than AutoStartPolicy.speedFreshMs).
@@ -888,12 +944,47 @@ final class RidingModel: ObservableObject {
         refresh()
     }
 
+    /// A tap on Range at this pace while it carries its "?" (RidingScreen.learningTap): only while stopped (the tune
+    /// disc's gate) and below the sheet's close speed, read live (RangeLearning.opens), it opens the sheet that says
+    /// what's missing. The first time stops the rings for good.
+    func learningTap(_ why: RangeLearning.Why, title: String?) {
+        guard !closed, learningSheet == nil, !picker.isOpen else { return }
+        let now = clock.nowMs
+        let c = app?.connection
+        let kmh = c?.phase == .ready ? liveKmh(c?.session, now: now) : nil
+        guard RangeLearning.opens(why, stopped: snapshot.stoppedShown, kmh: kmh) else { return }
+        if !settings.bool(forKey: RangeLearning.SEEN_KEY) { settings.set(true, forKey: RangeLearning.SEEN_KEY) }
+        let units = UnitPreferences.units(settings)
+        learningSheet = LearningSheet(why: why, title: title ?? TextCatalog.string("riding_label_range_at_pace"),
+                                      lines: RangeLearning.lines(why, session.learning, units: units))
+        refresh()
+    }
+
     /// The tune disc: the picker opens only while the stopped controls show.
-    func openPicker() -> Bool { picker.open(allowed: snapshot.stoppedShown && !closed) }
+    func openPicker() -> Bool {
+        guard picker.open(allowed: snapshot.stoppedShown && !closed) else { return false }
+        // Speeds from before the menu opened don't count against it.
+        _ = app?.connection?.session?.telemetry.takeSpeedPeak(clock.nowMs)
+        return true
+    }
     func pickerDismissed() { picker.dismissed() }
     /// The tune menu's settings save only while it's open and the live speed is under the menu's close speed, judged at
     /// the moment of the change (RidingScreen.menuChangeAllowed), not only at the next refresh.
-    func settingsMayChange() -> Bool { !closed && picker.accept(speedKmh: liveKmh(app?.connection?.session, now: clock.nowMs)) }
+    func settingsMayChange() -> Bool { menuChangeAllowed() }
+
+    /// The one check before any change in the tune menu saves (RidingScreen.menuChangeAllowed): the speed peak since the
+    /// last look rather than the last refresh's, and at the close speed or more it closes the menu instead.
+    private func menuChangeAllowed() -> Bool {
+        guard !closed else { return false }
+        let c = app?.connection
+        let kmh = menuKmh(c?.session, ready: c?.phase == .ready, now: clock.nowMs)
+        if picker.update(speedKmh: kmh) {
+            message = nil
+            objectWillChange.send()
+            return false
+        }
+        return picker.accept(speedKmh: kmh)
+    }
     #if DEBUG
     /// Renders: the tune menu opened as the rider would (only where the stopped controls allow it).
     @Published var editorRequested = false
@@ -902,8 +993,7 @@ final class RidingModel: ObservableObject {
 
     /// A frame chosen in the picker (saved at once for this scooter, below the menu's close speed).
     func choose(_ frameId: String) {
-        let now = clock.nowMs
-        guard picker.accept(speedKmh: liveKmh(app?.connection?.session, now: now)) else { return }
+        guard menuChangeAllowed() else { return }
         let edited = config.layout()
         if RidingFrames.choose(edited, frameId) {
             config.save(edited)
@@ -915,8 +1005,7 @@ final class RidingModel: ObservableObject {
 
     /// The layout as edited in the editor (saved through RidingConfig with Android's bytes).
     func save(_ edited: RidingLayout) {
-        let now = clock.nowMs
-        guard picker.accept(speedKmh: liveKmh(app?.connection?.session, now: now)) else { return }
+        guard menuChangeAllowed() else { return }
         guard edited.toJson() != config.layout().toJson() else { return }
         config.save(edited)
         layout = config.layout()
@@ -925,6 +1014,14 @@ final class RidingModel: ObservableObject {
     }
 
     #if DEBUG
+    /// Renders only (-VoltRidingLearning): the learned counts riding mode opens with, and power readings left out.
+    nonisolated(unsafe) static var renderLearning: RangeLearning.Progress?
+    nonisolated(unsafe) static var renderNoPower = false
+    /// Renders only (-VoltRidingSheet learning): the still-learning sheet opened as a tap would.
+    func showLearningForRender() {
+        guard let shown = snapshot.readings[RidingLayout.RANGE_AT_PACE], shown.learning != .NONE else { return }
+        learningTap(shown.learning, title: shown.rungs.first)
+    }
     /// Renders only: night vision held part way through its fade (-VoltRidingNightAmount).
     nonisolated(unsafe) static var nightAmountOverride: Float?
     #endif

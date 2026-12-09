@@ -74,6 +74,10 @@ public final class BleController {
     private Protocol.Frame statusFrame;private Mutation mutation;private ScooterCommands.PinState pinState;private long pinStateMs,mutationSequence,pinReadToken,pinReadSequence;private boolean pinReadPending;
     /** A PIN or proximity switch change waiting for Volt's own PIN read (one tap, PinReadHold). Never sent from here. */
     private final PinReadHold pinHold=new PinReadHold();
+    /** Which of Volt's PIN reads each 0x7a answer belongs to: an answer to a read that already timed out is ignored (#964 review). */
+    private final PinReadHold.Reads pinReads=new PinReadHold.Reads();
+    /** How a held change's wait ended when the rider should hear it (a read that timed out or failed, a refusal), for Security to show once. */
+    private CharSequence heldOutcome;
     /** Handshake responses stay private until the transport's hardware belongs to this profile. */
     private Protocol.Frame pendingStatusFrame,pendingSerialFrame;private long pendingStatusMs;
     /**
@@ -217,7 +221,28 @@ public final class BleController {
     /** The PIN or proximity switch change waiting for its PIN read (PinReadHold): "pin", "proximity_key" or null. The Security page shows it as pending. */
     public String heldChange(){return pinHold.key();}
     /** The Security page closed (left, or built again): a change waiting for its PIN read is dropped, never sent. */
-    public void securityLeft(){endHeld(PinReadHold.End.PAGE_LEFT);}
+    public void securityLeft(){endHeld(PinReadHold.End.PAGE_LEFT);heldOutcome=null;openReadLink=-1;}
+    /** The link Security's own PIN read went out on during this visit, or -1 (PinReadHold.readOnOpen). */
+    private int openReadLink=-1;
+    /**
+     * Security is on screen: Volt's own PIN read, once per visit and link, so the switches are usable at once
+     * (PinReadHold.readOnOpen). Read-only (0x7a) and quiet: no notice when it doesn't apply. True when a read was asked.
+     */
+    public boolean securityShown(){
+        boolean real=!simulating(),owner=real&&profile!=null&&profile.role==0;
+        CapabilityResolver.Decision read=owner?check(new MutationGate.Request(MutationGate.Kind.PIN_READ,PinReadHold.PIN,0,MutationGate.Origin.USER)):null;
+        CapabilityResolver.Decision change=owner?check(new MutationGate.Request(MutationGate.Kind.PIN_ENABLE,PinReadHold.PIN,1,MutationGate.Origin.USER)):null;
+        if(!PinReadHold.readOnOpen(!real,ready(),owner,read!=null&&read.available(),change!=null&&change.blockedByRide(),pinFresh(),pinReadPending,
+                mutation!=null||pinHold.key()!=null,openReadLink==generation))return false;
+        openReadLink=generation;send(ScooterCommands.readPin(true));return true;
+    }
+    /** Security left the screen: its next visit reads again. */
+    public void securityHidden(){openReadLink=-1;}
+    /**
+     * Once: what ended the last held change's wait, when that happened after the tap (its read timed out or failed, or the
+     * change it released was refused or already in place); null otherwise. Security shows it, as the tap shows its own (#964 review).
+     */
+    public CharSequence takeHeldOutcome(){CharSequence t=heldOutcome;heldOutcome=null;return t;}
     /** When the change in flight began (elapsed ms), else 0: a control's pending spinner counts from it (PendingControl). */
     public long pendingSinceMs(){return mutation==null?0:mutation.startedMs;}
     /**
@@ -467,10 +492,13 @@ public final class BleController {
     public ModelRegistry.Resolution resolution(){return ModelRegistry.resolve(descriptor());}
     /**
      * The scooter pages' "Limited controls on this model" banner, with its Identify pill: a ready link to a model Volt can't
-     * identify yet (modelUnidentified). An identified model never shows it (owner, Dec 7 2026), whatever Volt maps for it;
-     * it once showed for every model outside the UT5 MAX layer.
+     * identify yet (modelUnidentified) or whose advertised Model ID conflicts with its serial (ModelRegistry.limitedBanner).
+     * An identified model never shows it (owner, Dec 7 2026), whatever Volt maps for it; it once showed for every model
+     * outside the UT5 MAX layer.
      */
-    public boolean limitedBanner(){return ready()&&modelUnidentified();}
+    public boolean limitedBanner(){return ready()&&ModelRegistry.limitedBanner(descriptor());}
+    /** The scooter pages' "Limited features on EU models" note before its per-scooter dismissal (EuModelsNote, ModelRegistry.regionLimitedBanner). */
+    public boolean regionLimitedBanner(){return ready()&&ModelRegistry.regionLimitedBanner(descriptor());}
     /** No advertised model ID yet (and no conflict): Identify can capture it. */
     public boolean modelUnidentified(){DeviceDescriptor d=descriptor();ModelRegistry.Resolution r=ModelRegistry.resolve(d);return r.layer==ModelRegistry.Layer.SHARED&&!r.conflict&&d.pidSource()!=DeviceDescriptor.PidSource.ADVERTISED;}
     /**
@@ -695,7 +723,7 @@ public final class BleController {
     /** Stop every pending connection operation; saved profiles and diagnostic history survive. */
     public void suspend(){
         if(simulating())return;
-        recoverableConnectionLoss=false;wanted=false;handler.removeCallbacksAndMessages(null);endRecheck(ProximityFollowUp.Verdict.ABANDONED,null);
+        recoverableConnectionLoss=false;wanted=false;handler.removeCallbacksAndMessages(null);fastStop();endRecheck(ProximityFollowUp.Verdict.ABANDONED,null);
         if(gatt==null&&!scanning&&state==State.DISCONNECTED&&mutation==null&&queue.isEmpty())return;
         recordDiagnostic(ConnectionEventLog.Reason.BACKGROUND_PAUSE,-1);ownPause=true;try{close(State.DISCONNECTED);}finally{ownPause=false;}notice(M.bleStatusPaused());
     }
@@ -759,6 +787,7 @@ public final class BleController {
         // Disconnect, Bluetooth off, background pause or service end: the test stays outstanding and is never resumed automatically.
         if(test!=null&&!test.terminal()){test.onDisconnect(now());event("Guided test interrupted");}testParked=false;
         readPolicy=null;authVariant="";
+        fastStop();
         ++generation;generationStartMs=now();++writeOperation;cadence.stop();stopScan();endFind();BluetoothGatt old=gatt;gatt=null;writer=null;if(old!=null){try{old.disconnect();}catch(Exception ignored){}try{old.close();}catch(Exception ignored){}}
         // A release that went out and ends here unanswered (a drop other than the quick one, Bluetooth off, a pause, the
         // service ending, the owner's Disconnect, another scooter's connect) holds automatic reconnects to its scooter.
@@ -812,6 +841,66 @@ public final class BleController {
     private void notice(CharSequence text){notice(text,ConnectionText.english(text));}
     /** Shows a short state; the event log may keep a longer form (for example with an error code). */
     private void notice(CharSequence text,String logged){message=ConnectionText.notice(dropReason,text);event(logged);changed();}private void changed(){if(listener!=null)listener.changed();}
+    // ---- Faster live readings (Lab; FastSpeedReads) ----
+    /** This link's extra 0x71 reads; reset for each connection (fastGeneration). */
+    private final FastSpeedReads fastReads=new FastSpeedReads();private final FastSpeedReads.Loop fastLoop=new FastSpeedReads.Loop();private int fastGeneration=-1;private long fastLoggedReads,fastLoggedMisses,fastSummaryMs;
+    /** The loop's one runnable (close() removes it) and the read it has queued but not yet sent (pump() sends or drops it), or null. */
+    private final Runnable fastTickRun=this::fastTick;private byte[] fastQueued;
+    private static final long FAST_TICK_MS=50,FAST_SUMMARY_MS=60_000;
+    private boolean fastEnabled(){return context.getSharedPreferences("app_settings",Context.MODE_PRIVATE).getBoolean(FastSpeedReads.KEY,false);}
+    /** Whether the Lab offers Faster live readings for this scooter: its 0x71 speed layout is known (ModelRegistry.rideReadSpeedKnown; a simulated model too, which never reads). */
+    public boolean fasterReadingsOffered(){return ModelRegistry.rideReadSpeedKnown(descriptor())!=null;}
+    /**
+     * A screen showing the live speed says so on each refresh (riding mode); the extra reads run while one has within
+     * FastSpeedReads.SHOWN_HOLD_MS, and stop on their own once none has.
+     */
+    public void liveSpeedShown(){if(simulating())return;fastReads.shown(now());if(fastLoop.start(fastEnabled()))handler.post(fastTickRun);}
+    /** The newest 0x71 speed accepted for showing (km/h) and when (elapsed ms), or null / -1. Never a recording's input. */
+    public Double fastSpeedKmh(){return fastGeneration==generation&&state==State.READY?fastReads.sampleKmh():null;}
+    public long fastSpeedMs(){return fastGeneration==generation&&state==State.READY?fastReads.sampleMs():-1;}
+    /** The stillness gates' moving evidence from the 0x71 answers (FastSpeedReads.movingKmh: kept through a drop or a stop until it ages out), or null / -1. */
+    public Double fastMovingKmh(){return fastGeneration==generation&&state==State.READY?fastReads.movingKmh():null;}
+    public long fastMovingMs(){return fastGeneration==generation&&state==State.READY?fastReads.movingMs():-1;}
+    /** Riding mode's Max share from the 0x71 answers: shown speeds a later push agreed with, since the session opened (FastSpeedReads.top), or null. */
+    public Double fastSpeedTop(long sinceMs){return fastGeneration==generation&&state==State.READY?fastReads.top(sinceMs):null;}
+    /** A write in flight or waiting (every write is the admitted mutation), a PIN read, a test or a model check. */
+    private boolean fastWriteBusy(){return mutation!=null||pinReadPending||testing()||discovering;}
+    private void fastLink(){if(fastGeneration==generation)return;fastSummary(true);fastGeneration=generation;fastReads.reset(ModelRegistry.rideReadSpeed(descriptor()));fastLoggedReads=fastLoggedMisses=0;}
+    private void fastTick(){
+        long t=now();fastLink();fastReads.layout(ModelRegistry.rideReadSpeed(descriptor()));fastReads.expire(t);
+        if(fastQueued!=null&&!queued(fastQueued))fastQueued=null;
+        boolean ready=!simulating()&&state==State.READY&&authenticated&&gatt!=null&&workAllowed();
+        boolean wanted=fastReads.wanted(fastEnabled(),ready,visible,t);
+        if(!fastLoop.keep(wanted,fastReads.outstanding(),fastQueued!=null)){fastSummary(true);return;}
+        // Queued, it counts as asked only when pump() sends it (its answer is due from then); a read the queue already held
+        // (send()'s duplicate check) or refused is no read of ours.
+        if(fastQueued==null&&fastReads.due(wanted,fastWriteBusy(),t)){byte[] frame=Protocol.frame(FastSpeedReads.CMD,null);fastQueued=frame;send(frame);if(fastQueued==frame&&!queued(frame))fastQueued=null;}
+        if(t-fastSummaryMs>=FAST_SUMMARY_MS)fastSummary(false);
+        handler.postDelayed(fastTickRun,FAST_TICK_MS);
+    }
+    /**
+     * Every end of a link (close()) and a pause that cancels the handler's work (suspend()): the loop ends with them, so the
+     * next link's riding-mode refresh (liveSpeedShown) starts it again.
+     */
+    private void fastStop(){handler.removeCallbacks(fastTickRun);fastLoop.stop();fastQueued=null;}
+    private boolean queued(byte[] frame){for(byte[] q:queue)if(q==frame)return true;return false;}
+    /** The connection activity's counts (numbers only): once a minute while reading, and when the reads end. */
+    private void fastSummary(boolean ending){
+        long reads=fastReads.reads(),misses=fastReads.misses();
+        if(reads==fastLoggedReads&&misses==fastLoggedMisses){fastSummaryMs=now();return;}
+        fastLoggedReads=reads;fastLoggedMisses=misses;fastSummaryMs=now();event(fastReads.summary());
+    }
+    /** A received frame, before telemetry: the push's speed for the cross-check, and a 0x71 answer. */
+    private void fastFrame(Protocol.Frame f){
+        fastLink();
+        int cmd=f.cmd;
+        if((cmd==0x91||cmd==0x92)&&f.error()==0&&f.data.length>=(cmd==0x91?4:5))fastReads.pushed(cmd==0x91?(f.data[3]&255):((f.data[3]&255)|(f.data[4]&255)<<8)/10.0,now());
+        if(cmd==FastSpeedReads.CMD&&fastReads.outstanding()){
+            FastSpeedReads.Stop before=fastReads.stop();
+            fastReads.answered(f.error(),f.data.length>0?Arrays.copyOfRange(f.data,1,f.data.length):new byte[0],now());
+            if(before!=fastReads.stop())fastSummary(true);
+        }
+    }
     private void event(String text){SimpleDateFormat f=new SimpleDateFormat("HH:mm:ss",Locale.ROOT);String line=f.format(new Date())+"  "+text;events.add(line);while(events.size()>180)events.remove(0);if(profile!=null)journal.line(profile.id,line);}
     private static long now(){return SystemClock.elapsedRealtime();}
     /**
@@ -883,12 +972,17 @@ public final class BleController {
         if(!MutationGate.mayTransmit(frame,mutation==null?null:mutation.bytes)){event("Unadmitted queued write dropped");pump();return;}
         if(mutation!=null&&Arrays.equals(frame,mutation.bytes)&&!admitQueuedMutation()){pump();return;}
         if(owner!=null&&(!discovering||owner!=discovery||!owner.transmitted(cmd,awake()))){pump();return;}
+        // Faster live readings' read waits for no write: one started since it was queued drops it here (never the write).
+        if(frame==fastQueued){fastQueued=null;if(fastWriteBusy()){pump();return;}fastReads.asked(now());}
         // Quiet only while still out of sight with no battery watch or recording: in sight the read counts as before.
         if(frame.length==7&&readPolicy!=null)readPolicy.requested(cmd,awake(),quiet&&!(visible||recording||batteryWatch()));
         if(frame.length==7&&cmd==0x70){outstandingStatusReads++;if(test!=null&&!test.terminal())test.onReadRequested(cmd,now());}
         writing=true;if(mutation!=null&&Arrays.equals(frame,mutation.bytes)){mutation.sent=true;mutation.sentMs=now();long token=mutation.token;int s=generation;handler.postDelayed(()->mutationTimeout(s,token),6500);}
+        // Every PIN read is counted on its link and its timeout noted, so a late answer to it is known (#964 review).
+        if(cmd==0x7a){int link=generation;long read=pinReadSequence+1;pinReads.sent(read,link);handler.postDelayed(()->{if(link==generation)pinReads.timedOut(read,now());},4500);}
         if(cmd==0x7a){pinReadPending=true;pinReadToken=mutation!=null&&mutation.ack?mutation.token:0;int s=generation;long request=++pinReadSequence;handler.postDelayed(()->{if(s==generation&&request==pinReadSequence&&pinReadPending){pinReadPending=false;logCommand(CommandLog.Kind.READ,null,"pin",-1,CommandLog.Outcome.TIMEOUT,-1,null,null,4500);pinReadMissing();endHeld(PinReadHold.End.READ_TIMED_OUT);}},4500);}
-        if(!ScooterCommands.sensitiveCommand(cmd))event(String.format(Locale.ROOT,"Send 0x%02X (%d bytes)",cmd,frame.length));
+        // The extra reads' frames (several a second) are counted in one line instead (fastSummary), so the activity keeps its history.
+        if(!ScooterCommands.sensitiveCommand(cmd)&&!(cmd==FastSpeedReads.CMD&&fastLoop.running()))event(String.format(Locale.ROOT,"Send 0x%02X (%d bytes)",cmd,frame.length));
         int result;if(Build.VERSION.SDK_INT>=33)result=gatt.writeCharacteristic(writer,frame,type);else{writer.setWriteType(type);writer.setValue(frame);result=gatt.writeCharacteristic(writer)?0:-1;}
         if(result!=0){writing=false;if(mutation!=null&&Arrays.equals(frame,mutation.bytes))mutation.sent=false;failed("Send failed",true,ConnectionEventLog.Reason.WRITE_FAILED,result);return;}
         if(mutation!=null&&Arrays.equals(frame,mutation.bytes)&&mutation.sentHook!=null){Runnable hook=mutation.sentHook;mutation.sentHook=null;hook.run();}
@@ -922,6 +1016,8 @@ public final class BleController {
         if(guided(pending))stepTest();
         return false;
     }
+    /** A 0x7a answer that shows the scooter as the acknowledged PIN write asked, while that write waits for its readback. */
+    private boolean ownPinReadback(Protocol.Frame f){return f.cmd==0x7a&&profile.role==0&&mutation!=null&&mutation.key.equals(PinReadHold.PIN)&&mutation.sent&&mutation.ack&&pinReadToken==mutation.token&&ScooterCommands.pinReadbackMatches(f,mutation.target==1,mutation.desiredPin,true);}
     private void lookAtHeldChange(){if(mutation!=null&&!mutation.sent&&mutation.sendCondition!=null)mutation.sendCondition.holds();}
     private void incoming(byte[] bytes){
         if(simulating())return;
@@ -932,7 +1028,7 @@ public final class BleController {
         if(!checksumNoted&&decoder.checksum()==Protocol.Checksum.AFTER_HEADER){checksumNoted=true;event("Scooter replies use the header-free checksum");}
         for(Protocol.Frame f:frames){
             lastFrameMs=now();frameSleptMs=cadence.slept();if(f.flag!=0){failed(M.bleFailedUnsupportedFirmware(),false,ConnectionEventLog.Reason.UNSUPPORTED_RESPONSE,-1);return;}
-            if(!ScooterCommands.sensitiveCommand(f.cmd))event(String.format(Locale.ROOT,"Receive 0x%02X · status %d · %d bytes",f.cmd,f.error(),f.data.length-1));
+            if(!ScooterCommands.sensitiveCommand(f.cmd)&&!(f.cmd==FastSpeedReads.CMD&&fastLoop.running()))event(String.format(Locale.ROOT,"Receive 0x%02X · status %d · %d bytes",f.cmd,f.error(),f.data.length-1));
             if(f.cmd==0x30){
                 if(f.error()!=0){ownerRefused(f.error());return;}
                 if(f.data.length>1){authVariant=CompatibilityReport.authVariant(f.data.length,f.data[1]&255);try{send(Protocol.challengeResponse(f,1));challengePending=true;}catch(Exception e){failed(M.bleFailedOwnerCheck(),false,ConnectionEventLog.Reason.AUTHENTICATION_FAILED,-1);return;}}
@@ -948,6 +1044,7 @@ public final class BleController {
                 // connected() also covers the owner handshake. Neither telemetry nor public
                 // status/features/motion may expose this account's other scooter during it.
                 if(state!=State.READY){changed();continue;}
+                if(f.cmd!=0x7a&&f.cmd!=0x63)fastFrame(f);
                 if(f.cmd!=0x7a&&f.cmd!=0x63)feed(f.cmd,f.data,now());if(f.cmd==0x73){sessionFirmware=null;if(commandSession&&!commandFirmware)noteSession();}
                 if(statusRead(f)){confirmRecheck();confirmMutation(f);checkStatus(f);}
                 if(f.cmd==0x70&&test!=null&&!test.terminal()){boolean sane=statusRead(f);test.onStatus(sane?StatusFields.of(f,now()):StatusFields.NONE,now());stepTest();}
@@ -959,6 +1056,11 @@ public final class BleController {
                 if(f.cmd==0x91||f.cmd==0x92)lookAtHeldChange();
                 // A push (0x90, 0x91, 0x92) says the scooter is switched on (ScooterPowerState).
                 if(f.error()==0&&power.frame(f.cmd,awake()))pushed();
+                // The answer to a read that already timed out comes late: it is that read's, never a newer read's, so it is ignored (#964 review).
+                long answered=f.cmd==0x7a&&profile.role==0?pinReads.reply(now(),generation):PinReadHold.Reads.UNASKED;
+                // Except the PIN write's own readback (#991 review): after a read that timed out, the write's readback can be taken for that
+                // read's late answer, so a change the scooter applied would end not confirmed. One showing the scooter as asked confirms it.
+                if(PinReadHold.Reads.ignored(answered,ownPinReadback(f)))continue;
                 if(f.cmd==0x7a&&profile.role==0){pinReadPending=false;try{pinState=ScooterCommands.parsePin(f,true);pinStateMs=now();logCommand(CommandLog.Kind.READ,null,"pin",-1,CommandLog.Outcome.ACK,-1,null,null,-1);}
                     catch(Exception e){pinState=null;pinStateMs=0;logCommand(CommandLog.Kind.READ,null,"pin",-1,CommandLog.Outcome.REJECTED,f.error()&255,null,null,-1);pinStateUnavailable();endHeld(PinReadHold.End.READ_FAILED);}
                     if(mutation!=null&&mutation.key.equals("pin")&&mutation.sent&&mutation.ack&&pinReadToken==mutation.token&&ScooterCommands.pinReadbackMatches(f,mutation.target==1,mutation.desiredPin,true)){
@@ -966,8 +1068,8 @@ public final class BleController {
                     }
                     // One tap: the change that waited for this read runs every usual check again, now on the fresh state.
                     // A read the scooter refused (an error status) is a failed read: the change ends there, unsent.
-                    if(pinStateMs!=0&&pinState!=null&&pinState.status==0){PinReadHold.Change held=pinHold.release(generation);if(held!=null)resumeHeld(held);}
-                    else if(pinHold.key()!=null){if(pinStateMs!=0)pinStateUnavailable();endHeld(PinReadHold.End.READ_FAILED);}
+                    if(pinStateMs!=0&&pinState!=null&&pinState.status==0){PinReadHold.Change held=pinHold.release(generation,answered);if(held!=null)resumeHeld(held);}
+                    else if(pinHold.answeredBy(generation,answered)){if(pinStateMs!=0)pinStateUnavailable();endHeld(PinReadHold.End.READ_FAILED);}
                 }
                 // Release this scooter's reply ends it here; once released the link is closed, so later frames are not read.
                 if(releasing(mutation)&&mutation.sent&&f.cmd==mutation.cmd){if(releaseReply(f))return;changed();continue;}
@@ -1194,6 +1296,8 @@ public final class BleController {
         if(tap==PinReadHold.Tap.HOLD){holdForRead(request,null);return;}
         if(tap!=PinReadHold.Tap.NOW){pinReadMissing();return;}
         // The fresh read already shows it as asked: nothing to send.
+        // Already off says off (#964 review): "already set" reads as the PIN being on.
+        if(!enabled&&PinReadHold.pinAlreadyInPlace(pinState,value)){notice(M.blePinAlreadyOff());return;}
         if(PinReadHold.pinAlreadyInPlace(pinState,value)){alreadySet(ScooterCommands.find("pin").label());return;}
         try{begin(request,null,value,ScooterCommands.enablePin(enabled,true,pinState!=null&&pinState.status==0&&pinState.configured),null);}catch(Exception e){notice(e.getMessage());}}
     /**
@@ -1208,24 +1312,31 @@ public final class BleController {
     }
     /** Remembers the change and reads the PIN state (a read on its way counts); shows it as pending meanwhile. */
     private void holdForRead(MutationGate.Request request,Consumer<Boolean> completion){
-        boolean reading=pinReadPending;PinReadHold.Change held=pinHold.hold(request.feature,request.value,request.origin,generation,now(),completion);
+        heldOutcome=null;
+        // The read it waits for: the one on its way, else the next one sent (a late answer to an earlier read never releases it).
+        boolean reading=pinReadPending;PinReadHold.Change held=pinHold.hold(request.feature,request.value,request.origin,generation,now(),reading?pinReadSequence:pinReadSequence+1,completion);
         if(!reading&&!requestPinRead()){pinHold.drop();completed(completion,false);return;}
         // A send that failed on the spot closed the link, and the close dropped the change: its notice stays.
         if(!pinHold.waiting(held.token))return;
         event("Reading the PIN state before the change");message=applying(request.feature);changed();heldBackstop(held.token);
     }
     /** Ends a wait whose read never went out or never ended; a read on its way has its own 4.5 s answer window first. */
-    private void heldBackstop(long token){handler.postDelayed(()->{if(!pinHold.waiting(token))return;if(pinReadPending){heldBackstop(token);return;}PinReadHold.Change c=pinHold.expire(token);if(c!=null){pinReadMissing();completed(c.completion,false);}},PinReadHold.EXPIRY_MS);}
+    private void heldBackstop(long token){handler.postDelayed(()->{if(!pinHold.waiting(token))return;if(pinReadPending){heldBackstop(token);return;}PinReadHold.Change c=pinHold.expire(token);if(c!=null){pinReadMissing();heldOutcome=message;completed(c.completion,false);}},PinReadHold.EXPIRY_MS);}
     /** The change a fresh read released: the same entry point as the tap, with every check run again. */
     private void resumeHeld(PinReadHold.Change held){
+        CharSequence before=message;
         if(held.key.equals("pin"))enablePin(held.value==1,true);
         else set(held.key,held.value,held.origin,false,held.completion,true);
+        // Not sent after all (refused on the fresh state, or already in place): Security says why, as the tap would have.
+        if(mutation==null&&message!=null&&message!=before)heldOutcome=message;
     }
     /** A wait ends with nothing sent. A second tap says so; a failed or missing read has already said so; a closed link or page is quiet. */
     private void endHeld(PinReadHold.End why){
         PinReadHold.Change held=pinHold.drop();if(held==null)return;
         event("PIN-read wait ended, nothing sent: "+why.name().toLowerCase(Locale.ROOT));
         if(why==PinReadHold.End.SECOND_TAP){result(held.key,RESULT_CANCELLED);notice(displayResult(held.key));}
+        // A read that timed out or failed has just said so (pinReadMissing, pinStateUnavailable): Security shows it once.
+        if(why==PinReadHold.End.READ_TIMED_OUT||why==PinReadHold.End.READ_FAILED)heldOutcome=message;
         completed(held.completion,false);
     }
     private void pinReadMissing(){notice(M.blePinStatusMissing());}
@@ -1340,6 +1451,8 @@ public final class BleController {
     public void releaseAsked(String profileId){releaseHolds().asked(profileId);}
     /** The owner chose Reconnect, or the profile is gone (Forget, a confirmed release): Volt may connect to it again. */
     public void endReleaseHold(String profileId){releaseHolds().end(profileId);}
+    /** Holds a profile as a release sent and not confirmed does (no automatic reconnect, its question owed). */
+    public void holdRelease(String profileId){releaseHolds().ended(profileId,true);}
     /** A connection to a held profile is refused here, saying why; the explicit Connect paths ask first (MainActivity). */
     private boolean heldBack(ScooterProfiles.Profile p){if(!releaseHeld(p.id))return false;notice(M.bleReleaseHeld());return true;}
     // ---- Compatibility check (read-only) ------------------------------------------------------

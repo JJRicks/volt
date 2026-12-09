@@ -376,7 +376,7 @@ public enum HubSearch {
         case HubPages.settingsHome: return ["home_moment_charging", "home_moment_ride", "hub_moment_recording"]
         case HubPages.settingsScooters: return ["more_prefs_auto_connect", "more_prefs_background", "more_prefs_refresh"]
         case HubPages.settingsAbout: return ["more_about_nearby", "more_about_location", "more_about_notifications", "more_about_online_map",
-                                             "more_about_activity", "more_about_licenses", "more_about_connect", "more_notices_view"]
+                                             "ios_about_privacy_policy", "more_about_activity", "more_about_licenses", "more_about_connect", "more_notices_view"]
         case HubPages.settingsDeveloper: return ["more_dev_compat", "more_dev_simulate", "more_dev_simulated_model", "more_dev_simulation_scene",
                                                  "more_dev_simulation_drive_mode", "more_dev_slot3"]
         default: return []

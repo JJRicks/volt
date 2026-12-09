@@ -144,6 +144,14 @@ final class WidgetsEditor: ObservableObject {
         return widget
     }
 
+    /// The options sheet's Save, once its title is applied (DashboardScreen.options, #973 F04): a new card joins Home
+    /// (true when it did). A card already on Home saved each change as it was made, a changed title included, so Save
+    /// writes nothing more: an unchanged Save never replaces a kept unreadable dashboard (DashboardConfig.keepingUnreadable).
+    @discardableResult
+    func optionsSave(_ widget: DashboardConfig.Widget, adding: Bool) -> Bool {
+        adding ? add(widget) : false
+    }
+
     /// A change in a card's options (changedWidget): saved, and Home redrawn. Options never join Undo, as on Android.
     func optionsChanged() {
         let before = config.storedWidgetsJson()

@@ -75,7 +75,17 @@ struct RidingView: View {
     @State private var editorOpen = false
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @State private var barWidth: CGFloat = 0
+
+    /// Range at this pace's "?" (RangeLearning): its rings' inputs, and its tap.
+    private var learningHook: RidingLearningHook {
+        RidingLearningHook(seen: s.learningSeen, stopped: s.stoppedShown, motion: !(RidingModel.reduceMotionOverride ?? reduceMotion),
+                           // In sight, not only active (council 2.0.8 P3; Android follows start and stop, not resume): an
+                           // inactive scene (Control Center, a notification or call banner over it) still shows Volt.
+                           onScreen: scenePhase != .background) { [model] why, title in model.learningTap(why, title: title) }
+    }
 
     /// RidingAlert.inline: over the top bar only with the scooter connected, no warning chip, and room for the short title
     /// and the button between back and the bar's end.
@@ -107,7 +117,8 @@ struct RidingView: View {
     }
 
     private func screen(side: Bool, short: Bool) -> some View {
-        ZStack {
+        let learningSheet = Binding(get: { model.learningSheet }, set: { model.learningSheet = $0 })
+        return ZStack {
             VoltPalette.background.ignoresSafeArea()
             VStack(spacing: 0) {
                 if s.simulating { RidingSimulationBanner() }
@@ -143,6 +154,8 @@ struct RidingView: View {
             .padding(.bottom, 12)
             .offset(x: CGFloat(s.driftX), y: CGFloat(s.driftY))
         }
+        .environment(\.ridingLearning, learningHook)
+        .sheet(item: learningSheet) { RidingRangeLearningSheet(sheet: $0) }
     }
 }
 
@@ -331,8 +344,11 @@ struct RidingLadder: View {
     var member: Int? = nil
     var content: String? = nil
     var cue = false
+    /// Range at this pace still learning (RangeLearning): the "?" at the name's upper right.
+    var learning: RangeLearning.Why = .NONE
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.ridingNameGroupIcons) private var groupIcons
+    @Environment(\.ridingLearning) private var learningHook
     /// This member's own ladder choice (RidingNameGroup's fit: the first rung that fits, -1 for none) and the names it
     /// was measured for. A fit counts only for those names: once they change (inferred regen's three names back to
     /// one, a spot given another reading) it is UNMEASURED until the new ladder has appeared, as Android's Label.set()
@@ -355,7 +371,26 @@ struct RidingLadder: View {
     }
 
     var body: some View {
+        if learning != .NONE, let learningHook { withCue(learningHook) } else { ladder }
+    }
+
+    @ViewBuilder private var ladder: some View {
         if let member, let groupIcons { grouped(member, icons: groupIcons) } else { alone }
+    }
+
+    /// The name gives up room at its end for the "?" (LearningCue.room: the circle and 6 pt either side); the circle's
+    /// centre sits a little below the top of the name's capitals, so it rides at the name's upper right.
+    private func withCue(_ hook: RidingLearningHook) -> some View {
+        let top = RidingType.size(size, typeSize)
+        let font = UIFont(name: weight.rawValue, size: top) ?? .systemFont(ofSize: top)
+        let radius = top / 2
+        let ringing = RangeLearning.rings(learning, seen: hook.seen, stopped: hook.stopped, motion: hook.motion, onScreen: hook.onScreen)
+        return HStack(alignment: .firstTextBaseline, spacing: 6) {
+            ladder
+            RidingLearningCue(size: top, ringing: ringing)
+                .alignmentGuide(.firstTextBaseline) { _ in radius + font.capHeight - radius * 0.15 }
+        }
+        .padding(.trailing, 6)
     }
 
     private var alone: some View {

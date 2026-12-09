@@ -671,26 +671,27 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
                                          address: transport.candidate?.hardwareAddress?.text)
             }
         }
-        // A key with no record in a store is sent as it is (offerTo: SEND, nothing written).
-        for records in stores {
-            let address = offerAddress(records)
-            switch NewOwnerKey.offerTo(records, profileId: mine.id.uuidString, savedMac: accepted, address: address) {
-            case .ELSEWHERE: return "ble_failed_new_key_elsewhere"
-            case .UNSAVED: return "ble_failed_new_key_unsaved"
-            case .TIE: continue
-            case .SEND:
-                // A made or account key sent on a profile whose saved address or serial rules (a restored profile that
-                // kept its serial and was given the key, iPhone only): offer() sends without a tie, so the record would
-                // still say "never offered" (MADE) or, after a refusal, untied (OFFERED), and setup could take the key
-                // back or give it to another scooter (#789 r1, r2). Every send of an untied key with a record is
-                // recorded first, as the tie it would have been, and nothing goes out if that can't be saved.
-                let k = NewOwnerKey.key(mine.id.uuidString)
-                guard let record = records.get(k), NewOwnerKey.tie(record).isEmpty else { continue }
-                let value = address ?? NewOwnerKey.OFFERED
-                guard value != record else { continue }
-                if !NewOwnerKey.save(records, key: k, before: record, value: value) {
-                    return "ble_failed_new_key_unsaved"
-                }
+        // Both stores' records are read before either is written (NewOwnerKey.offerToAll, OnboardingScreen.keyOffered): a
+        // restore can leave a made key's record and a typed key's tie on one profile, and a tie in either one decides
+        // (Android #989 F03). A key with no record in any store is sent as it is (SEND, nothing written).
+        let offers = stores.map { (records: $0, address: offerAddress($0)) }
+        switch NewOwnerKey.offerToAll(offers, profileId: mine.id.uuidString, savedMac: accepted) {
+        case .ELSEWHERE: return "ble_failed_new_key_elsewhere"
+        case .UNSAVED: return "ble_failed_new_key_unsaved"
+        case .TIE, .SEND: break
+        }
+        for (records, address) in offers {
+            // A made or account key sent on a profile whose saved address or serial rules (a restored profile that
+            // kept its serial and was given the key, iPhone only): offer() sends without a tie, so the record would
+            // still say "never offered" (MADE) or, after a refusal, untied (OFFERED), and setup could take the key
+            // back or give it to another scooter (#789 r1, r2). Every send of an untied key with a record is
+            // recorded first, as the tie it would have been, and nothing goes out if that can't be saved.
+            let k = NewOwnerKey.key(mine.id.uuidString)
+            guard let record = records.get(k), NewOwnerKey.tie(record).isEmpty else { continue }
+            let value = address ?? NewOwnerKey.OFFERED
+            guard value != record else { continue }
+            if !NewOwnerKey.save(records, key: k, before: record, value: value) {
+                return "ble_failed_new_key_unsaved"
             }
         }
         // The scooter's identifier goes beside each tie this connection holds (KeyTie.PERIPHERALS), so the same scooter

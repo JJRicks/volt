@@ -93,9 +93,6 @@
     <!-- Shown as written (formatted="false"), as Android's T shows such a key: the parity case for a literal %, which
          ios/Parity/text-v1.json checks. Not on a screen yet. -->
     <string name="ios_percent_literal" formatted="false">100% charged</string>
-    <!-- The Ride page's recent rides while they load (under Android's placeholder rows, after 1.5 s): %1$s rides read so
-         far, %2$s rides in all, both whole numbers. iPhone-only for now; Android gets the same line later. -->
-    <string name="ios_rides_loading_progress">Reading rides… %1$s of %2$s</string>
     <!-- Settings › About & permissions on the iPhone: its Bluetooth permission row (Android's Nearby devices), and the
          licence notes that apply to the iPhone app (Android's list is in MoreScreen.licenses). -->
     <string name="ios_about_bluetooth">Bluetooth</string>
@@ -104,6 +101,9 @@
     <!-- About & permissions' Notifications row: what Volt's notifications are for on the iPhone (Android's line names the
          recording notification's Stop, which on the iPhone is the Live Activity, a separate permission). -->
     <string name="ios_about_notifications_sub">Ride, charging and maintenance alerts</string>
+    <!-- About & permissions › Your data: the row that opens Volt's privacy policy (App Store guideline 5.1.1(i) wants it
+         linked inside the app). Android has no such row. -->
+    <string name="ios_about_privacy_policy">Privacy policy</string>
     <string name="ios_about_license_photos">UT5 MAX, N65i and ST3 Pro photos\n© NAVEE; not covered by app licence.</string>
     <!-- A notification planned for the moment a ride's automatic end falls due while iOS keeps Volt suspended: the ride is
          ended as of then at Volt's next wake. It says only that the ride ended; the notice for the stop replaces it. -->

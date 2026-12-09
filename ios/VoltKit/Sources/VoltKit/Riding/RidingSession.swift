@@ -15,6 +15,15 @@ public final class RidingSession {
     private var band: RidingValues.Band?
     private var bandDropped = false, priorIsSet = false, isClosed = false
     private var prior: LiveRangeEstimator.Prior?
+    /// The learned model's counts, for Range at this pace's still-learning sheet (RangeLearning); nil before its answer.
+    private var learningProgress: RangeLearning.Progress?
+    /// This riding mode has had a power reading from the scooter.
+    private var powerWasSeen = false
+    /// When this riding mode first had a battery reading from the scooter; -1 before one.
+    private var batteryFirstMs: Int64 = -1
+    /// The ride history's revision (ScooterService.learnedRangeRevision) when the learned counts were last asked for;
+    /// nil before the first look.
+    private var learnedRevision: Int?
     private var recordingKm: Double?
     private var bankedKm = 0.0
     private var baseKm = Double.nan, peakKm = Double.nan
@@ -178,12 +187,60 @@ public final class RidingSession {
             self.setPrior(prior)
         }
     }
+    /// The learned result's counts for Range at this pace's "?" (RangeLearning), kept under requestPrior's rule: call it
+    /// with the answer just before handing its prior to requestPrior's callback, so the two land together or not at all.
+    public func noteLearned(_ result: LearnedRangeEstimate.Result?, activeProfile: () -> String?) {
+        noteLearned(progress: RangeLearning.Progress.of(result), activeProfile: activeProfile)
+    }
+
+    /// The same with the counts already taken from the result (renders hand a made-up one), under the same rule.
+    public func noteLearned(progress: RangeLearning.Progress?, activeProfile: () -> String?) {
+        if isClosed || priorIsSet || profileId != activeProfile() { return }
+        learningProgress = progress
+    }
+
+    /// Whether the learned counts should be asked for again: the ride history changed (ScooterService.
+    /// learnedRangeRevision, which a recording's stop moves) since they were last asked for. The first look only notes
+    /// the revision, as riding mode's opening request is already on its way (council 2.0.8 P3: a ride recorded and
+    /// stopped from riding mode).
+    public func relearnDue(_ revision: Int) -> Bool {
+        if learnedRevision == revision { return false }
+        let due = learnedRevision != nil
+        learnedRevision = revision
+        return due && !isClosed
+    }
+
+    /// A fresh learned answer for this open riding mode, after the ride history changed: its counts replace the old
+    /// ones, so the "?" sheet's countdown follows a ride just recorded. Only after the opening answer has landed (until
+    /// then that one is still coming, from the changed history), only for this scooter, and never once closed. A result
+    /// that now has the live energy model takes the place of a prior without one, so Range at this pace starts at once;
+    /// an energy prior already running is kept.
+    public func relearned(_ result: LearnedRangeEstimate.Result?) {
+        guard !isClosed, priorIsSet, let result, profileId == result.profileId else { return }
+        learningProgress = RangeLearning.Progress.of(result)
+        let fresh = LiveRangeEstimator.Prior.of(result)
+        if prior == nil || !prior!.energy, let fresh, fresh.energy { setPrior(fresh) }
+    }
+
+    /// The learned model's counts, or nil before its answer (or with a synthetic prior).
+    public var learning: RangeLearning.Progress? { learningProgress }
+    /// Whether this riding mode has had a power reading from the scooter.
+    public var powerSeen: Bool { powerWasSeen }
+    /// Battery readings have come for RangeLearning.noPowerWaitMs with no power reading: the scooter reports none.
+    /// Never on the first battery reading, which can land before the first power reading (council 2.0.8 P3).
+    public func powerMissing(_ nowMs: Int64) -> Bool {
+        guard !powerWasSeen, batteryFirstMs >= 0 else { return false }
+        return nowMs - batteryFirstMs >= RangeLearning.noPowerWaitMs(values.intervalMs(RidingValues.POWER_KEY))
+    }
+
     public func close() { isClosed = true }
     public var closed: Bool { isClosed }
 
     /// Feeds a telemetry snapshot (units "mi", "km" or "dual"; tenths: the range's tenths).
     public func feed(_ metrics: [Metric], nowMs: Int64, charging: Bool, units: String, tenths: Bool) {
         values.update(metrics)
+        if values.reading(RidingValues.POWER_KEY, nowMs) != nil { powerWasSeen = true }
+        if batteryFirstMs < 0 && values.reading(RidingValues.BATTERY_KEY, nowMs) != nil { batteryFirstMs = nowMs }
         trackDistance(nowMs)
         trackSpeed(nowMs)
         var newest: Int64 = -1

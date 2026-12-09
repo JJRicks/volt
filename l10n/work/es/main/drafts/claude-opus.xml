@@ -140,6 +140,8 @@
     <string name="main_controls_last_seen" volt:src="95147b39ffcde610427a035ba0e264fd07ec2207">Última lectura (desconectado)</string>
     <string name="main_controls_identify" volt:src="9d087c810cbe1d3da20889a6a829b131419a26ac">Identificar</string>
     <string name="main_controls_identify_description" volt:src="3969a4abb9a765df45508c907767c4de1d0a3f72">Identificar el modelo del patinete</string>
+    <string name="main_controls_eu_models" volt:src="f15506bf1f498054a64bdd3a39a970ba2af091ce">Funciones limitadas en los modelos de la UE</string>
+    <string name="main_controls_eu_models_dismiss" volt:src="357f442668834b02cba4440476ab26e1438dc133">Descartar el aviso sobre los modelos de la UE</string>
     <string name="main_controls_unfinished_test" volt:src="d652782cf5839a767a0f62a85d4a316a3da674b1">Prueba sin terminar</string>
     <string name="main_controls_review" volt:src="3e30d82633f78b913bc67cff1197932813b3e9a4">Revisar</string>
     <string name="main_controls_review_unfinished" volt:src="1d32e0c760678ad4385b6259d0a95a675df43f7d">Revisar la prueba sin terminar</string>
@@ -408,6 +410,7 @@
     <string name="main_import_unavailable" volt:src="b6792feab65de72cf8c88aecba5c00a4daeaaebe">El patinete importado no está disponible. Vuelve a elegir el archivo.</string>
     <string name="main_import_imported_owner" volt:src="bc9a29eef7f919ad9dba26459ee22661c6878627">Configuración de propietario importada</string>
     <string name="main_import_paused" volt:src="3d7629a8ac12cc759e89147261e9ffff67fdf8e1">Importación en pausa. Se volverá a intentar.</string>
+    <string name="main_import_too_many_scooters" volt:src="b13fde1d8c691a727f5e90642386a1e90f1bba9a">Demasiados patinetes guardados. Olvida uno para terminar la importación.</string>
     <string name="main_import_too_big" volt:src="2b433aa41ee81ed77194f333fe5c0244b3b8ff3f">Los archivos de configuración de propietario deben ocupar menos de 1 MiB.</string>
     <string name="main_import_replace_body" volt:src="945ba4cb3da60388775a84840764f9e06fb787e7">Se reemplazarán el panel de %1$s y sus 3 espacios.</string>
     <string name="main_name_imported" volt:src="6eff3139294476aca4c67af9a2602e8a128ea0ac">Patinete importado</string>

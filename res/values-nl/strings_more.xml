@@ -958,6 +958,14 @@
     <string name="more_scooters_action_named">%1$s %2$s</string>
     <!-- src:e0c555963cb7c36a33b69480be2226d587632a3f -->
     <string name="more_scooters_use_named">%1$s gebruiken. Opgeslagen gegevens bekijken zonder verbinding te maken</string>
+    <!-- src:6e4c53758cb510c394fc5f676c0fc30948374f8e -->
+    <string name="more_scooters_account_number">NAVEE-accountnummer</string>
+    <!-- src:155587b9630b340750348adf922b5518805e84b2 -->
+    <string name="more_scooters_account_show">Tonen</string>
+    <!-- src:403079455c996b2e03c488ed53b3897f5d941537 -->
+    <string name="more_scooters_account_hide">Verbergen</string>
+    <!-- src:7423870506ce769d548f7e21ba98fefb12663e03 -->
+    <string name="more_scooters_account_copied">Accountnummer gekopieerd.</string>
     <!-- src:ae8b411f528d25a893bf701e8797c5430da27a8e -->
     <string name="more_permission_allowed">Toegestaan</string>
     <!-- src:5d9e1e5a17373c3c4ab45e14a5c7f4585e022446 -->
@@ -1010,4 +1018,12 @@
     <string name="more_paired">Gekoppeld</string>
     <!-- src:3068c3e0ae9f2abb9ae3ed2527e82538eb6cc207 -->
     <string name="more_security_notice">Test terwijl de step geparkeerd staat. Nadat ontgrendelen bij nabijheid is aangezet, kan de verbinding met de step even worden verbroken; Volt maakt opnieuw verbinding en bevestigt de wijziging.</string>
+    <!-- src:50084e06e435726f12bf0298d990f49e48ed1d63 -->
+    <string name="more_scooters_unreadable_notice">Sommige opgeslagen gegevens van je steps kunnen niet worden gelezen. Volt bewaart ze ongewijzigd. Wijzigingen aan je steps worden pas opgeslagen als je deze gegevens apart zet.</string>
+    <!-- src:181a32c071eedbf0bf06d9d06ff8a927e74c8600 -->
+    <string name="more_scooters_unreadable_set_aside">Apart zetten</string>
+    <!-- src:df6033571207ddf96ea9b2ab5cf0441acbf46fae -->
+    <string name="more_scooters_unreadable_confirm_body">Steps die Volt kan lezen, blijven in je lijst. De rest blijft ongewijzigd op deze telefoon en wordt opgenomen in je volgende back-up.</string>
+    <!-- src:e4a033a8c66af852e56ce85909d909c96cb122f9 -->
+    <string name="more_scooters_unreadable_first">Zet eerst de opgeslagen stepgegevens die Volt niet kan lezen apart, in ‘Mijn steps’.</string>
 </resources>

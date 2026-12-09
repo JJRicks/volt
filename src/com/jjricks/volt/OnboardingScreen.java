@@ -50,8 +50,11 @@ import java.io.FileInputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -98,6 +101,29 @@ public final class OnboardingScreen implements AppScreen {
 
     static final int WELCOME = 0, PATH = 1, PREPARE = 2, USB = 3, COMPUTER = 4, HELPER = 5,
             IMPORT = 6, IDENTITY = 7, NEARBY = 8, CONNECT = 9, DONE = 10;
+    /**
+     * Setup's questions (2.0.8, variant A, one question a page): PATH (1), still where Get started and Run setup again open,
+     * asks "Already have a key or a backup?"; KEEP asks "Keep using the NAVEE app with this scooter?"; KIT is the checklist
+     * "What do you have?"; WAYS ranks the routes (SetupWays). ACCOUNT is the account number route's page, in the identity
+     * step's place. New numbers after DONE, so a setup saved by an older Volt resumes where it was.
+     */
+    static final int KEEP = 11, KIT = 12, WAYS = 13, ACCOUNT = 14;
+    /**
+     * The questions' answers and the refusal line Connect showed, kept with setup's progress as tick flags (KEY_TICK + one
+     * of these), so backups classify them as setup's own, as every tick is, and finishing setup clears them. One answer
+     * per question is set at a time (answer()).
+     */
+    private static final String KIT_COMPUTER = "kit_computer", KIT_CABLE = "kit_cable", KIT_PHONE = "kit_phone",
+            HAVE_YES = "have_yes", HAVE_NO = "have_no", NAVEE_KEEP = "navee_keep", NAVEE_VOLT_ONLY = "navee_volt_only",
+            NAVEE_NOT_SURE = "navee_not_sure", SHOWN_NEW_KEY = "shown_new_key_refused", SHOWN_ACCOUNT = "shown_account_refused",
+            SHOWN_REJECTED = "shown_owner_rejected";
+    /**
+     * A scooter refused a key this setup made (it has an owner): set with the refusal line, kept until setup finishes (a
+     * tick, as the answers are), so the ways page stops recommending a new key (SetupWays.rank).
+     */
+    private static final String NEW_KEY_REFUSED = "new_key_refused";
+    /** The account number route (AccountNumber.key): the key the NAVEE app sends, made from its account's number. */
+    private static final String ACCOUNT_ROUTE = SetupWays.ACCOUNT;
     private static final String CAPTURE = "capture", WEBADB = "webadb", BACKUP = "backup", RESTORE = "restore", TYPED = "identity", SHIZUKU = "shizuku";
     /** Setup's own owner key for a scooter with no owner yet (NewOwnerKey). */
     private static final String NEW_KEY = "new_key";
@@ -148,10 +174,10 @@ public final class OnboardingScreen implements AppScreen {
         this.listener = listener;
         this.prefs = prefs(host.activity());
         int saved = prefs.getInt(KEY_STEP, WELCOME);
-        step = saved < WELCOME || saved > DONE ? WELCOME : saved;
+        step = saved < WELCOME || saved > ACCOUNT ? WELCOME : saved;
         // Older versions could advance with the default ADB path without saving its key.
         // Preserve that unfinished route; new attempts save their selected default on Continue.
-        if(step>PATH&&!prefs.contains(KEY_PATH))prefs.edit().putString(KEY_PATH,CAPTURE).apply();
+        if(step>PATH&&step<=DONE&&!prefs.contains(KEY_PATH))prefs.edit().putString(KEY_PATH,CAPTURE).apply();
         root = new FrameLayout(host.activity());
         root.setBackgroundColor(ui.bg);
         render();
@@ -215,11 +241,10 @@ public final class OnboardingScreen implements AppScreen {
      * read per store for any other key.
      */
     static NewOwnerKey.Offer keyOffered(Context context, String profileId, String savedMac, String address) {
-        try {
-            NewOwnerKey.Offer made = NewOwnerKey.offerTo(madeKeyRecords(context), profileId, savedMac, address);
-            if (made != NewOwnerKey.Offer.SEND) return made;
-            return NewOwnerKey.offerTo(setupKeyRecords(context), profileId, savedMac, address);
-        } catch (RuntimeException failed) { return NewOwnerKey.Offer.UNSAVED; }
+        // Both records are read before either is written (NewOwnerKey.offerToAll): a restore can leave a made key's record
+        // and a typed key's tie on one profile, and a tie in either one decides (#989 round 1, F03).
+        try { return NewOwnerKey.offerToAll(Arrays.asList(madeKeyRecords(context), setupKeyRecords(context)), profileId, savedMac, address); }
+        catch (RuntimeException failed) { return NewOwnerKey.Offer.UNSAVED; }
     }
 
     /**
@@ -233,9 +258,23 @@ public final class OnboardingScreen implements AppScreen {
         try { NewOwnerKey.refusedBy(setupKeyRecords(context), profileId, address); } catch (RuntimeException ignored) { }
     }
 
-    /** Setup keys' records (SetupKeyOffers): this phone's no-backup storage, never a backup, never the made keys' store. */
+    /**
+     * Setup keys' records (SetupKeyOffers): app_settings under their own prefix, never the made keys' records, and in
+     * backups with their profiles. A development build's no-backup file is folded in first (SetupKeyOffers.fold), and
+     * any record it couldn't store is honoured from the file, so its tie still refuses another scooter (F08).
+     */
     static NewOwnerKey.Records setupKeyRecords(Context context) {
-        return SetupKeyOffers.records(new File(context.getNoBackupFilesDir(), SetupKeyOffers.FILE));
+        Map<String, String> unfolded = foldSetupKeys(context);
+        return SetupKeyOffers.records(madeKeyRecords(context), unfolded);
+    }
+
+    /**
+     * Moves a 2.0.8 development build's no-backup file of setup keys' records into app_settings (SetupKeyOffers.fold),
+     * returning any it couldn't store. Back up runs it first too (AppDataBackup.write), so a backup carries those ties (F06).
+     */
+    static Map<String, String> foldSetupKeys(Context context) {
+        try { return SetupKeyOffers.fold(new File(context.getNoBackupFilesDir(), SetupKeyOffers.LEGACY_FILE), madeKeyRecords(context)); }
+        catch (RuntimeException failed) { return Collections.emptyMap(); }
     }
 
     /** A setup key's record for this profile (SetupKeyOffers), or null for none; unreadable counts as none (kept). */
@@ -305,10 +344,10 @@ public final class OnboardingScreen implements AppScreen {
         if (active == null) throw new IllegalStateException("Imported scooter is unavailable");
         SharedPreferences.Editor edit = prefs.edit().putBoolean(KEY_IMPORT_FAILED, false);
         edit.putString(KEY_PROFILE, active.id);
-        boolean moveToImport = step < IMPORT || step == IDENTITY;
+        boolean moveToImport = step < IMPORT || step == IDENTITY || step == ACCOUNT || asking(step);
         if (moveToImport) {
             // A Shizuku capture returns here before its Import page is shown; it keeps its own path.
-            if ((step == IDENTITY || step <= PATH) && !SHIZUKU.equals(path())) edit.putString(KEY_PATH, BACKUP);
+            if ((step == IDENTITY || step == ACCOUNT || step <= PATH || asking(step)) && !SHIZUKU.equals(path())) edit.putString(KEY_PATH, BACKUP);
             edit.putInt(KEY_STEP, IMPORT);
         }
         // MainActivity keeps the recovery file until this profile/step binding is durable.
@@ -344,9 +383,13 @@ public final class OnboardingScreen implements AppScreen {
             case PATH:
                 if (prefs.getBoolean(KEY_RERUN, false)) { finish(true); return true; }
                 go(WELCOME); return true;
-            case PREPARE: go(PATH); return true;
-            case IMPORT: go(isComputerCapture() ? HELPER : PATH); return true;
-            case IDENTITY: go(PATH); return true;
+            case PREPARE: go(WAYS); return true;
+            case IMPORT: go(isComputerCapture() ? HELPER : WAYS); return true;
+            case IDENTITY: go(WAYS); return true;
+            case ACCOUNT: go(WAYS); return true;
+            case KEEP: go(PATH); return true;
+            case KIT: go(KEEP); return true;
+            case WAYS: go(waysBack()); return true;
             case NEARBY: go(importStep()); return true;
             case CONNECT:
                 stopConnecting();
@@ -374,6 +417,7 @@ public final class OnboardingScreen implements AppScreen {
 
     @Override public void close() {
         closed = true;
+        if (accountField != null) accountField.getText().clear();
         if (identityField != null) identityField.setText("");
         for (AlertDialog dialog : new ArrayList<>(dialogs)) dialog.dismiss();
         dialogs.clear();
@@ -393,6 +437,10 @@ public final class OnboardingScreen implements AppScreen {
         }
         // Read-only look at the stored list so an unbound service never triggers a write here.
         SharedPreferences stored = context.getSharedPreferences("profiles", Context.MODE_PRIVATE);
+        // As ScooterProfiles reads it: every entry it can read counts, past any it can't (design A). Then the older read.
+        try {
+            for (ScooterProfiles.Profile p : ScooterProfiles.stored(stored)) if (p.configured()) return true;
+        } catch (Exception ignored) { }
         try {
             JSONArray items = new JSONArray(stored.getString("items", "[]"));
             for (int i = 0; i < items.length(); i++) {
@@ -411,7 +459,7 @@ public final class OnboardingScreen implements AppScreen {
     private String path() { return prefs.getString(KEY_PATH, WEBADB); }
     private boolean isComputerCapture() { return CAPTURE.equals(path()) || WEBADB.equals(path()); }
     /** Typed keys and new keys share the identity step's place (step 5); everything else imports a file. */
-    private int importStep() { return TYPED.equals(path()) || NEW_KEY.equals(path()) ? IDENTITY : IMPORT; }
+    private int importStep() { return ACCOUNT_ROUTE.equals(path()) ? ACCOUNT : TYPED.equals(path()) || NEW_KEY.equals(path()) ? IDENTITY : IMPORT; }
 
     private boolean hasPermission() {
         Context c = host.activity();
@@ -549,7 +597,7 @@ public final class OnboardingScreen implements AppScreen {
 
     private void go(int next) {
         // Steps move like pages: forward arrives from the right, Back returns from the left.
-        Motion.page(root, Integer.signum(next - step), () -> {
+        Motion.page(root, Integer.signum(Integer.compare(place(next), place(step))), () -> {
             step = next;
             prefs.edit().putInt(KEY_STEP, next).apply();
             if (next == IMPORT) leaveMadeKey();
@@ -558,6 +606,17 @@ public final class OnboardingScreen implements AppScreen {
         if (title != null) title.post(() -> {
             if (!closed && title != null) title.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null);
         });
+    }
+
+    /**
+     * Where a step sits in the flow, for which way a page slides: the questions (KEEP, KIT, WAYS) come between the first
+     * question (PATH) and Before you start, and the account number page takes the identity step's place.
+     */
+    private static int place(int step) {
+        switch (step) {
+            case KEEP: return 11; case KIT: return 12; case WAYS: return 13; case ACCOUNT: return 80;
+            default: return step <= PATH ? step * 10 : step * 10 + 10;
+        }
     }
 
     private void finish(boolean skipped) {
@@ -625,12 +684,18 @@ public final class OnboardingScreen implements AppScreen {
         String keepName = nameField != null ? nameField.getText().toString() : null;
         int keepStep = renderedKey.isEmpty() ? -1 : Integer.parseInt(renderedKey.substring(0, renderedKey.indexOf('|')));
         if (identityField != null) identityField.setText("");
+        if (accountField != null) accountField.getText().clear();
+        accountField = null;
         updaters.clear(); identityField = null; nameField = null; title = null; sheet = null;
         tickChanged = null;
         root.removeAllViews();
         switch (step) {
             case WELCOME: welcome(); break;
-            case PATH: choosePath(); break;
+            case PATH: haveQuestion(); break;
+            case KEEP: naveeQuestion(); break;
+            case KIT: kitQuestion(); break;
+            case WAYS: bestWays(); break;
+            case ACCOUNT: enterAccountNumber(); break;
             case PREPARE: prepare(); break;
             case USB: usbDebugging(); break;
             case COMPUTER: connectComputer(); break;
@@ -651,7 +716,7 @@ public final class OnboardingScreen implements AppScreen {
     private static int number(int step) {
         switch (step) {
             case PREPARE: return 1; case USB: return 2; case COMPUTER: return 3; case HELPER: return 4;
-            case IMPORT: case IDENTITY: return 5; case NEARBY: return 6; case CONNECT: return 7;
+            case IMPORT: case IDENTITY: case ACCOUNT: return 5; case NEARBY: return 6; case CONNECT: return 7;
             default: return 0;
         }
     }
@@ -679,11 +744,11 @@ public final class OnboardingScreen implements AppScreen {
         footer.setPadding(0, ui.dp(4), 0, 0);
         page.addView(footer, new LinearLayout.LayoutParams(-1, -2));
         // Unfolded and other wide screens put the step list beside the current step (MainActivity's rule).
-        boolean split = header && number(step) > 0 && ui.wideLayout();
+        boolean split = header && (number(step) > 0 || asking(step)) && ui.wideLayout();
         if (split) {
             FrameLayout detail = new FrameLayout(host.activity());
             detail.addView(page, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER_HORIZONTAL));
-            body = new Panes(sidePanel(), detail);
+            body = new Panes(asking(step) ? questionPanel() : sidePanel(), detail);
             root.addView(body, new FrameLayout.LayoutParams(-1, -1));
         } else {
             body = page;
@@ -972,6 +1037,504 @@ public final class OnboardingScreen implements AppScreen {
                 .setNegativeButton(T.onboardingSkipKeepGoing(), null)
                 .setPositiveButton(T.onboardingSkip(), (d, w) -> finish(true)).create();
         show(dialog);
+    }
+
+    // ---------------------------------------------------------------- setup's questions (2.0.8, variant A)
+
+    /** A question page or the ways page: they show the question steps beside them on a wide screen, and no step number. */
+    private static boolean asking(int step) { return step == PATH || step == KEEP || step == KIT || step == WAYS; }
+
+    /** "Already have a key or a backup?" One tap answers and moves on; the answer given before is outlined. */
+    private void haveQuestion() {
+        scaffold(true);
+        heading(T.onboardingHaveTitle(), false, false);
+        paragraph(T.onboardingHaveBody(), false);
+        LinearLayout group = answers();
+        String have = have();
+        group.addView(answer("setup_have_yes", "lock", T.onboardingHaveYes(), T.onboardingHaveYesDetail(),
+                SetupWays.HAVE_YES.equals(have), () -> answerHave(SetupWays.HAVE_YES)));
+        group.addView(answer("setup_have_no", "plus", T.onboardingHaveNo(), T.onboardingHaveNoDetail(),
+                SetupWays.HAVE_NO.equals(have), () -> answerHave(SetupWays.HAVE_NO)));
+    }
+
+    /** An answer changes only the questions and which way starts chosen: never a key, a profile or a record. */
+    private void answerHave(String have) {
+        prefs.edit().putBoolean(KEY_TICK + HAVE_YES, SetupWays.HAVE_YES.equals(have)).putBoolean(KEY_TICK + HAVE_NO, SetupWays.HAVE_NO.equals(have)).apply();
+        if (SetupWays.asksNavee(have)) go(KEEP); else showWays();
+    }
+
+    /**
+     * "Keep using the NAVEE app with this scooter?" The Dec 7 rider's missing question: only "No, Volt only" lets a new
+     * owner key rank first; "Not sure" keeps the NAVEE app for now, so the ways that copy its key come first.
+     */
+    private void naveeQuestion() {
+        scaffold(true);
+        heading(T.onboardingNaveeTitle(), false, false);
+        paragraph(T.onboardingNaveeBody(), false);
+        LinearLayout group = answers();
+        String navee = navee();
+        group.addView(answer("setup_navee_keep", "screen", T.onboardingNaveeKeep(), T.onboardingNaveeKeepDetail(),
+                SetupWays.NAVEE_KEEP.equals(navee), () -> answerNavee(SetupWays.NAVEE_KEEP)));
+        group.addView(answer("setup_navee_volt_only", "plus", T.onboardingNaveeVoltOnly(), T.onboardingNaveeVoltOnlyDetail(),
+                SetupWays.NAVEE_VOLT_ONLY.equals(navee), () -> answerNavee(SetupWays.NAVEE_VOLT_ONLY)));
+        TextView notSure = footerLink(T.onboardingNaveeNotSure(), () -> answerNavee(SetupWays.NAVEE_NOT_SURE));
+        notSure.setTag("setup_navee_not_sure");
+        // The answer given before is outlined, as the cards are (review F04).
+        boolean unsure = SetupWays.NAVEE_NOT_SURE.equals(navee);
+        if (unsure) {
+            GradientDrawable fill = new GradientDrawable();
+            fill.setCornerRadius(ui.dp(12)); fill.setColor(blend(ui.surface, ui.accent, ui.dark ? 0.09f : 0.06f));
+            fill.setStroke(ui.dp(1.5f), ui.accent);
+            notSure.setBackground(new RippleDrawable(ColorStateList.valueOf(Ui.withAlpha(ui.accent, 30)), fill, null));
+        }
+        givenState(notSure, unsure);
+    }
+
+    private void answerNavee(String navee) {
+        prefs.edit().putBoolean(KEY_TICK + NAVEE_KEEP, SetupWays.NAVEE_KEEP.equals(navee))
+                .putBoolean(KEY_TICK + NAVEE_VOLT_ONLY, SetupWays.NAVEE_VOLT_ONLY.equals(navee))
+                .putBoolean(KEY_TICK + NAVEE_NOT_SURE, SetupWays.NAVEE_NOT_SURE.equals(navee)).apply();
+        if (SetupWays.asksKit(have(), navee)) go(KIT); else showWays();
+    }
+
+    /** "What do you have?" A checklist: this phone, always ticked, then a computer with Chrome or Edge and a USB data cable. */
+    private void kitQuestion() {
+        scaffold(true);
+        heading(T.onboardingKitTitle(), false, false);
+        paragraph(T.onboardingKitBody(), false);
+        LinearLayout group = answers();
+        prefs.edit().putBoolean(KEY_TICK + KIT_PHONE, true).apply();
+        View phone = tick(KIT_PHONE, T.onboardingKitPhone(), T.onboardingKitPhoneDetail());
+        // Fixed: Volt is running on it. Read as a ticked box, never toggled.
+        phone.setOnClickListener(null); phone.setClickable(false);
+        group.addView(phone);
+        group.addView(tick(KIT_COMPUTER, T.onboardingPrepareBrowserComputer(), null));
+        group.addView(tick(KIT_CABLE, T.onboardingPrepareCable(), T.onboardingPrepareCableDetail()));
+        primary(T.onboardingKitShow(), this::showWays).setTag("setup_show_ways");
+    }
+
+    /** "Already have a key or a backup?": SetupWays.HAVE_YES, HAVE_NO, or null before an answer. */
+    private String have() {
+        return prefs.getBoolean(KEY_TICK + HAVE_YES, false) ? SetupWays.HAVE_YES : prefs.getBoolean(KEY_TICK + HAVE_NO, false) ? SetupWays.HAVE_NO : null;
+    }
+
+    /** "Keep using the NAVEE app with this scooter?": SetupWays' word, or null before an answer. */
+    private String navee() { return navee(prefs); }
+
+    private static String navee(SharedPreferences p) {
+        return p.getBoolean(KEY_TICK + NAVEE_KEEP, false) ? SetupWays.NAVEE_KEEP : p.getBoolean(KEY_TICK + NAVEE_VOLT_ONLY, false)
+                ? SetupWays.NAVEE_VOLT_ONLY : p.getBoolean(KEY_TICK + NAVEE_NOT_SURE, false) ? SetupWays.NAVEE_NOT_SURE : null;
+    }
+
+    /** To the ways page with the best way for these answers chosen. Coming back to it (Back) keeps the way the rider picked. */
+    private void showWays() {
+        prefs.edit().putString(KEY_PATH, ranking().first()).apply();
+        go(WAYS);
+    }
+
+    /** The ways for the answers given so far (SetupWays). Android has one build, the GitHub one. */
+    private SetupWays.Ranking ranking() {
+        return SetupWays.rank(SetupWays.Build.GITHUB, have(), navee(),
+                prefs.getBoolean(KEY_TICK + KIT_COMPUTER, false), prefs.getBoolean(KEY_TICK + KIT_CABLE, false), Build.VERSION.SDK_INT >= 30,
+                prefs.getBoolean(KEY_TICK + NEW_KEY_REFUSED, false));
+    }
+
+    /** Back from the ways page: the last question this rider was asked; the first one if none was answered (an import from Welcome). */
+    private int waysBack() {
+        String have = have(), navee = navee();
+        if (have == null || !SetupWays.asksNavee(have)) return PATH;
+        return SetupWays.asksKit(have, navee) ? KIT : KEEP;
+    }
+
+    /**
+     * "Best ways for you": the ranked routes, the first chosen when the page opens, then "Other ways" with every route
+     * the build offers, each saying what it needs. Above a new key ranked first (after "No, Volt only"), the warning
+     * card: remove the scooter from the NAVEE app first. Continue starts the chosen route as the old list did.
+     */
+    private void bestWays() {
+        scaffold(true);
+        heading(T.onboardingWaysTitle(), false, false);
+        SetupWays.Ranking ways = ranking();
+        LinearLayout said = row(); said.setGravity(Gravity.CENTER_VERTICAL);
+        String summary = waysSummary();
+        if (summary != null) {
+            TextView answered = ui.text(summary, 13, false);
+            answered.setTextColor(ui.muted);
+            said.addView(answered, new LinearLayout.LayoutParams(0, -2, 1));
+        }
+        TextView change = link(T.onboardingWaysChange(), () -> go(PATH));
+        change.setTag("setup_ways_change");
+        change.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13 * ui.textScale);
+        said.addView(change, new LinearLayout.LayoutParams(-2, -2));
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-1, -2); sp.topMargin = ui.dp(4);
+        content.addView(said, sp);
+        if (ways.removeFromNaveeFirst) content.addView(warning(T.onboardingWaysRemoveFirst()));
+        LinearLayout group = answers();
+        String selected = path();
+        for (int i = 0; i < ways.best.size(); i++) group.addView(wayCard(ways.best.get(i), i == 0, selected));
+        if (!ways.other.isEmpty()) {
+            TextView other = ui.sectionLabel(T.onboardingWaysOther());
+            other.setTag("setup_other_ways");
+            group.addView(other);
+            for (SetupWays.Way way : ways.other) group.addView(wayCard(way, false, selected));
+        }
+        primary(T.onboardingContinue(), this::continueWay);
+    }
+
+    /** The answers in one line above the ways (null before any answer): which of today's words fits them. */
+    private String waysSummary() {
+        String have = have(), navee = navee();
+        if (have == null) return null;
+        if (!SetupWays.asksNavee(have)) return T.onboardingWaysSummaryKey();
+        if (SetupWays.NAVEE_VOLT_ONLY.equals(navee)) return T.onboardingWaysSummaryVoltOnly();
+        boolean computer = prefs.getBoolean(KEY_TICK + KIT_COMPUTER, false), cable = prefs.getBoolean(KEY_TICK + KIT_CABLE, false);
+        return computer && cable ? T.onboardingWaysSummaryKit() : !computer && !cable ? T.onboardingWaysSummaryPhone() : T.onboardingWaysSummaryKeep();
+    }
+
+    /** One route's card on the ways page, tagged as the old list's were (onboarding-path-<route>). */
+    private View wayCard(SetupWays.Way way, boolean recommended, String selected) {
+        String r = way.route;
+        String icon, name, usual;
+        switch (r) {
+            case WEBADB: icon = "screen"; name = T.onboardingPathWebadb(); usual = T.onboardingPathWebadbDetail(); break;
+            case SHIZUKU: icon = "screen"; name = T.onboardingPathShizuku(); usual = T.onboardingPathShizukuDetail(); break;
+            case CAPTURE: icon = "screen"; name = T.onboardingPathCapture(); usual = T.onboardingPathCaptureDetail(); break;
+            case NEW_KEY: icon = "plus"; name = T.onboardingPathNewKey(); usual = T.onboardingPathNewKeyDetail(); break;
+            case RESTORE: icon = "download"; name = T.onboardingRestoreBackup(); usual = T.onboardingPathRestoreDetail(); break;
+            case BACKUP: icon = "download"; name = T.onboardingPathOwnerFile(); usual = T.onboardingPathOwnerFileDetail(); break;
+            case ACCOUNT_ROUTE: icon = "edit"; name = T.onboardingWaysAccount(); usual = T.onboardingWaysAccountDetail(); break;
+            default: icon = "lock"; name = T.onboardingPathIdentity(); usual = null; break;
+        }
+        String detail;
+        switch (way.detail) {
+            case NEEDS_COMPUTER_CABLE: detail = T.onboardingWaysNeedsKit(); break;
+            case NEEDS_ANDROID_11: detail = T.onboardingNeedsAndroid11(); break;
+            case ONLY_WITHOUT_NAVEE: detail = T.onboardingWaysOnlyWithoutNavee(); break;
+            case KEEPS_NAVEE: detail = T.onboardingWaysKeepsNavee(); break;
+            default: detail = usual; break;
+        }
+        boolean disabled = !way.available();
+        View card = option(icon, name, detail, recommended ? T.onboardingPathRecommended() : null, r.equals(selected) && !disabled, disabled,
+                disabled ? () -> host.toast(T.onboardingNeedsAndroid11()) : () -> chooseWay(r));
+        card.setTag(SetupWays.tag(r));
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-1, -2); cp.bottomMargin = ui.dp(10);
+        card.setLayoutParams(cp);
+        return card;
+    }
+
+    /** A tap on a way: it becomes the chosen one, and the page redraws where it was scrolled to. */
+    private void chooseWay(String route) {
+        View scroll = (View) content.getParent();
+        int y = scroll == null ? 0 : scroll.getScrollY();
+        prefs.edit().putString(KEY_PATH, route).apply();
+        render();
+        View again = (View) content.getParent();
+        if (again != null) again.post(() -> again.scrollTo(0, y));
+    }
+
+    /** Continue on the ways page: the chosen route's first page, as "How would you like to set up?" started them. */
+    private void continueWay() {
+        String chosen = path();
+        if (RESTORE.equals(chosen)) {
+            host.dataBackup(true, null);
+        } else if (SHIZUKU.equals(chosen)) {
+            if (Build.VERSION.SDK_INT < 30) { host.toast(T.onboardingNeedsAndroid11()); return; }
+            if (pendingOwnerFile().exists()) { host.toast(T.onboardingFinishImportFirst()); go(IMPORT); return; }
+            if (!prepareProfileChange()) return;
+            host.activity().startActivityForResult(new Intent(host.activity(), ShizukuSetupActivity.class), ShizukuSetupActivity.REQUEST);
+        } else if (ACCOUNT_ROUTE.equals(chosen)) {
+            go(ACCOUNT);
+        } else go(CAPTURE.equals(chosen) || WEBADB.equals(chosen) ? PREPARE : BACKUP.equals(chosen) ? IMPORT : IDENTITY);
+    }
+
+    /** The group the answer and way cards sit in, below the heading. */
+    private LinearLayout answers() {
+        LinearLayout group = column();
+        LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(-1, -2); gp.topMargin = ui.dp(16);
+        content.addView(group, gp);
+        return group;
+    }
+
+    /** An answer card: the option card's look, a chevron instead of a radio ring, and one tap to answer and move on. */
+    private View answer(String tag, String icon, String heading, String detail, boolean given, Runnable action) {
+        LinearLayout card = row(); card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setPadding(ui.dp(14), ui.dp(14), ui.dp(14), ui.dp(14));
+        card.setMinimumHeight(ui.dp(76));
+        GradientDrawable fill = new GradientDrawable();
+        fill.setCornerRadius(ui.dp(20));
+        fill.setColor(given ? blend(ui.surface, ui.accent, ui.dark ? 0.09f : 0.06f) : ui.surface);
+        fill.setStroke(ui.dp(1.5f), given ? ui.accent : ui.surface);
+        card.setBackground(new RippleDrawable(ColorStateList.valueOf(Ui.withAlpha(ui.accent, 30)), fill, null));
+        FrameLayout square = new FrameLayout(host.activity());
+        square.setBackground(ui.shape(ui.dark ? ui.bg : ui.raised, 13, 0));
+        square.addView(ui.icon(icon, 22, ui.accent), new FrameLayout.LayoutParams(ui.dp(22), ui.dp(22), Gravity.CENTER));
+        card.addView(square, new LinearLayout.LayoutParams(ui.dp(46), ui.dp(46)));
+        LinearLayout words = column();
+        words.addView(ui.text(heading, 16, true));
+        TextView sub = ui.caption(detail); sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f * ui.textScale);
+        sub.setPadding(0, ui.dp(4), 0, 0); words.addView(sub);
+        LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(0, -2, 1);
+        wp.leftMargin = ui.dp(14); wp.rightMargin = ui.dp(10);
+        card.addView(words, wp);
+        card.addView(ui.icon("chevron", 20, ui.dim), new LinearLayout.LayoutParams(ui.dp(20), ui.dp(20)));
+        card.setFocusable(true); card.setClickable(true);
+        card.setContentDescription(T.onboardingOptionSpokenDetail(heading, detail));
+        givenState(card, given);
+        card.setOnClickListener(v -> action.run());
+        card.setTag(tag);
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-1, -2); cp.bottomMargin = ui.dp(10);
+        card.setLayoutParams(cp);
+        return card;
+    }
+
+    /**
+     * An answer's spoken state: a button, and the answer given before reads as checked (Android 11 on) or, on older
+     * Android, which has no state description, as selected (review F05).
+     */
+    private static void givenState(View view, boolean given) {
+        view.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                info.setClassName(android.widget.Button.class.getName());
+                if (Build.VERSION.SDK_INT >= 30) { if (given) info.setStateDescription(T.onboardingTickChecked()); }
+                else info.setSelected(given);
+            }
+        });
+    }
+
+    /** The ways page's warning card: an orange triangle and the line, on a light orange fill. */
+    private View warning(String text) {
+        LinearLayout note = row(); note.setGravity(Gravity.TOP);
+        note.setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10));
+        note.setBackground(ui.shape(Ui.withAlpha(ui.orange, ui.dark ? 31 : 26), 14, 0));
+        WarnIcon icon = new WarnIcon(ui.dark ? ui.orange : Color.rgb(0x8A, 0x50, 0x00));
+        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(ui.dp(18), ui.dp(18)); ip.topMargin = ui.dp(1);
+        note.addView(icon, ip);
+        TextView line = ui.text(text, 13, false);
+        line.setLineSpacing(ui.dp(2), 1);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1); lp.leftMargin = ui.dp(10);
+        note.addView(line, lp);
+        note.setFocusable(true); note.setContentDescription(text);
+        note.setTag("setup_remove_from_navee");
+        LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(-1, -2); np.topMargin = ui.dp(12);
+        note.setLayoutParams(np);
+        return note;
+    }
+
+    /** Wide screens, during the questions: the scooter, a title and the question steps, then Nearby devices and Connect. */
+    private View questionPanel() {
+        ScrollView scroll = new ScrollView(host.activity());
+        scroll.setFillViewport(true); scroll.setVerticalScrollBarEnabled(false);
+        LinearLayout side = column();
+        side.setPadding(ui.dp(20), ui.dp(12), 0, ui.dp(16));
+        Hero hero = new Hero(false);
+        hero.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        side.addView(hero, new LinearLayout.LayoutParams(-1, ui.dp(170)));
+        TextView heading = ui.text(T.onboardingSideTitle(), 24, true);
+        if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
+        LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(-1, -2); hp.topMargin = ui.dp(14);
+        side.addView(heading, hp);
+        String[] labels = {T.onboardingStepYourKey(), T.onboardingStepNaveeApp(), T.onboardingStepWhatYouHave(),
+                T.onboardingStepYourWay(), T.onboardingStepNearby(), T.onboardingStepConnectScooter()};
+        int current = step == PATH ? 1 : step == KEEP ? 2 : step == KIT ? 3 : 4;
+        String have = have(), navee = navee();
+        for (int n = 1; n <= labels.length; n++) {
+            // The questions this rider skips show a dash, as the computer steps do on the other routes.
+            boolean applies = (n != 2 || SetupWays.asksNavee(have)) && (n != 3 || SetupWays.asksKit(have, navee));
+            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-1, -2);
+            sp.topMargin = ui.dp(n == 1 ? 18 : 4);
+            side.addView(questionRow(n, current, applies, labels[n - 1]), sp);
+        }
+        scroll.addView(side, new ScrollView.LayoutParams(-1, -2));
+        return scroll;
+    }
+
+    /** One row of the question step list: stepRow's look and spoken words, with the question steps' names. */
+    private View questionRow(int n, int current, boolean applies, String label) {
+        boolean now = n == current, done = applies && n < current;
+        LinearLayout item = row(); item.setGravity(Gravity.CENTER_VERTICAL);
+        item.setMinimumHeight(ui.dp(44));
+        item.setPadding(ui.dp(10), ui.dp(6), ui.dp(10), ui.dp(6));
+        if (now) item.setBackground(ui.shape(Ui.withAlpha(ui.accent, ui.dark ? 40 : 26), 14, 0));
+        FrameLayout badge = new FrameLayout(host.activity());
+        badge.setBackground(oval(done ? ui.ok : now ? ui.accent : ui.raised));
+        if (done) {
+            badge.addView(ui.icon("check", 14, ui.dark ? ui.bg : Color.WHITE),
+                    new FrameLayout.LayoutParams(ui.dp(14), ui.dp(14), Gravity.CENTER));
+        } else {
+            // The en dash stepRow shows for a step that doesn't apply.
+            TextView number = ui.text(applies ? Integer.toString(n) : String.valueOf((char) 0x2013), 12.5f, true);
+            number.setTextColor(now ? ui.onAccent : ui.muted); number.setGravity(Gravity.CENTER);
+            badge.addView(number, new FrameLayout.LayoutParams(-1, -1));
+        }
+        item.addView(badge, new LinearLayout.LayoutParams(ui.dp(26), ui.dp(26)));
+        TextView name = ui.text(label, 14.5f, now);
+        name.setTextColor(now ? ui.text : applies ? ui.muted : ui.dim);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1); lp.leftMargin = ui.dp(12);
+        item.addView(name, lp);
+        badge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        name.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        item.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        item.setContentDescription(T.onboardingStepRow(n, label,
+                now ? T.onboardingStepStateCurrent() : done ? T.onboardingStepStateDone()
+                        : applies ? T.onboardingStepStateToDo() : T.onboardingStepStateNotNeeded()));
+        if (Build.VERSION.SDK_INT >= 28) item.setScreenReaderFocusable(true);
+        return item;
+    }
+
+    // ---------------------------------------------------------------- account number route
+
+    /**
+     * "Use your NAVEE account number" (2.0.8; the iPhone's #773 route, its rules exactly: AccountNumber.key). Volt makes
+     * the key the NAVEE app sends from its account's number, so the NAVEE app keeps working. The number is key material:
+     * it is never saved, logged or reported. Only the key it makes is saved, by the typed key's own save (saveIdentity, so
+     * #972's rules hold unchanged), then its route word becomes account_id. The key waits in setup's identity field, never
+     * shown; both fields are cleared when the page goes.
+     */
+    private void enterAccountNumber() {
+        scaffold(true);
+        heading(T.onboardingWaysAccount(), false, false);
+        paragraph(T.onboardingAccountBody(), false);
+        TextView label = ui.text(T.moreScootersAccountNumber(), 12.5f, false);
+        label.setTextColor(ui.muted);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.topMargin = ui.dp(20);
+        content.addView(label, lp);
+        EditText field = new EditText(host.activity());
+        accountField = field;
+        // The identity field Save reads: the key the number makes, or nothing. Never on screen.
+        EditText key = new EditText(host.activity());
+        identityField = key;
+        // A text key listener under a number keyboard: a paste keeps what it brings, so the iPhone's refusals can say why.
+        field.setKeyListener(android.text.method.TextKeyListener.getInstance());
+        field.setRawInputType(InputType.TYPE_CLASS_NUMBER);
+        field.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING | EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_ACTION_NEXT);
+        field.setFilters(new InputFilter[] {new InputFilter.LengthFilter(64)});
+        field.setSingleLine(true);
+        field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        field.setTextColor(ui.text);
+        field.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20 * ui.textScale); field.setTypeface(Typeface.MONOSPACE);
+        field.setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14));
+        field.setMinHeight(ui.dp(58));
+        field.setBackground(ui.shape(ui.dark ? ui.bg : ui.surface, 14, ui.outline));
+        field.setContentDescription(T.moreScootersAccountNumber());
+        field.setTag("setup_account_number");
+        LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(-1, -2); fp.topMargin = ui.dp(8);
+        content.addView(field, fp);
+        TextView status = ui.caption("");
+        status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f * ui.textScale);
+        status.setPadding(0, ui.dp(8), 0, 0);
+        status.setTextColor(ui.danger);
+        status.setTag("setup_account_status");
+        content.addView(status);
+        nameField = nameInput("");
+        TextView save = primary(T.onboardingSaveContinue(), this::saveAccountNumber);
+        View starting = spinnerOn(save);
+        Runnable update = () -> {
+            AccountNumber.Typed typed = AccountNumber.key(field.getText().toString());
+            String made = typed.key() == null ? "" : typed.key();
+            if (!made.contentEquals(key.getText())) key.setText(made);
+            boolean storeReady = profiles() != null;
+            save.setEnabled(typed.key() != null && storeReady);
+            starting.setVisibility(storeReady ? View.GONE : View.VISIBLE);
+            save.setContentDescription(storeReady ? T.onboardingSaveContinue() : T.onboardingSaveContinueStarting());
+            String refusal = typed.refusal == null ? "" : accountRefusal(typed.refusal);
+            status.setText(refusal);
+            status.setVisibility(refusal.isEmpty() ? View.GONE : View.VISIBLE);
+        };
+        field.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void afterTextChanged(Editable s) { update.run(); }
+        });
+        updaters.add(update);
+        update.run();
+    }
+
+    /** The line for a refused number; nothing while the field is empty (Save waits, as the typed key's does). */
+    private static String accountRefusal(AccountNumber.Refusal refusal) {
+        switch (refusal) {
+            case NOT_A_NUMBER: return T.onboardingAccountNotANumber();
+            case ZERO: return T.onboardingAccountZero();
+            case TOO_LONG: return T.onboardingAccountTooLong();
+            case NAVEE_ID: return T.onboardingAccountNaveeId();
+            default: return "";
+        }
+    }
+
+    /** The account number page's field, while it is shown; cleared with the identity field. */
+    private EditText accountField;
+
+    /**
+     * Save and continue on the account number page: the key the number made goes through the typed key's own save
+     * (saveIdentity: its record first, its profile committed, #972's tie rules), then the profile it saved is marked as the
+     * account number route's (KeyRoute.ACCOUNT_ID), which only says where the key came from.
+     */
+    private void saveAccountNumber() {
+        if (identityField == null || accountField == null) return;
+        String key = AccountNumber.key(accountField.getText().toString()).key();
+        if (key == null || !key.contentEquals(identityField.getText())) return;
+        saveIdentity();
+        ScooterProfiles store = profiles();
+        ScooterProfiles.Profile saved = find(store, prefs.getString(KEY_CREATED, ""));
+        if (saved != null && saved.identity.equalsIgnoreCase(key) && saved.role == 0 && KeyRoute.TYPED.equals(saved.keyRoute)) {
+            saved.keyRoute = KeyRoute.ACCOUNT_ID;
+            store.update(saved);
+        }
+    }
+
+    /**
+     * The last connection attempt failed because the scooter refused the key setup saved on {@code route}'s page (the
+     * account number route): the profile setup created is the active one, and the controller's problem is a refusal.
+     */
+    private boolean refusedSetupKey(ScooterService service, String route) {
+        if (service == null || !route.equals(path()) || !prefs.getBoolean(KEY_TRIED, false)) return false;
+        ScooterProfiles.Profile created = find(service.profiles, prefs.getString(KEY_CREATED, "")), active = service.profiles.active();
+        if (created == null || active == null || !created.id.equals(active.id)) return false;
+        BleController.State state = service.ble.state();
+        if (state != BleController.State.DISCONNECTED && state != BleController.State.WAITING) return false;
+        String problem = service.ble.message();
+        return problem != null && problem.startsWith(BleController.OWNER_REJECTED);
+    }
+
+    // ---------------------------------------------------------------- the connection report's setup record
+
+    /** The refusal line last recorded (its profile and word), so a refresh that shows the same line writes nothing. */
+    private String refusalRecordedFor, refusalRecorded;
+
+    /** Connect showed a refusal: which line (SetupWays.SHOWN_*) the connection report names, for setup's current profile. */
+    private void refusalShown(ScooterService service, String problem) {
+        if (service == null || problem == null || !problem.startsWith(BleController.OWNER_REJECTED)) return;
+        ScooterProfiles.Profile active = service.profiles.active();
+        if (active == null) return;
+        String word = refusedNewKey(service) ? SetupWays.SHOWN_NEW_KEY_REFUSED
+                : refusedSetupKey(service, ACCOUNT_ROUTE) ? SetupWays.SHOWN_ACCOUNT_REFUSED : SetupWays.SHOWN_OWNER_REJECTED;
+        if (active.id.equals(refusalRecordedFor) && word.equals(refusalRecorded)) return;
+        refusalRecordedFor = active.id; refusalRecorded = word;
+        if (SetupWays.SHOWN_NEW_KEY_REFUSED.equals(word)) prefs.edit().putBoolean(KEY_TICK + NEW_KEY_REFUSED, true).apply();
+        prefs.edit().putBoolean(KEY_TICK + SHOWN_NEW_KEY, SetupWays.SHOWN_NEW_KEY_REFUSED.equals(word))
+                .putBoolean(KEY_TICK + SHOWN_ACCOUNT, SetupWays.SHOWN_ACCOUNT_REFUSED.equals(word))
+                .putBoolean(KEY_TICK + SHOWN_REJECTED, SetupWays.SHOWN_OWNER_REJECTED.equals(word)).apply();
+    }
+
+    /**
+     * How setup is setting up this profile, for the connection report (approved Dec 7): the way setup is on, the rider's
+     * "keep using the NAVEE app" answer, and the refusal line Connect last showed (SetupWays.report: fixed words only,
+     * never the key or the account number). Only while setup is under way and this is its scooter ("recorded" false
+     * otherwise): a scooter that never connected is the one the report is offered for, and finishing setup needs a
+     * connection. Read-only.
+     */
+    static java.util.Map<String, Object> setupReport(Context context, String profileId) {
+        SharedPreferences p;
+        try { p = prefs(context); } catch (RuntimeException unreadable) { return SetupWays.report(null, null, null); }
+        String current = p.getString(KEY_PROFILE, "");
+        if (profileId == null || profileId.isEmpty() || p.getBoolean(KEY_DONE, false)
+                || !(profileId.equals(current) || profileId.equals(p.getString(KEY_CREATED, "")))) return SetupWays.report(null, null, null);
+        boolean hasKey = p.getBoolean(KEY_TICK + HAVE_YES, false);
+        String shown = p.getBoolean(KEY_TICK + SHOWN_NEW_KEY, false) ? SetupWays.SHOWN_NEW_KEY_REFUSED
+                : p.getBoolean(KEY_TICK + SHOWN_ACCOUNT, false) ? SetupWays.SHOWN_ACCOUNT_REFUSED
+                : p.getBoolean(KEY_TICK + SHOWN_REJECTED, false) ? SetupWays.SHOWN_OWNER_REJECTED : SetupWays.SHOWN_NONE;
+        return SetupWays.report(SetupWays.way(p.getString(KEY_PATH, null)),
+                SetupWays.keepsNavee(hasKey ? SetupWays.HAVE_YES : SetupWays.HAVE_NO, navee(p)), shown);
     }
 
     private void prepare() {
@@ -1314,6 +1877,9 @@ public final class OnboardingScreen implements AppScreen {
         if (parsed == null) return;
         ScooterProfiles store = profiles();
         if (store == null) return;
+        // Nothing is added to a held list (ScooterProfiles.held), and nothing is touched first: the owner file waiting
+        // below may hold the only copy of a key, so it stays. No record, no profile, nothing sent.
+        if (store.held()) { host.toast(T.moreScootersUnreadableFirst()); return; }
         if (!prepareProfileChange()) return;
         // A typed identity supersedes an owner file picked earlier in this flow but not yet
         // applied; otherwise granting Nearby devices later would import and select that file.
@@ -1354,6 +1920,7 @@ public final class OnboardingScreen implements AppScreen {
             }
             prefs.edit().putString(KEY_PROFILE, profile.id).putString(KEY_CREATED, profile.id).apply();
             scooterSwitched();
+        } catch (ScooterProfiles.Held held) { host.toast(T.moreScootersUnreadableFirst()); return; // held since the check above: nothing was saved
         } catch (IllegalArgumentException invalid) { host.toast(String.valueOf(SetupException.shown(invalid))); return; }
         identityField.setText("");
         hideKeyboard();
@@ -1457,6 +2024,9 @@ public final class OnboardingScreen implements AppScreen {
     private void makeNewKey() {
         ScooterProfiles store = profiles();
         if (!NewKeyGate.continueEnabled(store != null, notInNaveeTicked())) return;
+        // Nothing is added to a held list (ScooterProfiles.held), and nothing is touched first: the owner file waiting
+        // below may hold the only copy of a key, so it stays. No key made, no record, nothing sent.
+        if (store.held()) { host.toast(T.moreScootersUnreadableFirst()); return; }
         if (!prepareProfileChange()) return;
         // As with a typed key: an owner file picked earlier in this flow but not yet applied is dropped, with its name.
         File abandoned = pendingOwnerFile();
@@ -1501,6 +2071,7 @@ public final class OnboardingScreen implements AppScreen {
             // never an owner's own, and never the made key itself (a typed key saved after a made key was kept leaves both).
             if (earlier != null && !earlier.id.equals(profile.id) && mayRemoveCreated(earlier)) store.remove(earlier.id);
             scooterSwitched();
+        } catch (ScooterProfiles.Held held) { host.toast(T.moreScootersUnreadableFirst()); return; // held since the check above: nothing was saved
         } catch (IllegalArgumentException invalid) { host.toast(String.valueOf(SetupException.shown(invalid))); return; }
         hideKeyboard();
         afterProfile();
@@ -1543,9 +2114,11 @@ public final class OnboardingScreen implements AppScreen {
             try { setupKeyRecords(host.activity()).write(NewOwnerKey.key(created.id), null); } catch (RuntimeException ignored) { }
             return true;
         }
-        if (!removableMade(created)) return false;
+        // A typed key's record merged onto a made key by a restore (F03): offered to any scooter, it may be there, so it stays.
+        if (!removableMade(created) || NewOwnerKey.offered(setupKeyRecord(host.activity(), created.id))) return false;
         if (madeHere(created)) prefs.edit().remove(KEY_GENERATED).apply();
         try { madeKeys(host.activity()).edit().remove(NewOwnerKey.key(created.id)).apply(); } catch (RuntimeException ignored) { }
+        try { setupKeyRecords(host.activity()).write(NewOwnerKey.key(created.id), null); } catch (RuntimeException ignored) { }
         return true;
     }
 
@@ -1561,14 +2134,43 @@ public final class OnboardingScreen implements AppScreen {
     }
 
     /**
+     * The last connection attempt stopped while setup's typed key (SetupKeyOffers) is tied to a scooter, with no scooter
+     * address saved: the owner check went to that scooter and its reply was lost, so it may hold the key, and no other
+     * scooter is sent it (the "went to another scooter first" stop, or a timeout there). Typing the same key again on
+     * the typed-key page reuses that profile and its tie (saveIdentity), so "Set up another way" is the way on (#972's
+     * F06): it keeps that profile, tie and all, and a key typed after it gets a profile and a record of its own, tied to
+     * whichever scooter it goes to. Nothing is released or deleted, so no key a scooter may hold is ever dropped.
+     */
+    private boolean tiedTypedKey(ScooterService service) {
+        if (service == null || !prefs.getBoolean(KEY_TRIED, false)) return false;
+        ScooterProfiles.Profile active = service.profiles.active();
+        if (active == null || !active.mac.isEmpty() || !active.id.equals(prefs.getString(KEY_CREATED, ""))) return false;
+        BleController.State state = service.ble.state();
+        if (state != BleController.State.DISCONNECTED && state != BleController.State.WAITING) return false;
+        return !NewOwnerKey.tie(setupKeyRecord(host.activity(), active.id)).isEmpty();
+    }
+
+    /**
      * "Set up another way" after a refusal: back to the routes, keeping the made key. The refusal came from the scooter
      * just tried; an earlier one may have taken the key before its address was saved, so it stays in My scooters (Forget
      * removes it there), and coming back to this route reuses it. Only setup's pointers to it as the current profile go,
-     * so the next route starts clean.
+     * so the next route starts clean. The same for a typed key tied to a scooter that may hold it (tiedTypedKey): its
+     * profile stays, tied, and the key typed next is a new profile.
      */
     private void setUpAnotherWay() {
         prefs.edit().remove(KEY_PROFILE).remove(KEY_CREATED).remove(KEY_TRIED).remove(KEY_CONNECT).apply();
-        go(PATH);
+        // Re-ranked after the refusal: the copy routes lead and start chosen, the new key under Other ways (review F06).
+        showWays();
+    }
+
+    /**
+     * "Set up another way" after a refused account number: back to the ways, the account number route still chosen, so
+     * Continue opens the number page again (review F07). Setup keeps pointing at the refused key, as Back does, so a
+     * corrected number replaces it (saveIdentity) instead of leaving it in My scooters.
+     */
+    private void accountAnotherWay() {
+        stopConnecting();
+        go(WAYS);
     }
 
     private void nearby() {
@@ -1642,8 +2244,13 @@ public final class OnboardingScreen implements AppScreen {
             connectNow();
         });
         TextView cancel = footerLink(T.commonCancel(), this::stopConnecting);
-        // Only after a scooter refused a key Volt made (it already has an owner).
-        TextView otherWay = NEW_KEY.equals(path()) ? footerLink(T.onboardingNewOtherWay(), this::setUpAnotherWay) : null;
+        // Only after a scooter refused a key Volt made (it already has an owner), or an attempt stopped while setup's
+        // typed key is tied to a scooter that may hold it (tiedTypedKey).
+        TextView otherWay = footerLink(T.onboardingNewOtherWay(), this::setUpAnotherWay);
+        // After a refused account number (not tied, so a corrected number replaces it): back to the ways with the account
+        // route chosen, where Continue opens the number page (review F07). Never beside the link above.
+        TextView numberWay = ACCOUNT_ROUTE.equals(path()) ? footerLink(T.onboardingNewOtherWay(), this::accountAnotherWay) : null;
+        if (numberWay != null) numberWay.setTag("setup_account_other_way");
         // The problem last brought into view: a new one scrolls the page to it once (a short window or large text
         // would otherwise leave it under the footer), without pinning the page there on every refresh.
         String[] problemShown = new String[1];
@@ -1682,6 +2289,10 @@ public final class OnboardingScreen implements AppScreen {
                 boolean nothingFound = problem != null && problem.startsWith(BleController.NOTHING_FOUND);
                 message = refusedNewKey(service) ? T.onboardingNewRefused()
                         : nothingFound ? T.onboardingConnectIsItOn() : problem == null ? null : String.valueOf(service.ble.displayMessage());
+                // A key made from an account number that the scooter refused: a wrong number, and nothing changed on it.
+                if (refusedSetupKey(service, ACCOUNT_ROUTE)) message = T.onboardingAccountRefused();
+                // The connection report says which refusal line the rider saw (never the key).
+                refusalShown(service, problem);
                 if (message != null && !message.isEmpty() && !message.equals(problemShown[0])) {
                     problemShown[0] = message;
                     // To where the line will be once it is in (read from the coming layout), gliding with its arrival.
@@ -1699,7 +2310,9 @@ public final class OnboardingScreen implements AppScreen {
             connect.setEnabled(needsNearby || (service != null && configured && !pendingOwnerFile().isFile()));
             Motion.reveal(page, connect, !(busy || waitingToStart));
             Motion.reveal(page, cancel, busy || waitingToStart);
-            if (otherWay != null) Motion.reveal(page, otherWay, !busy && !waitingToStart && refusedNewKey(service));
+            Motion.reveal(page, otherWay, !busy && !waitingToStart && (refusedNewKey(service) || tiedTypedKey(service)));
+            if (numberWay != null) Motion.reveal(page, numberWay, !busy && !waitingToStart
+                    && refusedSetupKey(service, ACCOUNT_ROUTE) && !tiedTypedKey(service));
         });
     }
 
@@ -2676,6 +3289,22 @@ public final class OnboardingScreen implements AppScreen {
     }
 
     /** Document glyph for the owner file card. */
+    /** The ways page's warning: a rounded triangle with an exclamation mark, in the note's ink. */
+    private final class WarnIcon extends View {
+        private final int color; private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        WarnIcon(int color) { super(host.activity()); this.color = color; setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO); }
+        @Override protected void onDraw(Canvas canvas) {
+            float s = Math.min(getWidth(), getHeight()) / 24f;
+            paint.setColor(color); paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(2 * s);
+            paint.setStrokeCap(Paint.Cap.ROUND); paint.setStrokeJoin(Paint.Join.ROUND);
+            Path p = new Path();
+            p.moveTo(12 * s, 4 * s); p.lineTo(2.8f * s, 19.5f * s); p.lineTo(21.2f * s, 19.5f * s); p.close();
+            p.moveTo(12 * s, 10 * s); p.lineTo(12 * s, 14.5f * s);
+            canvas.drawPath(p, paint);
+            paint.setStyle(Paint.Style.FILL); canvas.drawCircle(12 * s, 17.3f * s, 1.1f * s, paint);
+        }
+    }
+
     private final class DocIcon extends View {
         private final int color; private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         DocIcon(int color) { super(host.activity()); this.color = color; setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO); }

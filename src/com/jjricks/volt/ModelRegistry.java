@@ -50,10 +50,13 @@ import java.util.Set;
  * default where OEM 2.1.9 doesn't list its ID, and only owner-checked controls are verified.
  * Version 21 stops offering four Experimental tries on the XT5 Max's prefix (2529) that its firmware acknowledged and then
  * read back unchanged (TRIED_IGNORED, a tester's diagnostics, December 2026), and names the XT5 Max's (25292) drive modes.
+ * Version 22 tries energy recovery Off (owner decision, December 4 2026): where the official app offers Low, Medium and High
+ * only (OEM_ENERGY_NO_OFF), Experimental controls tries Off, Low, Medium or High (the official app's OEM_ENERGY, as a Lab
+ * copy) beside the ordinary row, and that row shows an Off read back without offering it. It only changes motor braking.
  */
 public final class ModelRegistry {
     /** Bump on ANY rule or table change; recorded in reports and test journals. */
-    public static final int VERSION=21;
+    public static final int VERSION=22;
     public enum Layer { UT5_MAX, OEM_GROUP, SHARED, UNSUPPORTED_PRODUCT, UNSUPPORTED_TRANSPORT }
     public enum Tri { YES, NO, UNKNOWN }
 
@@ -273,7 +276,9 @@ public final class ModelRegistry {
     static final FeatureVariant OEM_TURN=oem("turn_sound.oem","turn_sound",0x60,new int[]{0,1},OFF_ON,12,false);
     static final FeatureVariant OEM_CRUISE=oem("cruise_control.oem","cruise_control",0x52,new int[]{0,1},OFF_ON,3,true);
     static final FeatureVariant OEM_ENERGY=oem("energy_recovery.levels","energy_recovery",0x53,new int[]{0,30,60,90},new String[]{"Off","Low","Medium","High"},5,true);
-    static final FeatureVariant OEM_ENERGY_NO_OFF=OEM_ENERGY.narrowed("energy_recovery.levels_no_off",new int[]{30,60,90},new String[]{"Low","Medium","High"});
+    /** Shows Off (0) without offering it (version 22): an Experimental try may leave it there, and the row still reads it and offers Low–High. */
+    static final FeatureVariant OEM_ENERGY_NO_OFF=OEM_ENERGY.narrowed("energy_recovery.levels_no_off",new int[]{30,60,90},new String[]{"Low","Medium","High"})
+        .withShown(new int[]{0},new String[]{OFF_ON[0]});
     /** OEM 2.1.9 offers Off only for these prefixes (plus groups G, H, C, B, O, K and L). */
     static final String[] ENERGY_OFF={"2538","2585","2611","2753","2417","2634","2573","2612","2643","2754","2509","2545","2623","2782","2438"};
     /** OEM 2.1.9 hides High for these prefixes when the serial region is NL or unknown. */
@@ -300,9 +305,12 @@ public final class ModelRegistry {
     static final FeatureVariant OEM_TCS=oem("traction_control.oem","traction_control",0x5f,new int[]{0,1},OFF_ON,11,true);
     static final FeatureVariant OEM_LOW_POWER=oemAt("low_power.oem","low_power",0x6f,new int[]{5},new int[]{0,1},OFF_ON,32,255,0,true);
     static final FeatureVariant OEM_LONG_RANGE=oemAt("long_range_mode.oem","long_range_mode",0x6f,new int[]{7},new int[]{0,1},OFF_ON,38,255,0,true);
-    /** Raw 0 is the OEM's "not set" value (it shows 80%): Volt shows it but treats it as unknown. */
+    /**
+     * Raw 0 is the OEM's "not set" value (it shows 80%): Volt shows it but treats it as unknown. A narrow tile shortens it to
+     * "80%" (the 80 choice's own label, so it reads in every language as that choice does).
+     */
     static final FeatureVariant OEM_CHARGE_LIMIT=oemAt("charge_limit.oem","charge_limit",0x6f,new int[]{4},new int[]{80,85,90,95,100},
-        new String[]{"80%","85%","90%","95%","100%"},31,255,0,true).withSentinel(0,"Default (80%)");
+        new String[]{"80%","85%","90%","95%","100%"},31,255,0,true).withSentinel(0,"Default (80%)","80%");
     static final FeatureVariant OEM_TIMED_CHARGING=oemAt("timed_charging.oem","timed_charging",0x6f,new int[]{1},new int[]{0,1},OFF_ON,33,255,0,true);
     /** 0x6f sel 3, BE32 local seconds at offsets 27-30; whole hours within 48 h (chargeStartAllowed). */
     static final FeatureVariant OEM_CHARGE_START=new FeatureVariant("charge_start.oem_hours","charge_start",0x6f,new int[]{3},new int[0],new String[0],"",0,Integer.MAX_VALUE,1,
@@ -403,6 +411,24 @@ public final class ModelRegistry {
     static final String[] OVERSPEED={"2611","2753","2417","2634","2573","2612","2643","2754","2509","2545","2438"};
     static final String[] PROMPT_TONE={"2547","2585"};
     static final String[] DUAL_DRIVE={"2443","2585"};
+    /**
+     * Faster live readings (FastSpeedReads; Lab, off by default): where the ride read's (0x71) answer carries the live speed,
+     * per family, as {payload length after the status byte, speed byte offset}; the byte is (speed x10 km/h) mod 256, one
+     * unsigned byte that wraps every 25.6 km/h (FastSpeedReads unwraps it). 2585 (UT5 Ultra X 25852): measured Dec 8 2026,
+     * 14 bytes, byte 0 the speed and byte 1 something else (not a high byte); verified to 59.6 km/h on a 10-minute ride. A
+     * family not listed here has no known layout: Volt never asks it for faster readings and the Lab hides the switch.
+     */
+    static final String[] RIDE_READ_SPEED={"2585"};
+    static final int[] RIDE_READ_SPEED_2585={14,0};
+    /** The 0x71 speed layout for this scooter ({length, offset}), or null: the simulator, unidentified, an identity conflict, or not known. */
+    static int[] rideReadSpeed(DeviceDescriptor d){
+        return d==null||d.simulated?null:rideReadSpeedKnown(d);
+    }
+    /** As rideReadSpeed, the simulator included: the Lab shows the switch for a simulated model too (it never reads there). */
+    static int[] rideReadSpeedKnown(DeviceDescriptor d){
+        if(d==null||d.pidSource()==DeviceDescriptor.PidSource.NONE||resolve(d).conflict||!any(d,RIDE_READ_SPEED))return null;
+        return RIDE_READ_SPEED_2585.clone();
+    }
     /** Eco/Turbo: OEM 2.1.9 offers it for these prefixes plus groups D and O (not group Q). */
     static final String[] ACCELERATION={"2345","2714","2509"};
 
@@ -708,9 +734,11 @@ public final class ModelRegistry {
      * whether the official app offers them); unidentified, conflicting, unmapped and incompatible models get nothing.
      * The custom speed cap joined in October 2026 (owner decision): it only lowers speed below the owner's Top speed,
      * reads back from its own byte, and Set back restores the previous setting (a cap or Off).
+     * Energy recovery joined in version 22 (owner decision, December 4 2026): beside an ordinary row without Off
+     * (OEM_ENERGY_NO_OFF), a try offers the official app's Off, Low, Medium and High; it changes motor braking only.
      */
     static final String[] EXPERIMENTAL={"cruise_control","traction_control","start_speed","hill_start_assist","parking_assist",
-        "hill_descent_control","headlight","auto_sensor","turn_sound","prompt_tone","speed_limit"};
+        "hill_descent_control","headlight","auto_sensor","turn_sound","prompt_tone","speed_limit","energy_recovery"};
     /**
      * Never tried this way on any OEM-group model, as the guided tests: the lock, lock time, PIN and proximity
      * unlock; maximum speed, which can raise speed, the drive-mode cap, which shares the 0x6e speed and mode command,
@@ -720,7 +748,7 @@ public final class ModelRegistry {
      */
     static final String[] NEVER_EXPERIMENTAL={"lock","lock_expiry","pin","proximity_key","maximum_speed","drive_speed_limit",
         "overspeed_control","acceleration","dual_drive","charge_limit","timed_charging","charge_start","low_power","long_range_mode","clock_sync",
-        "energy_recovery","display_units","range_algorithm","ambient_light_mode","logo_light","daytime_light"};
+        "display_units","range_algorithm","ambient_light_mode","logo_light","daytime_light"};
     /**
      * Lab copies of the variants the official app uses where it offers each EXPERIMENTAL control (its widest speed cap,
      * 8–32 km/h; kick-start 0–5 km/h, or KickStartTry.OEM where it wouldn't show 0–2, version 19).
@@ -733,7 +761,7 @@ public final class ModelRegistry {
      */
     private static final FeatureVariant START_3_5_TRY=START_3_5.lab();
     static{
-        for(FeatureVariant v:new FeatureVariant[]{OEM_CRUISE,OEM_TCS,START_0_5,OEM_WALK_ASSIST,OEM_POWER_ASSIST,OEM_DESCENT,OEM_TAIL,OEM_AUTO,OEM_TURN,OEM_PROMPT_TONE,LIMIT_8_32})
+        for(FeatureVariant v:new FeatureVariant[]{OEM_CRUISE,OEM_TCS,START_0_5,OEM_WALK_ASSIST,OEM_POWER_ASSIST,OEM_DESCENT,OEM_TAIL,OEM_AUTO,OEM_TURN,OEM_PROMPT_TONE,LIMIT_8_32,OEM_ENERGY})
             TRY.put(v.feature,v.lab());
         if(!TRY.keySet().equals(new HashSet<>(java.util.Arrays.asList(EXPERIMENTAL))))throw new IllegalStateException("Experimental table mismatch");
         for(String f:NEVER_EXPERIMENTAL)if(TRY.containsKey(f))throw new IllegalStateException("Never experimental: "+f);
@@ -763,9 +791,23 @@ public final class ModelRegistry {
             if(v!=null)v=KickStartTry.OEM;
             else if(rule.variant==START_3_5&&offered(rule))return tryable(KickStartTry.OEM,CapabilityResolver.Evidence.VOLT_LAB,rule.oemNote);
         }
+        // Version 22: where the official app offers energy recovery without Off, Off is tried beside the ordinary row.
+        if(v==null&&energyOffBeside(feature,r,rule))v=TRY.get(feature);
         // Tried on this model and ignored by its firmware (TRIED_IGNORED): not offered again; the ordinary rule stays.
         if(v!=null&&triedIgnored(feature,d))return new Rule(rule.support,rule.reason,rule.evidence,IGNORED_NOTE,rule.preconditions,rule.variant);
+        if(v!=null&&!hidden&&!unmapped)return tryable(v,CapabilityResolver.Evidence.VOLT_LAB,rule.oemNote);
         return v==null?rule:tryable(v,CapabilityResolver.Evidence.VOLT_LAB,hidden?"OEM 2.1.9 hides this for this model":"Volt hasn't mapped whether the official app offers this here");
+    }
+    /** An identified OEM-group model whose offered energy recovery has no Off (OEM_ENERGY_NO_OFF): Off is tried beside it (version 22). */
+    private static boolean energyOffBeside(String feature,Resolution r,Rule rule){
+        return feature.equals("energy_recovery")&&r.layer==Layer.OEM_GROUP&&!r.conflict&&offered(rule)
+            &&rule.variant!=null&&rule.variant.id.equals(OEM_ENERGY_NO_OFF.id);
+    }
+    /** Whether this model's energy recovery try sits beside an offered Scooter settings row without Off (version 22). */
+    public static boolean energyOffBesideOrdinary(DeviceDescriptor d){
+        Resolution r=resolve(d);Rule rule=rule("energy_recovery",d,r,StatusFields.NONE);
+        if(!energyOffBeside("energy_recovery",r,rule))return false;
+        FeatureVariant v=experimentalRule("energy_recovery",d,r,StatusFields.NONE).variant;return v!=null&&v.lab;
     }
     /**
      * Experimental tries a model's firmware ignores, by Model ID prefix: each was acknowledged and then read back unchanged,
@@ -781,13 +823,53 @@ public final class ModelRegistry {
         TRIED_IGNORED=Collections.unmodifiableMap(ignored);
         for(Set<String> keys:TRIED_IGNORED.values())for(String key:keys)if(!contains(EXPERIMENTAL,key))throw new IllegalStateException(key);
     }
-    /** The note an ignored try's rule carries (reports and test journals): why Experimental controls doesn't offer it here. */
+    /**
+     * The note an ignored try's rule carries: why Experimental controls doesn't offer it here. Internal, like every oemNote
+     * (l10n/baseline/ModelRegistry.txt): only tests and the iPhone parity fingerprint read it; no screen, report or test
+     * journal shows it, so it has no string key.
+     */
     static final String IGNORED_NOTE="Tried on this model: the scooter acknowledged it and kept its setting";
     /** Whether this model's firmware is known to ignore an Experimental try of this control (TRIED_IGNORED). */
     static boolean triedIgnored(String feature,DeviceDescriptor d){
         if(d==null)return false;
         String prefix=longestPrefix(d.rulePid(),TRIED_IGNORED.keySet().toArray(new String[0]));
         return !prefix.isEmpty()&&TRIED_IGNORED.get(prefix).contains(feature);
+    }
+    /**
+     * The Lab variant a try of this control ran with on this model before TRIED_IGNORED retired it there, or null when
+     * it isn't retired here. GuidedTest.review reads an interrupted try's field by it (experimentalRule no longer offers
+     * it), so a try 2.0.7 left unfinished is resolved by a fresh reading instead of reading as "rules changed".
+     */
+    static FeatureVariant retiredTry(String feature,DeviceDescriptor d){
+        if(!triedIgnored(feature,d))return null;
+        Resolution r=resolve(d);
+        return r.layer==Layer.OEM_GROUP&&!r.conflict?TRY.get(feature):null;
+    }
+    /**
+     * The scooter pages' "Limited controls on this model" banner and its Identify pill (BleController.limitedBanner): a
+     * model Volt can't tell yet (the shared layer, no advertised Model ID) or one whose advertised Model ID conflicts with
+     * its serial's family (the shared layer, its model controls hidden). Identify reads the advertisement again. An
+     * identified model never shows it (owner, Dec 7 2026), nor does a UT5 MAX an advertisement disagrees with, whose
+     * controls stay. No descriptor: no banner.
+     */
+    static boolean limitedBanner(DeviceDescriptor d){
+        if(d==null)return false;
+        Resolution r=resolve(d);
+        return r.layer==Layer.SHARED&&(r.conflict||d.pidSource()!=DeviceDescriptor.PidSource.ADVERTISED);
+    }
+    /**
+     * The scooter pages' "Limited features on EU models" note (owner, Dec 8 2026: riders of EU models kept asking why a
+     * control was missing; EuModelsNote adds its per-scooter dismissal): an identified model (limitedBanner, which keeps
+     * its own banner, wins) whose serial names a region, and for which at least one control follows the official app's
+     * region rules (Reason.REGION_RULE; today Top speed outside its USA bucket). A serial without a region never shows
+     * it, though sku() counts it as EUR. No descriptor: no note.
+     */
+    static boolean regionLimitedBanner(DeviceDescriptor d){
+        if(d==null||d.region==null||limitedBanner(d))return false;
+        Resolution r=resolve(d);
+        for(ScooterCommands.Feature f:ScooterCommands.catalog())
+            if(rule(f.key,d,r,StatusFields.NONE).reason==CapabilityResolver.Reason.REGION_RULE)return true;
+        return false;
     }
     private static boolean offered(Rule rule){return rule.support==CapabilityResolver.Support.KNOWN_ENCODING&&rule.reason==CapabilityResolver.Reason.NONE;}
     /**
@@ -846,7 +928,8 @@ public final class ModelRegistry {
      * Where the official app offers this control instead, from the OEM tables: {related models offering it, related
      * models, other models offering it, other models}. Related models share this model's OEM prefix family; the
      * others are every other standard-scooter model ID the official app lists. A model counts as offering a control
-     * when its ordinary rule is a known, non-Lab encoding (firmware and full-ID conditions aside).
+     * when its ordinary rule is a known, non-Lab encoding (firmware and full-ID conditions aside); energy recovery counts
+     * only where that includes Off, the value its try adds (version 22).
      */
     public static int[] offeredElsewhere(String feature,DeviceDescriptor d){
         String own=resolve(d).matchedPrefix;
@@ -858,7 +941,8 @@ public final class ModelRegistry {
                 DeviceDescriptor other=DeviceDescriptor.of("",pid,1,null,false,DeviceDescriptor.Transport.STANDARD,0);
                 Resolution r=resolve(other);if(r.layer!=Layer.OEM_GROUP&&r.layer!=Layer.UT5_MAX)continue;
                 Rule rule=rule(feature,other,r,StatusFields.NONE);
-                boolean offered=rule.support==CapabilityResolver.Support.KNOWN_ENCODING&&rule.variant!=null&&!rule.variant.lab;
+                boolean offered=rule.support==CapabilityResolver.Support.KNOWN_ENCODING&&rule.variant!=null&&!rule.variant.lab
+                    &&(!feature.equals("energy_recovery")||rule.variant.allows(0)); // version 22: what's tried is Off
                 boolean related=family!=null&&contains(family,pid);
                 if(related){out[1]++;if(offered)out[0]++;}
                 out[3]++;if(offered)out[2]++;

@@ -93,7 +93,9 @@ enum RideFormat {
     }
 }
 
-/// The Ride page's loading line (iPhone-only for now): shown under the placeholder rows once the load has run 1.5 s.
+/// The Ride page's loading line, Android's RideListProgress (#969): shown under the placeholder rows once the load has
+/// run 1.5 s (DELAY_MS), never going backwards (RideController's count only rises) and changing at most four times a
+/// second (RideSkeleton's 0.25 s TimelineView, TICK_MS).
 enum RideLoadingLine {
     static let delayMs: Int64 = 1500
     /// The words, or nil while the load is younger than 1.5 s, not running, or has nothing counted yet.

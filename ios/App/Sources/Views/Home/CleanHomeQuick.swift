@@ -101,13 +101,14 @@ enum CleanHomeQuickLogic {
     /// QuickAccessGrid's unreadable: a choice's readback outside the offered choices with no label of its own, neither
     /// the variant's sentinel ("Default (80%)") nor a value it shows but never offers (a charge limit of 87 on 24431,
     /// which Controls marks value unknown). Shown as no value and said ", unreadable value", never as a bare number
-    /// (#941 F02). Labelled sentinels stay said (the iPhone's reading of #933 F02; Android converges in 2.0.8).
+    /// (#941 F02). Labelled sentinels stay said (the iPhone's reading of #933 F02), as Android's QuickAccessActions.labelled
+    /// does since 2.0.8 (#965): a sentinel only with a label of its own.
     static func unreadable(_ row: ControlPanel.Row?, _ variant: FeatureVariant?) -> Bool {
         // QuickAccessGrid.offers: a choice control (by its command's type, as Android judges it) whose offered values don't
         // include the reading; with no values offered there is nothing to judge it by.
         guard let row, ScooterCommands.feature(row.key)?.type == .choice, let current = row.current, !row.options.isEmpty,
               !row.options.contains(where: { $0.value == current }) else { return false }
-        if let variant, variant.shows(current) || (variant.sentinel >= 0 && current == variant.sentinel) { return false }
+        if let variant, variant.shows(current) || (variant.sentinel >= 0 && current == variant.sentinel && !variant.sentinelLabel.isEmpty) { return false }
         return true
     }
 
@@ -238,8 +239,8 @@ enum CleanHomeQuickLogic {
         return clockText(DisplayTime.wallMs(at) ?? 0)
     }
 
-    /// QuickAccessGrid.offValue: the mapped variant's Off where there's a live decision with choices (none where the model
-    /// has no Off, as energy recovery's Low, Medium and High), else the catalog feature's own.
+    /// QuickAccessGrid.offValue: the mapped variant's Off, offered or only shown (group S's energy recovery Off after a kept
+    /// Experimental try), where there's a live decision with choices, else the catalog feature's own.
     static func offValue(_ key: String, decision: CapabilityResolver.Decision?) -> Int? {
         if let decision, decision.variant != nil, !decision.values.isEmpty { return decision.offValue }
         return ScooterCommands.feature(key)?.offValue

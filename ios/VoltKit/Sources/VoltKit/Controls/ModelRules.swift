@@ -9,7 +9,7 @@
 
 extension ModelRegistry {
     /// Bump on ANY rule or table change (Java's ModelRegistry.VERSION).
-    public static let version = 21
+    public static let version = 22
 
     public enum Tri: String, Sendable { case yes = "YES", no = "NO", unknown = "UNKNOWN" }
 
@@ -149,7 +149,9 @@ extension ModelRegistry {
     static let oemTurn = oem("turn_sound.oem", "turn_sound", 0x60, [0, 1], offOn, 12, false)
     static let oemCruise = oem("cruise_control.oem", "cruise_control", 0x52, [0, 1], offOn, 3, true)
     static let oemEnergy = oem("energy_recovery.levels", "energy_recovery", 0x53, [0, 30, 60, 90], ["Off", "Low", "Medium", "High"], 5, true)
+    /// Shows Off (0) without offering it (version 22): an Experimental try may leave it there, and the row still reads it.
     static let oemEnergyNoOff = oemEnergy.narrowed("energy_recovery.levels_no_off", [30, 60, 90], ["Low", "Medium", "High"])
+        .withShown([0], [offOn[0]])
     static let energyOff = ["2538", "2585", "2611", "2753", "2417", "2634", "2573", "2612", "2643", "2754", "2509", "2545", "2623", "2782",
                             "2438"]
     static let energyNoHighNL = ["2714", "2704", "2345", "2403"]
@@ -165,8 +167,9 @@ extension ModelRegistry {
     static let oemTcs = oem("traction_control.oem", "traction_control", 0x5f, [0, 1], offOn, 11, true)
     static let oemLowPower = oemAt("low_power.oem", "low_power", 0x6f, [5], [0, 1], offOn, 32, 255, 0, true)
     static let oemLongRange = oemAt("long_range_mode.oem", "long_range_mode", 0x6f, [7], [0, 1], offOn, 38, 255, 0, true)
+    /// Raw 0 is the OEM's "not set" value (it shows 80%): shown but treated as unknown. A narrow tile shortens it to "80%".
     static let oemChargeLimit = oemAt("charge_limit.oem", "charge_limit", 0x6f, [4], [80, 85, 90, 95, 100],
-                                      ["80%", "85%", "90%", "95%", "100%"], 31, 255, 0, true).withSentinel(0, "Default (80%)")
+                                      ["80%", "85%", "90%", "95%", "100%"], 31, 255, 0, true).withSentinel(0, "Default (80%)", "80%")
     static let oemTimedCharging = oemAt("timed_charging.oem", "timed_charging", 0x6f, [1], [0, 1], offOn, 33, 255, 0, true)
     static let oemChargeStart = FeatureVariant("charge_start.oem_hours", "charge_start", 0x6f, [3], [], [], "", 0, Int(Int32.max), 1, 27, 255,
                                                0, .be32, true, false, false, false, false)
@@ -483,15 +486,16 @@ extension ModelRegistry {
 
     /// Controls the official app hides for an identified group model that Experimental controls may try.
     static let experimentalKeys = ["cruise_control", "traction_control", "start_speed", "hill_start_assist", "parking_assist",
-                                   "hill_descent_control", "headlight", "auto_sensor", "turn_sound", "prompt_tone", "speed_limit"]
+                                   "hill_descent_control", "headlight", "auto_sensor", "turn_sound", "prompt_tone", "speed_limit",
+                                   "energy_recovery"]
     /// Never tried this way on any group model.
     static let neverExperimental = ["lock", "lock_expiry", "pin", "proximity_key", "maximum_speed", "drive_speed_limit", "overspeed_control",
         "acceleration", "dual_drive", "charge_limit", "timed_charging", "charge_start", "low_power", "long_range_mode", "clock_sync",
-        "energy_recovery", "display_units", "range_algorithm", "ambient_light_mode", "logo_light", "daytime_light"]
+        "display_units", "range_algorithm", "ambient_light_mode", "logo_light", "daytime_light"]
     /// Lab copies of the variants the official app uses where it offers each experimental control.
     static let tryVariants: [String: FeatureVariant] = {
         var map: [String: FeatureVariant] = [:]
-        for v in [oemCruise, oemTcs, start0_5, oemWalkAssist, oemPowerAssist, oemDescent, oemTail, oemAuto, oemTurn, oemPromptTone, limit8_32] {
+        for v in [oemCruise, oemTcs, start0_5, oemWalkAssist, oemPowerAssist, oemDescent, oemTail, oemAuto, oemTurn, oemPromptTone, limit8_32, oemEnergy] {
             map[v.feature] = v.labVariant()
         }
         precondition(Set(map.keys) == Set(experimentalKeys), "Experimental table mismatch")
@@ -519,22 +523,51 @@ extension ModelRegistry {
                 return tryable(KickStartTry.oem, .voltLab, rule.oemNote)
             }
         }
+        // Version 22: where the official app offers energy recovery without Off, Off is tried beside the ordinary row.
+        if v == nil && energyOffBeside(feature, r, rule) { v = tryVariants[feature] }
         guard let v else { return rule }
         // Tried on this model and ignored by its firmware (triedIgnored): not offered again; the ordinary rule stays.
         if triedIgnored(feature, d) { return Rule(rule.support, rule.reason, rule.evidence, ignoredNote, rule.preconditions, rule.variant) }
+        if !hidden && !unmapped { return tryable(v, .voltLab, rule.oemNote) }
         return tryable(v, .voltLab, hidden ? "OEM 2.1.9 hides this for this model" : "Volt hasn't mapped whether the official app offers this here")
+    }
+    /// Java's energyOffBeside (version 22): an identified group model whose offered energy recovery has no Off.
+    private static func energyOffBeside(_ feature: String, _ r: Resolution, _ rule: Rule) -> Bool {
+        feature == "energy_recovery" && r.layer == .oemGroup && !r.conflict && offered(rule) && rule.variant?.id == oemEnergyNoOff.id
+    }
+    /// Whether this model's energy recovery try sits beside an offered settings row without Off (version 22).
+    public static func energyOffBesideOrdinary(_ d: DeviceDescriptor?) -> Bool {
+        let r = resolve(d), rule = rule("energy_recovery", d, r, StatusFields.empty)
+        guard energyOffBeside("energy_recovery", r, rule) else { return false }
+        return experimentalRule("energy_recovery", d, r, StatusFields.empty).variant?.lab ?? false
     }
     /// Java's TRIED_IGNORED (version 21): Experimental tries a model's firmware acknowledged and then read back unchanged, by
     /// Model ID prefix. The XT5 Max (2529, a tester's diagnostics, December 4 2026): the speed cap, hill descent control,
     /// hill start assist and parking assist. Group S's other prefixes (2416, 2443) haven't been tried, so they keep the tries.
     static let triedIgnoredTries: [String: Set<String>] = ["2529": ["speed_limit", "hill_descent_control", "hill_start_assist", "parking_assist"]]
-    /// Java's IGNORED_NOTE: why Experimental controls doesn't offer an ignored try here.
+    /// Java's IGNORED_NOTE: why Experimental controls doesn't offer an ignored try here. Internal, like every oemNote: only
+    /// tests and the parity fingerprint read it, and no screen shows it, so it has no string key.
     static let ignoredNote = "Tried on this model: the scooter acknowledged it and kept its setting"
     /// Java's triedIgnored: whether this model's firmware is known to ignore an Experimental try of this control.
     static func triedIgnored(_ feature: String, _ d: DeviceDescriptor?) -> Bool {
         guard let d else { return false }
         let prefix = longestPrefix(d.rulePid, Array(triedIgnoredTries.keys))
         return !prefix.isEmpty && triedIgnoredTries[prefix]?.contains(feature) == true
+    }
+    /// Java's retiredTry: the Lab variant a try of this control ran with on this model before triedIgnoredTries retired it
+    /// there, or nil. GuidedTest.review reads an interrupted try's field by it, so it resolves instead of "rules changed".
+    static func retiredTry(_ feature: String, _ d: DeviceDescriptor?) -> FeatureVariant? {
+        guard triedIgnored(feature, d) else { return nil }
+        let r = resolve(d)
+        return r.layer == .oemGroup && !r.conflict ? tryVariants[feature] : nil
+    }
+    /// Java's limitedBanner: the scooter pages' "Limited controls on this model" banner and its Identify pill. A model Volt
+    /// can't tell yet (the shared layer, no advertised Model ID) or one whose advertised Model ID conflicts with its serial
+    /// (the shared layer, its controls hidden); never an identified model, nor a UT5 MAX an advertisement disagrees with.
+    public static func limitedBanner(_ d: DeviceDescriptor?) -> Bool {
+        guard let d else { return false }
+        let r = resolve(d)
+        return r.layer == .shared && (r.conflict || d.pidSource != .advertised)
     }
     private static func offered(_ rule: Rule) -> Bool { rule.support == .knownEncoding && rule.reason == .none }
 
@@ -588,7 +621,9 @@ extension ModelRegistry {
             let r = resolve(other)
             if r.layer != .oemGroup && r.layer != .ut5Max { continue }
             let rule = rule(feature, other, r, StatusFields.empty)
+            // Version 22: energy recovery counts only where the official app offers Off, the value its try adds.
             let offered = rule.support == .knownEncoding && rule.variant != nil && !rule.variant!.lab
+                && (feature != "energy_recovery" || rule.variant!.allows(0))
             if let family, family.contains(pid) { out[1] += 1; if offered { out[0] += 1 } }
             out[3] += 1; if offered { out[2] += 1 }
         }

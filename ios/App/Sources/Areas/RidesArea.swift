@@ -30,7 +30,8 @@ final class RidesArea: VoltArea {
         r.scene(where: { $0 == "rides-all" || $0.hasPrefix("ride-") }, savedScooters: true, options: { s in
             try? FileManager.default.removeItem(at: ridesRoot)
             return AreaRegistry.ModelOptions(ridesRoot: ridesRoot) { _ in
-                RenderRides.seedHistory(ridesRoot)
+                // …-temperature: the rides record battery temperatures (the Battery temperature line, #969).
+                RenderRides.seedHistory(ridesRoot, temperatures: s.hasSuffix("-temperature"))
                 // …-phone: the ride has a synthetic phone recording (open ocean), drawn in the full chart.
                 if s.hasSuffix("-phone") { RenderPhoneHardware.seedPhoneRide(ridesRoot) }
                 // ride-list-routes: All rides with three rides' synthetic routes (open ocean) and two without GPS.
@@ -40,10 +41,11 @@ final class RidesArea: VoltArea {
             // All rides & compare's scenes (RenderRides.seedHistory): the list, a ride's details and chart, a comparison.
             model.rides.open()
             let chosen: [String] = s == "ride-graph" || s.hasSuffix("-several") ? ["power_w", "speed_kmh", "voltage_v"]
-                : s.hasSuffix("-one") ? ["power_w"] : s.hasSuffix("-phone") ? ["speed_kmh", "gps_speed", "elevation"] : ["power_w", "speed_kmh"]
+                : s.hasSuffix("-one") ? ["power_w"] : s.hasSuffix("-phone") ? ["speed_kmh", "gps_speed", "elevation"]
+                : s.hasSuffix("-temperature") ? ["power_w", "temperature_c"] : ["power_w", "speed_kmh"]
             model.rides.settings.set(chosen, forKey: "ride_chart_series")
             if s == "ride-compare" { model.rides.comparisonChoice = Array(RenderRides.historyIds.prefix(2)); RenderRides.openComparison = true }
-            let detail = s == "ride-detail" || s == "ride-graph" || s == "ride-delete" || s.hasPrefix("ride-export") || s.hasPrefix("ride-chart-full")
+            let detail = s == "ride-detail" || s.hasPrefix("ride-graph") || s == "ride-delete" || s.hasPrefix("ride-export") || s.hasPrefix("ride-chart-full")
             router.path = detail ? [.ride, .rides, .rideDetail(RenderRides.historyIds.first ?? "")] : [.ride, .rides]
         }
         // Ride › Recording settings' Phone sensors: the defaults with location allowed, both switches off, location refused,
@@ -236,7 +238,7 @@ extension RenderRides {
 
     /// Renders only: five synthetic rides for All rides & compare, with readings that move (so the chart has shape),
     /// a Bluetooth gap in the newest, a name on two, and one too short for an energy figure.
-    static func seedHistory(_ root: URL, newestAgoMs: Int64 = 2 * 3_600_000) {
+    static func seedHistory(_ root: URL, newestAgoMs: Int64 = 2 * 3_600_000, temperatures: Bool = false) {
         guard let library = try? RideLibrary(directory: root.appendingPathComponent("rides", isDirectory: true),
                                              heldDirectory: root.appendingPathComponent("rides-held", isDirectory: true)) else { return }
         let now = Int64(Date().timeIntervalSince1970 * 1000)
@@ -270,7 +272,11 @@ extension RenderRides {
                     ("battery_percent", RideJournal.Reading(number: battery.rounded(), sourceCmd: 0x72, updatedMonoMs: ms)),
                     ("voltage_v", RideJournal.Reading(number: (volts * 100).rounded() / 100, unit: "V", sourceCmd: 0x72, updatedMonoMs: ms)),
                     ("current_a", RideJournal.Reading(number: (current * 100).rounded() / 100, unit: "A", sourceCmd: 0x72, updatedMonoMs: ms))]
-                try? library.sample(wallMs: start + ms, monoMs: ms, readings: readings)
+                // The battery warming through the ride, read every 10 s.
+                let warm: [(key: String, reading: RideJournal.Reading?)] = temperatures && t % 10 == 0
+                    ? [("temperature_c", RideJournal.Reading(number: (18 + phase / Double(seconds) * 9 + sin(phase / 60)).rounded(),
+                                                             sourceCmd: 0x72, updatedMonoMs: ms))] : []
+                try? library.sample(wallMs: start + ms, monoMs: ms, readings: readings + warm)
                 t += 2
             }
             _ = try? library.stop(wallMs: start + Int64(seconds) * 1000, monoMs: Int64(seconds) * 1000)

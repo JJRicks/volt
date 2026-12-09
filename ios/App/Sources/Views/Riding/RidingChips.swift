@@ -23,9 +23,15 @@ enum RidingChipMeasure {
         RidingType.uiFont(weight, size, typeSize)
     }
 
+    /// The room the "?" takes after a chip's value: a gap and the circle, sized from the chip's name (Chip.cueRoom).
+    static func cueRoom(_ typeSize: DynamicTypeSize) -> CGFloat { RidingType.size(nameSize, typeSize) + iconGap }
+
     static func width(_ text: String, _ font: UIFont) -> CGFloat {
         ceil((text as NSString).size(withAttributes: [.font: font]).width)
     }
+
+    /// A chip carrying the "?" measures again when it shows or goes (Chip.learning resets its widths).
+    static func learningKey(_ chips: [RidingShown]) -> String { chips.contains { $0.learning != .NONE } ? "|learning" : "" }
 
     /// The widest a value can draw: every figure as 8.
     static func widest(_ text: String) -> String {
@@ -39,7 +45,10 @@ enum RidingChipMeasure {
         return (0..<RidingChipFit.RUNGS).map { rung in
             chips.enumerated().map { i, c in
                 let shown = [c.prefix + c.main + c.fraction + c.suffix] + (i < samples.count ? samples[i] : [])
-                let value = shown.map { width(widest($0), valueFont) }.max() ?? 0
+                var value = shown.map { width(widest($0), valueFont) }.max() ?? 0
+                // Still learning: the dash and its "?" must fit too (a chip sized from its widest values almost always
+                // has it; Chip.measureWidth, council 2.0.8 P3).
+                if c.learning != .NONE { value = max(value, width(RidingShownFormat.noValue, valueFont) + cueRoom(typeSize)) }
                 let step = RidingChipFit.nameStep(rung)
                 let names = c.rungs
                 var name: CGFloat = 0
@@ -67,7 +76,7 @@ struct RidingChipRow: View {
         let list = shownContents.compactMap { model.snapshot.readings[$0] }
         if list.isEmpty { EmptyView() } else {
             GeometryReader { g in
-                let fit = model.chipFit(key: "row|\(spots.joined(separator: ","))|\(Int(g.size.width))|\(typeSize)") {
+                let fit = model.chipFit(key: "row|\(spots.joined(separator: ","))|\(Int(g.size.width))|\(typeSize)\(RidingChipMeasure.learningKey(list))") {
                     RidingChipFit.choose(RidingChipMeasure.widths(list, typeSize, samples: shownContents.map(model.chipSamples)),
                                          gap: RidingChipMeasure.gap, room: Int(g.size.width))
                 }
@@ -91,8 +100,11 @@ struct RidingChipColumn: View {
         let shownContents = spots.compactMap { model.snapshot.spots[$0] }.filter { RidingLayout.shows($0) }.filter { model.snapshot.readings[$0] != nil }
         let list = shownContents.compactMap { model.snapshot.readings[$0] }
         GeometryReader { g in
-            let fit = model.chipFit(key: "column|\(spots.joined(separator: ","))|\(Int(g.size.width))|\(typeSize)") {
-                RidingChipFit.stack(RidingChipMeasure.widths(list, typeSize, samples: shownContents.map(model.chipSamples)), room: Int(g.size.width))
+            let room = Int(g.size.width)
+            let samples = shownContents.map(model.chipSamples)
+            let follows = Self.follows(list, typeSize, samples: samples, room: room)
+            let fit = model.chipFit(key: "column|\(spots.joined(separator: ","))|\(room)|\(typeSize)\(RidingChipMeasure.learningKey(list))\(Self.followKey(list, follows))") {
+                Self.fit(list, typeSize, samples: samples, follows: follows, room: room)
             }
             VStack(alignment: .trailing, spacing: CGFloat(RidingChipMeasure.gap)) {
                 ForEach(Array(list.enumerated()), id: \.offset) { i, chip in
@@ -103,6 +115,26 @@ struct RidingChipColumn: View {
         }
         .frame(maxWidth: 220)
     }
+
+    /// The chips whose widest value can't fit the column even alone at the tightest rung (Range at this pace's "Almost
+    /// empty" beside the speed): each follows the value on show, as every chip once did, instead of never showing; the
+    /// others stay sized from their widest values (RidingScreen.fitColumn, Android a0acc718).
+    static func follows(_ list: [RidingShown], _ typeSize: DynamicTypeSize, samples: [[String]], room: Int) -> [Bool] {
+        let tight = RidingChipMeasure.widths(list, typeSize, samples: samples)[RidingChipFit.TIGHT]
+        return tight.map { $0 > room }
+    }
+
+    /// A following chip's value in the latch key: it's fitted again when its value changes (Android measures it each time).
+    static func followKey(_ list: [RidingShown], _ follows: [Bool]) -> String {
+        let values = list.indices.filter { follows[$0] }.map { "\($0)=" + list[$0].prefix + list[$0].main + list[$0].fraction + list[$0].suffix }
+        return values.isEmpty ? "" : "|follows:" + values.joined(separator: "\u{1}")
+    }
+
+    /// The column's fit: a following chip measured on the value it shows, the rest on their widest values.
+    static func fit(_ list: [RidingShown], _ typeSize: DynamicTypeSize, samples: [[String]], follows: [Bool], room: Int) -> RidingChipFit {
+        let steady = list.indices.map { i in i < follows.count && follows[i] ? [] : i < samples.count ? samples[i] : [] }
+        return RidingChipFit.stack(RidingChipMeasure.widths(list, typeSize, samples: steady), room: room)
+    }
 }
 
 struct RidingChip: View {
@@ -111,6 +143,7 @@ struct RidingChip: View {
     /// Drive mode's chip is the scooter's red badge (Chip: accent fill, on-accent text, no name or icon).
     var mode = false
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.ridingLearning) private var learningHook
     var body: some View {
         let step = RidingChipFit.nameStep(rung)
         HStack(spacing: RidingChipMeasure.iconGap) {
@@ -125,6 +158,12 @@ struct RidingChip: View {
             Text(shown.prefix + shown.main + shown.fraction + shown.suffix)
                 .font(RidingType.font(.bold, RidingChipMeasure.valueSize, typeSize))
                 .foregroundStyle(mode && shown.main != RidingShownFormat.noValue ? Color.white : RidingColors.tone(shown.tone)).lineLimit(1).fixedSize()
+            // Range at this pace still learning: the "?" just after the dash, as wide as the name's text (council 2.0.8 P3).
+            if shown.learning != .NONE, let hook = learningHook {
+                RidingLearningCue(size: RidingType.size(RidingChipMeasure.nameSize, typeSize),
+                                  ringing: RangeLearning.rings(shown.learning, seen: hook.seen, stopped: hook.stopped, motion: hook.motion,
+                                                               onScreen: hook.onScreen))
+            }
         }
         .padding(.leading, rung == RidingChipFit.TIGHT ? RidingChipMeasure.tightPadding : RidingChipMeasure.padding)
         .padding(.trailing, rung == RidingChipFit.TIGHT ? RidingChipMeasure.tightPadding : RidingChipMeasure.endPadding)
@@ -132,6 +171,7 @@ struct RidingChip: View {
         .background(Capsule().fill(mode && shown.main != RidingShownFormat.noValue ? VoltPalette.accent : VoltPalette.surface))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(shown.spokenReading)
+        .ridingLearningTap(shown, hook: learningHook)
     }
 }
 

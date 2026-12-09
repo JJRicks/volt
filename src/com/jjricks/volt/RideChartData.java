@@ -260,7 +260,8 @@ public final class RideChartData {
      * each point's reading at its wall time, numbered by run. A new run starts where the recording has a gap (a new
      * segment, as connects() breaks a saved ride's line) or the reading is missing, and nowhere else. The live preview
      * thins itself as the ride grows (RideStore's pointStride doubles past 600 points), so after about 20 minutes its
-     * points are 4 s or more apart: a rule on the time between points would break every one of them apart.
+     * points are 4 s or more apart: a rule on the time between points would break every one of them apart. A reading
+     * missing on a point the thinning dropped still breaks the line, at the kept point after it (Point.missedBefore).
      */
     public static List<Value> live(List<RideStore.Point> source, String key, boolean imperial) {
         List<Value> result = new ArrayList<>();
@@ -270,6 +271,7 @@ public final class RideChartData {
                     : "battery_percent".equals(key) ? p.batteryPercent : p.powerW;
             if (!result.isEmpty() && p.segment != segment) broken = true;
             segment = p.segment;
+            if (!result.isEmpty() && p.missedBefore(key)) broken = true;
             if (value == null || !Double.isFinite(value)) { broken |= !result.isEmpty(); continue; }
             if (broken) run++;
             broken = false;
@@ -313,6 +315,15 @@ public final class RideChartData {
      */
     static boolean replayTemperatures(boolean chosen, boolean expandedPanel, boolean onScreen, boolean previewHasTemperatures, Double recordedMaximumC) {
         return chosen && !expandedPanel && onScreen && !previewHasTemperatures && recordedMaximumC != null;
+    }
+    /**
+     * Whether a line's chip offers it with data (no "· no data"): its own values, or Battery temperature on a ride whose
+     * summary recorded temperatures (recordedMaximumC) that this panel hasn't read yet (temperaturesRead false): its
+     * preview from the saved index has none, and choosing the line reads them (replayTemperatures). Once read, the line's
+     * own values decide, so a read that finds none says no data.
+     */
+    static boolean offersData(Series series, Double recordedMaximumC, boolean temperaturesRead) {
+        return series.available() || TEMPERATURE_KEY.equals(series.key) && recordedMaximumC != null && !temperaturesRead;
     }
     /** True when any of points carries a battery temperature. */
     static boolean anyTemperature(List<RideStore.Point> points) {

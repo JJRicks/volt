@@ -623,7 +623,7 @@
         <item quantity="other">L’application officielle propose cette fonction sur %1$d autres modèles, mais pas sur le vôtre. Elle peut n’avoir aucun effet ici ou fonctionner différemment.</item>
     </plurals>
     <!-- src:028d3ac84d04ce1ececb5d17074dc18148fe0904 -->
-    <string name="more_lab_why_none">L’application officielle ne propose pas cette fonction sur votre modèle. Elle peut n’avoir aucun effet ici ou fonctionner différemment.</string>
+    <string name="more_lab_why_none">L’application officielle ne propose pas cela sur votre modèle. Cela peut n’avoir aucun effet ici ou fonctionner différemment.</string>
     <!-- src:27a5751edf081e457d330947d7cc554116e22499 -->
     <string name="more_lab_why_region_start">L’application officielle propose une vitesse de 3–5 km/h dans la région de votre trottinette. Des vitesses inférieures peuvent n’avoir aucun effet ici ou fonctionner différemment.</string>
     <!-- src:1a5674cdb893b30ce56b5fb9fe030d5e724bb22c -->
@@ -966,6 +966,14 @@
     <string name="more_scooters_action_named">%1$s %2$s</string>
     <!-- src:e0c555963cb7c36a33b69480be2226d587632a3f -->
     <string name="more_scooters_use_named">Utiliser %1$s. Consulter les données sauvegardées sans connecter la trottinette</string>
+    <!-- src:6e4c53758cb510c394fc5f676c0fc30948374f8e -->
+    <string name="more_scooters_account_number">Numéro de compte NAVEE</string>
+    <!-- src:155587b9630b340750348adf922b5518805e84b2 -->
+    <string name="more_scooters_account_show">Afficher</string>
+    <!-- src:403079455c996b2e03c488ed53b3897f5d941537 -->
+    <string name="more_scooters_account_hide">Masquer</string>
+    <!-- src:7423870506ce769d548f7e21ba98fefb12663e03 -->
+    <string name="more_scooters_account_copied">Numéro de compte copié.</string>
     <!-- src:ae8b411f528d25a893bf701e8797c5430da27a8e -->
     <string name="more_permission_allowed">Autorisation accordée</string>
     <!-- src:5d9e1e5a17373c3c4ab45e14a5c7f4585e022446 -->
@@ -1018,4 +1026,12 @@
     <string name="more_paired">Associé</string>
     <!-- src:3068c3e0ae9f2abb9ae3ed2527e82538eb6cc207 -->
     <string name="more_security_notice">Testez avec la trottinette immobile. Une fois le déverrouillage par proximité activé, la trottinette peut se déconnecter un instant ; Volt la reconnecte et confirme la modification.</string>
+    <!-- src:50084e06e435726f12bf0298d990f49e48ed1d63 -->
+    <string name="more_scooters_unreadable_notice">Certaines données de trottinettes enregistrées ne peuvent pas être lues. Volt les conserve sans les modifier, et les modifications de vos trottinettes ne sont pas enregistrées tant que vous n’avez pas mis ces données de côté.</string>
+    <!-- src:181a32c071eedbf0bf06d9d06ff8a927e74c8600 -->
+    <string name="more_scooters_unreadable_set_aside">Mettre de côté</string>
+    <!-- src:df6033571207ddf96ea9b2ab5cf0441acbf46fae -->
+    <string name="more_scooters_unreadable_confirm_body">Les trottinettes que Volt peut lire restent dans votre liste. Le reste demeure sur ce téléphone, sans modification, et sera inclus dans votre prochaine sauvegarde.</string>
+    <!-- src:e4a033a8c66af852e56ce85909d909c96cb122f9 -->
+    <string name="more_scooters_unreadable_first">Mettez d’abord de côté les données de trottinettes enregistrées que Volt ne peut pas lire, dans « Mes trottinettes ».</string>
 </resources>

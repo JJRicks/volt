@@ -189,7 +189,9 @@ final class RideListTests: XCTestCase {
         XCTAssertEqual(L.chartLabel(RideChartData.gpsDistanceLabel), TextCatalog.string("readings_chart_gps_distance"))
         XCTAssertEqual(L.chartLabel(RideChartData.distanceKey), TextCatalog.string("readings_chart_distance"))
         let offered = RideChartFullView.previewSeries([], phone: nil, miles: true, inferRegen: false)
-        XCTAssertEqual(offered.map(\.key).suffix(2), [GpsAccuracy.key, RideChartData.distanceKey])
+        // #969: Battery temperature sits between GPS accuracy and distance (distance stays last).
+        XCTAssertEqual(offered.map(\.key).suffix(3), [GpsAccuracy.key, RideChartData.temperatureKey, RideChartData.distanceKey])
+        XCTAssertEqual(L.chartLabel(RideChartData.temperatureKey), "Battery temperature")
         let accuracy = RideChartData.Series(key: GpsAccuracy.key, unit: "ft", color: GpsAccuracy.color, index: GpsAccuracy.chartIndex,
                                             values: [RideChartData.Value(time: 0, value: 12.4, segment: 0), RideChartData.Value(time: 1000, value: 95, segment: 0)],
                                             scale: ChartScale.Range(0, 40))

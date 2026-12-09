@@ -35,6 +35,7 @@ extension L {
     static var aboutNotificationsSubIos: String { TextCatalog.string("ios_about_notifications_sub") }
     static var aboutYourData: String { TextCatalog.string("more_about_your_data") }
     static var aboutDataNote: String { TextCatalog.string("more_about_data_note") }
+    static var aboutPrivacyPolicy: String { TextCatalog.string("ios_about_privacy_policy") }
     static var aboutConnect: String { TextCatalog.string("more_about_connect") }
     static var permissionAllowed: String { TextCatalog.string("more_permission_allowed") }
     static var permissionNotAllowed: String { TextCatalog.string("more_permission_not_allowed") }

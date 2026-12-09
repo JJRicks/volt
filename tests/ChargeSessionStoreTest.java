@@ -421,8 +421,76 @@ public final class ChargeSessionStoreTest {
         new ChargeSessionStore(dir);
         check(journal(dir).equals("charge-v2,one,STO\nend,INTERRUPTED\n"),"A journal with no whole line is only ended");
     }
+    // ---- A stop's end marker never joins a torn last line either (recordings follow-up, 2.0.8) ----
+    /** A running recording after two samples (and a schedule pause when paused), its journal then rewritten as `tail` makes it, as a failed write leaves it. */
+    static Object[] running(boolean paused,java.util.function.UnaryOperator<String> tail)throws Exception{
+        File dir=Files.createTempDirectory("charge-stop-torn-").toFile();ChargeSessionStore store=new ChargeSessionStore(dir);
+        store.start("one",ChargeSessionStore.Charger.STOCK,WALL,MONO);
+        check(store.sample(frame(MONO,50))&&store.sample(frame(MONO+10000,51)),"fixture: two samples");
+        if(paused){store.pause(WALL+20000,MONO+20000);check(store.paused(),"fixture: paused");}
+        File active=dir.listFiles()[0];
+        String text=new String(Files.readAllBytes(active.toPath()),StandardCharsets.UTF_8);
+        Files.write(active.toPath(),tail.apply(text).getBytes(StandardCharsets.UTF_8));
+        return new Object[]{dir,store};
+    }
+    static void stopEndsATornTailOnItsOwnLine()throws Exception{
+        // A sample cut short (the service stops with ERROR when a write fails): the half row goes, the end marker is its own line.
+        Object[] r=running(false,t->t.substring(0,t.length()-12));
+        check(((ChargeSessionStore)r[1]).stop(ChargeSessionStore.Stop.ERROR),"Torn sample at the stop: the recording is saved");
+        List<ChargeSessionStore.HistorySession> got=((ChargeSessionStore)r[1]).recordings("one");
+        check(got.size()==1&&got.get(0).stop==ChargeSessionStore.Stop.ERROR&&got.get(0).points.size()==1,"Torn sample at the stop: dropped, and the recording keeps its reason");
+        check(journal((File)r[0]).endsWith("\nend,ERROR\n")&&journal((File)r[0]).split("\n").length==3,"Torn sample at the stop: the end marker is a line of its own");
+        check(new ChargeSessionStore((File)r[0]).recordings("one").get(0).stop==ChargeSessionStore.Stop.ERROR,"Torn sample at the stop: the next start reads it as saved");
+        // A whole row that lost only its newline: kept, the marker on the next line.
+        r=running(false,t->t.substring(0,t.length()-1));
+        ((ChargeSessionStore)r[1]).stop(ChargeSessionStore.Stop.STOPPED);
+        got=((ChargeSessionStore)r[1]).recordings("one");
+        check(got.size()==1&&got.get(0).stop==ChargeSessionStore.Stop.STOPPED&&got.get(0).points.size()==2,"Whole last row without a newline at the stop: kept");
+        // A schedule pause line that lost its newline: kept, and the stop's closing pause line and end marker follow on their own lines.
+        r=running(true,t->t.substring(0,t.length()-1));
+        ((ChargeSessionStore)r[1]).stop(ChargeSessionStore.Stop.STOPPED);
+        got=((ChargeSessionStore)r[1]).recordings("one");
+        check(got.size()==1&&got.get(0).stop==ChargeSessionStore.Stop.STOPPED&&got.get(0).points.size()==2&&journal((File)r[0]).contains(",1\np,")
+                &&!((ChargeSessionStore)r[1]).paused(),"Paused, pause line without its newline: kept, the closing pause line and the marker on their own lines");
+        // A clean journal: only the marker is added.
+        String[] clean=new String[1];
+        r=running(false,t->clean[0]=t);
+        ((ChargeSessionStore)r[1]).stop(ChargeSessionStore.Stop.STOPPED);
+        check(journal((File)r[0]).equals(clean[0]+"end,STOPPED\n"),"Clean journal at the stop: unchanged, then the marker");
+        // No room even for the newline: the stop fails before writing, the journal stays open, and the next start ends it.
+        r=running(false,t->t.substring(0,t.length()-1));
+        File open=((File)r[0]).listFiles()[0];
+        if(open.setWritable(false)&&!open.canWrite()){
+            boolean failed=false;
+            try{((ChargeSessionStore)r[1]).stop(ChargeSessionStore.Stop.STOPPED);}catch(IOException expected){failed=true;}
+            check(failed&&open.exists()&&open.getName().endsWith(".active")&&!journal((File)r[0]).contains("end,")&&!((ChargeSessionStore)r[1]).active(),
+                    "No room at the stop: it fails before any end marker, and the journal stays open on disk");
+            check(open.setWritable(true),"fixture: storage is back");
+            got=new ChargeSessionStore((File)r[0]).recordings("one");
+            check(got.size()==1&&got.get(0).stop==ChargeSessionStore.Stop.INTERRUPTED&&got.get(0).points.size()==2,"No room at the stop, then a restart: recovered, both samples kept");
+        }else System.out.println("ChargeSessionStoreTest: read-only files are writable here (root?); the failing-stop case was not run");
+    }
+    /** A resume whose write failed after its line, losing only the newline (#985 r1 F02): the stop keeps that closing line and adds no second one. */
+    static void stopAfterAResumeTornAtItsNewline()throws Exception{
+        File dir=Files.createTempDirectory("charge-resume-torn-").toFile();ChargeSessionStore store=new ChargeSessionStore(dir);
+        store.start("one",ChargeSessionStore.Charger.STOCK,WALL,MONO);
+        check(store.sample(frame(MONO,50))&&store.sample(frame(MONO+10000,51)),"fixture: two samples");
+        store.pause(WALL+20000,MONO+20000);store.heartbeat(MONO+60000);
+        File journal=dir.listFiles()[0];
+        // What resume() leaves when its append throws after the line: the store is still paused.
+        try(FileOutputStream out=new FileOutputStream(journal,true)){out.write(("p,"+(WALL+90000)+","+(MONO+90000)+",0").getBytes(StandardCharsets.UTF_8));}
+        check(store.paused(),"fixture: the store still thinks it's paused");
+        check(store.stop(ChargeSessionStore.Stop.ERROR),"Resume torn at its newline: the recording is saved");
+        String text=journal(dir);int closing=0;for(String line:text.split("\n"))if(line.startsWith("p,")&&line.endsWith(",0"))closing++;
+        check(closing==1&&text.endsWith(",0\nend,ERROR\n"),"Resume torn at its newline: one closing pause line, then the end marker");
+        List<ChargeSessionStore.HistorySession> got=store.recordings("one");
+        check(got.size()==1&&got.get(0).stop==ChargeSessionStore.Stop.ERROR&&got.get(0).points.size()==2,"Resume torn at its newline: the charge is listed with both samples");
+        check(new ChargeSessionStore(dir).recordings("one").size()==1,"Resume torn at its newline: listed after a restart");
+    }
     public static void main(String[] args)throws Exception{
+        stopAfterAResumeTornAtItsNewline();
         recoveryEndsATornTailOnItsOwnLine();
+        stopEndsATornTailOnItsOwnLine();
         gaugeChargeCheck();
         tilePairOrder();
         ChargeSessionStore a=store();

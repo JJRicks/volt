@@ -194,8 +194,11 @@ struct SimulationSceneSheet: View {
 
 struct SettingsLabel: View {
     let text: String
+    /// Wrap only between words, stepping a size down rather than breaking one (WholeWordText): for a label that shares
+    /// its line, which may be stacked under it at the largest sizes (ride details' Electrical energy and its chip).
+    var whole = false
     var body: some View {
-        Text(text.uppercased())
+        words
             // Ui.sectionLabel (Ui.java:289-292): 11 sp semibold capitals, 0.08 em apart, 4 dp in, 14 dp above, 6 below.
             .font(VoltType.sectionLabel.font)
             .kerning(VoltType.sectionTracking)
@@ -204,6 +207,10 @@ struct SettingsLabel: View {
             .padding(.top, 14 - VoltMetrics.cardGap)
             .padding(.bottom, 6 - VoltMetrics.cardGap)
             .accessibilityAddTraits(.isHeader)
+    }
+
+    @ViewBuilder private var words: some View {
+        if whole { WholeWordText(text: text.uppercased()) } else { Text(text.uppercased()) }
     }
 }
 

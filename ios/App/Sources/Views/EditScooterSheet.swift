@@ -154,7 +154,8 @@ struct EditScooterSheet: View {
         switch next {
         case .model: return nil
         case .release: return model.releaseRefusal(id)
-        case .forget, .find: return model.scooterChangeUnavailable()
+        case .forget: return model.scooterChangeUnavailable() ?? model.heldRefusal()
+        case .find: return model.scooterChangeUnavailable()
         }
     }
 

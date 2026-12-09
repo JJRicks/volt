@@ -219,6 +219,9 @@
     <string name="main_controls_last_seen" volt:screen="Scooter tab" volt:purpose="banner">Last seen (disconnected)</string>
     <string name="main_controls_identify" volt:screen="Scooter tab" volt:purpose="button">Identify</string>
     <string name="main_controls_identify_description" volt:screen="Scooter tab" volt:purpose="screen reader">Identify scooter model</string>
+    <!-- Banner on the scooter pages of a model sold for Europe, where the official app hides some controls (such as Top speed) by region; the rider can dismiss it. -->
+    <string name="main_controls_eu_models" volt:screen="Scooter tab" volt:purpose="banner">Limited features on EU models</string>
+    <string name="main_controls_eu_models_dismiss" volt:screen="Scooter tab" volt:purpose="screen reader">Dismiss the EU models note</string>
     <string name="main_controls_unfinished_test" volt:screen="Scooter tab" volt:purpose="banner">Unfinished test</string>
     <string name="main_controls_review" volt:screen="Scooter tab" volt:purpose="button">Review</string>
     <string name="main_controls_review_unfinished" volt:screen="Scooter tab" volt:purpose="screen reader">Review unfinished test</string>
@@ -549,6 +552,9 @@
     <string name="main_import_unavailable" volt:screen="Import and backup" volt:purpose="toast">Imported scooter is unavailable. Pick file again.</string>
     <string name="main_import_imported_owner" volt:screen="Import and backup" volt:purpose="toast" volt:safety="owner-key">Owner setup imported</string>
     <string name="main_import_paused" volt:screen="Import and backup" volt:purpose="toast">Import paused. Will retry.</string>
+    <!-- Toast, once while it waits: an owner setup import can't add its scooter, as Volt already keeps the most saved scooters
+         it can. The import file is kept and finishes by itself once a scooter is forgotten in My scooters. -->
+    <string name="main_import_too_many_scooters" volt:screen="Import and backup" volt:purpose="toast" volt:safety="owner-key">Too many saved scooters. Forget one to finish the import.</string>
     <string name="main_import_too_big" volt:screen="Import and backup" volt:purpose="toast" volt:safety="owner-key" volt:dnt="MiB">Owner setup files must be smaller than 1 MiB.</string>
     <!-- %1$s is the scooter's name. -->
     <string name="main_import_replace_body" volt:screen="Import and backup" volt:purpose="explanation">Replaces the dashboard for %1$s and all 3 slots.</string>

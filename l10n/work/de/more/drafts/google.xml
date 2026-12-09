@@ -489,6 +489,10 @@
     <string name="more_scooters_disconnect" volt:src="de7dcea40755fb26d3681afc559283f26d6ca078">Trennen</string>
     <string name="more_scooters_action_named" volt:src="2d3dacf52b2e03498713ce8ccea2f6833184ac4e">%2$s %1$s</string>
     <string name="more_scooters_use_named" volt:src="e0c555963cb7c36a33b69480be2226d587632a3f">%1$s verwenden. Gespeicherte Daten ohne Verbindung ansehen</string>
+    <string name="more_scooters_account_number" volt:src="6e4c53758cb510c394fc5f676c0fc30948374f8e">NAVEE-Kontonummer</string>
+    <string name="more_scooters_account_show" volt:src="155587b9630b340750348adf922b5518805e84b2">Anzeigen</string>
+    <string name="more_scooters_account_hide" volt:src="403079455c996b2e03c488ed53b3897f5d941537">Ausblenden</string>
+    <string name="more_scooters_account_copied" volt:src="7423870506ce769d548f7e21ba98fefb12663e03">Kontonummer kopiert.</string>
     <string name="more_permission_allowed" volt:src="ae8b411f528d25a893bf701e8797c5430da27a8e">Zugelassen</string>
     <string name="more_permission_not_allowed" volt:src="5d9e1e5a17373c3c4ab45e14a5c7f4585e022446">Nicht zugelassen</string>
     <string name="more_permission_approximate" volt:src="56e4a378af5c8974821105ae5d24de20fd9ef934">Ungefähr</string>
@@ -515,4 +519,8 @@
     <string name="more_proximity_description" volt:src="e29978a9db24183f719bcc7565e8038070e03695">%1$s, %2$s</string>
     <string name="more_paired" volt:src="4005c572c487feea107aaf6272fa8f4ce933f282">Gekoppelt</string>
     <string name="more_security_notice" volt:src="3068c3e0ae9f2abb9ae3ed2527e82538eb6cc207">Teste dies im geparkten Zustand. Nach dem Einschalten der Näherungsentsperrung kann der Scooter kurz die Verbindung trennen; Volt verbindet sich wieder und bestätigt die Änderung.</string>
+    <string name="more_scooters_unreadable_notice" volt:src="50084e06e435726f12bf0298d990f49e48ed1d63">Einige gespeicherte Scooter-Daten können nicht gelesen werden. Volt belässt sie unverändert, und Änderungen an deinen Scootern werden erst gespeichert, wenn du sie beiseitelegst.</string>
+    <string name="more_scooters_unreadable_set_aside" volt:src="181a32c071eedbf0bf06d9d06ff8a927e74c8600">Beiseitelegen</string>
+    <string name="more_scooters_unreadable_confirm_body" volt:src="df6033571207ddf96ea9b2ab5cf0441acbf46fae">Scooter, die Volt lesen kann, bleiben in deiner Liste. Der Rest bleibt unverändert auf diesem Telefon und wird in dein nächstes Backup übernommen.</string>
+    <string name="more_scooters_unreadable_first" volt:src="e4a033a8c66af852e56ce85909d909c96cb122f9">Lege zuerst unter „Meine Scooter“ die gespeicherten Scooter-Daten beiseite, die Volt nicht lesen kann.</string>
 </resources>

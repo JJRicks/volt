@@ -1426,6 +1426,85 @@ final class SetupScreensTests: XCTestCase {
         XCTAssertFalse(MadeKeyPromptHost.due(kept!, key: typo, settings: settings), "no made-key popup for a typed key")
     }
 
+    /// #989 F06 (Android's TypedKeyOfferValidation.anotherWayKeepsTie, rows W2-W6): the typed key's owner check went to
+    /// the wrong scooter W and its reply was lost, so the key is tied to W. Picking the rider's own scooter R with the
+    /// same key is refused ("went to another scooter first"), and Set up another way is the way on: W's scooter stays
+    /// whole (key and tie, in My scooters), setup stops treating it as its own, and the same key picked next gets a
+    /// scooter and a record of its own, tied to R. Nothing is released or deleted; W's scooter still refuses R.
+    func testATiedTypedKeyHasAWayOnFromSetup() {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let key = "860012345678", elsewhere = TextCatalog.string("ble_failed_new_key_elsewhere")
+        lostReply(m, owner: key, address: sighting.address)
+        let session = SetupSession()
+        session.identityText = key
+        let w = SetupConnectView.add(sighting, model: m, session: session)!
+        let kW = NewOwnerKey.key(w.id.uuidString)
+        XCTAssertFalse(SetupConnectView.tiedTypedKey(model: m, session: session, scooter: w.id), "W1: never offered yet, no way on")
+        clock.advance(3_000)
+        XCTAssertEqual(AccountKeyOffers.Records(settings).get(kW), sighting.address!.text, "tied to W, the reply lost")
+        // W2: the attempt on W stopped: the way on shows (the footer adds it only while not busy).
+        XCTAssertTrue(SetupConnectView.tiedTypedKey(model: m, session: session, scooter: w.id))
+        XCTAssertFalse(SetupConnectView.tiedTypedKey(model: m, session: session, scooter: UUID()), "not another scooter's attempt")
+        // W3: the same key picked for R: refused, the tie unchanged, the way on shown under the refusal.
+        m.dropConnection()
+        session.scooterID = nil
+        XCTAssertNil(SetupConnectView.add(sightingB, model: m, session: session))
+        XCTAssertEqual(session.error, elsewhere)
+        XCTAssertTrue(SetupConnectView.tiedTypedKey(model: m, session: session))
+        XCTAssertEqual(AccountKeyOffers.Records(settings).get(kW), sighting.address!.text, "tie unchanged")
+        // W4: Set up another way: back to the routes; W's scooter kept whole, no longer setup's own.
+        let router = Router()
+        SetupConnectView.anotherWay(model: m, session: session, router: router)
+        XCTAssertEqual(router.path.last, .setup(.path))
+        XCTAssertNil(session.createdID); XCTAssertNil(session.scooterID); XCTAssertNil(session.error)
+        XCTAssertNotNil(m.store.scooter(w.id), "kept in My scooters")
+        XCTAssertEqual(m.keys.keyText(for: w.id), key, "with the key W may hold")
+        XCTAssertEqual(AccountKeyOffers.Records(settings).get(kW), sighting.address!.text, "and its tie")
+        XCTAssertFalse(SetupConnectView.tiedTypedKey(model: m, session: session), "setup's own scooter is none now")
+        // W5: the same key typed again, R picked: a scooter of its own, recorded never offered before it exists.
+        m.makeTransport = { [sightingB] _, scheduler in
+            SetupTransport(scheduler: scheduler as! ManualScheduler, owner: key, peripheral: sightingB.id, address: sightingB.address)
+        }
+        let r = SetupConnectView.add(sightingB, model: m, session: session)
+        XCTAssertNil(session.error)
+        XCTAssertNotNil(r); XCTAssertNotEqual(r?.id, w.id)
+        XCTAssertEqual(m.saved.count, 2)
+        let kR = NewOwnerKey.key(r!.id.uuidString)
+        XCTAssertEqual(AccountKeyOffers.Records(settings).get(kR), NewOwnerKey.MADE, "its own record, never offered")
+        // W6: sent to R and tied to it; W's scooter still refuses R.
+        clock.advance(3_000)
+        XCTAssertEqual(m.connection?.phase, .ready, "the owner check went to R")
+        XCTAssertEqual(AccountKeyOffers.Records(settings).get(kR), sightingB.address!.text, "tied to R")
+        XCTAssertEqual(AccountKeyOffers.Records(settings).get(kW), sighting.address!.text, "W's tie unchanged")
+        XCTAssertEqual(NewOwnerKey.offer(AccountKeyOffers.Records(settings).get(kW), savedMac: nil, address: sightingB.address!.text), .ELSEWHERE)
+        XCTAssertFalse(MadeKeyPromptHost.due(r!, key: key, settings: settings), "no made-key popup for a typed key")
+    }
+
+    /// #989 F01 + F03: a typed key's tie and a made key's record merged onto setup's own scooter by a restore: setup
+    /// releases it only when both let it go (Android's mayRemoveCreated); a made tie keeps it whole.
+    func testAMergedMadeTieKeepsSetupsTypedScooter() {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let typo = "860012345679", right = "860012345678"
+        m.makeTransport = { [sighting] _, scheduler in
+            SetupTransport(scheduler: scheduler as! ManualScheduler, owner: right, peripheral: sighting.id, address: sighting.address)
+        }
+        let session = SetupSession()
+        session.identityText = typo
+        let first = SetupConnectView.add(sighting, model: m, session: session)!
+        m.dropConnection()
+        let k = NewOwnerKey.key(first.id.uuidString)
+        XCTAssertEqual(AccountKeyOffers.Records(settings).get(k), NewOwnerKey.MADE, "the typed key never offered")
+        // A made record tied to another scooter lands on the same profile (a restore's merge).
+        _ = try? NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(settings))).write(k, "02:00:00:00:00:7E")
+        session.identityText = right
+        session.scooterID = nil
+        SetupConnectView.release(model: m, session: session)
+        XCTAssertNotNil(m.store.scooter(first.id), "a made tie keeps it whole: that scooter may hold the key")
+        XCTAssertEqual(m.keys.keyText(for: first.id), typo)
+    }
+
     /// #831 r1 F03: after a relaunch Volt reconnects by the saved identifier, with no advertisement to read an address
     /// from. The scooter that took the typed key (tied to its address) is that very scooter, never "another scooter":
     /// the owner check goes out, and Try again recovers without a scan. Made and account keys share the path.
