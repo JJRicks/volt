@@ -25,6 +25,12 @@
 // only ever rises (a trip maximum) climbs through the levels as the rider speeds up, then agrees with any speed up to
 // CLOSE_KMH under it, and past a wrap wherever its wrapped value aliases. Its decoded value in one band only falls when the
 // maximum passes that band's top, and a report or an answer there starts that band's peak over. Not stored either.
+// The descent also has to come inside one moving segment and in time order (Android #1031, review of #1017 at fa0bcddb,
+// P3s): a report under MOVING_KMH, or a 0x71 answer reading under it at the band nearest the latest report (sure of its
+// band or not: a short stop can hide between reports a second apart, not from answers three times as often), starts every
+// band's peak over, so a byte holding the highest speed since the last stop (it falls at every stop, never while moving)
+// can't take a later lap's lower top as its descent; and an answer asked before its band's peak was last started over
+// (judged after a newer answer passed the band's top) never sets that peak or counts as the descent.
 // Power: judged against the band the two reports span (VOLT_MARGIN_V, AMP_MARGIN_A), loaded answers only (HIGH_AMPS);
 // POWER_SHARE over SAMPLES. No report carrying power: no verdict.
 // A stop of the reads (LAYOUT, REFUSED) fails a reading still being verified; DISAGREES only ends that reading on the link.
@@ -56,6 +62,9 @@ public enum FastVerify {
     /// Both ways also need a descent: one tight agreeing answer whose fine level (DESCENT_BINS of them, FINE_KMH wide) is
     /// this far or more under an earlier tight agreeing answer's on the link, in the same FastSpeedReads.WRAP_KMH band.
     public static let DESCENT_KMH = 2.0
+    /// A report or answer under this (a stop, or slow enough that one can't be told from a stop between reads) ends the
+    /// moving segment: the descent's peak starts over in every band. The judged answers' own floor (HIGH_KMH).
+    public static let MOVING_KMH = HIGH_KMH
     public static let DESCENT_BINS = Int(Double(LEVEL_BINS) * LEVEL_KMH / FINE_KMH)
     public static let FINE_BINS = 25, SLOW_LEVELS = 4
     public static let HIGH_AMPS = 5.0, VOLT_MARGIN_V = 0.5, AMP_MARGIN_A = 3.0, POWER_SHARE = 0.90
@@ -258,9 +267,15 @@ public enum FastVerify {
         private var fine = 0
         /// Per WRAP_KMH band: the highest fine level of a tight agreeing answer in it since a report or answer was last at or
         /// above the band's top (-1: none).
-        private var peaks = [Int](repeating: -1, count: Int((Double(FastVerify.DESCENT_BINS) * FastVerify.FINE_KMH / FastSpeedReads.WRAP_KMH).rounded(.up)))
+        private var peaks = [Int](repeating: -1, count: Link.bands)
+        private static let bands = Int((Double(FastVerify.DESCENT_BINS) * FastVerify.FINE_KMH / FastSpeedReads.WRAP_KMH).rounded(.up))
+        /// Per band: when its peak last started over (a report's landing time, an answer's asked time). An answer asked
+        /// before it (still pending when a newer one passed the top) never touches that band's peak or descent.
+        private var resetMs = [Int64](repeating: Int64.min, count: Link.bands)
         /// Whether a tight agreeing answer came DESCENT_KMH or more under its band's peak on this link.
         private var descent = false
+        /// The latest report's speed (NaN: none yet on this link).
+        private var reportKmh = Double.nan
         private var speedSeen = 0, powerSeen = 0, speedChecked = 0, powerChecked = 0
         private var speedStopped = false, powerStopped = false, changed = false
 
@@ -276,31 +291,45 @@ public enum FastVerify {
         /// report, then judged if two steady reports bracket it.
         public func speedAnswer(_ kmh: Double, _ askedMs: Int64, _ atMs: Int64) {
             if !kmh.isFinite { return }
-            passed(kmh)
-            speedPending.answer([kmh], askedMs, atMs)
+            passed(kmh < FastVerify.MOVING_KMH ? .infinity : kmh, askedMs)
+            speedPending.answer([kmh, Double(askedMs)], askedMs, atMs)
         }
         public func speedReport(_ kmh: Double, _ atMs: Int64) {
             if !kmh.isFinite || kmh < 0 { return }
             speedPending.report([kmh], atMs) { a, before, from, to in
                 let v = FastVerify.speed(a[0], before?[0] ?? .nan, from[0], to[0])
                 if !v.counted { return }
-                if v.close && a[0].isFinite { level(a[0], FastVerify.outside(a[0], from[0], to[0]) <= FastVerify.FINE_CLOSE_KMH) }
+                if v.close && a[0].isFinite {
+                    level(a[0], FastVerify.outside(a[0], from[0], to[0]) <= FastVerify.FINE_CLOSE_KMH, Int64(a[1]))
+                }
                 judge(true, v)
             }
-            passed(kmh)
+            reportKmh = kmh
+            passed(kmh < FastVerify.MOVING_KMH ? .infinity : kmh, atMs)
         }
-        /// A report or answer at this speed: every band whose top it reaches starts its peak over.
-        private func passed(_ kmh: Double) {
+        /// Every 0x71 answer's byte as read (FastSpeedReads.wireKmh(), whether a band fitted or not), asked at askedMs:
+        /// under MOVING_KMH at the band nearest the latest report, it ends the moving segment. Never judged by itself.
+        public func speedRead(_ wireKmh: Double, _ askedMs: Int64) {
+            if wireKmh.isFinite && FastSpeedReads.nearest(wireKmh, reportKmh.isFinite ? reportKmh : 0) < FastVerify.MOVING_KMH {
+                passed(.infinity, askedMs)
+            }
+        }
+        /// A report or answer at this speed (at ms: a report's landing, an answer's asking): every band whose top it
+        /// reaches starts its peak over (the end of a moving segment, passed as infinity: every band).
+        private func passed(_ kmh: Double, _ ms: Int64) {
             var band = 0
-            while band < peaks.count && kmh >= Double(band + 1) * FastSpeedReads.WRAP_KMH { peaks[band] = -1; band += 1 }
+            while band < peaks.count && kmh >= Double(band + 1) * FastSpeedReads.WRAP_KMH {
+                peaks[band] = -1; resetMs[band] = Swift.max(resetMs[band], ms); band += 1
+            }
         }
         /// The reads found no band for an answer asked at askedMs (or a report against their chain: askedMs = atMs = that
         /// report's time) and dropped their chain (FastSpeedReads.disagreements()): judged like an answer, as one that
         /// didn't agree, and only where two steady reports bracket it.
-        public func speedDisagreed(_ askedMs: Int64, _ atMs: Int64) { speedPending.answer([.nan], askedMs, atMs) }
-        /// An agreeing answer: its level, and its fine level when also tight (within FINE_CLOSE_KMH of the band); a tight one
-        /// DESCENT_KMH or more under its band's peak is the descent.
-        private func level(_ kmh: Double, _ tight: Bool) {
+        public func speedDisagreed(_ askedMs: Int64, _ atMs: Int64) { speedPending.answer([.nan, Double(askedMs)], askedMs, atMs) }
+        /// An agreeing answer (asked at askedMs): its level, and its fine level when also tight (within FINE_CLOSE_KMH of
+        /// the band); a tight one DESCENT_KMH or more under its band's peak is the descent, unless asked before that peak
+        /// last started over.
+        private func level(_ kmh: Double, _ tight: Bool, _ askedMs: Int64) {
             let bin = Int(Swift.min(Double(FastVerify.LEVEL_BINS - 1), Swift.max(0, (kmh / FastVerify.LEVEL_KMH).rounded(.down))))
             levelHits[bin] += 1
             if levelHits[bin] >= FastVerify.LEVEL_SAMPLES && (record.speed.levels & (1 << bin)) == 0 && record.speed.open() {
@@ -308,10 +337,11 @@ public enum FastVerify {
             }
             if !tight || kmh < 0 || kmh >= Double(FastVerify.DESCENT_BINS) * FastVerify.FINE_KMH { return }
             let fineBin = Int((kmh / FastVerify.FINE_KMH).rounded(.down)), band = Int((kmh / FastSpeedReads.WRAP_KMH).rounded(.down))
-            if peaks[band] >= 0 && Double(peaks[band] - fineBin) * FastVerify.FINE_KMH >= FastVerify.DESCENT_KMH { descent = true }
-            peaks[band] = Swift.max(peaks[band], fineBin)
             fineHits[fineBin] += 1
             if fineHits[fineBin] >= FastVerify.LEVEL_SAMPLES && fineBin < FastVerify.FINE_BINS { fine |= 1 << fineBin }
+            if askedMs < resetMs[band] { return }
+            if peaks[band] >= 0 && Double(peaks[band] - fineBin) * FastVerify.FINE_KMH >= FastVerify.DESCENT_KMH { descent = true }
+            peaks[band] = Swift.max(peaks[band], fineBin)
         }
         /// This link's fine levels (bit i: LEVEL_SAMPLES tight agreeing answers at i x FINE_KMH km/h).
         func fineLevels() -> Int { fine }

@@ -23,14 +23,15 @@ final class FastPowerReadsSessionTests: XCTestCase {
         /// `kmh`, its 0x72 answer says `volts`/`amps`. Returns the clock times each 0x72 was written at.
         @discardableResult
         func ride(_ ms: Int64, kmh: Double = 20.0, volts: Double = 62.0, amps: Double = 10.0, readAmps: Double? = nil,
-                  health: UInt8 = 97, shown: Bool = true) -> [Int64] {
+                  readKmh: Double? = nil, health: UInt8 = 97, shown: Bool = true) -> [Int64] {
             var t: Int64 = 0
             var writes: [Int64] = []
             var seen = batteryReads
             let tenths = Int(RidingValues.round(kmh * 10))
             var reply = FastPowerReadsTests.answer(volts, readAmps ?? amps)
             reply[10] = health
-            scooter.replies[.drive] = [0] + FastSpeedReadsTests.answer(tenths & 255, false)
+            let readTenths = readKmh.map { Int(RidingValues.round($0 * 10)) } ?? tenths
+            scooter.replies[.drive] = [0] + FastSpeedReadsTests.answer(readTenths & 255, false)
             scooter.replies[.battery] = [0] + reply
             while t < ms {
                 if t % 1000 == 0 {
@@ -164,6 +165,22 @@ final class FastPowerReadsSessionTests: XCTestCase {
         let stored = try! XCTUnwrap(saved["p1"], "saved per scooter at the end of the link")
         XCTAssertTrue(stored.hasPrefix("v=68;s=1;"), stored)
         XCTAssertEqual(FastVerify.Record.decode(stored, 68).speed.samples, record.speed.samples)
+    }
+
+    /// Every 0x71 answer's byte reaches the check before the answer itself (Android #1031: BleController hands
+    /// FastSpeedReads.wireKmh() to FastVerify.Link.speedRead): one reading 2.0 beside a 12 km/h push (no band fits it, so
+    /// no answer is judged) ends the moving segment, so 19 then 16.5 km/h is no descent. With the same 12 km/h second
+    /// read as 12.0 it is one.
+    func testEveryAnswersByteEndsTheMovingSegment() {
+        for low in [true, false] {
+            let r = rig(serial: FastPowerReadsSessionTests.ut5Max.0, advertisedPid: FastPowerReadsSessionTests.ut5Max.1)
+            r.ride(30_000, kmh: 19.0)
+            r.ride(1_000, kmh: 12.0, readKmh: low ? 2.0 : 12.0)
+            r.ride(30_000, kmh: 16.5)
+            let link = try! XCTUnwrap(r.session.fasterVerifyLink)
+            XCTAssertTrue(link.record.speed.open() && link.record.speed.samples > 60, link.record.encode())
+            XCTAssertEqual(link.descended(), !low, "a 2.0 byte beside 12 km/h \(low ? "ends" : "isn't") the segment: \(link.record.encode())")
+        }
     }
 
     /// A stored VERIFIED speed shows on the next link; a stored FAILED reading isn't read at all.

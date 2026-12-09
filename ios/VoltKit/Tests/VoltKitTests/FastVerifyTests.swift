@@ -139,6 +139,7 @@ final class FastVerifyTests: XCTestCase {
             if answerAt >= 0 && t >= answerAt {
                 let before = r.stop(), drops = r.disagreements()
                 r.answered(0, wire(answerAt - 100), t)
+                if let w = r.wireKmh() { link.speedRead(w, r.answerAskedMs()) }
                 if let kmh = r.checkKmh() { link.speedAnswer(kmh, r.answerAskedMs(), t) }
                 if r.disagreements() != drops { link.speedDisagreed(r.answerAskedMs(), t) }
                 if r.stop() != before && forwardStops { link.speedStop(r.stop()) }
@@ -641,6 +642,7 @@ final class FastVerifyTests: XCTestCase {
             if answerAt >= 0 && t >= answerAt {
                 let before = r.stop(), drops = r.disagreements()
                 r.answered(0, wire(answerAt - 100), t)
+                if let w = r.wireKmh() { link.speedRead(w, r.answerAskedMs()) }
                 if let kmh = r.checkKmh() { link.speedAnswer(kmh, r.answerAskedMs(), t) }
                 if r.disagreements() != drops { link.speedDisagreed(r.answerAskedMs(), t) }
                 if r.stop() != before { link.speedStop(r.stop()) }
@@ -891,6 +893,130 @@ final class FastVerifyTests: XCTestCase {
         let across = T.cruises(Link(Record.fresh(68)), [27, 24], 0, 20)
         check(!across.descended(), "27 then 24 (a band apart): no descent: \(across.record.encode())")
     }
+    /// Review of #1017 at fa0bcddb, P3 1 (Android #1031, the seat's trace): a trip max at 24.9 is pending when the next
+    /// answer, 28.9, passes band 0's top and starts its peak over; the report then judges the older 24.9, which must not set
+    /// band 0's peak again. Otherwise the max's later wrapped value (36 reads 10.4) against 11 km/h reports is a "descent"
+    /// from 24.9 and, with the levels already there, VERIFIES a byte that never falls.
+    func testPendingBeforeWrap() {
+        typealias T = FastVerifyTests
+        let max = T.cruises(Link(Record.fresh(68)), [12, 17, 22, 27], 0, 20)
+        check(max.record.speed.levelCount() >= FastVerify.LEVELS && max.record.speed.samples >= FastVerify.SAMPLES && !max.descended(),
+              "fixture: rising 12-27 km/h, 4 levels, no descent: \(max.record.encode())")
+        T.wrapTrace(max, 24.9, 28.9)
+        check(!max.descended() && !max.record.speed.verified(),
+              "24.9 asked before 28.9 passed 25.6, judged after it: no peak, so 10.4 at 11 km/h is no descent: \(max.record.encode())")
+        // The other order (28.9 first, then a fresh 24.9 asked after it): a real fall in band 0, so the descent counts.
+        let fell = T.cruises(Link(Record.fresh(68)), [12, 17, 22, 27], 0, 20)
+        T.wrapTrace(fell, 28.9, 24.9)
+        check(fell.descended() && fell.record.speed.verified(), "28.9, then 24.9 asked after it, then 10.4: a descent: \(fell.record.encode())")
+    }
+    /// Steady at 25-25.4 km/h, answers first then second inside one report gap, down to 11 km/h in steps, then 10.4 x5.
+    static func wrapTrace(_ l: Link, _ first: Double, _ second: Double) {
+        var t = cruiseMs
+        for _ in 0..<3 { l.speedReport(25.0, t); t += 1000 }
+        l.speedReport(25.0, t)
+        l.speedAnswer(first, t + 100, t + 300)
+        l.speedAnswer(second, t + 400, t + 600)
+        t += 1000
+        for kmh in [25.4, 20, 15, 12, 11] { l.speedReport(kmh, t); t += 1000 }
+        for _ in 0..<5 { l.speedReport(11, t); l.speedAnswer(10.4, t + 100, t + 300); t += 1000 }
+        l.speedReport(11, t)
+        cruiseMs = t + 5000
+    }
+
+    /// Stop-and-go under 20 km/h (30 s laps), a different top each lap: launch at 4 km/h/s, cruise to 14 s, brake at 5, stand.
+    static func stopTops(_ t: Int64) -> Double {
+        let tops: [Double] = [19, 15.5, 12.5, 17, 14, 18]
+        let top = tops[Int(t / 30_000) % tops.count], s = Double(t % 30_000) / 1000.0
+        if s < top / 4 { return s * 4 }
+        if s < 14 { return top }
+        return Swift.max(0, top - (s - 14) * 5)
+    }
+    /// The same at 31-55 km/h (40 s laps): launch at 6 km/h/s, ease off 2.5 km/h by 25 s, brake at 10 (too hard to judge: a
+    /// max held through it is never caught out), stand.
+    static func fastStopTops(_ t: Int64) -> Double {
+        let tops: [Double] = [48, 36, 55, 31, 42, 52]
+        let top = tops[Int(t / 40_000) % tops.count], s = Double(t % 40_000) / 1000.0, up = top / 6
+        if s < up { return s * 6 }
+        if s < 25 { return top - 2.5 * (s - up) / (25 - up) }
+        return Swift.max(0, top - 2.5 - (s - 25) * 10)
+    }
+    /// A byte holding the highest speed since the rider last stood (under 1 km/h), sampled every 50 ms up to t, x10 mod 256.
+    static func segmentMax(_ road: @escaping Road) -> Wire {
+        var max = 0.0
+        var upTo: Int64 = -50
+        return { t in
+            var u = upTo + 50
+            while u <= t { let v = road(u); max = v < 1 ? 0 : Swift.max(max, v); u += 50 }
+            upTo = Swift.max(upTo, t)
+            return answer(tenths(max) & 255)
+        }
+    }
+
+    /// Review of #1017 at fa0bcddb, P3 2 (Android #1031): a byte holding the maximum since the last stop falls at every
+    /// stop, so a later lap's lower top was a descent across the stop. The descent must come inside one moving segment (no
+    /// report under MOVING_KMH between the peak and the lower answer), on both ways to the levels. A good byte on the same
+    /// roads still descends while braking inside a lap.
+    func testSegmentMaxRides() {
+        typealias T = FastVerifyTests
+        var top = 0.0
+        let slow = T.rideRoad(Link(Record.fresh(68)), T.stopTops, T.segmentMax(T.stopTops), 900_000, &top)
+        check(top < 20, "fixture: never a report at 20 km/h: \(top)")
+        check(!slow.record.speed.verified() && !slow.descended(),
+              "a stop-and-go max under 20 km/h (laps topping 12.5-19): never VERIFIED: \(slow.record.encode()) \(slow.fineLevels())")
+        check(slow.fineLevels().nonzeroBitCount >= FastVerify.SLOW_LEVELS && slow.record.speed.samples >= FastVerify.SAMPLES
+              && Double(slow.record.speed.close) >= FastVerify.SPEED_SHARE * Double(slow.record.speed.samples),
+              "only the descent keeps it out (fine levels and share pass): \(slow.record.encode()) \(slow.fineLevels())")
+        let fast = T.rideRoad(Link(Record.fresh(68)), T.fastStopTops, T.segmentMax(T.fastStopTops), 900_000)
+        check(!fast.record.speed.verified() && !fast.descended(),
+              "a stop-and-go max at 31-55 km/h: never VERIFIED (main's way): \(fast.record.encode())")
+        check(fast.record.speed.levelCount() >= FastVerify.LEVELS && fast.record.speed.samples >= FastVerify.SAMPLES,
+              "only the descent keeps it out (levels pass): \(fast.record.encode())")
+        let goodSlow = T.rideRoad(Link(Record.fresh(68)), T.stopTops, T.good(T.stopTops), 900_000)
+        check(goodSlow.record.speed.verified() && goodSlow.record.speed.levelCount() < FastVerify.LEVELS,
+              "a good byte on the slow stop-and-go: VERIFIED (slow way): \(goodSlow.record.encode())")
+        let goodFast = T.rideRoad(Link(Record.fresh(68)), T.fastStopTops, T.good(T.fastStopTops), 900_000)
+        check(goodFast.record.speed.verified(), "a good byte on the fast stop-and-go: VERIFIED: \(goodFast.record.encode())")
+        // The segment edge, by hand: 19 then 16.5 with a report at MOVING_KMH between them (no stop): a descent; with one
+        // just under it: none, until a lower answer in the new segment.
+        let edge = T.cruises(Link(Record.fresh(68)), [19], 0, 20)
+        T.dip(edge, FastVerify.MOVING_KMH)
+        T.cruises(edge, [16.5], 0, 20)
+        check(edge.descended(), "19, a report at \(FastVerify.MOVING_KMH) km/h, then 16.5: a descent: \(edge.record.encode())")
+        let stop = T.cruises(Link(Record.fresh(68)), [19], 0, 20)
+        T.dip(stop, FastVerify.MOVING_KMH - 0.1)
+        T.cruises(stop, [16.5], 0, 20)
+        check(!stop.descended(), "19, a report under \(FastVerify.MOVING_KMH) km/h (a stop), then 16.5: no descent: \(stop.record.encode())")
+        T.cruises(stop, [14], 0, 20)
+        check(stop.descended(), "then 14 (2.5 under 16.5, the same segment): a descent: \(stop.record.encode())")
+        // A stop can hide between reports a second apart, not from the answers (3 a second): an answer under MOVING_KMH ends
+        // the segment too, and so does any answer's byte reading under it at the band nearest the latest report, sure of
+        // its band or not (speedRead). At MOVING_KMH, or nearest the report a band up (2.0 beside 16: 27.6), it doesn't.
+        let how = ["an answer at \(FastVerify.MOVING_KMH)", "an answer under \(FastVerify.MOVING_KMH)", "a byte reading 2.0 beside 12",
+                   "a byte reading 10.0 beside 12", "a byte reading 2.0 beside 16 (27.6)"]
+        let descends = [true, false, false, true, true]
+        for i in 0..<how.count {
+            let l = T.cruises(Link(Record.fresh(68)), [19], 0, 20)
+            let t = T.cruiseMs
+            l.speedReport(i == 4 ? 16 : 12, t)
+            if i < 2 { l.speedAnswer(FastVerify.MOVING_KMH - (i == 0 ? 0 : 0.1), t + 100, t + 300) }
+            else { l.speedRead(i == 3 ? 10.0 : 2.0, t + 100) }
+            T.cruiseMs = t + 5000
+            T.cruises(l, [16.5], 0, 20)
+            check(l.descended() == descends[i], "19, \(how[i]), then 16.5: \(descends[i] ? "a descent" : "no descent"): \(l.record.encode())")
+        }
+        // FastSpeedReads hands every answer's byte over, whether a band fitted or not; none for a refusal or a wrong length.
+        let r = T.reads()
+        r.pushed(12, 0)
+        r.asked(100)
+        r.answered(0, T.answer(20), 300)
+        check(r.wireKmh() == 2.0, "the byte read: 2.0: \(String(describing: r.wireKmh()))")
+        r.asked(400)
+        r.answered(0, Array(T.answer(20).prefix(12)), 600)
+        check(r.wireKmh() == nil, "a wrong length: none")
+    }
+    /// One report at kmh inside cruises()' clock (no answers).
+    static func dip(_ l: Link, _ kmh: Double) { l.speedReport(kmh, cruiseMs); cruiseMs += 5000 }
     /// cruises()' clock: only ever forward, past any link's own times.
     static var cruiseMs: Int64 = 1_000_000
     /// Cruises at each speed (reports steady at it), n answers each, off km/h above it.
@@ -995,7 +1121,9 @@ final class FastVerifyTests: XCTestCase {
 /// forwarded, three lengths), its power rides and its hard stops, record for record; FastPowerReadsTest's seeded rides
 /// (used, asked, early, the stop and the accepted watts' sum, exact); FastPowerReads.agrees and decode over grids; #1017's
 /// slow roads with four bytes each, the cruise sequences step for step (the tests' own and a seeded grid), every constant
-/// byte, slowLevels over a grid and the jittery byte: record, fine levels, descent and shown, exact.
+/// byte, slowLevels over a grid and the jittery byte: record, fine levels, descent and shown, exact. #1031: its stop-and-go
+/// roads and the segment-max byte in the slow rides, and event sequences (reports, answers in and out of order, raw bytes,
+/// dropped chains) replayed call for call: the descent after every event, the record and fine levels at the end.
 final class FastVerifyParityTests: XCTestCase {
     private func d(_ v: Any?) -> Double? { Parity.double(v) }
     private func file() throws -> [String: Any] { try Parity.load("fast-verify-v1.json") }
@@ -1104,9 +1232,10 @@ final class FastVerifyParityTests: XCTestCase {
     func testSlowRidesRecordForRecord() throws {
         typealias T = FastVerifyTests
         let rows = try XCTUnwrap(try file()["slowRides"] as? [[Any]])
-        XCTAssertEqual(rows.count, 7 * 4 * 2)
+        XCTAssertEqual(rows.count, 9 * 5 * 2)
         let roads: [String: T.Road] = ["limited": T.limited, "eco": T.eco, "stopGo": T.stopGo, "stepsUp": T.stepsUp,
-                                       "wrapRide": T.wrapRide, "fastSteps": T.fastSteps, "aliasRide": T.aliasRide]
+                                       "wrapRide": T.wrapRide, "fastSteps": T.fastSteps, "aliasRide": T.aliasRide,
+                                       "stopTops": T.stopTops, "fastStopTops": T.fastStopTops]
         for row in rows {
             let roadName = row[0] as! String, wireName = row[1] as! String, ms = Int64(row[2] as! Int)
             let road = roads[roadName]!
@@ -1115,6 +1244,7 @@ final class FastVerifyParityTests: XCTestCase {
             case "good": wire = T.good(road)
             case "tripMax": wire = T.tripMax(road)
             case "whole": wire = { t in T.answer(Int(T.jround(road(t))) & 255) }
+            case "segmentMax": wire = T.segmentMax(road)
             default: wire = { t in T.answer(T.tenths(road(Swift.max(0, t - 2500))) & 255) }
             }
             var top = 0.0
@@ -1165,6 +1295,30 @@ final class FastVerifyParityTests: XCTestCase {
         XCTAssertEqual([l.record.encode()], [jitter[0] as? String])
         XCTAssertEqual(l.fineLevels(), jitter[1] as? Int)
         XCTAssertEqual(l.descended(), jitter[2] as? Bool)
+    }
+
+    // ---- #1031: time order and one moving segment ----
+
+    func testSegmentsEventForEvent() throws {
+        let cases = try XCTUnwrap(try file()["segments"] as? [[Any]])
+        XCTAssertEqual(cases.count, 2 + 2 + 5 + 30)
+        for c in cases {
+            let name = c[0] as! String, events = c[1] as! [[Any]], descents = Array(c[2] as! String)
+            XCTAssertEqual(events.count, descents.count, name)
+            let l = FastVerify.Link(FastVerify.Record.fresh(68))
+            for (i, e) in events.enumerated() {
+                func n(_ k: Int) -> Int64 { Int64(e[k] as! Int) }
+                switch e[0] as! Int {
+                case 0: l.speedReport(d(e[1])!, n(2))
+                case 1: l.speedAnswer(d(e[1])!, n(2), n(3))
+                case 2: l.speedRead(d(e[1])!, n(2))
+                default: l.speedDisagreed(n(1), n(2))
+                }
+                if l.descended() != (descents[i] == "1") { return XCTFail("\(name) event \(i) \(e): descent \(l.descended())") }
+            }
+            XCTAssertEqual(l.record.encode(), c[3] as? String, name)
+            XCTAssertEqual(l.fineLevels(), c[4] as? Int, name)
+        }
     }
 
     func testSlowLevels() throws {

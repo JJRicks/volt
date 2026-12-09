@@ -29,6 +29,13 @@ import java.util.Random;
  * - "constantBytes" (#1017): FastVerifyTest.slowConstantBytes' cruises for each of the 256 bytes, and 87 in two bands.
  * - "slowLevels" / "jitter" (#1017): FastVerify.Channel.slowLevels over a grid of fine-level bits; the jittery byte at one
  *   steady speed (java.util.Random(7)).
+ * - "slowRides" also has #1031's stop-and-go roads (laps topping 12.5-19 and 31-55 km/h, each ending at 0) and a byte
+ *   holding the highest speed since the last stop (FastVerifyTest.segmentMax).
+ * - "segments" (#1031): event sequences on one link, replayed call for call: reports, answers (some asked before an
+ *   earlier report, or before a newer answer that passed a band's top), raw bytes (Link.speedRead) and dropped chains; the
+ *   descent after every event, and the record and fine levels at the end. FastVerifyTest.pendingBeforeWrap's two orders
+ *   and segmentMaxRides' edges by hand, then seeded rides (java.util.Random(1031)) drifting through stops, band tops and
+ *   aliases.
  *
  * Synthetic rides only; the owner's captures aren't used.
  */
@@ -211,8 +218,8 @@ final class ParityExportFastVerify {
 
     // ---- #1017: the slow way and the descent ----
 
-    static final String[] SLOW_ROADS = {"limited", "eco", "stopGo", "stepsUp", "wrapRide", "fastSteps", "aliasRide"};
-    static final String[] SLOW_WIRES = {"good", "tripMax", "whole", "late"};
+    static final String[] SLOW_ROADS = {"limited", "eco", "stopGo", "stepsUp", "wrapRide", "fastSteps", "aliasRide", "stopTops", "fastStopTops"};
+    static final String[] SLOW_WIRES = {"good", "tripMax", "whole", "late", "segmentMax"};
 
     static java.util.function.LongToDoubleFunction road(String name) {
         switch (name) {
@@ -222,6 +229,8 @@ final class ParityExportFastVerify {
             case "stepsUp": return FastVerifyTest::stepsUp;
             case "wrapRide": return FastVerifyTest::wrapRide;
             case "fastSteps": return FastVerifyTest::fastSteps;
+            case "stopTops": return FastVerifyTest::stopTops;
+            case "fastStopTops": return FastVerifyTest::fastStopTops;
             default: return FastVerifyTest::aliasRide;
         }
     }
@@ -231,6 +240,7 @@ final class ParityExportFastVerify {
             case "good": return t -> FastVerifyTest.answer(FastVerifyTest.tenths(road.applyAsDouble(t)) & 255);
             case "tripMax": return FastVerifyTest.tripMax(road);
             case "whole": return t -> FastVerifyTest.answer((int) Math.round(road.applyAsDouble(t)) & 255);
+            case "segmentMax": return FastVerifyTest.segmentMax(road);
             default: return t -> FastVerifyTest.answer(FastVerifyTest.tenths(road.applyAsDouble(Math.max(0, t - 2500))) & 255);
         }
     }
@@ -349,5 +359,119 @@ final class ParityExportFastVerify {
             t += 1000;
         }
         out.key("jitter").open('[').str(jitter.record.encode()).num(jitter.fineLevels()).bool(jitter.descended()).close(']');
+
+        out.key("segments").open('[');
+        for (Events e : segmentCases()) e.write(out);
+        out.close(']');
+    }
+
+    // ---- #1031: time order and one moving segment ----
+
+    /**
+     * One link's events, applied as they are added and kept for the file: {0, km/h, at} a report, {1, km/h, asked, at} an
+     * answer, {2, wire km/h, asked} a raw byte (speedRead), {3, asked, at} a dropped chain; the descent after each.
+     */
+    static final class Events {
+        final String name;
+        final FastVerify.Link link = new FastVerify.Link(FastVerify.Record.fresh(68));
+        final List<Object[]> events = new ArrayList<>();
+        final StringBuilder descents = new StringBuilder();
+        Events(String name) { this.name = name; }
+        private void done(Object... e) { events.add(e); descents.append(link.descended() ? '1' : '0'); }
+        void report(double kmh, long at) { link.speedReport(kmh, at); done(0, kmh, at); }
+        void answer(double kmh, long asked, long at) { link.speedAnswer(kmh, asked, at); done(1, kmh, asked, at); }
+        void read(double wire, long asked) { link.speedRead(wire, asked); done(2, wire, asked); }
+        void disagreed(long asked, long at) { link.speedDisagreed(asked, at); done(3, asked, at); }
+        /** FastVerifyTest.cruises: steady at each speed, n answers each, off km/h above it; returns the next time. */
+        long cruise(long t, double[] speeds, double off, int n) {
+            for (double kmh : speeds) {
+                for (int i = 0; i < n; i++) { report(kmh, t); answer(kmh + off, t + 100, t + 300); t += 1000; }
+                report(kmh, t); t += 5000;
+            }
+            return t;
+        }
+        void write(ParityExport.Json out) {
+            out.open('[').str(name).open('[');
+            for (Object[] e : events) {
+                out.open('[');
+                for (Object v : e) { if (v instanceof Double) out.dbl((Double) v); else out.num(((Number) v).longValue()); }
+                out.close(']');
+            }
+            out.close(']').str(descents.toString()).str(link.record.encode()).num(link.fineLevels()).close(']');
+        }
+    }
+
+    static List<Events> segmentCases() {
+        List<Events> cases = new ArrayList<>();
+        // pendingBeforeWrap: answers first then second inside one report gap at 25 km/h, then down to 11 and 10.4 x5.
+        for (double[] order : new double[][]{{24.9, 28.9}, {28.9, 24.9}}) {
+            Events e = new Events("wrap " + order[0] + " then " + order[1]);
+            long t = e.cruise(1_000_000, new double[]{12, 17, 22, 27}, 0, 20);
+            for (int i = 0; i < 3; i++) { e.report(25.0, t); t += 1000; }
+            e.report(25.0, t);
+            e.answer(order[0], t + 100, t + 300);
+            e.answer(order[1], t + 400, t + 600);
+            t += 1000;
+            for (double kmh : new double[]{25.4, 20, 15, 12, 11}) { e.report(kmh, t); t += 1000; }
+            for (int i = 0; i < 5; i++) { e.report(11, t); e.answer(10.4, t + 100, t + 300); t += 1000; }
+            e.report(11, t);
+            cases.add(e);
+        }
+        // segmentMaxRides' edges: a report at MOVING_KMH or just under it between 19 and 16.5 (then 14).
+        for (double dip : new double[]{FastVerify.MOVING_KMH, FastVerify.MOVING_KMH - 0.1}) {
+            Events e = new Events("dip " + dip);
+            long t = e.cruise(1_000_000, new double[]{19}, 0, 20);
+            e.report(dip, t); t += 5000;
+            t = e.cruise(t, new double[]{16.5}, 0, 20);
+            e.cruise(t, new double[]{14}, 0, 20);
+            cases.add(e);
+        }
+        // ...and an answer at or under MOVING_KMH, or a byte beside a report (nearest band), between 19 and 16.5.
+        String[] how = {"answer 10", "answer 9.9", "byte 2.0 beside 12", "byte 10.0 beside 12", "byte 2.0 beside 16"};
+        for (int i = 0; i < how.length; i++) {
+            Events e = new Events(how[i]);
+            long t = e.cruise(1_000_000, new double[]{19}, 0, 20);
+            e.report(i == 4 ? 16 : 12, t);
+            if (i < 2) e.answer(FastVerify.MOVING_KMH - (i == 0 ? 0 : 0.1), t + 100, t + 300);
+            else e.read(i == 3 ? 10.0 : 2.0, t + 100);
+            e.cruise(t + 5000, new double[]{16.5}, 0, 20);
+            cases.add(e);
+        }
+        // Seeded rides: reports about a second apart drifting (now and then a stop, a jump, or speeds through 25.6), 0-3
+        // answers each landing in random order, some asked before the report or another answer, some a band off; most
+        // answers with their raw byte first, as BleController hands them over.
+        Random rnd = new Random(1031);
+        for (int c = 0; c < 30; c++) {
+            Events e = new Events("seeded " + c);
+            long t = 1000;
+            double v = 10 + rnd.nextInt(300) / 10.0;
+            int reports = 80 + rnd.nextInt(80);
+            for (int i = 0; i < reports; i++) {
+                e.report(Math.round(v * 10) / 10.0, t);
+                long gap = 900 + rnd.nextInt(250);
+                int k = rnd.nextInt(4);
+                for (int j = 0; j < k; j++) {
+                    long asked = t + 20 + rnd.nextInt((int) gap - 150);
+                    if (rnd.nextInt(8) == 0) asked -= 200 + rnd.nextInt(1200);
+                    long at = asked + 80 + rnd.nextInt(300);
+                    double kmh = Math.round((v + (rnd.nextDouble() - 0.5) * 3.0) * 10) / 10.0;
+                    if (rnd.nextInt(10) == 0) kmh = Math.round((kmh + (rnd.nextBoolean() ? 25.6 : -25.6)) * 10) / 10.0;
+                    kmh = Math.max(0, kmh);
+                    double wire = (Math.round(kmh * 10) & 255) / 10.0;
+                    int r = rnd.nextInt(10);
+                    if (r < 6) { e.read(wire, asked); e.answer(kmh, asked, at); }
+                    else if (r < 8) e.answer(kmh, asked, at);
+                    else if (r < 9) e.read(wire, asked);
+                    else e.disagreed(asked, at);
+                }
+                int m = rnd.nextInt(20);
+                if (m == 0) v = rnd.nextInt(100) / 10.0;
+                else if (m < 3) v = 10 + rnd.nextInt(450) / 10.0;
+                else v = Math.max(0, Math.min(60, v + (rnd.nextDouble() - 0.5) * 4));
+                t += gap;
+            }
+            cases.add(e);
+        }
+        return cases;
     }
 }

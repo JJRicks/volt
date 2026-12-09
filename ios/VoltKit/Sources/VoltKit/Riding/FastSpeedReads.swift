@@ -88,7 +88,7 @@ public final class FastSpeedReads {
     private var show = true
     private var period: Int64 = FastSpeedReads.PERIOD_MS
     /// For FastVerify: the latest answer's speed when exactly one band fits (NaN otherwise), and the pushes that disagreed.
-    private var checkAt = Double.nan
+    private var checkAt = Double.nan, wireAt = Double.nan
     private var disagreementCount: Int64 = 0, answerAskedAt: Int64 = -1
 
     public init() {}
@@ -99,7 +99,7 @@ public final class FastSpeedReads {
         isOutstanding = false; askedMs = -1; missesInRow = 0; readCount = 0; answerCount = 0; missCount = 0; stopped = .NONE
         sample = .nan; sampleAtMs = -1; pushKmh = .nan; pushMs = -1; drop()
         disagreeRun = 0; disagreePushMs = -1; pushAgreed = false; peakKmh = .nan; movingAt = .nan; movingAtMs = -1
-        checkAt = .nan; disagreementCount = 0
+        checkAt = .nan; wireAt = .nan; disagreementCount = 0
     }
     /// The model became known (or changed) on this link: its layout, keeping the counts.
     public func layout(_ layout: [Int]?) {
@@ -171,10 +171,11 @@ public final class FastSpeedReads {
     @discardableResult
     public func answered(_ status: Int, _ payload: [UInt8], _ nowMs: Int64) -> Double? {
         if !isOutstanding { return nil }
-        isOutstanding = false; answerCount += 1; missesInRow = 0; checkAt = .nan; answerAskedAt = Swift.min(askedMs, nowMs)
+        isOutstanding = false; answerCount += 1; missesInRow = 0; checkAt = .nan; wireAt = .nan; answerAskedAt = Swift.min(askedMs, nowMs)
         guard stopped == .NONE, let layout = speedLayout else { return nil }
         if status != 0 { stopped = .REFUSED; return nil }
         guard let wire = FastSpeedReads.speed(layout, payload) else { stopped = .LAYOUT; return nil }
+        wireAt = wire
         let askMs = Swift.min(askedMs, nowMs)
         // A byte that isn't 0 means the wheel turns, whatever the band: the stillness gates' evidence, sure or not.
         if wire > 0 && show { movingAt = wire; movingAtMs = nowMs }
@@ -298,6 +299,9 @@ public final class FastSpeedReads {
     /// For FastVerify, after answered(): this answer's unwrapped speed when exactly one band fits the push's and the
     /// chain's windows, shown or not, else nil (two bands: no single speed to judge).
     public func checkKmh() -> Double? { checkAt.isFinite ? checkAt : nil }
+    /// For FastVerify, after answered(): this answer's byte as read (km/h, before any band: under WRAP_KMH), whether or
+    /// not a band fitted, else nil (no answer read: a refusal, a wrong length, a stopped read).
+    public func wireKmh() -> Double? { wireAt.isFinite ? wireAt : nil }
     /// When the latest answer (checkKmh()'s, or one the reads disagreed with) was asked, or -1.
     public func answerAskedMs() -> Int64 { answerAskedAt }
     /// Pushes on this link the answers disagreed with (each counted once; the same count DISAGREES_TO_STOP runs on).

@@ -1988,6 +1988,8 @@ public final class Session {
     }
     /// This link's check record, for tests and diagnostics (nil where none runs).
     public var fasterVerifyRecord: FastVerify.Record? { fastCheckLink?.record }
+    /// This link's check itself, for tests (its descent and fine levels are never stored).
+    var fasterVerifyLink: FastVerify.Link? { fastCheckLink }
 
     /// A write in flight or waiting (every write is the admitted change), a PIN read, a try or a model check.
     private var fastWriteBusy: Bool { mutation != nil || pinReadPending || (test.map { !$0.terminal } ?? false) || discovering }
@@ -2136,7 +2138,9 @@ public final class Session {
             fastReads.answered(f.error, Array(f.data.dropFirst()), now)
             // The check judges each unwrapped answer (shown or not) against the reports either side of it when it was
             // asked after the first and landed before the second; a dropped chain is one that didn't agree, and a stop is
-            // evidence.
+            // evidence. Every answer's byte, sure of its band or not: one under walking pace ends the descent's moving
+            // segment (Android #1031).
+            if let check, let wire = fastReads.wireKmh() { check.speedRead(wire, fastReads.answerAskedMs()) }
             if let check, let kmh = fastReads.checkKmh() { check.speedAnswer(kmh, fastReads.answerAskedMs(), now) }
             if let check, fastReads.disagreements() != drops { check.speedDisagreed(fastReads.answerAskedMs(), now) }
             if before != fastReads.stop() { check?.speedStop(fastReads.stop()); fastSummary(ending: true) }
