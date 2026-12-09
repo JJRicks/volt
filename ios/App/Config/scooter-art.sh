@@ -5,7 +5,7 @@
 #   VOLT_STORE_ART=0  (or unset) the dev and GitHub builds: the photos Android bundles, res/drawable-nodpi.
 # Both folders hold the same 57 file names at the same pixel sizes (StoreArtScriptTests), so the app reads either set
 # by the same names. Every picture either set could have left in the bundle is removed first, so switching flavours in
-# one build folder never mixes them. The built Info.plist then says which set it holds (VoltScooterArt: photos or
+# one build folder never mixes them. The built Info.plist then says which set it holds (voltScooterArt: photos or
 # drawings), and the app picks the geometry measured on that set (ScooterArt).
 #
 # Xcode runs it as the Volt target's "Scooter pictures" build phase. For tests: scooter-art.sh --dest DIR [--plist FILE].
@@ -57,7 +57,7 @@ if [ "$set_name" = drawings ]; then
 fi
 
 if [ -n "$plist" ]; then
-    /usr/libexec/PlistBuddy -c "Set :VoltScooterArt $set_name" "$plist" 2>/dev/null \
-        || /usr/libexec/PlistBuddy -c "Add :VoltScooterArt string $set_name" "$plist"
+    /usr/libexec/PlistBuddy -c "Set :voltScooterArt $set_name" "$plist" 2>/dev/null \
+        || /usr/libexec/PlistBuddy -c "Add :voltScooterArt string $set_name" "$plist"
 fi
 echo "scooter-art: ${#sources[@]} pictures ($set_name) into $dest"

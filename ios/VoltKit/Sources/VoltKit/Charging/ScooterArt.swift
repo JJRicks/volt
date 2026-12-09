@@ -12,7 +12,7 @@ public enum ScooterArt: String, Sendable, CaseIterable {
     /// Our own drawings (store-art/): the store flavour.
     case drawings
 
-    /// The set a built app says it holds (its Info.plist's VoltScooterArt, written by scooter-art.sh); photos when unsaid.
+    /// The set a built app says it holds (its Info.plist's voltScooterArt, written by scooter-art.sh); photos when unsaid.
     public static func named(_ value: String?) -> ScooterArt { value == ScooterArt.drawings.rawValue ? .drawings : .photos }
 }
 

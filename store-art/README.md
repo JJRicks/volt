@@ -19,7 +19,7 @@ Build with `VOLT_STORE_ART=1`, set in `ios/App/Config/Local.xcconfig` or on the 
   - It first removes anything either set could have left behind, so switching flavours in one build folder never mixes
     them.
   - It refuses a store build whose files match a photo.
-  - It writes `VoltScooterArt` (`photos` or `drawings`) into the built Info.plist.
+  - It writes `voltScooterArt` (`photos` or `drawings`) into the built Info.plist.
 - The app reads that mark (`ScooterArt.bundled`) to pick the geometry measured on its set.
   - Three drawings' folded stills stand a pixel or three off the photos' tyre rows: ST3 Pro 471, N65i 350, N65i II 521.
     VoltKit's `ChargeFolded.forKey(_:art:)` carries those rows.

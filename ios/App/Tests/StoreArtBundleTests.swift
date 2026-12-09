@@ -18,7 +18,7 @@ final class StoreArtBundleTests: XCTestCase {
     }
 
     func testTheBundleHoldsTheSetItNames() throws {
-        let mark = Bundle.main.object(forInfoDictionaryKey: "VoltScooterArt") as? String
+        let mark = Bundle.main.object(forInfoDictionaryKey: "voltScooterArt") as? String
         XCTAssertTrue(mark == "photos" || mark == "drawings", "the build phase marks the app (\(mark ?? "nil"))")
         XCTAssertEqual(ScooterArt.bundled.rawValue, mark)
         let bundled = try webps(Bundle.main.bundleURL)

@@ -118,7 +118,7 @@ final class StoreArtScriptTests: XCTestCase {
     }
 
     #if os(macOS)
-    /// The script marks the built app with the set it copied (VoltScooterArt in its Info.plist), which picks the matching
+    /// The script marks the built app with the set it copied (voltScooterArt in its Info.plist), which picks the matching
     /// geometry (ScooterArt).
     func testTheBuildIsMarkedWithItsSet() throws {
         for (store, set) in [("1", "drawings"), ("0", "photos")] {
@@ -127,7 +127,7 @@ final class StoreArtScriptTests: XCTestCase {
             let r = try copy(store: store, plist: plist)
             XCTAssertEqual(r.status, 0, r.out)
             let info = try PropertyListSerialization.propertyList(from: Data(contentsOf: plist), format: nil) as? [String: Any]
-            XCTAssertEqual(info?["VoltScooterArt"] as? String, set)
+            XCTAssertEqual(info?["voltScooterArt"] as? String, set)
         }
     }
     #endif
