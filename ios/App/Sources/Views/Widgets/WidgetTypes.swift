@@ -321,6 +321,10 @@ struct SettingTile: View {
         var short: String? = nil
         /// Its readback has no words: VoiceOver hears ", unreadable value" after its name (#941 F02).
         var unreadable = false
+        /// A labelled sentinel the resolver won't change from (#979 F06, QuickAccessActions.sentinelRefused): muted, no lead
+        /// accent, at 65%, and VoiceOver hears the Controls row's words after the value (refusedNote).
+        var refusedNote: String? = nil
+        var refused: Bool { refusedNote != nil }
     }
 
     private func look() -> Look {
@@ -335,28 +339,46 @@ struct SettingTile: View {
         }
         if let own = ownLook() { return own }
         let variant = entry.featureKey.flatMap { connection.controlVariant($0) }
+        let decision = entry.featureKey.flatMap { connection.session?.decision($0) }
         return SettingTile.controlLook(CleanHomeQuickLogic.row(connection, entry.featureKey), connection.controls, units: units,
-                                       variant: variant)
+                                       variant: variant, decision: decision)
     }
 
     /// A control tile's look: live by Clean Home's own rule (CleanHomeQuickLogic.valueLive: QuickAccessGrid's
     /// featureLive, so a status past its 7 s window dims the tile and its circle together; #933 F04).
     /// An unreadable readback (CleanHomeQuickLogic.unreadable) shows no value, a dash, as Android's tile does (#941 F02).
+    /// A labelled sentinel has a short form for a narrow tile ("80%" for "Default (80%)"; #979 F05), and while the live
+    /// `decision` refuses changes from it (#979 F06) the tile is muted and says the Controls row's words.
     static func controlLook(_ row: ControlPanel.Row?, _ controls: ControlPanel.Snapshot, units: String,
-                            variant: FeatureVariant? = nil) -> Look {
+                            variant: FeatureVariant? = nil, decision: CapabilityResolver.Decision? = nil) -> Look {
         let live = CleanHomeQuickLogic.valueLive(row, controls)
         let unknown = CleanHomeQuickLogic.unreadable(row, variant) && row?.pending != true
         let value = unknown ? L.noReading : SettingTile.valueText(row, units: units)
-        let short = unknown ? nil : SettingTile.shortValueText(row, units: units)
+        let short = unknown ? nil : SettingTile.sentinelShortText(row, variant) ?? SettingTile.shortValueText(row, units: units)
         let toggle = row?.kind == .toggle
         let on = toggle && row?.current != nil && row?.current == row?.onValue
         var look = Look(value: value, live: live, toggle: toggle, on: on, available: live && row?.pending == false, short: short)
         look.unreadable = unknown
+        if !unknown, let current = row?.current, let decision, QuickAccessActions.sentinelRefused(decision, current) {
+            look.refusedNote = QuickAccessActions.refusedNote(decision)
+        }
         return look
     }
 
-    /// What VoiceOver says of a tile's value: the value, or that it's the last known one.
-    static func spokenValue(_ l: Look) -> String { l.live ? l.value : ControlsText.lastKnownValue(l.value) }
+    /// QuickAccessGrid: a labelled sentinel's short form, the narrow-label ladder's second rung (full, then short, never
+    /// cut; #979 F05); nil while a change waits ("Updating") or for any other value.
+    static func sentinelShortText(_ row: ControlPanel.Row?, _ variant: FeatureVariant?) -> String? {
+        guard let row, !row.pending, let current = row.current else { return nil }
+        return QuickAccessActions.sentinelShort(variant, current)
+    }
+
+    /// What VoiceOver says of a tile's value: the value, or that it's the last known one; a refused sentinel's then says
+    /// why it can't be changed (QuickAccessGrid: dashboard_model_tile_desc_part with the row's words).
+    static func spokenValue(_ l: Look) -> String {
+        let value = l.live ? l.value : ControlsText.lastKnownValue(l.value)
+        guard let note = l.refusedNote else { return value }
+        return value + TextCatalog.string("dashboard_model_tile_desc_part", note)
+    }
 
     /// A control tile's value: Updating while a change waits; no current value (a short status frame left it out) is
     /// no state at all, never Off (QuickAccessGrid: value null); otherwise the full option name (DisplayUnits.
@@ -424,8 +446,9 @@ struct SettingTile: View {
     var body: some View {
         let l = look()
         let _ = SettingTile.note(entry.id, l.value)
-        let highlight = lead && l.live
-        let ink: Color = highlight ? .white : l.live ? VoltPalette.text : VoltPalette.muted
+        // A refused sentinel has no lead accent and is greyed, as the Controls row's name is (#979 F06).
+        let highlight = lead && l.live && !l.refused
+        let ink: Color = highlight ? .white : l.live && !l.refused ? VoltPalette.text : VoltPalette.muted
         Button(action: tap) {
             HStack(alignment: .center, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -455,6 +478,8 @@ struct SettingTile: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        // QuickAccessGrid: the refused tile at 65%, as a blocked charge control's.
+        .opacity(l.refused ? 0.65 : 1)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(SettingTile.spokenName(entry) + (l.unreadable ? TextCatalog.string("dashboard_model_tile_desc_unreadable") : ""))
         .accessibilityValue(SettingTile.spokenValue(l))
@@ -556,9 +581,20 @@ struct ShortcutsWidget: View {
         return !CleanHomeQuickLogic.controlLive(connection, key)
     }
 
+    /// QuickAccessGrid's refused (#979 F06): a square showing a labelled sentinel the live decision won't change from
+    /// (the charge limit's "Default (80%)") is at 65% and VoiceOver hears its value and the Controls row's words
+    /// ("Default (80%), unknown value · can't change safely"); nil for any other.
+    static func refusedWords(_ entry: QuickAccessActions.Entry, _ connection: ScooterConnection) -> String? {
+        guard let key = entry.featureKey, let row = CleanHomeQuickLogic.row(connection, key),
+              let note = CleanHomeQuickLogic.refusedNote(row, connection.session?.decision(key)),
+              let words = CleanHomeQuickLogic.valueWords(row, connection.controlVariant(key)) else { return nil }
+        return words + TextCatalog.string("dashboard_model_tile_desc_part", note)
+    }
+
     private func cell(_ entry: QuickAccessActions.Entry, iconsOnly: Bool, stacked: Bool) -> some View {
         let on = ShortcutsWidget.switchedOn(entry, connection)
         let stale = ShortcutsWidget.stale(entry, connection)
+        let refused = ShortcutsWidget.refusedWords(entry, connection)
         return Button { actions.quick(entry.id) } label: {
             Group {
                 if iconsOnly {
@@ -583,9 +619,9 @@ struct ShortcutsWidget: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .opacity(stale ? 0.65 : 1)
+        .opacity(stale || refused != nil ? 0.65 : 1)
         .accessibilityLabel(entry.label + (stale ? TextCatalog.string("dashboard_model_tile_desc_last_seen") : ""))
-        .accessibilityValue(on.map { $0 ? L.on : L.off } ?? "")
+        .accessibilityValue(refused ?? on.map { $0 ? L.on : L.off } ?? "")
     }
 
     /// The name's ladder: the full name, the short one, the short one on two lines (between words).
