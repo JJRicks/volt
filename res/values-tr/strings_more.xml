@@ -1025,5 +1025,5 @@
     <!-- src:df6033571207ddf96ea9b2ab5cf0441acbf46fae -->
     <string name="more_scooters_unreadable_confirm_body">Volt’un okuyabildiği scooterlar listenizde kalır. Geri kalan veriler değiştirilmez, bu telefonda kalır ve bir sonraki yedeğinize eklenir.</string>
     <!-- src:e4a033a8c66af852e56ce85909d909c96cb122f9 -->
-    <string name="more_scooters_unreadable_first">Volt bazı kayıtlı scooter verilerini okuyamıyor. Önce “Scooterlarım” ekranında bu verileri bir kenara ayırın.</string>
+    <string name="more_scooters_unreadable_first">Önce “Scooterlarım” ekranında Volt tarafından okunamayan kayıtlı scooter verilerini kenara ayırın.</string>
 </resources>
