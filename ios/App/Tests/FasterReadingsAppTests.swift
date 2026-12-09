@@ -194,6 +194,24 @@ final class FasterReadingsAppTests: XCTestCase {
         XCTAssertFalse(Session.fasterReadingsOffered(DeviceDescriptor.of(serial: "", advertisedPid: "")), "an unidentified scooter: hidden")
     }
 
+    /// The check's record is written by this build (round 2 F02): its version is the built CFBundleVersion, the rising
+    /// build number (#1023, Config/build-number.sh), so a FAILED reading checks again after an update
+    /// (FastVerify.Record.decode; FastVerifyTests.testRestartsAndUpdates).
+    func testTheCheckIsWrittenByTheBuiltBuildNumber() throws {
+        connect()
+        let built = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String)
+        let number = try XCTUnwrap(Int64(built), "numeric: \(built)")
+        XCTAssertEqual(app.connection?.session?.fasterVerifyVersion, number, "the session's check version is the built number")
+        if number != 1 {
+            XCTAssertEqual(number / 100_000, Int64(AppBackup.ANDROID_VERSION_CODE), "\(number): the rising build number, not a constant")
+        }
+        let failed = "v=\(number - 1);s=6;sn=60;sh=60;sw=1;sk=0;sl=0;p=3;pn=60;ph=60;pw=1;pk=0"
+        let next = FastVerify.Record.decode(failed, number)
+        XCTAssertTrue(next.speed.open() && next.power.open(), "written by the build before: FAILED checks again: \(next.encode())")
+        XCTAssertTrue(FastVerify.Record.decode(failed.replacingOccurrences(of: "v=\(number - 1)", with: "v=\(number)"), number).speed.failed(),
+                      "by this build: stays FAILED")
+    }
+
     // MARK: riding mode
 
     func testOnByDefaultRidingModeReadsUnlessSwitchedOff() {
