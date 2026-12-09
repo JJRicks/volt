@@ -181,6 +181,12 @@ public protocol SessionDelegate: AnyObject {
     func sessionDiscoveryChanged(_ session: Session)
     /// An Experimental controls try (the guided test) moved on: prepared, approved, written, read back, answered, ended.
     func sessionTestChanged(_ session: Session)
+    /// The PIN or proximity switch change that waited for its PIN read ended with nothing sent (heldChange is nil now):
+    /// its read timed out or failed, its backstop ran out, a second tap cancelled it, or the Security page was left. Told
+    /// after any words for it (sessionNotice), so the page drops its pending switch in the same turn and no tap lands on
+    /// a held change that is gone (Android: endHeld's completion refreshes MoreScreen; #1013 F01). A closed or lost link
+    /// ends it quietly: the delegate hears the session's terminal state instead.
+    func sessionHeldChangeEnded(_ session: Session)
 }
 
 public extension SessionDelegate {
@@ -192,6 +198,7 @@ public extension SessionDelegate {
     func sessionNotice(_ session: Session, _ text: String) {}
     func sessionDiscoveryChanged(_ session: Session) {}
     func sessionTestChanged(_ session: Session) {}
+    func sessionHeldChangeEnded(_ session: Session) {}
 }
 
 public final class Session {
@@ -1236,6 +1243,7 @@ public final class Session {
             if self.pinHold.expire(token) != nil {
                 self.event("PIN-read wait ended, nothing sent: " + PinReadHold.End.expired.rawValue)
                 self.notice(TextCatalog.string("ble_pin_status_missing"))
+                self.delegate?.sessionHeldChangeEnded(self)
             }
         }
     }
@@ -1251,10 +1259,13 @@ public final class Session {
     }
 
     /// A wait ends with nothing sent. A second tap says so (its caller); a failed or missing read has already said so; a
-    /// closed link or page is quiet.
+    /// closed link or page is quiet. The delegate hears it ended (sessionHeldChangeEnded), after those words, so the
+    /// Security page never keeps a pending switch whose change is gone (#1013 F01); a closed or lost link is told by the
+    /// session's terminal state instead, so nothing runs on a session still on its way to closed.
     private func endHeld(_ why: PinReadHold.End) {
         guard pinHold.drop() != nil else { return }
         event("PIN-read wait ended, nothing sent: " + why.rawValue)
+        if why != .disconnected { delegate?.sessionHeldChangeEnded(self) }
     }
 
     /// Pair this phone (BleController.bond) up to the pairing itself, which is the phone's: BOND through the gate, then a

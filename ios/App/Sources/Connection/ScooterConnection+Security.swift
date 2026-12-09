@@ -138,10 +138,19 @@ extension ScooterConnection {
     }
 
     /// The Security page closed or Volt left the screen (BleController.securityLeft): a switch change still waiting for its
-    /// PIN read is dropped, never sent.
+    /// PIN read is dropped, never sent (the session tells sessionHeldChangeEnded, which publishes).
     func securityLeft() {
         guard let s = session, s.heldChange != nil else { return }
         s.securityLeft()
+    }
+
+    /// The switch change that waited for its PIN read ended with nothing sent (its read timed out or failed, its backstop,
+    /// a second tap, the page left): the page's state goes out now, without it, so its switch stops showing as pending in
+    /// the same turn as the words, and a tap meant to cancel can't land on a hold that is gone and start the change
+    /// again (#1013 F01; Android: endHeld's completion refreshes MoreScreen). A drop or close leaves .ready, which
+    /// publishes the page empty.
+    func sessionHeldChangeEnded(_ s: Session) {
+        guard s === session else { return }
         publishControls()
     }
 
