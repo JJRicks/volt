@@ -291,7 +291,7 @@ struct RidingFocusFrame: View {
     /// jumps as the link drops, and goes only where the big reading isn't the speed (showSpeedLast: INVISIBLE or GONE).
     private var head: some View {
         let speed = s.spots["big"] == RidingLayout.SPEED
-        return RidingFocusHead(model: model) {
+        return RidingFocusHead(model: model, big: shown("big"), unitBelow: !(side && short), belowRoom: speed) {
             RidingCell(shown: shown("big"), maxSize: 200, unitBelow: !(side && short), below: speed ? s.speedLast : nil, belowRoom: speed)
         }
     }

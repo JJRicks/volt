@@ -159,6 +159,7 @@ struct RidingView: View {
             .offset(x: CGFloat(s.driftX), y: CGFloat(s.driftY))
         }
         .environment(\.ridingLearning, learningHook)
+        .environment(\.ridingWindow, window)
         .sheet(item: learningSheet) { RidingRangeLearningSheet(sheet: $0) }
     }
 }

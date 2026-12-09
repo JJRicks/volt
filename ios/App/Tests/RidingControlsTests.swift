@@ -83,6 +83,25 @@ final class RidingControlsTests: XCTestCase {
         XCTAssertFalse(held.showing[1])
     }
 
+    /// Row 23, the Duo: a wide window's number has a unit line with room right of the unit, a phone's isn't wide, and a
+    /// reading without a unit has no line.
+    func testTheUnitLineOnAWideWindow() {
+        var speed = chip(["Speed"], icon: "speed", main: "18", suffix: "mph")
+        speed.fraction = ".4"
+        let m = RidingFocusUnitLine.metrics([speed])
+        XCTAssertTrue(m.any)
+        XCTAssertGreaterThan(m.cap, 0.5)
+        XCTAssertLessThan(m.unitCap, m.cap)
+        let place = RidingFocusUnitLine.place(m, maxSize: 200, box: CGSize(width: 560, height: 260), chipHeight: 40)
+        XCTAssertNotNil(place)
+        XCTAssertGreaterThan(place?.room ?? 0, 100)
+        XCTAssertGreaterThan(place?.top ?? 0, 0)
+        XCTAssertTrue(RidingChipPlace.wide(669), "the Duo's inner display, open")
+        XCTAssertFalse(RidingChipPlace.wide(440))
+        XCTAssertNil(RidingFocusUnitLine.place(RidingFocusUnitLine.metrics([chip(["Clock"], icon: "clock", main: "12:48")]), maxSize: 200,
+                                               box: CGSize(width: 560, height: 260), chipHeight: 40))
+    }
+
     /// Row 22: "Code 36" on a phone, "36" alone with the link down, the full and short wording on a wide window.
     func testWarningChipWordingLadder() {
         let short = TextCatalog.string("riding_warning_code_short", "36"), full = TextCatalog.string("riding_warning_code", "36")

@@ -286,39 +286,129 @@ enum RidingFocusChips {
     }
 }
 
-/// Focus's head: the big number above its chips' rows (RidingScreen.ChipsHead).
+/// The Duo's inner display, or any window 600 pt or more on its smallest side (RidingChipPlace.wide): Focus's chips may sit
+/// on the big number's unit line, right of the unit, when every chip picked fits one row there (RidingUnitLine.place).
+enum RidingFocusUnitLine {
+    /// Android's UNIT_LINE_GAP_DP (after the unit) and UNIT_LINE_CLEAR_DP (under the number's capitals); the number's own
+    /// 2 pt above and 4 pt below (NumberView).
+    static let gap = 16, clear = 6, topPx = 2, bottomPx = 4
+
+    struct Metrics: Equatable { var cap, unitCap, unit, everyday: Float; var any: Bool }
+
+    /// NumberView.unitLine: per point of the number's size, from its widest values (every figure an 8).
+    static func metrics(_ samples: [RidingShown]) -> Metrics {
+        let f = RidingNumberView.fonts(100, unitBelow: true)
+        var unit: CGFloat = 0, everyday: CGFloat = 0, any = false
+        for s in samples {
+            let suffix = RidingNumberView.width(s.suffix, f.small)
+            any = any || !s.suffix.isEmpty
+            unit = max(unit, suffix)
+            let main = RidingUnitLine.everyday(RidingChipMeasure.widest(s.main)) ?? ""
+            let line = RidingNumberView.width(s.prefix, f.small) + RidingNumberView.width(main, f.big) + RidingNumberView.width(s.fraction, f.fraction)
+            everyday = max(everyday, max(suffix, line))
+        }
+        return Metrics(cap: Float(RidingNumberView.cap(f.big) / 100), unitCap: Float(RidingNumberView.cap(f.small) / 100),
+                       unit: Float(unit / 100), everyday: Float(everyday / 100), any: any)
+    }
+
+    /// The unit line's row in a number box (its top in the box, and the room right of the unit), or nil where there's none.
+    static func place(_ m: Metrics, maxSize: CGFloat, box: CGSize, chipHeight: Int) -> RidingUnitLine.Place? {
+        guard m.any else { return nil }
+        let place = RidingUnitLine.place(capPerPx: m.cap, unitCapPerPx: m.unitCap, unitWidthPerPx: m.unit, everydayWidthPerPx: m.everyday,
+                                         maxPx: Float(maxSize), width: Int(box.width), height: Int(box.height), topPx: topPx,
+                                         bottomPx: bottomPx, chipHeight: chipHeight, gap: gap, clear: clear)
+        return place.room > 0 ? place : nil
+    }
+}
+
+/// Focus's head: the big number above its chips' rows, or on a wide window the chips on the number's unit line
+/// (RidingScreen.ChipsHead), the choice held for the size and units (RidingChipPlace.Latch).
 struct RidingFocusHead<Number: View>: View {
     @ObservedObject var model: RidingModel
+    /// The big number's reading, largest size and unit under it: the unit line is worked out from them.
+    var big: RidingShown? = nil
+    var maxSize: CGFloat = 200
+    var unitBelow = true
+    /// What RidingCell puts above and below the number: its label, and the Last line's room.
+    var belowRoom = false
     @ViewBuilder let number: () -> Number
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.ridingWindow) private var window
+    @State private var latch = RidingChipPlace.Latch()
 
     private var contents: [String] {
         RidingFrames.FOCUS_CHIPS.compactMap { model.snapshot.spots[$0] }.filter { RidingLayout.shows($0) }
     }
 
+    /// The number's box in the head: under the cell's label (and its 2 pt), over the Last line's room.
+    private func box(_ size: CGSize) -> (top: CGFloat, size: CGSize) {
+        let line = RidingType.uiFont(.regular, RidingMetrics.labelSize, typeSize).lineHeight
+        let top = ceil(line) + 2
+        let below = belowRoom ? ceil(line) + 2 : 0
+        return (top, CGSize(width: size.width, height: max(0, size.height - top - below)))
+    }
+
+    /// The chips' place on the unit line (their row's top in the head and the room), or nil for rows under the number.
+    private func onLine(_ picked: [String], _ size: CGSize) -> (top: CGFloat, placed: RidingFocusChips.Placed)? {
+        guard RidingChipPlace.wide(Int(min(window.width, window.height))), unitBelow, let big, !picked.isEmpty else { return nil }
+        let rowHeight = Int(RidingChipMeasure.height(typeSize))
+        let numberBox = box(size)
+        guard let place = RidingFocusUnitLine.place(RidingFocusUnitLine.metrics([big]), maxSize: maxSize, box: numberBox.size,
+                                                    chipHeight: rowHeight) else { return nil }
+        let oneRow = RidingFocusChips.place(contents: picked, readings: model.snapshot.readings, samples: model.chipSamples, typeSize: typeSize,
+                                            width: CGFloat(place.room), height: CGFloat(rowHeight * 2))
+        let chosen = latch.choose(width: Int(size.width), height: Int(size.height), units: big.suffix) {
+            RidingChipPlace.onUnitLine(wide: true, unitBelow: true, hasUnit: true, room: place.room, oneRow: oneRow.split)
+        }
+        return chosen ? (numberBox.top + CGFloat(place.top), oneRow) : nil
+    }
+
     var body: some View {
         GeometryReader { g in
             let picked = contents
-            let placed = RidingFocusChips.place(contents: picked, readings: model.snapshot.readings, samples: model.chipSamples,
-                                                typeSize: typeSize, width: g.size.width, height: g.size.height)
-            VStack(spacing: 0) {
-                number().frame(height: placed.numberHeight)
-                if placed.height > 0 {
-                    ZStack(alignment: .topLeading) {
-                        ForEach(Array(picked.enumerated()), id: \.offset) { i, content in
-                            if placed.showing[i], let chip = model.snapshot.readings[content] {
-                                RidingChip(shown: chip, content: content, rung: placed.split.rung, step: placed.split.step[i],
-                                           height: CGFloat(placed.rowHeight))
-                                    .frame(width: CGFloat(placed.widths[i]), alignment: .leading)
-                                    .offset(x: CGFloat(placed.lefts[i]),
-                                            y: CGFloat(placed.split.row[i] * (placed.rowHeight + RidingFocusChips.gap)))
-                            }
-                        }
+            if let line = onLine(picked, g.size) {
+                let across = CGFloat(line.placed.split.across(line.placed.widths, line.placed.showing, gap: RidingFocusChips.gap))
+                ZStack(alignment: .topLeading) {
+                    number().frame(width: g.size.width, height: g.size.height)
+                    chips(picked, line.placed).frame(width: across, height: line.placed.height, alignment: .topLeading)
+                        .offset(x: g.size.width - across, y: line.top)
+                }
+            } else {
+                let placed = RidingFocusChips.place(contents: picked, readings: model.snapshot.readings, samples: model.chipSamples,
+                                                    typeSize: typeSize, width: g.size.width, height: g.size.height)
+                VStack(spacing: 0) {
+                    number().frame(height: placed.numberHeight)
+                    if placed.height > 0 {
+                        chips(picked, placed)
+                            .frame(width: g.size.width, height: placed.height, alignment: .topLeading)
+                            .padding(.top, RidingFocusChips.rowsGap)
                     }
-                    .frame(width: g.size.width, height: placed.height, alignment: .topLeading)
-                    .padding(.top, RidingFocusChips.rowsGap)
                 }
             }
         }
+    }
+
+    private func chips(_ picked: [String], _ placed: RidingFocusChips.Placed) -> some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(Array(picked.enumerated()), id: \.offset) { i, content in
+                if placed.showing[i], let chip = model.snapshot.readings[content] {
+                    RidingChip(shown: chip, content: content, rung: placed.split.rung, step: placed.split.step[i], height: CGFloat(placed.rowHeight))
+                        .frame(width: CGFloat(placed.widths[i]), alignment: .leading)
+                        .offset(x: CGFloat(placed.lefts[i]), y: CGFloat(placed.split.row[i] * (placed.rowHeight + RidingFocusChips.gap)))
+                }
+            }
+        }
+    }
+}
+
+private struct RidingWindowKey: EnvironmentKey {
+    static let defaultValue = CGSize.zero
+}
+
+extension EnvironmentValues {
+    /// The window riding mode fills (RidingWindow.size), for the parts that read its shape (Focus's unit line).
+    var ridingWindow: CGSize {
+        get { self[RidingWindowKey.self] }
+        set { self[RidingWindowKey.self] = newValue }
     }
 }
