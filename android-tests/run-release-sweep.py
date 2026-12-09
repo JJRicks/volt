@@ -126,7 +126,7 @@ PARTS = ('ChargeTimeSizeValidation', 'ChargeTimeSteadyValidation', 'ChargingWord
          'ModelHomeValidation', 'ModelPhotosValidation', 'OwnerModelValidation', 'ReportShortcutsValidation',
          'RidingBatteryGaugeValidation', 'RidingChipRowValidation', 'RidingFromZeroValidation', 'RidingRangeLearningValidation', 'RidingRangeStartValidation',
          'ScooterOffValidation', 'UnlockGuideValidation', 'WidgetsEditValidation', 'ControlsTouchupsValidation',
-         'SecurityHoldValidation', 'BackupSaveCheckValidation')
+         'SecurityHoldValidation', 'BackupSaveCheckValidation', 'EuModelsNoteValidation')
 
 
 def inst(name, cls, *extra, grant=ALL, size=None, hidden_api=False, pseudo=False, report_only=False):
@@ -300,6 +300,12 @@ STEPS += [
     # the sentinel's short form on a one-row card of four tiles (#965 F05).
     *[inst(f'controls-touchups-{label}-{theme}', T + 'ControlsTouchupsValidation', '-e', 'size_label', label, '-e', 'theme', theme, size=size)
       for label, size in (('344', PHONE[0]), ('412', '412x915'), ('fold', '790x820')) for theme in ('dark', 'light')],
+    # The scooter pages' "Limited features on EU models" note (owner, Dec 8 2026): shown for an ES GT3 Max, none for a US one,
+    # its × remembered per saved scooter through a reconnect, another scooter still shown; its words whole beside the × at
+    # 344 dp (1x and 1.3x system font), a phone and the unfolded Fold, dark and light.
+    *[inst(f'eu-models-note-{label}-{theme}', T + 'EuModelsNoteValidation', '-e', 'size_label', label, '-e', 'theme', theme, size=size)
+      for label, size in (('344', PHONE[0]), ('412', '412x915'), ('fold', '790x820')) for theme in ('dark', 'light')],
+    inst('eu-models-note-344-large', T + 'EuModelsNoteValidation', '-e', 'size_label', '344', '-e', 'theme', 'light', '-e', 'font_scale', '1.3', size=PHONE[0]),
     inst('charging-pill-344-large', T + 'ChargingPillValidation', '-e', 'size_label', '344', '-e', 'text', '1.8', '-e', 'styles', 'clean', '-e', 'unit', 'c', size=PHONE[0]),
     # "Estimating time left" first (ChargeEstimateHold, owner Nov 23 2026): the held and shown time on the tile, the live card
     # and Charge done by, Widgets and Clean, dark and light, on a phone and the unfolded Fold.

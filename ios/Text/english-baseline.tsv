@@ -81,7 +81,7 @@ ios/VoltKit/Sources/VoltKit/Home/HomeQuickActions.swift	6	Quick access ids ("sec
 ios/VoltKit/Sources/VoltKit/Home/HubPages.swift	4	Quick access ids and sheet section ids, as HubRoutes.java: never shown
 ios/VoltKit/Sources/VoltKit/Maintenance/MaintenanceDefaults.swift	28	the manual table's model names and manual titles (Android's MaintenanceDefaults keeps them as English data)
 ios/VoltKit/Sources/VoltKit/Outbound.swift	4	log descriptions (key hidden)
-ios/VoltKit/Sources/VoltKit/Prefs/PrefsRegistry.swift	305	registry notes on each backed-up key (where Android reads it, why it is kept): documentation data, never shown
+ios/VoltKit/Sources/VoltKit/Prefs/PrefsRegistry.swift	306	registry notes on each backed-up key (where Android reads it, why it is kept): documentation data, never shown
 ios/VoltKit/Sources/VoltKit/Replay/DigestPaths.swift	3	replay kit tool messages, not shown in the app
 ios/VoltKit/Sources/VoltKit/Replay/ReplayDigest+Backup.swift	15	replay kit digest values and manifest field names for tools/ios/replay-compare.sh, not shown in the app
 ios/VoltKit/Sources/VoltKit/Replay/ReplayDigest+Rides.swift	1	replay kit digest value for tools/ios/replay-compare.sh, not shown in the app
