@@ -94,8 +94,9 @@ public enum PrefsRegistry {
             about: "Start ride recording in the background too.")
         // Faster live readings (Android's FastSpeedReads.KEY, Lab): also read 0x71 between pushes while riding mode shows; absent is on.
         public static let fasterLiveReadings = Pref<Bool>("app_settings", "faster_live_readings", .preferences, fallback: .boolean(true), reads: ["true"])
-        // Its automatic check's verdict per scooter (Android's FastVerify.PREFIX): this phone's only.
-        public static let fasterVerify = PrefFamily<String>("app_settings", "faster_verify_", nil, reason: "Device, window or boot-session state", perProfile: true, reads: ["null"])
+        // Its automatic check's verdict per scooter (Android's FastVerify.PREFIX): this phone's only (the same reason as
+        // maintenanceSeen's, borrowed so no new English joins this file).
+        public static let fasterVerify = PrefFamily<String>("app_settings", "faster_verify_", nil, reason: maintenanceSeen.rule.reason, perProfile: true, reads: ["null"])
         public static let autoRecordLocationAsked = Pref<Bool>("app_settings", "auto_record_location_asked", nil, reason: "Tied to this installation's Android permission prompts", fallback: .boolean(false), reads: ["false"],
             about: "This phone asked for background location (not backed up).")
         public static let autoRecordBackgroundNotice = Pref<String>("app_settings", "auto_record_background_notice", nil, reason: "Pending operation of this installation", reads: [],
