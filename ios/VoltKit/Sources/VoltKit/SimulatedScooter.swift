@@ -47,7 +47,9 @@ public final class SimulatedScooter: ScooterLink {
     public func write(_ frame: OutboundFrame) {
         guard !closed else { return }
         written.append(frame)
-        scheduler.after(writeDelayMs) { [weak self] in self?.session?.linkWriteFinished(success: true) }
+        var writeDelay = writeDelayMs
+        if case .read(let command) = frame.kind, let own = readWriteDelayMs[command] { writeDelay = own }
+        scheduler.after(writeDelay) { [weak self] in self?.session?.linkWriteFinished(success: true) }
         switch frame.kind {
         case .ownerCheck:
             let identity = Array(frame.bytes[7..<13])
@@ -142,6 +144,9 @@ public final class SimulatedScooter: ScooterLink {
 
     /// Sends an unsolicited report (0x90, 0x91, 0x92) as the scooter does while it is on.
     public func push(_ cmd: Int, _ dataWithStatus: [UInt8]) { reply(cmd, dataWithStatus) }
+
+    /// A read's write callback delay, where it differs from writeDelayMs (one slow write among quick ones).
+    public var readWriteDelayMs: [ReadCommand: Int64] = [:]
 
     /// A read's reply delay, where it differs from replyDelayMs (to change the order replies arrive in).
     public var readDelayMs: [ReadCommand: Int64] = [:]

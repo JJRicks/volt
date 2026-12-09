@@ -11,7 +11,7 @@ import XCTest
 struct JavaRandom {
     private var seed: UInt64
     init(_ seed: Int64) { self.seed = (UInt64(bitPattern: seed) ^ 0x5DEECE66D) & ((1 << 48) - 1) }
-    private mutating func next(_ bits: Int) -> Int32 {
+    mutating func next(_ bits: Int) -> Int32 {
         seed = (seed &* 0x5DEECE66D &+ 0xB) & ((1 << 48) - 1)
         return Int32(truncatingIfNeeded: Int64(bitPattern: seed) >> (48 - bits))
     }

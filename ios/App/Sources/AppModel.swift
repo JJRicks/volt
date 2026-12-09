@@ -52,6 +52,9 @@ final class AppModel: ObservableObject {
     /// Find it nearby's tally (BleController's FindNearby.Timeouts, in memory only): failed attempts at the saved address,
     /// and those in this stay on Home. Connection/AppModel+FindNearby.swift feeds it.
     @Published var findTimeouts = FindNearby.Timeouts()
+    /// Saved scooters whose EU models note was dismissed while simulating: this session only, never stored
+    /// (EuModelsNote.stored; MainActivity's euNotesHiddenInSimulation).
+    @Published var euNotesHiddenInSimulation: Set<String> = []
     /// What feeds it from the connection (ScooterService.observeTelemetry and persistHistory); "history_enabled" (Data &
     /// history's switch, default on) decides the timelines, never the latest snapshot.
     private(set) lazy var historyObserver: HistoryObserver = { [settings, history] in
@@ -527,6 +530,12 @@ final class AppModel: ObservableObject {
         // Telemetry refresh, read at every poll tick (BleController.pollTick): BleController's recording flag is
         // isRecording() || isChargeRecording() || holding() (ScooterService.bleVisibility's argument).
         c.recordingNow = { [weak self] in self?.checkBlockedByRecording ?? false }
+        // Faster live readings (Lab; FastSpeedReads): the switch in this app's settings, read at each tick.
+        let fasterSettings = Prefs(UserDefaultsPrefStorage(settings))
+        c.fasterReadingsEnabled = { fasterSettings.get(PrefsRegistry.App.fasterLiveReadings) ?? FastSpeedReads.DEFAULT_ON }
+        // Its automatic check's verdicts (FastVerify), per scooter, in the same settings (this phone's only).
+        c.fasterVerifyLoad = { id in PrefsRegistry.App.fasterVerify(id).flatMap { fasterSettings.get($0) } }
+        c.fasterVerifySave = { id, record in if let pref = PrefsRegistry.App.fasterVerify(id) { _ = fasterSettings.set(pref, record) } }
         c.batteryReadIntervalMs = { [weak self] in
             let r = self?.workReasons ?? .none
             return ConnectionSettings.batteryReadIntervalMs(storedMs: ConnectionSettings.refreshMs(settings),

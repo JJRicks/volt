@@ -54,6 +54,8 @@ public final class RidingSession {
         public let autoEnds: Int64
         public let linkSeen: Bool
         let leave: RidingLink.Leave?
+        /// Max's held faster peak, the push it was shown over and the last speed shown (RidingValues.heldMax), or nil.
+        public var heldMax: [Double]? = nil
 
         public func distance() -> [Double] {
             [bankedKm, baseKm, peakKm, fromRecording ? 1 : 0, wholeKm ? 1 : 0, tripSeenKm, tripSeenWhole ? 1 : 0]
@@ -65,13 +67,13 @@ public final class RidingSession {
         }
         /// Rebuilds saved state, or nil for anything this app can't have saved.
         public static func of(_ profileId: String?, _ openedMs: Int64, _ distance: [Double]?, speed: [Double]? = nil, autoEnds: Int64 = -1,
-                              linkSeen: Bool = false, leave: [Int64]? = nil) -> Resume? {
+                              linkSeen: Bool = false, leave: [Int64]? = nil, heldMax: [Double]? = nil) -> Resume? {
             guard let profileId, openedMs >= 0, let distance, distance.count == 7, distance[0].isFinite, distance[0] >= 0 else { return nil }
             let left = RidingLink.Leave.of(leave)
             if leave != nil && left == nil { return nil }
             return Resume(profileId: profileId, openedMs: openedMs, bankedKm: distance[0], baseKm: distance[1], peakKm: distance[2],
                           tripSeenKm: distance[5], fromRecording: distance[3] != 0, wholeKm: distance[4] != 0, tripSeenWhole: distance[6] != 0,
-                          speed: speed, autoEnds: autoEnds, linkSeen: linkSeen, leave: left)
+                          speed: speed, autoEnds: autoEnds, linkSeen: linkSeen, leave: left, heldMax: heldMax)
         }
         /// Restoring a saved riding mode: true when it should show Home instead.
         public static func restoresHome(_ resume: Resume?, autoEndsNow: Int64, now: RidingLink.Now, recording: Bool, elapsedMs: Int64) -> Bool {
@@ -87,6 +89,10 @@ public final class RidingSession {
         values = RidingValues(scale ?? RidingValues.PowerScale())
         let resumes = resume != nil && self.profileId == resume!.profileId && resume!.openedMs <= nowMs
         openedMs = resumes ? resume!.openedMs : nowMs
+        // Max's held faster peak: never from before this riding mode opened, and with the last speed shown kept across a
+        // rebuild (Android #1027).
+        values.opened(openedMs)
+        if resumes { values.heldMax(resume!.heldMax, nowMs) }
         if resumes, let r = resume {
             bankedKm = r.bankedKm; baseKm = r.baseKm; peakKm = r.peakKm; fromRecording = r.fromRecording; wholeKm = r.wholeKm
             tripSeenKm = r.tripSeenKm; tripSeenWhole = r.tripSeenWhole; linkSeen = r.linkSeen
@@ -103,7 +109,7 @@ public final class RidingSession {
     public func resume() -> Resume {
         Resume(profileId: profileId, openedMs: openedMs, bankedKm: bankedKm, baseKm: baseKm, peakKm: peakKm, tripSeenKm: tripSeenKm,
                fromRecording: fromRecording, wholeKm: wholeKm, tripSeenWhole: tripSeenWhole, speed: speed.state(), autoEnds: autoEnds,
-               linkSeen: linkSeen, leave: leave)
+               linkSeen: linkSeen, leave: leave, heldMax: values.heldMax())
     }
 
     public func autoEnded(_ autoEndsNow: Int64) -> Bool { autoEndsNow > autoEnds }

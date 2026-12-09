@@ -525,6 +525,20 @@ final class ParityExportRidingNight {
             out.close(']');
         }
         out.close(']');
+        // The tune menu's speed with Faster live readings (Android #1022): the push peak, or the faster speed while it is fresh
+        // and higher, as the stillness gates take it (RidingFrames.menuKmh's five-argument form is exactly this).
+        out.key("menuFast").open('[');
+        for (Double peak : new Double[]{null, 0.0, 3.0, 6.437, 9.0}) for (Double fast : new Double[]{null, 0.0, 2.5, 7.0, 12.0})
+            for (long fastMs : new long[]{-1, 1_000}) for (long atMs : new long[]{900, 1_000, 2_500, 2_501}) for (boolean c : new boolean[]{false, true}) {
+                Double m = RidingFrames.menuKmh(c, RidingValues.gateKmh(peak, fast, fastMs, null, -1, atMs));
+                out.open('[').bool(c);
+                if (peak == null) out.nul(); else out.dbl(peak);
+                if (fast == null) out.nul(); else out.dbl(fast);
+                out.num(fastMs).num(atMs);
+                if (m == null) out.nul(); else out.dbl(m);
+                out.close(']');
+            }
+        out.close(']');
         // Picker sheet scripts: op codes 0 open(allowed) 1 open(not allowed) 2 dismissed 3 update(speed) 4 accept(speed) 5 close.
         out.key("picker").open('[');
         for (int s = 0; s < 40; s++) {

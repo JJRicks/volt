@@ -55,6 +55,7 @@ private struct BatteryContent: View {
             LastSeenBannerHost(page: HubPages.battery)
             // Then ControlsScreen's "Limited controls on this model" banner (a model Volt can't identify yet), after its Last seen banner.
             if let connection { LimitedModelNotice(connection: connection) }
+            if let connection { EuModelsNotice(connection: connection) }
             TestReviewBannerHost()
             if let message = hub.pageMessage { MessageCard(text: message) }
             if hub.measuring, let notices = hub.notices { NotificationsOffLine(notices: notices) }

@@ -240,7 +240,13 @@ public final class Session {
     private var ownerCheckRounds = 0
     /// What waits to go out. A compatibility check's own reads are marked: they go out only while that check still
     /// wants them (BleController's discoveryQueue), and an ordinary read never merges into one.
-    private struct Queued: Equatable { let frame: OutboundFrame; let discovery: Bool }
+    private struct Queued: Equatable {
+        let frame: OutboundFrame; let discovery: Bool
+        /// Faster live readings' own 0x71 read (BleController's fastQueued): counted as asked only when pump() sends it.
+        var fast = false
+        /// Faster live power's own 0x72 read (BleController's fastPowerQueued), likewise.
+        var fastPower = false
+    }
     private var queue: [Queued] = []
     private var writing = false
     private var writeOperation = 0
@@ -353,7 +359,8 @@ public final class Session {
             #if DEBUG
             wakeTap?.received(cmd: frame.cmd, count: frame.data.count)
             #endif
-            if !frame.data.isEmpty, !ScooterCommands.sensitiveCommand(frame.cmd) {
+            if !frame.data.isEmpty, !ScooterCommands.sensitiveCommand(frame.cmd), !(frame.cmd == FastSpeedReads.CMD && fastLoop.running()),
+               !(frame.cmd == FastPowerReads.CMD && fastPower.reply(scheduler.nowMs).own) {
                 delegate?.sessionActivity(self, String(format: "Receive 0x%02lX · status %ld · %ld bytes", frame.cmd, frame.error, frame.data.count - 1))
             }
             handle(frame)
@@ -448,7 +455,11 @@ public final class Session {
         }
         guard authenticated else { return }
         if f.cmd == 0x70 && outstandingStatusReads > 0 { outstandingStatusReads -= 1 }
-        policy?.responded(cmd: f.cmd, status: f.error, dataLength: f.data.count - 1, nowMs: scheduler.awakeMs)
+        // A faster 0x72 read's own reply (late or not) stops the faster power only (FastPowerReads), never the battery poll:
+        // the read policy hears a 0x72 reply only when the poll's request is its only possible owner (Android #1032, rule 3).
+        if !(f.cmd == FastPowerReads.CMD && fastPower.reply(scheduler.nowMs).own) {
+            policy?.responded(cmd: f.cmd, status: f.error, dataLength: f.data.count - 1, nowMs: scheduler.awakeMs)
+        }
         if discovering, let check = discovery {
             check.onFrame(f.cmd, f.error, f.data.count - 1, scheduler.awakeMs)
             delegate?.sessionDiscoveryChanged(self)
@@ -465,6 +476,8 @@ public final class Session {
                 serial = received
                 identity = DeviceIdentity(serial: received, advertisedPid: identity.advertisedPid, transport: identity.transport)
                 _ = currentPolicy()
+                // The model is known now: the speed layout again (Android #1032 r2, F01).
+                fastSpeedModel()
                 // As BleController.remember(): a settings read that arrived before the serial is judged again now the
                 // model is known (a UT5 MAX needs the full 14 bytes).
                 if let early = statusFrame, !statusRead(early) {
@@ -485,8 +498,12 @@ public final class Session {
             }
         }
         if state != .ready {
+            // A 0x71 or 0x72 reply before ready answers its read in the trackers (Android #1032 r2, F02).
+            fastEarly(f)
             if serial != nil && statusSeen {
                 setState(.ready)
+                // As BleController.remember(): the speed layout from the model known now (Android #1032 r2, F01).
+                fastSpeedModel()
                 power.start(scheduler.awakeMs)
                 for pending in [pendingSerial, pendingStatus].compactMap({ $0 }) { feed(pending) }
                 pendingSerial = nil
@@ -498,10 +515,15 @@ public final class Session {
             }
             return
         }
+        // BleController.remember() runs on every serial and status read, and sets the speed layout again each time.
+        if (f.cmd == 0x74 && f.error == 0 && f.data.count >= 2) || statusRead(f) { fastSpeedModel() }
         // A held change looks before the new report reaches the readings: a sample that went stale since the last
         // report closed its gate too, and this report would refresh it (the send-time look follows as before).
         if f.cmd == 0x91 || f.cmd == 0x92 { lookAtHeldChange() }
-        feed(f)
+        // Faster live power's own 0x72 answer stays out of telemetry (every reading but riding mode's shown power stays on
+        // the push and the battery poll); one shared with the poll's own 0x72 goes on to it (BleController's fed).
+        let fed = f.cmd == 0x7a || f.cmd == 0x63 || fastFrame(f)
+        if fed { feed(f) }
         // The answer to a read that already timed out comes late: it is that read's, never a newer read's, so it is ignored
         // (#964 review), unless it is the PIN write's own readback showing the scooter as asked (#991 review).
         if f.cmd == 0x7a && role == .owner && !pinReply(f) { return }
@@ -982,10 +1004,17 @@ public final class Session {
 
     // MARK: writes, one at a time
 
-    private func send(_ frame: OutboundFrame, discovery: Bool = false) {
+    private func send(_ frame: OutboundFrame, discovery: Bool = false, fast: Bool = false, fastPower: Bool = false) {
         guard !state.isTerminal else { return }
-        let entry = Queued(frame: frame, discovery: discovery)
-        if case .read = frame.kind, queue.contains(entry) { return }
+        let entry = Queued(frame: frame, discovery: discovery, fast: fast, fastPower: fastPower)
+        // A read already waiting for the same owner serves both (BleController.send): a faster read the queue already
+        // holds is no read of ours, and an ordinary one behind a faster read rides on it (the battery poll's 0x72 behind
+        // faster power's: its answer then feeds the readings as the poll's would).
+        if case .read = frame.kind, let existing = queue.first(where: { $0.frame == frame && $0.discovery == discovery }) {
+            if existing.fastPower && !fastPower { fastPowerShared = true }
+            if existing.fast && !fast { fastShared = true }
+            return
+        }
         #if DEBUG
         if wakeInPoll && !discovery { wakePollFrames.append(frame) }
         #endif
@@ -1022,8 +1051,50 @@ public final class Session {
         }
         // Last line of defence: only reads, the owner check, its reply and the one admitted change reach the link.
         guard MutationGate.mayTransmit(frame.bytes, mutation?.frame.bytes) else { event("Unadmitted write dropped"); pump(); return }
+        // Faster live readings' read waits for no write: one started since it was queued drops it here (never the write),
+        // as does riding mode closing or Volt leaving the screen since then (FastSpeedReads.send; review of #1019, F06).
+        // One another read joined still goes, as that one would, just not as ours (Android #1027, F02). Another sender's 0x71
+        // (a diagnostics refresh's, the connection's probe; or our queued one it joined that no longer goes as ours) joins
+        // our read out or waits out our late window, so no two 0x71 reads cross (FastSpeedReads.other; Android #1032, rule 2).
+        // A compatibility check's own reads never take part: they go once the check counts them (transmitted(), above), so
+        // none is ever skipped and Android's skipped-attempt case (#1032 r2, F03) can't arise here. No faster read starts
+        // during a check; one still out or in its late window when the check starts may take the check's reply as its own
+        // (the check still hears every reply itself).
+        if entry.fast {
+            fastQueued = false
+            let shared = fastShared
+            fastShared = false
+            let now = scheduler.nowMs
+            let wanted = fastReads.wanted(fasterReadingsEnabled(), fastReady, fasterReadingsInFront(), now)
+            if !fastReads.send(wanted, fastWriteBusy, now) && (!shared || fastReads.other(now) != .SEND) { pump(); return }
+        } else if case .read(.drive) = frame.kind, !entry.discovery {
+            fastLink()
+            if fastReads.other(scheduler.nowMs) != .SEND { pump(); return }
+        }
+        // The same for the extra 0x72 read, a write, no longer wanted or another 0x72 out or waiting, unless the battery
+        // poll's own joined it (then it goes as the poll's would).
+        var fastPowerOwn = false
+        if entry.fastPower {
+            fastPowerQueued = false
+            fastPowerOwn = !fastPowerShared
+            let powerWanted = fastPower.wanted(fasterReadingsEnabled(), fastReady, fasterReadingsInFront(), scheduler.nowMs)
+            if (fastWriteBusy || !powerWanted || !fastPower.free(scheduler.nowMs)) && fastPowerOwn { pump(); return }
+            fastPower.asked(scheduler.nowMs, fastPowerShared)
+            fastPowerShared = false
+        } else if case .read(.battery) = frame.kind, !entry.discovery {
+            // The battery poll's own 0x72 never crosses a faster one (FastPowerReads.other; Android #1032, rule 3). While the
+            // extra one is out it joins that one (its reply goes on to the readings as the poll's would), and the joined
+            // poll's read counts for the read policy from here. While a faster one waits for its late answer it doesn't go,
+            // and nothing is asked of the policy. Else it goes, and the faster reads wait for its reply or its window.
+            fastLink()
+            let other = fastPower.other(scheduler.nowMs)
+            if other == .JOIN { policy?.requested(.battery, nowMs: scheduler.awakeMs) }
+            if other != .SEND { pump(); return }
+        }
         if case .read(let command) = frame.kind {
-            policy?.requested(command, nowMs: scheduler.awakeMs)
+            // The faster 0x72 read alone is not the battery poll's: its request and reply never decide the poll's
+            // suppression (FastPowerReads.Reply; review of #1019, round 2, F13).
+            if !fastPowerOwn { policy?.requested(command, nowMs: scheduler.awakeMs) }
             // Every status read out is counted, so a try never takes an older poll's reply for its own (GuidedTest).
             if command == .vehicle {
                 outstandingStatusReads += 1
@@ -1055,7 +1126,10 @@ public final class Session {
         if let i = wakePollFrames.firstIndex(of: frame) { wakePollFrames.remove(at: i); wakeTap?.sent("poll") }
         else { wakeTap?.sent(WakeTapKind.of(frame)) }
         #endif
-        if frame.bytes.count > 3, !ScooterCommands.sensitiveCommand(Int(frame.bytes[3])) {
+        // The extra reads' frames (several a second) are counted in one line instead (fastSummary), so the activity keeps
+        // its history.
+        if frame.bytes.count > 3, !ScooterCommands.sensitiveCommand(Int(frame.bytes[3])),
+           !(Int(frame.bytes[3]) == FastSpeedReads.CMD && fastLoop.running()), !fastPowerOwn {
             delegate?.sessionActivity(self, String(format: "Send 0x%02lX (%ld bytes)", Int(frame.bytes[3]), frame.bytes.count))
         }
         link.write(frame)
@@ -1898,11 +1972,305 @@ public final class Session {
     private func setState(_ next: SessionState) {
         guard next != state else { return }
         state = next
+        // Every end of the link ends the faster reads' loop with it, and says their counts once.
+        if next.isTerminal && fastLinked {
+            fastLoop.stop(); fastQueued = false; fastPowerQueued = false
+            fastSummary(ending: true)
+            fastCheckEnd()
+        }
         delegate?.sessionStateChanged(self)
     }
 
     private func event(_ text: String) { delegate?.sessionEvent(self, text) }
     private func queued(_ frame: MutationFrame) { event("Change \(frame.request.feature) queued") }
+
+    // MARK: Faster live readings (Lab; BleController's fast* methods: FastSpeedReads, FastPowerReads, FastVerify)
+
+    /// The Lab switch (app settings' faster_live_readings), read at each tick; on when never set (FastSpeedReads.DEFAULT_ON).
+    public var fasterReadingsEnabled: () -> Bool = { FastSpeedReads.DEFAULT_ON }
+    /// Volt is in front (BleController.visible).
+    public var fasterReadingsInFront: () -> Bool = { true }
+    /// The automatic check's stored record for a scooter (app settings' FastVerify.PREFIX + profile id; this phone's only),
+    /// and where a changed one is saved. Unset (tests, a scooter not saved): nothing is kept between links.
+    public var fasterVerifyLoad: (String) -> String? = { _ in nil }
+    public var fasterVerifySave: (String, String) -> Void = { _, _ in }
+    /// This app's build (CFBundleVersion; Android's versionCode): a FAILED verdict written by another build checks again.
+    public var fasterVerifyVersion: Int64 = 0
+    /// This link's extra 0x71 reads (a Session is one link: a reconnect is a new Session, so they start again with it).
+    private let fastReads = FastSpeedReads()
+    private let fastLoop = FastSpeedReads.Loop()
+    private var fastLinked = false, fastQueued = false
+    /// Another read of the same 0x71 joined the queued one (send()): it then goes at the radio even if ours is no longer
+    /// wanted, as that one would, just not as ours (Android #1027, F02).
+    private var fastShared = false
+    private var fastLoggedReads: Int64 = 0, fastLoggedMisses: Int64 = 0, fastSummaryMs: Int64 = 0
+    /// Faster live power: this link's extra 0x72 reads between the 0x71 ones, whether one is queued and not yet sent
+    /// (pump() sends or drops it), and whether the battery poll's own 0x72 joined it in the queue (send()).
+    private let fastPower = FastPowerReads()
+    private var fastPowerQueued = false, fastPowerShared = false
+    /// Whether 0x71 went last (they alternate). The battery poll's own 0x72 out or waiting is FastPowerReads' (other()).
+    private var fastSpeedLast = false
+    /// This link's check (FastVerify), or nil (a family verified by hand, no profile, the simulator, or not yet needed);
+    /// its profile, and when its counts were last saved.
+    private var fastCheckLink: FastVerify.Link?
+    private var fastCheckProfile: String?
+    private var fastCheckSavedMs: Int64 = -1
+    static let fastTickMs: Int64 = 50, fastSummaryEveryMs: Int64 = 60_000
+    /// The check's counts are saved at most this often while they climb; a changed verdict and the end of a link save at once.
+    static let fastCheckSaveMs: Int64 = 10_000
+
+    /// A screen showing the live readings says so on each refresh (riding mode); the extra reads run while one has within
+    /// FastSpeedReads.SHOWN_HOLD_MS, and stop on their own once none has. Never on the simulator.
+    public func liveSpeedShown() {
+        if simulated || state.isTerminal { return }
+        fastReads.shown(scheduler.nowMs)
+        fastPower.shown(scheduler.nowMs)
+        if fastLoop.start(fasterReadingsEnabled()) { postFastTick(0) }
+    }
+    /// The newest 0x71 speed accepted for showing (km/h) and when (nowMs), or nil / -1. Never a recording's input.
+    public func fastSpeedKmh() -> Double? { state == .ready ? fastReads.sampleKmh() : nil }
+    public func fastSpeedMs() -> Int64 { state == .ready ? fastReads.sampleMs() : -1 }
+    /// The newest 0x72 power accepted for showing (W, regen negative) and when (nowMs), or nil / -1. Never a recording's input.
+    public func fastPowerW() -> Double? { state == .ready ? fastPower.sampleW() : nil }
+    public func fastPowerMs() -> Int64 { state == .ready ? fastPower.sampleMs() : -1 }
+    /// The stillness gates' moving evidence from the 0x71 answers (FastSpeedReads.movingKmh), or nil / -1.
+    public func fastMovingKmh() -> Double? { state == .ready ? fastReads.movingKmh() : nil }
+    public func fastMovingMs() -> Int64 { state == .ready ? fastReads.movingMs() : -1 }
+    /// Riding mode's Max share from the 0x71 answers: shown speeds a later push agreed with, since the session opened.
+    public func fastSpeedTop(_ sinceMs: Int64) -> Double? { state == .ready ? fastReads.top(sinceMs) : nil }
+    /// The tune menu's look at the 0x71 speeds (FastSpeedReads.takePeak): the newest while fresh, or the peak since its last
+    /// look when higher; or nil.
+    public func takeFastSpeedPeak(_ nowMs: Int64) -> Double? { state == .ready ? fastReads.takePeak(nowMs) : nil }
+    /// The link the extra reads run on: ready and signed in (never the simulator).
+    private var fastReady: Bool { !simulated && state == .ready && authenticated }
+    /// Whether the Lab offers Faster live readings for this scooter: its family is verified by hand
+    /// (ModelRegistry.rideReadSpeedKnown; a simulated model too, which never reads) or can be checked (rideReadSpeedToVerify).
+    /// `simulated`: the connection is the simulator, whose default UT5 MAX descriptor isn't marked simulated on the
+    /// iPhone (only a chosen model's is): it is never checked, so only a family verified by hand offers it there.
+    public static func fasterReadingsOffered(_ d: DeviceDescriptor?, simulated: Bool = false) -> Bool {
+        ModelRegistry.rideReadSpeedKnown(d) != nil || (!simulated && ModelRegistry.rideReadSpeedToVerify(d) != nil)
+    }
+    /// This link's check record, for tests and diagnostics (nil where none runs).
+    public var fasterVerifyRecord: FastVerify.Record? { fastCheckLink?.record }
+    /// This link's check itself, for tests (its descent and fine levels are never stored).
+    var fasterVerifyLink: FastVerify.Link? { fastCheckLink }
+    /// For tests: whether a faster 0x71 / 0x72 read waits in the queue, and the reads each counted as asked.
+    var fastReadQueued: Bool { fastQueued }
+    var fastPowerReadQueued: Bool { fastPowerQueued }
+    var fastReadsAsked: (speed: Int64, power: Int64) { (fastReads.reads(), fastPower.reads()) }
+
+    /// A write in flight or waiting (every write is the admitted change), a PIN read, a try or a model check.
+    private var fastWriteBusy: Bool { mutation != nil || pinReadPending || (test.map { !$0.terminal } ?? false) || discovering }
+    /// The one model gate for the faster reads verified by hand, speed and power alike: the 0x71 layout, or nil.
+    private func fastLayout() -> [Int]? { ModelRegistry.rideReadSpeed(descriptor) }
+
+    /// The active scooter's check on this link, loaded from this phone's record (FastVerify.PREFIX), or nil where none runs.
+    private func fastCheck() -> FastVerify.Link? {
+        if let fastCheckLink { return fastCheckLink }
+        guard !simulated, let profileId, !profileId.isEmpty, ModelRegistry.rideReadSpeedToVerify(descriptor) != nil else { return nil }
+        let link = FastVerify.Link(FastVerify.Record.decode(fasterVerifyLoad(profileId), fasterVerifyVersion))
+        fastCheckLink = link
+        fastCheckProfile = profileId
+        return link
+    }
+    private static func verdicts(_ r: FastVerify.Record) -> String {
+        "\(r.speed.state)/\(r.speed.why)/\(r.power.state)/\(r.power.why)"
+    }
+    /// Saves the record when it changed: at once for a changed verdict (noted in the connection activity) or when forced
+    /// (the end of a link), else at most every fastCheckSaveMs.
+    private func fastCheckSave(_ before: String?, force: Bool) {
+        guard let c = fastCheckLink, let profile = fastCheckProfile else { return }
+        let verdict = before != nil && before != Session.verdicts(c.record)
+        let now = scheduler.nowMs
+        if !verdict && !force && fastCheckSavedMs >= 0 && now - fastCheckSavedMs < Session.fastCheckSaveMs { return }
+        if !c.takeChanged() { return }
+        fastCheckSavedMs = now
+        fasterVerifySave(profile, c.record.encode())
+        if verdict { event(c.record.summary()) }
+    }
+    /// The link ended: the check keeps what it learned and lets go of this link.
+    private func fastCheckEnd() {
+        guard let c = fastCheckLink else { return }
+        let before = Session.verdicts(c.record)
+        c.end()
+        fastCheckSave(before, force: true)
+        fastCheckLink = nil
+        fastCheckProfile = nil
+    }
+    /// The speed reads' layout and mode for this link: a family verified by hand reads and shows; a scooter being checked
+    /// reads at the check's pace and shows nothing; a scooter the check VERIFIED reads and shows (until a disagreement on
+    /// this link); a FAILED one, or one with no check, doesn't read.
+    private func fastSpeedLayout() -> [Int]? {
+        if let verified = fastLayout() { fastReads.showing(true); return verified }
+        let toVerify = ModelRegistry.rideReadSpeedToVerify(descriptor)
+        guard let toVerify, let c = fastCheck() else { fastReads.showing(true); return nil }
+        let shown = c.speedShown()
+        fastReads.showing(shown)
+        return shown || c.record.speed.open() ? toVerify : nil
+    }
+    /// Whether the 0x72 reads run on this link, and in which mode: a family verified by hand reads and shows; a scooter
+    /// whose power is being checked reads at the check's pace and shows nothing; VERIFIED power reads and shows (until a
+    /// disagreement on this link); FAILED power, or no check, doesn't read.
+    private func fastPowerSupported() -> Bool {
+        if fastLayout() != nil { fastPower.showing(true); return true }
+        guard ModelRegistry.rideReadSpeedToVerify(descriptor) != nil, let c = fastCheck() else { fastPower.showing(true); return false }
+        let shown = c.powerShown()
+        fastPower.showing(shown)
+        return shown || c.record.power.open()
+    }
+    private func fastLink() {
+        if fastLinked { return }
+        fastLinked = true
+        fastReads.reset(fastSpeedLayout())
+        fastPower.reset(fastPowerSupported())
+    }
+    /// The speed layout again, from the model known now, on this link's reads: when the model becomes known (the serial,
+    /// ready) and at a 0x71 reply that finds none. fastLink() can run at the radio before the scooter is identified, and
+    /// with faster readings off fastTick() never sets it again, so a moving reply would be no evidence (Android #1032 r2,
+    /// F01; rule 1).
+    private func fastSpeedModel() { if fastLinked { fastReads.layout(fastSpeedLayout()) } }
+    /// A 0x71 or 0x72 reply before the link is ready (the connection's own reads, tracked at the radio): it answers its read
+    /// in the trackers as one after ready would, so an answered read never stays counted (Android #1032 r2, F02). Nothing
+    /// else here takes it before ready.
+    private func fastEarly(_ f: Frame) {
+        if f.cmd != FastSpeedReads.CMD && f.cmd != FastPowerReads.CMD { return }
+        fastLink()
+        let now = scheduler.nowMs, payload = Array(f.data.dropFirst())
+        if f.cmd == FastSpeedReads.CMD {
+            if !fastReads.supported() { fastSpeedModel() }
+            fastReads.answered(f.error, payload, now)
+        } else {
+            fastPower.answered(f.error, payload, telemetry.currentSignState, now)
+        }
+    }
+    private func postFastTick(_ delayMs: Int64) {
+        let session = generation
+        scheduler.after(delayMs) { [weak self] in
+            guard let self else { return }
+            guard self.generation == session, !self.state.isTerminal else { self.fastLoop.stop(); return }
+            self.fastTick()
+        }
+    }
+    private func fastTick() {
+        let t = scheduler.nowMs
+        fastLink()
+        fastReads.layout(fastSpeedLayout())
+        fastReads.expire(t)
+        fastPower.supported(fastPowerSupported())
+        fastPower.expire(t)
+        if fastQueued && !queue.contains(where: { $0.fast }) { fastQueued = false }
+        if fastPowerQueued && !queue.contains(where: { $0.fastPower }) { fastPowerQueued = false }
+        let ready = fastReady
+        let enabled = fasterReadingsEnabled(), front = fasterReadingsInFront()
+        let wanted = fastReads.wanted(enabled, ready, front, t), powerWanted = fastPower.wanted(enabled, ready, front, t)
+        let out = fastReads.outstanding() || fastPower.outstanding(), queued = fastQueued || fastPowerQueued
+        if !fastLoop.keep(wanted || powerWanted, out, queued) { fastSummary(ending: true); return }
+        // Queued, a read counts as asked only when pump() sends it (its answer is due from then); a read the queue already
+        // held (send()'s duplicate check) or refused is no read of ours.
+        // The 0x71 read waits while the 0x72 read is queued or out, and the 0x72 read while the 0x71 one is, so they
+        // alternate with one extra read on the link at a time; when both are due they take turns (fastSpeedLast). A model
+        // being checked (not verified by hand) asks 0x71 only while the read policy still sends it. Neither read goes while
+        // another of its opcode is out or waiting for its late answer, ours or another sender's (the battery poll's 0x72, a
+        // refresh's 0x71): their replies can't cross (FastSpeedReads.free, FastPowerReads.free; Android #1032).
+        let speedAllowed = fastLayout() != nil || (policy?.allowed(.drive) ?? false)
+        let speedDue = speedAllowed && !fastQueued && !fastPowerQueued && !fastPower.outstanding() && fastReads.due(wanted, fastWriteBusy, t)
+        let powerAllowed = policy?.allowed(.battery) ?? false
+        let speedBusy = fastQueued || fastReads.outstanding()
+        let powerDue = !fastPowerQueued && fastPower.due(powerWanted, powerAllowed, fastWriteBusy, speedBusy, t)
+        if speedDue && (!powerDue || !fastSpeedLast) {
+            fastSpeedLast = true
+            fastQueued = true
+            fastShared = false
+            send(.read(.drive), fast: true)
+            if fastQueued && !queue.contains(where: { $0.fast }) { fastQueued = false }
+        } else if powerDue {
+            fastSpeedLast = false
+            fastPowerQueued = true
+            fastPowerShared = false
+            send(.read(.battery), fastPower: true)
+            if fastPowerQueued && !queue.contains(where: { $0.fastPower }) { fastPowerQueued = false }
+        }
+        if t - fastSummaryMs >= Session.fastSummaryEveryMs { fastSummary(ending: false) }
+        postFastTick(Session.fastTickMs)
+    }
+    /// The connection activity's counts (numbers only): once a minute while reading, and when the reads end; with the
+    /// check's line while one runs.
+    private func fastSummary(ending: Bool) {
+        let reads = fastReads.reads() + fastPower.reads(), misses = fastReads.misses() + fastPower.misses()
+        fastSummaryMs = scheduler.nowMs
+        if reads == fastLoggedReads && misses == fastLoggedMisses { return }
+        fastLoggedReads = reads; fastLoggedMisses = misses
+        event(fastReads.summary(fastPower))
+        if let c = fastCheckLink { event(c.record.summary()) }
+    }
+    /// A received frame, before telemetry: the pushes' speed and power for the cross-checks, and a 0x71 or 0x72 answer.
+    /// False: telemetry doesn't take it (the extra 0x72 read's own answer); an answer shared with the poll's own 0x72, or a
+    /// timed-out read's late answer, goes on to telemetry.
+    private func fastFrame(_ f: Frame) -> Bool {
+        fastLink()
+        let now = scheduler.nowMs
+        let check = fastCheck()
+        let verdicts = check.map { Session.verdicts($0.record) }
+        if (f.cmd == 0x91 || f.cmd == 0x92) && f.error == 0 && f.data.count >= (f.cmd == 0x91 ? 4 : 5) {
+            let kmh: Double = f.cmd == 0x91 ? Double(f.data[3]) : Double(Int(f.data[3]) | Int(f.data[4]) << 8) / 10.0
+            let drops = fastReads.disagreements(), before = fastReads.stop()
+            fastReads.pushed(kmh, now)
+            check?.speedReport(kmh, now)
+            // A push that drops the chain (it disagreed with the answers) is one answer that didn't agree (judged like
+            // one, between two steady reports); a stop it raises reaches the check as one raised by an answer does.
+            if let check, fastReads.disagreements() != drops { check.speedDisagreed(now, now) }
+            if before != fastReads.stop() { check?.speedStop(fastReads.stop()); fastSummary(ending: true) }
+        }
+        // Every 0x71 reply: answered() gives it its one possible owner (a timed-out read's late answer never takes the newer
+        // read's place; Android #1032), and one nobody here asked for still gives moving evidence (review of #1019, r2 F14).
+        if f.cmd == FastSpeedReads.CMD {
+            // A reply that finds no layout sets it again from the model known now, so its moving evidence counts with faster
+            // readings off too (Android #1032 r2, F01; rule 1).
+            if !fastReads.supported() { fastSpeedModel() }
+            let before = fastReads.stop(), drops = fastReads.disagreements()
+            fastReads.answered(f.error, Array(f.data.dropFirst()), now)
+            // The check judges each unwrapped answer (shown or not) against the reports either side of it when it was
+            // asked after the first and landed before the second; a dropped chain is one that didn't agree, and a stop is
+            // evidence. Every answer's byte, sure of its band or not: one under walking pace ends the descent's moving
+            // segment (Android #1031).
+            if let check, let wire = fastReads.wireKmh() { check.speedRead(wire, fastReads.answerAskedMs()) }
+            if let check, let kmh = fastReads.checkKmh() { check.speedAnswer(kmh, fastReads.answerAskedMs(), now) }
+            if let check, fastReads.disagreements() != drops { check.speedDisagreed(fastReads.answerAskedMs(), now) }
+            if before != fastReads.stop() { check?.speedStop(fastReads.stop()); fastSummary(ending: true) }
+            // Its moving evidence reaches a held change at once, as a motion report does (lookAtHeldChange), so a queued
+            // Lock is latched closed before that evidence ages out (review of 3fda8f06, F07). After every 0x71 reply, late or
+            // not ours too.
+            lookAtHeldChange()
+        }
+        if f.cmd == 0x90 && f.error == 0 && f.data.count > 1,
+           let p = FastPowerReads.push(Array(f.data.dropFirst()), telemetry.currentSignState) {
+            let before = fastPower.stop()
+            fastPower.pushed(p.volts, p.amps, now)
+            check?.powerReport(p.volts, p.amps, now)
+            // A push can stop the reads (a held answer it disagrees with): the check hears it as from an answer.
+            if before != fastPower.stop() { check?.powerStop(FastVerify.Link.why(fastPower.stop())); fastSummary(ending: true) }
+        }
+        // Every 0x72 reply, its one possible owner (FastPowerReads.reply): the poll's own read's answer (NONE) only resets the
+        // faster reads' misses in a row and lets them go again; a faster read's is matched as below. Telemetry takes a shared
+        // or a late answer as the poll's would; the faster read's own answer only riding mode.
+        if f.cmd == FastPowerReads.CMD {
+            let power = fastPower.reply(now)
+            let feed = power != .OWN, before = fastPower.stop()
+            let payload = Array(f.data.dropFirst())
+            fastPower.answered(f.error, payload, telemetry.currentSignState, now)
+            // The check judges every answer of the layout's length to the read out (FastPowerReads shows only those near the
+            // push); a stop is its evidence too.
+            if let check, power == .OWN || power == .SHARED, before == .NONE, f.error == 0, payload.count == FastPowerReads.LENGTH,
+               let s = FastPowerReads.decode(payload, FastPowerReads.VOLTAGE_AT, FastPowerReads.CURRENT_AT, telemetry.currentSignState) {
+                check.powerAnswer(s.volts, s.amps, fastPower.askedMs(), now)
+            }
+            if before != fastPower.stop() { check?.powerStop(FastVerify.Link.why(fastPower.stop())); fastSummary(ending: true) }
+            if check != nil { fastCheckSave(verdicts, force: false) }
+            return feed
+        }
+        if check != nil { fastCheckSave(verdicts, force: false) }
+        return true
+    }
 }
 
 /// A scheduler driven by hand, for tests and the simulated scooter.

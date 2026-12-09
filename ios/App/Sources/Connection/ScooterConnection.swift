@@ -12,6 +12,7 @@
 import Combine
 import Foundation
 import os
+import UIKit
 import VoltBLE
 import VoltKit
 
@@ -319,6 +320,16 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     private var chargeLinked = false
     /// Android's preferences (VoltKit's Prefs) in the given UserDefaults.
     private let prefs: Prefs
+    /// Volt is in front, for Faster live readings (BleController.visible: not in the background).
+    var fasterReadingsInFront: () -> Bool = { UIApplication.shared.applicationState != .background }
+    /// The Lab's Faster live readings switch (app settings' faster_live_readings; AppModel reads its own settings).
+    lazy var fasterReadingsEnabled: () -> Bool = { [prefs] in prefs.get(PrefsRegistry.App.fasterLiveReadings) ?? FastSpeedReads.DEFAULT_ON }
+    /// Faster live readings' automatic check: this phone's verdict per scooter (FastVerify.PREFIX + profile id; never
+    /// backed up: PrefsRegistry.App.fasterVerify), read when a link starts its check and saved as it learns.
+    lazy var fasterVerifyLoad: (String) -> String? = { [prefs] id in PrefsRegistry.App.fasterVerify(id).flatMap { prefs.get($0) } }
+    lazy var fasterVerifySave: (String, String) -> Void = { [prefs] id, record in
+        if let pref = PrefsRegistry.App.fasterVerify(id) { _ = prefs.set(pref, record) }
+    }
     /// Called with the readings to keep for Home after the link ends and across restarts (LastKnownReadings): at most
     /// every five seconds while open, and at once when the link ends (ScooterService.persistHistory). Saved scooters only.
     var onLastKnown: ((LastKnownReadings) -> Void)?
@@ -614,6 +625,15 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         if !transport.isSimulated { s.ownerModel = saved()?.ownerModel ?? "" }
         s.recording = !transport.isSimulated && recordingNow()
         s.batteryReadIntervalMs = batteryReadIntervalMs
+        // Faster live readings (Lab, on unless switched off; FastSpeedReads): the switch as it is at each tick, and Volt in
+        // front (BleController.visible). Riding mode's refresh asks for the reads (liveSpeedShown). The automatic check
+        // (FastVerify) keeps its verdict per scooter on this phone, written by this build (a FAILED one checks again after an
+        // update).
+        s.fasterReadingsEnabled = { [weak self] in self?.fasterReadingsEnabled() ?? false }
+        s.fasterReadingsInFront = { [weak self] in self?.fasterReadingsInFront() ?? false }
+        s.fasterVerifyLoad = { [weak self] id in self?.fasterVerifyLoad(id) }
+        s.fasterVerifySave = { [weak self] id, record in self?.fasterVerifySave(id, record) }
+        s.fasterVerifyVersion = AppModel.buildNumber
         session = s
         panel.attach(s)
         // The last readings stay (dimmed) until this session opens and publishes its own: see adopt(_:).

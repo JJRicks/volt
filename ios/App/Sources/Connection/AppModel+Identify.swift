@@ -14,6 +14,34 @@ extension AppModel {
         return IdentifyModel.limited(c.session?.descriptor, ready: c.phase == .ready)
     }
 
+    /// The scooter pages' "Limited features on EU models" note (#1010; MainActivity.euModelsNoteShows): a ready link to an
+    /// identified model whose serial region region-rules a control (ModelRegistry.regionLimitedBanner, the simulation
+    /// included), a saved scooter to remember the × against, and not dismissed for it.
+    func euModelsNoteShows(_ c: ScooterConnection?) -> Bool {
+        guard let c, c.phase == .ready else { return false }
+        let id = euModelsNoteProfile(c)
+        let applies = ModelRegistry.regionLimitedBanner(c.session?.descriptor)
+        let stored = id.map { (settings.object(forKey: EuModelsNote.key($0)) as? Bool) ?? false } ?? false
+        let inSession = id.map { euNotesHiddenInSimulation.contains($0) } ?? false
+        return EuModelsNote.shows(applies, id, EuModelsNote.dismissed(c.isSimulated, stored, inSession))
+    }
+
+    /// The note's ×: remembered for this saved scooter; while simulating, only for this session, never in the scooter's
+    /// preferences or a backup (EuModelsNote.stored; MainActivity.dismissEuModelsNote).
+    func dismissEuModelsNote() {
+        guard let c = connection, let id = euModelsNoteProfile(c) else { return }
+        if EuModelsNote.stored(c.isSimulated) { settings.set(true, forKey: EuModelsNote.key(id)) }
+        else { euNotesHiddenInSimulation.insert(id) }
+        objectWillChange.send()
+    }
+
+    /// The saved scooter the note's × is remembered against (BleController.profile): the connection's own, or while
+    /// simulating the active saved scooter.
+    private func euModelsNoteProfile(_ c: ScooterConnection) -> String? {
+        let id = c.isSimulated ? activeScooter?.id.uuidString : c.session?.profileId
+        return (id ?? "").isEmpty ? nil : id
+    }
+
     /// The Compatibility page's Identify (BleController.modelUnidentified: not identified yet and no conflict).
     func identifyOffered(_ c: ScooterConnection?) -> Bool {
         guard let c, !c.isSimulated, c.phase == .ready else { return false }
