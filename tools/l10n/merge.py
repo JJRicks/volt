@@ -5,13 +5,15 @@
   merge.py --tag es --all                  every area with a decisions file
   merge.py --tag es --check                validate res/<folder>/ and compare it with what the
                                            decisions would write; write nothing
+  merge.py --tag es --area ios             ios/Text/values-es/strings_ios.xml: the iPhone-only area (its English
+                                           is ios/Text/strings_ios.xml); --all and --check include it
 
 For each key whose decision is translated (agreed, judged, safety-agreed, safety-judged or owner-decided) and whose source_sha1
 still matches the English, it writes the string with a <!-- src:<sha1> --> comment (translib's
 source hash). Keys that fall back, whose English changed since the decision, or whose text is blank,
 the wrong shape or missing a plural form (translib.why_english) are left out, so Android shows
 English, and the beta bar counts them as falling back. The area that holds the default l10n_tag also gets
-<string name="l10n_tag"><tag></string>. Only merge.py writes res/values-<qual>/.
+<string name="l10n_tag"><tag></string>. Only merge.py writes res/values-<qual>/ and ios/Text/values-<qual>/.
 
 Then it validates the whole folder (the CatalogCheckTest rules): every key exists in the default
 with the same kind and is translatable; placeholders match; every plural category the language
@@ -85,16 +87,16 @@ def render_file(tag, area, lang, sources, decisions, tag_area):
 def merge_area(paths, tag, area, sources=None, tag_area=None):
     lang = translib.load_language(paths, tag)
     if sources is None:
-        sources, tag_area = translib.load_source(paths)
+        sources, tag_area = translib.load_source(paths, ios=True)
     if area not in sources:
-        raise translib.L10nError("no res/values/strings_%s.xml" % area)
+        raise translib.L10nError("no %s" % paths.rel(paths.area_file("values", area)))
     decisions_path = paths.decisions(tag, area)
     if not os.path.exists(decisions_path):
         raise translib.L10nError("%s does not exist; run council.py decide first" % paths.rel(decisions_path))
     decisions = collections.OrderedDict((r.get("key"), r) for r in translib.read_jsonl(decisions_path))
     unknown = [k for k in decisions if k not in set(s.key for s in sources[area])]
     text, written, skipped = render_file(tag, area, lang, sources[area], decisions, tag_area)
-    path = paths.res(lang.folder, "strings_%s.xml" % area)
+    path = paths.area_file(lang.folder, area)
     if written or area == tag_area:
         l10nlib.write_text(path, text)
     elif os.path.exists(path):
@@ -110,32 +112,36 @@ decided_areas = translib.decided_areas
 
 
 def drift_problems(paths, tag):
-    """Problems: res/<folder>/ is not byte for byte what merging every decided area writes (merge_area's rule)."""
+    """Problems: res/<folder>/ (and ios/Text/<folder>/) is not byte for byte what merging every decided area writes
+    (merge_area's rule)."""
     lang = translib.load_language(paths, tag)
-    sources, tag_area = translib.load_source(paths)
+    sources, tag_area = translib.load_source(paths, ios=True)
     problems, expected = translib.owner_decision_problems(paths, tag, sources), {}
     for area in decided_areas(paths, tag):
         if area not in sources:
-            problems.append("%s: no res/values/strings_%s.xml any more" % (paths.rel(paths.decisions(tag, area)), area))
+            problems.append("%s: no %s any more" % (paths.rel(paths.decisions(tag, area)),
+                                                    paths.rel(paths.area_file("values", area))))
             continue
         decisions = collections.OrderedDict((r.get("key"), r) for r in translib.read_jsonl(paths.decisions(tag, area)))
         text, written, _ = render_file(tag, area, lang, sources[area], decisions, tag_area)
         if written or area == tag_area:
-            expected["strings_%s.xml" % area] = text
-    folder = paths.res(lang.folder)
-    present = [f for f in sorted(os.listdir(folder)) if f.endswith(".xml")] if os.path.isdir(folder) else []
+            expected[paths.area_file(lang.folder, area)] = text
+    present = []
+    for folder in (paths.res(lang.folder), paths.area_folder(lang.folder, translib.IOS_AREA)):
+        if os.path.isdir(folder):
+            present.extend(os.path.join(folder, f) for f in sorted(os.listdir(folder)) if f.endswith(".xml"))
     again = "merge.py --tag %s --all writes" % tag
-    for filename in sorted(set(present) | set(expected)):
-        display = paths.rel(os.path.join(folder, filename))
-        if filename not in expected:
+    for path in sorted(set(present) | set(expected)):
+        display = paths.rel(path)
+        if path not in expected:
             problems.append("%s: no decisions would write this file; %s only from l10n/decisions/" % (display, again))
-        elif filename not in present:
+        elif path not in present:
             problems.append("%s: missing; %s it" % (display, again))
         else:
-            actual = l10nlib.read_text(os.path.join(folder, filename))
-            if actual != expected[filename]:
+            actual = l10nlib.read_text(path)
+            if actual != expected[path]:
                 problems.append("%s: not what %s (first difference at line %d): edit the decision and merge again, "
-                                "never the file" % (display, again, _first_difference(actual, expected[filename])))
+                                "never the file" % (display, again, _first_difference(actual, expected[path])))
     return problems
 
 
@@ -148,22 +154,50 @@ def _first_difference(left, right):
 
 
 def validate_folder(paths, tag, aapt="auto", shipped=False):
-    """(problems, notes) for res/<folder>/ of one language. A shipped language must also have its l10n_tag."""
+    """(problems, notes) for res/<folder>/ of one language, and its ios/Text/<folder>/ (the iPhone-only area) when it
+    exists. A shipped language must also have its l10n_tag."""
     lang = translib.load_language(paths, tag)
     languages = gen_catalog.load_languages(paths.lang_dir())
     problems, notes = [], []
     problems.extend(gen_catalog.check_text_folders(paths.res(), languages, paths.root))
-    sources, tag_area = translib.load_source(paths)
+    problems.extend(gen_catalog.check_text_folders(paths.ios_text(), languages, paths.root))
+    sources, tag_area = translib.load_source(paths, ios=True)
+    ios_sources = collections.OrderedDict((a, rows) for a, rows in sources.items() if a == translib.IOS_AREA)
+    android = collections.OrderedDict((a, rows) for a, rows in sources.items() if a != translib.IOS_AREA)
+    categories = translib.plural_categories(lang)
+    ios_folder = paths.area_folder(lang.folder, translib.IOS_AREA)
+    if os.path.isdir(ios_folder):
+        ios_problems, _, _ = _check_folder(paths, tag, ios_folder, ios_sources, categories)
+        problems.extend(ios_problems)
+    folder = paths.res(lang.folder)
+    if not os.path.isdir(folder):
+        return problems + ["%s does not exist" % paths.rel(folder)], notes
+    folder_problems, expected, tag_value = _check_folder(paths, tag, folder, android, categories)
+    problems.extend(folder_problems)
+    if tag_value is None:
+        if tag_area and shipped:
+            problems.append("%s: no l10n_tag, so the app treats this folder as English: merge the %s area" % (
+                paths.rel(folder), tag_area))
+        elif tag_area:
+            notes.append("no l10n_tag yet: merge the %s area, or the app treats this folder as English" % tag_area)
+        else:
+            problems.append("the default catalog has no l10n_tag (B0b adds it), so the language cannot be detected")
+    aapt_problems, aapt_note = run_aapt(paths, lang, expected, aapt)
+    problems.extend(aapt_problems)
+    if aapt_note:
+        notes.append(aapt_note)
+    return problems, notes
+
+
+def _check_folder(paths, tag, folder, sources, categories):
+    """(problems, {(kind, key, quantity): text} as aapt should store it, the l10n_tag value or None) for one language
+    folder against the areas in sources: res/<folder>/ against Android's, ios/Text/<folder>/ against the iPhone's."""
     default = {}
     for rows in sources.values():
         for s in rows:
             default[s.key] = s
     by_area = dict((area, rows) for area, rows in sources.items())
-    folder = paths.res(lang.folder)
-    if not os.path.isdir(folder):
-        return ["%s does not exist" % paths.rel(folder)], notes
-    categories = translib.plural_categories(lang)
-    seen, expected = {}, {}
+    problems, seen, expected = [], {}, {}
     tag_value = None
     for filename in sorted(os.listdir(folder)):
         path = os.path.join(folder, filename)
@@ -171,8 +205,10 @@ def validate_folder(paths, tag, aapt="auto", shipped=False):
             continue
         display = paths.rel(path)
         m = translib.AREA_FILE.match(filename)
-        if not m:
-            problems.append("%s: only strings_<area>.xml files belong in a language folder" % display)
+        if not m or (m.group(1) == translib.IOS_AREA) != (translib.IOS_AREA in sources):
+            problems.append("%s: only %s files belong in a language folder%s" % (
+                display, "strings_ios.xml" if translib.IOS_AREA in sources else "strings_<area>.xml",
+                " of ios/Text/" if translib.IOS_AREA in sources else ""))
             continue
         entries, file_problems = gen_catalog.read_strings_file(path, display)
         problems.extend(file_problems)
@@ -183,7 +219,7 @@ def validate_folder(paths, tag, aapt="auto", shipped=False):
                 problems.append("%s: duplicate key (also in %s); aapt rejects it" % (where, seen[e.name]))
                 continue
             seen[e.name] = display
-            if e.name == gen_catalog.TAG_KEY:
+            if e.name == gen_catalog.TAG_KEY and translib.IOS_AREA not in sources:
                 tag_value = e.items["other"].text if e.kind == "string" else None
                 if tag_value != tag:
                     problems.append("%s: l10n_tag must be %r" % (where, tag))
@@ -235,19 +271,7 @@ def validate_folder(paths, tag, aapt="auto", shipped=False):
             if present and len(present) != len(members):
                 problems.append("%s: ladder %s is partly translated (missing %s)" % (
                     paths.rel(folder), base, ", ".join(k for k in members if k not in seen)))
-    if tag_value is None:
-        if tag_area and shipped:
-            problems.append("%s: no l10n_tag, so the app treats this folder as English: merge the %s area" % (
-                paths.rel(folder), tag_area))
-        elif tag_area:
-            notes.append("no l10n_tag yet: merge the %s area, or the app treats this folder as English" % tag_area)
-        else:
-            problems.append("the default catalog has no l10n_tag (B0b adds it), so the language cannot be detected")
-    aapt_problems, aapt_note = run_aapt(paths, lang, expected, aapt)
-    problems.extend(aapt_problems)
-    if aapt_note:
-        notes.append(aapt_note)
-    return problems, notes
+    return problems, expected, tag_value
 
 
 def _specs(text):
@@ -326,7 +350,7 @@ def main(argv=None):
     try:
         translib.check_tag_area(args.tag, args.area)
         if not args.check:
-            sources, tag_area = translib.load_source(paths)
+            sources, tag_area = translib.load_source(paths, ios=True)
             problems = translib.owner_decision_problems(paths, args.tag, sources)
             if problems:  # before any area is written, so a refused merge leaves every resource as it was
                 for problem in problems:

@@ -19,6 +19,16 @@ MANIFEST = ('<manifest xmlns:android="http://schemas.android.com/apk/res/android
             '<application%s /></manifest>\n')
 NAMED = ' android:localeConfig="@xml/locales_config"'
 SHIPPED_FILE = "res/values-es/strings_common.xml"
+IOS_ENGLISH = """<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:volt="https://volt.jjricks.com/ns/l10n">
+    <string name="ios_lock_switch_locked" volt:safety="lock">Electronic lock, locked</string>
+    <string name="ios_alert_alarm_detail" volt:safety="alarm">A loud notification with your sound.</string>
+    <string name="ios_key_copy" volt:safety="owner-key,privacy">Copy key</string>
+    <string name="ios_widget_battery">Battery level and range.</string>
+</resources>
+"""
+IOS_SPANISH = {"ios_lock_switch_locked": "Bloqueo electrónico, bloqueado",
+               "ios_alert_alarm_detail": "Una notificación fuerte con tu sonido.", "ios_key_copy": "Copiar clave"}
 
 
 def locales_config(*tags):
@@ -298,6 +308,30 @@ class ShippedLanguageTest(Base):
                 self.assert_fails("not safety-agreed", "ble_unlock (lock)", "0 of 13 keys fall back", release=release)
         self.edit_decision("ble", "ble_unlock", outcome="safety-agreed")
         self.assertEqual(self.run_tool()[0], 0)
+
+    def test_an_iphone_lock_key_only_ships_safety_agreed_and_never_counts_toward_the_release_gate(self):
+        """The iPhone-only area (ios/Text/strings_ios.xml): its lock and alarm keys take the same safety path as
+        Android's, but its keys (translated or not) are not part of Android's 0-English release gate."""
+        self.repo.write("ios/Text/strings_ios.xml", IOS_ENGLISH)
+        self.ship_spanish()
+        sources, _ = translib.load_source(self.paths, ios=True)
+        rows = []
+        for s in sources[translib.IOS_AREA]:
+            if s.key in IOS_SPANISH:
+                rows.append({"key": s.key, "kind": s.kind, "outcome": "agreed", "text": IOS_SPANISH[s.key],
+                             "source_sha1": translib.source_sha1(s.kind, s.items)})
+        translib.write_jsonl(self.paths.decisions("es", translib.IOS_AREA), rows)
+        self.merge_all()
+        self.assertIn("ios_lock_switch_locked", self.repo.read("ios/Text/values-es/strings_ios.xml"))
+        for release in (False, True):  # ios_widget_battery (no decision) falls back, and counts toward neither
+            self.assert_fails("not safety-agreed", "ios_lock_switch_locked (lock)", "ios_alert_alarm_detail (alarm)",
+                              "0 of 13 keys fall back", release=release)
+        self.edit_decision(translib.IOS_AREA, "ios_lock_switch_locked", outcome="safety-agreed")
+        self.edit_decision(translib.IOS_AREA, "ios_alert_alarm_detail", outcome="safety-judged")
+        for release in (False, True):
+            code, out = self.run_tool(*(["--release"] if release else []))
+            self.assertEqual(code, 0, out)
+            self.assertIn("0 of 13 keys fall back", out)
 
     def test_the_fallback_reads_only_recorded_decisions(self):
         """No decisions at all is fallback, not a request for keys."""

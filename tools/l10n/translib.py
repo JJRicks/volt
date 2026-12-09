@@ -33,6 +33,11 @@ DRAFT_NAME = re.compile(r"^[a-z][a-z0-9-]*$")
 PROVIDERS = ("claude", "openai", "google")
 QUANTITIES = gen_catalog.QUANTITIES
 SAFETY_BLOCKING = ("lock", "alarm")
+# The iPhone-only English (ios/Text/strings_ios.xml, keys start with ios_) is one more area, "ios", with its translations
+# beside it in the same layout as res/: ios/Text/values-<qual>/strings_ios.xml, which merge.py writes and
+# gen_ios_catalog.py reads. Android never reads it, so load_source leaves it out unless asked (ios=True): the Android
+# tools (the release gate, the beta bar, draft APKs) count Android's areas only.
+IOS_AREA = "ios"
 GLOSSARY_HEADER = ("id", "term", "definition", "pos", "dnt", "safety", "source")
 
 
@@ -55,6 +60,21 @@ class Paths(object):
 
     def values(self):
         return self.res("values")
+
+    def ios_text(self, *parts):
+        """ios/Text/: the iPhone-only English (strings_ios.xml) and its language folders (values-<qual>/)."""
+        return os.path.join(self.root, "ios", "Text", *parts)
+
+    def area_folder(self, folder, area):
+        """Where an area's strings file lives for a res folder name ("values", "values-es"): res/<folder>/, or
+        ios/Text/<folder>/ for the iPhone-only area (whose English is ios/Text/strings_ios.xml itself)."""
+        if area == IOS_AREA:
+            return self.ios_text() if folder == "values" else self.ios_text(folder)
+        return self.res(folder)
+
+    def area_file(self, folder, area):
+        """res/<folder>/strings_<area>.xml, or the iPhone-only area's file (see area_folder)."""
+        return os.path.join(self.area_folder(folder, area), "strings_%s.xml" % area)
 
     def lang_dir(self):
         return os.path.join(self.root, "l10n", "lang")
@@ -111,11 +131,13 @@ def source_sha1(kind, items):
     return hashlib.sha1("".join(parts).encode("utf-8")).hexdigest()
 
 
-def load_source(paths):
+def load_source(paths, ios=False):
     """{area: [Source in file order]} and the area that holds the default l10n_tag (or None).
 
     Reads every res/values/strings_<area>.xml through gen_catalog, so the catalog must be valid. Only
     these files are text the app shows: reports, diagnostics and user data never live here (plan R4).
+    With ios, the iPhone-only English (ios/Text/strings_ios.xml) is added as the area "ios" (IOS_AREA),
+    when the file exists.
     """
     entries, _tag = gen_catalog.load_catalog(paths.values(), display_root=paths.root)
     by_area = collections.OrderedDict()
@@ -139,11 +161,41 @@ def load_source(paths):
         by_area.setdefault(area, []).append(Source(
             entry.name, entry.kind, items, dict(entry.meta), entry.translatable, entry.formatted,
             entry.note, area, entry.file, entry.line, 0))
+    if IOS_AREA in by_area:
+        raise L10nError("res/values/strings_%s.xml: the area name %s is the iPhone's (ios/Text/strings_ios.xml)" % (
+            IOS_AREA, IOS_AREA))
+    if ios:
+        by_area.update(load_ios_source(paths, set(e.name for e in entries)))
     ordered = collections.OrderedDict()
     for area in sorted(by_area):
         rows = sorted(by_area[area], key=lambda s: s.line)
         ordered[area] = [s._replace(order=i) for i, s in enumerate(rows)]
     return ordered, tag_area
+
+
+IOS_PREFIX = "ios_"
+
+
+def load_ios_source(paths, android):
+    """{"ios": [Source]} from ios/Text/strings_ios.xml, or {} when the file does not exist. Its keys start with ios_
+    and are none of android (the Android key names): gen_ios_catalog.py's rules."""
+    path = paths.area_file("values", IOS_AREA)
+    if not os.path.exists(path):
+        return {}
+    entries, problems = gen_catalog.read_strings_file(path, paths.rel(path))
+    for entry in entries:
+        if not entry.name.startswith(IOS_PREFIX):
+            problems.append("%s: %s: iPhone-only keys start with %s" % (paths.rel(path), entry.name, IOS_PREFIX))
+        if entry.name in android:
+            problems.append("%s: %s is also an Android key" % (paths.rel(path), entry.name))
+    if problems:
+        raise L10nError("\n".join(problems))
+    rows = []
+    for entry in entries:
+        items = collections.OrderedDict((q, it.text) for q, it in entry.items.items())
+        rows.append(Source(entry.name, entry.kind, items, dict(entry.meta), entry.translatable, entry.formatted,
+                           entry.note, IOS_AREA, entry.file, entry.line, 0))
+    return {IOS_AREA: rows}
 
 
 def source_signature(source):
