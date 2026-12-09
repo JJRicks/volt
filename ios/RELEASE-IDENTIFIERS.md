@@ -37,15 +37,25 @@ that this page gives each one's current value.
 ## What the owner switches on, on the Apple side (none of it done here)
 
 1. When the LLC's enrolment is approved, note the team ID and choose the store bundle ID. Set `VOLT_STORE_TEAM` and
-   `VOLT_STORE_BUNDLE_ID` in `App/Config/Volt.xcconfig`. A team ID isn't secret, so one committed line is fine.
+   `VOLT_STORE_BUNDLE_ID` in `App/Config/Volt.xcconfig`, and put the same values in the table above
+   (`ReleaseIdentifiersTests` checks that this page gives each one's current value). A team ID isn't secret, so one
+   committed line is fine.
 2. Register two App IDs: the bundle ID and `<bundle ID>.live`. Turn on the **App Groups** capability on both, with
    `group.<bundle ID>`.
 3. Turn on the **Time Sensitive Notifications** capability on the app's App ID. Then set
-   `VOLT_TIME_SENSITIVE_ALERTS = YES`.
+   `VOLT_TIME_SENSITIVE_ALERTS = YES`, in the table above too.
 4. Create the Apple Distribution certificate and App Store profiles. Do it in Xcode (Settings › Accounts) or let
    `ios/Tools/archive.sh --allow-provisioning` do it.
-5. Create the App Store Connect record for the bundle ID. Then run `ios/Tools/archive.sh` and upload the .ipa with
-   Xcode's Organizer or Transporter.
+5. Create the App Store Connect record for the bundle ID. Then run `ios/Tools/archive.sh` from main (below) and upload
+   the .ipa with Xcode's Organizer or Transporter. The archive is always the store flavour: Volt's own scooter drawings
+   and no NAVEE photo (`store-art/README.md`).
 6. Decide the export-compliance answer before the first upload (`ITSAppUsesNonExemptEncryption`, not set yet). Volt
    uses only Apple's own AES (CommonCrypto for the scooter's protocol, CryptoKit for password-protected backups) and
    makes no network calls, so "exempt" is the likely answer. Check it against Apple's current questionnaire.
+
+## Archive only from main
+
+Upload only archives made from main, up to date with GitHub (`git switch main && git pull`). The build number is
+Android's `versionCode` × 100000 plus the commits since that `versionCode`'s bump on the branch that's checked out
+(`App/Config/build-number.sh`). Along main it only rises. Two branches made from the same commit count the same, though:
+one commit on each gives both the same build number, and App Store Connect refuses the second upload.

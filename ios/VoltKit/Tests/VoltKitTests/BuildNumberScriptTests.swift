@@ -127,6 +127,35 @@ final class BuildNumberScriptTests: XCTestCase {
         XCTAssertEqual(Set(numbers).count, numbers.count, "strictly rising: \(seen)")
     }
 
+    /// #1023 F02: the bump is the commit that set the versionCode attribute to its value. Text quoting it elsewhere (a
+    /// comment) isn't one, and neither is an edit to the attribute's line that keeps the value (a re-indent).
+    func testOnlyTheAttributesValueMakesABump() throws {
+        let own = try checkout(code: 67)
+        for i in 0..<3 { try commit(own, "c\(i)") }
+        XCTAssertEqual(try number(own), "6700003")
+        let path = own.appendingPathComponent("AndroidManifest.xml")
+        func edit(_ from: String, _ to: String, _ message: String) throws {
+            let text = try String(contentsOf: path, encoding: .utf8)
+            XCTAssertTrue(text.contains(from), message)
+            try Data(text.replacingOccurrences(of: from, with: to).utf8).write(to: path)
+            try git(own, "add", "-A"); try git(own, "commit", "-qm", message)
+        }
+        // A comment quoting the attribute, on a line of its own and on the attribute's own line.
+        try edit("<manifest ", "<!-- RELEASING.md: android:versionCode=\"67\" is 2.0.67 -->\n<manifest ", "a comment")
+        XCTAssertEqual(try number(own), "6700004", "a comment quoting the attribute isn't a bump")
+        try edit("</manifest>", "    <!--\n    android:versionCode=\"67\"\n    -->\n</manifest>", "a block comment")
+        XCTAssertEqual(try number(own), "6700005", "nor is one in a comment of its own lines")
+        // The attribute's own line re-indented, its value kept.
+        try edit("    android:versionCode=\"67\"\n    android:versionName", "  android:versionCode=\"67\"\n    android:versionName", "re-indent")
+        XCTAssertEqual(try number(own), "6700006", "a re-indented attribute isn't a bump")
+        XCTAssertEqual(try number(own, ["VOLT_RELEASE": "1"]), "6700006")
+        // A real bump still is.
+        try edit("android:versionCode=\"67\"\n    android:versionName", "android:versionCode=\"68\"\n    android:versionName", "bump to 68")
+        XCTAssertEqual(try number(own), "6800000", "the bump to 68")
+        try commit(own, "after")
+        XCTAssertEqual(try number(own), "6800001")
+    }
+
     /// A release build needs the whole history and the manifest; a development build falls back instead of failing.
     func testAReleaseRefusesWhatItCantCount() throws {
         let own = try checkout(code: 5)

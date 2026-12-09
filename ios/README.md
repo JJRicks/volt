@@ -327,12 +327,15 @@ xcodebuild -project Volt.xcodeproj -scheme Volt -destination 'platform=iOS Simul
   with no manifest, as `git archive` of `ios/` alone). Diagnostics' `version_code` is this number. Tests:
   `BuildNumberScriptTests` (VoltKit) and `ReleasePlumbingTests` (the app).
 - **Archive and export:** `Tools/archive.sh` (needs a full clone with no changes) builds a Release archive with
-  `VOLT_RELEASE=1`, checks the build number, version name and bundle ID that went in, keeps both dSYMs (in the archive
-  and zipped beside it), and exports an .ipa with `App/Config/ExportOptions.plist` (`app-store-connect`, written to
-  disk). It never uploads. The bundle ID and team come from `VOLT_STORE_BUNDLE_ID` and `VOLT_STORE_TEAM`; while those
-  are empty it archives with the development ones and doesn't export. `--unsigned` makes a dry run with no team;
-  `--allow-provisioning` lets Xcode create or renew certificates and profiles on the Apple account signed into Xcode
-  (the owner's call; off by default).
+  `VOLT_RELEASE=1` and the store flavour's scooter drawings (`VOLT_STORE_ART=1`, always: no NAVEE photo), checks the
+  build number, version name, bundle ID and pictures that went in, keeps both dSYMs (in the archive and zipped beside
+  it), and exports an .ipa with `App/Config/ExportOptions.plist` (`app-store-connect`, written to disk). It never
+  uploads. Archive only from main (RELEASE-IDENTIFIERS.md, "Archive only from main"): the build number rises along main,
+  but two branches made from one commit reach the same numbers. An `<out dir>` is read from the directory it's run
+  from, and must be outside the checkout. The bundle ID and team come from `VOLT_STORE_BUNDLE_ID` and
+  `VOLT_STORE_TEAM`; while those are empty it archives with the development ones and doesn't export. `--unsigned`
+  makes a dry run with no team; `--allow-provisioning` lets Xcode create or renew certificates and profiles on the
+  Apple account signed into Xcode (the owner's call; off by default).
   ```sh
   ios/Tools/archive.sh --unsigned             # a dry run: ios/App/build/release/<version>-<build>/Volt.xcarchive
   ios/Tools/archive.sh                        # with VOLT_STORE_BUNDLE_ID and VOLT_STORE_TEAM set: archive and .ipa

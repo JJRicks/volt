@@ -13,12 +13,14 @@ established (NOTICE). App store builds bundle these original drawings instead. T
 ## The iPhone's store flavour
 
 Build with `VOLT_STORE_ART=1`, set in `ios/App/Config/Local.xcconfig` or on the command line
-(`xcodebuild … VOLT_STORE_ART=1`). The default is 0, the photos.
+(`xcodebuild … VOLT_STORE_ART=1`). The default is 0, the photos. `ios/Tools/archive.sh`, which makes the App Store
+archive, always builds with 1.
 
 - The Volt target's "Scooter pictures" build phase (`ios/App/Config/scooter-art.sh`) copies one set into the app.
   - It first removes anything either set could have left behind, so switching flavours in one build folder never mixes
     them.
-  - It refuses a store build whose files match a photo.
+  - It refuses a store build that holds a photo under any name: every `.webp` in the app, copied now or left by an
+    earlier build, is hashed against every photo and a match compared byte for byte.
   - It writes `voltScooterArt` (`photos` or `drawings`) into the built Info.plist.
 - The app reads that mark (`ScooterArt.bundled`) to pick the geometry measured on its set.
   - Three drawings' folded stills stand a pixel or three off the photos' tyre rows: ST3 Pro 471, N65i 350, N65i II 521.

@@ -13,9 +13,10 @@ final class ReleaseIdentifiersTests: XCTestCase {
         try String(contentsOf: ios.appendingPathComponent(path), encoding: .utf8)
     }
     /// Volt.xcconfig's own assignments, name to every value given (comments and the include left out).
-    static func settings() throws -> [String: [String]] {
+    static func settings() throws -> [String: [String]] { settings(try read("App/Config/Volt.xcconfig")) }
+    static func settings(_ xcconfig: String) -> [String: [String]] {
         var found: [String: [String]] = [:]
-        for line in try read("App/Config/Volt.xcconfig").split(separator: "\n", omittingEmptySubsequences: false) {
+        for line in xcconfig.split(separator: "\n", omittingEmptySubsequences: false) {
             let text = line.trimmingCharacters(in: .whitespaces)
             guard !text.hasPrefix("//"), !text.hasPrefix("#"), let eq = text.firstIndex(of: "=") else { continue }
             let name = text[..<eq].trimmingCharacters(in: .whitespaces)
@@ -30,20 +31,60 @@ final class ReleaseIdentifiersTests: XCTestCase {
     static let plists = ["App/Sources/Info.plist", "App/Live/Extension/Info.plist", "App/Sources/Volt.entitlements",
                          "App/Sources/Volt-TimeSensitive.entitlements", "App/Live/Extension/VoltLive.entitlements"]
 
-    func testEachIsSetOnceAndListed() throws {
-        let set = try Self.settings()
-        let doc = try Self.read("RELEASE-IDENTIFIERS.md")
-        for name in Self.identifiers {
-            let values = try XCTUnwrap(set[name], "\(name) is set in Volt.xcconfig")
-            XCTAssertEqual(values.count, 1, "\(name) is set once")
-            XCTAssertTrue(doc.contains("`\(name)`"), "RELEASE-IDENTIFIERS.md lists \(name)")
-            if let value = values.first, !value.isEmpty {
-                XCTAssertTrue(doc.contains("`\(value)`"), "RELEASE-IDENTIFIERS.md gives \(name)'s current value, \(value)")
+    /// What's wrong with these settings (Volt.xcconfig, project.yml) and this page (RELEASE-IDENTIFIERS.md): each
+    /// identifier is set exactly once, in Volt.xcconfig and not again in project.yml, and the page lists it with its
+    /// current value. No identifier's value is pinned (#1023 F05): the owner fills in the store ones as the page says.
+    static func problems(xcconfig: String, projectYml: String, doc: String) -> [String] {
+        let set = settings(xcconfig)
+        var found: [String] = []
+        let yml = projectYml.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        for name in identifiers {
+            let values = set[name] ?? []
+            if values.count != 1 { found.append("\(name) is set \(values.count) times in Volt.xcconfig, not once") }
+            if yml.contains(where: { $0.hasPrefix(name + ":") }) { found.append("project.yml sets \(name) again") }
+            if !doc.contains("`\(name)`") { found.append("RELEASE-IDENTIFIERS.md doesn't list \(name)") }
+            if let value = values.first, !value.isEmpty, !doc.contains("`\(value)`") {
+                found.append("RELEASE-IDENTIFIERS.md doesn't give \(name)'s current value, \(value)")
             }
         }
-        XCTAssertEqual(set["VOLT_APP_GROUP"], ["group.$(VOLT_BUNDLE_ID)"], "the App Group follows the bundle ID")
-        XCTAssertEqual(set["VOLT_TIME_SENSITIVE_ALERTS"], ["NO"], "off until the paid account's App ID has the capability")
-        XCTAssertEqual(set["VOLT_STORE_BUNDLE_ID"], [""], "chosen by the owner; until then, archives use the development ID")
+        if set["VOLT_APP_GROUP"] != ["group.$(VOLT_BUNDLE_ID)"] { found.append("the App Group doesn't follow the bundle ID") }
+        // The entitlements switch (VOLT_APP_ENTITLEMENTS_$(VOLT_TIME_SENSITIVE_ALERTS)) knows only these two.
+        if let alerts = set["VOLT_TIME_SENSITIVE_ALERTS"], alerts != ["NO"], alerts != ["YES"] {
+            found.append("VOLT_TIME_SENSITIVE_ALERTS is \(alerts), not YES or NO")
+        }
+        return found
+    }
+
+    func testEachIsSetOnceAndListed() throws {
+        XCTAssertEqual(Self.problems(xcconfig: try Self.read("App/Config/Volt.xcconfig"), projectYml: try Self.read("App/project.yml"),
+                                     doc: try Self.read("RELEASE-IDENTIFIERS.md")), [])
+    }
+
+    /// RELEASE-IDENTIFIERS.md's own steps (the store bundle ID and team filled in, Time Sensitive switched on, and the
+    /// page's table updated to match) still pass; a second assignment, one in project.yml, or a value the page doesn't
+    /// give doesn't.
+    func testTheOwnersStepsPassAndDriftDoesnt() throws {
+        let xcconfig = try Self.read("App/Config/Volt.xcconfig"), yml = try Self.read("App/project.yml")
+        let doc = try Self.read("RELEASE-IDENTIFIERS.md")
+        func replacing(_ text: String, _ from: String, _ to: String) throws -> String {
+            XCTAssertTrue(text.contains(from), from)
+            return text.replacingOccurrences(of: from, with: to)
+        }
+        var filled = try replacing(xcconfig, "\nVOLT_STORE_BUNDLE_ID =\n", "\nVOLT_STORE_BUNDLE_ID = com.example-llc.volt\n")
+        filled = try replacing(filled, "\nVOLT_STORE_TEAM =\n", "\nVOLT_STORE_TEAM = ABCDE12345\n")
+        filled = try replacing(filled, "\nVOLT_TIME_SENSITIVE_ALERTS = NO\n", "\nVOLT_TIME_SENSITIVE_ALERTS = YES\n")
+        var page = try replacing(doc, "| `VOLT_STORE_TEAM` | empty", "| `VOLT_STORE_TEAM` | `ABCDE12345`")
+        page = try replacing(page, "| `VOLT_STORE_BUNDLE_ID` | empty", "| `VOLT_STORE_BUNDLE_ID` | `com.example-llc.volt`")
+        XCTAssertEqual(Self.problems(xcconfig: filled, projectYml: yml, doc: page), [], "the owner's documented steps")
+
+        XCTAssertEqual(Self.problems(xcconfig: filled, projectYml: yml, doc: doc),
+                       ["RELEASE-IDENTIFIERS.md doesn't give VOLT_STORE_TEAM's current value, ABCDE12345"], "the page not updated")
+        XCTAssertEqual(Self.problems(xcconfig: filled + "VOLT_URL_SCHEME = volt2\n", projectYml: yml, doc: page),
+                       ["VOLT_URL_SCHEME is set 2 times in Volt.xcconfig, not once"])
+        let twice = try replacing(yml, "        CODE_SIGN_ENTITLEMENTS:", "        VOLT_BUNDLE_ID: com.example.other\n        CODE_SIGN_ENTITLEMENTS:")
+        XCTAssertEqual(Self.problems(xcconfig: filled, projectYml: twice, doc: page), ["project.yml sets VOLT_BUNDLE_ID again"])
+        let lower = Self.problems(xcconfig: try replacing(filled, "ALERTS = YES", "ALERTS = yes"), projectYml: yml, doc: page)
+        XCTAssertTrue(lower.contains("VOLT_TIME_SENSITIVE_ALERTS is [\"yes\"], not YES or NO"), "\(lower)")
     }
 
     /// The Info.plists and entitlements spell no identifier: each comes from its variable.

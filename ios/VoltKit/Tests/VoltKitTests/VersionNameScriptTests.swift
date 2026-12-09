@@ -126,6 +126,82 @@ final class VersionNameScriptTests: XCTestCase {
         XCTAssertEqual(try name(own, ["VOLT_RELEASE": "1"]), "0.1.0", "clean once the flags are gone")
     }
 
+    /// #1023 F01 and #1021 F01: the manifest build-number.sh reads its versionCode from, and the store flavour's drawings
+    /// (scooter-art.sh), are build inputs too, so index flags can't hide a local edit to either from a release build.
+    func testTheManifestAndTheStoreDrawingsAreInputs() throws {
+        let own = work.appendingPathComponent("own")
+        try tree(own)
+        let manifest = "<manifest\n    android:versionCode=\"67\">\n</manifest>\n"
+        try write(own, "AndroidManifest.xml", manifest)
+        try write(own, "store-art/res/drawable-nodpi/drawing.webp", "drawing")
+        try git(own, "init", "-q"); try git(own, "add", "-A"); try git(own, "commit", "-qm", "volt")
+        let s = try sha(own)
+        XCTAssertEqual(try name(own, ["VOLT_RELEASE": "1"]), "0.1.0", "a clean release build")
+
+        // An assume-unchanged edit to the versionCode: the build number would come from a code no commit has. (Each
+        // file is put back by writing it: git checkout can take a same-size edit in the same second for unchanged.)
+        try git(own, "update-index", "--assume-unchanged", "AndroidManifest.xml")
+        try write(own, "AndroidManifest.xml", manifest.replacingOccurrences(of: "67", with: "68"))
+        XCTAssertEqual(try name(own), "0.1.0-dev+" + s + "-dirty", "an assume-unchanged manifest edit")
+        XCTAssertEqual(try name(own, ["VOLT_RELEASE": "1"]), "FAIL", "a release build refuses it")
+        try git(own, "update-index", "--no-assume-unchanged", "AndroidManifest.xml")
+        try write(own, "AndroidManifest.xml", manifest)
+        XCTAssertEqual(try name(own, ["VOLT_RELEASE": "1"]), "0.1.0", "clean once it's put back")
+
+        // A drawing hidden with skip-worktree and deleted: the store build would ship without that model's picture.
+        try git(own, "update-index", "--skip-worktree", "store-art/res/drawable-nodpi/drawing.webp")
+        try FileManager.default.removeItem(at: own.appendingPathComponent("store-art/res/drawable-nodpi/drawing.webp"))
+        XCTAssertEqual(try name(own, ["VOLT_RELEASE": "1"]), "FAIL", "a skip-worktree deletion in store-art")
+        try git(own, "update-index", "--no-skip-worktree", "store-art/res/drawable-nodpi/drawing.webp")
+        try write(own, "store-art/res/drawable-nodpi/drawing.webp", "drawing")
+        XCTAssertEqual(try name(own, ["VOLT_RELEASE": "1"]), "0.1.0", "clean once it's put back")
+
+        // An ignored extra drawing would be bundled too.
+        try write(own, ".git/info/exclude", "*.webp\n")
+        try write(own, "store-art/res/drawable-nodpi/extra.webp", "extra")
+        XCTAssertEqual(try name(own, ["VOLT_RELEASE": "1"]), "FAIL", "an ignored file among the drawings")
+        try FileManager.default.removeItem(at: own.appendingPathComponent("store-art/res/drawable-nodpi/extra.webp"))
+        XCTAssertEqual(try name(own, ["VOLT_RELEASE": "1"]), "0.1.0", "clean again")
+    }
+
+    /// Every source the app and its extension are built from (project.yml's paths for the Volt and VoltLive targets, and
+    /// the package's VoltKit and VoltBLE) is in the script's INPUTS, so a release build checks it. The privacy manifest
+    /// and the asset catalog weren't, until this test.
+    func testEveryAppSourceIsAnInput() throws {
+        let ios = script.deletingLastPathComponent().appendingPathComponent("../..").standardizedFileURL
+        let text = try String(contentsOf: script, encoding: .utf8)
+        let list = try XCTUnwrap(text.range(of: #"\nINPUTS="[^"]*""#, options: .regularExpression), "INPUTS in the script")
+        let inputs = text[list].dropFirst("\nINPUTS=\"".count).dropLast().split(whereSeparator: \.isWhitespace).map(String.init)
+        XCTAssertTrue(inputs.contains("AndroidManifest.xml") && inputs.contains("store-art/res/drawable-nodpi"))
+        func covered(_ path: String) -> Bool { inputs.contains { path == $0 || path.hasPrefix($0 + "/") } }
+        /// A path as the repository names it, from one relative to `base` (a folder under ios/).
+        func repoPath(_ path: String, from base: String) -> String {
+            let root = URL(fileURLWithPath: "/volt", isDirectory: true)
+            let full = root.appendingPathComponent("ios/" + base).appendingPathComponent(path).standardizedFileURL.path
+            return String(full.dropFirst("/volt/".count))
+        }
+
+        let yml = try String(contentsOf: ios.appendingPathComponent("App/project.yml"), encoding: .utf8)
+        var paths: [String] = []
+        for target in ["  Volt:\n", "  VoltLive:\n"] {
+            let start = try XCTUnwrap(yml.range(of: target), target)
+            let rest = yml[start.upperBound...]
+            let end = rest.range(of: #"\n  [A-Za-z]+:\n"#, options: .regularExpression)?.lowerBound ?? rest.endIndex
+            for line in rest[..<end].split(separator: "\n") {
+                let item = line.trimmingCharacters(in: .whitespaces)
+                if item.hasPrefix("- path: ") { paths.append(repoPath(String(item.dropFirst("- path: ".count)), from: "App")) }
+            }
+        }
+        XCTAssertGreaterThanOrEqual(paths.count, 12, "project.yml's source paths were read: \(paths)")
+        let package = try String(contentsOf: ios.appendingPathComponent("Package.swift"), encoding: .utf8)
+        for name in ["VoltKit", "VoltBLE"] {
+            let decl = try XCTUnwrap(package.range(of: #"\.target\(name: "\#(name)"[^\n]*path: "[^"]+""#, options: .regularExpression), name)
+            let path = try XCTUnwrap(package[decl].range(of: #"path: "[^"]+""#, options: .regularExpression))
+            paths.append(repoPath(String(package[decl][path].dropFirst("path: \"".count).dropLast()), from: ""))
+        }
+        for path in paths { XCTAssertTrue(covered(path), "\(path) is built into the app but isn't in version-name.sh's INPUTS") }
+    }
+
     /// A committed checkout whose ls-tree goes through a stand-in git: one that refuses `--format` (git before 2.36), or
     /// one whose ls-tree fails. Returns the checkout and the stand-in's PATH.
     private func wrapped(refusing rule: String) throws -> (URL, [String: String]) {
