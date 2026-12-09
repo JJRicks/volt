@@ -265,6 +265,10 @@
     <string name="main_controls_identify">Belirle</string>
     <!-- src:3969a4abb9a765df45508c907767c4de1d0a3f72 -->
     <string name="main_controls_identify_description">Scooter modelini belirle</string>
+    <!-- src:f15506bf1f498054a64bdd3a39a970ba2af091ce -->
+    <string name="main_controls_eu_models">AB modellerinde sınırlı özellikler</string>
+    <!-- src:357f442668834b02cba4440476ab26e1438dc133 -->
+    <string name="main_controls_eu_models_dismiss">AB modelleri hakkındaki notu kapat</string>
     <!-- src:d652782cf5839a767a0f62a85d4a316a3da674b1 -->
     <string name="main_controls_unfinished_test">Tamamlanmamış test</string>
     <!-- src:3e30d82633f78b913bc67cff1197932813b3e9a4 -->
@@ -797,7 +801,7 @@
     <!-- src:3d7629a8ac12cc759e89147261e9ffff67fdf8e1 -->
     <string name="main_import_paused">İçe aktarma duraklatıldı. Yeniden denenecek.</string>
     <!-- src:b13fde1d8c691a727f5e90642386a1e90f1bba9a -->
-    <string name="main_import_too_many_scooters">Çok fazla kayıtlı scooter var. İçe aktarmayı tamamlamak için birini unutun.</string>
+    <string name="main_import_too_many_scooters">Çok fazla kayıtlı scooter var. İçe aktarmak için birini unutun.</string>
     <!-- src:2b433aa41ee81ed77194f333fe5c0244b3b8ff3f -->
     <string name="main_import_too_big">Sahip kurulumu dosyaları 1 MiB boyutundan küçük olmalıdır.</string>
     <!-- src:945ba4cb3da60388775a84840764f9e06fb787e7 -->

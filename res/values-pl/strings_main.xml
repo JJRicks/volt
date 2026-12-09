@@ -271,6 +271,10 @@
     <string name="main_controls_identify">Rozpoznaj</string>
     <!-- src:3969a4abb9a765df45508c907767c4de1d0a3f72 -->
     <string name="main_controls_identify_description">Rozpoznaj model hulajnogi</string>
+    <!-- src:f15506bf1f498054a64bdd3a39a970ba2af091ce -->
+    <string name="main_controls_eu_models">Ograniczone funkcje w modelach na rynek UE</string>
+    <!-- src:357f442668834b02cba4440476ab26e1438dc133 -->
+    <string name="main_controls_eu_models_dismiss">Zamknij informację o modelach na rynek UE</string>
     <!-- src:d652782cf5839a767a0f62a85d4a316a3da674b1 -->
     <string name="main_controls_unfinished_test">Niedokończony test</string>
     <!-- src:3e30d82633f78b913bc67cff1197932813b3e9a4 -->
