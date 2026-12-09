@@ -147,7 +147,8 @@ final class ChargeBarController: ObservableObject {
     }
 
     /// What VoiceOver says for the bar: the value ("last known" when the scooter stopped reporting the limit, as the
-    /// Controls row says it), then "confirming" while a write waits and the row's note.
+    /// Controls row says it), then "confirming" while a write waits and the row's note, as the row speaks it (Android's
+    /// ChargeBar → words.stateNote → MainActivity.rowStateNote: lower-cased in English, #1037 r1 F01).
     var spokenValue: String {
         let f = facts
         let limit = f.kind == ChargeBarDrag.LIMIT
@@ -155,7 +156,7 @@ final class ChargeBarController: ObservableObject {
         // Last known first, as the Controls row says it, whatever write is pending elsewhere; only this bar's own write in
         // flight shows the value it asked for (#796 r2 F01).
         if limit && f.lastKnown && !commit.pending && !gesture.dragging { value = ControlsText.lastKnownValue(value) }
-        let note = limit ? f.note.map(ControlsText.stateNote) : nil
+        let note = limit ? f.note.map(ControlsText.rowStateNote) : nil
         return value + ChargeBarDrag.spokenState(pending: pending, confirming: ControlsText.confirmingPart, note: note)
     }
 

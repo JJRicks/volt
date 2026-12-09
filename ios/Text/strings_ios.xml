@@ -119,6 +119,15 @@
     <string name="ios_alert_sounds_off" volt:safety="alarm">Sounds are off for Volt in Settings</string>
     <string name="ios_alert_background" volt:safety="alarm">While a charge alert waits, Volt stays connected in the background for up to 12 hours. The low battery alert needs Volt to be connected already.</string>
     <string name="ios_backup_owner_only_review" volt:safety="owner-key">Scooter access only. This file contains no rides or other app data.</string>
+    <string name="ios_backup_close_title">Close Back up &amp; restore?</string>
+    <!-- The restore review's last note (Android's backup_closes_when_done): on the iPhone Volt never closes; closing
+         the page after the restore reloads Volt's data. -->
+    <string name="ios_backup_reloads_when_done" volt:screen="Restore review" volt:purpose="note"
+        volt:dnt="Volt">Volt reloads when the restore is done.</string>
+    <!-- The status once a restore is done (Android's backup_restored): the page's Close button reloads Volt's data.
+         Close is that button's word: use the same word as common_close ("Close") in this language. -->
+    <string name="ios_backup_restored" volt:screen="Restore review" volt:purpose="status"
+        volt:dnt="Volt">Restored. Tap Close to reload Volt.</string>
     <string name="ios_backup_no_address">%1$s has no Bluetooth address in this file, so this iPhone can\'t find it yet. It can connect once Find it nearby comes to the iPhone.</string>
     <!-- Export ride data on the iPhone (RidesScreen's hint under the formats): one file goes to the share sheet, several
          to a folder the rider picks. Android's words name Android's Save dialog and folder picker. -->

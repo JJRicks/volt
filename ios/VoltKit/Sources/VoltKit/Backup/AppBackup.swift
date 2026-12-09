@@ -103,7 +103,7 @@ public enum AppBackup {
     /// where set-aside text the chosen backup holds doesn't count: the same text in its own set-aside text, or an owner
     /// key it holds under the same scooter ID. After Volt is deleted and installed again, iOS keeps the Keychain's owner
     /// keys, and a backup made before holds them, so the phone counts as new (#1004 r2 F11). Any other set-aside text
-    /// still counts.
+    /// still counts, and so do the iPhone's simulated rides, which no backup counts (BackupArchive.hasData; #1029 r5).
     public static func hasData(_ storage: AppBackupStorage, _ prepared: BackupPrepared) -> Bool {
         guard let live = try? storage.preferences() else { return true }
         if case let .string(aside)? = live["profiles"]?["unreadable"] {
@@ -112,7 +112,8 @@ public enum AppBackup {
             for text in SavedScooterList.texts(aside) where !theirs.contains(text) && !holdsKey(prepared, text) { return true }
         }
         guard let counts = try? BackupArchive.inventory(storage) else { return true }
-        return ["scooters", "rides", "charges", "history"].contains { (counts[$0]?[0] ?? 0) > 0 }
+        if ["scooters", "rides", "charges", "history"].contains(where: { (counts[$0]?[0] ?? 0) > 0 }) { return true }
+        return !RideArchive.simulatedRides(storage.files).isEmpty
     }
     /// A Keychain key's own text (`{"id","identity"}`) whose scooter the backup holds with that key.
     static func holdsKey(_ prepared: BackupPrepared, _ text: String) -> Bool {

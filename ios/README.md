@@ -32,14 +32,14 @@ What runs where in CI:
 | --- | --- | --- |
 | `plan` | ubuntu | Seconds. `tools/ci/ci_plan.py` (cases in `tests/ci-plan-test.py`, run by `tests/run.sh`) decides whether the run has anything to check and whether a pull request needs the Mac. |
 | `swift` | ubuntu, `swift:6.1.2-noble` container (the Swift version of the macOS runner's Xcode), pinned by digest | The text catalog checks (Python), then `swift build --build-tests` and `swift test`: VoltKit, ProbeCore, volt-digest, VoltBLE (empty off Apple platforms), every VoltKitTests and ProbeCoreTests case, parity cases included; then the replay kit (`tools/ios/replay-check.sh`, Java and Swift). Python 3 and OpenJDK 17 come from Ubuntu's packages. Builds and tests run as a plain user, because the storage tests that make a file read-only to fail a write don't fail as root. |
-| `app` | macos-15, **started by hand only** (Actions → iPhone core → Run workflow; owner, Dec 8 2026: on the hosted queue it finished 3 of its last 60 runs, and the iPhone merge train runs the same app suite on a Mac for the exact merge it lands) | The app for the iOS Simulator (Debug and Release) and its unit tests, then `swift build` and `swift test` on macOS: the whole package, volt-probe and VoltBLE included, with every test, so the Apple code paths that Linux replaces are still tested on each pull request that reaches the Mac; then the replay kit (`tools/ios/replay-check.sh`, Temurin 17 via setup-java) with its two backup steps, which only the Mac can run. |
+| `app` | macos-15, **started by hand only** (Actions → iPhone core → Run workflow; owner, Dec 8 2026: on the hosted queue it finished 3 of its last 60 runs, and the iPhone merge train runs the same app suite on a Mac for the exact merge it lands) | The app for the iOS Simulator (Debug and Release) and its unit tests, then `swift build` and `swift test` on macOS: the whole package, volt-probe and VoltBLE included, with every test, so the Apple code paths that Linux replaces are tested; then the replay kit (`tools/ios/replay-check.sh`, Temurin 17 via setup-java) with its two backup steps, which only the Mac can run. |
 
 What is skipped when (both workflows; paths include every renamed file's old path):
 
 | Check | Skipped when | Otherwise |
 | --- | --- | --- |
 | `swift`, `app` (iPhone workflow) | The run's commit is no longer the head of its branch or pull request (for a push to main, only when a commit after it, up to the head, has a run of this workflow that is still going or finished successfully past its plan: main's run is the backstop, a later non-iPhone merge starts none, and a cancelled or stood-down run checked nothing), or another run for the same commit started earlier, hasn't finished, hasn't failed a job and hasn't skipped its Mac job (a re-run counts from when it was re-run). The run then cancels itself, so it never ends green. | They run. |
-| `app` | A pull request changes only `src/`, `tests/`, `docs/`, `ios/Parity/` or Markdown outside `ios/App/`, and none of it can change the backup parity data or the replay kit's backups (`ios/Parity/backup-*`, `src/com/jjricks/volt/Backup*.java`, `AppDataArchive`, `AppDataBackup`, `RideArchive`, `RideBackup`, `KeyBackups`, `tests/ParityExportBackup*.java`, `tests/RealData*.java`, `tests/Backup*.java`). | It runs, and always for pushes to main, hand-started runs, an unreadable or empty file list, or one at GitHub's 3000-file limit. |
+| `app` | Every push and pull request: since Dec 8 2026 it runs only when started by hand (Actions → iPhone core → Run workflow), and the iPhone merge train runs the same app suite on a Mac for each merge. | A hand-started run runs it (the row above still applies). |
 | `english-proof` (core workflow, `tests.yml`) | A pull request changes only `ios/`, `tests/ParityExport*.java` or `tests/parity-exports.tsv`. It shows as skipped. | It runs, under the same always-run cases. A release still proves zero English fallback over the whole app. |
 
 Each job's concurrency group is per branch, so a newer commit cancels an older commit's waiting or running job.
@@ -132,10 +132,19 @@ The build goes to `/tmp/build` inside the container, so it never touches the Mac
 
 ### Not ported yet
 
-Everything else: the PIN, proximity unlock and releasing the scooter (deliberately: no iPhone code can build those
-frames), guided tests and Experimental controls tries on a scooter, ride and charge recording (and building learned
-curves from saved charges), every estimate but charging, backups, the other ten languages (generated and tested, not switched on; see
-"Text"), and every screen beyond the app shell's (below).
+Nearly all of Android's screens and features are on the iPhone now (the PIN and releasing the scooter, Experimental
+controls tries, ride and charge recording, the estimates, backups, Widgets Home and the rest). What isn't, or is only
+partly:
+- Android's two-pane layouts for unfolded phones and tablets, and its tabletop posture. The iPhone Duo has the first
+  phase: Android's wide-layout rule and page column, and pages and riding mode that follow the window.
+- Proximity unlock: iOS lets no app pair with a scooter or read its pairing, so the iPhone shows the switch and
+  explains, never turns it on, and allows Off.
+- Android's older guided tests: the iPhone starts none (a test journal restored from Android can still hold one, which
+  it reviews and restores).
+- Capturing the key from the NAVEE app on the same phone (Shizuku) and the in-app update check: neither applies on iOS
+  (no app can read another's Bluetooth log, and the App Store updates the app).
+- The other ten languages and their number formats: see "Text".
+- Store builds: the bundle ID, team and signing are still the development ones.
 
 **Controls are gated per model from the start.** Phase 0 names one control, lock, and only for a standard-transport
 scooter (`ControlGate`). A model Volt hasn't identified gets readings and lock only, never another model's controls.
@@ -185,9 +194,9 @@ and refuses every such frame.
   after it leaves, so the ten seconds run inside a background task; if iOS ends that time early the link ends then
   rather than late, and a Bluetooth event that wakes a suspended Volt runs an overdue stop. With the setting on, or a
   reason, CoreBluetooth holds the link (the bluetooth-central background mode) but Volt itself is suspended: its
-  status poll doesn't run while out of sight, and the app wakes only when the scooter sends something. None of the
-  reasons runs on the iPhone yet (`AppModel.workReasons`, one line each). The simulation is never paused, as
-  Android's suspend leaves it.
+  status poll doesn't run while out of sight, and the app wakes only when the scooter sends something. Every reason
+  Android counts is wired on the iPhone (`AppModel.workReasons`, one line each); keep-on isn't one, as on Android (its
+  restore defers the stop itself). The simulation is never paused, as Android's suspend leaves it.
 - **Bluetooth state restoration (iPhone only).** iOS may end a suspended Volt to free memory. The app's one central
   carries a restore identifier and is made at launch once Bluetooth is allowed, so iOS keeps Volt's pending connect and
   status subscription after ending it and relaunches Volt in the background at the scooter's next event
