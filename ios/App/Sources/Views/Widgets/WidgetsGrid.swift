@@ -258,7 +258,7 @@ struct WidgetsGrid: View {
 
     /// While editing, a tap on a note card's note opens its editor (the note's subtitle, tagged EDIT_ACTION, stays on when
     /// Tile.disableInputs turns the rest off). The card takes no touches then, so this target lies over it, on the note's
-    /// place (at least 48 pt wide) within the card's bounds, and over the editor's controls but for their drawn squares
+    /// place (at least 48 pt wide) within the card's bounds, and over the editor's controls but for where they're drawn
     /// (WidgetNoteTarget.shape); VoiceOver hears "<note>. Edit note".
     @ViewBuilder
     private func noteTarget(_ widget: DashboardConfig.Widget, _ value: WidgetNoteTarget.Value) -> some View {
@@ -267,10 +267,9 @@ struct WidgetsGrid: View {
                 let viewport: CGRect? = value.viewport.map { proxy[$0] }
                 let place: CGRect = WidgetNoteTarget.place(proxy[anchor], card: CGRect(origin: .zero, size: proxy.size), viewport: viewport)
                 let drawn: [CGRect] = value.drawn.map { proxy[$0] }
-                let round: [CGRect] = value.round.map { proxy[$0] }
                 if !place.isNull, !place.isEmpty {
                     Color.clear
-                        .contentShape(WidgetNoteTarget.shape(place: place, drawn: drawn, round: round), eoFill: true)
+                        .contentShape(WidgetNoteTarget.shape(place: place, drawn: drawn), eoFill: true)
                         .frame(width: place.width, height: place.height)
                         .onTapGesture { noteFor = widget }
                         .accessibilityElement()
@@ -316,6 +315,8 @@ struct WidgetsGrid: View {
                     .accessibilityIdentifier("widget-grip:" + widget.type)
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
+            .padding(4)
+            // The corner flush with the card's own lower-right corner, as Android's (addFloating: Gravity.BOTTOM | RIGHT).
             WidgetCornerHandle()
                 .highPriorityGesture(resizeGesture(widget, measure: measure))
                 .accessibilityElement()
@@ -324,7 +325,6 @@ struct WidgetsGrid: View {
                 .accessibilityAction { sizing = widget }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
         }
-        .padding(4)
         // VoiceOver: the card's edits as actions (the pickers stand in for dragging).
         .accessibilityElement(children: .contain)
         .accessibilityAction(named: Text(TextCatalog.string("dashboard_move_widget_named", name))) { placing = widget }
