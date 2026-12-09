@@ -61,10 +61,14 @@ extension SetupSession {
 
     /// The connection report's view of setup (OnboardingScreen.setupReport): only while setup is under way and this is
     /// its scooter; else "recorded" false. Fixed words only (SetupWays.report).
+    /// A setup SetupBack just ended reports what it had (endedReport) until another setup opens.
     func report(for id: UUID) -> DiagnosticsMap {
-        guard id == scooterID || id == createdID else { return SetupWays.report(way: nil, keepsNavee: nil, shown: nil) }
+        guard id == scooterID || id == createdID else {
+            if let ended = endedReport, ended.ids.contains(id) { return ended.report }
+            return SetupWays.report(way: nil, keepsNavee: nil, shown: nil)
+        }
         let hasKey = have == SetupWays.HAVE_YES
-        return SetupWays.report(way: SetupWays.way(path.rawValue),
+        return SetupWays.report(way: SetupWays.way(pathSet ? path.rawValue : nil),
                                 keepsNavee: SetupWays.keepsNavee(hasKey ? SetupWays.HAVE_YES : SetupWays.HAVE_NO, navee),
                                 shown: refusalShown ?? SetupWays.SHOWN_NONE)
     }

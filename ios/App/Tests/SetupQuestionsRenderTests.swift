@@ -1,6 +1,7 @@
 // #994: setup's question pages and "Best ways for you", rendered at 320 and 375 pt, default and largest text, light
-// (and dark at 375, default text), written only when RENDER_DIR is set (remote-test.sh --renders). The riders are
-// made up; no key is involved.
+// (and dark at 375, default text), written only when RENDER_DIR is set (remote-test.sh --renders). Each page is reached
+// as the app reaches it (#1016 r1): the router's stack of setup pages on the app's NavigationStack, every page from
+// AreaRegistry. The riders are made up; no key is involved.
 
 import SwiftUI
 import UIKit
@@ -43,7 +44,11 @@ final class SetupQuestionsRenderTests: XCTestCase {
                 if let first = SetupFlow.Path(rawValue: session.ranking.first) { session.path = first }
             }
             for (width, label, type, style, height) in shots {
-                let image = render(SetupScreen(step: step), model: model, width: width, type: type, style: style, height: height)
+                SetupScreen.appeared = []
+                let router = Router()
+                router.path = Self.stack(step, session)
+                let image = render(RoutedPages(router: router), model: model, width: width, type: type, style: style, height: height)
+                XCTAssertEqual(SetupScreen.appeared.last, step.id, "\(name): the page drawn through the registry")
                 let theme = style == .dark ? "dark" : "light"
                 try XCTUnwrap(image.pngData()).write(to: URL(fileURLWithPath: dir)
                     .appendingPathComponent("setup-\(name)-\(Int(width))-\(label)-\(theme).png"))
@@ -51,13 +56,35 @@ final class SetupQuestionsRenderTests: XCTestCase {
         }
     }
 
+    /// The pages behind a step as setup's answers stack them (SetupSession.questionStack), the step on top.
+    @MainActor
+    private static func stack(_ step: SetupStep, _ session: SetupSession) -> [Route] {
+        switch step {
+        case .path: return [.setup(.path)]
+        case .keep: return [.setup(.path), .setup(.keep)]
+        case .ways: return session.questionStack
+        default: return session.questionStack + [.setup(step)]
+        }
+    }
+
+    /// RootView's page stack: Home under the router's pages, each page from AreaRegistry.
+    private struct RoutedPages: View {
+        @ObservedObject var router: Router
+        var body: some View {
+            NavigationStack(path: $router.path) {
+                HomeScreen().navigationDestination(for: Route.self) { AreaRegistry.shared.view(for: $0) }
+            }
+            .environmentObject(router)
+        }
+    }
+
     @MainActor
     private func render<V: View>(_ view: V, model: AppModel, width: Double, type: DynamicTypeSize, style: UIUserInterfaceStyle,
                                  height: Double) -> UIImage {
         let frame = CGRect(x: 0, y: 0, width: width, height: height)
-        let page = NavigationStack { view }
+        let page = view
             .environment(\.dynamicTypeSize, type)
-            .environmentObject(model).environmentObject(model.bluetooth).environmentObject(Router())
+            .environmentObject(model).environmentObject(model.bluetooth)
         let host = UIHostingController(rootView: page)
         host.overrideUserInterfaceStyle = style
         host.traitOverrides.preferredContentSizeCategory = type == .large ? .large : .accessibilityExtraExtraExtraLarge

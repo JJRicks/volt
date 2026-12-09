@@ -47,7 +47,15 @@ final class SetupSession: ObservableObject {
     static let shared = SetupSession()
 
     /// The way chosen on "Best ways for you" (Android's KEY_PATH): the ranking's first when the page opens, then the tap.
-    @Published var path: SetupFlow.Path = .account
+    /// Until something sets it (`pathSet`), the report says way "unknown", as Android's unset KEY_PATH does.
+    @Published var path: SetupFlow.Path = .account { didSet { pathSet = true } }
+    /// A way was set this setup (the ways page, a way's own link, Welcome's owner-file link); false after reset, and for
+    /// Add a scooter's QR card, which skips the questions (review F04).
+    private(set) var pathSet = false
+    /// The connection report's setup section for the setup SetupBack last ended (Cancel, Skip, Go to Home), and the
+    /// scooters it was for: the Couldn't-connect offer comes only once setup's pages are gone (CompatRootSheet), after
+    /// the session's reset (review F01). Kept in memory until another setup opens.
+    var endedReport: (ids: Set<UUID>, report: DiagnosticsMap)?
     /// The answers (Android keeps them as tick flags in setup's progress; the iPhone's setup progress is this session):
     /// "Already have a key or a backup?" (SetupWays.HAVE_YES / HAVE_NO) and "Keep using the NAVEE app with this
     /// scooter?" (NAVEE_KEEP, NAVEE_VOLT_ONLY, NAVEE_NOT_SURE); nil before an answer. An answer changes only the
@@ -136,6 +144,15 @@ final class SetupSession: ObservableObject {
         madeKey = nil; accountKey = nil; notice = nil; scooterID = nil; createdID = nil; error = nil; rerun = false; returnPath = []
         ownerFile = nil; ownerFileRefusal = nil; keyUpdatePick = nil; madeKeylessID = nil; madeKeylessPriorRole = 0; keyUpdateRole = nil
         homeStylePick = nil
+        pathSet = false; endedReport = nil
+    }
+
+    /// The report section of the setup about to end, kept over the reset (SetupBack.leave, finish).
+    func endWithReport() {
+        let ids = Set([scooterID, createdID].compactMap { $0 })
+        let ended = ids.first.map { (ids: ids, report: report(for: $0)) }
+        reset()
+        endedReport = ended
     }
 
     /// Opens the guide on its first question: from Welcome (first run, its stack replaced), or again over the page it was

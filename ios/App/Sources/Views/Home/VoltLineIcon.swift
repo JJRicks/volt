@@ -146,7 +146,8 @@ struct VoltLineIcon: View {
             strokes.move(to: CGPoint(x: 4, y: 16)); strokes.addLine(to: CGPoint(x: 15.5, y: 4.5))
             strokes.addQuadCurve(to: CGPoint(x: 18.5, y: 4.5), control: CGPoint(x: 17, y: 3))
             strokes.addLine(to: CGPoint(x: 20, y: 6)); strokes.addQuadCurve(to: CGPoint(x: 20, y: 9), control: CGPoint(x: 21.5, y: 7.5))
-            strokes.addLines([CGPoint(x: 20, y: 9), CGPoint(x: 8, y: 20), CGPoint(x: 3, y: 21)]); strokes.closeSubpath()
+            // lineTo, as Android's: addLines would start a new subpath at (20, 9), and the close would draw back to it.
+            strokes.addLine(to: CGPoint(x: 8, y: 20)); strokes.addLine(to: CGPoint(x: 3, y: 21)); strokes.closeSubpath()
             line(&strokes, 14, 6, 19, 11); line(&strokes, 4, 16, 8, 20)
         case "warn":
             // OnboardingScreen.WarnIcon (the ways page's warning): a triangle with an exclamation mark.
