@@ -220,7 +220,7 @@ struct SettingsLabel: View {
 struct SettingsGroup<Content: View>: View {
     @ViewBuilder let content: Content
     var body: some View {
-        VoltCard(padding: 0) {
+        VoltCard(padding: 0, clips: true) {
             VStack(spacing: 0) { content }
         }
     }

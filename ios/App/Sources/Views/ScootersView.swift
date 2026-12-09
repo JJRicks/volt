@@ -257,7 +257,7 @@ private struct RefreshChoiceList: View {
     @Binding var selection: Int
 
     var body: some View {
-        VoltCard(padding: 0) {
+        VoltCard(padding: 0, clips: true) {
             VStack(spacing: 0) {
                 ForEach(Array(L.telemetryRefreshChoices.enumerated()), id: \.offset) { index, words in
                     if index > 0 { Rectangle().fill(VoltPalette.outline).frame(height: 1).padding(.leading, VoltMetrics.cardPadding) }
