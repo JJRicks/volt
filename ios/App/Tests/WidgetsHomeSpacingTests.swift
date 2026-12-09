@@ -64,6 +64,17 @@ final class WidgetsHomeSpacingTests: XCTestCase {
         let tall = (64 * max(1, WidgetsGrid.textScale(.accessibility5))).rounded() - WidgetsGrid.gap
         let big = VoltType.readingLabel.uiFont(.accessibility5).lineHeight + VoltTypeSpec(.bold, largest, .title3).uiFont(.accessibility5).lineHeight
         XCTAssertLessThanOrEqual(2 * SettingTile.verticalPadding + big, tall)
+        // There a row is 64 × 53/17 = 199.5 pt: a card's foot is rounded as its top is, so the card under it starts the
+        // grid's 10 pt below at any row and span (rounding the height on its own left 9 pt under the setting tiles).
+        let rowAtLargest = 64 * max(1, WidgetsGrid.textScale(.accessibility5))
+        XCTAssertNotEqual(rowAtLargest, rowAtLargest.rounded(), "a row isn't a whole number of points at the largest text")
+        for y in 0..<12 {
+            for h in 1...3 {
+                let upper = WidgetsGrid.frame(DashboardLayout.Cell("upper", 0, y, 1, h), columnWidth: 100, rowHeight: rowAtLargest)
+                let lower = WidgetsGrid.frame(DashboardLayout.Cell("lower", 0, y + h, 1, 1), columnWidth: 100, rowHeight: rowAtLargest)
+                XCTAssertEqual(lower.minY - upper.maxY, WidgetsGrid.gap, "a \(h)-row card at row \(y)")
+            }
+        }
     }
 
     @MainActor
