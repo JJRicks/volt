@@ -763,10 +763,11 @@ final class BackupScreensTests: XCTestCase {
 
     /// Owner, Dec 9 (#1037 round 2): the restore's texts say what the iPhone does. Its Volt never closes: a restore ends
     /// on the page, and the page's Close reloads Volt's data (onClose → AppSession.restart). So the review's note says
-    /// Volt reloads, and the end says to tap Close. Android keeps its own texts (its process ends there).
+    /// Close reloads Volt, and the end says to tap Close. Android keeps its own texts (its process ends there).
     func testTheRestoreTextsSayVoltReloadsOnClose() throws {
         XCTAssertEqual(L.backupReloadsWhenDone, TextCatalog.string("ios_backup_reloads_when_done"))
-        XCTAssertEqual(L.backupReloadsWhenDone, "Volt reloads when the restore is done.")
+        XCTAssertEqual(L.backupReloadsWhenDone, "Close reloads Volt when the restore is done.")
+        XCTAssertTrue(L.backupReloadsWhenDone.hasPrefix(BackupPage.closeButton), "it names the page's own button")
         XCTAssertEqual(L.backupRestored, TextCatalog.string("ios_backup_restored"))
         XCTAssertEqual(L.backupRestored, "Restored. Tap Close to reload Volt.")
         XCTAssertTrue(L.backupRestored.contains(BackupPage.closeButton), "it names the page's own button")
