@@ -642,6 +642,47 @@ final class RidingScreenTests: XCTestCase {
         sim.close()
     }
 
+    /// #968: with no recorded rides Range at this pace keeps its name over a dash with its "?" (never the scooter's own
+    /// range); a tap opens the still-learning sheet only while stopped and under the close speed, marks the "?" seen
+    /// (its rings stop for good), and riding off closes it. The tune menu open refuses it.
+    func testRangeAtThisPaceStillLearningOpensItsSheetOnlyWhileStopped() {
+        connect()
+        let m = open()
+        transport.ride(speedTenths: 200)
+        clock.advance(1_000); settle()
+        let pace = m.snapshot.readings[RidingLayout.RANGE_AT_PACE]
+        XCTAssertNotNil(pace, "the default layout shows Range at this pace")
+        XCTAssertFalse(m.session.paceModel, "no rides: no live energy model")
+        XCTAssertNotEqual(pace?.learning, RangeLearning.Why.NONE, "the \"?\" shows")
+        XCTAssertEqual(pace?.missing, true, "a dash, never the scooter's range")
+        XCTAssertEqual(pace?.rungs.first, TextCatalog.string("riding_label_range_at_pace"))
+        XCTAssertFalse(m.snapshot.learningSeen)
+        m.learningTap(.LEARNING, title: pace?.rungs.first)
+        XCTAssertNil(m.learningSheet, "moving: no sheet")
+        XCTAssertFalse(settings.bool(forKey: RangeLearning.SEEN_KEY), "nor seen")
+        standStill(m)
+        m.learningTap(.LEARNING, title: pace?.rungs.first)
+        let sheet = m.learningSheet
+        XCTAssertEqual(sheet?.title, TextCatalog.string("riding_label_range_at_pace"))
+        XCTAssertEqual(sheet?.lines, RangeLearning.lines(pace!.learning, m.session.learning, units: UnitPreferences.units(settings)))
+        if pace?.learning == .LEARNING {
+            XCTAssertEqual(sheet?.lines, [TextCatalog.string("riding_range_learning_body"), "Record 3 more rides, using about 23% more battery."],
+                           "a new scooter's countdown")
+        }
+        XCTAssertTrue(settings.bool(forKey: RangeLearning.SEEN_KEY), "the first open marks it seen")
+        XCTAssertTrue(m.snapshot.learningSeen, "so its rings stop")
+        m.learningTap(.LEARNING, title: nil)
+        XCTAssertEqual(m.learningSheet?.id, sheet?.id, "a second tap opens nothing more")
+        transport.ride(speedTenths: 200)
+        clock.advance(1_000); settle()
+        XCTAssertNil(m.learningSheet, "riding off closes it")
+        standStill(m)
+        XCTAssertTrue(m.openPicker())
+        m.learningTap(.LEARNING, title: nil)
+        XCTAssertNil(m.learningSheet, "not over the tune menu")
+        m.close()
+    }
+
     /// F10: auto ride mode opens only over the pages Android lists as clear (HubPages.CLEAR_FOR_RIDING).
     func testAutoRideModeOpensOnlyOverClearPages() {
         XCTAssertTrue(RidingHost.clearForRiding([]))
