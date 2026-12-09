@@ -30,7 +30,8 @@ public enum RideNames {
               nowMs - reading.updatedMs <= modeFreshMs else { return "" }
         let label = Telemetry.drivingModeLabel(productId: driveModeProduct, code: code)
         if label == "—" { return "" }
-        return label.hasSuffix(Telemetry.rawSuffix) ? "Mode " + label : label
+        // RidesScreen builds "Mode " + label in English (its l10n baseline); the iPhone says it through ios_ride_mode_raw.
+        return label.hasSuffix(Telemetry.rawSuffix) ? TextCatalog.string("ios_ride_mode_raw", label) : label
     }
 
     /// `hourCycle` (h12 or h23) forces Volt's clock choice: a template alone follows the iPhone's own 24-Hour Time switch,
