@@ -531,4 +531,6 @@
     <string name="more_scooters_unreadable_set_aside" volt:src="181a32c071eedbf0bf06d9d06ff8a927e74c8600">Apartar</string>
     <string name="more_scooters_unreadable_confirm_body" volt:src="df6033571207ddf96ea9b2ab5cf0441acbf46fae">Los patinetes que Volt puede leer se quedan en tu lista. El resto permanece en este teléfono, sin cambios, y se incluirá en tu próxima copia de seguridad.</string>
     <string name="more_scooters_unreadable_first" volt:src="e4a033a8c66af852e56ce85909d909c96cb122f9">Primero aparta en «Mis patinetes» los datos guardados de los patinetes que Volt no puede leer.</string>
+    <string name="more_lab_faster_readings" volt:src="7b7f35368c90212059114251c64accea07367b43">Lecturas en vivo más rápidas</string>
+    <string name="more_lab_faster_readings_sub" volt:src="67641e2b4a359dffdb4d0cad89266b81809796c9">El modo de conducción pide al patinete lecturas en vivo entre sus propias actualizaciones. Usa un poco más de Bluetooth.</string>
 </resources>
