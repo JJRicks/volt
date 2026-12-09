@@ -198,7 +198,7 @@ struct VoltPrimaryButtonStyle: ButtonStyle {
             .foregroundStyle(enabled ? Color.white : VoltPalette.muted)
             .background(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous)
                 .fill(enabled ? VoltPalette.accent : VoltPalette.raised))
-            .opacity(configuration.isPressed ? 0.8 : 1)
+            .voltPress(configuration.isPressed, tint: VoltPress.primaryTint)
     }
 }
 
@@ -267,7 +267,7 @@ struct SimulationBand: View {
                 .background(VoltPalette.accent, ignoresSafeAreaEdges: [])
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityLabel(L.simulationBannerAccessibility)
         .accessibilityIdentifier("simulation-banner")
     }

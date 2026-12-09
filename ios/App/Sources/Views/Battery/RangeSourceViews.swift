@@ -25,7 +25,7 @@ struct RangeEstimateRow: View {
                     .accessibilityHidden(true)
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityLabel(L.rangeRowDescription(value))
         .accessibilityIdentifier("scooter-range-estimate")
         // The Range estimate control's search result lands here (its feature key, range_algorithm).
@@ -135,7 +135,7 @@ struct RangeSourceSheetView: View {
             .frame(minHeight: 64)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityLabel(name)
         .accessibilityValue(o.state)
         .accessibilityAddTraits(o.selected ? [.isSelected] : [])
@@ -238,7 +238,7 @@ private struct RangeExplanationSheet: View {
                             .background(Capsule().fill(VoltPalette.accent))
                             .foregroundStyle(.white)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.voltRow)
                     .accessibilityIdentifier("range-intro-done")
                 }
                 .padding(.horizontal, VoltMetrics.pageSide)

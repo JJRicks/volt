@@ -503,7 +503,7 @@ struct SetupScanList: View {
             ForEach(hub.sightings) { s in
                 let saved = SetupConnectView.savedElsewhere(s, model: model, session: session)
                 Button { pick(s) } label: { SightingCard(sighting: s, saved: SetupScanList.chip(s, saved: saved, model: model, session: session)) }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.voltRow)
                     .disabled(saved && session.made && !SetupConnectView.madeKeyMayPick(s, model: model, session: session))
                     .accessibilityHint(saved && session.made && !SetupConnectView.madeKeyMayPick(s, model: model, session: session) ? SetupText.pickSaved : "")
             }
@@ -579,24 +579,32 @@ struct SetupConnectAttempt: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, SetupLayout.statusTop)
                     .accessibilityIdentifier("setup-connect-status")
+                    .voltRevealed()
             }
         } bottom: {
             if footer.connect {
                 Button(footer.tryAgain ? SetupText.tryAgain : SetupText.connect, action: retry)
                     .buttonStyle(SetupPrimaryButtonStyle())
                     .accessibilityIdentifier("setup-connect-retry")
+                    .voltRevealed()
             }
             if footer.cancel {
                 SetupLink(title: SetupText.cancel) { SetupBack.stopConnecting(model: model, session: session) }
                     .accessibilityIdentifier("setup-connect-cancel")
+                    .voltRevealed()
             }
             if footer.otherWay {
                 SetupLink(title: SetupText.otherWay, action: otherWay).accessibilityIdentifier("setup-other-way")
+                    .voltRevealed()
             }
             if footer.numberWay {
                 SetupLink(title: SetupText.otherWay, action: numberWay).accessibilityIdentifier("setup_account_other_way")
+                    .voltRevealed()
             }
         }
+        // OnboardingScreen (:2305-2315): the problem line, Connect, Cancel and the other ways fade in and out while the
+        // rest of the page glides (D5).
+        .voltReveals([problem != nil, footer.connect, footer.cancel, footer.otherWay, footer.numberWay])
         .onChange(of: connection.phase, initial: true) { _, phase in if phase == .ready { ready() } }
         // The connection report says which refusal line the rider saw (never the key).
         .onChange(of: shown, initial: true) { _, word in session.recordRefusal(word) }

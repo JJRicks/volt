@@ -264,7 +264,7 @@ struct MaintenanceChips: View {
                         .background(Capsule().fill(on ? VoltPalette.accent.opacity(0.14) : VoltPalette.surface))
                         .overlay(Capsule().strokeBorder(on ? VoltPalette.accent.opacity(0.6) : VoltPalette.outline, lineWidth: 1))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.voltRow)
                 .accessibilityAddTraits(on ? .isSelected : [])
                 .accessibilityIdentifier("maintenance_chip_" + item.0)
             }

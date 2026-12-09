@@ -224,7 +224,7 @@ struct CompatibilityView: View {
             .frame(minHeight: 48)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(open ? L.compatGroupExpanded(title) : L.compatGroupCollapsed(title))
         .accessibilityAddTraits(.isHeader)
@@ -577,7 +577,7 @@ struct ModelPickerList: View {
             .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal).padding(.vertical, 10)
             .frame(minHeight: 56).contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)

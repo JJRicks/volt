@@ -41,7 +41,7 @@ struct CleanHomeHeader: View {
                     .frame(maxWidth: .infinity, alignment: .bottomLeading)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.voltRow)
             .sheet(isPresented: $showingDetails) {
                 if let connection { ConnectionDetailsSheet(connection: connection, connect: connect, allowBluetooth: allowBluetooth) }
             }
@@ -93,7 +93,7 @@ struct CleanHomeHeader: View {
                 Button(action: openScooters) {
                     text.frame(maxWidth: .infinity, minHeight: CGFloat(CleanHeaderFit.targetDp), alignment: .leading).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.voltRow)
                 .accessibilityLabel(L.switchScooterDescription(state.title))
             } else {
                 text.frame(maxWidth: .infinity, minHeight: CGFloat(CleanHeaderFit.targetDp), alignment: .leading)
@@ -121,7 +121,7 @@ struct CleanHeaderButton: View {
                 .frame(width: CGFloat(CleanHeaderFit.targetDp), height: CGFloat(CleanHeaderFit.targetDp))
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityLabel(spoken)
     }
 }

@@ -302,7 +302,7 @@ struct CapacityWidget: View {
                         .padding(.horizontal, 12).frame(minHeight: 36)
                         .background(Capsule().fill(VoltPalette.raised))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.voltRow)
                 .accessibilityLabel(TextCatalog.string("dashboard_set_reference_capacity"))
                 .accessibilityIdentifier("capacity-set-reference")
                 .padding(.top, 4)

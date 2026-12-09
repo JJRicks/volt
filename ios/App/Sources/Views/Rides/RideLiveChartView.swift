@@ -68,8 +68,10 @@ struct RideLiveChartChips: View {
         let chosen = i == choice
         let label = TextCatalog.string(RideLiveChart.labelKeys[i])
         return Button {
-            guard !chosen else { return }
-            if reduceMotion { select(i) } else { withAnimation(.timingCurve(0.2, 0, 0, 1, duration: 0.19)) { select(i) } }
+            // SegmentedSelector (:155-160): a new choice ticks (C12); the chosen one again does nothing.
+            SelectorTick.choose(i, chosen: choice) { i in
+                if reduceMotion { select(i) } else { withAnimation(.timingCurve(0.2, 0, 0, 1, duration: 0.19)) { select(i) } }
+            }
         } label: {
             Text(label)
                 .font(VoltType.rideChip.font)
@@ -87,7 +89,7 @@ struct RideLiveChartChips: View {
                 }
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltSegment)
         .accessibilityLabel(TextCatalog.string("ui_selector_choice", TextCatalog.string("rides_live_chart_title"), label))
         .accessibilityAddTraits(chosen ? [.isSelected, .isButton] : .isButton)
         .accessibilityIdentifier("ride-chart-" + RideLiveChart.keys[i])

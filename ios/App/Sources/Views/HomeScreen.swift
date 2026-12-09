@@ -84,6 +84,7 @@ struct DeveloperOptionsView: View {
                     .foregroundStyle(RidingColors.orange)
                     .padding(.horizontal, 4)
                     .accessibilityIdentifier("developer-simulation-status")
+                    .voltRevealed()
             }
             VoltSectionLabel(text: TextCatalog.string("more_dev_test_layouts"))
             SettingsGroup {
@@ -95,6 +96,8 @@ struct DeveloperOptionsView: View {
                 }
             }
         }
+        // MoreScreen (:3317): the simulation note fades in and out while the page glides (D5).
+        .voltReveals(on)
         .navigationTitle("")
         .sheet(isPresented: $choosingScene) { SimulationSceneSheet() }
         .sheet(isPresented: $choosingModel) { SimulatedModelSheet() }
@@ -321,7 +324,7 @@ struct SettingsLinkRow: View {
             .frame(minHeight: style.minHeight)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
     }
 }
 
@@ -353,6 +356,8 @@ struct SettingsToggleRow: View {
         .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
         .padding(.vertical, style.paddingVertical)
         .frame(minHeight: style.minHeight)
+        // MoreScreen.toggleRow: a tap anywhere on the row flips the switch (D3).
+        .switchRowTap($isOn)
     }
 
     private var label: some View {

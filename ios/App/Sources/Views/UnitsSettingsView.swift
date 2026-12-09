@@ -89,7 +89,7 @@ struct UnitsField: View {
                                 .frame(minHeight: VoltMetrics.rowMinHeight)
                                 .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.voltRow)
                             .accessibilityAddTraits(option.value == selection ? .isSelected : [])
                         }
                     }
@@ -131,6 +131,6 @@ struct UnitsRow: View {
                 }
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
     }
 }

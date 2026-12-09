@@ -48,11 +48,14 @@ struct SecuritySection: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 4)
                     .accessibilityIdentifier("security-notice")
+                    .voltRevealed()
             }
             SettingsGroup {
                 SecurityActionRow(symbol: "info.circle", title: SecurityText.guideRow, enabled: true, identifier: "security-guide") { guide = true }
             }
         }
+        // MoreScreen.refreshSecurity (:3676): the notice fades in and out while the section glides (D5).
+        .voltReveals(st.footnote != nil)
         // Leaving Security drops a switch change still waiting for its PIN read: never sent (MoreScreen.close).
         .onDisappear { connection.securityLeft() }
         // Security on screen reads the PIN state itself, once per visit and link (Android #991, readOnOpen). Leaving
@@ -165,7 +168,7 @@ struct SecurityActionRow: View {
             .frame(minHeight: 58)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .disabled(!enabled)
         .accessibilityIdentifier(identifier)
     }
@@ -211,7 +214,7 @@ private struct PinRow: View {
                             .frame(width: 48, height: 48)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.voltRow)
                     .disabled(!readEnabled)
                     .opacity(readEnabled ? 1 : 0.35)
                     .accessibilityLabel(SecurityText.pinRead)
@@ -228,6 +231,9 @@ private struct PinRow: View {
         .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
         .padding(.vertical, 9)
         .frame(minHeight: 58)
+        // MoreScreen.toggleRow: a tap anywhere on the row flips the switch once it can be used (D3); Read PIN state
+        // keeps its own taps.
+        .switchRowTap(on: state.pinSwitch ?? false, enabled: state.pinSwitchEnabled, set: toggle)
     }
 }
 
@@ -281,7 +287,11 @@ private struct ProximityRow: View {
         .padding(.vertical, 9)
         .frame(minHeight: 58)
         .contentShape(Rectangle())
-        .onTapGesture { if !state.proximitySwitchEnabled, let why = state.proximityReason { explain(why) } }
+        // MoreScreen :2034-2037: a tap on the row flips a usable switch (D3); a disabled one says what is still missing.
+        .onTapGesture {
+            if SwitchRow.tap(on: on, enabled: state.proximitySwitchEnabled, set: toggle) { return }
+            if let why = state.proximityReason { explain(why) }
+        }
     }
 
     @ViewBuilder private var chips: some View {

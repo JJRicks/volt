@@ -127,7 +127,7 @@ struct SettingsChecklistRow: View {
             .frame(minHeight: 58)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityElement(children: .combine)
         .accessibilityValue(step == nil ? "" : done ? TextCatalog.string("common_done") : TextCatalog.string("more_step", step ?? 0))
     }
@@ -193,6 +193,6 @@ private struct BluetoothAllowButtonStyle: ButtonStyle {
             .frame(minHeight: VoltMetrics.buttonMinHeight)
             .foregroundStyle(Color.white)
             .background(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous).fill(VoltPalette.accent))
-            .opacity(configuration.isPressed ? 0.8 : 1)
+            .voltPress(configuration.isPressed, tint: VoltPress.primaryTint)
     }
 }

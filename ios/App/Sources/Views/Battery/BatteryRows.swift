@@ -177,7 +177,7 @@ struct ScheduleRow: View {
                     .accessibilityHidden(true)
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityLabel(blocked.map { L.labelValueDetail(title, value, $0) } ?? L.labelValue(title, value))
     }
 }
@@ -204,7 +204,7 @@ struct ScheduleToggleRow: View {
                 }
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L.scheduledCharging)
         .accessibilityValue(blocked.map { "\(on ? L.on : L.off), \($0)" } ?? (on ? L.on : L.off))
@@ -275,7 +275,7 @@ struct ChargerRow: View {
                     .accessibilityHidden(true)
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         // Locked or not the owner's to change: VoiceOver says the row is dimmed, as TalkBack does Android's (#780 r2).
         .disabled(!editable)
         .accessibilityLabel(L.labelValue(L.chargerRow, sub.map { value + ", " + $0 } ?? value))
@@ -400,7 +400,7 @@ struct DoneBySheet: View {
                                 }
                             }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.voltRow)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(L.labelValue(L.doneBy, L.doneByEnable))
                         .accessibilityValue(measuring ? L.measuringValue(hub.measureMinutes) : on ? L.on : L.off)

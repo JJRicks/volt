@@ -117,13 +117,15 @@ private struct ExperimentalContent: View {
     var body: some View {
         let inputs = experimentalInputs(connection, model: model, units: units)
         let page = ExperimentalPage.page(inputs)
+        let offersFaster = Session.fasterReadingsOffered(inputs.descriptor, simulated: connection?.isSimulated == true && !inputs.disconnected)
         VoltPage(title: L.experimentalTitle, page: HubPages.serviceExperimental) {
             intro(page)
             if page.connect {
                 Button(TextCatalog.string("more_connect")) { ExperimentalConnect.tap(model, router) }
                     .buttonStyle(VoltPrimaryButtonStyle()).accessibilityIdentifier("lab-connect")
+                    .voltRevealed()
             }
-            if let notice = page.notice { noticeView(notice) }
+            if let notice = page.notice { noticeView(notice).voltRevealed() }
             if !page.tryRows.isEmpty {
                 VoltSectionLabel(text: TextCatalog.string("more_lab_try_here"))
                 SettingsGroup { rows(page.tryRows) }.accessibilityIdentifier("lab-try")
@@ -142,12 +144,13 @@ private struct ExperimentalContent: View {
             // Faster live readings (FastSpeedReads): an app switch that only reads, on unless switched off, offered where the
             // ride read (0x71) speed layout is known or this scooter can check it (Session.fasterReadingsOffered); hidden on
             // every other model.
-            if Session.fasterReadingsOffered(inputs.descriptor, simulated: connection?.isSimulated == true && !inputs.disconnected) {
+            if offersFaster {
                 SettingsGroup {
                     SettingsToggleRow(title: TextCatalog.string("more_lab_faster_readings"), subtitle: TextCatalog.string("more_lab_faster_readings_sub"),
                                       style: .more, icon: "speed", isOn: $fasterReadings)
                 }
                 .accessibilityIdentifier("lab_faster_readings")
+                .voltRevealed()
             }
             SettingsGroup {
                 SettingsActionRow(title: TextCatalog.string("more_lab_evidence"), style: .more, icon: "stats", identifier: "lab-evidence") {
@@ -161,10 +164,12 @@ private struct ExperimentalContent: View {
                         .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.voltRow)
                 .accessibilityIdentifier("lab-clear")
             }
         }
+        // MoreScreen.refreshLab (:2330-2338): Connect, Faster live readings and the notice fade while the page glides (D5).
+        .voltReveals([page.connect, offersFaster, page.notice != nil])
         .onAppear { openAsked(inputs) }
         .onChange(of: inputs.ready) { _, _ in openAsked(experimentalInputs(connection, model: model, units: units)) }
         .sheet(item: $sheet) { item in
@@ -332,7 +337,7 @@ struct ExperimentalRowView: View {
                 .frame(minHeight: 48)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .disabled(!row.actionEnabled)
         .accessibilityLabel(row.actionSpoken)
         .accessibilityIdentifier("lab-action-" + row.key)

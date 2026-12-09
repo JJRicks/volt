@@ -281,7 +281,7 @@ struct JustBackBody: View {
             .frame(width: 48, height: 48)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityLabel(L.justBackClose)
         .accessibilityIdentifier("home-just-back-close")
     }

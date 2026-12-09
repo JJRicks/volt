@@ -142,7 +142,7 @@ struct DataStorageView: View {
                 .frame(minHeight: VoltMetrics.rowMinHeight)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityIdentifier(id)
     }
 

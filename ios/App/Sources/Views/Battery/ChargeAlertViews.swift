@@ -65,7 +65,7 @@ struct ChargeAlertRowsContent: View {
                 }
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(sub.map { L.labelValueDetail(title, value, $0) } ?? L.labelValue(title, value))
         .accessibilityAddTraits(.isButton)
@@ -208,7 +208,7 @@ struct ChargeAlertSheet: View {
         let spoken: String = detail.map { title + ", " + $0 } ?? title
         let spokenValue: String = value.map { state + ", " + $0 } ?? state
         return Button(action: tap) { toggleLabel(symbol: symbol, title: title, detail: detail, value: value, on: on, tap: tap) }
-            .buttonStyle(.plain)
+            .buttonStyle(.voltRow)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(spoken)
             .accessibilityValue(spokenValue)

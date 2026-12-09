@@ -271,7 +271,7 @@ struct SetupChoiceCard: View {
                 .strokeBorder(selected ? VoltPalette.accent : VoltPalette.surface, lineWidth: SetupLayout.optionStroke))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow(radius: SetupLayout.optionRadius))
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
@@ -574,7 +574,7 @@ struct SetupCopyInsteadLink: View {
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity, minHeight: 44)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityLabel(SetupText.copyInstead)
     }
 }
@@ -602,7 +602,7 @@ struct SetupTick: View {
             .background(RoundedRectangle(cornerRadius: VoltMetrics.cardRadius, style: .continuous).fill(VoltPalette.surface))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow(radius: VoltMetrics.cardRadius))
         .accessibilityElement(children: .combine)
         .accessibilityValue(on ? SetupText.ticked : SetupText.notTicked)
     }

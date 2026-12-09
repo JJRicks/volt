@@ -298,7 +298,7 @@ struct SettingsActionRow: View {
             .frame(minHeight: style.minHeight)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .disabled(!enabled)
         .accessibilityIdentifier(identifier)
     }
@@ -382,7 +382,7 @@ struct ChoiceList: View {
                 Button { pick(option.1) } label: {
                     ChoiceLine(title: option.0, chosen: option.1 == selected, beta: betas.contains(option.1))
                 }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.voltRow)
                     .accessibilityAddTraits(option.1 == selected ? .isSelected : [])
                     .accessibilityIdentifier(identifier + "-" + option.1)
             }

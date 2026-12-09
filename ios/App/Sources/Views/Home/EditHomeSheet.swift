@@ -97,7 +97,7 @@ struct EditHomeSheet: View {
             .frame(minHeight: 56)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityLabel(TextCatalog.string("home_edit_quick_slot", index + 1, name))
         .accessibilityIdentifier("home-edit-slot-\(index + 1)")
     }
@@ -252,7 +252,7 @@ struct QuickActionPicker: View {
             .frame(minHeight: 48)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .disabled(used.contains(entry.id))
         .opacity(used.contains(entry.id) ? 0.4 : 1)
         .modifier(QuickPickSpoken(words: own ? nil : Self.spoken(EditHomeSheet.fullName(entry), group: group,

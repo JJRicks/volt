@@ -187,7 +187,7 @@ struct FindNearbyRow: View {
                 .strokeBorder(chosen ? VoltPalette.accent : .clear, lineWidth: 2))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow(radius: VoltMetrics.cardRadius))
         .disabled(heard.savedElsewhere)
         .opacity(heard.savedElsewhere ? 0.5 : 1)
         .accessibilityElement(children: .combine)

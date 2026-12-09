@@ -83,7 +83,7 @@ struct ScootersView: View {
                     }
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.voltTile())
 
             // Saved scooter data Volt can't read (SavedScooterStore.held, design A): the notice and Set it aside, between
             // Add a scooter and the cards, as Android's heldNotice.
@@ -242,7 +242,7 @@ private struct RefreshSegments: View {
                         .background(Capsule().fill(index == selection ? VoltPalette.raised : Color.clear))
                         .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.voltRow)
                 .accessibilityAddTraits(index == selection ? .isSelected : [])
             }
         }
@@ -277,7 +277,7 @@ private struct RefreshChoiceList: View {
                         .frame(minHeight: VoltMetrics.rowMinHeight)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.voltRow)
                     .accessibilityAddTraits(index == selection ? .isSelected : [])
                 }
             }
@@ -286,6 +286,9 @@ private struct RefreshChoiceList: View {
 }
 
 struct ScooterCard: View {
+    /// What comes and goes on a scooter card through Motion.reveal: the state line, Last connected, Connect or Use.
+    static func reveals(_ state: ScooterCardState) -> [Bool] { [state.stateLine, state.lastConnected != nil, state.current] }
+
     let row: ScooterRow
     let state: ScooterCardState
     /// The model's photo (ScooterPhotos.show), nil for the 28 dp scooter glyph.
@@ -340,6 +343,7 @@ struct ScooterCard: View {
                         VStack(alignment: .leading, spacing: 6) { pill; status }
                     }
                     .padding(.top, 8)
+                    .voltRevealed()
                 }
                 Text(state.model)
                     .font(VoltType.caption.font)
@@ -351,6 +355,7 @@ struct ScooterCard: View {
                         .foregroundStyle(VoltPalette.muted)
                         .padding(.top, 5)
                         .accessibilityIdentifier("scooter-last-connected")
+                        .voltRevealed()
                 }
                 if let number = state.account {
                     ScooterAccountRow(number: number, shown: accountShown, scooter: row.title,
@@ -363,6 +368,7 @@ struct ScooterCard: View {
                             .buttonStyle(VoltPrimaryButtonStyle())
                             .accessibilityLabel(TextCatalog.string("more_scooters_action_named", state.action, row.title))
                             .accessibilityIdentifier("scooter-connect")
+                            .voltRevealed()
                     } else {
                         Button(TextCatalog.string("more_scooters_use"), action: use)
                             .buttonStyle(VoltSecondaryButtonStyle())
@@ -370,11 +376,15 @@ struct ScooterCard: View {
                                 .strokeBorder(VoltPalette.outline, lineWidth: 1))
                             .accessibilityLabel(TextCatalog.string("more_scooters_use_named", row.title))
                             .accessibilityIdentifier("scooter-use")
+                            .voltRevealed()
                     }
                 }
                 .opacity(blocked ? 0.5 : 1)
                 .padding(.top, 12)
             }
+            // MoreScreen.refreshProfiles (:3526-3573): the Current pill and state line, Last connected, and Connect / Use
+            // fade in and out while the card glides (D5).
+            .voltReveals(ScooterCard.reveals(state))
             .onChange(of: scenePhase) { _, phase in if phase != .active { accountShown = false } }
             .onChange(of: state.account) { _, number in if number == nil { accountShown = false } }
             .overlay(alignment: .topTrailing) {
@@ -387,7 +397,7 @@ struct ScooterCard: View {
                         .background(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous).fill(VoltPalette.raised))
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.voltRow)
                 // MoreScreen :3356: "Edit <name>", its tooltip "Edit scooter".
                 .accessibilityLabel(TextCatalog.string("more_scooters_edit_named", row.title))
                 .accessibilityIdentifier("scooter-edit")
@@ -501,7 +511,7 @@ struct ScooterAccountRow: View {
                 .frame(minHeight: 48)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
     }
 }
 

@@ -74,7 +74,7 @@ struct ChargeInviteBanner: View {
                 .padding(.vertical, 10)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.voltRow)
             .accessibilityIdentifier("battery-charge-invite")
             Button(action: hide) {
                 Image(systemName: "xmark")
@@ -83,7 +83,7 @@ struct ChargeInviteBanner: View {
                     .frame(width: Self.hide, height: Self.hide)
                     .contentShape(Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.voltRow)
             .accessibilityLabel(L.chargeInviteHide)
             .accessibilityIdentifier("battery-charge-invite-hide")
             .padding(.trailing, 4)

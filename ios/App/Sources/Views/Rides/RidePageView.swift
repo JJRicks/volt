@@ -16,6 +16,10 @@ struct RidePageView: View {
 }
 
 struct RidePageContent: View {
+    /// What comes and goes on the Ride page through Motion.reveal (RidesScreen :372-373): the live card while a ride
+    /// records, Connect to record while the link is down and nothing records.
+    static func reveals(active: Bool, connect: Bool) -> [Bool] { [active, connect] }
+
     @ObservedObject var rides: RideController
     var connection: ScooterConnection?
     @EnvironmentObject private var model: AppModel
@@ -87,6 +91,7 @@ private struct RidePageBody: View {
                              disconnected: !linkUp, phone: model.phone, end: { rides.stop() },
                              reconnect: { if let id = model.activeScooter?.id { model.connect(id) } },
                              openNotes: { ride in notesFor = NotesTarget(ride: ride) })
+                    .voltRevealed()
             }
             // The two equal tiles, 8 dp apart, as tall as the taller one.
             HStack(alignment: .top, spacing: 8) {
@@ -98,6 +103,7 @@ private struct RidePageBody: View {
             if !ready && !rides.recording {
                 Button(L.rideConnectToRecord) { if let id = model.activeScooter?.id { model.connect(id) } }
                     .buttonStyle(VoltSecondaryButtonStyle())
+                    .voltRevealed()
             }
             // RideTotalsView: gone until the rides are read, and while there are no saved rides.
             if rides.history == .loaded && !rides.homeRides.isEmpty { RideTotalsTiles(totals: rides.totals(), units: units) }
@@ -115,6 +121,8 @@ private struct RidePageBody: View {
                     .searchAnchor(HubSearchTables.settingRideBackups)
             }
         }
+        // RidesScreen.refresh (:368-373): the live card and Connect fade in and out while the page glides (C11).
+        .voltReveals(RidePageContent.reveals(active: rides.active != nil, connect: !ready && !rides.recording))
         .navigationTitle("")
         .onAppear { rides.open() }
         // On the page, not the card: a ride that ends while the sheet is open (a charger plugged in) keeps the draft, and
@@ -197,7 +205,8 @@ struct RecordTile: View {
                 RideTileNames(names: names, ink: ink, wrapsFirst: look != .start && look != .recording)
             }
         }
-        .buttonStyle(.plain)
+        // RidesScreen.rideTile on the surface: the accent ripple at 30/255 in RideTile's 18 pt corners, and the 98% press.
+        .buttonStyle(.voltTile(radius: 18))
         // Recording is a state, not unavailable: only a start that can't happen yet is drawn dim (RideRecordTile.dim).
         .allowsHitTesting(look.taps(storage: storage, ready: ready))
         .accessibilityLabel(spoken)
@@ -233,7 +242,7 @@ struct VoltSecondaryButtonStyle: ButtonStyle {
             .frame(maxWidth: .infinity, minHeight: VoltMetrics.buttonMinHeight)
             .foregroundStyle(VoltPalette.text)
             .background(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous).fill(VoltPalette.raised))
-            .opacity(configuration.isPressed ? 0.8 : 1)
+            .voltPress(configuration.isPressed, tint: VoltPress.secondaryTint)
     }
 }
 
@@ -256,6 +265,12 @@ struct LiveRideCard: View {
 
     /// The newest sample's power is shown while that sample is within 5 s of now either way; a sample time that would
     /// overflow the difference is never fresh (#867 r1).
+    /// What comes and goes in the live card through Motion.reveal (RidesScreen :587-595), the live numbers and chart
+    /// changing in place: the gaps and recovered chips, the error line, and Reconnect with Disconnected.
+    static func reveals(gaps: Bool, recovered: Bool, error: Bool, disconnected: Bool) -> [Bool] {
+        [gaps, recovered, error, disconnected]
+    }
+
     static func powerFresh(power: Double?, wallMs: Int64, nowWall: Int64) -> Bool {
         guard power != nil else { return false }
         let age = nowWall.subtractingReportingOverflow(wallMs)
@@ -312,8 +327,8 @@ struct LiveRideCard: View {
             // Sensor icons, then the chips that apply, then the coverage, wrapping as Android's Flow does.
             RideFlow {
                 if let phone { LiveSensorIcons(phone: phone) }
-                if ride.gapCount > 0 { RideLivePill(text: L.rideGaps(Int(ride.gapCount)), minHeight: 28) }
-                if ride.recovered { RideLivePill(text: L.rideRecoveredGap, minHeight: 28) }
+                if ride.gapCount > 0 { RideLivePill(text: L.rideGaps(Int(ride.gapCount)), minHeight: 28).voltRevealed() }
+                if ride.recovered { RideLivePill(text: L.rideRecoveredGap, minHeight: 28).voltRevealed() }
                 Text(L.rideCoverage(percent)).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
                     .frame(minHeight: 28)
                     .accessibilityLabel(L.rideCoverageSpoken(percent, RideFormat.duration(ride.electricalCoverageMs), RideFormat.duration(ride.elapsedMs)))
@@ -322,6 +337,7 @@ struct LiveRideCard: View {
             if let error {
                 Text(error).font(VoltType.caption.font).foregroundStyle(RidingColors.danger)
                     .fixedSize(horizontal: false, vertical: true)
+                    .voltRevealed()
             }
             // The chosen reading's chart (the chips, then 180 dp of chart).
             RideLiveChartView(trend: trend, units: units)
@@ -329,6 +345,7 @@ struct LiveRideCard: View {
                 Button(action: reconnect) { RideIconLabel(title: L.rideReconnect, glyph: "bluetooth") }
                     .buttonStyle(VoltSecondaryButtonStyle())
                     .accessibilityLabel(L.rideReconnectSpoken)
+                    .voltRevealed()
             }
             // RidesScreen.pair: Notes and End side by side, 10 dp apart, one line each; stacked where the largest text
             // can't keep them on one line.
@@ -341,6 +358,9 @@ struct LiveRideCard: View {
         .padding(.horizontal, 16).padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(LiveCardBackground(error: error != nil))
+        // RidesScreen :587-595: the chips, the error line, Reconnect and Disconnected fade while the card glides (C11).
+        .voltReveals(LiveRideCard.reveals(gaps: ride.gapCount > 0, recovered: ride.recovered, error: error != nil,
+                                          disconnected: disconnected))
     }
 
     private var notesButton: some View {
@@ -387,7 +407,7 @@ private struct LiveTitle: View {
             Text(title).font(VoltType.liveTitle.font).foregroundStyle(RidingColors.danger)
                 .lineLimit(wraps ? 3 : 1)
                 .fixedSize(horizontal: false, vertical: wraps)
-            if disconnected { RideLivePill(text: L.rideLiveDisconnected) }
+            if disconnected { RideLivePill(text: L.rideLiveDisconnected).voltRevealed() }
         }
     }
 }
@@ -690,7 +710,7 @@ struct AllRidesLinkRow: View {
             .frame(minHeight: 48)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityIdentifier("ride-all-rides")
     }
 }
@@ -703,7 +723,7 @@ struct RecentRideRow: View {
 
     var body: some View {
         NavigationLink(value: Route.rideDetail(ride.id)) { row }
-            .buttonStyle(.plain)
+            .buttonStyle(.voltRow)
             .accessibilityAddTraits(.isButton)
     }
 

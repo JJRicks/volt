@@ -122,7 +122,7 @@ struct ReadingsSection: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.voltRow)
             .accessibilityLabel(L.statsRowDescription(spokenName, value, age))
             DataStar(on: choices.favourites.contains(metric.key), name: name, chart: false) {
                 choices.toggleFavourite(metric.key, catalog: catalog)
@@ -304,7 +304,7 @@ struct DataSearchField: View {
                 .accessibilityLabel(description)
             if !text.isEmpty {
                 Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(VoltPalette.muted) }
-                    .buttonStyle(.plain).accessibilityLabel(L.cancel)
+                    .buttonStyle(.voltRow).accessibilityLabel(L.cancel)
             }
         }
         .padding(.horizontal, 14)
@@ -331,7 +331,7 @@ struct DataGroupHeader: View {
             .frame(minHeight: 60)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityLabel(spoken)
         .accessibilityValue(open ? L.statsStateExpanded : L.statsStateCollapsed)
         .accessibilityAddTraits(.isHeader)
@@ -352,7 +352,7 @@ struct DataStar: View {
                 .frame(width: 48, height: 48)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .sensoryFeedback(.selection, trigger: on)
         .accessibilityLabel(chart ? (on ? L.statsChartFavouriteRemove(name) : L.statsChartFavouriteAdd(name))
                             : (on ? L.statsFavouriteRemove(name) : L.statsFavouriteAdd(name)))

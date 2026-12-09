@@ -123,7 +123,7 @@ struct ActionPill: View {
                 .padding(.vertical, 7)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityLabel(spoken)
     }
 }

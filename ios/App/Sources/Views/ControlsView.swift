@@ -167,7 +167,7 @@ struct EuModelsBanner: View {
                     .frame(width: 48, height: 48)
                     .contentShape(Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.voltDisc)
             .accessibilityLabel(TextCatalog.string("main_controls_eu_models_dismiss"))
             .accessibilityIdentifier(EuModelsNote.TAG_DISMISS)
         }
@@ -211,7 +211,7 @@ struct LimitedModelBanner: View {
                         .padding(.horizontal, 14).padding(.vertical, 8)
                         .background(Capsule().fill(VoltPalette.accent.opacity(0.14)))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.voltRow)
                 .accessibilityLabel(IdentifyModel.pillDescription)
                 .accessibilityIdentifier("scooter-identify-model")
             }
@@ -407,7 +407,7 @@ private struct TopSpeedCard: View {
             .overlay(RoundedRectangle(cornerRadius: VoltMetrics.speedChoiceRadius, style: .continuous)
                 .strokeBorder(on ? plain.opacity(0.6) : plain.opacity(0.25), lineWidth: on ? 2 : 1))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .disabled(!available && !on)
         .opacity(available || !vivid ? 1 : 0.6)
         .accessibilityLabel(UnitWords.speedSet(DisplayUnits.topSpeedSpoken(option.value, units: units)))

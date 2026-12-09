@@ -26,7 +26,7 @@ struct UsableEnergyRow: View {
             .frame(minHeight: VoltMetrics.rowMinHeight)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(TextCatalog.string("hub_experimental_row_description", name))
         .accessibilityAddTraits(.isButton)

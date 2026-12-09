@@ -109,7 +109,7 @@ struct InlineColorRow: View {
                         .frame(maxWidth: wide ? .infinity : nil)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.voltRow)
                 // MainActivity: main_swatch_description ("Color Red"), a radio button that is checked when chosen.
                 .accessibilityLabel(TextCatalog.string("main_swatch_description", row.rowName, option.label))
                 .accessibilityValue(InlineLook.spokenValue(row, option))
@@ -243,7 +243,7 @@ struct VoltSegmentedChoices: View {
                 .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(on ? VoltPalette.accent : .clear))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityLabel(TextCatalog.string("ui_selector_choice", title, labels[i]))
         .accessibilityValue(i < values.count ? values[i] : "")
         .accessibilityAddTraits(on ? [.isSelected, .isButton] : .isButton)
@@ -360,7 +360,7 @@ private struct SyncPill: View {
                 .padding(.vertical, 7)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .disabled(!enabled)
         .accessibilityLabel(TextCatalog.string("main_row_sync_description"))
         .accessibilityIdentifier("scooter-clock-sync")

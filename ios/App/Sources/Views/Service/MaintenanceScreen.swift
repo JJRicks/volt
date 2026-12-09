@@ -157,7 +157,7 @@ struct MaintenancePage: View {
                     .strokeBorder(VoltPalette.outline, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .padding(.top, 4)
         .accessibilityIdentifier("maintenance_add")
     }
@@ -251,7 +251,7 @@ struct MaintenancePill: View {
                 .overlay(Capsule().strokeBorder(VoltPalette.outline, lineWidth: 1))
                 .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .fixedSize()
     }
 }
@@ -339,7 +339,7 @@ struct MaintenanceAction: View {
             .overlay(shape.strokeBorder(primary ? Color.clear : VoltPalette.outline, lineWidth: 1))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
     }
 
     private var shape: RoundedRectangle {
@@ -393,7 +393,7 @@ private struct ReminderRow: View {
             .padding(.vertical, 12)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityIdentifier(reminder.id)
     }
 

@@ -96,7 +96,7 @@ struct HubSearchScreen: View {
                     .padding(.leading, 14).padding(.trailing, 4)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.voltRow)
             .accessibilityIdentifier(HubSearchScreen.tagCancel)
         }
         // Ui.searchLayout: 4 dp above, 12 dp below.
@@ -284,7 +284,7 @@ private struct SearchResultRow: View {
             .frame(minHeight: 56)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .accessibilityElement(children: .combine)
         // A saved reading is told apart by more than its colour: ", last seen" after its value (round 1 F04).

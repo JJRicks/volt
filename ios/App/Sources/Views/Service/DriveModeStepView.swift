@@ -60,7 +60,7 @@ struct DriveModeStepView: View {
                         .foregroundStyle(VoltPalette.accentText)
                         .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).disabled(!live).opacity(live ? 1 : 0.5)
+                .buttonStyle(.voltRow).disabled(!live).opacity(live ? 1 : 0.5)
                 .accessibilityIdentifier("drive-mode-unsure")
                 if survey.count > 0 {
                     Text(TextCatalog.string("controls_drive_mode_named", survey.uiSummary)).font(VoltType.caption.font)
@@ -125,7 +125,7 @@ struct DriveModeStepView: View {
                 .background(Capsule().fill(used ? VoltPalette.accent : VoltPalette.raised))
                 .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .disabled(!live || used)
         .opacity(live || used ? 1 : 0.5)
         .accessibilityAddTraits(used ? .isSelected : [])

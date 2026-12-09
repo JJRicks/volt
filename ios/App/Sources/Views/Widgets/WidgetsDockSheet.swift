@@ -776,7 +776,7 @@ private struct WidgetsAllSheetList: View {
                                 .background(Circle().fill(VoltPalette.surface))
                                 .contentShape(Circle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.voltRow)
                         .accessibilityLabel(L.close)
                         .accessibilityIdentifier("sheet-close")
                     }

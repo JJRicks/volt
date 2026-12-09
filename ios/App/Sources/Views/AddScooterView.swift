@@ -41,7 +41,7 @@ struct AddScooterView: View {
                         SightingCard(sighting: s, saved: SightingCard.Saved.of(ScooterMatcher.match(s.candidate, among: model.saved)?.scooter,
                                                                                active: model.activeScooter))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.voltRow)
                 }
                 if hub.scanning && !hub.sightings.isEmpty {
                     HStack(spacing: 8) {
@@ -75,7 +75,7 @@ struct AddScooterView: View {
                 }
                 .accessibilityElement(children: .combine)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.voltRow)
             .simultaneousGesture(TapGesture().onEnded { SetupSession.shared.reset() })
             .padding(.top, 8)
         }
