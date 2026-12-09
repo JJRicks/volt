@@ -5,8 +5,6 @@ import android.app.Application;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
-import android.graphics.Canvas;
-import android.graphics.Paint;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
@@ -17,7 +15,6 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.view.Gravity;
-import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -45,7 +42,7 @@ final class RidingDisplay {
     private final Sensor light;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final LinearLayout controls;
-    private final Track track;
+    private final RidingSlider.Track track;
     private final int previousOrientation;
     /** The owner's Hide status bar setting, or night vision (the red layer can't reach the status bar). */
     private boolean hidesStatusBar;
@@ -97,7 +94,11 @@ final class RidingDisplay {
         controls.setGravity(Gravity.CENTER_VERTICAL);
         controls.setTag("riding_brightness_slider");
         View minus = button(false), plus = button(true);
-        track = new Track(context);
+        track = new RidingSlider.Track(context, ui, new RidingSlider.Notches() {
+            @Override public int count() { return BrightnessCurve.NOTCHES; }
+            @Override public int notch() { return brightness.notch(); }
+            @Override public void choose(int notch) { brightness.choose(notch, SystemClock.uptimeMillis()); }
+        });
         controls.addView(minus, new LinearLayout.LayoutParams(ui.dp(56), ui.dp(56)));
         LinearLayout.LayoutParams trackSize = new LinearLayout.LayoutParams(0, ui.dp(56), 1);
         trackSize.setMarginStart(ui.dp(10));
@@ -231,75 +232,8 @@ final class RidingDisplay {
         button.setFocusable(true);
         button.setContentDescription(plus ? T.ridingBrightnessBrighter() : T.ridingBrightnessDimmer());
         button.setOnClickListener(v -> changed(plus ? 1 : -1));
-        button.addView(new Sign(activity, plus), new FrameLayout.LayoutParams(ui.dp(24), ui.dp(24), Gravity.CENTER));
+        button.addView(new RidingSlider.Sign(activity, ui, plus), new FrameLayout.LayoutParams(ui.dp(24), ui.dp(24), Gravity.CENTER));
         return button;
-    }
-
-    /** A bold − or +. */
-    private final class Sign extends View {
-        private final boolean plus;
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        Sign(Context context, boolean plus) {
-            super(context);
-            this.plus = plus;
-            paint.setColor(ui.text);
-            paint.setStrokeCap(Paint.Cap.ROUND);
-            paint.setStrokeWidth(ui.dp(3.5f));
-        }
-        @Override protected void onDraw(Canvas canvas) {
-            float w = getWidth(), h = getHeight(), inset = ui.dp(3);
-            canvas.drawLine(inset, h / 2, w - inset, h / 2, paint);
-            if (plus) canvas.drawLine(w / 2, inset, w / 2, h - inset, paint);
-        }
-    }
-
-    /** The notched level: a tick per notch, filled up to the current one; a tap or drag picks a notch. */
-    private final class Track extends View {
-        private final Paint tickPaint = new Paint(Paint.ANTI_ALIAS_FLAG), fill = new Paint(Paint.ANTI_ALIAS_FLAG),
-                rail = new Paint(Paint.ANTI_ALIAS_FLAG), thumb = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private int dragged = -1;
-        Track(Context context) {
-            super(context);
-            tickPaint.setColor(ui.muted);
-            rail.setColor(ui.dark ? ui.surface : ui.raised);
-            fill.setColor(ui.accent);
-            thumb.setColor(ui.text);
-            setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        }
-        private float left() { return ui.dp(14); }
-        private float right() { return getWidth() - ui.dp(14); }
-        private float x(int notch) { return left() + (right() - left()) * notch / BrightnessCurve.NOTCHES; }
-        @Override protected void onDraw(Canvas canvas) {
-            int notch = brightness.notch();
-            float cy = getHeight() / 2f, half = ui.dp(4);
-            canvas.drawRoundRect(left() - half, cy - half, right() + half, cy + half, half, half, rail);
-            for (int n = 0; n <= BrightnessCurve.NOTCHES; n++) {
-                float x = x(n), tall = n % 5 == 0 ? ui.dp(11) : ui.dp(7);
-                tickPaint.setStrokeWidth(ui.dp(2));
-                canvas.drawLine(x, cy - tall - half, x, cy - half - ui.dp(2), tickPaint);
-            }
-            if (notch < 0) return;
-            canvas.drawRoundRect(left() - half, cy - half, x(notch) + half, cy + half, half, half, fill);
-            canvas.drawCircle(x(notch), cy, ui.dp(11), thumb);
-            canvas.drawCircle(x(notch), cy, ui.dp(6), fill);
-        }
-        @Override public boolean onTouchEvent(MotionEvent event) {
-            int action = event.getActionMasked();
-            if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE) {
-                getParent().requestDisallowInterceptTouchEvent(true);
-                float t = (event.getX() - left()) / Math.max(1, right() - left());
-                int notch = Math.max(0, Math.min(BrightnessCurve.NOTCHES, Math.round(t * BrightnessCurve.NOTCHES)));
-                if (notch != dragged && notch != brightness.notch()) {
-                    brightness.choose(notch, SystemClock.uptimeMillis());
-                    Haptics.tick(this);
-                }
-                dragged = notch;
-                invalidate();
-                return true;
-            }
-            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) { dragged = -1; return true; }
-            return super.onTouchEvent(event);
-        }
     }
 
     private static RidingBrightness.Store store(SharedPreferences preferences) {

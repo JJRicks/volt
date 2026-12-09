@@ -140,6 +140,12 @@ final class RidingScreen implements AppScreen {
     private final RidingDisplay display;
     /** Night vision: the red layer on this screen and the moon at the top bar's end. */
     private final RidingNight night;
+    /** The media volume slider, shown while the volume buttons are Ignored (RidingVolumeKeys). */
+    private final RidingVolumeSlider volume;
+    /** The one-time "Is your phone mount pressing a volume button?" question, while it shows. */
+    private AlertDialog volumeSheet;
+    /** The look RidingVolumeKeys.HOLD_MS after a volume button went down, for a press that sends no repeats. */
+    private final Runnable volumeHoldCheck = this::volumeHoldDue;
     /** A battery alert that fires while riding: a banner over the top bar or just under it, never a dialog (RidingAlertBanner). */
     private final RidingAlertBanner alertBanner;
     /** The tune menu's clock seconds switch, as it was when this screen was built (a change rebuilds it). */
@@ -332,7 +338,19 @@ final class RidingScreen implements AppScreen {
         body.addView(content, contentSize);
         frame.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
         display = new RidingDisplay(host.activity(), ui, preferences, host.resumed());
-        frame.addView(display.controls(), RidingDisplay.slot(ui));
+        volume = new RidingVolumeSlider(host.activity(), ui, labelSp(LABEL_SP), volumeIgnored());
+        // Ignored volume buttons bring the volume slider: beside brightness's on a wide window, else in its own row above.
+        if (RidingVolumeKeys.beside(narrow, volume.shown(), display.controls().getVisibility() == View.VISIBLE)) {
+            LinearLayout sliders = row();
+            sliders.addView(volume.view(), new LinearLayout.LayoutParams(0, -1, 1));
+            LinearLayout.LayoutParams brightnessSize = new LinearLayout.LayoutParams(0, -1, 1);
+            brightnessSize.setMarginStart(ui.dp(24));
+            sliders.addView(display.controls(), brightnessSize);
+            frame.addView(sliders, RidingDisplay.slot(ui));
+        } else {
+            frame.addView(volume.view(), RidingDisplay.slot(ui));
+            frame.addView(display.controls(), RidingDisplay.slot(ui));
+        }
         night = new RidingNight(host, ui, session, view, display);
         top.addView(night.button(), RidingNight.slot(ui));
         // The big watt number sits on the bar's zero line, so the eye always finds it in the same place.
@@ -922,6 +940,9 @@ final class RidingScreen implements AppScreen {
         display.detach();
         night.detach();
         alertBanner.close();
+        clockHandler.removeCallbacks(volumeHoldCheck);
+        // Still owed: the screen built next (a fold, a rotation) asks it again once the rider is stopped.
+        dismissVolumeOffer();
     }
 
     /**
@@ -967,6 +988,7 @@ final class RidingScreen implements AppScreen {
         AlertDialog shown = host.showSheet(body);
         if (shown == null) { sheetState.dismissed(); settings.close(); return; }
         sheet = shown;
+        volumeKeys(shown);
         shown.setOnDismissListener(d -> {
             settings.close();
             if (sheet == shown) { sheet = null; sheetState.dismissed(); }
@@ -1062,12 +1084,18 @@ final class RidingScreen implements AppScreen {
         showCues(shownNow);
         lookAgainAt(session.stoppedGate.hideAtMs(), now);
         showStopped(shownNow, RidingBurnIn.chromeAlpha(now - session.openedMs));
+        offerVolume(shownNow);
         // Riding off closes the still-learning sheet at the tune menu's close speed, on the tune menu's peak since the last
         // refresh, so a burst past it between refreshes closes it too (council 2.0.8 P3). takeSpeedPeak empties the peak,
         // so only the sheet that's open takes it (the two never show together: each opens only without the other).
         if (learningSheet != null && sheet == null) {
             Double peakKmh = liveKmh();
             if (peakKmh != null && peakKmh >= RidingFrames.MENU_CLOSE_KMH) dismissLearning();
+        }
+        // The volume question closes at the same speed, still owed: it comes back at the next stop.
+        else if (volumeSheet != null && sheet == null) {
+            Double peakKmh = liveKmh();
+            if (peakKmh != null && peakKmh >= RidingFrames.MENU_CLOSE_KMH) dismissVolumeOffer();
         }
         // Only real speed closes the tune menu, at 4 mph or more; losing the readings doesn't.
         else if (sheetState.update(liveKmh())) dismissSheet();
@@ -2293,6 +2321,7 @@ final class RidingScreen implements AppScreen {
         AlertDialog shown = host.showSheet(body);
         if (shown == null) return;
         learningSheet = shown;
+        volumeKeys(shown);
         shown.setOnDismissListener(d -> { if (learningSheet == shown) learningSheet = null; });
     }
 
@@ -2316,6 +2345,97 @@ final class RidingScreen implements AppScreen {
         int days = LearnedRangeEstimate.WINDOW_DAYS;
         if (gap.olderRides) out.add(T.ridingRangeLearningWindow(days, days));
         return out;
+    }
+
+    /** The volume buttons' setting now (the tune menu may change it while this screen shows). */
+    private boolean volumeIgnored() {
+        return RidingVolumeKeys.ignored(preferences.getString(RidingVolumeKeys.KEY, RidingVolumeKeys.NORMAL));
+    }
+
+    /**
+     * A key event riding mode's window got (MainActivity.dispatchKeyEvent, or one of this screen's own sheets): true
+     * keeps it from Android, so the volume doesn't change and Android's volume panel doesn't show (RidingVolumeKeys).
+     * Only the two volume buttons are ever kept.
+     */
+    boolean volumeKey(android.view.KeyEvent event) {
+        if (closed || !RidingVolumeKeys.volumeKey(event.getKeyCode())) return false;
+        boolean ignored = volumeIgnored();
+        boolean before = session.volumeOffer.pending();
+        boolean keep = session.volumeOffer.key(ignored, event.getAction(), event.getKeyCode(), event.getRepeatCount(),
+                event.getDownTime(), event.getEventTime(), volume.level());
+        long at = session.volumeOffer.checkAt();
+        clockHandler.removeCallbacks(volumeHoldCheck);
+        if (at >= 0) clockHandler.postAtTime(volumeHoldCheck, at + 1);
+        if (!before && session.volumeOffer.pending()) offerVolume(controlsShown(SystemClock.elapsedRealtime()));
+        return keep;
+    }
+
+    /** A press still down HOLD_MS after it went down, with no repeats seen: a hold all the same. */
+    private void volumeHoldDue() {
+        if (!closed && session.volumeOffer.check(SystemClock.uptimeMillis())) offerVolume(controlsShown(SystemClock.elapsedRealtime()));
+    }
+
+    /** This screen's own sheets keep the volume buttons as the screen does, so the setting holds while one is open. */
+    private void volumeKeys(AlertDialog dialog) {
+        dialog.setOnKeyListener((d, code, event) -> volumeKey(event));
+    }
+
+    /**
+     * The one-time question, once a held volume button made it owed: only while stopped (the tune disc's gate) and with
+     * nothing else of Volt's open over riding mode, so it never needs a tap while riding.
+     */
+    private void offerVolume(boolean stopped) {
+        if (closed || !stopped || !session.volumeOffer.pending() || volumeSheet != null || sheet != null || learningSheet != null
+                || host.dialogShowing() || host.activity() == null) return;
+        LinearLayout body = host.sheetContent(T.ridingVolumeOfferTitle(), null, this::volumeOfferNotNow);
+        body.setTag("riding_volume_offer");
+        for (String text : new String[]{T.ridingVolumeOfferBody(), T.ridingVolumeOfferIgnoreBody()}) {
+            TextView line = ui.text(text, 15, false);
+            line.setTextColor(ui.muted);
+            line.setLineSpacing(ui.dp(3), 1);
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+            p.bottomMargin = ui.dp(12);
+            body.addView(line, p);
+        }
+        TextView ignore = ui.button(T.ridingVolumeOfferIgnore(), this::volumeOfferIgnore);
+        ignore.setTag("riding_volume_offer_ignore");
+        body.addView(ignore);
+        TextView notNow = ui.secondaryButton(T.ridingVolumeOfferNotNow(), this::volumeOfferNotNow);
+        notNow.setTag("riding_volume_offer_not_now");
+        body.addView(notNow);
+        AlertDialog shown = host.showSheet(body);
+        if (shown == null) return;
+        volumeSheet = shown;
+        volumeKeys(shown);
+        // Back, a tap outside or the ×: the same as Not now, but only for this question (a rebuild's close keeps it owed).
+        shown.setOnCancelListener(d -> { if (volumeSheet == shown) volumeOfferNotNow(); });
+        shown.setOnDismissListener(d -> { if (volumeSheet == shown) volumeSheet = null; });
+    }
+
+    /** Ignore volume buttons: saved for every ride, the volume put back as it was before the held press, the slider shown. */
+    private void volumeOfferIgnore() {
+        if (closed || !session.volumeOffer.pending()) return;
+        int before = session.volumeOffer.accepted();
+        preferences.edit().putString(RidingVolumeKeys.KEY, RidingVolumeKeys.IGNORED).apply();
+        if (before >= 0) volume.set(before);
+        dismissVolumeOffer();
+        // The slider shows on the screen built with the new setting.
+        host.activity().getWindow().getDecorView().post(() -> { if (!closed) host.rebuild(); });
+    }
+
+    /** Not now (or the question closed by the rider): the buttons work again, and this session doesn't ask again. */
+    private void volumeOfferNotNow() {
+        session.volumeOffer.declined();
+        dismissVolumeOffer();
+    }
+
+    /** Closes the volume question if it's showing; what's owed stays as it is. */
+    private void dismissVolumeOffer() {
+        AlertDialog d = volumeSheet;
+        volumeSheet = null;
+        if (d != null && d.isShowing()) {
+            try { d.dismiss(); } catch (IllegalArgumentException ignored) {}
+        }
     }
 
     /** Closes the still-learning sheet if it's showing; safe while the activity is going away. */

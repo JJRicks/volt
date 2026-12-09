@@ -3768,6 +3768,14 @@ public final class MoreScreen implements AppScreen {
             selector(T.ridingDisplayBrightness(), RidingBrightness.MODE_KEY, labels, values, RidingBrightness.PHONE, null);
             selector(T.ridingDisplayRotation(), RidingRotation.KEY, new String[]{T.ridingDisplayRotationLock(), T.ridingDisplayRotationFollow()},
                     new String[]{RidingRotation.LOCK, RidingRotation.FOLLOW}, RidingRotation.LOCK, null);
+            // Phone mounts often hold a volume button down: Ignored keeps the buttons from the volume while riding mode is
+            // in front, and riding mode shows its own volume slider (RidingVolumeKeys).
+            selector(T.ridingVolumeKeys(), RidingVolumeKeys.KEY, new String[]{T.ridingVolumeKeysNormal(), T.ridingVolumeKeysIgnored()},
+                    new String[]{RidingVolumeKeys.NORMAL, RidingVolumeKeys.IGNORED}, RidingVolumeKeys.NORMAL, null);
+            TextView volumeNote = ui.caption(T.ridingVolumeKeysNote());
+            volumeNote.setPadding(ui.dp(2), ui.dp(7), ui.dp(2), 0);
+            volumeNote.setTag("preference_riding_volume_keys_note");
+            content.addView(volumeNote);
             nightPreferences();
             gap();
             content.addView(toggle(autoOpenTitle(), autoOpenSub(), AutoStartPolicy.AUTO_RIDE_MODE_KEY, "preference_riding_auto_open", false, null));

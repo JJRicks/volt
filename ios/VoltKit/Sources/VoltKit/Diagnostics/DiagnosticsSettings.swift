@@ -20,6 +20,7 @@ public enum DiagnosticsSettings {
         "keep_screen_awake", "haptics_enabled", "map_basemap_enabled", "just_back_basemap", "map_style", "map_storage_limit_mb",
         // Riding mode
         "riding_night_vision", "riding_night_schedule", "riding_brightness", "riding_rotation",
+        "riding_volume_keys",
         // Reports and updates
         "report_diagnostics", "update_auto_check"]
     /// The iPhone's own settings (AppleMaps' online map keys), listed after Android's only when set, so a file from a

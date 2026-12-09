@@ -126,7 +126,8 @@ PARTS = ('ChargeTimeSizeValidation', 'ChargeTimeSteadyValidation', 'ChargingWord
          'ModelHomeValidation', 'ModelPhotosValidation', 'OwnerModelValidation', 'ReportShortcutsValidation',
          'RidingBatteryGaugeValidation', 'RidingChipRowValidation', 'RidingFromZeroValidation', 'RidingRangeLearningValidation', 'RidingRangeStartValidation',
          'ScooterOffValidation', 'UnlockGuideValidation', 'WidgetsEditValidation', 'ControlsTouchupsValidation',
-         'SecurityHoldValidation', 'BackupSaveCheckValidation', 'EuModelsNoteValidation')
+         'SecurityHoldValidation', 'BackupSaveCheckValidation', 'EuModelsNoteValidation',
+         'RidingVolumeKeysValidation')
 
 
 def inst(name, cls, *extra, grant=ALL, size=None, hidden_api=False, pseudo=False, report_only=False):
@@ -312,6 +313,14 @@ STEPS += [
     *[inst(f'eu-models-note-{label}-{theme}', T + 'EuModelsNoteValidation', '-e', 'size_label', label, '-e', 'theme', theme, size=size)
       for label, size in (('344', PHONE[0]), ('412', '412x915'), ('fold', '790x820')) for theme in ('dark', 'light')],
     inst('eu-models-note-344-large', T + 'EuModelsNoteValidation', '-e', 'size_label', '344', '-e', 'theme', 'light', '-e', 'font_scale', '1.3', size=PHONE[0]),
+    # Riding mode and the phone's volume buttons (2.0.9; owner, Dec 9 2026): Normal changes the volume, a 2 s hold brings the
+    # one-time question (kept through a rebuild, waiting while moving, the buttons held meanwhile), Ignore saves Ignored and
+    # puts the volume back, Ignored keeps holds and presses from the volume and its panel with music playing, the volume
+    # slider's −, +, drag and TalkBack steps, Not now. Then renders and room checks at each window, dark and light, default
+    # and largest (2x) system font: the slider alone, beside or above brightness in Focus, Halo and Trace, the question and
+    # the tune menu's choice. 344 and 360 dp phones, the Fold folded (411x900) and unfolded (790x820).
+    *[inst(f'riding-volume-keys-{label}', T + 'RidingVolumeKeysValidation', '-e', 'size_label', label, size=size)
+      for label, size in (('344', PHONE[0]), ('360', '360x800'), ('fold-folded', '411x900'), ('fold-open', '790x820'))],
     inst('charging-pill-344-large', T + 'ChargingPillValidation', '-e', 'size_label', '344', '-e', 'text', '1.8', '-e', 'styles', 'clean', '-e', 'unit', 'c', size=PHONE[0]),
     # "Estimating time left" first (ChargeEstimateHold, owner Nov 23 2026): the held and shown time on the tile, the live card
     # and Charge done by, Widgets and Clean, dark and light, on a phone and the unfolded Fold.

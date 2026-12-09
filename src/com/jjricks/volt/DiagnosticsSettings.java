@@ -30,6 +30,7 @@ final class DiagnosticsSettings {
             "keep_screen_awake", "haptics_enabled", "map_basemap_enabled", "just_back_basemap", "map_style", "map_storage_limit_mb",
             // Riding mode
             "riding_night_vision", "riding_night_schedule", "riding_brightness", "riding_rotation",
+            RidingVolumeKeys.KEY,
             // Reports and updates
             "report_diagnostics", "update_auto_check"));
     /** Per-scooter keys (prefix + profile id), shown for the selected scooter under the prefix's name. */

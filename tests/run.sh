@@ -68,6 +68,9 @@ for name in RidingLayout RidingValues GaugeSmoother RidingConfig PowerSign Ridin
 sources+=("$APP_DIR/src/com/jjricks/volt/RidingBurnIn.java")
 # Riding mode's chip row: which chips fit, and at which compact rung.
 sources+=("$APP_DIR/src/com/jjricks/volt/RidingChipFit.java" "$TEST_DIR/RidingChipFitTest.java")
+# Riding mode and the phone's volume buttons: which key events it keeps, the held-button offer, the setting's backup and the
+# volume slider's label ladder (RidingVolumeKeys; the session holds its offer, so every RidingSession list needs it).
+sources+=("$APP_DIR/src/com/jjricks/volt/RidingVolumeKeys.java" "$APP_DIR/src/com/jjricks/volt/TileRung.java" "$TEST_DIR/RidingVolumeKeysTest.java")
 # GPS accuracy (owner, Nov 12): the ride graph's line and riding mode's reading.
 sources+=("$APP_DIR/src/com/jjricks/volt/GpsAccuracy.java" "$TEST_DIR/GpsAccuracyTest.java")
 # Riding mode's reading names in a group: icons for all or names for all, by one rule (Halo's strip and readings).
@@ -398,6 +401,8 @@ for name in MaintenanceDistanceTest MaintenancePolicyTest MaintenanceStoreTest; 
 (cd "$APP_DIR" && "${backup_java[@]}" -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.HomeReadingsTest)
 (cd "$APP_DIR" && "${backup_java[@]}" -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.KeepOnChargingTest)
 (cd "$APP_DIR" && "${backup_java[@]}" -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.EuModelsNoteTest)
+# From the repo root: it checks the riding wiring in the source; its backup round trip uses the backup stores.
+(cd "$APP_DIR" && "${backup_java[@]}" -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.RidingVolumeKeysTest)
 # From the repo root: it checks BleController's and More's wiring in their source.
 (cd "$APP_DIR" && java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.PinReadHoldTest)
 (cd "$APP_DIR" && "${backup_java[@]}" -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.DashboardConfigKeepTest)
