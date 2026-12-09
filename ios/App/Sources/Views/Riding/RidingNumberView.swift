@@ -148,11 +148,18 @@ struct RidingWeight: LayoutValueKey {
     static let defaultValue: CGFloat? = nil
 }
 
-extension View {
-    func ridingWeight(_ weight: CGFloat) -> some View { layoutValue(key: RidingWeight.self, value: weight) }
+/// The room before a child in a RidingWeights stack (its LayoutParams' leading margin) where it isn't the stack's spacing.
+struct RidingGap: LayoutValueKey {
+    static let defaultValue: CGFloat? = nil
 }
 
-/// LinearLayout with weights: the room left after the unweighted children, shared by weight.
+extension View {
+    func ridingWeight(_ weight: CGFloat) -> some View { layoutValue(key: RidingWeight.self, value: weight) }
+    func ridingGap(_ gap: CGFloat) -> some View { layoutValue(key: RidingGap.self, value: gap) }
+}
+
+/// LinearLayout with weights: the room left after the unweighted children and the gaps, shared by weight. Each child after
+/// the first has `spacing` before it, or its own `ridingGap`.
 struct RidingWeights: Layout {
     var axis: Axis = .vertical
     var spacing: CGFloat = 0
@@ -165,7 +172,8 @@ struct RidingWeights: Layout {
         let vertical = axis == .vertical
         let total = vertical ? bounds.height : bounds.width
         let across = vertical ? bounds.width : bounds.height
-        var fixed: CGFloat = spacing * CGFloat(max(0, subviews.count - 1))
+        var fixed: CGFloat = 0
+        for (i, v) in subviews.enumerated() where i > 0 { fixed += v[RidingGap.self] ?? spacing }
         var weights: CGFloat = 0
         var sizes = [CGFloat](repeating: 0, count: subviews.count)
         for (i, v) in subviews.enumerated() {
@@ -178,13 +186,14 @@ struct RidingWeights: Layout {
         let room = max(0, total - fixed)
         var at = vertical ? bounds.minY : bounds.minX
         for (i, v) in subviews.enumerated() {
+            if i > 0 { at += v[RidingGap.self] ?? spacing }
             let length = v[RidingWeight.self].map { weights > 0 ? room * $0 / weights : 0 } ?? sizes[i]
             if vertical {
                 v.place(at: CGPoint(x: bounds.minX, y: at), anchor: .topLeading, proposal: ProposedViewSize(width: across, height: length))
             } else {
                 v.place(at: CGPoint(x: at, y: bounds.minY), anchor: .topLeading, proposal: ProposedViewSize(width: length, height: across))
             }
-            at += length + spacing
+            at += length
         }
     }
 }

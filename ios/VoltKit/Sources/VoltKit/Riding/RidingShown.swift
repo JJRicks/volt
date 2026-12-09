@@ -81,7 +81,7 @@ public enum RidingShownFormat {
     static func km(_ units: String) -> Bool { units == "km" }
     public static func speedUnit(_ units: String) -> String { km(units) ? UnitWords.kmh : UnitWords.mph }
     public static func distanceUnit(_ units: String) -> String { km(units) ? UnitWords.km : UnitWords.mi }
-    /// Java's String.format("%.Nf") in Locale.US.
+    /// Fmt.decimal(Locale.US, value, N): ASCII in English, the shown language's separator otherwise.
     public static func decimal(_ value: Double, _ decimals: Int) -> String { DisplayUnits.fixed(value, decimals) }
     /// Java's Math.round then Long.toString.
     public static func integer(_ value: Double) -> String { String(RidingValues.round(value)) }
@@ -149,7 +149,7 @@ public enum RidingShownFormat {
             if tenths {
                 let parts = RidingFocus.tenths(value)
                 s.main = String(parts[0])
-                s.fraction = "." + String(parts[1])
+                s.fraction = Fmt.symbols(.us).decimalSeparator + String(parts[1])
             } else {
                 s.main = integer(value)
             }
@@ -293,20 +293,20 @@ public enum RidingChipSamples {
         var out: [String] = []
         switch content {
         case RidingLayout.SPEED:
-            out.append(f.quantity("888" + (tenths ? ".8" : ""), speed))
+            out.append(f.quantity(tenths ? f.decimal(888.8, 1) : "888", speed))
         case RidingLayout.RANGE_AT_PACE, RidingLayout.RANGE_SCOOTER, RidingLayout.RANGE_VOLT:
             out.append(f.quantity("888", distance))
             out.append(f.quantity(f.t("riding_approx", "888"), distance))
-            out.append(f.quantity(f.t("riding_approx", "88.8"), distance))
+            out.append(f.quantity(f.t("riding_approx", f.decimal(88.8, 1)), distance))
             if content != RidingLayout.RANGE_SCOOTER { out.append(f.t("riding_range_almost_empty")) }
         case RidingLayout.BATTERY:
             out.append("888%")
         case RidingLayout.TRIP:
-            out.append(f.quantity("888.8", distance))
+            out.append(f.quantity(f.decimal(888.8, 1), distance))
         case RidingLayout.RIDE_TIME, RidingLayout.RECORDING_TIME:
             out.append(f.clockText(RidingHighlightSize.STOPWATCH_SAMPLE_MS))
         case RidingLayout.AVERAGE_SPEED, RidingLayout.MAX_SPEED:
-            out.append(f.quantity("88.8", speed))
+            out.append(f.quantity(f.decimal(88.8, 1), speed))
         case RidingLayout.BATTERY_TEMPERATURE:
             let unit = temperatureUnit == "f" ? "f" : "c"
             for celsius in [-88.0, 88.0] {
@@ -330,11 +330,11 @@ public enum RidingChipSamples {
         case RidingLayout.POWER:
             out.append("-8888 W")
         case RidingLayout.VOLTAGE:
-            out.append("88.8 V")
+            out.append(f.decimal(88.8, 1) + " V")
         case RidingLayout.CURRENT:
-            out.append("-88.8 A")
+            out.append(f.decimal(-88.8, 1) + " A")
         case RidingLayout.ODOMETER:
-            out.append(f.quantity("88888.8", distance))
+            out.append(f.quantity(f.decimal(88888.8, 1), distance))
         default:
             break
         }

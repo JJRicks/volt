@@ -402,10 +402,14 @@ private struct RideValueRow: View {
     let row: RideHistoryText.Row
     let tap: (String) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// The row's own width, measured (0 before it is).
+    @State private var width: CGFloat = 0
 
     var body: some View {
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-            : AnyLayout(HStackLayout(alignment: .center, spacing: 10))
+        let stacked = RideValueRowFit.stacked(label: row.label, value: row.value, partial: row.partialSpoken != nil,
+                                              quiet: row.quiet, width: width, typeSize: typeSize)
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: RideValueRowFit.gap))
         let content = layout {
             HStack(spacing: 6) {
                 Text(row.label).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.text)
@@ -414,12 +418,13 @@ private struct RideValueRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             Text(row.value).font(row.quiet ? VoltType.rowValue.font : VoltType.rowValue.weight(.bold).font)
                 .foregroundStyle(row.quiet ? VoltPalette.muted : VoltPalette.text)
-                .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
-                .frame(maxWidth: .infinity, alignment: typeSize.isAccessibilitySize ? .leading : .trailing)
+                .multilineTextAlignment(stacked ? .leading : .trailing)
+                .frame(maxWidth: .infinity, alignment: stacked ? .leading : .trailing)
         }
         .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
         .padding(.vertical, 11)
         .frame(minHeight: 48)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(row.partialSpoken ?? (row.label + ", " + row.value))
@@ -428,6 +433,34 @@ private struct RideValueRow: View {
         } else {
             content
         }
+    }
+}
+
+/// Whether a ride value row stacks its value under its name: always at the accessibility sizes, and otherwise when the
+/// name's or the value's longest word can't fit whole in its half of the row (the narrow-label ladder: never a word
+/// broken inside, as "Acceleration" at 320 pt with Volt's 140% and the largest standard size; #1024 r1). Judged by the
+/// row's measured width; before it's measured (0), by the size alone.
+enum RideValueRowFit {
+    /// The space between the name and the value side by side.
+    static let gap: CGFloat = 10
+    /// The half-ring mark beside a partial row's name, and its spacing.
+    static let mark: CGFloat = 12 + 6
+
+    static func stacked(label: String, value: String, partial: Bool, quiet: Bool, width: CGFloat, typeSize: DynamicTypeSize) -> Bool {
+        if typeSize.isAccessibilitySize { return true }
+        guard width > 0 else { return false }
+        let half: CGFloat = (width - 2 * VoltMetrics.groupCardPaddingHorizontal - gap) / 2
+        let name: CGFloat = longest(label, VoltType.rowValue.uiFont(typeSize)) + (partial ? mark : 0)
+        let shown: CGFloat = longest(value, (quiet ? VoltType.rowValue : VoltType.rowValue.weight(.bold)).uiFont(typeSize))
+        return name > half || shown > half
+    }
+
+    /// The widest word of `text` (split at spaces) in `font`, rounded up.
+    static func longest(_ text: String, _ font: UIFont) -> CGFloat {
+        let words = text.split(whereSeparator: { $0 == " " || $0 == "\u{00A0}" || $0 == "\n" })
+        var widest: CGFloat = 0
+        for word in words { widest = max(widest, ceil((String(word) as NSString).size(withAttributes: [.font: font]).width)) }
+        return widest
     }
 }
 

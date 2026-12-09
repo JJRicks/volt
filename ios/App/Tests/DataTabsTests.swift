@@ -75,6 +75,41 @@ final class DataTabsTests: XCTestCase {
         XCTAssertEqual(c.readings.batteryPercent, 41)
     }
 
+    /// In German, Home's reading cards write a stored km/h speed and a km distance with a decimal comma, as Android's
+    /// DashboardScreen.format (DisplayUnits.speed, metricText; #1036 r1 F06), and a current whose direction isn't known
+    /// shows its magnitude in German separators in Data and on Home alike (#1036 r1 F04). English keeps the stored text.
+    func testHomeAndDataReadingsInTheShownLanguagesSeparators() throws {
+        let storage = InMemoryScooterListStorage()
+        let model = makeModel(storage)
+        let scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:02", advertisedPid: "25382")
+        model.store.put(scooter)
+        LastKnownStore(defaults: settings).save(LastKnownReadings(capturedWallMs: 1_764_800_000_000, entries: [
+            .init(key: "speed_kmh", value: "25.0 km/h", number: 25, sourceCmd: 0x70),
+            .init(key: "odometer_km", value: "707.1 km", number: 707.1, sourceCmd: 0x70),
+            .init(key: "current_a", value: "-2.5 A", number: -2.5, sourceCmd: 0x70)]), for: scooter.id)
+        model.showIdle(scooter.id)
+        let c = try XCTUnwrap(model.connection)
+        func metric(_ key: String) throws -> Metric { try XCTUnwrap(c.readings.groups.flatMap(\.metrics).first { $0.key == key }) }
+        let speed = try metric("speed_kmh"), odometer = try metric("odometer_km"), current = try metric("current_a")
+        let saved = UserDefaults.standard.object(forKey: UnitPreferences.unitsKey)
+        UserDefaults.standard.set("km", forKey: UnitPreferences.unitsKey)
+        defer {
+            if let saved { UserDefaults.standard.set(saved, forKey: UnitPreferences.unitsKey) } else { UserDefaults.standard.removeObject(forKey: UnitPreferences.unitsKey) }
+            TextCatalog.chosenLanguage = AppLanguages.english
+        }
+        TextCatalog.chosenLanguage = AppLanguages.english
+        XCTAssertEqual(VoltDashboard.readingValue(speed, signed: true), "25.0 km/h")
+        XCTAssertEqual(VoltDashboard.readingValue(odometer, signed: true), "707.1 km")
+        XCTAssertEqual(VoltDashboard.readingValue(current, signed: false), "2.5 A")
+        XCTAssertEqual(ReadingsSection.value(current, signed: false, units: "km", temperature: "c"), "2.5 A")
+        TextCatalog.chosenLanguage = "de"
+        func quantity(_ number: String, _ unit: String) -> String { TextCatalog.string("fmt_quantity", number, TextCatalog.string(unit)) }
+        XCTAssertEqual(VoltDashboard.readingValue(speed, signed: true), quantity("25,0", "units_kmh"))
+        XCTAssertEqual(VoltDashboard.readingValue(odometer, signed: true), quantity("707,1", "units_km"))
+        XCTAssertEqual(ReadingsSection.value(current, signed: false, units: "km", temperature: "c"), quantity("2,5", "units_amp"))
+        XCTAssertEqual(ReadingsSection.value(current, signed: true, units: "km", temperature: "c"), quantity("-2,5", "units_amp"))
+    }
+
     /// #743 review: a known drive mode reads as its name on Data (StatsScreen.display and readingLabel): a UT5 MAX in
     /// code 2 is "Drive mode: ECO" in Readings, favourites and the details, never "2 (raw)"; a model whose names Volt
     /// doesn't know keeps the raw code under the reading's own name.

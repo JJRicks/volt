@@ -420,10 +420,12 @@ final class MaintenanceDistanceSaveTests: XCTestCase {
 
 final class ControlNameInSentenceTests: XCTestCase {
     func testEnglishLowerCasesAndOtherLanguagesKeepTheLabel() {
+        // The label is worded when read (#1036 r1 F08): each language's sentence holds that language's label.
         for f in ScooterCommands.catalog() + ScooterCommands.oemOnly() {
-            XCTAssertEqual(TextCatalog.withLanguage("en") { f.inSentence }, f.label.lowercased(), f.key)
-            XCTAssertEqual(TextCatalog.withLanguage("de") { f.inSentence }, f.label, "\(f.key): the label's own case outside English")
-            XCTAssertEqual(TextCatalog.withLanguage("de") { TestReviewPage.inSentence(f.key) }, f.label, "one rule for Trying too")
+            XCTAssertEqual(TextCatalog.withLanguage("en") { f.inSentence }, TextCatalog.withLanguage("en") { f.label.lowercased() }, f.key)
+            let german = TextCatalog.withLanguage("de") { f.label }
+            XCTAssertEqual(TextCatalog.withLanguage("de") { f.inSentence }, german, "\(f.key): the label's own case outside English")
+            XCTAssertEqual(TextCatalog.withLanguage("de") { TestReviewPage.inSentence(f.key) }, german, "one rule for Trying too")
         }
         XCTAssertEqual(TextCatalog.withLanguage("en") { TextCatalog.string("ble_applying", ScooterCommands.find("cruise_control").inSentence) },
                        "Applying cruise control…")

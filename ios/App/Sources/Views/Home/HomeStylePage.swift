@@ -101,11 +101,33 @@ struct HomeStylePicker: View {
 
     /// The stacked card's drawing width (HomeStylePicker: 104 dp).
     static let stackedPreviewWidth: CGFloat = 104
+    /// A card's name (HomeStylePicker's 15.5 sp semibold).
+    static let nameSpec = VoltTypeSpec(.semibold, 15.5, .body)
+    /// Beside a side-by-side card's name: the card's padding (12 each side), the gap (8) and the radio (an 18 pt symbol,
+    /// about 22 pt wide).
+    static let nameChrome: CGFloat = 2 * 12 + 8 + 22
+
+    /// Whether both names fit their side-by-side cards with no word broken (the narrow-label ladder; #953 F01): each
+    /// name's longest word within a card's half of the width Android's rule measures (HomeStyleChoice.pickerSideBySide:
+    /// (width - pickerChrome) / 2), less the card's padding, gap and radio. Italian's "Essenziale" at xxLarge with Volt's
+    /// 120% on 375 pt (114 pt in 112.5) doesn't, so the cards stack.
+    static func namesFitBeside(width: CGFloat, names: [String], typeSize: DynamicTypeSize) -> Bool {
+        let room: CGFloat = (width - CGFloat(HomeStyleChoice.pickerChrome)) / 2 - nameChrome
+        let font = nameSpec.uiFont(typeSize)
+        for name in names {
+            for word in name.split(whereSeparator: { $0 == " " || $0 == "\u{00A0}" }) {
+                if ceil((String(word) as NSString).size(withAttributes: [.font: font]).width) > room { return false }
+            }
+        }
+        return true
+    }
 
     var body: some View {
         // Volt's window (HomeStyle.pickerSideBySide's screenWidthDp), not UIScreen.main: the Duo's outer display.
         let window = VoltScene.window(measuredWindow)
+        let names = [TextCatalog.string("home_style_clean"), TextCatalog.string("home_style_widgets")]
         let sideBySide = HomeStyleChoice.pickerSideBySide(width: Double(window.width), textScale: Double(WidgetsGrid.textScale(typeSize)))
+            && Self.namesFitBeside(width: window.width, names: names, typeSize: typeSize)
         VStack(alignment: .leading, spacing: 10) {
             Group {
                 if sideBySide {
@@ -139,7 +161,7 @@ struct HomeStylePicker: View {
         /// beside the drawing).
         func title(whole: Bool) -> some View {
             HStack(spacing: 8) {
-                Text(name).font(VoltTypeSpec(.semibold, 15.5, .body).font).foregroundStyle(VoltPalette.text)
+                Text(name).font(Self.nameSpec.font).foregroundStyle(VoltPalette.text)
                     .lineLimit(whole ? 1 : nil)
                     .fixedSize(horizontal: whole, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)

@@ -261,4 +261,21 @@ extension AppBackupStoresTests {
         XCTAssertTrue(plan(true, "rides:1:5:9;").same(plan(true, "rides:1:5:9;")))
         XCTAssertEqual(BackupArchive.recordingsSeen(p.storage), "rides:0:0:0;phone-rides:0:0:0;charge-recordings:0:0:0;")
     }
+
+    /// #1029 r5: a phone whose only data is a simulated ride has data for the restore's choice too (as
+    /// BackupArchive.hasData has since #1028), so Replace everything, which would remove it, is never preselected over
+    /// it, though no backup counts it.
+    func testASimulatedRideAloneIsThisPhonesData() throws {
+        let p = try phone("simulated-only")
+        let prepared = try staged(p)
+        XCTAssertFalse(AppBackup.hasData(p.storage, prepared), "an empty phone")
+        let lib = try RideLibrary(directory: p.storage.files.appendingPathComponent("rides"),
+                                  heldDirectory: scratch.appendingPathComponent("simulated-only-held"))
+        let wall: Int64 = 1_800_000_000_000
+        _ = try lib.start(scooterId: "simulation", label: "Ride", wallMs: wall, monoMs: 0)
+        _ = try lib.stop(wallMs: wall + 60_000, monoMs: 60_000)
+        XCTAssertEqual(try BackupArchive.inventory(p.storage)["rides"]?[0], 0, "never counted for a backup")
+        XCTAssertTrue(BackupArchive.hasData(p.storage))
+        XCTAssertTrue(AppBackup.hasData(p.storage, prepared), "but this phone's data")
+    }
 }

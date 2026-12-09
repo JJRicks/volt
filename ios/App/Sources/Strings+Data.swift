@@ -27,16 +27,8 @@ extension L {
     static func historySamplesSaved(_ count: Int64) -> String {
         TextCatalog.plural("more_history_samples_saved", Int(clamping: count), grouped(count))
     }
-    /// Fmt.groupedInteger(Locale.US, …): "12,345".
-    static func grouped(_ value: Int64) -> String {
-        let digits = String(value.magnitude)
-        var out = ""
-        for (i, c) in digits.enumerated() {
-            if i > 0 && (digits.count - i) % 3 == 0 { out += "," }
-            out.append(c)
-        }
-        return value < 0 ? "-" + out : out
-    }
+    /// Fmt.groupedInteger(Locale.US, …): "12,345" in English, "12.345" in German.
+    static func grouped(_ value: Int64) -> String { Fmt.groupedInteger(.us, value) }
     static var historyClearScooter: String { TextCatalog.string("more_history_clear_scooter") }
     static var historyClearAll: String { TextCatalog.string("more_history_clear_all") }
     static var historyClearTitle: String { TextCatalog.string("more_history_clear_title") }

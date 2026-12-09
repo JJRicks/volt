@@ -71,8 +71,8 @@ public struct RouteSpeedScale: Sendable {
 
     /// The label for a canonical km/h value; units are "mi", "km" or "dual".
     public static func label(_ kmh: Double, units: String) -> String {
-        let metric = UnitWords.quantity(JavaFormat.fixed(kmh, 0), UnitWords.kmh)
-        let imperial = UnitWords.quantity(JavaFormat.fixed(kmh / RideStore.kmPerMile, 0), UnitWords.mph)
+        let metric = UnitWords.quantity(Fmt.decimal(.us, kmh, 0), UnitWords.kmh)
+        let imperial = UnitWords.quantity(Fmt.decimal(.us, kmh / RideStore.kmPerMile, 0), UnitWords.mph)
         return units == "km" ? metric : units == "dual" ? UnitWords.dual(imperial, metric) : imperial
     }
 

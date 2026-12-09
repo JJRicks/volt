@@ -4,6 +4,7 @@
 
 import SwiftUI
 import UIKit
+import UserNotifications
 import XCTest
 import VoltKit
 @testable import Volt
@@ -280,18 +281,110 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(d.string(forKey: "app_language"), "de")
     }
 
-    /// A language the iPhone hasn't finished (restored from Android, or stored by hand) shows English and keeps its value.
-    func testUnfinishedLanguageShowsEnglishAndKeepsTheChoice() {
+    /// A stored language is shown (an Android restore's too); a tag Volt doesn't know (a newer Android's) shows English
+    /// and keeps its value.
+    func testStoredLanguageIsShownAndAnUnknownOneKeepsTheChoice() {
         UserDefaults.standard.set("de", forKey: "app_language")
         AppSettingsState.applyScaleAndLanguage()
-        XCTAssertEqual(TextCatalog.language, TextCatalog.enabledLanguages.contains("de") ? "de" : "en")
-        XCTAssertEqual(UserDefaults.standard.string(forKey: "app_language"), "de")
-        // English, the one finished language today, is the only choice; the other ten are In progress.
-        XCTAssertEqual(AppLanguages.choices(AppLanguages.iosStatuses()).map { AppLanguages.tags[$0] }, ["en"])
+        XCTAssertEqual(TextCatalog.language, "de")
+        XCTAssertEqual(AppSettingsState.displayLocale.identifier.hasPrefix("de"), true)
+        XCTAssertEqual(Fmt.decimal(.us, 2.5, 1), "2,5")
+        // Ride dates take the display locale's pattern outside English (RidesScreen.datePattern): 6 Dec 2025.
+        XCTAssertTrue(RideFormat.monthDay(1_765_000_000_000).contains("Dez"), RideFormat.monthDay(1_765_000_000_000))
+        UserDefaults.standard.set("xx", forKey: "app_language")
+        AppSettingsState.applyScaleAndLanguage()
+        XCTAssertEqual(TextCatalog.language, "en")
+        XCTAssertEqual(UserDefaults.standard.string(forKey: "app_language"), "xx")
+        // Android's eleven languages are all choices; none is In progress.
+        XCTAssertEqual(AppLanguages.choices(AppLanguages.iosStatuses()).map { AppLanguages.tags[$0] }, AppLanguages.tags)
         UserDefaults.standard.set("en", forKey: "app_language")
         AppSettingsState.applyScaleAndLanguage()
         XCTAssertEqual(TextCatalog.language, "en")
         XCTAssertEqual(AppSettingsState.displayLocale.identifier.hasPrefix("en"), true)
+        XCTAssertEqual(RideFormat.monthDay(1_765_000_000_000).hasPrefix("Dec"), true, "English keeps its legacy pattern")
+    }
+
+    /// The saved language and text size are applied before the model is built: at launch, a background one too (no page
+    /// is drawn there, so nothing else applies them), and after Back up & restore, whose restore may bring another. The
+    /// model's notices (the sounding alarm's Stop) are made in it (#1036 r1 F05).
+    func testTheSavedLanguageIsAppliedBeforeTheModelIsBuilt() throws {
+        let name = "volt-language-at-launch-tests"
+        let settings = try XCTUnwrap(UserDefaults(suiteName: name))
+        settings.removePersistentDomain(forName: name)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(name, isDirectory: true)
+        defer { settings.removePersistentDomain(forName: name); try? FileManager.default.removeItem(at: folder) }
+        UserDefaults.standard.set("de", forKey: "app_language")
+        UserDefaults.standard.set(TextSize.scale(progress: 8), forKey: "text_scale")
+        // As a fresh process starts: English, the default size.
+        TextCatalog.chosenLanguage = AppLanguages.english
+        VoltTextScale.factor = 1
+        var built: [(language: String, scale: CGFloat, stop: String)] = []
+        let session = AppSession(make: {
+            built.append((TextCatalog.language, VoltTextScale.factor, L.alarmStop))
+            return AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings, ridesRoot: folder)
+        })
+        XCTAssertNotNil(session.model)
+        XCTAssertEqual(built.count, 1)
+        XCTAssertEqual(built.first?.language, "de")
+        XCTAssertEqual(built.first?.scale, CGFloat(TextSize.applied(TextSize.scale(progress: 8))))
+        XCTAssertEqual(built.first?.stop, TextCatalog.render("service_action_stop", language: "de"))
+        XCTAssertNotEqual(built.first?.stop, TextCatalog.render("service_action_stop", language: "en"))
+        // A restore brought French: applied before the new model.
+        UserDefaults.standard.set("fr", forKey: "app_language")
+        session.recover = {}
+        session.restart()
+        XCTAssertEqual(built.count, 2)
+        XCTAssertEqual(built.last?.language, "fr")
+        XCTAssertEqual(built.last?.stop, TextCatalog.render("service_action_stop", language: "fr"))
+    }
+
+    /// A change of the shown language registers the sounding alarm's Stop again in it (iOS keeps an action's title as
+    /// registered) and words the published controls again; applying the same language again does neither (#1036 r1 F05).
+    func testALanguageChangeRegistersTheAlarmsStopAgain() throws {
+        var changes = 0
+        let saved = AppSettingsState.languageChanged
+        AppSettingsState.languageChanged = { changes += 1 }
+        defer { AppSettingsState.languageChanged = saved }
+        UserDefaults.standard.set("de", forKey: "app_language")
+        AppSettingsState.applyScaleAndLanguage()
+        XCTAssertEqual(changes, 1)
+        AppSettingsState.applyScaleAndLanguage()
+        XCTAssertEqual(changes, 1, "the same language: nothing again")
+        func stop() -> String? { SystemNoticeCenter.categories().first { $0.identifier == SystemNoticeCenter.alarmCategory }?.actions.first?.title }
+        XCTAssertEqual(stop(), TextCatalog.render("service_action_stop", language: "de"))
+        UserDefaults.standard.set("tr", forKey: "app_language")
+        AppSettingsState.applyScaleAndLanguage()
+        XCTAssertEqual(changes, 2)
+        XCTAssertEqual(stop(), TextCatalog.render("service_action_stop", language: "tr"))
+        // iOS's own center holds the new title after the change.
+        AppSettingsState.languageChanged = saved
+        let center = SystemNoticeCenter()
+        UserDefaults.standard.set("fr", forKey: "app_language")
+        AppSettingsState.applyScaleAndLanguage()
+        let french = TextCatalog.render("service_action_stop", language: "fr")
+        XCTAssertNotEqual(french, TextCatalog.render("service_action_stop", language: "tr"))
+        final class Box: @unchecked Sendable { var title: String? }
+        let box = Box()
+        for _ in 0..<40 where box.title != french {
+            let read = expectation(description: "categories")
+            UNUserNotificationCenter.current().getNotificationCategories { categories in
+                box.title = categories.first { $0.identifier == SystemNoticeCenter.alarmCategory }?.actions.first?.title
+                read.fulfill()
+            }
+            wait(for: [read], timeout: 10)
+            if box.title != french { RunLoop.main.run(until: Date().addingTimeInterval(0.25)) }
+        }
+        XCTAssertEqual(box.title, french)
+        withExtendedLifetime(center) {}
+    }
+
+    /// A ride's number and unit split at the no-break space nine languages' fmt_quantity puts between them, as Android's
+    /// RideText.numberAndRest: the live ride caption's distance (#1036 r1 F10). English as before.
+    func testARidesNumberAndUnitSplitAtANoBreakSpace() {
+        XCTAssertTrue(RideFormat.numberAndRest("12,34\u{00A0}km") == ("12,34", "km"))
+        XCTAssertTrue(RideFormat.numberAndRest("12,34\u{202F}km") == ("12,34", "km"))
+        XCTAssertTrue(RideFormat.numberAndRest("12.34 mi") == ("12.34", "mi"))
+        XCTAssertTrue(RideFormat.numberAndRest("—") == ("—", ""))
     }
 
     func testConnectionCuesFollowAndroidsRules() {

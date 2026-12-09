@@ -129,10 +129,14 @@ final class TextCatalogParityTests: XCTestCase {
         }
     }
 
-    func testOnlyEnglishIsSwitchedOn() {
-        XCTAssertEqual(TextCatalog.enabledLanguages, ["en"])
-        XCTAssertEqual(TextCatalog.language, "en")
-        XCTAssertEqual(TextCatalog.catalogLanguages.count, 11)
+    /// Android's eleven languages are switched on (res/xml/locales_config.xml), English first, in AppLanguages' order.
+    /// An iPhone-only key a language still lacks (one added in English since the last translation run) shows English.
+    func testAndroidsLanguagesAreSwitchedOn() {
+        XCTAssertEqual(TextCatalog.enabledLanguages, AppLanguages.tags)
+        XCTAssertEqual(TextCatalog.enabledLanguages.first, "en")
+        XCTAssertEqual(Set(TextCatalog.catalogLanguages), Set(TextCatalog.enabledLanguages))
+        XCTAssertEqual(AppLanguages.choices(AppLanguages.iosStatuses()).count, 11, "nothing is In progress")
+        XCTAssertTrue(AppLanguages.offered(), "Settings shows its Language row")
     }
 
     func testFormatRules() {

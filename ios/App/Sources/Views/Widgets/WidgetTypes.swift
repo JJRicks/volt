@@ -321,8 +321,8 @@ struct SettingTile: View {
         var short: String? = nil
         /// Its readback has no words: VoiceOver hears ", unreadable value" after its name (#941 F02).
         var unreadable = false
-        /// A labelled sentinel the resolver won't change from (#979 F06, QuickAccessActions.sentinelRefused): muted, no lead
-        /// accent, at 65%, and VoiceOver hears the Controls row's words after the value (refusedNote).
+        /// A labelled sentinel the resolver won't change from (#979 F06, QuickAccessActions.sentinelRefused): muted words, no
+        /// lead accent, and VoiceOver hears the Controls row's words after the value (refusedNote).
         var refusedNote: String? = nil
         var refused: Bool { refusedNote != nil }
     }
@@ -396,16 +396,22 @@ struct SettingTile: View {
     /// here; #941 F03: a value such as "Dual motor" gets that last step before anything is cut).
     static let valueSizes: [CGFloat] = [19, 17.5, 16, 14.5, 13.5, 19 * 12 / 18]
 
-    /// QuickAccessGrid.measureTile: a toggle tile's power cue gives way when its value (full, else short) doesn't fit at
-    /// the floor size beside it, so the words get the room before an ellipsis does (#941 F03). Other tiles keep their
-    /// chevron. `width` is the tile's own width (0 before it's measured: the cue stays).
+    /// QuickAccessGrid.measureTile: a tile narrower than cueMinWidth (times the text scale, at least 1) has no cue, its
+    /// chevron or power cue (Android's icon GONE), so at 320 pt with four tiles a value such as the charge limit's "80%"
+    /// gets the room instead of an ellipsis (P4, port I). A wider toggle tile's power cue gives way when its value (full,
+    /// else short) doesn't fit at the floor size beside it, so the words get the room before an ellipsis does (#941
+    /// F03); a wider chevron tile keeps its chevron. `width` is the tile's own width (0 before it's measured: the cue stays).
     static func showsCue(width: CGFloat, toggle: Bool, full: String, short: String?, type: DynamicTypeSize) -> Bool {
-        guard toggle, width > 0 else { return true }
+        guard width > 0 else { return true }
+        if width < cueMinWidth * max(1, WidgetsGrid.textScale(type)) { return false }
+        guard toggle else { return true }
         let font = VoltTypeSpec(.bold, valueSizes.last!, .title3).uiFont(type)
         let room = width - 2 * 14 - 28 - 8
         let words = [full] + (short.map { [$0] } ?? [])
         return words.contains { ceil(($0 as NSString).size(withAttributes: [.font: font]).width) <= room }
     }
+    /// QuickAccessGrid.measureTile: a tile shows its cue from 110 dp wide (times max(1, ui.textScale × fontScale)).
+    static let cueMinWidth: CGFloat = 110
     struct Rung: Hashable { let words: String; let size: CGFloat }
     /// Every size of the full value, then every size of the short one.
     static func rungs(_ full: String, _ short: String?) -> [Rung] {
@@ -461,11 +467,12 @@ struct SettingTile: View {
                     SettingTileValue(full: l.value, short: l.short).foregroundStyle(ink)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if l.toggle && SettingTile.showsCue(width: width, toggle: true, full: l.value, short: l.short, type: typeSize) {
+                let cue = SettingTile.showsCue(width: width, toggle: l.toggle, full: l.value, short: l.short, type: typeSize)
+                if cue && l.toggle {
                     Image(systemName: "power").font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(l.on && l.available ? VoltPalette.accentText : VoltPalette.muted)
                         .frame(width: 28, height: 28).overlay(Circle().strokeBorder(VoltPalette.muted.opacity(0.6), lineWidth: 1))
-                } else if !l.toggle {
+                } else if cue {
                     Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(ink)
                 }
             }
@@ -478,8 +485,8 @@ struct SettingTile: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        // QuickAccessGrid: the refused tile at 65%, as a blocked charge control's.
-        .opacity(l.refused ? 0.65 : 1)
+        // A refused tile is drawn whole, its words muted (above): QuickAccessGrid's tiles never take the 65% that its
+        // circles and squares take (#1018 review).
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(SettingTile.spokenName(entry) + (l.unreadable ? TextCatalog.string("dashboard_model_tile_desc_unreadable") : ""))
         .accessibilityValue(SettingTile.spokenValue(l))
