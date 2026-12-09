@@ -62,6 +62,8 @@ public final class RestoreProgress: @unchecked Sendable {
     private var current = Entry(id: .idle, total: 0, unit: .uncounted, entry: -1, serial: 0, counter: Counter())
     /// Tests: each step as it ends, [id, done, total, unit], when set.
     var trail: [[Int64]]?
+    /// Tests: the bar's value as each step starts, by step, when set.
+    var starts: [(Step, Double)]?
 
     public convenience init() { self.init(on: true) }
     private init(on: Bool) { self.on = on }
@@ -99,6 +101,7 @@ public final class RestoreProgress: @unchecked Sendable {
         }
         current = Entry(id: id, total: total, unit: unit, entry: entry, serial: was.serial + 1, counter: Counter())
         floor = max(floor, fraction(current))
+        starts?.append((id, floor))
     }
 
     /// Work done in the current step; any thread (the side-by-side checks report here).

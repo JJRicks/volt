@@ -218,33 +218,86 @@ extension RideArchive {
     static func reassignJournal(_ source: URL, _ profile: String) throws { try reassignJournal(from: source, into: source, profile) }
     /// The journal at `source` (a stage's kept original, 2.0.9) rewritten for `profile` into `destination`'s place. The
     /// rows are gathered into 1 MiB blocks before they are written (one write per record took seconds a ride on a phone).
-    static func reassignJournal(from source: URL, into destination: URL, _ profile: String) throws {
+    /// With `own`: true when writing the result back for `own` gives `source` byte for byte (its START named `own`, and its
+    /// bytes are its records as csvRow writes them, which a journal Volt wrote always is), so a stage needn't keep the
+    /// source to get it back (#1042 r1 F03). Checked before the rename, by digest: false whenever it can't tell.
+    @discardableResult
+    static func reassignJournal(from source: URL, into destination: URL, _ profile: String, reversibleTo own: String? = nil) throws -> Bool {
         guard !profile.isEmpty, profile.utf16.count <= 160 else { throw BackupError("backup_engine_choose_destination_every_scooter") }
         let temporary = URL(fileURLWithPath: source.path + ".mapping")
-        var mapped = false
-        /// Writes the records `read` gives, with the START's scooter replaced; flushed.
-        func write(_ read: (([String]) throws -> Void) throws -> Void) throws {
-            mapped = false
-            let sink = try FileSink(creating: temporary)
-            do {
-                let blocks = BufferedSink(sink)
-                try read { record in
-                    var r = record
-                    if !mapped && RideJournal.acceptedStart(r) { r[6] = profile; mapped = true }
-                    try blocks.append(RideJournal.csvRow(r))
-                }
-                try blocks.flush()
-                try sink.close()
-            } catch { try? sink.close(sync: false); throw error }
-        }
+        let mapped: Mapped
         do {
-            // Read as bytes (RideJournal.forEachStagedRecord); a journal that isn't valid UTF-8 is read again the usual way.
-            do { try write { try RideJournal.forEachStagedRecord(in: source, $0) } }
-            catch RideJournal.StagedRead.notUTF8 { try write { try RideJournal.forEachRecord(in: source, $0) } }
+            mapped = try mapRecords(source, profile, canonical: own != nil) { (write: (ByteSink) throws -> Void) throws -> Void in
+                let sink = try FileSink(creating: temporary)
+                do { try write(sink); try sink.close() } catch { try? sink.close(sync: false); throw error }
+            }
         } catch { try? FileManager.default.removeItem(at: temporary); throw error is BackupError ? error : BackupError.io("Could not associate the restored ride.") }
-        guard mapped, (try? inspectStaged(temporary))?.scooterId == profile, rename(temporary.path, destination.path) == 0 else {
+        var reversible = false
+        if let own, mapped.scooter == own, let canonical = mapped.canonical, let raw = try? digest(source) { reversible = raw == canonical }
+        guard mapped.scooter != nil, (try? inspectStaged(temporary))?.scooterId == profile, rename(temporary.path, destination.path) == 0 else {
             try? FileManager.default.removeItem(at: temporary)
             throw BackupError.io("Could not associate the restored ride.")
         }
+        return reversible
     }
+    /// The size and SHA-256 (digest's) of the journal reassignJournal would write for `profile`, written nowhere: a ride
+    /// this phone has already is compared as it would be restored, without a second copy in the stage (#1042 r1 F03).
+    /// Refused as reassignJournal refuses a journal with no START to name. reassignJournal's last check (the written file
+    /// replays to its STOP, naming `profile`) has no file to read here; staging lists only journals that replay to their
+    /// STOP, and the ride is never added (this phone has it), so a review compares it rather than refusing.
+    static func reassignedDigest(_ source: URL, _ profile: String) throws -> (Int64, [UInt8]) {
+        guard !profile.isEmpty, profile.utf16.count <= 160 else { throw BackupError("backup_engine_choose_destination_every_scooter") }
+        var result: (Int64, [UInt8])?
+        do {
+            let mapped = try mapRecords(source, profile, canonical: false) { (write: (ByteSink) throws -> Void) throws -> Void in
+                let sink = HashingSink()
+                try write(sink)
+                result = sink.finish()
+            }
+            guard mapped.scooter != nil, let result else { throw BackupError.io("Could not associate the restored ride.") }
+            return result
+        } catch { throw error is BackupError ? error : BackupError.io("Could not associate the restored ride.") }
+    }
+    /// What mapRecords met: the replaced START's own scooter (nil: none was replaced) and, when asked, the size and SHA-256
+    /// of the records written back as they were.
+    struct Mapped { var scooter: String?; var canonical: (Int64, [UInt8])? }
+    /// The records of `source`, the first accepted START's scooter replaced by `profile`, written in 1 MiB blocks into the
+    /// sink `open` gives (once more from the start, into a new sink, when the journal isn't valid UTF-8 and is read again
+    /// the usual way). `canonical`: also the digest of each record as csvRow writes it unchanged.
+    private static func mapRecords(_ source: URL, _ profile: String, canonical: Bool, _ open: ((ByteSink) throws -> Void) throws -> Void) throws -> Mapped {
+        var result = Mapped()
+        /// One read of the whole journal: as bytes (`strict`, RideJournal.forEachStagedRecord) or the usual way.
+        func pass(strict: Bool) throws {
+            result = Mapped()
+            let hash = canonical ? Backup.platform.sha256() : nil
+            var size: Int64 = 0
+            try open { (sink: ByteSink) throws -> Void in
+                let blocks = BufferedSink(sink)
+                let take: ([String]) throws -> Void = { (record: [String]) throws -> Void in
+                    var row = RideJournal.csvRow(record)
+                    if let hash { row.withUTF8 { (bytes: UnsafeBufferPointer<UInt8>) -> Void in hash.update(UnsafeRawBufferPointer(bytes)); size += Int64(bytes.count) } }
+                    if result.scooter == nil && RideJournal.acceptedStart(record) {
+                        var r = record
+                        result.scooter = r[6]
+                        r[6] = profile
+                        try blocks.append(RideJournal.csvRow(r))
+                    } else { try blocks.append(row) }
+                }
+                if strict { try RideJournal.forEachStagedRecord(in: source, take) } else { try RideJournal.forEachRecord(in: source, take) }
+                try blocks.flush()
+            }
+            if let hash { result.canonical = (size, hash.finish()) }
+        }
+        // Read as bytes; a journal that isn't valid UTF-8 is read again the usual way.
+        do { try pass(strict: true) } catch RideJournal.StagedRead.notUTF8 { try pass(strict: false) }
+        return result
+    }
+}
+
+/// Counts and hashes what is written to it (a journal's digest, as RideArchive.digest gives a file's).
+final class HashingSink: ByteSink {
+    private let hash = Backup.platform.sha256()
+    private var size: Int64 = 0
+    func write(_ bytes: UnsafeRawBufferPointer) throws { hash.update(bytes); size += Int64(bytes.count) }
+    func finish() -> (Int64, [UInt8]) { (size, hash.finish()) }
 }

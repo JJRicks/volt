@@ -71,6 +71,19 @@ public struct BackupRecording: Equatable, Sendable {
 }
 
 /// BackupArchive.Prepared: a staged file and what it holds.
+/// A stage's rides compared for another scooter without being written (BackupArchive.mappedDigest): by file, the digest
+/// for one scooter of that file as it was (its identity, size and date). Any thread.
+final class MappedDigests: @unchecked Sendable {
+    private let lock = NSLock()
+    private var known: [String: (key: String, digest: (Int64, [UInt8]))] = [:]
+    func get(_ path: String, _ key: String) -> (Int64, [UInt8])? {
+        lock.lock(); defer { lock.unlock() }
+        guard let entry = known[path], entry.key == key else { return nil }
+        return entry.digest
+    }
+    func put(_ path: String, _ key: String, _ digest: (Int64, [UInt8])) { lock.lock(); known[path] = (key, digest); lock.unlock() }
+}
+
 public final class BackupPrepared {
     /// v2, v1, rides, layout or owner.
     public let kind: String
@@ -90,6 +103,8 @@ public final class BackupPrepared {
     /// The version code of the app that made the backup (v2); 0 where the format records none.
     public internal(set) var appVersionCode: Int32 = 0
     public internal(set) var consumed = false
+    /// Rides a review compared for another scooter without writing them (BackupArchive.mappedDigest, #1042 r1 F03).
+    let mapped = MappedDigests()
     public var encrypted: Bool { kind == "v2" || kind == "v1" }
 
     init(kind: String, directory: URL, data: URL, created: Int64, complete: Bool, categories: OrderedMap<Int>, sources: [BackupSource],
@@ -311,8 +326,9 @@ public enum BackupArchive {
             throw BackupError("backup_engine_backup_invalid_metadata")
         }
         let progress = storage.progress
+        let renaming = renames(storage, table.keys)
         planChecks(progress, unpack: expectedBytes, rides: declared["rides"]?.bytes ?? 0, charges: declared["charges"]?.bytes ?? 0, history: declared["history"]?.bytes ?? 0,
-                   renaming: renames(storage, table.keys))
+                   renaming: renaming)
         progress.step(.unpacking, expectedBytes, .bytes)
         // Each unpacked file is flushed to storage on another thread while the next is written; all are flushed before
         // staging goes on (syncs.await), as each was before the next one started.
@@ -357,6 +373,13 @@ public enum BackupArchive {
         for (category, want) in declared.entries where (actual[category] ?? Pair(0, 0)) != want {
             throw BackupError("backup_engine_backup_incomplete_inconsistent_contents")
         }
+        // A file whose scooter table names no scooter (each one forgotten, its rides kept) planned no renaming: when its
+        // rides name one in Android's spelling, the rest of the bar is planned again with Matching's share, so the bar
+        // isn't full while they're written for the iPhone's spelling (#1042 r1 F01).
+        if !renaming && table.isEmpty && ridesRename(storage, data.appendingPathComponent("files/rides")) {
+            planChecks(progress, unpack: 0, rides: declared["rides"]?.bytes ?? 0, charges: declared["charges"]?.bytes ?? 0, history: declared["history"]?.bytes ?? 0,
+                       renaming: true)
+        }
         let prepared = try finish(storage, "v2", directory, data, created, complete, declared.keys, prefs, table, fileCount, total)
         prepared.appVersionCode = app
         return prepared
@@ -379,7 +402,9 @@ public enum BackupArchive {
         let progress = storage.progress
         progress.step(.unpacking, 0, .uncounted)
         let rides = try RideArchive.stage(work: storage.work, input)
-        planChecks(progress, unpack: 0, rides: rides.bytes, charges: 0, history: 0, renaming: renames(storage, rides.profiles.keys))
+        // A file naming no scooter: its rides' own (#1042 r1 F01, as a category backup's).
+        planChecks(progress, unpack: 0, rides: rides.bytes, charges: 0, history: 0,
+                   renaming: renames(storage, rides.profiles.keys) || (rides.profiles.isEmpty && ridesRename(storage, rides.directory.appendingPathComponent("rides"))))
         do {
             let data = rides.directory.appendingPathComponent("data"), files = data.appendingPathComponent("files")
             try BackupFiles.mkdir(files)
@@ -614,6 +639,14 @@ public enum BackupArchive {
         return BackupRecording(id: id, path: "rides/" + name, profile: s.scooterId, wall: start?.wallMs ?? s.startWallMs,
                                mono: start?.monotonicMs ?? s.startMonotonicMs, readable: true, group: group)
     }
+    /// One result a task, each in its place, filled from any thread.
+    final class Slots<T>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var slots: [T?]
+        init(_ count: Int) { slots = Array(repeating: nil, count: count) }
+        func put(_ index: Int, _ value: T) { lock.lock(); slots[index] = value; lock.unlock() }
+        var all: [T] { lock.lock(); defer { lock.unlock() }; return slots.map { $0! } }
+    }
     /// The checked rides, each in its place in the folder's order, filled from any thread.
     final class RideSlots: @unchecked Sendable {
         private let lock = NSLock()
@@ -629,6 +662,15 @@ public enum BackupArchive {
         progress.plan([.unpacking, .rides, .charges, .history, .matching, .history],
                       [RestoreProgress.cost(.unpacking, unpack), RestoreProgress.cost(.rides, rides), RestoreProgress.cost(.charges, charges), RestoreProgress.cost(.history, history),
                        renaming ? RestoreProgress.cost(.matching, rides) : 0, renaming ? RestoreProgress.cost(.history, history) : 0])
+    }
+    /// Whether any ride journal in this folder names a scooter in another spelling than the iPhone's (by its START, as
+    /// rideStart reads it); the first one tells.
+    static func ridesRename(_ storage: BackupStorage, _ folder: URL) -> Bool {
+        guard storage.renamesProfiles else { return false }
+        return BackupFiles.sortedNames(folder).contains { (name: String) -> Bool in
+            guard let start = rideStart(folder.appendingPathComponent(name)) else { return false }
+            return renames(storage, [start.scooterId])
+        }
     }
     /// Whether any of these scooter IDs is a UUID written in another spelling than the iPhone's (Android's lower case).
     static func renames(_ storage: BackupStorage, _ ids: [String]) -> Bool {
