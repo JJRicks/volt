@@ -293,8 +293,12 @@ extension RidingControlsRenderTests {
         XCTAssertEqual(VoltHaptics.played.first(where: { $0 != "tick" }), nil)
         XCTAssertEqual(VoltHaptics.played.count, 3, "Record's start")
         ride(m, tenths: 184)
+        // Toward the other side from the confirmed one, as the bar taps (a tap toward the side already confirmed is no tap).
+        let side = app.connection?.controls.lock.state
+        XCTAssertTrue(side == .locked || side == .unlocked, "the lock's side is known: \(String(describing: side))")
+        let wasLocked = side == .locked
         VoltHaptics.played = []
-        m.lockTap(true)
+        m.lockTap(!wasLocked)
         settle()
         XCTAssertEqual(VoltHaptics.played, ["reject"], "a stopped-only Lock tap while moving is refused with a buzz")
         XCTAssertNotNil(m.lockNote)
@@ -311,6 +315,8 @@ extension RidingControlsRenderTests {
         var homes = 0
         host.showHome = { homes += 1 }
         host.motionOn = { true }
+        var fadeEnds: [(TimeInterval, () -> Void)] = []
+        host.afterFade = { fadeEnds.append(($0, $1)) }
         let first = host.open(app)
         XCTAssertNotNil(first)
         host.riderClosed()
@@ -322,7 +328,10 @@ extension RidingControlsRenderTests {
         host.drop()
         XCTAssertEqual(homes, 2, "an automatic end lands on Home too")
         XCTAssertTrue(host.fading === again)
-        RunLoop.main.run(until: Date().addingTimeInterval(RidingCrossfade.seconds + 0.2))
+        XCTAssertEqual(fadeEnds.map(\.0), [RidingCrossfade.seconds, RidingCrossfade.seconds], "each fade ends after 220 ms")
+        fadeEnds[0].1()
+        XCTAssertTrue(host.fading === again, "the first fade's end leaves a later fade alone")
+        fadeEnds[1].1()
         XCTAssertNil(host.fading, "gone after the crossfade")
         host.motionOn = { false }
         host.open(app)

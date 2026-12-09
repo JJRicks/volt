@@ -110,6 +110,8 @@ final class RidingHost: ObservableObject {
     var showHome: () -> Void = {}
     /// Tests and Reduce Motion: whether the crossfade runs (Android: animations on).
     var motionOn: () -> Bool = { !UIAccessibility.isReduceMotionEnabled }
+    /// Runs the fade's end after its seconds on the main queue; tests take it and run it themselves (no real-time waits).
+    var afterFade: (TimeInterval, @escaping () -> Void) -> Void = { DispatchQueue.main.asyncAfter(deadline: .now() + $0, execute: $1) }
     /// What riding mode needs to come back after a scene rebuild (Android's Resume in the saved state).
     private(set) var resume: RidingSession.Resume?
     private var attached = false
@@ -253,7 +255,7 @@ final class RidingHost: ObservableObject {
         let fades = motionOn()
         RidingCrossfade.instantly { showHome(); model = nil; fading = fades ? m : nil }
         if fades {
-            DispatchQueue.main.asyncAfter(deadline: .now() + RidingCrossfade.seconds) { [weak self, weak m] in
+            afterFade(RidingCrossfade.seconds) { [weak self, weak m] in
                 guard let self, let m, self.fading === m else { return }
                 RidingCrossfade.instantly { self.fading = nil }
             }
