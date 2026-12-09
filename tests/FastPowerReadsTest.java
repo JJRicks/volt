@@ -174,14 +174,18 @@ public final class FastPowerReadsTest {
             check(r.due(true, true, false, false, t), "due " + i);
             r.asked(t, false); t += FastPowerReads.ANSWER_TIMEOUT_MS;
             check(r.expire(t), "a miss " + i);
+            check(!r.due(true, true, false, false, t + FastSpeedReads.Late.LATE_MS), "none while it waits for its late answer");
+            t += FastSpeedReads.Late.LATE_MS + 1;
         }
         check(r.stop() == FastSpeedReads.Stop.MISSES && r.misses() == 3, "three in a row: stopped");
         FastPowerReads s = running(0);
         s.pushed(63, 10, 0);
-        s.asked(0, false); s.expire(1000); s.asked(1000, false); s.expire(2000);
-        s.asked(2000, false); s.answered(0, answer(63, 10), null, 2040); s.answered(0, answer(63, 10), null, 2070); s.answered(0, answer(63, 10), null, 2100);
-        check(s.answers() == 1 && !s.outstanding(), "the two late answers first (matched in order), then the read out's own");
-        s.asked(2400, false); s.expire(3400); s.asked(3400, false); s.expire(4400);
+        s.asked(0, false); s.expire(1000);
+        s.answered(0, answer(63, 10), null, 1100);
+        check(s.answers() == 0 && s.due(true, true, false, false, 1100), "its late answer is its own; the next read goes");
+        s.asked(1100, false); s.answered(0, answer(63, 10), null, 1250);
+        check(s.answers() == 1 && !s.outstanding(), "the read out's own answer");
+        s.asked(1550, false); s.expire(2550); s.asked(8600, false); s.expire(9600);
         check(s.stop() == FastSpeedReads.Stop.NONE, "an answer resets the count");
     }
 
@@ -437,7 +441,7 @@ public final class FastPowerReadsTest {
         check(n.reply(50) == FastPowerReads.Reply.NONE && route(own, n, 0, answer(63, 10), 50) && own.answered(FastPowerReads.CMD), "the poll's answer: telemetry's and the policy's");
         route(own, n, 3, new byte[0], 2100);
         check(!own.allowed(FastPowerReads.CMD) && n.stop() == FastSpeedReads.Stop.NONE, "the poll's own refusal stops the poll, never the faster power");
-        // A faster read's late answer first, then the poll's (sent while it waited): each to its own.
+        // A faster read's late answer first, then the poll's (sent once it landed): each to its own.
         ReadPolicy order = ReadPolicy.forLayer(ModelRegistry.Layer.SHARED);
         FastPowerReads o = running(0);
         o.asked(0, false); o.expire(1000);
@@ -520,17 +524,18 @@ public final class FastPowerReadsTest {
         ReadPolicy policy = ReadPolicy.forLayer(ModelRegistry.Layer.SHARED);
         FastPowerReads r = running(0);
         Bus bus = new Bus(policy, r);
-        boolean anySent = false;
+        boolean anySent = false, lateOwn = true;
         for (long base = 0; base < 24_000; base += 8_000) {
             r.shown(base); r.asked(base, false); r.expire(base + 1_000);
             boolean sent = bus.poll(base + 1_500);
             anySent |= sent;
+            lateOwn &= r.reply(base + 1_600) == FastPowerReads.Reply.LATE_OWN;
             if (sent) bus.reply(0, answer(63, 10), base + 1_700);
             policy.tick(base + 4_500);
         }
         check(policy.allowed(FastPowerReads.CMD), "the battery poll still asks for 0x72");
         check(!anySent, "the poll's 0x72 doesn't go while a faster read waits for its late answer");
-        check(r.reply(8_000 + 1_600) == FastPowerReads.Reply.LATE_OWN, "a reply then is the faster read's late one, not the poll's");
+        check(lateOwn, "a reply then can only be the faster read's late one");
     }
 
     /**
@@ -577,28 +582,25 @@ public final class FastPowerReadsTest {
         check(u.stop() == FastSpeedReads.Stop.NONE, "two misses, the poll's reply, a miss: still reading");
     }
 
-    /** Answers in order (FastSpeedReads.Late): a late answer never takes the newer read's place. */
+    /** One possible owner at a time (FastSpeedReads.Late, Others): a late answer never takes the newer read's place. */
     private static void lateAnswers() {
         FastPowerReads r = running(0);
         r.pushed(63, 10, 900);
-        r.asked(0, false); r.expire(1000); r.asked(1000, false);
-        check(r.answered(0, answer(63, 10), null, 1100) == null && r.outstanding() && r.sampleW() == null, "the late answer: not shown, and the newer read still waits");
+        r.asked(0, false); r.expire(1000);
+        check(!r.due(true, true, false, false, 1000) && r.other(1050) == FastSpeedReads.Other.SKIP, "while it waits for its late answer no 0x72 goes, ours or the poll's");
+        check(r.reply(1100) == FastPowerReads.Reply.LATE_OWN && r.answered(0, answer(63, 10), null, 1100) == null && r.sampleW() == null, "the late answer: not shown");
+        check(r.due(true, true, false, false, 1100), "it closes the window: the next read goes");
+        r.asked(1100, false);
         check(r.reply(1200) == FastPowerReads.Reply.OWN && r.answered(0, answer(63, 11), null, 1200) != null, "the newer read's own answer is shown");
         check(r.answers() == 1 && r.misses() == 1 && r.reads() == 2, "counted once each: " + r.answers() + "/" + r.misses() + "/" + r.reads());
-        // A really lost answer: the newer read's own is taken for it, and that read's timeout leaves no window, so the third is in step.
-        FastPowerReads lost = running(0);
-        lost.pushed(63, 10, 2000);
-        lost.asked(0, false); lost.expire(1000); lost.asked(1000, false);
-        lost.answered(0, answer(63, 10), null, 1150);
-        check(lost.expire(2000) && lost.reply(2100) == FastPowerReads.Reply.NONE, "the ambiguous read's timeout leaves no window");
-        lost.asked(2100, false);
-        check(lost.answered(0, answer(63, 10), null, 2250) != null && lost.stop() == FastSpeedReads.Stop.NONE, "the next read is in step again");
         // The window closes after FastSpeedReads.Late.LATE_MS; a new link forgets it.
         FastPowerReads w = running(0);
         w.asked(0, false); w.expire(1000);
-        check(w.reply(1000 + FastSpeedReads.Late.LATE_MS + 1) == FastPowerReads.Reply.NONE, "past the late window: nobody's");
-        w.asked(10_000, false); w.expire(11_000); w.reset(true);
-        check(w.reply(11_100) == FastPowerReads.Reply.NONE, "a new link waits for no late answer");
+        long open = 1000 + FastSpeedReads.Late.LATE_MS;
+        check(w.reply(open) == FastPowerReads.Reply.LATE_OWN && w.reply(open + 1) == FastPowerReads.Reply.NONE, "past the late window: nobody's");
+        check(w.due(true, true, false, false, open + 1), "and the next read goes");
+        w.asked(10_000, false); w.expire(11_000); w.reset(true); w.shown(11_000);
+        check(w.reply(11_100) == FastPowerReads.Reply.NONE && w.due(true, true, false, false, 11_100), "a new link waits for no late answer");
         // A late answer of the wrong length stops the faster power, as the read out's would.
         FastPowerReads bad = running(0);
         bad.asked(0, false); bad.expire(1000);
@@ -611,17 +613,27 @@ public final class FastPowerReadsTest {
         String ble = new String(Files.readAllBytes(new File("src/com/jjricks/volt/BleController.java").toPath()), java.nio.charset.StandardCharsets.UTF_8);
         check(ble.contains("fastReads.reset(fastSpeedLayout());fastPower.reset(fastPowerSupported());"), "each link starts again on the gates: a family verified by hand (fastLayout) or this scooter's check (FastVerify)");
         check(ble.contains("private boolean fastPowerSupported(){\n        if(fastLayout()!=null){fastPower.showing(true);return true;}"), "a family verified by hand reads and shows power");
-        check(ble.contains("if(frame==fastPowerQueued){fastPowerQueued=null;fastPowerOwn=!fastPowerShared;if((fastWriteBusy()||!fastPower.wanted(fastEnabled(),fastReady(),visible,now()))&&fastPowerOwn){pump();return;}"), "pump drops our 0x72 when a write started since it was queued, or reads are no longer wanted");
+        check(ble.contains("if(frame==fastPowerQueued){fastPowerQueued=null;fastPowerOwn=!fastPowerShared;if((fastWriteBusy()||!fastPower.wanted(fastEnabled(),fastReady(),visible,now())||!fastPower.free(now()))&&fastPowerOwn){pump();return;}"), "pump drops our 0x72 when a write started since it was queued, reads are no longer wanted, or another 0x72 is out or waiting");
         check(ble.contains("fastPower.due(powerWanted,readPolicy!=null&&readPolicy.allowed(FastPowerReads.CMD),fastWriteBusy(),"), "queued only with no write in flight");
         check(ble.contains("boolean fed=f.cmd!=0x7a&&f.cmd!=0x63&&fastFrame(f);\n                if(fed)feed(f.cmd,f.data,now());"), "our own 0x72 answers never reach telemetry (recordings, estimates)");
         check(ble.contains("fastQueued=null;fastPowerQueued=null;}"), "fastStop forgets the queued 0x72 too");
         // F13 wiring: the faster read's own request and reply never reach the read policy; a poll joining it counts.
         check(ble.contains("if(frame.length==7&&readPolicy!=null&&!fastPowerOwn)readPolicy.requested("), "the faster read's own request isn't the poll's");
-        check(ble.contains("{fastPower.share();if(readPolicy!=null)readPolicy.requested(cmd,awake(),"), "a poll joining it is the poll's request");
+        // F01-F03 (#1032 rule 3): the poll's own 0x72 asks other() at the radio: joins (the poll's request from here), skipped
+        // (nothing asked of the policy) or goes (the faster reads wait for it: FastPowerReads.free, not BleController's own timer).
+        check(ble.contains("else if(frame.length==7&&cmd==FastPowerReads.CMD){fastLink();FastSpeedReads.Other other=fastPower.other(now());\n            if(other==FastSpeedReads.Other.JOIN&&readPolicy!=null)readPolicy.requested(cmd,awake(),")
+                && ble.contains("if(other!=FastSpeedReads.Other.SEND){pump();return;}}"), "a poll joining it is the poll's request; one skipped isn't asked at all");
+        check(!ble.contains("fastPollPowerMs") && ble.contains("boolean powerDue=fastPowerQueued==null&&fastPower.due("), "the poll's 0x72 out or waiting is FastPowerReads' alone");
         check(ble.contains("boolean fastPowerOwn=f.cmd==FastPowerReads.CMD&&fastGeneration==generation&&fastPower.reply(now()).own();")
                 && ble.contains("if(readPolicy!=null&&!fastPowerOwn)readPolicy.responded(f.cmd,"), "the faster read's own reply, late or not, isn't the poll's");
         check(ble.split("readPolicy\\.responded\\(", -1).length == 2, "and that is the only reply the policy hears");
-        check(ble.contains("if(power!=FastPowerReads.Reply.NONE){") && ble.contains("boolean feed=power!=FastPowerReads.Reply.OWN;"), "fastFrame takes the replies matched in order");
+        int frame = ble.indexOf("private boolean fastFrame(Protocol.Frame f){");
+        String fast = ble.substring(frame, ble.indexOf("private void event(", frame));
+        int power = fast.indexOf("if(cmd==FastPowerReads.CMD){");
+        check(power > 0 && fast.indexOf("FastPowerReads.Reply power=fastPower.reply(now());", power) > power
+                && fast.indexOf("boolean feed=power!=FastPowerReads.Reply.OWN;", power) > power
+                && fast.indexOf("fastPower.answered(", power) > power && fast.indexOf("return feed;", power) > fast.indexOf("fastPower.answered(", power),
+                "fastFrame hands every 0x72 reply to answered() (the poll's own included: rule 4), matched to its one owner");
         String screen = new String(Files.readAllBytes(new File("src/com/jjricks/volt/RidingScreen.java").toPath()), java.nio.charset.StandardCharsets.UTF_8);
         check(!screen.contains(".power(now)"), "riding mode's power displays all read shownPower");
         check(screen.contains("RidingValues.Power p = session.values.shownPower(now);\n        RidingValues.Reading sample = session.values.shownPowerReading(now);"), "the readout and bar take the shown power");

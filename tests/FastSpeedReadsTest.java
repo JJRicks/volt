@@ -161,16 +161,24 @@ public final class FastSpeedReadsTest {
         r.asked(0);
         check(!r.expire(999) && r.outstanding(), "not a miss before the timeout");
         check(r.expire(1000) && !r.outstanding(), "unanswered for 1 s: a miss");
-        r.asked(1000); r.expire(2000);
-        // The two timed-out reads' late answers land first (matched in order), then the read out's own.
-        r.asked(2000); r.answered(0, answer(0x10, false), 2050); r.answered(0, answer(0x10, false), 2080); r.answered(0, answer(0x10, false), 2100);
-        check(r.answers() == 1 && !r.outstanding(), "the third is the read out's own answer");
+        long open = 1000 + FastSpeedReads.Late.LATE_MS;
+        check(!r.due(true, false, 1000) && !r.due(true, false, open), "no read while it waits for its late answer (rule 2)");
+        check(r.due(true, false, open + 1), "its window closed: the next read is due");
+        long t = open + 1;
+        r.asked(t); r.expire(t + 1000);
+        r.answered(0, answer(0x10, false), t + 1100);
+        check(r.answers() == 0 && r.due(true, false, t + 1100), "its late answer is its own (not counted as an answer), and the next read goes");
+        r.asked(t + 1100); r.answered(0, answer(0x10, false), t + 1250);
+        check(r.answers() == 1 && !r.outstanding(), "the read out's own answer");
         check(r.stop() == FastSpeedReads.Stop.NONE, "an answer resets the misses in a row");
-        r.shown(2100);
-        for (long t = 2400; t < 5000; t += 1000) { r.asked(t); r.expire(t + 1000); }
+        long s = t + 1550;
+        for (int i = 0; i < FastSpeedReads.MISSES_TO_STOP; i++) {
+            check(r.due(true, false, s), "the read at " + s);
+            r.asked(s); r.expire(s + 1000); s += 1001 + FastSpeedReads.Late.LATE_MS;
+        }
         check(r.stop() == FastSpeedReads.Stop.MISSES, "three misses in a row: stopped");
-        r.shown(5400);
-        check(!r.wanted(true, true, true, 5400), "stopped for misses: no reads");
+        r.shown(s);
+        check(!r.wanted(true, true, true, s), "stopped for misses: no reads");
         check(r.sampleKmh() == null && r.sampleMs() < 0, "and nothing shown from it: the pushes alone");
         check(r.misses() == 5, "misses counted: " + r.misses());
         r.reset(LAYOUT);
@@ -869,11 +877,11 @@ public final class FastSpeedReadsTest {
         check(lock.holds(), "the Lock tapped while stopped: held");
         r.asked(1_050);
         check(r.expire(2_050) && !r.outstanding(), "the read while stopped goes unanswered for 1 s: a miss");
-        r.asked(2_050);
+        check(!r.due(true, false, 2_100) && !r.send(true, false, 2_100), "no newer read while it waits for its late answer (rule 2)");
         now[0] = 2_150;
         check(r.answered(0, answer(0, false), now[0]) == null, "its late zero lands: not shown");
         check(lock.holds(), "fixture: a zero says nothing new; the Lock still waits");
-        check(r.outstanding(), "the late zero is the old read's: the newer read still waits for its own answer");
+        check(r.send(true, false, 2_150) && r.outstanding(), "the late zero closes its window: the newer read goes and waits for its own answer");
         now[0] = 2_250;
         r.answered(0, answer(60, false), now[0]);
         check(r.movingKmh() != null && r.movingKmh() >= 6.0 && r.movingMs() == 2_250, "the moving answer is the newer read's and taken: moving evidence (" + r.movingKmh() + ")");
@@ -886,9 +894,10 @@ public final class FastSpeedReadsTest {
         FastSpeedReads s = running(0);
         s.top(0);
         s.pushed(3.0, 2_000);
-        s.asked(900); s.expire(1_900); s.asked(2_050);
+        s.asked(900); s.expire(1_900);
         check(s.answered(0, answer(30, false), 2_150) == null && s.sampleKmh() == null && s.checkKmh() == null, "a late 3.0 (one band fits): not shown, not judged");
         check(s.movingKmh() != null && s.movingKmh() == 3.0 && s.movingMs() == 2_150, "but its nonzero byte is moving evidence");
+        check(s.send(true, false, 2_150), "fixture: the newer read goes");
         Double own = s.answered(0, answer(32, false), 2_250);
         check(own != null && own == 3.2 && s.sampleKmh() == 3.2, "the newer read's own 3.2 is shown");
         s.pushed(3.3, 2_900);
@@ -903,38 +912,28 @@ public final class FastSpeedReadsTest {
 
     /** The order rules around a late answer (FastSpeedReads.Late), at their edges. */
     private static void lateOrder() {
-        // A really lost answer: the newer read's own answer is taken for the lost one's late answer (moving evidence only).
-        // That read is ambiguous: its timeout leaves no window and isn't a miss in a row, so the reads are in step again.
+        // A really lost answer: no read goes while its window is open; once it closes, the next answer is the read out's.
         FastSpeedReads r = running(0);
-        r.pushed(3.0, 2_000);
-        r.asked(0); r.expire(1_000); r.asked(1_000);
-        check(r.answered(0, answer(31, false), 1_150) == null && r.outstanding(), "taken for the lost read's late answer");
-        check(r.expire(2_000), "the newer read times out");
-        r.asked(2_000);
-        Double next = r.answered(0, answer(32, false), 2_150);
-        check(next != null && next == 3.2, "the next read's answer is its own and shown: " + next);
-        check(r.reads() == 3 && r.answers() == 1 && r.misses() == 2, "counted: " + r.summary());
-        // Two lost answers close together don't stop the reads (an ambiguous timeout may have been answered).
-        r.asked(2_450); r.expire(3_450); r.asked(3_450); r.answered(0, answer(32, false), 3_600); r.expire(4_450);
-        r.asked(4_450); r.expire(5_450);
-        check(r.stop() == FastSpeedReads.Stop.NONE, "a lost answer, an ambiguous read, a lost answer: still reading");
+        r.asked(0); r.expire(1_000);
+        long open = 1_000 + FastSpeedReads.Late.LATE_MS;
+        check(!r.due(true, false, open) && !r.send(true, false, open), "no read while its window is open");
+        r.pushed(3.0, open);
+        check(r.send(true, false, open + 1), "the window closed: the next read goes");
+        Double next = r.answered(0, answer(32, false), open + 150);
+        check(next != null && next == 3.2, "its answer is its own and shown: " + next);
+        check(r.reads() == 2 && r.answers() == 1 && r.misses() == 1, "counted: " + r.summary());
         // A scooter that never answers still stops after MISSES_TO_STOP.
         FastSpeedReads silent = running(0);
-        for (long t = 0; t < 3_000; t += 1_000) { silent.asked(t); silent.expire(t + 1_000); }
+        for (long t = 0; t < 21_000; t += 7_001) { check(silent.send(true, false, t), "the read at " + t); silent.expire(t + 1_000); }
         check(silent.stop() == FastSpeedReads.Stop.MISSES, "three misses in a row: stopped");
-        // The window closes after Late.LATE_MS: the next answer is the read out's again.
-        FastSpeedReads w = running(0);
-        w.asked(0); w.expire(1_000);
-        long after = 1_000 + FastSpeedReads.Late.LATE_MS + 1;
-        w.pushed(3.0, after - 100); w.asked(after - 50);
-        check(w.answered(0, answer(30, false), after) != null && !w.outstanding(), "past the late window the answer is the read out's");
         // A new link forgets the windows.
         FastSpeedReads n = running(0);
-        n.asked(0); n.expire(1_000); n.reset(LAYOUT); n.shown(1_000); n.pushed(3.0, 1_000); n.asked(1_050);
-        check(n.answered(0, answer(30, false), 1_150) != null, "a new link waits for no late answer");
+        n.asked(0); n.expire(1_000); n.reset(LAYOUT); n.shown(1_000); n.pushed(3.0, 1_000);
+        check(n.send(true, false, 1_050), "a new link waits for no late answer");
+        check(n.answered(0, answer(30, false), 1_150) != null, "and the answer is the read out's");
         // A late refusal or a late answer of another length stops the reads, as the read out's would.
         FastSpeedReads x = running(0);
-        x.asked(0); x.expire(1_000); x.asked(1_000);
+        x.asked(0); x.expire(1_000);
         x.answered(2, new byte[0], 1_100);
         check(x.stop() == FastSpeedReads.Stop.REFUSED, "a late refusal: stopped");
         FastSpeedReads y = running(0);
@@ -949,11 +948,12 @@ public final class FastSpeedReadsTest {
         // FastVerify's raw-byte hand-over (#1031, speedRead): every answer of ours, a late one included, gives its byte once,
         // with its own read's ask time, in order; one nobody here asked for gives nothing (and never the previous byte again).
         FastSpeedReads f = running(0);
-        f.asked(100); f.expire(1_100); f.asked(1_100);
+        f.asked(100); f.expire(1_100);
         f.answered(0, answer(5, false), 1_200);
         check(f.wireKmh() != null && f.wireKmh() == 0.5 && f.answerAskedMs() == 100, "the late byte, with the timed-out read's ask time: " + f.wireKmh() + " @" + f.answerAskedMs());
+        check(f.send(true, false, 1_200), "fixture: the next read goes");
         f.answered(0, answer(6, false), 1_300);
-        check(f.wireKmh() != null && f.wireKmh() == 0.6 && f.answerAskedMs() == 1_100, "then the newer read's own byte and ask time");
+        check(f.wireKmh() != null && f.wireKmh() == 0.6 && f.answerAskedMs() == 1_200, "then the newer read's own byte and ask time");
         f.answered(0, answer(7, false), 1_400);
         check(f.wireKmh() == null, "a reply nobody here asked for: nothing for the check");
         FastSpeedReads fv = running(0);
@@ -1085,6 +1085,7 @@ public final class FastSpeedReadsTest {
             if (t % 1_000 == 0) t2.accept(0x91, still91, t);
             if (line.reads.size() >= 4 && !closed[0]) closed[0] = !held.holds();
         };
+        t2.accept(0x91, still91, 0);
         check(held.holds(), "the Lock tapped while stopped: held");
         line.run(0, 60_000);
         check(line.reads.size() >= 5, "fixture: five reads went: " + line.reads.size());
@@ -1120,19 +1121,29 @@ public final class FastSpeedReadsTest {
     }
 
     /**
-     * Rule 2 on seeded rides: replies 100-450 ms (80%), 1-4 s late (10%), 4-6.5 s late (5%) or lost (5%), pushes every
-     * second. Every reply shown is the read out's own, and the reads keep a useful rate.
+     * Rule 2 on seeded rides, pushes every second: under stress (replies 1-4 s late 10%, 4-6.5 s late 5%, lost 5%) every
+     * reply shown is the read out's own; on a clean link (the Ultra X on Dec 8: every 0x71 answered, the longest in 454 ms)
+     * the rate is as before; with 1% late and 1% lost it stays near it (a lost reply holds the reads for its window).
      */
     private static void ownersCertain() {
+        double[] stress = rides(200, 0.05, 0.10, 0.05);
+        double[] clean = rides(50, 0, 0, 0);
+        double[] mild = rides(100, 0.01, 0.01, 0);
+        check(clean[0] >= 2.8, "a clean link: " + clean[0] + " reads/s");
+        check(mild[0] >= 0.75 * clean[0], "1% late, 1% lost: " + mild[0] + " reads/s (clean " + clean[0] + ")");
+        check(stress[0] >= 0.75, "under stress the reads go on: " + stress[0] + " reads/s, " + stress[1] + " shown/s");
+    }
+    /** Seeded rides as ownersCertain() says: {reads/s, shown/s}; checks every shown reply is the read out's own. */
+    private static double[] rides(int seeds, double lost, double late, double veryLate) {
         long reads = 0, shown = 0, ms = 0;
-        for (int seed = 1; seed <= 200; seed++) {
+        for (int seed = 1; seed <= seeds; seed++) {
             Random rnd = new Random(seed);
             FastSpeedReads r = new FastSpeedReads();
             r.reset(LAYOUT);
             java.util.function.LongToDoubleFunction truth = t -> { long c = t % 40_000; return c < 5_000 ? 0 : c < 15_000 ? (c - 5_000) * 0.0025 : c < 25_000 ? 25 : c < 30_000 ? 25 - (c - 25_000) * 0.005 : 0; };
             Line71 line = new Line71(r, (n, ask) -> {
                 double u = rnd.nextDouble();
-                long d = u < 0.80 ? 100 + rnd.nextInt(36) * 10 : u < 0.90 ? 1_000 + rnd.nextInt(300) * 10 : u < 0.95 ? 4_000 + rnd.nextInt(250) * 10 : -1;
+                long d = u < lost ? -1 : u < lost + late ? 1_000 + rnd.nextInt(300) * 10 : u < lost + late + veryLate ? 4_000 + rnd.nextInt(250) * 10 : 100 + rnd.nextInt(36) * 10;
                 return new long[]{d, Math.round(truth.applyAsDouble(ask + 60) * 10)};
             });
             for (long p = 0; p <= 60_000; p += 1_000) line.push(p, Math.round(truth.applyAsDouble(p - 100) * 10) / 10.0);
@@ -1141,7 +1152,7 @@ public final class FastSpeedReadsTest {
             check(r.stop() == FastSpeedReads.Stop.NONE || r.stop() == FastSpeedReads.Stop.MISSES, "seed " + seed + ": no other stop: " + r.summary());
             reads += line.reads.size(); shown += line.shown.size(); ms += 60_000;
         }
-        check(reads * 1000.0 / ms >= 1.0, "a useful rate with 20% of replies late or lost: " + reads * 1000.0 / ms + " reads/s, " + shown * 1000.0 / ms + " shown/s");
+        return new double[]{reads * 1000.0 / ms, shown * 1000.0 / ms};
     }
 
     /**
@@ -1644,11 +1655,11 @@ public final class FastSpeedReadsTest {
         check(b.due(wanted(b, 300), false, 300), "after a dropped read the next is due as usual");
         check(b.send(b.wanted(true, true, true, 300), false, 300) && b.outstanding() && b.reads() == 1, "still wanted: sent and asked");
         String ble = new String(Files.readAllBytes(new File("src/com/jjricks/volt/BleController.java").toPath()), java.nio.charset.StandardCharsets.UTF_8);
-        check(ble.contains("if(frame==fastQueued){fastQueued=null;boolean shared=fastShared;fastShared=false;if(!fastReads.send(fastReads.wanted(fastEnabled(),fastReady(),visible,now()),fastWriteBusy(),now())&&!shared){pump();return;}}"),
-                "pump rechecks wanted at the radio; a read another one joined still goes (review of #1027, F02)");
+        check(ble.contains("if(frame==fastQueued){fastQueued=null;boolean shared=fastShared;fastShared=false;if(!fastReads.send(fastReads.wanted(fastEnabled(),fastReady(),visible,now()),fastWriteBusy(),now())&&(!shared||fastReads.other(now())!=FastSpeedReads.Other.SEND)){pump();return;}}"),
+                "pump rechecks wanted at the radio; a read another one joined still goes, as that sender's (review of #1027, F02)");
         check(ble.contains("if(existing==fastQueued&&frame!=existing)fastShared=true;") && ble.contains("fastQueued=frame;fastShared=false;send(frame);"),
                 "send() records a read joining our queued 0x71, and each new one starts unshared");
-        check(ble.contains("if((fastWriteBusy()||!fastPower.wanted(fastEnabled(),fastReady(),visible,now()))&&fastPowerOwn){pump();return;}"),
+        check(ble.contains("if((fastWriteBusy()||!fastPower.wanted(fastEnabled(),fastReady(),visible,now())||!fastPower.free(now()))&&fastPowerOwn){pump();return;}"),
                 "our own queued 0x72 is rechecked at the radio too");
         check(ble.contains("boolean ready=fastReady();"), "the tick and the radio judge the same link");
     }

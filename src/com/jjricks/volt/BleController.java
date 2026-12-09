@@ -851,8 +851,8 @@ public final class BleController {
      * yet sent (pump() sends or drops it) or null, and whether the battery poll's own 0x72 joined it in the queue (send()).
      */
     private final FastPowerReads fastPower=new FastPowerReads();private byte[] fastPowerQueued;private boolean fastPowerShared;
-    /** When the battery poll's own 0x72 went out and its reply hasn't come (-1: none), and whether 0x71 went last (they alternate). */
-    private long fastPollPowerMs=-1;private boolean fastSpeedLast;
+    /** Whether 0x71 went last (they alternate). The battery poll's own 0x72 out or waiting is FastPowerReads' (other()). */
+    private boolean fastSpeedLast;
     /** The one model gate for the faster reads, speed and power alike: the 0x71 speed layout (ModelRegistry.rideReadSpeed), or null. */
     private int[] fastLayout(){return ModelRegistry.rideReadSpeed(descriptor());}
     private static final long FAST_TICK_MS=50,FAST_SUMMARY_MS=60_000;
@@ -954,11 +954,11 @@ public final class BleController {
         // with one extra read on the link at a time.
         // When both are due they take turns (fastSpeedLast), so a slow 0x71 reply can't starve the 0x72 read. A model being
         // checked (not verified by hand) asks 0x71 only while the read policy still sends it (docs/development-notes.md).
-        // The 0x72 read never goes while the battery poll's own 0x72 is out (fastPollPowerMs): their replies can't cross.
-        if(fastPollPowerMs>=0&&t-fastPollPowerMs>=FastPowerReads.ANSWER_TIMEOUT_MS)fastPollPowerMs=-1;
+        // Neither read goes while another of its opcode is out or waiting for its late answer, ours or another sender's (the
+        // battery poll's 0x72, a refresh's 0x71): their replies can't cross (FastSpeedReads.free, FastPowerReads.free).
         boolean speedAllowed=fastLayout()!=null||readPolicy!=null&&readPolicy.allowed(FastSpeedReads.CMD);
         boolean speedDue=speedAllowed&&fastQueued==null&&fastPowerQueued==null&&!fastPower.outstanding()&&fastReads.due(wanted,fastWriteBusy(),t);
-        boolean powerDue=fastPowerQueued==null&&fastPollPowerMs<0&&fastPower.due(powerWanted,readPolicy!=null&&readPolicy.allowed(FastPowerReads.CMD),fastWriteBusy(),fastQueued!=null||fastReads.outstanding(),t);
+        boolean powerDue=fastPowerQueued==null&&fastPower.due(powerWanted,readPolicy!=null&&readPolicy.allowed(FastPowerReads.CMD),fastWriteBusy(),fastQueued!=null||fastReads.outstanding(),t);
         if(speedDue&&(!powerDue||!fastSpeedLast)){fastSpeedLast=true;byte[] frame=Protocol.frame(FastSpeedReads.CMD,null);fastQueued=frame;fastShared=false;send(frame);if(fastQueued==frame&&!queued(frame))fastQueued=null;}
         else if(powerDue){fastSpeedLast=false;byte[] frame=Protocol.frame(FastPowerReads.CMD,null);fastPowerQueued=frame;fastPowerShared=false;send(frame);if(fastPowerQueued==frame&&!queued(frame))fastPowerQueued=null;}
         if(t-fastSummaryMs>=FAST_SUMMARY_MS)fastSummary(false);
@@ -968,7 +968,7 @@ public final class BleController {
      * Every end of a link (close()) and a pause that cancels the handler's work (suspend()): the loop ends with them, so the
      * next link's riding-mode refresh (liveSpeedShown) starts it again.
      */
-    private void fastStop(){handler.removeCallbacks(fastTickRun);fastLoop.stop();fastCheckEnd();fastPollPowerMs=-1;fastQueued=null;fastPowerQueued=null;}
+    private void fastStop(){handler.removeCallbacks(fastTickRun);fastLoop.stop();fastCheckEnd();fastQueued=null;fastPowerQueued=null;}
     private boolean queued(byte[] frame){for(byte[] q:queue)if(q==frame)return true;return false;}
     /** The connection activity's counts (numbers only): once a minute while reading, and when the reads end. */
     private void fastSummary(boolean ending){
@@ -1023,11 +1023,11 @@ public final class BleController {
                 if(before!=fastPower.stop()){if(check!=null)check.powerStop(FastVerify.Link.why(fastPower.stop()));fastSummary(true);}
             }
         }
-        // Matched in order (FastPowerReads.reply): a faster read's own late answer leaves the poll's 0x72 still out.
-        FastPowerReads.Reply power=cmd==FastPowerReads.CMD?fastPower.reply(now()):FastPowerReads.Reply.NONE;
-        if(cmd==FastPowerReads.CMD&&!power.own())fastPollPowerMs=-1;
-        if(power!=FastPowerReads.Reply.NONE){
+        // Every 0x72 reply, its one possible owner (FastPowerReads.reply): the poll's own read's answer (NONE) only resets the
+        // faster reads' misses in a row and lets them go again; a faster read's is matched as below.
+        if(cmd==FastPowerReads.CMD){
             // Telemetry takes a shared or a late answer as the poll's would; the faster read's own answer only riding mode.
+            FastPowerReads.Reply power=fastPower.reply(now());
             boolean feed=power!=FastPowerReads.Reply.OWN;FastSpeedReads.Stop before=fastPower.stop();
             byte[] payload=f.data.length>0?Arrays.copyOfRange(f.data,1,f.data.length):new byte[0];
             fastPower.answered(f.error(),payload,telemetry.currentSignState(),now());
@@ -1118,16 +1118,21 @@ public final class BleController {
         // Faster live readings' read waits for no write: one started since it was queued drops it here (never the write), as
         // does riding mode closing or Volt leaving the screen since then (FastSpeedReads.send; review of #1019, F06). One
         // another read joined (a diagnostics refresh's 0x71) still goes, as that one would, just not as ours (#1027, F02).
-        if(frame==fastQueued){fastQueued=null;boolean shared=fastShared;fastShared=false;if(!fastReads.send(fastReads.wanted(fastEnabled(),fastReady(),visible,now()),fastWriteBusy(),now())&&!shared){pump();return;}}
-        // The same for the extra 0x72 read, a write or no longer wanted, unless the battery poll's own joined it (then it goes
-        // as the poll's would).
+        // Another sender's 0x71 (a refresh's, the connection's probe; or our queued one it joined that no longer goes as ours)
+        // joins our read out or waits out our late window, so no two 0x71 reads cross (FastSpeedReads.other; #1032 rule 2).
+        if(frame==fastQueued){fastQueued=null;boolean shared=fastShared;fastShared=false;if(!fastReads.send(fastReads.wanted(fastEnabled(),fastReady(),visible,now()),fastWriteBusy(),now())&&(!shared||fastReads.other(now())!=FastSpeedReads.Other.SEND)){pump();return;}}
+        else if(frame.length==7&&cmd==FastSpeedReads.CMD){fastLink();if(fastReads.other(now())!=FastSpeedReads.Other.SEND){pump();return;}}
+        // The same for the extra 0x72 read, a write, no longer wanted or another 0x72 out or waiting, unless the battery poll's
+        // own joined it (then it goes as the poll's would).
         boolean fastPowerOwn=false;
-        if(frame==fastPowerQueued){fastPowerQueued=null;fastPowerOwn=!fastPowerShared;if((fastWriteBusy()||!fastPower.wanted(fastEnabled(),fastReady(),visible,now()))&&fastPowerOwn){pump();return;}fastPower.asked(now(),fastPowerShared);fastPowerShared=false;}
-        // The battery poll's own 0x72 while the extra one is out: it joins that one (its reply goes on to the readings as the
-        // poll's would), so two 0x72 replies never cross (review of 90cc5cc, F05).
-        // The joined poll's read counts for the read policy from here (the faster read's own request never does, below).
-        else if(frame.length==7&&cmd==FastPowerReads.CMD&&fastPower.outstanding()){fastPower.share();if(readPolicy!=null)readPolicy.requested(cmd,awake(),quiet&&!(visible||recording||batteryWatch()));pump();return;}
-        else if(frame.length==7&&cmd==FastPowerReads.CMD)fastPollPowerMs=now();
+        if(frame==fastPowerQueued){fastPowerQueued=null;fastPowerOwn=!fastPowerShared;if((fastWriteBusy()||!fastPower.wanted(fastEnabled(),fastReady(),visible,now())||!fastPower.free(now()))&&fastPowerOwn){pump();return;}fastPower.asked(now(),fastPowerShared);fastPowerShared=false;}
+        // The battery poll's own 0x72 never crosses a faster one (FastPowerReads.other; #1032 rule 3). While the extra one is
+        // out it joins that one (its reply goes on to the readings as the poll's would; review of 90cc5cc, F05), and the joined
+        // poll's read counts for the read policy from here. While a faster one waits for its late answer it doesn't go, and
+        // nothing is asked of the policy. Else it goes, and the faster reads wait for its reply or its window.
+        else if(frame.length==7&&cmd==FastPowerReads.CMD){fastLink();FastSpeedReads.Other other=fastPower.other(now());
+            if(other==FastSpeedReads.Other.JOIN&&readPolicy!=null)readPolicy.requested(cmd,awake(),quiet&&!(visible||recording||batteryWatch()));
+            if(other!=FastSpeedReads.Other.SEND){pump();return;}}
         // Quiet only while still out of sight with no battery watch or recording: in sight the read counts as before. The
         // faster 0x72 read alone is not the battery poll's: its request and reply never decide the poll's suppression
         // (FastPowerReads.Reply; iPhone port's review of #1019, round 2, finding 2).
