@@ -4,6 +4,7 @@
 // night through the model, the record disc through Home's recorder path, every way out putting the phone back, and the
 // list of everything the scooter double received. Synthetic data only.
 
+import SwiftUI
 import XCTest
 import VoltKit
 @testable import Volt
@@ -861,6 +862,83 @@ final class RidingScreenTests: XCTestCase {
         XCTAssertFalse(m.lockQueue.waiting, "taken back")
         transport.ride(speedTenths: 0); for _ in 0..<4 { clock.advance(1_000); settle() }
         XCTAssertTrue(lockFrames().isEmpty, "nothing goes out")
+        m.close()
+    }
+
+    // MARK: Trace's chip column
+
+    /// Trace, with Range at this pace as its chip column's first chip (the temperature second, as shipped).
+    private func tracePaceChip() {
+        let config = RidingConfig(UserDefaultsPrefStorage(settings), profileId: scooter.id.uuidString)
+        let layout = config.layout()
+        _ = layout.setFrame(RidingLayout.TRACE)
+        XCTAssertTrue(layout.setContent(RidingLayout.TRACE, "chip_1", RidingLayout.RANGE_AT_PACE))
+        config.save(layout)
+    }
+
+    /// Trace with Range at this pace in its chip column (chip 1), still learning, as Android draws it: "Range —(?)" above
+    /// the temperature (volt-2-0-8/renders/b3/range-followups-phone-dark-trace-chip-rings.png). The whole riding screen,
+    /// dark, at 393 and 375 pt, written only with RENDER_DIR set (remote-test.sh --renders).
+    func testTraceColumnRangeAtThisPaceRender() throws {
+        guard let dir = ProcessInfo.processInfo.environment["RENDER_DIR"] else { throw XCTSkip("RENDER_DIR not set") }
+        tracePaceChip()
+        connect()
+        let m = open()
+        standStill(m)
+        XCTAssertEqual(m.layout.frame, RidingLayout.TRACE)
+        XCTAssertNotNil(m.snapshot.readings[RidingLayout.RANGE_AT_PACE])
+        for (width, height) in [(CGFloat(393), CGFloat(852)), (375, 667)] {
+            let host = UIHostingController(rootView: RidingView(model: m, leave: {}))
+            host.overrideUserInterfaceStyle = .dark
+            let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+            let window = UIWindow(frame: bounds)
+            window.overrideUserInterfaceStyle = .dark
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            host.view.frame = bounds
+            host.view.layoutIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 3
+            let image = UIGraphicsImageRenderer(bounds: bounds, format: format).image { _ in
+                host.view.drawHierarchy(in: bounds, afterScreenUpdates: true)
+            }
+            window.isHidden = true
+            window.rootViewController = nil
+            try image.pngData()?.write(to: URL(fileURLWithPath: dir).appendingPathComponent("trace-column-range-at-pace-w\(Int(width)).png"))
+        }
+        m.close()
+    }
+
+    /// Trace's column follows the value of a chip too wide to fit steadily (RidingScreen.fitColumn, Android a0acc718):
+    /// Range at this pace's widest value ("Almost empty") can't fit the column even alone at the tightest rung, so it was
+    /// never shown there; it now shows on the value it has (the dash and its "?" while learning, as Android's
+    /// "Range —(?)"), hides on a value too wide, and the temperature beside it stays sized from its widest values.
+    func testTraceColumnFollowsAChipTooWideToFitSteadily() throws {
+        tracePaceChip()
+        connect()
+        let m = open()
+        standStill(m)
+        let pace = try XCTUnwrap(m.snapshot.readings[RidingLayout.RANGE_AT_PACE])
+        let temperature = try XCTUnwrap(m.snapshot.readings[RidingLayout.BATTERY_TEMPERATURE])
+        XCTAssertNotEqual(pace.learning, RangeLearning.Why.NONE, "still learning: the dash and its \"?\"")
+        let samples = [m.chipSamples(RidingLayout.RANGE_AT_PACE), m.chipSamples(RidingLayout.BATTERY_TEMPERATURE)]
+        // The room an iPhone 16's Trace head leaves its column (the speed beside it), and an SE's.
+        for room in [144, 135] {
+            let widest = RidingChipMeasure.widths([pace, temperature], .large, samples: samples)
+            XCTAssertFalse(RidingChipFit.stack(widest, room: room).shown[0], "\(room): sized from its widest, it never showed")
+            let follows = RidingChipColumn.follows([pace, temperature], .large, samples: samples, room: room)
+            XCTAssertEqual(follows, [true, false], "\(room)")
+            let fit = RidingChipColumn.fit([pace, temperature], .large, samples: samples, follows: follows, room: room)
+            XCTAssertEqual(fit.shown, [true, true], "\(room): Range at this pace shows on its dash")
+            var empty = pace
+            empty.main = TextCatalog.string("riding_range_almost_empty"); empty.learning = .NONE
+            let wide = RidingChipColumn.fit([empty, temperature], .large, samples: samples, follows: follows, room: room)
+            XCTAssertEqual(wide.shown, [false, true], "\(room): a value too wide hides it, the temperature stays")
+            XCTAssertNotEqual(RidingChipColumn.followKey([pace, temperature], follows), RidingChipColumn.followKey([empty, temperature], follows),
+                              "a new value is fitted again")
+        }
+        XCTAssertEqual(RidingChipColumn.followKey([temperature], [false]), "", "nothing follows: the latch as before")
         m.close()
     }
 }
