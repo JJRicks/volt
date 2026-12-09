@@ -150,11 +150,15 @@ public final class RidingVolumeKeysValidation extends ValidationPart {
         // A fold (any rebuild) keeps the question owed: the new screen asks it again.
         main(() -> activity.rebuild());
         await(() -> offerShowing(), "The question did not come back after a rebuild", 8000);
-        int before = volume();
+        // From a level a press could raise (the hold left it at the top), once the hold's own panel has gone.
+        await(() -> !panelShown(), "Android's volume panel did not go away", 10000);
+        volume(8);
         press(KeyEvent.KEYCODE_VOLUME_UP);
+        press(KeyEvent.KEYCODE_VOLUME_DOWN);
         SystemClock.sleep(500);
-        require(volume() == before && !panelShown(), "A press while the question shows changed the volume: " + before + " → " + volume());
-        check(label + ": the question survives a rebuild, and presses while it shows change nothing");
+        require(volume() == 8, "A press while the question shows changed the volume: 8 → " + volume());
+        require(!panelShown(), "A press while the question shows brought Android's volume panel");
+        check(label + ": the question survives a rebuild, and presses of up and down while it shows leave media at 8 with no panel");
 
         // Ignore volume buttons: saved, the volume back where it was before the hold (6), the slider shown.
         clickOffer(IGNORE);

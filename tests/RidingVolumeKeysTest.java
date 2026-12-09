@@ -174,7 +174,11 @@ public final class RidingVolumeKeysTest {
         offer.key(false, PRESS, UP, 0, 1_000, 1_000, 5);
         for (int r = 1; r <= 23; r++) offer.key(false, PRESS, UP, r, 1_000, 1_000 + 400 + 50L * (r - 1), Math.min(15, 5 + r));
         check(offer.pending(), "fixture: owed once the repeats reach 1.5 s");
-        check(offer.accepted() == 5, "the volume before the held press, not the first tap's or the loud one");
+        // The mount lets go and presses again while the question waits: kept, and the volume to put back stays 5.
+        check(offer.key(false, RELEASE, UP, 0, 1_000, 3_000, 15), "the release while owed is kept");
+        check(offer.key(false, PRESS, UP, 0, 4_000, 4_000, 15) && offer.key(false, PRESS, DOWN, 0, 5_000, 5_000, 15),
+                "new presses while owed are kept");
+        check(offer.accepted() == 5, "the volume before the held press, not the first tap's, the loud one or a later press's");
         check(offer.state() == RidingVolumeKeys.Offer.State.ACCEPTED && offer.accepted() == -1, "accepted once");
         check(!offer.key(false, PRESS, UP, 0, 5_000, 5_000, 15), "with the setting back at Normal, presses pass (the setting rules)");
         check(offer.key(true, PRESS, UP, 0, 6_000, 6_000, 15), "Ignored keeps them");

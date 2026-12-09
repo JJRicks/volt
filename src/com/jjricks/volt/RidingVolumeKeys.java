@@ -94,6 +94,9 @@ final class RidingVolumeKeys {
         boolean key(boolean ignored, int action, int keyCode, int repeat, long downMs, long eventMs, int volume) {
             if (!volumeKey(keyCode)) return false;
             if (ignored) { pressOpen = false; return true; }
+            // Owed, declined or accepted: no press is watched any more, so a mount letting go and pressing again while
+            // the question waits never replaces the volume from before the hold.
+            if (state != State.WATCHING) return state == State.PENDING;
             if (action == ACTION_DOWN) {
                 // A new press (or one already held when riding mode opened): the volume before it, as far as Volt saw.
                 if (keyCode != pressKey || downMs != pressDownMs) {
