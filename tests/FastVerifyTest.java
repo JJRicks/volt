@@ -947,9 +947,10 @@ public final class FastVerifyTest {
         p.asked(1000, false); p.share();
         check(p.shared(), "the battery poll's 0x72 joining the read out: its answer feeds the readings");
         String ble = read("src/com/jjricks/volt/BleController.java");
-        check(ble.contains("else if(frame.length==7&&cmd==FastPowerReads.CMD&&fastPower.outstanding()){fastPower.share();pump();return;}")
+        // A faster read's own late answer (FastPowerReads.Reply.LATE_OWN) leaves the poll's 0x72 marked out.
+        check(ble.contains("else if(frame.length==7&&cmd==FastPowerReads.CMD&&fastPower.outstanding()){fastPower.share();if(readPolicy!=null)readPolicy.requested(cmd,awake(),quiet&&!(visible||recording||batteryWatch()));pump();return;}")
                 && ble.contains("else if(frame.length==7&&cmd==FastPowerReads.CMD)fastPollPowerMs=now();")
-                && ble.contains("if(cmd==FastPowerReads.CMD)fastPollPowerMs=-1;")
+                && ble.contains("if(cmd==FastPowerReads.CMD&&!power.own())fastPollPowerMs=-1;")
                 && ble.contains("boolean powerDue=fastPowerQueued==null&&fastPollPowerMs<0&&"), "never two 0x72 reads in flight (F05)");
         check(ble.contains("if(speedDue&&(!powerDue||!fastSpeedLast)){fastSpeedLast=true;") && ble.contains("else if(powerDue){fastSpeedLast=false;"), "0x71 and 0x72 take turns when both are due (F02)");
         check(ble.contains("boolean speedAllowed=fastLayout()!=null||readPolicy!=null&&readPolicy.allowed(FastSpeedReads.CMD);"), "a checked model's 0x71 follows the read policy (F01)");

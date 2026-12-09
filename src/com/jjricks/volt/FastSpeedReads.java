@@ -16,6 +16,13 @@ package com.jjricks.volt;
  *   saying so within SHOWN_HOLD_MS (shown()). Never while a write is in flight (due()'s writeBusy).
  * - One read at a time: the next is asked when the previous answer lands, no sooner than PERIOD_MS after the previous ask,
  *   or once it has gone ANSWER_TIMEOUT_MS unanswered (a miss).
+ * - Answers are matched to reads in the order the reads went out (Late; the scooter's answers carry no sequence number).
+ *   A read that timed out waits Late.LATE_MS for its late answer, and an answer landing then is that read's, never the
+ *   newer read's: the newer read keeps waiting for its own. A late answer is never shown, never a reference, never Max's
+ *   and never the check's; only its stops (an error status, a wrong length) and its moving evidence count. BleController
+ *   hands every 0x71 reply to answered() and looks at a held change after each one. Failure mode: a late zero took the
+ *   newer read's place, the newer read's moving answer was then dropped as nobody's, and a Lock queued on a slow write went
+ *   out on the stale stopped push (the iPhone port's review of #1019, round 2, finding 3).
  * - The speed byte is (speed x 10) mod 256: one byte that wraps every WRAP_KMH (25.6 km/h; the owner's ride to 59.6 km/h,
  *   Dec 8 2026, read 0x2B = 4.3 at a real 29.9 and 0x1C = 2.8 at a real 54.0; byte 1 is not a high byte). Each answer is
  *   unwrapped (answered()) by WINDOWS, never by carrying a speed forward at a slope:
@@ -39,9 +46,9 @@ package com.jjricks.volt;
  *   wrong-band answer kept a re-picked band wrong (F05: 1.3 shown at a real 26.9). Windows hold whatever the slope does.
  * - Riding mode's Max takes a shown speed only once the next push agrees with it (pushed(), top()): never an unsure, a
  *   dropped or an expired answer, and never one from before the riding session opened (review of b7251ffe, F14, F13).
- * - Riding mode's stillness gates take moving evidence from every answer whose wire byte isn't 0 (moving(); a nonzero byte
- *   means the wheel turns, whatever its band), sure or not, kept through a refused, dropped or disagreeing read until it
- *   ages out (review of b7251ffe, F06, F11).
+ * - Riding mode's stillness gates take moving evidence from every 0x71 reply whose wire byte isn't 0 (moving(); a nonzero
+ *   byte means the wheel turns, whatever its band), sure or not, late or not even asked for here, kept through a refused,
+ *   dropped or disagreeing read until it ages out (review of b7251ffe, F06, F11).
  * - It stops for the rest of the link, silently, after MISSES_TO_STOP misses in a row, an error status, an answer whose
  *   length doesn't match the model's layout, or DISAGREES_TO_STOP pushes in a row that disagree with the answers (a byte
  *   that isn't the speed, not a wrap). A push disagrees once however many answers it meets (review of b7251ffe, F07).
@@ -90,6 +97,9 @@ final class FastSpeedReads {
 
     private int[] layout;
     private boolean outstanding;
+    /** The read out may have lost its answer to an older read's late one (Late): its own timeout then leaves no window. */
+    private boolean ambiguous;
+    private final Late late = new Late();
     private long askedMs = -1, shownMs = -1;
     private int missesInRow;
     private long reads, answers, misses;
@@ -128,7 +138,7 @@ final class FastSpeedReads {
     /** A new link (or none): everything starts again with this model's layout (ModelRegistry.rideReadSpeed; null: none). */
     void reset(int[] layout) {
         this.layout = layout == null ? null : layout.clone();
-        outstanding = false; askedMs = -1; missesInRow = 0; reads = answers = misses = 0; stop = Stop.NONE;
+        outstanding = ambiguous = false; late.clear(); askedMs = -1; missesInRow = 0; reads = answers = misses = 0; stop = Stop.NONE;
         sampleKmh = Double.NaN; sampleMs = -1; pushKmh = Double.NaN; pushMs = -1; drop();
         disagreeRun = 0; disagreePushMs = -1; pushAgreed = false; peakKmh = Double.NaN; movingKmh = Double.NaN; movingMs = -1;
         checkKmh = Double.NaN; disagreements = 0;
@@ -183,24 +193,38 @@ final class FastSpeedReads {
         return askedMs < 0 || nowMs - askedMs >= periodMs;
     }
     /** A read went to the radio (BleController.pump): its answer is due within ANSWER_TIMEOUT_MS. */
-    void asked(long nowMs) { outstanding = true; askedMs = nowMs; reads++; }
+    void asked(long nowMs) { outstanding = true; ambiguous = false; askedMs = nowMs; reads++; }
     boolean outstanding() { return outstanding; }
 
-    /** An unanswered read past ANSWER_TIMEOUT_MS is a miss; true when this call counted one. */
+    /**
+     * An unanswered read past ANSWER_TIMEOUT_MS is a miss; true when this call counted one. It waits Late.LATE_MS for its late
+     * answer, unless it was ambiguous (its answer may already have been taken for an older read's): that one leaves no
+     * window, and as it may have been answered it doesn't count toward MISSES_TO_STOP.
+     */
     boolean expire(long nowMs) {
         if (!outstanding || nowMs - askedMs < ANSWER_TIMEOUT_MS) return false;
         outstanding = false; misses++;
+        if (ambiguous) return true;
+        late.timedOut(nowMs, false);
         if (++missesInRow >= MISSES_TO_STOP && stop == Stop.NONE) stop = Stop.MISSES;
         return true;
     }
 
     /**
-     * A 0x71 answer: status and the payload after it. Only an answer to a read this asked for counts (the connection's own
-     * probe gets its answer too). Returns the speed it accepted for showing (unwrapped), or null.
+     * Every 0x71 reply: status and the payload after it. Matched in order (Late): a timed-out read's late answer first, else
+     * the read out. Only an answer to the read out is shown or counted (the connection's own probe gets its answer too); a
+     * late one, or one nobody here asked for, only gives moving evidence (a late one's stops count too). Returns the speed it
+     * accepted for showing (unwrapped), or null.
      */
     Double answered(int status, byte[] payload, long nowMs) {
-        if (!outstanding) return null;
-        outstanding = false; answers++; missesInRow = 0; checkKmh = Double.NaN; answerAskedMs = Math.min(askedMs, nowMs);
+        checkKmh = Double.NaN;
+        if (late.take(nowMs)) {
+            // The read out may have lost its answer to this one (if the older read's was really lost).
+            if (outstanding) ambiguous = true;
+            return notOurs(status, payload, nowMs, true);
+        }
+        if (!outstanding) return notOurs(status, payload, nowMs, false);
+        outstanding = false; answers++; missesInRow = 0; answerAskedMs = Math.min(askedMs, nowMs);
         if (stop != Stop.NONE || layout == null) return null;
         if (status != 0) { stop = Stop.REFUSED; return null; }
         Double wire = speed(layout, payload);
@@ -235,6 +259,55 @@ final class FastSpeedReads {
         sampleKmh = kmh; sampleMs = nowMs;
         if (!(kmh <= peakKmh)) { peakKmh = kmh; peakAskMs = askMs; peakMs = nowMs; }
         return kmh;
+    }
+
+    /**
+     * A reply that isn't the read out's answer: a timed-out read's late one (wasLate; its error status or wrong length stops the
+     * reads, as the read out's would) or one nobody here asked for. Never shown, never a reference, never Max's or the
+     * check's; a nonzero byte is still moving evidence for the stillness gates (conservative: the wheel turns).
+     */
+    private Double notOurs(int status, byte[] payload, long nowMs, boolean wasLate) {
+        if (stop != Stop.NONE || layout == null) return null;
+        if (status != 0) { if (wasLate) stop = Stop.REFUSED; return null; }
+        Double wire = speed(layout, payload);
+        if (wire == null) { if (wasLate) stop = Stop.LAYOUT; return null; }
+        if (wire > 0 && show) { movingKmh = wire; movingMs = nowMs; }
+        return null;
+    }
+
+    /**
+     * Reads that went unanswered past their timeout, oldest first, each waiting LATE_MS for its late answer; modeled on
+     * PinReadHold.Reads. The scooter's answers carry no sequence number, so they are matched to reads in the order the reads
+     * went out: an answer landing while one waits is that read's late answer, never a newer read's. If the older read's
+     * answer was really lost, the answer taken was the newer read's: that read is then ambiguous (its owner marks it), and
+     * its timeout leaves no window, so the order comes right again. FastPowerReads uses it too (shared: the battery poll had
+     * joined that read).
+     */
+    static final class Late {
+        /** How long after its timeout a read's late answer is still expected. */
+        static final long LATE_MS = 6_000;
+        /** At most this many waiting; the oldest go first (a backstop: reads go one at a time). */
+        static final int MAX_OPEN = 8;
+        /** Each read waiting: when it timed out, and 1 when the battery poll had joined it. */
+        private final java.util.ArrayDeque<long[]> open = new java.util.ArrayDeque<>();
+
+        void clear() { open.clear(); }
+        /** A read timed out at nowMs. */
+        void timedOut(long nowMs, boolean shared) {
+            while (open.size() >= MAX_OPEN) open.removeFirst();
+            open.addLast(new long[]{nowMs, shared ? 1 : 0});
+        }
+        /** Whether the oldest read still waiting at nowMs (windows past LATE_MS closed) had the poll joined; null: none waits. */
+        Boolean waiting(long nowMs) {
+            while (!open.isEmpty() && (nowMs < open.peekFirst()[0] || nowMs - open.peekFirst()[0] > LATE_MS)) open.removeFirst();
+            return open.isEmpty() ? null : open.peekFirst()[1] == 1;
+        }
+        /** An answer landed: true when it is the oldest waiting read's late answer (that read stops waiting). */
+        boolean take(long nowMs) {
+            if (waiting(nowMs) == null) return false;
+            open.removeFirst();
+            return true;
+        }
     }
 
     /** Whether the chain's last sure answer is still a reference. */

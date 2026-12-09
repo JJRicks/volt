@@ -976,7 +976,8 @@ public final class BleController {
     /**
      * A received frame, before telemetry: the pushes' speed and power for the cross-checks, and a 0x71 or 0x72 answer. False:
      * telemetry doesn't take it (the extra 0x72 read's own answer, so every reading but riding mode's shown power stays on
-     * the push and the battery poll as before); an answer shared with the poll's own 0x72 (send()) goes on to telemetry.
+     * the push and the battery poll as before); an answer shared with the poll's own 0x72 (send()), or a timed-out read's late
+     * answer, goes on to telemetry.
      */
     private boolean fastFrame(Protocol.Frame f){
         fastLink();
@@ -991,7 +992,9 @@ public final class BleController {
             if(check!=null&&fastReads.disagreements()!=drops)check.speedDisagreed(now(),now());
             if(before!=fastReads.stop()){if(check!=null)check.speedStop(fastReads.stop());fastSummary(true);}
         }
-        if(cmd==FastSpeedReads.CMD&&fastReads.outstanding()){
+        // Every 0x71 reply: answered() matches it to its own read in order (a timed-out read's late answer never takes the
+        // newer read's place), and one nobody here asked for still gives moving evidence (iPhone port's review of #1019, r2 F14).
+        if(cmd==FastSpeedReads.CMD){
             FastSpeedReads.Stop before=fastReads.stop();long drops=fastReads.disagreements();
             fastReads.answered(f.error(),f.data.length>0?Arrays.copyOfRange(f.data,1,f.data.length):new byte[0],now());
             // The check judges each unwrapped answer (shown or not) against the reports either side of it when it was asked
@@ -1001,7 +1004,7 @@ public final class BleController {
             if(check!=null&&fastReads.disagreements()!=drops)check.speedDisagreed(fastReads.answerAskedMs(),now());
             if(before!=fastReads.stop()){if(check!=null)check.speedStop(fastReads.stop());fastSummary(true);}
             // Its moving evidence closes a held change now: it ages out (1.5 s) before a zero push does, so a look only at the
-            // next push or the send could miss it (review of #1019, finding 2).
+            // next push or the send could miss it (review of #1019, finding 2). After every 0x71 reply, late or not ours too.
             lookAtHeldChange();
         }
         if(cmd==0x90&&f.error()==0&&f.data.length>1){
@@ -1013,14 +1016,17 @@ public final class BleController {
                 if(before!=fastPower.stop()){if(check!=null)check.powerStop(FastVerify.Link.why(fastPower.stop()));fastSummary(true);}
             }
         }
-        if(cmd==FastPowerReads.CMD)fastPollPowerMs=-1;
-        if(cmd==FastPowerReads.CMD&&fastPower.outstanding()){
-            boolean feed=fastPower.shared();FastSpeedReads.Stop before=fastPower.stop();
+        // Matched in order (FastPowerReads.reply): a faster read's own late answer leaves the poll's 0x72 still out.
+        FastPowerReads.Reply power=cmd==FastPowerReads.CMD?fastPower.reply(now()):FastPowerReads.Reply.NONE;
+        if(cmd==FastPowerReads.CMD&&!power.own())fastPollPowerMs=-1;
+        if(power!=FastPowerReads.Reply.NONE){
+            // Telemetry takes a shared or a late answer as the poll's would; the faster read's own answer only riding mode.
+            boolean feed=power!=FastPowerReads.Reply.OWN;FastSpeedReads.Stop before=fastPower.stop();
             byte[] payload=f.data.length>0?Arrays.copyOfRange(f.data,1,f.data.length):new byte[0];
             fastPower.answered(f.error(),payload,telemetry.currentSignState(),now());
             // The check judges every answer of the layout's length (FastPowerReads shows only those near the push); a stop is
             // its evidence too.
-            if(check!=null&&before==FastSpeedReads.Stop.NONE&&f.error()==0&&payload.length==FastPowerReads.LENGTH){
+            if(check!=null&&(power==FastPowerReads.Reply.OWN||power==FastPowerReads.Reply.SHARED)&&before==FastSpeedReads.Stop.NONE&&f.error()==0&&payload.length==FastPowerReads.LENGTH){
                 FastPowerReads.Sample s=FastPowerReads.decode(payload,FastPowerReads.VOLTAGE_AT,FastPowerReads.CURRENT_AT,telemetry.currentSignState());
                 if(s!=null)check.powerAnswer(s.volts,s.amps,fastPower.askedMs(),now());
             }
@@ -1109,10 +1115,13 @@ public final class BleController {
         if(frame==fastPowerQueued){fastPowerQueued=null;fastPowerOwn=!fastPowerShared;if(fastWriteBusy()&&fastPowerOwn){pump();return;}fastPower.asked(now(),fastPowerShared);fastPowerShared=false;}
         // The battery poll's own 0x72 while the extra one is out: it joins that one (its reply goes on to the readings as the
         // poll's would), so two 0x72 replies never cross (review of 90cc5cc, F05).
-        else if(frame.length==7&&cmd==FastPowerReads.CMD&&fastPower.outstanding()){fastPower.share();pump();return;}
+        // The joined poll's read counts for the read policy from here (the faster read's own request never does, below).
+        else if(frame.length==7&&cmd==FastPowerReads.CMD&&fastPower.outstanding()){fastPower.share();if(readPolicy!=null)readPolicy.requested(cmd,awake(),quiet&&!(visible||recording||batteryWatch()));pump();return;}
         else if(frame.length==7&&cmd==FastPowerReads.CMD)fastPollPowerMs=now();
-        // Quiet only while still out of sight with no battery watch or recording: in sight the read counts as before.
-        if(frame.length==7&&readPolicy!=null)readPolicy.requested(cmd,awake(),quiet&&!(visible||recording||batteryWatch()));
+        // Quiet only while still out of sight with no battery watch or recording: in sight the read counts as before. The
+        // faster 0x72 read alone is not the battery poll's: its request and reply never decide the poll's suppression
+        // (FastPowerReads.Reply; iPhone port's review of #1019, round 2, finding 2).
+        if(frame.length==7&&readPolicy!=null&&!fastPowerOwn)readPolicy.requested(cmd,awake(),quiet&&!(visible||recording||batteryWatch()));
         if(frame.length==7&&cmd==0x70){outstandingStatusReads++;if(test!=null&&!test.terminal())test.onReadRequested(cmd,now());}
         writing=true;if(mutation!=null&&Arrays.equals(frame,mutation.bytes)){mutation.sent=true;mutation.sentMs=now();long token=mutation.token;int s=generation;handler.postDelayed(()->mutationTimeout(s,token),6500);}
         // Every PIN read is counted on its link and its timeout noted, so a late answer to it is known (#964 review).
@@ -1165,7 +1174,8 @@ public final class BleController {
         if(!checksumNoted&&decoder.checksum()==Protocol.Checksum.AFTER_HEADER){checksumNoted=true;event("Scooter replies use the header-free checksum");}
         for(Protocol.Frame f:frames){
             lastFrameMs=now();frameSleptMs=cadence.slept();if(f.flag!=0){failed(M.bleFailedUnsupportedFirmware(),false,ConnectionEventLog.Reason.UNSUPPORTED_RESPONSE,-1);return;}
-            if(!ScooterCommands.sensitiveCommand(f.cmd)&&!(f.cmd==FastSpeedReads.CMD&&fastLoop.running())&&!(f.cmd==FastPowerReads.CMD&&fastPower.outstanding()&&!fastPower.shared()))event(String.format(Locale.ROOT,"Receive 0x%02X · status %d · %d bytes",f.cmd,f.error(),f.data.length-1));
+            boolean fastPowerOwn=f.cmd==FastPowerReads.CMD&&fastGeneration==generation&&fastPower.reply(now()).own();
+            if(!ScooterCommands.sensitiveCommand(f.cmd)&&!(f.cmd==FastSpeedReads.CMD&&fastLoop.running())&&!fastPowerOwn)event(String.format(Locale.ROOT,"Receive 0x%02X · status %d · %d bytes",f.cmd,f.error(),f.data.length-1));
             if(f.cmd==0x30){
                 if(f.error()!=0){ownerRefused(f.error());return;}
                 if(f.data.length>1){authVariant=CompatibilityReport.authVariant(f.data.length,f.data[1]&255);try{send(Protocol.challengeResponse(f,1));challengePending=true;}catch(Exception e){failed(M.bleFailedOwnerCheck(),false,ConnectionEventLog.Reason.AUTHENTICATION_FAILED,-1);return;}}
@@ -1173,7 +1183,8 @@ public final class BleController {
             }else if(f.cmd==0x31&&challengePending){if(f.error()!=0){failed(M.bleFailedOwnerCheck(),false,ConnectionEventLog.Reason.AUTHENTICATION_FAILED,f.error());return;}int s=generation;handler.postDelayed(()->{if(s==generation)authenticate();},150);}
             else if(authenticated){
                 if(f.cmd==0x70&&outstandingStatusReads>0)outstandingStatusReads--;
-                if(readPolicy!=null)readPolicy.responded(f.cmd,f.error(),f.data.length-1,awake());
+                // A faster 0x72 read's own reply (late or not) stops the faster power only (FastPowerReads), never the poll.
+                if(readPolicy!=null&&!fastPowerOwn)readPolicy.responded(f.cmd,f.error(),f.data.length-1,awake());
                 if(discovering)discovery.onFrame(f.cmd,f.error(),f.data.length-1,awake());
                 if(findSerialRefused(f))return;
                 if(f.cmd==0x74&&f.error()==0&&f.data.length>=2){String received=new String(Arrays.copyOfRange(f.data,1,Math.min(18,f.data.length)),StandardCharsets.US_ASCII).replace("\u0000","").trim();if(!received.matches("[A-Za-z][A-Za-z0-9]{16}")){failed(M.bleFailedUnrecognised(),false,ConnectionEventLog.Reason.IDENTITY_REJECTED,-1);return;}if(!profile.serial.isEmpty()&&!profile.serial.equals(received)){failed(M.bleFailedNotSaved(),false,ConnectionEventLog.Reason.IDENTITY_REJECTED,-1);return;}serial=received;if(state!=State.READY)pendingSerialFrame=f;if(!remember())return;}
