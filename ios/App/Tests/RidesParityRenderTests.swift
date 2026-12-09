@@ -124,7 +124,7 @@ final class RidesParityRenderTests: XCTestCase {
     }
 
     /// The whole scrolling page: a window 1,200 pt tall (a taller one exceeds the simulator's snapshot size and draws
-    /// nothing), scrolled a window at a time, the shots stacked into one picture.
+    /// nothing), scrolled a visible height at a time from the top, the strips stacked into one picture.
     @MainActor
     private func render<V: View>(_ view: V, _ width: CGFloat, _ type: DynamicTypeSize, settle: TimeInterval) -> UIImage {
         let host = UIHostingController(rootView: view)
@@ -144,31 +144,46 @@ final class RidesParityRenderTests: XCTestCase {
         func shot() -> UIImage {
             UIGraphicsImageRenderer(bounds: bounds, format: format).image { _ in host.view.drawHierarchy(in: bounds, afterScreenUpdates: true) }
         }
-        var shots: [(UIImage, CGFloat)] = [(shot(), 0)]
-        if let scroll = Self.scrollView(in: host.view) {
-            let visible = scroll.bounds.height
-            let last = max(0, scroll.contentSize.height + scroll.adjustedContentInset.bottom - visible)
-            var offset: CGFloat = 0
-            while offset < last && shots.count < 12 {
-                let next = min(last, offset + visible - 40)
-                scroll.setContentOffset(CGPoint(x: 0, y: next - scroll.adjustedContentInset.top), animated: false)
-                let pause = Date().addingTimeInterval(0.3)
-                while Date() < pause { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
-                shots.append((shot(), next - offset))
-                offset = next
-            }
+        func settleScroll() {
+            let pause = Date().addingTimeInterval(0.3)
+            while Date() < pause { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
         }
-        // Each later shot adds only what scrolled into view: its bottom `step` points.
-        let total = shots.dropFirst().reduce(bounds.height) { $0 + $1.1 }
-        let image = UIGraphicsImageRenderer(size: CGSize(width: width, height: total), format: format).image { _ in
-            shots[0].0.draw(at: .zero)
-            var y = bounds.height
-            for (picture, step) in shots.dropFirst() {
-                let crop = picture.cgImage!.cropping(to: CGRect(x: 0, y: (bounds.height - step) * format.scale,
-                                                                 width: width * format.scale, height: step * format.scale))!
-                UIImage(cgImage: crop, scale: format.scale, orientation: .up).draw(at: CGPoint(x: 0, y: y))
-                y += step
-            }
+        func crop(_ picture: UIImage, _ y: CGFloat, _ height: CGFloat) -> UIImage {
+            let cg = picture.cgImage!.cropping(to: CGRect(x: 0, y: y * format.scale, width: width * format.scale, height: height * format.scale))!
+            return UIImage(cgImage: cg, scale: format.scale, orientation: .up)
+        }
+        // Without a scroll view taller than the window, one shot is the page.
+        guard let scroll = Self.scrollView(in: host.view) else {
+            let image = shot()
+            window.isHidden = true
+            window.rootViewController = nil
+            return image
+        }
+        // Content y c shows at host y frameY + c - offset (offset counted from the content's top). The shots step one
+        // visible height at a time from the top; the bars above and below come from the first and last shots.
+        let frameY = scroll.convert(scroll.bounds, to: host.view).minY
+        let insetTop = scroll.adjustedContentInset.top, insetBottom = scroll.adjustedContentInset.bottom
+        let visible = scroll.bounds.height - insetTop - insetBottom, total = scroll.contentSize.height
+        var strips: [UIImage] = []
+        var shown: CGFloat = 0, top: UIImage?, last: UIImage?
+        while shown < total && strips.count < 40 {
+            let offset = min(shown, max(0, total - visible))
+            scroll.setContentOffset(CGPoint(x: 0, y: offset - insetTop), animated: false)
+            settleScroll()
+            let picture = shot()
+            if top == nil { top = picture }
+            let end = min(total, offset + visible)
+            strips.append(crop(picture, frameY + insetTop + shown - offset, end - shown))
+            shown = end
+            last = picture
+        }
+        let head = frameY + insetTop, foot = bounds.height - (frameY + insetTop + visible)
+        let height = head + total + max(0, foot)
+        let image = UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format).image { _ in
+            if head > 0 { crop(top!, 0, head).draw(at: .zero) }
+            var y = head
+            for strip in strips { strip.draw(at: CGPoint(x: 0, y: y)); y += strip.size.height }
+            if foot > 0 { crop(last!, bounds.height - foot, foot).draw(at: CGPoint(x: 0, y: y)) }
         }
         window.isHidden = true
         window.rootViewController = nil
