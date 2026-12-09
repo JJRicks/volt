@@ -280,14 +280,20 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(d.string(forKey: "app_language"), "de")
     }
 
-    /// A language the iPhone hasn't finished (restored from Android, or stored by hand) shows English and keeps its value.
-    func testUnfinishedLanguageShowsEnglishAndKeepsTheChoice() {
+    /// A stored language is shown (an Android restore's too); a tag Volt doesn't know (a newer Android's) shows English
+    /// and keeps its value.
+    func testStoredLanguageIsShownAndAnUnknownOneKeepsTheChoice() {
         UserDefaults.standard.set("de", forKey: "app_language")
         AppSettingsState.applyScaleAndLanguage()
-        XCTAssertEqual(TextCatalog.language, TextCatalog.enabledLanguages.contains("de") ? "de" : "en")
-        XCTAssertEqual(UserDefaults.standard.string(forKey: "app_language"), "de")
-        // English, the one finished language today, is the only choice; the other ten are In progress.
-        XCTAssertEqual(AppLanguages.choices(AppLanguages.iosStatuses()).map { AppLanguages.tags[$0] }, ["en"])
+        XCTAssertEqual(TextCatalog.language, "de")
+        XCTAssertEqual(AppSettingsState.displayLocale.identifier.hasPrefix("de"), true)
+        XCTAssertEqual(Fmt.decimal(.us, 2.5, 1), "2,5")
+        UserDefaults.standard.set("xx", forKey: "app_language")
+        AppSettingsState.applyScaleAndLanguage()
+        XCTAssertEqual(TextCatalog.language, "en")
+        XCTAssertEqual(UserDefaults.standard.string(forKey: "app_language"), "xx")
+        // Android's eleven languages are all choices; none is In progress.
+        XCTAssertEqual(AppLanguages.choices(AppLanguages.iosStatuses()).map { AppLanguages.tags[$0] }, AppLanguages.tags)
         UserDefaults.standard.set("en", forKey: "app_language")
         AppSettingsState.applyScaleAndLanguage()
         XCTAssertEqual(TextCatalog.language, "en")

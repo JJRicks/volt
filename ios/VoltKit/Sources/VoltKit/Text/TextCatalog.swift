@@ -9,8 +9,7 @@
 // ios/Parity/text-v1.json holds Java's output for every formatted key and plural in every language, and the tests
 // replay it here.
 //
-// Only English is switched on. The other ten languages are in the catalog and tested, and the language lane switches
-// them on (enabledLanguages) after it translates the iPhone-only keys.
+// All of Android's languages are switched on (enabledLanguages), the same eleven as Android's res/xml/locales_config.xml.
 
 import Foundation
 
@@ -31,8 +30,9 @@ extension UInt8: TextArgument { public var textArg: TextArg { .number(Int64(self
 extension TextArg: TextArgument { public var textArg: TextArg { self } }
 
 public enum TextCatalog {
-    /// The languages the app offers. English only until the language lane switches the others on.
-    public static let enabledLanguages: [String] = ["en"]
+    /// The languages the app offers: Android's shipped ones (l10n/lang/*.tsv, beta or stable), in AppLanguages.tags'
+    /// order, English first. gen_ios_catalog.py reads this list for the widget extension's table and Info.plist's.
+    public static let enabledLanguages: [String] = ["en", "de", "fr", "it", "nl", "pl", "pt-BR", "pt-PT", "sv", "tr", "es"]
     /// The language the app shows: the one Settings › Language resolves to (AppLanguages.shown), when it is enabled,
     /// else English.
     public static var language: String {
