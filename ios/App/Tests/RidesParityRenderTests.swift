@@ -152,7 +152,16 @@ final class RidesParityRenderTests: XCTestCase {
             let cg = picture.cgImage!.cropping(to: CGRect(x: 0, y: y * format.scale, width: width * format.scale, height: height * format.scale))!
             return UIImage(cgImage: cg, scale: format.scale, orientation: .up)
         }
-        Self.dump(window)
+        // The page fills in after it appears (the ride, its phone recording, the warning codes): wait until its scroll
+        // content keeps one height for a second (at 2 s it was still the first 456 pt), else the shot is of a page
+        // still growing under the bottom anchor.
+        var height: CGFloat = -1, steady = Date()
+        let limit = Date().addingTimeInterval(20)
+        while Date() < limit {
+            let now = Self.scrollView(in: host.view, scrolling: false)?.contentSize.height ?? 0
+            if now != height { height = now; steady = Date() } else if Date().timeIntervalSince(steady) >= 1 { break }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
         // Without a scroll view taller than the window, one shot is the page.
         guard let scroll = Self.scrollView(in: host.view) else {
             let image = shot()
@@ -191,21 +200,14 @@ final class RidesParityRenderTests: XCTestCase {
         return image
     }
 
-    private static func dump(_ view: UIView, _ depth: Int = 0) {
-        if let s = view as? UIScrollView {
-            print("R3DIAG scroll \(type(of: s)) depth \(depth) frame \(s.frame) content \(s.contentSize) offset \(s.contentOffset) inset \(s.adjustedContentInset) window \(s.window != nil)")
-        }
-        if depth < 3 || view is UIScrollView { print("R3DIAG view \(depth) \(type(of: view)) \(view.frame)") }
-        for v in view.subviews { dump(v, depth + 1) }
-    }
-
-    /// The page's own scroll view: the tallest scrolling one in the hierarchy.
-    private static func scrollView(in view: UIView) -> UIScrollView? {
+    /// The page's own scroll view: the tallest scrolling one in the hierarchy (with `scrolling` false, the tallest one
+    /// even if its content still fits).
+    private static func scrollView(in view: UIView, scrolling: Bool = true) -> UIScrollView? {
         var best: UIScrollView?
         var queue = [view]
         while !queue.isEmpty {
             let v = queue.removeFirst()
-            if let s = v as? UIScrollView, s.contentSize.height > s.bounds.height + 1,
+            if let s = v as? UIScrollView, !scrolling || s.contentSize.height > s.bounds.height + 1,
                s.contentSize.height > (best?.contentSize.height ?? 0) { best = s }
             queue.append(contentsOf: v.subviews)
         }
