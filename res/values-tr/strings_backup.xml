@@ -187,4 +187,6 @@
     <string name="backup_restoring">Verileriniz geri yükleniyor…</string>
     <!-- src:7f3417fcaf95f2fbf8052dcad9ad627bb10a60de -->
     <string name="backup_restored">Geri yüklendi. Volt’u yeniden açın.</string>
+    <!-- src:488dce16086048564cc3a73ff05f1805cbc58067 -->
+    <string name="backup_scooters_unreadable_note">Bu yedek, Volt’un okuyamadığı kayıtlı scooter verilerini de hiçbir değişiklik olmadan saklar.</string>
 </resources>

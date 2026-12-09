@@ -188,4 +188,6 @@
     <string name="backup_restoring">Restaurando tus datos…</string>
     <!-- src:7f3417fcaf95f2fbf8052dcad9ad627bb10a60de -->
     <string name="backup_restored">Restaurado. Vuelve a abrir Volt.</string>
+    <!-- src:488dce16086048564cc3a73ff05f1805cbc58067 -->
+    <string name="backup_scooters_unreadable_note">Esta copia de seguridad también conserva sin cambios los datos guardados de patinetes que Volt no puede leer.</string>
 </resources>

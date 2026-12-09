@@ -189,4 +189,6 @@
     <string name="backup_restoring">Przywracanie danych…</string>
     <!-- src:7f3417fcaf95f2fbf8052dcad9ad627bb10a60de -->
     <string name="backup_restored">Przywrócono. Należy ponownie otworzyć aplikację Volt.</string>
+    <!-- src:488dce16086048564cc3a73ff05f1805cbc58067 -->
+    <string name="backup_scooters_unreadable_note">Ta kopia zapasowa zachowuje również bez zmian zapisane dane hulajnóg, których aplikacja Volt nie może odczytać.</string>
 </resources>

@@ -188,4 +188,6 @@
     <string name="backup_restoring">Ripristino dei dati in corso…</string>
     <!-- src:7f3417fcaf95f2fbf8052dcad9ad627bb10a60de -->
     <string name="backup_restored">Ripristino completato. Riapri Volt.</string>
+    <!-- src:488dce16086048564cc3a73ff05f1805cbc58067 -->
+    <string name="backup_scooters_unreadable_note">Questo backup conserva senza modificarli anche i dati salvati dei monopattini che Volt non riesce a leggere.</string>
 </resources>

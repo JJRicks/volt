@@ -483,4 +483,88 @@
     <string name="onboarding_hero_connected">NAVEE UT5 MAX-step, verbonden</string>
     <!-- src:ac9d30c02516108c170cc923800e5814ebf9193a -->
     <string name="onboarding_hero">NAVEE UT5 MAX-step</string>
+    <!-- src:2f39be44f5a311567851000f7fa00b5264f17321 -->
+    <string name="onboarding_have_title">Heb je al een eigenaarssleutel of een back-up?</string>
+    <!-- src:a9f42ae655dff952ae2caaf49a7be056707f8992 -->
+    <string name="onboarding_have_body">Een eigenaarssleutel, een eigenaarsbestand, een back-up van Volt of Volt op een andere telefoon.</string>
+    <!-- src:cef3230855473cdcbcae9be70166af47f9aa1bb8 -->
+    <string name="onboarding_have_yes">Ja, ik heb er een</string>
+    <!-- src:5e2ba36abab757dbd557f7f2d91b8c926d2a6f5e -->
+    <string name="onboarding_have_yes_detail">Eigenaarssleutel, bestand, accountnummer of back-up van Volt</string>
+    <!-- src:5b513535c95c17682f39b37205e13f555ebac28f -->
+    <string name="onboarding_have_no">Nee, dit is mijn eerste keer</string>
+    <!-- src:3cc9e5ddcafb0f052f320dc010ced44a1b1eb44b -->
+    <string name="onboarding_have_no_detail">Volt helpt je aan een eigenaarssleutel</string>
+    <!-- src:b00bea6e1e1958c1ea3ca2330b12a683a6b62703 -->
+    <string name="onboarding_navee_title">De NAVEE-app met deze step blijven gebruiken?</string>
+    <!-- src:b0d4e177f50387c74a9a32f1287674427d57c591 -->
+    <string name="onboarding_navee_body">Volt kan de eigenaarssleutel van de NAVEE-app delen, zodat beide apps werken. Of Volt maakt een eigen eigenaarssleutel en de NAVEE-app stopt met werken voor deze step.</string>
+    <!-- src:1ee9a12b9b9c18035ce3748052bd98f3e25f7ebe -->
+    <string name="onboarding_navee_keep">Ja, blijven gebruiken</string>
+    <!-- src:151409ef6ea51114bcd159347c169d9c7d939986 -->
+    <string name="onboarding_navee_keep_detail">Volt kopieert de eigenaarssleutel van de NAVEE-app</string>
+    <!-- src:093949683e721cf4279764cca348df7159e35a68 -->
+    <string name="onboarding_navee_volt_only">Nee, alleen Volt, zonder NAVEE-app</string>
+    <!-- src:2b4d9cf36e8e1f9f902113f66dace77b9577e84d -->
+    <string name="onboarding_navee_volt_only_detail">Nieuwe eigenaarssleutel maken · niets nodig</string>
+    <!-- src:912ce5ea7fcdd117d16a2a6e552369d558985d47 -->
+    <string name="onboarding_navee_not_sure">Weet je het niet zeker? Blijf de app voorlopig gebruiken</string>
+    <!-- src:46d176f6e58d795a2a983abefe657a3647cdd8fe -->
+    <string name="onboarding_kit_title">Wat heb je?</string>
+    <!-- src:14ff88a899b488e552b66bb5d308cd46946fe5cb -->
+    <string name="onboarding_kit_body">Vink alles aan wat je kunt gebruiken. Volt kiest de makkelijkste manier.</string>
+    <!-- src:bc726c146918e684c99e763f956fe4ee27ed2940 -->
+    <string name="onboarding_kit_phone">Android-telefoon</string>
+    <!-- src:5e62167e878c443f310de8e39f3e17a7886d0946 -->
+    <string name="onboarding_kit_phone_detail">Deze telefoon</string>
+    <!-- src:a911029b367f795759bf8080e2409f6c39477fa7 -->
+    <string name="onboarding_kit_show">Mijn opties tonen</string>
+    <!-- src:01af4a790188e6214e541af74d73a84abf856201 -->
+    <string name="onboarding_ways_title">Beste opties voor jou</string>
+    <!-- src:e0b9cfe468ea87f9cf060d8c6736f1cf4222dfe4 -->
+    <string name="onboarding_ways_other">Andere opties</string>
+    <!-- src:cd8a36e9e1b2c8078958818b0aa23695ec393ac9 -->
+    <string name="onboarding_ways_change">Wijzigen</string>
+    <!-- src:859a83920eb2e10eb3de52bee9a87f70a8afe7c5 -->
+    <string name="onboarding_ways_summary_key">Je hebt een eigenaarssleutel of een back-up</string>
+    <!-- src:7e57e9d46cd5ca054967106ed745bb3f8451ac17 -->
+    <string name="onboarding_ways_summary_volt_only">Alleen Volt · geen NAVEE-app</string>
+    <!-- src:1a4a53a0ac312f19f55238c829e70b902b6c5c69 -->
+    <string name="onboarding_ways_summary_kit">NAVEE-app blijven gebruiken · computer en kabel</string>
+    <!-- src:95fc778aa2c0506012ea6d8ae25be273ba4e7574 -->
+    <string name="onboarding_ways_summary_phone">NAVEE-app blijven gebruiken · alleen deze telefoon</string>
+    <!-- src:8bf3a40776e212304098fe64f9319a6932262aec -->
+    <string name="onboarding_ways_summary_keep">NAVEE-app blijven gebruiken</string>
+    <!-- src:f3cfeee7fe347278dc96dab0b501a2324207435e -->
+    <string name="onboarding_ways_needs_kit">Een computer en een USB-kabel nodig</string>
+    <!-- src:38452ca5aa9b22389b37b028bee0a1c4659c2105 -->
+    <string name="onboarding_ways_only_without_navee">Alleen als je gaat stoppen met het gebruik van de NAVEE-app</string>
+    <!-- src:083d912ba6b2ea1f0c3e5c6c0dc534abfbbcd4bb -->
+    <string name="onboarding_ways_keeps_navee">De NAVEE-app blijft werken</string>
+    <!-- src:e85ae5c50596e23ff531ed22422011c9e565ced7 -->
+    <string name="onboarding_ways_remove_first">Als deze step in de NAVEE-app staat, verwijder hem daar dan eerst. Een step die daar nog een eigenaar heeft, weigert een nieuwe eigenaarssleutel.</string>
+    <!-- src:add531a8f339d786cd6202f052b43aaee370dfd0 -->
+    <string name="onboarding_ways_account">Je NAVEE-accountnummer gebruiken</string>
+    <!-- src:80749e84f2416aaf9fbe9397697b829427987a93 -->
+    <string name="onboarding_ways_account_detail">Wordt getoond in ‘Mijn steps’ in Volt op een andere telefoon</string>
+    <!-- src:62c0b14df1035a16f4e14214408d0587fb5fc138 -->
+    <string name="onboarding_step_your_key">Je eigenaarssleutel</string>
+    <!-- src:5dc1e3308df6c41545b1681a277980b135100095 -->
+    <string name="onboarding_step_navee_app">NAVEE-app</string>
+    <!-- src:e56161d3077a6262c7dfc93e3bd66b3fafb20189 -->
+    <string name="onboarding_step_what_you_have">Wat je hebt</string>
+    <!-- src:13d667b5096794b7dd43d58bcb2dfab6ff8fe22c -->
+    <string name="onboarding_step_your_way">Je manier van instellen</string>
+    <!-- src:339f006b1c659da6b68edacf0e605e4a7bb48f3d -->
+    <string name="onboarding_account_body">Volt maakt je eigenaarssleutel uit het nummer van je NAVEE-account. Dit is de eigenaarssleutel die de NAVEE-app al gebruikt, zodat de NAVEE-app blijft werken.</string>
+    <!-- src:cff1084cca5f1088f3df6a34fe2303cc4fcc3c66 -->
+    <string name="onboarding_account_not_a_number">Alleen de cijfers 0–9.</string>
+    <!-- src:5d1c03b5017fd9ed8bd77b0acae599dd8f99f078 -->
+    <string name="onboarding_account_zero">0 is geen accountnummer.</string>
+    <!-- src:6add26199a416365c2b5eac8fcc06fcbcad0a126 -->
+    <string name="onboarding_account_too_long">Dat nummer is te lang voor een accountnummer.</string>
+    <!-- src:d849207b6fad20d4665c4ad18393ba2a1cb34d6d -->
+    <string name="onboarding_account_navee_id">Dat lijkt op de NAVEE ID uit de instellingen van de NAVEE-app. Volt heeft de gebruikers-ID van je account nodig, een korter nummer.</string>
+    <!-- src:fe22d1b1c46b5e617a0cb99f3971d40fa5aa235b -->
+    <string name="onboarding_account_refused">De step heeft deze eigenaarssleutel geweigerd en er is niets aan veranderd. Controleer het accountnummer en probeer het opnieuw.</string>
 </resources>
