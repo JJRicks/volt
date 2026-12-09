@@ -46,8 +46,9 @@ struct BackupPage: View {
         .fileImporter(isPresented: $flow.picking, allowedContentTypes: [.item], allowsMultipleSelection: false) { result in
             flow.picked(try? result.get().first)
         }
-        .fileMover(isPresented: $flow.saving, file: flow.exported) { result in
-            if case .success = result { flow.saveFinished(saved: true) } else { flow.saveFinished(saved: false) }
+        // The sheet moves a copy of the prepared backup (BackupFlow.moving), so the prepared one stays for another try.
+        .fileMover(isPresented: $flow.saving, file: flow.moving) { result in
+            flow.saveFinished(to: try? result.get())
         }
         .alert(L.backupCloseTitle, isPresented: $flow.confirmingClose) {
             Button(L.backupStayHere, role: .cancel) {}
