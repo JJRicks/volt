@@ -318,11 +318,13 @@ public enum ReadingText {
     /// StatsScreen.display's unit rules (Live Stats, the iPhone's More readings): temperatures in the unit setting;
     /// the stored text worded as Live Stats words it (Telemetry.displayValue: "Locked", "36,5 V" in German); a speed or
     /// distance reading in mi as its miles at two decimals, with both units as "value  /  miles"; the stored trips' text
-    /// through metricText. `value` is the reading's text, `number` its metric number.
-    public static func liveStats(key: String, value stored: String?, number: Double?, units: String, temperature: String) -> String? {
+    /// through metricText. `value` is the reading's text, `number` its metric number. `worded` false keeps the stored
+    /// text as Home's reading cards show it (DashboardScreen.format has no displayValue: "Locked (1)", "36.5 V").
+    public static func liveStats(key: String, value stored: String?, number: Double?, units: String, temperature: String,
+                                 worded: Bool = true) -> String? {
         guard let stored else { return nil }
         if DisplayTemperature.isTemperature(key), let number { return DisplayTemperature.format(number, temperature, decimals: 0) }
-        let value: String = Telemetry.displayValue(key, stored, number) ?? stored
+        let value: String = worded ? Telemetry.displayValue(key, stored, number) ?? stored : stored
         if key == "stored_trips" { return DisplayUnits.metricText(value, units: units) }
         guard let number, units != "km" else { return value }
         let speed = key.hasSuffix("_kmh"), distance = key.hasSuffix("_km")

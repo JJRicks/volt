@@ -741,12 +741,13 @@ struct VoltDashboard: View {
     }
 
     /// A reading's value as Data's readings show it (MoreReadingsView's ReadingsList.value): a direction-less current or
-    /// power shows its magnitude; units from the unit settings.
+    /// power shows its magnitude; units from the unit settings. The stored text as Home shows it, not Live Stats'
+    /// wording (Android's DashboardScreen.format has no Telemetry.displayValue).
     static func readingValue(_ m: Metric, signed: Bool) -> String {
         var raw: String? = m.value
         if !signed, m.key == "current_a" || m.key == "power_w", let v = m.value, v.hasPrefix("-") { raw = String(v.dropFirst()) }
         return ReadingText.liveStats(key: m.key, value: raw ?? L.noReading, number: m.numericValue, units: UnitPreferences.units(),
-                                     temperature: UnitPreferences.temperature()) ?? L.noReading
+                                     temperature: UnitPreferences.temperature(), worded: false) ?? L.noReading
     }
 
     private var modeValue: ValueText { ValueText(text: state.r.driveMode ?? L.noReading, live: state.r.driveModeLive) }
