@@ -479,8 +479,11 @@ def value_out_of_context(term, terms, text):
 # Glossary terms whose words mean something else in some texts: "Stop to change" is stopping the
 # scooter on a row that can't change while riding, but in "Recording label · stop to change" the
 # recording is what stops. There the term is not used, and the Stop term (silence an alarm, end a
-# recording) applies to the text instead.
-OTHER_SENSE = {"stop to change": re.compile(r"(?<![^\W_])recordings?(?![^\W_])", re.IGNORECASE | re.UNICODE)}
+# recording) applies to the text instead. "Stop using the NAVEE app" is giving up an app, not
+# silencing an alarm: the Stop term's alarm verbs (de «Stopp», sv «stoppa») made stiff texts there
+# (#1005 r1, top-up 2.0.8-3), so the term is not required where the English says "stop using".
+OTHER_SENSE = {"stop to change": re.compile(r"(?<![^\W_])recordings?(?![^\W_])", re.IGNORECASE | re.UNICODE),
+               "stop": re.compile(r"(?<![^\W_])stop(?:s|ped|ping)?\s+using(?![^\W_])", re.IGNORECASE | re.UNICODE)}
 
 
 def used_in_another_sense(term, text):
