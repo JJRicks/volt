@@ -41,11 +41,14 @@ public final class FastSpeedReadsTest {
             max();
             probes();
             maxAgreed();
+            maxNeverDips();
             movingEvidence();
             reconnect();
             unasked();
             shown();
             gates();
+            heldLock();
+            menu();
             watcher();
             backup();
         } finally {
@@ -395,6 +398,97 @@ public final class FastSpeedReadsTest {
     }
 
     /**
+     * Review of 90f90eb0, F10: the Max riding mode shows never goes down between pushes. It keeps the highest faster speed
+     * shown since the latest push, not the one on screen now; only a push that disagrees takes it back to the session's.
+     */
+    private static void maxNeverDips() {
+        // The review's example: a session Max of 30.0 from pushes, faster 33.0 then 31.5 before the next push.
+        RidingValues v = new RidingValues();
+        v.sample(RidingValues.SPEED_KEY, 30.0, 0x92, 1000);
+        v.fastSpeed(33.0, 1300);
+        check(v.shownMaxKmh(30.0, 1350) == 33.0, "a new top of 33.0 on screen: Max 33.0");
+        v.fastSpeed(31.5, 1600);
+        check(v.shownMaxKmh(30.0, 1650) == 33.0, "a lower 31.5 next: Max stays 33.0 (" + v.shownMaxKmh(30.0, 1650) + ")");
+        v.fastSpeed(32.2, 1900);
+        check(v.shownMaxKmh(30.0, 1950) == 33.0, "and 32.2: still 33.0");
+        // The next push agrees: the session's Max takes 33.0 (FastSpeedReads.top), so nothing moves.
+        v.sample(RidingValues.SPEED_KEY, 32.0, 0x92, 2000);
+        check(v.shownMaxKmh(33.0, 2050) == 33.0, "an agreeing push: 33.0, now the session's");
+        v.fastSpeed(32.5, 2300);
+        check(v.shownMaxKmh(33.0, 2350) == 33.0, "a lower faster speed after it: 33.0");
+
+        // A push that disagrees: the one correction, back to the session's Max at that push, then no dip until the next.
+        RidingValues d = new RidingValues();
+        d.sample(RidingValues.SPEED_KEY, 30.0, 0x92, 1000);
+        d.fastSpeed(33.0, 1300); d.shownMaxKmh(30.0, 1350);
+        d.fastSpeed(31.5, 1600);
+        check(d.shownMaxKmh(30.0, 1650) == 33.0, "fixture: 33.0 held");
+        d.sample(RidingValues.SPEED_KEY, 29.0, 0x92, 2000);
+        check(d.shownMaxKmh(30.0, 2050) == 30.0, "a disagreeing push: back to the session's 30.0, never kept");
+        d.fastSpeed(31.0, 2300);
+        check(d.shownMaxKmh(30.0, 2350) == 31.0, "a new faster top over it: 31.0");
+        d.fastSpeed(30.4, 2600);
+        check(d.shownMaxKmh(30.0, 2650) == 31.0, "a lower one after it: 31.0 held");
+        d.sample(RidingValues.SPEED_KEY, 30.0, 0x92, 3000);
+        check(d.shownMaxKmh(31.0, 3050) == 31.0, "the next push agrees: 31.0, the session's");
+        // A faster speed older than the latest push isn't shown, so it never reaches Max.
+        d.fastSpeed(40.0, 2900);
+        check(d.shownMaxKmh(31.0, 3100) == 31.0, "an answer older than the push: not shown, not Max (" + d.shownMaxKmh(31.0, 3100) + ")");
+
+        // Zero and unsure answers, and the faster speed ageing out, don't take a shown top away before the next push.
+        RidingValues z = new RidingValues();
+        z.sample(RidingValues.SPEED_KEY, 30.0, 0x92, 1000);
+        z.fastSpeed(33.0, 1300);
+        check(z.shownMaxKmh(30.0, 1350) == 33.0, "fixture: 33.0 shown");
+        z.fastSpeed(0.0, 1600);
+        check(z.shownMaxKmh(30.0, 1650) == 33.0, "a faster 0: Max stays 33.0 (" + z.shownMaxKmh(30.0, 1650) + ")");
+        z.fastSpeed(null, 1900);
+        check(z.shownMaxKmh(30.0, 1950) == 33.0, "an unsure answer (dropped): Max stays 33.0 (" + z.shownMaxKmh(30.0, 1950) + ")");
+        check(z.shownMaxKmh(30.0, 1300 + RidingValues.FAST_SPEED_FRESH_MS + 500) == 33.0, "the faster speed aged out, no push yet: still 33.0");
+        check(z.shownMaxKmh(35.0, 3000) == 35.0, "a higher session Max always shows");
+        z.sample(RidingValues.SPEED_KEY, 29.0, 0x92, 3100);
+        check(z.shownMaxKmh(30.0, 3150) == 30.0, "the next push (disagreeing): the session's 30.0");
+        // A peak counts only for the push it was shown over: the one after the next starts again.
+        z.fastSpeed(30.5, 3400);
+        check(z.shownMaxKmh(30.0, 3450) == 30.5, "a new faster top: 30.5");
+        z.sample(RidingValues.SPEED_KEY, 28.0, 0x92, 4100);
+        check(z.shownMaxKmh(30.0, 4150) == 30.0, "another disagreeing push: 30.0, the old 33.0 not back");
+
+        // A new riding session starts with no shown peak: only its own Max.
+        RidingValues n = new RidingValues();
+        n.sample(RidingValues.SPEED_KEY, 20.0, 0x92, 1000);
+        check(n.shownMaxKmh(20.0, 1050) == 20.0, "a new session: its own Max, nothing of the last one's 33.0");
+        check(n.shownMaxKmh(null, 1100) == null, "no Max yet stays none");
+
+        // With FastSpeedReads deciding what shows and what Max agrees to, as riding mode wires them (refresh): the Max shown
+        // over a ride never goes down between pushes, and goes up as soon as a higher speed shows.
+        FastSpeedReads r = running(0);
+        r.top(0);
+        RidingValues w = new RidingValues();
+        double pushMax = 0;
+        // {time, 1 for a push or 0 for a faster answer, km/h}
+        double[][] ride = {{0, 1, 30.0}, {300, 0, 33.0}, {600, 0, 31.5}, {900, 0, 32.2}, {1000, 1, 32.5}, {1300, 0, 34.0},
+                {1600, 0, 33.6}, {1900, 0, 33.0}, {2000, 1, 33.5}, {2300, 0, 30.0}, {2600, 0, 29.0}, {3000, 1, 29.0}};
+        Double last = null;
+        for (double[] e : ride) {
+            long t = (long) e[0];
+            if (e[1] == 1) {
+                r.pushed(e[2], t); w.sample(RidingValues.SPEED_KEY, e[2], 0x92, t); pushMax = Math.max(pushMax, e[2]);
+                last = null;
+            } else {
+                r.asked(t - 200);
+                check(r.answered(0, answer((int) Math.round(e[2] * 10) & 255, false), t) != null, "fixture: " + e[2] + " shown at " + t);
+            }
+            w.fastSpeed(r.sampleKmh(), r.sampleMs());
+            Double top = r.top(0);
+            Double shown = w.shownMaxKmh(top == null ? pushMax : Math.max(pushMax, top), t + 10);
+            check(shown != null && (last == null || shown >= last), "t=" + t + ": Max " + shown + " never below the " + last + " shown since the push");
+            last = shown;
+        }
+        check(last == 34.0, "the ride's Max: 34.0, agreed by the push at 2000 (" + last + ")");
+    }
+
+    /**
      * Review of b7251ffe, F06 and F11 (R5): every answer whose byte isn't 0 is moving evidence for the stillness gates, sure
      * or not, kept through a refused, dropped or disagreeing read until it ages out. It only ever adds moving.
      */
@@ -700,6 +794,75 @@ public final class FastSpeedReadsTest {
         check(RidingValues.gateKmh(0.0, null, -1, null, -1, 1200) == 0.0, "no faster speed: the push alone");
         check(RidingValues.gateKmh(null, 0.0, 1000, null, -1, 1200) == null, "no push and a faster 0: still unknown (the stationary flag decides)");
         check(RidingValues.gateKmh(null, 2.0, 1000, null, -1, 1200) == 2.0, "no push and a faster 2.0: moving");
+    }
+
+    /**
+     * Review of #1019, finding 2: a queued riding-mode Lock carries a latched "still" (LatchedCondition over the stillness
+     * gate). A 0x71 answer showing movement must close it at once, because that evidence ages out (1.5 s) long before the
+     * zero push does (3 s): looked at only on pushes and at transmission, the Lock would go out on the stale zero push.
+     */
+    private static void heldLock() throws Exception {
+        Telemetry telemetry = new Telemetry();
+        FastSpeedReads r = running(0);
+        telemetry.accept(0x91, new byte[]{0, 72, 1, 0, 38, 3, 12, 30, 15, 100}, 1_000);
+        r.pushed(0.0, 1_000);
+        final long[] now = {1_000};
+        // RidingScreen.still(): the stationary flag and the gate's speed, the 0x71 moving evidence included.
+        java.util.function.BooleanSupplier still = () -> RidingFrames.still(true,
+                RidingValues.gateKmh(telemetry.liveSpeedKmh(now[0]), r.sampleKmh(), r.sampleMs(), r.movingKmh(), r.movingMs(), now[0]));
+        LatchedCondition looked = new LatchedCondition(still), unlooked = new LatchedCondition(still);
+        check(looked.holds() && unlooked.holds(), "the tap while stopped: held, and still holds");
+        // The 0x71 answer: 8.0 km/h, no push lands, and the write's callback takes 1.5-3.5 s.
+        r.asked(1_100); now[0] = 1_400; r.answered(0, answer(80, false), now[0]);
+        check(!still.getAsBoolean(), "fixture: the answer's moving evidence makes the gate say moving");
+        check(!looked.holds(), "the look after the answer closes the held Lock");
+        now[0] = 1_400 + RidingValues.FAST_SPEED_FRESH_MS + 1;
+        check(telemetry.liveSpeedKmh(now[0]) != null && still.getAsBoolean(), "fixture: at the send the evidence aged out and the zero push is still fresh");
+        check(unlooked.holds(), "fixture: never looked at after the answer, the Lock would go out on the stale zero push");
+        check(!looked.holds(), "looked at after the answer: it stays closed, the Lock never goes out");
+        // The wiring: every 0x71 answer taken is followed by that look, before anything returns.
+        String ble = new String(Files.readAllBytes(new File("src/com/jjricks/volt/BleController.java").toPath()), java.nio.charset.StandardCharsets.UTF_8);
+        String fast = ble.substring(ble.indexOf("private boolean fastFrame(Protocol.Frame f){"), ble.indexOf("if(cmd==0x90&&", ble.indexOf("private boolean fastFrame(Protocol.Frame f){")));
+        int taken = fast.indexOf("fastReads.answered(");
+        int look = fast.indexOf("lookAtHeldChange();", taken);
+        check(taken > 0 && look > taken && fast.indexOf("return", taken) < 0, "fastFrame looks at the held change after every 0x71 answer it takes");
+    }
+
+    /**
+     * Review of #1019, finding 1: the tune menu's and the still-learning sheet's close rule (4 mph) and change gate read the
+     * faster speed riding mode shows while it is fresh, not only the pushes' peak, and never let through a change the
+     * push-only rule refused.
+     */
+    private static void menu() throws Exception {
+        double close = RidingFrames.MENU_CLOSE_KMH;
+        // Pulling away: a fresh faster 7.0 km/h while the newest push is under 4 mph.
+        Double kmh = RidingFrames.menuKmh(true, 3.0, 7.0, 1_000, 1_200);
+        check(kmh != null && kmh >= close, "push peak 3.0, a fresh faster 7.0: at the close speed (" + kmh + ")");
+        RidingFrames.PickerSheet sheet = new RidingFrames.PickerSheet();
+        check(sheet.open(true) && !sheet.accept(kmh) && sheet.update(kmh) && !sheet.isOpen(), "the change is refused and the menu closes");
+        check(RidingFrames.menuKmh(true, null, 7.0, 1_000, 1_200) == 7.0, "no push since the last look: the faster speed alone closes it");
+        check(RidingFrames.menuKmh(true, 3.0, 7.0, 1_000, 1_000 + RidingValues.FAST_SPEED_FRESH_MS + 1) == 3.0, "a faster speed gone stale: the push peak");
+        check(RidingFrames.menuKmh(true, 3.0, null, -1, 1_200) == 3.0, "no faster readings: the push peak, as before");
+        check(RidingFrames.menuKmh(true, null, 0.0, 1_000, 1_200) == null, "a faster 0 and no push: no speed, as before");
+        check(RidingFrames.menuKmh(false, 3.0, 7.0, 1_000, 1_200) == null, "disconnected: no speed, as before");
+        check(RidingFrames.menuKmh(true, 9.0, 2.0, 1_000, 1_200) == 9.0, "a lower faster speed never lowers the push peak");
+        // Never through where the push-only rule refused: the same or a higher speed, null only when it was null.
+        Random rnd = new Random(1019);
+        for (int i = 0; i < 4000; i++) {
+            boolean connected = rnd.nextInt(5) != 0;
+            Double peak = rnd.nextInt(4) == 0 ? null : rnd.nextInt(120) / 10.0;
+            Double fast = rnd.nextInt(3) == 0 ? null : rnd.nextInt(120) / 10.0;
+            long fastMs = rnd.nextInt(3) == 0 ? -1 : rnd.nextInt(3000), now = 1500 + rnd.nextInt(2000);
+            Double before = RidingFrames.menuKmh(connected, peak), after = RidingFrames.menuKmh(connected, peak, fast, fastMs, now);
+            RidingFrames.PickerSheet a = new RidingFrames.PickerSheet(), b = new RidingFrames.PickerSheet();
+            a.open(true); b.open(true);
+            check(before == null || after != null && after >= before, "only ever higher: " + before + " -> " + after);
+            check(a.accept(before) || !b.accept(after), "never accepted where the push peak refused: " + before + " -> " + after);
+        }
+        // The wiring: the menu, the sheet and a rebuilt screen's reopening read it.
+        String screen = new String(Files.readAllBytes(new File("src/com/jjricks/volt/RidingScreen.java").toPath()), java.nio.charset.StandardCharsets.UTF_8);
+        check(screen.contains("RidingFrames.menuKmh(ble.connected(), ble.telemetry.takeSpeedPeak(now), ble.fastSpeedKmh(), ble.fastSpeedMs(), now)"), "the close rule and change gate (liveKmh) take the faster speed");
+        check(screen.contains("RidingValues.gateKmh(ble.telemetry.liveSpeedKmh(now), ble.fastSpeedKmh(), ble.fastSpeedMs(), null, -1, now)"), "a rebuilt screen reopens the menu only under the close speed, the faster speed included");
     }
 
     /** Riding mode's 100 ms watcher: only with Volt in front, and not forever on a sample that no longer changes. */

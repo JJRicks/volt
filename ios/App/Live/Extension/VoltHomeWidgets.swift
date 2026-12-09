@@ -583,7 +583,7 @@ struct VoltLockWidgetView: View {
             }
         }
         // A tap opens Volt on Home, where the lock bar is (VoltLinks): it never locks or unlocks.
-        .widgetURL(URL(string: "volt://home/lock"))
+        .widgetURL(VoltIdentifiers.homeLockURL)
         .containerBackground(for: .widget) { VoltWidgetPalette.background(dark) }
     }
 

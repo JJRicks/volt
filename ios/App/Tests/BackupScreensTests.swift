@@ -331,15 +331,21 @@ final class BackupScreensTests: XCTestCase {
         let written = try XCTUnwrap(f.exported)
         XCTAssertTrue(f.saving, "the save sheet opens")
         XCTAssertTrue(written.lastPathComponent.hasPrefix("volt-") && written.pathExtension == "voltbackup")
-        // Cancelled: no KeyBackups record; the file stays for Save backup.
-        f.saveFinished(saved: false)
+        // The sheet is handed a copy of the prepared backup, under the same name.
+        let moving = try XCTUnwrap(f.moving)
+        XCTAssertEqual(moving.lastPathComponent, written.lastPathComponent)
+        XCTAssertNotEqual(moving, written)
+        // Cancelled: no KeyBackups record; the file stays for Save backup, the sheet's copy goes.
+        f.saveFinished(to: nil)
         XCTAssertEqual(AppBackup.backedUpAt(p.storage, c), 0)
         XCTAssertTrue(FileManager.default.fileExists(atPath: written.path))
-        // Saved: recorded, the private copy gone.
+        XCTAssertFalse(FileManager.default.fileExists(atPath: moving.path))
+        XCTAssertNil(f.moving)
+        // Saved (the sheet moves its copy): read back, matched, recorded, the private copy gone.
         f.launchSave(); XCTAssertTrue(f.saving)
         let saved = root.appendingPathComponent("saved.voltbackup")
-        try FileManager.default.copyItem(at: written, to: saved)
-        f.saveFinished(saved: true)
+        try FileManager.default.moveItem(at: try XCTUnwrap(f.moving), to: saved)
+        f.saveFinished(to: saved)
         XCTAssertGreaterThan(AppBackup.backedUpAt(p.storage, c), 0)
         XCTAssertFalse(FileManager.default.fileExists(atPath: written.path))
         XCTAssertEqual(f.status, L.backupSaved)
@@ -352,6 +358,114 @@ final class BackupScreensTests: XCTestCase {
         assertNoKeyOutside(p, [Self.keyC])
         f.requestClose()
         XCTAssertFalse(FileManager.default.fileExists(atPath: f.folder.path))
+    }
+
+    /// #998: a saved file that isn't the backup written (truncated by the provider, a byte changed, gone, or a provider
+    /// that won't open it again) records no key as backed up: the screen says so, and Save backup stays offered with the
+    /// prepared copy; saving again somewhere that keeps it whole then counts. Forget still needs a saved backup meanwhile.
+    func testASavedFileThatDoesntReadBackRecordsNothing() throws {
+        let p = try phone("backup-unchecked")
+        let c = try withScooterC(p)
+        let f = backUpFlow(p)
+        f.createBackup(password: Self.password, repeated: Self.password)
+        let written = try XCTUnwrap(f.exported)
+        let good = try Data(contentsOf: written)
+        var flipped = good; flipped[good.count / 2] ^= 1
+        for (name, bytes) in [("truncated", good.dropLast(100)), ("a byte changed", flipped), ("one byte more", good + Data([0])), ("gone", nil)] as [(String, Data?)] {
+            f.launchSave(); XCTAssertTrue(f.saving, name)
+            let saved = root.appendingPathComponent("saved-" + UUID().uuidString + ".voltbackup")
+            try FileManager.default.moveItem(at: try XCTUnwrap(f.moving), to: saved)
+            if let bytes { try bytes.write(to: saved) } else { try FileManager.default.removeItem(at: saved) }
+            f.saveFinished(to: saved)
+            XCTAssertEqual(f.status, L.backupSaveUnchecked, name)
+            XCTAssertFalse(f.busy, name)
+            XCTAssertFalse(f.terminal, name)
+            XCTAssertEqual(AppBackup.backedUpAt(p.storage, c), 0, name + ": nothing recorded")
+            XCTAssertFalse(AppBackup.mayForget(p.storage, c), name + ": Forget still asks for a saved backup")
+            XCTAssertEqual(f.exported, written, name + ": the prepared copy stays")
+            XCTAssertTrue(FileManager.default.fileExists(atPath: written.path), name)
+        }
+        // Saved again, whole: counts.
+        f.launchSave()
+        let whole = root.appendingPathComponent("whole.voltbackup")
+        try FileManager.default.moveItem(at: try XCTUnwrap(f.moving), to: whole)
+        f.saveFinished(to: whole)
+        XCTAssertEqual(f.status, L.backupSaved)
+        XCTAssertGreaterThan(AppBackup.backedUpAt(p.storage, c), 0)
+        XCTAssertTrue(AppBackup.mayForget(p.storage, c))
+        f.requestClose()
+    }
+
+    /// Renders (RENDER_DIR): Back up after a saved file that didn't read back.
+    @MainActor
+    func testRenderUncheckedSave() throws {
+        guard let dir = ProcessInfo.processInfo.environment["RENDER_DIR"] else { throw XCTSkip("RENDER_DIR not set") }
+        let p = try phone("backup-render-unchecked")
+        _ = try withScooterC(p)
+        let f = backUpFlow(p)
+        f.createBackup(password: Self.password, repeated: Self.password)
+        let saved = root.appendingPathComponent("render-saved.voltbackup")
+        try FileManager.default.moveItem(at: try XCTUnwrap(f.moving), to: saved)
+        try Data(try Data(contentsOf: saved).dropLast(100)).write(to: saved)
+        f.saveFinished(to: saved)
+        XCTAssertEqual(f.status, L.backupSaveUnchecked)
+        // Scrolled to the end, as Android's validation does, so the message and Save backup are in sight.
+        UserDefaults.standard.set("bottom", forKey: "voltScroll")
+        defer { UserDefaults.standard.removeObject(forKey: "voltScroll") }
+        for (name, width, type) in TestRenderPNG.sizes {
+            try TestRenderPNG.png(BackupPage(flow: f), width: width, type: type,
+                                to: URL(fileURLWithPath: dir).appendingPathComponent("backup-save-unchecked-\(name).png"))
+        }
+        f.close()
+    }
+
+    /// #998: a provider that makes no progress for 20 s is given up (the scripted clock: no real waiting), nothing is
+    /// recorded, and Save backup stays offered.
+    func testAStalledReadBackRecordsNothing() throws {
+        final class Hung: BackupSavedFile, @unchecked Sendable {
+            let gate = DispatchSemaphore(value: 0)
+            func read(opened: () -> Void, chunk: (UnsafeRawBufferPointer) -> Bool) throws { gate.wait(); throw CocoaError(.fileReadUnknown) }
+            func abandon() { gate.signal() }
+        }
+        final class Clock: @unchecked Sendable { let lock = NSLock(); var ms: Int64 = 0 }
+        let p = try phone("backup-stalled")
+        let c = try withScooterC(p)
+        let f = backUpFlow(p)
+        let clock = Clock()
+        f.savedFile = { _ in Hung() }
+        f.readBackClock = BackupSaveCheck.Clock(nowMs: { clock.lock.lock(); defer { clock.lock.unlock() }; return clock.ms },
+                                                wait: { condition, ms in
+                                                    clock.lock.lock(); clock.ms += ms; clock.lock.unlock()
+                                                    _ = condition.wait(until: Date(timeIntervalSinceNow: 0.002))
+                                                })
+        f.createBackup(password: Self.password, repeated: Self.password)
+        let written = try XCTUnwrap(f.exported)
+        let saved = root.appendingPathComponent("stalled.voltbackup")
+        try FileManager.default.moveItem(at: try XCTUnwrap(f.moving), to: saved)
+        f.saveFinished(to: saved)
+        XCTAssertEqual(f.status, L.backupSaveUnchecked)
+        XCTAssertGreaterThanOrEqual(clock.ms, BackupSaveCheck.stallMs)
+        XCTAssertEqual(AppBackup.backedUpAt(p.storage, c), 0)
+        XCTAssertEqual(f.exported, written)
+        f.close()
+    }
+
+    /// #998: no room to unpack the check's copy: "Not enough free storage" (the restore's own words), not "Backup failed";
+    /// no file kept, nothing recorded, the choices open again.
+    func testNoRoomForTheCheckSaysSo() throws {
+        let p = try phone("backup-no-room")
+        let c = try withScooterC(p)
+        let f = backUpFlow(p)
+        p.storage.freeSpace = { _ in 0 }
+        f.createBackup(password: Self.password, repeated: Self.password)
+        XCTAssertEqual(f.status, TextCatalog.string("backup_engine_not_enough_free_storage"))
+        XCTAssertNil(f.exported)
+        XCTAssertFalse(f.saving)
+        XCTAssertFalse(f.busy)
+        XCTAssertTrue(f.categories.first { $0.id == "scooters" }?.enabled == true, "the choices open again")
+        XCTAssertEqual(AppBackup.backedUpAt(p.storage, c), 0)
+        XCTAssertEqual((try? FileManager.default.contentsOfDirectory(atPath: f.folder.path))?.filter { $0.hasSuffix(".voltbackup") } ?? [], [])
+        f.close()
     }
 
     /// Range source (range_source_<id>) goes with the scooter's preferences both ways: Android's backup brings scooter A's

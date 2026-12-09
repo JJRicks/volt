@@ -6,7 +6,7 @@
 Every language with status beta or stable must have:
   - res/<folder>/ text that passes merge.py's validation (keys, placeholders, plural forms, current
     src hashes, ladders, l10n_tag) and equals, byte for byte, what merge.py writes from its decisions;
-  - every translated lock and alarm key safety-agreed or safety-judged;
+  - every translated lock and alarm key safety-agreed or safety-judged, the iPhone-only area's (ios/Text/) included;
   - a line in res/xml/locales_config.xml, and android:localeConfig in the manifest.
 In the other direction, every res/values-* folder with text must belong to such a language, and
 locales_config.xml lists nothing else.
@@ -149,22 +149,28 @@ RELEASE_KEYS_SHOWN = 20  # how many fallback key names --release prints per lang
 
 def fallback_report(paths, tag):
     """(total, fallback, unconfirmed): translatable keys, [(key, why)] merge.py leaves to English and lock or
-    alarm keys translated without safety agreement, counted exactly as council.beta_report counts them."""
+    alarm keys translated without safety agreement, counted exactly as council.beta_report counts them.
+
+    total and fallback count Android's areas only (the release gate is Android's: the iPhone has its own, council.py
+    beta --ios). unconfirmed also covers the iPhone-only area (ios/Text/strings_ios.xml): its lock and alarm keys
+    reach ios/Text/<folder>/ only through the same safety path, so one translated without it fails here too."""
     categories = translib.plural_categories(translib.load_language(paths, tag))
-    sources, _ = translib.load_source(paths)
+    sources, _ = translib.load_source(paths, ios=True)
     total, fallback, unconfirmed = 0, [], []
     for area, rows in sources.items():
+        ios = area == translib.IOS_AREA
         decided = dict((r.get("key"), r) for r in translib.read_jsonl(paths.decisions(tag, area)))
         safety = translib.effective_safety(rows)
         for s in rows:
             if not s.translatable:
                 continue
-            total += 1
+            total += 0 if ios else 1
             d = decided.get(s.key)
             why = translib.why_english(s, d, categories)
             hit = [x for x in safety[s.key] if x in translib.SAFETY_BLOCKING]
             if why:
-                fallback.append((s.key, why + ("; %s" % ", ".join(hit) if hit else "")))
+                if not ios:
+                    fallback.append((s.key, why + ("; %s" % ", ".join(hit) if hit else "")))
             elif hit and d.get("outcome") not in council.SAFETY_TRANSLATED:
                 unconfirmed.append("%s (%s)" % (s.key, ", ".join(hit)))
     return total, fallback, unconfirmed

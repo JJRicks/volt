@@ -128,12 +128,7 @@ public enum AppBackup {
             // An earlier build's setup-key ties move into app_settings first, so this backup carries them (Android #989 F06).
             AccountKeyOffers.fold(storage.defaults)
             let live = try storage.preferences()
-            var keys: [String: String] = categories.contains("scooters") ? KeyBackups.held(try BackupArchive.profiles(live)) : [:]
-            // The text set aside, by its fingerprint: a backup holding exactly that text was saved (Android's heldKeys).
-            if categories.contains("scooters"), case let .string(aside)? = live["profiles"]?["unreadable"], !SavedScooterList.texts(aside).isEmpty {
-                keys[KeyBackups.UNREADABLE] = KeyBackups.fingerprint(unreadable: aside)
-            }
-            let held = HeldKeys(keys: keys)
+            let held = categories.contains("scooters") ? try heldKeys(live) : .empty
             let temporary = destination.deletingLastPathComponent().appendingPathComponent("." + destination.lastPathComponent + ".partial")
             let sink = try FileSink(creating: temporary)
             do {
@@ -147,7 +142,17 @@ public enum AppBackup {
         }
     }
     /// The KeyBackups records a written backup holds (key → fingerprint), never a key.
-    public struct HeldKeys: Sendable { let keys: [String: String]; public var isEmpty: Bool { keys.isEmpty }; public static let empty = HeldKeys(keys: [:]) }
+    public struct HeldKeys: Sendable, Equatable { let keys: [String: String]; public var isEmpty: Bool { keys.isEmpty }; public static let empty = HeldKeys(keys: [:]) }
+    /// BackupArchive.heldKeys: the KeyBackups records a backup of Scooters with these preferences gives, its readable
+    /// owner keys plus the fingerprint of any text set aside (a backup holding exactly that text was saved). Back up records
+    /// by it, and the save check reads the staged copy by it (BackupSaveCheck), so the two always agree.
+    static func heldKeys(_ prefs: BackupPrefs) throws -> HeldKeys {
+        var keys = KeyBackups.held(try BackupArchive.profiles(prefs))
+        if case let .string(aside)? = prefs["profiles"]?["unreadable"], !SavedScooterList.texts(aside).isEmpty {
+            keys[KeyBackups.UNREADABLE] = KeyBackups.fingerprint(unreadable: aside)
+        }
+        return HeldKeys(keys: keys)
+    }
     /// BackupActivity.recordKeys: once the backup's file is saved, Forget and Replace everything may let these keys go.
     public static func recordKeys(_ storage: AppBackupStorage, _ held: HeldKeys, now: Date = Date()) {
         guard !held.isEmpty else { return }

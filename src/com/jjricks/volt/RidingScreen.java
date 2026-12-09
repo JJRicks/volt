@@ -153,16 +153,17 @@ final class RidingScreen implements AppScreen {
      * with Volt in front and while the latest faster speed is fresh (RidingValues.watchFastSpeed); a pause stops it.
      */
     private static final long FAST_LOOK_MS = 100;
-    private long fastShownMs = -1;
+    private long fastShownMs = -1, fastPowerShownMs = -1;
     private boolean fastLooking;
     private final Runnable fastLook = this::lookAtFastSpeed;
     private void lookAtFastSpeed() {
         fastLooking = false;
         if (closed || service == null) return;
-        long at = service.ble.fastSpeedMs();
-        if (at < 0) return;
-        if (at != fastShownMs) refresh();
-        else if (RidingValues.watchFastSpeed(host.resumed(), at, SystemClock.elapsedRealtime())) lookForFastSpeed();
+        // The faster power (FastPowerReads) lands between the faster speeds: a newer one of either refreshes.
+        long at = service.ble.fastSpeedMs(), powerAt = service.ble.fastPowerMs();
+        if (at < 0 && powerAt < 0) return;
+        if (at != fastShownMs || powerAt != fastPowerShownMs) refresh();
+        else if (RidingValues.watchFastSpeed(host.resumed(), Math.max(at, powerAt), SystemClock.elapsedRealtime())) lookForFastSpeed();
     }
     private void stopFastLook() { clockHandler.removeCallbacks(fastLook); fastLooking = false; }
     private void lookForFastSpeed() {
@@ -896,7 +897,7 @@ final class RidingScreen implements AppScreen {
         if (closed) return;
         long now = SystemClock.elapsedRealtime();
         BleController ble = service == null ? null : service.ble;
-        Double kmh = ble == null || !ble.connected() ? null : ble.telemetry.liveSpeedKmh(now);
+        Double kmh = ble == null || !ble.connected() ? null : RidingValues.gateKmh(ble.telemetry.liveSpeedKmh(now), ble.fastSpeedKmh(), ble.fastSpeedMs(), null, -1, now);
         boolean below = kmh == null || kmh < RidingFrames.MENU_CLOSE_KMH;
         if (KeptPlace.reopensTuneMenu(Boolean.TRUE.equals(place), controlsShown(now), below)) edit();
     }
@@ -923,10 +924,15 @@ final class RidingScreen implements AppScreen {
         alertBanner.close();
     }
 
-    /** The speed the menu's close rule looks at: the fastest reading from this connection since the last look, or null. */
+    /**
+     * The speed the menu's close rule looks at: the fastest reading from this connection since the last look, or the faster
+     * speed shown while it is fresh when that is higher (RidingFrames.menuKmh), or null.
+     */
     private Double liveKmh() {
         BleController ble = service == null ? null : service.ble;
-        return ble == null ? null : RidingFrames.menuKmh(ble.connected(), ble.telemetry.takeSpeedPeak(SystemClock.elapsedRealtime()));
+        if (ble == null) return null;
+        long now = SystemClock.elapsedRealtime();
+        return RidingFrames.menuKmh(ble.connected(), ble.telemetry.takeSpeedPeak(now), ble.fastSpeedKmh(), ble.fastSpeedMs(), now);
     }
 
     /**
@@ -1025,7 +1031,10 @@ final class RidingScreen implements AppScreen {
             // F13); the one on screen counts while it shows (shownMaxKmh).
             Double fastTop = ble.fastSpeedTop(session.openedMs);
             if (fastTop != null) session.speed().top(fastTop);
-            if (RidingValues.watchFastSpeed(host.resumed(), fastShownMs, now)) lookForFastSpeed();
+            // And the power the extra battery reads bring: only riding mode's power readout and bar show it (shownPower).
+            fastPowerShownMs = ble.fastPowerMs();
+            session.values.fastPower(ble.fastPowerW(), fastPowerShownMs);
+            if (RidingValues.watchFastSpeed(host.resumed(), Math.max(fastShownMs, fastPowerShownMs), now)) lookForFastSpeed();
             // Simulated readings never change the real scooter's saved scale (RidingValues.followSimulation).
             session.values.followSimulation(service.simulating(), config::powerScale);
             session.feed(ble.telemetry.metrics(), now, charging != null && charging > 0, units, layout.on(RidingLayout.TENTHS));
@@ -1312,8 +1321,8 @@ final class RidingScreen implements AppScreen {
     }
 
     private void showPower(long now) {
-        RidingValues.Power p = session.values.power(now);
-        RidingValues.Reading sample = session.values.reading(RidingValues.POWER_KEY, now);
+        RidingValues.Power p = session.values.shownPower(now);
+        RidingValues.Reading sample = session.values.shownPowerReading(now);
         RidingValues.PowerScale scale = session.values.scale();
         if (p.watts == null) {
             watts.set("", T.ridingNoValue(), "", "", ui.dim, ui.dim);
@@ -1602,7 +1611,7 @@ final class RidingScreen implements AppScreen {
             case RidingLayout.POWER: {
                 String name = powerName();
                 s.rungs = new String[]{name};
-                RidingValues.Power p = v.power(now);
+                RidingValues.Power p = v.shownPower(now);
                 if (p.watts == null) { none(s); break; }
                 split(s, Fmt.quantity(Fmt.integerNumber(Math.round(p.watts)), Fmt.unit(UnitCode.WATT)));
                 if (p.direction == RidingValues.Direction.REGEN && p.watts < 0) s.color = ui.ok;
@@ -3802,8 +3811,8 @@ final class RidingScreen implements AppScreen {
                 }
                 top = 100;
             } else if (RidingLayout.POWER.equals(content)) {
-                RidingValues.Power p = v.power(now);
-                sample = v.reading(RidingValues.POWER_KEY, now);
+                RidingValues.Power p = v.shownPower(now);
+                sample = v.shownPowerReading(now);
                 if (p.watts != null) {
                     value = Math.abs(p.watts);
                     boolean regen = p.direction.regen() && p.watts < 0;

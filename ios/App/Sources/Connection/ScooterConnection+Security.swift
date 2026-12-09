@@ -16,6 +16,9 @@ struct SecurityState: Equatable {
     /// A change is waiting (any), and which.
     var busy = false
     var pending: String?
+    /// The switch change waiting for Volt's own PIN read (PinReadHold), when no change is in flight: its switch stays
+    /// enabled, so a second tap cancels it with nothing sent (MoreScreen, #964 review finding 5).
+    var held: String?
     var pin: PinRules.PinState?
     var pinReadPending = false
     /// The status read's proximity bit, nil when not reported.
@@ -40,10 +43,13 @@ struct SecurityState: Equatable {
     var pinOn: Bool { pin?.status == 0 && pin?.configured == true && pin?.enabled == true }
     var pinPending: Bool { pending == "pin" }
     var proximityPending: Bool { pending == "proximity_key" || confirming }
-    /// The PIN switch: shown on/off from a good read; enabled for the owner with a PIN set and nothing waiting.
+    /// The PIN switch: shown on/off from a good read; enabled for the owner with a PIN set and nothing waiting but its own
+    /// held change (a second tap cancels that).
     var pinSwitch: Bool? { pin == nil || pin!.status != 0 ? nil : pin!.enabled }
-    var pinSwitchEnabled: Bool { owner && !busy && pin != nil && pin!.status == 0 && pin!.configured }
-    var proximitySwitchEnabled: Bool { ProximityFollowUp.switchEnabled(owner: owner, busy: busy, proximity: proximity, paired: paired, pinOn: pinOn) }
+    var pinSwitchEnabled: Bool { owner && (!busy || held == PinReadHold.pin) && pin != nil && pin!.status == 0 && pin!.configured }
+    var proximitySwitchEnabled: Bool {
+        ProximityFollowUp.switchEnabled(owner: owner, busy: busy && held != ProximityFollowUp.KEY, proximity: proximity, paired: paired, pinOn: pinOn)
+    }
 
     /// MoreScreen.pinStatus: the PIN row's sub-line.
     var pinStatus: String {
@@ -105,6 +111,7 @@ extension ScooterConnection {
         // A switch change waiting for Volt's own PIN read (one tap, PinReadHold) shows as pending, as a change in flight
         // does (MoreScreen: pending() else heldChange()).
         out.pending = s.pendingChange?.request.feature ?? s.heldChange
+        out.held = s.pendingChange == nil ? s.heldChange : nil
         out.busy = out.pending != nil
         out.pin = s.pinState
         out.pinReadPending = s.pinReadPending
@@ -131,10 +138,19 @@ extension ScooterConnection {
     }
 
     /// The Security page closed or Volt left the screen (BleController.securityLeft): a switch change still waiting for its
-    /// PIN read is dropped, never sent.
+    /// PIN read is dropped, never sent (the session tells sessionHeldChangeEnded, which publishes).
     func securityLeft() {
         guard let s = session, s.heldChange != nil else { return }
         s.securityLeft()
+    }
+
+    /// The switch change that waited for its PIN read ended with nothing sent (its read timed out or failed, its backstop,
+    /// a second tap, the page left): the page's state goes out now, without it, so its switch stops showing as pending in
+    /// the same turn as the words, and a tap meant to cancel can't land on a hold that is gone and start the change
+    /// again (#1013 F01; Android: endHeld's completion refreshes MoreScreen). A drop or close leaves .ready, which
+    /// publishes the page empty.
+    func sessionHeldChangeEnded(_ s: Session) {
+        guard s === session else { return }
         publishControls()
     }
 

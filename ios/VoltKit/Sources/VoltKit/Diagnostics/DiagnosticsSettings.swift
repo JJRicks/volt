@@ -26,7 +26,9 @@ public enum DiagnosticsSettings {
     /// phone that never changed them is Android's byte for byte (an absent key is the default: off).
     public static let IPHONE_KEYS = [AppleMaps.enabledKey, AppleMaps.cardKey, AppleMaps.explainedKey]
     /// Per-scooter keys (prefix + profile id), shown for the selected scooter under the prefix's name.
-    public static let SCOOTER_PREFIXES = ["charge_alerts_", "charge_charger_", "range_source_", "range_follow_mode_", "home_reading_1_v1_", "home_reading_2_v1_"]
+    public static let SCOOTER_PREFIXES = ["charge_alerts_", "charge_charger_", "range_source_", "range_follow_mode_", "home_reading_1_v1_", "home_reading_2_v1_",
+                                          // Faster live readings' automatic check (Android's FastVerify.Record): numbers only.
+                                          "faster_verify_"]
     public static let SET = "(set)"
     static let CHOICE = "[A-Za-z0-9_.:-]{1,32}"
     static let ENCODED = "[a-z_]{1,16}=-?[0-9]{1,6}(;[a-z_]{1,16}=-?[0-9]{1,6}){0,11}"

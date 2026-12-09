@@ -1,6 +1,6 @@
-// IdentifyModel.limited, Android's BleController.limitedBanner since 2.0.8 (#965, #9: owner Dec 7 2026): the "Limited
-// controls on this model" banner shows only while a ready link's model can't be told (modelUnidentified), always with
-// its Identify pill. An identified model never shows it, whatever Volt maps for it.
+// IdentifyModel.limited, Android's BleController.limitedBanner since 2.0.8 (#965, #9: owner Dec 7 2026; #979): the
+// "Limited controls on this model" banner shows only while a ready link's model can't be told (not identified yet, or an
+// identity conflict), always with its Identify pill. An identified model never shows it, whatever Volt maps for it.
 
 import XCTest
 @testable import VoltKit
@@ -22,7 +22,12 @@ final class IdentifyModelTests: XCTestCase {
         XCTAssertFalse(IdentifyModel.limited(nil, ready: true))
     }
 
-    func testTheBannerAlwaysCarriesIdentify() {
+    /// Outside an identity conflict the banner is exactly modelUnidentified (the Compatibility page's Identify); a
+    /// conflict shows the banner, with its Identify, but not the Compatibility page's (#979).
+    func testOutsideAConflictTheBannerIsModelUnidentified() {
+        let conflict = DeviceDescriptor.of(serial: "Q2547ZZ9US7777777", advertisedPid: "25381", advertisedWallMs: 1)
+        XCTAssertTrue(IdentifyModel.limited(conflict, ready: true))
+        XCTAssertFalse(IdentifyModel.offered(conflict))
         let cases: [DeviceDescriptor] = [
             DeviceDescriptor.of(serial: "N3990000US0000001", advertisedPid: ""),
             DeviceDescriptor.of(serial: "N2443000US0000001", advertisedPid: "24431"),

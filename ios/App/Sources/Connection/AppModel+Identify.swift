@@ -1,5 +1,5 @@
 // Android's Identify (BleController.identifyModel), offered on the Controls page's "Limited controls on this model"
-// banner while the connected scooter's model can't be told (IdentifyModel.offered): its refusals, then the connection's
+// banner while the connected scooter's model can't be told (IdentifyModel.limited): its refusals, then the connection's
 // own search and reconnect (ScooterConnection.identify), and the notice after ("Model ID captured" or "not captured"),
 // shown as Android's toast through the ride messages' line. Nothing here sends anything to a scooter.
 
@@ -7,13 +7,14 @@ import Foundation
 import VoltKit
 
 extension AppModel {
-    /// The banner (BleController.limitedBanner): a ready link to a model Volt can't identify yet. Never the simulation.
+    /// The banner and its Identify pill (BleController.limitedBanner): a ready link to a model Volt can't identify yet,
+    /// or whose advertised Model ID conflicts with its serial (#979). Never the simulation.
     func limitedModel(_ c: ScooterConnection?) -> Bool {
         guard let c, !c.isSimulated else { return false }
         return IdentifyModel.limited(c.session?.descriptor, ready: c.phase == .ready)
     }
 
-    /// The banner's Identify pill (BleController.modelUnidentified).
+    /// The Compatibility page's Identify (BleController.modelUnidentified: not identified yet and no conflict).
     func identifyOffered(_ c: ScooterConnection?) -> Bool {
         guard let c, !c.isSimulated, c.phase == .ready else { return false }
         return IdentifyModel.offered(c.session?.descriptor)
