@@ -33,6 +33,8 @@ package com.jjricks.volt;
 final class FastSpeedReads {
     /** The Lab switch (app_settings; travels in a backup). On when absent (the owner, Dec 8 2026); an explicit off stays off. */
     static final String KEY = "faster_live_readings";
+    /** KEY's value when absent: every reader of KEY (BleController, the Lab's switch) uses this one default. */
+    static final boolean DEFAULT_ON = true;
     static final int CMD = 0x71;
     static final long PERIOD_MS = 300;
     static final long ANSWER_TIMEOUT_MS = 1000;

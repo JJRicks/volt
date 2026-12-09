@@ -390,7 +390,9 @@ public final class FastVerifyTest {
     /** The switch: on for a fresh install, an explicit off respected; and in a backup both travel. */
     private static void defaults() throws Exception {
         String ble = new String(Files.readAllBytes(new File("src/com/jjricks/volt/BleController.java").toPath()), StandardCharsets.UTF_8);
-        check(ble.contains("getBoolean(FastSpeedReads.KEY,true)") && !ble.contains("getBoolean(FastSpeedReads.KEY,false)"), "a missing switch reads as on");
+        check(FastSpeedReads.DEFAULT_ON, "a missing switch reads as on");
+        check(ble.contains("getBoolean(FastSpeedReads.KEY,FastSpeedReads.DEFAULT_ON)") && !ble.contains("getBoolean(FastSpeedReads.KEY,true)")
+                && !ble.contains("getBoolean(FastSpeedReads.KEY,false)"), "the controller reads the switch with the shared default");
         FastSpeedReads r = reads(); r.shown(0);
         check(!r.wanted(false, true, true, 0), "an explicit off: no reads, checking included");
         check(r.wanted(true, true, true, 0), "on: reads");

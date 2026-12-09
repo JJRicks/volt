@@ -828,7 +828,7 @@ public final class BleController {
     private int[] fastLayout(){return ModelRegistry.rideReadSpeed(descriptor());}
     private static final long FAST_TICK_MS=50,FAST_SUMMARY_MS=60_000;
     /** The switch: on when never set (the owner, Dec 8 2026); an explicit off stays off. */
-    private boolean fastEnabled(){return context.getSharedPreferences("app_settings",Context.MODE_PRIVATE).getBoolean(FastSpeedReads.KEY,true);}
+    private boolean fastEnabled(){return context.getSharedPreferences("app_settings",Context.MODE_PRIVATE).getBoolean(FastSpeedReads.KEY,FastSpeedReads.DEFAULT_ON);}
     /**
      * Whether the Lab offers Faster live readings for this scooter: its family is verified by hand
      * (ModelRegistry.rideReadSpeedKnown; a simulated model too, which never reads) or can be checked (rideReadSpeedToVerify).
