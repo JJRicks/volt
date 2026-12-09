@@ -31,7 +31,7 @@ final class RidesParityAppTests: XCTestCase {
         while !until() && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
     }
 
-    /// Twenty fixes heading north at 5.5 m/s with a rise in height, and one motion summary.
+    /// Twenty fixes heading north at 5.5 m/s, the barometer climbing about half a metre a second, and one motion summary.
     private func seedPhone(_ id: String) throws {
         let journal = try PhoneRideJournal(directory: root.appendingPathComponent("phone-rides", isDirectory: true))
         let w0: Int64 = 1_791_806_400_000, m0: Int64 = 1000
@@ -41,6 +41,7 @@ final class RidesParityAppTests: XCTestCase {
             let wall = w0 + Int64(t) * 1000, mono = m0 + Int64(t) * 1000
             rows += PhoneRideJournal.row("GPS", wall, mono, [.double(0.5 + Double(t) * 5.5 / 111_195.0), .double(-160.0), .double(4.0),
                                                               .double(5.5), .double(0.4), .double(12.0 + Double(t) * 0.5), .double(3.0)])
+            rows += PhoneRideJournal.row("PRESSURE", wall + 100, mono + 100, [.double(1013.25 - Double(t) * 0.06)])
         }
         rows += PhoneRideJournal.row("MOTION", w0 + 20_500, m0 + 20_500, [.int(40), .double(1.5)])
         try journal.appendBatch(id, journal: rows, motion: "")
