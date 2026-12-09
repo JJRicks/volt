@@ -175,11 +175,15 @@ final class RidesParityRenderTests: XCTestCase {
         // Content y c shows at host y frameY + c - offset (offset counted from the content's top). The shots step one
         // visible height at a time from the top; the bars above and below come from the first and last shots.
         let frameY = scroll.convert(scroll.bounds, to: host.view).minY
-        let insetTop = scroll.adjustedContentInset.top, insetBottom = scroll.adjustedContentInset.bottom
+        // Covered at the bottom: the safe area only. The adjusted bottom inset can't be used: a bottom-anchored page keeps
+        // a filler inset there (1,099 pt while it showed its skeleton), which would leave no visible height.
+        let insetTop = scroll.adjustedContentInset.top, insetBottom = min(scroll.safeAreaInsets.bottom, scroll.adjustedContentInset.bottom)
         let visible = scroll.bounds.height - insetTop - insetBottom, total = scroll.contentSize.height
+        NSLog("RidesParityRenderTests: insets %.1f / %.1f (adjusted bottom %.1f), visible %.1f", insetTop, insetBottom,
+              scroll.adjustedContentInset.bottom, visible)
         var strips: [UIImage] = []
         var shown: CGFloat = 0, top: UIImage?, last: UIImage?
-        while shown < total && strips.count < 40 {
+        while shown < total && visible > 0 && strips.count < 40 {
             let offset = min(shown, max(0, total - visible))
             scroll.setContentOffset(CGPoint(x: 0, y: offset - insetTop), animated: false)
             settleScroll()
