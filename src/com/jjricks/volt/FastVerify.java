@@ -181,6 +181,8 @@ final class FastVerify {
 
         void clear() { times.clear(); values.clear(); report = null; reportMs = -1; }
         boolean reported() { return reportMs >= 0; }
+        /** The latest report's values, or null. */
+        double[] last() { return report == null ? null : report.clone(); }
         /** An answer (only once a report has come; one older than the last report has missed its turn). */
         void answer(double[] v, long atMs) {
             if (reportMs < 0 || atMs < reportMs) return;
@@ -220,13 +222,28 @@ final class FastVerify {
         boolean speedShown() { return record.speed.verified() && !speedStopped; }
         boolean powerShown() { return record.power.verified() && !powerStopped; }
 
-        void speedAnswer(double kmh, long atMs) { if (Double.isFinite(kmh)) speedPending.answer(new double[]{kmh}, atMs); }
+        void speedAnswer(double kmh, long atMs) { speedAnswer(kmh, true, atMs); }
+        /**
+         * An unwrapped 0x71 answer (FastSpeedReads.checkKmh()). Unsure (no push or sure chain confirmed its band: most of them
+         * at the check's 1 s pace) it could be a wrap away, so it is judged but never wild: off, it is one that didn't agree.
+         */
+        void speedAnswer(double kmh, boolean sure, long atMs) { if (Double.isFinite(kmh)) speedPending.answer(new double[]{kmh, sure ? 1 : 0}, atMs); }
         void speedReport(double kmh, long atMs) {
             if (!Double.isFinite(kmh) || kmh < 0) return;
             speedPending.report(new double[]{kmh}, atMs, (a, t, from, fromMs, to, toMs) -> {
                 Verdict v = speed(a[0], t, from[0], fromMs, to[0], toMs);
+                if (v.wild && a[1] == 0) v = new Verdict(v.counted, v.high, false, false);
                 if (v.counted) judge(true, v);
             });
+        }
+        /**
+         * A push disagreed with the reads' unwrapped speed and they dropped their chain (FastSpeedReads.disagreements()): one
+         * answer that didn't agree. Never wild on its own: a wrong band near a wrap is not a wrong layout. Only the reads'
+         * DISAGREES stop (several pushes in a row) says that (speedStop()).
+         */
+        void speedDisagreed() {
+            double[] push = speedPending.last();
+            judge(true, new Verdict(true, push != null && push[0] >= HIGH_KMH, false, false));
         }
         /** A 0x72 answer (FastPowerReads.decode); UNREPORTED of them before any report with power: NO_REPORT. */
         void powerAnswer(double volts, double amps, long atMs) {
