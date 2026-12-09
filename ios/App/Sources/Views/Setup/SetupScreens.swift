@@ -52,10 +52,11 @@ final class SetupSession: ObservableObject {
     /// A way was set this setup (the ways page, a way's own link, Welcome's owner-file link); false after reset, and for
     /// Add a scooter's QR card, which skips the questions (review F04).
     private(set) var pathSet = false
-    /// The connection report's setup section for the setup SetupBack last ended (Cancel, Skip, Go to Home), and the
-    /// scooters it was for: the Couldn't-connect offer comes only once setup's pages are gone (CompatRootSheet), after
-    /// the session's reset (review F01). Kept in memory until another setup opens.
-    var endedReport: (ids: Set<UUID>, report: DiagnosticsMap)?
+    /// The connection report's setup section for the setup SetupBack last ended (Cancel, Skip, Go to Home), for each
+    /// scooter it was for: the Couldn't-connect offer comes only once setup's pages are gone (CompatRootSheet), after
+    /// the session's reset (review F01). Kept in memory until another setup opens. A scooter let go of on the way keeps
+    /// the section it had then (keepReport, #1037 r1 F02).
+    var endedReport: [UUID: DiagnosticsMap]?
     /// The answers (Android keeps them as tick flags in setup's progress; the iPhone's setup progress is this session):
     /// "Already have a key or a backup?" (SetupWays.HAVE_YES / HAVE_NO) and "Keep using the NAVEE app with this
     /// scooter?" (NAVEE_KEEP, NAVEE_VOLT_ONLY, NAVEE_NOT_SURE); nil before an answer. An answer changes only the
@@ -80,14 +81,17 @@ final class SetupSession: ObservableObject {
     @Published private(set) var accountKey: String?
     /// The connect step's note once a scooter was picked ("Volt already has this key for …").
     @Published var notice: String?
-    /// The saved scooter the connect step is connecting, once a scooter was picked.
-    @Published var scooterID: UUID?
+    /// The saved scooter the connect step is connecting, once a scooter was picked. A let-go scooter picked again is
+    /// tried on the way chosen now: its kept report goes (letGo).
+    @Published var scooterID: UUID? { didSet { if let id = scooterID { letGo[id] = nil } } }
     /// The scooter this setup created (Android's KEY_CREATED): until an owner check accepts its key, a corrected key or
     /// another route reuses or releases it (SetupConnectView.reuseOrRelease).
     @Published var createdID: UUID?
-    /// The scooters "Set up another way" let go of (keepReport): the setup that ends still reports its attempts on them
-    /// (endWithReport), so a later Couldn't connect report doesn't say they weren't made during setup (#1016 r2).
-    private(set) var letGo: Set<UUID> = []
+    /// The scooters "Set up another way" let go of (keepReport), each with setup's report as it was then: the setup that
+    /// ends still reports its attempts on them (endWithReport), so a later Couldn't connect report doesn't say they
+    /// weren't made during setup (#1016 r2), and names the way they were tried with, not the one chosen after (#1037 r1
+    /// F02). Until a later pick tries one again (scooterID).
+    private(set) var letGo: [UUID: DiagnosticsMap] = [:]
     @Published var error: String?
     /// Setup run again from My scooters' Add a scooter or Settings' checklist (Android's restart: KEY_RERUN): the path
     /// page says Cancel instead of Skip, and Cancel returns to `returnPath`.
@@ -147,21 +151,24 @@ final class SetupSession: ObservableObject {
         madeKey = nil; accountKey = nil; notice = nil; scooterID = nil; createdID = nil; error = nil; rerun = false; returnPath = []
         ownerFile = nil; ownerFileRefusal = nil; keyUpdatePick = nil; madeKeylessID = nil; madeKeylessPriorRole = 0; keyUpdateRole = nil
         homeStylePick = nil
-        pathSet = false; endedReport = nil; letGo = []
+        pathSet = false; endedReport = nil; letGo = [:]
     }
 
-    /// Before setup lets go of its scooters ("Set up another way"): they stay this setup's for the report it ends with.
+    /// Before setup lets go of its scooters ("Set up another way"): they stay this setup's for the report it ends with,
+    /// as it reads now (the way they were tried with, the refusal they gave), not as the next way will make it.
     func keepReport() {
-        letGo.formUnion([scooterID, createdID].compactMap { $0 })
+        let now = setupReport()
+        for id in [scooterID, createdID].compactMap({ $0 }) { letGo[id] = now }
     }
 
-    /// The report section of the setup about to end, kept over the reset (SetupBack.leave, finish): for its scooters now
-    /// and the ones it let go of on the way (keepReport).
+    /// The report section of the setup about to end, kept over the reset (SetupBack.leave, finish): for its scooters now,
+    /// and for the ones it let go of on the way as kept then (keepReport), unless a later pick tried them again.
     func endWithReport() {
-        let ids = Set([scooterID, createdID].compactMap { $0 }).union(letGo)
-        let ended: (ids: Set<UUID>, report: DiagnosticsMap)? = ids.isEmpty ? nil : (ids: ids, report: setupReport())
+        var ended = letGo
+        let now = setupReport()
+        for id in [scooterID, createdID].compactMap({ $0 }) where ended[id] == nil { ended[id] = now }
         reset()
-        endedReport = ended
+        endedReport = ended.isEmpty ? nil : ended
     }
 
     /// Opens the guide on its first question: from Welcome (first run, its stack replaced), or again over the page it was

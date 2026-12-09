@@ -1438,6 +1438,8 @@ final class SetupScreensTests: XCTestCase {
         let key = "860012345678", elsewhere = TextCatalog.string("ble_failed_new_key_elsewhere")
         lostReply(m, owner: key, address: sighting.address)
         let session = SetupSession()
+        session.have = SetupWays.HAVE_YES
+        session.path = .identity
         session.identityText = key
         let w = SetupConnectView.add(sighting, model: m, session: session)!
         let kW = NewOwnerKey.key(w.id.uuidString)
@@ -1482,11 +1484,50 @@ final class SetupScreensTests: XCTestCase {
         XCTAssertEqual(NewOwnerKey.offer(AccountKeyOffers.Records(settings).get(kW), savedMac: nil, address: sightingB.address!.text), .ELSEWHERE)
         XCTAssertFalse(MadeKeyPromptHost.due(r!, key: key, settings: settings), "no made-key popup for a typed key")
         // #1016 r2: setup ends (skipped): a Couldn't connect report on W, whose attempts were made during setup before
-        // Set up another way let go of it, still says so, as one on R does; another scooter's doesn't.
-        session.path = .account
+        // Set up another way let go of it, still says so, as one on R does; another scooter's doesn't. #1037 r1 F02: W's
+        // names the typed key's way it was tried with, never the way chosen after it.
+        session.path = .restore
         session.endWithReport()
         XCTAssertEqual(session.report(for: w.id)["recorded"], .bool(true), "W's attempts were made during setup")
+        XCTAssertEqual(session.report(for: w.id)["way"], .string(SetupFlow.Path.identity.rawValue), "the way W was tried with")
         XCTAssertEqual(session.report(for: r!.id)["recorded"], .bool(true))
+        XCTAssertEqual(session.report(for: UUID())["recorded"], .bool(false))
+    }
+
+    /// #1037 r1 F02: a scooter "Set up another way" let go of keeps setup's report as it was then (the way it was tried
+    /// with, the refusal it gave), during setup and once setup ends, not the way chosen after; a later pick that tries
+    /// it again reports the way it's tried with then. Android's setUpAnotherWay drops setup's pointers to it, so its
+    /// report says recorded false; the iPhone keeps them since #1016 r2 (IOS-ANDROID-DIFFERENCES).
+    func testALetGoScooterReportsTheWayItWasTriedWith() {
+        let m = model(ManualScheduler())
+        let session = SetupSession()
+        session.have = SetupWays.HAVE_YES
+        session.navee = SetupWays.NAVEE_KEEP
+        session.path = .identity
+        let typed = UUID(), own = UUID(), restored = UUID()
+        session.createdID = own
+        session.scooterID = typed
+        session.recordRefusal(SetupWays.SHOWN_OWNER_REJECTED)
+        let tried = session.setupReport()
+        XCTAssertEqual(tried["way"], .string(SetupFlow.Path.identity.rawValue))
+        SetupConnectView.anotherWay(model: m, session: session, router: Router())
+        XCTAssertEqual(session.createdID, own, "not tied: setup's own scooter stays until the next pick decides")
+        XCTAssertNil(session.scooterID)
+        // The restore way next: its scooter reports it; the let-go ones keep the typed key's way and its refusal.
+        session.path = .restore
+        session.refusalShown = nil
+        session.scooterID = restored
+        XCTAssertEqual(session.report(for: typed), tried, "during setup")
+        XCTAssertEqual(session.report(for: own), tried, "setup's own, let go of with the typed key's way")
+        XCTAssertEqual(session.report(for: restored)["way"], .string(SetupFlow.Path.restore.rawValue))
+        // Picked again on the restore way: tried with it now.
+        session.scooterID = typed
+        XCTAssertEqual(session.report(for: typed)["way"], .string(SetupFlow.Path.restore.rawValue))
+        session.endWithReport()
+        XCTAssertNil(session.scooterID)
+        XCTAssertEqual(session.report(for: own), tried, "after setup ends, as the review's trigger")
+        XCTAssertEqual(session.report(for: own)["refusal_shown"], .string(SetupWays.SHOWN_OWNER_REJECTED))
+        XCTAssertEqual(session.report(for: typed)["way"], .string(SetupFlow.Path.restore.rawValue), "tried again")
         XCTAssertEqual(session.report(for: UUID())["recorded"], .bool(false))
     }
 
