@@ -295,6 +295,15 @@ final class DockSheetMotionTests: XCTestCase {
         XCTAssertFalse(s.rowsTake)
     }
 
+    /// HubPages.dockSwipe: up more than twice the slop (8 pt) and more up than across.
+    func testTheDocksSwipe() {
+        XCTAssertFalse(DockSheetMotion.dockSwipe(up: 16, across: 0), "twice the slop: not yet")
+        XCTAssertTrue(DockSheetMotion.dockSwipe(up: 16.5, across: 0))
+        XCTAssertTrue(DockSheetMotion.dockSwipe(up: 30, across: 29))
+        XCTAssertFalse(DockSheetMotion.dockSwipe(up: 30, across: 30), "as much across: the item's")
+        XCTAssertFalse(DockSheetMotion.dockSwipe(up: -40, across: 0), "down: nothing")
+    }
+
     func testNewAndClose() {
         let s = DockSheetMotion()
         XCTAssertFalse(s.showing)

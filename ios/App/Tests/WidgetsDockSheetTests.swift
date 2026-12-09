@@ -1,0 +1,255 @@
+// Widgets Home's dock swipe-up (WidgetsDockSheet over VoltKit's DockSheetMotion): All's tap and the dock's pull, a row
+// picked (the sheet closes and the page opens once, never from a closing sheet), the dock's taps while a swipe took the
+// touch, Reduce Motion, and the owner leaving. With RENDER_DIR set (remote-test.sh --renders) it also draws the frame
+// sequence of a pull, its spring open, a drag down with its snap-back, and a close, at 375 x 812 (dark, and light at key
+// frames) and on the iPhone Duo open (951 x 669), on a scripted clock.
+
+import SwiftUI
+import UIKit
+import XCTest
+import VoltKit
+@testable import Volt
+
+final class WidgetsDockSheetTests: XCTestCase {
+    private var suite: String!
+    private var model: AppModel!
+    private var now = 0.0
+
+    override func setUp() {
+        suite = "volt-dock-sheet-\(UUID().uuidString)"
+        let settings = UserDefaults(suiteName: suite)!
+        let clock = ManualScheduler()
+        model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
+                         makeScheduler: { clock }, policyClock: clock)
+        now = 0
+    }
+
+    override func tearDown() {
+        model.connection?.close()
+        UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+    }
+
+    /// A sheet on the scripted clock at 375 x 812 (safe area 50 / 34), the dock 96 pt tall, the All list 560 pt.
+    @MainActor
+    private func scripted(width: CGFloat = 375, height: CGFloat = 812, body: CGFloat = 560, reduce: Bool = false) -> WidgetsDockSheet {
+        let sheet = WidgetsDockSheet()
+        sheet.drivesFrames = false
+        sheet.clock = { [unowned self] in self.now }
+        sheet.reduceMotion = { reduce }
+        sheet.layerMoved(CGRect(x: 0, y: 0, width: width, height: height), safe: EdgeInsets(top: 50, leading: 0, bottom: 34, trailing: 0))
+        sheet.dockMoved(CGRect(x: 0, y: height - 34 - 96, width: width, height: 96))
+        sheet.bodyMeasured(body)
+        return sheet
+    }
+
+    @MainActor
+    private func runSettle(_ sheet: WidgetsDockSheet) {
+        for _ in 0..<120 where sheet.motion?.settling == true { now += 1.0 / 60; sheet.tick() }
+    }
+
+    @MainActor
+    func testAllsTapSpringsTheSheetOpenAndARowOpensItsPageOnce() {
+        let sheet = scripted()
+        XCTAssertFalse(sheet.handed)
+        sheet.openAll()
+        XCTAssertTrue(sheet.handed, "the dock hands over in the same frame")
+        XCTAssertEqual(sheet.motion?.state, .opening)
+        XCTAssertEqual(sheet.motion?.travel, Double(812 - 34 - 96) - Double(812 - 34 - 560), "the dock's top to the open sheet's")
+        XCTAssertFalse(sheet.dockTapsAllowed, "the dock takes no tap while the sheet shows")
+        runSettle(sheet)
+        XCTAssertEqual(sheet.motion?.state, .open)
+        let router = Router()
+        let battery = AreaRegistry.shared.subjects[HubPages.battery]!.route
+        sheet.openRow(battery, router: router)
+        XCTAssertEqual(router.path, [battery], "the page opens on Home's stack")
+        XCTAssertEqual(sheet.motion?.state, .closing, "and the sheet closes")
+        sheet.openRow(Route(HubPages.settings), router: router)
+        XCTAssertEqual(router.path, [battery], "a closing sheet's row opens nothing")
+        sheet.leave()
+        XCTAssertEqual(sheet.motion?.letGo, true, "Home left for the page: the close finishes, let go")
+        sheet.openAll()
+        XCTAssertEqual(sheet.motion?.state, .closing, "a let-go sheet never reopens")
+        runSettle(sheet)
+        XCTAssertFalse(sheet.handed, "gone: the dock shows again")
+        XCTAssertTrue(sheet.dockTapsAllowed)
+    }
+
+    @MainActor
+    func testATapOnTheDimClosesAndTheCatcherHoldsAClosingSheet() {
+        let sheet = scripted()
+        sheet.openAll()
+        XCTAssertFalse(sheet.catcherShown)
+        runSettle(sheet)
+        sheet.tapDim()
+        XCTAssertEqual(sheet.motion?.state, .closing)
+        XCTAssertTrue(sheet.catcherShown, "while it closes every touch goes to the catcher, none to its rows or the page")
+        XCTAssertFalse(sheet.motion?.rowsTake ?? true)
+        runSettle(sheet)
+        XCTAssertFalse(sheet.catcherShown)
+        XCTAssertFalse(sheet.handed)
+    }
+
+    @MainActor
+    func testReduceMotionOpensAndClosesAtOnce() {
+        let sheet = scripted(reduce: true)
+        sheet.openAll()
+        XCTAssertEqual(sheet.motion?.state, .open)
+        XCTAssertEqual(sheet.motion?.offset, 0)
+        sheet.close()
+        XCTAssertFalse(sheet.handed, "closed at once")
+    }
+
+    @MainActor
+    func testADockItemsTapOpensItsPageOnlyWhenNoSheetShows() {
+        let sheet = scripted()
+        let router = Router()
+        let battery = AreaRegistry.shared.subjects[HubPages.battery]!.route
+        sheet.openItem(battery, router: router)
+        XCTAssertEqual(router.path, [battery])
+        router.path = []
+        sheet.openAll()
+        sheet.openItem(battery, router: router)
+        XCTAssertEqual(router.path, [], "covered by the sheet: nothing")
+    }
+
+    @MainActor
+    func testTheMorphsColoursAreTheDocksAndTheSheets() {
+        for scheme in [ColorScheme.dark, .light] {
+            let c = WidgetsDockColours(scheme: scheme)
+            XCTAssertEqual(c.dock >> 24, 255)
+            XCTAssertEqual(c.sheet >> 24, 255)
+            XCTAssertEqual(c.dock & 0xffffff, scheme == .dark ? 0x1F201E : 0xFFFFFF, "the dock's surface")
+            XCTAssertEqual(c.sheet & 0xffffff, scheme == .dark ? 0x111211 : 0xF3F3F0, "Volt's background")
+        }
+    }
+
+    // MARK: Renders
+
+    @MainActor
+    func testRenders() throws {
+        guard let dir = ProcessInfo.processInfo.environment["RENDER_DIR"] else { throw XCTSkip("RENDER_DIR not set") }
+        try sequence(dir: dir, tag: "375", size: CGSize(width: 375, height: 812), safe: UIEdgeInsets(top: 50, left: 0, bottom: 34, right: 0),
+                     scheme: .dark, full: true)
+        try sequence(dir: dir, tag: "375", size: CGSize(width: 375, height: 812), safe: UIEdgeInsets(top: 50, left: 0, bottom: 34, right: 0),
+                     scheme: .light, full: false)
+        try sequence(dir: dir, tag: "duo", size: CGSize(width: 951, height: 669), safe: UIEdgeInsets(top: 0, left: 0, bottom: 21, right: 0),
+                     scheme: .dark, full: false)
+    }
+
+    /// The frames: the dock, a pull at 10 to 75%, a release at 30% springing open (its bounce), a drag down 15% and its
+    /// snap-back, a drag down 30% and its close back into the dock. Key frames only when not full.
+    @MainActor
+    private func sequence(dir: String, tag: String, size: CGSize, safe: UIEdgeInsets, scheme: ColorScheme, full: Bool) throws {
+        let sheet = WidgetsDockSheet()
+        sheet.drivesFrames = false
+        sheet.clock = { [unowned self] in self.now }
+        sheet.reduceMotion = { false }
+        now = 100
+        let router = Router()
+        let stage = DockStage(sheet: sheet).environmentObject(model).environmentObject(router)
+        let host = UIHostingController(rootView: stage)
+        host.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
+        let window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        window.overrideUserInterfaceStyle = host.overrideUserInterfaceStyle
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.frame = window.bounds
+        spin(0.4)
+        let inherited = host.view.safeAreaInsets
+        host.additionalSafeAreaInsets = UIEdgeInsets(top: max(0, safe.top - inherited.top), left: 0,
+                                                     bottom: max(0, safe.bottom - inherited.bottom), right: 0)
+        spin(0.4)
+        let name = "dock-swipe-\(tag)-\(scheme == .dark ? "dark" : "light")"
+        func shot(_ frame: String) throws {
+            spin(0.3)
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 2
+            let image = UIGraphicsImageRenderer(bounds: host.view.bounds, format: format).image { _ in
+                host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+            }
+            try XCTUnwrap(image.pngData()).write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name)-\(frame).png"))
+        }
+        try shot("00-dock")
+        // The pull: shown from the swipe's recognition, then 1:1 with the finger. The first frames lay the sheet out.
+        let m = DockSheetMotion()
+        sheet.adoptForRender(m)
+        let pull = m.pull()
+        sheet.settled()
+        spin(0.4)
+        let travel = m.travel
+        XCTAssertGreaterThan(travel, 0, "the travel is known once the sheet is laid out")
+        XCTAssertEqual(sheet.layerFrame, CGRect(origin: .zero, size: size), "the sheet covers the screen edge to edge")
+        // The safe area the page has (the test window's own, raised toward the phone's where it is less).
+        XCTAssertEqual(sheet.safe.top, host.view.safeAreaInsets.top, accuracy: 0.5)
+        XCTAssertEqual(sheet.safe.bottom, host.view.safeAreaInsets.bottom, accuracy: 0.5)
+        XCTAssertEqual(sheet.dockFrame.maxY, size.height - sheet.safe.bottom, accuracy: 0.5, "the dock sits on the home indicator's inset")
+        for share in (full ? [0.1, 0.2, 0.3, 0.5, 0.75] : [0.2, 0.5]) {
+            m.follow(pull, distance: share * travel)
+            sheet.changed()
+            try shot(String(format: "01-pull-%02d", Int(share * 100)))
+        }
+        // Let go at 30%, at rest: the spring open with its one bounce.
+        m.follow(pull, distance: 0.3 * travel)
+        m.release(pull, velocity: 0, gestureMs: 900, now: now)
+        let start = now
+        for t in (full ? [0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4] : [0.25]) {
+            now = start + t
+            sheet.tick()
+            try shot(String(format: "02-spring-%03dms", Int(t * 1000)))
+        }
+        now = start + 2
+        sheet.tick()
+        XCTAssertEqual(m.state, .open)
+        try shot("03-open")
+        guard full else { window.isHidden = true; return }
+        // A drag down on the header by 15%: back open (the snap-back up).
+        var drag = m.take(y: 300)
+        m.drag(drag, y: 300 + 0.15 * travel)
+        sheet.changed()
+        try shot("04-drag-down-15")
+        m.drop(drag, y: 300 + 0.15 * travel, velocity: 0, gestureMs: 900, now: now)
+        let back = now
+        for t in [0.1, 0.2] { now = back + t; sheet.tick(); try shot(String(format: "05-snap-back-%03dms", Int(t * 1000))) }
+        now = back + 2
+        sheet.tick()
+        // A drag down by 30%: past the commit point, it closes back into the dock.
+        drag = m.take(y: 300)
+        m.drag(drag, y: 300 + 0.3 * travel)
+        sheet.changed()
+        try shot("06-drag-down-30")
+        m.drop(drag, y: 300 + 0.3 * travel, velocity: 0, gestureMs: 900, now: now)
+        let closing = now
+        for t in [0.08, 0.16, 0.24] { now = closing + t; sheet.tick(); try shot(String(format: "07-close-%03dms", Int(t * 1000))) }
+        now = closing + 2
+        sheet.tick()
+        XCTAssertEqual(m.state, .gone)
+        try shot("08-dock-again")
+        window.isHidden = true
+        window.rootViewController = nil
+    }
+
+    private func spin(_ seconds: TimeInterval) {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+    }
+}
+
+/// Home's bottom for the renders: the page's background with stand-in cards, the dock in the bottom safe area as Home
+/// puts it, and the sheet over everything.
+private struct DockStage: View {
+    @ObservedObject var sheet: WidgetsDockSheet
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 12) {
+                ForEach(0..<6, id: \.self) { _ in
+                    RoundedRectangle(cornerRadius: 18, style: .continuous).fill(VoltPalette.surface).frame(height: 132)
+                }
+            }
+            .padding(16)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) { WidgetsDock(sheet: sheet) }
+        .overlay { WidgetsDockSheetLayer(sheet: sheet) }
+        .background(VoltPalette.background.ignoresSafeArea())
+    }
+}

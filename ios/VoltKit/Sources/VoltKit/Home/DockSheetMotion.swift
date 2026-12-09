@@ -58,6 +58,12 @@ public final class DockSheetMotion {
         self.fling = max(minFling, fling); self.lift = lift
     }
 
+    /// HubPages.dockSwipe: a touch on the dock pulls the sheet once it went up more than twice the touch slop, and more up
+    /// than across (taps and sideways moves stay the dock's).
+    public static func dockSwipe(up: Double, across: Double, slop: Double = SheetSpring.SLOP_PT) -> Bool {
+        up > slop * 2 && up > across
+    }
+
     /// Shown (the dock handed over to it), and not yet gone.
     public var showing: Bool { state != .new && state != .gone }
     /// A settle runs (the caller draws frames until it ends).
