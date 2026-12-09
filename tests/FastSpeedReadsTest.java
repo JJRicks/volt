@@ -33,6 +33,7 @@ public final class FastSpeedReadsTest {
             wrapped();
             launch();
             braking();
+            reconnect();
             unasked();
             shown();
             gates();
@@ -279,6 +280,59 @@ public final class FastSpeedReadsTest {
         gap.pushed(6.0, 1000);
         gap.asked(1100);
         check(gap.answered(0, answer(30, false), 1200) == 3.0, "the next push under 8 km/h: shown again");
+    }
+
+    /**
+     * BleController's loop as it runs on the handler: riding mode refreshes every second and stays open across a
+     * disconnect and a reconnect. disconnect() and suspend() cancel the handler's pending work (the posted tick with it);
+     * with stopOnClose (close()/suspend() call fastStop) the next link's refresh starts the loop again and reads flow.
+     * Returns the reads asked on the second link.
+     */
+    private static long ride(boolean stopOnClose) {
+        FastSpeedReads r = new FastSpeedReads();
+        FastSpeedReads.Loop loop = new FastSpeedReads.Loop();
+        boolean tickPosted = false, ready = true;
+        int generation = 1, linked = -1;
+        long tickAt = 0, secondLinkReads = 0, answerAt = -1;
+        for (long t = 0; t <= 16_000; t += 10) {
+            if (t == 5000) {  // disconnect(): handler.removeCallbacksAndMessages(null), then close()
+                tickPosted = false; ready = false; generation++;
+                if (stopOnClose) loop.stop();
+            }
+            if (t == 8000) { ready = true; generation++; }  // the reconnect's link is ready
+            if (t % 1000 == 0) {  // riding mode's refresh: pushes and liveSpeedShown()
+                if (ready) r.pushed(5.0, t);
+                r.shown(t);
+                if (loop.start(true)) { tickPosted = true; tickAt = t; }
+            }
+            if (answerAt >= 0 && t >= answerAt && linked == generation) { r.answered(0, answer(52, false), t); answerAt = -1; }
+            if (tickPosted && t >= tickAt) {
+                if (linked != generation) { r.reset(LAYOUT); linked = generation; answerAt = -1; }
+                r.expire(t);
+                boolean wanted = r.wanted(true, ready, true, t);
+                if (!loop.keep(wanted, r.outstanding(), false)) { tickPosted = false; continue; }
+                if (r.due(wanted, false, t)) { r.asked(t); answerAt = t + 150; if (t >= 8000) secondLinkReads++; }
+                tickAt = t + 50;
+            }
+        }
+        return secondLinkReads;
+    }
+
+    /** F01: riding mode open across a disconnect and a reconnect; the loop starts again on the new link. */
+    private static void reconnect() throws Exception {
+        long reads = ride(true);
+        check(reads >= 15, "reads flow again after the reconnect: " + reads);
+        check(ride(false) == 0, "fixture: without the stop (cfdd7953) the loop stays marked running and never restarts");
+        FastSpeedReads.Loop loop = new FastSpeedReads.Loop();
+        check(!loop.start(false) && !loop.running(), "switch off: never starts");
+        check(loop.start(true) && !loop.start(true), "started once: a second refresh doesn't start a second loop");
+        check(loop.keep(false, true, false) && loop.keep(false, false, true) && loop.running(), "an answer out or a read queued keeps it");
+        check(!loop.keep(false, false, false) && !loop.running() && loop.start(true), "nothing left: it ends, and the next refresh starts it");
+        String ble = new String(Files.readAllBytes(new File("src/com/jjricks/volt/BleController.java").toPath()), java.nio.charset.StandardCharsets.UTF_8);
+        check(ble.contains("private void fastStop(){handler.removeCallbacks(fastTickRun);fastLoop.stop();"), "fastStop stops the loop");
+        check(ble.contains("readPolicy=null;authVariant=\"\";\n        fastStop();\n        ++generation;"), "close() (every end of a link, disconnect() included) stops it");
+        check(ble.contains("wanted=false;handler.removeCallbacksAndMessages(null);fastStop();"), "suspend() stops it with the handler's work, even when it returns before close()");
+        check(ble.contains("if(fastLoop.start(fastEnabled()))handler.post(fastTickRun);"), "riding mode's refresh starts it");
     }
 
     private static void unasked() {

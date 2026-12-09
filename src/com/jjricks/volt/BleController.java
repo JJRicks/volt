@@ -816,7 +816,7 @@ public final class BleController {
     private void notice(CharSequence text,String logged){message=ConnectionText.notice(dropReason,text);event(logged);changed();}private void changed(){if(listener!=null)listener.changed();}
     // ---- Faster live readings (Lab; FastSpeedReads) ----
     /** This link's extra 0x71 reads; reset for each connection (fastGeneration). */
-    private final FastSpeedReads fastReads=new FastSpeedReads();private boolean fastLoop;private int fastGeneration=-1;private long fastLoggedReads,fastLoggedMisses,fastSummaryMs;
+    private final FastSpeedReads fastReads=new FastSpeedReads();private final FastSpeedReads.Loop fastLoop=new FastSpeedReads.Loop();private int fastGeneration=-1;private long fastLoggedReads,fastLoggedMisses,fastSummaryMs;
     /** The loop's one runnable (close() removes it) and the read it has queued but not yet sent (pump() sends or drops it), or null. */
     private final Runnable fastTickRun=this::fastTick;private byte[] fastQueued;
     private static final long FAST_TICK_MS=50,FAST_SUMMARY_MS=60_000;
@@ -827,7 +827,7 @@ public final class BleController {
      * A screen showing the live speed says so on each refresh (riding mode); the extra reads run while one has within
      * FastSpeedReads.SHOWN_HOLD_MS, and stop on their own once none has.
      */
-    public void liveSpeedShown(){if(simulating())return;fastReads.shown(now());if(!fastLoop&&fastEnabled()){fastLoop=true;handler.post(fastTickRun);}}
+    public void liveSpeedShown(){if(simulating())return;fastReads.shown(now());if(fastLoop.start(fastEnabled()))handler.post(fastTickRun);}
     /** The newest 0x71 speed accepted for showing (km/h) and when (elapsed ms), or null / -1. Never a recording's input. */
     public Double fastSpeedKmh(){return fastGeneration==generation&&state==State.READY?fastReads.sampleKmh():null;}
     public long fastSpeedMs(){return fastGeneration==generation&&state==State.READY?fastReads.sampleMs():-1;}
@@ -839,7 +839,7 @@ public final class BleController {
         if(fastQueued!=null&&!queued(fastQueued))fastQueued=null;
         boolean ready=!simulating()&&state==State.READY&&authenticated&&gatt!=null&&workAllowed();
         boolean wanted=fastReads.wanted(fastEnabled(),ready,visible,t);
-        if(!wanted&&!fastReads.outstanding()&&fastQueued==null){fastLoop=false;fastSummary(true);return;}
+        if(!fastLoop.keep(wanted,fastReads.outstanding(),fastQueued!=null)){fastSummary(true);return;}
         // Queued, it counts as asked only when pump() sends it (its answer is due from then); a read the queue already held
         // (send()'s duplicate check) or refused is no read of ours.
         if(fastQueued==null&&fastReads.due(wanted,fastWriteBusy(),t)){byte[] frame=Protocol.frame(FastSpeedReads.CMD,null);fastQueued=frame;send(frame);if(fastQueued==frame&&!queued(frame))fastQueued=null;}
@@ -850,7 +850,7 @@ public final class BleController {
      * Every end of a link (close()) and a pause that cancels the handler's work (suspend()): the loop ends with them, so the
      * next link's riding-mode refresh (liveSpeedShown) starts it again.
      */
-    private void fastStop(){handler.removeCallbacks(fastTickRun);fastLoop=false;fastQueued=null;}
+    private void fastStop(){handler.removeCallbacks(fastTickRun);fastLoop.stop();fastQueued=null;}
     private boolean queued(byte[] frame){for(byte[] q:queue)if(q==frame)return true;return false;}
     /** The connection activity's counts (numbers only): once a minute while reading, and when the reads end. */
     private void fastSummary(boolean ending){
@@ -948,7 +948,7 @@ public final class BleController {
         writing=true;if(mutation!=null&&Arrays.equals(frame,mutation.bytes)){mutation.sent=true;mutation.sentMs=now();long token=mutation.token;int s=generation;handler.postDelayed(()->mutationTimeout(s,token),6500);}
         if(cmd==0x7a){pinReadPending=true;pinReadToken=mutation!=null&&mutation.ack?mutation.token:0;int s=generation;long request=++pinReadSequence;handler.postDelayed(()->{if(s==generation&&request==pinReadSequence&&pinReadPending){pinReadPending=false;logCommand(CommandLog.Kind.READ,null,"pin",-1,CommandLog.Outcome.TIMEOUT,-1,null,null,4500);pinReadMissing();endHeld(PinReadHold.End.READ_TIMED_OUT);}},4500);}
         // The extra reads' frames (several a second) are counted in one line instead (fastSummary), so the activity keeps its history.
-        if(!ScooterCommands.sensitiveCommand(cmd)&&!(cmd==FastSpeedReads.CMD&&fastLoop))event(String.format(Locale.ROOT,"Send 0x%02X (%d bytes)",cmd,frame.length));
+        if(!ScooterCommands.sensitiveCommand(cmd)&&!(cmd==FastSpeedReads.CMD&&fastLoop.running()))event(String.format(Locale.ROOT,"Send 0x%02X (%d bytes)",cmd,frame.length));
         int result;if(Build.VERSION.SDK_INT>=33)result=gatt.writeCharacteristic(writer,frame,type);else{writer.setWriteType(type);writer.setValue(frame);result=gatt.writeCharacteristic(writer)?0:-1;}
         if(result!=0){writing=false;if(mutation!=null&&Arrays.equals(frame,mutation.bytes))mutation.sent=false;failed("Send failed",true,ConnectionEventLog.Reason.WRITE_FAILED,result);return;}
         if(mutation!=null&&Arrays.equals(frame,mutation.bytes)&&mutation.sentHook!=null){Runnable hook=mutation.sentHook;mutation.sentHook=null;hook.run();}
@@ -992,7 +992,7 @@ public final class BleController {
         if(!checksumNoted&&decoder.checksum()==Protocol.Checksum.AFTER_HEADER){checksumNoted=true;event("Scooter replies use the header-free checksum");}
         for(Protocol.Frame f:frames){
             lastFrameMs=now();frameSleptMs=cadence.slept();if(f.flag!=0){failed(M.bleFailedUnsupportedFirmware(),false,ConnectionEventLog.Reason.UNSUPPORTED_RESPONSE,-1);return;}
-            if(!ScooterCommands.sensitiveCommand(f.cmd)&&!(f.cmd==FastSpeedReads.CMD&&fastLoop))event(String.format(Locale.ROOT,"Receive 0x%02X · status %d · %d bytes",f.cmd,f.error(),f.data.length-1));
+            if(!ScooterCommands.sensitiveCommand(f.cmd)&&!(f.cmd==FastSpeedReads.CMD&&fastLoop.running()))event(String.format(Locale.ROOT,"Receive 0x%02X · status %d · %d bytes",f.cmd,f.error(),f.data.length-1));
             if(f.cmd==0x30){
                 if(f.error()!=0){ownerRefused(f.error());return;}
                 if(f.data.length>1){authVariant=CompatibilityReport.authVariant(f.data.length,f.data[1]&255);try{send(Protocol.challengeResponse(f,1));challengePending=true;}catch(Exception e){failed(M.bleFailedOwnerCheck(),false,ConnectionEventLog.Reason.AUTHENTICATION_FAILED,-1);return;}}
