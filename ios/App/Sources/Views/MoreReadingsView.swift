@@ -11,7 +11,7 @@ import VoltKit
 struct VoltSectionLabel: View {
     let text: String
     var body: some View {
-        Text(text.uppercased())
+        Text(text.uppercased(with: SearchFold.locale)) // toUpperCase(Fmt.locale(Locale.ROOT)): Turkish "İ"
             // Ui.sectionLabel (Ui.java:289-292): 11 sp semibold capitals, 0.08 em apart, 4 dp in, 14 dp above, 6 below.
             .font(VoltType.sectionLabel.font)
             .tracking(VoltType.sectionTracking)

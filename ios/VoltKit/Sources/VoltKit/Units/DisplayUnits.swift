@@ -5,7 +5,8 @@
 // rounded back or re-derived from a shown number. The two settings are Android's preferences, under the same names and
 // values ("units": "mi", "km" or "dual"; "temperature_unit": "c" or "f"), so a later backup restore maps one to one.
 //
-// Every word and template comes from `UnitWords`, which reads the text catalog (English only for now). Numbers round half up, as Java's String.format does (JavaFormat.fixed).
+// Every word and template comes from `UnitWords`, which reads the text catalog. Numbers go through Fmt, as Java's do:
+// half up, in the shown language's separators (Locale.US's while Volt is English).
 
 import Foundation
 
@@ -152,11 +153,8 @@ public enum DisplayUnits {
     /// DisplayUnits.KM_PER_MILE.
     public static let kmPerMile = 1.609344
 
-    static func fixed(_ value: Double, _ decimals: Int) -> String {
-        if value.isNaN { return "NaN" }
-        if value.isInfinite { return value < 0 ? "-Infinity" : "Infinity" }
-        return JavaFormat.fixed(value, Swift.max(0, Swift.min(6, decimals)))
-    }
+    /// Fmt.decimal(Locale.US, value, decimals): "NaN" and "Infinity" as Java's String.format writes them.
+    static func fixed(_ value: Double, _ decimals: Int) -> String { Fmt.decimal(.us, value, decimals) }
 
     static func choose(_ metric: String, _ imperial: String, _ units: String) -> String {
         if units == "km" { return metric }
@@ -201,8 +199,10 @@ public enum DisplayUnits {
     private static let metricPattern = try! NSRegularExpression(pattern: "([0-9]+(?:\\.[0-9]+)?) (km/h|km)\\b")
 
     /// metricText: every "N km" and "N km/h" in a reading's text in the rider's units ("12.50 km" → "7.77 mi"), two
-    /// decimals; with both, "7.77 mi / 12.50 km". In km the text is returned as it is (English).
+    /// decimals; with both, "7.77 mi / 12.50 km". In km the text is returned as it is while Volt is English; in another
+    /// language each metric quantity is written again in its separators (metricOnly).
     public static func metricText(_ text: String?, units: String) -> String? {
+        if let text, units == "km", !Fmt.legacy { return metricOnly(text) }
         guard let text, units != "km" else { return text }
         let ns = text as NSString
         var out = "", last = 0
@@ -210,11 +210,34 @@ public enum DisplayUnits {
             out += ns.substring(with: NSRange(location: last, length: match.range.location - last))
             let digits = ns.substring(with: match.range(at: 1)), unit = ns.substring(with: match.range(at: 2))
             let amount = Double(digits)! / kmPerMile
-            let converted = UnitWords.quantity(fixed(amount, 2), unit == UnitWords.kmh ? UnitWords.mph : UnitWords.mi)
-            out += choose(ns.substring(with: match.range), converted, units)
+            let converted = UnitWords.quantity(fixed(amount, 2), unit == "km/h" ? UnitWords.mph : UnitWords.mi)
+            out += choose(metric(digits, unit, matched: ns.substring(with: match.range)), converted, units)
             last = match.range.location + match.range.length
         }
         return out + ns.substring(from: last)
+    }
+
+    /// metricText in km for a shown language other than English: each metric quantity written again (metric).
+    static func metricOnly(_ text: String) -> String {
+        let ns = text as NSString
+        var out = "", last = 0
+        for match in metricPattern.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            out += ns.substring(with: NSRange(location: last, length: match.range.location - last))
+            out += metric(ns.substring(with: match.range(at: 1)), ns.substring(with: match.range(at: 2)), matched: ns.substring(with: match.range))
+            last = match.range.location + match.range.length
+        }
+        return out + ns.substring(from: last)
+    }
+
+    /// DisplayUnits.metric: a matched metric quantity ("12.5 km", "15.0 km/h") through Fmt, so a shown language writes
+    /// it with its own separator. Only a number Telemetry wrote (that many decimals) is written again; anything else
+    /// ("012.5") stays as matched. In English the result is the matched text.
+    static func metric(_ digits: String, _ unit: String, matched: String) -> String {
+        guard let amount = Double(digits) else { return matched }
+        for decimals in 0...6 where JavaFormat.fixed(amount, decimals) == digits {
+            return UnitWords.quantity(fixed(amount, decimals), unit == "km/h" ? UnitWords.kmh : UnitWords.km)
+        }
+        return matched
     }
 
     // MARK: the Maximum speed card (MainActivity's speed card)
@@ -255,12 +278,12 @@ public enum DisplayTemperature {
         preference == "f" ? (displayed - 32) / 1.8 : displayed
     }
 
-    /// A reading's number, never a visually negative zero.
+    /// A reading's number as Fmt writes it (Locale.US in English), never a visually negative zero.
     static func number(_ value: Double, _ decimals: Int) -> String {
         let precision = Swift.max(0, Swift.min(6, decimals))
         // Math.pow(10, -precision) for 0...6: exact powers, written out so no libm difference can arise.
         let half = 0.5 * [1.0, 0.1, 0.01, 0.001, 0.0001, 0.00001, 0.000001][precision]
-        return JavaFormat.fixed(abs(value) < half ? 0 : value, precision)
+        return Fmt.decimal(.us, abs(value) < half ? 0 : value, precision)
     }
 
     /// A value and its unit ("24 °C", "75 °F"), or an em dash when no finite reading is available.
@@ -287,16 +310,19 @@ public enum ReadingText {
     public static func dashboard(key: String, number: Double, units: String, temperature: String) -> String? {
         if DisplayTemperature.isTemperature(key) { return DisplayTemperature.format(number, temperature, decimals: 0) }
         if key.hasSuffix("_kmh") { return DisplayUnits.speed(number, units: units) }
-        if key.hasSuffix("_km") { return DisplayUnits.metricText(UnitWords.quantity(DisplayUnits.fixed(number, 2), UnitWords.km), units: units) }
+        // String.format(Locale.US, "%.2f km", number): metricText writes it again in the rider's units and language.
+        if key.hasSuffix("_km") { return DisplayUnits.metricText(JavaFormat.fixed(number, 2) + " km", units: units) }
         return nil
     }
 
     /// StatsScreen.display's unit rules (Live Stats, the iPhone's More readings): temperatures in the unit setting;
-    /// a speed or distance reading in mi as its miles at two decimals, with both units as "value  /  miles"; the stored
-    /// trips' text through metricText. `value` is the reading's text, `number` its metric number.
-    public static func liveStats(key: String, value: String?, number: Double?, units: String, temperature: String) -> String? {
-        guard let value else { return nil }
+    /// the stored text worded as Live Stats words it (Telemetry.displayValue: "Locked", "36,5 V" in German); a speed or
+    /// distance reading in mi as its miles at two decimals, with both units as "value  /  miles"; the stored trips' text
+    /// through metricText. `value` is the reading's text, `number` its metric number.
+    public static func liveStats(key: String, value stored: String?, number: Double?, units: String, temperature: String) -> String? {
+        guard let stored else { return nil }
         if DisplayTemperature.isTemperature(key), let number { return DisplayTemperature.format(number, temperature, decimals: 0) }
+        let value: String = Telemetry.displayValue(key, stored, number) ?? stored
         if key == "stored_trips" { return DisplayUnits.metricText(value, units: units) }
         guard let number, units != "km" else { return value }
         let speed = key.hasSuffix("_kmh"), distance = key.hasSuffix("_km")
