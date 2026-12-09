@@ -36,6 +36,7 @@ public final class BackupPlanTest {
             keptCopyFails(root, complete);
             rideRewriteFails(root, complete);
             matchedOnce(root, complete);
+            startPastFirstRecords(root);
             keyTiesOntoOneProfile(root);
             replaceInstallFailsPartway(root, source, complete);
             copyCutShortIsRemoved(root);
@@ -185,6 +186,37 @@ public final class BackupPlanTest {
         BackupArchive.plan(fresh, moved, BackupTestStore.all(), true, Collections.<String, String>emptyMap());
         check(stagedHashes(moved).equals(pristine), "Replace everything plans on the backup's own bytes after a mapped review");
         BackupArchive.discard(fresh, moved); BackupArchive.discard(phone, prepared);
+    }
+
+    /**
+     * A ride whose START comes after a few records Volt's reader skips (a journal Volt didn't write; RideStore.start reads
+     * only the first four records), merged onto another scooter: staging reads the whole journal and accepts it, and so
+     * does the review, which names this phone's scooter once and reads it whole again next time (#1038 F04).
+     */
+    private static void startPastFirstRecords(File root) throws Exception {
+        BackupTestStore source = new BackupTestStore(new File(root, "late-start-source"));
+        Map<String, Map<String, Object>> prefs = BackupTestStore.empty();
+        prefs.get("profiles").put("items", "[" + BackupTestStore.profileItem(A, "Fold UT5", "ABCDEF012345", "SERIAL-A") + "]");
+        source.write(prefs);
+        String id = source.ride(A, 1762000000000L, false, "Late start");
+        File journal = new File(source.files(), "rides/" + id + ".csv");
+        String text = new String(Files.readAllBytes(journal.toPath()), StandardCharsets.UTF_8), skipped = "2,NOTE,,0,0,,,,,,,,,,\n";
+        int header = text.indexOf('\n') + 1;
+        Files.write(journal.toPath(), (text.substring(0, header) + skipped + skipped + skipped + text.substring(header)).getBytes(StandardCharsets.UTF_8));
+        check(RideStore.start(journal) == null && RideStore.inspectJournal(journal).scooterId.equals(A), "START past the first four records (the case under test)");
+        byte[] backup = source.export(Collections.singleton(BackupRegistry.RIDES));
+        BackupTestStore phone = BackupArchiveTest.phone(new File(root, "late-start"));
+        BackupArchive.Prepared prepared = phone.stage(backup);
+        check(prepared.rides.size() == 1 && prepared.rides.get(0).readable && prepared.rides.get(0).profile.equals(A), "staging reads the whole journal and accepts it");
+        Map<String, String> chosen = Collections.singletonMap(A, C);
+        BackupArchive.Plan first = BackupArchive.plan(phone, prepared, Collections.singleton(BackupRegistry.RIDES), false, chosen);
+        File staged = new File(prepared.data, "files/rides/" + id + ".csv");
+        check(first.additions.contains("rides/" + id + ".csv") && RideStore.inspectJournal(staged).scooterId.equals(C), "the review accepts it, on this phone's scooter: " + first.lines);
+        String identity = RideArchive.identity(staged);
+        BackupArchive.Plan again = BackupArchive.plan(phone, prepared, Collections.singleton(BackupRegistry.RIDES), false, chosen);
+        check(again.same(first) && RideArchive.identity(staged).equals(identity), "planning again reads it whole and rewrites nothing");
+        BackupTransaction.apply(phone, again);
+        check(RideStore.inspectJournal(new File(phone.files(), "rides/" + id + ".csv")).scooterId.equals(C), "it is restored on this phone's scooter");
     }
 
     /**
