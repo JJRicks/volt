@@ -7,6 +7,10 @@
 // or on the command line (xcodebuild VOLT_DEV_TEAM=ABCDE12345 …), or as an environment variable of that name.
 // VOLT_DEV_TEAM is deliberately not defined here, so it is empty unless one of those sets it.
 VOLT_BUNDLE_ID = com.jjricks.volt.personaldev
+// The scooter pictures (Config/scooter-art.sh): 0 bundles Android's NAVEE photos (the dev and GitHub builds); 1 is the
+// store flavour, which bundles our own drawings (store-art/) and no photo. Store builds set it to 1 in Local.xcconfig
+// or on the command line (xcodebuild … VOLT_STORE_ART=1).
+VOLT_STORE_ART = 0
 
 // The identifiers that are hard to change once the app is public, each set here only (ios/RELEASE-IDENTIFIERS.md says
 // what each one is tied to and what moving it costs). The Info.plists and entitlements read them from here, and the

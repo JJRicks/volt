@@ -1,0 +1,225 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 756 756" width="756" height="756">
+<!-- NAVEE N65i II, hand-drawn illustration for Volt, style A ("close"). Every shape written by hand from points
+     measured on the bundled photo (tools/measure.py + gridded zooms). No tracing, no photo pixels, no wordmark
+     (stem NAVEE and the fork-slider lettering left plain; the axle cap's logo left out), no model text.
+     Measured (756 canvas): bbox x 75-629, y 26-736; contacts front (143,736) rear (554,711). Stem: the automatic
+     fit (11.2 deg) is skewed by the cockpit; from the runs the tube centre is x = 319.9 - 0.2667*y (14.9 deg),
+     22 px wide. Display x 252-302 y 27-52; right grip x 327-377 y 59-74; left bar (280,68)-(185,103).
+     Latch x 172-195 y 400-455, collar y 450-475, head tube x 165-210 y 475-530, arch top y 497 bending into the
+     down tube (245-269 at y 551, 270-294 at y 601), inner tube (215-240 at 576, 228-252 at 601). Fork crown
+     y 525-545 with the front lamp block x 135-155; silver slider x 155-202 y 530-668, red axle cap (165,657).
+     Front guard x 105-220 y 577-650. Front tyre x 75-215 y 595-737; rear tyre x 498-610 y 579-711.
+     Deck silver side x 300-505 y 607-630, frame rail y 630-657 from x 230 to the rear axle (552,640);
+     kickstand x 355-420; rear guard x 495-620 y 557-625; red caliper x 545-575 y 600-620.
+     Tones sampled: frame charcoal #38-#52, display #18, fork slider #93-#da, deck side #b0, rail #2c-#6a,
+     guard #5c-#65, caliper #a91c1c. Line widths scaled by 756/2048. -->
+<style>
+.stem{fill:url(#gStem)} .tube{fill:url(#gTube)} .tubeH{fill:url(#gTubeH)} .tubeD{fill:url(#gTubeD)}
+.blk{fill:url(#gBlk)} .blk2{fill:#1c1c1e} .grip{fill:url(#gGrip)} .side{fill:url(#gSide)} .tyre{fill:url(#gTread)}
+.rimD{fill:#262628} .disc{fill:url(#gDisc)} .hub{fill:#3a3a3c} .spoke{fill:#4a4a4d} .treadG{fill:#131314}
+.holeG{fill:#3a3b3d} .silver{fill:url(#gSilver)} .panel{fill:url(#gPanel)} .guard{fill:url(#gGuard)} .sh{fill:#000}
+.cable{stroke:#1b1c1e} .red{fill:url(#gRed)} .amber{fill:#c9a24a}
+</style>
+<defs>
+  <!-- stem: charcoal tube, shading across the axis (lean 14.9 deg) -->
+  <linearGradient id="gStem" gradientUnits="userSpaceOnUse" x1="229.3" y1="297.2" x2="250.5" y2="302.8">
+    <stop offset="0" stop-color="#3a3a3d"/><stop offset=".12" stop-color="#4c4c4f"/>
+    <stop offset=".3" stop-color="#6c6c6f"/><stop offset=".45" stop-color="#525255"/>
+    <stop offset=".75" stop-color="#363639"/><stop offset="1" stop-color="#2a2a2c"/>
+  </linearGradient>
+  <linearGradient id="gTube" x1="0" y1="0" x2="1" y2="0">
+    <stop offset="0" stop-color="#38383b"/><stop offset=".25" stop-color="#606063"/>
+    <stop offset=".45" stop-color="#4e4e51"/><stop offset=".8" stop-color="#363639"/><stop offset="1" stop-color="#2c2c2e"/>
+  </linearGradient>
+  <linearGradient id="gTubeH" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#58585b"/><stop offset=".3" stop-color="#727275"/>
+    <stop offset=".6" stop-color="#4a4a4d"/><stop offset="1" stop-color="#2a2a2c"/>
+  </linearGradient>
+  <linearGradient id="gTubeD" gradientUnits="userSpaceOnUse" x1="246" y1="590" x2="270" y2="578">
+    <stop offset="0" stop-color="#3c3c3f"/><stop offset=".3" stop-color="#66666a"/>
+    <stop offset=".6" stop-color="#4a4a4d"/><stop offset="1" stop-color="#303033"/>
+  </linearGradient>
+  <linearGradient id="gBlk" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#3e3e41"/><stop offset="1" stop-color="#1e1e20"/>
+  </linearGradient>
+  <linearGradient id="gGrip" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#7a7a7d"/><stop offset=".5" stop-color="#5a5a5d"/><stop offset="1" stop-color="#3a3a3d"/>
+  </linearGradient>
+  <linearGradient id="gSilver" gradientUnits="userSpaceOnUse" x1="158" y1="0" x2="204" y2="0">
+    <stop offset="0" stop-color="#8c8e91"/><stop offset=".3" stop-color="#e2e3e5"/>
+    <stop offset=".55" stop-color="#c8cacd"/><stop offset="1" stop-color="#8a8c8f"/>
+  </linearGradient>
+  <linearGradient id="gPanel" gradientUnits="userSpaceOnUse" x1="0" y1="606" x2="0" y2="631">
+    <stop offset="0" stop-color="#d0d2d4"/><stop offset=".5" stop-color="#b4b6b9"/><stop offset="1" stop-color="#8e9093"/>
+  </linearGradient>
+  <linearGradient id="gGuard" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#6a6a6d"/><stop offset=".6" stop-color="#4c4c4f"/><stop offset="1" stop-color="#36363a"/>
+  </linearGradient>
+  <radialGradient id="gSide" cx=".52" cy=".5" r=".5">
+    <stop offset=".72" stop-color="#232325"/><stop offset=".9" stop-color="#37373a"/><stop offset="1" stop-color="#252527"/>
+  </radialGradient>
+  <linearGradient id="gTread" x1="0" y1="0" x2="1" y2="0">
+    <stop offset="0" stop-color="#1f2022"/><stop offset=".6" stop-color="#3c3d40"/><stop offset="1" stop-color="#28292b"/>
+  </linearGradient>
+  <linearGradient id="gDisc" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#b8babd"/><stop offset="1" stop-color="#7c7e81"/>
+  </linearGradient>
+  <linearGradient id="gRed" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#d63a33"/><stop offset="1" stop-color="#97191a"/>
+  </linearGradient>
+  <clipPath id="cF"><ellipse cx="134" cy="666" rx="58" ry="70" transform="rotate(4 134 666)"/><ellipse cx="138.2" cy="666" rx="58" ry="70" transform="rotate(4.8 138.2 666)"/><ellipse cx="142.4" cy="666" rx="58" ry="70" transform="rotate(5.6 142.4 666)"/><ellipse cx="146.6" cy="666" rx="58" ry="70" transform="rotate(6.4 146.6 666)"/><ellipse cx="150.8" cy="666" rx="58" ry="70" transform="rotate(7.2 150.8 666)"/><ellipse cx="155" cy="666" rx="58" ry="70" transform="rotate(8 155 666)"/></clipPath><clipPath id="cR"><ellipse cx="545" cy="645" rx="52" ry="66" transform="rotate(4 545 645)"/><ellipse cx="549" cy="645" rx="52" ry="66" transform="rotate(4.8 549 645)"/><ellipse cx="553" cy="645" rx="52" ry="66" transform="rotate(5.6 553 645)"/><ellipse cx="557" cy="645" rx="52" ry="66" transform="rotate(6.4 557 645)"/><ellipse cx="561" cy="645" rx="52" ry="66" transform="rotate(7.2 561 645)"/><ellipse cx="565" cy="645" rx="52" ry="66" transform="rotate(8 565 645)"/></clipPath>
+</defs>
+
+<!-- ============ REAR ============ -->
+<g id="rear">
+  <!-- rear wheel: knobbly tyre, dark rim, disc showing low down, hub -->
+  <g class="tyre"><ellipse cx="545" cy="645" rx="52" ry="66" transform="rotate(4 545 645)"/><ellipse cx="549" cy="645" rx="52" ry="66" transform="rotate(4.8 549 645)"/><ellipse cx="553" cy="645" rx="52" ry="66" transform="rotate(5.6 553 645)"/><ellipse cx="557" cy="645" rx="52" ry="66" transform="rotate(6.4 557 645)"/><ellipse cx="561" cy="645" rx="52" ry="66" transform="rotate(7.2 561 645)"/><ellipse cx="565" cy="645" rx="52" ry="66" transform="rotate(8 565 645)"/></g>
+  <!--TREAD-R: wheelgeom.tread [545, 645, 52, 66, 4] [565, 645, 52, 66] tilt 8 n 38-->
+  <g class="treadG" clip-path="url(#cR)"><path d="M554.0,709.7 L551.9,710.8 L548.1,710.6 L550.2,710.5 Z M551.9,710.8 L568.0,710.1 L564.1,710.6 L548.1,710.6 Z M545.5,710.9 L543.4,709.8 L539.6,708.8 L541.6,710.8 Z M543.4,709.8 L559.3,710.7 L555.5,710.4 L539.6,708.8 Z M536.9,710.3 L535.2,707.1 L531.7,705.3 L533.1,709.4 Z M535.2,707.1 L550.8,709.6 L547.1,708.5 L531.7,705.3 Z M528.6,707.9 L527.5,702.6 L524.3,700.1 L525.0,706.2 Z M527.5,702.6 L542.7,706.6 L539.2,704.8 L524.3,700.1 Z M520.7,703.7 L520.6,696.6 L517.8,693.4 L517.4,701.4 Z M520.6,696.6 L535.1,702.0 L531.9,699.4 L517.8,693.4 Z M513.6,698.0 L514.6,689.1 L512.3,685.4 L510.7,695.0 Z M514.6,689.1 L528.3,695.9 L525.6,692.6 L512.3,685.4 Z M507.3,690.8 L509.7,680.5 L507.9,676.3 L504.8,687.2 Z M509.7,680.5 L522.5,688.3 L520.3,684.5 L507.9,676.3 Z M502.1,682.4 L506.1,670.9 L504.9,666.3 L500.1,678.3 Z M506.1,670.9 L517.8,679.6 L516.1,675.3 L504.9,666.3 Z M498.1,673.0 L503.8,660.6 L503.2,655.8 L496.7,668.5 Z M503.8,660.6 L514.4,669.9 L513.3,665.3 L503.2,655.8 Z M495.4,662.8 L502.9,649.8 L502.9,644.9 L494.6,658.0 Z M502.9,649.8 L512.4,659.6 L511.9,654.7 L502.9,644.9 Z M494.1,652.1 L503.4,639.0 L504.1,634.1 L493.9,647.2 Z M503.4,639.0 L511.7,648.8 L511.9,643.9 L504.1,634.1 Z M494.1,641.2 L505.3,628.3 L506.6,623.6 L494.6,636.3 Z M505.3,628.3 L512.5,637.9 L513.3,633.1 L506.6,623.6 Z M495.6,630.4 L508.6,618.0 L510.5,613.6 L496.8,625.7 Z M508.6,618.0 L514.7,627.3 L516.1,622.6 L510.5,613.6 Z M498.5,620.0 L513.1,608.5 L515.5,604.5 L500.2,615.6 Z M513.1,608.5 L518.2,617.1 L520.2,612.7 L515.5,604.5 Z M502.7,610.3 L518.8,600.0 L521.7,596.5 L505.0,606.3 Z M518.8,600.0 L523.0,607.7 L525.5,603.8 L521.7,596.5 Z M508.0,601.6 L525.5,592.7 L528.7,589.9 L510.8,598.0 Z M525.5,592.7 L528.9,599.3 L531.8,595.9 L528.7,589.9 Z M514.4,594.0 L532.9,586.8 L536.5,584.7 L517.6,591.0 Z M532.9,586.8 L535.7,592.1 L539.0,589.4 L536.5,584.7 Z M521.7,587.8 L541.0,582.6 L544.8,581.2 L525.2,585.5 Z M541.0,582.6 L543.3,586.4 L547.0,584.3 L544.8,581.2 Z M529.6,583.2 L549.5,580.0 L553.3,579.4 L533.3,581.7 Z M549.5,580.0 L551.5,582.3 L555.3,581.0 L553.3,579.4 Z M538.0,580.3 L558.1,579.2 L561.9,579.4 L541.8,579.5 Z M558.1,579.2 L560.0,579.9 L563.9,579.4 L561.9,579.4 Z"/></g>
+  <ellipse class="side" cx="565" cy="645" rx="52" ry="66" transform="rotate(8 565 645)"/>
+  <ellipse class="rimD" cx="565" cy="646" rx="37" ry="52" transform="rotate(8 565 646)"/>
+  <ellipse cx="565" cy="646" rx="37" ry="52" transform="rotate(8 565 646)" fill="none" stroke="#56565a" stroke-width="1.5"/>
+  <ellipse class="disc" cx="569" cy="652" rx="28" ry="40" transform="rotate(8 569 652)"/>
+  <g class="holeG"><ellipse cx="592.3" cy="655.3" rx="1.3" ry="1.9" transform="rotate(8 592.3 655.3)"/><ellipse cx="590.0" cy="664.5" rx="1.3" ry="1.9" transform="rotate(8 590.0 664.5)"/><ellipse cx="586.1" cy="672.7" rx="1.3" ry="1.9" transform="rotate(8 586.1 672.7)"/><ellipse cx="580.7" cy="679.3" rx="1.3" ry="1.9" transform="rotate(8 580.7 679.3)"/><ellipse cx="574.4" cy="683.6" rx="1.3" ry="1.9" transform="rotate(8 574.4 683.6)"/><ellipse cx="567.7" cy="685.4" rx="1.3" ry="1.9" transform="rotate(8 567.7 685.4)"/><ellipse cx="561.1" cy="684.5" rx="1.3" ry="1.9" transform="rotate(8 561.1 684.5)"/><ellipse cx="555.1" cy="680.9" rx="1.3" ry="1.9" transform="rotate(8 555.1 680.9)"/><ellipse cx="550.2" cy="675.0" rx="1.3" ry="1.9" transform="rotate(8 550.2 675.0)"/><ellipse cx="546.9" cy="667.2" rx="1.3" ry="1.9" transform="rotate(8 546.9 667.2)"/><ellipse cx="545.3" cy="658.2" rx="1.3" ry="1.9" transform="rotate(8 545.3 658.2)"/><ellipse cx="545.7" cy="648.7" rx="1.3" ry="1.9" transform="rotate(8 545.7 648.7)"/><ellipse cx="548.0" cy="639.5" rx="1.3" ry="1.9" transform="rotate(8 548.0 639.5)"/><ellipse cx="551.9" cy="631.3" rx="1.3" ry="1.9" transform="rotate(8 551.9 631.3)"/><ellipse cx="557.3" cy="624.7" rx="1.3" ry="1.9" transform="rotate(8 557.3 624.7)"/><ellipse cx="563.6" cy="620.4" rx="1.3" ry="1.9" transform="rotate(8 563.6 620.4)"/><ellipse cx="570.3" cy="618.6" rx="1.3" ry="1.9" transform="rotate(8 570.3 618.6)"/><ellipse cx="576.9" cy="619.5" rx="1.3" ry="1.9" transform="rotate(8 576.9 619.5)"/><ellipse cx="582.9" cy="623.1" rx="1.3" ry="1.9" transform="rotate(8 582.9 623.1)"/><ellipse cx="587.8" cy="629.0" rx="1.3" ry="1.9" transform="rotate(8 587.8 629.0)"/><ellipse cx="591.1" cy="636.8" rx="1.3" ry="1.9" transform="rotate(8 591.1 636.8)"/><ellipse cx="592.7" cy="645.8" rx="1.3" ry="1.9" transform="rotate(8 592.7 645.8)"/><ellipse cx="587.1" cy="658.4" rx="1.3" ry="1.9" transform="rotate(8 587.1 658.4)"/><ellipse cx="583.9" cy="667.0" rx="1.3" ry="1.9" transform="rotate(8 583.9 667.0)"/><ellipse cx="578.8" cy="673.8" rx="1.3" ry="1.9" transform="rotate(8 578.8 673.8)"/><ellipse cx="572.6" cy="678.0" rx="1.3" ry="1.9" transform="rotate(8 572.6 678.0)"/><ellipse cx="565.9" cy="679.0" rx="1.3" ry="1.9" transform="rotate(8 565.9 679.0)"/><ellipse cx="559.6" cy="676.8" rx="1.3" ry="1.9" transform="rotate(8 559.6 676.8)"/><ellipse cx="554.4" cy="671.6" rx="1.3" ry="1.9" transform="rotate(8 554.4 671.6)"/><ellipse cx="551.0" cy="664.0" rx="1.3" ry="1.9" transform="rotate(8 551.0 664.0)"/><ellipse cx="549.8" cy="655.0" rx="1.3" ry="1.9" transform="rotate(8 549.8 655.0)"/><ellipse cx="550.9" cy="645.6" rx="1.3" ry="1.9" transform="rotate(8 550.9 645.6)"/><ellipse cx="554.1" cy="637.0" rx="1.3" ry="1.9" transform="rotate(8 554.1 637.0)"/><ellipse cx="559.2" cy="630.2" rx="1.3" ry="1.9" transform="rotate(8 559.2 630.2)"/><ellipse cx="565.4" cy="626.0" rx="1.3" ry="1.9" transform="rotate(8 565.4 626.0)"/><ellipse cx="572.1" cy="625.0" rx="1.3" ry="1.9" transform="rotate(8 572.1 625.0)"/><ellipse cx="578.4" cy="627.2" rx="1.3" ry="1.9" transform="rotate(8 578.4 627.2)"/><ellipse cx="583.6" cy="632.4" rx="1.3" ry="1.9" transform="rotate(8 583.6 632.4)"/><ellipse cx="587.0" cy="640.0" rx="1.3" ry="1.9" transform="rotate(8 587.0 640.0)"/><ellipse cx="588.2" cy="649.0" rx="1.3" ry="1.9" transform="rotate(8 588.2 649.0)"/></g>
+  <g style="fill:#2e2e30"><path d="M578.8,652.1 L590.3,656.0 L588.9,661.0 L577.9,655.4 Z M571.8,663.0 L574.0,680.1 L570.5,681.4 L569.3,663.8 Z M562.0,660.9 L552.8,674.1 L550.5,670.4 L560.4,658.4 Z M559.2,647.9 L547.7,644.0 L549.1,639.0 L560.1,644.6 Z M566.2,637.0 L564.0,619.9 L567.5,618.6 L568.7,636.2 Z M576.0,639.1 L585.2,625.9 L587.5,629.6 L577.6,641.6 Z"/></g>
+  <ellipse class="hub" cx="570" cy="648" rx="11" ry="15" transform="rotate(8 570 648)"/>
+  <!-- red brake caliper above the disc -->
+  <path class="red" d="M546,606 C548,599 560,597 570,600 L576,606 L574,619 L562,622 L549,618 Z"/>
+  <circle cx="556" cy="609" r="2.5" fill="#f08a84"/><circle cx="567" cy="611" r="2.5" fill="#f08a84"/>
+  <!-- rear guard: dark shell over the tyre, tail lamp box, flap down the back -->
+  <path class="guard" d="M491,622 C494,600 508,582 528,571 C548,562 575,561 598,568 L620,572 C623,576 623,586 621,590 L614,590 C618,602 624,614 628,632 L620,633 C616,620 610,608 604,600 C594,592 576,588 556,590 C540,592 528,596 520,602 C510,610 502,616 498,624 Z"/>
+  <path d="M495,612 C500,594 512,580 530,573 C550,565 575,564 598,570" fill="none" stroke="#7c7c7f" stroke-width="1.5" stroke-linecap="round"/>
+  <path fill="#2c2c2e" d="M600,569 L620,572 C623,576 623,586 621,590 L602,591 Z"/>
+  <path class="blk2" d="M534,557 L544,555 L547,569 L536,571 Z"/>
+</g>
+
+<!-- ============ DECK ============ -->
+<g id="deck" transform="translate(0 5)">
+  <!-- under the deck: light rod at the nose, kickstand -->
+  <path d="M262,651 L298,657" stroke="#9a9a9d" stroke-width="3.5" stroke-linecap="round"/>
+  <path class="blk2" d="M356,652 L376,651 L377,666 C377,668 375,670 372,670 L360,670 C357,670 356,668 356,666 Z"/>
+  <path d="M376,663 L421,662" stroke="#2c2c2e" stroke-width="5" stroke-linecap="round"/>
+  <!-- deck: dark rubber top, silver side panel with a lit upper edge -->
+  <path class="blk" d="M232,603 L504,604 L506,610 L233,611 Z"/>
+  <path class="panel" d="M233,609 L505,607 C508,605 510,608 510,611 L509,627 L234,631 C231,631 230,629 230,626 L230,610 C230,608 231,607 233,607 Z"/>
+  <path d="M234,610 L505,608" stroke="#eeeff0" stroke-width="1.5" stroke-linecap="round"/>
+  <!-- frame rail: a dark round tube along the deck to the rear axle, axle boss and amber reflector -->
+  <path class="tubeH" d="M234,630 L520,627 C532,627 540,629 548,633 C554,636 558,642 556,648 C553,654 545,655 538,653 L522,662 L300,662 C280,656 255,648 238,642 C230,641 226,640 226,637 C226,632 228,630 234,630 Z"/>
+  <path d="M236,633 L520,629" stroke="#8a8a8d" stroke-width="1.5" stroke-linecap="round" opacity=".8"/>
+  <circle cx="550" cy="642" r="8" fill="#3a3a3d"/><circle cx="550" cy="642" r="3.5" fill="#1c1c1e"/>
+  <rect class="amber" x="571" y="637" width="30" height="8" rx="3" transform="rotate(4 586 641)"/>
+</g>
+
+<!-- ============ STEM AND COCKPIT ============ -->
+<g id="stem">
+  <!-- right half of the bar and grip with its end cap; throttle and bell -->
+  <path fill="#3a3a3d" d="M278,64 L330,63 L331,75 L279,78 Z"/>
+  <rect class="grip" x="327" y="61" width="50" height="17" rx="6" transform="rotate(-6 352 68.5)"/>
+  <rect fill="#2a2a2c" x="371" y="60" width="7" height="18" rx="2.5" transform="rotate(-6 374.5 66)"/>
+  <path d="M331,64 L368,63" stroke="#9a9a9d" stroke-width="1.5" stroke-linecap="round"/>
+  <path fill="#2a2a2c" d="M311,55 L316,55 L317,66 L312,67 Z"/>
+  <path fill="#2a2a2c" d="M304,57 L306,48 C308,44 320,43 323,48 L325,57 Z"/>
+  <ellipse cx="314.5" cy="50" rx="10" ry="7" fill="#2f2f32"/>
+  <ellipse cx="312.5" cy="48" rx="5" ry="3" fill="#5a5a5e"/>
+  <!-- right lever under the bar -->
+  <path fill="#2a2a2c" d="M300,76 L312,73 L334,83 C337,86 336,91 331,90 L304,84 Z"/>
+  <!-- display box on its post -->
+  <path fill="#3b3b3e" d="M262,46 L295,44 L297,84 L264,86 Z"/>
+  <path fill="#18181a" d="M256,32 C258,29 290,26 296,27 L302,39 L270,53 C264,51 259,47 257,44 Z"/>
+  <path d="M258,32 L294,28" stroke="#4c4c4f" stroke-width="1.5" stroke-linecap="round"/>
+  <!-- stem: widened top under the head, tube down to the fold (wordmark area left plain) -->
+  <path class="stem" d="M286,84 L308,84 L210.9,452 L188.9,452 Z"/>
+  <path fill="#353538" d="M259,44 L295,42 L297,60 L309,92 L304,118 L296,124 L274,125 L253,119 L251,96 L258,62 Z"/>
+  <path d="M259,46 L257,62 L252,96 L254,118" fill="none" stroke="#5a5a5e" stroke-width="1.4" stroke-linecap="round"/>
+  <path fill="#242427" d="M295,42 L297,60 L309,92 L304,118 L296,124 L300,92 L292,60 Z" opacity=".8"/>
+  <!-- bar crossing in front of the head: thin tube with a lit top edge -->
+  <path fill="#3a3a3d" d="M246,80 L331,62 L332,77 L248,95 Z"/>
+  <path d="M251,81 L330,64" stroke="#8a8a8d" stroke-width="1.3" stroke-linecap="round"/>
+  <rect fill="#2a2a2c" x="270" y="70" width="10" height="16" rx="2" transform="rotate(-12 275 78)"/>
+  <rect fill="#2a2a2c" x="294" y="64" width="10" height="16" rx="2" transform="rotate(-12 299 72)"/>
+  <!-- headlight box under the display -->
+  <path class="blk" d="M256,95 L285,93 L287,120 L259,121 Z"/>
+  <ellipse cx="277" cy="104" rx="5" ry="6" fill="#1c1c1e"/>
+  <ellipse cx="277" cy="104" rx="3.4" ry="4.2" fill="#7c7e82"/>
+  <path d="M257,96 L284,94" stroke="#55555a" stroke-width="1.1"/>
+  <path d="M285,140 L196,440" stroke="#8a8a8d" stroke-width="1.5" stroke-linecap="round" opacity=".45"/>
+  <g transform="translate(0 -4)">
+  <!-- left half of the bar sloping down to the left: grip, lever and its light cable -->
+  <path fill="#3a3a3d" d="M246,70 L282,64 L284,76 L250,82 Z"/>
+  <path class="grip" d="M251,69 C256,72 257,83 252,87 L208,106 C202,108 198,103 199,97 C200,92 203,89 206,88 Z"/>
+  <path d="M245,75 L207,93" stroke="#9e9ea1" stroke-width="1.5" stroke-linecap="round"/>
+  <path class="blk2" d="M236,80 L240,86 L193,106 C189,108 185,106 186,102 C187,99 190,98 193,97 Z"/>
+  <path d="M228,83 C240,80 252,82 262,90" fill="none" stroke="#b0b0b3" stroke-width="1.8" stroke-linecap="round"/>
+  </g>
+  <!-- cable from the stem down the right side to the frame -->
+  <path class="cable" d="M222,372 C230,410 236,460 238,505" fill="none" stroke-width="2" stroke-linecap="round"/>
+</g>
+
+<!-- ============ FOLD, HEAD TUBE, FRAME ============ -->
+<g id="neck">
+  <!-- down tube from the arch bend to the rail -->
+  <path class="tubeD" d="M241,540 L265,540 L304,620 L300,632 L278,634 Z"/>
+  <!-- inner diagonal tube from the fork crown to the rail, small dark box on it -->
+  <path class="tube" d="M196,540 L218,536 L262,626 L240,632 Z"/>
+  <path class="blk" d="M222,570 L236,567 L244,588 L230,592 Z"/>
+  <!-- arch tube: across from the head tube, bending down into the down tube -->
+  <path class="tubeH" d="M196,500 C214,499 232,502 242,508 C252,515 258,525 261,536 L264,545 L242,545 L239,536 C236,530 230,524 222,522 L198,522 Z"/>
+  <path d="M198,503 C214,502 230,505 240,511 C248,517 253,525 256,533" fill="none" stroke="#86868a" stroke-width="1.5" stroke-linecap="round"/>
+  <!-- folding collar and knuckle, latch lever on the near side -->
+  <path fill="#46464a" d="M176,444 L218,444 C221,447 221,464 218,468 L174,468 C171,464 171,447 176,444 Z"/>
+  <path fill="#2a2a2c" d="M173,469 L214,469 L214,476 L172,476 Z"/>
+  <path d="M177,446 L217,446" stroke="#707074" stroke-width="1.5"/>
+  <rect class="blk2" x="214" y="447" width="10" height="11" rx="3.5"/>
+  <g transform="translate(5 5)">
+  <path fill="#4c4c50" d="M181,400 L189,401 C191,402 192,405 191,408 L195,416 L194,452 C193,455 189,457 184,457 C178,457 175,455 174,451 L173,418 L178,411 Z"/>
+  <path fill="#38383b" d="M188,416 L195,416 L194,452 C193,454 191,456 188,456 Z"/>
+  <path d="M176,420 L176,450" stroke="#7c7c80" stroke-width="1.5" stroke-linecap="round"/>
+  <circle cx="183" cy="448" r="3" fill="#1c1c1e"/><circle cx="183" cy="448" r="1.3" fill="#8a8a8d"/>
+  </g>
+  <!-- head tube down to the fork crown -->
+  <path class="tube" d="M174,474 L210,474 L204,530 L163,530 Z"/>
+  <path d="M180,478 L172,526" stroke="#7e7e82" stroke-width="1.5" stroke-linecap="round" opacity=".7"/>
+  <!-- fork crown, front lamp block on its front -->
+  <path class="blk" d="M150,526 L218,526 C222,530 222,540 218,545 L152,548 C148,544 147,531 150,526 Z"/>
+  <path fill="#6e7074" d="M138,529 L160,529 L156,586 L119,586 Z"/>
+  <path d="M138,530 L120,585" stroke="#c4c6c9" stroke-width="1.6" stroke-linecap="round"/>
+  <path class="blk2" d="M141,535 L153,535 L150,580 L128,580 Z"/>
+  <path fill="#6a6c70" d="M143,538 L148,538 L145,576 L139,576 Z"/>
+</g>
+
+<!-- ============ FRONT WHEEL ============ -->
+<g id="front-wheel">
+  <!-- front guard's far half, behind the tyre -->
+  <path class="guard" d="M188,597 L203,600 C213,609 220,626 223,650 L188,650 Z"/>
+  <g class="tyre"><ellipse cx="134" cy="666" rx="58" ry="70" transform="rotate(4 134 666)"/><ellipse cx="138.2" cy="666" rx="58" ry="70" transform="rotate(4.8 138.2 666)"/><ellipse cx="142.4" cy="666" rx="58" ry="70" transform="rotate(5.6 142.4 666)"/><ellipse cx="146.6" cy="666" rx="58" ry="70" transform="rotate(6.4 146.6 666)"/><ellipse cx="150.8" cy="666" rx="58" ry="70" transform="rotate(7.2 150.8 666)"/><ellipse cx="155" cy="666" rx="58" ry="70" transform="rotate(8 155 666)"/></g>
+  <!--TREAD-F: wheelgeom.tread [134, 666, 58, 70, 4] [155, 666, 58, 70] tilt 8 n 40-->
+  <g class="treadG" clip-path="url(#cF)"><path d="M139.0,735.6 L136.2,735.5 L132.1,734.8 L134.9,735.9 Z M136.2,735.5 L153.6,735.7 L149.4,735.8 L132.1,734.8 Z M129.9,735.8 L127.3,733.5 L123.4,732.0 L125.9,735.3 Z M127.3,733.5 L144.5,735.3 L140.4,734.6 L123.4,732.0 Z M120.9,734.3 L118.8,729.8 L115.2,727.6 L117.0,733.0 Z M118.8,729.8 L135.6,733.3 L131.7,731.8 L115.2,727.6 Z M112.3,731.1 L111.0,724.6 L107.7,721.8 L108.6,729.1 Z M111.0,724.6 L127.2,729.5 L123.6,727.3 L107.7,721.8 Z M104.2,726.3 L104.0,717.9 L101.1,714.5 L100.8,723.6 Z M104.0,717.9 L119.4,724.2 L116.2,721.3 L101.1,714.5 Z M96.9,720.0 L98.0,710.0 L95.6,706.0 L93.9,716.7 Z M98.0,710.0 L112.5,717.5 L109.7,714.0 L95.6,706.0 Z M90.5,712.4 L93.1,700.9 L91.3,696.6 L88.0,708.5 Z M93.1,700.9 L106.6,709.5 L104.3,705.5 L91.3,696.6 Z M85.2,703.6 L89.5,691.1 L88.3,686.4 L83.3,699.3 Z M89.5,691.1 L101.9,700.4 L100.2,696.0 L88.3,686.4 Z M81.2,693.9 L87.2,680.5 L86.7,675.7 L79.8,689.3 Z M87.2,680.5 L98.4,690.5 L97.3,685.8 L86.7,675.7 Z M78.5,683.5 L86.4,669.7 L86.5,664.7 L77.7,678.7 Z M86.4,669.7 L96.4,679.9 L95.9,675.1 L86.5,664.7 Z M77.1,672.7 L87.0,658.7 L87.7,653.8 L77.0,667.8 Z M87.0,658.7 L95.7,669.1 L95.9,664.1 L87.7,653.8 Z M77.2,661.8 L89.0,648.0 L90.4,643.2 L77.7,656.8 Z M89.0,648.0 L96.5,658.1 L97.3,653.3 L90.4,643.2 Z M78.7,650.9 L92.4,637.6 L94.3,633.2 L79.9,646.1 Z M92.4,637.6 L98.7,647.4 L100.1,642.7 L94.3,633.2 Z M81.6,640.4 L97.0,628.0 L99.5,623.9 L83.4,635.9 Z M97.0,628.0 L102.2,637.1 L104.3,632.7 L99.5,623.9 Z M85.8,630.5 L102.9,619.3 L105.8,615.7 L88.1,626.4 Z M102.9,619.3 L107.1,627.5 L109.6,623.5 L105.8,615.7 Z M91.3,621.5 L109.7,611.7 L113.1,608.8 L94.1,617.8 Z M109.7,611.7 L113.1,618.9 L116.1,615.4 L113.1,608.8 Z M97.8,613.6 L117.4,605.5 L121.1,603.2 L101.0,610.5 Z M117.4,605.5 L120.0,611.4 L123.5,608.5 L121.1,603.2 Z M105.2,607.0 L125.8,600.8 L129.7,599.2 L108.8,604.5 Z M125.8,600.8 L127.9,605.3 L131.6,603.0 L129.7,599.2 Z M113.4,601.9 L134.6,597.7 L138.7,596.8 L117.2,600.1 Z M134.6,597.7 L136.3,600.6 L140.3,599.1 L138.7,596.8 Z M122.1,598.3 L143.7,596.3 L147.8,596.2 L126.1,597.2 Z M143.7,596.3 L145.2,597.6 L149.3,596.8 L147.8,596.2 Z"/></g>
+  <ellipse class="side" cx="155" cy="666" rx="58" ry="70" transform="rotate(8 155 666)"/>
+  <ellipse class="rimD" cx="160" cy="664" rx="44" ry="53" transform="rotate(8 160 664)"/>
+  <!-- second pass: rim lip, inner rim edge, hub motor shell with ten thin spokes (wheelgeom.spokes [162,662] [29,35] [41,50] 10 5 0 8) -->
+  <ellipse cx="160" cy="664" rx="44" ry="53" transform="rotate(8 160 664)" fill="none" stroke="#727276" stroke-width="1.6"/>
+  <ellipse cx="161" cy="663" rx="40" ry="48.5" transform="rotate(8 161 663)" fill="none" stroke="#141415" stroke-width="2.6"/>
+  <ellipse cx="162" cy="662" rx="30" ry="36" transform="rotate(8 162 662)" fill="#1c1c1e" stroke="#56565a" stroke-width="1.4"/>
+  <path fill="#5c5c60" d="M190.9,664.5 L202.8,666.3 L202.4,669.1 L190.5,667.5 Z M183.3,684.5 L191.6,694.6 L189.9,696.8 L181.4,686.7 Z M167.5,695.9 L169.1,710.5 L166.7,711.1 L165.0,696.5 Z M149.6,694.3 L143.9,707.9 L141.8,706.7 L147.4,693.1 Z M136.5,680.4 L125.6,687.7 L124.5,685.2 L135.4,677.8 Z M133.1,659.5 L121.2,657.7 L121.6,654.9 L133.5,656.5 Z M140.7,639.5 L132.4,629.4 L134.1,627.2 L142.6,637.3 Z M156.5,628.1 L154.9,613.5 L157.3,612.9 L159.0,627.5 Z M174.4,629.7 L180.1,616.1 L182.2,617.3 L176.6,630.9 Z M187.5,643.6 L198.4,636.3 L199.5,638.8 L188.6,646.2 Z"/>
+  <ellipse cx="162.5" cy="661.5" rx="22" ry="27" transform="rotate(8 162.5 661.5)" fill="#2c2c2f"/>
+  <path d="M143,668 C145,681 153,688 162,689" fill="none" stroke="#8c8c90" stroke-width="1.6" stroke-linecap="round"/>
+  <g fill="#47474b"><circle cx="150" cy="650" r="1.6"/><circle cx="176" cy="653" r="1.6"/><circle cx="147" cy="672" r="1.6"/><circle cx="174" cy="676" r="1.6"/><circle cx="162" cy="637" r="1.6"/><circle cx="161" cy="686" r="1.6"/></g>
+  <ellipse class="hub" cx="163" cy="660" rx="13" ry="16" transform="rotate(8 163 660)"/>
+</g>
+
+<!-- ============ FORK, GUARD ============ -->
+<g id="fork">
+  <!-- front guard over the tyre's top -->
+  <path class="guard" d="M103,590 C112,584 128,580 150,579 L162,579 L162,594 L150,594 C132,595 118,598 108,602 L103,598 Z"/>
+  <path d="M106,588 C116,583 132,581 150,581 L160,581" fill="none" stroke="#8a8a8d" stroke-width="1.5" stroke-linecap="round"/>
+  <!-- silver suspension slider down to the axle; lettering left off -->
+  <path class="silver" d="M160,532 L203,532 C204,560 200,600 193,640 C190,658 182,668 170,670 C158,671 150,664 150,654 C152,610 156,570 160,532 Z"/>
+  <path fill="#5a5c60" d="M160,532 L203,532 L203,540 L160,541 Z"/>
+  <path d="M170,545 C170,580 168,615 162,648" stroke="#f6f7f8" stroke-width="2" stroke-linecap="round" opacity=".8"/>
+  <path class="sh" d="M196,545 C194,580 188,615 178,650 L184,648 C194,612 200,580 202,545 Z" opacity=".15"/>
+  <!-- axle cap: red ring around a light face (logo left out) -->
+  <circle cx="165" cy="657" r="11" fill="url(#gRed)"/>
+  <circle cx="165" cy="657" r="7.5" fill="#e8e9eb"/>
+  <circle cx="165" cy="657" r="3" fill="#9a9c9f"/>
+</g>
+</svg>
