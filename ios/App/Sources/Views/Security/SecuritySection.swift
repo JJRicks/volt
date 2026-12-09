@@ -54,9 +54,6 @@ struct SecuritySection: View {
         }
         // Leaving Security drops a switch change still waiting for its PIN read: never sent (MoreScreen.close).
         .onDisappear { connection.securityLeft() }
-        // Security on screen reads the PIN state itself, once per visit and link (Android #991, readOnOpen).
-        .onAppear { connection.securityShown() }
-        .onChange(of: connection.controls) { _, _ in connection.securityShown() }
         #if DEBUG
         .onAppear {
             switch SecurityRenderScenes.sheet() {

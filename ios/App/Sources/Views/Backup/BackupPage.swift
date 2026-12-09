@@ -91,13 +91,11 @@ struct BackupPage: View {
                 .font(VoltType.backupDetail.font)
                 .foregroundStyle(VoltPalette.muted)
                 .padding(.top, 10)
-            // BackupActivity's note, under the estimate, when the backup keeps saved scooter data Volt can't read: only
-            // while Scooters is ticked, since that text travels with Scooters (#1004 r2 F03; Android shows it either way).
-            if flow.showsUnreadableNote { paragraph(TextCatalog.string("backup_scooters_unreadable_note"), id: "backup-unreadable-note") }
+            // BackupActivity's note, under the estimate, when the backup keeps saved scooter data Volt can't read.
+            if flow.keepsUnreadable { paragraph(TextCatalog.string("backup_scooters_unreadable_note"), id: "backup-unreadable-note") }
             paragraph(L.backupNotIncludedPreferences)
-            // Locked while a prepared backup waits for Save backup: it keeps the password it was made with.
-            passwordField(L.backupNewPassword, text: $password, error: flow.passwordError, id: "backup-password", locked: flow.passwordsLocked)
-            passwordField(L.backupRepeatPassword, text: $repeated, error: flow.repeatError, id: "backup-repeat", locked: flow.passwordsLocked)
+            passwordField(L.backupNewPassword, text: $password, error: flow.passwordError, id: "backup-password")
+            passwordField(L.backupRepeatPassword, text: $repeated, error: flow.repeatError, id: "backup-repeat")
             paragraph(L.backupPasswordUnrecoverable)
         }
     }
@@ -264,7 +262,7 @@ struct BackupPage: View {
         .accessibilityIdentifier(id)
     }
 
-    private func passwordField(_ hint: String, text: Binding<String>, error: String?, id: String, locked: Bool = false) -> some View {
+    private func passwordField(_ hint: String, text: Binding<String>, error: String?, id: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             SecureField(hint, text: text)
                 .font(VoltType.backupField.font)
@@ -276,7 +274,6 @@ struct BackupPage: View {
                 .padding(.horizontal, 4)
                 .frame(minHeight: 56)
                 .overlay(alignment: .bottom) { Rectangle().fill(error == nil ? VoltPalette.outline : VoltPalette.accent).frame(height: 1) }
-                .disabled(locked)
                 .accessibilityIdentifier(id)
             if let error {
                 Text(error)

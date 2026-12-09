@@ -448,9 +448,9 @@ struct ScooterAccountRow: View {
             Text(TextCatalog.string("more_scooters_account_number"))
                 .font(VoltType.caption.font)
                 .foregroundStyle(VoltPalette.muted)
-            // One line of digits, never broken; Show/Hide and Copy beside them while they fit, else below (Android #991).
-            AccountLine(gap: 8) {
+            HStack(spacing: 8) {
                 value
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 let label = TextCatalog.string(shown ? "more_scooters_account_hide" : "more_scooters_account_show")
                 chip(label, action: toggle)
                     .accessibilityLabel(TextCatalog.string("more_scooters_action_named", label, scooter))
@@ -475,7 +475,7 @@ struct ScooterAccountRow: View {
                 .font(font).tracking(16 * 0.04)
                 .foregroundStyle(VoltPalette.text)
                 .environment(\.layoutDirection, .leftToRight)
-                .lineLimit(1)
+                .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("account_value")
         } else {
             Text(verbatim: ScooterAccountRow.mask)
@@ -502,56 +502,6 @@ struct ScooterAccountRow: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-    }
-}
-
-/// MoreScreen.AccountLine (Android #991): the account line's first view (the digits or the dots) on one line at its own
-/// width, never broken, and the rest (Show/Hide, Copy) at the line's end while everything fits beside it
-/// (AccountNumber.buttonsBelow), else on the line below, at its start, 4 pt under it. Digits wider than the line on
-/// their own (only past the largest text sizes) keep the line's width and stay one line.
-struct AccountLine: Layout {
-    let gap: CGFloat
-
-    private struct Measured { let value: CGSize; let shown: CGFloat; let buttons: [CGSize]; let below: Bool
-        var tall: CGFloat { buttons.map(\.height).max() ?? 0 }
-        var row: CGFloat { buttons.map(\.width).reduce(0, +) }
-    }
-
-    private func measure(_ width: CGFloat?, _ subviews: Subviews) -> Measured {
-        let value = subviews.first?.sizeThatFits(.unspecified) ?? .zero
-        let buttons: [CGSize] = subviews.dropFirst().map { $0.sizeThatFits(.unspecified) }
-        let limit = width ?? .infinity
-        var below = false
-        if !buttons.isEmpty, limit.isFinite {
-            let widths: [Int] = buttons.map { Int($0.width.rounded(.up)) }
-            below = AccountNumber.buttonsBelow(width: Int(limit.rounded(.down)), value: Int(value.width.rounded(.up)), buttons: widths, gap: Int(gap))
-        }
-        return Measured(value: value, shown: min(value.width, limit), buttons: buttons, below: below)
-    }
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let m = measure(proposal.width, subviews)
-        let between: CGFloat = gap * CGFloat(max(0, m.buttons.count - 1))
-        let beside: CGFloat = m.buttons.isEmpty ? m.shown : m.shown + gap + m.row + between
-        let stacked: CGFloat = max(m.shown, m.row + between)
-        let height: CGFloat = m.below ? m.value.height + 4 + m.tall : max(m.value.height, m.tall)
-        return CGSize(width: proposal.width ?? (m.below ? stacked : beside), height: height)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        guard let value = subviews.first else { return }
-        let m = measure(bounds.width, subviews)
-        let lineTall: CGFloat = max(m.tall, m.value.height)
-        let valueTop: CGFloat = m.below ? bounds.minY : bounds.minY + (lineTall - m.value.height) / 2
-        value.place(at: CGPoint(x: bounds.minX, y: valueTop), proposal: ProposedViewSize(width: m.shown, height: m.value.height))
-        let top: CGFloat = m.below ? bounds.minY + m.value.height + 4 : bounds.minY
-        let rowTall: CGFloat = m.below ? m.tall : lineTall
-        var x: CGFloat = m.below ? bounds.minX : bounds.maxX - m.row - gap * CGFloat(max(0, m.buttons.count - 1))
-        for (i, button) in subviews.dropFirst().enumerated() {
-            let size = m.buttons[i]
-            button.place(at: CGPoint(x: x, y: top + (rowTall - size.height) / 2), proposal: ProposedViewSize(size))
-            x += size.width + gap
-        }
     }
 }
 

@@ -328,7 +328,7 @@ final class AppModel: ObservableObject {
     @discardableResult
     func setAsideUnreadable() -> Bool {
         if refuseScooterChange() { return false }
-        guard AppBackupStorage.setAside(store, defaults: settings) else { rides.notify(SetupText.newSaveFailed); return false }
+        guard store.setAside() else { rides.notify(SetupText.newSaveFailed); return false }
         if let id = connection?.scooterID, store.scooter(id) == nil {
             if connection?.isSimulated == true { exitSimulation() }
             dropConnection()
