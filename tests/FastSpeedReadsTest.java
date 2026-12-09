@@ -55,6 +55,8 @@ public final class FastSpeedReadsTest {
             heldMaxThisSession();
             heldMaxMoving();
             menuSinceOpen();
+            menuGateFresh();
+            menuNeverLooser();
             menuPeak();
             learningTap();
             ringTop();
@@ -929,7 +931,7 @@ public final class FastSpeedReadsTest {
         RidingSession other = new RidingSession("q", null, 1700, saved, 0);
         other.values.sample(RidingValues.SPEED_KEY, 30.0, 0x92, 1000);
         check(other.values.shownMaxKmh(30.0, 1750) == 30.0, "another scooter's saved state: not taken");
-        RidingSession.Resume later = RidingSession.Resume.of("p", 500, r.distance(), r.speed(), 0, true, null, new double[]{33.0, 9_000});
+        RidingSession.Resume later = RidingSession.Resume.of("p", 500, r.distance(), r.speed(), 0, true, null, new double[]{33.0, 9_000, Double.NaN});
         RidingSession future = new RidingSession("p", null, 1700, later, 0);
         future.values.sample(RidingValues.SPEED_KEY, 30.0, 0x92, 1000);
         check(future.values.shownMaxKmh(30.0, 1750) == 30.0, "a held push time after now (another boot): ignored");
@@ -950,7 +952,7 @@ public final class FastSpeedReadsTest {
         s.values.sample(RidingValues.SPEED_KEY, 30.0, 0x92, 1000);
         s.values.fastSpeed(33.0, 1900);
         check(s.values.shownMaxKmh(30.0, 2050) == 30.0, "a faster 33.0 that landed before opening: not Max (" + s.values.shownMaxKmh(30.0, 2050) + ")");
-        check(s.values.shownSpeed(2050).kmh == 30.0, "nor shown: the push's 30.0");
+        check(s.values.shownSpeed(2050).kmh == 33.0, "but shown while fresh, as a push from then would be (review of #1027, F06)");
         s.values.fastSpeed(31.5, 2200);
         check(s.values.shownMaxKmh(30.0, 2250) == 31.5 && s.values.shownSpeed(2250).kmh == 31.5, "the first one after opening: shown, and Max 31.5");
         RidingSession at = new RidingSession("p", null, 2000);
@@ -977,8 +979,9 @@ public final class FastSpeedReadsTest {
     }
 
     /**
-     * Review of #1022, F01: a faster answer from before the tune menu opened never closes it. Opening looks once (edit()),
-     * and each look starts the faster speeds over, as the pushes' peak does.
+     * Review of #1022, F01, as #1027 F01 settled it: opening the menu looks once (edit()), so a push from before it opened
+     * never counts against it; a faster answer still fresh (1.5 s) always does, as on main, so the change gate is never
+     * looser. Once that answer ages out, nothing from before the opening counts.
      */
     private static void menuSinceOpen() {
         FastSpeedReads r = running(0);
@@ -987,15 +990,80 @@ public final class FastSpeedReadsTest {
         r.pushed(0.0, 400);
         // The menu opens at 500: its look takes everything so far.
         r.takePeak(500);
-        Double kmh = RidingFrames.menuKmh(true, 0.0, r.takePeak(1000), 1000, 1000);
         RidingFrames.PickerSheet sheet = new RidingFrames.PickerSheet();
         check(sheet.open(true), "fixture: open");
-        check(!sheet.update(kmh) && sheet.isOpen(), "the 7.0 from before it opened doesn't close it (" + kmh + ")");
-        // One after it opened does.
-        r.asked(1010);
-        check(r.answered(0, answer(70, false), 1100) == 7.0, "fixture: a faster 7.0 after opening");
-        kmh = RidingFrames.menuKmh(true, null, r.takePeak(1200), 1200, 1200);
-        check(sheet.update(kmh) && !sheet.isOpen(), "a faster 7.0 after it opened closes it (" + kmh + ")");
+        Double kmh = RidingFrames.menuKmh(true, 0.0, r.takePeak(1000), 1000, 1000);
+        check(kmh != null && kmh == 7.0 && !sheet.accept(kmh), "the 7.0 from before it opened, still fresh: a change is refused (" + kmh + ")");
+        // Aged out (1.5 s after it landed), it no longer counts.
+        RidingFrames.PickerSheet later = new RidingFrames.PickerSheet();
+        check(later.open(true), "fixture: open");
+        kmh = RidingFrames.menuKmh(true, 0.0, r.takePeak(100 + RidingValues.FAST_SPEED_FRESH_MS + 1), 1700, 1700);
+        check(!later.update(kmh) && later.accept(kmh) && later.isOpen(), "aged out: it stays open and takes changes (" + kmh + ")");
+        // One after it opened closes it.
+        r.pushed(0.0, 1705);
+        r.asked(1710);
+        check(r.answered(0, answer(70, false), 1800) == 7.0, "fixture: a faster 7.0 after opening");
+        kmh = RidingFrames.menuKmh(true, null, r.takePeak(1900), 1900, 1900);
+        check(later.update(kmh) && !later.isOpen(), "a faster 7.0 after it opened closes it (" + kmh + ")");
+    }
+
+    /**
+     * Review of #1027, F01 (failing first at d4d6dc5d): in the stopped controls' 2 s hold, a fresh faster 7 km/h answer over
+     * an older zero push; the tune menu opens (its opening look) and an option changes before the next answer lands. The
+     * change gate (menuChangeAllowed: liveKmh, then the sheet's update and accept) must refuse it, as main's rule did.
+     */
+    private static void menuGateFresh() {
+        FastSpeedReads r = running(0);
+        r.pushed(0.0, 50);
+        r.asked(60);
+        check(r.answered(0, answer(70, false), 100) == 7.0, "fixture: a faster 7.0 over the zero push");
+        RidingFrames.PickerSheet sheet = new RidingFrames.PickerSheet();
+        check(sheet.open(true), "fixture: the menu opens in the controls' hold");
+        r.takePeak(300); // edit()'s opening look
+        // A change at 500, no answer since: menuChangeAllowed's own look.
+        Double kmh = RidingFrames.menuKmh(true, null, r.takePeak(500), 500, 500);
+        boolean closes = sheet.update(kmh);
+        boolean accepted = sheet.accept(kmh);
+        check(!accepted, "a change with a fresh faster 7.0 on screen is refused (look " + kmh + ")");
+        check(closes && !sheet.isOpen(), "and the menu closes, as on main");
+        // A second look in the same window sees it again: looks never use up the fresh sample.
+        check(r.takePeak(600) == 7.0 && r.takePeak(700) == 7.0, "every look sees the fresh 7.0");
+    }
+
+    /**
+     * Review of #1027, F01: on seeded random rides (answers, pushes, refused and dropped answers, verifying, a new layout,
+     * looks at any time), every look of the close rule and change gate is at least main's rule at that moment (the push
+     * peak, or the newest faster sample while fresh when higher: #1022), and a change it accepts main's would too.
+     */
+    private static void menuNeverLooser() {
+        Random rnd = new Random(1027);
+        int looks = 0, refusedByFast = 0;
+        for (int ride = 0; ride < 400; ride++) {
+            FastSpeedReads f = running(0);
+            long t = 0;
+            for (int step = 0; step < 80; step++) {
+                t += 20 + rnd.nextInt(rnd.nextInt(8) == 0 ? 2500 : 400);
+                int pick = rnd.nextInt(12);
+                if (pick < 2) f.pushed(rnd.nextInt(120) / 10.0, t);
+                else if (pick < 5) {
+                    boolean connected = rnd.nextInt(8) != 0;
+                    Double pushPeak = rnd.nextInt(3) == 0 ? null : rnd.nextInt(80) / 10.0;
+                    Double main = RidingFrames.menuKmh(connected, pushPeak, f.sampleKmh(), f.sampleMs(), t);
+                    Double now = RidingFrames.menuKmh(connected, pushPeak, f.takePeak(t), t, t);
+                    check(main == null || now != null && now >= main, "never below main's rule: " + main + " -> " + now);
+                    RidingFrames.PickerSheet a = new RidingFrames.PickerSheet(), b = new RidingFrames.PickerSheet();
+                    a.open(true); b.open(true);
+                    check(a.accept(main) || !b.accept(now), "never accepted where main's refused: " + main + " -> " + now);
+                    check(!a.update(main) || b.update(now), "closes wherever main's closes: " + main + " -> " + now);
+                    looks++;
+                    if (main != null && main >= RidingFrames.MENU_CLOSE_KMH && (pushPeak == null || pushPeak < RidingFrames.MENU_CLOSE_KMH)) refusedByFast++;
+                } else if (pick == 5) f.showing(rnd.nextBoolean());
+                else if (pick == 6) { f.asked(t); f.answered(rnd.nextInt(10) == 0 ? 1 : 0, answer(rnd.nextInt(120), rnd.nextBoolean()), t + 10); t += 10; }
+                else { f.asked(t); f.answered(0, answer(rnd.nextInt(120), false), t + 20 + rnd.nextInt(200)); t += 220; }
+                f.expire(t);
+            }
+        }
+        check(looks > 5000 && refusedByFast > 200, "the rides exercise the fast-only refusals: " + looks + " looks, " + refusedByFast);
     }
 
     /**
@@ -1009,13 +1077,13 @@ public final class FastSpeedReadsTest {
         r.asked(300); check(r.answered(0, answer(60, false), 600) == 6.0, "fixture: then 6.0");
         Double kmh = RidingFrames.menuKmh(true, null, r.takePeak(1000), 1000, 1000);
         check(kmh != null && kmh >= RidingFrames.MENU_CLOSE_KMH, "7.0 then 6.0 between refreshes: the 7.0 closes the menu (" + kmh + ")");
-        check(r.takePeak(1100) == null, "a look starts it over");
+        check(r.takePeak(1100) == 6.0, "a look starts the peak over; the newest 6.0, still fresh, stays");
         // A peak that aged out leaves the newest one shown since the look, if that is fresh.
         r.asked(1100); check(r.answered(0, answer(80, false), 1150) == 8.0, "fixture: 8.0");
         r.asked(1150); check(r.answered(0, answer(60, false), 1500) == 6.0, "fixture: 8.0 then 6.0");
         Double aged = r.takePeak(2700);
         check(aged != null && aged == 6.0, "the 8.0 aged out (1.55 s): the fresh 6.0 (" + aged + ")");
-        check(r.takePeak(2800) == null, "and over again");
+        check(r.takePeak(2800) == 6.0 && r.takePeak(1500 + RidingValues.FAST_SPEED_FRESH_MS + 1) == null, "and over again, until the 6.0 ages out");
         // Stopped or verifying: nothing.
         FastSpeedReads v = running(0);
         v.asked(10); v.answered(0, answer(70, false), 100);
@@ -1081,6 +1149,24 @@ public final class FastSpeedReadsTest {
         String screen = new String(Files.readAllBytes(new File("src/com/jjricks/volt/RidingScreen.java").toPath()), java.nio.charset.StandardCharsets.UTF_8);
         int note = screen.indexOf("private void noteFastest(");
         check(screen.substring(note, screen.indexOf("}", note)).contains("session.values.shownSpeed(now).kmh"), "noteFastest takes the speed shown");
+        // Review of #1027, F03: a rebuild (rotation) inside a push gap keeps the held faster peak as Max; the ring's top
+        // takes it too, so the Max tick never sits past the ring's end.
+        RidingSession s = new RidingSession("p", null, 500);
+        s.speed().accept(28.0, 1000);
+        s.values.sample(RidingValues.SPEED_KEY, 28.0, 0x92, 1000);
+        s.values.fastSpeed(30.6, 1300);
+        check(s.values.shownMaxKmh(s.maxKmh(), 1350) == 30.6, "fixture: Max 30.6 over pushes of 28");
+        RidingSession.Resume r = s.resume();
+        RidingSession again = new RidingSession("p", null, 1700, RidingSession.Resume.of(r.profileId(), r.openedMs(), r.distance(), r.speed(), r.autoEnds(), r.linkSeen(), r.leave(), r.heldMax()), 0);
+        again.values.sample(RidingValues.SPEED_KEY, 28.0, 0x92, 1000);
+        again.values.fastSpeed(25.0, 1650);
+        Double rebuilt = RidingFrames.fastest(again.values.speedTrace(1700, RidingValues.TRACE_KEEP_MS), 28.0, again.values.shownSpeed(1700).kmh);
+        check(rebuilt == 28.0, "fixture: trace, trip max and speed shown alone say 28 (" + rebuilt + ")");
+        Double top = RidingFrames.higher(rebuilt, again.values.shownMaxKmh(again.maxKmh(), 1700));
+        check(top == 30.6 && RidingFrames.ringTop(top, "km") == 35, "with the session's held Max: 30.6, top 35 (" + top + ")");
+        check(RidingFrames.higher(null, null) == null && RidingFrames.higher(2.0, null) == 2.0 && RidingFrames.higher(Double.NaN, 3.0) == 3.0, "higher: either alone");
+        String fastest = screen.substring(note, screen.indexOf("\n    }", note));
+        check(fastest.contains("seen = RidingFrames.higher(seen, session.values.shownMaxKmh(session.maxKmh(), now));"), "noteFastest takes the session's Max with its held peak");
     }
 
     /**
@@ -1108,7 +1194,15 @@ public final class FastSpeedReadsTest {
         agreed.accept(0.0, 1000);
         agreed.top(1.2);
         RidingSpeed back = new RidingSpeed(0, agreed.state(), 2000);
-        check(back.maxKmh() == 1.2 && back.averageKmh() == null, "restored from saved state: the rule before (a dash), Max kept");
+        check(back.maxKmh() == 1.2 && Double.valueOf(0).equals(back.averageKmh()), "restored from saved state: Avg still 0, Max kept (review of #1027, F05; " + back.averageKmh() + ")");
+        check(agreed.state().length == 8 && back.state().length == 8, "the pushes' own top saved when a faster peak made it differ");
+        RidingSpeed older = new RidingSpeed(0, java.util.Arrays.copyOf(agreed.state(), 7), 2000);
+        check(older.maxKmh() == 1.2 && older.averageKmh() == null, "a save without it: the rule before (a dash)");
+        RidingSpeed odd = new RidingSpeed(0, new double[]{1, 1.2, 0, 0, 1000, 0, 1000, 5.0}, 2000);
+        check(odd.averageKmh() == null && odd.maxKmh() == 1.2, "a saved pushes' top above the top is capped at it");
+        check(new RidingSpeed(0, new double[]{1, 1.2, 0, 0, 1000, 0, 1000, Double.NaN}, 2000).averageKmh() == null, "not a number: as a save without it");
+        check(new RidingSpeed(0, new double[9], 2000).maxKmh() == null, "another shape: ignored");
+        check(moving.state().length == 7 && s.state().length == 7, "no faster peak over the pushes: saved as before (7)");
     }
 
     /**
@@ -1138,6 +1232,22 @@ public final class FastSpeedReadsTest {
         p.sample(RidingValues.SPEED_KEY, 18.4, 0x92, 1000);
         check(p.shownSpeed(1000 + RidingValues.SPEED_GONE_MS + 100).lastKmh == 18.4, "pushes only: last 18.4");
         check(new RidingValues().shownSpeed(0).lastKmh == null, "nothing yet: no last");
+        // Review of #1027, F04: a recreate (theme change) keeps the last speed shown, with or without a held peak.
+        RidingSession s = new RidingSession("p", null, 500);
+        s.values.sample(RidingValues.SPEED_KEY, 20.0, 0x92, 1000);
+        s.values.fastSpeed(28.0, 6000);
+        check(s.values.shownSpeed(6100).kmh == 28.0, "fixture: 28.0 shown, pushes stalled at 20.0");
+        RidingSession.Resume r = s.resume();
+        check(r.heldMax() != null && r.heldMax().length == 3 && r.heldMax()[2] == 28.0, "saved: the last speed shown");
+        RidingSession again = new RidingSession("p", null, 6200, RidingSession.Resume.of(r.profileId(), r.openedMs(), r.distance(), r.speed(), r.autoEnds(), r.linkSeen(), r.leave(), r.heldMax()), 0);
+        again.values.sample(RidingValues.SPEED_KEY, 20.0, 0x92, 1000);
+        RidingValues.Speed after = again.values.shownSpeed(7300);
+        check(after.kmh == null && after.lastKmh != null && after.lastKmh == 28.0, "recreated, then the speed goes: last 28.0, not 20.0 (" + after.lastKmh + ")");
+        RidingValues bad = new RidingValues();
+        bad.heldMax(new double[]{Double.NaN, -1, -3.0}, 100);
+        check(bad.heldMax() == null, "a negative last speed: ignored");
+        bad.heldMax(new double[]{Double.NaN, -1, 12.5}, 100);
+        check(bad.heldMax()[2] == 12.5 && Double.isNaN(bad.heldMax()[0]), "a last speed alone, no held peak: kept");
     }
 
     /**
@@ -1158,8 +1268,12 @@ public final class FastSpeedReadsTest {
         check(b.due(wanted(b, 300), false, 300), "after a dropped read the next is due as usual");
         check(b.send(b.wanted(true, true, true, 300), false, 300) && b.outstanding() && b.reads() == 1, "still wanted: sent and asked");
         String ble = new String(Files.readAllBytes(new File("src/com/jjricks/volt/BleController.java").toPath()), java.nio.charset.StandardCharsets.UTF_8);
-        check(ble.contains("if(frame==fastQueued){fastQueued=null;if(!fastReads.send(fastReads.wanted(fastEnabled(),fastReady(),visible,now()),fastWriteBusy(),now())){pump();return;}}"),
-                "pump rechecks wanted at the radio");
+        check(ble.contains("if(frame==fastQueued){fastQueued=null;boolean shared=fastShared;fastShared=false;if(!fastReads.send(fastReads.wanted(fastEnabled(),fastReady(),visible,now()),fastWriteBusy(),now())&&!shared){pump();return;}}"),
+                "pump rechecks wanted at the radio; a read another one joined still goes (review of #1027, F02)");
+        check(ble.contains("if(existing==fastQueued&&frame!=existing)fastShared=true;") && ble.contains("fastQueued=frame;fastShared=false;send(frame);"),
+                "send() records a read joining our queued 0x71, and each new one starts unshared");
+        check(ble.contains("if((fastWriteBusy()||!fastPower.wanted(fastEnabled(),fastReady(),visible,now()))&&fastPowerOwn){pump();return;}"),
+                "our own queued 0x72 is rechecked at the radio too");
         check(ble.contains("boolean ready=fastReady();"), "the tick and the radio judge the same link");
     }
 

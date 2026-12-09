@@ -925,9 +925,11 @@ final class RidingScreen implements AppScreen {
     }
 
     /**
-     * The speed the menu's close rule looks at: the fastest reading from this connection since the last look, or the fastest
-     * faster speed shown since then while it is fresh when that is higher (RidingFrames.menuKmh), or null. Both start over
-     * at each look, so what came before the menu opened never counts (review of #1022, F01, F02).
+     * The speed the menu's close rule and change gate look at: the fastest reading from this connection since the last look,
+     * or the faster speed when higher: the newest one shown while it is fresh, at every look, or the highest shown since the
+     * last look while fresh (FastSpeedReads.takePeak; RidingFrames.menuKmh), or null. The pushes' peak starts over at each
+     * look, so a push from before the menu opened never counts (review of #1022, F01); a fresh faster speed always does,
+     * so the gate is never looser than reading the newest faster speed each time (review of #1027, F01).
      */
     private Double liveKmh() {
         BleController ble = service == null ? null : service.ble;
@@ -956,7 +958,7 @@ final class RidingScreen implements AppScreen {
     private void edit() {
         if (closed || host.activity() == null || sheet != null) return;
         if (!sheetState.open(controlsShown(SystemClock.elapsedRealtime()))) return;
-        liveKmh(); // Speeds from before the menu opened don't count against it.
+        liveKmh(); // Speeds from before the menu opened don't count against it (a fresh faster speed still does: liveKmh).
         LinearLayout body = host.sheetContent(T.ridingLayoutTitle(), null, this::dismissSheet);
         body.setTag("riding_layout_editor");
         new RidingLayoutSheet(host.activity(), ui, config.layout(), this::saveLayout).fill(body);
@@ -1305,12 +1307,15 @@ final class RidingScreen implements AppScreen {
 
     /**
      * Keeps the fastest speed seen, for the ring's and chart's scales: the scooter's trip max, else this screen's own readings,
-     * the faster speed shown included (review of #1019, F02).
+     * the faster speed shown and the session's Max included (review of #1019, F02; #1027, F03).
      */
     private void noteFastest(long now) {
         RidingValues.Reading max = session.values.reading("maximum_speed_kmh", now);
         Double seen = RidingFrames.fastest(session.values.speedTrace(now, RidingValues.TRACE_KEEP_MS), max == null ? null : max.value,
                 session.values.shownSpeed(now).kmh);
+        // The session's Max with its held faster peak too, so the ring's top never falls under the Max tick after a rebuild
+        // (review of #1027, F03).
+        seen = RidingFrames.higher(seen, session.values.shownMaxKmh(session.maxKmh(), now));
         if (seen != null && seen > fastestKmh) fastestKmh = seen;
     }
 
@@ -2260,7 +2265,7 @@ final class RidingScreen implements AppScreen {
      * A tap on Range at this pace while it carries its "?": only while stopped (the tune disc's gate) and below the
      * sheet's close speed, read live (RangeLearning.opens), it opens the sheet that says what's missing. The first time
      * stops the rings for good. The speed is the sheet's close rule's (liveKmh, the faster speed included; it starts over
-     * here, so the sheet's first look sees only what comes after the tap) and the live one (the newest fresh push, or the
+     * here, a fresh faster speed included at every look) and the live one (the newest fresh push, or the
      * faster speed shown while fresh when higher), so a tap while pulling away neither flashes the sheet nor retires the
      * cue (review of #1022, F03).
      */

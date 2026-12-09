@@ -19,14 +19,19 @@ final class RidingSpeed {
      * speed is over 0.5 km/h instead; this line is unchanged by the controls' gate.
      */
     static final double MOVING_KMH = 1;
-    /** Length of state(): seen, top, moving time, moving km/h-ms, last reading's time and speed, and its interval. */
+    /**
+     * Length of state(): seen, top, moving time, moving km/h-ms, last reading's time and speed, and its interval; then the
+     * pushes' own top (pushedTopKmh) as an eighth only when a faster peak made the two differ, so a ride without one saves
+     * as before (and the iPhone's parity files stay as they are).
+     */
     private static final int STATE_LENGTH = 7;
     private final long openedMs;
     private boolean seen;
     private double topKmh, movingMs, movingKmhMs, lastKmh;
     /**
      * The top of the pushed readings alone: Avg's dash (moved for no measurable time) looks at it, never at a faster peak
-     * top() added (review of #1019, F03). Not in state(): a restored collector takes topKmh, the rule before this.
+     * top() added (review of #1019, F03). In state() when it differs from topKmh (review of #1027, F05); a save without it
+     * restores it as topKmh, the rule before this.
      */
     private double pushedTopKmh;
     /** When the newest reading counted was measured, or -1 before any. */
@@ -41,7 +46,7 @@ final class RidingSpeed {
     /** Carries on from state(); saved is ignored unless it has that shape, and a time from a later boot is no baseline. */
     RidingSpeed(long openedMs, double[] saved, long nowMs) {
         this(openedMs);
-        if (saved == null || saved.length != STATE_LENGTH) return;
+        if (saved == null || saved.length != STATE_LENGTH && saved.length != STATE_LENGTH + 1) return;
         seen = saved[0] != 0;
         topKmh = saved[1];
         movingMs = saved[2];
@@ -51,12 +56,20 @@ final class RidingSpeed {
         intervalMs = saved[6];
         if (lastMs > nowMs) lastMs = -1;
         pushedTopKmh = topKmh;
+        // The pushes' own top, when saved: never above the top (which takes every push), and a number.
+        if (saved.length > STATE_LENGTH && Double.isFinite(saved[STATE_LENGTH]) && saved[STATE_LENGTH] >= 0) pushedTopKmh = Math.min(saved[STATE_LENGTH], topKmh);
     }
 
     long openedMs() { return openedMs; }
 
     /** Saved without the last time once unanchored: a restored collector has no repeats to spot. */
-    synchronized double[] state() { return new double[]{seen ? 1 : 0, topKmh, movingMs, movingKmhMs, unanchored ? -1 : lastMs, lastKmh, intervalMs}; }
+    synchronized double[] state() {
+        double[] state = {seen ? 1 : 0, topKmh, movingMs, movingKmhMs, unanchored ? -1 : lastMs, lastKmh, intervalMs};
+        if (pushedTopKmh == topKmh) return state;
+        double[] longer = java.util.Arrays.copyOf(state, STATE_LENGTH + 1);
+        longer[STATE_LENGTH] = pushedTopKmh;
+        return longer;
+    }
 
     /** A new connection: Max and Avg stand, and the next reading starts a new interval however soon it comes. */
     synchronized void connectionReset() { unanchored = lastMs >= 0; }

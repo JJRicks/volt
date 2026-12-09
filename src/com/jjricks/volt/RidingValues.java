@@ -470,14 +470,15 @@ final class RidingValues {
     private double fastKmh = Double.NaN;
     private long fastMs = -1;
     private double fastIntervalMs = FAST_NOMINAL_MS;
-    /** When this riding session opened (RidingSession): a faster speed that landed before it is never shown; -1 for no line. */
+    /** When this riding session opened (RidingSession): a faster speed that landed before it is never held as Max; -1 for no line. */
     private long openedMs = -1;
     /** The last speed shownSpeed() gave a value for: what "last 18.4" says once the speed is gone. Null before one. */
     private Double lastShownKmh;
 
     /**
-     * The riding session opened at this time: a faster speed that landed before it (the session just closed) is never shown,
-     * nor held as Max, as FastSpeedReads.top keeps it out of the session's Max (review of #1015, F02).
+     * The riding session opened at this time: a faster speed that landed before it (the session just closed) is never held
+     * as Max, as FastSpeedReads.top keeps it out of the session's Max (review of #1015, F02). It may still show as the
+     * current speed while fresh, as a push from then does (review of #1027, F06).
      */
     void opened(long openedMs) { this.openedMs = openedMs; }
 
@@ -498,7 +499,7 @@ final class RidingValues {
     /** True when the faster speed is newer than the push and recent: it is the one shown. */
     private boolean fastShown(long nowMs) {
         Track t = tracks.get(SPEED_KEY);
-        return fastActive(nowMs) && fastMs >= openedMs && (t == null || t.updatedMs < fastMs);
+        return fastActive(nowMs) && (t == null || t.updatedMs < fastMs);
     }
 
     /**
@@ -554,19 +555,29 @@ final class RidingValues {
         // No push yet on a rebuilt screen keeps the peak it was handed (heldMax): only a different push ends it.
         if (pushMs >= 0 && pushMs != shownPeakPushMs) { shownPeakKmh = Double.NaN; shownPeakPushMs = pushMs; }
         if (sessionMaxKmh == null) return null;
-        if (fastShown(nowMs) && fastKmh >= RidingSpeed.MOVING_KMH && !(fastKmh <= shownPeakKmh)) shownPeakKmh = fastKmh;
+        if (fastShown(nowMs) && fastMs >= openedMs && fastKmh >= RidingSpeed.MOVING_KMH && !(fastKmh <= shownPeakKmh)) shownPeakKmh = fastKmh;
         return shownPeakKmh > sessionMaxKmh ? shownPeakKmh : sessionMaxKmh;
     }
-    /** The held peak (shownMaxKmh) and the push it was shown over, for the session that replaces this one: {km/h, ms}, or null. */
-    double[] heldMax() { return Double.isFinite(shownPeakKmh) ? new double[]{shownPeakKmh, shownPeakPushMs} : null; }
+    /**
+     * What the session that replaces this one carries on with: the held peak (shownMaxKmh) and the push it was shown over,
+     * and the last speed shown (shownSpeed's "last"), as {km/h, ms, km/h} with NaN for a part that's missing; null for none.
+     */
+    double[] heldMax() {
+        if (!Double.isFinite(shownPeakKmh) && lastShownKmh == null) return null;
+        return new double[]{shownPeakKmh, shownPeakPushMs, lastShownKmh == null ? Double.NaN : lastShownKmh};
+    }
     /**
      * A recreated riding screen carries on with the held peak the last one had (heldMax), until a push other than the one it
-     * was shown over (review of #1015, F01). Anything else (another shape, under the moving line, a later time) is ignored.
+     * was shown over (review of #1015, F01), and with its last speed shown (review of #1027, F04). Anything else (another
+     * shape, under the moving line, a later time, a negative speed) is ignored, each part on its own.
      */
     void heldMax(double[] held, long nowMs) {
-        if (held == null || held.length != 2 || !(held[0] >= RidingSpeed.MOVING_KMH) || !Double.isFinite(held[0]) || held[1] > nowMs) return;
-        shownPeakKmh = held[0];
-        shownPeakPushMs = (long) held[1];
+        if (held == null || held.length != 3) return;
+        if (Double.isFinite(held[0]) && held[0] >= RidingSpeed.MOVING_KMH && held[1] <= nowMs) {
+            shownPeakKmh = held[0];
+            shownPeakPushMs = (long) held[1];
+        }
+        if (Double.isFinite(held[2]) && held[2] >= 0) lastShownKmh = held[2];
     }
     /**
      * Whether riding mode keeps looking for a newer faster speed between its once-a-second refreshes: only with Volt in front

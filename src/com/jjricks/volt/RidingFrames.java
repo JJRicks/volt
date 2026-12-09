@@ -126,6 +126,13 @@ final class RidingFrames {
         return best;
     }
 
+    /** The higher of two speeds, either of which may be null or not finite (ignored). */
+    static Double higher(Double aKmh, Double bKmh) {
+        Double best = aKmh != null && Double.isFinite(aKmh) ? aKmh : null;
+        if (bKmh != null && Double.isFinite(bKmh) && (best == null || bKmh > best)) best = bKmh;
+        return best;
+    }
+
     /** Halo's strip: shown in full at normal text; at large text it leaves the tiles their room. */
     static List<String> haloStrip(boolean largeText) {
         return largeText ? Collections.<String>emptyList() : HALO_STRIP;

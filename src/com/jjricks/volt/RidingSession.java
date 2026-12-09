@@ -80,7 +80,7 @@ final class RidingSession {
         private final long autoEnds;
         private final boolean linkSeen;
         private final RidingLink.Leave leave;
-        /** Max's held faster peak and the push it was shown over (RidingValues.heldMax), or null. */
+        /** Max's held faster peak, the push it was shown over and the last speed shown (RidingValues.heldMax), or null. */
         private final double[] heldMax;
         private Resume(String profileId, long openedMs, double bankedKm, double baseKm, double peakKm, boolean fromRecording, boolean wholeKm, double tripSeenKm, boolean tripSeenWhole,
                 double[] speed, long autoEnds, boolean linkSeen, RidingLink.Leave leave, double[] heldMax) {
@@ -97,7 +97,7 @@ final class RidingSession {
         boolean linkSeen() { return linkSeen; }
         /** The leave in progress as saved state, or null on screen. */
         long[] leave() { return leave == null ? null : leave.state(); }
-        /** Max's held faster peak, or null. */
+        /** Max's held faster peak and the last speed shown, or null. */
         double[] heldMax() { return heldMax == null ? null : heldMax.clone(); }
         /** True when a recording ended by itself after this riding mode opened, so it must not come back. Unknown (a save from before this existed) never counts. */
         boolean autoEnded(long autoEndsNow) { return autoEnds >= 0 && autoEndsNow > autoEnds; }
@@ -115,7 +115,7 @@ final class RidingSession {
         static Resume of(String profileId, long openedMs, double[] distance, double[] speed, long autoEnds, boolean linkSeen, long[] leave) {
             return of(profileId, openedMs, distance, speed, autoEnds, linkSeen, leave, null);
         }
-        /** As above, with Max's held faster peak (RidingValues.heldMax; null or another shape: none). */
+        /** As above, with Max's held faster peak and the last speed shown (RidingValues.heldMax; null or another shape: none). */
         static Resume of(String profileId, long openedMs, double[] distance, double[] speed, long autoEnds, boolean linkSeen, long[] leave, double[] heldMax) {
             if (profileId == null || openedMs < 0 || distance == null || distance.length != 7 || !Double.isFinite(distance[0]) || distance[0] < 0) return null;
             RidingLink.Leave left = RidingLink.Leave.of(leave);

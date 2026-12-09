@@ -247,7 +247,8 @@ final class FastSpeedReads {
         if (pushMs >= 0 && pushMs > askMs || !show) return null;
         sampleKmh = kmh; sampleMs = nowMs;
         if (!(kmh <= peakKmh)) { peakKmh = kmh; peakAskMs = askMs; peakMs = nowMs; }
-        if (!(kmh <= lookKmh)) { lookKmh = kmh; lookMs = nowMs; }
+        // An aged peak gives way to any newer answer, so a later crossing still counts at the next look.
+        if (!(kmh <= lookKmh) || lookMs < 0 || !fresh(lookMs, nowMs)) { lookKmh = kmh; lookMs = nowMs; }
         return kmh;
     }
 
@@ -325,18 +326,19 @@ final class FastSpeedReads {
     Double movingKmh() { return movingMs >= 0 ? movingKmh : null; }
     /**
      * The tune menu's and the still-learning sheet's look (RidingFrames.menuKmh), like Telemetry.takeSpeedPeak for the
-     * pushes: the highest speed shown since the last look while it is fresh (RidingValues.FAST_SPEED_FRESH_MS), else the
-     * newest one shown since then while that is, or null; then it starts over. So a brief crossing between looks counts
-     * (review of #1022, F02), and an answer from before the last look (the menu opening) never does (F01). A dropped or
-     * cleared sample leaves it, as sampleKmh(); stopped or verifying: null.
+     * pushes: the newest speed shown while it is fresh (RidingValues.FAST_SPEED_FRESH_MS), as sampleKmh() gives it, or the
+     * highest one shown since the last look while that is fresh when it is higher, or null; then the peak starts over. The
+     * newest fresh sample counts at every look, however many came before (review of #1027, F01): the peak only ever adds
+     * a brief crossing between looks (review of #1022, F02), so a look is never below the rule on main (sampleKmh() while
+     * fresh). A dropped or cleared sample leaves it, as sampleKmh(); stopped or verifying: null.
      */
     Double takePeak(long nowMs) {
-        Double kmh = null;
-        if (lookMs >= 0 && nowMs >= lookMs && nowMs - lookMs <= RidingValues.FAST_SPEED_FRESH_MS) kmh = lookKmh;
-        else if (lookMs >= 0 && sampleMs >= lookMs && nowMs >= sampleMs && nowMs - sampleMs <= RidingValues.FAST_SPEED_FRESH_MS) kmh = sampleKmh;
+        Double kmh = sampleMs >= 0 && Double.isFinite(sampleKmh) && fresh(sampleMs, nowMs) ? sampleKmh : null;
+        if (lookMs >= 0 && Double.isFinite(lookKmh) && fresh(lookMs, nowMs) && (kmh == null || lookKmh > kmh)) kmh = lookKmh;
         unlook();
         return show && stop == Stop.NONE ? kmh : null;
     }
+    private static boolean fresh(long ms, long nowMs) { return nowMs >= ms && nowMs - ms <= RidingValues.FAST_SPEED_FRESH_MS; }
     long movingMs() { return movingMs; }
     /**
      * Riding mode's Max share: the highest shown speed a later push agreed with, among those that landed at or after
