@@ -318,6 +318,7 @@ on:
       - 'tests/CapabilityResolverTest.java'
       - 'tests/CompatibilityReportTest.java'
       - 'tests/FastChargeTaperReplay.java'
+      - 'tests/FastSpeedReadsTest.java'
       - 'tests/LiveRangeScenarios.java'
       - 'tests/ModelRegistryTest.java'
       - 'tests/ProtocolTest.java'
