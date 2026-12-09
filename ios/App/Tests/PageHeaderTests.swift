@@ -112,6 +112,11 @@ final class PageHeaderTests: XCTestCase {
         XCTAssertGreaterThan(header.height, 20, "the title is in the fixed header")
         XCTAssertEqual(probe.minY, header.maxY + VoltPageHeader.scrollTop, accuracy: 1, "the page starts under the header")
         let scroll = try XCTUnwrap(firstScrollView(in: window), "the page's scroll view")
+        // With no bottom button there is no bottom bar: an empty one took all the room left under the fixed title, and
+        // SwiftUI then drew none of the page (caught in this PR's renders).
+        XCTAssertLessThan(scroll.adjustedContentInset.bottom, 60, "no empty bottom bar")
+        XCTAssertGreaterThan(scroll.bounds.height - scroll.adjustedContentInset.top - scroll.adjustedContentInset.bottom, 400,
+                             "the page has its room to show")
         scroll.setContentOffset(CGPoint(x: 0, y: scroll.contentOffset.y + 300), animated: false)
         settle()
         XCTAssertEqual(frames.header.minY, header.minY, accuracy: 0.5, "the header didn't move")

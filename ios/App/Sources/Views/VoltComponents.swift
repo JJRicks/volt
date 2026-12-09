@@ -66,13 +66,16 @@ struct VoltPage<Content: View, Bottom: View>: View {
                     .background(VoltPalette.background)
             }
         }
-        .safeAreaInset(edge: .bottom) {
+        // Only a page with a bottom button gets the inset: an empty one takes the whole height left under the header (an
+        // EmptyView's padding and frame are greedy there), which leaves the scroll no visible room, and SwiftUI then
+        // draws none of the page under a fixed title.
+        .modifier(VoltPageBottom(shows: Bottom.self != EmptyView.self) {
             bottom
                 .padding(.horizontal, VoltMetrics.pageSide)
                 .pageColumn(columnMax)
                 .padding(.bottom, 8)
-                .background(VoltPalette.background.opacity(Bottom.self == EmptyView.self ? 0 : 1))
-        }
+                .background(VoltPalette.background)
+        })
         .background(VoltPalette.background.ignoresSafeArea())
         .toolbarBackground(VoltPalette.background, for: .navigationBar)
         .navigationBarTitleDisplayMode(.inline)
@@ -87,6 +90,16 @@ extension VoltPage where Bottom == EmptyView {
         self.titleView = titleView
         self.content = content()
         self.bottom = EmptyView()
+    }
+}
+
+/// VoltPage's pinned bottom button (Android's "Continue"), when it has one.
+private struct VoltPageBottom<Bar: View>: ViewModifier {
+    let shows: Bool
+    @ViewBuilder let bar: () -> Bar
+
+    func body(content: Content) -> some View {
+        if shows { content.safeAreaInset(edge: .bottom) { bar() } } else { content }
     }
 }
 
