@@ -152,6 +152,8 @@ public final class Telemetry {
     private long voltageMs = -1, currentMs = -1, temperatureMs = -1;
     private long electricalBatch, voltageBatch = -1, currentBatch = -1;
     private Integer currentSignState;
+    /** The current's separate sign state (0x79: 0 or 1), or null: FastPowerReads signs its currents the same way. */
+    synchronized Integer currentSignState() { return currentSignState; }
     private Integer temperatureSignState;
 
     private RidingSpeed speedFollower;
@@ -740,7 +742,8 @@ public final class Telemetry {
         return result;
     }
 
-    private static long signedMagnitude(long raw, long signBit, Integer separateSignState) {
+    /** A sign-magnitude value: negative with its sign bit set, or with a separate sign state of 1 (0x79). FastPowerReads decodes 0x72 by it too. */
+    static long signedMagnitude(long raw, long signBit, Integer separateSignState) {
         long magnitude = raw & (signBit - 1);
         return (raw & signBit) != 0 || (separateSignState != null && separateSignState == 1)
                 ? -magnitude : magnitude;

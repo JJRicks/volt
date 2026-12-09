@@ -1,0 +1,694 @@
+package com.jjricks.volt;
+
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.*;
+
+/**
+ * Faster live readings' automatic check (FastVerify; 2.0.8): on synthesized rides only (shaped like the owner's Dec 8 2026
+ * captures on the UT5 Ultra X: reports about once a second, the ride read's byte wrapping every 25.6 km/h, the battery
+ * read's current fresher than the reports), a well-behaved model passes for speed and for power; a wrong length, a byte 0
+ * that isn't the speed, a speed in whole km/h, a 0x72 with its voltage elsewhere, a refusal and a scooter that never
+ * leaves walking pace don't; nothing faster shows before VERIFIED; misses, the write pause and a reconnect mid-check; the
+ * stored verdict across restarts and app updates; a later disagreement and its demotion; the switch's default.
+ */
+public final class FastVerifyTest {
+    private static final int[] LAYOUT = {14, 0};
+    private static final List<File> directories = new ArrayList<>();
+    private static int checks;
+
+    private static void check(boolean ok, String message) { checks++; if (!ok) throw new AssertionError(message); }
+
+    public static void main(String[] args) throws Exception {
+        try {
+            models();
+            records();
+            verdicts();
+            speedPasses();
+            speedFails();
+            slowRider();
+            powerPasses();
+            powerFails();
+            refusalsAndMisses();
+            chainDrops();
+            failsWithoutDisagrees();
+            writePause();
+            powerCheckMode();
+            reconnect();
+            restartsAndUpdates();
+            laterDisagreement();
+            hardStops();
+            constantByte();
+            strikeKeepsMoving();
+            disagreesStop();
+            powerLoaded();
+            powerAskedBeforePush();
+            defaults();
+            diagnostics();
+        } finally {
+            for (File d : directories) delete(d);
+        }
+        System.out.println("FastVerifyTest: " + checks + " checks passed");
+    }
+
+    private static DeviceDescriptor model(String serial, String pid) {
+        return DeviceDescriptor.of(serial, pid, pid.isEmpty() ? 0 : 1000, null, false, DeviceDescriptor.Transport.STANDARD, 0);
+    }
+
+    /** Which scooters are checked: every identified family not verified by hand; never the simulator or an unknown one. */
+    private static void models() {
+        check(ModelRegistry.rideReadSpeedToVerify(model("Q2585ZZ9US7777777", "25852")) == null, "UT5 Ultra X: verified by hand, no check");
+        check(Arrays.equals(ModelRegistry.rideReadSpeedToVerify(model("Q2538ZZ9US7777777", "")), LAYOUT), "UT5 MAX: checked against the Ultra X's layout");
+        check(Arrays.equals(ModelRegistry.rideReadSpeedToVerify(model("Q2529ZZ9US7777777", "25292")), LAYOUT), "XT5 Max: checked");
+        check(ModelRegistry.rideReadSpeedToVerify(model("", "")) == null, "an unidentified scooter: no check");
+        check(ModelRegistry.rideReadSpeedToVerify(DeviceDescriptor.simulated("24431", 0)) == null, "the simulator: never reads");
+        check(ModelRegistry.rideReadSpeedToVerify(null) == null, "no scooter: none");
+    }
+
+    /** The stored record: numbers only, round trip, unreadable is fresh. */
+    private static void records() {
+        FastVerify.Record r = FastVerify.Record.fresh(68);
+        check(r.encode().equals("v=68;s=0;sn=0;sh=0;sw=0;sk=0;sl=0;p=0;pn=0;ph=0;pw=0;pk=0"), "a fresh record: " + r.encode());
+        r.speed.state = FastVerify.State.VERIFYING; r.speed.samples = 23; r.speed.high = 7; r.speed.close = 22; r.speed.levels = 0b1011 << 2;
+        r.power.fail(FastVerify.Why.NO_REPORT);
+        FastVerify.Record back = FastVerify.Record.decode(r.encode(), 68);
+        check(back.encode().equals(r.encode()), "round trip: " + back.encode());
+        check(back.speed.state == FastVerify.State.VERIFYING && back.speed.samples == 23 && back.speed.levels == 0b1011 << 2 && back.speed.levelCount() == 3 && back.power.why == FastVerify.Why.NO_REPORT, "the counts and the reason survive");
+        for (FastVerify.Why why : FastVerify.Why.values()) {
+            if (why == FastVerify.Why.NONE) continue;
+            FastVerify.Record f = FastVerify.Record.fresh(68); f.speed.fail(why);
+            check(FastVerify.Record.decode(f.encode(), 68).speed.why == why, "every reason survives: " + why);
+        }
+        for (String bad : new String[]{"", "x", "v=68", "v=68;s=a;p=0", "v=68;s=2;;p=0", "s=2;p=2", "v=68;s=99;p=-4"}) {
+            FastVerify.Record f = FastVerify.Record.decode(bad, 68);
+            check(!f.speed.verified() && !f.power.verified(), "unreadable or unknown codes never read as VERIFIED: " + bad);
+        }
+        FastVerify.Record forged = FastVerify.Record.decode("v=68;s=1;sn=5;sh=900;sw=900;sk=0;p=0;pn=0;ph=0;pw=0;pk=0", 68);
+        check(forged.speed.high == 5 && forged.speed.close == 5, "counts can't exceed the samples");
+        check(r.summary().equals("Faster readings check: speed verifying 23/60 (7 high, 3 levels), power failed no_report"), "the activity line: " + r.summary());
+        check(FastVerify.Record.decode("v=68;s=1;sn=5;sh=5;sw=5;sk=0;p=0;pn=0;ph=0;pw=0;pk=0", 68).speed.levels == 0, "a record from before levels: none yet");
+    }
+
+    /** One answer against the reports either side of it (and the one before those). */
+    private static void verdicts() {
+        FastVerify.Verdict v = FastVerify.speed(21.0, 19.0, 20.0, 22.0);
+        check(v.counted && v.high && v.close, "between steady reports, inside their band: agrees");
+        check(!FastVerify.speed(0.0, 0.0, 0.0, 0.0).counted, "standing still: not judged");
+        check(!FastVerify.speed(21.0, Double.NaN, 20.0, 22.0).counted, "no report before the pair: not judged");
+        check(!FastVerify.speed(9.0, 9.0, 9.0, 9.0).counted, "under 10 km/h: not judged");
+        check(!FastVerify.speed(20.0, 10.0, 20.0, 30.0).counted && !FastVerify.speed(20.0, 30.0, 30.0, 21.0).counted,
+                "a report 9+ km/h from the last (a launch, a hard stop): not judged");
+        check(FastVerify.speed(20.0, 22.0, 28.0, 21.0).counted, "a turn the third report shows (up 6, down 7, 2 below where it began): judged, steady");
+        check(FastVerify.speed(23.9, 22.0, 20.0, 21.0).close, "2.9 km/h above the band: close");
+        check(!FastVerify.speed(24.5, 22.0, 20.0, 21.0).close && FastVerify.speed(24.5, 22.0, 20.0, 21.0).counted, "3.5 km/h above: counted, not close (never a verdict by itself)");
+        check(FastVerify.speed(Double.NaN, 30.0, 30.0, 30.0).counted && !FastVerify.speed(Double.NaN, 30.0, 30.0, 30.0).close, "no band fitted (a disagreement): counted, not close");
+        FastVerify.Verdict p = FastVerify.power(60.1, 30.0, 60.4, 10.0, 59.9, 40.0);
+        check(p.close && p.high && p.counted, "inside the band (fresher current between the reports): agrees");
+        check(FastVerify.power(60.1, 42.9, 60.4, 10.0, 59.9, 40.0).close, "2.9 A beyond the band's top: still agrees");
+        check(!FastVerify.power(60.1, 44.5, 60.4, 10.0, 59.9, 40.0).close, "4.5 A beyond: not");
+        check(!FastVerify.power(61.0, 20.0, 60.4, 10.0, 59.9, 40.0).close && !FastVerify.power(64.0, 20.0, 60.4, 10.0, 59.9, 40.0).close, "0.6 V or 3.6 V over: not close");
+        check(!FastVerify.power(65.0, 0.0, 65.0, 0.0, 65.0, 0.0).counted, "at rest: not counted at all (review of 90cc5cc, F10)");
+        check(FastVerify.outside(5, 3, 7) == 0 && FastVerify.outside(2, 3, 7) == 1 && FastVerify.outside(9, 7, 3) == 2, "outside the band");
+    }
+    // ---- A synthesized ride: truth(t) km/h, reports every ~1 s, the read loop in check mode ----
+
+    /** Speed (km/h) at t ms on a 90 s loop, continuous: a launch to 40 km/h (past the wrap at 25.6), cruising, braking, stops. */
+    static double truth(long t) {
+        double s = (t % 90_000) / 1000.0;
+        if (s < 8) return s * 5;            // 0 -> 40 at 5 km/h/s
+        if (s < 30) return 40 - (s - 8) * 0.3 + 2 * Math.sin(s - 8);
+        if (s < 36) return 33.4 - (s - 30) * 4.5;
+        if (s < 50) return 6.4 + (s - 36) * 1.2;
+        if (s < 60) return 23.2 - (s - 50) * 2.32;
+        return s < 64 ? 0 : s < 77 ? (s - 64) * 0.9 : (90 - s) * 0.9;
+    }
+    static int tenths(double kmh) { return (int) Math.round(kmh * 10); }
+
+    /** The Ultra X's 0x71 answer: byte 0 = (speed x10) mod 256. */
+    static byte[] answer(int byte0) { byte[] p = new byte[14]; p[0] = (byte) byte0; p[1] = 0x2a; p[9] = 0x3f; return p; }
+
+    interface Wire { byte[] payload(long t); }
+
+    /** Runs the check-mode read loop for this long; returns the link (its record holds the verdict). */
+    static FastVerify.Link rideSpeed(FastVerify.Link link, FastSpeedReads r, Wire wire, long fromMs, long toMs, boolean[] shownEarly) {
+        long nextReport = fromMs + 400, answerAt = -1;
+        for (long t = fromMs; t < toMs; t += 50) {
+            r.showing(link.speedShown());
+            if (!link.record.speed.open() && !link.speedShown()) break;
+            r.shown(t);
+            if (t >= nextReport) {
+                double kmh = Math.round(truth(t) * 10) / 10.0;
+                long drops = r.disagreements(); FastSpeedReads.Stop before = r.stop();
+                r.pushed(kmh, t); link.speedReport(kmh, t);
+                if (r.disagreements() != drops) link.speedDisagreed(t, t);
+                if (r.stop() != before && forwardStops) link.speedStop(r.stop());
+                nextReport = t + 1050;
+            }
+            r.expire(t);
+            if (answerAt >= 0 && t >= answerAt) {
+                FastSpeedReads.Stop before = r.stop(); long drops = r.disagreements();
+                r.answered(0, wire.payload(answerAt - 100), t);
+                Double kmh = r.checkKmh();
+                if (kmh != null) link.speedAnswer(kmh, r.answerAskedMs(), t);
+                if (r.disagreements() != drops) link.speedDisagreed(r.answerAskedMs(), t);
+                if (r.stop() != before && forwardStops) link.speedStop(r.stop());
+                answerAt = -1;
+            }
+            if (!link.speedShown() && r.sampleKmh() != null && shownEarly != null) shownEarly[0] = true;
+            if (r.due(r.wanted(true, true, true, t), false, t)) { r.asked(t); answerAt = t + 150; }
+        }
+        return link;
+    }
+    /** failsWithoutDisagrees(): whether rideSpeed hands the reads' stops to the check. */
+    static boolean forwardStops = true;
+    static FastSpeedReads reads() { FastSpeedReads r = new FastSpeedReads(); r.reset(LAYOUT); return r; }
+    static final Wire GOOD = t -> answer(tenths(truth(t)) & 255);
+
+    private static void speedPasses() {
+        FastVerify.Link link = new FastVerify.Link(FastVerify.Record.fresh(68));
+        FastSpeedReads r = reads();
+        boolean[] early = {false};
+        r.showing(false);
+        check(r.due(true, false, 0) && !r.showing(), "checking: reads go, at the check's pace");
+        rideSpeed(link, r, GOOD, 0, 10_000, early);
+        check(link.record.speed.state == FastVerify.State.VERIFYING, "10 s in: still checking: " + link.record.speed.text());
+        check(link.takeChanged(), "the counts changed: saved");
+        rideSpeed(link, r, GOOD, 10_000, 200_000, early);
+        check(link.record.speed.verified(), "a well-behaved model passes: " + link.record.speed.text());
+        check(!early[0], "nothing faster shows before VERIFIED");
+        check(link.speedShown(), "VERIFIED: shown on this link");
+        r.showing(link.speedShown());
+        check(r.showing(), "and the reads show again at the faster pace");
+        // It never counted standing still: the 4 s stop doesn't add.
+        check(link.record.speed.close >= FastVerify.SPEED_SHARE * link.record.speed.samples, "the share agreeing");
+    }
+
+    private static FastVerify.Record runSpeed(Wire wire, long ms) {
+        FastVerify.Link link = new FastVerify.Link(FastVerify.Record.fresh(68));
+        FastSpeedReads r = reads();
+        boolean[] early = {false};
+        rideSpeed(link, r, wire, 0, ms, early);
+        check(!early[0], "nothing shown while checking");
+        return link.record;
+    }
+
+    private static void speedFails() {
+        FastVerify.Record wrongLength = runSpeed(t -> Arrays.copyOf(answer(tenths(truth(t)) & 255), 12), 20_000);
+        check(wrongLength.speed.failed() && wrongLength.speed.why == FastVerify.Why.LAYOUT, "a 12-byte answer: FAILED (layout): " + wrongLength.speed.text());
+        FastVerify.Record battery = runSpeed(t -> answer(87), 200_000);
+        check(battery.speed.failed(), "byte 0 is the battery's 87%: FAILED: " + battery.speed.text());
+        FastVerify.Record whole = runSpeed(t -> answer((int) Math.round(truth(t)) & 255), 200_000);
+        check(!whole.speed.verified(), "byte 0 in whole km/h, not tenths: never VERIFIED: " + whole.speed.text());
+        FastVerify.Record counter = runSpeed(t -> answer((int) ((t / 300) * 37 & 255)), 200_000);
+        check(counter.speed.failed(), "byte 0 a counter: FAILED: " + counter.speed.text());
+        FastVerify.Record late = runSpeed(t -> answer(tenths(truth(Math.max(0, t - 2500))) & 255), 200_000);
+        check(!late.speed.verified(), "a speed 2.5 s behind the reports: never VERIFIED: " + late.speed.text());
+    }
+    /** A rider who never passes 10 km/h: still checking (never VERIFIED on walking pace alone), and never FAILED for it. */
+    private static void slowRider() {
+        FastVerify.Link link = new FastVerify.Link(FastVerify.Record.fresh(68));
+        long report = 0;
+        for (long t = 0; t < 400_000; t += 500) {
+            double kmh = 6 + 2 * Math.sin(t / 7000.0);
+            if (t >= report) { link.speedReport(Math.round(kmh * 10) / 10.0, t); report = t + 1000; }
+            else link.speedAnswer(Math.round(kmh * 10) / 10.0, t - 100, t);
+        }
+        check(link.record.speed.open() && link.record.speed.samples == 0 && !link.takeChanged(),
+                "walking pace only: nothing judged, nothing stored: " + link.record.speed.text());
+    }
+
+    // ---- Power: reports of {volts, amps} about once a second; 0x72 answers fresher between them ----
+
+    static double amps(long t) { double s = (t % 60_000) / 1000.0; return s < 5 ? 0 : s < 20 ? 45 * Math.abs(Math.sin(s / 2)) : s < 25 ? -6 : s < 50 ? 15 + 10 * Math.sin(s) : 0; }
+    static double volts(long t) { return 65.0 - amps(t) * 0.05; }
+
+    static byte[] battery(double v, double a) {
+        byte[] p = new byte[36];
+        p[1] = 87; put(p, 2, Math.round(v * 1000)); put(p, 6, a < 0 ? 0x80000000L | Math.round(-a * 1000) : Math.round(a * 1000));
+        return p;
+    }
+    static byte[] status(double v, double a) {
+        byte[] p = new byte[17];
+        put(p, 8, Math.round(v * 1000)); put(p, 12, a < 0 ? 0x80000000L | Math.round(-a * 1000) : Math.round(a * 1000));
+        return p;
+    }
+    static void put(byte[] p, int at, long v) { for (int i = 0; i < 4; i++) p[at + i] = (byte) (v >> (8 * i)); }
+
+    interface Battery { byte[] payload(long t); }
+    /** As BleController: FastPowerReads decodes both (Telemetry's sign rule; no 0x79 sign state here). */
+    static double[] decode(byte[] p) {
+        FastPowerReads.Sample s = FastPowerReads.decode(p, FastPowerReads.VOLTAGE_AT, FastPowerReads.CURRENT_AT, null);
+        return s == null ? null : new double[]{s.volts, s.amps};
+    }
+    static double[] report(byte[] p) { FastPowerReads.Sample s = FastPowerReads.push(p, null); return s == null ? null : new double[]{s.volts, s.amps}; }
+
+    static FastVerify.Record ridePower(FastVerify.Link link, Battery wire, long fromMs, long toMs) {
+        long report = fromMs + 300;
+        for (long t = fromMs; t < toMs; t += 500) {
+            if (t >= report) {
+                double[] s = report(status(volts(t), amps(t)));
+                link.powerReport(s[0], s[1], t); report = t + 1000;
+            } else {
+                byte[] p = wire.payload(t);
+                // FastPowerReads.answered stops on a length other than LENGTH (LAYOUT); BleController hands the stop over.
+                if (p.length != FastPowerReads.LENGTH) { link.powerStop(FastVerify.Link.why(FastSpeedReads.Stop.LAYOUT)); continue; }
+                double[] b = decode(p);
+                if (b == null) continue;   // a voltage of 0 reads as absent (FastPowerReads.decode): nothing to judge
+                link.powerAnswer(b[0], b[1], t - 100, t);
+            }
+        }
+        return link.record;
+    }
+
+    private static void powerPasses() {
+        check(Arrays.equals(decode(battery(60.123, -9.69)), new double[]{60.123, -9.69}), "fixture: 0x72 volts at 2-5, amps at 6-9 with bit 31 the sign");
+        check(Arrays.equals(report(status(59.66, 58.34)), new double[]{59.66, 58.34}), "fixture: 0x90 volts at 8-11, amps at 12-15");
+        check(report(new byte[15]) == null, "a 0x90 too short to carry them: none");
+        FastVerify.Link link = new FastVerify.Link(FastVerify.Record.fresh(68));
+        ridePower(link, t -> battery(volts(t), amps(t)), 0, 120_000);
+        check(link.record.power.verified(), "a well-behaved 0x72 passes: " + link.record.power.text());
+        check(link.powerShown() && link.record.speed.state == FastVerify.State.UNKNOWN, "power on its own: speed untouched");
+    }
+
+    private static void powerFails() {
+        FastVerify.Record swapped = ridePower(new FastVerify.Link(FastVerify.Record.fresh(68)), t -> {
+            byte[] p = battery(volts(t), amps(t)); byte[] q = p.clone();
+            System.arraycopy(p, 2, q, 6, 4); System.arraycopy(p, 6, q, 2, 4); return q;
+        }, 0, 120_000);
+        check(swapped.power.failed() && swapped.power.why == FastVerify.Why.SPREAD, "voltage and current elsewhere: FAILED: " + swapped.power.text());
+        FastVerify.Record zero = ridePower(new FastVerify.Link(FastVerify.Record.fresh(68)), t -> battery(volts(t), 0), 0, 120_000);
+        check(zero.power.failed() && zero.power.why == FastVerify.Why.SPREAD, "a current that never moves: FAILED (spread): " + zero.power.text());
+        FastVerify.Record tenth = ridePower(new FastVerify.Link(FastVerify.Record.fresh(68)), t -> battery(volts(t), amps(t) / 10), 0, 120_000);
+        check(tenth.power.failed(), "current in another unit: FAILED: " + tenth.power.text());
+        FastVerify.Record shortAnswer = ridePower(new FastVerify.Link(FastVerify.Record.fresh(68)), t -> new byte[8], 0, 10_000);
+        check(shortAnswer.power.failed() && shortAnswer.power.why == FastVerify.Why.LAYOUT, "a 0x72 too short: FAILED (layout)");
+        // No 0x90 report on a link (a scooter off but answering, or reports that never carry power): no power verdict (F11).
+        FastVerify.Link unreported = new FastVerify.Link(FastVerify.Record.fresh(68));
+        for (int i = 0; i < 200; i++) unreported.powerAnswer(60, 10, i * 300L, i * 300L + 100);
+        check(unreported.record.power.state == FastVerify.State.UNKNOWN && !unreported.takeChanged(),
+                "200 power answers and no report: nothing judged, nothing stored: " + unreported.record.power.text());
+    }
+
+    private static void refusalsAndMisses() {
+        FastVerify.Link link = new FastVerify.Link(FastVerify.Record.fresh(68));
+        FastSpeedReads r = reads(); r.showing(false); r.shown(0);
+        r.asked(0);
+        r.answered(1, new byte[0], 100);
+        link.speedStop(r.stop());
+        check(link.record.speed.failed() && link.record.speed.why == FastVerify.Why.REFUSED, "an error status: FAILED (refused)");
+        FastVerify.Link missed = new FastVerify.Link(FastVerify.Record.fresh(68));
+        FastSpeedReads m = reads(); m.showing(false); m.shown(0);
+        for (long t = 0; t < 3000; t += 1000) { m.asked(t); m.expire(t + 1000); }
+        check(m.stop() == FastSpeedReads.Stop.MISSES && !m.wanted(true, true, true, 3000), "three misses: the reads stop for the link");
+        missed.speedStop(m.stop());
+        check(missed.record.speed.open() && !missed.takeChanged(), "misses are the link's, not the model's: nothing stored");
+        check(FastVerify.Link.why(FastSpeedReads.Stop.NONE) == FastVerify.Why.NONE && FastVerify.Link.why(null) == FastVerify.Why.NONE, "no stop: no reason");
+    }
+
+    /**
+     * The reads' push check (#996's final round) in check mode: the check gets every answer exactly one band fits, shown or
+     * not; a push the answers disagree with is one answer that didn't agree, counted once, never a failure by itself; and
+     * nothing fast (display, Max, moving evidence) leaves the reads while verifying.
+     */
+    private static void chainDrops() {
+        FastSpeedReads r = reads(); r.showing(false); r.shown(0);
+        r.pushed(30.0, 0); r.asked(100);
+        check(r.answered(0, answer(300 & 255), 250) == null && r.checkKmh() != null && r.checkKmh() == 30.0,
+                "verifying: one band fits (30.0), the check gets it, nothing is returned for showing");
+        r.shown(1100); r.asked(1100); r.pushed(30.5, 1150);
+        r.answered(0, answer(305 & 255), 1250);
+        check(r.checkKmh() != null && r.checkKmh() == 30.5, "asked before the push landed: never shown, but the check still gets 30.5: " + r.checkKmh());
+        r.shown(1400); r.pushed(31.0, 1400);
+        check(r.sampleKmh() == null && r.movingKmh() == null && r.top(0) == null,
+                "verifying: no shown speed, no moving evidence for the stillness gates, no Max, even after a push agreed");
+        long d = r.disagreements();
+        r.shown(1500); r.asked(1500); r.answered(0, answer(320 & 255), 1650);
+        r.shown(1800); r.pushed(50.0, 1800);
+        check(r.disagreements() == d + 1 && r.stop() == FastSpeedReads.Stop.NONE, "a push the chain can't reach: one disagreement, no stop");
+        r.shown(1900); r.pushed(50.0, 1900);
+        check(r.disagreements() == d + 1, "the chain already dropped: a second push has nothing to disagree with");
+
+        // Showing again (a VERIFIED verdict mid-link): the evidence starts afresh, then flows; back to verifying clears it.
+        FastSpeedReads v = reads(); v.showing(false); v.shown(0);
+        v.pushed(30.0, 0); v.asked(100); v.answered(0, answer(300 & 255), 250);
+        v.showing(true);
+        check(v.sampleKmh() == null && v.movingKmh() == null, "nothing read while verifying is shown after the switch to showing");
+        v.shown(400); v.asked(400); v.answered(0, answer(302 & 255), 550);
+        check(v.sampleKmh() != null && v.sampleKmh() == 30.2 && v.movingKmh() != null && v.periodMs() == FastSpeedReads.PERIOD_MS,
+                "showing: the next answer is shown and is moving evidence, at the faster pace");
+        v.showing(false);
+        check(v.sampleKmh() == null && v.top(0) == null && v.periodMs() == FastVerify.VERIFY_PERIOD_MS,
+                "back to verifying: the shown speed and Max gone, the check's pace");
+        check(v.movingKmh() != null && v.movingKmh() >= 30.2 && v.movingMs() == 550, "but the moving evidence stays until it ages out (F07)");
+        v.asked(700); v.answered(0, answer(310 & 255), 850);
+        check(v.movingMs() == 550, "and nothing read while verifying adds to it");
+
+        FastVerify.Link link = new FastVerify.Link(FastVerify.Record.fresh(68));
+        link.speedReport(30.0, 0); link.speedReport(30.0, 1000);
+        link.speedDisagreed(1100, 1250); link.speedDisagreed(1400, 1550);
+        link.speedReport(30.0, 2000);
+        check(link.record.speed.open() && link.record.speed.samples == 2 && link.record.speed.close == 0 && link.record.speed.high == 2,
+                "two disagreements between steady reports at 30 km/h: two answers that didn't agree, still checking: " + link.record.speed.text());
+        link.speedAnswer(30.0 + FastSpeedReads.WRAP_KMH, 2100, 2250); link.speedReport(30.0, 3000);
+        check(link.record.speed.open() && link.record.speed.samples == 3 && link.record.speed.close == 0,
+                "an answer a wrap away: not close, and never a verdict by itself: " + link.record.speed.text());
+        link.speedDisagreed(2900, 3100); link.speedAnswer(30.0, 2900, 3100); link.speedReport(30.0, 4000);
+        check(link.record.speed.samples == 3, "asked before a report landed and answered after it: never judged");
+        link.speedDisagreed(4000, 4000); link.speedReport(31.0, 5000);
+        check(link.record.speed.samples == 4, "a report the chain disagreed with: judged like an answer at that report");
+
+        // VERIFIED: a disagreeing push is one miss in the watch window, not a strike by itself.
+        FastVerify.Record ok = FastVerify.Record.fresh(68);
+        ok.speed.state = FastVerify.State.VERIFIED; ok.speed.samples = 60; ok.speed.high = 20; ok.speed.close = 60;
+        FastVerify.Link watch = new FastVerify.Link(ok);
+        watch.speedReport(30.0, 0); watch.speedReport(30.0, 1000); watch.speedDisagreed(1000, 1000); watch.speedReport(30.0, 2000);
+        check(watch.speedShown() && ok.speed.strikes == 0, "VERIFIED: one disagreeing push is no strike");
+    }
+
+    /** A wrong layout never VERIFIES on the check's own statistics, never needing the reads' DISAGREES stop. */
+    private static void failsWithoutDisagrees() {
+        forwardStops = false;
+        try {
+            FastVerify.Record battery = runSpeed(t -> answer(87), 200_000);
+            check(!battery.speed.verified(), "byte 0 the battery's 87%, no stop forwarded: never VERIFIED: " + battery.speed.text());
+            FastVerify.Record whole = runSpeed(t -> answer((int) Math.round(truth(t)) & 255), 200_000);
+            check(!whole.speed.verified(), "whole km/h, no stop forwarded: never VERIFIED: " + whole.speed.text());
+            FastVerify.Record counter = runSpeed(t -> answer((int) ((t / 300) * 37 & 255)), 200_000);
+            check(counter.speed.failed(), "a counter, no stop forwarded: FAILED: " + counter.speed.text());
+            FastVerify.Record late = runSpeed(t -> answer(tenths(truth(Math.max(0, t - 2500))) & 255), 200_000);
+            check(!late.speed.verified(), "2.5 s late, no stop forwarded: never VERIFIED: " + late.speed.text());
+            FastVerify.Record good = runSpeed(GOOD, 200_000);
+            check(good.speed.verified(), "and a good model still VERIFIES: " + good.speed.text());
+        } finally { forwardStops = true; }
+    }
+    /** The power reads in check mode: the check's pace, nothing shown, the write pause. */
+    private static void powerCheckMode() {
+        FastPowerReads p = new FastPowerReads();
+        p.reset(true); p.showing(false); p.shown(0);
+        p.pushed(60, 10, 0);
+        check(!p.due(true, true, true, false, 0), "checking power, a write in flight: no read");
+        check(p.due(true, true, false, false, 0), "the write done: the read goes");
+        p.asked(0, false);
+        check(p.answered(0, battery(60, 10), null, 150) != null && p.sampleW() == null && p.sampleMs() < 0, "checking: an agreeing answer is not shown");
+        check(!p.due(true, true, false, false, FastPowerReads.PERIOD_MS - 1) && p.due(true, true, false, false, FastPowerReads.PERIOD_MS),
+                "0x72 at its own pace while checking (never faster than showing)");
+        p.showing(true);
+        check(p.due(true, true, false, false, FastPowerReads.PERIOD_MS) && p.sampleW() != null, "VERIFIED: shown, at the faster pace");
+    }
+
+    private static void writePause() {
+        FastSpeedReads r = reads(); r.showing(false); r.shown(0);
+        check(!r.due(true, true, 0), "checking, a write in flight: no read");
+        check(r.due(true, false, 0), "the write done: the read goes");
+        r.asked(0); r.answered(0, answer(0), 150);
+        check(!r.due(true, false, 299) && r.due(true, false, 300), "checking: the showing pace (FastVerify.VERIFY_PERIOD_MS), so the unwrap finds one band as often");
+        check(!r.due(true, true, 300), "and a write still pauses it");
+        r.showing(true);
+        check(r.due(true, false, 300), "showing: the same pace");
+        check(FastVerify.VERIFY_PERIOD_MS == FastSpeedReads.PERIOD_MS && FastSpeedReads.PERIOD_MS == 300, "the paces");
+    }
+
+    /** A reconnect mid-check: the counts carry over (stored), an answer from the old link is never judged on the new one. */
+    private static void reconnect() {
+        FastVerify.Link first = new FastVerify.Link(FastVerify.Record.fresh(68));
+        rideSpeed(first, reads(), GOOD, 0, 12_000, null);
+        int samples = first.record.speed.samples;
+        check(samples > 5 && first.record.speed.open(), "mid-check at the drop: " + first.record.speed.text());
+        first.speedAnswer(55.0, 40_000, 40_100);
+        first.end();
+        String stored = first.record.encode();
+        FastVerify.Link second = new FastVerify.Link(FastVerify.Record.decode(stored, 68));
+        check(second.record.speed.samples == samples, "the new link starts from the stored counts");
+        second.speedReport(0.0, 41_000);
+        second.speedReport(0.0, 42_000);
+        check(second.record.speed.samples == samples && !second.record.speed.failed(), "the old link's answer is never judged against the new link's reports");
+        rideSpeed(second, reads(), GOOD, 42_000, 250_000, null);
+        check(second.record.speed.verified(), "and the check finishes on the new link: " + second.record.speed.text());
+    }
+
+    /** FAILED is kept across restarts of the same version and starts again after an app update; VERIFIED carries over. */
+    private static void restartsAndUpdates() {
+        FastVerify.Record r = FastVerify.Record.fresh(68);
+        r.speed.fail(FastVerify.Why.DISAGREES);
+        r.power.state = FastVerify.State.VERIFIED; r.power.samples = 60; r.power.high = 20; r.power.close = 60;
+        FastVerify.Record restarted = FastVerify.Record.decode(r.encode(), 68);
+        check(restarted.speed.failed() && restarted.speed.why == FastVerify.Why.DISAGREES, "a restart: still FAILED, no retry");
+        check(restarted.power.verified(), "and power still VERIFIED");
+        FastVerify.Record updated = FastVerify.Record.decode(r.encode(), 69);
+        check(updated.speed.state == FastVerify.State.UNKNOWN && updated.speed.samples == 0, "an app update: FAILED checks again from the start");
+        check(updated.power.verified() && updated.version == 69, "VERIFIED carries over; the record is the new version's");
+        check(updated.encode().startsWith("v=69;s=0;"), "stored as the new version: " + updated.encode());
+        FastVerify.Record downgraded = FastVerify.Record.decode(r.encode(), 67);
+        check(downgraded.speed.open(), "another version either way: checks again");
+    }
+
+    /** A VERIFIED scooter that later disagrees: that link stops showing; a repeat on the next link demotes it. */
+    private static void laterDisagreement() {
+        FastVerify.Record r = FastVerify.Record.fresh(68);
+        r.speed.state = FastVerify.State.VERIFIED; r.speed.samples = 60; r.speed.high = 20; r.speed.close = 60;
+        FastVerify.Link a = new FastVerify.Link(r);
+        a.speedReport(30.0, 0); a.speedReport(30.0, 1000); a.speedAnswer(39.0, 1100, 1500); a.speedReport(30.0, 2000);
+        check(a.speedShown() && r.speed.strikes == 0, "one answer far off: never a strike by itself (only the window or a stop)");
+        a.speedStop(FastSpeedReads.Stop.DISAGREES);
+        check(!a.speedShown() && r.speed.verified() && r.speed.strikes == 1 && a.takeChanged(), "the reads' disagreement stop: this link stops showing, one strike");
+        a.speedStop(FastSpeedReads.Stop.DISAGREES);
+        check(r.speed.strikes == 1, "one strike per link");
+        a.end();
+        FastVerify.Link clean = new FastVerify.Link(FastVerify.Record.decode(r.encode(), 68));
+        rideSpeed(clean, reads(), GOOD, 0, 200_000, null);
+        check(clean.speedShown(), "a clean link shows");
+        clean.end();
+        check(clean.record.speed.strikes == 0, "and a clean link clears the strike: " + clean.record.encode());
+        FastVerify.Record s = clean.record;
+        FastVerify.Link b = new FastVerify.Link(s);
+        b.speedStop(FastSpeedReads.Stop.DISAGREES);
+        check(!b.speedShown() && s.speed.strikes == 1 && s.speed.verified(), "the reads' own disagreement stop: a strike");
+        b.end();
+        FastVerify.Link c = new FastVerify.Link(FastVerify.Record.decode(s.encode(), 68));
+        // Fewer than WATCH_SHARE of the last WATCH_WINDOW agreeing (e.g. a byte that stops at 25.5 while the reports say 30).
+        long t = 1000;
+        c.speedReport(30.0, 0); c.speedReport(30.0, t);
+        for (int i = 0; i < FastVerify.WATCH_WINDOW - 1; i++) { c.speedAnswer(25.5, t + 100, t + 500); t += 1000; c.speedReport(30.0, t); }
+        check(c.speedShown(), "19 off by 4.5 km/h: not yet a full window");
+        c.speedAnswer(25.5, t + 100, t + 500); t += 1000; c.speedReport(30.0, t);
+        check(!c.speedShown() && c.record.speed.failed() && c.record.speed.why == FastVerify.Why.DEMOTED, "a second link in a row: demoted, FAILED: " + c.record.speed.text());
+        FastVerify.Link registry = new FastVerify.Link(FastVerify.Record.fresh(68));
+        registry.speedStop(FastSpeedReads.Stop.LAYOUT);
+        check(registry.record.speed.why == FastVerify.Why.LAYOUT, "fixture");
+    }
+
+    // ---- Review of 90cc5cc (round 1) ----
+
+    /** OneBrake: launch to 30 km/h, cruise, one stop at rate km/h/s starting phase ms after a push; the byte IS the speed. */
+    static FastVerify.Link oneBrake(FastVerify.Record record, double rate, long phase) {
+        FastSpeedReads r = reads(); FastVerify.Link l = new FastVerify.Link(record);
+        r.showing(l.speedShown());
+        long brakeAt = 10 * 1065 + phase, nextPush = 0, nextAsk = 50;
+        java.util.function.LongToDoubleFunction v = t -> t < brakeAt ? Math.min(30, Math.max(0, (t - 1000) / 1000.0 * 8)) : Math.max(0, 30 - rate * (t - brakeAt) / 1000.0);
+        for (long t = 0; t <= 14_000; t += 5) {
+            r.showing(l.speedShown());
+            if (t >= nextPush) {
+                double kmh = Math.round(v.applyAsDouble(t) * 10) / 10.0; long d = r.disagreements(); FastSpeedReads.Stop before = r.stop();
+                r.pushed(kmh, t); l.speedReport(kmh, t);
+                if (r.disagreements() != d) l.speedDisagreed(t, t);
+                if (r.stop() != before) l.speedStop(r.stop());
+                nextPush += 1065;
+            }
+            if (t >= nextAsk) {
+                r.asked(t); long land = t + 150; double read = v.applyAsDouble(t + 110);
+                long d = r.disagreements(); FastSpeedReads.Stop before = r.stop();
+                r.answered(0, answer(tenths(read) & 255), land);
+                Double k = r.checkKmh(); if (k != null) l.speedAnswer(k, r.answerAskedMs(), land);
+                if (r.disagreements() != d) l.speedDisagreed(r.answerAskedMs(), land);
+                if (r.stop() != before) l.speedStop(r.stop());
+                nextAsk = t + 300;
+            }
+        }
+        return l;
+    }
+
+    /** F09/F13/F03: hard braking and launches never FAIL a good byte, and never strike a VERIFIED one. */
+    private static void hardStops() {
+        for (double rate : new double[]{20, 25, 30, 40}) {
+            for (long phase = 0; phase < 1065; phase += 50) {
+                FastVerify.Link l = oneBrake(FastVerify.Record.fresh(68), rate, phase);
+                check(!l.record.speed.failed(), "a stop at " + rate + " km/h/s, " + phase + " ms after a push: never FAILED: " + l.record.speed.text());
+                FastVerify.Record ok = FastVerify.Record.fresh(68);
+                ok.speed.state = FastVerify.State.VERIFIED; ok.speed.samples = 60; ok.speed.high = 60; ok.speed.close = 60;
+                FastVerify.Link w = oneBrake(ok, rate, phase);
+                check(w.speedShown() && ok.speed.strikes == 0, "VERIFIED, the same stop: no strike: " + ok.encode());
+            }
+        }
+        // The chord case from the review: 25.2 asked after a 30.0 report, landing before an 11.6 one: not judged at all.
+        FastVerify.Link l = new FastVerify.Link(FastVerify.Record.fresh(68));
+        l.speedReport(30.0, 0); l.speedReport(30.0, 1065); l.speedAnswer(25.2, 1500, 1715); l.speedReport(11.6, 2130);
+        check(l.record.speed.state == FastVerify.State.UNKNOWN, "braking between two reports: not judged: " + l.record.speed.text());
+    }
+
+    /** F08: a constant byte (87: 8.7 / 34.3 / 59.9 km/h) never VERIFIES, even cruising at exactly 34.3 km/h for ever. */
+    private static void constantByte() {
+        FastVerify.Link l = new FastVerify.Link(FastVerify.Record.fresh(68));
+        FastSpeedReads r = reads(); r.showing(false);
+        long t = 0;
+        for (int i = 0; i < 2000; i++) {
+            long d = r.disagreements();
+            r.pushed(34.3, t); l.speedReport(34.3, t);
+            if (r.disagreements() != d) l.speedDisagreed(t, t);
+            for (long ask = t + 50; ask < t + 1000; ask += 300) {
+                r.asked(ask); r.answered(0, answer(87), ask + 150);
+                Double k = r.checkKmh(); if (k != null) l.speedAnswer(k, r.answerAskedMs(), ask + 150);
+            }
+            t += 1065;
+        }
+        check(l.record.speed.samples > 1000 && l.record.speed.close == l.record.speed.samples && !l.record.speed.verified() && l.record.speed.levelCount() == 1,
+                "87 while cruising at 34.3 for 35 minutes: every answer agrees, one level, never VERIFIED: " + l.record.speed.text());
+        // Cruises at every speed the byte can match (8.7, 34.3, 59.9) still make 3 levels at most (LEVELS is 4).
+        FastVerify.Link m = new FastVerify.Link(FastVerify.Record.fresh(68));
+        t = 0;
+        for (double kmh : new double[]{34.3, 59.9, 11.0, 34.3, 59.9}) {
+            for (int i = 0; i < 100; i++) { m.speedReport(kmh, t); m.speedAnswer(FastSpeedReads.nearest(8.7, kmh), t + 100, t + 300); t += 1000; }
+        }
+        check(!m.record.speed.verified() && m.record.speed.levelCount() <= 3, "cruises at each speed 87 matches: never 4 levels: " + m.record.speed.text());
+        // A good byte over the same kind of cruises at 4 speeds VERIFIES.
+        FastVerify.Link g = new FastVerify.Link(FastVerify.Record.fresh(68));
+        t = 0;
+        for (double kmh : new double[]{15, 22, 30, 38}) {
+            for (int i = 0; i < 20; i++) { g.speedReport(kmh, t); g.speedAnswer(kmh + 0.4, t + 100, t + 300); t += 1000; }
+        }
+        check(g.record.speed.verified(), "a byte that follows 4 cruises: VERIFIED: " + g.record.speed.text());
+    }
+
+    /** F07: a strike (showing to verifying) keeps fresh moving evidence for the stillness gates until it ages out. */
+    private static void strikeKeepsMoving() {
+        FastVerify.Record ok = FastVerify.Record.fresh(68);
+        ok.speed.state = FastVerify.State.VERIFIED; ok.speed.samples = 60; ok.speed.high = 60; ok.speed.close = 60;
+        FastVerify.Link l = new FastVerify.Link(ok);
+        FastSpeedReads r = reads(); r.showing(l.speedShown()); r.shown(0);
+        r.pushed(12.0, 0); r.asked(100); r.answered(0, answer(120), 250);
+        check(r.movingKmh() != null && r.movingKmh() >= 12.0 && r.movingMs() == 250, "fixture: moving evidence at 12 km/h");
+        l.speedStop(FastSpeedReads.Stop.DISAGREES);
+        r.showing(l.speedShown());
+        check(!l.speedShown() && !r.showing(), "a strike: the link stops showing");
+        check(r.movingKmh() != null && r.movingKmh() >= 12.0 && r.movingMs() == 250, "the moving evidence is kept");
+        check(RidingValues.gateKmh(0.0, r.sampleKmh(), r.sampleMs(), r.movingKmh(), r.movingMs(), 400) >= 12.0, "a zero push right after: the gate still says moving");
+        check(RidingValues.gateKmh(0.0, r.sampleKmh(), r.sampleMs(), r.movingKmh(), r.movingMs(), 250 + RidingValues.FAST_SPEED_FRESH_MS + 1) == 0.0, "until it ages out");
+    }
+
+    /** F12/F04: a DISAGREES stop ends the reading on the link and is evidence, never a verdict on its own; pushes' stops count. */
+    private static void disagreesStop() {
+        FastVerify.Link l = new FastVerify.Link(FastVerify.Record.fresh(68));
+        l.speedStop(FastSpeedReads.Stop.DISAGREES); l.powerStop(FastVerify.Why.DISAGREES);
+        check(l.record.speed.open() && l.record.power.open() && !l.speedShown() && !l.powerShown(), "still checking: no verdict from the stop");
+        // A held power answer the next push disagrees with: FastPowerReads stops on the push; BleController hands that stop over.
+        FastPowerReads p = new FastPowerReads(); p.reset(true); p.showing(false); p.shown(0);
+        p.pushed(60, 5, 0); p.asked(100, false); p.answered(0, battery(60, 300), null, 250);
+        FastSpeedReads.Stop before = p.stop(); p.pushed(60, 5, 1000);
+        check(before == FastSpeedReads.Stop.NONE && p.stop() == FastSpeedReads.Stop.DISAGREES, "fixture: a push raises the stop");
+        String ble = read("src/com/jjricks/volt/BleController.java");
+        check(ble.contains("FastSpeedReads.Stop before=fastPower.stop();\n                fastPower.pushed(p.volts,p.amps,now());if(check!=null)check.powerReport(p.volts,p.amps,now());\n                // A push can stop the reads (a held answer it disagrees with): the check hears it as from an answer.\n                if(before!=fastPower.stop()){if(check!=null)check.powerStop(FastVerify.Link.why(fastPower.stop()));"),
+                "power: a stop raised by a push reaches the record");
+        check(ble.contains("long drops=fastReads.disagreements();FastSpeedReads.Stop before=fastReads.stop();\n            fastReads.pushed(kmh,now());") && ble.contains("if(check!=null&&fastReads.disagreements()!=drops)check.speedDisagreed(now(),now());\n            if(before!=fastReads.stop()){if(check!=null)check.speedStop(fastReads.stop());"),
+                "speed: a stop raised by a push reaches the record");
+        FastVerify.Record ok = FastVerify.Record.fresh(68);
+        ok.power.state = FastVerify.State.VERIFIED; ok.power.samples = 60; ok.power.high = 60; ok.power.close = 60;
+        FastVerify.Link w = new FastVerify.Link(ok);
+        w.powerStop(FastVerify.Why.DISAGREES);
+        check(!w.powerShown() && ok.power.verified() && ok.power.strikes == 1, "VERIFIED: a strike (two links in a row demote)");
+    }
+
+    /** F10: power's share is taken over loaded answers only, so parked time can't dilute a wrong current under load. */
+    private static void powerLoaded() {
+        FastVerify.Link l = new FastVerify.Link(FastVerify.Record.fresh(68));
+        long t = 0; l.powerReport(60.0, 0.3, t);
+        for (int i = 0; i < 400; i++) { if (i % 2 == 0) { t += 1000; l.powerReport(60.0, 0.3, t); } l.powerAnswer(60.0, 0.0, t + 250 + (i % 2) * 300, t + 300 + (i % 2) * 300); }
+        t += 1000; l.powerReport(60.0, 0.3, t);
+        check(l.record.power.samples == 0 && l.record.power.state == FastVerify.State.UNKNOWN, "400 parked answers: none counted: " + l.record.power.text());
+        int loaded = 0;
+        while (l.record.power.open() && loaded < 400) { l.powerAnswer(57.2, 0.0, t + 350, t + 400); loaded++; t += 1000; l.powerReport(57.0, 20.0, t); }
+        check(l.record.power.failed() && l.record.power.why == FastVerify.Why.SPREAD, "then a current wrong under every load: FAILED, never VERIFIED: " + l.record.power.text());
+    }
+
+    /** F06, F05, F02, F01: an answer asked before the latest push never shows over it; one 0x72 in flight; turns; ReadPolicy. */
+    private static void powerAskedBeforePush() {
+        FastPowerReads p = new FastPowerReads(); p.reset(true); p.shown(0);
+        p.pushed(60, 10, 0); p.asked(400, false); p.pushed(60, 0, 500);
+        check(p.answered(0, battery(60, 10), null, 600) == null && p.sampleW() == null, "asked at 400, a 0 W push at 500, 600 W landing at 600: never shown over the push");
+        p.asked(700, false);
+        check(p.answered(0, battery(60, 1), null, 850) != null && p.sampleW() == 60.0, "asked after the push: shown");
+        p.asked(1000, false); p.share();
+        check(p.shared(), "the battery poll's 0x72 joining the read out: its answer feeds the readings");
+        String ble = read("src/com/jjricks/volt/BleController.java");
+        check(ble.contains("else if(frame.length==7&&cmd==FastPowerReads.CMD&&fastPower.outstanding()){fastPower.share();pump();return;}")
+                && ble.contains("else if(frame.length==7&&cmd==FastPowerReads.CMD)fastPollPowerMs=now();")
+                && ble.contains("if(cmd==FastPowerReads.CMD)fastPollPowerMs=-1;")
+                && ble.contains("boolean powerDue=fastPowerQueued==null&&fastPollPowerMs<0&&"), "never two 0x72 reads in flight (F05)");
+        check(ble.contains("if(speedDue&&(!powerDue||!fastSpeedLast)){fastSpeedLast=true;") && ble.contains("else if(powerDue){fastSpeedLast=false;"), "0x71 and 0x72 take turns when both are due (F02)");
+        check(ble.contains("boolean speedAllowed=fastLayout()!=null||readPolicy!=null&&readPolicy.allowed(FastSpeedReads.CMD);"), "a checked model's 0x71 follows the read policy (F01)");
+    }
+    private static String read(String path) {
+        try { return new String(Files.readAllBytes(new File(path).toPath()), StandardCharsets.UTF_8); } catch (java.io.IOException e) { throw new RuntimeException(e); }
+    }
+    /** The switch: on for a fresh install, an explicit off respected; and in a backup both travel. */
+    private static void defaults() throws Exception {
+        String ble = new String(Files.readAllBytes(new File("src/com/jjricks/volt/BleController.java").toPath()), StandardCharsets.UTF_8);
+        check(FastSpeedReads.DEFAULT_ON, "a missing switch reads as on");
+        check(ble.contains("getBoolean(FastSpeedReads.KEY,FastSpeedReads.DEFAULT_ON)") && !ble.contains("getBoolean(FastSpeedReads.KEY,true)")
+                && !ble.contains("getBoolean(FastSpeedReads.KEY,false)"), "the controller reads the switch with the shared default");
+        // Every reader of the switch (the controller, the Lab's row) takes its default from DEFAULT_ON: a row defaulting to off
+        // would show OFF while the reads run.
+        java.util.List<String> readers = new java.util.ArrayList<>();
+        File[] sources = new File("src/com/jjricks/volt").listFiles((dir, name) -> name.endsWith(".java"));
+        Arrays.sort(sources);
+        java.util.regex.Pattern use = java.util.regex.Pattern.compile("FastSpeedReads\\.KEY\\s*,\\s*([A-Za-z_.]+)");
+        for (File f : sources) {
+            for (String line : Files.readAllLines(f.toPath(), StandardCharsets.UTF_8)) {
+                String code = line.trim();
+                if (code.startsWith("//") || code.startsWith("*") || code.startsWith("/*")) continue;
+                java.util.regex.Matcher m = use.matcher(code);
+                while (m.find()) readers.add(f.getName() + ":" + m.group(1));
+            }
+        }
+        check(readers.contains("BleController.java:FastSpeedReads.DEFAULT_ON") && readers.contains("MoreScreen.java:FastSpeedReads.DEFAULT_ON"),
+                "the controller and the Lab's row both read the switch: " + readers);
+        for (String reader : readers) check(reader.endsWith(":FastSpeedReads.DEFAULT_ON"), "the switch's default is the shared one: " + reader);
+        FastSpeedReads r = reads(); r.shown(0);
+        check(!r.wanted(false, true, true, 0), "an explicit off: no reads, checking included");
+        check(r.wanted(true, true, true, 0), "on: reads");
+        check(ble.contains("FastVerify.Link check=fastCheck();") && ble.contains("Double kmh=fastReads.checkKmh();\n            if(check!=null&&kmh!=null)check.speedAnswer(kmh,fastReads.answerAskedMs(),now());")
+                && ble.contains("if(check!=null&&fastReads.disagreements()!=drops)check.speedDisagreed(fastReads.answerAskedMs(),now());")
+                && ble.contains("check.powerAnswer(s.volts,s.amps,fastPower.askedMs(),now());"), "the check sees every confirmed answer and every dropped chain, with when each was asked");
+        check(ble.contains("boolean shown=c.speedShown();fastReads.showing(shown);"), "a scooter being checked shows nothing faster");
+        check(ble.contains("c.end();fastCheckSave(before,true);") && ble.contains("private void fastStop(){handler.removeCallbacks(fastTickRun);fastLoop.stop();fastCheckEnd();"),
+                "every end of a link (close(), suspend()) saves what the check learned");
+        check(ble.contains("if(!verdict&&!force&&fastCheckSavedMs>=0&&now()-fastCheckSavedMs<FAST_CHECK_SAVE_MS)return;"), "climbing counts are saved at most every 10 s; a verdict at once");
+        File root = Files.createTempDirectory("volt-faster-verify-backup-").toFile(); directories.add(root);
+        BackupTestStore phone = BackupArchiveTest.phone(new File(root, "phone"));
+        phone.put("app_settings", FastSpeedReads.KEY, false);
+        phone.put("app_settings", FastVerify.PREFIX + "p1", "v=68;s=2;sn=60;sh=20;sw=60;sk=0;sl=0;p=0;pn=0;ph=0;pw=0;pk=0");
+        byte[] backup = phone.export(new HashSet<>(Arrays.asList(BackupRegistry.CATEGORIES)));
+        BackupTestStore fresh = BackupArchiveTest.phone(new File(root, "fresh"));
+        BackupArchive.Plan plan = fresh.plan(fresh.stage(backup), Collections.singleton(BackupRegistry.PREFERENCES), false, BackupArchiveTest.C);
+        BackupTransaction.apply(fresh, plan);
+        check(Boolean.FALSE.equals(fresh.preferences().get("app_settings").get(FastSpeedReads.KEY)), "an explicit off travels in a backup");
+        check(!fresh.preferences().get("app_settings").containsKey(FastVerify.PREFIX + "p1"), "the check's verdict is this phone's: never restored");
+        BackupRegistry.Rule rule = BackupRegistry.rule("app_settings", FastVerify.PREFIX + "p1");
+        check(rule != null && rule.excluded() && rule.perProfile, "registered per scooter, device-only");
+    }
+
+    /** The report's diagnostics name the selected scooter's verdict, numbers only. */
+    private static void diagnostics() {
+        check(DiagnosticsSettings.SCOOTER_PREFIXES.contains(FastVerify.PREFIX), "listed");
+        FastVerify.Record r = FastVerify.Record.fresh(68); r.speed.fail(FastVerify.Why.SPREAD);
+        Map<String, Object> stored = new HashMap<>();
+        stored.put(FastVerify.PREFIX + "p1", r.encode());
+        Map<?, ?> scooter = (Map<?, ?>) DiagnosticsSettings.section(stored, "p1").get("selected_scooter");
+        check(r.encode().equals(scooter.get("faster_verify")), "shows as stored: " + scooter.get("faster_verify"));
+    }
+
+    private static void delete(File f) {
+        File[] children = f.listFiles();
+        if (children != null) for (File c : children) delete(c);
+        f.delete();
+    }
+}

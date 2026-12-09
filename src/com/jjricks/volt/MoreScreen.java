@@ -2284,10 +2284,11 @@ public final class MoreScreen implements AppScreen {
         cardDestination.addView(labNotice, np);
         labList = column(); cardDestination.addView(labList, new LinearLayout.LayoutParams(-1, -2));
         labFoot = footnote("");
-        // Faster live readings (FastSpeedReads): an app switch that only reads, offered where this scooter's ride read (0x71)
-        // speed layout is known (ModelRegistry.rideReadSpeed); hidden on every other model.
+        // Faster live readings (FastSpeedReads): an app switch that only reads, on unless switched off (FastSpeedReads.DEFAULT_ON,
+        // the controller's default too), offered where the ride read (0x71) speed layout is known or this scooter can check it
+        // (BleController.fasterReadingsOffered()); hidden on every other model.
         fasterGroup = group(); fasterGroup.setTag("lab_faster_readings");
-        preferenceToggle(fasterGroup, "speed", T.moreLabFasterReadings(), T.moreLabFasterReadingsSub(), FastSpeedReads.KEY, false);
+        preferenceToggle(fasterGroup, "speed", T.moreLabFasterReadings(), T.moreLabFasterReadingsSub(), FastSpeedReads.KEY, FastSpeedReads.DEFAULT_ON);
         LinearLayout tools = group();
         row(tools, "stats", T.moreLabEvidence(), null, this::commandEvidence).view.setTag("lab-evidence");
         dangerRow(tools, T.moreLabClearTries(), this::clearTries).view.setTag("lab-clear");
