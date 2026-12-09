@@ -305,7 +305,18 @@ final class AppDataArchive {
     }
     static void copyFile(File from,File to,long limit)throws IOException {
         if(Files.isSymbolicLink(from.toPath())||!from.isFile())throw new BackupException(M.backupEngineRestoreFileUnavailable());
-        mkdir(to.getParentFile());try(InputStream in=new FileInputStream(from);FileOutputStream out=new FileOutputStream(to)){copy(in,out,new byte[BLOCK],limit);out.getFD().sync();}
+        mkdir(to.getParentFile());
+        try(InputStream in=new FileInputStream(from)){
+            // Once opened, the destination is this copy's: a copy cut short (no space, over the limit) is removed, so no
+            // half file is left where a retry or the next start's recovery would find it, or hold its space.
+            FileOutputStream out=new FileOutputStream(to);
+            try{copy(in,out,new byte[BLOCK],limit);out.getFD().sync();out.close();}
+            catch(IOException|RuntimeException failure){
+                try{out.close();}catch(IOException closing){failure.addSuppressed(closing);}
+                to.delete();
+                throw failure;
+            }
+        }
     }
     static void deleteTree(File file)throws IOException {
         if(!file.exists())return;

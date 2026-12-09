@@ -428,9 +428,20 @@ public final class NightScheduleTest {
                     && NightPlaces.startWall(write(dir, "z-phone.csv", "event\nSTART,17000", 1)) == Long.MIN_VALUE
                     && NightPlaces.startWall(write(dir, "w-phone.csv", "event\r\nSTART,1700000000000,1\r\n", 1)) == 1_700_000_000_000L,
                     "no START, a malformed one, a cut-off one, and CRLF lines");
-            // A journal whose first write tore START (the next start repaired it and wrote a GAP) is placed by its file date.
-            write(dir, "ride-torn-phone.csv", "event,wall_ms,monotonic_ms\nGAP,2000000000000,5\nGPS,1,1,48.86,2.35,8\n", 2_000_000_000_000L);
-            check(NightPlaces.lastRide(dir).latitude == 48.9, "a journal without START, newer by its file date than every START, wins");
+            // A journal whose first write tore START (the next start repaired it and wrote a GAP) is placed by its first
+            // fix's time (#958 r2 F01): a restore resets its file date, so an old torn ride restored last doesn't win.
+            File torn = write(dir, "ride-torn-phone.csv", "event,wall_ms,monotonic_ms\nGAP,1600000000000,5\nGPS,1600000000500,1,48.86,2.35,8\n", 2_000_000_000_000L);
+            check(NightPlaces.lastRide(dir).latitude == 51.5, "an old journal without START, restored last, is placed by its first fix, not its file date");
+            check(NightPlaces.firstFixWall(torn) == 1_600_000_000_500L, "the first fix's wall time");
+            write(dir, "ride-torn-phone.csv", "event,wall_ms,monotonic_ms\nGAP,2000000000000,5\nGPS,2000000000500,1,48.86,2.35,8\n", 1);
+            check(NightPlaces.lastRide(dir).latitude == 48.9, "a journal without START, newer by its first fix than every START, wins whatever its file date");
+            // No readable fix time: the file date, as before.
+            write(dir, "ride-torn-phone.csv", "event,wall_ms,monotonic_ms\nGAP,2000000000000,5\nGPS,x,1,48.86,2.35,8\n", 2_000_000_000_000L);
+            check(NightPlaces.lastRide(dir).latitude == 48.9, "a journal without START or a fix time, newer by its file date than every START, wins");
+            check(NightPlaces.firstFixWall(write(dir, "f1-phone.csv", "event\nGAP,5,5\n", 1)) == Long.MIN_VALUE
+                    && NightPlaces.firstFixWall(write(dir, "f2-phone.csv", "event\nGPS,0,1,1,1,1\nGPS,-5,1,1,1,1\nGPS,abc,1\nGPS,17", 1)) == Long.MIN_VALUE
+                    && NightPlaces.firstFixWall(write(dir, "f3-phone.csv", "event\nGPS,,1\nGPS,1700000000000,1,1,1,1\n", 1)) == 1_700_000_000_000L,
+                    "firstFixWall: no GPS row, zero, negative, malformed and a torn last row; then the first readable one");
         } finally {
             File[] left = dir.listFiles();
             if (left != null) for (File f : left) f.delete();

@@ -17,7 +17,7 @@ public final class GuidedTestTest {
     private static final String PROFILE="owner-1";
     public static void main(String[] args) throws Exception {
         eligibility(); gate(); happyPaths(); rejected(); ackWithoutReadback(); readbackUnchanged(); readbackDifferent(); staleAndDuplicates();
-        tries(); sliderTries(); shownBaselineTries(); reportedThenSetBack(); staleReport(); writeRefused(); disconnectAtEveryPhase(); processDeath(); profileSwitch(); conflicts(); restartZeroWrites(); resume(); preconditions(); vocabulary(); inheritedPolls(); lostPollTimeout(); queuedWriteState(); outOfOrderReplies();
+        tries(); retiredTries(); sliderTries(); shownBaselineTries(); reportedThenSetBack(); staleReport(); writeRefused(); disconnectAtEveryPhase(); processDeath(); profileSwitch(); conflicts(); restartZeroWrites(); resume(); preconditions(); vocabulary(); inheritedPolls(); lostPollTimeout(); queuedWriteState(); outOfOrderReplies();
         System.out.println("GuidedTest tests passed: "+assertions+" assertions");
     }
 
@@ -128,6 +128,56 @@ public final class GuidedTestTest {
         GuidedTest other=tried(new TestJournal(new Memory()),d,prompt,TestJournal.EXPERIMENTAL,4,2,s);
         sendTarget(other,0x6c);other.onStatus(with(21,3),NOW+400);
         check(other.phase()==GuidedTest.Phase.CONFLICT&&CompatibilityReport.tryResult(other.entry()).equals("other_value"),"Another value: Other value read, left for review");
+    }
+
+    /**
+     * #965 F03: a try 2.0.7 left unfinished on the XT5 Max (2529) whose control 2.0.8 retired there (ModelRegistry.TRIED_IGNORED:
+     * its firmware acknowledged it and kept its setting). The try rule no longer has its variant, so before the fix every
+     * review read "rules changed" (MODEL_CHANGED), which held Record charges automatically until dismissed. It is now read
+     * by the variant it ran with: back on its earlier value it is already restored; never restorable, since Volt won't
+     * write a retired try; and every other review rule (model evidence, firmware, a fresh reading) still applies.
+     */
+    private static void retiredTries() throws IOException {
+        DeviceDescriptor xt5=DeviceDescriptor.of("Q2529ZZ9US7777777","25292",1,FW,true,DeviceDescriptor.Transport.STANDARD,0);
+        check(ModelRegistry.resolve(xt5).layer==ModelRegistry.Layer.OEM_GROUP&&!ModelRegistry.resolve(xt5).conflict,"Fixture: the XT5 Max is OEM-mapped, no conflict");
+        for(String key:new String[]{"speed_limit","hill_descent_control","hill_start_assist","parking_assist"}){
+            FeatureVariant ran=ModelRegistry.retiredTry(key,xt5);
+            check(ran!=null&&ran.lab&&ran.feature.equals(key),"The retired "+key+" try keeps the Lab variant it ran with");
+            check(ModelRegistry.retiredTry(key,oem())==null&&ModelRegistry.retiredTry(key,ut5())==null&&ModelRegistry.retiredTry(key,null)==null,"Only the XT5 Max retires "+key);
+        }
+        check(ModelRegistry.retiredTry("prompt_tone",xt5)==null,"Prompt sound is still tried on the XT5 Max");
+        // Hill descent control (0x81 selector 3, status byte 37 bit 2): tried On from Off, interrupted after sending, as 2.0.7 could.
+        FeatureVariant ran=ModelRegistry.retiredTry("hill_descent_control",xt5);
+        StatusFields off=with(37,0),on=with(37,4);
+        check(ran.read(off)==0&&ran.read(on)==1,"Fixture: hill descent reads Off and On");
+        Memory m=new Memory();TestJournal j=new TestJournal(m);
+        GuidedTest t=tried(j,xt5,ran,TestJournal.EXPERIMENTAL,1,0,off);
+        check(t.approve(NOW)&&t.writeNow()==1,"Write handed out");t.onAck(0x81,0,NOW+50);t.onDisconnect(NOW+60);
+        TestJournal.Entry e=j.find(t.testId());
+        check(t.phase()==GuidedTest.Phase.OUTSTANDING&&e.isTry()&&!e.resolved&&e.variantId.equals(ran.id),"Interrupted after sending: left for review "+TestJournal.line(e));
+        // What BleController.reviewTest passes: the try rule's variant now, which isn't the try's.
+        FeatureVariant now=CapabilityResolver.decideTry("hill_descent_control",xt5,off,parked()).variant;
+        check(now==null||!now.id.equals(e.variantId),"Fixture: the try rule no longer has the try's variant: "+now);
+        GuidedTest.Review back=GuidedTest.review(e,PROFILE,true,xt5,off,NOW,now,false);
+        check(back.state==GuidedTest.ReviewState.ALREADY_RESTORED&&!back.restorable&&back.current==0,"Back on Off: already restored, not rules changed: "+back.state+" "+back.text);
+        check(back.state!=GuidedTest.ReviewState.MODEL_CHANGED,"No longer reviewed as rules changed");
+        // Still On (the firmware took it after all): the owner can keep it or dismiss it; Volt won't write it back.
+        GuidedTest.Review still=GuidedTest.review(e,PROFILE,true,xt5,on,NOW,now,false);
+        check(still.state==GuidedTest.ReviewState.RESTORE_NEEDED&&!still.restorable,"Still on the value tried: never restorable, "+still.state);
+        // The other review rules still hold: a stale reading waits, another model's evidence is a model change, a new firmware asks.
+        check(GuidedTest.review(e,PROFILE,true,xt5,off,SEEN+8000,now,false).state==GuidedTest.ReviewState.WAITING,"A stale reading waits");
+        check(GuidedTest.review(e,PROFILE,false,xt5,off,NOW,now,false).state==GuidedTest.ReviewState.WAITING,"Not connected waits");
+        check(GuidedTest.review(e,PROFILE,true,oem(),off,NOW,CapabilityResolver.decideTry("hill_descent_control",oem(),off,parked()).variant,false).state==GuidedTest.ReviewState.MODEL_CHANGED,"Another model's evidence: model changed");
+        DeviceDescriptor newer=xt5.withFirmware(new DeviceDescriptor.Firmware("2.0.4.0",null,null,null,null,SEEN),true);
+        check(GuidedTest.review(e,PROFILE,true,newer,off,NOW,now,false).state==GuidedTest.ReviewState.FIRMWARE_CHANGED,"A newer firmware asks first");
+        // A guided test (not a try) of a retired control keeps its own rule: nothing retired applies to it.
+        TestJournal.Entry test=e.copy();test.kind=TestJournal.TEST;
+        check(!test.isTry()&&GuidedTest.review(test,PROFILE,true,xt5,off,NOW,now,false).state==GuidedTest.ReviewState.MODEL_CHANGED,"A guided test isn't a retired try");
+        // Mark restored: confirmed with no write, and the journal has nothing left to review.
+        int writes=m.writes;
+        GuidedTest.confirmAlreadyRestored(j,e,WALL+5000);
+        TestJournal.Entry done=j.find(t.testId());
+        check(done.resolved&&done.restoration.equals(TestJournal.CONFIRMED)&&j.unresolved(PROFILE).isEmpty()&&m.writes>writes,"Marked restored: resolved, confirmed "+TestJournal.line(done));
     }
 
     /**

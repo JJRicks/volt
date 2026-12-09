@@ -966,6 +966,14 @@
     <string name="more_scooters_action_named">%1$s %2$s</string>
     <!-- src:e0c555963cb7c36a33b69480be2226d587632a3f -->
     <string name="more_scooters_use_named">Utiliser %1$s. Consulter les données sauvegardées sans connecter la trottinette</string>
+    <!-- src:6e4c53758cb510c394fc5f676c0fc30948374f8e -->
+    <string name="more_scooters_account_number">Numéro de compte NAVEE</string>
+    <!-- src:155587b9630b340750348adf922b5518805e84b2 -->
+    <string name="more_scooters_account_show">Afficher</string>
+    <!-- src:403079455c996b2e03c488ed53b3897f5d941537 -->
+    <string name="more_scooters_account_hide">Masquer</string>
+    <!-- src:7423870506ce769d548f7e21ba98fefb12663e03 -->
+    <string name="more_scooters_account_copied">Numéro de compte copié.</string>
     <!-- src:ae8b411f528d25a893bf701e8797c5430da27a8e -->
     <string name="more_permission_allowed">Autorisation accordée</string>
     <!-- src:5d9e1e5a17373c3c4ab45e14a5c7f4585e022446 -->

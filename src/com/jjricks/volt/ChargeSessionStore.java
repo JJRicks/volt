@@ -849,9 +849,14 @@ public final class ChargeSessionStore {
         if(active==null)return false;
         boolean automatic=labelSource!=null,kept=!automatic||samples>0&&rules.keep(lastWriteMono-startMono,lastSoc-firstSoc);
         File file=active;active=null;profile=null;charger=null;labelSource=null;
+        boolean wasPaused=paused;paused=false;chargerPaused=false;resetElectricalCandidate();
+        // A sample or pause line a failed write cut short (the service stops with ERROR on any write failure): repaired
+        // first, as startup recovery does, so the lines below never join it. Kept when it reads as a whole line that only
+        // lost its newline, cut off otherwise. A clean journal costs one byte read. With no room even for the newline,
+        // this throws and the journal stays open on disk: the next start repairs and ends it INTERRUPTED.
+        repairTail(file);
         // Close an open schedule pause at its last fresh reading so its length survives the stop.
-        if(paused)append(file,"p,"+(startWall+(lastFreshMono-startMono))+","+lastFreshMono+",0\n");
-        paused=false;chargerPaused=false;resetElectricalCandidate();
+        if(wasPaused)append(file,"p,"+(startWall+(lastFreshMono-startMono))+","+lastFreshMono+",0\n");
         append(file,"end,"+reason.name()+"\n");
         boolean discarded=!kept&&file.delete();
         File saved=new File(directory,file.getName().replace(".active",".csv"));

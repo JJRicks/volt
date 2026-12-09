@@ -19,7 +19,27 @@ public final class QuickAccessActions {
         for (int choice : choices) if (choice == value) return true;
         FeatureVariant v = decision.variant;
         if (v == null) return false;
-        return v.shows(value) || v.sentinel >= 0 && value == v.sentinel && !v.sentinelLabel.isEmpty();
+        return v.shows(value) || labelledSentinel(v, value);
+    }
+    private static boolean labelledSentinel(FeatureVariant v, int value) {
+        return v != null && v.sentinel >= 0 && value == v.sentinel && !v.sentinelLabel.isEmpty();
+    }
+    /**
+     * A labelled sentinel's short form for a narrow Setting tile ("80%" for the charge limit's "Default (80%)"), the rung
+     * after the full label (QuickAccessGrid.measureTile: full, then short, never cut), in the current language; null for
+     * any other value or a sentinel with no short form.
+     */
+    public static Msg sentinelShort(CapabilityResolver.Decision decision, int value) {
+        FeatureVariant v = decision == null ? null : decision.variant;
+        return labelledSentinel(v, value) && !v.sentinelShort.isEmpty() ? ScooterCommands.shown(v.sentinelShort) : null;
+    }
+    /**
+     * A tile showing a labelled sentinel that the resolver refuses to change from (VALUE_UNKNOWN, as the Controls row
+     * says: "Unknown value · can't change safely"): the tile says so too, and its tap does, instead of reading as a
+     * setting it can change.
+     */
+    public static boolean sentinelRefused(CapabilityResolver.Decision decision, int value) {
+        return decision != null && labelledSentinel(decision.variant, value) && decision.reason == CapabilityResolver.Reason.VALUE_UNKNOWN;
     }
     public static final int MIN_ITEMS = 2, MAX_ITEMS = 8;
     /** A scooter control's shortcut id is this prefix plus its ScooterCommands.Feature key (data, never shown). */

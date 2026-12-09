@@ -250,4 +250,32 @@
     <string name="riding_switch_tenths">Décimas</string>
     <!-- src:b9666aa051015e35a5a61be40bba91bde1892d67 -->
     <string name="riding_switch_tenths_summary">Velocidade e autonomia com uma casa decimal</string>
+    <!-- src:325c3354169ac88524472f1bf501b5a9829f007a -->
+    <string name="riding_range_learning_open">Sobre esta autonomia</string>
+    <!-- src:023f6887b534024a838e9c6e072f1df0d7832432 -->
+    <string name="riding_range_learning_body">A Volt aprende a autonomia desta trotinete ao teu ritmo a partir das viagens que gravas com ela.</string>
+    <!-- src:acfa181eac8108ecfdf99c0ec9533fd960cffece -->
+    <plurals name="riding_range_learning_rides_battery">
+        <item quantity="one">Grava mais %1$d viagem, usando cerca de %2$s de bateria a mais.</item>
+        <item quantity="many">Grava mais %1$d de viagens, usando cerca de %2$s de bateria a mais.</item>
+        <item quantity="other">Grava mais %1$d viagens, usando cerca de %2$s de bateria a mais.</item>
+    </plurals>
+    <!-- src:c2066c39eaff5f96e4daac0154ea3271f1e0c0c7 -->
+    <plurals name="riding_range_learning_rides">
+        <item quantity="one">Grava mais %1$d viagem.</item>
+        <item quantity="many">Grava mais %1$d de viagens.</item>
+        <item quantity="other">Grava mais %1$d viagens.</item>
+    </plurals>
+    <!-- src:027c9fbd7b8a5e1002c09d4ac4378ca53aa1aaf5 -->
+    <string name="riding_range_learning_battery">Grava viagens que usem cerca de %1$s de bateria a mais.</string>
+    <!-- src:2413e00bdac05e966a2d5c4655b00ee33cbc69e9 -->
+    <string name="riding_range_learning_distance">Grava viagens que percorram cerca de %1$s a mais.</string>
+    <!-- src:a786d720186e35bd746c27f3fd0d444f421668f0 -->
+    <plurals name="riding_range_learning_window">
+        <item quantity="one">Só contam as viagens do último %1$d dia.</item>
+        <item quantity="many">Só contam as viagens dos últimos %1$d de dias.</item>
+        <item quantity="other">Só contam as viagens dos últimos %1$d dias.</item>
+    </plurals>
+    <!-- src:395f4d7331d269ea4c80f6bb0d2c4dd8c123bdea -->
+    <string name="riding_range_learning_no_power">Esta trotinete não indica a potência que consome, pelo que a Volt não consegue aprender a sua autonomia ao teu ritmo. Em vez disso, estima uma autonomia aproximada a partir das viagens que gravas.</string>
 </resources>
