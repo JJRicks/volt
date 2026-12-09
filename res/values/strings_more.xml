@@ -1117,6 +1117,8 @@
     <!-- Experimental controls (Lab) switch: while riding mode is open, Volt also asks the scooter for its live speed between the
          scooter's own once-a-second updates, so the speed shown is fresher. Only reads; off by default. -->
     <string name="more_lab_faster_readings" volt:screen="Experimental controls" volt:purpose="row" volt:safety="experimental">Faster live readings</string>
-    <!-- Sub-line under the Faster live readings switch. -->
-    <string name="more_lab_faster_readings_sub" volt:screen="Experimental controls" volt:purpose="note" volt:safety="experimental">Riding mode asks for the speed between the scooter\'s own updates. Uses a little more Bluetooth.</string>
+    <!-- Sub-line under the Faster live readings switch. "Live readings" stays general on purpose: the switch may cover more
+         than the speed (for example the power), so don't name a single reading. "Its own updates" are the reports the scooter
+         sends by itself about once a second. -->
+    <string name="more_lab_faster_readings_sub" volt:screen="Experimental controls" volt:purpose="note" volt:safety="experimental">Riding mode asks the scooter for live readings between its own updates. Uses a little more Bluetooth.</string>
 </resources>
