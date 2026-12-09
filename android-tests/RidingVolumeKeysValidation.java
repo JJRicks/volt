@@ -204,11 +204,13 @@ public final class RidingVolumeKeysValidation extends ValidationPart {
         await(() -> offerShowing(), "The question did not show in a new session", 5000);
         clickOffer(NOT_NOW);
         await(() -> !offerShowing(), "Not now did not close the question", 3000);
+        await(() -> !panelShown(), "Android's volume panel did not go away", 10000);
+        volume(5);
         int afterNotNow = volume();
         hold(KeyEvent.KEYCODE_VOLUME_UP, 2000);
         SystemClock.sleep(1500);
         require(!offerShowing(), "The question came back after Not now in the same session");
-        require(volume() > afterNotNow || volume() == maxVolume, "After Not now the buttons should work again: " + afterNotNow + " → " + volume());
+        require(volume() > afterNotNow, "After Not now the buttons should work again: " + afterNotNow + " → " + volume());
         require("normal".equals(settings().getString(KEY, "normal")), "Not now changed the setting");
         await(() -> !panelShown(), "Android's volume panel did not go away", 10000);
         check(label + ": Not now closed it; the next hold raised media " + afterNotNow + " → " + volume() + " and wasn't asked about again");
@@ -616,9 +618,11 @@ public final class RidingVolumeKeysValidation extends ValidationPart {
     private SharedPreferences settings() { return prefs("app_settings"); }
     private SharedPreferences prefs(String name) { return getTargetContext().getSharedPreferences(name, Context.MODE_PRIVATE); }
     private void settle() { waitForIdleSync(); SystemClock.sleep(400); waitForIdleSync(); }
+    /** Runs the task on the main thread (inline when already there, as from inside another main task). */
     private void main(ThrowingRunnable task) {
         AtomicReference<Throwable> failure = new AtomicReference<>();
-        runOnMainSync(() -> { try { task.run(); } catch (Throwable t) { failure.set(t); } });
+        Runnable run = () -> { try { task.run(); } catch (Throwable t) { failure.set(t); } };
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) run.run(); else runOnMainSync(run);
         if (failure.get() instanceof RuntimeException) throw (RuntimeException) failure.get();
         if (failure.get() instanceof Error) throw (Error) failure.get();
         if (failure.get() != null) throw new IllegalStateException(failure.get());
