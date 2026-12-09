@@ -303,6 +303,49 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(RideFormat.monthDay(1_765_000_000_000).hasPrefix("Dec"), true, "English keeps its legacy pattern")
     }
 
+    /// The saved language and text size are applied before the model is built: at launch, a background one too (no page
+    /// is drawn there, so nothing else applies them), and after Back up & restore, whose restore may bring another. The
+    /// model's notices (the sounding alarm's Stop) are made in it (#1036 r1 F05).
+    func testTheSavedLanguageIsAppliedBeforeTheModelIsBuilt() throws {
+        let name = "volt-language-at-launch-tests"
+        let settings = try XCTUnwrap(UserDefaults(suiteName: name))
+        settings.removePersistentDomain(forName: name)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(name, isDirectory: true)
+        defer { settings.removePersistentDomain(forName: name); try? FileManager.default.removeItem(at: folder) }
+        UserDefaults.standard.set("de", forKey: "app_language")
+        UserDefaults.standard.set(TextSize.scale(progress: 8), forKey: "text_scale")
+        // As a fresh process starts: English, the default size.
+        TextCatalog.chosenLanguage = AppLanguages.english
+        VoltTextScale.factor = 1
+        var built: [(language: String, scale: CGFloat, stop: String)] = []
+        let session = AppSession(make: {
+            built.append((TextCatalog.language, VoltTextScale.factor, L.alarmStop))
+            return AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings, ridesRoot: folder)
+        })
+        XCTAssertNotNil(session.model)
+        XCTAssertEqual(built.count, 1)
+        XCTAssertEqual(built.first?.language, "de")
+        XCTAssertEqual(built.first?.scale, CGFloat(TextSize.applied(TextSize.scale(progress: 8))))
+        XCTAssertEqual(built.first?.stop, TextCatalog.render("service_action_stop", language: "de"))
+        XCTAssertNotEqual(built.first?.stop, TextCatalog.render("service_action_stop", language: "en"))
+        // A restore brought French: applied before the new model.
+        UserDefaults.standard.set("fr", forKey: "app_language")
+        session.recover = {}
+        session.restart()
+        XCTAssertEqual(built.count, 2)
+        XCTAssertEqual(built.last?.language, "fr")
+        XCTAssertEqual(built.last?.stop, TextCatalog.render("service_action_stop", language: "fr"))
+    }
+
+    /// A ride's number and unit split at the no-break space nine languages' fmt_quantity puts between them, as Android's
+    /// RideText.numberAndRest: the live ride caption's distance (#1036 r1 F10). English as before.
+    func testARidesNumberAndUnitSplitAtANoBreakSpace() {
+        XCTAssertTrue(RideFormat.numberAndRest("12,34\u{00A0}km") == ("12,34", "km"))
+        XCTAssertTrue(RideFormat.numberAndRest("12,34\u{202F}km") == ("12,34", "km"))
+        XCTAssertTrue(RideFormat.numberAndRest("12.34 mi") == ("12.34", "mi"))
+        XCTAssertTrue(RideFormat.numberAndRest("—") == ("—", ""))
+    }
+
     func testConnectionCuesFollowAndroidsRules() {
         final class Link {}
         let a = Link(), b = Link()

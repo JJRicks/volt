@@ -185,6 +185,23 @@ final class RideRecordingTests: XCTestCase {
         XCTAssertEqual(model.rides.stop(), .stopped)
     }
 
+    /// A new ride's saved name is dated in Volt's language, not the phone's (DisplayTime.rideName's display locale, as
+    /// RideFormat dates rides): German Volt on an English phone names an October ride "Okt."; English keeps the phone's
+    /// own format (#1036 r1 F02).
+    func testANewRidesNameIsDatedInVoltsLanguage() throws {
+        model.rides.timeZone = { TimeZone(identifier: "UTC")! }
+        model.rides.wallClock = { [unowned self] in 1_791_806_400_000 + self.clock.nowMs } // 12 Oct 2026, 12:00 UTC
+        try openAndConnect()
+        TextCatalog.chosenLanguage = "de"
+        defer { TextCatalog.chosenLanguage = AppLanguages.english }
+        XCTAssertEqual(model.rides.start(), .started)
+        settle { self.model.rides.active != nil }
+        let german = try XCTUnwrap(model.rides.active?.label)
+        XCTAssertTrue(german.contains("Okt"), german)
+        XCTAssertFalse(german.contains("Oct"), german)
+        XCTAssertEqual(model.rides.stop(), .stopped)
+    }
+
     func testAWholeRideWithAGapLeavesAJournalTheLibraryLists() throws {
         // The journal is also the replay kit's fixture (tests/fixtures/ios-app-ride): a fixed zone in its START row.
         model.rides.timeZone = { TimeZone(identifier: "UTC")! }
