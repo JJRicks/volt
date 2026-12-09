@@ -18,7 +18,7 @@
     <string name="ios_key_saved_label" volt:src="59094ccdc37d9021ad47aa77ec377caa1d65e61b">Sparad nyckel</string>
     <string name="ios_key_pending_label" volt:src="43c0c53d62cd1c41cd661c6653d4fe91536a2b26">Ny nyckel, inte bekräftad ännu</string>
     <string name="ios_key_replace_pending_title" volt:src="beb432d2fba061e2f67f2bb362c61bc1c241b0b4">Ersätta den väntande nyckeln?</string>
-    <string name="ios_key_replace_pending_message" volt:src="c897aab691bf7296eae30dc811d66eb7c218a87b">En ny nyckel för den här elsparkcykeln väntar fortfarande på sin ägarkontroll. Om du lägger till en till nyckel ersätts den.</string>
+    <string name="ios_key_replace_pending_message" volt:src="c897aab691bf7296eae30dc811d66eb7c218a87b" volt:attempt="2">En ny nyckel för den här elsparkcykeln väntar fortfarande på kontrollen av ägaren. Om du lägger till en annan nyckel ersätts den väntande.</string>
     <string name="ios_key_replace_pending_save_body" volt:src="14943162daf8d0134738988ba6640382573baf35">Elsparkcykeln kan redan vara knuten till den väntande nyckeln. Skriv ner den eller kopiera den till en säker plats innan du ersätter den.</string>
     <string name="ios_simulation_scooter_name" volt:src="0468e688256b544b9d6ac3fc1490dfcec2d64952">Simulerad UT5 MAX</string>
     <string name="ios_ble_waiting" volt:src="d66f729c279804b311bc8046951d9e210b362ed6">Väntar på Bluetooth</string>
@@ -54,11 +54,11 @@
     <string name="ios_key_count" volt:src="cbe9e471c34802f55df3f250de269925b0b8821b">%1$d av 12</string>
     <string name="ios_signal_dbm" volt:src="ec75ce218156098a67a310e5f9f0384b871f74f8">%1$d dBm</string>
     <string name="ios_signal_dbm_accessibility" volt:src="63b3eb9fea0312ba8c59bf91a4c254a9e6ae60d2">Signal %1$d dBm</string>
-    <string name="ios_owner_check_challenge" volt:src="6eefca1a21312344f45378702dd09e31eea07103">Ägarkontroll godkänd (challenge)</string>
-    <string name="ios_owner_check_simple" volt:src="b9b3797f1ed5fa43973447681db93d1e07827fba">Ägarkontroll godkänd (enkel challenge)</string>
-    <string name="ios_owner_check_free" volt:src="47fb8b252b9545094cae80919f323074bcea3820">Ägarkontroll godkänd (ingen challenge)</string>
+    <string name="ios_owner_check_challenge" volt:src="6eefca1a21312344f45378702dd09e31eea07103" volt:attempt="2">Kontroll av ägaren godkänd (utmaning)</string>
+    <string name="ios_owner_check_simple" volt:src="b9b3797f1ed5fa43973447681db93d1e07827fba" volt:attempt="2">Kontroll av ägaren godkänd (enkel utmaning)</string>
+    <string name="ios_owner_check_free" volt:src="47fb8b252b9545094cae80919f323074bcea3820" volt:attempt="2">Kontroll av ägaren godkänd (ingen utmaning)</string>
     <string name="ios_connection_bluetooth_off_hint" volt:src="9003700996cd25b710aec4c474eb7bb31da38d23">Slå på Bluetooth i Kontrollcenter eller i Inställningar › Bluetooth.</string>
-    <string name="ios_owner_check_pending" volt:src="a4d85f84c2683c09a28da45b7f0923657a59b6a3">Ägarkontrollen är inte gjord ännu</string>
+    <string name="ios_owner_check_pending" volt:src="a4d85f84c2683c09a28da45b7f0923657a59b6a3" volt:attempt="2">Kontroll av ägaren inte utförd ännu</string>
     <string name="ios_lock_switch_locked" volt:src="d7e89a687297b1c72072b9662dc6b50131b2ec8d">Elektroniskt lås, låst</string>
     <string name="ios_lock_switch_unlocked" volt:src="d97f0b68b802d96cfb25f44bcbabb801ace3df2a">Elektroniskt lås, upplåst</string>
     <string name="ios_updating_accessibility" volt:src="8c4d5d6ec0efcfec7f5dc41e6924fd1e5e0ab27c">Uppdaterar</string>
@@ -135,7 +135,7 @@
     <string name="ios_security_proximity_confirmed_off" volt:src="ca0b350c10d91afca4ae57a9851c12007e5b3544">Närhetsupplåsning av, bekräftat.</string>
     <string name="ios_security_proximity_not_confirmed" volt:src="866517c011be2e94f61c25abb03ba566f9b11850">Ändringen av närhetsupplåsning är inte bekräftad</string>
     <string name="ios_security_chip_pin_unread" volt:src="8828e38ac1f313c49e5d3736cfbba19249f892dd">PIN-koden på styret är inte avläst ännu</string>
-    <string name="ios_add_shared_over_owner" volt:src="8e493aae77d58bf17b000524d7e4abaa44002a71">%1$s är sparad med ägarens nyckel. En inbjuden förares nyckel kan inte ersätta den. Använd ägarens nyckel, eller säkerhetskopiera Volt och glöm %1$s först.</string>
+    <string name="ios_add_shared_over_owner" volt:src="8e493aae77d58bf17b000524d7e4abaa44002a71" volt:attempt="2">%1$s är sparad med ägarens nyckel. Nyckeln för en inbjuden förare kan inte ersätta den. Använd ägarens nyckel, eller säkerhetskopiera Volt och glöm %1$s först.</string>
     <string name="ios_charge_live_off" volt:src="4a32581200579f3dfe32027087970c839d3f6ef0">Liveaktiviteter är av</string>
     <string name="ios_charge_live_perm" volt:src="113027d3c0225b3c2524b71c2032ee1f9218e126">Liveaktiviteter är avstängda för Volt i Inställningar, så kortet för liveladdning kan inte visas.</string>
     <string name="ios_charge_auto_record_sub" volt:src="e9ad27260e3cfda0fbea5139d5bbefc71f6bf3d8">Inspelningen startar när den anslutna elsparkcykeln börjar laddas. Laddningar som börjar när Volt inte är ansluten spelas inte in.</string>

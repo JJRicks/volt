@@ -3,7 +3,7 @@
 <resources xmlns:volt="https://volt.jjricks.com/ns/l10n" volt:provider="claude" volt:model="claude-opus-5-5" volt:prompt="standard">
     <string name="ios_scooters_yours" volt:src="faafee08b24dc8387581a9d28ab5f614aaeff96d">Deine Scooter</string>
     <string name="ios_scooters_none" volt:src="52f33f5e835ed8a7332ce28f92cb6192b876e5f9">Noch keine Scooter.</string>
-    <string name="ios_scooters_none_hint" volt:src="06d40e169849e14cbea7913140676c01ce20de39">Füge deinen Scooter mit seinem Besitzerschlüssel hinzu oder probiere Volt ohne Scooter aus.</string>
+    <string name="ios_scooters_none_hint" volt:src="06d40e169849e14cbea7913140676c01ce20de39" volt:attempt="2">Deinen Scooter mit seinem Besitzerschlüssel hinzufügen oder Volt ohne Scooter ausprobieren.</string>
     <string name="ios_simulation_try" volt:src="0c55d0b174d6ec68454ff4ffb5681ab3bc7e28db">Ohne Scooter ausprobieren</string>
     <string name="ios_simulation_try_hint" volt:src="1778c6c8eaa322c670fec16c98d842edfed62bea">Ein simulierter UT5 MAX an seinem Ladegerät. Es wird nichts verbunden.</string>
     <string name="ios_maps_source_apple" volt:src="5eba20476eb36ef74251b702393012701e400dbf">Apple Karten</string>
@@ -18,7 +18,7 @@
     <string name="ios_key_saved_label" volt:src="59094ccdc37d9021ad47aa77ec377caa1d65e61b">Gespeicherter Schlüssel</string>
     <string name="ios_key_pending_label" volt:src="43c0c53d62cd1c41cd661c6653d4fe91536a2b26">Neuer Schlüssel, noch nicht bestätigt</string>
     <string name="ios_key_replace_pending_title" volt:src="beb432d2fba061e2f67f2bb362c61bc1c241b0b4">Wartenden Schlüssel ersetzen?</string>
-    <string name="ios_key_replace_pending_message" volt:src="c897aab691bf7296eae30dc811d66eb7c218a87b">Ein neuer Schlüssel für diesen Scooter wartet noch auf seine Besitzerprüfung. Wird ein weiterer Schlüssel hinzugefügt, ersetzt er ihn.</string>
+    <string name="ios_key_replace_pending_message" volt:src="c897aab691bf7296eae30dc811d66eb7c218a87b" volt:attempt="2">Ein neuer Schlüssel für diesen Scooter wartet noch auf die Prüfung als Besitzer. Wird ein weiterer Schlüssel hinzugefügt, ersetzt er den wartenden.</string>
     <string name="ios_key_replace_pending_save_body" volt:src="14943162daf8d0134738988ba6640382573baf35">Der Scooter ist vielleicht schon an den wartenden Schlüssel gebunden. Schreibe ihn auf oder kopiere ihn an einen sicheren Ort, bevor du ihn ersetzt.</string>
     <string name="ios_simulation_scooter_name" volt:src="0468e688256b544b9d6ac3fc1490dfcec2d64952">Simulierter UT5 MAX</string>
     <string name="ios_ble_waiting" volt:src="d66f729c279804b311bc8046951d9e210b362ed6">Warten auf Bluetooth</string>
@@ -54,11 +54,11 @@
     <string name="ios_key_count" volt:src="cbe9e471c34802f55df3f250de269925b0b8821b">%1$d von 12</string>
     <string name="ios_signal_dbm" volt:src="ec75ce218156098a67a310e5f9f0384b871f74f8">%1$d dBm</string>
     <string name="ios_signal_dbm_accessibility" volt:src="63b3eb9fea0312ba8c59bf91a4c254a9e6ae60d2">Signal %1$d dBm</string>
-    <string name="ios_owner_check_challenge" volt:src="6eefca1a21312344f45378702dd09e31eea07103">Besitzerprüfung bestanden (Challenge)</string>
-    <string name="ios_owner_check_simple" volt:src="b9b3797f1ed5fa43973447681db93d1e07827fba">Besitzerprüfung bestanden (einfache Challenge)</string>
-    <string name="ios_owner_check_free" volt:src="47fb8b252b9545094cae80919f323074bcea3820">Besitzerprüfung bestanden (ohne Challenge)</string>
+    <string name="ios_owner_check_challenge" volt:src="6eefca1a21312344f45378702dd09e31eea07103" volt:attempt="2">Prüfung als Besitzer bestanden (Challenge)</string>
+    <string name="ios_owner_check_simple" volt:src="b9b3797f1ed5fa43973447681db93d1e07827fba" volt:attempt="2">Prüfung als Besitzer bestanden (einfache Challenge)</string>
+    <string name="ios_owner_check_free" volt:src="47fb8b252b9545094cae80919f323074bcea3820" volt:attempt="2">Prüfung als Besitzer bestanden (ohne Challenge)</string>
     <string name="ios_connection_bluetooth_off_hint" volt:src="9003700996cd25b710aec4c474eb7bb31da38d23">Schalte Bluetooth im Kontrollzentrum oder unter Einstellungen › Bluetooth ein.</string>
-    <string name="ios_owner_check_pending" volt:src="a4d85f84c2683c09a28da45b7f0923657a59b6a3">Besitzerprüfung noch nicht erfolgt</string>
+    <string name="ios_owner_check_pending" volt:src="a4d85f84c2683c09a28da45b7f0923657a59b6a3" volt:attempt="2">Prüfung als Besitzer noch nicht durchgeführt</string>
     <string name="ios_lock_switch_locked" volt:src="d7e89a687297b1c72072b9662dc6b50131b2ec8d">Elektronische Sperre, gesperrt</string>
     <string name="ios_lock_switch_unlocked" volt:src="d97f0b68b802d96cfb25f44bcbabb801ace3df2a">Elektronische Sperre, entsperrt</string>
     <string name="ios_updating_accessibility" volt:src="8c4d5d6ec0efcfec7f5dc41e6924fd1e5e0ab27c">Wird aktualisiert</string>
@@ -135,7 +135,7 @@
     <string name="ios_security_proximity_confirmed_off" volt:src="ca0b350c10d91afca4ae57a9851c12007e5b3544">Näherungsentsperrung ausgeschaltet, bestätigt.</string>
     <string name="ios_security_proximity_not_confirmed" volt:src="866517c011be2e94f61c25abb03ba566f9b11850">Änderung der Näherungsentsperrung nicht bestätigt</string>
     <string name="ios_security_chip_pin_unread" volt:src="8828e38ac1f313c49e5d3736cfbba19249f892dd">Lenker-PIN noch nicht abgefragt</string>
-    <string name="ios_add_shared_over_owner" volt:src="8e493aae77d58bf17b000524d7e4abaa44002a71">%1$s ist mit dem Besitzerschlüssel gespeichert. Der Schlüssel eines Mitnutzers kann ihn nicht ersetzen. Verwende den Besitzerschlüssel oder erstelle ein Backup von Volt und entferne zuerst %1$s.</string>
+    <string name="ios_add_shared_over_owner" volt:src="8e493aae77d58bf17b000524d7e4abaa44002a71" volt:attempt="2">%1$s ist mit dem Schlüssel des Besitzers gespeichert. Der Schlüssel eines Mitnutzers kann ihn nicht ersetzen. Verwende den Schlüssel des Besitzers oder erstelle zuerst ein Backup von Volt und entferne %1$s.</string>
     <string name="ios_charge_live_off" volt:src="4a32581200579f3dfe32027087970c839d3f6ef0">Live-Aktivitäten sind aus</string>
     <string name="ios_charge_live_perm" volt:src="113027d3c0225b3c2524b71c2032ee1f9218e126">Live-Aktivitäten für Volt sind in den Einstellungen aus, daher kann die Live-Ladeanzeige nicht erscheinen.</string>
     <string name="ios_charge_auto_record_sub" volt:src="e9ad27260e3cfda0fbea5139d5bbefc71f6bf3d8">Die Aufzeichnung beginnt, sobald das Laden des verbundenen Scooters beginnt. Ein Ladevorgang wird nicht aufgezeichnet, wenn Volt zu dessen Beginn nicht verbunden ist.</string>

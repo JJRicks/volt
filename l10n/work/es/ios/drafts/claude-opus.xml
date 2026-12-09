@@ -3,7 +3,7 @@
 <resources xmlns:volt="https://volt.jjricks.com/ns/l10n" volt:provider="claude" volt:model="claude-opus-5-5" volt:prompt="standard">
     <string name="ios_scooters_yours" volt:src="faafee08b24dc8387581a9d28ab5f614aaeff96d">Tus patinetes</string>
     <string name="ios_scooters_none" volt:src="52f33f5e835ed8a7332ce28f92cb6192b876e5f9">Aún no hay patinetes.</string>
-    <string name="ios_scooters_none_hint" volt:src="06d40e169849e14cbea7913140676c01ce20de39">Agrega tu patinete con su clave de propietario o prueba Volt sin patinete.</string>
+    <string name="ios_scooters_none_hint" volt:src="06d40e169849e14cbea7913140676c01ce20de39" volt:attempt="2">Agrega tu patinete con su clave de propietario, o puedes probar Volt sin patinete.</string>
     <string name="ios_simulation_try" volt:src="0c55d0b174d6ec68454ff4ffb5681ab3bc7e28db">Probar sin patinete</string>
     <string name="ios_simulation_try_hint" volt:src="1778c6c8eaa322c670fec16c98d842edfed62bea">Un UT5 MAX simulado en su cargador. No se conecta nada.</string>
     <string name="ios_maps_source_apple" volt:src="5eba20476eb36ef74251b702393012701e400dbf">Mapas de Apple</string>
