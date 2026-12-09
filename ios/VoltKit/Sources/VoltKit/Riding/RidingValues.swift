@@ -424,17 +424,68 @@ public final class RidingValues {
     private static func fresh(_ kmh: Double, _ ms: Int64, _ nowMs: Int64) -> Bool {
         kmh.isFinite && ms >= 0 && nowMs >= ms && nowMs - ms <= FAST_SPEED_FRESH_MS
     }
+    /// The highest faster speed Max has shown since the push it was shown over (shownPeakPushMs); NaN for none.
+    private var shownPeakKmh = Double.nan
+    private var shownPeakPushMs: Int64 = -1
+    /// Faster speeds that landed before this (the riding session's opening; RidingSession sets it) never become Max's held
+    /// peak: a sample from the riding session just closed can't seed the new one's (review of #1015, P3 2). -1: none.
+    public var fastSinceMs: Int64 = -1
     /// The Max riding mode shows: the session's (pushes, and faster speeds a later push agreed with: FastSpeedReads.top),
-    /// or the faster speed on screen when that is higher, so Max is never below the speed shown. The one on screen is never
-    /// kept: a later push may disagree with it.
+    /// or the highest faster speed shown since the latest push when that is higher, so Max is never below the speed shown
+    /// and never goes down between pushes: a lower, zero or unsure answer after a new top keeps it (Android #1015). That
+    /// peak is never kept past the next push: one that agrees put it into the session's Max (top), and one that disagrees
+    /// takes Max back to the session's. As the session's Max, a faster speed under RidingSpeed.MOVING_KMH is never held
+    /// (review of #1015, P3 3).
     public func shownMaxKmh(_ sessionMaxKmh: Double?, _ nowMs: Int64) -> Double? {
-        guard let sessionMax = sessionMaxKmh, fastShown(nowMs), fastKmh > sessionMax else { return sessionMaxKmh }
-        return fastKmh
+        let pushMs: Int64 = tracks[RidingValues.SPEED_KEY]?.updatedMs ?? -1
+        if pushMs != shownPeakPushMs { shownPeakKmh = .nan; shownPeakPushMs = pushMs }
+        guard let sessionMax = sessionMaxKmh else { return nil }
+        if fastShown(nowMs) && fastMs >= fastSinceMs && fastKmh >= RidingSpeed.MOVING_KMH && !(fastKmh <= shownPeakKmh) {
+            shownPeakKmh = fastKmh
+        }
+        return shownPeakKmh > sessionMax ? shownPeakKmh : sessionMax
+    }
+    /// Max's held peak and the push it was shown over, for a rebuilt riding mode (RidingSession.Resume), or nil for none.
+    public func shownPeak() -> [Double]? { shownPeakKmh.isFinite ? [shownPeakKmh, Double(shownPeakPushMs)] : nil }
+    /// A rebuilt riding mode takes the held peak back (review of #1015, P3 1): it still counts only until the next push.
+    public func restoreShownPeak(_ peak: [Double]?) {
+        guard let peak, peak.count == 2, peak[0].isFinite, peak[0] >= RidingSpeed.MOVING_KMH, peak[1].isFinite, peak[1] >= 0 else { return }
+        shownPeakKmh = peak[0]; shownPeakPushMs = Int64(peak[1])
     }
     /// Whether riding mode keeps looking for a newer faster speed between its once-a-second refreshes: only with Volt in
     /// front and while the latest faster speed is fresh.
     public static func watchFastSpeed(_ resumed: Bool, _ fastMs: Int64, _ nowMs: Int64) -> Bool {
         resumed && fastMs >= 0 && nowMs >= fastMs && nowMs - fastMs <= FAST_SPEED_FRESH_MS
+    }
+
+    /// A faster 0x72 power newer than this many ms is no longer shown over the push (FastPowerReads).
+    public static let FAST_POWER_FRESH_MS: Int64 = 1500
+    /// Faster live power (FastPowerReads): the newest 0x72 power (W, regen negative) and its time, for what riding mode
+    /// shows only; -1 for none.
+    private var fastW = Double.nan
+    private var fastWMs: Int64 = -1
+
+    /// The newest faster power (Session.fastPowerW/fastPowerMs), or nil to drop it. It never enters a track: power(),
+    /// energy, peaks, the scale, inference and the trace stay on the push; only shownPower() uses it. (Android also glides
+    /// its power bar to it at the faster pace, shownPowerReading; the iPhone's riding mode has no glide.)
+    public func fastPower(_ watts: Double?, _ updatedMs: Int64) {
+        guard let watts, watts.isFinite, updatedMs >= 0 else { fastW = .nan; fastWMs = -1; return }
+        if updatedMs <= fastWMs { return }
+        fastW = watts; fastWMs = updatedMs
+    }
+    /// True when the faster power is the one shown: recent, newer than the push's power, and read under a known sign
+    /// (PowerSign.signedNow). An unsigned current's direction is a judgement on the push's reading (inference), never made
+    /// here, so the push stays.
+    private func fastPowerShown(_ nowMs: Int64) -> Bool {
+        guard fastWMs >= 0, nowMs >= fastWMs, nowMs - fastWMs <= RidingValues.FAST_POWER_FRESH_MS else { return false }
+        guard let t = tracks[RidingValues.POWER_KEY], t.updatedMs >= 0, t.updatedMs < fastWMs else { return false }
+        return signDirection(fastW) != .UNKNOWN
+    }
+    /// The power riding mode's readout, ring and tile show: power(), or a newer faster power while Faster live readings runs.
+    public func shownPower(_ nowMs: Int64) -> Power {
+        if !fastPowerShown(nowMs) { return power(nowMs) }
+        return Power(watts: fastW, countedWatts: fastW, direction: signDirection(fastW), peakDrawW: peakDrawW, peakRegenW: peakRegenW,
+                     peakInferredRegenW: peakInferredRegenW)
     }
 
     private func signDirection(_ watts: Double) -> Direction { !sign.signedNow ? .UNKNOWN : watts < 0 ? .REGEN : .DRAW }

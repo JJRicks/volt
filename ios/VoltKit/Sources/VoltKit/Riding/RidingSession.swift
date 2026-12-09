@@ -54,6 +54,8 @@ public final class RidingSession {
         public let autoEnds: Int64
         public let linkSeen: Bool
         let leave: RidingLink.Leave?
+        /// Max's held faster peak and the push it was shown over (RidingValues.shownPeak; review of #1015, P3 1), or nil.
+        var shownPeak: [Double]? = nil
 
         public func distance() -> [Double] {
             [bankedKm, baseKm, peakKm, fromRecording ? 1 : 0, wholeKm ? 1 : 0, tripSeenKm, tripSeenWhole ? 1 : 0]
@@ -87,6 +89,9 @@ public final class RidingSession {
         values = RidingValues(scale ?? RidingValues.PowerScale())
         let resumes = resume != nil && self.profileId == resume!.profileId && resume!.openedMs <= nowMs
         openedMs = resumes ? resume!.openedMs : nowMs
+        // Max's held faster peak: never from before this riding mode opened, and kept across a rebuild (#1015's P3s).
+        values.fastSinceMs = openedMs
+        if resumes { values.restoreShownPeak(resume!.shownPeak) }
         if resumes, let r = resume {
             bankedKm = r.bankedKm; baseKm = r.baseKm; peakKm = r.peakKm; fromRecording = r.fromRecording; wholeKm = r.wholeKm
             tripSeenKm = r.tripSeenKm; tripSeenWhole = r.tripSeenWhole; linkSeen = r.linkSeen
@@ -103,7 +108,7 @@ public final class RidingSession {
     public func resume() -> Resume {
         Resume(profileId: profileId, openedMs: openedMs, bankedKm: bankedKm, baseKm: baseKm, peakKm: peakKm, tripSeenKm: tripSeenKm,
                fromRecording: fromRecording, wholeKm: wholeKm, tripSeenWhole: tripSeenWhole, speed: speed.state(), autoEnds: autoEnds,
-               linkSeen: linkSeen, leave: leave)
+               linkSeen: linkSeen, leave: leave, shownPeak: values.shownPeak())
     }
 
     public func autoEnded(_ autoEndsNow: Int64) -> Bool { autoEndsNow > autoEnds }

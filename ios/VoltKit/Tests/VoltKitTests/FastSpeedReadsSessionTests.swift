@@ -88,7 +88,7 @@ final class FastSpeedReadsSessionTests: XCTestCase {
         XCTAssertEqual(r.session.fastSpeedKmh(), 40.0, "the wire's 14.4 at 40 km/h shows as 40.0")
     }
 
-    func testOffByDefaultNothingMoreIsAsked() {
+    func testSwitchedOffNothingMoreIsAsked() {
         let r = rig(enabled: false)
         let before = r.driveReads
         r.ride(5_000)
@@ -102,6 +102,7 @@ final class FastSpeedReadsSessionTests: XCTestCase {
             let r = rig(serial: serial, advertisedPid: pid, simulated: simulated)
             let before = r.driveReads
             r.ride(4_000)
+            // (A UT5 MAX of a saved scooter is checked instead: FastPowerReadsSessionTests; this rig has no profile.)
             XCTAssertEqual(r.driveReads, before, "\(serial) \(pid) simulated \(simulated): never")
             XCTAssertNil(r.session.fastSpeedKmh())
         }

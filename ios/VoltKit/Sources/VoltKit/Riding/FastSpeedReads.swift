@@ -1,4 +1,4 @@
-// Faster live readings (Lab, off by default): Android's FastSpeedReads.java (2.0.8, #996 r5), the same rules on one
+// Faster live readings (Lab; on unless switched off, 2.0.8): Android's FastSpeedReads.java (#996 r5, #1008), the same rules on one
 // clock (ms). The scooter pushes its ride report (0x92) about once a second; with the switch on, Session also asks for
 // the ride read (0x71) between pushes while riding mode is on screen, and riding mode shows that speed when it is newer
 // than the push. It only ever reads, and only feeds what is shown: recordings, the range estimate and every other reading
@@ -23,10 +23,17 @@
 //   refused, dropped or disagreeing read until it ages out.
 // - It stops for the rest of the link after MISSES_TO_STOP misses in a row, an error status, an answer whose length
 //   doesn't match the layout, or DISAGREES_TO_STOP pushes in a row that disagree (each push counts once).
+// - Verifying (FastVerify; a family not verified by hand, while this scooter's check runs): the same reads and stops, at
+//   FastVerify.VERIFY_PERIOD_MS, and no fast evidence at all: nothing shown, no Max, no moving evidence for the stillness
+//   gates (showing(false)). The check takes every answer exactly one band fits (checkKmh(), shown or not) and each push
+//   the answers disagreed with (disagreements()) as one that didn't agree; its verdict rests on those statistics.
 
 public final class FastSpeedReads {
-    /// The Lab switch (app_settings; travels in a backup: PrefsRegistry.App.fasterLiveReadings). Off when absent.
+    /// The Lab switch (app_settings; travels in a backup: PrefsRegistry.App.fasterLiveReadings). On when absent (the owner,
+    /// Dec 8 2026); an explicit off stays off.
     public static let KEY = "faster_live_readings"
+    /// KEY's value when absent: every reader of KEY (Session's switch, the Lab's row, PrefsRegistry's fallback) uses it.
+    public static let DEFAULT_ON = true
     public static let CMD = 0x71
     public static let PERIOD_MS: Int64 = 300
     public static let ANSWER_TIMEOUT_MS: Int64 = 1000
@@ -76,6 +83,13 @@ public final class FastSpeedReads {
     /// The stillness gates' moving evidence (moving()): the latest answer whose wire byte wasn't 0, at least this fast.
     private var movingAt = Double.nan
     private var movingAtMs: Int64 = -1
+    /// Showing (the Ultra X family, or a scooter FastVerify VERIFIED) at PERIOD_MS, or verifying: at the check's pace, and
+    /// no fast evidence at all leaves (sampleKmh(), movingKmh(), top() are nil; nothing is recorded for them).
+    private var show = true
+    private var period: Int64 = FastSpeedReads.PERIOD_MS
+    /// For FastVerify: the latest answer's speed when exactly one band fits (NaN otherwise), and the pushes that disagreed.
+    private var checkAt = Double.nan
+    private var disagreementCount: Int64 = 0, answerAskedAt: Int64 = -1
 
     public init() {}
 
@@ -85,6 +99,7 @@ public final class FastSpeedReads {
         isOutstanding = false; askedMs = -1; missesInRow = 0; readCount = 0; answerCount = 0; missCount = 0; stopped = .NONE
         sample = .nan; sampleAtMs = -1; pushKmh = .nan; pushMs = -1; drop()
         disagreeRun = 0; disagreePushMs = -1; pushAgreed = false; peakKmh = .nan; movingAt = .nan; movingAtMs = -1
+        checkAt = .nan; disagreementCount = 0
     }
     /// The model became known (or changed) on this link: its layout, keeping the counts.
     public func layout(_ layout: [Int]?) {
@@ -93,6 +108,17 @@ public final class FastSpeedReads {
         sample = .nan; sampleAtMs = -1; peakKmh = .nan; drop()
     }
     public func supported() -> Bool { speedLayout != nil }
+    /// Showing (PERIOD_MS; the fast evidence offered) or verifying (FastVerify.VERIFY_PERIOD_MS; none offered or kept). A
+    /// change either way starts the shown evidence again, so nothing read while verifying is ever shown or held as Max. The
+    /// stillness gates' moving evidence is only ever taken while showing, and a change to verifying (a strike) keeps it until
+    /// it ages out, as a stop does.
+    public func showing(_ show: Bool) {
+        if show != self.show { sample = .nan; sampleAtMs = -1; peakKmh = .nan; topKmh = .nan }
+        self.show = show
+        period = show ? FastSpeedReads.PERIOD_MS : FastVerify.VERIFY_PERIOD_MS
+    }
+    public func showing() -> Bool { show }
+    public func periodMs() -> Int64 { period }
 
     /// A screen showing the live speed says so (riding mode's refresh).
     public func shown(_ nowMs: Int64) { shownMs = nowMs }
@@ -124,7 +150,7 @@ public final class FastSpeedReads {
     /// Whether to ask for a 0x71 now.
     public func due(_ wanted: Bool, _ writeBusy: Bool, _ nowMs: Int64) -> Bool {
         if !wanted || writeBusy || isOutstanding { return false }
-        return askedMs < 0 || nowMs - askedMs >= FastSpeedReads.PERIOD_MS
+        return askedMs < 0 || nowMs - askedMs >= period
     }
     /// A read went to the radio (Session.pump): its answer is due within ANSWER_TIMEOUT_MS.
     public func asked(_ nowMs: Int64) { isOutstanding = true; askedMs = nowMs; readCount += 1 }
@@ -145,13 +171,13 @@ public final class FastSpeedReads {
     @discardableResult
     public func answered(_ status: Int, _ payload: [UInt8], _ nowMs: Int64) -> Double? {
         if !isOutstanding { return nil }
-        isOutstanding = false; answerCount += 1; missesInRow = 0
+        isOutstanding = false; answerCount += 1; missesInRow = 0; checkAt = .nan; answerAskedAt = Swift.min(askedMs, nowMs)
         guard stopped == .NONE, let layout = speedLayout else { return nil }
         if status != 0 { stopped = .REFUSED; return nil }
         guard let wire = FastSpeedReads.speed(layout, payload) else { stopped = .LAYOUT; return nil }
         let askMs = Swift.min(askedMs, nowMs)
         // A byte that isn't 0 means the wheel turns, whatever the band: the stillness gates' evidence, sure or not.
-        if wire > 0 { movingAt = wire; movingAtMs = nowMs }
+        if wire > 0 && show { movingAt = wire; movingAtMs = nowMs }
         let chained = chain(nowMs) && nowMs > readMs
         let push = pushMs >= 0 && pushMs <= nowMs && nowMs - pushMs <= FastSpeedReads.PUSH_FRESH_MS
         if !chained && !push { drop(); return nil }
@@ -178,10 +204,12 @@ public final class FastSpeedReads {
         if push { pushAgreed = true }
         // Two bands or more fit: unsure, not shown, and not a reference (the last sure answer stays the chain's).
         if found > 1 { return nil }
-        if kmh > 0 { movingAt = Swift.max(wire, kmh); movingAtMs = nowMs }
+        if kmh > 0 && show { movingAt = Swift.max(wire, kmh); movingAtMs = nowMs }
         readKmh = kmh; readMs = nowMs; readAskMs = askMs
-        // Not shown when it was asked before the latest push landed (no newer than it).
-        if pushMs >= 0 && pushMs > askMs { return nil }
+        // The check judges every answer exactly one band fits, shown or not (verifying, or asked before the latest push).
+        checkAt = kmh
+        // Not shown when it was asked before the latest push landed (no newer than it), nor while verifying.
+        if (pushMs >= 0 && pushMs > askMs) || !show { return nil }
         sample = kmh; sampleAtMs = nowMs
         if !(kmh <= peakKmh) { peakKmh = kmh; peakAskMs = askMs; peakMs = nowMs }
         return kmh
@@ -209,6 +237,7 @@ public final class FastSpeedReads {
         _ = dropped()
         if pushMs >= 0 && disagreePushMs != pushMs {
             disagreePushMs = pushMs
+            disagreementCount += 1
             disagreeRun += 1
             if disagreeRun >= FastSpeedReads.DISAGREES_TO_STOP { stopped = .DISAGREES }
         }
@@ -252,8 +281,8 @@ public final class FastSpeedReads {
     }
 
     /// The latest speed accepted for showing, or nil: none, stopped, or nothing on this link.
-    public func sampleKmh() -> Double? { stopped == .NONE && sampleAtMs >= 0 ? sample : nil }
-    public func sampleMs() -> Int64 { stopped == .NONE ? sampleAtMs : -1 }
+    public func sampleKmh() -> Double? { show && stopped == .NONE && sampleAtMs >= 0 ? sample : nil }
+    public func sampleMs() -> Int64 { show && stopped == .NONE ? sampleAtMs : -1 }
     /// The stillness gates' moving evidence: the latest answer whose wire byte wasn't 0, at least this fast (km/h; the byte
     /// itself when its band is unsure), or nil. Kept through a refused, dropped or disagreeing read and a stop: its age
     /// (movingMs()) decides.
@@ -263,9 +292,16 @@ public final class FastSpeedReads {
     /// sinceMs (the riding session's opening), or nil. Asking with another sinceMs (a new session) starts it again.
     public func top(_ sinceMs: Int64) -> Double? {
         if sinceMs != topSinceMs { topSinceMs = sinceMs; topKmh = .nan }
-        return topKmh.isFinite ? topKmh : nil
+        return show && topKmh.isFinite ? topKmh : nil
     }
     public func stop() -> Stop { stopped }
+    /// For FastVerify, after answered(): this answer's unwrapped speed when exactly one band fits the push's and the
+    /// chain's windows, shown or not, else nil (two bands: no single speed to judge).
+    public func checkKmh() -> Double? { checkAt.isFinite ? checkAt : nil }
+    /// When the latest answer (checkKmh()'s, or one the reads disagreed with) was asked, or -1.
+    public func answerAskedMs() -> Int64 { answerAskedAt }
+    /// Pushes on this link the answers disagreed with (each counted once; the same count DISAGREES_TO_STOP runs on).
+    public func disagreements() -> Int64 { disagreementCount }
     public func reads() -> Int64 { readCount }
     public func answers() -> Int64 { answerCount }
     public func misses() -> Int64 { missCount }
@@ -294,19 +330,24 @@ public final class FastSpeedReads {
         public func stop() { isRunning = false }
     }
 
-    /// The connection activity's line: numbers only.
-    public func summary() -> String {
-        "Faster readings: \(readCount) reads, \(answerCount) answers, \(missCount) misses"
+    /// The connection activity's line: numbers only. With the power reads (FastPowerReads; nil: none) counted in; the stop
+    /// named is the speed reads'.
+    public func summary(_ power: FastPowerReads? = nil) -> String {
+        let reads: Int64 = readCount + (power?.reads() ?? 0)
+        let answers: Int64 = answerCount + (power?.answers() ?? 0)
+        let misses: Int64 = missCount + (power?.misses() ?? 0)
+        return "Faster readings: \(reads) reads, \(answers) answers, \(misses) misses"
             + (stopped == .NONE ? "" : "; stopped (" + stopped.rawValue.lowercased() + ")")
     }
 }
 
 extension ModelRegistry {
-    /// Faster live readings (FastSpeedReads; Lab, off by default): where the ride read's (0x71) answer carries the live
-    /// speed, per family, as [payload length after the status byte, speed byte offset]; the byte is (speed x10 km/h) mod
-    /// 256, one unsigned byte that wraps every 25.6 km/h (FastSpeedReads unwraps it). 2585 (UT5 Ultra X 25852): measured
-    /// Dec 8 2026, 14 bytes, byte 0 the speed and byte 1 something else (not a high byte); verified to 59.6 km/h. A family
-    /// not listed here has no known layout: Volt never asks it for faster readings and the Lab hides the switch.
+    /// Faster live readings (FastSpeedReads; Lab, on unless switched off): the families verified by hand, where the ride
+    /// read's (0x71) answer carries the live speed, as [payload length after the status byte, speed byte offset]; the byte
+    /// is (speed x10 km/h) mod 256, one unsigned byte that wraps every 25.6 km/h (FastSpeedReads unwraps it). 2585 (UT5
+    /// Ultra X 25852): measured Dec 8 2026, 14 bytes, byte 0 the speed and byte 1 something else (not a high byte);
+    /// verified to 59.6 km/h. Any other identified family is checked per scooter (FastVerify) against this same layout
+    /// (rideReadSpeedToVerify) before anything faster shows.
     static let RIDE_READ_SPEED = ["2585"]
     static let RIDE_READ_SPEED_2585 = [14, 0]
     /// The 0x71 speed layout for this scooter ([length, offset]), or nil: the simulator, unidentified, an identity
@@ -314,6 +355,12 @@ extension ModelRegistry {
     public static func rideReadSpeed(_ d: DeviceDescriptor?) -> [Int]? {
         guard let d, !d.simulated else { return nil }
         return rideReadSpeedKnown(d)
+    }
+    /// The layout a family not verified by hand is checked against (FastVerify), or nil: the simulator, unidentified, an
+    /// identity conflict, or a family verified by hand (rideReadSpeed; no check there).
+    public static func rideReadSpeedToVerify(_ d: DeviceDescriptor?) -> [Int]? {
+        guard let d, !d.simulated, d.pidSource != .none, !resolve(d).conflict, !any(d, RIDE_READ_SPEED) else { return nil }
+        return RIDE_READ_SPEED_2585
     }
     /// As rideReadSpeed, the simulator included: the Lab shows the switch for a simulated model too (it never reads there).
     public static func rideReadSpeedKnown(_ d: DeviceDescriptor?) -> [Int]? {

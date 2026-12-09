@@ -661,6 +661,8 @@ final class FastSpeedReadsTests: XCTestCase {
         check(RidingFrames.menuKmh(connected: true, peakKmh: 0.0, fastKmh: 7.0, fastMs: 1000, nowMs: 1001 + F) == 0.0, "an old faster speed: the pushes")
         check(RidingFrames.menuKmh(connected: true, peakKmh: 0.0, fastKmh: nil, fastMs: -1, nowMs: 1100) == 0.0, "none: the pushes")
         check(RidingFrames.menuKmh(connected: false, peakKmh: 0.0, fastKmh: 7.0, fastMs: 1000, nowMs: 1100) == nil, "not connected: none")
+        check(RidingFrames.menuKmh(connected: true, peakKmh: 3.0, fastKmh: 7.0, fastMs: 1_000, nowMs: 1_200) == 7.0, "Android #1022's case: 7")
+        check(RidingFrames.menuKmh(connected: true, peakKmh: nil, fastKmh: 0.0, fastMs: 1000, nowMs: 1100) == nil, "a faster 0 never makes a missing peak a stop")
     }
 
     func testWatcher() {
@@ -679,7 +681,123 @@ final class FastSpeedReadsTests: XCTestCase {
     func testBackupRow() {
         let p = PrefsRegistry.App.fasterLiveReadings
         check(p.rule.namespace == "app_settings" && p.rule.key == FastSpeedReads.KEY && p.rule.category == .preferences, "registered with App preferences")
-        check(p.defaultValue == false, "absent is off")
+        check(p.defaultValue == FastSpeedReads.DEFAULT_ON && FastSpeedReads.DEFAULT_ON, "absent is on (#1008): the shared default")
+    }
+
+    /// Android's maxNeverDips (#1015; review of 90f90eb0, F10): the Max riding mode shows never goes down between pushes. It
+    /// keeps the highest faster speed shown since the latest push; only a push that disagrees takes it back to the session's.
+    func testMaxNeverDips() {
+        let v = RidingValues()
+        v.sample(RidingValues.SPEED_KEY, 30.0, 0x92, 1000)
+        v.fastSpeed(33.0, 1300)
+        check(v.shownMaxKmh(30.0, 1350) == 33.0, "a new top of 33.0 on screen: Max 33.0")
+        v.fastSpeed(31.5, 1600)
+        check(v.shownMaxKmh(30.0, 1650) == 33.0, "a lower 31.5 next: Max stays 33.0 (\(String(describing: v.shownMaxKmh(30.0, 1650))))")
+        v.fastSpeed(32.2, 1900)
+        check(v.shownMaxKmh(30.0, 1950) == 33.0, "and 32.2: still 33.0")
+        v.sample(RidingValues.SPEED_KEY, 32.0, 0x92, 2000)
+        check(v.shownMaxKmh(33.0, 2050) == 33.0, "an agreeing push: 33.0, now the session's")
+        v.fastSpeed(32.5, 2300)
+        check(v.shownMaxKmh(33.0, 2350) == 33.0, "a lower faster speed after it: 33.0")
+
+        let d = RidingValues()
+        d.sample(RidingValues.SPEED_KEY, 30.0, 0x92, 1000)
+        d.fastSpeed(33.0, 1300); _ = d.shownMaxKmh(30.0, 1350)
+        d.fastSpeed(31.5, 1600)
+        check(d.shownMaxKmh(30.0, 1650) == 33.0, "fixture: 33.0 held")
+        d.sample(RidingValues.SPEED_KEY, 29.0, 0x92, 2000)
+        check(d.shownMaxKmh(30.0, 2050) == 30.0, "a disagreeing push: back to the session's 30.0, never kept")
+        d.fastSpeed(31.0, 2300)
+        check(d.shownMaxKmh(30.0, 2350) == 31.0, "a new faster top over it: 31.0")
+        d.fastSpeed(30.4, 2600)
+        check(d.shownMaxKmh(30.0, 2650) == 31.0, "a lower one after it: 31.0 held")
+        d.sample(RidingValues.SPEED_KEY, 30.0, 0x92, 3000)
+        check(d.shownMaxKmh(31.0, 3050) == 31.0, "the next push agrees: 31.0, the session's")
+        d.fastSpeed(40.0, 2900)
+        check(d.shownMaxKmh(31.0, 3100) == 31.0, "an answer older than the push: not shown, not Max")
+
+        let z = RidingValues()
+        z.sample(RidingValues.SPEED_KEY, 30.0, 0x92, 1000)
+        z.fastSpeed(33.0, 1300)
+        check(z.shownMaxKmh(30.0, 1350) == 33.0, "fixture: 33.0 shown")
+        z.fastSpeed(0.0, 1600)
+        check(z.shownMaxKmh(30.0, 1650) == 33.0, "a faster 0: Max stays 33.0")
+        z.fastSpeed(nil, 1900)
+        check(z.shownMaxKmh(30.0, 1950) == 33.0, "an unsure answer (dropped): Max stays 33.0")
+        check(z.shownMaxKmh(30.0, 1300 + RidingValues.FAST_SPEED_FRESH_MS + 500) == 33.0, "the faster speed aged out, no push yet: still 33.0")
+        check(z.shownMaxKmh(35.0, 3000) == 35.0, "a higher session Max always shows")
+        z.sample(RidingValues.SPEED_KEY, 29.0, 0x92, 3100)
+        check(z.shownMaxKmh(30.0, 3150) == 30.0, "the next push (disagreeing): the session's 30.0")
+        z.fastSpeed(30.5, 3400)
+        check(z.shownMaxKmh(30.0, 3450) == 30.5, "a new faster top: 30.5")
+        z.sample(RidingValues.SPEED_KEY, 28.0, 0x92, 4100)
+        check(z.shownMaxKmh(30.0, 4150) == 30.0, "another disagreeing push: 30.0, the old 33.0 not back")
+
+        let n = RidingValues()
+        n.sample(RidingValues.SPEED_KEY, 20.0, 0x92, 1000)
+        check(n.shownMaxKmh(20.0, 1050) == 20.0, "a new session: its own Max, nothing of the last one's 33.0")
+        check(n.shownMaxKmh(nil, 1100) == nil, "no Max yet stays none")
+
+        // With FastSpeedReads deciding what shows and what Max agrees to, as riding mode wires them (refresh).
+        let r = FastSpeedReads(); r.reset(FastSpeedReadsTests.LAYOUT); r.shown(0); r.pushed(3.0, 0)
+        _ = r.top(0)
+        let w = RidingValues()
+        var pushMax = 0.0
+        let ride: [[Double]] = [[0, 1, 30.0], [300, 0, 33.0], [600, 0, 31.5], [900, 0, 32.2], [1000, 1, 32.5], [1300, 0, 34.0],
+                                [1600, 0, 33.6], [1900, 0, 33.0], [2000, 1, 33.5], [2300, 0, 30.0], [2600, 0, 29.0], [3000, 1, 29.0]]
+        var last: Double?
+        for e in ride {
+            let t = Int64(e[0])
+            if e[1] == 1 {
+                r.pushed(e[2], t); w.sample(RidingValues.SPEED_KEY, e[2], 0x92, t); pushMax = Swift.max(pushMax, e[2])
+                last = nil
+            } else {
+                r.asked(t - 200)
+                check(r.answered(0, answer(Int(RidingValues.round(e[2] * 10)) & 255, false), t) != nil, "fixture: \(e[2]) shown at \(t)")
+            }
+            w.fastSpeed(r.sampleKmh(), r.sampleMs())
+            let top = r.top(0)
+            let shown = w.shownMaxKmh(top == nil ? pushMax : Swift.max(pushMax, top!), t + 10)
+            check(shown != nil && (last == nil || shown! >= last!), "t=\(t): Max \(String(describing: shown)) never below the \(String(describing: last)) shown since the push")
+            last = shown
+        }
+        check(last == 34.0, "the ride's Max: 34.0, agreed by the push at 2000 (\(String(describing: last)))")
+    }
+
+    /// #1015's three P3s, fixed on the iPhone (review of b06eec80): the held peak survives a rebuilt riding mode within a
+    /// push gap; a faster sample from before this riding session opened never seeds its held peak; and a faster speed
+    /// under RidingSpeed.MOVING_KMH is never held as Max (the session's Max ignores it too).
+    func testMaxHeldPeakP3s() {
+        // 1. A rebuild (RidingHost.sceneTornDown → RidingSession.resume → a new RidingSession) within the push gap.
+        let first = RidingSession(profileId: "p1", scale: nil, nowMs: 500)
+        first.values.sample(RidingValues.SPEED_KEY, 30.0, 0x92, 1000)
+        first.values.fastSpeed(33.0, 1300)
+        check(first.values.shownMaxKmh(30.0, 1350) == 33.0, "fixture: 33.0 held over a 30.0 push")
+        first.values.fastSpeed(31.5, 1600)
+        check(first.values.shownMaxKmh(30.0, 1650) == 33.0, "fixture: still 33.0")
+        let rebuilt = RidingSession(profileId: "p1", scale: nil, nowMs: 1700, resume: first.resume())
+        rebuilt.values.sample(RidingValues.SPEED_KEY, 30.0, 0x92, 1000)   // the same push, fed again from telemetry
+        rebuilt.values.fastSpeed(31.5, 1600)
+        check(rebuilt.values.shownMaxKmh(30.0, 1750) == 33.0, "rebuilt within the push gap: Max stays 33.0 (\(String(describing: rebuilt.values.shownMaxKmh(30.0, 1750))))")
+        rebuilt.values.sample(RidingValues.SPEED_KEY, 29.0, 0x92, 2000)
+        check(rebuilt.values.shownMaxKmh(30.0, 2050) == 30.0, "and the next push still decides")
+        let other = RidingSession(profileId: "p2", scale: nil, nowMs: 1700, resume: first.resume())
+        other.values.sample(RidingValues.SPEED_KEY, 30.0, 0x92, 1000)
+        check(other.values.shownMaxKmh(30.0, 1750) == 30.0, "another scooter's riding mode never takes it")
+        // 2. A new riding session: the previous one's faster sample (before this one opened) never seeds its peak.
+        let fresh = RidingSession(profileId: "p1", scale: nil, nowMs: 1500)
+        fresh.values.sample(RidingValues.SPEED_KEY, 30.0, 0x92, 1000)
+        fresh.values.fastSpeed(33.0, 1300)
+        check(fresh.values.shownMaxKmh(30.0, 1550) == 30.0, "33.0 from before this session opened: not its Max")
+        fresh.values.fastSpeed(31.5, 1600)
+        check(fresh.values.shownMaxKmh(30.0, 1650) == 31.5, "its own 31.5: Max 31.5")
+        // 3. A crawl under MOVING_KMH is never held.
+        let crawl = RidingValues()
+        crawl.sample(RidingValues.SPEED_KEY, 0.0, 0x92, 1000)
+        crawl.fastSpeed(0.8, 1300)
+        check(crawl.shownMaxKmh(0.0, 1350) == 0.0, "0.8 km/h: not Max (under \(RidingSpeed.MOVING_KMH) km/h)")
+        crawl.fastSpeed(RidingSpeed.MOVING_KMH, 1600)
+        check(crawl.shownMaxKmh(0.0, 1650) == RidingSpeed.MOVING_KMH, "at the moving threshold: held")
     }
 }
 

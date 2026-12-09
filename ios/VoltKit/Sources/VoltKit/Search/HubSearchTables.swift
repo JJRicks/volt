@@ -214,7 +214,7 @@ public enum HubSearchTables {
         case HubPages.security: return "security lock pin proximity pairing"
         case HubPages.service: return "service maintenance diagnostics"
         case HubPages.serviceMaintenance: return "maintenance reminders service check"
-        // Faster live readings shows only where the scooter's 0x71 speed layout is known (FastSpeedReads).
+        // Faster live readings shows only where the 0x71 speed layout is known or this scooter can check it (FastVerify).
         case HubPages.serviceExperimental: return "experimental lab try test controls faster live readings"
         case HubPages.serviceCompatibility: return "compatibility test check model email to volt"
         case HubPages.serviceReports: return "reports report issue"

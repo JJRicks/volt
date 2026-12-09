@@ -1,0 +1,751 @@
+import XCTest
+@testable import VoltKit
+
+/// Android's tests/FastVerifyTest.java (#1008, its round-1 fixes), case for case: Faster live readings' automatic check on
+/// synthesized rides only (reports about once a second, the ride read's byte wrapping every 25.6 km/h, the battery read's
+/// current fresher than the reports): a well-behaved model passes for speed and for power; a wrong length, a byte 0 that
+/// isn't the speed, a speed in whole km/h, a 0x72 with its voltage elsewhere, a refusal and a scooter that never leaves
+/// walking pace don't; nothing faster shows before VERIFIED; misses, the write pause and a reconnect mid-check; the stored
+/// verdict across restarts and app updates; a later disagreement and its demotion; hard stops, a constant byte, a strike
+/// keeping moving evidence, the DISAGREES stop as evidence, power loaded-only, an answer asked before a push; the switch's
+/// default, the backup's exclusion and the diagnostics row. Not ported: the BleController source checks (the Session wiring
+/// is tested in FastPowerReadsSessionTests instead).
+final class FastVerifyTests: XCTestCase {
+    static let LAYOUT = [14, 0]
+    static var checks = 0
+    private func check(_ ok: Bool, _ message: @autoclosure () -> String, file: StaticString = #filePath, line: UInt = #line) {
+        FastVerifyTests.checks += 1
+        XCTAssertTrue(ok, message(), file: file, line: line)
+    }
+    override class func tearDown() {
+        print("FastVerifyTests: \(checks) checks passed")
+        super.tearDown()
+    }
+    typealias Link = FastVerify.Link
+    typealias Record = FastVerify.Record
+
+    private func model(_ serial: String, _ pid: String) -> DeviceDescriptor {
+        DeviceDescriptor.of(serial: serial, advertisedPid: pid, advertisedWallMs: pid.isEmpty ? 0 : 1000)
+    }
+
+    /// Which scooters are checked: every identified family not verified by hand; never the simulator or an unknown one.
+    func testModels() {
+        let L = FastVerifyTests.LAYOUT
+        check(ModelRegistry.rideReadSpeedToVerify(model("Q2585ZZ9US7777777", "25852")) == nil, "UT5 Ultra X: verified by hand, no check")
+        check(ModelRegistry.rideReadSpeedToVerify(model("Q2538ZZ9US7777777", "")) == L, "UT5 MAX: checked against the Ultra X's layout")
+        check(ModelRegistry.rideReadSpeedToVerify(model("Q2529ZZ9US7777777", "25292")) == L, "XT5 Max: checked")
+        check(ModelRegistry.rideReadSpeedToVerify(model("", "")) == nil, "an unidentified scooter: no check")
+        check(ModelRegistry.rideReadSpeedToVerify(DeviceDescriptor.simulated("24431")) == nil, "the simulator: never reads")
+        check(ModelRegistry.rideReadSpeedToVerify(nil) == nil, "no scooter: none")
+        // iPhone: an identity conflict is never checked either (as rideReadSpeed).
+        check(ModelRegistry.rideReadSpeedToVerify(model("Q2538ZZ9US7777777", "25852")) == nil, "an identity conflict: no check")
+        check(Session.fasterReadingsOffered(model("Q2538ZZ9US7777777", "")) && Session.fasterReadingsOffered(model("Q2585ZZ9US7777777", "25852"))
+              && !Session.fasterReadingsOffered(model("", "")), "the Lab offers the switch where the layout is known or can be checked")
+    }
+
+    /// The stored record: numbers only, round trip, unreadable is fresh.
+    func testRecords() {
+        let r = Record.fresh(68)
+        check(r.encode() == "v=68;s=0;sn=0;sh=0;sw=0;sk=0;sl=0;p=0;pn=0;ph=0;pw=0;pk=0", "a fresh record: \(r.encode())")
+        r.speed.state = .VERIFYING; r.speed.samples = 23; r.speed.high = 7; r.speed.close = 22; r.speed.levels = 0b1011 << 2
+        r.power.fail(.NO_REPORT)
+        let back = Record.decode(r.encode(), 68)
+        check(back.encode() == r.encode(), "round trip: \(back.encode())")
+        check(back.speed.state == .VERIFYING && back.speed.samples == 23 && back.speed.levels == 0b1011 << 2 && back.speed.levelCount() == 3
+              && back.power.why == .NO_REPORT, "the counts and the reason survive")
+        for why in FastVerify.Why.allCases where why != .NONE {
+            let f = Record.fresh(68); f.speed.fail(why)
+            check(Record.decode(f.encode(), 68).speed.why == why, "every reason survives: \(why)")
+        }
+        for bad in ["", "x", "v=68", "v=68;s=a;p=0", "v=68;s=2;;p=0", "s=2;p=2", "v=68;s=99;p=-4"] {
+            let f = Record.decode(bad, 68)
+            check(!f.speed.verified() && !f.power.verified(), "unreadable or unknown codes never read as VERIFIED: \(bad)")
+        }
+        let forged = Record.decode("v=68;s=1;sn=5;sh=900;sw=900;sk=0;p=0;pn=0;ph=0;pw=0;pk=0", 68)
+        check(forged.speed.high == 5 && forged.speed.close == 5, "counts can't exceed the samples")
+        check(r.summary() == "Faster readings check: speed verifying 23/60 (7 high, 3 levels), power failed no_report", "the activity line: \(r.summary())")
+        check(Record.decode("v=68;s=1;sn=5;sh=5;sw=5;sk=0;p=0;pn=0;ph=0;pw=0;pk=0", 68).speed.levels == 0, "a record from before levels: none yet")
+    }
+
+    /// One answer against the reports either side of it (and the one before those).
+    func testVerdicts() {
+        let v = FastVerify.speed(21.0, 19.0, 20.0, 22.0)
+        check(v.counted && v.high && v.close, "between steady reports, inside their band: agrees")
+        check(!FastVerify.speed(0.0, 0.0, 0.0, 0.0).counted, "standing still: not judged")
+        check(!FastVerify.speed(21.0, .nan, 20.0, 22.0).counted, "no report before the pair: not judged")
+        check(!FastVerify.speed(9.0, 9.0, 9.0, 9.0).counted, "under 10 km/h: not judged")
+        check(!FastVerify.speed(20.0, 10.0, 20.0, 30.0).counted && !FastVerify.speed(20.0, 30.0, 30.0, 21.0).counted,
+              "a report 9+ km/h from the last (a launch, a hard stop): not judged")
+        check(FastVerify.speed(20.0, 22.0, 28.0, 21.0).counted, "a turn the third report shows: judged, steady")
+        check(FastVerify.speed(23.9, 22.0, 20.0, 21.0).close, "2.9 km/h above the band: close")
+        check(!FastVerify.speed(24.5, 22.0, 20.0, 21.0).close && FastVerify.speed(24.5, 22.0, 20.0, 21.0).counted, "3.5 km/h above: counted, not close")
+        check(FastVerify.speed(.nan, 30.0, 30.0, 30.0).counted && !FastVerify.speed(.nan, 30.0, 30.0, 30.0).close, "no band fitted (a disagreement): counted, not close")
+        let p = FastVerify.power(60.1, 30.0, 60.4, 10.0, 59.9, 40.0)
+        check(p.close && p.high && p.counted, "inside the band (fresher current between the reports): agrees")
+        check(FastVerify.power(60.1, 42.9, 60.4, 10.0, 59.9, 40.0).close, "2.9 A beyond the band's top: still agrees")
+        check(!FastVerify.power(60.1, 44.5, 60.4, 10.0, 59.9, 40.0).close, "4.5 A beyond: not")
+        check(!FastVerify.power(61.0, 20.0, 60.4, 10.0, 59.9, 40.0).close && !FastVerify.power(64.0, 20.0, 60.4, 10.0, 59.9, 40.0).close, "0.6 V or 3.6 V over: not close")
+        check(!FastVerify.power(65.0, 0.0, 65.0, 0.0, 65.0, 0.0).counted, "at rest: not counted at all")
+        check(FastVerify.outside(5, 3, 7) == 0 && FastVerify.outside(2, 3, 7) == 1 && FastVerify.outside(9, 7, 3) == 2, "outside the band")
+    }
+
+    // ---- A synthesized ride: truth(t) km/h, reports every ~1 s, the read loop in check mode ----
+
+    /// Speed (km/h) at t ms on a 90 s loop, continuous: a launch to 40 km/h (past the wrap at 25.6), cruising, braking, stops.
+    static func truth(_ t: Int64) -> Double {
+        let s = Double(t % 90_000) / 1000.0
+        if s < 8 { return s * 5 }
+        if s < 30 { return 40 - (s - 8) * 0.3 + 2 * sin(s - 8) }
+        if s < 36 { return 33.4 - (s - 30) * 4.5 }
+        if s < 50 { return 6.4 + (s - 36) * 1.2 }
+        if s < 60 { return 23.2 - (s - 50) * 2.32 }
+        return s < 64 ? 0 : s < 77 ? (s - 64) * 0.9 : (90 - s) * 0.9
+    }
+    /// Java's Math.round (half up) and (int) Math.round(kmh * 10).
+    static func jround(_ x: Double) -> Int64 { Int64((x + 0.5).rounded(.down)) }
+    static func tenths(_ kmh: Double) -> Int { Int(jround(kmh * 10)) }
+    static func r1(_ kmh: Double) -> Double { Double(jround(kmh * 10)) / 10.0 }
+
+    /// The Ultra X's 0x71 answer: byte 0 = (speed x10) mod 256.
+    static func answer(_ byte0: Int) -> [UInt8] {
+        var p = [UInt8](repeating: 0, count: 14); p[0] = UInt8(truncatingIfNeeded: byte0); p[1] = 0x2a; p[9] = 0x3f; return p
+    }
+    typealias Wire = (Int64) -> [UInt8]
+    static let GOOD: Wire = { t in answer(tenths(truth(t)) & 255) }
+    static func reads() -> FastSpeedReads { let r = FastSpeedReads(); r.reset(LAYOUT); return r }
+
+    /// Runs the check-mode read loop for this long (FastVerifyTest.rideSpeed); returns the link.
+    @discardableResult
+    static func rideSpeed(_ link: Link, _ r: FastSpeedReads, _ wire: Wire, _ fromMs: Int64, _ toMs: Int64, _ shownEarly: inout Bool,
+                          forwardStops: Bool = true) -> Link {
+        var nextReport = fromMs + 400, answerAt: Int64 = -1
+        var t = fromMs
+        while t < toMs {
+            defer { t += 50 }
+            r.showing(link.speedShown())
+            if !link.record.speed.open() && !link.speedShown() { break }
+            r.shown(t)
+            if t >= nextReport {
+                let kmh = r1(truth(t))
+                let drops = r.disagreements(), before = r.stop()
+                r.pushed(kmh, t); link.speedReport(kmh, t)
+                if r.disagreements() != drops { link.speedDisagreed(t, t) }
+                if r.stop() != before && forwardStops { link.speedStop(r.stop()) }
+                nextReport = t + 1050
+            }
+            r.expire(t)
+            if answerAt >= 0 && t >= answerAt {
+                let before = r.stop(), drops = r.disagreements()
+                r.answered(0, wire(answerAt - 100), t)
+                if let kmh = r.checkKmh() { link.speedAnswer(kmh, r.answerAskedMs(), t) }
+                if r.disagreements() != drops { link.speedDisagreed(r.answerAskedMs(), t) }
+                if r.stop() != before && forwardStops { link.speedStop(r.stop()) }
+                answerAt = -1
+            }
+            if !link.speedShown() && r.sampleKmh() != nil { shownEarly = true }
+            if r.due(r.wanted(true, true, true, t), false, t) { r.asked(t); answerAt = t + 150 }
+        }
+        return link
+    }
+    @discardableResult
+    static func rideSpeed(_ link: Link, _ r: FastSpeedReads, _ wire: Wire, _ fromMs: Int64, _ toMs: Int64) -> Link {
+        var ignored = false
+        return rideSpeed(link, r, wire, fromMs, toMs, &ignored)
+    }
+
+    func testSpeedPasses() {
+        let link = Link(Record.fresh(68))
+        let r = FastVerifyTests.reads()
+        var early = false
+        r.showing(false)
+        check(r.due(true, false, 0) && !r.showing(), "checking: reads go, at the check's pace")
+        FastVerifyTests.rideSpeed(link, r, FastVerifyTests.GOOD, 0, 10_000, &early)
+        check(link.record.speed.state == .VERIFYING, "10 s in: still checking: \(link.record.speed.text())")
+        check(link.takeChanged(), "the counts changed: saved")
+        FastVerifyTests.rideSpeed(link, r, FastVerifyTests.GOOD, 10_000, 200_000, &early)
+        check(link.record.speed.verified(), "a well-behaved model passes: \(link.record.speed.text())")
+        check(!early, "nothing faster shows before VERIFIED")
+        check(link.speedShown(), "VERIFIED: shown on this link")
+        r.showing(link.speedShown())
+        check(r.showing(), "and the reads show again at the faster pace")
+        check(Double(link.record.speed.close) >= FastVerify.SPEED_SHARE * Double(link.record.speed.samples), "the share agreeing")
+    }
+
+    static func runSpeed(_ wire: @escaping Wire, _ ms: Int64, forwardStops: Bool = true) -> (Record, Bool) {
+        let link = Link(Record.fresh(68))
+        var early = false
+        rideSpeed(link, reads(), wire, 0, ms, &early, forwardStops: forwardStops)
+        return (link.record, early)
+    }
+    private func runSpeed(_ wire: @escaping Wire, _ ms: Int64, forwardStops: Bool = true) -> Record {
+        let (r, early) = FastVerifyTests.runSpeed(wire, ms, forwardStops: forwardStops)
+        check(!early, "nothing shown while checking")
+        return r
+    }
+    static let BATTERY87: Wire = { _ in answer(87) }
+    static let WHOLE: Wire = { t in answer(Int(jround(truth(t))) & 255) }
+    static let COUNTER: Wire = { t in answer(Int((t / 300) * 37 & 255)) }
+    static let LATE: Wire = { t in answer(tenths(truth(Swift.max(0, t - 2500))) & 255) }
+
+    func testSpeedFails() {
+        let wrongLength = runSpeed({ t in Array(FastVerifyTests.answer(FastVerifyTests.tenths(FastVerifyTests.truth(t)) & 255).prefix(12)) }, 20_000)
+        check(wrongLength.speed.failed() && wrongLength.speed.why == .LAYOUT, "a 12-byte answer: FAILED (layout): \(wrongLength.speed.text())")
+        let battery = runSpeed(FastVerifyTests.BATTERY87, 200_000)
+        check(battery.speed.failed(), "byte 0 is the battery's 87%: FAILED: \(battery.speed.text())")
+        let whole = runSpeed(FastVerifyTests.WHOLE, 200_000)
+        check(!whole.speed.verified(), "byte 0 in whole km/h, not tenths: never VERIFIED: \(whole.speed.text())")
+        let counter = runSpeed(FastVerifyTests.COUNTER, 200_000)
+        check(counter.speed.failed(), "byte 0 a counter: FAILED: \(counter.speed.text())")
+        let late = runSpeed(FastVerifyTests.LATE, 200_000)
+        check(!late.speed.verified(), "a speed 2.5 s behind the reports: never VERIFIED: \(late.speed.text())")
+    }
+
+    /// A rider who never passes 10 km/h: still checking (never VERIFIED on walking pace alone), and never FAILED for it.
+    func testSlowRider() {
+        let link = Link(Record.fresh(68))
+        var report: Int64 = 0
+        var t: Int64 = 0
+        while t < 400_000 {
+            let kmh = 6 + 2 * sin(Double(t) / 7000.0)
+            if t >= report { link.speedReport(FastVerifyTests.r1(kmh), t); report = t + 1000 }
+            else { link.speedAnswer(FastVerifyTests.r1(kmh), t - 100, t) }
+            t += 500
+        }
+        check(link.record.speed.open() && link.record.speed.samples == 0 && !link.takeChanged(),
+              "walking pace only: nothing judged, nothing stored: \(link.record.speed.text())")
+    }
+
+    // ---- Power: reports of {volts, amps} about once a second; 0x72 answers fresher between them ----
+
+    static func amps(_ t: Int64) -> Double {
+        let s = Double(t % 60_000) / 1000.0
+        return s < 5 ? 0 : s < 20 ? 45 * Swift.abs(sin(s / 2)) : s < 25 ? -6 : s < 50 ? 15 + 10 * sin(s) : 0
+    }
+    static func volts(_ t: Int64) -> Double { 65.0 - amps(t) * 0.05 }
+    static func put(_ p: inout [UInt8], _ at: Int, _ v: Int64) { for i in 0..<4 { p[at + i] = UInt8(truncatingIfNeeded: v >> (8 * Int64(i))) } }
+    static func battery(_ v: Double, _ a: Double) -> [UInt8] {
+        var p = [UInt8](repeating: 0, count: 36)
+        p[1] = 87; put(&p, 2, jround(v * 1000)); put(&p, 6, a < 0 ? 0x8000_0000 | jround(-a * 1000) : jround(a * 1000))
+        return p
+    }
+    static func status(_ v: Double, _ a: Double) -> [UInt8] {
+        var p = [UInt8](repeating: 0, count: 17)
+        put(&p, 8, jround(v * 1000)); put(&p, 12, a < 0 ? 0x8000_0000 | jround(-a * 1000) : jround(a * 1000))
+        return p
+    }
+    static func decode(_ p: [UInt8]) -> [Double]? {
+        FastPowerReads.decode(p, FastPowerReads.VOLTAGE_AT, FastPowerReads.CURRENT_AT, nil).map { [$0.volts, $0.amps] }
+    }
+    static func report(_ p: [UInt8]) -> [Double]? { FastPowerReads.push(p, nil).map { [$0.volts, $0.amps] } }
+
+    @discardableResult
+    static func ridePower(_ link: Link, _ wire: Wire, _ fromMs: Int64, _ toMs: Int64) -> Record {
+        var report = fromMs + 300
+        var t = fromMs
+        while t < toMs {
+            defer { t += 500 }
+            if t >= report {
+                let s = FastVerifyTests.report(status(volts(t), amps(t)))!
+                link.powerReport(s[0], s[1], t); report = t + 1000
+            } else {
+                let p = wire(t)
+                // FastPowerReads.answered stops on a length other than LENGTH (LAYOUT); Session hands the stop over.
+                if p.count != FastPowerReads.LENGTH { link.powerStop(Link.why(.LAYOUT)); continue }
+                guard let b = decode(p) else { continue }
+                link.powerAnswer(b[0], b[1], t - 100, t)
+            }
+        }
+        return link.record
+    }
+    static let GOOD_POWER: Wire = { t in battery(volts(t), amps(t)) }
+    static let SWAPPED: Wire = { t in
+        let p = battery(volts(t), amps(t)); var q = p
+        for i in 0..<4 { q[6 + i] = p[2 + i]; q[2 + i] = p[6 + i] }
+        return q
+    }
+    static let ZERO_AMPS: Wire = { t in battery(volts(t), 0) }
+    static let TENTH_AMPS: Wire = { t in battery(volts(t), amps(t) / 10) }
+
+    func testPowerPasses() {
+        check(FastVerifyTests.decode(FastVerifyTests.battery(60.123, -9.69))! == [60.123, -9.69], "fixture: 0x72 volts at 2-5, amps at 6-9 with bit 31 the sign")
+        check(FastVerifyTests.report(FastVerifyTests.status(59.66, 58.34))! == [59.66, 58.34], "fixture: 0x90 volts at 8-11, amps at 12-15")
+        check(FastVerifyTests.report([UInt8](repeating: 0, count: 15)) == nil, "a 0x90 too short to carry them: none")
+        let link = Link(Record.fresh(68))
+        FastVerifyTests.ridePower(link, FastVerifyTests.GOOD_POWER, 0, 120_000)
+        check(link.record.power.verified(), "a well-behaved 0x72 passes: \(link.record.power.text())")
+        check(link.powerShown() && link.record.speed.state == .UNKNOWN, "power on its own: speed untouched")
+    }
+
+    func testPowerFails() {
+        let swapped = FastVerifyTests.ridePower(Link(Record.fresh(68)), FastVerifyTests.SWAPPED, 0, 120_000)
+        check(swapped.power.failed() && swapped.power.why == .SPREAD, "voltage and current elsewhere: FAILED: \(swapped.power.text())")
+        let zero = FastVerifyTests.ridePower(Link(Record.fresh(68)), FastVerifyTests.ZERO_AMPS, 0, 120_000)
+        check(zero.power.failed() && zero.power.why == .SPREAD, "a current that never moves: FAILED (spread): \(zero.power.text())")
+        let tenth = FastVerifyTests.ridePower(Link(Record.fresh(68)), FastVerifyTests.TENTH_AMPS, 0, 120_000)
+        check(tenth.power.failed(), "current in another unit: FAILED: \(tenth.power.text())")
+        let shortAnswer = FastVerifyTests.ridePower(Link(Record.fresh(68)), { _ in [UInt8](repeating: 0, count: 8) }, 0, 10_000)
+        check(shortAnswer.power.failed() && shortAnswer.power.why == .LAYOUT, "a 0x72 too short: FAILED (layout)")
+        let unreported = Link(Record.fresh(68))
+        for i in 0..<200 { unreported.powerAnswer(60, 10, Int64(i) * 300, Int64(i) * 300 + 100) }
+        check(unreported.record.power.state == .UNKNOWN && !unreported.takeChanged(),
+              "200 power answers and no report: nothing judged, nothing stored: \(unreported.record.power.text())")
+    }
+
+    func testRefusalsAndMisses() {
+        let link = Link(Record.fresh(68))
+        let r = FastVerifyTests.reads(); r.showing(false); r.shown(0)
+        r.asked(0)
+        r.answered(1, [], 100)
+        link.speedStop(r.stop())
+        check(link.record.speed.failed() && link.record.speed.why == .REFUSED, "an error status: FAILED (refused)")
+        let missed = Link(Record.fresh(68))
+        let m = FastVerifyTests.reads(); m.showing(false); m.shown(0)
+        var t: Int64 = 0
+        while t < 3000 { m.asked(t); m.expire(t + 1000); t += 1000 }
+        check(m.stop() == .MISSES && !m.wanted(true, true, true, 3000), "three misses: the reads stop for the link")
+        missed.speedStop(m.stop())
+        check(missed.record.speed.open() && !missed.takeChanged(), "misses are the link's, not the model's: nothing stored")
+        check(Link.why(.NONE) == .NONE && Link.why(nil) == .NONE, "no stop: no reason")
+    }
+
+    /// The reads' push check in check mode: the check gets every answer exactly one band fits, shown or not; a push the
+    /// answers disagree with is one answer that didn't agree, counted once, never a failure by itself; and nothing fast
+    /// (display, Max, moving evidence) leaves the reads while verifying.
+    func testChainDrops() {
+        let a = FastVerifyTests.answer
+        let r = FastVerifyTests.reads(); r.showing(false); r.shown(0)
+        r.pushed(30.0, 0); r.asked(100)
+        check(r.answered(0, a(300 & 255), 250) == nil && r.checkKmh() == 30.0, "verifying: one band fits (30.0), the check gets it, nothing is returned for showing")
+        r.shown(1100); r.asked(1100); r.pushed(30.5, 1150)
+        r.answered(0, a(305 & 255), 1250)
+        check(r.checkKmh() == 30.5, "asked before the push landed: never shown, but the check still gets 30.5")
+        r.shown(1400); r.pushed(31.0, 1400)
+        check(r.sampleKmh() == nil && r.movingKmh() == nil && r.top(0) == nil,
+              "verifying: no shown speed, no moving evidence for the stillness gates, no Max, even after a push agreed")
+        let d = r.disagreements()
+        r.shown(1500); r.asked(1500); r.answered(0, a(320 & 255), 1650)
+        r.shown(1800); r.pushed(50.0, 1800)
+        check(r.disagreements() == d + 1 && r.stop() == .NONE, "a push the chain can't reach: one disagreement, no stop")
+        r.shown(1900); r.pushed(50.0, 1900)
+        check(r.disagreements() == d + 1, "the chain already dropped: a second push has nothing to disagree with")
+
+        let v = FastVerifyTests.reads(); v.showing(false); v.shown(0)
+        v.pushed(30.0, 0); v.asked(100); v.answered(0, a(300 & 255), 250)
+        v.showing(true)
+        check(v.sampleKmh() == nil && v.movingKmh() == nil, "nothing read while verifying is shown after the switch to showing")
+        v.shown(400); v.asked(400); v.answered(0, a(302 & 255), 550)
+        check(v.sampleKmh() == 30.2 && v.movingKmh() != nil && v.periodMs() == FastSpeedReads.PERIOD_MS,
+              "showing: the next answer is shown and is moving evidence, at the faster pace")
+        v.showing(false)
+        check(v.sampleKmh() == nil && v.top(0) == nil && v.periodMs() == FastVerify.VERIFY_PERIOD_MS, "back to verifying: the shown speed and Max gone, the check's pace")
+        check((v.movingKmh() ?? 0) >= 30.2 && v.movingMs() == 550, "but the moving evidence stays until it ages out")
+        v.asked(700); v.answered(0, a(310 & 255), 850)
+        check(v.movingMs() == 550, "and nothing read while verifying adds to it")
+
+        let link = Link(Record.fresh(68))
+        link.speedReport(30.0, 0); link.speedReport(30.0, 1000)
+        link.speedDisagreed(1100, 1250); link.speedDisagreed(1400, 1550)
+        link.speedReport(30.0, 2000)
+        check(link.record.speed.open() && link.record.speed.samples == 2 && link.record.speed.close == 0 && link.record.speed.high == 2,
+              "two disagreements between steady reports at 30 km/h: two answers that didn't agree, still checking: \(link.record.speed.text())")
+        link.speedAnswer(30.0 + FastSpeedReads.WRAP_KMH, 2100, 2250); link.speedReport(30.0, 3000)
+        check(link.record.speed.open() && link.record.speed.samples == 3 && link.record.speed.close == 0, "an answer a wrap away: not close, never a verdict by itself")
+        link.speedDisagreed(2900, 3100); link.speedAnswer(30.0, 2900, 3100); link.speedReport(30.0, 4000)
+        check(link.record.speed.samples == 3, "asked before a report landed and answered after it: never judged")
+        link.speedDisagreed(4000, 4000); link.speedReport(31.0, 5000)
+        check(link.record.speed.samples == 4, "a report the chain disagreed with: judged like an answer at that report")
+
+        let ok = Record.fresh(68)
+        ok.speed.state = .VERIFIED; ok.speed.samples = 60; ok.speed.high = 20; ok.speed.close = 60
+        let watch = Link(ok)
+        watch.speedReport(30.0, 0); watch.speedReport(30.0, 1000); watch.speedDisagreed(1000, 1000); watch.speedReport(30.0, 2000)
+        check(watch.speedShown() && ok.speed.strikes == 0, "VERIFIED: one disagreeing push is no strike")
+    }
+
+    /// A wrong layout never VERIFIES on the check's own statistics, never needing the reads' DISAGREES stop.
+    func testFailsWithoutDisagrees() {
+        let battery = runSpeed(FastVerifyTests.BATTERY87, 200_000, forwardStops: false)
+        check(!battery.speed.verified(), "byte 0 the battery's 87%, no stop forwarded: never VERIFIED: \(battery.speed.text())")
+        let whole = runSpeed(FastVerifyTests.WHOLE, 200_000, forwardStops: false)
+        check(!whole.speed.verified(), "whole km/h, no stop forwarded: never VERIFIED: \(whole.speed.text())")
+        let counter = runSpeed(FastVerifyTests.COUNTER, 200_000, forwardStops: false)
+        check(counter.speed.failed(), "a counter, no stop forwarded: FAILED: \(counter.speed.text())")
+        let late = runSpeed(FastVerifyTests.LATE, 200_000, forwardStops: false)
+        check(!late.speed.verified(), "2.5 s late, no stop forwarded: never VERIFIED: \(late.speed.text())")
+        let good = runSpeed(FastVerifyTests.GOOD, 200_000, forwardStops: false)
+        check(good.speed.verified(), "and a good model still VERIFIES: \(good.speed.text())")
+    }
+
+    /// The power reads in check mode: the check's pace, nothing shown, the write pause.
+    func testPowerCheckMode() {
+        let p = FastPowerReads()
+        p.reset(true); p.showing(false); p.shown(0)
+        p.pushed(60, 10, 0)
+        check(!p.due(true, true, true, false, 0), "checking power, a write in flight: no read")
+        check(p.due(true, true, false, false, 0), "the write done: the read goes")
+        p.asked(0, false)
+        check(p.answered(0, FastVerifyTests.battery(60, 10), nil, 150) != nil && p.sampleW() == nil && p.sampleMs() < 0, "checking: an agreeing answer is not shown")
+        check(!p.due(true, true, false, false, FastPowerReads.PERIOD_MS - 1) && p.due(true, true, false, false, FastPowerReads.PERIOD_MS),
+              "0x72 at its own pace while checking (never faster than showing)")
+        p.showing(true)
+        check(p.due(true, true, false, false, FastPowerReads.PERIOD_MS) && p.sampleW() != nil, "VERIFIED: shown, at the faster pace")
+    }
+
+    func testWritePause() {
+        let r = FastVerifyTests.reads(); r.showing(false); r.shown(0)
+        check(!r.due(true, true, 0), "checking, a write in flight: no read")
+        check(r.due(true, false, 0), "the write done: the read goes")
+        r.asked(0); r.answered(0, FastVerifyTests.answer(0), 150)
+        check(!r.due(true, false, 299) && r.due(true, false, 300), "checking: the showing pace (FastVerify.VERIFY_PERIOD_MS)")
+        check(!r.due(true, true, 300), "and a write still pauses it")
+        r.showing(true)
+        check(r.due(true, false, 300), "showing: the same pace")
+        check(FastVerify.VERIFY_PERIOD_MS == FastSpeedReads.PERIOD_MS && FastSpeedReads.PERIOD_MS == 300, "the paces")
+    }
+
+    /// A reconnect mid-check: the counts carry over (stored), an answer from the old link is never judged on the new one.
+    func testReconnect() {
+        let first = Link(Record.fresh(68))
+        FastVerifyTests.rideSpeed(first, FastVerifyTests.reads(), FastVerifyTests.GOOD, 0, 12_000)
+        let samples = first.record.speed.samples
+        check(samples > 5 && first.record.speed.open(), "mid-check at the drop: \(first.record.speed.text())")
+        first.speedAnswer(55.0, 40_000, 40_100)
+        first.end()
+        let stored = first.record.encode()
+        let second = Link(Record.decode(stored, 68))
+        check(second.record.speed.samples == samples, "the new link starts from the stored counts")
+        second.speedReport(0.0, 41_000)
+        second.speedReport(0.0, 42_000)
+        check(second.record.speed.samples == samples && !second.record.speed.failed(), "the old link's answer is never judged against the new link's reports")
+        FastVerifyTests.rideSpeed(second, FastVerifyTests.reads(), FastVerifyTests.GOOD, 42_000, 250_000)
+        check(second.record.speed.verified(), "and the check finishes on the new link: \(second.record.speed.text())")
+    }
+
+    /// FAILED is kept across restarts of the same version and starts again after an app update; VERIFIED carries over.
+    func testRestartsAndUpdates() {
+        let r = Record.fresh(68)
+        r.speed.fail(.DISAGREES)
+        r.power.state = .VERIFIED; r.power.samples = 60; r.power.high = 20; r.power.close = 60
+        let restarted = Record.decode(r.encode(), 68)
+        check(restarted.speed.failed() && restarted.speed.why == .DISAGREES, "a restart: still FAILED, no retry")
+        check(restarted.power.verified(), "and power still VERIFIED")
+        let updated = Record.decode(r.encode(), 69)
+        check(updated.speed.state == .UNKNOWN && updated.speed.samples == 0, "an app update: FAILED checks again from the start")
+        check(updated.power.verified() && updated.version == 69, "VERIFIED carries over; the record is the new version's")
+        check(updated.encode().hasPrefix("v=69;s=0;"), "stored as the new version: \(updated.encode())")
+        check(Record.decode(r.encode(), 67).speed.open(), "another version either way: checks again")
+    }
+
+    /// A VERIFIED scooter that later disagrees: that link stops showing; a repeat on the next link demotes it.
+    func testLaterDisagreement() {
+        let r = Record.fresh(68)
+        r.speed.state = .VERIFIED; r.speed.samples = 60; r.speed.high = 20; r.speed.close = 60
+        let a = Link(r)
+        a.speedReport(30.0, 0); a.speedReport(30.0, 1000); a.speedAnswer(39.0, 1100, 1500); a.speedReport(30.0, 2000)
+        check(a.speedShown() && r.speed.strikes == 0, "one answer far off: never a strike by itself")
+        a.speedStop(.DISAGREES)
+        check(!a.speedShown() && r.speed.verified() && r.speed.strikes == 1 && a.takeChanged(), "the reads' disagreement stop: this link stops showing, one strike")
+        a.speedStop(.DISAGREES)
+        check(r.speed.strikes == 1, "one strike per link")
+        a.end()
+        let clean = Link(Record.decode(r.encode(), 68))
+        FastVerifyTests.rideSpeed(clean, FastVerifyTests.reads(), FastVerifyTests.GOOD, 0, 200_000)
+        check(clean.speedShown(), "a clean link shows")
+        clean.end()
+        check(clean.record.speed.strikes == 0, "and a clean link clears the strike: \(clean.record.encode())")
+        let s = clean.record
+        let b = Link(s)
+        b.speedStop(.DISAGREES)
+        check(!b.speedShown() && s.speed.strikes == 1 && s.speed.verified(), "the reads' own disagreement stop: a strike")
+        b.end()
+        let c = Link(Record.decode(s.encode(), 68))
+        var t: Int64 = 1000
+        c.speedReport(30.0, 0); c.speedReport(30.0, t)
+        for _ in 0..<(FastVerify.WATCH_WINDOW - 1) { c.speedAnswer(25.5, t + 100, t + 500); t += 1000; c.speedReport(30.0, t) }
+        check(c.speedShown(), "19 off by 4.5 km/h: not yet a full window")
+        c.speedAnswer(25.5, t + 100, t + 500); t += 1000; c.speedReport(30.0, t)
+        check(!c.speedShown() && c.record.speed.failed() && c.record.speed.why == .DEMOTED, "a second link in a row: demoted, FAILED: \(c.record.speed.text())")
+        let registry = Link(Record.fresh(68))
+        registry.speedStop(.LAYOUT)
+        check(registry.record.speed.why == .LAYOUT, "fixture")
+    }
+
+    // ---- Review of 90cc5cc (round 1) ----
+
+    /// OneBrake: launch to 30 km/h, cruise, one stop at rate km/h/s starting phase ms after a push; the byte IS the speed.
+    static func oneBrake(_ record: Record, _ rate: Double, _ phase: Int64) -> Link {
+        let r = reads(), l = Link(record)
+        r.showing(l.speedShown())
+        let brakeAt: Int64 = 10 * 1065 + phase
+        var nextPush: Int64 = 0, nextAsk: Int64 = 50
+        func v(_ t: Int64) -> Double {
+            t < brakeAt ? Swift.min(30, Swift.max(0, Double(t - 1000) / 1000.0 * 8)) : Swift.max(0, 30 - rate * Double(t - brakeAt) / 1000.0)
+        }
+        var t: Int64 = 0
+        while t <= 14_000 {
+            defer { t += 5 }
+            r.showing(l.speedShown())
+            if t >= nextPush {
+                let kmh = r1(v(t)); let d = r.disagreements(), before = r.stop()
+                r.pushed(kmh, t); l.speedReport(kmh, t)
+                if r.disagreements() != d { l.speedDisagreed(t, t) }
+                if r.stop() != before { l.speedStop(r.stop()) }
+                nextPush += 1065
+            }
+            if t >= nextAsk {
+                r.asked(t); let land = t + 150; let read = v(t + 110)
+                let d = r.disagreements(), before = r.stop()
+                r.answered(0, answer(tenths(read) & 255), land)
+                if let k = r.checkKmh() { l.speedAnswer(k, r.answerAskedMs(), land) }
+                if r.disagreements() != d { l.speedDisagreed(r.answerAskedMs(), land) }
+                if r.stop() != before { l.speedStop(r.stop()) }
+                nextAsk = t + 300
+            }
+        }
+        return l
+    }
+
+    /// Hard braking and launches never FAIL a good byte, and never strike a VERIFIED one.
+    func testHardStops() {
+        for rate in [20.0, 25, 30, 40] {
+            var phase: Int64 = 0
+            while phase < 1065 {
+                let l = FastVerifyTests.oneBrake(Record.fresh(68), rate, phase)
+                check(!l.record.speed.failed(), "a stop at \(rate) km/h/s, \(phase) ms after a push: never FAILED: \(l.record.speed.text())")
+                let ok = Record.fresh(68)
+                ok.speed.state = .VERIFIED; ok.speed.samples = 60; ok.speed.high = 60; ok.speed.close = 60
+                let w = FastVerifyTests.oneBrake(ok, rate, phase)
+                check(w.speedShown() && ok.speed.strikes == 0, "VERIFIED, the same stop: no strike: \(ok.encode())")
+                phase += 50
+            }
+        }
+        let l = Link(Record.fresh(68))
+        l.speedReport(30.0, 0); l.speedReport(30.0, 1065); l.speedAnswer(25.2, 1500, 1715); l.speedReport(11.6, 2130)
+        check(l.record.speed.state == .UNKNOWN, "braking between two reports: not judged: \(l.record.speed.text())")
+    }
+
+    /// A constant byte (87: 8.7 / 34.3 / 59.9 km/h) never VERIFIES, even cruising at exactly 34.3 km/h for ever.
+    func testConstantByte() {
+        let l = Link(Record.fresh(68))
+        let r = FastVerifyTests.reads(); r.showing(false)
+        var t: Int64 = 0
+        for _ in 0..<2000 {
+            let d = r.disagreements()
+            r.pushed(34.3, t); l.speedReport(34.3, t)
+            if r.disagreements() != d { l.speedDisagreed(t, t) }
+            var ask = t + 50
+            while ask < t + 1000 {
+                r.asked(ask); r.answered(0, FastVerifyTests.answer(87), ask + 150)
+                if let k = r.checkKmh() { l.speedAnswer(k, r.answerAskedMs(), ask + 150) }
+                ask += 300
+            }
+            t += 1065
+        }
+        check(l.record.speed.samples > 1000 && l.record.speed.close == l.record.speed.samples && !l.record.speed.verified() && l.record.speed.levelCount() == 1,
+              "87 while cruising at 34.3 for 35 minutes: every answer agrees, one level, never VERIFIED: \(l.record.speed.text())")
+        let m = Link(Record.fresh(68))
+        t = 0
+        for kmh in [34.3, 59.9, 11.0, 34.3, 59.9] {
+            for _ in 0..<100 { m.speedReport(kmh, t); m.speedAnswer(FastSpeedReads.nearest(8.7, kmh), t + 100, t + 300); t += 1000 }
+        }
+        check(!m.record.speed.verified() && m.record.speed.levelCount() <= 3, "cruises at each speed 87 matches: never 4 levels: \(m.record.speed.text())")
+        let g = Link(Record.fresh(68))
+        t = 0
+        for kmh in [15.0, 22, 30, 38] {
+            for _ in 0..<20 { g.speedReport(kmh, t); g.speedAnswer(kmh + 0.4, t + 100, t + 300); t += 1000 }
+        }
+        check(g.record.speed.verified(), "a byte that follows 4 cruises: VERIFIED: \(g.record.speed.text())")
+    }
+
+    /// A strike (showing to verifying) keeps fresh moving evidence for the stillness gates until it ages out.
+    func testStrikeKeepsMoving() {
+        let ok = Record.fresh(68)
+        ok.speed.state = .VERIFIED; ok.speed.samples = 60; ok.speed.high = 60; ok.speed.close = 60
+        let l = Link(ok)
+        let r = FastVerifyTests.reads(); r.showing(l.speedShown()); r.shown(0)
+        r.pushed(12.0, 0); r.asked(100); r.answered(0, FastVerifyTests.answer(120), 250)
+        check((r.movingKmh() ?? 0) >= 12.0 && r.movingMs() == 250, "fixture: moving evidence at 12 km/h")
+        l.speedStop(.DISAGREES)
+        r.showing(l.speedShown())
+        check(!l.speedShown() && !r.showing(), "a strike: the link stops showing")
+        check((r.movingKmh() ?? 0) >= 12.0 && r.movingMs() == 250, "the moving evidence is kept")
+        check((RidingValues.gateKmh(0.0, r.sampleKmh(), r.sampleMs(), r.movingKmh(), r.movingMs(), 400) ?? 0) >= 12.0, "a zero push right after: the gate still says moving")
+        check(RidingValues.gateKmh(0.0, r.sampleKmh(), r.sampleMs(), r.movingKmh(), r.movingMs(), 250 + RidingValues.FAST_SPEED_FRESH_MS + 1) == 0.0, "until it ages out")
+    }
+
+    /// A DISAGREES stop ends the reading on the link and is evidence, never a verdict on its own; pushes' stops count.
+    func testDisagreesStop() {
+        let l = Link(Record.fresh(68))
+        l.speedStop(.DISAGREES); l.powerStop(.DISAGREES)
+        check(l.record.speed.open() && l.record.power.open() && !l.speedShown() && !l.powerShown(), "still checking: no verdict from the stop")
+        let p = FastPowerReads(); p.reset(true); p.showing(false); p.shown(0)
+        p.pushed(60, 5, 0); p.asked(100, false); p.answered(0, FastVerifyTests.battery(60, 300), nil, 250)
+        let before = p.stop(); p.pushed(60, 5, 1000)
+        check(before == .NONE && p.stop() == .DISAGREES, "fixture: a push raises the stop")
+        let ok = Record.fresh(68)
+        ok.power.state = .VERIFIED; ok.power.samples = 60; ok.power.high = 60; ok.power.close = 60
+        let w = Link(ok)
+        w.powerStop(.DISAGREES)
+        check(!w.powerShown() && ok.power.verified() && ok.power.strikes == 1, "VERIFIED: a strike (two links in a row demote)")
+    }
+
+    /// Power's share is taken over loaded answers only, so parked time can't dilute a wrong current under load.
+    func testPowerLoaded() {
+        let l = Link(Record.fresh(68))
+        var t: Int64 = 0; l.powerReport(60.0, 0.3, t)
+        for i in 0..<400 {
+            if i % 2 == 0 { t += 1000; l.powerReport(60.0, 0.3, t) }
+            let k = Int64(i % 2)
+            l.powerAnswer(60.0, 0.0, t + 250 + k * 300, t + 300 + k * 300)
+        }
+        t += 1000; l.powerReport(60.0, 0.3, t)
+        check(l.record.power.samples == 0 && l.record.power.state == .UNKNOWN, "400 parked answers: none counted: \(l.record.power.text())")
+        var loaded = 0
+        while l.record.power.open() && loaded < 400 { l.powerAnswer(57.2, 0.0, t + 350, t + 400); loaded += 1; t += 1000; l.powerReport(57.0, 20.0, t) }
+        check(l.record.power.failed() && l.record.power.why == .SPREAD, "then a current wrong under every load: FAILED, never VERIFIED: \(l.record.power.text())")
+    }
+
+    /// An answer asked before the latest push never shows over it; the battery poll joining the read out.
+    func testPowerAskedBeforePush() {
+        let p = FastPowerReads(); p.reset(true); p.shown(0)
+        p.pushed(60, 10, 0); p.asked(400, false); p.pushed(60, 0, 500)
+        check(p.answered(0, FastVerifyTests.battery(60, 10), nil, 600) == nil && p.sampleW() == nil, "asked at 400, a 0 W push at 500: never shown over the push")
+        p.asked(700, false)
+        check(p.answered(0, FastVerifyTests.battery(60, 1), nil, 850) != nil && p.sampleW() == 60.0, "asked after the push: shown")
+        p.asked(1000, false); p.share()
+        check(p.shared(), "the battery poll's 0x72 joining the read out: its answer feeds the readings")
+    }
+
+    /// The switch: on for a fresh install, an explicit off respected; and in a backup it travels while the verdicts don't.
+    func testDefaults() {
+        check(FastSpeedReads.DEFAULT_ON, "a missing switch reads as on")
+        check(PrefsRegistry.App.fasterLiveReadings.defaultValue == FastSpeedReads.DEFAULT_ON, "the registry's fallback is the shared default")
+        let r = FastVerifyTests.reads(); r.shown(0)
+        check(!r.wanted(false, true, true, 0), "an explicit off: no reads, checking included")
+        check(r.wanted(true, true, true, 0), "on: reads")
+        let rule = PrefsRegistry.rule("app_settings", FastVerify.PREFIX + "p1")
+        check(rule != nil && rule!.category == nil && rule!.perProfile && rule!.prefix, "the verdict: registered per scooter, device-only (never in a backup)")
+        let travels = PrefsRegistry.rule("app_settings", FastSpeedReads.KEY)
+        check(travels != nil && travels!.category == .preferences, "the switch, an explicit off included: travels with the App preferences")
+        let family = PrefsRegistry.App.fasterVerify("p1")
+        check(family?.name == "faster_verify_p1" && PrefsRegistry.App.fasterVerify("") == nil, "one key per scooter")
+    }
+
+    /// The report's diagnostics name the selected scooter's verdict, numbers only.
+    func testDiagnostics() {
+        check(DiagnosticsSettings.SCOOTER_PREFIXES.contains(FastVerify.PREFIX), "listed")
+        let r = Record.fresh(68); r.speed.fail(.SPREAD)
+        let section = DiagnosticsSettings.section([FastVerify.PREFIX + "p1": r.encode()], profileId: "p1")
+        guard case let .map(scooter)? = section["selected_scooter"] else { return XCTFail("no scooter section") }
+        check(scooter["faster_verify"] == .string(r.encode()), "shows as stored: \(String(describing: scooter["faster_verify"]))")
+    }
+}
+
+/// Replays ios/Parity/fast-verify-v1.json (tests/ParityExportFastVerify.java), bit for bit with Android's FastVerify and
+/// FastPowerReads: the stored record's decode over good, forged and unreadable strings at three app versions; the speed
+/// and power verdicts over grids; FastVerifyTest's check-mode rides (five 0x71 bytes, with and without the reads' stops
+/// forwarded, three lengths), its power rides and its hard stops, record for record; FastPowerReadsTest's seeded rides
+/// (used, asked, early, the stop and the accepted watts' sum, exact); FastPowerReads.agrees and decode over grids.
+final class FastVerifyParityTests: XCTestCase {
+    private func d(_ v: Any?) -> Double? { Parity.double(v) }
+    private func file() throws -> [String: Any] { try Parity.load("fast-verify-v1.json") }
+
+    func testRecords() throws {
+        let rows = try XCTUnwrap(try file()["records"] as? [[Any]])
+        XCTAssertEqual(rows.count, 57)
+        for row in rows {
+            let stored = row[0] as? String, version = Int64(row[1] as! Int)
+            let r = FastVerify.Record.decode(stored, version)
+            XCTAssertEqual(r.encode(), row[2] as? String, "\(String(describing: stored)) at \(version)")
+            XCTAssertEqual(r.summary(), row[3] as? String, "\(String(describing: stored)) at \(version)")
+        }
+    }
+
+    func testVerdicts() throws {
+        let speed = try XCTUnwrap(try file()["speedVerdicts"] as? [[Any]])
+        XCTAssertEqual(speed.count, 7 * 7 * 7 * 7)
+        for row in speed {
+            let v = FastVerify.speed(d(row[0])!, d(row[1])!, d(row[2])!, d(row[3])!)
+            XCTAssertEqual([v.counted, v.high, v.close], [row[4] as! Bool, row[5] as! Bool, row[6] as! Bool], "\(row)")
+        }
+        let power = try XCTUnwrap(try file()["powerVerdicts"] as? [[Any]])
+        XCTAssertEqual(power.count, 5 * 7 * 4 * 3)
+        for row in power {
+            let v = FastVerify.power(d(row[0])!, d(row[1])!, 60.4, d(row[2])!, 59.9, d(row[3])!)
+            XCTAssertEqual([v.counted, v.high, v.close], [row[4] as! Bool, row[5] as! Bool, row[6] as! Bool], "\(row)")
+        }
+    }
+
+    func testSpeedRidesRecordForRecord() throws {
+        let rows = try XCTUnwrap(try file()["speedRides"] as? [[Any]])
+        XCTAssertEqual(rows.count, 30)
+        let wires: [String: FastVerifyTests.Wire] = ["good": FastVerifyTests.GOOD, "battery87": FastVerifyTests.BATTERY87,
+                                                     "whole": FastVerifyTests.WHOLE, "counter": FastVerifyTests.COUNTER, "late": FastVerifyTests.LATE]
+        for row in rows {
+            let name = row[0] as! String, forward = row[1] as! Bool, ms = Int64(row[2] as! Int)
+            let link = FastVerify.Link(FastVerify.Record.fresh(68))
+            var early = false
+            FastVerifyTests.rideSpeed(link, FastVerifyTests.reads(), wires[name]!, 0, ms, &early, forwardStops: forward)
+            let tag = "\(name) forward \(forward) \(ms) ms"
+            XCTAssertEqual(link.record.encode(), row[3] as? String, tag)
+            XCTAssertEqual(early, row[4] as? Bool, tag)
+            XCTAssertEqual(link.speedShown(), row[5] as? Bool, tag)
+        }
+    }
+
+    func testPowerRidesAndBrakes() throws {
+        let rows = try XCTUnwrap(try file()["powerRides"] as? [[Any]])
+        XCTAssertEqual(rows.count, 8)
+        let wires: [String: FastVerifyTests.Wire] = ["good": FastVerifyTests.GOOD_POWER, "swapped": FastVerifyTests.SWAPPED,
+                                                     "zero": FastVerifyTests.ZERO_AMPS, "tenth": FastVerifyTests.TENTH_AMPS]
+        for row in rows {
+            let r = FastVerifyTests.ridePower(FastVerify.Link(FastVerify.Record.fresh(68)), wires[row[0] as! String]!, 0, Int64(row[1] as! Int))
+            XCTAssertEqual(r.encode(), row[2] as? String, "\(row[0]) \(row[1])")
+        }
+        let brakes = try XCTUnwrap(try file()["brakes"] as? [[Any]])
+        XCTAssertEqual(brakes.count, 12)
+        for row in brakes {
+            let rate = d(row[0])!, phase = Int64(row[1] as! Int)
+            let fresh = FastVerifyTests.oneBrake(FastVerify.Record.fresh(68), rate, phase)
+            let ok = FastVerify.Record.fresh(68)
+            ok.speed.state = .VERIFIED; ok.speed.samples = 60; ok.speed.high = 60; ok.speed.close = 60
+            let watched = FastVerifyTests.oneBrake(ok, rate, phase)
+            XCTAssertEqual(fresh.record.encode(), row[2] as? String, "\(rate) \(phase)")
+            XCTAssertEqual(watched.record.encode(), row[3] as? String, "\(rate) \(phase)")
+            XCTAssertEqual(watched.speedShown(), row[4] as? Bool, "\(rate) \(phase)")
+        }
+    }
+
+    func testSeededPowerReads() throws {
+        let rows = try XCTUnwrap(try file()["powerReads"] as? [[Any]])
+        XCTAssertEqual(rows.count, 25)
+        for row in rows {
+            let seed = Int64(row[0] as! Int)
+            let out = FastPowerReadsTests.ride(seed)
+            XCTAssertEqual([out.used, out.asked, out.early], [row[1] as! Int, row[2] as! Int, row[3] as! Int], "seed \(seed)")
+            XCTAssertEqual(out.stop.rawValue, row[4] as? String, "seed \(seed)")
+            XCTAssertEqual(out.wattsSum, d(row[5]), "seed \(seed): the accepted watts, bit for bit")
+        }
+    }
+
+    func testAgreesAndDecode() throws {
+        let rows = try XCTUnwrap(try file()["agrees"] as? [[Any]])
+        XCTAssertEqual(rows.count, 6 * 6 * 5)
+        for row in rows {
+            let dv = d(row[0])!, da = d(row[1])!, span = Int64(row[2] as! Int)
+            XCTAssertEqual(FastPowerReads.agrees(62 + dv, 5 + da, 62, 5, span), row[3] as? Bool, "\(row)")
+        }
+        let decode = try XCTUnwrap(try file()["decode"] as? [[Any]])
+        XCTAssertEqual(decode.count, 20)
+        for row in decode {
+            let v = d(row[0])!, a = d(row[1])!, sign = row[2] as? Int
+            let s = FastPowerReads.decode(FastPowerReadsTests.answer(v, a), FastPowerReads.VOLTAGE_AT, FastPowerReads.CURRENT_AT, sign)
+            let q = FastPowerReads.push(FastPowerReadsTests.push(v, a), sign)
+            XCTAssertEqual(s?.volts, row[3] is NSNull ? nil : d(row[3]), "\(row)")
+            XCTAssertEqual(s?.amps, row[4] is NSNull ? nil : d(row[4]), "\(row)")
+            XCTAssertEqual(s?.watts, row[5] is NSNull ? nil : d(row[5]), "\(row)")
+            XCTAssertEqual(q?.volts, row[6] is NSNull ? nil : d(row[6]), "\(row)")
+            XCTAssertEqual(q?.amps, row[7] is NSNull ? nil : d(row[7]), "\(row)")
+        }
+    }
+}

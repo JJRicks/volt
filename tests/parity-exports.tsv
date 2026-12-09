@@ -20,6 +20,7 @@ dashboard-transfer	ParityExportDashboardTransfer.build
 data-tabs	ParityExportDataTabs.build
 diagnostics	ParityExportDiagnostics.build
 fast-speed-reads	ParityExportFastSpeedReads.build
+fast-verify	ParityExportFastVerify.build
 frames	ParityExport.frames
 home	ParityExportHome.build
 maintenance	ParityExportMaintenance.build

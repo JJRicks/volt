@@ -1,9 +1,10 @@
-// Faster live readings in the app (Android #996 r5 and #997): the Lab's switch is offered only where the 0x71 speed
-// layout is known (a simulated UT5 Ultra X shows it, the simulated UT5 MAX doesn't), off and unsaved until chosen; and
-// riding mode, on a real-path connection to a scooter double that answers like a UT5 Ultra X, asks for the reads only
-// with the switch on, shows the faster speed over the push without recording it, keeps Max at least the speed shown,
-// and the stillness gates count it. Renders of the Lab row and of riding mode's speed and Max at 320 and 375 pt, default
-// and largest text, written only when RENDER_DIR is set (remote-test.sh --renders). Synthetic data only.
+// Faster live readings in the app (Android #996 r5, #997, #1006, #1008): the Lab's switch is offered where the 0x71 speed
+// layout is known or the scooter can be checked (a simulated UT5 Ultra X shows it, the simulated UT5 MAX doesn't; a real
+// UT5 MAX does), on by default and unsaved until chosen; and riding mode, on a real-path connection to a scooter double
+// that answers like a UT5 Ultra X, asks for the reads unless switched off, shows the faster speed and power over the
+// pushes without recording them, keeps Max at least the speed shown, and the stillness gates count it. Renders of the
+// Lab row and of riding mode's speed, Max and power at 320 and 375 pt, default and largest text, written only when
+// RENDER_DIR is set (remote-test.sh --renders). Synthetic data only.
 
 import SwiftUI
 import UIKit
@@ -36,8 +37,13 @@ private final class UltraXTransport: ConnectionTransport {
     func attach(_ session: Session) { scooter?.session = session }
     func shutdown() { scooter?.close() }
 
-    /// The push (0x92) at `pushTenths`, and the 0x71 answer from now on at `readTenths` (byte 0 = tenths mod 256).
-    func ride(pushTenths: Int, readTenths: Int) {
+    /// The push (0x92) at `pushTenths`, and the 0x71 answer from now on at `readTenths` (byte 0 = tenths mod 256); with
+    /// `power`, the home report (0x90) at volts/amps and the 0x72 answer from now on at volts/readAmps.
+    func ride(pushTenths: Int, readTenths: Int, power: (volts: Double, amps: Double, readAmps: Double)? = nil) {
+        if let power {
+            scooter?.replies[.battery] = [0] + FastPowerReadsAppFixture.battery(power.volts, power.readAmps)
+            scooter?.push(0x90, [0] + FastPowerReadsAppFixture.report(power.volts, power.amps))
+        }
         var d = [UInt8](repeating: 0, count: 19)
         d[1] = 67
         d[2] = pushTenths > 0 ? 1 : 0
@@ -46,6 +52,22 @@ private final class UltraXTransport: ConnectionTransport {
         scooter?.push(0x92, d)
     }
     var driveReads: Int { scooter?.written.filter { $0.kind == .read(.drive) }.count ?? 0 }
+    var batteryReads: Int { scooter?.written.filter { $0.kind == .read(.battery) }.count ?? 0 }
+}
+
+/// The Ultra X's 0x72 answer (36 bytes after the status: mV at 2-5, mA at 6-9, bit 31 regen) and 0x90 report (17 bytes:
+/// mV at 8-11, mA at 12-15), as Android's FastPowerReadsTest builds them.
+private enum FastPowerReadsAppFixture {
+    static func put(_ p: inout [UInt8], _ at: Int, _ v: Int64) { for i in 0..<4 { p[at + i] = UInt8(truncatingIfNeeded: v >> (8 * Int64(i))) } }
+    static func signed(_ a: Double) -> Int64 { let ma = Int64((Swift.abs(a) * 1000).rounded()); return a < 0 ? ma | 0x8000_0000 : ma }
+    static func battery(_ v: Double, _ a: Double) -> [UInt8] {
+        var p = [UInt8](repeating: 0, count: 36); p[1] = 87; p[10] = 97; p[11] = 21
+        put(&p, 2, Int64((v * 1000).rounded())); put(&p, 6, signed(a)); return p
+    }
+    static func report(_ v: Double, _ a: Double) -> [UInt8] {
+        var p = [UInt8](repeating: 0, count: 17); p[2] = 87
+        put(&p, 8, Int64((v * 1000).rounded())); put(&p, 12, signed(a)); return p
+    }
 }
 
 private final class FasterTestPhone: RidingPhoneControls, RidingPhoneMemory {
@@ -156,7 +178,7 @@ final class FasterReadingsAppTests: XCTestCase {
         sim.advance(4_000)
         let ultraX = model.connection
         XCTAssertTrue(Session.fasterReadingsOffered(experimentalInputs(ultraX, model: model, units: "km").descriptor), "a simulated Ultra X: shown")
-        XCTAssertNil(settings.object(forKey: PrefsRegistry.App.fasterLiveReadings.name), "off and nothing saved until chosen")
+        XCTAssertNil(settings.object(forKey: PrefsRegistry.App.fasterLiveReadings.name), "on by default and nothing saved until chosen")
         // The simulator never reads, even with the switch on.
         settings.set(true, forKey: PrefsRegistry.App.fasterLiveReadings.name)
         ultraX?.session?.liveSpeedShown()
@@ -165,17 +187,26 @@ final class FasterReadingsAppTests: XCTestCase {
         ultraX?.close()
         // Offline, the saved scooter's model decides (BleController.descriptor offline).
         XCTAssertTrue(Session.fasterReadingsOffered(DeviceDescriptor.of(serial: "N2585000US0000001", advertisedPid: "25852", advertisedWallMs: 1)))
-        XCTAssertFalse(Session.fasterReadingsOffered(DeviceDescriptor.of(serial: "N2538000US0000001", advertisedPid: "25382", advertisedWallMs: 1)))
+        XCTAssertTrue(Session.fasterReadingsOffered(DeviceDescriptor.of(serial: "N2538000US0000001", advertisedPid: "25382", advertisedWallMs: 1)),
+                      "a real UT5 MAX: offered, checked per scooter (FastVerify)")
+        XCTAssertFalse(Session.fasterReadingsOffered(DeviceDescriptor.of(serial: "", advertisedPid: "")), "an unidentified scooter: hidden")
     }
 
     // MARK: riding mode
 
-    func testOffByDefaultRidingModeAsksForNothingMore() {
+    func testOnByDefaultRidingModeReadsUnlessSwitchedOff() {
         connect()
+        let on = open()
+        let first = transport.driveReads
+        ride(push: 20.0, read: 21.4, seconds: 3)
+        XCTAssertGreaterThan(transport.driveReads - first, 5, "nothing saved: on (FastSpeedReads.DEFAULT_ON), the reads run")
+        on.close()
+        for _ in 0..<40 { clock.advance(100) }
+        settings.set(false, forKey: PrefsRegistry.App.fasterLiveReadings.name)
         let m = open()
         let before = transport.driveReads
         ride(push: 20.0, read: 21.4, seconds: 4)
-        XCTAssertEqual(transport.driveReads, before, "the switch off: no 0x71 beyond the session's own")
+        XCTAssertEqual(transport.driveReads, before, "switched off: no 0x71 beyond the session's own")
         XCTAssertEqual(shown(m, RidingLayout.SPEED).main, "20", "the push")
         m.close()
     }
@@ -239,12 +270,33 @@ final class FasterReadingsAppTests: XCTestCase {
         m.close()
     }
 
+    /// Faster live power (Android #1006): riding mode's power reading shows the 0x72 power over the push's, and nothing else
+    /// takes it (the push's power stays in power()).
+    func testRidingModeShowsTheFasterPower() {
+        connect()
+        let m = open()
+        let before = transport.batteryReads
+        for _ in 0..<4 {
+            transport.ride(pushTenths: 200, readTenths: 214, power: (62.0, 10.0, 25.0))
+            for _ in 0..<10 { clock.advance(100) }
+            settle()
+        }
+        XCTAssertGreaterThan(transport.batteryReads - before, 5, "the 0x72 reads run while riding mode shows")
+        let s = app.connection?.session
+        let sign: Double = s?.telemetry.currentSignState == 1 ? -1 : 1
+        XCTAssertEqual(s?.fastPowerW() ?? 0, sign * 62.0 * 25.0, accuracy: 1e-6)
+        XCTAssertEqual(m.session.values.shownPower(clock.nowMs).watts ?? 0, sign * 62.0 * 25.0, accuracy: 1e-6, "shown")
+        XCTAssertEqual(m.session.values.power(clock.nowMs).watts.map(Swift.abs) ?? 0, 62.0 * 10.0, accuracy: 1e-6, "power() stays on the push")
+        m.close()
+    }
+
     // MARK: renders
 
     func testRenders() throws {
         guard let dir = ProcessInfo.processInfo.environment["RENDER_DIR"] else { throw XCTSkip("RENDER_DIR not set") }
         let out = URL(fileURLWithPath: dir)
-        // The Lab on a simulated Ultra X: the switch off, then on.
+        // The Lab on a simulated Ultra X: nothing saved, so the switch shows on by default.
+        settings.removeObject(forKey: PrefsRegistry.App.fasterLiveReadings.name)
         let sim = ManualScheduler()
         let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings, makeScheduler: { sim },
                              ridesRoot: root.appendingPathComponent("sim", isDirectory: true))
@@ -264,8 +316,13 @@ final class FasterReadingsAppTests: XCTestCase {
         settings.set(true, forKey: PrefsRegistry.App.fasterLiveReadings.name)
         connect()
         let m = open()
-        ride(push: 28.0, read: 30.6, seconds: 4)
+        for _ in 0..<4 {
+            transport.ride(pushTenths: 280, readTenths: 306, power: (62.0, 10.0, 25.0))
+            for _ in 0..<10 { clock.advance(100) }
+            settle()
+        }
         XCTAssertEqual(app.connection?.session?.fastSpeedKmh(), 30.6, "fixture: the wire's 5.0 at 30.6 km/h (one wrap)")
+        XCTAssertNotNil(app.connection?.session?.fastPowerW(), "fixture: the faster power (62 V x 25 A over a 10 A push)")
         for width in [CGFloat(320), 375] {
             for (label, type) in [("default", DynamicTypeSize.large), ("largest", .accessibility5)] {
                 let image = render(AnyView(RidingView(model: m, leave: {})), width: width, height: width == 320 ? 568 : 667, type: type, scheme: .dark, scroll: false)

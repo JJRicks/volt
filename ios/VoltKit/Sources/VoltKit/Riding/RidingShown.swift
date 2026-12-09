@@ -255,7 +255,8 @@ public enum RidingShownFormat {
         case RidingLayout.POWER:
             let name = t("riding_label_power")
             s.rungs = [name]
-            let p = v.power(now)
+            // A newer faster power (Faster live readings) while it runs, else the push (RidingValues.shownPower).
+            let p = v.shownPower(now)
             guard let watts = p.watts else { none(&s); break }
             let number = integer(watts)
             split(&s, quantity(number, "W"), number: number)

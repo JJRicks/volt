@@ -529,7 +529,10 @@ final class AppModel: ObservableObject {
         c.recordingNow = { [weak self] in self?.checkBlockedByRecording ?? false }
         // Faster live readings (Lab; FastSpeedReads): the switch in this app's settings, read at each tick.
         let fasterSettings = Prefs(UserDefaultsPrefStorage(settings))
-        c.fasterReadingsEnabled = { fasterSettings.get(PrefsRegistry.App.fasterLiveReadings) ?? false }
+        c.fasterReadingsEnabled = { fasterSettings.get(PrefsRegistry.App.fasterLiveReadings) ?? FastSpeedReads.DEFAULT_ON }
+        // Its automatic check's verdicts (FastVerify), per scooter, in the same settings (this phone's only).
+        c.fasterVerifyLoad = { id in PrefsRegistry.App.fasterVerify(id).flatMap { fasterSettings.get($0) } }
+        c.fasterVerifySave = { id, record in if let pref = PrefsRegistry.App.fasterVerify(id) { _ = fasterSettings.set(pref, record) } }
         c.batteryReadIntervalMs = { [weak self] in
             let r = self?.workReasons ?? .none
             return ConnectionSettings.batteryReadIntervalMs(storedMs: ConnectionSettings.refreshMs(settings),

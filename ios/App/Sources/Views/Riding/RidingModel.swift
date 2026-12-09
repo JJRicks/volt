@@ -125,7 +125,7 @@ final class RidingModel: ObservableObject {
     /// while they run this looks every fastLookMs and refreshes as soon as a newer faster speed is there. It looks only
     /// with Volt in front and while the latest faster speed is fresh (RidingValues.watchFastSpeed); a pause stops it.
     static let fastLookMs: Int64 = 100
-    private var fastShownMs: Int64 = -1
+    private var fastShownMs: Int64 = -1, fastPowerShownMs: Int64 = -1
     private var fastLooking = false, fastLookToken = 0
     /// Volt in front (Android's host.resumed()).
     private var resumed = true
@@ -233,10 +233,11 @@ final class RidingModel: ObservableObject {
     private func lookAtFastSpeed() {
         fastLooking = false
         guard !closed, let s = app?.connection?.session else { return }
-        let at = s.fastSpeedMs()
-        if at < 0 { return }
-        if at != fastShownMs { refresh() }
-        else if RidingValues.watchFastSpeed(resumed, at, clock.nowMs) { lookForFastSpeed() }
+        // The faster power (FastPowerReads) lands between the faster speeds: a newer one of either refreshes.
+        let at = s.fastSpeedMs(), powerAt = s.fastPowerMs()
+        if at < 0 && powerAt < 0 { return }
+        if at != fastShownMs || powerAt != fastPowerShownMs { refresh() }
+        else if RidingValues.watchFastSpeed(resumed, Swift.max(at, powerAt), clock.nowMs) { lookForFastSpeed() }
     }
     private func stopFastLook() { fastLookToken += 1; fastLooking = false }
     private func lookForFastSpeed() {
@@ -520,7 +521,10 @@ final class RidingModel: ObservableObject {
         // Max keeps only the faster speeds a later push agreed with, since this session opened; the one on screen counts
         // while it shows (shownMaxKmh).
         if let fastTop = s?.fastSpeedTop(session.openedMs) { session.speedCollector().top(fastTop) }
-        if RidingValues.watchFastSpeed(resumed, fastShownMs, now) { lookForFastSpeed() }
+        // And the power the extra battery reads bring: only riding mode's power readout, ring and tile show it (shownPower).
+        fastPowerShownMs = s?.fastPowerMs() ?? -1
+        session.values.fastPower(s?.fastPowerW(), fastPowerShownMs)
+        if RidingValues.watchFastSpeed(resumed, Swift.max(fastShownMs, fastPowerShownMs), now) { lookForFastSpeed() }
         let charging = (s?.telemetry.number("charging_state") ?? 0) > 0
         session.values.followSimulation(simulating) { [config] in config.powerScale() }
         session.feed(metrics, nowMs: now, charging: charging, units: units, tenths: layout.on(RidingLayout.TENTHS))
@@ -759,7 +763,7 @@ final class RidingModel: ObservableObject {
             return
         }
         if content == RidingLayout.POWER {
-            let p = v.power(now)
+            let p = v.shownPower(now)
             n.ringTone = .text
             n.ringShare = 0
             guard let watts = p.watts else { return }
@@ -806,7 +810,7 @@ final class RidingModel: ObservableObject {
     }
 
     private func power(_ n: inout RidingSnapshot, now: Int64) {
-        let p = session.values.power(now)
+        let p = session.values.shownPower(now)
         let scale = session.values.scale
         n.scaleDrawW = scale.drawW
         n.scaleRegenW = scale.regenW

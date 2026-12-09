@@ -85,7 +85,9 @@ public final class Telemetry {
     private var voltageCmd = -1, currentCmd = -1, temperatureCmd = -1
     private var voltageMs: Int64 = -1, currentMs: Int64 = -1, temperatureMs: Int64 = -1
     private var electricalBatch: Int64 = 0, voltageBatch: Int64 = -1, currentBatch: Int64 = -1
-    private var currentSignState: Int?, temperatureSignState: Int?
+    /// The current's separate sign state (0x79: 0 or 1), or nil: FastPowerReads signs its 0x72 currents the same way.
+    public private(set) var currentSignState: Int?
+    private var temperatureSignState: Int?
     /// The odometer field the last ride report used: 8 (v0 whole km), 16 or 32 (v1 tenths), or 0.
     public private(set) var odometerBits = 0
     /// Whether the last ride report was v1 and carried the 32-bit odometer bytes, even at zero.
