@@ -298,18 +298,23 @@ private struct CompareChooser: View {
 }
 
 /// showComparison: the two rides' names and dates, then Android's lines, the second ride's values muted; a line with a
-/// reason says it on tap. Under them View first and View second open each ride's details (its route map) over the
-/// comparison, as Android's showDetails does over its window; Back returns to the comparison.
+/// reason says it on tap. Once both rides' phone recordings are read, GPS distance and the estimated ascent and descent
+/// follow (left out if a recording can't be read). Under them View first and View second open each ride's details (its
+/// route map) over the comparison, as Android's showDetails does over its window; Back returns to the comparison.
 struct ComparisonSheet: View {
     let a, b: RideStore.Summary
     let units: String
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var width: CGFloat = 0
+    /// The GPS lines, once both recordings are read (PhoneRouteText.comparison); nil until then or after a failed read.
+    @State private var phoneLines: [RideHistoryText.CompareLine]?
+    @State private var phoneAsked = false
 
     var body: some View {
-        let lines = RideHistoryText.comparison(a, b, units: units)
+        let lines = RideHistoryText.comparison(a, b, units: units) + (phoneLines ?? [])
         let stacked = Self.stacks(lines, names: [RideHistoryText.name(a), RideHistoryText.name(b)],
                                   width: width > 0 ? width - 2 * VoltMetrics.pageSide : 0, typeSize)
         return NavigationStack {
@@ -351,9 +356,20 @@ struct ComparisonSheet: View {
         // and the Undo bar too (#889 r1 F03).
         .overlay(alignment: .bottom) { RideOverlay() }
         // A Ride readings panel it covers cancels its temperature read (#987: RidesScreen.chartsCovered).
-        .onAppear { RideChartCover.shared.opened() }
+        .onAppear { RideChartCover.shared.opened(); loadPhoneLines() }
         .onDisappear { RideChartCover.shared.closed() }
         .accessibilityIdentifier("ride-compare")
+    }
+
+    /// RidesScreen.showComparison's phoneLoader: both recordings once, then the three GPS lines after the others.
+    private func loadPhoneLines() {
+        guard !phoneAsked else { return }
+        phoneAsked = true
+        let units = units
+        model.rides.loadComparisonTracks(a.id, b.id) { tracks in
+            guard let tracks else { return }
+            VoltMotion.animate(reduce: reduceMotion) { phoneLines = PhoneRouteText.comparison(tracks.0, tracks.1, units: units) }
+        }
     }
 
     /// One layout for every line: three columns while each word of every title, value and name fits its column at this
