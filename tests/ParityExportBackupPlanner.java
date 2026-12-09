@@ -47,7 +47,7 @@ final class ParityExportBackupPlanner {
             ParityExport.Json out = new ParityExport.Json();
             out.open('{');
             out.key("format").str("volt-parity").key("version").num(ParityExport.VERSION).key("generator").str("tests/ParityExportBackupPlanner.java")
-                    .key("covers").str("BackupArchive.inventory, hasData, destinations, plan (Add, Replace everything, the owner-key rule, mappings, refusals), apply of the planned restore");
+                    .key("covers").str("BackupArchive.inventory, hasData, destinations, plan (Add, Replace everything, the owner-key rule, mappings, refusals), apply of the planned restore, made and typed keys' records through a restore");
             // What staging made of the backup (the same for every variant: the phone's settings don't change it).
             BackupTestStore first = ParityExportBackupPlan.phone(new File(root, "stage-probe"), phoneTree, blobs);
             BackupArchive.Prepared p = first.stage(complete);
@@ -59,6 +59,7 @@ final class ParityExportBackupPlanner {
                 variant(out, root, variant, phoneTree, blobs, complete);
             out.close(']');
             records(out.key("records"));
+            keyTies(out.key("keyTies"), new File(root, "key-ties"));
             out.key("blobs").open('{');
             for (Map.Entry<String, String> e : blobs.entrySet()) out.key(e.getKey()).str(e.getValue());
             out.close('}');
@@ -228,6 +229,100 @@ final class ParityExportBackupPlanner {
             out.close(']');
         }
         out.close(']');
+        out.close('}');
+    }
+    /**
+     * A made key's and a typed key's records through a Scooters restore (#989 F01, F02): one backup of ten same-key
+     * profiles (two groups of five, each holding no record, made, offered, tied to TIE or tied to OTHER under both
+     * prefixes), staged once, then planned onto phone variants: a fresh phone, the same ID with the same or another key,
+     * a chosen profile with the same or another key, two backup profiles onto one profile here (both orders), and
+     * Replace everything. Each case: the phone's preferences, the request, and the records app_settings holds under either
+     * prefix once the plan is applied (the plan's, or this phone's when the plan leaves app_settings as it is), or the refusal.
+     */
+    private static void keyTies(ParityExport.Json out, File root) throws Exception {
+        final String key = "0000000000A1", otherKey = "0000000000B2", local = "a1000000-0000-4000-8000-0000000000a1";
+        final String[] values = {null, NewOwnerKey.MADE, NewOwnerKey.OFFERED, "C0:FF:EE:00:00:0A", "C0:FF:EE:00:00:0B"};
+        final String[] prefixes = {NewOwnerKey.PREFIX, SetupKeyOffers.PREFIX};
+        BackupTestStore backup = new BackupTestStore(new File(root, "backup"));
+        Map<String, Map<String, Object>> b = BackupTestStore.empty();
+        StringBuilder items = new StringBuilder("[");
+        List<String> ids = new ArrayList<>();
+        for (int g = 1; g <= 2; g++) for (int i = 0; i < values.length; i++) {
+            String id = tieId(g, i);
+            ids.add(id);
+            if (items.length() > 1) items.append(',');
+            items.append(BackupTestStore.profileItem(id, "Typed " + g + i, key, ""));
+            if (values[i] != null) for (String prefix : prefixes) b.get("app_settings").put(prefix + id, values[i]);
+        }
+        b.get("profiles").put("items", items.append(']').toString()); b.get("profiles").put("active", ids.get(0));
+        b.get("onboarding").put("onboarding_done", true);
+        backup.write(b);
+        Set<String> scooters = set(BackupRegistry.SCOOTERS);
+        BackupTestStore phone = new BackupTestStore(new File(root, "phone"));
+        // Every category, so Replace everything can be planned (Add plans Scooters & setup keys only).
+        BackupArchive.Prepared p = phone.stage(backup.export(BackupTestStore.all()));
+        out.open('{');
+        out.key("prepared"); prepared(out, p);
+        out.key("cases").open('[');
+        // A fresh phone: each backup profile added under its own ID.
+        for (int i = 0; i < values.length; i++) tieCase(out, phone, p, scooters, new Object[0][], only(ids, tieId(1, i), tieId(1, i)), false);
+        // The same ID here, the same key (every here × incoming) or another key.
+        for (int i = 0; i < values.length; i++) for (String here : values)
+            tieCase(out, phone, p, scooters, new Object[][]{{tieId(1, i), key, here}}, only(ids, tieId(1, i), tieId(1, i)), false);
+        for (String here : new String[]{null, values[3]})
+            tieCase(out, phone, p, scooters, new Object[][]{{tieId(1, 3), otherKey, here}}, only(ids, tieId(1, 3), tieId(1, 3)), false);
+        // A chosen profile here with the same key, or another key.
+        for (int i = 0; i < values.length; i++) for (int h = 0; h < 4; h++)
+            tieCase(out, phone, p, scooters, new Object[][]{{local, key, values[h]}}, only(ids, tieId(1, i), local), false);
+        tieCase(out, phone, p, scooters, new Object[][]{{local, otherKey, null}}, only(ids, tieId(1, 3), local), false);
+        // Two same-key backup profiles onto one profile here, in both orders (F02: merged against the running result).
+        for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) for (int h = 0; h < 2; h++) {
+            Map<String, String> chosen = only(ids, tieId(1, i), local); chosen.put(tieId(2, j), local);
+            tieCase(out, phone, p, scooters, new Object[][]{{local, key, values[h]}}, chosen, false);
+        }
+        // Replace everything: an empty phone, then every backup profile here with the same key and one record each.
+        tieCase(out, phone, p, BackupTestStore.all(), new Object[0][], null, true);
+        for (String here : values) {
+            Object[][] all = new Object[ids.size()][];
+            for (int n = 0; n < ids.size(); n++) all[n] = new Object[]{ids.get(n), key, here};
+            tieCase(out, phone, p, BackupTestStore.all(), all, null, true);
+        }
+        out.close(']');
+        out.close('}');
+        BackupArchive.discard(phone, p);
+    }
+    private static String tieId(int group, int index) { return group + "" + index + "000000-0000-4000-8000-0000000000" + group + index; }
+    /** Every backup profile skipped but `source`, which goes to `target`. */
+    private static Map<String, String> only(List<String> ids, String source, String target) {
+        Map<String, String> m = new LinkedHashMap<>();
+        for (String id : ids) m.put(id, id.equals(source) ? target : BackupArchive.SKIP);
+        return m;
+    }
+    /** One phone (profiles {id, key, record under both prefixes}), one plan, the records it holds. */
+    private static void tieCase(ParityExport.Json out, BackupTestStore phone, BackupArchive.Prepared p, Set<String> categories, Object[][] profiles,
+                                Map<String, String> chosen, boolean replace) throws IOException {
+        Map<String, Map<String, Object>> prefs = BackupTestStore.empty();
+        StringBuilder items = new StringBuilder("[");
+        for (Object[] x : profiles) {
+            if (items.length() > 1) items.append(',');
+            items.append(BackupTestStore.profileItem((String) x[0], "Here " + ((String) x[0]).substring(0, 2), (String) x[1], ""));
+            if (x[2] != null) for (String prefix : new String[]{NewOwnerKey.PREFIX, SetupKeyOffers.PREFIX}) prefs.get("app_settings").put(prefix + x[0], x[2]);
+        }
+        if (profiles.length > 0) { prefs.get("profiles").put("items", items.append(']').toString()); prefs.get("profiles").put("active", profiles[0][0]); }
+        phone.write(prefs);
+        out.open('{').key("phone").str(Base64.getEncoder().encodeToString(AppDataArchive.encodePreferences(prefs))).key("replace").bool(replace);
+        out.key("categories").open('['); for (String c : categories) out.str(c); out.close(']');
+        out.key("chosen");
+        if (chosen == null) out.nul(); else { out.open('{'); for (Map.Entry<String, String> e : chosen.entrySet()) out.key(e.getKey()).str(e.getValue()); out.close('}'); }
+        try {
+            BackupArchive.Plan plan = BackupArchive.plan(phone, p, categories, replace, chosen);
+            Map<String, String> records = new TreeMap<>();
+            // A plan holds only the namespaces it changes: an unchanged app_settings is this phone's.
+            Map<String, Object> app = plan.preferences.containsKey("app_settings") ? plan.preferences.get("app_settings") : prefs.get("app_settings");
+            if (app != null) for (Map.Entry<String, Object> e : app.entrySet())
+                if (e.getKey().startsWith(NewOwnerKey.PREFIX) || e.getKey().startsWith(SetupKeyOffers.PREFIX)) records.put(e.getKey(), String.valueOf(e.getValue()));
+            out.key("records").open('{'); for (Map.Entry<String, String> e : records.entrySet()) out.key(e.getKey()).str(e.getValue()); out.close('}');
+        } catch (IOException refused) { out.key("refusal").str(refused.getMessage()); }
         out.close('}');
     }
     private static void str(ParityExport.Json out, String value) { if (value == null) out.nul(); else out.str(value); }

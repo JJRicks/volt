@@ -49,6 +49,11 @@ struct SetupConnectView: View {
                 // Above the scan list, which at large text fills the screen: a refused pick is seen where it was made.
                 if let error = session.error {
                     Text(error).font(VoltType.body.weight(.semibold).font).foregroundStyle(VoltPalette.accentText).padding(.top, 10)
+                    // The same key re-picked for another scooter while this setup's scooter holds it tied (accountTiedElsewhere):
+                    // the way on keeps that scooter whole and lets the key start a scooter of its own (#989 F06).
+                    if error == TextCatalog.string("ble_failed_new_key_elsewhere"), Self.tiedTypedKey(model: model, session: session) {
+                        SetupLink(title: SetupText.otherWay, action: otherWay).accessibilityIdentifier("setup-other-way")
+                    }
                 }
                 if session.scooterID == nil {
                     VStack(spacing: VoltMetrics.cardGap) { SetupScanList(pick: pick) }
@@ -372,13 +377,16 @@ struct SetupConnectView: View {
         // to the scooter it went to, with no answer, that scooter may hold it (an unowned one takes the first owner key
         // it hears), so the scooter stays whole, key, identifier and address, and Volt can still reach it; never
         // offered, or refused by every scooter it went to, it goes (#823 r1 F02: a typed key too).
+        // A restore can merge a typed key's tie and a made key's record onto one profile (#989 F03): it goes only when
+        // both let it (Android's mayRemoveCreated), and both records go with it.
         let accountRecords = AccountKeyOffers.Records(model.settings)
         let accountRecord = accountRecords.get(NewOwnerKey.key(created.id.uuidString))
         if accountRecord != nil {
-            if AccountKeyOffers.releasable(accountRecord) && !model.keys.hasPending(for: created.id) {
+            if AccountKeyOffers.releasable(accountRecord, made: record) && !model.keys.hasPending(for: created.id) {
                 try? model.keys.remove(for: created.id)
                 model.store.remove(created.id)
                 _ = try? accountRecords.write(NewOwnerKey.key(created.id.uuidString), nil)
+                if record != nil { _ = try? records.write(NewOwnerKey.key(created.id.uuidString), nil) }
             }
             session.createdID = nil
             return
@@ -406,6 +414,15 @@ struct SetupConnectView: View {
                             s, model: model)
     }
 
+    /// Android's tiedTypedKey (#989 F06): this setup's own scooter, which no owner check accepted, holds a key that isn't
+    /// a made one (AccountKeyOffers) tied to the scooter it went to. `scooter`: the attempt's scooter must be that one
+    /// (nil: the scan list, after the pick was refused). The caller says the attempt stopped.
+    static func tiedTypedKey(model: AppModel, session: SetupSession, scooter: UUID? = nil, stopped: Bool = true) -> Bool {
+        guard let created = unaccepted(session.createdID, model: model) else { return false }
+        let record = AccountKeyOffers.Records(model.settings).get(NewOwnerKey.key(created.id.uuidString))
+        return AccountKeyOffers.tiedTypedKey(stopped: stopped, unacceptedCreated: scooter.map { $0 == created.id } ?? true, record: record)
+    }
+
     private func retry() { Self.tryAgain(model: model, session: session) }
 
     /// Try again: the same scooter; after a refused key update, with the new key again (the refusal kept the saved one,
@@ -423,11 +440,17 @@ struct SetupConnectView: View {
     }
 
     /// "Set up another way": back to the path page. This setup's scooter stays until the next pick decides
-    /// (reuseOrRelease); the scan can offer it again.
-    private func otherWay() {
+    /// (reuseOrRelease); the scan can offer it again. For a typed key tied to a scooter that may hold it (tiedTypedKey,
+    /// #989 F06) only setup's pointer to that scooter goes: it stays in My scooters, whole (key, tie, identifiers), and
+    /// the same key picked next gets a scooter and a record of its own. Nothing is released or deleted.
+    private func otherWay() { Self.anotherWay(model: model, session: session, router: router) }
+
+    static func anotherWay(model: AppModel, session: SetupSession, router: Router) {
+        if tiedTypedKey(model: model, session: session) { session.createdID = nil }
         model.disconnect()
         session.scooterID = nil
         session.notice = nil
+        session.error = nil
         // Back from the path page still returns where setup was opened (My scooters, Settings), as Cancel does.
         router.path = session.returnPath + [.setup(.path)]
     }
@@ -514,10 +537,12 @@ struct SetupConnectAttempt: View {
         let busy = Self.busy(state)
         let why: String? = { if case .stopped(let w) = state { return w } else { return nil } }()
         let refused = made && why == L.failure(.ownerRejected(1))
+        // A typed key tied to a scooter that may hold it, once the attempt stopped (#989 F06).
+        let tied = !busy && SetupConnectView.tiedTypedKey(model: model, session: session, scooter: connection.scooterID)
         // OnboardingScreen: after an attempt, a WAITING controller's message is the problem to show ("Timed out ·
         // retrying") while Cancel stays.
         let problem = why.map { Self.stoppedText($0, made: made, fromAccount: fromAccount) } ?? connection.retryNote
-        let footer = SetupLayout.connectFooter(busy: busy, tried: true, refusedMadeKey: refused)
+        let footer = SetupLayout.connectFooter(busy: busy, tried: true, refusedMadeKey: refused, tiedTypedKey: tied)
         SetupPage(page: .connect, title: Self.title(state, connection: connection)) {
             // "Volt already has this key for <name>" (the account number route's pick of a saved scooter).
             if let notice = session.notice {

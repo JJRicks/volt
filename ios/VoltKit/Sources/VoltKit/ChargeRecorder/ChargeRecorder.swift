@@ -276,9 +276,20 @@ public final class ChargeRecorder {
         let kept = !automatic || samples > 0 && library.rules(lastWriteMono &- startMono, lastSoc! - firstSoc)
         active = nil; profile = nil; charger = nil; source = nil
         library.activeName = nil; library.activeProfile = nil
-        // Close an open schedule pause at its last fresh reading so its length survives the stop.
-        if isPaused { try ChargeLibrary.append(file, "p,\(startWall &+ (lastFresh &- startMono)),\(lastFresh),0\n") }
+        // Cleared before any write, so a stop that throws never leaves the recorder reporting a pause (#985).
+        let wasPaused = isPaused
         isPaused = false; isChargerPaused = false; resetElectricalCandidate()
+        // A sample or pause line a failed write cut short (the capture stops with ERROR on any write failure): repaired
+        // first, as startup recovery does, so the lines below never join it. Kept when it reads as a whole line that only
+        // lost its newline, cut off otherwise. A clean journal costs a one-byte read. With no room even for the newline,
+        // this throws and the journal stays open on disk: the next start repairs and ends it INTERRUPTED (Android #985).
+        try ChargeLibrary.repairTail(file)
+        // Close an open schedule pause at its last fresh reading so its length survives the stop. Only while the journal's
+        // last pause line is still open: a resume whose write failed after its line (only the newline lost) closed it
+        // already, and the repair kept that line; a second closing line would make the recording unreadable (#1000).
+        if wasPaused, try ChargeLibrary.pauseOpen(file) {
+            try ChargeLibrary.append(file, "p,\(startWall &+ (lastFresh &- startMono)),\(lastFresh),0\n")
+        }
         try ChargeLibrary.append(file, "end,\(reason.rawValue)\n")
         let discarded = !kept && (try? FileManager.default.removeItem(at: file)) != nil
         let savedName = String(file.lastPathComponent.dropLast(".active".count)) + ".csv"

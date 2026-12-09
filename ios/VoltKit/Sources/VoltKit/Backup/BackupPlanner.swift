@@ -160,10 +160,13 @@ enum KeyBackups {
     }
 }
 
-/// NewOwnerKey's record (a made key's tie), as far as a restore merges it.
+/// NewOwnerKey's record (a made or typed key's tie), as far as a restore merges it.
 enum NewOwnerKeyRecord {
     static let PREFIX = "made_owner_key", MADE = "made", OFFERED = "offered"
+    /// A typed key's record (Android's SetupKeyOffers.PREFIX; the iPhone's AccountKeyOffers): the same record, its own prefix.
+    static let SETUP_PREFIX = "setup_key_offer"
     static func key(_ profileId: String) -> String { PREFIX + profileId }
+    static func setupKey(_ profileId: String) -> String { SETUP_PREFIX + profileId }
     static func offered(_ record: String?) -> Bool { record != nil && record != MADE }
     static func tie(_ record: String?) -> String { record == nil || record == MADE || record == OFFERED ? "" : record! }
     /// NewOwnerKey.merged: this phone's record is never loosened.
@@ -382,8 +385,11 @@ extension BackupArchive {
             let liveSettings = live["app_settings"]
             let mineList = BackupProfiles.readable(live["profiles"]?["items"])
             for mine in mineList {
+                // A made or typed key's record (NewOwnerKey, SetupKeyOffers) for a key this phone and the backup hold
+                // under one profile ID: replacing never loosens what this phone knows about where that key went.
                 if let theirs = BackupProfiles.find(prepared.profiles, mine.id), sameKey(mine, theirs), let liveSettings {
                     madeKeyRecord(&result, mine.id, liveSettings[NewOwnerKeyRecord.key(mine.id)], result["app_settings"]![NewOwnerKeyRecord.key(mine.id)])
+                    setupKeyRecord(&result, mine.id, liveSettings[NewOwnerKeyRecord.setupKey(mine.id)], result["app_settings"]![NewOwnerKeyRecord.setupKey(mine.id)])
                 }
             }
             for mine in mineList where BackupProfiles.find(prepared.profiles, mine.id) != nil {
@@ -507,10 +513,18 @@ extension BackupArchive {
         }
         result.put("profiles", profiles)
         let liveApp = live["app_settings"]!, backupApp = prepared.preferences["app_settings"] ?? OrderedMap()
+        // A made key's record (NewOwnerKey), and a typed key's (SetupKeyOffers), goes where its key does: under the
+        // backup profile's own ID when that profile is added or already here, or onto the chosen profile only when that
+        // holds the same key. This phone's record is never loosened (NewOwnerKey.merged). Each merges against the running
+        // result, not this phone's record alone, so two backup profiles mapped onto one profile here can't undo each
+        // other's tie (Android #989 F02). A profile can then hold both kinds of record; the connection gate reads both
+        // before writing either (NewOwnerKey.offerToAll, F03).
         for p in prepared.profiles {
             guard let target = mapping[p.id], target != SKIP else { continue }
             if let mine = BackupProfiles.find(local, target) { if !sameKey(mine, p) { continue } } else if target != p.id { continue }
-            madeKeyRecord(&result, target, liveApp[NewOwnerKeyRecord.key(target)], backupApp[NewOwnerKeyRecord.key(p.id)])
+            let running = result["app_settings"]!
+            madeKeyRecord(&result, target, running[NewOwnerKeyRecord.key(target)], backupApp[NewOwnerKeyRecord.key(p.id)])
+            setupKeyRecord(&result, target, running[NewOwnerKeyRecord.setupKey(target)], backupApp[NewOwnerKeyRecord.setupKey(p.id)])
         }
         for p in prepared.profiles where mapping[p.id] == p.id {
             odometerRecord(&result, p.id, liveApp[OdometerRecord.key(p.id)], backupApp[OdometerRecord.key(p.id)])
@@ -533,6 +547,11 @@ extension BackupArchive {
     private static func madeKeyRecord(_ result: inout BackupPrefs, _ target: String, _ here: BackupValue?, _ incoming: BackupValue?) {
         guard let kept = NewOwnerKeyRecord.merged(stringValue(here), stringValue(incoming)) else { return }
         var app = result["app_settings"]!; app.put(NewOwnerKeyRecord.key(target), .string(kept)); result.put("app_settings", app)
+    }
+    /// Profile `target`'s setup-key record (SetupKeyOffers) after a restore: merged by the same rule as a made key's.
+    private static func setupKeyRecord(_ result: inout BackupPrefs, _ target: String, _ here: BackupValue?, _ incoming: BackupValue?) {
+        guard let kept = NewOwnerKeyRecord.merged(stringValue(here), stringValue(incoming)) else { return }
+        var app = result["app_settings"]!; app.put(NewOwnerKeyRecord.setupKey(target), .string(kept)); result.put("app_settings", app)
     }
     private static func odometerRecord(_ result: inout BackupPrefs, _ id: String, _ here: BackupValue?, _ incoming: BackupValue?) {
         guard let kept = OdometerRecord.merged(stringValue(here), stringValue(incoming)) else { return }
