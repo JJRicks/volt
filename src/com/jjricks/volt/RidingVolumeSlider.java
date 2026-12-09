@@ -139,12 +139,11 @@ final class RidingVolumeSlider {
     private final class Row extends LinearLayout {
         final TextView label;
         final View icon;
-        private final String full = T.ridingVolume(), brief = T.ridingVolumeShort();
         private int rung = Integer.MIN_VALUE;
 
         Row(Context context, float labelSp) {
             super(context);
-            label = ui.text(full, labelSp, true);
+            label = ui.text(T.ridingVolume(), labelSp, true);
             label.setTextColor(ui.muted);
             label.setMaxLines(1);
             label.setTag("riding_volume_label");
@@ -159,9 +158,10 @@ final class RidingVolumeSlider {
         @Override protected void onMeasure(int widthSpec, int heightSpec) {
             int width = MeasureSpec.getSize(widthSpec) - getPaddingLeft() - getPaddingRight();
             if (MeasureSpec.getMode(widthSpec) != MeasureSpec.UNSPECIFIED) {
+                String full = T.ridingVolume(), brief = T.ridingVolumeShort();
                 int next = RidingVolumeKeys.rung(width, label.getPaint().measureText(full), label.getPaint().measureText(brief),
                         ui.dp(RidingVolumeKeys.BUTTONS_DP), ui.dp(RidingVolumeKeys.MIN_TRACK_DP), ui.dp(RidingVolumeKeys.LABEL_GAP_DP));
-                if (next != rung) {
+                if (next != rung || next >= 0 && !label.getText().toString().equals(next == 0 ? full : brief)) {
                     rung = next;
                     if (next >= 0) label.setText(next == 0 ? full : brief);
                     label.setVisibility(next >= 0 ? View.VISIBLE : View.GONE);
