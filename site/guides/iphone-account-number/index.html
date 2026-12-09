@@ -1,0 +1,349 @@
+<!doctype html>
+<!--
+  SKELETON (draft PR): every dashed box is a screenshot still to come, and every <mark class="todo"> is a fact the
+  owner's capture fills in. Never guess a host or field name: leave the TODO until a real capture shows it.
+
+  Screenshots: Volt renders (marked "Volt render") come from the iPhone setup renders (SetupRenders.swift); the rest
+  are the owner's captures. Each goes in img/ as WebP and replaces its <div class="ph"> with
+  <img src="img/NN-name.webp" width="..." height="..." alt="(the alt draft)">.
+  Privacy for every capture: a made-up account number (12345678) or blurred; tokens, cookies, email, device name and IP
+  blurred; status bar cropped; location metadata stripped. Run the public-images check before anything goes public.
+
+  Captions stay HTML text, never baked into images, so the app's languages can translate them later.
+  Not built or served yet: site/build.sh doesn't copy site/guides/ (see site/README.md, "Layout").
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Volt for iPhone: set up with your NAVEE account number</title>
+  <meta name="description" content="How to read your NAVEE account number with Proxyman on your iPhone and type it into Volt, then remove the certificate.">
+  <meta name="theme-color" content="#111211" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#F3F3F0" media="(prefers-color-scheme: light)">
+  <meta name="color-scheme" content="dark light">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <link rel="canonical" href="https://volt.jjricks.com/guides/iphone-account-number/">
+  <link rel="icon" href="../../favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="../../favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="../../apple-touch-icon.png">
+  <link rel="stylesheet" href="guide.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to the steps</a>
+
+  <header class="top">
+    <a class="disc brand" href="../../" aria-label="Volt home">
+      <svg viewBox="18 18 72 72" aria-hidden="true"><path class="bolt-edge" d="M66,27 L38,61 L54,61 L49,86 L79,50 L62,50 Z"/><path class="bolt-face" d="M62,24 L34,58 L50,58 L45,83 L75,47 L58,47 Z"/></svg>
+    </a>
+    <a class="wordmark" href="../../">Volt</a>
+    <a class="back" href="../../">Volt home</a>
+  </header>
+
+  <main id="main">
+    <section class="intro" aria-labelledby="title">
+      <p class="eyebrow">Volt for iPhone · Setup guide</p>
+      <h1 id="title">Set up with your NAVEE account number</h1>
+      <p class="lede">Your scooter already knows the key the NAVEE app sends, and that key comes from your NAVEE account's number. Read the number with Proxyman, an HTTPS capture app, and type it into Volt. The NAVEE app keeps working. It takes about 10 minutes.</p>
+      <p class="draft-note"><b>Skeleton:</b> the screenshots aren't in yet. Each dashed box says what goes there, and each yellow mark is a detail still to confirm.</p>
+    </section>
+
+    <div class="prep">
+      <section class="card" aria-labelledby="need-title">
+        <h2 id="need-title">You'll need</h2>
+        <ul class="needs">
+          <li class="chip">Your iPhone</li>
+          <li class="chip">The NAVEE app, signed in to the account that owns the scooter</li>
+          <li class="chip">Proxyman, from the App Store</li>
+          <li class="chip">Volt for iPhone</li>
+        </ul>
+      </section>
+      <section class="card privacy" aria-labelledby="privacy-title">
+        <h2 id="privacy-title">Before you start</h2>
+        <p>While Proxyman runs, it can see the web traffic of every app on your iPhone. Use it only for these few minutes, and remove its certificate at the end (step 8).</p>
+        <p>Volt never sees your NAVEE password, reads nothing from the NAVEE app or your traffic, and never goes online for this. You read the number and type it in yourself.</p>
+        <p>Any HTTPS capture app that shows response bodies works. This guide shows Proxyman.</p>
+      </section>
+    </div>
+
+    <ol class="steps">
+      <!-- Step 1 -->
+      <li class="step" id="install">
+        <div class="step-text">
+          <h2>Install Proxyman</h2>
+          <p>Open the App Store, search for <b>Proxyman</b> and install it. Check the developer's name: <mark class="todo">TODO (owner capture): the developer's name as the App Store shows it</mark>.</p>
+        </div>
+        <div class="shots">
+          <figure class="shot">
+            <div class="ph" role="img" aria-label="The App Store page for Proxyman, with the Get button circled. The app's icon is covered.">
+              <span class="ph-n">Screenshot 1</span>
+              <span class="ph-what">App Store: Proxyman's page, Get circled</span>
+              <span class="ph-src">Owner capture</span>
+              <span class="ph-alt">The App Store page for Proxyman, with the Get button circled. The app's icon is covered.</span>
+            </div>
+            <figcaption>Proxyman in the App Store.</figcaption>
+          </figure>
+        </div>
+      </li>
+
+      <!-- Step 2 -->
+      <li class="step" id="certificate">
+        <div class="step-text">
+          <h2>Install and fully trust its certificate</h2>
+          <p>Open Proxyman and follow its certificate setup (<mark class="todo">TODO (owner capture): the button's name in Proxyman</mark>). It downloads a profile. Open <b>Settings</b>, tap <b>Profile Downloaded</b>, then <b>Install</b>.</p>
+          <p>Then turn on full trust: <b>Settings › General › About › Certificate Trust Settings</b>, and switch on Proxyman's certificate. iOS warns you about it; that's why you'll remove it in step 8. Without full trust, Proxyman can't show the NAVEE app's responses.</p>
+        </div>
+        <div class="shots">
+          <figure class="shot">
+            <div class="ph" role="img" aria-label="iOS Settings showing the Install Profile screen for Proxyman's certificate, with Install circled.">
+              <span class="ph-n">Screenshot 2</span>
+              <span class="ph-what">Settings: Install Profile, Install circled</span>
+              <span class="ph-src">Owner capture</span>
+              <span class="ph-alt">iOS Settings showing the Install Profile screen for Proxyman's certificate, with Install circled.</span>
+            </div>
+            <figcaption><b>1.</b> Install the profile.</figcaption>
+          </figure>
+          <figure class="shot">
+            <div class="ph" role="img" aria-label="iOS Certificate Trust Settings with the switch for Proxyman's certificate turned on and circled.">
+              <span class="ph-n">Screenshot 3</span>
+              <span class="ph-what">Settings: Certificate Trust Settings, switch on and circled</span>
+              <span class="ph-src">Owner capture</span>
+              <span class="ph-alt">iOS Certificate Trust Settings with the switch for Proxyman's certificate turned on and circled.</span>
+            </div>
+            <figcaption><b>2.</b> Turn on full trust.</figcaption>
+          </figure>
+        </div>
+      </li>
+
+      <!-- Step 3 -->
+      <li class="step" id="capture">
+        <div class="step-text">
+          <h2>Start capturing</h2>
+          <p>In Proxyman, start capturing (<mark class="todo">TODO (owner capture): the start control's name</mark>). The first time, iOS asks to add a VPN configuration: allow it. The VPN is local: it runs on your iPhone.</p>
+        </div>
+        <div class="shots">
+          <figure class="shot">
+            <div class="ph" role="img" aria-label="Proxyman's main screen with capturing turned on; the start control is circled.">
+              <span class="ph-n">Screenshot 4</span>
+              <span class="ph-what">Proxyman: capturing on, start control circled</span>
+              <span class="ph-src">Owner capture</span>
+              <span class="ph-alt">Proxyman's main screen with capturing turned on; the start control is circled.</span>
+            </div>
+            <figcaption>Capturing is on.</figcaption>
+          </figure>
+        </div>
+      </li>
+
+      <!-- Step 4 -->
+      <li class="step" id="sign-in">
+        <div class="step-text">
+          <h2>Sign out of the NAVEE app, then back in</h2>
+          <p>Before you sign out, check you know how to sign back in to NAVEE.</p>
+          <p>Open the NAVEE app and sign out (<mark class="todo">TODO (owner capture): where Sign out is, as the NAVEE app names it</mark>). Then sign back in with the account that owns your scooter. Proxyman records the sign-in.</p>
+        </div>
+        <div class="shots">
+          <figure class="shot">
+            <div class="ph" role="img" aria-label="The NAVEE app's account screen with the sign-out button circled. Account details are blurred.">
+              <span class="ph-n">Screenshot 5</span>
+              <span class="ph-what">NAVEE app: sign out, button circled</span>
+              <span class="ph-src">Owner capture</span>
+              <span class="ph-alt">The NAVEE app's account screen with the sign-out button circled. Account details are blurred.</span>
+            </div>
+            <figcaption><b>1.</b> Sign out.</figcaption>
+          </figure>
+          <figure class="shot">
+            <div class="ph" role="img" aria-label="The NAVEE app's sign-in screen, with the sign-in button circled. The email address is blurred.">
+              <span class="ph-n">Screenshot 6</span>
+              <span class="ph-what">NAVEE app: sign in again</span>
+              <span class="ph-src">Owner capture</span>
+              <span class="ph-alt">The NAVEE app's sign-in screen, with the sign-in button circled. The email address is blurred.</span>
+            </div>
+            <figcaption><b>2.</b> Sign back in.</figcaption>
+          </figure>
+        </div>
+      </li>
+
+      <!-- Step 5 -->
+      <li class="step" id="filter">
+        <div class="step-text">
+          <h2>Find the sign-in in Proxyman</h2>
+          <p>Go back to Proxyman. In its search box, type the NAVEE sign-in host: <mark class="todo">TODO (owner capture): the sign-in host</mark>. Only the NAVEE app's requests to it stay in the list.</p>
+          <p>Tap the sign-in request: <mark class="todo">TODO (owner capture): its method and path, as Proxyman lists it</mark>. If there are several, take the newest.</p>
+        </div>
+        <div class="shots">
+          <figure class="shot">
+            <div class="ph" role="img" aria-label="Proxyman's request list filtered to the NAVEE sign-in host. The search box and the sign-in request are circled.">
+              <span class="ph-n">Screenshot 7</span>
+              <span class="ph-what">Proxyman: list filtered to the sign-in host; search box and sign-in request circled</span>
+              <span class="ph-src">Owner capture</span>
+              <span class="ph-alt">Proxyman's request list filtered to the NAVEE sign-in host. The search box and the sign-in request are circled.</span>
+            </div>
+            <figcaption>Filter, then tap the sign-in.</figcaption>
+          </figure>
+        </div>
+      </li>
+
+      <!-- Step 6 -->
+      <li class="step" id="user-id">
+        <div class="step-text">
+          <h2>Find your user ID in the response</h2>
+          <p>Open the request's response and its body (<mark class="todo">TODO (owner capture): Proxyman's tab names for these</mark>). Find the field <mark class="todo">TODO (owner capture): the user ID field's name</mark>.</p>
+          <p>Its value is a whole number, usually 8 digits, like <code>12345678</code> (a made-up number). That's your account number. Write it down.</p>
+          <p class="note">Keep it private, like a key: anyone with the number can make your scooter's owner key.</p>
+        </div>
+        <div class="shots">
+          <figure class="shot">
+            <div class="ph" role="img" aria-label="Proxyman showing the sign-in response body. The user ID field is circled with an arrow pointing to it. The number shown is made up; tokens and the email address are blurred.">
+              <span class="ph-n">Screenshot 8</span>
+              <span class="ph-what">Proxyman: response body, user ID field circled with an arrow</span>
+              <span class="ph-src">Owner capture</span>
+              <span class="ph-alt">Proxyman showing the sign-in response body. The user ID field is circled with an arrow pointing to it. The number shown is made up; tokens and the email address are blurred.</span>
+            </div>
+            <figcaption>The response body.</figcaption>
+          </figure>
+          <figure class="shot wide">
+            <div class="ph crop" role="img" aria-label="Close-up of the user ID field and its value, the made-up number 12345678.">
+              <span class="ph-n">Screenshot 9</span>
+              <span class="ph-what">Close-up of the user ID field (cut from Screenshot 8)</span>
+              <span class="ph-src">Cut from 8</span>
+              <span class="ph-alt">Close-up of the user ID field and its value, the made-up number 12345678.</span>
+            </div>
+            <figcaption>This number, usually 8 digits, is the one Volt needs.</figcaption>
+          </figure>
+        </div>
+      </li>
+    </ol>
+
+    <aside class="wrong" id="not-navee-id" aria-labelledby="wrong-title">
+      <div class="step-text">
+        <h2 id="wrong-title"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>Not the 13-digit NAVEE ID</h2>
+        <p>The NAVEE app's own settings show a 13-digit <b>NAVEE ID</b> with a Copy button (<mark class="todo">TODO (owner capture): where, as the NAVEE app names it</mark>). That's a different number, and a key made from it is one your scooter refuses.</p>
+        <p>Volt says so if you type it. Use the user ID from step 6.</p>
+      </div>
+      <div class="shots">
+        <figure class="shot">
+          <div class="ph" role="img" aria-label="The NAVEE app's settings showing the 13-digit NAVEE ID, crossed out: not the number Volt needs. The number shown is made up.">
+            <span class="ph-n">Screenshot 10</span>
+            <span class="ph-what">NAVEE app: the 13-digit NAVEE ID, crossed out</span>
+            <span class="ph-src">Owner capture</span>
+            <span class="ph-alt">The NAVEE app's settings showing the 13-digit NAVEE ID, crossed out: not the number Volt needs. The number shown is made up.</span>
+          </div>
+          <figcaption><b>Not this number.</b></figcaption>
+        </figure>
+        <figure class="shot">
+          <div class="ph" role="img" aria-label="Volt's account number page refusing a 13-digit number: That looks like the NAVEE ID from the NAVEE app's settings.">
+            <span class="ph-n">Screenshot 11</span>
+            <span class="ph-what">Volt: refusing a NAVEE ID</span>
+            <span class="ph-src render">Volt render</span>
+            <span class="ph-alt">Volt's account number page refusing a 13-digit number: That looks like the NAVEE ID from the NAVEE app's settings.</span>
+          </div>
+          <figcaption>Volt tells you if you type it.</figcaption>
+        </figure>
+      </div>
+    </aside>
+
+    <ol class="steps" start="7">
+      <!-- Step 7 (the counter carries on from the first list) -->
+      <li class="step" id="volt">
+        <div class="step-text">
+          <h2>Type it into Volt</h2>
+          <p>Open Volt. In setup, answer <b>No, this is my first time</b>, then <b>Yes, keep it</b>.</p>
+          <p>On <b>Best ways for you</b>, choose <b>Use your NAVEE account number</b> (the first way there) and tap <b>Continue</b>. Type the number and tap <b>Save and continue</b>.</p>
+          <p>Then pick your scooter on <b>Find your scooter</b>.</p>
+        </div>
+        <div class="shots">
+          <figure class="shot">
+            <div class="ph" role="img" aria-label="Volt's setup question Already have a key or a backup?, with No, this is my first time circled.">
+              <span class="ph-n">Screenshot 12</span>
+              <span class="ph-what">Volt: Already have a key or a backup? “No, this is my first time” circled</span>
+              <span class="ph-src render">Volt render</span>
+              <span class="ph-alt">Volt's setup question Already have a key or a backup?, with No, this is my first time circled.</span>
+            </div>
+            <figcaption><b>No, this is my first time</b></figcaption>
+          </figure>
+          <figure class="shot">
+            <div class="ph" role="img" aria-label="Volt's setup question Keep using the NAVEE app with this scooter?, with Yes, keep it circled.">
+              <span class="ph-n">Screenshot 13</span>
+              <span class="ph-what">Volt: Keep using the NAVEE app? “Yes, keep it” circled</span>
+              <span class="ph-src render">Volt render</span>
+              <span class="ph-alt">Volt's setup question Keep using the NAVEE app with this scooter?, with Yes, keep it circled.</span>
+            </div>
+            <figcaption><b>Yes, keep it</b></figcaption>
+          </figure>
+          <figure class="shot">
+            <div class="ph" role="img" aria-label="Volt's Best ways for you page, with Use your NAVEE account number circled at the top.">
+              <span class="ph-n">Screenshot 14</span>
+              <span class="ph-what">Volt: Best ways for you, “Use your NAVEE account number” circled</span>
+              <span class="ph-src render">Volt render</span>
+              <span class="ph-alt">Volt's Best ways for you page, with Use your NAVEE account number circled at the top.</span>
+            </div>
+            <figcaption><b>Use your NAVEE account number</b>, then <b>Continue</b></figcaption>
+          </figure>
+          <figure class="shot">
+            <div class="ph" role="img" aria-label="Volt's Use your NAVEE account number page with the made-up number 12345678 typed in and Save and continue circled.">
+              <span class="ph-n">Screenshot 15</span>
+              <span class="ph-what">Volt: the number typed (12345678), “Save and continue” circled</span>
+              <span class="ph-src render">Volt render</span>
+              <span class="ph-alt">Volt's Use your NAVEE account number page with the made-up number 12345678 typed in and Save and continue circled.</span>
+            </div>
+            <figcaption>Type the number, then <b>Save and continue</b></figcaption>
+          </figure>
+          <figure class="shot">
+            <div class="ph" role="img" aria-label="Volt's Find your scooter page listing a nearby scooter.">
+              <span class="ph-n">Screenshot 16</span>
+              <span class="ph-what">Volt: Find your scooter</span>
+              <span class="ph-src render">Volt render</span>
+              <span class="ph-alt">Volt's Find your scooter page listing a nearby scooter.</span>
+            </div>
+            <figcaption>Pick your scooter.</figcaption>
+          </figure>
+        </div>
+      </li>
+
+      <!-- Step 8 -->
+      <li class="step" id="remove">
+        <div class="step-text">
+          <h2>Stop capturing and remove the certificate</h2>
+          <p>In Proxyman, stop capturing. Then undo step 2:</p>
+          <p>Turn off full trust under <b>Settings › General › About › Certificate Trust Settings</b>. Then delete the profile under <b>Settings › General › VPN &amp; Device Management</b>: tap Proxyman's profile, then <b>Remove Profile</b>.</p>
+          <p class="note">You can delete Proxyman too.</p>
+        </div>
+        <div class="shots">
+          <figure class="shot">
+            <div class="ph" role="img" aria-label="iOS Certificate Trust Settings with the switch for Proxyman's certificate turned off and circled.">
+              <span class="ph-n">Screenshot 17</span>
+              <span class="ph-what">Settings: Certificate Trust Settings, switch off and circled</span>
+              <span class="ph-src">Owner capture</span>
+              <span class="ph-alt">iOS Certificate Trust Settings with the switch for Proxyman's certificate turned off and circled.</span>
+            </div>
+            <figcaption><b>1.</b> Turn off full trust.</figcaption>
+          </figure>
+          <figure class="shot">
+            <div class="ph" role="img" aria-label="iOS VPN and Device Management showing Proxyman's profile, with Remove Profile circled.">
+              <span class="ph-n">Screenshot 18</span>
+              <span class="ph-what">Settings: VPN &amp; Device Management, the profile, “Remove Profile” circled</span>
+              <span class="ph-src">Owner capture</span>
+              <span class="ph-alt">iOS VPN and Device Management showing Proxyman's profile, with Remove Profile circled.</span>
+            </div>
+            <figcaption><b>2.</b> Remove the profile.</figcaption>
+          </figure>
+        </div>
+      </li>
+    </ol>
+
+    <section class="after" aria-labelledby="after-title">
+      <h2 id="after-title">What Volt keeps</h2>
+      <ul>
+        <li><b>Only the key,</b> in the iPhone's Keychain like any owner key. The number itself isn't saved, logged, or put in backups or diagnostics.</li>
+        <li><b>A wrong number</b> makes a key your scooter refuses. Volt says so, and nothing changes on the scooter. Check the number and try again.</li>
+      </ul>
+      <p>The details are in <a href="https://github.com/JJRicks/volt/blob/main/docs/iphone-account-number.md">Volt's docs</a>.</p>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p class="foot-strong">Volt isn't affiliated with Proxyman or NAVEE.</p>
+    <p>Volt is an independent project. Proxyman and NAVEE are named here only to show the steps; their names are trademarks of their respective owners.</p>
+    <p class="foot-links"><a href="../../">Volt home</a><a href="https://github.com/JJRicks/volt">GitHub</a></p>
+  </footer>
+</body>
+</html>
