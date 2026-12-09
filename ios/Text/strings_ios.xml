@@ -230,8 +230,8 @@
     <string name="ios_lab_command_source" volt:screen="Try sheet" volt:purpose="caption" volt:safety="experimental">Command %1$s · status byte %2$d</string>
     <string name="ios_lab_command_source_selector" volt:screen="Try sheet" volt:purpose="caption" volt:safety="experimental">Command %1$s, selector %2$d · status byte %3$d</string>
     <!-- A drive mode the scooter reports by a number Volt has no name for, in the ride recording notice and Riding mode.
-         %1$s: the number as Volt shows a raw reading, "7 (raw)". -->
-    <string name="ios_ride_mode_raw" volt:screen="Ride recording notice, Riding mode" volt:purpose="label">Mode %1$s</string>
+         %1$s: the scooter's number for the mode, "7". "(raw)": Volt shows the scooter's own number, not a mode name. -->
+    <string name="ios_ride_mode_raw" volt:screen="Ride recording notice, Riding mode" volt:purpose="label">Mode %1$s (raw)</string>
     <!-- Usable ride energy (Home capacity widget and Battery › Estimates): the short state while there is no estimate, or
          beside it. "Experimental estimate": enough rides for an estimate. -->
     <string name="ios_dashboard_capacity_label_estimate" volt:screen="Home capacity widget" volt:purpose="status" volt:safety="experimental">Experimental estimate</string>
