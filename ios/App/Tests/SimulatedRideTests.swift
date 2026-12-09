@@ -223,7 +223,7 @@ final class SimulatedRideTests: XCTestCase {
         XCTAssertFalse(relaunched.rides.recording)
         XCTAssertNil(relaunchedHardware.started, "no phone recording for it")
         let text = try String(contentsOf: root.appendingPathComponent("rides/\(id).csv"), encoding: .utf8)
-        XCTAssertTrue(text.split(separator: "\n").last?.hasPrefix("STOP") ?? false, "finished in its file")
+        XCTAssertEqual(text.components(separatedBy: "\n").filter { $0.contains(",STOP,") }.count, 1, "finished in its file")
     }
 
     func testARealScooterCantBeChosenWhileASimulatedRideRecords() throws {
