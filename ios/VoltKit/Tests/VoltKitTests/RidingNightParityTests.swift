@@ -382,6 +382,15 @@ final class RidingNightParityTests: XCTestCase {
             check(RidingFrames.slow(stationary: st, speedKmh: v) == bool(r[2]) && RidingFrames.still(stationary: st, liveKmh: v) == bool(r[3])
                   && (menu == nil) == (r[4] is NSNull), "still \(r)", &failures)
         }
+        // Android #1022's faster-aware tune menu speed (review of 3fda8f06, F01), bit for bit.
+        let menuFast = rows(s, "menuFast")
+        XCTAssertEqual(menuFast.count, 5 * 5 * 2 * 4 * 2)
+        for r in menuFast {
+            let got = RidingFrames.menuKmh(connected: bool(r[0]), peakKmh: od(r[1]), fastKmh: od(r[2]), fastMs: long(r[3]), nowMs: long(r[4]))
+            let want = od(r[5])
+            checked += 1
+            check(got == nil && want == nil || got != nil && want != nil && sameD(got!, want!), "menuFast \(r): \(String(describing: got))", &failures)
+        }
         for r in rows(s, "picker") {
             let sheet = RidingFrames.PickerSheet()
             var i = 0
