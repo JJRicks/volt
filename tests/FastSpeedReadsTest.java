@@ -42,6 +42,8 @@ public final class FastSpeedReadsTest {
             captureRules();
             capture();
             captureAcrossReconnect();
+            batteryReads();
+            batteryLoop();
         } finally {
             for (File d : directories) delete(d);
         }
@@ -438,8 +440,8 @@ public final class FastSpeedReadsTest {
         check(ble.contains("boolean wanted=fastReads.wanted(fastEnabled(),ready,visible,capture,t);"), "the loop passes the capture to wanted()");
         check(ble.contains("fastReads.due(wanted,fastWriteBusy(),capture,t)"), "and to due() (the write pause stays)");
         check(ble.contains("private boolean capturing(){return devBuild()&&fastEnabled();}"), "a capture only in a development build");
-        check(ble.contains("fastLoop.stop();fastQueued=null;writeCapture(true);}"), "every end of a link writes the capture");
-        check(ble.contains("if((fastLoop.running()||fastReads.outstanding())&&FastSpeedCapture.kept(cmd)&&capturing())"), "frames are kept while the loop runs");
+        check(ble.contains("fastLoop.stop();fastQueued=null;fastBatteryQueued=null;fastBattery.cancel();writeCapture(true);}"), "every end of a link writes the capture");
+        check(ble.contains("if((fastLoop.running()||fastReads.outstanding()||fastBattery.outstanding())&&FastSpeedCapture.kept(cmd)&&capturing())"), "frames are kept while the loop runs");
     }
 
     private static String src(String path) {
@@ -449,7 +451,7 @@ public final class FastSpeedReadsTest {
 
     private static void capture() {
         FastSpeedCapture c = new FastSpeedCapture();
-        for (int cmd : new int[]{0x30, 0x31, 0x63, 0x7a, 0x70, 0x72, 0x74}) c.add(1, cmd, new byte[]{0, 1, 2});
+        for (int cmd : new int[]{0x30, 0x31, 0x63, 0x7a, 0x70, 0x73, 0x74, 0x75, 0x79}) c.add(1, cmd, new byte[]{0, 1, 2});
         check(c.size() == 0, "never the owner check, the PIN or any other read");
         c.add(5, 0x92, new byte[]{0, 0x61, 0, 0x2a, 0});
         c.add(3, 0x71, new byte[]{0, 0x2a, 0x2a});
@@ -458,6 +460,10 @@ public final class FastSpeedReadsTest {
         check(text.contains("3\t0x71\t002a2a\n4\t0x90\t0001\n5\t0x92\t0061002a00\n"), "time order, raw hex with the status byte: " + text);
         for (int i = 0; i < FastSpeedCapture.REPLIES + 10; i++) c.add(10 + i, 0x71, new byte[]{0});
         check(c.size() == FastSpeedCapture.REPLIES + 2, "a ring of " + FastSpeedCapture.REPLIES + " replies");
+        c.add(20_000, 0x72, new byte[]{0, 0x50, 0x10, 0x27});
+        check(c.size() == FastSpeedCapture.REPLIES + 3 && c.text().contains("20000\t0x72\t00501027\n"), "capture 3: a 0x72 battery read is kept");
+        for (int i = 0; i < FastSpeedCapture.BATTERY + 10; i++) c.add(30_000 + i, 0x72, new byte[]{0});
+        check(c.size() == FastSpeedCapture.REPLIES + FastSpeedCapture.BATTERY + 2, "0x72 in its own ring of " + FastSpeedCapture.BATTERY + ", the 0x71 ring untouched");
     }
 
     /**
@@ -513,6 +519,109 @@ public final class FastSpeedReadsTest {
         check(with[4] >= 10, "pushes captured alongside: " + with[4]);
         long[] without = captureRide(false);
         check(without[1] == 0, "fixture: without a capture, a 28 km/h push asks no read: " + without[1]);
+    }
+
+    // ---- CAPTURE BUILD ONLY, capture 3: the extra 0x72 battery read between the 0x71 reads ----
+
+    /** BatteryReads' rules: capture only, one at a time, its period, the write pause, the 0x71 read first, misses, refusal. */
+    private static void batteryReads() {
+        FastSpeedCapture.BatteryReads b = new FastSpeedCapture.BatteryReads();
+        check(!b.due(false, true, true, false, false, 0), "no capture (a release build): never");
+        check(!b.due(true, false, true, false, false, 0), "the 0x71 loop wants no reads: none");
+        check(!b.due(true, true, false, false, false, 0), "the read policy stopped 0x72 on this link: none");
+        check(!b.due(true, true, true, true, false, 0), "a write in flight: none");
+        check(!b.due(true, true, true, false, true, 0), "the 0x71 read queued or out: none");
+        check(b.due(true, true, true, false, false, 0), "otherwise due");
+        b.asked(0, false);
+        check(b.busy() && !b.due(true, true, true, false, false, 200), "one at a time (and the 0x71 read waits: busy)");
+        check(!b.shared() && b.answered(0, 170) && !b.busy(), "its reply takes it; not the poll's, so the readings don't get it");
+        check(!b.due(true, true, true, false, false, 300) && b.due(true, true, true, false, false, 350), "the next one PERIOD_MS (350) after the last ask");
+        check(!b.answered(0, 400), "a 0x72 reply with none out is the battery poll's own: untouched");
+        b.asked(400, true);
+        check(b.shared() && b.answered(0, 560), "the poll's own read joined it: its reply goes to the readings as before");
+        for (long t = 1000; t < 4000; t += 1000) { b.asked(t, false); check(b.expire(t + FastSpeedCapture.BatteryReads.ANSWER_TIMEOUT_MS), "a miss"); }
+        check(b.stopped() && !b.due(true, true, true, false, false, 9000), "three misses in a row: stopped for the link");
+        b.reset();
+        check(b.due(true, true, true, false, false, 9000) && b.reads() == 0, "a new link starts again");
+        b.asked(9000, false); b.answered(1, 9100);
+        check(b.stopped() && !b.due(true, true, true, false, false, 10_000), "an error status: stopped for the link");
+        b.reset(); b.asked(0, false); b.cancel();
+        check(!b.outstanding() && b.due(true, true, true, false, false, 400), "a link's end cancels the read that was out");
+        check(Protocol.frame(FastSpeedCapture.BatteryReads.CMD, null).length == 7, "0x72 in read form (7 bytes), the battery poll's own builder");
+        String ble = src("src/com/jjricks/volt/BleController.java");
+        check(ble.contains("fastBattery.due(capture,wanted,readPolicy!=null&&readPolicy.allowed(FastSpeedCapture.BatteryReads.CMD),fastWriteBusy(),fastQueued!=null||fastReads.outstanding(),t)){byte[] frame=Protocol.frame(FastSpeedCapture.BatteryReads.CMD,null);"),
+                "the loop asks 0x72 with the capture, the write pause and the 0x71 read's turn, in read form");
+        check(ble.contains("if(fastQueued==null&&fastBatteryQueued==null&&!fastBattery.busy()&&fastReads.due(wanted,fastWriteBusy(),capture,t))"), "the 0x71 read waits for the 0x72 one");
+        check(ble.contains("if(frame==fastBatteryQueued){fastBatteryQueued=null;fastBatteryOwn=!fastBatteryShared;if(fastWriteBusy()&&fastBatteryOwn){pump();return;}"), "a write started since it was queued drops it at the radio");
+        check(ble.contains("if(cmd==FastSpeedCapture.BatteryReads.CMD&&fastBattery.outstanding()){boolean feed=fastBattery.shared();fastBattery.answered(f.error(),now());return feed;}")
+                && ble.contains("boolean fed=f.cmd!=0x7a&&f.cmd!=0x63&&fastFrame(f);\n                if(fed)feed(f.cmd,f.data,now());"), "its own replies stay out of the readings");
+        int frames = 0; for (int i = ble.indexOf("Protocol.frame(FastSpeedCapture.BatteryReads.CMD"); i >= 0; i = ble.indexOf("Protocol.frame(FastSpeedCapture.BatteryReads.CMD", i + 1)) frames++;
+        check(frames == 1 && FastSpeedCapture.BatteryReads.CMD == 0x72, "one 0x72 builder in the loop and no other opcode");
+    }
+
+    /**
+     * BleController's tick (every 50 ms) with a capture on, the 0x71 read and the 0x72 read through one loop, answers after
+     * 150 ms (0x71) and 170 ms (0x72), pushes once a second, a write in flight from 6 s to 7.5 s; the capture is then written
+     * to a file as BleController's writer does, and read back.
+     */
+    private static void batteryLoop() throws Exception {
+        FastSpeedReads r = running(0);
+        FastSpeedReads.Loop loop = new FastSpeedReads.Loop();
+        FastSpeedCapture.BatteryReads b = new FastSpeedCapture.BatteryReads();
+        FastSpeedCapture cap = new FastSpeedCapture();
+        check(loop.start(true), "riding mode starts the loop");
+        long speedAnswerAt = -1, batteryAnswerAt = -1;
+        List<Long> battery = new ArrayList<>(), speed = new ArrayList<>();
+        int overlap = 0, duringWrite = 0, batteryKept = 0;
+        for (long t = 0; t <= 12_000; t += 10) {
+            boolean writeBusy = t >= 6000 && t < 7500;
+            if (t % 1000 == 0) {
+                r.pushed(12.0, t); r.shown(t);
+                cap.add(t, 0x90, new byte[]{0, 0, 1}); cap.add(t, 0x92, new byte[]{0, 0x61, 0, 120, 0});
+            }
+            if (speedAnswerAt >= 0 && t >= speedAnswerAt) {
+                byte[] f = new byte[15]; System.arraycopy(answer(120, false), 0, f, 1, 14); cap.add(t, 0x71, f);
+                r.answered(0, answer(120, false), t); speedAnswerAt = -1;
+            }
+            if (batteryAnswerAt >= 0 && t >= batteryAnswerAt) {
+                check(b.outstanding() && !b.shared(), "the 0x72 reply is the loop's own");
+                cap.add(t, 0x72, new byte[]{0, 0x50, (byte) 0xa0, (byte) 0x86, 0x01, 0, (byte) (t / 10), 0x1f, 0, 0});
+                b.answered(0, t); batteryKept++; batteryAnswerAt = -1;
+            }
+            if (t % 50 != 0) continue;
+            r.expire(t); b.expire(t);
+            boolean wanted = r.wanted(true, true, true, true, t);
+            if (!loop.keep(wanted, r.outstanding() || b.outstanding(), false)) break;
+            if (!b.busy() && r.due(wanted, writeBusy, true, t)) {
+                r.asked(t); speedAnswerAt = t + 150; speed.add(t);
+                if (writeBusy) duringWrite++;
+            }
+            if (b.due(true, wanted, true, writeBusy, r.outstanding(), t)) {
+                b.asked(t, false); batteryAnswerAt = t + 170; battery.add(t);
+                if (writeBusy) duringWrite++;
+            }
+            if (r.outstanding() && b.outstanding()) overlap++;
+        }
+        check(duringWrite == 0, "no read during the write: " + duringWrite);
+        check(overlap == 0, "one read on the link at a time: " + overlap);
+        List<Long> gaps = new ArrayList<>();
+        for (int i = 1; i < battery.size(); i++) if (battery.get(i - 1) >= 7500 || battery.get(i) < 6000) gaps.add(battery.get(i) - battery.get(i - 1));
+        Collections.sort(gaps);
+        check(gaps.get(0) >= FastSpeedCapture.BatteryReads.PERIOD_MS && gaps.get(gaps.size() - 1) <= 400, "0x72 every 350-400 ms outside the write: " + gaps);
+        boolean resumed = false; for (long a : battery) resumed |= a >= 7500 && a <= 7500 + 150 + 50;
+        check(resumed, "0x72 resumes as the write ends (right after the 0x71 read): " + battery);
+        List<Long> speedGaps = new ArrayList<>();
+        for (int i = 1; i < speed.size(); i++) if (speed.get(i - 1) >= 7500 || speed.get(i) < 6000) speedGaps.add(speed.get(i) - speed.get(i - 1));
+        Collections.sort(speedGaps);
+        check(speedGaps.get(0) >= FastSpeedReads.PERIOD_MS && speedGaps.get(speedGaps.size() - 1) <= 400, "0x71 goes on, every 300-400 ms: " + speedGaps);
+        check(battery.size() >= 25 && speed.size() >= 25, "both reads ran: " + battery.size() + " x 0x72, " + speed.size() + " x 0x71");
+        File dir = Files.createTempDirectory("fast-capture-3").toFile(); directories.add(dir);
+        File out = new File(dir, FastSpeedCapture.FILE_NAME);
+        Files.write(out.toPath(), cap.text().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        int lines72 = 0, lines71 = 0;
+        for (String line : Files.readAllLines(out.toPath())) { if (line.contains("\t0x72\t")) lines72++; if (line.contains("\t0x71\t")) lines71++; }
+        check(lines72 == batteryKept && lines72 >= 25, "every 0x72 reply is in the file: " + lines72 + " of " + batteryKept);
+        check(lines71 >= 25, "beside the 0x71 replies: " + lines71);
     }
 
     private static void delete(File f) {
