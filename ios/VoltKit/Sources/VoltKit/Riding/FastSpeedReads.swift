@@ -1,0 +1,323 @@
+// Faster live readings (Lab, off by default): Android's FastSpeedReads.java (2.0.8, #996 r5), the same rules on one
+// clock (ms). The scooter pushes its ride report (0x92) about once a second; with the switch on, Session also asks for
+// the ride read (0x71) between pushes while riding mode is on screen, and riding mode shows that speed when it is newer
+// than the push. It only ever reads, and only feeds what is shown: recordings, the range estimate and every other reading
+// still take the pushed speed alone.
+//
+// Measured on a UT5 Ultra X (25852), Dec 8 2026: pushes every 1065 ms (median); 0x71 answered in 150 ms (median, max
+// 454 ms), 14 bytes, byte 0 the speed x10 km/h mod 256 (one byte that wraps every 25.6 km/h; byte 1 is not a high byte).
+// Other families: ModelRegistry.rideReadSpeed (none known yet).
+//
+// The rules (the Java's comment has the reviews behind each):
+// - Wanted only with the switch on, a known layout, the link ready, Volt in front and a screen that shows the live speed
+//   saying so within SHOWN_HOLD_MS (shown()). Never while a write is in flight (due()'s writeBusy).
+// - One read at a time: the next is asked when the previous answer lands, no sooner than PERIOD_MS after the previous ask,
+//   or once it has gone ANSWER_TIMEOUT_MS unanswered (a miss).
+// - Each answer is unwrapped by WINDOWS around the latest push (PUSH_FRESH_MS) and the chain's last SURE answer
+//   (CONTINUITY_MS), intersected: sure only when exactly one candidate (wire + 25.6 x k) fits; two or more: unsure, never
+//   shown, never a reference; none: the answers disagree with the push or the chain, which is dropped.
+// - Each push checks the chain at once; an answer asked before the latest push landed is never shown over it.
+// - Max takes a shown speed only once the next push agrees with it (pushed(), top()), never one from before the riding
+//   session opened.
+// - The stillness gates take moving evidence from every answer whose wire byte isn't 0 (moving()), kept through a
+//   refused, dropped or disagreeing read until it ages out.
+// - It stops for the rest of the link after MISSES_TO_STOP misses in a row, an error status, an answer whose length
+//   doesn't match the layout, or DISAGREES_TO_STOP pushes in a row that disagree (each push counts once).
+
+public final class FastSpeedReads {
+    /// The Lab switch (app_settings; travels in a backup: PrefsRegistry.App.fasterLiveReadings). Off when absent.
+    public static let KEY = "faster_live_readings"
+    public static let CMD = 0x71
+    public static let PERIOD_MS: Int64 = 300
+    public static let ANSWER_TIMEOUT_MS: Int64 = 1000
+    public static let MISSES_TO_STOP = 3
+    /// A screen's "the live speed is showing" (shown()) counts this long.
+    public static let SHOWN_HOLD_MS: Int64 = 1500
+    /// One byte of speed x 10 wraps every 256 tenths.
+    public static let WRAP_KMH = 25.6
+    /// The chain's last sure answer is a reference this long (answers land about 300 ms apart).
+    public static let CONTINUITY_MS: Int64 = 1500
+    /// A push is a reference this long (pushes come about once a second).
+    public static let PUSH_FRESH_MS: Int64 = 1500
+    /// How far the speed can move between two readings (window(), reachKmh()): REACH_KMH for the byte's steps and the
+    /// scooter's own measurement, plus a strong launch or hard braking per second.
+    public static let REACH_KMH = 4.0, RISE_KMH_PER_S = 25.0, FALL_KMH_PER_S = 35.0
+    /// A push's speed may be up to this old when it lands.
+    public static let PUSH_LAG_MS: Int64 = 200
+    /// Pushes in a row that disagree with the answers before the faster readings stop for the link (a wrong layout).
+    public static let DISAGREES_TO_STOP = 3
+
+    public enum Stop: String, Sendable { case NONE, MISSES, REFUSED, LAYOUT, DISAGREES }
+
+    private var speedLayout: [Int]?
+    private var isOutstanding = false
+    private var askedMs: Int64 = -1, shownMs: Int64 = -1
+    private var missesInRow = 0
+    private var readCount: Int64 = 0, answerCount: Int64 = 0, missCount: Int64 = 0
+    private var stopped: Stop = .NONE
+    private var sample = Double.nan
+    private var sampleAtMs: Int64 = -1
+    /// The latest push's speed and time, or -1.
+    private var pushKmh = Double.nan
+    private var pushMs: Int64 = -1
+    /// The chain's last sure answer, unwrapped (the next one's reference), when it was asked and when it landed, or -1.
+    private var readKmh = Double.nan
+    private var readMs: Int64 = -1, readAskMs: Int64 = -1
+    /// Disagreeing pushes in a row, the latest push counted in it (-1: none), and whether an answer agreed with the latest push.
+    private var disagreeRun = 0
+    private var disagreePushMs: Int64 = -1
+    private var pushAgreed = false
+    /// The highest speed shown since the latest push (Max takes it once the next push agrees), when it was asked and landed.
+    private var peakKmh = Double.nan
+    private var peakAskMs: Int64 = -1, peakMs: Int64 = -1
+    /// Max's share (top()): the highest agreed peak that landed at or after topSinceMs (-1: nobody asked yet).
+    private var topKmh = Double.nan
+    private var topSinceMs: Int64 = -1
+    /// The stillness gates' moving evidence (moving()): the latest answer whose wire byte wasn't 0, at least this fast.
+    private var movingAt = Double.nan
+    private var movingAtMs: Int64 = -1
+
+    public init() {}
+
+    /// A new link (or none): everything starts again with this model's layout (ModelRegistry.rideReadSpeed; nil: none).
+    public func reset(_ layout: [Int]?) {
+        speedLayout = layout
+        isOutstanding = false; askedMs = -1; missesInRow = 0; readCount = 0; answerCount = 0; missCount = 0; stopped = .NONE
+        sample = .nan; sampleAtMs = -1; pushKmh = .nan; pushMs = -1; drop()
+        disagreeRun = 0; disagreePushMs = -1; pushAgreed = false; peakKmh = .nan; movingAt = .nan; movingAtMs = -1
+    }
+    /// The model became known (or changed) on this link: its layout, keeping the counts.
+    public func layout(_ layout: [Int]?) {
+        if speedLayout == layout { return }
+        speedLayout = layout
+        sample = .nan; sampleAtMs = -1; peakKmh = .nan; drop()
+    }
+    public func supported() -> Bool { speedLayout != nil }
+
+    /// A screen showing the live speed says so (riding mode's refresh).
+    public func shown(_ nowMs: Int64) { shownMs = nowMs }
+    /// The scooter pushed its ride report: speed in km/h.
+    public func pushed(_ kmh: Double, _ nowMs: Int64) {
+        if !kmh.isFinite || kmh < 0 { return }
+        // The previous push ends: one an answer agreed with, and none disagreed with, ends a run of disagreeing pushes.
+        if pushMs >= 0 && pushAgreed && disagreePushMs != pushMs { disagreeRun = 0 }
+        pushAgreed = false
+        pushKmh = kmh; pushMs = nowMs
+        // The chain's last sure answer must be in this push's window: else it is dropped and its sample no longer shown.
+        if chain(nowMs) && !FastSpeedReads.inside(kmh, FastSpeedReads.window(readKmh, readAskMs, readMs, nowMs - FastSpeedReads.PUSH_LAG_MS, nowMs)) {
+            _ = disagrees()
+        }
+        // Max takes the highest shown speed since the previous push once this push agrees with it (top()).
+        if peakKmh.isFinite && FastSpeedReads.inside(kmh, FastSpeedReads.window(peakKmh, peakAskMs, peakMs, nowMs - FastSpeedReads.PUSH_LAG_MS, nowMs))
+            && topSinceMs >= 0 && peakMs >= topSinceMs {
+            topKmh = topKmh.isFinite ? Swift.max(topKmh, peakKmh) : peakKmh
+        }
+        peakKmh = .nan
+    }
+
+    /// Whether reads should run now (before the write and cadence checks of due()).
+    public func wanted(_ enabled: Bool, _ ready: Bool, _ foreground: Bool, _ nowMs: Int64) -> Bool {
+        enabled && speedLayout != nil && stopped == .NONE && ready && foreground
+            && shownMs >= 0 && nowMs >= shownMs && nowMs - shownMs <= FastSpeedReads.SHOWN_HOLD_MS
+    }
+
+    /// Whether to ask for a 0x71 now.
+    public func due(_ wanted: Bool, _ writeBusy: Bool, _ nowMs: Int64) -> Bool {
+        if !wanted || writeBusy || isOutstanding { return false }
+        return askedMs < 0 || nowMs - askedMs >= FastSpeedReads.PERIOD_MS
+    }
+    /// A read went to the radio (Session.pump): its answer is due within ANSWER_TIMEOUT_MS.
+    public func asked(_ nowMs: Int64) { isOutstanding = true; askedMs = nowMs; readCount += 1 }
+    public func outstanding() -> Bool { isOutstanding }
+
+    /// An unanswered read past ANSWER_TIMEOUT_MS is a miss; true when this call counted one.
+    @discardableResult
+    public func expire(_ nowMs: Int64) -> Bool {
+        if !isOutstanding || nowMs - askedMs < FastSpeedReads.ANSWER_TIMEOUT_MS { return false }
+        isOutstanding = false; missCount += 1
+        missesInRow += 1
+        if missesInRow >= FastSpeedReads.MISSES_TO_STOP && stopped == .NONE { stopped = .MISSES }
+        return true
+    }
+
+    /// A 0x71 answer: status and the payload after it. Only an answer to a read this asked for counts (the connection's own
+    /// probe gets its answer too). Returns the speed it accepted for showing (unwrapped), or nil.
+    @discardableResult
+    public func answered(_ status: Int, _ payload: [UInt8], _ nowMs: Int64) -> Double? {
+        if !isOutstanding { return nil }
+        isOutstanding = false; answerCount += 1; missesInRow = 0
+        guard stopped == .NONE, let layout = speedLayout else { return nil }
+        if status != 0 { stopped = .REFUSED; return nil }
+        guard let wire = FastSpeedReads.speed(layout, payload) else { stopped = .LAYOUT; return nil }
+        let askMs = Swift.min(askedMs, nowMs)
+        // A byte that isn't 0 means the wheel turns, whatever the band: the stillness gates' evidence, sure or not.
+        if wire > 0 { movingAt = wire; movingAtMs = nowMs }
+        let chained = chain(nowMs) && nowMs > readMs
+        let push = pushMs >= 0 && pushMs <= nowMs && nowMs - pushMs <= FastSpeedReads.PUSH_FRESH_MS
+        if !chained && !push { drop(); return nil }
+        // Where the speed can be when this answer was read: the push's window and the last sure answer's, intersected.
+        var low = 0.0, high = Double.infinity
+        if chained {
+            let w = FastSpeedReads.window(readKmh, readAskMs, readMs, askMs, nowMs)
+            low = Swift.max(low, w[0]); high = Swift.min(high, w[1])
+        }
+        if push {
+            let w = FastSpeedReads.window(pushKmh, pushMs - FastSpeedReads.PUSH_LAG_MS, pushMs, askMs, nowMs)
+            low = Swift.max(low, w[0]); high = Swift.min(high, w[1])
+        }
+        var found = 0
+        var kmh = Double.nan
+        var k = 0
+        while wire + FastSpeedReads.WRAP_KMH * Double(k) <= high {
+            let c = FastSpeedReads.tenths(wire + FastSpeedReads.WRAP_KMH * Double(k))
+            k += 1
+            if c < low { continue }
+            found += 1; kmh = c
+        }
+        if found == 0 { return push ? disagrees() : dropped() }
+        if push { pushAgreed = true }
+        // Two bands or more fit: unsure, not shown, and not a reference (the last sure answer stays the chain's).
+        if found > 1 { return nil }
+        if kmh > 0 { movingAt = Swift.max(wire, kmh); movingAtMs = nowMs }
+        readKmh = kmh; readMs = nowMs; readAskMs = askMs
+        // Not shown when it was asked before the latest push landed (no newer than it).
+        if pushMs >= 0 && pushMs > askMs { return nil }
+        sample = kmh; sampleAtMs = nowMs
+        if !(kmh <= peakKmh) { peakKmh = kmh; peakAskMs = askMs; peakMs = nowMs }
+        return kmh
+    }
+
+    /// Whether the chain's last sure answer is still a reference.
+    private func chain(_ nowMs: Int64) -> Bool { readMs >= 0 && nowMs >= readMs && nowMs - readMs <= FastSpeedReads.CONTINUITY_MS }
+    /// Where the speed can be at a reading taken between fromMs and toMs, given kmh read between refFromMs and refToMs:
+    /// [low, high]. REACH_KMH plus the most RISE_KMH_PER_S or FALL_KMH_PER_S can move it over the longest time between the
+    /// two, either way round. No slope: the rate may turn from a full launch to full braking at any moment.
+    public static func window(_ kmh: Double, _ refFromMs: Int64, _ refToMs: Int64, _ fromMs: Int64, _ toMs: Int64) -> [Double] {
+        let after = Double(Swift.max(0, toMs - refFromMs)) / 1000.0, before = Double(Swift.max(0, refToMs - fromMs)) / 1000.0
+        let down: Double = Swift.max(FALL_KMH_PER_S * after, RISE_KMH_PER_S * before)
+        let up: Double = Swift.max(RISE_KMH_PER_S * after, FALL_KMH_PER_S * before)
+        let low: Double = kmh - REACH_KMH - down
+        let high: Double = kmh + REACH_KMH + up
+        return [low, high]
+    }
+    private static func inside(_ kmh: Double, _ window: [Double]) -> Bool { kmh >= window[0] && kmh <= window[1] }
+    /// Java's Math.round(x * 10) / 10.0.
+    static func tenths(_ x: Double) -> Double { Double(RidingValues.round(x * 10)) / 10.0 }
+    /// The answers disagree with the latest push: the chain is dropped and the sample cleared. DISAGREES_TO_STOP pushes in a
+    /// row that disagree stop the reads; each push counts once, however many answers meet it.
+    private func disagrees() -> Double? {
+        _ = dropped()
+        if pushMs >= 0 && disagreePushMs != pushMs {
+            disagreePushMs = pushMs
+            disagreeRun += 1
+            if disagreeRun >= FastSpeedReads.DISAGREES_TO_STOP { stopped = .DISAGREES }
+        }
+        return nil
+    }
+    /// The chain disagrees with this answer and no push says which: dropped, its sample no longer shown.
+    private func dropped() -> Double? { drop(); sample = .nan; sampleAtMs = -1; peakKmh = .nan; return nil }
+    /// The chain ends: the next answer needs a push to start one.
+    private func drop() { readKmh = .nan; readMs = -1; readAskMs = -1 }
+    /// The candidate (wire + WRAP_KMH x k, k >= 0) nearest a speed, to 0.1 km/h.
+    public static func nearest(_ wireKmh: Double, _ nearKmh: Double) -> Double {
+        let k = Swift.max(0, RidingValues.round((nearKmh - wireKmh) / WRAP_KMH))
+        return tenths(wireKmh + WRAP_KMH * Double(k))
+    }
+
+    /// The one speed the wire byte's value can stand for (wire + WRAP_KMH x k) that the scooter can have reached from refKmh
+    /// sinceMs earlier (reachKmh()), or nil when none or more than one can.
+    public static func unwrap(_ wireKmh: Double, _ refKmh: Double, _ sinceMs: Int64) -> Double? {
+        if !wireKmh.isFinite || !refKmh.isFinite { return nil }
+        let low = refKmh - reachKmh(sinceMs, true), high = refKmh + reachKmh(sinceMs, false)
+        var found: Double?
+        var k = 0
+        while wireKmh + WRAP_KMH * Double(k) <= high {
+            let kmh = tenths(wireKmh + WRAP_KMH * Double(k))
+            k += 1
+            if kmh < low { continue }
+            if found != nil { return nil }
+            found = kmh
+        }
+        return found
+    }
+    /// How far the speed can have moved, down (falling) or up, in this many ms: REACH_KMH plus the rate's share.
+    public static func reachKmh(_ sinceMs: Int64, _ falling: Bool) -> Double {
+        let rate = falling ? FALL_KMH_PER_S : RISE_KMH_PER_S
+        return REACH_KMH + rate * Double(Swift.max(0, sinceMs)) / 1000.0
+    }
+    /// The wire's speed (km/h, before unwrapping: 0-25.5) at the layout's byte, or nil when the payload isn't the layout's length.
+    public static func speed(_ layout: [Int]?, _ payload: [UInt8]?) -> Double? {
+        guard let layout, let payload, layout.count >= 2, payload.count == layout[0], layout[1] < payload.count, layout[1] >= 0 else { return nil }
+        return Double(payload[layout[1]]) / 10.0
+    }
+
+    /// The latest speed accepted for showing, or nil: none, stopped, or nothing on this link.
+    public func sampleKmh() -> Double? { stopped == .NONE && sampleAtMs >= 0 ? sample : nil }
+    public func sampleMs() -> Int64 { stopped == .NONE ? sampleAtMs : -1 }
+    /// The stillness gates' moving evidence: the latest answer whose wire byte wasn't 0, at least this fast (km/h; the byte
+    /// itself when its band is unsure), or nil. Kept through a refused, dropped or disagreeing read and a stop: its age
+    /// (movingMs()) decides.
+    public func movingKmh() -> Double? { movingAtMs >= 0 ? movingAt : nil }
+    public func movingMs() -> Int64 { movingAtMs }
+    /// Riding mode's Max share: the highest shown speed a later push agreed with, among those that landed at or after
+    /// sinceMs (the riding session's opening), or nil. Asking with another sinceMs (a new session) starts it again.
+    public func top(_ sinceMs: Int64) -> Double? {
+        if sinceMs != topSinceMs { topSinceMs = sinceMs; topKmh = .nan }
+        return topKmh.isFinite ? topKmh : nil
+    }
+    public func stop() -> Stop { stopped }
+    public func reads() -> Int64 { readCount }
+    public func answers() -> Int64 { answerCount }
+    public func misses() -> Int64 { missCount }
+
+    /// Session's read loop (one tick every TICK_MS while it runs). Riding mode's refresh starts it; a tick that finds
+    /// nothing wanted, outstanding or queued ends it; and every end of a link must stop() it, or the loop stays marked
+    /// running with no tick left and the next link's refreshes never start it again (review of cfdd7953, F01). On the
+    /// iPhone each link is its own Session, so a new link always starts with a new loop.
+    public final class Loop {
+        private var isRunning = false
+        public init() {}
+        public func running() -> Bool { isRunning }
+        /// A refresh of a screen showing the live speed: true when the loop must start (post its first tick).
+        public func start(_ enabled: Bool) -> Bool {
+            if isRunning || !enabled { return false }
+            isRunning = true
+            return true
+        }
+        /// A tick: true to go on (post the next one); false ends the loop.
+        public func keep(_ wanted: Bool, _ outstanding: Bool, _ queued: Bool) -> Bool {
+            if wanted || outstanding || queued { return true }
+            isRunning = false
+            return false
+        }
+        /// The link ended, or the pending tick was cancelled with it.
+        public func stop() { isRunning = false }
+    }
+
+    /// The connection activity's line: numbers only.
+    public func summary() -> String {
+        "Faster readings: \(readCount) reads, \(answerCount) answers, \(missCount) misses"
+            + (stopped == .NONE ? "" : "; stopped (" + stopped.rawValue.lowercased() + ")")
+    }
+}
+
+extension ModelRegistry {
+    /// Faster live readings (FastSpeedReads; Lab, off by default): where the ride read's (0x71) answer carries the live
+    /// speed, per family, as [payload length after the status byte, speed byte offset]; the byte is (speed x10 km/h) mod
+    /// 256, one unsigned byte that wraps every 25.6 km/h (FastSpeedReads unwraps it). 2585 (UT5 Ultra X 25852): measured
+    /// Dec 8 2026, 14 bytes, byte 0 the speed and byte 1 something else (not a high byte); verified to 59.6 km/h. A family
+    /// not listed here has no known layout: Volt never asks it for faster readings and the Lab hides the switch.
+    static let RIDE_READ_SPEED = ["2585"]
+    static let RIDE_READ_SPEED_2585 = [14, 0]
+    /// The 0x71 speed layout for this scooter ([length, offset]), or nil: the simulator, unidentified, an identity
+    /// conflict, or not known.
+    public static func rideReadSpeed(_ d: DeviceDescriptor?) -> [Int]? {
+        guard let d, !d.simulated else { return nil }
+        return rideReadSpeedKnown(d)
+    }
+    /// As rideReadSpeed, the simulator included: the Lab shows the switch for a simulated model too (it never reads there).
+    public static func rideReadSpeedKnown(_ d: DeviceDescriptor?) -> [Int]? {
+        guard let d, d.pidSource != .none, !resolve(d).conflict, any(d, RIDE_READ_SPEED) else { return nil }
+        return RIDE_READ_SPEED_2585
+    }
+}

@@ -70,6 +70,13 @@ public final class RidingSpeed: @unchecked Sendable {
         movingKmhMs += (startKmh + kmh) / 2 * Double(atMs - startMs)
     }
 
+    /// A faster live reading a later push agreed with (FastSpeedReads.top): it raises Max only. Nothing else (the average,
+    /// the moving time) takes it; before the first pushed reading it is ignored.
+    public func top(_ kmh: Double) {
+        lock.lock(); defer { lock.unlock() }
+        if seen && kmh.isFinite && kmh >= RidingSpeed.MOVING_KMH { topKmh = Swift.max(topKmh, kmh) }
+    }
+
     /// Top speed since opening: nil before the first speed reading, then 0 until something has moved.
     public func maxKmh() -> Double? { lock.lock(); defer { lock.unlock() }; return seen ? topKmh : nil }
 

@@ -1842,6 +1842,19 @@ public final class Session {
 
     private func event(_ text: String) { delegate?.sessionEvent(self, text) }
     private func queued(_ frame: MutationFrame) { event("Change \(frame.request.feature) queued") }
+
+    // MARK: Faster live readings (Lab; BleController's fast* methods, FastSpeedReads)
+
+    /// The Lab switch (app settings' faster_live_readings), read at each tick; off by default.
+    public var fasterReadingsEnabled: () -> Bool = { false }
+    /// Volt is in front (BleController.visible).
+    public var fasterReadingsInFront: () -> Bool = { true }
+    public func liveSpeedShown() {}
+    public func fastSpeedKmh() -> Double? { nil }
+    public func fastSpeedMs() -> Int64 { -1 }
+    public func fastMovingKmh() -> Double? { nil }
+    public func fastMovingMs() -> Int64 { -1 }
+    public func fastSpeedTop(_ sinceMs: Int64) -> Double? { nil }
 }
 
 /// A scheduler driven by hand, for tests and the simulated scooter.

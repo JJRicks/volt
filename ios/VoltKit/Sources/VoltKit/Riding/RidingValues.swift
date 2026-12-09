@@ -155,6 +155,9 @@ public final class RidingValues {
     private var lastSegmentPreviousMs: Int64 = -1
     private var lastSpeedKmh: Double?
     private var lastSpeedTenths = false
+    /// Faster live readings (FastSpeedReads): the newest 0x71 speed and its time, for what riding mode shows only; -1 for none.
+    private var fastKmh = Double.nan
+    private var fastMs: Int64 = -1
     private var recordingStartMs: Int64?
     private var ranges: [String: RangeSource] = [:]
 
@@ -376,6 +379,62 @@ public final class RidingValues {
         guard let r = reading(RidingValues.SPEED_KEY, nowMs) else { return Speed(kmh: nil, lastKmh: nil, tenths: false, stale: true) }
         let gone = r.ageMs > RidingValues.SPEED_GONE_MS
         return Speed(kmh: gone ? nil : r.value, lastKmh: lastSpeedKmh, tenths: lastSpeedTenths, stale: r.stale || gone)
+    }
+
+    // MARK: Faster live readings (FastSpeedReads; RidingValues.java, #996 r5)
+
+    /// A faster 0x71 speed newer than this many ms is no longer shown over the push (FastSpeedReads).
+    public static let FAST_SPEED_FRESH_MS: Int64 = 1500
+
+    /// The newest faster speed (Session.fastSpeedKmh/fastSpeedMs), or nil to drop it. It never enters a track: speed(),
+    /// the range estimate, efficiency, inference and the trace stay on the pushed speed; only shownSpeed() and
+    /// shownMaxKmh() use it. (Android also glides its gauge to it at the faster pace, shownSpeedReading; the iPhone's
+    /// riding mode has no gauge glide, so there is no pace to measure.)
+    public func fastSpeed(_ kmh: Double?, _ updatedMs: Int64) {
+        guard let kmh, kmh.isFinite, updatedMs >= 0 else { fastKmh = .nan; fastMs = -1; return }
+        if updatedMs <= fastMs { return }
+        fastKmh = kmh; fastMs = updatedMs
+    }
+    /// True while a faster speed is recent.
+    private func fastActive(_ nowMs: Int64) -> Bool { fastMs >= 0 && nowMs >= fastMs && nowMs - fastMs <= RidingValues.FAST_SPEED_FRESH_MS }
+    /// True when the faster speed is newer than the push and recent: it is the one shown.
+    private func fastShown(_ nowMs: Int64) -> Bool {
+        guard fastActive(nowMs) else { return false }
+        guard let t = tracks[RidingValues.SPEED_KEY] else { return true }
+        return t.updatedMs < fastMs
+    }
+
+    /// The speed riding mode shows: speed(), or a newer faster speed (in tenths, live) while Faster live readings runs.
+    public func shownSpeed(_ nowMs: Int64) -> Speed {
+        if !fastShown(nowMs) { return speed(nowMs) }
+        return Speed(kmh: fastKmh, lastKmh: fastKmh, tenths: true, stale: false)
+    }
+
+    /// The speed riding mode's stillness gates judge (Lock and the other stopped controls showing, and a lock tap's wait
+    /// for a complete stop): the push's live speed, or a fresh faster speed (FAST_SPEED_FRESH_MS) above it, so either one
+    /// saying moving counts as moving. A faster 0 never makes a missing push a stop: nil stays nil. The 0x71 answers'
+    /// moving evidence (FastSpeedReads.movingKmh) raises it too while fresh: it only ever adds moving.
+    public static func gateKmh(_ pushKmh: Double?, _ fastKmh: Double?, _ fastMs: Int64, _ movingKmh: Double?, _ movingMs: Int64,
+                               _ nowMs: Int64) -> Double? {
+        var kmh = pushKmh
+        if let fast = fastKmh, fresh(fast, fastMs, nowMs), fast > 0 { kmh = kmh.map { Swift.max($0, fast) } ?? fast }
+        if let now = kmh, let moving = movingKmh, fresh(moving, movingMs, nowMs), moving > 0 { kmh = Swift.max(now, moving) }
+        return kmh
+    }
+    private static func fresh(_ kmh: Double, _ ms: Int64, _ nowMs: Int64) -> Bool {
+        kmh.isFinite && ms >= 0 && nowMs >= ms && nowMs - ms <= FAST_SPEED_FRESH_MS
+    }
+    /// The Max riding mode shows: the session's (pushes, and faster speeds a later push agreed with: FastSpeedReads.top),
+    /// or the faster speed on screen when that is higher, so Max is never below the speed shown. The one on screen is never
+    /// kept: a later push may disagree with it.
+    public func shownMaxKmh(_ sessionMaxKmh: Double?, _ nowMs: Int64) -> Double? {
+        guard let sessionMax = sessionMaxKmh, fastShown(nowMs), fastKmh > sessionMax else { return sessionMaxKmh }
+        return fastKmh
+    }
+    /// Whether riding mode keeps looking for a newer faster speed between its once-a-second refreshes: only with Volt in
+    /// front and while the latest faster speed is fresh.
+    public static func watchFastSpeed(_ resumed: Bool, _ fastMs: Int64, _ nowMs: Int64) -> Bool {
+        resumed && fastMs >= 0 && nowMs >= fastMs && nowMs - fastMs <= FAST_SPEED_FRESH_MS
     }
 
     private func signDirection(_ watts: Double) -> Direction { !sign.signedNow ? .UNKNOWN : watts < 0 ? .REGEN : .DRAW }
