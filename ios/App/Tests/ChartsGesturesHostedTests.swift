@@ -41,10 +41,15 @@ final class ChartsGesturesHostedTests: XCTestCase {
         while !until() && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
     }
 
+    /// The view in a window of the test host's scene: a frame-only window draws its first layout and never a change
+    /// after it (as DataScrollResetTests found), so a page rebuilt by a state change would go unseen there.
     @MainActor
-    private func show<V: View>(_ view: V, width: CGFloat, height: CGFloat) -> UIView {
+    private func show<V: View>(_ view: V, width: CGFloat, height: CGFloat) throws -> UIView {
+        func scene() -> UIWindowScene? { UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first }
+        spin(until: { scene() != nil }, timeout: 10)
         let host = UIHostingController(rootView: view.modifier(VoltWindowReader()).environmentObject(Router()))
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: width, height: height))
+        let window = UIWindow(windowScene: try XCTUnwrap(scene(), "the test host's scene"))
+        window.frame = CGRect(x: 0, y: 0, width: width, height: height)
         window.rootViewController = host
         window.makeKeyAndVisible()
         host.view.frame = window.bounds
@@ -64,7 +69,7 @@ final class ChartsGesturesHostedTests: XCTestCase {
         let was = TestAccessibility.turnOn()
         defer { TestAccessibility.restore(was) }
         var switched = 0
-        let page = show(ChargingHero(display: .layoutStandIn(), preferred: ChargeTimeReadings.LIMIT, switchTime: { switched += 1 })
+        let page = try show(ChargingHero(display: .layoutStandIn(), preferred: ChargeTimeReadings.LIMIT, switchTime: { switched += 1 })
                             .padding(.horizontal, 16),
                         width: 375, height: 600)
         let elements = TestAccessibility.elements(in: page)
@@ -98,46 +103,6 @@ final class ChartsGesturesHostedTests: XCTestCase {
     }
 
     @MainActor
-    func testDiagnoseFullChartRebuild() throws {
-        for reduce in [false, true] {
-            let (library, id) = try seedRide()
-            let points = try library.trend(id)
-            settings.set(["power_w", "speed_kmh"], forKey: RideChartPanel.choiceKey)
-            let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings, ridesRoot: root)
-            model.rides.open()
-            spin(until: { model.rides.storageReady && model.rides.history == .loaded })
-            let ride = try XCTUnwrap(model.rides.rides.first { $0.id == id })
-            RideController.chartQueue.suspend()
-            let page = show(RideChartFullView(id: id, ride: ride, preview: points, units: "km", settings: settings, rides: model.rides)
-                                .environment(\._accessibilityReduceMotion, reduce),
-                            width: 320, height: 480)
-            func snap(_ tag: String) {
-                let all = views(under: page)
-                let scrolls = all.compactMap { $0 as? UIScrollView }.map { "\(type(of: $0))@\(String(UInt(bitPattern: ObjectIdentifier($0).hashValue), radix: 16)) off \(Int($0.contentOffset.y)) size \(Int($0.contentSize.width))x\(Int($0.contentSize.height)) in \(Int($0.bounds.width))x\(Int($0.bounds.height)) alpha \($0.alpha) layerOp \($0.layer.opacity)" }
-                let pinches = all.filter { $0.gestureRecognizers?.contains { $0 is UIPinchGestureRecognizer } ?? false }.map { "@\(String(UInt(bitPattern: ObjectIdentifier($0).hashValue), radix: 16)) \(Int($0.frame.width))x\(Int($0.frame.height))" }
-                print("DIAG reduce=\(reduce) \(tag): views \(all.count) scrolls \(scrolls) pinches \(pinches)")
-            }
-            snap("before")
-            for s in views(under: page).compactMap({ $0 as? UIScrollView }) where s.contentSize.height > s.bounds.height + 40 { s.setContentOffset(CGPoint(x: 0, y: 40), animated: false) }
-            spin(0.2)
-            snap("scrolled")
-            var read = false
-            model.rides.queue.async { DispatchQueue.main.async { read = true } }
-            spin(until: { read }, timeout: 5)
-            RideController.chartQueue.resume()
-            var answered = false
-            RideController.chartQueue.async { DispatchQueue.main.async { answered = true } }
-            spin(until: { answered }, timeout: 5)
-            snap("answered")
-            spin(0.05); snap("+0.05")
-            spin(0.15); snap("+0.2")
-            spin(0.8); snap("+1.0")
-            spin(2.0); snap("+3.0")
-            window?.isHidden = true; window?.rootViewController = nil; window = nil
-        }
-    }
-
-    @MainActor
     func testTheFullChartKeepsItsPageWhenAllSamplesArrive() throws {
         let (library, id) = try seedRide()
         let points = try library.trend(id)
@@ -154,7 +119,7 @@ final class ChartsGesturesHostedTests: XCTestCase {
         var held = true
         defer { if held { RideController.chartQueue.resume() } }
         // 320 by 480: the page doesn't fit, so it scrolls with the chart at its fixed height.
-        let page = show(RideChartFullView(id: id, ride: ride, preview: points, units: "km", settings: settings, rides: model.rides),
+        let page = try show(RideChartFullView(id: id, ride: ride, preview: points, units: "km", settings: settings, rides: model.rides),
                         width: 320, height: 480)
         func status() -> String? {
             TestAccessibility.elements(in: page).first { TestAccessibility.identifier($0) == "ride-chart-full-status" }?.accessibilityLabel
