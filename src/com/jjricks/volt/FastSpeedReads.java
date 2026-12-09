@@ -240,10 +240,15 @@ final class FastSpeedReads {
     /** Another sender's 0x71 (a diagnostics refresh's, the connection's probe) reaches the radio (BleController.pump). */
     Other other(long nowMs) {
         if (outstanding) return Other.JOIN;
-        if (late.waiting(nowMs) != null) return Other.SKIP;
+        if (skips(nowMs)) return Other.SKIP;
         others.sent(nowMs);
         return Other.SEND;
     }
+    /**
+     * Whether another sender's 0x71 reaching the radio now would be skipped (other(): ours waits for its late answer). The
+     * compatibility check asks first, so a read that doesn't go is never its attempt (review of 692bf814, F03).
+     */
+    boolean skips(long nowMs) { return !outstanding && late.waiting(nowMs) != null; }
 
     /**
      * An unanswered read past ANSWER_TIMEOUT_MS is a miss; true when this call counted one. It waits Late.LATE_MS for its late
@@ -281,7 +286,7 @@ final class FastSpeedReads {
             wireKmh = wire; answerAskedMs = Math.min(timedOut[2], nowMs);
             return null;
         }
-        if (!outstanding) { others.answered(); return null; }
+        if (!outstanding) { others.answered(nowMs); return null; }
         outstanding = false; answers++; answerAskedMs = Math.min(askedMs, nowMs);
         if (stop != Stop.NONE || layout == null) return null;
         if (status != 0) { stop = Stop.REFUSED; return null; }
@@ -351,21 +356,29 @@ final class FastSpeedReads {
 
     /**
      * Another sender's reads of the same opcode that went with nothing of ours out or waiting (other()): ours waits until each
-     * has its reply, or until timeoutMs + Late.LATE_MS after the last one went (its reply lost, or later than any window).
-     * FastPowerReads uses it for the battery poll's own 0x72.
+     * has its reply, or until timeoutMs + Late.LATE_MS after it went (its reply lost, or later than any window). Each read
+     * closes on its own, so a lost reply holds ours for its own window only, however often the others go (review of
+     * 692bf814, F04/F05). FastPowerReads uses it for the battery poll's own 0x72.
      */
     static final class Others {
-        private final long windowMs;
-        private int out;
-        private long lastMs = -1;
-        Others(long timeoutMs) { windowMs = timeoutMs + Late.LATE_MS; }
-        void clear() { out = 0; lastMs = -1; }
-        void sent(long nowMs) { out++; lastMs = nowMs; }
-        /** A reply that wasn't ours: one of theirs answered. */
-        void answered() { if (out > 0) out--; }
+        private final long timeoutMs, windowMs;
+        /** When each read still waiting went, oldest first. */
+        private final java.util.ArrayDeque<Long> out = new java.util.ArrayDeque<>();
+        Others(long timeoutMs) { this.timeoutMs = timeoutMs; windowMs = timeoutMs + Late.LATE_MS; }
+        void clear() { out.clear(); }
+        void sent(long nowMs) { out.addLast(nowMs); }
+        /**
+         * A reply that wasn't ours answers one of theirs: the newest while it is within its timeout (an answer on time is its
+         * own read's), else the oldest (late answers come in order). So the read whose reply was lost is the one left waiting.
+         */
+        void answered(long nowMs) {
+            if (!busy(nowMs)) return;
+            if (nowMs - out.peekLast() <= timeoutMs) out.removeLast(); else out.removeFirst();
+        }
+        /** Whether one of theirs still waits for its reply: each until windowMs after it went. */
         boolean busy(long nowMs) {
-            if (out > 0 && (nowMs < lastMs || nowMs - lastMs > windowMs)) out = 0;
-            return out > 0;
+            while (!out.isEmpty() && (nowMs < out.peekFirst() || nowMs - out.peekFirst() > windowMs)) out.removeFirst();
+            return !out.isEmpty();
         }
     }
 

@@ -941,6 +941,25 @@ public final class BleController {
     /** The link the extra reads run on: ready, signed in and allowed to work. */
     private boolean fastReady(){return !simulating()&&state==State.READY&&authenticated&&gatt!=null&&workAllowed();}
     private void fastLink(){if(fastGeneration==generation)return;fastSummary(true);fastCheckEnd();fastGeneration=generation;fastReads.reset(fastSpeedLayout());fastPower.reset(fastPowerSupported());fastLoggedReads=fastLoggedMisses=0;}
+    /**
+     * The speed layout again, from the model known now, on this link's reads: when the model becomes known (remember(),
+     * READY) and at a 0x71 reply that finds none. fastLink() can run at the radio before the scooter is identified, and with
+     * faster readings off fastTick() never sets it again, so a moving reply would be no evidence (#1032 r2, F01; rule 1).
+     */
+    private void fastSpeedModel(){if(fastGeneration==generation)fastReads.layout(fastSpeedLayout());}
+    /** Whether another sender's 0x71 or 0x72 reaching the radio now would be skipped (FastSpeedReads.other, FastPowerReads.other). */
+    private boolean fastSkips(int cmd){if(cmd!=FastSpeedReads.CMD&&cmd!=FastPowerReads.CMD)return false;fastLink();return cmd==FastSpeedReads.CMD?fastReads.skips(now()):fastPower.skips(now());}
+    /**
+     * A 0x71 or 0x72 reply before the link is READY (the connection's own reads, tracked at the radio): it answers its read
+     * in the trackers as one after READY would, so an answered read never stays counted (#1032 r2, F02). Nothing else here
+     * takes it before READY.
+     */
+    private void fastEarly(Protocol.Frame f){
+        if(f.cmd!=FastSpeedReads.CMD&&f.cmd!=FastPowerReads.CMD)return;
+        fastLink();byte[] payload=f.data.length>0?Arrays.copyOfRange(f.data,1,f.data.length):new byte[0];
+        if(f.cmd==FastSpeedReads.CMD){if(!fastReads.supported())fastSpeedModel();fastReads.answered(f.error(),payload,now());}
+        else fastPower.answered(f.error(),payload,telemetry.currentSignState(),now());
+    }
     private void fastTick(){
         long t=now();fastLink();fastReads.layout(fastSpeedLayout());fastReads.expire(t);fastPower.supported(fastPowerSupported());fastPower.expire(t);
         if(fastQueued!=null&&!queued(fastQueued))fastQueued=null;
@@ -999,6 +1018,7 @@ public final class BleController {
         // Every 0x71 reply: answered() matches it to its own read in order (a timed-out read's late answer never takes the
         // newer read's place), and one nobody here asked for still gives moving evidence (iPhone port's review of #1019, r2 F14).
         if(cmd==FastSpeedReads.CMD){
+            if(!fastReads.supported())fastSpeedModel();
             FastSpeedReads.Stop before=fastReads.stop();long drops=fastReads.disagreements();
             fastReads.answered(f.error(),f.data.length>0?Arrays.copyOfRange(f.data,1,f.data.length):new byte[0],now());
             // The check judges each unwrapped answer (shown or not) against the reports either side of it when it was asked
@@ -1114,6 +1134,9 @@ public final class BleController {
         // Recheck at the actual radio boundary, excluding only this mutation's own busy flag.
         if(!MutationGate.mayTransmit(frame,mutation==null?null:mutation.bytes)){event("Unadmitted queued write dropped");pump();return;}
         if(mutation!=null&&Arrays.equals(frame,mutation.bytes)&&!admitQueuedMutation()){pump();return;}
+        // The check's own 0x71 or 0x72 that a faster read's late window would skip (FastSpeedReads.other) doesn't go and is no
+        // attempt: the check asks for it again once the window closes, so it never ends silent for it (#1032 r2, F03).
+        if(owner!=null&&discovering&&owner==discovery&&fastSkips(cmd)){owner.skipped(cmd,awake());pump();return;}
         if(owner!=null&&(!discovering||owner!=discovery||!owner.transmitted(cmd,awake()))){pump();return;}
         // Faster live readings' read waits for no write: one started since it was queued drops it here (never the write), as
         // does riding mode closing or Volt leaving the screen since then (FastSpeedReads.send; review of #1019, F06). One
@@ -1206,7 +1229,7 @@ public final class BleController {
                 if(statusRead(f)){if(state==State.READY){statusFrame=f;statusMs=now();statusSleptMs=cadence.slept();}else{pendingStatusFrame=f;pendingStatusMs=now();pendingStatusSleptMs=cadence.slept();}if(!remember())return;}
                 // connected() also covers the owner handshake. Neither telemetry nor public
                 // status/features/motion may expose this account's other scooter during it.
-                if(state!=State.READY){changed();continue;}
+                if(state!=State.READY){fastEarly(f);changed();continue;}
                 boolean fed=f.cmd!=0x7a&&f.cmd!=0x63&&fastFrame(f);
                 if(fed)feed(f.cmd,f.data,now());if(f.cmd==0x73){sessionFirmware=null;if(commandSession&&!commandFirmware)noteSession();}
                 if(statusRead(f)){confirmRecheck();confirmMutation(f);checkStatus(f);}
@@ -1267,7 +1290,7 @@ public final class BleController {
         if(profile.nameDefault){String name=ModelRegistry.modelName(named);if(name.isEmpty())name="NAVEE scooter";if(!name.equals(profile.name)){profile.name=name;changed=true;}}
         if(changed||now()-savedProfileMs>60000||profile.lastConnected==0){profile.lastConnected=System.currentTimeMillis();profiles.update(profile);savedProfileMs=now();}
         if(pendingStatusFrame!=null){statusFrame=pendingStatusFrame;statusMs=pendingStatusMs;statusSleptMs=pendingStatusSleptMs;pendingStatusFrame=null;pendingStatusMs=0;}
-        boolean justReady=state!=State.READY;recoverableConnectionLoss=false;state=State.READY;
+        boolean justReady=state!=State.READY;recoverableConnectionLoss=false;state=State.READY;fastSpeedModel();
         if(justReady){
             power.start(awake());
             // Publish only the two verified handshake responses. Other early reads and pushes

@@ -146,8 +146,6 @@ final class FastPowerReads {
     /** A read went to the radio (BleController.pump). shared: the battery poll's own 0x72 joined it in the queue. */
     void asked(long nowMs, boolean shared) { outstanding = true; this.shared = shared; askedMs = nowMs; reads++; }
     boolean outstanding() { return outstanding; }
-    /** Stub (#1032 r2 tests first): whether another sender's 0x72 would be skipped now. */
-    boolean skips(long nowMs) { return false; }
     /** When the latest read was asked (-1: none yet): the check judges its answer only between the reports around it. */
     long askedMs() { return askedMs; }
     /** The battery poll's own 0x72 joined the read already out (BleController.pump): its answer goes to the readings too. */
@@ -162,10 +160,15 @@ final class FastPowerReads {
      */
     FastSpeedReads.Other other(long nowMs) {
         if (outstanding) { share(); return FastSpeedReads.Other.JOIN; }
-        if (late.waiting(nowMs) != null) return FastSpeedReads.Other.SKIP;
+        if (skips(nowMs)) return FastSpeedReads.Other.SKIP;
         polls.sent(nowMs);
         return FastSpeedReads.Other.SEND;
     }
+    /**
+     * Whether another sender's 0x72 reaching the radio now would be skipped (other(): a faster read waits for its late
+     * answer). The compatibility check asks first, so a read that doesn't go is never its attempt (review of 692bf814, F03).
+     */
+    boolean skips(long nowMs) { return !outstanding && late.waiting(nowMs) != null; }
 
     /**
      * An unanswered read past ANSWER_TIMEOUT_MS is a miss; true when this call counted one. It waits for its late answer
@@ -217,7 +220,7 @@ final class FastPowerReads {
             }
             return null;
         }
-        if (!outstanding) { polls.answered(); return null; }
+        if (!outstanding) { polls.answered(nowMs); return null; }
         outstanding = shared = false; answers++;
         if (stop != FastSpeedReads.Stop.NONE || !supported) return null;
         if (status != 0) { stop = FastSpeedReads.Stop.REFUSED; return null; }
