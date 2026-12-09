@@ -92,9 +92,10 @@ final class RidesParityRenderTests: XCTestCase {
         let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings, ridesRoot: root)
         model.rides.open()
         spin { model.rides.storageReady && model.rides.history == .loaded }
-        // Ride details from the warning codes down (the DEBUG -voltScroll bottom render: no heading, map, chart or tiles),
-        // so Phone & route sits at the top.
-        UserDefaults.standard.set("bottom", forKey: "voltScroll")
+        // The whole of ride details, opened at its top (the DEBUG -voltScroll fraction 0). The bottom render (-voltScroll
+        // bottom: no heading, map, chart or tiles) can't be stitched: anchored at the bottom, its scroll view reported 456 pt
+        // of content with a 1,099 pt bottom inset, so only its last window could be drawn.
+        UserDefaults.standard.set("0", forKey: "voltScroll")
         for width in Self.widths {
             for (label, size) in Self.sizes {
                 let page = NavigationStack { RideDetailView(id: ids.phone) }
@@ -153,14 +154,17 @@ final class RidesParityRenderTests: XCTestCase {
             return UIImage(cgImage: cg, scale: format.scale, orientation: .up)
         }
         // The page fills in after it appears (the ride, its phone recording, the warning codes): wait until its scroll
-        // content keeps one height for a second (at 2 s it was still the first 456 pt), else the shot is of a page
-        // still growing under the bottom anchor.
+        // content keeps one height for a second.
         var filled: CGFloat = -1, steady = Date()
         let limit = Date().addingTimeInterval(20)
         while Date() < limit {
             let now = Self.scrollView(in: host.view, scrolling: false)?.contentSize.height ?? 0
             if now != filled { filled = now; steady = Date() } else if Date().timeIntervalSince(steady) >= 1 { break }
             RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        if let s = Self.scrollView(in: host.view, scrolling: false) {
+            NSLog("RidesParityRenderTests: %ld pt, content %.1f pt, offset %.1f, insets %.1f / %.1f", Int(width), s.contentSize.height,
+                  s.contentOffset.y, s.adjustedContentInset.top, s.adjustedContentInset.bottom)
         }
         // Without a scroll view taller than the window, one shot is the page.
         guard let scroll = Self.scrollView(in: host.view) else {
