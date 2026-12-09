@@ -147,6 +147,29 @@ final class RidingScreen implements AppScreen {
     /** Redraws the Clock readings each second while seconds show (RidingClockSeconds); idle otherwise. */
     private final RidingClockSeconds.Tick clockTick;
     private final android.os.Handler clockHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    /**
+     * Faster live readings: the page refreshes about once a second (MainActivity's body pulse), slower than the extra reads,
+     * so while they run this looks every FAST_LOOK_MS and refreshes as soon as a newer faster speed is there. It looks only
+     * with Volt in front and while the latest faster speed is fresh (RidingValues.watchFastSpeed); a pause stops it.
+     */
+    private static final long FAST_LOOK_MS = 100;
+    private long fastShownMs = -1;
+    private boolean fastLooking;
+    private final Runnable fastLook = this::lookAtFastSpeed;
+    private void lookAtFastSpeed() {
+        fastLooking = false;
+        if (closed || service == null) return;
+        long at = service.ble.fastSpeedMs();
+        if (at < 0) return;
+        if (at != fastShownMs) refresh();
+        else if (RidingValues.watchFastSpeed(host.resumed(), at, SystemClock.elapsedRealtime())) lookForFastSpeed();
+    }
+    private void stopFastLook() { clockHandler.removeCallbacks(fastLook); fastLooking = false; }
+    private void lookForFastSpeed() {
+        if (fastLooking || closed) return;
+        fastLooking = true;
+        clockHandler.postDelayed(fastLook, FAST_LOOK_MS);
+    }
     /** The stopped controls' pending hide, due (lookAgainAt): the host's redraw refreshes this screen and the lock queue. */
     private final Runnable hideCheck = this::hideDue;
     private final Runnable clockRun = this::tickClock;
@@ -361,7 +384,7 @@ final class RidingScreen implements AppScreen {
         android.app.Activity activity = host.activity();
         return new android.app.Application.ActivityLifecycleCallbacks() {
             @Override public void onActivityResumed(android.app.Activity a) { if (a == activity) clockTick.resumed(true, System.currentTimeMillis()); }
-            @Override public void onActivityPaused(android.app.Activity a) { if (a == activity) clockTick.resumed(false, 0); }
+            @Override public void onActivityPaused(android.app.Activity a) { if (a == activity) { clockTick.resumed(false, 0); stopFastLook(); } }
             @Override public void onActivityCreated(android.app.Activity a, android.os.Bundle saved) { }
             @Override public void onActivityStarted(android.app.Activity a) { }
             @Override public void onActivityStopped(android.app.Activity a) { }
@@ -842,13 +865,21 @@ final class RidingScreen implements AppScreen {
      */
     private boolean controlsShown(long now) {
         BleController ble = service == null ? null : service.ble;
-        return session.stoppedGate.update(now, ble != null && ble.connected(), ble != null && ble.stationary(), ble == null ? null : ble.telemetry.liveSpeedKmh(now));
+        return session.stoppedGate.update(now, ble != null && ble.connected(), ble != null && ble.stationary(), ble == null ? null : gateKmh(ble, now));
     }
 
-    /** Completely stopped, for a waiting lock tap: the scooter says stationary and its newest fresh speed is 0. */
+    /**
+     * Completely stopped, for a waiting lock tap: the scooter says stationary and its newest fresh speed is 0, the faster
+     * one (Faster live readings) included.
+     */
     private boolean still() {
         BleController ble = service == null ? null : service.ble;
-        return ble != null && RidingFrames.still(ble.stationary(), ble.telemetry.liveSpeedKmh(SystemClock.elapsedRealtime()));
+        long now = SystemClock.elapsedRealtime();
+        return ble != null && RidingFrames.still(ble.stationary(), gateKmh(ble, now));
+    }
+    /** The speed the stillness gates judge: the push's, or a fresh faster speed above it (RidingValues.gateKmh). */
+    private static Double gateKmh(BleController ble, long now) {
+        return RidingValues.gateKmh(ble.telemetry.liveSpeedKmh(now), ble.fastSpeedKmh(), ble.fastSpeedMs(), ble.fastMovingKmh(), ble.fastMovingMs(), now);
     }
 
     @Override public View view() { return view; }
@@ -871,6 +902,7 @@ final class RidingScreen implements AppScreen {
     }
     @Override public void close() {
         closed = true;
+        stopFastLook();
         // Rotation, folding and every rebuild close this screen: its sheet goes with it (and opens again on the new
         // screen: keepPlace).
         sheetState.close();
@@ -983,6 +1015,17 @@ final class RidingScreen implements AppScreen {
             session.values.setLinkGeneration(ble.connectionGeneration(), ble.connectionStartMs());
             Double charging = ble.telemetry.number("charging_state");
             ble.telemetry.followSpeed(session.speed());
+            // Faster live readings (Lab, FastSpeedReads): the live speed is on screen, so the extra ride reads may run while
+            // it is; their speed is only ever shown (shownSpeed), never recorded or estimated from.
+            if (!service.simulating()) ble.liveSpeedShown();
+            fastShownMs = ble.fastSpeedMs();
+            Double fastKmh = ble.fastSpeedKmh();
+            session.values.fastSpeed(fastKmh, fastShownMs);
+            // Max keeps only the faster speeds a later push agreed with, since this session opened (review of b7251ffe, F14,
+            // F13); the one on screen counts while it shows (shownMaxKmh).
+            Double fastTop = ble.fastSpeedTop(session.openedMs);
+            if (fastTop != null) session.speed().top(fastTop);
+            if (RidingValues.watchFastSpeed(host.resumed(), fastShownMs, now)) lookForFastSpeed();
             // Simulated readings never change the real scooter's saved scale (RidingValues.followSimulation).
             session.values.followSimulation(service.simulating(), config::powerScale);
             session.feed(ble.telemetry.metrics(), now, charging != null && charging > 0, units, layout.on(RidingLayout.TENTHS));
@@ -1261,7 +1304,7 @@ final class RidingScreen implements AppScreen {
         // Halo's ring shows "last 18.4" in its own caption.
         if (ring != null) return;
         if (!RidingLayout.SPEED.equals(big.content)) { speedLast.setVisibility(View.GONE); return; }
-        RidingValues.Speed speed = session.values.speed(now);
+        RidingValues.Speed speed = session.values.shownSpeed(now);
         if (speed.kmh == null && speed.lastKmh != null) {
             speedLast.setText(T.ridingSpeedLast(T.fmtQuantity(Fmt.decimal(Locale.US, speedIn(speed.lastKmh, units), 1), speedUnit(units).symbol())));
             speedLast.setVisibility(View.VISIBLE);
@@ -1416,7 +1459,7 @@ final class RidingScreen implements AppScreen {
         switch (content) {
             case RidingLayout.SPEED: {
                 s.rungs = new String[]{T.ridingLabelSpeed()};
-                RidingValues.Speed speed = v.speed(now);
+                RidingValues.Speed speed = v.shownSpeed(now);
                 UnitCode unit = speedUnit(units);
                 s.suffix = unit.symbol();
                 if (speed.kmh == null) { none(s); break; }
@@ -1498,7 +1541,7 @@ final class RidingScreen implements AppScreen {
                 boolean average = content.equals(RidingLayout.AVERAGE_SPEED);
                 s.rungs = average ? new String[]{T.ridingLabelAverageSpeed(), T.ridingLabelAverageSpeedShort()}
                         : new String[]{T.ridingLabelMaxSpeed(), T.ridingLabelMaxSpeedShort()};
-                Double kmh = average ? session.averageKmh() : session.maxKmh();
+                Double kmh = average ? session.averageKmh() : v.shownMaxKmh(session.maxKmh(), now);
                 if (kmh == null) { none(s); break; }
                 split(s, Fmt.quantity(Fmt.decimalNumber(Locale.US, speedIn(kmh, units), 1), Fmt.unit(speedUnit(units))));
                 break;
@@ -3770,11 +3813,11 @@ final class RidingScreen implements AppScreen {
                     top = regen ? v.scale().regenW : v.scale().drawW;
                 }
             } else {
-                RidingValues.Speed speed = v.speed(now);
-                sample = v.reading(RidingValues.SPEED_KEY, now);
+                RidingValues.Speed speed = v.shownSpeed(now);
+                sample = v.shownSpeedReading(now);
                 top = RidingFrames.ringTop(fastestKmh > 0 ? fastestKmh : null, units);
                 if (speed.kmh != null) { value = RidingFocus.distance(speed.kmh, units); if (speed.stale) tint = ui.dim; }
-                Double maxKmh = session.maxKmh(), averageKmh = session.averageKmh();
+                Double maxKmh = v.shownMaxKmh(session.maxKmh(), now), averageKmh = session.averageKmh();
                 if (maxKmh != null) maxShare = RidingFrames.share(RidingFocus.distance(maxKmh, units), top);
                 if (averageKmh != null) averageShare = RidingFrames.share(RidingFocus.distance(averageKmh, units), top);
                 if (speed.kmh == null && speed.lastKmh != null)
@@ -3787,7 +3830,7 @@ final class RidingScreen implements AppScreen {
                 if (!TextUtils.equals(caption.getText(), text)) caption.setText(text);
                 // A bare percentage says what it is aloud: the battery's name, then its value.
                 if (!TextUtils.equals(caption.getContentDescription(), spoken)) caption.setContentDescription(spoken);
-                dimCaption |= RidingLayout.RING_SPEED.equals(content) && v.speed(now).kmh == null;
+                dimCaption |= RidingLayout.RING_SPEED.equals(content) && v.shownSpeed(now).kmh == null;
                 caption.setTextColor(dimCaption ? ui.dim : ui.muted);
                 caption.setVisibility(VISIBLE);
             }
