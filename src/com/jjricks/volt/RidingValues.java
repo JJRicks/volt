@@ -505,6 +505,25 @@ final class RidingValues {
         return new Reading(pushed.value, pushed.updatedMs, Math.min(pushed.intervalMs, interval), pushed.ageMs, pushed.sourceCmd);
     }
 
+    /**
+     * The speed riding mode's stillness gates judge (Lock and the other stopped controls showing, and a lock tap's wait for a
+     * complete stop): the push's live speed, or a fresh faster speed (FAST_SPEED_FRESH_MS) above it, so either one saying
+     * moving counts as moving. A faster 0 never makes a missing push a stop: null stays null.
+     */
+    static Double gateKmh(Double pushKmh, Double fastKmh, long fastMs, long nowMs) {
+        boolean fresh = fastKmh != null && Double.isFinite(fastKmh) && fastMs >= 0 && nowMs >= fastMs && nowMs - fastMs <= FAST_SPEED_FRESH_MS;
+        if (!fresh || fastKmh <= 0) return pushKmh;
+        return pushKmh == null ? fastKmh : Math.max(pushKmh, fastKmh);
+    }
+    /**
+     * Whether riding mode keeps looking for a newer faster speed between its once-a-second refreshes: only with Volt in front
+     * and while the latest faster speed is fresh. A sample left unchanged that long means the reads have paused or stopped;
+     * the next refresh that finds a newer one looks again.
+     */
+    static boolean watchFastSpeed(boolean resumed, long fastMs, long nowMs) {
+        return resumed && fastMs >= 0 && nowMs >= fastMs && nowMs - fastMs <= FAST_SPEED_FRESH_MS;
+    }
+
     private Direction signDirection(double watts) { return !sign.signedNow() ? Direction.UNKNOWN : watts < 0 ? Direction.REGEN : Direction.DRAW; }
 
     /**

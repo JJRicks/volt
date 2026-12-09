@@ -149,7 +149,8 @@ final class RidingScreen implements AppScreen {
     private final android.os.Handler clockHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     /**
      * Faster live readings: the page refreshes about once a second (MainActivity's body pulse), slower than the extra reads,
-     * so while they run this looks every FAST_LOOK_MS and refreshes as soon as a newer faster speed is there.
+     * so while they run this looks every FAST_LOOK_MS and refreshes as soon as a newer faster speed is there. It looks only
+     * with Volt in front and while the latest faster speed is fresh (RidingValues.watchFastSpeed); a pause stops it.
      */
     private static final long FAST_LOOK_MS = 100;
     private long fastShownMs = -1;
@@ -160,8 +161,10 @@ final class RidingScreen implements AppScreen {
         if (closed || service == null) return;
         long at = service.ble.fastSpeedMs();
         if (at < 0) return;
-        if (at != fastShownMs) refresh(); else lookForFastSpeed();
+        if (at != fastShownMs) refresh();
+        else if (RidingValues.watchFastSpeed(host.resumed(), at, SystemClock.elapsedRealtime())) lookForFastSpeed();
     }
+    private void stopFastLook() { clockHandler.removeCallbacks(fastLook); fastLooking = false; }
     private void lookForFastSpeed() {
         if (fastLooking || closed) return;
         fastLooking = true;
@@ -381,7 +384,7 @@ final class RidingScreen implements AppScreen {
         android.app.Activity activity = host.activity();
         return new android.app.Application.ActivityLifecycleCallbacks() {
             @Override public void onActivityResumed(android.app.Activity a) { if (a == activity) clockTick.resumed(true, System.currentTimeMillis()); }
-            @Override public void onActivityPaused(android.app.Activity a) { if (a == activity) clockTick.resumed(false, 0); }
+            @Override public void onActivityPaused(android.app.Activity a) { if (a == activity) { clockTick.resumed(false, 0); stopFastLook(); } }
             @Override public void onActivityCreated(android.app.Activity a, android.os.Bundle saved) { }
             @Override public void onActivityStarted(android.app.Activity a) { }
             @Override public void onActivityStopped(android.app.Activity a) { }
@@ -862,13 +865,21 @@ final class RidingScreen implements AppScreen {
      */
     private boolean controlsShown(long now) {
         BleController ble = service == null ? null : service.ble;
-        return session.stoppedGate.update(now, ble != null && ble.connected(), ble != null && ble.stationary(), ble == null ? null : ble.telemetry.liveSpeedKmh(now));
+        return session.stoppedGate.update(now, ble != null && ble.connected(), ble != null && ble.stationary(), ble == null ? null : gateKmh(ble, now));
     }
 
-    /** Completely stopped, for a waiting lock tap: the scooter says stationary and its newest fresh speed is 0. */
+    /**
+     * Completely stopped, for a waiting lock tap: the scooter says stationary and its newest fresh speed is 0, the faster
+     * one (Faster live readings) included.
+     */
     private boolean still() {
         BleController ble = service == null ? null : service.ble;
-        return ble != null && RidingFrames.still(ble.stationary(), ble.telemetry.liveSpeedKmh(SystemClock.elapsedRealtime()));
+        long now = SystemClock.elapsedRealtime();
+        return ble != null && RidingFrames.still(ble.stationary(), gateKmh(ble, now));
+    }
+    /** The speed the stillness gates judge: the push's, or a fresh faster speed above it (RidingValues.gateKmh). */
+    private static Double gateKmh(BleController ble, long now) {
+        return RidingValues.gateKmh(ble.telemetry.liveSpeedKmh(now), ble.fastSpeedKmh(), ble.fastSpeedMs(), now);
     }
 
     @Override public View view() { return view; }
@@ -891,7 +902,7 @@ final class RidingScreen implements AppScreen {
     }
     @Override public void close() {
         closed = true;
-        clockHandler.removeCallbacks(fastLook);
+        stopFastLook();
         // Rotation, folding and every rebuild close this screen: its sheet goes with it (and opens again on the new
         // screen: keepPlace).
         sheetState.close();
@@ -1009,7 +1020,7 @@ final class RidingScreen implements AppScreen {
             if (!service.simulating()) ble.liveSpeedShown();
             fastShownMs = ble.fastSpeedMs();
             session.values.fastSpeed(ble.fastSpeedKmh(), fastShownMs);
-            if (fastShownMs >= 0) lookForFastSpeed();
+            if (RidingValues.watchFastSpeed(host.resumed(), fastShownMs, now)) lookForFastSpeed();
             // Simulated readings never change the real scooter's saved scale (RidingValues.followSimulation).
             session.values.followSimulation(service.simulating(), config::powerScale);
             session.feed(ble.telemetry.metrics(), now, charging != null && charging > 0, units, layout.on(RidingLayout.TENTHS));

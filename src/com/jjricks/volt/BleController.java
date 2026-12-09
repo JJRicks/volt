@@ -696,7 +696,7 @@ public final class BleController {
     /** Stop every pending connection operation; saved profiles and diagnostic history survive. */
     public void suspend(){
         if(simulating())return;
-        recoverableConnectionLoss=false;wanted=false;handler.removeCallbacksAndMessages(null);endRecheck(ProximityFollowUp.Verdict.ABANDONED,null);
+        recoverableConnectionLoss=false;wanted=false;handler.removeCallbacksAndMessages(null);fastStop();endRecheck(ProximityFollowUp.Verdict.ABANDONED,null);
         if(gatt==null&&!scanning&&state==State.DISCONNECTED&&mutation==null&&queue.isEmpty())return;
         recordDiagnostic(ConnectionEventLog.Reason.BACKGROUND_PAUSE,-1);ownPause=true;try{close(State.DISCONNECTED);}finally{ownPause=false;}notice(M.bleStatusPaused());
     }
@@ -760,6 +760,7 @@ public final class BleController {
         // Disconnect, Bluetooth off, background pause or service end: the test stays outstanding and is never resumed automatically.
         if(test!=null&&!test.terminal()){test.onDisconnect(now());event("Guided test interrupted");}testParked=false;
         readPolicy=null;authVariant="";
+        fastStop();
         ++generation;generationStartMs=now();++writeOperation;cadence.stop();stopScan();endFind();BluetoothGatt old=gatt;gatt=null;writer=null;if(old!=null){try{old.disconnect();}catch(Exception ignored){}try{old.close();}catch(Exception ignored){}}
         // A release that went out and ends here unanswered (a drop other than the quick one, Bluetooth off, a pause, the
         // service ending, the owner's Disconnect, another scooter's connect) holds automatic reconnects to its scooter.
@@ -816,20 +817,17 @@ public final class BleController {
     // ---- Faster live readings (Lab; FastSpeedReads) ----
     /** This link's extra 0x71 reads; reset for each connection (fastGeneration). */
     private final FastSpeedReads fastReads=new FastSpeedReads();private boolean fastLoop;private int fastGeneration=-1;private long fastLoggedReads,fastLoggedMisses,fastSummaryMs;
-    /** Development builds only (VersionName.dev): the raw 0x71 replies and pushes (FastSpeedCapture); null in a release build. */
-    private FastSpeedCapture fastCapture;private Boolean devBuild;private long fastCaptureWrittenMs,fastCaptureWrittenAdded;
-    private static final long FAST_TICK_MS=50,FAST_SUMMARY_MS=60_000,FAST_CAPTURE_WRITE_MS=15_000;
+    /** The loop's one runnable (close() removes it) and the read it has queued but not yet sent (pump() sends or drops it), or null. */
+    private final Runnable fastTickRun=this::fastTick;private byte[] fastQueued;
+    private static final long FAST_TICK_MS=50,FAST_SUMMARY_MS=60_000;
     private boolean fastEnabled(){return context.getSharedPreferences("app_settings",Context.MODE_PRIVATE).getBoolean(FastSpeedReads.KEY,false);}
-    private boolean devBuild(){if(devBuild==null){String v="";try{v=context.getPackageManager().getPackageInfo(context.getPackageName(),0).versionName;}catch(Exception ignored){}devBuild=VersionName.dev(v);}return devBuild;}
-    /** A capture runs only in a development build with the switch on. */
-    private boolean capturing(){return devBuild()&&fastEnabled();}
     /** Whether the Lab offers Faster live readings for this scooter: its 0x71 speed layout is known (ModelRegistry.rideReadSpeedKnown; a simulated model too, which never reads). */
     public boolean fasterReadingsOffered(){return ModelRegistry.rideReadSpeedKnown(descriptor())!=null;}
     /**
      * A screen showing the live speed says so on each refresh (riding mode); the extra reads run while one has within
      * FastSpeedReads.SHOWN_HOLD_MS, and stop on their own once none has.
      */
-    public void liveSpeedShown(){if(simulating())return;fastReads.shown(now());if(!fastLoop&&fastEnabled()){fastLoop=true;handler.post(this::fastTick);}}
+    public void liveSpeedShown(){if(simulating())return;fastReads.shown(now());if(!fastLoop&&fastEnabled()){fastLoop=true;handler.post(fastTickRun);}}
     /** The newest 0x71 speed accepted for showing (km/h) and when (elapsed ms), or null / -1. Never a recording's input. */
     public Double fastSpeedKmh(){return fastGeneration==generation&&state==State.READY?fastReads.sampleKmh():null;}
     public long fastSpeedMs(){return fastGeneration==generation&&state==State.READY?fastReads.sampleMs():-1;}
@@ -838,41 +836,38 @@ public final class BleController {
     private void fastLink(){if(fastGeneration==generation)return;fastSummary(true);fastGeneration=generation;fastReads.reset(ModelRegistry.rideReadSpeed(descriptor()));fastLoggedReads=fastLoggedMisses=0;}
     private void fastTick(){
         long t=now();fastLink();fastReads.layout(ModelRegistry.rideReadSpeed(descriptor()));fastReads.expire(t);
-        boolean capture=capturing();
+        if(fastQueued!=null&&!queued(fastQueued))fastQueued=null;
         boolean ready=!simulating()&&state==State.READY&&authenticated&&gatt!=null&&workAllowed();
-        boolean wanted=fastReads.wanted(fastEnabled(),ready,visible,capture,t);
-        if(!wanted&&!fastReads.outstanding()){fastLoop=false;fastSummary(true);writeCapture(true);return;}
-        if(fastReads.due(wanted,fastWriteBusy(),capture,t)){fastReads.asked(t);send(Protocol.frame(FastSpeedReads.CMD,null));}
+        boolean wanted=fastReads.wanted(fastEnabled(),ready,visible,t);
+        if(!wanted&&!fastReads.outstanding()&&fastQueued==null){fastLoop=false;fastSummary(true);return;}
+        // Queued, it counts as asked only when pump() sends it (its answer is due from then); a read the queue already held
+        // (send()'s duplicate check) or refused is no read of ours.
+        if(fastQueued==null&&fastReads.due(wanted,fastWriteBusy(),t)){byte[] frame=Protocol.frame(FastSpeedReads.CMD,null);fastQueued=frame;send(frame);if(fastQueued==frame&&!queued(frame))fastQueued=null;}
         if(t-fastSummaryMs>=FAST_SUMMARY_MS)fastSummary(false);
-        writeCapture(false);
-        handler.postDelayed(this::fastTick,FAST_TICK_MS);
+        handler.postDelayed(fastTickRun,FAST_TICK_MS);
     }
+    /**
+     * Every end of a link (close()) and a pause that cancels the handler's work (suspend()): the loop ends with them, so the
+     * next link's riding-mode refresh (liveSpeedShown) starts it again.
+     */
+    private void fastStop(){handler.removeCallbacks(fastTickRun);fastLoop=false;fastQueued=null;}
+    private boolean queued(byte[] frame){for(byte[] q:queue)if(q==frame)return true;return false;}
     /** The connection activity's counts (numbers only): once a minute while reading, and when the reads end. */
     private void fastSummary(boolean ending){
         long reads=fastReads.reads(),misses=fastReads.misses();
         if(reads==fastLoggedReads&&misses==fastLoggedMisses){fastSummaryMs=now();return;}
         fastLoggedReads=reads;fastLoggedMisses=misses;fastSummaryMs=now();event(fastReads.summary());
     }
-    /** A received frame, before telemetry: the push's speed for the cross-check, a 0x71 answer, and a development capture. */
+    /** A received frame, before telemetry: the push's speed for the cross-check, and a 0x71 answer. */
     private void fastFrame(Protocol.Frame f){
         fastLink();
         int cmd=f.cmd;
         if((cmd==0x91||cmd==0x92)&&f.error()==0&&f.data.length>=(cmd==0x91?4:5))fastReads.pushed(cmd==0x91?(f.data[3]&255):((f.data[3]&255)|(f.data[4]&255)<<8)/10.0,now());
-        if((fastLoop||fastReads.outstanding())&&FastSpeedCapture.kept(cmd)&&capturing()){if(fastCapture==null)fastCapture=new FastSpeedCapture();fastCapture.add(now(),cmd,f.data);}
         if(cmd==FastSpeedReads.CMD&&fastReads.outstanding()){
             FastSpeedReads.Stop before=fastReads.stop();
             fastReads.answered(f.error(),f.data.length>0?Arrays.copyOfRange(f.data,1,f.data.length):new byte[0],now());
             if(before!=fastReads.stop())fastSummary(true);
         }
-    }
-    /** A development capture to the app's external files folder (adb pull, read-only), every FAST_CAPTURE_WRITE_MS and at the end. */
-    private void writeCapture(boolean ending){
-        FastSpeedCapture c=fastCapture;if(c==null||c.added()==fastCaptureWrittenAdded||!devBuild())return;
-        if(!ending&&now()-fastCaptureWrittenMs<FAST_CAPTURE_WRITE_MS)return;
-        fastCaptureWrittenMs=now();fastCaptureWrittenAdded=c.added();String text=c.text();File dir=context.getExternalFilesDir(null);if(dir==null)return;
-        new Thread(()->{File out=new File(dir,FastSpeedCapture.FILE_NAME),tmp=new File(dir,FastSpeedCapture.FILE_NAME+".tmp");
-            try(java.io.FileOutputStream o=new java.io.FileOutputStream(tmp)){o.write(text.getBytes(StandardCharsets.UTF_8));o.flush();}catch(IOException e){return;}
-            if(!tmp.renameTo(out))tmp.delete();},"volt-fast-capture").start();
     }
     private void event(String text){SimpleDateFormat f=new SimpleDateFormat("HH:mm:ss",Locale.ROOT);String line=f.format(new Date())+"  "+text;events.add(line);while(events.size()>180)events.remove(0);if(profile!=null)journal.line(profile.id,line);}
     private static long now(){return SystemClock.elapsedRealtime();}
@@ -945,6 +940,8 @@ public final class BleController {
         if(!MutationGate.mayTransmit(frame,mutation==null?null:mutation.bytes)){event("Unadmitted queued write dropped");pump();return;}
         if(mutation!=null&&Arrays.equals(frame,mutation.bytes)&&!admitQueuedMutation()){pump();return;}
         if(owner!=null&&(!discovering||owner!=discovery||!owner.transmitted(cmd,awake()))){pump();return;}
+        // Faster live readings' read waits for no write: one started since it was queued drops it here (never the write).
+        if(frame==fastQueued){fastQueued=null;if(fastWriteBusy()){pump();return;}fastReads.asked(now());}
         // Quiet only while still out of sight with no battery watch or recording: in sight the read counts as before.
         if(frame.length==7&&readPolicy!=null)readPolicy.requested(cmd,awake(),quiet&&!(visible||recording||batteryWatch()));
         if(frame.length==7&&cmd==0x70){outstandingStatusReads++;if(test!=null&&!test.terminal())test.onReadRequested(cmd,now());}

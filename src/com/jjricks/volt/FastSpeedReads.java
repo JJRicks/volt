@@ -17,10 +17,13 @@ package com.jjricks.volt;
  * - One read at a time: the next is asked when the previous answer lands, no sooner than PERIOD_MS after the previous ask,
  *   or once it has gone ANSWER_TIMEOUT_MS unanswered (a miss).
  * - It stops for the rest of the link, silently, after MISSES_TO_STOP misses in a row, an error status, an answer whose
- *   length doesn't match the model's layout, or a speed that disagrees with a fresh push by more than disagreeKmh().
+ *   length doesn't match the model's layout, or a speed that disagrees with a fresh push by more than disagreeKmh(), or
+ *   falls below the previous read by more than a real brake can (fallKmh()).
  * - The 0x71 speed is one byte (up to 25.5 km/h; what comes above is unknown), so it is used only while the latest push
- *   reads below PUSH_ONLY_FROM_KMH and it reads below that too; above, the pushes alone. Out of that range no read is
- *   asked at all, unless a development build's capture wants the replies (capture).
+ *   reads below PUSH_ONLY_FROM_KMH and it reads below that too; above, the pushes alone, and no read is asked at all.
+ * - A byte that wrapped past 25.5 km/h reads low (26 km/h as 0.4), which a hard launch can make look like a fresh push's
+ *   allowance. So a read must follow on from the previous read (CONTINUITY_MS, fallKmh()); with none that recent, one
+ *   lower than a push at or above WRAP_GUARD_PUSH_KMH is not used (wrapped or braking, it can't tell; the push shows).
  */
 final class FastSpeedReads {
     /** The Lab switch (app_settings; travels in a backup). Off when absent. */
@@ -38,8 +41,29 @@ final class FastSpeedReads {
      * short so that a byte wrapped past 25.5 km/h can't hide inside disagreeKmh()'s allowance for a push's age.
      */
     static final long PUSH_FRESH_MS = 1500;
-    /** How far a 0x71 speed may differ from the latest push before the layout counts as wrong (disagreeKmh()). */
-    static final double DISAGREE_KMH = 5, DISAGREE_KMH_PER_S = 6;
+    /**
+     * How far a 0x71 speed may differ from the latest push before the layout counts as wrong (disagreeKmh()): DISAGREE_KMH,
+     * plus what the scooter can gain (RISE_KMH_PER_S) or lose (FALL_KMH_PER_S) over the push's age.
+     */
+    static final double DISAGREE_KMH = 5, RISE_KMH_PER_S = 10;
+    /**
+     * Strong braking on a scooter is about 25-30 km/h per second (0.7-0.85 g); FALL_KMH_PER_S takes the top of that, and
+     * FALL_KMH covers the byte's 0.1 km/h steps and the answers' own timing (each lands 60-450 ms after the scooter read
+     * it, so two answers 300 ms apart can be up to about 130 ms further apart on the wheel than on the phone at 30 km/h/s).
+     */
+    static final double FALL_KMH = 4, FALL_KMH_PER_S = 30;
+    /**
+     * A read this recent is the next one's reference (fallKmh()). Reads land every 300-450 ms. Within it a wrapped byte
+     * always shows as a fall no brake explains: reaching 25.6 km/h from a read r takes (25.6 - r) / 10 s at a hard launch
+     * (10 km/h/s), and the wrapped value then sits 25.6 km/h below the real speed: a fall of at least
+     * 25.6 - 10 x 0.63 = 19.3 km/h over 500 ms on the phone (up to 630 ms on the wheel), against fallKmh(500) = 19 km/h.
+     */
+    static final long CONTINUITY_MS = 500;
+    /**
+     * With no recent read to follow on from, a read below a push at or above this isn't used. Below it, the push's 1.5 s
+     * freshness can't reach 25.6 km/h short of 11.7 km/h/s (a third of a g, sustained), beyond a scooter's launch.
+     */
+    static final double WRAP_GUARD_PUSH_KMH = 8;
 
     enum Stop { NONE, MISSES, REFUSED, LAYOUT, DISAGREES }
 
@@ -54,18 +78,21 @@ final class FastSpeedReads {
     /** The latest push's speed and time (elapsed ms), or -1. */
     private double pushKmh = Double.NaN;
     private long pushMs = -1;
+    /** The previous read that followed on (the next one's reference; fallKmh()) and when it landed, or -1. */
+    private double readKmh = Double.NaN;
+    private long readMs = -1;
 
     /** A new link (or none): everything starts again with this model's layout (ModelRegistry.rideReadSpeed; null: none). */
     void reset(int[] layout) {
         this.layout = layout == null ? null : layout.clone();
         outstanding = false; askedMs = -1; missesInRow = 0; reads = answers = misses = 0; stop = Stop.NONE;
-        sampleKmh = Double.NaN; sampleMs = -1; pushKmh = Double.NaN; pushMs = -1;
+        sampleKmh = Double.NaN; sampleMs = -1; pushKmh = Double.NaN; pushMs = -1; readKmh = Double.NaN; readMs = -1;
     }
     /** The model became known (or changed) on this link: its layout, keeping the counts. */
     void layout(int[] layout) {
         if (java.util.Arrays.equals(this.layout, layout)) return;
         this.layout = layout == null ? null : layout.clone();
-        sampleKmh = Double.NaN; sampleMs = -1;
+        sampleKmh = Double.NaN; sampleMs = -1; readKmh = Double.NaN; readMs = -1;
     }
     boolean supported() { return layout != null; }
 
@@ -74,30 +101,23 @@ final class FastSpeedReads {
     /** The scooter pushed its ride report: speed in km/h. */
     void pushed(double kmh, long nowMs) { if (Double.isFinite(kmh) && kmh >= 0) { pushKmh = kmh; pushMs = nowMs; } }
 
-    /**
-     * Whether reads should run now (before the write and cadence checks of due()). capture: a development build keeps the
-     * raw replies (FastSpeedCapture), so a layout or disagreement stop ends only their use, not the reads; misses and
-     * refusals end both. A release build never captures.
-     */
-    boolean wanted(boolean enabled, boolean ready, boolean foreground, boolean capture, long nowMs) {
-        boolean reading = stop == Stop.NONE || capture && (stop == Stop.LAYOUT || stop == Stop.DISAGREES);
-        return enabled && layout != null && reading && ready && foreground
+    /** Whether reads should run now (before the write and cadence checks of due()). */
+    boolean wanted(boolean enabled, boolean ready, boolean foreground, long nowMs) {
+        return enabled && layout != null && stop == Stop.NONE && ready && foreground
                 && shownMs >= 0 && nowMs >= shownMs && nowMs - shownMs <= SHOWN_HOLD_MS;
     }
 
-    /**
-     * Whether to ask for a 0x71 now. capture: a development build is keeping the raw replies, so reads also run at
-     * speeds the display doesn't use them for.
-     */
-    boolean due(boolean wanted, boolean writeBusy, boolean capture, long nowMs) {
+    /** Whether to ask for a 0x71 now. */
+    boolean due(boolean wanted, boolean writeBusy, long nowMs) {
         if (!wanted || writeBusy || outstanding) return false;
         if (askedMs >= 0 && nowMs - askedMs < PERIOD_MS) return false;
-        return capture || !pushOnly(nowMs);
+        return !pushOnly(nowMs);
     }
     /** True while the pushes alone show the speed: the latest fresh push is at or above PUSH_ONLY_FROM_KMH. */
     boolean pushOnly(long nowMs) {
         return pushMs >= 0 && nowMs - pushMs <= PUSH_FRESH_MS && pushKmh >= PUSH_ONLY_FROM_KMH;
     }
+    /** A read went to the radio (BleController.pump): its answer is due within ANSWER_TIMEOUT_MS. */
     void asked(long nowMs) { outstanding = true; askedMs = nowMs; reads++; }
     boolean outstanding() { return outstanding; }
 
@@ -121,15 +141,35 @@ final class FastSpeedReads {
         Double kmh = speed(layout, payload);
         if (kmh == null) { stop = Stop.LAYOUT; return null; }
         boolean fresh = pushMs >= 0 && nowMs >= pushMs && nowMs - pushMs <= PUSH_FRESH_MS;
+        boolean follows = readMs >= 0 && nowMs >= readMs && nowMs - readMs <= CONTINUITY_MS;
+        if (follows) {
+            // Lower than the previous read by more than a brake can: a wrapped byte (or a wrong layout).
+            if (kmh < readKmh - fallKmh(nowMs - readMs)) return disagrees();
+        } else if (!fresh || pushKmh >= WRAP_GUARD_PUSH_KMH && kmh < pushKmh) {
+            // Nothing recent to follow on from: below a push this fast it may be a wrapped byte. Not used, and no reference.
+            return null;
+        }
+        if (fresh && (kmh - pushKmh > disagreeKmh(nowMs - pushMs, false) || pushKmh - kmh > disagreeKmh(nowMs - pushMs, true))) return disagrees();
+        readKmh = kmh; readMs = nowMs;
         if (!fresh || pushKmh >= PUSH_ONLY_FROM_KMH || kmh >= PUSH_ONLY_FROM_KMH) return null;
-        if (Math.abs(kmh - pushKmh) > disagreeKmh(nowMs - pushMs)) { stop = Stop.DISAGREES; sampleKmh = Double.NaN; sampleMs = -1; return null; }
         sampleKmh = kmh; sampleMs = nowMs;
         return kmh;
     }
+    private Double disagrees() {
+        stop = Stop.DISAGREES; sampleKmh = Double.NaN; sampleMs = -1;
+        return null;
+    }
 
-    /** The most a real speed change can explain over a push this old: DISAGREE_KMH plus DISAGREE_KMH_PER_S of its age. */
-    static double disagreeKmh(long pushAgeMs) {
-        return DISAGREE_KMH + DISAGREE_KMH_PER_S * Math.max(0, Math.min(PUSH_FRESH_MS, pushAgeMs)) / 1000.0;
+    /**
+     * The most a real speed change can explain against a push this old: DISAGREE_KMH plus RISE_KMH_PER_S (the 0x71 speed
+     * above the push) or FALL_KMH_PER_S (below it) of its age.
+     */
+    static double disagreeKmh(long pushAgeMs, boolean falling) {
+        return DISAGREE_KMH + (falling ? FALL_KMH_PER_S : RISE_KMH_PER_S) * Math.max(0, Math.min(PUSH_FRESH_MS, pushAgeMs)) / 1000.0;
+    }
+    /** The most a read may fall below the previous one this many ms earlier: FALL_KMH plus FALL_KMH_PER_S of the time. */
+    static double fallKmh(long sinceMs) {
+        return FALL_KMH + FALL_KMH_PER_S * Math.max(0, Math.min(CONTINUITY_MS, sinceMs)) / 1000.0;
     }
 
     /** The speed (km/h) at the layout's byte, or null when the payload isn't the layout's length. */
