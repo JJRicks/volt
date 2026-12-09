@@ -996,6 +996,9 @@ public final class BleController {
             fastReads.answered(f.error(),f.data.length>0?Arrays.copyOfRange(f.data,1,f.data.length):new byte[0],now());
             // The check judges each unwrapped answer (shown or not) against the reports either side of it when it was asked
             // after the first and landed before the second; a dropped chain is one that didn't agree, and a stop is evidence.
+            // Every answer's byte, sure of its band or not: one under walking pace ends the descent's moving segment.
+            Double wire=fastReads.wireKmh();
+            if(check!=null&&wire!=null)check.speedRead(wire,fastReads.answerAskedMs());
             Double kmh=fastReads.checkKmh();
             if(check!=null&&kmh!=null)check.speedAnswer(kmh,fastReads.answerAskedMs(),now());
             if(check!=null&&fastReads.disagreements()!=drops)check.speedDisagreed(fastReads.answerAskedMs(),now());
