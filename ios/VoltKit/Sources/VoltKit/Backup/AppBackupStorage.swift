@@ -318,7 +318,14 @@ public final class AppBackupStorage: BackupRestoreStorage {
                 let written = SavedScooterList.text(joined)
                 // How many texts were here, and what the join wrote (its fingerprint, never the text): a rollback cuts the
                 // text back to those (undoNewKeys), so a failed restore leaves no text naming a key it took out again.
-                if journal { try journalLine("text \(here.count) " + KeyBackups.fingerprint(unreadable: written)) }
+                if journal {
+                    try journalLine("text \(here.count) " + KeyBackups.fingerprint(unreadable: written))
+                    // A held list writeScooters sets aside after this lands after the join (#1029 r4 F03): the text that
+                    // leaves, and how many of its texts are the held list's, which the cut-back keeps.
+                    if let after = SavedScooterList.setAside(scooters.storedList(), earlier: joined)?.aside, after.count > joined.count {
+                        try journalLine("text \(here.count) " + KeyBackups.fingerprint(unreadable: SavedScooterList.text(after)) + " \(after.count - joined.count)")
+                    }
+                }
                 try secrets.write(Data(written.utf8), account: SavedScooterList.UNREADABLE_ACCOUNT)
             }
             guard installKeys else { return }
@@ -359,32 +366,46 @@ public final class AppBackupStorage: BackupRestoreStorage {
     /// phone's texts first, a previous version's Back up could store the phone's own key before an older one, and a
     /// set-aside record may be older or newer than a key-only text). A text naming the scooter with any other non-empty
     /// identity that isn't a valid owner key (separators only, too: #1029 r3 F05) disagrees; an empty one names none.
+    /// A text that can't be read as one scooter's entry (a held list too broken to split, set aside whole; a damaged
+    /// set-aside text) but holds the scooter's ID, in any case, may name another key for it, so it disagrees too
+    /// (#1029 r4 F01); one that doesn't hold the ID doesn't count.
     /// Nothing installed loses nothing: every text stays set aside (writeUnreadable joined them first), and the
     /// scooter's own record can still bring its key later (writeKeys and refuseKeyOverwrite refuse only over a key
     /// already in the Keychain).
     static func asideKeys(_ texts: [String]) -> [(UUID, String)] {
-        var order: [UUID] = [], claimed: [UUID: Set<String>] = [:]
+        var order: [UUID] = [], claimed: [UUID: Set<String>] = [:], unread: [String] = []
         for text in texts {
-            guard let claim = keyClaim(text) else { continue }
-            if claimed[claim.0] == nil { order.append(claim.0) }
-            claimed[claim.0, default: []].insert(claim.1)
+            guard let named = entry(text) else { unread.append(text.uppercased()); continue }
+            guard let key = Self.claim(named.1) else { continue }
+            if claimed[named.0] == nil { order.append(named.0) }
+            claimed[named.0, default: []].insert(key)
         }
         return order.compactMap { (id: UUID) -> (UUID, String)? in
-            guard let keys = claimed[id], keys.count == 1, let key = keys.first, !key.isEmpty else { return nil }
+            guard let keys = claimed[id], keys.count == 1, let key = keys.first, !key.isEmpty,
+                  !unread.contains(where: { $0.contains(id.uuidString) }) else { return nil }
             return (id, key)
         }
     }
     /// The scooter a set-aside text names and the owner key it claims for it: the normalized key, or "" for an identity
     /// that isn't a valid key (it never agrees). Nil for a text naming no scooter, or naming one with no key.
     static func keyClaim(_ text: String) -> (UUID, String)? {
+        guard let named = entry(text), let key = Self.claim(named.1) else { return nil }
+        return (named.0, key)
+    }
+    /// A set-aside text read as one scooter's entry: its scooter ID and its "identity" value. Nil for a text that isn't
+    /// one (it doesn't parse, isn't an object, or has no scooter ID).
+    private static func entry(_ text: String) -> (UUID, BackupJsonValue?)? {
         guard let parsed = try? BackupJson.parse(text, BackupProfiles.MAX_DEPTH), case let .object(o) = parsed,
               case let .string(rawID)? = o["id"], let id = UUID(uuidString: rawID) else { return nil }
-        switch o["identity"] {
+        return (id, o["identity"])
+    }
+    /// The key an entry's identity claims: the normalized key, "" for one that isn't a valid key, nil for none.
+    private static func claim(_ identity: BackupJsonValue?) -> String? {
+        switch identity {
         case nil, .null?: return nil
         case let .string(identity)?:
-            if identity.isEmpty { return nil }
-            return (id, OwnerKeyText.normalize(identity) ?? "")
-        default: return (id, "")
+            return identity.isEmpty ? nil : OwnerKeyText.normalize(identity) ?? ""
+        default: return ""
         }
     }
 
@@ -425,16 +446,18 @@ public final class AppBackupStorage: BackupRestoreStorage {
         for p in BackupProfiles.readable(values["items"]) { if let id = UUID(uuidString: p.id) { named.insert(id) } }
         for line in text.split(separator: "\n") {
             let parts = line.split(separator: " ").map(String.init)
-            guard parts.count == 3 else { continue }
+            guard parts.count == 3 || (parts.count == 4 && parts[0] == "text") else { continue }
             do {
                 if parts[0] == "key" {
                     guard let id = UUID(uuidString: parts[1]), !named.contains(id),
                           let here = keys.keyText(for: id), KeyBackups.fingerprint(id.uuidString, here) == parts[2] else { continue }
                     try secrets.delete(account: id.uuidString)
-                } else if parts[0] == "text", let count = Int(parts[1]), count >= 0 {
-                    // Only while the text is still exactly what the join wrote: cut back to the texts that were here.
+                } else if parts[0] == "text", let count = Int(parts[1]), count >= 0, let held = parts.count == 4 ? Int(parts[3]) : 0, held >= 0 {
+                    // Only while the text is still exactly what the join wrote (or the join and then the held list's set-
+                    // aside texts, the last `held`): cut back to the texts that were here, and the held list's.
                     guard let stored = try SavedScooterList.stored(secrets), KeyBackups.fingerprint(unreadable: stored) == parts[2] else { continue }
-                    let before = Array(SavedScooterList.texts(stored).prefix(count))
+                    let texts = SavedScooterList.texts(stored)
+                    let before = Array(texts.prefix(count)) + Array(texts.suffix(min(held, max(0, texts.count - count))))
                     if before.isEmpty { try secrets.delete(account: SavedScooterList.UNREADABLE_ACCOUNT) }
                     else { try secrets.write(Data(SavedScooterList.text(before).utf8), account: SavedScooterList.UNREADABLE_ACCOUNT) }
                 }

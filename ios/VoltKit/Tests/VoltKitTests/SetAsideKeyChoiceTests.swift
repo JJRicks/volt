@@ -498,5 +498,14 @@ extension AppBackupStoresTests {
         try replaceBringing(p, [theirs])
         XCTAssertEqual(p.storage.keys.keyText(for: other), Self.keyNow, "the retry brings the key")
         XCTAssertEqual(try storedTexts(p), [heldX, theirs])
+        // Volt killed at the same point: recovery at the next launch cuts the text back alike.
+        let c = try heldPhone("held-crash-retry", "[" + heldX + "]")
+        dieMidRestore(c, try AppBackup.plan(c.storage, try staged(c, change: Self.withUnreadable([theirs])), BackupArchive.CATEGORIES, replace: true, chosen: nil))
+        let d = try reopen(c, "held-crash-retry")
+        XCTAssertTrue(try BackupRecovery.atLaunch(d.storage, rides: d.storage.rides))
+        XCTAssertNil(d.storage.keys.keyText(for: other), "recovery takes the key out")
+        XCTAssertEqual(try storedTexts(d), [heldX], "and the backup's text with it")
+        try replaceBringing(d, [theirs])
+        XCTAssertEqual(d.storage.keys.keyText(for: other), Self.keyNow, "the retry brings the key")
     }
 }
