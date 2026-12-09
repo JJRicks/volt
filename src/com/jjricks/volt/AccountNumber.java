@@ -138,6 +138,18 @@ final class AccountNumber {
     /** The iPhone's outer whitespace: every control character and the space, plus Unicode's other white space. */
     private static boolean outerSpace(int c) { return c <= 0x20 || c == 0x85 || Character.isSpaceChar(c); }
 
+    /**
+     * The account line's layout (#959 review): the digits stay on one line, never broken (the narrow-label ladder), with
+     * Show/Hide and Copy beside them while everything fits in {@code width}; otherwise the buttons go on the line below.
+     * {@code value} is the digits' (or the dots') one-line width, {@code buttons} the shown buttons' widths, each with
+     * {@code gap} before it. Pixels.
+     */
+    static boolean buttonsBelow(int width, int value, int[] buttons, int gap) {
+        long needed = value;
+        for (int b : buttons) needed += gap + (long) b;
+        return needed > width;
+    }
+
     /** The account number an owner key carries by NAVEE's rule, or null when it isn't an account's key (above). */
     static Shown of(String identity) {
         if (identity == null || identity.length() != 12) return null;
