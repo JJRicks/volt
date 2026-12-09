@@ -130,6 +130,7 @@ final class FastPowerReads {
      */
     boolean due(boolean wanted, boolean allowed, boolean writeBusy, boolean speedBusy, long nowMs) {
         if (!wanted || !allowed || writeBusy || speedBusy || outstanding) return false;
+        if (pollMs >= 0 && nowMs - pollMs < ANSWER_TIMEOUT_MS) return false;
         return askedMs < 0 || nowMs - askedMs >= periodMs;
     }
     /** A read went to the radio (BleController.pump). shared: the battery poll's own 0x72 joined it in the queue. */
@@ -141,6 +142,16 @@ final class FastPowerReads {
     void share() { if (outstanding) shared = true; }
     /** True while the read out is shared with the battery poll: its answer then also goes to the readings as before. */
     boolean shared() { return outstanding && shared; }
+    /**
+     * Tests-first stub, BleController's rule at 084aebd7 (fastPollPowerMs) moved here unchanged: the poll's own 0x72 joins
+     * the faster read out, else goes, and the faster read waits ANSWER_TIMEOUT_MS for its reply.
+     */
+    private long pollMs = -1;
+    FastSpeedReads.Other other(long nowMs) {
+        if (outstanding) { share(); return FastSpeedReads.Other.JOIN; }
+        pollMs = nowMs;
+        return FastSpeedReads.Other.SEND;
+    }
 
     /**
      * An unanswered read past ANSWER_TIMEOUT_MS is a miss; true when this call counted one. It waits for its late answer
@@ -184,6 +195,7 @@ final class FastPowerReads {
      * one that isn't a faster read's (NONE) is not ours. Returns the reading it accepted for showing, or null.
      */
     Sample answered(int status, byte[] payload, Integer signState, long nowMs) {
+        if (!reply(nowMs).own()) pollMs = -1;
         if (late.take(nowMs) != null) {
             if (outstanding) ambiguous = true;
             if (stop == FastSpeedReads.Stop.NONE && supported) {

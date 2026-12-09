@@ -37,6 +37,10 @@ public final class FastPowerReadsTest {
         summary();
         pollKeepsGoing();
         lateAnswers();
+        latePollReply();
+        pollInFasterWindow();
+        sharedLostThenRefused();
+        anyReplyResets();
         sources();
         System.out.println("FastPowerReadsTest: " + checks + " checks passed");
     }
@@ -381,12 +385,13 @@ public final class FastPowerReadsTest {
 
     /**
      * BleController's routing of a 0x72 reply (incoming, fastFrame): the read policy hears it unless it is a faster read's
-     * own (FastPowerReads.Reply.own()); then FastPowerReads takes it. Returns whether telemetry takes it.
+     * own (FastPowerReads.Reply.own()); then FastPowerReads takes every 0x72 reply (one that isn't a faster read's answers
+     * the poll's own read). Returns whether telemetry takes it.
      */
     private static boolean route(ReadPolicy policy, FastPowerReads r, int status, byte[] payload, long now) {
         FastPowerReads.Reply who = r.reply(now);
         if (!who.own()) policy.responded(FastPowerReads.CMD, status, payload.length, now);
-        if (who != FastPowerReads.Reply.NONE) r.answered(status, payload, null, now);
+        r.answered(status, payload, null, now);
         return who != FastPowerReads.Reply.OWN;
     }
 
@@ -445,6 +450,131 @@ public final class FastPowerReadsTest {
         ReadPolicy quiet = ReadPolicy.forLayer(ModelRegistry.Layer.SHARED);
         quiet.requested(FastPowerReads.CMD, 0); quiet.tick(ReadPolicy.SILENCE_MS);
         check(quiet.allowed(FastPowerReads.CMD), "fixture: one silence of the poll's own leaves it asking");
+    }
+
+    /**
+     * BleController's 0x72 wiring around FastPowerReads and the read policy: pump (the battery poll's own 0x72 asks other():
+     * one that joins the faster read out is the poll's request too, one that goes is the poll's own, one skipped isn't asked
+     * at all) and incoming/fastFrame (route()).
+     */
+    private static final class Bus {
+        final ReadPolicy policy;
+        final FastPowerReads r;
+        Bus(ReadPolicy policy, FastPowerReads r) { this.policy = policy; this.r = r; }
+        /** The poll's 0x72 reaches the radio: true when it goes. */
+        boolean poll(long now) {
+            FastSpeedReads.Other o = r.other(now);
+            if (o != FastSpeedReads.Other.SKIP) policy.requested(FastPowerReads.CMD, now);
+            return o == FastSpeedReads.Other.SEND;
+        }
+        boolean reply(int status, byte[] payload, long now) { return route(policy, r, status, payload, now); }
+        /** fastTick from from to to (every 50 ms): the first time a faster read is due it goes; its time, or -1. */
+        long faster(long from, long to) {
+            for (long t = from; t <= to; t += 50) { r.expire(t); if (r.due(true, true, false, false, t)) { r.asked(t, false); return t; } }
+            return -1;
+        }
+    }
+
+    /**
+     * Review of 079416b1, F01 (rule 3): the battery poll's own 0x72 is slow (over a second). A faster 0x72 that went once the
+     * poll's timed out took the poll's late reply as its own, and its refusal then reached the read policy as the poll's:
+     * 0x72 suppressed for the link. A faster 0x72 never goes while the poll's is out or in its late window.
+     */
+    private static void latePollReply() {
+        ReadPolicy policy = ReadPolicy.forLayer(ModelRegistry.Layer.SHARED);
+        FastPowerReads r = running(0);
+        r.pushed(63, 10, 0);
+        Bus bus = new Bus(policy, r);
+        check(bus.poll(0), "fixture: the poll's 0x72 goes");
+        long faster = bus.faster(50, 1_050);
+        boolean fed = bus.reply(0, answer(63, 10), 1_100);
+        if (faster < 0) faster = bus.faster(1_100, 9_000);
+        bus.reply(3, new byte[0], faster + 150);
+        check(policy.allowed(FastPowerReads.CMD) && Arrays.equals(policy.periodicBattery(), new int[]{0x72}), "the battery poll still asks for 0x72");
+        check(fed && policy.answered(FastPowerReads.CMD), "the poll's answer, over a second late, is the poll's: telemetry's and the policy's");
+        check(faster >= 1_100, "no faster 0x72 while the poll's is out or waiting: " + faster);
+        check(r.stop() == FastSpeedReads.Stop.REFUSED, "the refused faster read stops the faster power only");
+        // The poll's reply lost: the faster reads wait out its timeout and window.
+        FastPowerReads q = running(0);
+        Bus quiet = new Bus(ReadPolicy.forLayer(ModelRegistry.Layer.SHARED), q);
+        quiet.poll(0);
+        long after = quiet.faster(50, 20_000);
+        check(after > FastPowerReads.ANSWER_TIMEOUT_MS + FastSpeedReads.Late.LATE_MS, "the poll's reply lost: the faster reads wait " + after + " ms");
+        // Two polls out (a refresh and the tick): both replies before a faster read.
+        FastPowerReads two = running(0);
+        Bus b2 = new Bus(ReadPolicy.forLayer(ModelRegistry.Layer.SHARED), two);
+        b2.poll(0); b2.poll(100);
+        b2.reply(0, answer(63, 10), 300);
+        check(!two.due(true, true, false, false, 350), "one reply in: the faster read still waits");
+        b2.reply(0, answer(63, 10), 400);
+        check(two.due(true, true, false, false, 400), "both in: it goes");
+    }
+
+    /**
+     * Review of 079416b1, F02 (rule 3): a faster 0x72 lost, the poll's own 0x72 went while its late window was open, and the
+     * poll's answer was taken as the faster read's late one: the policy never heard it and counted a silence; twice, and the
+     * battery poll stopped. The poll's 0x72 doesn't go while a faster read waits for its late answer (nothing is asked of
+     * the policy for it), so the two never cross.
+     */
+    private static void pollInFasterWindow() {
+        ReadPolicy policy = ReadPolicy.forLayer(ModelRegistry.Layer.SHARED);
+        FastPowerReads r = running(0);
+        Bus bus = new Bus(policy, r);
+        boolean anySent = false;
+        for (long base = 0; base < 24_000; base += 8_000) {
+            r.shown(base); r.asked(base, false); r.expire(base + 1_000);
+            boolean sent = bus.poll(base + 1_500);
+            anySent |= sent;
+            if (sent) bus.reply(0, answer(63, 10), base + 1_700);
+            policy.tick(base + 4_500);
+        }
+        check(policy.allowed(FastPowerReads.CMD), "the battery poll still asks for 0x72");
+        check(!anySent, "the poll's 0x72 doesn't go while a faster read waits for its late answer");
+        check(r.reply(8_000 + 1_600) == FastPowerReads.Reply.LATE_OWN, "a reply then is the faster read's late one, not the poll's");
+    }
+
+    /**
+     * Review of 079416b1, F03 (rule 3): the poll joined a faster 0x72 that was never answered; a newer faster-only 0x72 went
+     * and was refused, and its refusal was taken as the lost shared read's late reply: the poll suppressed. No faster read
+     * goes while an older one waits for its late answer.
+     */
+    private static void sharedLostThenRefused() {
+        ReadPolicy policy = ReadPolicy.forLayer(ModelRegistry.Layer.SHARED);
+        FastPowerReads r = running(0);
+        Bus bus = new Bus(policy, r);
+        r.asked(0, false);
+        check(!bus.poll(50) && r.shared(), "fixture: the poll joins the faster read out");
+        long next = bus.faster(1_000, 20_000);
+        bus.reply(3, new byte[0], next + 150);
+        policy.tick(next + 150);
+        check(policy.allowed(FastPowerReads.CMD), "a newer faster-only refusal never lands on the lost shared read: the battery poll goes on");
+        check(next > 1_000 + FastSpeedReads.Late.LATE_MS, "no faster read while the shared read's late window is open: " + next);
+        check(r.stop() == FastSpeedReads.Stop.REFUSED, "the faster power stopped");
+    }
+
+    /** Review of 079416b1, F05 (rule 4): any 0x72 reply resets the misses in a row; scattered losses never stop the reads. */
+    private static void anyReplyResets() {
+        FastPowerReads r = running(0);
+        r.pushed(63, 10, 0);
+        boolean[] answeredRead = {false, true, false, true, false};
+        int n = 0;
+        long answerAt = -1;
+        for (long t = 0; t <= 60_000 && r.stop() == FastSpeedReads.Stop.NONE; t += 10) {
+            if (answerAt >= 0 && t >= answerAt) { r.answered(0, answer(63, 10), null, t); answerAt = -1; }
+            if (t % 50 != 0) continue;
+            r.shown(t); r.expire(t);
+            if (r.due(true, true, false, false, t)) {
+                r.asked(t, false);
+                if (n >= answeredRead.length || answeredRead[n]) answerAt = t + 150;
+                n++;
+            }
+        }
+        check(r.stop() == FastSpeedReads.Stop.NONE && n > answeredRead.length, "lost, answered, lost, answered, lost: still reading (" + n + " reads)");
+        FastPowerReads u = running(0);
+        u.asked(0, false); u.expire(1_000); u.asked(7_100, false); u.expire(8_100);
+        u.answered(0, answer(63, 10), null, 16_000);
+        u.asked(16_100, false); u.expire(17_100);
+        check(u.stop() == FastSpeedReads.Stop.NONE, "two misses, the poll's reply, a miss: still reading");
     }
 
     /** Answers in order (FastSpeedReads.Late): a late answer never takes the newer read's place. */

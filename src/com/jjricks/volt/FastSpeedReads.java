@@ -208,6 +208,10 @@ final class FastSpeedReads {
         return true;
     }
     boolean outstanding() { return outstanding; }
+    /** What another sender's 0x71 does at the radio. */
+    enum Other { JOIN, SKIP, SEND }
+    /** Tests-first stub, as BleController does at 084aebd7: another sender's 0x71 always goes, and nothing here waits for it. */
+    Other other(long nowMs) { return Other.SEND; }
 
     /**
      * An unanswered read past ANSWER_TIMEOUT_MS is a miss; true when this call counted one. It waits Late.LATE_MS for its late
