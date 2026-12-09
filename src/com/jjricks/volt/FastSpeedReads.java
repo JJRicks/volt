@@ -112,6 +112,9 @@ final class FastSpeedReads {
     /** Max's share (top()): the highest agreed peak that landed at or after topSinceMs (-1: nobody asked yet). */
     private double topKmh = Double.NaN;
     private long topSinceMs = -1;
+    /** The tune menu's share (takePeak()): the highest speed shown since its last look, and when it landed; NaN and -1 for none. */
+    private double lookKmh = Double.NaN;
+    private long lookMs = -1;
     /** The stillness gates' moving evidence (moving()): the latest answer whose wire byte wasn't 0, at least this fast, and when it landed. */
     private double movingKmh = Double.NaN;
     private long movingMs = -1;
@@ -129,7 +132,7 @@ final class FastSpeedReads {
     void reset(int[] layout) {
         this.layout = layout == null ? null : layout.clone();
         outstanding = false; askedMs = -1; missesInRow = 0; reads = answers = misses = 0; stop = Stop.NONE;
-        sampleKmh = Double.NaN; sampleMs = -1; pushKmh = Double.NaN; pushMs = -1; drop();
+        sampleKmh = Double.NaN; sampleMs = -1; pushKmh = Double.NaN; pushMs = -1; drop(); unlook();
         disagreeRun = 0; disagreePushMs = -1; pushAgreed = false; peakKmh = Double.NaN; movingKmh = Double.NaN; movingMs = -1;
         checkKmh = wireKmh = Double.NaN; disagreements = 0;
     }
@@ -137,7 +140,7 @@ final class FastSpeedReads {
     void layout(int[] layout) {
         if (java.util.Arrays.equals(this.layout, layout)) return;
         this.layout = layout == null ? null : layout.clone();
-        sampleKmh = Double.NaN; sampleMs = -1; peakKmh = Double.NaN; drop();
+        sampleKmh = Double.NaN; sampleMs = -1; peakKmh = Double.NaN; drop(); unlook();
     }
     boolean supported() { return layout != null; }
     /**
@@ -147,7 +150,7 @@ final class FastSpeedReads {
      * it ages out, as a stop does (review of 90cc5cc, F07).
      */
     void showing(boolean show) {
-        if (show != this.show) { sampleKmh = Double.NaN; sampleMs = -1; peakKmh = Double.NaN; topKmh = Double.NaN; }
+        if (show != this.show) { sampleKmh = Double.NaN; sampleMs = -1; peakKmh = Double.NaN; topKmh = Double.NaN; unlook(); }
         this.show = show; periodMs = show ? PERIOD_MS : FastVerify.VERIFY_PERIOD_MS;
     }
     boolean showing() { return show; }
@@ -184,6 +187,16 @@ final class FastSpeedReads {
     }
     /** A read went to the radio (BleController.pump): its answer is due within ANSWER_TIMEOUT_MS. */
     void asked(long nowMs) { outstanding = true; askedMs = nowMs; reads++; }
+    /**
+     * A queued read reaches the radio (BleController.pump): it goes, and counts as asked, only while reads are still wanted
+     * (wanted(): riding mode on screen, Volt in front, the switch on, the link ready) and no write started since it was
+     * queued. True when it goes; a dropped one leaves nothing outstanding and no read counted (review of #1019, F06).
+     */
+    boolean send(boolean wanted, boolean writeBusy, long nowMs) {
+        if (!wanted || writeBusy) return false;
+        asked(nowMs);
+        return true;
+    }
     boolean outstanding() { return outstanding; }
 
     /** An unanswered read past ANSWER_TIMEOUT_MS is a miss; true when this call counted one. */
@@ -235,6 +248,8 @@ final class FastSpeedReads {
         if (pushMs >= 0 && pushMs > askMs || !show) return null;
         sampleKmh = kmh; sampleMs = nowMs;
         if (!(kmh <= peakKmh)) { peakKmh = kmh; peakAskMs = askMs; peakMs = nowMs; }
+        // An aged peak gives way to any newer answer, so a later crossing still counts at the next look.
+        if (!(kmh <= lookKmh) || lookMs < 0 || !fresh(lookMs, nowMs)) { lookKmh = kmh; lookMs = nowMs; }
         return kmh;
     }
 
@@ -265,7 +280,8 @@ final class FastSpeedReads {
         return null;
     }
     /** The chain disagrees with this answer and no push says which: dropped, its sample no longer shown. */
-    private Double dropped() { drop(); sampleKmh = Double.NaN; sampleMs = -1; peakKmh = Double.NaN; return null; }
+    private Double dropped() { drop(); sampleKmh = Double.NaN; sampleMs = -1; peakKmh = Double.NaN; unlook(); return null; }
+    private void unlook() { lookKmh = Double.NaN; lookMs = -1; }
     /** The chain ends: the next answer needs a push to start one. */
     private void drop() { readKmh = Double.NaN; readMs = readAskMs = -1; }
     /** The candidate (wire + WRAP_KMH x k, k >= 0) nearest a speed, to 0.1 km/h. */
@@ -309,6 +325,21 @@ final class FastSpeedReads {
      * (movingMs()) decides.
      */
     Double movingKmh() { return movingMs >= 0 ? movingKmh : null; }
+    /**
+     * The tune menu's and the still-learning sheet's look (RidingFrames.menuKmh), like Telemetry.takeSpeedPeak for the
+     * pushes: the newest speed shown while it is fresh (RidingValues.FAST_SPEED_FRESH_MS), as sampleKmh() gives it, or the
+     * highest one shown since the last look while that is fresh when it is higher, or null; then the peak starts over. The
+     * newest fresh sample counts at every look, however many came before (review of #1027, F01): the peak only ever adds
+     * a brief crossing between looks (review of #1022, F02), so a look is never below the rule on main (sampleKmh() while
+     * fresh). A dropped or cleared sample leaves it, as sampleKmh(); stopped or verifying: null.
+     */
+    Double takePeak(long nowMs) {
+        Double kmh = sampleMs >= 0 && Double.isFinite(sampleKmh) && fresh(sampleMs, nowMs) ? sampleKmh : null;
+        if (lookMs >= 0 && Double.isFinite(lookKmh) && fresh(lookMs, nowMs) && (kmh == null || lookKmh > kmh)) kmh = lookKmh;
+        unlook();
+        return show && stop == Stop.NONE ? kmh : null;
+    }
+    private static boolean fresh(long ms, long nowMs) { return nowMs >= ms && nowMs - ms <= RidingValues.FAST_SPEED_FRESH_MS; }
     long movingMs() { return movingMs; }
     /**
      * Riding mode's Max share: the highest shown speed a later push agreed with, among those that landed at or after

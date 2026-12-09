@@ -80,9 +80,11 @@ final class RidingSession {
         private final long autoEnds;
         private final boolean linkSeen;
         private final RidingLink.Leave leave;
+        /** Max's held faster peak, the push it was shown over and the last speed shown (RidingValues.heldMax), or null. */
+        private final double[] heldMax;
         private Resume(String profileId, long openedMs, double bankedKm, double baseKm, double peakKm, boolean fromRecording, boolean wholeKm, double tripSeenKm, boolean tripSeenWhole,
-                double[] speed, long autoEnds, boolean linkSeen, RidingLink.Leave leave) {
-            this.linkSeen = linkSeen; this.leave = leave;
+                double[] speed, long autoEnds, boolean linkSeen, RidingLink.Leave leave, double[] heldMax) {
+            this.linkSeen = linkSeen; this.leave = leave; this.heldMax = heldMax;
             this.profileId = profileId; this.openedMs = openedMs; this.bankedKm = bankedKm; this.baseKm = baseKm; this.peakKm = peakKm; this.fromRecording = fromRecording; this.wholeKm = wholeKm;
             this.tripSeenKm = tripSeenKm; this.tripSeenWhole = tripSeenWhole;
             this.speed = speed; this.autoEnds = autoEnds;
@@ -95,6 +97,8 @@ final class RidingSession {
         boolean linkSeen() { return linkSeen; }
         /** The leave in progress as saved state, or null on screen. */
         long[] leave() { return leave == null ? null : leave.state(); }
+        /** Max's held faster peak and the last speed shown, or null. */
+        double[] heldMax() { return heldMax == null ? null : heldMax.clone(); }
         /** True when a recording ended by itself after this riding mode opened, so it must not come back. Unknown (a save from before this existed) never counts. */
         boolean autoEnded(long autoEndsNow) { return autoEnds >= 0 && autoEndsNow > autoEnds; }
         /** The same answer as RidingSession.lostOnReturn, for a riding mode the activity is about to restore. */
@@ -109,10 +113,14 @@ final class RidingSession {
          * number of km, or a leave that is there but unreadable. A null resume opens riding mode fresh.
          */
         static Resume of(String profileId, long openedMs, double[] distance, double[] speed, long autoEnds, boolean linkSeen, long[] leave) {
+            return of(profileId, openedMs, distance, speed, autoEnds, linkSeen, leave, null);
+        }
+        /** As above, with Max's held faster peak and the last speed shown (RidingValues.heldMax; null or another shape: none). */
+        static Resume of(String profileId, long openedMs, double[] distance, double[] speed, long autoEnds, boolean linkSeen, long[] leave, double[] heldMax) {
             if (profileId == null || openedMs < 0 || distance == null || distance.length != 7 || !Double.isFinite(distance[0]) || distance[0] < 0) return null;
             RidingLink.Leave left = RidingLink.Leave.of(leave);
             if (leave != null && left == null) return null;
-            return new Resume(profileId, openedMs, distance[0], distance[1], distance[2], distance[3] != 0, distance[4] != 0, distance[5], distance[6] != 0, speed, autoEnds, linkSeen, left);
+            return new Resume(profileId, openedMs, distance[0], distance[1], distance[2], distance[3] != 0, distance[4] != 0, distance[5], distance[6] != 0, speed, autoEnds, linkSeen, left, heldMax);
         }
 
         /**
@@ -146,6 +154,8 @@ final class RidingSession {
         values = new RidingValues(scale == null ? new RidingValues.PowerScale() : scale);
         boolean resumes = resume != null && this.profileId.equals(resume.profileId) && resume.openedMs <= nowMs;
         openedMs = resumes ? resume.openedMs : nowMs;
+        values.opened(openedMs);
+        if (resumes) values.heldMax(resume.heldMax, nowMs);
         if (resumes) { bankedKm = resume.bankedKm; baseKm = resume.baseKm; peakKm = resume.peakKm; fromRecording = resume.fromRecording; wholeKm = resume.wholeKm; tripSeenKm = resume.tripSeenKm; tripSeenWhole = resume.tripSeenWhole; linkSeen = resume.linkSeen; }
         speed = !resumes ? new RidingSpeed(openedMs) : following != null && following.openedMs() == openedMs ? following : new RidingSpeed(openedMs, resume.speed, nowMs);
         autoEnds = resumes && resume.autoEnds >= 0 ? resume.autoEnds : autoEndsNow;
@@ -155,7 +165,7 @@ final class RidingSession {
     Long rideTimeMs(long nowMs) { return Math.max(0, nowMs - openedMs); }
 
     /** This riding mode's state, to hand to the session that replaces it when the activity is recreated. */
-    Resume resume() { return new Resume(profileId, openedMs, bankedKm, baseKm, peakKm, fromRecording, wholeKm, tripSeenKm, tripSeenWhole, speed.state(), autoEnds, linkSeen, leave); }
+    Resume resume() { return new Resume(profileId, openedMs, bankedKm, baseKm, peakKm, fromRecording, wholeKm, tripSeenKm, tripSeenWhole, speed.state(), autoEnds, linkSeen, leave, values.heldMax()); }
 
     /** True when a recording ended by itself after this riding mode opened: riding mode closes with it. */
     boolean autoEnded(long autoEndsNow) { return autoEndsNow > autoEnds; }
