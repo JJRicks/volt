@@ -623,7 +623,7 @@
         <item quantity="other">La app oficial ofrece este control en %1$d modelos más, pero no en el tuyo. Puede que aquí no haga nada o que funcione de otra forma.</item>
     </plurals>
     <!-- src:028d3ac84d04ce1ececb5d17074dc18148fe0904 -->
-    <string name="more_lab_why_none">La app oficial no ofrece este control en tu modelo. Puede que aquí no haga nada o que funcione de otra forma.</string>
+    <string name="more_lab_why_none">La app oficial no ofrece esto en tu modelo. Puede que aquí no haga nada o que funcione de otra forma.</string>
     <!-- src:27a5751edf081e457d330947d7cc554116e22499 -->
     <string name="more_lab_why_region_start">La app oficial ofrece 3–5 km/h en la región de tu patinete. Las velocidades más bajas podrían no tener efecto aquí o funcionar de forma diferente.</string>
     <!-- src:1a5674cdb893b30ce56b5fb9fe030d5e724bb22c -->
@@ -1026,4 +1026,12 @@
     <string name="more_paired">Emparejado</string>
     <!-- src:3068c3e0ae9f2abb9ae3ed2527e82538eb6cc207 -->
     <string name="more_security_notice">Haz la prueba con el patinete detenido. Después de activar el desbloqueo por proximidad, el patinete puede desconectarse por un momento; Volt vuelve a conectar el patinete y confirma el cambio.</string>
+    <!-- src:50084e06e435726f12bf0298d990f49e48ed1d63 -->
+    <string name="more_scooters_unreadable_notice">Algunos datos guardados de patinetes no se pueden leer. Volt los conserva sin cambios y los cambios que hagas en tus patinetes no se guardarán hasta que apartes esos datos.</string>
+    <!-- src:181a32c071eedbf0bf06d9d06ff8a927e74c8600 -->
+    <string name="more_scooters_unreadable_set_aside">Apartar</string>
+    <!-- src:df6033571207ddf96ea9b2ab5cf0441acbf46fae -->
+    <string name="more_scooters_unreadable_confirm_body">Los patinetes que Volt puede leer se quedan en tu lista. El resto permanece en este teléfono, sin cambios, y se incluirá en tu próxima copia de seguridad.</string>
+    <!-- src:e4a033a8c66af852e56ce85909d909c96cb122f9 -->
+    <string name="more_scooters_unreadable_first">Primero aparta en «Mis patinetes» los datos guardados de los patinetes que Volt no puede leer.</string>
 </resources>

@@ -68,6 +68,7 @@
     <string name="ble_not_available_now" volt:src="6c9df4e71ecc71e079b6f5d8555721a04d4e55ed">Obecnie niedostępne</string>
     <string name="ble_outside_domain" volt:src="83ccb0307f7518bc4a90026bca28b92ed5084d52">Oficjalna aplikacja nie oferuje tej wartości</string>
     <string name="ble_already_set" volt:src="f5e2a6f5ccef9f99c3322f7b0b6b41d9aadb2e47">%1$s: już ustawiono.</string>
+    <string name="ble_pin_already_off" volt:src="6c2aa03c857ebab79e24136eacc71913f936829a">PIN na kierownicy jest już wyłączony.</string>
     <string name="ble_change_rejected" volt:src="846533dc59ea93596e772fdd621747da6b417ab7">Zmiana odrzucona</string>
     <string name="ble_setting_changed_waiting" volt:src="219b87beceb4366c3dda3aab6688ab2a08a59e76">Ustawienie zmieniło się podczas oczekiwania. Spróbuj ponownie.</string>
     <string name="ble_pin_confirmed" volt:src="bd9e10962ab7cfbed73b75b2219b3387ddd2dc8c">Potwierdzono ustawienia PIN-u.</string>
