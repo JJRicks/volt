@@ -122,7 +122,7 @@ final class FastSpeedReads {
     private boolean show = true;
     private long periodMs = PERIOD_MS;
     /** For FastVerify: the latest answer's speed when exactly one band fits (NaN otherwise), and the pushes that disagreed. */
-    private double checkKmh = Double.NaN;
+    private double checkKmh = Double.NaN, wireKmh = Double.NaN;
     private long disagreements, answerAskedMs = -1;
 
     /** A new link (or none): everything starts again with this model's layout (ModelRegistry.rideReadSpeed; null: none). */
@@ -131,7 +131,7 @@ final class FastSpeedReads {
         outstanding = false; askedMs = -1; missesInRow = 0; reads = answers = misses = 0; stop = Stop.NONE;
         sampleKmh = Double.NaN; sampleMs = -1; pushKmh = Double.NaN; pushMs = -1; drop();
         disagreeRun = 0; disagreePushMs = -1; pushAgreed = false; peakKmh = Double.NaN; movingKmh = Double.NaN; movingMs = -1;
-        checkKmh = Double.NaN; disagreements = 0;
+        checkKmh = wireKmh = Double.NaN; disagreements = 0;
     }
     /** The model became known (or changed) on this link: its layout, keeping the counts. */
     void layout(int[] layout) {
@@ -200,11 +200,12 @@ final class FastSpeedReads {
      */
     Double answered(int status, byte[] payload, long nowMs) {
         if (!outstanding) return null;
-        outstanding = false; answers++; missesInRow = 0; checkKmh = Double.NaN; answerAskedMs = Math.min(askedMs, nowMs);
+        outstanding = false; answers++; missesInRow = 0; checkKmh = wireKmh = Double.NaN; answerAskedMs = Math.min(askedMs, nowMs);
         if (stop != Stop.NONE || layout == null) return null;
         if (status != 0) { stop = Stop.REFUSED; return null; }
         Double wire = speed(layout, payload);
         if (wire == null) { stop = Stop.LAYOUT; return null; }
+        wireKmh = wire;
         long askMs = Math.min(askedMs, nowMs);
         // A byte that isn't 0 means the wheel turns, whatever the band: the stillness gates' evidence, sure or not.
         if (wire > 0 && show) { movingKmh = wire; movingMs = nowMs; }
@@ -323,6 +324,11 @@ final class FastSpeedReads {
      * windows, shown or not, else null (two bands: no single speed to judge).
      */
     Double checkKmh() { return Double.isFinite(checkKmh) ? checkKmh : null; }
+    /**
+     * For FastVerify, after answered(): this answer's byte as read (km/h, before any band: under WRAP_KMH), whether or not a
+     * band fitted, else null (no answer read: a refusal, a wrong length, a stopped read).
+     */
+    Double wireKmh() { return Double.isFinite(wireKmh) ? wireKmh : null; }
     /** When the latest answer (checkKmh()'s, or one the reads disagreed with) was asked, or -1. */
     long answerAskedMs() { return answerAskedMs; }
     /** Pushes on this link the answers disagreed with (each counted once; the same count DISAGREES_TO_STOP runs on). */

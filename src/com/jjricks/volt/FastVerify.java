@@ -39,10 +39,11 @@ import java.util.Locale;
  * and a report or an answer there starts that band's peak over: between those, a trip maximum's values in a band never
  * fall. Not stored either.
  * The descent also has to come inside one moving segment and in time order (review of #1017 at fa0bcddb, P3s): a report
- * under MOVING_KMH (a stop) starts every band's peak over, so a byte holding the highest speed since the last stop (it falls
- * at every stop, never while moving) can't take a later lap's lower top as its descent; and an answer asked before its
- * band's peak was last started over (judged after a newer answer passed the band's top) never sets that peak or counts as
- * the descent.
+ * under MOVING_KMH, or a 0x71 answer reading under it at the band nearest the latest report (sure of its band or not: a
+ * short stop can hide between reports a second apart, not from answers three times as often), starts every band's peak
+ * over, so a byte holding the highest speed since the last stop (it falls at every stop, never while moving) can't take a
+ * later lap's lower top as its descent; and an answer asked before its band's peak was last started over (judged after a
+ * newer answer passed the band's top) never sets that peak or counts as the descent.
  * Power: 0x72 is fresher than the reports between them (its current led the next report by up to 25 A on throttle
  * changes), so its answer is judged against the band the two reports span: voltage within VOLT_MARGIN_V, current within
  * AMP_MARGIN_A of it. Only loaded answers count (either report at HIGH_AMPS or more): parked time adds nothing. On the
@@ -91,8 +92,8 @@ final class FastVerify {
      */
     static final double DESCENT_KMH = 2;
     /**
-     * A report under this (a stop, or slow enough that it can't be told from one between reports a second apart) ends the
-     * moving segment: the descent's peak starts over in every band. The judged answers' own floor (HIGH_KMH).
+     * A report or answer under this (a stop, or slow enough that one can't be told from a stop between reads) ends the moving
+     * segment: the descent's peak starts over in every band. The judged answers' own floor (HIGH_KMH).
      */
     static final double MOVING_KMH = HIGH_KMH;
     static final int DESCENT_BINS = (int) (LEVEL_BINS * LEVEL_KMH / FINE_KMH);
@@ -301,6 +302,8 @@ final class FastVerify {
         private final long[] resetMs = new long[peaks.length];
         /** Whether a tight agreeing answer came DESCENT_KMH or more under its band's peak on this link. */
         private boolean descended;
+        /** The latest report's speed (NaN: none yet on this link). */
+        private double reportKmh = Double.NaN;
         private int speedSeen, powerSeen, speedChecked, powerChecked;
         private boolean speedStopped, powerStopped, changed;
 
@@ -318,7 +321,7 @@ final class FastVerify {
          */
         void speedAnswer(double kmh, long askedMs, long atMs) {
             if (!Double.isFinite(kmh)) return;
-            passed(kmh, askedMs);
+            passed(kmh < MOVING_KMH ? Double.POSITIVE_INFINITY : kmh, askedMs);
             speedPending.answer(new double[]{kmh, askedMs}, askedMs, atMs);
         }
         void speedReport(double kmh, long atMs) {
@@ -329,11 +332,21 @@ final class FastVerify {
                 if (v.close && Double.isFinite(a[0])) level(a[0], outside(a[0], from[0], to[0]) <= FINE_CLOSE_KMH, (long) a[1]);
                 judge(true, v);
             });
+            reportKmh = kmh;
             passed(kmh < MOVING_KMH ? Double.POSITIVE_INFINITY : kmh, atMs);
         }
         /**
+         * Every 0x71 answer's byte as read (FastSpeedReads.wireKmh(), whether a band fitted or not), asked at askedMs: under
+         * MOVING_KMH at the band nearest the latest report, it ends the moving segment. Never judged by itself.
+         */
+        void speedRead(double wireKmh, long askedMs) {
+            if (Double.isFinite(wireKmh) && FastSpeedReads.nearest(wireKmh, Double.isFinite(reportKmh) ? reportKmh : 0) < MOVING_KMH) {
+                passed(Double.POSITIVE_INFINITY, askedMs);
+            }
+        }
+        /**
          * A report or answer at this speed (at ms: a report's landing, an answer's asking): every band whose top it reaches
-         * starts its peak over (a stop, passed as infinity: every band).
+         * starts its peak over (the end of a moving segment, passed as infinity: every band).
          */
         private void passed(double kmh, long ms) {
             for (int band = 0; band < peaks.length && kmh >= (band + 1) * FastSpeedReads.WRAP_KMH; band++) {

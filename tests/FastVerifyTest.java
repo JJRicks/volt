@@ -157,6 +157,7 @@ public final class FastVerifyTest {
                 FastSpeedReads.Stop before = r.stop(); long drops = r.disagreements();
                 r.answered(0, wire.payload(answerAt - 100), t);
                 Double kmh = r.checkKmh();
+                if (r.wireKmh() != null) link.speedRead(r.wireKmh(), r.answerAskedMs());
                 if (kmh != null) link.speedAnswer(kmh, r.answerAskedMs(), t);
                 if (r.disagreements() != drops) link.speedDisagreed(r.answerAskedMs(), t);
                 if (r.stop() != before && forwardStops) link.speedStop(r.stop());
@@ -624,6 +625,7 @@ public final class FastVerifyTest {
                 FastSpeedReads.Stop before = r.stop(); long drops = r.disagreements();
                 r.answered(0, wire.payload(answerAt - 100), t);
                 Double kmh = r.checkKmh();
+                if (r.wireKmh() != null) link.speedRead(r.wireKmh(), r.answerAskedMs());
                 if (kmh != null) link.speedAnswer(kmh, r.answerAskedMs(), t);
                 if (r.disagreements() != drops) link.speedDisagreed(r.answerAskedMs(), t);
                 if (r.stop() != before) link.speedStop(r.stop());
@@ -979,6 +981,31 @@ public final class FastVerifyTest {
         check(!stop.descended(), "19, a report under " + FastVerify.MOVING_KMH + " km/h (a stop), then 16.5: no descent: " + stop.record.encode());
         cruises(stop, new double[]{14}, 0, 20);
         check(stop.descended(), "then 14 (2.5 under 16.5, the same segment): a descent: " + stop.record.encode());
+        // A stop can hide between reports a second apart, not from the answers (3 a second): an answer under MOVING_KMH ends
+        // the segment too, and so does any answer's byte reading under it at the band nearest the latest report, sure of its
+        // band or not (speedRead). At MOVING_KMH, or nearest the report a band up (2.0 beside 16: 27.6), it doesn't.
+        String[] how = {"an answer at " + FastVerify.MOVING_KMH, "an answer under " + FastVerify.MOVING_KMH, "a byte reading 2.0 beside 12",
+                "a byte reading 10.0 beside 12", "a byte reading 2.0 beside 16 (27.6)"};
+        boolean[] descends = {true, false, false, true, true};
+        for (int i = 0; i < how.length; i++) {
+            FastVerify.Link l = cruises(new FastVerify.Link(FastVerify.Record.fresh(68)), new double[]{19}, 0, 20);
+            long t = cruiseMs;
+            l.speedReport(i == 4 ? 16 : 12, t);
+            if (i < 2) l.speedAnswer(FastVerify.MOVING_KMH - (i == 0 ? 0 : 0.1), t + 100, t + 300);
+            else l.speedRead(i == 3 ? 10.0 : 2.0, t + 100);
+            cruiseMs = t + 5000;
+            cruises(l, new double[]{16.5}, 0, 20);
+            check(l.descended() == descends[i], "19, " + how[i] + ", then 16.5: " + (descends[i] ? "a descent" : "no descent") + ": " + l.record.encode());
+        }
+        // FastSpeedReads hands every answer's byte over, whether a band fitted or not; none for a refusal or a wrong length.
+        FastSpeedReads r = reads();
+        r.pushed(12, 0);
+        r.asked(100);
+        r.answered(0, answer(20), 300);
+        check(r.wireKmh() != null && r.wireKmh() == 2.0, "the byte read: 2.0: " + r.wireKmh());
+        r.asked(400);
+        r.answered(0, Arrays.copyOf(answer(20), 12), 600);
+        check(r.wireKmh() == null, "a wrong length: none");
     }
     /** One report at kmh inside cruises()' clock (no answers). */
     private static void dip(FastVerify.Link l, double kmh) { l.speedReport(kmh, cruiseMs); cruiseMs += 5000; }
@@ -1094,6 +1121,8 @@ public final class FastVerifyTest {
         check(ble.contains("FastVerify.Link check=fastCheck();") && ble.contains("Double kmh=fastReads.checkKmh();\n            if(check!=null&&kmh!=null)check.speedAnswer(kmh,fastReads.answerAskedMs(),now());")
                 && ble.contains("if(check!=null&&fastReads.disagreements()!=drops)check.speedDisagreed(fastReads.answerAskedMs(),now());")
                 && ble.contains("check.powerAnswer(s.volts,s.amps,fastPower.askedMs(),now());"), "the check sees every confirmed answer and every dropped chain, with when each was asked");
+        check(ble.contains("Double wire=fastReads.wireKmh();\n            if(check!=null&&wire!=null)check.speedRead(wire,fastReads.answerAskedMs());\n            Double kmh=fastReads.checkKmh();"),
+                "and every answer's byte, sure of its band or not, before the answer itself (the moving segment's end)");
         check(ble.contains("boolean shown=c.speedShown();fastReads.showing(shown);"), "a scooter being checked shows nothing faster");
         check(ble.contains("c.end();fastCheckSave(before,true);") && ble.contains("private void fastStop(){handler.removeCallbacks(fastTickRun);fastLoop.stop();fastCheckEnd();"),
                 "every end of a link (close(), suspend()) saves what the check learned");
