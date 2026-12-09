@@ -8,7 +8,7 @@ Each one is set once, in `App/Config/Volt.xcconfig`:
 - the Swift code reads it back from the built Info.plist.
 
 Changing one is a one-line edit there. `ReleaseIdentifiersTests` (VoltKit) checks that nothing else spells them, and
-that this page gives each one's current value.
+that each one's Current value in the table below begins with its value in backticks, or with "empty" while it has none.
 
 "LLC namespace" means moving from `com.jjricks.*` to a reverse domain the LLC owns, for example
 `com.example-llc.volt`. Nothing here requires that move: a bundle ID only has to be unique on the App Store, and
@@ -37,8 +37,8 @@ that this page gives each one's current value.
 ## What the owner switches on, on the Apple side (none of it done here)
 
 1. When the LLC's enrolment is approved, note the team ID and choose the store bundle ID. Set `VOLT_STORE_TEAM` and
-   `VOLT_STORE_BUNDLE_ID` in `App/Config/Volt.xcconfig`, and put the same values in the table above
-   (`ReleaseIdentifiersTests` checks that this page gives each one's current value). A team ID isn't secret, so one
+   `VOLT_STORE_BUNDLE_ID` in `App/Config/Volt.xcconfig`, and put the same values in the table above, in backticks in
+   place of "empty" (`ReleaseIdentifiersTests` checks each row's Current value). A team ID isn't secret, so one
    committed line is fine.
 2. Register two App IDs: the bundle ID and `<bundle ID>.live`. Turn on the **App Groups** capability on both, with
    `group.<bundle ID>`.
