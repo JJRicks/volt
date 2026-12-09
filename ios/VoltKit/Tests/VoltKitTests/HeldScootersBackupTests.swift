@@ -98,6 +98,33 @@ extension AppBackupStoresTests {
         try assertNoKeyOutsideKeychain(q, [keyA, keyC, Self.heldKey])
     }
 
+    /// A key whose record this phone can't read is in no backup and no guard sees it: a restore never writes another
+    /// key over it (held, or after Set aside); the same key again is no change.
+    func testARestoreNeverWritesOverTheKeyOfARecordSetAside() throws {
+        for setAside in [false, true] {
+            let p = try phone("held-orphan-\(setAside)")
+            _ = try withScooterC(p)
+            _ = try hold(p)
+            if setAside { XCTAssertTrue(p.storage.scooters.setAside(p.secrets)) }
+            var prefs = try p.storage.preferences()
+            var profiles = prefs["profiles"]!
+            guard case let .string(items)? = profiles["items"] else { return XCTFail() }
+            func with(_ key: String) -> BackupValue {
+                .string(String(items.dropLast()) + ",{\"id\":\"\(Self.heldID)\",\"name\":\"Back\",\"identity\":\"\(key)\",\"role\":0}]")
+            }
+            profiles.put("items", with("112233445566"))
+            prefs.put("profiles", profiles)
+            XCTAssertThrowsError(try p.storage.setPreferences(prefs), "setAside \(setAside)") {
+                XCTAssertEqual(($0 as? BackupError)?.key, "backup_engine_replace_owner_key_unsaved")
+            }
+            XCTAssertEqual(p.storage.keys.keyText(for: UUID(uuidString: Self.heldID)!), "0A0B0C0D0E0F", "setAside \(setAside)")
+            profiles.put("items", with("0A0B0C0D0E0F"))
+            prefs.put("profiles", profiles)
+            XCTAssertNoThrow(try p.storage.setPreferences(prefs), "the same key")
+            XCTAssertEqual(p.storage.keys.keyText(for: UUID(uuidString: Self.heldID)!), "0A0B0C0D0E0F")
+        }
+    }
+
     /// A Back up while held records the set-aside text's fingerprint, its file carries the text, and a restore of it on
     /// another phone keeps the text in that phone's Keychain.
     func testABackupMadeWhileHeldCarriesTheTextAndRecordsIt() throws {

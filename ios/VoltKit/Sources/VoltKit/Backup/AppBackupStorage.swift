@@ -243,7 +243,15 @@ public final class AppBackupStorage: BackupRestoreStorage {
 
     /// Owner keys first: each profile with a key gets it in the Keychain before its record exists.
     private func writeKeys(_ values: OrderedMap<BackupValue>) throws {
-        for p in try Self.parseItems(values["items"]) where !p.identity.isEmpty {
+        let items = try Self.parseItems(values["items"])
+        // A key whose record this phone can't read (held, or set aside) is in no backup and no guard sees it: a restore
+        // never writes another key over it (design A). Checked for every profile before any key is written.
+        scooters.reload()
+        for p in items where !p.identity.isEmpty {
+            guard let id = UUID(uuidString: p.id), scooters.scooter(id) == nil, let here = keys.keyText(for: id) else { continue }
+            if here != OwnerKeyText.normalize(p.identity) { throw BackupError("backup_engine_replace_owner_key_unsaved") }
+        }
+        for p in items where !p.identity.isEmpty {
             guard let id = UUID(uuidString: p.id), OwnerKeyText.normalize(p.identity) != nil else { throw BackupError("backup_engine_backup_invalid_scooter_profile_identifiers") }
             if keys.keyText(for: id) == OwnerKeyText.normalize(p.identity) { continue }
             do { try keys.save(p.identity, for: id) } catch { throw BackupError("backup_engine_app_preferences_could_not_written") }
