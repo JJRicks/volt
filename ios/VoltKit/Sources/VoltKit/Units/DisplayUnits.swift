@@ -66,11 +66,14 @@ public enum UnitPreferences {
     public static let temperatureDefault = PrefsRegistry.App.temperatureUnit.defaultValue!
     public static let temperatureValues = PrefsRegistry.App.temperatureUnit.rule.choices
 
-    /// The settings rows' options, as MoreScreen.units lists them: (label, stored value).
-    public static let unitsOptions: [(label: String, value: String)] =
+    /// The settings rows' options, as MoreScreen.units lists them: (label, stored value). Worked out on each use, so
+    /// the words follow a language change (never cached in a static).
+    public static var unitsOptions: [(label: String, value: String)] {
         [(UnitWords.miles, "mi"), (UnitWords.kilometres, "km"), (UnitWords.both, "dual")]
-    public static let temperatureOptions: [(label: String, value: String)] =
+    }
+    public static var temperatureOptions: [(label: String, value: String)] {
         [(UnitWords.celsiusOption, "c"), (UnitWords.fahrenheitOption, "f")]
+    }
 
     /// The stored distance setting, Android's default when there's none or it isn't one Android knows.
     public static func units(_ defaults: UserDefaults = .standard) -> String {

@@ -331,32 +331,20 @@ struct SettingsSheetFrame<Content: View, Actions: ToolbarContent>: View {
 
 /// Appearance's choice over Settings (MoreScreen.appearanceSheet): its title, the three-way selector (Dark, Follow
 /// system, Light) without its caption, and Done; a pick applies at once. Android's dialog is a short sheet here, as
-/// Telemetry refresh's is. At the largest text sizes the selector becomes a list, so no choice is cut.
+/// Telemetry refresh's is. At large text sizes the selector's choices wrap into rows, so no choice is cut.
 struct AppearanceSheet: View {
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.dynamicTypeSize) private var typeSize
     @AppStorage(Appearance.pref.name) private var theme: String?
 
     var body: some View {
-        // An unknown stored value shows Dark selected (themeIndex) and is not rewritten until a pick.
-        let selection = Binding<String>(get: { Appearance.themes[Appearance.index(theme)] },
-                                        // A pick writes unless it is already the stored value, so Dark (shown for an
-                                        // unknown value) replaces it.
-                                        set: { picked in if picked != theme { theme = picked } })
         SettingsSheetFrame(title: L.appearance) {
-            if typeSize.isAccessibilitySize {
-                UnitsField(title: L.appearance, options: Array(zip(Appearance.names, Appearance.themes)).map { (label: $0.0, value: $0.1) },
-                           selection: selection, showsTitle: false)
-                    .accessibilityIdentifier("appearance-selector")
-            } else {
-                // Android's SegmentedSelector: every tap writes, the shown choice included, so an unknown restored value
-                // (shown as Dark, applied as Light, as on Android) is replaced by tapping Dark (#754 review).
-                VoltSegmentedChoices(title: L.appearance, labels: Appearance.names, selected: Appearance.index(theme)) { i in
-                    if i != Appearance.index(theme) { VoltHaptics.tick() }
-                    theme = Appearance.themes[i]
-                }
-                .accessibilityIdentifier("appearance-selector")
+            // Android's SegmentedSelector: every tap writes, the shown choice included, so an unknown restored value
+            // (shown as Dark, applied as Light, as on Android) is replaced by tapping Dark (#754 review).
+            VoltSegmentedChoices(title: L.appearance, labels: Appearance.names, selected: Appearance.index(theme)) { i in
+                if i != Appearance.index(theme) { VoltHaptics.tick() }
+                theme = Appearance.themes[i]
             }
+            .accessibilityIdentifier("appearance-selector")
         } actions: {
             ToolbarItem(placement: .confirmationAction) { Button(L.done) { dismiss() } }
         }
@@ -436,10 +424,14 @@ private struct BetaChip: View {
 // MARK: Text size
 
 /// MoreScreen.textSize: the sample line at the chosen size, a slider from 80% to 140% in 5% steps, the percent, and
-/// Cancel or Apply. Apply stores text_scale and the app is drawn again at the new size.
+/// Cancel or Apply. Apply stores text_scale and the app is drawn again at the new size. Android's compact dialog is Volt's
+/// dialog sheet here (VoltSheet without the round close): its title, the three lines, the buttons at its foot, only as
+/// tall as they are.
 struct TextSizeSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var progress: Double
+    /// Set by Cancel or Apply: a second tap while the sheet goes does nothing more.
+    @State private var closed = false
 
     init(stored: Float) { _progress = State(initialValue: Double(TextSize.progress(stored: stored))) }
 
@@ -455,42 +447,44 @@ struct TextSizeSheet: View {
     }
 
     var body: some View {
-        SettingsSheetFrame(title: L.textSize) {
-            VoltCard {
-                VStack(alignment: .leading, spacing: 14) {
-                    // The sample previews the size on its own: Volt's current size isn't applied on top of it.
-                    Text(L.textSizeSample)
-                        .font(sampleFont)
-                        .foregroundStyle(VoltPalette.text)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("text-size-sample")
-                    Slider(value: $progress, in: 0...Double(TextSize.maxProgress), step: 1)
-                        .tint(VoltPalette.accent)
-                        .accessibilityLabel(L.textSize)
-                        .accessibilityValue(TextSize.percent(scale))
-                        .accessibilityIdentifier("text-size-slider")
-                    // MoreScreen.value: 15 sp bold in the accent.
-                    Text(TextSize.percent(scale))
-                        .font(VoltType.body.weight(.bold).font)
-                        .foregroundStyle(VoltPalette.accentText)
-                        .accessibilityHidden(true)
-                        .accessibilityIdentifier("text-size-percent")
-                }
+        VoltSheet(title: L.textSize, roundClose: false) {
+            // MoreScreen.dialogBox: the sample, the SeekBar, then the percent (MoreScreen.value), one under another.
+            VStack(alignment: .leading, spacing: 14) {
+                // The sample previews the size on its own: Volt's current size isn't applied on top of it.
+                Text(L.textSizeSample)
+                    .font(sampleFont)
+                    .foregroundStyle(VoltPalette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("text-size-sample")
+                Slider(value: $progress, in: 0...Double(TextSize.maxProgress), step: 1)
+                    .tint(VoltPalette.accent)
+                    .accessibilityLabel(L.textSize)
+                    .accessibilityValue(TextSize.percent(scale))
+                    .accessibilityIdentifier("text-size-slider")
+                // MoreScreen.value: 15 sp bold in the accent.
+                Text(TextSize.percent(scale))
+                    .font(VoltType.body.weight(.bold).font)
+                    .foregroundStyle(VoltPalette.accentText)
+                    .accessibilityHidden(true)
+                    .accessibilityIdentifier("text-size-percent")
             }
-        } actions: {
-            ToolbarItem(placement: .cancellationAction) { Button(L.cancel) { dismiss() } }
-            ToolbarItem(placement: .confirmationAction) {
-                Button(L.apply) {
-                    let chosen = scale
-                    dismiss()
-                    AppSettingsState.prefs.set(TextSize.pref, chosen)
-                }
-                .accessibilityIdentifier("text-size-apply")
-            }
+        } bottom: {
+            VoltDialogButtons(negative: (L.cancel, "text-size-cancel", cancel), positive: (L.apply, "text-size-apply", apply))
         }
-        // The sheet's own controls stay usable at every combination of the two sizes: system text in the bar, the
-        // content scrolls, and the sample is the only Volt-sized text in it.
-        .presentationDetents([.large])
+    }
+
+    private func cancel() {
+        guard !closed else { return }
+        closed = true
+        dismiss()
+    }
+
+    private func apply() {
+        guard !closed else { return }
+        closed = true
+        let chosen = scale
+        dismiss()
+        AppSettingsState.prefs.set(TextSize.pref, chosen)
     }
 }
 

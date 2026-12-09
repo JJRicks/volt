@@ -12,6 +12,8 @@ import VoltKit
 extension VoltType {
     /// The sheet's title (showSheet's heading: 20 sp bold), growing with the text size.
     static let sheetTitle = VoltTypeSpec(.bold, 20, .title3)
+    /// The 22 sp bold titles: RidesScreen.sheetHeader's (Export ride data) and MapPreferences.show's (Map settings).
+    static let sheetTitleLarge = VoltTypeSpec(.bold, 22, .title3)
 }
 
 /// The sheet's header: the title on the left (wrapping, a heading) and the round close (roundAction "close": a 34 pt disc
@@ -21,6 +23,8 @@ struct VoltSheetHeader: View {
     let title: String
     /// nil: no round close.
     let close: (() -> Void)?
+    /// The title's type: MainActivity.sheetContent's 20 sp, or the 22 sp of Rides' and Map settings' (VoltType.sheetTitleLarge).
+    var titleType: VoltTypeSpec = VoltType.sheetTitle
 
     var body: some View {
         HStack(alignment: .center, spacing: 8) {
@@ -29,7 +33,7 @@ struct VoltSheetHeader: View {
             // then (a long scooter name without spaces in Forget's or Release's title) wraps inside itself, as the title
             // always did: never cut, at any size.
             WholeWordText(text: title, breaksLongWords: true)
-                .font(VoltType.sheetTitle.font)
+                .font(titleType.font)
                 .foregroundStyle(VoltPalette.text)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityAddTraits(.isHeader)
@@ -61,9 +65,13 @@ struct VoltSheet<Content: View, Bottom: View>: View {
     let title: String
     var roundClose = true
     var close: (() -> Void)? = nil
+    var titleType: VoltTypeSpec = VoltType.sheetTitle
     @ViewBuilder let content: Content
     @ViewBuilder let bottom: Bottom
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Set once the content has been measured: from then on a change in what the sheet holds glides its height.
+    @State private var measured = false
     @State private var headerHeight: CGFloat = 70
     @State private var contentHeight: CGFloat = 200
     @State private var bottomHeight: CGFloat = 0
@@ -90,7 +98,12 @@ struct VoltSheet<Content: View, Bottom: View>: View {
                         .padding(.top, 6)
                         .padding(.bottom, 14)
                         .padding(.horizontal, VoltMetrics.pageSide)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                            // Motion.sheet: rows a switch or choice reveals glide the sheet's height (220 ms, STANDARD)
+                            // instead of resizing it in one step; the first measure, and Reduce Motion, take it at once.
+                            VoltMotion.animate(reduce: reduceMotion || !measured, VoltSheetFit.glide) { contentHeight = height }
+                            measured = true
+                        }
                     if flows { footer.padding(.horizontal, VoltMetrics.pageSide) }
                 }
             }
@@ -109,10 +122,16 @@ struct VoltSheet<Content: View, Bottom: View>: View {
         .background(VoltPalette.background.ignoresSafeArea())
         .presentationDetents([.height(wanted + pad), .large])
         .presentationDragIndicator(.visible)
+        // VoiceOver's escape (two-finger Z) is Android's Back: the round close's own action, else the swipe's dismiss.
+        .accessibilityAction(.escape) { escape() }
+    }
+
+    private func escape() {
+        if roundClose, let close { close() } else { dismiss() }
     }
 
     private var header: some View {
-        VoltSheetHeader(title: title, close: roundClose ? close ?? { dismiss() } : nil)
+        VoltSheetHeader(title: title, close: roundClose ? close ?? { dismiss() } : nil, titleType: titleType)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
     }
 
@@ -127,12 +146,61 @@ struct VoltSheet<Content: View, Bottom: View>: View {
 }
 
 extension VoltSheet where Bottom == EmptyView {
-    init(title: String, roundClose: Bool = true, close: (() -> Void)? = nil, @ViewBuilder content: () -> Content) {
+    init(title: String, roundClose: Bool = true, close: (() -> Void)? = nil, titleType: VoltTypeSpec = VoltType.sheetTitle,
+         @ViewBuilder content: () -> Content) {
         self.title = title
         self.roundClose = roundClose
         self.close = close
+        self.titleType = titleType
         self.content = content()
         self.bottom = EmptyView()
+    }
+}
+
+/// sheetContent's explanation: the one line under the title (13 sp, muted; 6 dp above it, 14 dp to what follows).
+struct VoltSheetNote: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(VoltType.sheetNote.font)
+            .foregroundStyle(VoltPalette.muted)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.bottom, VoltSheetFit.noteBelow - VoltMetrics.cardGap)
+            .accessibilityIdentifier("sheet-note")
+    }
+}
+
+/// An AlertDialog's buttons at a dialog sheet's foot: the negative (muted) and the positive (accent) text buttons at the
+/// end, side by side while both fit on one line, else one under the other at full width (never a word broken).
+struct VoltDialogButtons: View {
+    var negative: (title: String, id: String, action: () -> Void)? = nil
+    let positive: (title: String, id: String, action: () -> Void)
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                if let negative { button(negative, color: VoltPalette.muted, full: false) }
+                button(positive, color: VoltPalette.accentText, full: false)
+            }
+            VStack(spacing: 6) {
+                button(positive, color: VoltPalette.accentText, full: true)
+                if let negative { button(negative, color: VoltPalette.muted, full: true) }
+            }
+        }
+        .font(VoltType.button.font)
+    }
+
+    private func button(_ b: (title: String, id: String, action: () -> Void), color: Color, full: Bool) -> some View {
+        Button(action: b.action) {
+            Text(b.title).lineLimit(1).fixedSize(horizontal: !full, vertical: false)
+                .padding(.horizontal, 10)
+                .frame(maxWidth: full ? .infinity : nil, minHeight: 48).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(color)
+        .accessibilityIdentifier(b.id)
     }
 }
 
@@ -151,6 +219,11 @@ extension VoltSheet where Bottom == EmptyView {
 enum VoltSheetFit {
     /// A bottom inset taller than any phone's own (home indicator 34 pt, a floating sheet's foot 25): the keyboard.
     static let keyboardInset: CGFloat = 100
+    /// Motion.sheet's glide when what the sheet holds changes: CHANGE_MS (220 ms) on the STANDARD curve.
+    static let glideSeconds: Double = 0.22
+    static let glide: Animation = .timingCurve(0.2, 0, 0, 1, duration: glideSeconds)
+    /// sheetContent's explanation: 14 dp from it to the content.
+    static let noteBelow: CGFloat = 14
 
     static func keyboardUp(_ safeBottom: CGFloat) -> Bool { safeBottom > keyboardInset }
 
