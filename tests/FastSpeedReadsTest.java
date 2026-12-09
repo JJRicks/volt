@@ -47,6 +47,8 @@ public final class FastSpeedReadsTest {
             unasked();
             shown();
             gates();
+            heldLock();
+            menu();
             watcher();
             backup();
         } finally {
@@ -792,6 +794,75 @@ public final class FastSpeedReadsTest {
         check(RidingValues.gateKmh(0.0, null, -1, null, -1, 1200) == 0.0, "no faster speed: the push alone");
         check(RidingValues.gateKmh(null, 0.0, 1000, null, -1, 1200) == null, "no push and a faster 0: still unknown (the stationary flag decides)");
         check(RidingValues.gateKmh(null, 2.0, 1000, null, -1, 1200) == 2.0, "no push and a faster 2.0: moving");
+    }
+
+    /**
+     * Review of #1019, finding 2: a queued riding-mode Lock carries a latched "still" (LatchedCondition over the stillness
+     * gate). A 0x71 answer showing movement must close it at once, because that evidence ages out (1.5 s) long before the
+     * zero push does (3 s): looked at only on pushes and at transmission, the Lock would go out on the stale zero push.
+     */
+    private static void heldLock() throws Exception {
+        Telemetry telemetry = new Telemetry();
+        FastSpeedReads r = running(0);
+        telemetry.accept(0x91, new byte[]{0, 72, 1, 0, 38, 3, 12, 30, 15, 100}, 1_000);
+        r.pushed(0.0, 1_000);
+        final long[] now = {1_000};
+        // RidingScreen.still(): the stationary flag and the gate's speed, the 0x71 moving evidence included.
+        java.util.function.BooleanSupplier still = () -> RidingFrames.still(true,
+                RidingValues.gateKmh(telemetry.liveSpeedKmh(now[0]), r.sampleKmh(), r.sampleMs(), r.movingKmh(), r.movingMs(), now[0]));
+        LatchedCondition looked = new LatchedCondition(still), unlooked = new LatchedCondition(still);
+        check(looked.holds() && unlooked.holds(), "the tap while stopped: held, and still holds");
+        // The 0x71 answer: 8.0 km/h, no push lands, and the write's callback takes 1.5-3.5 s.
+        r.asked(1_100); now[0] = 1_400; r.answered(0, answer(80, false), now[0]);
+        check(!still.getAsBoolean(), "fixture: the answer's moving evidence makes the gate say moving");
+        check(!looked.holds(), "the look after the answer closes the held Lock");
+        now[0] = 1_400 + RidingValues.FAST_SPEED_FRESH_MS + 1;
+        check(telemetry.liveSpeedKmh(now[0]) != null && still.getAsBoolean(), "fixture: at the send the evidence aged out and the zero push is still fresh");
+        check(unlooked.holds(), "fixture: never looked at after the answer, the Lock would go out on the stale zero push");
+        check(!looked.holds(), "looked at after the answer: it stays closed, the Lock never goes out");
+        // The wiring: every 0x71 answer taken is followed by that look, before anything returns.
+        String ble = new String(Files.readAllBytes(new File("src/com/jjricks/volt/BleController.java").toPath()), java.nio.charset.StandardCharsets.UTF_8);
+        String fast = ble.substring(ble.indexOf("private boolean fastFrame(Protocol.Frame f){"), ble.indexOf("if(cmd==0x90&&", ble.indexOf("private boolean fastFrame(Protocol.Frame f){")));
+        int taken = fast.indexOf("fastReads.answered(");
+        int look = fast.indexOf("lookAtHeldChange();", taken);
+        check(taken > 0 && look > taken && fast.indexOf("return", taken) < 0, "fastFrame looks at the held change after every 0x71 answer it takes");
+    }
+
+    /**
+     * Review of #1019, finding 1: the tune menu's and the still-learning sheet's close rule (4 mph) and change gate read the
+     * faster speed riding mode shows while it is fresh, not only the pushes' peak, and never let through a change the
+     * push-only rule refused.
+     */
+    private static void menu() throws Exception {
+        double close = RidingFrames.MENU_CLOSE_KMH;
+        // Pulling away: a fresh faster 7.0 km/h while the newest push is under 4 mph.
+        Double kmh = RidingFrames.menuKmh(true, 3.0, 7.0, 1_000, 1_200);
+        check(kmh != null && kmh >= close, "push peak 3.0, a fresh faster 7.0: at the close speed (" + kmh + ")");
+        RidingFrames.PickerSheet sheet = new RidingFrames.PickerSheet();
+        check(sheet.open(true) && !sheet.accept(kmh) && sheet.update(kmh) && !sheet.isOpen(), "the change is refused and the menu closes");
+        check(RidingFrames.menuKmh(true, null, 7.0, 1_000, 1_200) == 7.0, "no push since the last look: the faster speed alone closes it");
+        check(RidingFrames.menuKmh(true, 3.0, 7.0, 1_000, 1_000 + RidingValues.FAST_SPEED_FRESH_MS + 1) == 3.0, "a faster speed gone stale: the push peak");
+        check(RidingFrames.menuKmh(true, 3.0, null, -1, 1_200) == 3.0, "no faster readings: the push peak, as before");
+        check(RidingFrames.menuKmh(true, null, 0.0, 1_000, 1_200) == null, "a faster 0 and no push: no speed, as before");
+        check(RidingFrames.menuKmh(false, 3.0, 7.0, 1_000, 1_200) == null, "disconnected: no speed, as before");
+        check(RidingFrames.menuKmh(true, 9.0, 2.0, 1_000, 1_200) == 9.0, "a lower faster speed never lowers the push peak");
+        // Never through where the push-only rule refused: the same or a higher speed, null only when it was null.
+        Random rnd = new Random(1019);
+        for (int i = 0; i < 4000; i++) {
+            boolean connected = rnd.nextInt(5) != 0;
+            Double peak = rnd.nextInt(4) == 0 ? null : rnd.nextInt(120) / 10.0;
+            Double fast = rnd.nextInt(3) == 0 ? null : rnd.nextInt(120) / 10.0;
+            long fastMs = rnd.nextInt(3) == 0 ? -1 : rnd.nextInt(3000), now = 1500 + rnd.nextInt(2000);
+            Double before = RidingFrames.menuKmh(connected, peak), after = RidingFrames.menuKmh(connected, peak, fast, fastMs, now);
+            RidingFrames.PickerSheet a = new RidingFrames.PickerSheet(), b = new RidingFrames.PickerSheet();
+            a.open(true); b.open(true);
+            check(before == null || after != null && after >= before, "only ever higher: " + before + " -> " + after);
+            check(a.accept(before) || !b.accept(after), "never accepted where the push peak refused: " + before + " -> " + after);
+        }
+        // The wiring: the menu, the sheet and a rebuilt screen's reopening read it.
+        String screen = new String(Files.readAllBytes(new File("src/com/jjricks/volt/RidingScreen.java").toPath()), java.nio.charset.StandardCharsets.UTF_8);
+        check(screen.contains("RidingFrames.menuKmh(ble.connected(), ble.telemetry.takeSpeedPeak(now), ble.fastSpeedKmh(), ble.fastSpeedMs(), now)"), "the close rule and change gate (liveKmh) take the faster speed");
+        check(screen.contains("RidingValues.gateKmh(ble.telemetry.liveSpeedKmh(now), ble.fastSpeedKmh(), ble.fastSpeedMs(), null, -1, now)"), "a rebuilt screen reopens the menu only under the close speed, the faster speed included");
     }
 
     /** Riding mode's 100 ms watcher: only with Volt in front, and not forever on a sample that no longer changes. */
