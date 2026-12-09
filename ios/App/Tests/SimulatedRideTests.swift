@@ -1,0 +1,238 @@
+// A simulated ride (iPhone-only, owner Dec 9 2026: App Review must see the background location work without a
+// scooter): in the simulation, the rider's Start records a ride like a real one, under the reserved scooter id
+// "simulation" and named after the simulated scooter, with the phone's real GPS from the same location prompt and on
+// in the background. It never outlives its simulation (Exit ends it; a relaunch finishes it at its last row), never
+// holds auto-record for a real scooter, and only the rider's tap starts one. On a ManualScheduler with the phone
+// sensor double; synthetic fixes only (open ocean near 0.5 N, 160 W).
+
+import XCTest
+import VoltKit
+@testable import Volt
+
+final class SimulatedRideTests: XCTestCase {
+    private var suite: String!
+    private var settings: UserDefaults!
+    private var clock: ManualScheduler!
+    private var hardware: FakePhoneHardware!
+    private var model: AppModel!
+    private var storage: InMemoryScooterListStorage!
+    private var secrets: InMemorySecretBackend!
+    private var root: URL!
+    private var transports = 0
+    private let w0: Int64 = 1_791_806_400_000
+
+    override func setUp() {
+        suite = "volt-simride-tests-\(UUID().uuidString)"
+        settings = UserDefaults(suiteName: suite)!
+        settings.set(true, forKey: Notices.promptedKey)
+        clock = ManualScheduler()
+        storage = InMemoryScooterListStorage()
+        secrets = InMemorySecretBackend()
+        hardware = FakePhoneHardware()
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("volt-simride-tests-\(UUID().uuidString)", isDirectory: true)
+        model = makeModel()
+    }
+
+    override func tearDown() {
+        settings.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    private func makeModel() -> AppModel {
+        let m = AppModel(storage: storage, secrets: secrets, settings: settings,
+                         makeScheduler: { [unowned self] in self.clock }, policyClock: clock, ridesRoot: root, phoneHardware: hardware)
+        m.rides.timerTicks = false
+        m.rides.autoStartPolicy = AutoStartPolicy()
+        m.rides.wallClock = { [unowned self] in self.w0 + self.clock.nowMs }
+        m.phone.wallClock = { [unowned self] in self.w0 + self.clock.nowMs }
+        m.phone.timerFlushes = false
+        m.rides.inForeground = { true }
+        // No real scooter is ever opened here: a transport made at all would be a real connection.
+        m.makeTransport = { [unowned self] _, _ in
+            self.transports += 1
+            return RideScooterTransport(scheduler: self.clock, candidate: ScooterCandidate(peripheralID: UUID()))
+        }
+        return m
+    }
+
+    private func settle(_ m: AppModel? = nil, _ until: () -> Bool = { true }, timeout: TimeInterval = 30) {
+        let m = m ?? model!
+        let end = Date().addingTimeInterval(timeout)
+        repeat {
+            m.rides.drain(); m.phone.drain()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        } while !until() && Date() < end
+        m.rides.drain(); m.phone.drain()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    }
+
+    /// App Review's path: no saved scooter, the simulation on, the ride library open.
+    private func simulate() {
+        model.appVisible(true)
+        model.startSimulation(charge: .start)
+        clock.advance(3_000)
+        settle { self.model.rides.storageReady && self.model.rides.history == .loaded }
+        XCTAssertEqual(model.connection?.isSimulated, true)
+        XCTAssertEqual(model.connection?.phase, .ready)
+    }
+
+    /// The rider's tap, as the Ride page's tile, Home's Record and riding mode's disc all start a ride.
+    private func tapStart() -> RideController.Outcome? {
+        var outcome: RideController.Outcome?
+        model.rides.startFromTap { outcome = $0 }
+        settle { outcome != nil }
+        return outcome
+    }
+
+    /// Seconds of walking with the phone: a fix heading north (about 5.5 m a second), the barometer, motion, the tick.
+    private func walk(seconds: Int) {
+        for _ in 0..<seconds {
+            clock.advance(1_000)
+            let now = clock.nowMs
+            if let sink = hardware.sink {
+                sink.fix(.init(wallMs: w0 + now, monoMs: now, latitude: 0.5 + Double(now) * 5e-8, longitude: -160.0, horizontalAccuracy: 4.5,
+                               speed: 5.5, speedAccuracy: 0.4, altitude: 12.25, verticalAccuracy: 3.0))
+                sink.pressure(kPa: 101.3, monoMs: now)
+            }
+            model.rides.tick()
+            settle()
+            model.phone.flush()
+        }
+        settle()
+    }
+
+    private func phoneEvents(_ id: String) throws -> [String] {
+        let text = try String(contentsOf: root.appendingPathComponent("phone-rides/\(id)-phone.csv"), encoding: .utf8)
+        return text.split(separator: "\n").dropFirst().map { String($0.split(separator: ",", maxSplits: 1, omittingEmptySubsequences: false)[0]) }
+    }
+
+    // MARK: the reviewer's path
+
+    func testASimulatedRideRecordsThePhonesRealLocationAndKeepsItInTheBackground() throws {
+        hardware.locationUndecided = true
+        hardware.locationPermitted = false
+        simulate()
+        XCTAssertEqual(tapStart(), .started, "the simulation records a ride")
+        XCTAssertEqual(hardware.asks, 1, "the same When In Use prompt a real ride's tap asks")
+        settle { self.hardware.started != nil }
+        XCTAssertEqual(hardware.started?.location, true, "the phone's GPS, as a real ride on screen")
+        let ride = try XCTUnwrap(model.rides.active)
+        XCTAssertEqual(ride.scooterId, RideController.simulationScooterId, "kept apart from every saved scooter")
+        XCTAssertTrue(ride.label.hasPrefix(L.simulatedScooter + " · "), "named as the simulated scooter's: \(ride.label)")
+        walk(seconds: 20)
+        // Volt leaves the screen (the phone locked or another app): the recording and its GPS go on.
+        model.appVisible(false)
+        clock.advance(15_000) // past the ten-second background stop: a recording keeps the link
+        settle()
+        XCTAssertTrue(model.rides.recording)
+        XCTAssertEqual(model.connection?.phase, .ready, "the simulated link stays up for the recording")
+        XCTAssertEqual(hardware.stops, 0, "location is never stopped for the background")
+        XCTAssertEqual(hardware.started?.location, true)
+        walk(seconds: 40)
+        model.appVisible(true)
+        settle()
+        XCTAssertEqual(tapStop(), .stopped)
+        settle()
+        XCTAssertEqual(hardware.stops, 1)
+        let e = try phoneEvents(ride.id)
+        XCTAssertEqual(e.first, "START")
+        XCTAssertEqual(e.last, "STOP")
+        XCTAssertGreaterThanOrEqual(e.filter { $0 == "GPS" }.count, 50, "the fixes from both on screen and out of sight")
+        // Kept and listed like any ride, still marked: its route loads for the details' map.
+        settle { self.model.rides.rides.contains { $0.id == ride.id } }
+        let saved = try XCTUnwrap(model.rides.rides.first { $0.id == ride.id })
+        XCTAssertEqual(saved.scooterId, RideController.simulationScooterId)
+        var track: PhoneTrack?
+        var loaded = false
+        model.rides.loadPhoneTrack(ride.id) { track = $0; loaded = true }
+        settle { loaded }
+        XCTAssertGreaterThan(try XCTUnwrap(track).distanceMeters ?? 0, 100, "the walked route")
+        XCTAssertEqual(transports, 0, "no real scooter was ever opened")
+    }
+
+    private func tapStop() -> RideController.Outcome { model.rides.stop() }
+
+    func testLocationRefusedStillRecordsTheSimulatedRideWithoutARoute() throws {
+        hardware.locationUndecided = true
+        hardware.askAnswer = false
+        simulate()
+        XCTAssertEqual(tapStart(), .started)
+        settle { self.hardware.started != nil }
+        XCTAssertEqual(hardware.started?.location, false)
+        XCTAssertEqual(model.phone.statusNow(), "Location permission not granted · barometer · experimental motion")
+    }
+
+    func testNoSimulatedRideBeforeTheSimulationIsReadyNorFromAutoRecord() throws {
+        model.appVisible(true)
+        clock.advance(1_000)
+        settle { self.model.rides.storageReady }
+        settings.set(true, forKey: PrefsRegistry.App.autoRecordRides.name)
+        model.startSimulation(charge: .start)
+        XCTAssertNotEqual(model.connection?.phase, .ready)
+        XCTAssertEqual(model.rides.start(), .notConnected, "Connect first, while the simulation connects")
+        // Riding in the simulation never starts a ride by itself.
+        clock.advance(3_000)
+        model.connection?.simulationScene?.speedRaw = 290
+        for _ in 0..<10 { clock.advance(1_000); model.rides.linkChanged(); settle() }
+        XCTAssertFalse(model.rides.recording, "auto-record stays off in the simulation")
+    }
+
+    // MARK: its end
+
+    func testExitingTheSimulationEndsItsRideWithoutHoldingAutoRecord() throws {
+        simulate()
+        XCTAssertEqual(tapStart(), .started)
+        settle { self.hardware.started != nil }
+        let id = try XCTUnwrap(model.rides.active?.id)
+        walk(seconds: 30)
+        model.exitSimulation()
+        settle()
+        XCTAssertFalse(model.rides.recording, "the simulated ride ends with its simulation")
+        XCTAssertFalse(model.phone.running)
+        XCTAssertEqual(hardware.stops, 1)
+        XCTAssertEqual(try phoneEvents(id).last, "STOP")
+        XCTAssertFalse(model.rides.autoStartPolicy.recordHeld, "a simulated stop never holds a real scooter's auto-record")
+        XCTAssertNil(settings.string(forKey: RideController.riderHoldKey))
+    }
+
+    func testTheRidersStopOfASimulatedRideLeavesAutoRecordAsItWas() throws {
+        simulate()
+        XCTAssertEqual(tapStart(), .started)
+        walk(seconds: 5)
+        XCTAssertEqual(tapStop(), .stopped)
+        settle()
+        XCTAssertFalse(model.rides.autoStartPolicy.recordHeld)
+        XCTAssertNil(settings.string(forKey: RideController.riderHoldKey))
+    }
+
+    func testASimulatedRideRecoveredAtLaunchEndsAtItsLastRow() throws {
+        simulate()
+        XCTAssertEqual(tapStart(), .started)
+        settle { self.hardware.started != nil }
+        let id = try XCTUnwrap(model.rides.active?.id)
+        walk(seconds: 30)
+        // iOS ends Volt mid-ride (no STOP); End rides automatically off, so a real ride would resume.
+        settings.set(false, forKey: PrefsRegistry.App.rideAutoStop.name)
+        let relaunchedHardware = FakePhoneHardware()
+        hardware = relaunchedHardware
+        clock.advance(60_000)
+        let relaunched = makeModel()
+        relaunched.rides.open()
+        settle(relaunched) { relaunched.rides.storageReady && relaunched.rides.history == .loaded }
+        XCTAssertNil(relaunched.rides.active, "never resumed: its simulation is gone")
+        XCTAssertFalse(relaunched.rides.recording)
+        XCTAssertNil(relaunchedHardware.started, "no phone recording for it")
+        let text = try String(contentsOf: root.appendingPathComponent("rides/\(id).csv"), encoding: .utf8)
+        XCTAssertTrue(text.split(separator: "\n").last?.hasPrefix("STOP") ?? false, "finished in its file")
+    }
+
+    func testARealScooterCantBeChosenWhileASimulatedRideRecords() throws {
+        let scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382")
+        model.store.put(scooter)
+        simulate()
+        XCTAssertEqual(tapStart(), .started)
+        XCTAssertTrue(model.refuseScooterChange())
+        XCTAssertEqual(model.rides.message?.text, L.stopRecordingFirst)
+        XCTAssertEqual(transports, 0)
+    }
+}

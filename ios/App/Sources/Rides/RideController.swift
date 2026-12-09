@@ -607,6 +607,10 @@ final class RideController: ObservableObject {
         onRecordingChanged?()
     }
 
+    /// The scooter id a simulated ride is recorded under (iPhone-only: App Review's background location without a
+    /// scooter). Saved scooters' ids are UUIDs, so it is never one of theirs.
+    static let simulationScooterId = "simulation"
+
     /// The phone's sensors in the ride (PhoneSensors; nil in tests that don't ask for them).
     var phone: PhoneSensors?
 
