@@ -3,9 +3,10 @@
 // hero's time tile; also the estimate tip's icon-alone rung). A long press shows the text in a small 2 pt-rounded
 // bubble, 90% grey with white words on a light page and 90% white with black words on a dark one, 14 pt, wrapping at
 // 256 pt with 16 pt sides and 6.5 pt above and below, inside an 8 pt margin. From a touch it sits 16 pt above the view
-// (above the touch point on a view 96 pt or taller), centred on the touch on a view 96 pt or wider, kept on the window,
-// and below the view only when there's no room above. It takes no touches, and it goes 1.5 s after the finger lifts
-// (ViewConfiguration.getLongPressTooltipHideTimeout).
+// (above the touch point on a view 96 pt or taller), centred on the touch on a view 96 pt or wider, kept on what shows
+// of the window (Android's popup window keeps to the screen; here the bubble draws inside the page, so it keeps to the
+// part of the scroll view around it that shows, which clips it: #1043 r1 F01), and below the view only when there's no
+// room above. It takes no touches, and it goes 1.5 s after the finger lifts (ViewConfiguration.getLongPressTooltipHideTimeout).
 
 import SwiftUI
 import UIKit
@@ -27,25 +28,31 @@ enum AndroidTooltip {
     }
 
     /// The bubble's left edge in the anchor's space (its margin included): centred on the touch on a wide anchor, else
-    /// on the anchor, then kept on the screen (`anchorMinX` and `screen` in the screen's space).
+    /// on the anchor, then kept within what shows (`anchorMinX` and `visible` in the window's space).
     static func left(touchX: CGFloat, bubble: CGFloat, anchorWidth: CGFloat, anchorMinX: CGFloat, visible: ClosedRange<CGFloat>) -> CGFloat {
         let centre = anchorWidth >= precise ? touchX : anchorWidth / 2
         let x = anchorMinX + centre - bubble / 2
-        let kept = max(0, min(x, visible.upperBound - bubble))
+        let kept = max(visible.lowerBound, min(x, visible.upperBound - bubble))
         return kept - anchorMinX
     }
 
     /// The bubble's top in the anchor's space (its margin included): above the anchor (above the touch on a tall one),
-    /// else below it when that would leave the screen's top (`anchorMinY` in the screen's space).
+    /// else below it when that would pass the top of what shows (`anchorMinY` and `visibleTop` in the window's space).
     static func top(touchY: CGFloat, bubble: CGFloat, anchorHeight: CGFloat, anchorMinY: CGFloat, visibleTop: CGFloat = 0) -> CGFloat {
         let tall = anchorHeight >= precise
         let aboveEdge = tall ? touchY - extra : 0, belowEdge = tall ? touchY + extra : anchorHeight
         let above = aboveEdge - offset - bubble
-        return anchorMinY + above >= 0 ? above : belowEdge + offset
+        return anchorMinY + above >= visibleTop ? above : belowEdge + offset
     }
 
-    /// STUB (failing-first): the window, as before.
-    static func visible(anchor: CGRect, window: CGSize, viewport: CGRect?) -> CGRect { CGRect(origin: .zero, size: window) }
+    /// What shows around the anchor, in the window's space: the window, within the innermost scroll view's bounds when
+    /// there is one (`viewport`, GeometryProxy.bounds(of: .scrollView), comes in the anchor's own space).
+    static func visible(anchor: CGRect, window: CGSize, viewport: CGRect?) -> CGRect {
+        let whole = CGRect(origin: .zero, size: window)
+        guard let viewport else { return whole }
+        let shown = viewport.offsetBy(dx: anchor.minX, dy: anchor.minY).intersection(whole)
+        return shown.isNull || shown.isEmpty ? whole : shown
+    }
 }
 
 /// The bubble itself, its margin included.
@@ -74,7 +81,13 @@ struct AndroidTooltipBubble: View {
 private struct AndroidTooltipAnchor: ViewModifier {
     let text: String
     let touch: CGPoint?
-    @State private var frame: CGRect = .zero
+    /// Where the view is: its frame in the window, and the scroll view around it (its bounds in the view's space; nil
+    /// outside one), which clips the bubble.
+    private struct Seen: Equatable {
+        var frame: CGRect = .zero
+        var viewport: CGRect?
+    }
+    @State private var seen = Seen()
     /// The bubble's size, its margin included.
     @State private var bubble: CGSize = .zero
     /// The window (on the iPhone Duo open, the inner display's: never UIScreen.main), to keep the bubble on it.
@@ -82,16 +95,18 @@ private struct AndroidTooltipAnchor: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
+            .onGeometryChange(for: Seen.self) { Seen(frame: $0.frame(in: .global), viewport: $0.bounds(of: .scrollView)) } action: { seen = $0 }
             .overlay(alignment: .topLeading) {
                 if let touch {
+                    let frame = seen.frame
+                    let shown = AndroidTooltip.visible(anchor: frame, window: VoltScene.window(window), viewport: seen.viewport)
                     AndroidTooltipBubble(text: text)
                         .fixedSize()
                         .onGeometryChange(for: CGSize.self) { $0.size } action: { bubble = $0 }
                         .offset(x: AndroidTooltip.left(touchX: touch.x, bubble: bubble.width, anchorWidth: frame.width,
-                                                       anchorMinX: frame.minX, visible: 0...VoltScene.window(window).width),
+                                                       anchorMinX: frame.minX, visible: shown.minX...shown.maxX),
                                 y: AndroidTooltip.top(touchY: touch.y, bubble: bubble.height, anchorHeight: frame.height,
-                                                      anchorMinY: frame.minY))
+                                                      anchorMinY: frame.minY, visibleTop: shown.minY))
                         .opacity(bubble == .zero ? 0 : 1)
                         .allowsHitTesting(false)
                         .transition(.opacity)

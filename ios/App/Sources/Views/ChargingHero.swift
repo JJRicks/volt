@@ -577,6 +577,9 @@ struct ChargingHero: View {
         .accessibilityLabel(spoken)
         .accessibilityHint(display.two ? ChargingText.timeOther(display.readings[1 - min(shown, 1)].labels[0]) : "")
         .accessibilityAddTraits(display.two ? .isButton : [])
+        // VoiceOver's double tap switches as a tap does (Android's click; the touch surface is hidden from VoiceOver, so
+        // the tile carries it, #1043 r1 F04); nothing to switch, it does nothing.
+        .accessibilityAction { tapTime() }
         // The Switch time action only where there are two readings to switch (Android adds it only when switchable()).
         .accessibilityActions {
             if display.two { Button(ChargingText.timeSwitch) { switchTime() } }

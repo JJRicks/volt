@@ -1099,7 +1099,8 @@ private struct ChargeChart: View {
 /// The charge chart's axis words (ChargeHistoryDialog.Panel's ValueFormatter.axis and setAxisWidthDp): a clock time for
 /// the finish lines (with the date when the scale crosses midnight, with seconds under four minutes), else the number
 /// at the places a quarter of the scale needs; the unit above in its catalog symbol. Columns are 48 pt, a clock's 84,
-/// a dated or seconds clock's 96.
+/// a dated or seconds clock's 96. A time is whole ms as ChargeChartMs.whole takes it (Java's Math.round, saturating), on
+/// every path the axis takes, so an absurd restored estimate opens its chart without a trap (#730 r1 F12, #1043 r1 F03).
 enum ChargeAxisText {
     static func labels(_ s: RideChartData.Series) -> [String] {
         [ChargeStatsUnit.symbol(s.unit)] + (0..<5).map { tick in s.available ? label(s, s.scale.at(1 - Double(tick) / 4)) : "—" }
@@ -1107,7 +1108,7 @@ enum ChargeAxisText {
 
     static func label(_ s: RideChartData.Series, _ value: Double, zone: TimeZone = .current) -> String {
         if s.unit == ChargeChartData.UNIT_TIME {
-            return clock(javaRound(value), date: crossesDay(s, zone: zone), seconds: s.max - s.min < 240_000, zone: zone)
+            return clock(ChargeChartMs.whole(value), date: crossesDay(s, zone: zone), seconds: s.max - s.min < 240_000, zone: zone)
         }
         let step = s.max / 4 - s.min / 4
         let places = step > 0 ? max(0, min(6, Int(ceil(-log10(step))))) : 0
@@ -1126,7 +1127,8 @@ enum ChargeAxisText {
     static func crossesDay(_ s: RideChartData.Series, zone: TimeZone = .current) -> Bool {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = zone
-        let a = Date(timeIntervalSince1970: Double(javaRound(s.min)) / 1000), b = Date(timeIntervalSince1970: Double(javaRound(s.max)) / 1000)
+        let a = Date(timeIntervalSince1970: Double(ChargeChartMs.whole(s.min)) / 1000)
+        let b = Date(timeIntervalSince1970: Double(ChargeChartMs.whole(s.max)) / 1000)
         return !calendar.isDate(a, inSameDayAs: b)
     }
 
@@ -1137,9 +1139,6 @@ enum ChargeAxisText {
         guard date else { return time }
         return ChargeChartData.axisDay(wall, zone: zone, locale: AppSettingsState.displayLocale) + " " + time
     }
-
-    /// Java's Math.round: half up.
-    static func javaRound(_ x: Double) -> Int64 { x.isFinite ? Int64((x + 0.5).rounded(.down)) : 0 }
 }
 
 /// The readings at the cursor (Panel.inspect): each chosen series' value and time, and under an estimate its provenance.

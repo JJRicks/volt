@@ -65,16 +65,12 @@ struct RideChartFullView: View {
     var body: some View {
         let selected = series
         VStack(spacing: 0) {
-            ZStack {
-                // The page as it is when it fits (the chart takes whatever the rest leaves); else, at any text size or
-                // screen, it scrolls with the chart at a fixed height, so the controls are always reachable.
-                ViewThatFits(in: .vertical) {
-                    page(selected, chartHeight: nil)
-                    ScrollView(.vertical) { page(selected, chartHeight: typeSize.isAccessibilitySize ? 360 : 320) }
-                }
-                // The preview sharpens into the full ride rather than swapping in one frame (Motion.page's crossfade).
-                .id(full != nil)
-                .transition(.opacity)
+            // The page as it is when it fits (the chart takes whatever the rest leaves); else, at any text size or screen,
+            // it scrolls with the chart at a fixed height, so the controls are always reachable. It keeps its identity
+            // when all samples arrive (only the chart's drawing crossfades), so a scrolled page stays where it is.
+            ViewThatFits(in: .vertical) {
+                page(selected, chartHeight: nil)
+                ScrollView(.vertical) { page(selected, chartHeight: typeSize.isAccessibilitySize ? 360 : 320) }
             }
             .frame(maxHeight: .infinity, alignment: .top)
             foot
@@ -198,7 +194,12 @@ struct RideChartFullView: View {
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 8) {
                 // The axes reach above the plot (each unit) and a little below it (the lowest number), never clipped.
-                RideChartAxes(selected: selected, columns: columns, strip: axesWidth, height: plotHeight, background: VoltPalette.background)
+                // They crossfade into the full ride's with the plot's lines.
+                ZStack {
+                    RideChartAxes(selected: selected, columns: columns, strip: axesWidth, height: plotHeight, background: VoltPalette.background)
+                        .id(full != nil)
+                        .transition(.opacity)
+                }
                 VStack(alignment: .leading, spacing: 0) {
                     plot(selected, width: plotWidth, height: plotHeight)
                     timeline(width: plotWidth)
@@ -230,6 +231,11 @@ struct RideChartFullView: View {
                 RideChartPlot.cursor(selected, at: t, in: &context, size: size, start: start, end: end,
                                      surface: VoltPalette.background) { Color(hex: $0.color) }
             }
+            // The preview sharpens into the full ride rather than swapping in one frame (Motion.page's crossfade). Only the
+            // drawing crossfades: the page, its scroll view and the touch surface over the plot stay, so a pinch in
+            // progress goes on and a scrolled page stays where it is (#1043 r1 F06).
+            .id(full != nil)
+            .transition(.opacity)
             if selected.isEmpty { Text(L.chartChooseReadings).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted) }
         }
         .frame(width: width, height: height)
