@@ -248,4 +248,29 @@
     <string name="riding_switch_tenths">Tienden</string>
     <!-- src:b9666aa051015e35a5a61be40bba91bde1892d67 -->
     <string name="riding_switch_tenths_summary">Snelheid en actieradius met één decimaal</string>
+    <!-- src:325c3354169ac88524472f1bf501b5a9829f007a -->
+    <string name="riding_range_learning_open">Over deze actieradius</string>
+    <!-- src:023f6887b534024a838e9c6e072f1df0d7832432 -->
+    <string name="riding_range_learning_body">Volt leert de actieradius van deze step bij je tempo uit ritten die je ermee opneemt.</string>
+    <!-- src:acfa181eac8108ecfdf99c0ec9533fd960cffece -->
+    <plurals name="riding_range_learning_rides_battery">
+        <item quantity="one">Neem nog %1$d rit op, met ongeveer %2$s extra accuverbruik.</item>
+        <item quantity="other">Neem nog %1$d ritten op, met ongeveer %2$s extra accuverbruik.</item>
+    </plurals>
+    <!-- src:c2066c39eaff5f96e4daac0154ea3271f1e0c0c7 -->
+    <plurals name="riding_range_learning_rides">
+        <item quantity="one">Neem nog %1$d rit op.</item>
+        <item quantity="other">Neem nog %1$d ritten op.</item>
+    </plurals>
+    <!-- src:027c9fbd7b8a5e1002c09d4ac4378ca53aa1aaf5 -->
+    <string name="riding_range_learning_battery">Neem ritten op met ongeveer %1$s extra accuverbruik.</string>
+    <!-- src:2413e00bdac05e966a2d5c4655b00ee33cbc69e9 -->
+    <string name="riding_range_learning_distance">Neem ritten op waarin je nog ongeveer %1$s aflegt.</string>
+    <!-- src:a786d720186e35bd746c27f3fd0d444f421668f0 -->
+    <plurals name="riding_range_learning_window">
+        <item quantity="one">Alleen ritten van de afgelopen %1$d dag tellen mee.</item>
+        <item quantity="other">Alleen ritten van de afgelopen %1$d dagen tellen mee.</item>
+    </plurals>
+    <!-- src:395f4d7331d269ea4c80f6bb0d2c4dd8c123bdea -->
+    <string name="riding_range_learning_no_power">Deze step meldt zijn stroomverbruik niet, waardoor Volt de actieradius bij je tempo niet kan leren kennen. Volt schat in plaats daarvan de actieradius bij benadering op basis van je opgenomen ritten.</string>
 </resources>
