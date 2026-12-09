@@ -48,9 +48,14 @@ final class FastPowerReadsSessionTests: XCTestCase {
     }
 
     private func rig(serial: String = ultraXSerial, advertisedPid: String = "25852", enabled: Bool = true, profile: String? = "p1",
-                     stored: [String: String] = [:], batteryEveryMs: Int64 = 600_000, saved: ((String, String) -> Void)? = nil) -> Rig {
+                     stored: [String: String] = [:], batteryEveryMs: Int64 = 600_000, saved: ((String, String) -> Void)? = nil,
+                     serialDelayMs: Int64 = 0, drive: [UInt8]? = nil) -> Rig {
         let clock = ManualScheduler()
         let scooter = SimulatedScooter(owner: testOwner, serial: serial, scheduler: clock)
+        // A slow serial reply: the connection's own reads (its 0x71 probe and 0x72 among them) go before the link is ready.
+        if serialDelayMs > 0 { scooter.readDelayMs[.serial] = serialDelayMs }
+        // The scooter's 0x71 answer from the start (the standard simulator doesn't answer 0x71 until a ride sets it).
+        if let drive { scooter.replies[.drive] = [0] + drive }
         scooter.chunkSize = 256
         let session = Session(owner: OwnerIdentity(hex: testOwner)!, advertisedPid: advertisedPid, link: scooter, scheduler: clock)
         let events = Events()
@@ -93,6 +98,35 @@ final class FastPowerReadsSessionTests: XCTestCase {
         XCTAssertNotNil(r.session.fastSpeedKmh(), "the speed reads go on beside them")
         onlyReads(r)
         XCTAssertNil(r.session.fasterVerifyRecord, "a family verified by hand: no check")
+    }
+
+    /// Review of 692bf814, F02: with a slow serial reply the connection's own 0x71 probe and 0x72 go before the link is ready,
+    /// and the trackers count them (other()), but their replies before ready never reached the trackers, so each held the
+    /// faster reads for its whole window (7 s after it went). Every 0x71 and 0x72 reply reaches them, ready or not
+    /// (Session.fastEarly): riding mode opened soon after the link is ready gets both reads at once.
+    func testRepliesBeforeReadyReachTheReads() {
+        let r = rig(serialDelayMs: 1_500, drive: FastSpeedReadsTests.answer(0, false))
+        let start = r.clock.nowMs, speedBefore = r.driveReads
+        let writes = r.ride(1_000)
+        XCTAssertLessThanOrEqual((writes.first ?? Int64.max) - start, 500, "the first faster 0x72 goes at once: \(writes) from \(start)")
+        XCTAssertGreaterThan(r.driveReads, speedBefore, "and the first faster 0x71")
+    }
+
+    /// Review of 692bf814, F01 (rule 1): with no advertised model ID and a slow serial reply, the connection's own 0x71 probe
+    /// set the reads' layout (fastLink, at the radio) before the serial identified the scooter: none. With faster readings
+    /// off nothing set it again, so a moving 0x71 reply (a compatibility check's, while a Lock waits) was no evidence for
+    /// riding mode's stillness gates. The layout is set again when the model becomes known and whenever a 0x71 reply finds
+    /// none (Session.fastSpeedModel).
+    func testTheModelKnownLaterStillGivesMovingEvidence() {
+        let verified = "v=68;s=2;sn=60;sh=60;sw=60;sk=0;sl=15;p=3;pn=60;ph=60;pw=1;pk=0"
+        let r = rig(serial: FastPowerReadsSessionTests.ut5Max.0, advertisedPid: "", enabled: false, stored: ["p1": verified],
+                    serialDelayMs: 1_500, drive: FastSpeedReadsTests.answer(0, false))
+        XCTAssertNotNil(ModelRegistry.rideReadSpeedToVerify(r.session.descriptor), "fixture: a checked family, known by its serial")
+        XCTAssertNil(r.session.fastMovingKmh(), "fixture: no moving evidence yet")
+        r.scooter.push(0x71, [0] + FastSpeedReadsTests.answer(60, false))
+        r.clock.advance(50)
+        XCTAssertEqual(r.session.fastMovingKmh(), 6.0, "a moving 0x71 reply is moving evidence with faster readings off")
+        XCTAssertNil(r.session.fastSpeedKmh(), "and nothing is shown")
     }
 
     /// The faster read's own 0x72 answer feeds only what riding mode shows: telemetry keeps the poll's.

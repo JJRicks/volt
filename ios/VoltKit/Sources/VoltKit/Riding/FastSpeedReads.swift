@@ -201,10 +201,14 @@ public final class FastSpeedReads {
     /// Another sender's 0x71 (a diagnostics refresh's, the connection's probe) reaches the radio (Session.pump).
     public func other(_ nowMs: Int64) -> Other {
         if isOutstanding { return .JOIN }
-        if late.waiting(nowMs) != nil { return .SKIP }
+        if skips(nowMs) { return .SKIP }
         others.sent(nowMs)
         return .SEND
     }
+    /// Whether another sender's 0x71 reaching the radio now would be skipped (other(): ours waits for its late answer).
+    /// Android's compatibility check asks first, so a read that doesn't go is never its attempt (review of 692bf814, F03;
+    /// on the iPhone the check's reads never meet other(), see Session.pump).
+    public func skips(_ nowMs: Int64) -> Bool { !isOutstanding && late.waiting(nowMs) != nil }
 
     /// An unanswered read past ANSWER_TIMEOUT_MS is a miss; true when this call counted one. It waits Late.LATE_MS for its
     /// late answer, and no read goes meanwhile (free()).
@@ -240,7 +244,7 @@ public final class FastSpeedReads {
             wireAt = wire; answerAskedAt = Swift.min(timedOut.askedMs, nowMs)
             return nil
         }
-        if !isOutstanding { others.answered(); return nil }
+        if !isOutstanding { others.answered(nowMs); return nil }
         isOutstanding = false; answerCount += 1; answerAskedAt = Swift.min(askedMs, nowMs)
         guard stopped == .NONE, speedLayout != nil else { return nil }
         if status != 0 { stopped = .REFUSED; return nil }
@@ -425,20 +429,27 @@ public final class FastSpeedReads {
     }
 
     /// Another sender's reads of the same opcode that went with nothing of ours out or waiting (other()): ours waits until each
-    /// has its reply, or until timeoutMs + Late.LATE_MS after the last one went (its reply lost, or later than any window).
-    /// FastPowerReads uses it for the battery poll's own 0x72.
+    /// has its reply, or until timeoutMs + Late.LATE_MS after it went (its reply lost, or later than any window). Each read
+    /// closes on its own, so a lost reply holds ours for its own window only, however often the others go (review of
+    /// 692bf814, F04/F05). FastPowerReads uses it for the battery poll's own 0x72.
     public final class Others {
+        private let timeoutMs: Int64
         private let windowMs: Int64
-        private var out = 0
-        private var lastMs: Int64 = -1
-        public init(_ timeoutMs: Int64) { windowMs = timeoutMs + Late.LATE_MS }
-        public func clear() { out = 0; lastMs = -1 }
-        public func sent(_ nowMs: Int64) { out += 1; lastMs = nowMs }
-        /// A reply that wasn't ours: one of theirs answered.
-        public func answered() { if out > 0 { out -= 1 } }
+        /// When each read still waiting went, oldest first.
+        private var out: [Int64] = []
+        public init(_ timeoutMs: Int64) { self.timeoutMs = timeoutMs; windowMs = timeoutMs + Late.LATE_MS }
+        public func clear() { out.removeAll() }
+        public func sent(_ nowMs: Int64) { out.append(nowMs) }
+        /// A reply that wasn't ours answers one of theirs: the newest while it is within its timeout (an answer on time is its
+        /// own read's), else the oldest (late answers come in order). So the read whose reply was lost is the one left waiting.
+        public func answered(_ nowMs: Int64) {
+            if !busy(nowMs) { return }
+            if nowMs - out[out.count - 1] <= timeoutMs { out.removeLast() } else { out.removeFirst() }
+        }
+        /// Whether one of theirs still waits for its reply: each until windowMs after it went.
         public func busy(_ nowMs: Int64) -> Bool {
-            if out > 0 && (nowMs < lastMs || nowMs - lastMs > windowMs) { out = 0 }
-            return out > 0
+            while let first = out.first, nowMs < first || nowMs - first > windowMs { out.removeFirst() }
+            return !out.isEmpty
         }
     }
 

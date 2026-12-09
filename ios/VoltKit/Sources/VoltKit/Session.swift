@@ -476,6 +476,8 @@ public final class Session {
                 serial = received
                 identity = DeviceIdentity(serial: received, advertisedPid: identity.advertisedPid, transport: identity.transport)
                 _ = currentPolicy()
+                // The model is known now: the speed layout again (Android #1032 r2, F01).
+                fastSpeedModel()
                 // As BleController.remember(): a settings read that arrived before the serial is judged again now the
                 // model is known (a UT5 MAX needs the full 14 bytes).
                 if let early = statusFrame, !statusRead(early) {
@@ -496,8 +498,12 @@ public final class Session {
             }
         }
         if state != .ready {
+            // A 0x71 or 0x72 reply before ready answers its read in the trackers (Android #1032 r2, F02).
+            fastEarly(f)
             if serial != nil && statusSeen {
                 setState(.ready)
+                // As BleController.remember(): the speed layout from the model known now (Android #1032 r2, F01).
+                fastSpeedModel()
                 power.start(scheduler.awakeMs)
                 for pending in [pendingSerial, pendingStatus].compactMap({ $0 }) { feed(pending) }
                 pendingSerial = nil
@@ -509,6 +515,8 @@ public final class Session {
             }
             return
         }
+        // BleController.remember() runs on every serial and status read, and sets the speed layout again each time.
+        if (f.cmd == 0x74 && f.error == 0 && f.data.count >= 2) || statusRead(f) { fastSpeedModel() }
         // A held change looks before the new report reaches the readings: a sample that went stale since the last
         // report closed its gate too, and this report would refresh it (the send-time look follows as before).
         if f.cmd == 0x91 || f.cmd == 0x92 { lookAtHeldChange() }
@@ -1048,7 +1056,10 @@ public final class Session {
         // One another read joined still goes, as that one would, just not as ours (Android #1027, F02). Another sender's 0x71
         // (a diagnostics refresh's, the connection's probe; or our queued one it joined that no longer goes as ours) joins
         // our read out or waits out our late window, so no two 0x71 reads cross (FastSpeedReads.other; Android #1032, rule 2).
-        // A compatibility check's own reads never take part (the faster reads never run during a check).
+        // A compatibility check's own reads never take part: they go once the check counts them (transmitted(), above), so
+        // none is ever skipped and Android's skipped-attempt case (#1032 r2, F03) can't arise here. No faster read starts
+        // during a check; one still out or in its late window when the check starts may take the check's reply as its own
+        // (the check still hears every reply itself).
         if entry.fast {
             fastQueued = false
             let shared = fastShared
@@ -2091,6 +2102,25 @@ public final class Session {
         fastReads.reset(fastSpeedLayout())
         fastPower.reset(fastPowerSupported())
     }
+    /// The speed layout again, from the model known now, on this link's reads: when the model becomes known (the serial,
+    /// ready) and at a 0x71 reply that finds none. fastLink() can run at the radio before the scooter is identified, and
+    /// with faster readings off fastTick() never sets it again, so a moving reply would be no evidence (Android #1032 r2,
+    /// F01; rule 1).
+    private func fastSpeedModel() { if fastLinked { fastReads.layout(fastSpeedLayout()) } }
+    /// A 0x71 or 0x72 reply before the link is ready (the connection's own reads, tracked at the radio): it answers its read
+    /// in the trackers as one after ready would, so an answered read never stays counted (Android #1032 r2, F02). Nothing
+    /// else here takes it before ready.
+    private func fastEarly(_ f: Frame) {
+        if f.cmd != FastSpeedReads.CMD && f.cmd != FastPowerReads.CMD { return }
+        fastLink()
+        let now = scheduler.nowMs, payload = Array(f.data.dropFirst())
+        if f.cmd == FastSpeedReads.CMD {
+            if !fastReads.supported() { fastSpeedModel() }
+            fastReads.answered(f.error, payload, now)
+        } else {
+            fastPower.answered(f.error, payload, telemetry.currentSignState, now)
+        }
+    }
     private func postFastTick(_ delayMs: Int64) {
         let session = generation
         scheduler.after(delayMs) { [weak self] in
@@ -2172,6 +2202,9 @@ public final class Session {
         // Every 0x71 reply: answered() gives it its one possible owner (a timed-out read's late answer never takes the newer
         // read's place; Android #1032), and one nobody here asked for still gives moving evidence (review of #1019, r2 F14).
         if f.cmd == FastSpeedReads.CMD {
+            // A reply that finds no layout sets it again from the model known now, so its moving evidence counts with faster
+            // readings off too (Android #1032 r2, F01; rule 1).
+            if !fastReads.supported() { fastSpeedModel() }
             let before = fastReads.stop(), drops = fastReads.disagreements()
             fastReads.answered(f.error, Array(f.data.dropFirst()), now)
             // The check judges each unwrapped answer (shown or not) against the reports either side of it when it was

@@ -151,10 +151,14 @@ public final class FastPowerReads {
     /// for its reply or its window).
     public func other(_ nowMs: Int64) -> FastSpeedReads.Other {
         if isOutstanding { share(); return .JOIN }
-        if late.waiting(nowMs) != nil { return .SKIP }
+        if skips(nowMs) { return .SKIP }
         polls.sent(nowMs)
         return .SEND
     }
+    /// Whether another sender's 0x72 reaching the radio now would be skipped (other(): a faster read waits for its late
+    /// answer). Android's compatibility check asks first, so a read that doesn't go is never its attempt (review of 692bf814,
+    /// F03; on the iPhone the check's reads never meet other(), see Session.pump).
+    public func skips(_ nowMs: Int64) -> Bool { !isOutstanding && late.waiting(nowMs) != nil }
 
     /// An unanswered read past ANSWER_TIMEOUT_MS is a miss; true when this call counted one. It waits for its late answer
     /// (FastSpeedReads.Late), and no 0x72 read goes meanwhile (free(), other()).
@@ -203,7 +207,7 @@ public final class FastPowerReads {
             }
             return nil
         }
-        if !isOutstanding { polls.answered(); return nil }
+        if !isOutstanding { polls.answered(nowMs); return nil }
         isOutstanding = false; isShared = false; answerCount += 1
         if stopped != .NONE || !isSupported { return nil }
         if status != 0 { stopped = .REFUSED; return nil }

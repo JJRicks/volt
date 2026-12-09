@@ -310,6 +310,96 @@ final class FastPowerReadsTests: XCTestCase {
         check(lateOwn, "a reply then can only be the faster read's late one")
     }
 
+    /// Review of 692bf814, F04/F05: the battery poll's 0x72 every 2 s, one reply lost, the rest answered. The poll's reads
+    /// were one count and one last-send time, so the lost one never let go while the polls kept coming, and the faster power
+    /// never asked again on that link. Each poll's read closes on its own: an answer frees its own read, and the lost one's
+    /// window closes ANSWER_TIMEOUT_MS + LATE_MS (7 s) after it went.
+    func testLostPollReply() {
+        let policy = policy()
+        let r = running(0)
+        let bus = bus(policy, r)
+        var first: Int64 = -1, pollReply: Int64 = -1, fasterReply: Int64 = -1
+        var faster = 0
+        var t: Int64 = 0
+        while t <= 30_000 {
+            if t == pollReply { bus.reply(0, answer(63, 10), t); pollReply = -1 }
+            if t == fasterReply { bus.reply(0, answer(63, 10), t); fasterReply = -1 }
+            // The poll every 2 s; the first one's reply is lost, every later one's lands 200 ms after it went.
+            if t % 2_000 == 0 && bus.poll(t) && t > 0 { pollReply = t + 200 }
+            r.expire(t)
+            if fasterReply < 0 && r.due(true, true, false, false, t) {
+                r.asked(t, false); faster += 1; fasterReply = t + 100
+                if first < 0 { first = t }
+            }
+            t += 50
+        }
+        let window = FastPowerReads.ANSWER_TIMEOUT_MS + FastSpeedReads.Late.LATE_MS
+        check(first > window && first <= window + 100, "one lost poll reply holds the faster power for its own window only: the first faster read at \(first)")
+        check(faster > 40, "and the faster power goes on while the polls keep coming: \(faster) reads")
+        check(r.stop() == .NONE && policy.allowed(.battery), "nothing stopped")
+    }
+
+    /// Review of 692bf814, F03: a faster 0x72 lost, and the compatibility check started inside its late window. On Android
+    /// the check's 0x72 was counted as an attempt (DiscoveryCoordinator.transmitted) before other() skipped it, twice: the
+    /// check ended with 0x72 silent, and the read policy stopped the battery poll for the link; there a read that would be
+    /// skipped is no attempt (skips(), DiscoveryCoordinator.skipped). On the iPhone a check's own reads never meet other()
+    /// (Session.pump: a check's queued read goes once the check counts it), so nothing is skipped: the check's 0x72 goes at
+    /// once and is answered, and the battery poll still asks for 0x72. Its reply is taken in the trackers as the faster read's
+    /// late answer (never shown), so the read policy counts at most one silence for it, which the poll's next answer clears.
+    func testCheckInFasterWindow() {
+        let policy = policy()
+        let r = running(0)
+        r.asked(0, false); r.expire(1_000)
+        check(r.skips(1_500), "fixture: another sender's 0x72 would be skipped now (a faster read waits for its late answer)")
+        let discovery = DiscoveryCoordinator(startMs: 1_500)
+        var replies: [Int: Int64] = [:]
+        var sent: Int64 = -1
+        var lateOwn = false
+        var t: Int64 = 1_500
+        while t <= 40_000 && !discovery.finished(t) {
+            for (cmd, at) in replies where at <= t {
+                let power = cmd == FastPowerReads.CMD
+                if power { lateOwn = r.reply(t) == .LATE_OWN; route(policy, r, 0, answer(63, 10), t) }
+                discovery.onFrame(cmd, 0, power ? FastPowerReads.LENGTH : 40, t)
+                replies[cmd] = nil
+            }
+            policy.tick(nowMs: t)
+            // discoveryTick, then Session.pump for the check's queued read: it goes once the check counts it, without asking
+            // the trackers, and the read policy hears its request.
+            if let cmd = discovery.nextRead(t), discovery.transmitted(cmd, t) {
+                if cmd == FastPowerReads.CMD {
+                    policy.requested(.battery, nowMs: t)
+                    if sent < 0 { sent = t }
+                }
+                replies[cmd] = t + 100
+            }
+            t += 100
+        }
+        // finishDiscovery: normal polling stops asking for what the check found silent on every attempt.
+        var power: DiscoveryCoordinator.Read?
+        for read in discovery.reads {
+            if read.outcome == .NO_RESPONSE && read.attempts >= DiscoveryCoordinator.maxAttempts(read.cls),
+               let command = ReadCommand(rawValue: UInt8(read.cmd)) { policy.unanswered(command) }
+            if read.cmd == FastPowerReads.CMD { power = read }
+        }
+        check(policy.allowed(.battery) && policy.periodicBattery() == [.battery], "the battery poll still asks for 0x72")
+        check(power?.outcome == .READ_SUPPORTED && power?.attempts == 1, "the check's 0x72: one attempt, answered (\(String(describing: power)))")
+        check(sent > 1_500 && sent <= 1_000 + FastSpeedReads.Late.LATE_MS, "it went inside the faster read's late window: \(sent)")
+        check(lateOwn, "its reply was the faster read's late answer in the trackers (never shown)")
+        check(r.stop() == .NONE, "nothing stopped: \(r.stop())")
+    }
+
+    /// Review of 692bf814, F02: the connection's own 0x72 and 0x71 go before the link is ready and are tracked (other()), but
+    /// replies before ready never reached the trackers, so an answered read stayed counted and held the faster reads. Every
+    /// 0x71 and 0x72 reply reaches them, ready or not (Session.fastEarly; the wiring: FastPowerReadsSessionTests and
+    /// FastSpeedReadsSessionTests' Ultra X ride, which no longer waits out the probe's window).
+    func testEarlyReplies() {
+        let r = running(0)
+        check(r.other(0) == .SEND, "fixture: the connection's 0x72 goes")
+        r.answered(0, answer(63, 10), nil, 150)
+        check(r.free(200) && r.due(true, true, false, false, 200), "answered before ready: nothing outstanding, the faster reads go")
+    }
+
     /// Review of 079416b1, F03 (rule 3): the poll joined a faster 0x72 that was never answered; a newer faster-only 0x72
     /// went and was refused, and its refusal was taken as the lost shared read's late reply: the poll suppressed. No faster
     /// read goes while an older one waits for its late answer.

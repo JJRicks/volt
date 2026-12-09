@@ -43,6 +43,9 @@ final class FastSpeedReadsSessionTests: XCTestCase {
                      simulated: Bool = false) -> Rig {
         let clock = ManualScheduler()
         let scooter = SimulatedScooter(owner: testOwner, serial: serial, scheduler: clock)
+        // It answers 0x71 from the start, as an Ultra X does: the connection's own 0x71 probe is answered, so its read holds
+        // ours for its reply only, not for its whole window (Android #1032, rule 2).
+        scooter.replies[.drive] = [0] + FastSpeedReadsTests.answer(30, false)
         // One notification per frame: the simulator's chunks of two replies due in the same millisecond would interleave
         // (a real scooter sends one frame's notifications in order), which a push landing with every answer here would do.
         scooter.chunkSize = 256
@@ -69,9 +72,6 @@ final class FastSpeedReadsSessionTests: XCTestCase {
 
     func testOnAnUltraXTheReadsRunBetweenPushesAndTheSpeedComesThrough() {
         let r = rig()
-        // The connection's own 0x71 probe went before the link was ready, so its reply never reaches the reads: they wait out
-        // its window first (Android #1032, rule 2: another sender's read out or within ANSWER_TIMEOUT_MS + LATE_MS of going).
-        r.clock.advance(FastSpeedReads.ANSWER_TIMEOUT_MS + FastSpeedReads.Late.LATE_MS)
         let before = r.driveReads
         r.ride(5_000, from: 12.0)
         let reads = r.driveReads - before

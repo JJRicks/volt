@@ -470,6 +470,24 @@ final class FastSpeedReadsTests: XCTestCase {
         check(r.due(true, false, until + 100), "a new link waits for nothing")
     }
 
+    /// Review of 692bf814, F01 (rule 1): fastLink() runs at the radio too (Session.pump), so with no advertised model the
+    /// speed layout can be set before the scooter is identified; with faster readings off nothing set it again, and a moving
+    /// 0x71 reply (a compatibility check's, in riding mode while a Lock waits) was no evidence. The layout is set again when
+    /// the model becomes known (the serial, ready) and whenever a 0x71 reply finds none (Session.fastSpeedModel; the wiring:
+    /// FastSpeedReadsSessionTests).
+    func testModelLater() {
+        let unknown = DeviceDescriptor.of(serial: "", advertisedPid: "")
+        let ultraX = DeviceDescriptor.of(serial: "Q2585ZZ9US7777777", advertisedPid: "25852", advertisedWallMs: 1000)
+        let r = FastSpeedReads()
+        r.reset(ModelRegistry.rideReadSpeed(unknown))
+        check(!r.supported(), "fixture: the connection's first 0x71 went before the scooter was identified: no layout")
+        r.answered(0, answer(60), 1_000)
+        check(r.movingKmh() == nil, "fixture: no layout, no moving evidence")
+        r.layout(ModelRegistry.rideReadSpeed(ultraX))
+        r.answered(0, answer(60), 5_000)
+        check(r.movingKmh() == 6.0 && r.movingMs() == 5_000, "the model known: a moving 0x71 reply is moving evidence")
+    }
+
     func testRefusedAndLayout() {
         let r = running(0)
         r.asked(0)
