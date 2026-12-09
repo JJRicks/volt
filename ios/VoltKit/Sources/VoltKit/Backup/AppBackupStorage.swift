@@ -223,9 +223,18 @@ public final class AppBackupStorage: BackupRestoreStorage {
     /// the namespace's new content (owner keys stripped) is kept under PENDING first and finished at the next start.
     /// For `profiles`, owner keys go to the Keychain before any scooter record names them, and a key goes only after
     /// its scooter record is gone, so the phone never holds a scooter without its key.
-    public func setPreferences(_ value: BackupPrefs) throws {
+    public func setPreferences(_ value: BackupPrefs) throws { try write(value, rollingBack: false) }
+    /// A rollback's write of the settings saved before the restore: as setPreferences, but it installs no set-aside key
+    /// (#1029 r3 F01); the keys the restore wrote go first (undoNewKeys).
+    public func rollBackPreferences(_ value: BackupPrefs) throws { try write(value, rollingBack: true) }
+    private func write(_ value: BackupPrefs, rollingBack: Bool) throws {
         for (name, values) in value.entries {
-            if name == "profiles" { let rollingBack = try undoNewKeys(values); try writeKeys(values, journal: !rollingBack); try writeUnreadable(values, journal: !rollingBack) }
+            if name == "profiles" {
+                // A journal left by this restore's own forward write also means this is its rollback.
+                let undoing = try undoNewKeys(values) || rollingBack
+                try writeKeys(values, journal: !undoing)
+                try writeUnreadable(values, journal: !undoing, installKeys: !undoing)
+            }
             if name == "scooter" { try writeLegacyIdentity(values) }
             var pending = BackupPrefs(); pending.put(name, Self.stripped(name, values))
             defaults.set(Data(try BackupPreferences.encode(pending, namespaces: [name])), forKey: Self.PENDING)
@@ -296,8 +305,9 @@ public final class AppBackupStorage: BackupRestoreStorage {
     }
     /// A backup's set-aside text (Android's profiles.unreadable) joins this phone's in the Keychain, before anything else
     /// in the namespace: texts already here stay (a restore never drops set-aside text, which may name owner keys), and
-    /// one already held isn't added again. Never in UserDefaults (#993 r1 F02).
-    private func writeUnreadable(_ values: OrderedMap<BackupValue>, journal: Bool) throws {
+    /// one already held isn't added again. Never in UserDefaults (#993 r1 F02). `installKeys` false (a rollback): the
+    /// text only, no set-aside key (#1029 r3 F01).
+    private func writeUnreadable(_ values: OrderedMap<BackupValue>, journal: Bool, installKeys: Bool) throws {
         guard case let .string(text)? = values["unreadable"] else { return }
         let incoming = SavedScooterList.texts(text)
         guard !incoming.isEmpty else { return }
@@ -311,18 +321,23 @@ public final class AppBackupStorage: BackupRestoreStorage {
                 if journal { try journalLine("text \(here.count) " + KeyBackups.fingerprint(unreadable: written)) }
                 try secrets.write(Data(written.utf8), account: SavedScooterList.UNREADABLE_ACCOUNT)
             }
-            // Chosen from every text the phone keeps after the join (#1029 r2 F03), for the scooters the backup's text
-            // names.
-            try writeAsideKeys(joined, naming: incoming, values, journal: journal)
+            guard installKeys else { return }
+            // The held list's entries this same restore sets aside after this (writeScooters) are kept texts too
+            // (#1029 r3 F02). The key is chosen from every text the phone keeps plus the backup's (r2 F03), and only
+            // a text the chosen backup brings that the phone doesn't keep yet asks for one: a merge's text starts from
+            // this phone's, and a text the phone already kept without its key asks nothing again (r3 F03).
+            let held = SavedScooterList.setAside(scooters.storedList(), earlier: [])?.aside ?? []
+            let kept = here + held.filter { !here.contains($0) }
+            try writeAsideKeys(joined + held.filter { !joined.contains($0) }, naming: incoming.filter { !kept.contains($0) }, values, journal: journal)
         } catch let e as BackupError { throw e } catch { throw BackupError("backup_engine_app_preferences_could_not_written") }
         try boundary("unreadable")
     }
     /// A set-aside text's owner key (an entry with a scooter ID and a key: Back up's own key texts, or an Android record
     /// set aside) goes back into the Keychain under that ID, so a set-aside scooter's key survives a move to a new phone
-    /// (#1004 r1 F05). Only for a scooter `incoming` (the restore's own set-aside text) names, where the Keychain holds no
-    /// key for that ID and neither this phone's readable list nor the backup's items name it: a restore never writes over
-    /// a key. Which key: asideKeys over `texts`, every text the phone keeps after the join, so a text already here that
-    /// disagrees stops it (#1029 r2 F03). Each key written is journalled in the restore's transaction folder first
+    /// (#1004 r1 F05). Only for a scooter `incoming` names (texts the chosen backup brings that the phone doesn't keep),
+    /// where the Keychain holds no key for that ID and neither this phone's readable list nor the backup's items name it:
+    /// a restore never writes over a key. Which key: asideKeys over `texts`, every text the phone keeps (set-aside
+    /// account and held list) plus the backup's, so anything kept that disagrees stops it (#1029 r2 F03, r3 F02). Each key written is journalled in the restore's transaction folder first
     /// (`journal`), so a rollback takes it out again (undoNewKeys; #1004 r2 F12).
     private func writeAsideKeys(_ texts: [String], naming incoming: [String], _ values: OrderedMap<BackupValue>, journal: Bool) throws {
         scooters.reload()
@@ -342,8 +357,8 @@ public final class AppBackupStorage: BackupRestoreStorage {
     /// phone's own Keychain keys Back up carries) and full records (an Android record set aside) count alike. Any
     /// disagreement installs nothing: no position or kind of text says which key is current (a merge's join puts this
     /// phone's texts first, a previous version's Back up could store the phone's own key before an older one, and a
-    /// set-aside record may be older or newer than a key-only text). A text naming the scooter with something that isn't
-    /// a valid owner key disagrees too; one with no key (an empty identity) names none.
+    /// set-aside record may be older or newer than a key-only text). A text naming the scooter with any other non-empty
+    /// identity that isn't a valid owner key (separators only, too: #1029 r3 F05) disagrees; an empty one names none.
     /// Nothing installed loses nothing: every text stays set aside (writeUnreadable joined them first), and the
     /// scooter's own record can still bring its key later (writeKeys and refuseKeyOverwrite refuse only over a key
     /// already in the Keychain).
@@ -367,7 +382,7 @@ public final class AppBackupStorage: BackupRestoreStorage {
         switch o["identity"] {
         case nil, .null?: return nil
         case let .string(identity)?:
-            if OwnerKeyText.digitCount(identity) == 0 { return nil }
+            if identity.isEmpty { return nil }
             return (id, OwnerKeyText.normalize(identity) ?? "")
         default: return (id, "")
         }

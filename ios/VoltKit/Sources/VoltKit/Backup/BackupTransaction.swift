@@ -32,6 +32,9 @@ public protocol BackupRestoreStorage: BackupStorage {
     func usableSpace(_ directory: URL) -> Int64
     /// A named boundary of the transaction, for fault injection in tests; the app does nothing.
     func step(_ boundary: String) throws
+    /// A rollback's write of the settings saved before the restore (BackupTransaction.rollback, LegacyRestore): the
+    /// iPhone installs no set-aside owner key from them (#1029 r3 F01). Default: setPreferences.
+    func rollBackPreferences(_ value: BackupPrefs) throws
     /// The iPhone's stores (AppBackupStorage): a restore joins a backup's set-aside text (profiles.unreadable) into this
     /// phone's and never drops it, nor the owner keys it names, so Replace everything needn't guard them, and a merge
     /// of Scooters brings the backup's text in (#1004 r2 F10, F11). Android's rule (false): Replace drops the text.
@@ -39,6 +42,7 @@ public protocol BackupRestoreStorage: BackupStorage {
 }
 public extension BackupRestoreStorage {
     var joinsSetAside: Bool { false }
+    func rollBackPreferences(_ value: BackupPrefs) throws { try setPreferences(value) }
     func syncDirectory(_ directory: URL) throws { try Durable.syncDirectory(directory) }
     func usableSpace(_ directory: URL) -> Int64 { BackupSpace.usable(directory) }
     func step(_ boundary: String) throws {}
@@ -333,7 +337,7 @@ public enum BackupTransaction {
                 try Durable.makeLive(database)
             }
         }
-        if !prefs.isEmpty { try storage.setPreferences(prefs) }
+        if !prefs.isEmpty { try storage.rollBackPreferences(prefs) }
         try syncLive(storage)
         try state(storage, transaction, "committed")
         try BackupFiles.deleteTree(transaction)
@@ -440,7 +444,7 @@ enum LegacyRestore {
         }
         let db = source.appendingPathComponent("database/" + BackupTransaction.DATABASE)
         if FileManager.default.fileExists(atPath: db.path) { try Durable.copyFile(db, storage.database, limit: 64 * 1024 * 1024); try Durable.makeLive(storage.database) }
-        try storage.setPreferences(prefs)
+        try storage.rollBackPreferences(prefs)
         for name in BackupTransaction.FOLDERS { try storage.syncDirectory(storage.files.appendingPathComponent(name)) }
         try storage.syncDirectory(storage.files)
         let databaseDirectory = storage.database.deletingLastPathComponent()
