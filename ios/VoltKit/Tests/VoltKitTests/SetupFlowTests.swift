@@ -6,8 +6,11 @@ import XCTest
 final class SetupFlowTests: XCTestCase {
     let key = "860012345678"
 
-    func testPathsInTheIPhonesOrder() {
-        XCTAssertEqual(SetupFlow.paths(), [.qr, .newKey, .restore, .ownerFile, .identity])
+    func testPathsAreSetupWaysRouteWords() {
+        // Every route the iPhone's ways page lists is a path, by SetupWays' word (#994).
+        XCTAssertEqual(Set(SetupFlow.Path.allCases.map(\.rawValue)), Set(SetupWays.offered(.IPHONE)))
+        XCTAssertEqual(SetupFlow.Path.account.rawValue, SetupWays.ACCOUNT)
+        XCTAssertEqual(SetupFlow.Path.qr.rawValue, SetupWays.QR)
         XCTAssertEqual(SetupFlow.Path.ownerFile.rawValue, "backup", "Android's BACKUP path value")
         XCTAssertEqual(SetupFlow.Path.newKey.rawValue, "new_key", "Android's onboarding path value")
         XCTAssertEqual(SetupFlow.Path.identity.rawValue, "identity")

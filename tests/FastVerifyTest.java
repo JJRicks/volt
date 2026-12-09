@@ -1082,10 +1082,17 @@ public final class FastVerifyTest {
         p.asked(1000, false); p.share();
         check(p.shared(), "the battery poll's 0x72 joining the read out: its answer feeds the readings");
         String ble = read("src/com/jjricks/volt/BleController.java");
-        check(ble.contains("else if(frame.length==7&&cmd==FastPowerReads.CMD&&fastPower.outstanding()){fastPower.share();pump();return;}")
-                && ble.contains("else if(frame.length==7&&cmd==FastPowerReads.CMD)fastPollPowerMs=now();")
-                && ble.contains("if(cmd==FastPowerReads.CMD)fastPollPowerMs=-1;")
-                && ble.contains("boolean powerDue=fastPowerQueued==null&&fastPollPowerMs<0&&"), "never two 0x72 reads in flight (F05)");
+        // The poll's own 0x72 joins a faster read out, doesn't go while one waits for its late answer, and else holds the
+        // faster reads until its reply or window (FastPowerReads.other, free; #1032 rule 3).
+        check(ble.contains("else if(frame.length==7&&cmd==FastPowerReads.CMD){fastLink();FastSpeedReads.Other other=fastPower.other(now());")
+                && ble.contains("if(other!=FastSpeedReads.Other.SEND){pump();return;}}")
+                && ble.contains("boolean powerDue=fastPowerQueued==null&&fastPower.due("), "never two 0x72 reads in flight (F05)");
+        FastPowerReads q = new FastPowerReads(); q.reset(true); q.shown(0);
+        q.asked(0, false);
+        check(q.other(100) == FastSpeedReads.Other.JOIN && q.shared(), "the poll's 0x72 while a faster one is out: joins it");
+        q.expire(1000);
+        check(q.other(1100) == FastSpeedReads.Other.SKIP, "while it waits for its late answer: doesn't go");
+        check(q.other(1000 + FastSpeedReads.Late.LATE_MS + 1) == FastSpeedReads.Other.SEND && !q.due(true, true, false, false, 7100), "else goes, and the faster read waits for it");
         check(ble.contains("if(speedDue&&(!powerDue||!fastSpeedLast)){fastSpeedLast=true;") && ble.contains("else if(powerDue){fastSpeedLast=false;"), "0x71 and 0x72 take turns when both are due (F02)");
         check(ble.contains("boolean speedAllowed=fastLayout()!=null||readPolicy!=null&&readPolicy.allowed(FastSpeedReads.CMD);"), "a checked model's 0x71 follows the read policy (F01)");
     }

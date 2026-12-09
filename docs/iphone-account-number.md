@@ -22,7 +22,7 @@ A capture app works through a local VPN on your iPhone and a certificate of its 
 5. **Find your account's user ID.** In the capture app, open the NAVEE app's sign-in request and look at its response. Among its fields is the account's user ID, a whole number, usually 8 digits (it looks like `12345678`, a made-up number here). That number is your account number.
 
    **Not the NAVEE ID.** The NAVEE app's own Settings show a 13-digit **NAVEE ID** with a Copy button (it looks like `1234567890123`, made up). That is a different number, and it isn't your account number: a key made from it is one your scooter refuses. Volt says so if you type it. Use the user ID from the sign-in response.
-6. **Type it into Volt.** In Volt's setup, choose **Enter a 12-character owner key** on **How would you like to set up?**, then on **Enter owner key** tap **Use your NAVEE account number**, type the number, and tap **Save and continue**. Then pick your scooter on **Find your scooter**, as for a typed key.
+6. **Type it into Volt.** In Volt's setup, answer the questions (**No, this is my first time**, then **Yes, keep it**), choose **Use your NAVEE account number** on **Best ways for you** (it's the first way there), tap **Continue**, type the number, and tap **Save and continue**. Then pick your scooter on **Find your scooter**, as for a typed key.
 7. **Stop capturing, and remove the capture app's certificate and profile.** Turn off full trust under **Settings › General › About › Certificate Trust Settings**, then delete the profile under **Settings › General › VPN & Device Management**. You can delete the capture app too.
 
 ## What Volt does with the number

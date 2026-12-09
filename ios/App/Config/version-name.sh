@@ -17,11 +17,14 @@ if ! [[ "$version" =~ ^[0-9]{1,4}(\.[0-9]{1,4}){1,3}$ ]]; then
     exit 1
 fi
 
-# The app's build inputs (project.yml and Package.swift): the app's and the extension's sources and settings, VoltKit's
-# sources and the package, the release notes, and the resources taken from the Android tree.
-INPUTS="ios/App/Sources ios/App/Live ios/App/Config ios/App/project.yml ios/Package.swift ios/VoltKit/Sources ios/RELEASE-NOTES.md
-res/font/saira_regular.ttf res/font/saira_medium.ttf res/font/saira_semibold.ttf res/font/saira_bold.ttf res/drawable-nodpi
-licenses/Saira-OFL.txt"
+# The app's build inputs (project.yml and Package.swift): the app's and the extension's sources and settings, its
+# privacy manifest and asset catalog, VoltKit's sources and the package, the release notes, and the resources taken from
+# the Android tree; the scooter pictures of both flavours (Config/scooter-art.sh); and AndroidManifest.xml, whose
+# versionCode Config/build-number.sh makes the build number from (#1023 F01, #1021 F01). VersionNameScriptTests checks
+# that every source folder project.yml gives the app and its extension is here.
+INPUTS="ios/App/Sources ios/App/Live ios/App/Config ios/App/Privacy ios/App/Resources ios/App/project.yml ios/Package.swift
+ios/VoltKit/Sources ios/RELEASE-NOTES.md res/font/saira_regular.ttf res/font/saira_medium.ttf res/font/saira_semibold.ttf
+res/font/saira_bold.ttf res/drawable-nodpi store-art/res/drawable-nodpi licenses/Saira-OFL.txt AndroidManifest.xml"
 
 # The input files in the working tree, one per line, sorted: every file git knows there plus every other file, ignored ones
 # included (ls-files --others without excludes), named as git names them, so a name macOS stores decomposed reads as

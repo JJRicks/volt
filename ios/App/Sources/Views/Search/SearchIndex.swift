@@ -210,7 +210,8 @@ extension AppModel {
         let format = DateFormatter()
         format.locale = DisplayLocale.locale(language: TextCatalog.language, current: .current)
         format.setLocalizedDateFormatFromTemplate("yMMMd")
-        return rides.rides.filter { !$0.active }.map { ride in
+        // The iPhone's simulated rides are found in All rides only (#1028 r2).
+        return rides.homeRides.filter { !$0.active }.map { ride in
             // An unset or impossible start says "—", as RideFormat's dates do (#867 r1).
             let date = DisplayTime.shows(ride.startWallMs)
                 ? format.string(from: Date(timeIntervalSince1970: Double(ride.startWallMs) / 1000)) : RideFormat.unknown

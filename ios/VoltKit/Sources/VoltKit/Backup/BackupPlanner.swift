@@ -396,7 +396,10 @@ extension BackupArchive {
         guard let live = try? storage.preferences() else { return true }
         if case let .string(aside)? = live["profiles"]?["unreadable"], !SavedScooterList.texts(aside).isEmpty { return true }
         guard let counts = try? inventory(storage) else { return true }
-        return ["scooters", "rides", "charges", "history"].contains { counts[$0]![0] > 0 }
+        if ["scooters", "rides", "charges", "history"].contains(where: { counts[$0]![0] > 0 }) { return true }
+        // The iPhone's simulated rides are never backed up (inventory leaves them out), but they are this phone's data:
+        // Replace everything would remove them, so it is never preselected over them (council #1028 r3).
+        return !RideArchive.simulatedRides(storage.files).isEmpty
     }
 
     // MARK: - Plan
@@ -412,6 +415,9 @@ extension BackupArchive {
         for info in prepared.sources where referenced.contains(info.id) {
             let source = info.id
             if BackupProfiles.find(local, source) != nil { continue }
+            // The iPhone's simulated rides are restored as the simulated rides they are (iPhone-only, council #1028 r1
+            // F10): no real scooter is ever offered for them, so none can take them on.
+            if RideStore.simulated(source) { continue }
             let item = BackupProfiles.find(prepared.profiles, source)
             let match = item ?? BackupProfile(id: source, name: info.name, identity: "", mac: "", serial: info.serial, raw: "", role: 0)
             var matched: String?
@@ -483,6 +489,8 @@ extension BackupArchive {
                 }
                 mapping.put(d.source, target)
             }
+            // Simulated rides stay as they are, whatever a choice names (destinations never asks).
+            if mapping.contains(RideStore.simulationScooterId) { mapping.put(RideStore.simulationScooterId, RideStore.simulationScooterId) }
             var uses: [String: Int] = [:]
             for target in mapping.entries.map(\.value) where target != SKIP { uses[target, default: 0] += 1 }
             result = copy(live)

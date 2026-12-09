@@ -219,7 +219,8 @@ public enum BatteryCapacityEstimate {
         var order: [String] = []
         var unique: [String: Ride] = [:]
         for ride in rides {
-            guard let profileId, profileId == ride.summary.scooterId else { continue }
+            // A simulated ride (iPhone-only) is never energy evidence.
+            guard let profileId, profileId == ride.summary.scooterId, !RideStore.simulated(profileId) else { continue }
             let id = ride.summary.id
             if let old = unique[id] {
                 if newer(ride.summary, old.summary) { unique[id] = ride }

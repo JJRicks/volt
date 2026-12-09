@@ -18,7 +18,24 @@ package com.jjricks.volt;
  * - Wanted only with the switch on, the model gate passed, the link ready, Volt in front and riding mode saying it shows
  *   the live readings within SHOWN_HOLD_MS (shown()). Never while a write is in flight, nor while the 0x71 read is queued
  *   or out (due()'s writeBusy and speedBusy); BleController holds the 0x71 read while this one is, so they alternate.
- * - One read at a time, no sooner than PERIOD_MS after the previous ask; unanswered ANSWER_TIMEOUT_MS: a miss.
+ * - One read at a time, no sooner than PERIOD_MS after the previous ask; unanswered ANSWER_TIMEOUT_MS: a miss. A reply's
+ *   owner is certain as FastSpeedReads' is (rule 2): at most one 0x72 read can own a reply at any time, ours out, ours
+ *   timed out and waiting FastSpeedReads.Late.LATE_MS for its late answer, or the battery poll's own out or within
+ *   ANSWER_TIMEOUT_MS + LATE_MS of going (FastSpeedReads.Others). A late answer is never shown; its error status or wrong
+ *   length still stops these reads, and BleController hands it to telemetry as the poll's answer would be (a real
+ *   battery reading about as fresh as the poll's).
+ * - Rule 3: the battery poll's own 0x72 (ReadPolicy, which stops asking for a refused optional read, or one silent twice,
+ *   for the rest of the link) and a faster 0x72 never cross. A faster read never goes while the poll's is out or in its
+ *   window (due()); the poll's that meets a faster read out joins it (other(): JOIN; its request is registered with the
+ *   policy then, and the reply is the poll's too: SHARED, LATE_SHARED), and one that meets a faster read waiting for its
+ *   late answer doesn't go and isn't asked of the policy at all (SKIP). So ReadPolicy hears a 0x72 reply only when the
+ *   poll's request is its only possible owner (the poll's own read, or a faster read it joined), and a faster-only read's
+ *   request, refusal, silence or late reply never reaches it (reply(): OWN, LATE_OWN). Failure modes: a slow poll reply
+ *   taken as a faster read's and the faster read's refusal as the poll's (review of 079416b1, F01); the poll's own answer
+ *   in a faster late window hidden from the policy, which counted it as a silence (F02); a newer faster refusal taken for
+ *   a lost shared read's late reply (F03); first of all, every 0x72 reply going to the policy (the iPhone port's review of
+ *   #1019, round 2, finding 2).
+ * - Rule 4: any 0x72 reply resets the misses in a row (answered() takes every one, the poll's included).
  * - An answer is used only with a push at most PUSH_FRESH_MS old to anchor it, and only when it agrees with that push
  *   (agrees(): AGREE_A plus AGREE_A_PER_S, and AGREE_V plus AGREE_V_PER_S, per second the two can be apart). One that
  *   doesn't is held back, not shown: if the next push lands near it (the current can swing tens of amps within a second
@@ -58,6 +75,9 @@ final class FastPowerReads {
     }
 
     private boolean supported, outstanding, shared;
+    private final FastSpeedReads.Late late = new FastSpeedReads.Late();
+    /** The battery poll's own 0x72 reads that went with nothing of ours out or waiting (other()). */
+    private final FastSpeedReads.Others polls = new FastSpeedReads.Others(ANSWER_TIMEOUT_MS);
     private long askedMs = -1, shownMs = -1;
     private int missesInRow;
     private long reads, answers, misses;
@@ -77,7 +97,7 @@ final class FastPowerReads {
     /** A new link (or none): everything starts again; supported is the model gate (BleController.fastLayout() != null). */
     void reset(boolean supported) {
         this.supported = supported;
-        outstanding = shared = false; askedMs = -1; missesInRow = 0; reads = answers = misses = 0; stop = FastSpeedReads.Stop.NONE;
+        outstanding = shared = false; late.clear(); polls.clear(); askedMs = -1; missesInRow = 0; reads = answers = misses = 0; stop = FastSpeedReads.Stop.NONE;
         sampleW = Double.NaN; sampleMs = -1; pushV = pushA = Double.NaN; pushMs = -1; clearHeld();
     }
     /** The model became known (or changed) on this link, keeping the counts. */
@@ -115,12 +135,14 @@ final class FastPowerReads {
 
     /**
      * Whether to ask for a 0x72 now. allowed: the read policy still sends 0x72 on this link; speedBusy: the 0x71 read is
-     * queued or out.
+     * queued or out. Never while another 0x72 read is out or waiting (free()).
      */
     boolean due(boolean wanted, boolean allowed, boolean writeBusy, boolean speedBusy, long nowMs) {
-        if (!wanted || !allowed || writeBusy || speedBusy || outstanding) return false;
+        if (!wanted || !allowed || writeBusy || speedBusy || !free(nowMs)) return false;
         return askedMs < 0 || nowMs - askedMs >= periodMs;
     }
+    /** Whether no 0x72 read is out or waiting for its late answer, ours or the battery poll's (rules 2 and 3). */
+    boolean free(long nowMs) { return !outstanding && late.waiting(nowMs) == null && !polls.busy(nowMs); }
     /** A read went to the radio (BleController.pump). shared: the battery poll's own 0x72 joined it in the queue. */
     void asked(long nowMs, boolean shared) { outstanding = true; this.shared = shared; askedMs = nowMs; reads++; }
     boolean outstanding() { return outstanding; }
@@ -130,22 +152,76 @@ final class FastPowerReads {
     void share() { if (outstanding) shared = true; }
     /** True while the read out is shared with the battery poll: its answer then also goes to the readings as before. */
     boolean shared() { return outstanding && shared; }
+    /**
+     * The battery poll's own 0x72 (or another sender's) reaches the radio (BleController.pump): JOIN while a faster read is
+     * out (it doesn't go; the read out is shared, and the poll's request is registered with the policy), SKIP while one
+     * waits for its late answer (it doesn't go, and nothing is asked of the policy), else SEND (it goes, and the faster reads
+     * wait for its reply or its window).
+     */
+    FastSpeedReads.Other other(long nowMs) {
+        if (outstanding) { share(); return FastSpeedReads.Other.JOIN; }
+        if (skips(nowMs)) return FastSpeedReads.Other.SKIP;
+        polls.sent(nowMs);
+        return FastSpeedReads.Other.SEND;
+    }
+    /**
+     * Whether another sender's 0x72 reaching the radio now would be skipped (other(): a faster read waits for its late
+     * answer). The compatibility check asks first, so a read that doesn't go is never its attempt (review of 692bf814, F03).
+     */
+    boolean skips(long nowMs) { return !outstanding && late.waiting(nowMs) != null; }
 
-    /** An unanswered read past ANSWER_TIMEOUT_MS is a miss; true when this call counted one. */
+    /**
+     * An unanswered read past ANSWER_TIMEOUT_MS is a miss; true when this call counted one. It waits for its late answer
+     * (FastSpeedReads.Late), and no 0x72 read goes meanwhile (free(), other()).
+     */
     boolean expire(long nowMs) {
         if (!outstanding || nowMs - askedMs < ANSWER_TIMEOUT_MS) return false;
+        boolean joined = shared;
         outstanding = shared = false; misses++;
+        late.timedOut(nowMs, joined, askedMs);
         if (++missesInRow >= MISSES_TO_STOP && stop == FastSpeedReads.Stop.NONE) stop = FastSpeedReads.Stop.MISSES;
         return true;
     }
 
+    /** Whose a 0x72 reply landing now is, before answered() takes it (BleController routes it by this). */
+    enum Reply {
+        /** Not a faster read's: the battery poll's own (or another sender's), or nobody's. */
+        NONE,
+        /** The faster read out, the poll not joined. */
+        OWN,
+        /** The faster read out, the poll's own 0x72 joined to it. */
+        SHARED,
+        /** A timed-out faster read's late answer, the poll not joined. */
+        LATE_OWN,
+        /** A timed-out read's late answer, the poll joined to it. */
+        LATE_SHARED;
+        /** A faster read's alone: the read policy (the battery poll's suppression) never hears it. */
+        boolean own() { return this == OWN || this == LATE_OWN; }
+    }
+    /** Whose the 0x72 reply landing now is, its one possible owner: a timed-out read's late answer, the read out's, or NONE. */
+    Reply reply(long nowMs) {
+        Boolean joined = late.waiting(nowMs);
+        if (joined != null) return joined ? Reply.LATE_SHARED : Reply.LATE_OWN;
+        return !outstanding ? Reply.NONE : shared ? Reply.SHARED : Reply.OWN;
+    }
+
     /**
-     * A 0x72 answer: status, the payload after it and the current's separate sign state (Telemetry.currentSignState, or
-     * null). Only an answer to a read this asked for counts. Returns the reading it accepted for showing, or null.
+     * Every 0x72 reply: status, the payload after it and the current's separate sign state (Telemetry.currentSignState, or
+     * null). Any reply resets the misses in a row (rule 4). Matched as reply() says: a late answer is never shown, but its
+     * error status or wrong length stops these reads; one that isn't a faster read's (NONE) answers the poll's own read and
+     * is not ours otherwise. Returns the reading it accepted for showing, or null.
      */
     Sample answered(int status, byte[] payload, Integer signState, long nowMs) {
-        if (!outstanding) return null;
-        outstanding = shared = false; answers++; missesInRow = 0;
+        missesInRow = 0;
+        if (late.take(nowMs) != null) {
+            if (stop == FastSpeedReads.Stop.NONE && supported) {
+                if (status != 0) stop = FastSpeedReads.Stop.REFUSED;
+                else if (payload == null || payload.length != LENGTH) stop = FastSpeedReads.Stop.LAYOUT;
+            }
+            return null;
+        }
+        if (!outstanding) { polls.answered(nowMs); return null; }
+        outstanding = shared = false; answers++;
         if (stop != FastSpeedReads.Stop.NONE || !supported) return null;
         if (status != 0) { stop = FastSpeedReads.Stop.REFUSED; return null; }
         if (payload == null || payload.length != LENGTH) { stop = FastSpeedReads.Stop.LAYOUT; return null; }

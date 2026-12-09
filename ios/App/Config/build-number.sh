@@ -9,6 +9,8 @@
 # e.g. 6700123 is the 123rd commit after versionCode 67. Any later commit reaches every commit an earlier one does, plus
 # itself, so its count is higher; a versionCode bump (RELEASING.md: versionCode only rises) starts the count again under
 # a higher multiple. "The commits since" are `git rev-list --count <bump>..HEAD`, merged branches' commits included.
+# The count is per branch: two branches made from one commit reach the same numbers, so archive only from main
+# (ios/RELEASE-IDENTIFIERS.md, "Archive only from main").
 # Read from AndroidManifest.xml and the git history (ios/README.md, "Build number"; tests: BuildNumberScriptTests).
 #
 # A release build (VOLT_RELEASE=1, as version-name.sh) refuses what it can't count: no git checkout of its own, a
@@ -28,9 +30,15 @@ refuse() {
     echo "warning: build number: $1" >&2
 }
 
+# The versionCode attribute: android:versionCode="N" starting its own line, as the manifest has always written it, so
+# text quoting it elsewhere (a comment) is neither read as the code nor taken for its bump (#1023 F02).
+attr_sed='s/^[[:space:]]*android:versionCode[[:space:]]*=[[:space:]]*"\([0-9]\{1,5\}\)".*/\1/p'
+attr_ere='^[[:space:]]*android:versionCode[[:space:]]*=[[:space:]]*"'
+# The versionCode at a commit ("" when it has none, or no manifest).
+code_at() { git -C "$root" show "$1:AndroidManifest.xml" 2>/dev/null | sed -n "$attr_sed" | head -n 1; }
+
 code=""
-[ -f "$root/AndroidManifest.xml" ] \
-    && code="$(sed -n 's/.*android:versionCode="\([0-9]\{1,5\}\)".*/\1/p' "$root/AndroidManifest.xml" | head -n 1)"
+[ -f "$root/AndroidManifest.xml" ] && code="$(sed -n "$attr_sed" "$root/AndroidManifest.xml" | head -n 1)"
 number=""
 if [ -z "$code" ]; then
     refuse "no android:versionCode in AndroidManifest.xml; keeping the project's placeholder"
@@ -40,8 +48,13 @@ else
             && git -C "$root" rev-parse -q --verify HEAD >/dev/null 2>&1; then
         [ "$(git -C "$root" rev-parse --is-shallow-repository 2>/dev/null)" = false ] \
             || refuse "a shallow clone counts only the commits it has"
-        # The newest commit (by ancestry, not date) that added or removed this versionCode's text: the bump.
-        bump="$(git -C "$root" log --topo-order --format=%H -S"android:versionCode=\"$code\"" HEAD -- AndroidManifest.xml 2>/dev/null | head -n 1)"
+        # The bump: the newest commit (by ancestry, not date) that set the attribute to this value. -G lists the commits
+        # whose diff adds or removes the attribute's line with it; each is confirmed by its own value and its parent's,
+        # so an edit that keeps the value (a re-indent, a moved line) isn't one. A root commit has no parent: "".
+        bump=""
+        while IFS= read -r c; do
+            [ "$(code_at "$c")" = "$code" ] && [ "$(code_at "$c^")" != "$code" ] && { bump="$c"; break; }
+        done < <(git -C "$root" log --topo-order --format=%H -G"$attr_ere$code\"" HEAD -- AndroidManifest.xml 2>/dev/null)
         if [ -z "$bump" ]; then
             refuse "no commit sets versionCode $code; counting from 0"
         elif ! count="$(git -C "$root" rev-list --count "$bump..HEAD" 2>/dev/null)" || ! [[ "$count" =~ ^[0-9]+$ ]]; then

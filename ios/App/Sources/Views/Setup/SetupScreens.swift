@@ -1,5 +1,5 @@
-// First-run setup, as Android's OnboardingScreen: after Welcome, "How would you like to set up?" (the iPhone's ways to
-// an owner key: a QR code, Make a new owner key, or typing it), the key's own step, then Find your scooter (connect,
+// First-run setup, as Android's OnboardingScreen: after Welcome, setup's questions one page at a time (2.0.8, #994:
+// SetupQuestions.swift) and "Best ways for you", the key's own step, then Find your scooter (connect,
 // with Android's four-row checklist) and You're connected. The decisions are VoltKit's SetupFlow, NewOwnerKey and
 // NewKeyGate; the made-key popup is MadeKeyPopup.swift. Android's Home style step belongs to the Widgets Home lane:
 // its slot stays empty here, as Android's does when that step isn't offered.
@@ -12,16 +12,24 @@ import VoltKit
 
 /// A setup page (Route.setup).
 enum SetupStep: Hashable {
-    case path, qr, identity, newKey, ownerFile, connect, done
+    /// The first question, "Already have a key or a backup?" (Android's PATH step keeps its place: Get started and Run
+    /// setup again open it), then "Keep using the NAVEE app with this scooter?" and "Best ways for you" (#994).
+    case path, keep, ways
+    case qr, identity, newKey, ownerFile, connect, done
     /// Use your NAVEE account number (iPhone only): the key from the rider's own account number (AccountNumberKey).
     case accountNumber
     /// Find it nearby's sheet as a page (renders only; My scooters opens it as a sheet).
     case find(UUID)
 
+    /// Every page SetupArea registers by its step: all but Find it nearby's, which carries its scooter's id.
+    static let pages: [SetupStep] = [.path, .keep, .ways, .qr, .identity, .newKey, .ownerFile, .connect, .done, .accountNumber]
+
     /// The page id's last part (Route.setup).
     var id: String {
         switch self {
         case .path: return "path"
+        case .keep: return "keep"
+        case .ways: return "ways"
         case .qr: return "qr"
         case .identity: return "identity"
         case .newKey: return "new_key"
@@ -38,7 +46,27 @@ enum SetupStep: Hashable {
 final class SetupSession: ObservableObject {
     static let shared = SetupSession()
 
-    @Published var path: SetupFlow.Path = .qr
+    /// The way chosen on "Best ways for you" (Android's KEY_PATH): the ranking's first when the page opens, then the tap.
+    /// Until something sets it (`pathSet`), the report says way "unknown", as Android's unset KEY_PATH does.
+    @Published var path: SetupFlow.Path = .account { didSet { pathSet = true } }
+    /// A way was set this setup (the ways page, a way's own link, Welcome's owner-file link); false after reset, and for
+    /// Add a scooter's QR card, which skips the questions (review F04).
+    private(set) var pathSet = false
+    /// The connection report's setup section for the setup SetupBack last ended (Cancel, Skip, Go to Home), and the
+    /// scooters it was for: the Couldn't-connect offer comes only once setup's pages are gone (CompatRootSheet), after
+    /// the session's reset (review F01). Kept in memory until another setup opens.
+    var endedReport: (ids: Set<UUID>, report: DiagnosticsMap)?
+    /// The answers (Android keeps them as tick flags in setup's progress; the iPhone's setup progress is this session):
+    /// "Already have a key or a backup?" (SetupWays.HAVE_YES / HAVE_NO) and "Keep using the NAVEE app with this
+    /// scooter?" (NAVEE_KEEP, NAVEE_VOLT_ONLY, NAVEE_NOT_SURE); nil before an answer. An answer changes only the
+    /// questions and which way starts chosen: never a key, a profile or a record.
+    @Published var have: String?
+    @Published var navee: String?
+    /// A scooter refused a key this setup made (it has an owner): kept until setup ends, so the ways stop recommending a
+    /// new key (SetupWays.rank, review F06).
+    @Published var newKeyRefused = false
+    /// The refusal line Connect last showed (SetupWays.SHOWN_*), for the connection report; nil before any.
+    var refusalShown: String?
     /// The identity step's text: typed, pasted, or a QR code's text.
     @Published var identityText = ""
     @Published var name = ""
@@ -112,14 +140,24 @@ final class SetupSession: ObservableObject {
     func useAccount(_ key: String) { madeKey = nil; accountKey = key; notice = nil }
 
     func reset() {
-        path = .qr; identityText = ""; name = ""; unownedTicked = false; parkedTicked = false
+        path = .account; have = nil; navee = nil; newKeyRefused = false; refusalShown = nil; identityText = ""; name = ""; unownedTicked = false; parkedTicked = false
         madeKey = nil; accountKey = nil; notice = nil; scooterID = nil; createdID = nil; error = nil; rerun = false; returnPath = []
         ownerFile = nil; ownerFileRefusal = nil; keyUpdatePick = nil; madeKeylessID = nil; madeKeylessPriorRole = 0; keyUpdateRole = nil
         homeStylePick = nil
+        pathSet = false; endedReport = nil
     }
 
-    /// Opens the guide on its path page: from Welcome (first run, its stack replaced), or again over the page it was
-    /// opened from (OnboardingScreen.restart), `then` a step after it (Welcome's owner-file link).
+    /// The report section of the setup about to end, kept over the reset (SetupBack.leave, finish).
+    func endWithReport() {
+        let ids = Set([scooterID, createdID].compactMap { $0 })
+        let ended = ids.first.map { (ids: ids, report: report(for: $0)) }
+        reset()
+        endedReport = ended
+    }
+
+    /// Opens the guide on its first question: from Welcome (first run, its stack replaced), or again over the page it was
+    /// opened from (OnboardingScreen.restart), `then` a step after it (Welcome's owner-file link: Android's import sits
+    /// behind the ways page, whose Back with no answer goes to the first question).
     static func open(router: Router, rerun: Bool, then next: SetupStep? = nil, path: SetupFlow.Path? = nil) {
         let session = SetupSession.shared
         let from = rerun ? router.path : []
@@ -128,7 +166,7 @@ final class SetupSession: ObservableObject {
         session.returnPath = from
         if let path { session.path = path }
         var stack = from + [Route.setup(.path)]
-        if let next { stack.append(.setup(next)) }
+        if let next { stack += [.setup(.ways), .setup(next)] }
         router.path = stack
     }
 
@@ -141,9 +179,24 @@ final class SetupSession: ObservableObject {
 struct SetupScreen: View {
     let step: SetupStep
 
+    #if DEBUG
+    /// Tests only: each setup page's id as it appears (SetupPagesReachTests: a page reached through the app's navigation
+    /// is drawn, not the registry's empty view).
+    nonisolated(unsafe) static var appeared: [String] = []
+    #endif
+
     var body: some View {
+        page
+        #if DEBUG
+            .onAppear { SetupScreen.appeared.append(step.id) }
+        #endif
+    }
+
+    @ViewBuilder private var page: some View {
         switch step {
-        case .path: SetupPathView()
+        case .path: SetupHaveView()
+        case .keep: SetupKeepView()
+        case .ways: SetupWaysView()
         case .qr: SetupQRView()
         case .identity: SetupIdentityView()
         case .newKey: SetupNewKeyView()
@@ -152,73 +205,6 @@ struct SetupScreen: View {
         case .done: SetupDoneView()
         case .accountNumber: SetupAccountNumberView()
         case .find(let id): FindNearbySheet(scooterID: id, asPage: true)
-        }
-    }
-}
-
-// MARK: How would you like to set up?
-
-struct SetupPathView: View {
-    @EnvironmentObject private var router: Router
-    @ObservedObject private var session = SetupSession.shared
-
-    var body: some View {
-        SetupPage(page: .path, title: SetupText.pathTitle) {
-            VStack(spacing: SetupLayout.optionGap) {
-                ForEach(SetupFlow.paths(), id: \.self) { path in
-                    SetupChoiceCard(icon: Self.icon(path), title: Self.title(path), detail: Self.detail(path),
-                                    chip: SetupLayout.recommended(path) ? SetupText.recommended : nil,
-                                    selected: session.path == path) { session.path = path }
-                        .accessibilityIdentifier("setup-path-" + path.rawValue)
-                }
-            }
-            .padding(.top, SetupLayout.optionsTop)
-        } bottom: {
-            Button(SetupText.continueLabel) {
-                // Restore Volt backup: the backup screens' Restore over the app (Android's RESTORE opens BackupActivity).
-                if session.path == .restore { AppSession.current?.askBackup(restore: true); return }
-                router.path.append(.setup(Self.step(session.path)))
-            }
-                .buttonStyle(SetupPrimaryButtonStyle())
-        }
-    }
-
-    static func step(_ path: SetupFlow.Path) -> SetupStep {
-        switch path {
-        case .qr: return .qr
-        case .newKey: return .newKey
-        case .ownerFile: return .ownerFile
-        case .identity, .restore: return .identity
-        }
-    }
-
-    /// choosePath's icons (Ui.drawSymbol keys); the QR code, an iPhone route, has no Android icon: an SF Symbol.
-    static func icon(_ path: SetupFlow.Path) -> SetupCardIcon {
-        switch path {
-        case .qr: return .symbol("qrcode.viewfinder")
-        case .newKey: return .line("plus")
-        case .restore, .ownerFile: return .line("download")
-        case .identity: return .line("lock")
-        }
-    }
-
-    static func title(_ path: SetupFlow.Path) -> String {
-        switch path {
-        case .qr: return SetupText.qrTitle
-        case .newKey: return SetupText.newKeyTitle
-        case .restore: return SetupText.restoreTitle
-        case .ownerFile: return SetupText.ownerFileTitle
-        case .identity: return SetupText.identityTitle
-        }
-    }
-
-    static func detail(_ path: SetupFlow.Path) -> String? {
-        switch path {
-        case .qr: return SetupText.qrDetail
-        case .newKey: return SetupText.newKeyDetail
-        case .restore: return SetupText.restoreDetail
-        case .ownerFile: return SetupText.ownerFileDetail
-        case .identity: return nil
         }
     }
 }
@@ -236,6 +222,9 @@ struct SetupChoiceCard: View {
     let detail: String?
     var chip: String? = nil
     let selected: Bool
+    /// An answer card (setup's questions, #994): a chevron instead of the radio ring, one tap answers and moves on;
+    /// `selected` is the answer given before, outlined as a chosen way is.
+    var chevron = false
     let action: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -245,7 +234,7 @@ struct SetupChoiceCard: View {
                 // The largest text sizes: the square and the ring above the words, so the words get the card's width.
                 if typeSize.isAccessibilitySize {
                     VStack(alignment: .leading, spacing: 10) {
-                        HStack { square; Spacer(minLength: 0); SetupRadio(on: selected) }
+                        HStack { square; Spacer(minLength: 0); end }
                         words
                     }
                 } else {
@@ -254,7 +243,7 @@ struct SetupChoiceCard: View {
                         words
                             .padding(.leading, SetupLayout.optionWordsLead)
                             .padding(.trailing, SetupLayout.optionWordsTrail)
-                        SetupRadio(on: selected)
+                        end
                     }
                 }
             }
@@ -271,6 +260,17 @@ struct SetupChoiceCard: View {
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 
+    @ViewBuilder private var end: some View {
+        if chevron {
+            VoltLineIcon(key: "chevron", size: SetupLayout.answerChevron)
+                .foregroundStyle(SetupColors.dim)
+                .frame(width: SetupLayout.answerChevron, height: SetupLayout.answerChevron)
+                .accessibilityHidden(true)
+        } else {
+            SetupRadio(on: selected)
+        }
+    }
+
     private var square: some View {
         SetupIconSquare(icon: icon, side: SetupLayout.optionSquare, glyph: SetupLayout.optionIcon, radius: SetupLayout.optionSquareRadius)
     }
@@ -280,6 +280,8 @@ struct SetupChoiceCard: View {
             if let chip {
                 Text(chip)
                     .font(VoltTypeSpec(.semibold, CGFloat(SetupLayout.chipText), .caption).font)
+                    // One word: never broken mid-word at the largest sizes on a 320 pt phone; a little smaller instead.
+                    .lineLimit(1).minimumScaleFactor(0.8)
                     .foregroundStyle(VoltPalette.accentText)
                     .padding(.horizontal, SetupLayout.chipPaddingH).padding(.vertical, SetupLayout.chipPaddingV)
                     .background(Capsule().fill(SetupColors.chip))
@@ -355,6 +357,14 @@ enum SetupColors {
         let dark = trait.userInterfaceStyle == .dark
         return UIColor(hex: dark ? accentDark : accentLight).withAlphaComponent((dark ? 40 : 30) / 255)
     })
+    /// Ui.dim (the answer card's chevron) and Ui.orange; the ways page's warning card: the orange at 31 of 255 dark and
+    /// 26 light, its ink the orange dark and #8A5000 light (OnboardingScreen.warning).
+    static let dim = Color(UIColor { UIColor(hex: $0.userInterfaceStyle == .dark ? 0x878982 : 0x7A7C76) })
+    static let warnInk = Color(UIColor { UIColor(hex: $0.userInterfaceStyle == .dark ? 0xE8A23A : 0x8A5000) })
+    static let warnFill = Color(UIColor { trait in
+        let dark = trait.userInterfaceStyle == .dark
+        return UIColor(hex: dark ? 0xE8A23A : 0xA8650F).withAlphaComponent(SetupLayout.warningFillAlpha(dark: dark))
+    })
     /// Ui's accent (VoltPalette.accent's two values).
     static let accentLight: UInt32 = 0xD3252A, accentDark: UInt32 = 0xE32B2F
 }
@@ -387,8 +397,6 @@ struct SetupIdentityView: View {
                     .padding(.top, 8)
             }
             SetupNameField(name: $session.name)
-            // iPhone only: the key from the rider's own NAVEE account number.
-            SetupTextLink(text: SetupText.accountTitle) { router.path.append(.setup(.accountNumber)) }
         } bottom: {
             Button(SetupText.saveContinue) {
                 session.useTyped()
@@ -497,7 +505,7 @@ struct SetupNewKeyView: View {
             }
             .padding(.top, 16)
             SetupFine(text: SetupText.newNaveeNote).padding(.top, 6 - SetupLayout.fineTop + 10)
-            SetupCopyInsteadLink { router.path.append(.setup(.qr)) }.padding(.top, 6)
+            SetupCopyInsteadLink { SetupNewKeyView.copyInstead(router: router, session: session) }.padding(.top, 6)
             SetupNameField(name: $session.name)
             if let error = session.error {
                 Text(error).font(VoltType.body.weight(.semibold).font).foregroundStyle(VoltPalette.accentText).padding(.top, 10)
@@ -516,6 +524,13 @@ struct SetupNewKeyView: View {
 }
 
 extension SetupNewKeyView {
+    /// copyKeyInstead(): the iPhone's way to copy the NAVEE app's key (the account number, Android's WEBADB slot),
+    /// chosen, with the ways behind it, so its Back returns to the ways with that route selected.
+    static func copyInstead(router: Router, session: SetupSession) {
+        session.path = .account
+        router.path = session.returnPath + session.questionStack + [.setup(.accountNumber)]
+    }
+
     /// The key this setup made for its scooter that no owner check accepted yet: made again, it is the same key.
     static func earlierMadeKey(model: AppModel, session: SetupSession) -> String? {
         guard let p = SetupConnectView.unaccepted(session.createdID, model: model)

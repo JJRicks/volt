@@ -48,6 +48,15 @@ public final class FastSpeedReadsTest {
             shown();
             gates();
             heldLock();
+            lateReply();
+            lateOrder();
+            lateMovingAfterStop();
+            outOfOrderZero();
+            ambiguousTimeout();
+            ownersCertain();
+            anyReplyResets();
+            otherReads();
+            modelLater();
             menu();
             watcher();
             backup();
@@ -153,14 +162,24 @@ public final class FastSpeedReadsTest {
         r.asked(0);
         check(!r.expire(999) && r.outstanding(), "not a miss before the timeout");
         check(r.expire(1000) && !r.outstanding(), "unanswered for 1 s: a miss");
-        r.asked(1000); r.expire(2000);
-        r.asked(2000); r.answered(0, answer(0x10, false), 2100);
+        long open = 1000 + FastSpeedReads.Late.LATE_MS;
+        check(!r.due(true, false, 1000) && !r.due(true, false, open), "no read while it waits for its late answer (rule 2)");
+        check(r.due(true, false, open + 1), "its window closed: the next read is due");
+        long t = open + 1;
+        r.asked(t); r.expire(t + 1000);
+        r.answered(0, answer(0x10, false), t + 1100);
+        check(r.answers() == 0 && r.due(true, false, t + 1100), "its late answer is its own (not counted as an answer), and the next read goes");
+        r.asked(t + 1100); r.answered(0, answer(0x10, false), t + 1250);
+        check(r.answers() == 1 && !r.outstanding(), "the read out's own answer");
         check(r.stop() == FastSpeedReads.Stop.NONE, "an answer resets the misses in a row");
-        r.shown(2100);
-        for (long t = 2400; t < 5000; t += 1000) { r.asked(t); r.expire(t + 1000); }
+        long s = t + 1550;
+        for (int i = 0; i < FastSpeedReads.MISSES_TO_STOP; i++) {
+            check(r.due(true, false, s), "the read at " + s);
+            r.asked(s); r.expire(s + 1000); s += 1001 + FastSpeedReads.Late.LATE_MS;
+        }
         check(r.stop() == FastSpeedReads.Stop.MISSES, "three misses in a row: stopped");
-        r.shown(5400);
-        check(!r.wanted(true, true, true, 5400), "stopped for misses: no reads");
+        r.shown(s);
+        check(!r.wanted(true, true, true, s), "stopped for misses: no reads");
         check(r.sampleKmh() == null && r.sampleMs() < 0, "and nothing shown from it: the pushes alone");
         check(r.misses() == 5, "misses counted: " + r.misses());
         r.reset(LAYOUT);
@@ -841,6 +860,406 @@ public final class FastSpeedReadsTest {
     }
 
     /**
+     * The iPhone port's review of #1019 (round 2, finding 3; F14): the scooter's 0x71 answers carry no sequence number. A read
+     * while stopped times out, the next is sent as the scooter moves off, the old read's late zero lands, then the moving
+     * answer. The late zero must not take the newer read's place: else the moving answer finds no read out, is dropped, and a
+     * Lock queued on a slow write goes out on the stale stopped push. BleController hands every 0x71 reply to answered() and
+     * looks at the held change after each one.
+     */
+    private static void lateReply() throws Exception {
+        Telemetry telemetry = new Telemetry();
+        FastSpeedReads r = running(0);
+        telemetry.accept(0x91, new byte[]{0, 72, 1, 0, 38, 3, 12, 30, 15, 100}, 1_000);
+        r.pushed(0.0, 1_000);
+        final long[] now = {1_000};
+        java.util.function.BooleanSupplier still = () -> RidingFrames.still(true,
+                RidingValues.gateKmh(telemetry.liveSpeedKmh(now[0]), r.sampleKmh(), r.sampleMs(), r.movingKmh(), r.movingMs(), now[0]));
+        LatchedCondition lock = new LatchedCondition(still);
+        check(lock.holds(), "the Lock tapped while stopped: held");
+        r.asked(1_050);
+        check(r.expire(2_050) && !r.outstanding(), "the read while stopped goes unanswered for 1 s: a miss");
+        check(!r.due(true, false, 2_100) && !r.send(true, false, 2_100), "no newer read while it waits for its late answer (rule 2)");
+        now[0] = 2_150;
+        check(r.answered(0, answer(0, false), now[0]) == null, "its late zero lands: not shown");
+        check(lock.holds(), "fixture: a zero says nothing new; the Lock still waits");
+        check(r.send(true, false, 2_150) && r.outstanding(), "the late zero closes its window: the newer read goes and waits for its own answer");
+        now[0] = 2_250;
+        r.answered(0, answer(60, false), now[0]);
+        check(r.movingKmh() != null && r.movingKmh() >= 6.0 && r.movingMs() == 2_250, "the moving answer is the newer read's and taken: moving evidence (" + r.movingKmh() + ")");
+        check(!lock.holds(), "the look after it closes the held Lock");
+        now[0] = 2_250 + RidingValues.FAST_SPEED_FRESH_MS + 1;
+        check(telemetry.liveSpeedKmh(now[0]) != null && still.getAsBoolean(), "fixture: at the send the moving evidence aged out and the zero push is still fresh");
+        check(!lock.holds(), "so the Lock never goes out on the stale stopped push");
+
+        // A late answer one band fits is still never shown (it is older than the read now out), nor Max's, nor the check's.
+        FastSpeedReads s = running(0);
+        s.top(0);
+        s.pushed(3.0, 2_000);
+        s.asked(900); s.expire(1_900);
+        check(s.answered(0, answer(30, false), 2_150) == null && s.sampleKmh() == null && s.checkKmh() == null, "a late 3.0 (one band fits): not shown, not judged");
+        check(s.movingKmh() != null && s.movingKmh() == 3.0 && s.movingMs() == 2_150, "but its nonzero byte is moving evidence");
+        check(s.send(true, false, 2_150), "fixture: the newer read goes");
+        Double own = s.answered(0, answer(32, false), 2_250);
+        check(own != null && own == 3.2 && s.sampleKmh() == 3.2, "the newer read's own 3.2 is shown");
+        s.pushed(3.3, 2_900);
+        check(s.top(0) != null && s.top(0) == 3.2, "Max takes the shown 3.2 the push agreed with, never the late one: " + s.top(0));
+
+        // The wiring: every 0x71 reply reaches answered() and the look, whether or not a read is out.
+        String ble = new String(Files.readAllBytes(new File("src/com/jjricks/volt/BleController.java").toPath()), java.nio.charset.StandardCharsets.UTF_8);
+        int start = ble.indexOf("private boolean fastFrame(Protocol.Frame f){");
+        String fast = ble.substring(start, ble.indexOf("if(cmd==0x90&&", start));
+        check(fast.contains("if(cmd==FastSpeedReads.CMD){") && !fast.contains("fastReads.outstanding()"), "fastFrame takes every 0x71 reply, not only one that finds a read out");
+    }
+
+    /** The order rules around a late answer (FastSpeedReads.Late), at their edges. */
+    private static void lateOrder() {
+        // A really lost answer: no read goes while its window is open; once it closes, the next answer is the read out's.
+        FastSpeedReads r = running(0);
+        r.asked(0); r.expire(1_000);
+        long open = 1_000 + FastSpeedReads.Late.LATE_MS;
+        check(!r.due(true, false, open) && !r.send(true, false, open), "no read while its window is open");
+        r.pushed(3.0, open);
+        check(r.send(true, false, open + 1), "the window closed: the next read goes");
+        Double next = r.answered(0, answer(32, false), open + 150);
+        check(next != null && next == 3.2, "its answer is its own and shown: " + next);
+        check(r.reads() == 2 && r.answers() == 1 && r.misses() == 1, "counted: " + r.summary());
+        // A scooter that never answers still stops after MISSES_TO_STOP.
+        FastSpeedReads silent = running(0);
+        for (long t = 0; t < 21_000; t += 7_001) { check(silent.send(true, false, t), "the read at " + t); silent.expire(t + 1_000); }
+        check(silent.stop() == FastSpeedReads.Stop.MISSES, "three misses in a row: stopped");
+        // A new link forgets the windows.
+        FastSpeedReads n = running(0);
+        n.asked(0); n.expire(1_000); n.reset(LAYOUT); n.shown(1_000); n.pushed(3.0, 1_000);
+        check(n.send(true, false, 1_050), "a new link waits for no late answer");
+        check(n.answered(0, answer(30, false), 1_150) != null, "and the answer is the read out's");
+        // A late refusal or a late answer of another length stops the reads, as the read out's would.
+        FastSpeedReads x = running(0);
+        x.asked(0); x.expire(1_000);
+        x.answered(2, new byte[0], 1_100);
+        check(x.stop() == FastSpeedReads.Stop.REFUSED, "a late refusal: stopped");
+        FastSpeedReads y = running(0);
+        y.asked(0); y.expire(1_000);
+        y.answered(0, Arrays.copyOf(answer(30, false), 12), 1_100);
+        check(y.stop() == FastSpeedReads.Stop.LAYOUT, "a late answer of 12 bytes: stopped");
+        // Nobody's answer (the connection's probe): not ours, never a stop, but its nonzero byte is moving evidence.
+        FastSpeedReads u = running(0);
+        check(u.answered(0, answer(50, false), 200) == null && u.answers() == 0 && u.movingKmh() == 5.0 && u.movingMs() == 200, "an answer nobody here asked for: moving evidence only");
+        u.answered(1, new byte[0], 300);
+        check(u.stop() == FastSpeedReads.Stop.NONE, "and its refusal isn't ours");
+        // FastVerify's raw-byte hand-over (#1031, speedRead): every answer of ours, a late one included, gives its byte once,
+        // with its own read's ask time, in order; one nobody here asked for gives nothing (and never the previous byte again).
+        FastSpeedReads f = running(0);
+        f.asked(100); f.expire(1_100);
+        f.answered(0, answer(5, false), 1_200);
+        check(f.wireKmh() != null && f.wireKmh() == 0.5 && f.answerAskedMs() == 100, "the late byte, with the timed-out read's ask time: " + f.wireKmh() + " @" + f.answerAskedMs());
+        check(f.send(true, false, 1_200), "fixture: the next read goes");
+        f.answered(0, answer(6, false), 1_300);
+        check(f.wireKmh() != null && f.wireKmh() == 0.6 && f.answerAskedMs() == 1_200, "then the newer read's own byte and ask time");
+        f.answered(0, answer(7, false), 1_400);
+        check(f.wireKmh() == null, "a reply nobody here asked for: nothing for the check");
+        FastSpeedReads fv = running(0);
+        fv.showing(false); fv.asked(0); fv.expire(1_000);
+        fv.answered(0, answer(5, false), 1_100);
+        check(fv.wireKmh() != null && fv.wireKmh() == 0.5, "verifying: the late byte still reaches the check");
+        // Verifying: no moving evidence from a late answer either.
+        FastSpeedReads v = running(0);
+        v.showing(false); v.asked(0); v.expire(1_000);
+        v.answered(0, answer(50, false), 1_100);
+        check(v.movingKmh() == null, "verifying: a late answer gives no moving evidence");
+    }
+
+    /**
+     * BleController's 0x71 loop on a scripted scooter, for the order rules (review of 079416b1): every 10 ms the replies due
+     * land in time order and the pushes due land; every 50 ms riding mode says it shows, then expire(), due() and send()
+     * (fastTick, pump). Each read's reply lands after its own delay; plan(n, askMs) gives read n's {delay ms (a multiple of
+     * 10; -1: lost), tenths on the wire, status}. Every reply answered() shows must be the newest read's own (the scooter's
+     * truth): else wrong names the first one that wasn't.
+     */
+    static final class Line71 {
+        final FastSpeedReads r;
+        final java.util.function.BiFunction<Integer, Long, long[]> plan;
+        /** Each read sent: {asked, lands (-1: lost), tenths, status}. */
+        final List<long[]> reads = new ArrayList<>();
+        final TreeMap<Long, List<Integer>> landing = new TreeMap<>();
+        final TreeMap<Long, Double> pushes = new TreeMap<>();
+        /** Each shown answer: {landed, km/h, read n}. */
+        final List<double[]> shown = new ArrayList<>();
+        String wrong;
+        java.util.function.LongConsumer each = t -> { };
+        Line71(FastSpeedReads r, java.util.function.BiFunction<Integer, Long, long[]> plan) { this.r = r; this.plan = plan; }
+        Line71 push(long ms, double kmh) { pushes.put(ms, kmh); return this; }
+        Line71 run(long from, long to) {
+            for (long t = from; t <= to; t += 10) {
+                List<Integer> land = landing.remove(t);
+                if (land != null) for (int n : land) {
+                    long[] read = reads.get(n);
+                    Double kmh = r.answered((int) read[3], read[3] == 0 ? answer((int) read[2] & 255, false) : new byte[0], t);
+                    if (kmh == null) continue;
+                    shown.add(new double[]{t, kmh, n});
+                    if (n != reads.size() - 1 && wrong == null)
+                        wrong = "read " + n + "'s reply (asked at " + read[0] + ") shown at " + t + " as " + kmh + " while read " + (reads.size() - 1) + " was out";
+                }
+                Double push = pushes.get(t);
+                if (push != null) r.pushed(push, t);
+                if (t % 50 == 0) {
+                    r.shown(t);
+                    r.expire(t);
+                    if (r.due(r.wanted(true, true, true, t), false, t) && r.send(true, false, t)) {
+                        long[] p = plan.apply(reads.size(), t);
+                        long lands = p[0] < 0 ? -1 : t + p[0];
+                        reads.add(new long[]{t, lands, p[1], p.length > 2 ? p[2] : 0});
+                        if (lands >= 0) landing.computeIfAbsent(lands, k -> new ArrayList<>()).add(reads.size() - 1);
+                    }
+                }
+                each.accept(t);
+            }
+            return this;
+        }
+    }
+
+    /**
+     * Review of 079416b1, F07 (P1; rule 1): every 0x71 reply whose byte isn't 0 is moving evidence whenever it lands, after
+     * any stop too. Reads go unanswered until they stop (MISSES) while a Lock waits behind a slow write; a moving reply then
+     * lands late: it must close the held Lock, or the Lock goes out on the stale stopped push.
+     */
+    private static void lateMovingAfterStop() throws Exception {
+        byte[] still91 = {0, 72, 1, 0, 38, 3, 12, 30, 15, 100};
+        Telemetry telemetry = new Telemetry();
+        FastSpeedReads r = running(0);
+        telemetry.accept(0x91, still91, 1_000);
+        r.pushed(0.0, 1_000);
+        final long[] now = {1_000};
+        java.util.function.BooleanSupplier still = () -> RidingFrames.still(true,
+                RidingValues.gateKmh(telemetry.liveSpeedKmh(now[0]), r.sampleKmh(), r.sampleMs(), r.movingKmh(), r.movingMs(), now[0]));
+        LatchedCondition lock = new LatchedCondition(still);
+        check(lock.holds(), "the Lock tapped while stopped: held");
+        // Three reads unanswered, each waiting out its late window: the third miss in a row stops the reads.
+        r.asked(0); r.expire(1_000);
+        r.asked(7_100); r.expire(8_100);
+        r.asked(14_200); r.expire(15_200);
+        check(r.stop() == FastSpeedReads.Stop.MISSES, "fixture: three misses in a row stop the reads");
+        telemetry.accept(0x91, still91, 15_000); r.pushed(0.0, 15_000);
+        now[0] = 15_300;
+        r.answered(0, answer(60, false), now[0]);
+        check(r.movingKmh() != null && r.movingKmh() >= 6.0 && r.movingMs() == 15_300, "the third read's late moving reply, after the stop: moving evidence (" + r.movingKmh() + ")");
+        check(!lock.holds(), "the look after it closes the held Lock");
+        now[0] = 15_300 + RidingValues.FAST_SPEED_FRESH_MS + 1;
+        check(telemetry.liveSpeedKmh(now[0]) != null && still.getAsBoolean() && !lock.holds(), "so the Lock never goes out on the stale stopped push");
+        // Its window closed, a moving reply nobody here asked for: still evidence.
+        r.answered(0, answer(70, false), 30_000);
+        check(r.movingKmh() == 7.0 && r.movingMs() == 30_000, "stopped, a reply nobody here asked for: moving evidence");
+        // After a refusal and after a wrong length: the next reply that reads a byte is evidence.
+        FastSpeedReads x = running(0);
+        x.asked(0); x.answered(1, new byte[0], 100);
+        check(x.stop() == FastSpeedReads.Stop.REFUSED, "fixture: refused");
+        x.answered(0, answer(50, false), 400);
+        check(x.movingKmh() != null && x.movingKmh() == 5.0 && x.movingMs() == 400, "refused, then a moving reply: evidence (" + x.movingKmh() + ")");
+        FastSpeedReads y = running(0);
+        y.asked(0); y.answered(0, Arrays.copyOf(answer(30, false), 12), 100);
+        check(y.stop() == FastSpeedReads.Stop.LAYOUT, "fixture: a wrong length");
+        y.answered(0, answer(40, false), 400);
+        check(y.movingKmh() != null && y.movingKmh() == 4.0, "a wrong length, then a moving reply of the layout's length: evidence (" + y.movingKmh() + ")");
+        y.answered(0, Arrays.copyOf(answer(90, false), 12), 500);
+        check(y.movingKmh() == 4.0 && y.movingMs() == 400, "one of another length reads no byte: nothing");
+        // The reads no longer wanted (the switch off, riding mode closed): a reply still counts.
+        FastSpeedReads z = running(0);
+        check(!z.wanted(false, true, true, 100), "fixture: the switch off");
+        z.answered(0, answer(30, false), 100);
+        check(z.movingKmh() != null && z.movingKmh() == 3.0, "the switch off: a moving reply is still evidence");
+        // While the check still decides whether the byte is the speed (verifying), no reply is evidence (as before).
+        FastSpeedReads v = running(0);
+        v.showing(false); v.asked(0); v.answered(1, new byte[0], 100);
+        v.answered(0, answer(50, false), 200);
+        check(v.movingKmh() == null, "verifying: no evidence, stopped or not");
+        // The reviewers' chain: lost, answered, lost, answered, then a read whose moving reply comes late, while a Lock waits.
+        Telemetry t2 = new Telemetry();
+        FastSpeedReads c = new FastSpeedReads();
+        c.reset(LAYOUT);
+        final long[] at = {0};
+        LatchedCondition held = new LatchedCondition(() -> RidingFrames.still(true,
+                RidingValues.gateKmh(t2.liveSpeedKmh(at[0]), c.sampleKmh(), c.sampleMs(), c.movingKmh(), c.movingMs(), at[0])));
+        Line71 line = new Line71(c, (n, ask) -> n == 0 || n == 2 ? new long[]{-1, 0} : n == 4 ? new long[]{1_500, 80} : n < 4 ? new long[]{150, 0} : new long[]{150, 80});
+        for (long p = 0; p <= 60_000; p += 1_000) line.push(p, 0.0);
+        boolean[] closed = {false};
+        line.each = t -> {
+            at[0] = t;
+            if (t % 1_000 == 0) t2.accept(0x91, still91, t);
+            if (line.reads.size() >= 4 && !closed[0]) closed[0] = !held.holds();
+        };
+        t2.accept(0x91, still91, 0);
+        check(held.holds(), "the Lock tapped while stopped: held");
+        line.run(0, 60_000);
+        check(line.reads.size() >= 5, "fixture: five reads went: " + line.reads.size());
+        check(closed[0], "the late moving reply closed the held Lock: " + c.summary());
+    }
+
+    /**
+     * Review of 079416b1, F06 (rule 2): a read while stopped times out and a newer one would go as the scooter moves off; if
+     * the newer read's 10 km/h landed first and the old zero second, the zero was shown as the newer read's: 0 km/h while
+     * moving. No read goes while an older read's late window is open, so the order is never in doubt.
+     */
+    private static void outOfOrderZero() {
+        FastSpeedReads r = new FastSpeedReads();
+        r.reset(LAYOUT);
+        Line71 line = new Line71(r, (n, ask) -> n == 0 ? new long[]{1_300, 0} : new long[]{100, 100}).push(0, 0.0).push(1_000, 0.0).run(0, 2_500);
+        for (double[] s : line.shown) check(!(s[0] >= 1_100 && s[1] == 0.0), "the old zero is never shown once the scooter moved: " + s[1] + " at " + (long) s[0]);
+        check(line.wrong == null, "only the read out's own reply is shown: " + line.wrong);
+        check(r.sampleKmh() != null && r.sampleKmh() == 10.0, "the moving speed is shown: " + r.sampleKmh());
+        check(line.reads.get(1)[0] >= 1_300, "the newer read went only once the old zero had landed: " + line.reads.get(1)[0]);
+    }
+
+    /**
+     * Review of 079416b1, F04 (rule 2): A times out and B goes; A's late reply lands while B is out, so B's owner is in doubt;
+     * B times out too and C goes; B's 6 km/h then landed as C's and was shown over a newer stopped push.
+     */
+    private static void ambiguousTimeout() {
+        FastSpeedReads r = new FastSpeedReads();
+        r.reset(LAYOUT);
+        Line71 line = new Line71(r, (n, ask) -> n <= 1 ? new long[]{1_400, 60} : n == 2 ? new long[]{600, 0} : new long[]{150, 0})
+                .push(0, 6.0).push(1_000, 6.0).push(1_950, 0.0).push(2_950, 0.0).push(3_950, 0.0).run(0, 6_000);
+        check(line.wrong == null, "a late reply is never shown as a newer read's: " + line.wrong);
+        for (double[] s : line.shown) check(s[1] == 0.0 || s[0] < 1_950, "nothing moving shown over the newer stopped push: " + s[1] + " at " + (long) s[0]);
+    }
+
+    /**
+     * Rule 2 on seeded rides, pushes every second: under stress (replies 1-4 s late 10%, 4-6.5 s late 5%, lost 5%) every
+     * reply shown is the read out's own; on a clean link (the Ultra X on Dec 8: every 0x71 answered, the longest in 454 ms)
+     * the rate is as before; with 1% late and 1% lost it stays near it (a lost reply holds the reads for its window).
+     */
+    private static void ownersCertain() {
+        double[] stress = rides(200, 0.05, 0.10, 0.05);
+        double[] clean = rides(50, 0, 0, 0);
+        double[] mild = rides(100, 0.01, 0.01, 0);
+        check(clean[0] >= 2.8, "a clean link: " + clean[0] + " reads/s");
+        check(mild[0] >= 0.75 * clean[0], "1% late, 1% lost: " + mild[0] + " reads/s (clean " + clean[0] + ")");
+        check(stress[0] >= 0.75, "under stress the reads go on: " + stress[0] + " reads/s, " + stress[1] + " shown/s");
+    }
+    /** Seeded rides as ownersCertain() says: {reads/s, shown/s}; checks every shown reply is the read out's own. */
+    private static double[] rides(int seeds, double lost, double late, double veryLate) {
+        long reads = 0, shown = 0, ms = 0;
+        for (int seed = 1; seed <= seeds; seed++) {
+            Random rnd = new Random(seed);
+            FastSpeedReads r = new FastSpeedReads();
+            r.reset(LAYOUT);
+            java.util.function.LongToDoubleFunction truth = t -> { long c = t % 40_000; return c < 5_000 ? 0 : c < 15_000 ? (c - 5_000) * 0.0025 : c < 25_000 ? 25 : c < 30_000 ? 25 - (c - 25_000) * 0.005 : 0; };
+            Line71 line = new Line71(r, (n, ask) -> {
+                double u = rnd.nextDouble();
+                long d = u < lost ? -1 : u < lost + late ? 1_000 + rnd.nextInt(300) * 10 : u < lost + late + veryLate ? 4_000 + rnd.nextInt(250) * 10 : 100 + rnd.nextInt(36) * 10;
+                return new long[]{d, Math.round(truth.applyAsDouble(ask + 60) * 10)};
+            });
+            for (long p = 0; p <= 60_000; p += 1_000) line.push(p, Math.round(truth.applyAsDouble(p - 100) * 10) / 10.0);
+            line.run(0, 60_000);
+            check(line.wrong == null, "seed " + seed + ": " + line.wrong);
+            check(r.stop() == FastSpeedReads.Stop.NONE || r.stop() == FastSpeedReads.Stop.MISSES, "seed " + seed + ": no other stop: " + r.summary());
+            reads += line.reads.size(); shown += line.shown.size(); ms += 60_000;
+        }
+        return new double[]{reads * 1000.0 / ms, shown * 1000.0 / ms};
+    }
+
+    /**
+     * Review of 079416b1, F05 (rule 4): any reply received resets the misses in a row (the scooter is answering). Lost,
+     * answered, lost, answered, lost (and lost, lost, answered, answered, lost) never stop the reads; a reply nobody here
+     * asked for resets them too.
+     */
+    private static void anyReplyResets() {
+        long[] lost = {-1, 0}, ok = {150, 30};
+        for (long[][] pattern : new long[][][]{{lost, ok, lost, ok, lost}, {lost, lost, ok, ok, lost}}) {
+            FastSpeedReads r = running(0);
+            Line71 line = new Line71(r, (n, ask) -> n < pattern.length ? pattern[n] : ok);
+            line.run(0, 60_000);
+            check(line.reads.size() > pattern.length && r.stop() == FastSpeedReads.Stop.NONE, "scattered losses never stop the reads: " + r.summary());
+        }
+        FastSpeedReads u = running(0);
+        u.asked(0); u.expire(1_000);
+        u.asked(7_100); u.expire(8_100);
+        u.answered(0, answer(30, false), 16_000);
+        u.asked(16_100); u.expire(17_100);
+        check(u.stop() == FastSpeedReads.Stop.NONE, "two misses, a reply nobody here asked for, a miss: still reading");
+        FastSpeedReads s = running(0);
+        s.asked(0); s.expire(1_000);
+        s.answered(0, answer(30, false), 2_000);
+        s.asked(2_050); s.expire(3_050);
+        s.asked(9_100); s.expire(10_100);
+        check(s.stop() == FastSpeedReads.Stop.NONE, "a miss, its late answer, two misses: still reading");
+        s.asked(16_200); s.expire(17_200);
+        check(s.stop() == FastSpeedReads.Stop.MISSES, "three misses with no reply between them still stop the reads");
+    }
+
+    /**
+     * Rule 2 with another sender's 0x71 (a diagnostics refresh, the connection's own probe): no two 0x71 reads cross. One
+     * that meets ours out joins it (it doesn't go; our reply serves both), one that meets ours waiting for its late answer
+     * doesn't go either, and one that goes makes ours wait for its reply or its window (ANSWER_TIMEOUT_MS + LATE_MS). Its
+     * reply is nobody's here: moving evidence only.
+     */
+    private static void otherReads() throws Exception {
+        FastSpeedReads r = running(0);
+        r.asked(0);
+        check(r.other(50) == FastSpeedReads.Other.JOIN, "ours out: it joins ours");
+        check(r.answered(0, answer(30, false), 150) != null && r.answers() == 1, "and our reply is ours");
+        r.asked(300); r.expire(1_300);
+        check(r.other(1_400) == FastSpeedReads.Other.SKIP, "ours waiting for its late answer: it doesn't go");
+        check(!r.due(true, false, 1_400), "and ours waits too");
+        r.answered(0, answer(30, false), 1_500);
+        check(r.due(true, false, 1_500), "the late answer closes the window");
+        check(r.other(1_550) == FastSpeedReads.Other.SEND, "nothing of ours out or waiting: it goes");
+        check(!r.due(true, false, 1_600) && !r.send(true, false, 1_600) && !r.outstanding(), "ours waits for its reply");
+        long answers = r.answers();
+        r.pushed(4.0, 1_600);
+        check(r.answered(0, answer(40, false), 1_700) == null && r.answers() == answers && r.sampleKmh() != null && r.sampleKmh() == 3.0, "its reply is nobody's here: not shown");
+        check(r.movingKmh() == 4.0 && r.movingMs() == 1_700, "but its nonzero byte is moving evidence");
+        check(r.due(true, false, 1_700), "then ours goes");
+        check(r.other(2_000) == FastSpeedReads.Other.SEND && r.other(2_100) == FastSpeedReads.Other.SEND, "two go");
+        r.answered(0, answer(40, false), 2_200);
+        check(!r.due(true, false, 2_250), "one reply: ours still waits for the other");
+        r.answered(0, answer(40, false), 2_300);
+        check(r.due(true, false, 2_300), "both replies: ours goes");
+        check(r.other(3_000) == FastSpeedReads.Other.SEND, "one goes and is never answered");
+        long until = 3_000 + FastSpeedReads.ANSWER_TIMEOUT_MS + FastSpeedReads.Late.LATE_MS;
+        check(!r.due(true, false, until) && r.due(true, false, until + 1), "ours waits out its timeout and window: " + until);
+        r.other(until + 100); r.reset(LAYOUT); r.shown(until + 100);
+        check(r.due(true, false, until + 100), "a new link waits for nothing");
+        // The wiring: pump asks other() for every 0x71 that isn't our read going as ours.
+        String ble = new String(Files.readAllBytes(new File("src/com/jjricks/volt/BleController.java").toPath()), java.nio.charset.StandardCharsets.UTF_8);
+        int pump = ble.indexOf("private void pump(){");
+        String p = ble.substring(pump, ble.indexOf("private boolean admitQueuedMutation(){", pump));
+        check(p.contains("if(!fastReads.send(fastReads.wanted(fastEnabled(),fastReady(),visible,now()),fastWriteBusy(),now())&&(!shared||fastReads.other(now())!=FastSpeedReads.Other.SEND)){pump();return;}}"),
+                "our queued read that doesn't go as ours goes only as another sender's that may (shared)");
+        check(p.contains("else if(frame.length==7&&cmd==FastSpeedReads.CMD){fastLink();if(fastReads.other(now())!=FastSpeedReads.Other.SEND){pump();return;}}"),
+                "another sender's 0x71 joins ours or waits out our late window, on this link's state");
+    }
+
+    /**
+     * Review of 692bf814, F01 (rule 1): fastLink() runs at the radio too (pump), so on a profile with no saved model the speed
+     * layout can be set before the scooter is identified; with faster readings off nothing set it again, and a moving 0x71
+     * reply (a compatibility check's, in riding mode while a Lock waits) was no evidence. The layout is set again when the
+     * model becomes known (remember(), READY) and whenever a 0x71 reply finds none (fastSpeedModel()).
+     */
+    private static void modelLater() throws Exception {
+        DeviceDescriptor unknown = DeviceDescriptor.of("", "", 0, null, false, DeviceDescriptor.Transport.STANDARD, 0);
+        DeviceDescriptor ultraX = DeviceDescriptor.of("Q2585ZZ9US7777777", "25852", 1000, null, false, DeviceDescriptor.Transport.STANDARD, 0);
+        FastSpeedReads r = new FastSpeedReads();
+        r.reset(ModelRegistry.rideReadSpeed(unknown));
+        check(!r.supported(), "fixture: the connection's first 0x71 went before the scooter was identified: no layout");
+        r.answered(0, answer(60, false), 1_000);
+        check(r.movingKmh() == null, "fixture: no layout, no moving evidence");
+        r.layout(ModelRegistry.rideReadSpeed(ultraX));
+        r.answered(0, answer(60, false), 5_000);
+        check(r.movingKmh() != null && r.movingKmh() == 6.0 && r.movingMs() == 5_000, "the model known: a moving 0x71 reply is moving evidence");
+        // The wiring: faster readings off, nothing else sets the layout on this link.
+        String ble = new String(Files.readAllBytes(new File("src/com/jjricks/volt/BleController.java").toPath()), java.nio.charset.StandardCharsets.UTF_8);
+        check(ble.contains("private void fastSpeedModel(){if(fastGeneration==generation)fastReads.layout(fastSpeedLayout());}"), "the layout again from the model known now, on this link's reads");
+        check(ble.contains("state=State.READY;fastSpeedModel();"), "when the model becomes known (remember(), READY)");
+        int frame = ble.indexOf("private boolean fastFrame(Protocol.Frame f){");
+        String fast = ble.substring(frame, ble.indexOf("private void event(", frame));
+        int speed = fast.indexOf("if(cmd==FastSpeedReads.CMD){");
+        int model = fast.indexOf("if(!fastReads.supported())fastSpeedModel();", speed);
+        check(speed > 0 && model > speed && model < fast.indexOf("fastReads.answered(", speed), "and at every 0x71 reply that finds no layout, before answered()");
+        int early = ble.indexOf("private void fastEarly(Protocol.Frame f){");
+        String e = early < 0 ? "" : ble.substring(early, ble.indexOf("\n    private ", early));
+        check(e.contains("if(!fastReads.supported())fastSpeedModel();"), "before READY too");
+    }
+
+    /**
      * Review of #1019, finding 1: the tune menu's and the still-learning sheet's close rule (4 mph) and change gate read the
      * faster speed riding mode shows while it is fresh, not only the pushes' peak, and never let through a change the
      * push-only rule refused.
@@ -1268,11 +1687,11 @@ public final class FastSpeedReadsTest {
         check(b.due(wanted(b, 300), false, 300), "after a dropped read the next is due as usual");
         check(b.send(b.wanted(true, true, true, 300), false, 300) && b.outstanding() && b.reads() == 1, "still wanted: sent and asked");
         String ble = new String(Files.readAllBytes(new File("src/com/jjricks/volt/BleController.java").toPath()), java.nio.charset.StandardCharsets.UTF_8);
-        check(ble.contains("if(frame==fastQueued){fastQueued=null;boolean shared=fastShared;fastShared=false;if(!fastReads.send(fastReads.wanted(fastEnabled(),fastReady(),visible,now()),fastWriteBusy(),now())&&!shared){pump();return;}}"),
-                "pump rechecks wanted at the radio; a read another one joined still goes (review of #1027, F02)");
+        check(ble.contains("if(frame==fastQueued){fastQueued=null;boolean shared=fastShared;fastShared=false;if(!fastReads.send(fastReads.wanted(fastEnabled(),fastReady(),visible,now()),fastWriteBusy(),now())&&(!shared||fastReads.other(now())!=FastSpeedReads.Other.SEND)){pump();return;}}"),
+                "pump rechecks wanted at the radio; a read another one joined still goes, as that sender's (review of #1027, F02)");
         check(ble.contains("if(existing==fastQueued&&frame!=existing)fastShared=true;") && ble.contains("fastQueued=frame;fastShared=false;send(frame);"),
                 "send() records a read joining our queued 0x71, and each new one starts unshared");
-        check(ble.contains("if((fastWriteBusy()||!fastPower.wanted(fastEnabled(),fastReady(),visible,now()))&&fastPowerOwn){pump();return;}"),
+        check(ble.contains("if((fastWriteBusy()||!fastPower.wanted(fastEnabled(),fastReady(),visible,now())||!fastPower.free(now()))&&fastPowerOwn){pump();return;}"),
                 "our own queued 0x72 is rechecked at the radio too");
         check(ble.contains("boolean ready=fastReady();"), "the tick and the radio judge the same link");
     }
