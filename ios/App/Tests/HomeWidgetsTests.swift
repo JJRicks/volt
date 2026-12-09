@@ -4,6 +4,12 @@
 // the timeline changes at the right moments, writes are paced (more slowly in the background), kept values are drawn
 // as kept, and Volt's own links only navigate. No real time beyond a few run-loop turns; a synthetic key and the
 // connection double only.
+//
+// The writer's clock is the test's own (`wall`): a fixed wall time, moved only by `clock` (settle), and the writer is
+// told Volt is in front unless a test says otherwise. Read from the real clock and the app's real state, this class
+// failed when run near midnight (the lock's 21 minutes crossed it) and when the host app wasn't active in a full suite
+// (the background's longer freshness). `VOLT_TEST_CLOCK=HH:mm:ss` (xcodebuild: `TEST_RUNNER_VOLT_TEST_CLOCK`) starts
+// the clock at another time of day, to prove the class at any hour.
 
 import XCTest
 import UIKit
@@ -19,11 +25,27 @@ final class HomeWidgetsTests: XCTestCase {
     private var folder: URL!
     private var transports: [ReachTransport] = []
     private let address = "02:00:00:00:00:61"
+    /// The wall time when `clock` read `clockStartMs`: 12:00:00 on 4 Dec 2026 in the phone's zone (the zone the writer's
+    /// "last seen" uses), or VOLT_TEST_CLOCK's time of day.
+    private var wallStart: Date!
+    private var clockStartMs: Int64 = 0
+    /// The writer's clock: the fixed start, moved by `clock`.
+    private var wall: Date { wallStart.addingTimeInterval(Double(clock.nowMs - clockStartMs) / 1000) }
+
+    static func fixedWallStart(_ environment: [String: String] = ProcessInfo.processInfo.environment) -> Date {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let parts = (environment["VOLT_TEST_CLOCK"] ?? "12:00:00").split(separator: ":").compactMap { Int($0) }
+        let time = parts.count == 3 ? parts : [12, 0, 0]
+        return calendar.date(from: DateComponents(year: 2026, month: 12, day: 4, hour: time[0], minute: time[1], second: time[2]))!
+    }
 
     override func setUp() {
         settings = UserDefaults(suiteName: suite)!
         settings.removePersistentDomain(forName: suite)
         clock = ManualScheduler()
+        clockStartMs = clock.nowMs
+        wallStart = HomeWidgetsTests.fixedWallStart()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
         folder = FileManager.default.temporaryDirectory.appendingPathComponent(suite + "-group-" + UUID().uuidString, isDirectory: true)
         model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
@@ -58,7 +80,14 @@ final class HomeWidgetsTests: XCTestCase {
         model.connect(scooter.id)
         settle(8_000)
         XCTAssertEqual(model.connection?.phase, .ready)
+        return writer()
+    }
+
+    /// A writer on the test's clock, with Volt in front (a test that wants the background says so).
+    private func writer() -> HomeWidgets {
         let widgets = HomeWidgets(model: model, folder: folder)
+        widgets.now = { [unowned self] in self.wall }
+        widgets.inFront = { true }
         return widgets
     }
 
@@ -145,7 +174,7 @@ final class HomeWidgetsTests: XCTestCase {
         XCTAssertEqual(reloads, 3, "written once")
         // A fresh writer during a simulation writes nothing either.
         try FileManager.default.removeItem(at: snapshotURL)
-        let other = HomeWidgets(model: model, folder: folder)
+        let other = writer()
         other.reload = {}
         other.refresh(force: true)
         XCTAssertFalse(FileManager.default.fileExists(atPath: snapshotURL.path))
@@ -359,7 +388,9 @@ final class HomeWidgetsTests: XCTestCase {
         let after = VoltWidgetMoment(date: now.addingTimeInterval(Double(HomeWidgets.lockFreshMs) / 1000 + 30), snapshot: s)
         XCTAssertTrue(after.fresh, "the readings are still current")
         XCTAssertFalse(after.lockFresh)
-        XCTAssertEqual(after.lockSeen, s.seen.first?.rungs)
+        // The "last seen" words in force at that moment (the next day's, should the 21 minutes cross a midnight).
+        XCTAssertFalse(after.lockSeen.isEmpty)
+        XCTAssertEqual(after.lockSeen, s.seen.last { $0.from <= after.date }?.rungs)
         XCTAssertTrue(VoltWidgetTimeline.moments(s, now: now).map(\.date).contains(try XCTUnwrap(s.lockFreshUntil)))
         var kept = s
         kept.lock.live = false
