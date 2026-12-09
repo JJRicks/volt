@@ -39,6 +39,9 @@ public final class FastSpeedReadsTest {
             gates();
             watcher();
             backup();
+            captureRules();
+            capture();
+            captureAcrossReconnect();
         } finally {
             for (File d : directories) delete(d);
         }
@@ -398,6 +401,118 @@ public final class FastSpeedReadsTest {
         BackupArchive.Plan plan = fresh.plan(fresh.stage(backup), Collections.singleton(BackupRegistry.PREFERENCES), false, BackupArchiveTest.C);
         BackupTransaction.apply(fresh, plan);
         check(Boolean.TRUE.equals(fresh.preferences().get("app_settings").get(FastSpeedReads.KEY)), "restored: on");
+    }
+
+    // ---- CAPTURE BUILD ONLY (never merged): the development capture (FastSpeedCapture) and its read rules ----
+
+    /** A development capture: layout and disagreement stops end only the use; misses and refusals end the reads too. */
+    private static void captureRules() {
+        FastSpeedReads l = running(0);
+        l.asked(0);
+        l.answered(0, Arrays.copyOf(answer(0x10, false), 12), 100);
+        check(l.stop() == FastSpeedReads.Stop.LAYOUT && !l.wanted(true, true, true, false, 200), "a layout stop ends the reads");
+        check(l.wanted(true, true, true, true, 200) && l.due(true, false, true, 300), "except for a capture, which keeps the replies");
+        check(l.sampleKmh() == null, "and nothing is shown from them");
+        FastSpeedReads d = running(0);
+        d.pushed(19.0, 0); d.asked(0); d.answered(0, answer(190, false), 100);
+        d.asked(400);
+        check(d.answered(0, answer(4, false), 450) == null && d.stop() == FastSpeedReads.Stop.DISAGREES, "a wrapped byte (26.0 as 0.4 after 19.0): the continuity guard stops the use");
+        d.shown(500);
+        check(!d.wanted(true, true, true, false, 500) && d.wanted(true, true, true, true, 500), "the reads go on only for a capture");
+        check(d.sampleKmh() == null, "nothing shown from them");
+        FastSpeedReads m = running(0);
+        for (long t = 0; t < 3000; t += 1000) { m.asked(t); m.expire(t + 1000); }
+        m.shown(3000);
+        check(m.stop() == FastSpeedReads.Stop.MISSES && !m.wanted(true, true, true, true, 3000), "stopped for misses: no reads, even for a capture");
+        FastSpeedReads f = running(0);
+        f.asked(0); f.answered(1, new byte[0], 100);
+        check(!f.wanted(true, true, true, true, 200), "refused: no reads, even for a capture");
+        FastSpeedReads c = running(0);
+        c.pushed(28.0, 1000);
+        check(c.pushOnly(1000) && !c.due(true, false, false, 1000) && c.due(true, false, true, 1000), "push at 28 km/h: pushes only, but a capture still asks");
+        check(!c.due(true, true, true, 1000), "never during a write, capture or not");
+        FastSpeedReads never = new FastSpeedReads();
+        never.reset(null); never.shown(0);
+        check(!never.wanted(true, true, true, true, 0), "no known layout: never, capture or not");
+        String ble = src("src/com/jjricks/volt/BleController.java");
+        check(ble.contains("boolean wanted=fastReads.wanted(fastEnabled(),ready,visible,capture,t);"), "the loop passes the capture to wanted()");
+        check(ble.contains("fastReads.due(wanted,fastWriteBusy(),capture,t)"), "and to due() (the write pause stays)");
+        check(ble.contains("private boolean capturing(){return devBuild()&&fastEnabled();}"), "a capture only in a development build");
+        check(ble.contains("fastLoop.stop();fastQueued=null;writeCapture(true);}"), "every end of a link writes the capture");
+        check(ble.contains("if((fastLoop.running()||fastReads.outstanding())&&FastSpeedCapture.kept(cmd)&&capturing())"), "frames are kept while the loop runs");
+    }
+
+    private static String src(String path) {
+        try { return new String(Files.readAllBytes(new File(path).toPath()), java.nio.charset.StandardCharsets.UTF_8); }
+        catch (java.io.IOException e) { throw new AssertionError(e); }
+    }
+
+    private static void capture() {
+        FastSpeedCapture c = new FastSpeedCapture();
+        for (int cmd : new int[]{0x30, 0x31, 0x63, 0x7a, 0x70, 0x72, 0x74}) c.add(1, cmd, new byte[]{0, 1, 2});
+        check(c.size() == 0, "never the owner check, the PIN or any other read");
+        c.add(5, 0x92, new byte[]{0, 0x61, 0, 0x2a, 0});
+        c.add(3, 0x71, new byte[]{0, 0x2a, 0x2a});
+        c.add(4, 0x90, new byte[]{0, 1});
+        String text = c.text();
+        check(text.contains("3\t0x71\t002a2a\n4\t0x90\t0001\n5\t0x92\t0061002a00\n"), "time order, raw hex with the status byte: " + text);
+        for (int i = 0; i < FastSpeedCapture.REPLIES + 10; i++) c.add(10 + i, 0x71, new byte[]{0});
+        check(c.size() == FastSpeedCapture.REPLIES + 2, "a ring of " + FastSpeedCapture.REPLIES + " replies");
+    }
+
+    /**
+     * BleController's loop with a development capture, riding above 25.5 km/h (pushes at 28 km/h, the byte wraps) with
+     * riding mode open across a disconnect (5 s) and a reconnect (8 s): returns {reads on link 1, reads on link 2,
+     * 0x71 replies captured on link 1, on link 2, pushes captured}. The capture (one per BleController) spans both links.
+     */
+    private static long[] captureRide(boolean capture) {
+        FastSpeedReads r = new FastSpeedReads();
+        FastSpeedReads.Loop loop = new FastSpeedReads.Loop();
+        FastSpeedCapture cap = new FastSpeedCapture();
+        boolean tickPosted = false, ready = true;
+        int generation = 1, linked = -1;
+        long tickAt = 0, answerAt = -1;
+        long[] out = new long[5];
+        for (long t = 0; t <= 16_000; t += 10) {
+            if (t == 5000) { tickPosted = false; ready = false; generation++; loop.stop(); }  // disconnect(): close() -> fastStop()
+            if (t == 8000) { ready = true; generation++; }
+            long speedTenths = 200 + Math.min(80, t / 100);  // 20 km/h rising to 28, then held
+            if (t % 1000 == 0) {
+                if (ready) {
+                    if (linked != generation) { r.reset(LAYOUT); linked = generation; answerAt = -1; }  // fastFrame(): fastLink() first
+                    r.pushed(speedTenths / 10.0, t);
+                    if ((loop.running() || r.outstanding()) && capture) { cap.add(t, 0x92, new byte[]{0, 0, 0, (byte) speedTenths, (byte) (speedTenths >> 8)}); out[4]++; }
+                }
+                r.shown(t);
+                if (loop.start(true)) { tickPosted = true; tickAt = t; }
+            }
+            if (answerAt >= 0 && t >= answerAt && linked == generation) {
+                byte[] payload = answer((int) (speedTenths & 255), false);
+                if ((loop.running() || r.outstanding()) && capture) { byte[] f = new byte[15]; System.arraycopy(payload, 0, f, 1, 14); cap.add(t, 0x71, f); out[t < 5000 ? 2 : 3]++; }
+                r.answered(0, payload, t); answerAt = -1;
+            }
+            if (tickPosted && t >= tickAt) {
+                if (linked != generation) { r.reset(LAYOUT); linked = generation; answerAt = -1; }
+                r.expire(t);
+                boolean wanted = r.wanted(true, ready, true, capture, t);
+                if (!loop.keep(wanted, r.outstanding(), false)) { tickPosted = false; continue; }
+                if (r.due(wanted, false, capture, t)) { r.asked(t); answerAt = t + 150; out[t < 5000 ? 0 : 1]++; }
+                tickAt = t + 50;
+            }
+        }
+        check(cap.size() == out[2] + out[3] + out[4], "fixture: every captured frame is in the capture");
+        return out;
+    }
+
+    /** The capture goes on above 25.5 km/h (wrapped bytes) and across a disconnect and a reconnect, in one file. */
+    private static void captureAcrossReconnect() {
+        long[] with = captureRide(true);
+        check(with[0] >= 10, "link 1: reads at 20-28 km/h for the capture: " + with[0]);
+        check(with[1] >= 15, "link 2 after the reconnect: reads again: " + with[1]);
+        check(with[2] >= 10 && with[3] >= 15, "replies captured on both links: " + with[2] + ", " + with[3]);
+        check(with[4] >= 10, "pushes captured alongside: " + with[4]);
+        long[] without = captureRide(false);
+        check(without[1] == 0, "fixture: without a capture, a 28 km/h push asks no read: " + without[1]);
     }
 
     private static void delete(File f) {

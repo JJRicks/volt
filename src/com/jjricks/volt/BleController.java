@@ -823,6 +823,22 @@ public final class BleController {
     private final Runnable fastTickRun=this::fastTick;private byte[] fastQueued;
     private static final long FAST_TICK_MS=50,FAST_SUMMARY_MS=60_000;
     private boolean fastEnabled(){return context.getSharedPreferences("app_settings",Context.MODE_PRIVATE).getBoolean(FastSpeedReads.KEY,false);}
+    // ---- CAPTURE BUILD ONLY (never merged): the development capture of 0x71 replies and pushes (FastSpeedCapture) ----
+    /** Development builds only (VersionName.dev): the raw 0x71 replies and pushes, kept across links; null in a release build. */
+    private FastSpeedCapture fastCapture;private Boolean devBuild;private long fastCaptureWrittenMs,fastCaptureWrittenAdded;
+    private static final long FAST_CAPTURE_WRITE_MS=15_000;
+    private boolean devBuild(){if(devBuild==null){String v="";try{v=context.getPackageManager().getPackageInfo(context.getPackageName(),0).versionName;}catch(Exception ignored){}devBuild=VersionName.dev(v);}return devBuild;}
+    /** A capture runs only in a development build with the switch on. */
+    private boolean capturing(){return devBuild()&&fastEnabled();}
+    /** The capture to the app's external files folder (adb pull, read-only), every FAST_CAPTURE_WRITE_MS and at each end of the loop or link. */
+    private void writeCapture(boolean ending){
+        FastSpeedCapture c=fastCapture;if(c==null||c.added()==fastCaptureWrittenAdded||!devBuild())return;
+        if(!ending&&now()-fastCaptureWrittenMs<FAST_CAPTURE_WRITE_MS)return;
+        fastCaptureWrittenMs=now();fastCaptureWrittenAdded=c.added();String text=c.text();File dir=context.getExternalFilesDir(null);if(dir==null)return;
+        new Thread(()->{synchronized(FastSpeedCapture.class){File out=new File(dir,FastSpeedCapture.FILE_NAME),tmp=new File(dir,FastSpeedCapture.FILE_NAME+".tmp");
+            try(java.io.FileOutputStream o=new java.io.FileOutputStream(tmp)){o.write(text.getBytes(StandardCharsets.UTF_8));o.flush();}catch(IOException e){return;}
+            if(!tmp.renameTo(out))tmp.delete();}},"volt-fast-capture").start();
+    }
     /** Whether the Lab offers Faster live readings for this scooter: its 0x71 speed layout is known (ModelRegistry.rideReadSpeedKnown; a simulated model too, which never reads). */
     public boolean fasterReadingsOffered(){return ModelRegistry.rideReadSpeedKnown(descriptor())!=null;}
     /**
@@ -840,19 +856,21 @@ public final class BleController {
         long t=now();fastLink();fastReads.layout(ModelRegistry.rideReadSpeed(descriptor()));fastReads.expire(t);
         if(fastQueued!=null&&!queued(fastQueued))fastQueued=null;
         boolean ready=!simulating()&&state==State.READY&&authenticated&&gatt!=null&&workAllowed();
-        boolean wanted=fastReads.wanted(fastEnabled(),ready,visible,t);
-        if(!fastLoop.keep(wanted,fastReads.outstanding(),fastQueued!=null)){fastSummary(true);return;}
+        boolean capture=capturing();
+        boolean wanted=fastReads.wanted(fastEnabled(),ready,visible,capture,t);
+        if(!fastLoop.keep(wanted,fastReads.outstanding(),fastQueued!=null)){fastSummary(true);writeCapture(true);return;}
         // Queued, it counts as asked only when pump() sends it (its answer is due from then); a read the queue already held
         // (send()'s duplicate check) or refused is no read of ours.
-        if(fastQueued==null&&fastReads.due(wanted,fastWriteBusy(),t)){byte[] frame=Protocol.frame(FastSpeedReads.CMD,null);fastQueued=frame;send(frame);if(fastQueued==frame&&!queued(frame))fastQueued=null;}
+        if(fastQueued==null&&fastReads.due(wanted,fastWriteBusy(),capture,t)){byte[] frame=Protocol.frame(FastSpeedReads.CMD,null);fastQueued=frame;send(frame);if(fastQueued==frame&&!queued(frame))fastQueued=null;}
         if(t-fastSummaryMs>=FAST_SUMMARY_MS)fastSummary(false);
+        writeCapture(false);
         handler.postDelayed(fastTickRun,FAST_TICK_MS);
     }
     /**
      * Every end of a link (close()) and a pause that cancels the handler's work (suspend()): the loop ends with them, so the
      * next link's riding-mode refresh (liveSpeedShown) starts it again.
      */
-    private void fastStop(){handler.removeCallbacks(fastTickRun);fastLoop.stop();fastQueued=null;}
+    private void fastStop(){handler.removeCallbacks(fastTickRun);fastLoop.stop();fastQueued=null;writeCapture(true);}
     private boolean queued(byte[] frame){for(byte[] q:queue)if(q==frame)return true;return false;}
     /** The connection activity's counts (numbers only): once a minute while reading, and when the reads end. */
     private void fastSummary(boolean ending){
@@ -865,6 +883,8 @@ public final class BleController {
         fastLink();
         int cmd=f.cmd;
         if((cmd==0x91||cmd==0x92)&&f.error()==0&&f.data.length>=(cmd==0x91?4:5))fastReads.pushed(cmd==0x91?(f.data[3]&255):((f.data[3]&255)|(f.data[4]&255)<<8)/10.0,now());
+        // CAPTURE BUILD ONLY: while the loop runs (or its read is out), the raw 0x71 replies and pushes, across links.
+        if((fastLoop.running()||fastReads.outstanding())&&FastSpeedCapture.kept(cmd)&&capturing()){if(fastCapture==null)fastCapture=new FastSpeedCapture();fastCapture.add(now(),cmd,f.data);}
         if(cmd==FastSpeedReads.CMD&&fastReads.outstanding()){
             FastSpeedReads.Stop before=fastReads.stop();
             fastReads.answered(f.error(),f.data.length>0?Arrays.copyOfRange(f.data,1,f.data.length):new byte[0],now());

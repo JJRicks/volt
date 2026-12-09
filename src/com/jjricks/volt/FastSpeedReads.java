@@ -103,15 +103,26 @@ final class FastSpeedReads {
 
     /** Whether reads should run now (before the write and cadence checks of due()). */
     boolean wanted(boolean enabled, boolean ready, boolean foreground, long nowMs) {
-        return enabled && layout != null && stop == Stop.NONE && ready && foreground
+        return wanted(enabled, ready, foreground, false, nowMs);
+    }
+    /**
+     * CAPTURE BUILD ONLY. capture: a development build keeps the raw replies (FastSpeedCapture), so a layout or
+     * disagreement stop (a wrapped byte above 25.5 km/h trips the continuity guard) ends only their use, not the reads;
+     * misses and refusals end both. A release build never captures.
+     */
+    boolean wanted(boolean enabled, boolean ready, boolean foreground, boolean capture, long nowMs) {
+        boolean reading = stop == Stop.NONE || capture && (stop == Stop.LAYOUT || stop == Stop.DISAGREES);
+        return enabled && layout != null && reading && ready && foreground
                 && shownMs >= 0 && nowMs >= shownMs && nowMs - shownMs <= SHOWN_HOLD_MS;
     }
 
     /** Whether to ask for a 0x71 now. */
-    boolean due(boolean wanted, boolean writeBusy, long nowMs) {
+    boolean due(boolean wanted, boolean writeBusy, long nowMs) { return due(wanted, writeBusy, false, nowMs); }
+    /** CAPTURE BUILD ONLY. capture: reads also run at speeds the display doesn't use them for (the 20 km/h push-only rule). */
+    boolean due(boolean wanted, boolean writeBusy, boolean capture, long nowMs) {
         if (!wanted || writeBusy || outstanding) return false;
         if (askedMs >= 0 && nowMs - askedMs < PERIOD_MS) return false;
-        return !pushOnly(nowMs);
+        return capture || !pushOnly(nowMs);
     }
     /** True while the pushes alone show the speed: the latest fresh push is at or above PUSH_ONLY_FROM_KMH. */
     boolean pushOnly(long nowMs) {
