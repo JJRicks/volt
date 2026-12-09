@@ -56,6 +56,8 @@ final class RidingVolumeSlider {
         shown = ignored && changeable && max > min;
 
         measurer = label(labelSp);
+        // Never attached: it needs its own wrap_content size for setText and measure (TextView reads it on a new text).
+        measurer.setLayoutParams(new android.view.ViewGroup.LayoutParams(-2, -2));
         row = new Row(activity, labelSp);
         row.slot(this::labelSlot);
         row.setTag("riding_volume_slider");

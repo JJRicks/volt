@@ -426,6 +426,10 @@ public final class RidingVolumeKeysTest {
                 "both rows take the volume slider's slot rule");
         check(slider.contains("return RidingVolumeKeys.slot(shown, rowPx, fullPx, shortPx, ui.dp(RidingVolumeKeys.ICON_DP)"),
                 "the slot follows the volume row's ladder, the icon when it's hidden");
+        // Kit run at 0c9ee38: the off-screen measuring TextView had no LayoutParams, so its second setText crashed
+        // (TextView.checkForRelayout reads them) the first time riding mode measured the row.
+        check(slider.indexOf("measurer.setLayoutParams(new android.view.ViewGroup.LayoutParams(-2, -2));") > slider.indexOf("measurer = label(labelSp);")
+                && slider.indexOf("measurer = label(labelSp);") > 0, "the measuring label has a size before its first setText");
         // Phone side only: nothing here reaches the scooter, and no permission is needed.
         for (String source : new String[]{slider, keys})
             for (String scooter : new String[]{"BleController", "ScooterCommands", "WireCommands", "Protocol.", "ScooterService"})
