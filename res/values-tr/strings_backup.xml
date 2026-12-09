@@ -87,6 +87,8 @@
     <string name="backup_save_failed">Kaydetme başarısız oldu. Başka bir konumda yeniden deneyin.</string>
     <!-- src:4b3b36c1ba114244543783cb5de4c42690b0ead1 -->
     <string name="backup_saved">Yedek kaydedildi.</string>
+    <!-- src:e9573271538a9f4bdf616b055acbdc5e0815db46 -->
+    <string name="backup_save_unchecked">Volt kaydedilen yedeği kontrol edemedi. Yeniden veya başka bir yere kaydedin.</string>
     <!-- src:fc408ea6948516eb021bacde18ce5b83fa08254e -->
     <string name="backup_restore_title">Geri yükleme</string>
     <!-- src:3edbbca81c00f0869ecd161d0877696640456cf8 -->

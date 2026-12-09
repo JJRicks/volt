@@ -88,6 +88,8 @@
     <string name="backup_save_failed">No se pudo guardar. Inténtalo en otra ubicación.</string>
     <!-- src:4b3b36c1ba114244543783cb5de4c42690b0ead1 -->
     <string name="backup_saved">Copia de seguridad guardada.</string>
+    <!-- src:e9573271538a9f4bdf616b055acbdc5e0815db46 -->
+    <string name="backup_save_unchecked">Volt no pudo comprobar la copia de seguridad guardada. Guárdala de nuevo o en otro lugar.</string>
     <!-- src:fc408ea6948516eb021bacde18ce5b83fa08254e -->
     <string name="backup_restore_title">Restauración</string>
     <!-- src:3edbbca81c00f0869ecd161d0877696640456cf8 -->

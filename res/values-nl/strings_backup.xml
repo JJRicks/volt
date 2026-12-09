@@ -87,6 +87,8 @@
     <string name="backup_save_failed">Opslaan is mislukt. Probeer het opnieuw op een andere locatie.</string>
     <!-- src:4b3b36c1ba114244543783cb5de4c42690b0ead1 -->
     <string name="backup_saved">Back-up opgeslagen.</string>
+    <!-- src:e9573271538a9f4bdf616b055acbdc5e0815db46 -->
+    <string name="backup_save_unchecked">Volt kon de opgeslagen back-up niet controleren. Sla de back-up opnieuw of op een andere plek op.</string>
     <!-- src:fc408ea6948516eb021bacde18ce5b83fa08254e -->
     <string name="backup_restore_title">Herstel</string>
     <!-- src:3edbbca81c00f0869ecd161d0877696640456cf8 -->

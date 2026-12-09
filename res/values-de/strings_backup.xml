@@ -87,6 +87,8 @@
     <string name="backup_save_failed">Speichern fehlgeschlagen. Versuche es erneut an einem anderen Ort.</string>
     <!-- src:4b3b36c1ba114244543783cb5de4c42690b0ead1 -->
     <string name="backup_saved">Backup gespeichert.</string>
+    <!-- src:e9573271538a9f4bdf616b055acbdc5e0815db46 -->
+    <string name="backup_save_unchecked">Volt konnte das gespeicherte Backup nicht prüfen. Speichere es erneut oder an einem anderen Ort.</string>
     <!-- src:fc408ea6948516eb021bacde18ce5b83fa08254e -->
     <string name="backup_restore_title">Wiederherstellung</string>
     <!-- src:3edbbca81c00f0869ecd161d0877696640456cf8 -->
