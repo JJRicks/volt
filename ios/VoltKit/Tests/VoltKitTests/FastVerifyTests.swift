@@ -7,7 +7,9 @@ import XCTest
 /// isn't the speed, a speed in whole km/h, a 0x72 with its voltage elsewhere, a refusal and a scooter that never leaves
 /// walking pace don't; nothing faster shows before VERIFIED; misses, the write pause and a reconnect mid-check; the stored
 /// verdict across restarts and app updates; a later disagreement and its demotion; hard stops, a constant byte, a strike
-/// keeping moving evidence, the DISAGREES stop as evidence, power loaded-only, an answer asked before a push; the switch's
+/// keeping moving evidence, the DISAGREES stop as evidence, power loaded-only, an answer asked before a push; #1017's slow
+/// way (a 20 km/h-limited model, an Eco cap, stop-and-go, each constant byte, the fine levels' edges) and the descent on both
+/// ways (a trip-maximum byte, a wrap, an alias past a wrap); the switch's
 /// default, the backup's exclusion and the diagnostics row. Not ported: the BleController source checks (the Session wiring
 /// is tested in FastPowerReadsSessionTests instead).
 final class FastVerifyTests: XCTestCase {
@@ -549,12 +551,337 @@ final class FastVerifyTests: XCTestCase {
             for _ in 0..<100 { m.speedReport(kmh, t); m.speedAnswer(FastSpeedReads.nearest(8.7, kmh), t + 100, t + 300); t += 1000 }
         }
         check(!m.record.speed.verified() && m.record.speed.levelCount() <= 3, "cruises at each speed 87 matches: never 4 levels: \(m.record.speed.text())")
+        // A good byte over the same kind of cruises at 4 speeds VERIFIES (38 then 30: it follows the speed down too).
         let g = Link(Record.fresh(68))
         t = 0
-        for kmh in [15.0, 22, 30, 38] {
+        for kmh in [38.0, 30, 22, 15] {
             for _ in 0..<20 { g.speedReport(kmh, t); g.speedAnswer(kmh + 0.4, t + 100, t + 300); t += 1000 }
         }
         check(g.record.speed.verified(), "a byte that follows 4 cruises: VERIFIED: \(g.record.speed.text())")
+    }
+
+    // ---- Slow scooters (Android #1017: one that never reads 20 km/h could never verify faster speed) ----
+
+    typealias Road = (Int64) -> Double
+    /// A 20 km/h-limited model's loop (60 s): launch to 19.6, cruise just under it, ease to 12, cruise, up to 15, stop. Never 20.
+    static func limited(_ t: Int64) -> Double {
+        let s = Double(t % 60_000) / 1000.0
+        if s < 5 { return s * 3.92 }
+        if s < 20 { return 19.6 - 0.3 * Swift.abs(sin(s)) }
+        if s < 27.6 { return 19.6 - (s - 20) }
+        if s < 38 { return 12 + 0.5 * sin(s) }
+        if s < 41 { return 12 + (s - 38) }
+        if s < 50 { return 15 }
+        return s < 53 ? 15 - (s - 50) * 5 : 0
+    }
+    /// A rider who never passes 15 km/h (an Eco cap): launch to 15, cruise, ease to 10, cruise, back to 15, stop.
+    static func eco(_ t: Int64) -> Double {
+        let s = Double(t % 50_000) / 1000.0
+        if s < 5 { return s * 3 }
+        if s < 18 { return 15 }
+        if s < 23 { return 15 - (s - 18) }
+        if s < 33 { return 10.5 + 0.4 * sin(s) }
+        if s < 38 { return 10.5 + (s - 33) * 0.9 }
+        if s < 44 { return 15 }
+        return s < 47 ? 15 - (s - 44) * 5 : 0
+    }
+    /// Stop-and-go under 20 km/h (25 s): launch to 19.5 at 4 km/h/s, cruise, brake to 11, cruise, launch again, stop.
+    static func stopGo(_ t: Int64) -> Double {
+        let s = Double(t % 25_000) / 1000.0
+        if s < 4.875 { return s * 4 }
+        if s < 9 { return 19.5 }
+        if s < 11.125 { return 19.5 - (s - 9) * 4 }
+        if s < 14 { return 11 }
+        if s < 16.125 { return 11 + (s - 14) * 4 }
+        if s < 19 { return 19.5 }
+        return s < 22.9 ? 19.5 - (s - 19) * 5 : 0
+    }
+    /// rideSpeed's loop on another road (km/h at t ms); top gets the highest report.
+    @discardableResult
+    static func rideRoad(_ link: Link, _ road: Road, _ wire: Wire, _ toMs: Int64, _ top: inout Double) -> Link {
+        let r = reads()
+        var nextReport: Int64 = 400, answerAt: Int64 = -1
+        var t: Int64 = 0
+        while t < toMs {
+            defer { t += 50 }
+            r.showing(link.speedShown())
+            if !link.record.speed.open() && !link.speedShown() { break }
+            r.shown(t)
+            if t >= nextReport {
+                let kmh = r1(road(t))
+                top = Swift.max(top, kmh)
+                let drops = r.disagreements(), before = r.stop()
+                r.pushed(kmh, t); link.speedReport(kmh, t)
+                if r.disagreements() != drops { link.speedDisagreed(t, t) }
+                if r.stop() != before { link.speedStop(r.stop()) }
+                nextReport = t + 1050
+            }
+            r.expire(t)
+            if answerAt >= 0 && t >= answerAt {
+                let before = r.stop(), drops = r.disagreements()
+                r.answered(0, wire(answerAt - 100), t)
+                if let kmh = r.checkKmh() { link.speedAnswer(kmh, r.answerAskedMs(), t) }
+                if r.disagreements() != drops { link.speedDisagreed(r.answerAskedMs(), t) }
+                if r.stop() != before { link.speedStop(r.stop()) }
+                answerAt = -1
+            }
+            if r.due(r.wanted(true, true, true, t), false, t) { r.asked(t); answerAt = t + 150 }
+        }
+        return link
+    }
+    @discardableResult
+    static func rideRoad(_ link: Link, _ road: @escaping Road, _ wire: Wire, _ toMs: Int64) -> Link {
+        var top = 0.0
+        return rideRoad(link, road, wire, toMs, &top)
+    }
+    /// A good byte on a road: (speed x10) mod 256.
+    static func good(_ road: @escaping Road) -> Wire { { t in answer(tenths(road(t)) & 255) } }
+
+    /// A scooter that never reads 20 km/h, or never 15: VERIFIED by the slow way (fewer than LEVELS 5 km/h levels).
+    func testSlowScooter() {
+        typealias T = FastVerifyTests
+        var top = 0.0
+        let limited = T.rideRoad(Link(Record.fresh(68)), T.limited, T.good(T.limited), 600_000, &top)
+        check(top < 20, "fixture: never a report at 20 km/h: \(top)")
+        check(limited.record.speed.verified() && limited.record.speed.levelCount() < FastVerify.LEVELS,
+              "a 20 km/h-limited model with a good byte: VERIFIED (slow way): \(limited.record.speed.text()) \(limited.record.encode())")
+        check(limited.speedShown(), "and it shows on this link")
+        top = 0
+        let eco = T.rideRoad(Link(Record.fresh(68)), T.eco, T.good(T.eco), 600_000, &top)
+        check(top <= 15, "fixture: never over 15 km/h: \(top)")
+        check(eco.record.speed.verified() && eco.record.speed.levelCount() < FastVerify.LEVELS,
+              "an Eco cap at 15 km/h with a good byte: VERIFIED (slow way): \(eco.record.speed.text()) \(eco.record.encode())")
+        top = 0
+        let stopGo = T.rideRoad(Link(Record.fresh(68)), T.stopGo, T.good(T.stopGo), 600_000, &top)
+        check(top < 20 && stopGo.record.speed.verified() && stopGo.record.speed.levelCount() < FastVerify.LEVELS,
+              "stop-and-go under 20 km/h with a good byte: VERIFIED (slow way): \(stopGo.record.encode())")
+        // The slow way keeps every other rule: whole km/h or a counter never VERIFY on the 20 km/h roads, nor a byte 2.5 s
+        // late in stop-and-go.
+        let names = ["in whole km/h", "a counter", "2.5 s late"]
+        let bad: [Wire] = [{ t in T.answer(Int(T.jround(T.limited(t))) & 255) }, { t in T.answer(Int((t / 300) * 37 & 255)) },
+                           { t in T.answer(T.tenths(T.stopGo(Swift.max(0, t - 2500))) & 255) }]
+        for i in 0..<bad.count {
+            let l = T.rideRoad(Link(Record.fresh(68)), i < 2 ? T.limited : T.stopGo, bad[i], 600_000)
+            check(!l.record.speed.verified(), "a byte \(names[i]) under 20 km/h: never VERIFIED: \(l.record.speed.text()) \(l.record.encode())")
+        }
+    }
+
+    /// slowConstantBytes' cruises for one byte: each speed in its window (wire + 25.6 k within 3 km/h), 10 to 25 km/h,
+    /// 0.5 km/h apart, back and forth.
+    static func constantByteCruises(_ b: Int) -> Link {
+        let wire = Double(b) / 10.0
+        let l = Link(Record.fresh(68))
+        var t: Int64 = 0
+        for _ in 0..<4 {
+            var kmh = 10.0
+            while kmh <= 25 {
+                defer { kmh += 0.5 }
+                let v = FastSpeedReads.nearest(wire, kmh)
+                if Swift.abs(v - kmh) > 2.9 { continue }
+                for _ in 0..<6 { l.speedReport(kmh, t); l.speedAnswer(v, t + 100, t + 300); l.speedAnswer(v, t + 400, t + 600); t += 1000 }
+            }
+        }
+        return l
+    }
+    /// 87 held through cruises at every speed it matches in two bands (8.7 + 25.6 = 34.3).
+    static func twoBands() -> Link {
+        let two = Link(Record.fresh(68))
+        var t: Int64 = 0
+        for kmh in [11.0, 34.3, 11.5, 33.0, 10.5, 36.0] {
+            for _ in 0..<30 { two.speedReport(kmh, t); two.speedAnswer(FastSpeedReads.nearest(8.7, kmh), t + 100, t + 300); t += 1000 }
+        }
+        return two
+    }
+
+    /// A constant byte never VERIFIES the slow way: decoded, it is one value per 25.6 km/h band, so one value under 25 km/h
+    /// (one fine level). Each of the 256 bytes, ridden where it agrees most, and the review's examples.
+    func testSlowConstantBytes() {
+        for b in 0..<256 {
+            let l = FastVerifyTests.constantByteCruises(b)
+            let c = l.record.speed
+            check(!c.verified() && l.fineLevels().nonzeroBitCount <= 1, "byte \(b): never VERIFIED, one fine level at most: \(c.text()) \(l.fineLevels())")
+            if b == 87 || b == 110 || b == 140 || b == 170 {
+                check(c.samples >= FastVerify.SAMPLES && c.close == c.samples && c.high >= FastVerify.HIGH_SAMPLES,
+                      "byte \(b): every judged answer agrees, so only the levels keep it out: \(c.text())")
+            }
+        }
+        let two = FastVerifyTests.twoBands()
+        check(!two.record.speed.verified() && two.fineLevels().nonzeroBitCount <= 1, "87 in two bands: never VERIFIED: \(two.record.encode())")
+    }
+
+    /// The jittery byte at one steady speed (java.util.Random(7)): any byte inside +-3 km/h of it.
+    static func jitter() -> Link {
+        let jitter = Link(Record.fresh(68))
+        var rnd = JavaRandom(7)
+        var t: Int64 = 0
+        for _ in 0..<400 {
+            let kmh = 15 + (rnd.nextDouble() - 0.5)
+            jitter.speedReport(r1(kmh), t)
+            jitter.speedAnswer(r1(kmh + (rnd.nextDouble() - 0.5) * 5.4), t + 100, t + 300)
+            t += 1000
+        }
+        return jitter
+    }
+
+    /// The slow way's edges: fine levels counted only from tight answers, the span by level, the record, across links.
+    func testSlowLevelEdges() {
+        typealias T = FastVerifyTests
+        let loose = T.cruises(Link(Record.fresh(68)), [12, 13, 14, 15, 16], 1.5, 20)
+        check(loose.fineLevels() == 0 && !loose.record.speed.verified() && loose.record.speed.close == loose.record.speed.samples,
+              "answers 1.5 km/h off: agree, no fine levels, not VERIFIED: \(loose.record.encode())")
+        let jitter = T.jitter()
+        check(!jitter.record.speed.verified() && jitter.record.speed.samples >= FastVerify.SAMPLES, "a jittery byte at one steady speed: not VERIFIED: \(jitter.record.encode())")
+        let edge = T.cruises(Link(Record.fresh(68)), [13.9, 12.0, 11.0, 10.0], 0, 20)
+        check(edge.fineLevels() == 0b1111 << 10 && edge.record.speed.state == .VERIFYING && edge.record.speed.samples >= FastVerify.SAMPLES,
+              "fine levels 10-13 (13.9 is level 13): a span of 3, not VERIFIED: \(edge.record.encode()) \(edge.fineLevels())")
+        T.cruises(edge, [14.0], 0, 20)
+        check(edge.record.speed.verified() && edge.record.speed.levelCount() == 1, "and 14.0 (level 14): VERIFIED by the slow way: \(edge.record.encode())")
+        let three = T.cruises(Link(Record.fresh(68)), [10, 13, 16, 10, 13, 16], 0, 20)
+        check(three.fineLevels().nonzeroBitCount == 3 && !three.record.speed.verified(), "three fine levels: not VERIFIED: \(three.record.encode())")
+        let a = T.cruises(Link(Record.fresh(68)), [10, 11], 0, 40)
+        check(a.fineLevels() == 0b11 << 10 && a.record.speed.state == .VERIFYING && a.record.speed.samples >= FastVerify.SAMPLES,
+              "first link: fine levels 10 and 11: \(a.record.encode())")
+        let stored = Record.decode(a.record.encode(), 68)
+        check(a.record.encode().components(separatedBy: ";").count == 12 && stored.encode() == a.record.encode(), "the record as before: \(stored.encode())")
+        let b = Link(stored)
+        check(b.fineLevels() == 0, "a new link starts with no fine levels")
+        var u: Int64 = 0
+        for kmh in [13.0, 14] { for _ in 0..<2 { b.speedReport(kmh, u); b.speedAnswer(kmh, u + 100, u + 300); u += 1000 } }
+        b.speedReport(14, u)
+        check(b.fineLevels() == 0, "under LEVEL_SAMPLES tight answers per level: none yet: \(b.fineLevels())")
+        T.cruises(b, [13, 14], 0, 20)
+        check(b.fineLevels() == 0b11 << 13 && !b.record.speed.verified(), "levels 13 and 14 on this link, 10 and 11 on the last: not VERIFIED: \(b.record.encode())")
+        T.cruises(b, [10, 11], 0, 20)
+        check(b.record.speed.verified(), "and all four on this link: VERIFIED: \(b.record.encode())")
+        check(FastVerify.Channel.slowLevels(0b1001011 << 9) && !FastVerify.Channel.slowLevels(0b111 << 10 | 1 << 30)
+              && !FastVerify.Channel.slowLevels(0b111 << 22 | 1 << 26), "4 levels spanning 4 km/h or more pass; bits past 25 km/h never count")
+        check(Double(FastVerify.FINE_BINS) * FastVerify.FINE_KMH < FastSpeedReads.WRAP_KMH && FastVerify.SLOW_SPAN_KMH > 2 * FastVerify.FINE_CLOSE_KMH + 1,
+              "the fine range is under one wrap; one steady speed can't span SLOW_SPAN_KMH")
+    }
+
+    /// The review's ride (r1 of #1017): a new trip, cruise 10, then steady at 11, 12, 13 and 14, then on at 11.5-14 km/h.
+    static func stepsUp(_ t: Int64) -> Double {
+        let s = Double(t) / 1000.0
+        if s < 5 { return s * 2 }
+        if s < 25 { return 10 }
+        if s < 85 { return 11 + ((s - 25) / 15).rounded(.down) }
+        return 12.75 + 1.25 * sin((s - 85) / 4)
+    }
+    /// Steps up 10 to 24 km/h (2 km/h, 10 s each), 2 s at 36, then 10.4 km/h: (36 x 10) mod 256 reads 10.4.
+    static func wrapRide(_ t: Int64) -> Double {
+        let s = Double(t) / 1000.0
+        if s < 5 { return s * 2 }
+        if s < 85 { return 10 + 2 * ((s - 5) / 10).rounded(.down) }
+        if s < 87 { return 36 }
+        return 10.4
+    }
+    /// A byte that holds the trip's highest speed so far (sampled every 50 ms up to t), x10 mod 256.
+    static func tripMax(_ road: @escaping Road) -> Wire {
+        var max = 0.0
+        var upTo: Int64 = -50
+        return { t in
+            var u = upTo + 50
+            while u <= t { max = Swift.max(max, road(u)); u += 50 }
+            upTo = Swift.max(upTo, t)
+            return answer(tenths(max) & 255)
+        }
+    }
+
+    /// A trip-maximum byte (review of 20304192, P2) never VERIFIES the slow way: it also needs the byte to follow the speed
+    /// down. A good byte on the same roads does.
+    func testSlowTripMax() {
+        typealias T = FastVerifyTests
+        var top = 0.0
+        let max = T.rideRoad(Link(Record.fresh(68)), T.stepsUp, T.tripMax(T.stepsUp), 600_000, &top)
+        check(top < 15, "fixture: never a report at 15 km/h: \(top)")
+        check(!max.record.speed.verified() && !max.speedShown(),
+              "a trip-max byte up 10-14 km/h, then riding under it: never VERIFIED: \(max.record.speed.text()) \(max.record.encode())")
+        check(max.fineLevels().nonzeroBitCount >= FastVerify.SLOW_LEVELS && Double(max.record.speed.close) >= FastVerify.SPEED_SHARE * Double(max.record.speed.samples)
+              && max.record.speed.samples >= FastVerify.SAMPLES, "only the descent keeps it out (levels and share pass): \(max.record.encode()) \(max.fineLevels())")
+        let good = T.rideRoad(Link(Record.fresh(68)), T.stepsUp, T.good(T.stepsUp), 600_000)
+        check(good.record.speed.verified() && good.record.speed.levelCount() < FastVerify.LEVELS,
+              "a good byte on the same road (it follows the speed down): VERIFIED (slow way): \(good.record.encode())")
+        for l in [T.rideRoad(Link(Record.fresh(68)), T.limited, T.tripMax(T.limited), 600_000),
+                  T.rideRoad(Link(Record.fresh(68)), T.eco, T.tripMax(T.eco), 600_000),
+                  T.rideRoad(Link(Record.fresh(68)), T.stopGo, T.tripMax(T.stopGo), 600_000)] {
+            check(!l.record.speed.verified(), "a trip-max byte on the slow roads: never VERIFIED: \(l.record.encode())")
+        }
+        // Past 25.6 km/h a trip max wraps: 36 reads 10.4; the reports at 36 start the descent's peak over.
+        top = 0
+        let wrap = T.rideRoad(Link(Record.fresh(68)), T.wrapRide, T.tripMax(T.wrapRide), 400_000, &top)
+        check(top == 36 && !wrap.record.speed.verified() && wrap.record.speed.levelCount() < FastVerify.LEVELS
+              && Double(wrap.record.speed.close) >= FastVerify.SPEED_SHARE * Double(wrap.record.speed.samples),
+              "a trip max wrapped past 25.6, held at 10.4 while riding 10.4: never VERIFIED: \(wrap.record.encode()) \(wrap.fineLevels())")
+        let wrapGood = T.rideRoad(Link(Record.fresh(68)), T.wrapRide, T.good(T.wrapRide), 400_000)
+        check(wrapGood.record.speed.state != .FAILED, "a good byte on the wrap ride: never FAILED: \(wrapGood.record.encode())")
+        // The descent edge: levels 10-14 reached; answers at 13 (1 km/h under) aren't one; at 12 (2 under) are.
+        let edge = T.cruises(Link(Record.fresh(68)), [10, 11, 12, 13, 14, 13.9, 13.0], 0, 20)
+        check(edge.record.speed.state == .VERIFYING && edge.fineLevels().nonzeroBitCount == 5,
+              "levels 10-14, then 13: 1 km/h under the top, no descent yet: \(edge.record.encode())")
+        let judged = edge.record.speed.samples
+        T.cruises(edge, [12.9], 0, 2)   // the first answer has no steady report before it: one is judged
+        check(edge.record.speed.verified() && edge.record.speed.samples == judged + 1,
+              "one tight agreeing answer at 12.9 (level 12, 2 under 14): VERIFIED: \(edge.record.encode())")
+        // A descent before the levels are there counts once they are; a descent on the last link doesn't.
+        let early = T.cruises(Link(Record.fresh(68)), [12, 10, 11, 13, 14], 0, 20)
+        check(early.record.speed.verified(), "12 then 10 (a descent), then 11, 13, 14: VERIFIED: \(early.record.encode())")
+        let first = T.cruises(Link(Record.fresh(68)), [14, 12], 0, 20)
+        check(!first.record.speed.verified(), "first link: 14 then 12, two levels: \(first.record.encode())")
+        let second = T.cruises(Link(first.record), [10, 11, 12, 13, 14], 0, 20)
+        check(!second.record.speed.verified(), "a new link only climbing 10-14: not VERIFIED (its descent was on the last link): \(second.record.encode())")
+    }
+
+    /// Up through 5 km/h levels (12, 17, 22, 27, 32 km/h, 15 s each), then on at 29.5-32 km/h, under the top.
+    static func fastSteps(_ t: Int64) -> Double {
+        let s = Double(t) / 1000.0
+        if s < 6 { return s * 2 }
+        if s < 81 { return 12 + 5 * ((s - 6) / 15).rounded(.down) }
+        return 30.75 + 1.25 * sin((s - 81) / 4)
+    }
+    /// Up through 12, 17, 22, 30, 38, 45 and 50 km/h (10 s each), then 24.4: (50 x 10) mod 256 reads 24.4.
+    static func aliasRide(_ t: Int64) -> Double {
+        let s = Double(t) / 1000.0
+        let steps: [Double] = [12, 17, 22, 30, 38, 45, 50]
+        if s < 6 { return s * 2 }
+        if s < 76 { return steps[Int((s - 6) / 10)] }
+        return 24.4
+    }
+
+    /// Main's 4-level path needs the descent too: a trip-maximum byte climbing through 4 levels, then riding under it; and
+    /// past a wrap its value aliases into the band below (50 reads 24.4).
+    func testMainTripMax() {
+        typealias T = FastVerifyTests
+        let max = T.rideRoad(Link(Record.fresh(68)), T.fastSteps, T.tripMax(T.fastSteps), 600_000)
+        check(!max.record.speed.verified() && max.record.speed.levelCount() >= FastVerify.LEVELS
+              && Double(max.record.speed.close) >= FastVerify.SPEED_SHARE * Double(max.record.speed.samples) && !max.descended(),
+              "a trip-max byte up 12-32 km/h, then riding under it: 5 levels, every answer agreeing, never VERIFIED: \(max.record.encode())")
+        let good = T.rideRoad(Link(Record.fresh(68)), T.fastSteps, T.good(T.fastSteps), 600_000)
+        check(good.record.speed.verified() && good.descended(), "a good byte on the same road: VERIFIED: \(good.record.encode())")
+        let alias = T.rideRoad(Link(Record.fresh(68)), T.aliasRide, T.tripMax(T.aliasRide), 400_000)
+        check(!alias.record.speed.verified() && alias.record.speed.levelCount() >= FastVerify.LEVELS && !alias.descended()
+              && Double(alias.record.speed.close) >= FastVerify.SPEED_SHARE * Double(alias.record.speed.samples),
+              "a trip max of 50 read as 24.4 while riding 24.4: not a descent from 50 (another band) nor from 22 (25.6 passed since): \(alias.record.encode())")
+        let band = T.cruises(Link(Record.fresh(68)), [22, 30, 19], 0, 20)
+        check(!band.descended(), "22, then 30 (band 0's top passed), then 19: no descent yet: \(band.record.encode())")
+        T.cruises(band, [16.5], 0, 20)
+        check(band.descended(), "and 16.5 (2 km/h under 19, same band): a descent: \(band.record.encode())")
+        let high = T.cruises(Link(Record.fresh(68)), [45, 42.9], 0, 20)
+        check(high.descended(), "45 then 42.9 (band 1): a descent above 25.6 km/h: \(high.record.encode())")
+        let across = T.cruises(Link(Record.fresh(68)), [27, 24], 0, 20)
+        check(!across.descended(), "27 then 24 (a band apart): no descent: \(across.record.encode())")
+    }
+    /// cruises()' clock: only ever forward, past any link's own times.
+    static var cruiseMs: Int64 = 1_000_000
+    /// Cruises at each speed (reports steady at it), n answers each, off km/h above it.
+    @discardableResult
+    static func cruises(_ l: Link, _ speeds: [Double], _ off: Double, _ n: Int) -> Link {
+        var t = cruiseMs
+        for kmh in speeds {
+            for _ in 0..<n { l.speedReport(kmh, t); l.speedAnswer(kmh + off, t + 100, t + 300); t += 1000 }
+            l.speedReport(kmh, t); t += 5000
+        }
+        cruiseMs = t
+        return l
     }
 
     /// A strike (showing to verifying) keeps fresh moving evidence for the stillness gates until it ages out.
@@ -645,7 +972,9 @@ final class FastVerifyTests: XCTestCase {
 /// FastPowerReads: the stored record's decode over good, forged and unreadable strings at three app versions; the speed
 /// and power verdicts over grids; FastVerifyTest's check-mode rides (five 0x71 bytes, with and without the reads' stops
 /// forwarded, three lengths), its power rides and its hard stops, record for record; FastPowerReadsTest's seeded rides
-/// (used, asked, early, the stop and the accepted watts' sum, exact); FastPowerReads.agrees and decode over grids.
+/// (used, asked, early, the stop and the accepted watts' sum, exact); FastPowerReads.agrees and decode over grids; #1017's
+/// slow roads with four bytes each, the cruise sequences step for step (the tests' own and a seeded grid), every constant
+/// byte, slowLevels over a grid and the jittery byte: record, fine levels, descent and shown, exact.
 final class FastVerifyParityTests: XCTestCase {
     private func d(_ v: Any?) -> Double? { Parity.double(v) }
     private func file() throws -> [String: Any] { try Parity.load("fast-verify-v1.json") }
@@ -746,6 +1075,83 @@ final class FastVerifyParityTests: XCTestCase {
             XCTAssertEqual(s?.watts, row[5] is NSNull ? nil : d(row[5]), "\(row)")
             XCTAssertEqual(q?.volts, row[6] is NSNull ? nil : d(row[6]), "\(row)")
             XCTAssertEqual(q?.amps, row[7] is NSNull ? nil : d(row[7]), "\(row)")
+        }
+    }
+
+    // ---- #1017: the slow way and the descent ----
+
+    func testSlowRidesRecordForRecord() throws {
+        typealias T = FastVerifyTests
+        let rows = try XCTUnwrap(try file()["slowRides"] as? [[Any]])
+        XCTAssertEqual(rows.count, 7 * 4 * 2)
+        let roads: [String: T.Road] = ["limited": T.limited, "eco": T.eco, "stopGo": T.stopGo, "stepsUp": T.stepsUp,
+                                       "wrapRide": T.wrapRide, "fastSteps": T.fastSteps, "aliasRide": T.aliasRide]
+        for row in rows {
+            let roadName = row[0] as! String, wireName = row[1] as! String, ms = Int64(row[2] as! Int)
+            let road = roads[roadName]!
+            let wire: T.Wire
+            switch wireName {
+            case "good": wire = T.good(road)
+            case "tripMax": wire = T.tripMax(road)
+            case "whole": wire = { t in T.answer(Int(T.jround(road(t))) & 255) }
+            default: wire = { t in T.answer(T.tenths(road(Swift.max(0, t - 2500))) & 255) }
+            }
+            var top = 0.0
+            let l = T.rideRoad(FastVerify.Link(FastVerify.Record.fresh(68)), road, wire, ms, &top)
+            let tag = "\(roadName) \(wireName) \(ms) ms"
+            XCTAssertEqual(l.record.encode(), row[3] as? String, tag)
+            XCTAssertEqual(l.fineLevels(), row[4] as? Int, tag)
+            XCTAssertEqual(l.descended(), row[5] as? Bool, tag)
+            XCTAssertEqual(l.speedShown(), row[6] as? Bool, tag)
+            XCTAssertEqual(top, d(row[7]), tag)
+        }
+    }
+
+    func testCruisesStepForStep() throws {
+        typealias T = FastVerifyTests
+        let cases = try XCTUnwrap(try file()["cruises"] as? [[Any]])
+        XCTAssertEqual(cases.count, 12 + 60)
+        let before = T.cruiseMs
+        defer { T.cruiseMs = before }
+        for (n, c) in cases.enumerated() {
+            T.cruiseMs = 1_000_000
+            var l = FastVerify.Link(FastVerify.Record.fresh(68))
+            for (i, stepRow) in (c as! [[Any]]).enumerated() {
+                let step = (stepRow[0] as! [Any]).map { d($0)! }
+                if step.isEmpty { l = FastVerify.Link(l.record) }
+                else { T.cruises(l, Array(step.dropLast(2)), step[step.count - 2], Int(step[step.count - 1])) }
+                let tag = "case \(n) step \(i) \(step)"
+                XCTAssertEqual(l.record.encode(), stepRow[1] as? String, tag)
+                XCTAssertEqual(l.fineLevels(), stepRow[2] as? Int, tag)
+                XCTAssertEqual(l.descended(), stepRow[3] as? Bool, tag)
+                XCTAssertEqual(l.speedShown(), stepRow[4] as? Bool, tag)
+            }
+        }
+    }
+
+    func testConstantBytesAndJitter() throws {
+        let rows = try XCTUnwrap(try file()["constantBytes"] as? [[Any]])
+        XCTAssertEqual(rows.count, 257)
+        for row in rows {
+            let b = row[0] as! Int
+            let l = b < 0 ? FastVerifyTests.twoBands() : FastVerifyTests.constantByteCruises(b)
+            XCTAssertEqual(l.record.encode(), row[1] as? String, "byte \(b)")
+            XCTAssertEqual(l.fineLevels(), row[2] as? Int, "byte \(b)")
+            XCTAssertEqual(l.descended(), row[3] as? Bool, "byte \(b)")
+        }
+        let jitter = try XCTUnwrap(try file()["jitter"] as? [Any])
+        let l = FastVerifyTests.jitter()
+        XCTAssertEqual([l.record.encode()], [jitter[0] as? String])
+        XCTAssertEqual(l.fineLevels(), jitter[1] as? Int)
+        XCTAssertEqual(l.descended(), jitter[2] as? Bool)
+    }
+
+    func testSlowLevels() throws {
+        let rows = try XCTUnwrap(try file()["slowLevels"] as? [[Any]])
+        XCTAssertEqual(rows.count, 15 + 400)
+        for row in rows {
+            let bits = row[0] as! Int
+            XCTAssertEqual(FastVerify.Channel.slowLevels(bits), row[1] as? Bool, "\(bits)")
         }
     }
 }

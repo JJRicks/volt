@@ -1,5 +1,8 @@
 package com.jjricks.volt;
 
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Random;
 
 /**
@@ -17,6 +20,15 @@ import java.util.Random;
  * - "powerReads": FastPowerReadsTest's seeded rides (java.util.Random, the same seeds): reads used, asked, asked before a
  *   push, the stop and the sum of the accepted watts.
  * - "agrees" / "decode": FastPowerReads.agrees over a grid, and decode of a few payloads with each sign state.
+ * - "slowRides" (#1017): FastVerifyTest.rideRoad on the slow roads (a 20 km/h-limited model, an Eco cap, stop-and-go, the
+ *   review's steps up) and the descent's roads (a wrap past 25.6, steps up through 5 km/h levels, an alias past a wrap),
+ *   each with a good byte, a trip-maximum byte, whole km/h and a byte 2.5 s late, at two lengths: the record, the link's
+ *   fine levels, its descent, whether it shows and the highest report.
+ * - "cruises" (#1017): FastVerifyTest.cruises sequences (the tests' own and a seeded grid of speeds, offsets and counts,
+ *   some continuing on a new link with the same record): after each step the record, fine levels, descent and shown.
+ * - "constantBytes" (#1017): FastVerifyTest.slowConstantBytes' cruises for each of the 256 bytes, and 87 in two bands.
+ * - "slowLevels" / "jitter" (#1017): FastVerify.Channel.slowLevels over a grid of fine-level bits; the jittery byte at one
+ *   steady speed (java.util.Random(7)).
  *
  * Synthetic rides only; the owner's captures aren't used.
  */
@@ -35,6 +47,7 @@ final class ParityExportFastVerify {
         brakes(out);
         powerReads(out);
         agrees(out);
+        slow(out);
         out.close('}');
         return out.toString();
     }
@@ -194,5 +207,147 @@ final class ParityExportFastVerify {
             }
         }
         out.close(']');
+    }
+
+    // ---- #1017: the slow way and the descent ----
+
+    static final String[] SLOW_ROADS = {"limited", "eco", "stopGo", "stepsUp", "wrapRide", "fastSteps", "aliasRide"};
+    static final String[] SLOW_WIRES = {"good", "tripMax", "whole", "late"};
+
+    static java.util.function.LongToDoubleFunction road(String name) {
+        switch (name) {
+            case "limited": return FastVerifyTest::limited;
+            case "eco": return FastVerifyTest::eco;
+            case "stopGo": return FastVerifyTest::stopGo;
+            case "stepsUp": return FastVerifyTest::stepsUp;
+            case "wrapRide": return FastVerifyTest::wrapRide;
+            case "fastSteps": return FastVerifyTest::fastSteps;
+            default: return FastVerifyTest::aliasRide;
+        }
+    }
+
+    static FastVerifyTest.Wire roadWire(String name, java.util.function.LongToDoubleFunction road) {
+        switch (name) {
+            case "good": return t -> FastVerifyTest.answer(FastVerifyTest.tenths(road.applyAsDouble(t)) & 255);
+            case "tripMax": return FastVerifyTest.tripMax(road);
+            case "whole": return t -> FastVerifyTest.answer((int) Math.round(road.applyAsDouble(t)) & 255);
+            default: return t -> FastVerifyTest.answer(FastVerifyTest.tenths(road.applyAsDouble(Math.max(0, t - 2500))) & 255);
+        }
+    }
+
+    /** The cruise sequences: each step {speeds..., off, n}; an empty step continues on a new link with the same record. */
+    static double[][][] cruiseCases() {
+        List<double[][]> cases = new ArrayList<>(Arrays.asList(new double[][][]{
+                {{12, 13, 14, 15, 16, 1.5, 20}},
+                {{13.9, 12.0, 11.0, 10.0, 0, 20}, {14.0, 0, 20}},
+                {{10, 13, 16, 10, 13, 16, 0, 20}},
+                {{10, 11, 0, 40}, {}, {13, 14, 0, 2}, {13, 14, 0, 20}, {10, 11, 0, 20}},
+                {{10, 11, 12, 13, 14, 13.9, 13.0, 0, 20}, {12.9, 0, 2}},
+                {{12, 10, 11, 13, 14, 0, 20}},
+                {{14, 12, 0, 20}, {}, {10, 11, 12, 13, 14, 0, 20}},
+                {{22, 30, 19, 0, 20}, {16.5, 0, 20}},
+                {{45, 42.9, 0, 20}},
+                {{27, 24, 0, 20}},
+                {{38, 30, 22, 15, 0.4, 20}},
+                {{15, 22, 30, 38, 0.4, 20}},
+        }));
+        Random rnd = new Random(1017);
+        double[] offs = {0, 0.4, -0.6, 1.0, 1.2, -2.5, 3.5};
+        int[] ns = {2, 3, 5, 20};
+        for (int c = 0; c < 60; c++) {
+            int steps = 1 + rnd.nextInt(3);
+            double[][] seq = new double[steps][];
+            for (int s = 0; s < steps; s++) {
+                if (s > 0 && rnd.nextInt(4) == 0) { seq[s] = new double[0]; continue; }
+                int k = 2 + rnd.nextInt(5);
+                double[] step = new double[k + 2];
+                for (int i = 0; i < k; i++) step[i] = (70 + rnd.nextInt(380)) / 10.0;
+                step[k] = offs[rnd.nextInt(offs.length)];
+                step[k + 1] = ns[rnd.nextInt(ns.length)];
+                seq[s] = step;
+            }
+            cases.add(seq);
+        }
+        return cases.toArray(new double[0][][]);
+    }
+
+    private static void slow(ParityExport.Json out) {
+        out.key("slowRides").open('[');
+        for (String roadName : SLOW_ROADS) {
+            for (String wireName : SLOW_WIRES) {
+                for (long ms : new long[]{90_000, 600_000}) {
+                    java.util.function.LongToDoubleFunction road = road(roadName);
+                    double[] top = {0};
+                    FastVerify.Link l = FastVerifyTest.rideRoad(new FastVerify.Link(FastVerify.Record.fresh(68)), road, roadWire(wireName, road), ms, top);
+                    out.open('[').str(roadName).str(wireName).num(ms).str(l.record.encode()).num(l.fineLevels()).bool(l.descended())
+                            .bool(l.speedShown()).dbl(top[0]).close(']');
+                }
+            }
+        }
+        out.close(']');
+
+        out.key("cruises").open('[');
+        long before = FastVerifyTest.cruiseMs;
+        try {
+            for (double[][] seq : cruiseCases()) {
+                FastVerifyTest.cruiseMs = 1_000_000;
+                FastVerify.Link l = new FastVerify.Link(FastVerify.Record.fresh(68));
+                out.open('[');
+                for (double[] step : seq) {
+                    if (step.length == 0) l = new FastVerify.Link(l.record);
+                    else FastVerifyTest.cruises(l, Arrays.copyOf(step, step.length - 2), step[step.length - 2], (int) step[step.length - 1]);
+                    out.open('[').open('[');
+                    for (double v : step) out.dbl(v);
+                    out.close(']').str(l.record.encode()).num(l.fineLevels()).bool(l.descended()).bool(l.speedShown()).close(']');
+                }
+                out.close(']');
+            }
+        } finally { FastVerifyTest.cruiseMs = before; }
+        out.close(']');
+
+        out.key("constantBytes").open('[');
+        for (int b = 0; b < 256; b++) {
+            double wire = b / 10.0;
+            FastVerify.Link l = new FastVerify.Link(FastVerify.Record.fresh(68));
+            long t = 0;
+            for (int pass = 0; pass < 4; pass++) {
+                for (double kmh = 10; kmh <= 25; kmh += 0.5) {
+                    double v = FastSpeedReads.nearest(wire, kmh);
+                    if (Math.abs(v - kmh) > 2.9) continue;
+                    for (int i = 0; i < 6; i++) { l.speedReport(kmh, t); l.speedAnswer(v, t + 100, t + 300); l.speedAnswer(v, t + 400, t + 600); t += 1000; }
+                }
+            }
+            out.open('[').num(b).str(l.record.encode()).num(l.fineLevels()).bool(l.descended()).close(']');
+        }
+        FastVerify.Link two = new FastVerify.Link(FastVerify.Record.fresh(68));
+        long t = 0;
+        for (double kmh : new double[]{11.0, 34.3, 11.5, 33.0, 10.5, 36.0}) {
+            for (int i = 0; i < 30; i++) { two.speedReport(kmh, t); two.speedAnswer(FastSpeedReads.nearest(8.7, kmh), t + 100, t + 300); t += 1000; }
+        }
+        out.open('[').num(-87).str(two.record.encode()).num(two.fineLevels()).bool(two.descended()).close(']');
+        out.close(']');
+
+        out.key("slowLevels").open('[');
+        int[] edges = {0, 0b1111, 0b1111 << 10, 0b11111, 0b10001 << 3, 0b1001011 << 9, 0b111 << 10 | 1 << 30, 0b111 << 22 | 1 << 26,
+                0b1111 << 21, 0b1111 << 22, 1 << 24 | 0b111, -1, Integer.MIN_VALUE | 0b1111, 0b1101 << 5, 0b1011 << 20};
+        for (int f : edges) out.open('[').num(f).bool(FastVerify.Channel.slowLevels(f)).close(']');
+        Random rnd = new Random(25);
+        for (int i = 0; i < 400; i++) {
+            int bits = 0;
+            for (int k = 2 + rnd.nextInt(5); k > 0; k--) bits |= 1 << rnd.nextInt(28);
+            out.open('[').num(bits).bool(FastVerify.Channel.slowLevels(bits)).close(']');
+        }
+        out.close(']');
+
+        FastVerify.Link jitter = new FastVerify.Link(FastVerify.Record.fresh(68));
+        Random jr = new Random(7);
+        t = 0;
+        for (int i = 0; i < 400; i++) {
+            double kmh = 15 + (jr.nextDouble() - 0.5);
+            jitter.speedReport(Math.round(kmh * 10) / 10.0, t);
+            jitter.speedAnswer(Math.round((kmh + (jr.nextDouble() - 0.5) * 5.4) * 10) / 10.0, t + 100, t + 300);
+            t += 1000;
+        }
+        out.key("jitter").open('[').str(jitter.record.encode()).num(jitter.fineLevels()).bool(jitter.descended()).close(']');
     }
 }

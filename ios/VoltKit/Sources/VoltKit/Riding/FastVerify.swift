@@ -13,6 +13,18 @@
 // next; those two and the report before them at HIGH_KMH or more, each within STEADY_KMH of the last). It agrees when within
 // CLOSE_KMH of the band the two span. VERIFIED needs SPEED_SHARE agreeing over SAMPLES judged answers AND agreeing answers
 // at LEVELS distinct LEVEL_KMH-wide speed levels, so a constant byte can't pass.
+// Slow scooters (Android #1017, Dec 9 2026): judged answers sit at 7 km/h or more, so one that never reads 20 km/h (a
+// 20 km/h-limited model, an Eco cap, a slow rider) has only 3 levels and could never VERIFY. The levels may instead be
+// SLOW_LEVELS fine levels on one link (FINE_KMH wide, under FINE_BINS x FINE_KMH = 25 km/h), the lowest and highest
+// SLOW_SPAN_KMH or more apart, from answers within FINE_CLOSE_KMH of the reports' band. Levels are the answers' own
+// unwrapped values (wire + 25.6 x k) and the fine range is narrower than one wrap, so a constant byte has one value there:
+// one fine level, never more. Any byte at one steady speed keeps its tight answers inside 3 km/h, under SLOW_SPAN_KMH.
+// Fine levels aren't stored (the record and its diagnostics shape stay as they were): one ride has to show them.
+// Either way, the levels count only once the byte has also followed the speed DOWN on that link: one tight agreeing answer
+// whose fine level is DESCENT_KMH or more under an earlier tight agreeing answer's, in the same WRAP_KMH band. A byte that
+// only ever rises (a trip maximum) climbs through the levels as the rider speeds up, then agrees with any speed up to
+// CLOSE_KMH under it, and past a wrap wherever its wrapped value aliases. Its decoded value in one band only falls when the
+// maximum passes that band's top, and a report or an answer there starts that band's peak over. Not stored either.
 // Power: judged against the band the two reports span (VOLT_MARGIN_V, AMP_MARGIN_A), loaded answers only (HIGH_AMPS);
 // POWER_SHARE over SAMPLES. No report carrying power: no verdict.
 // A stop of the reads (LAYOUT, REFUSED) fails a reading still being verified; DISAGREES only ends that reading on the link.
@@ -36,6 +48,16 @@ public enum FastVerify {
     /// Speed levels: agreeing answers in this many LEVEL_KMH-wide bins, LEVEL_SAMPLES each, before speed can VERIFY.
     public static let LEVEL_KMH = 5.0
     public static let LEVELS = 4, LEVEL_SAMPLES = 3, LEVEL_BINS = 30
+    /// Slow scooters' second way to the levels, per link: answers within FINE_CLOSE_KMH of the band (LEVEL_SAMPLES each) in
+    /// SLOW_LEVELS distinct FINE_KMH-wide fine levels under FINE_BINS x FINE_KMH, the lowest and highest SLOW_SPAN_KMH or
+    /// more apart. FINE_BINS x FINE_KMH stays under FastSpeedReads.WRAP_KMH (a constant byte has one fine level at most),
+    /// and SLOW_SPAN_KMH over 2 x FINE_CLOSE_KMH + 1 (one steady speed can't span it).
+    public static let FINE_KMH = 1.0, FINE_CLOSE_KMH = 1.0, SLOW_SPAN_KMH = 4.0
+    /// Both ways also need a descent: one tight agreeing answer whose fine level (DESCENT_BINS of them, FINE_KMH wide) is
+    /// this far or more under an earlier tight agreeing answer's on the link, in the same FastSpeedReads.WRAP_KMH band.
+    public static let DESCENT_KMH = 2.0
+    public static let DESCENT_BINS = Int(Double(LEVEL_BINS) * LEVEL_KMH / FINE_KMH)
+    public static let FINE_BINS = 25, SLOW_LEVELS = 4
     public static let HIGH_AMPS = 5.0, VOLT_MARGIN_V = 0.5, AMP_MARGIN_A = 3.0, POWER_SHARE = 0.90
     public static let WATCH_WINDOW = 20, STRIKES_TO_DEMOTE = 2
     public static let WATCH_SHARE = 0.8
@@ -50,11 +72,6 @@ public enum FastVerify {
     public enum Why: Int, Sendable, CaseIterable { case NONE, LAYOUT, REFUSED, DISAGREES, SPREAD, NO_REPORT, DEMOTED
         var name: String { ["NONE", "LAYOUT", "REFUSED", "DISAGREES", "SPREAD", "NO_REPORT", "DEMOTED"][rawValue] }
     }
-
-    /// The slow-scooter verify rule's hook (Android #1017, "verify speed on scooters that never reach 20 km/h", still in
-    /// review when this was ported): whether this link's fine levels let speed VERIFY without LEVELS levels. Until #1017
-    /// merges and is ported, none do, exactly as Android main today; Link passes its fine levels (none yet) through here.
-    static func slowScooterLevels(_ fine: Int) -> Bool { false }
 
     /// One reading's (speed or power) verdict and its running counts, as stored.
     public final class Channel {
@@ -73,10 +90,10 @@ public enum FastVerify {
         public func fail(_ why: Why) { state = .FAILED; self.why = why }
         /// The distinct levels so far (bits of levels).
         public func levelCount() -> Int { (levels & FastVerify.levelMask).nonzeroBitCount }
-        /// One judged answer: high (at speed or load), close (agreed). needLevels: VERIFIED also needs LEVELS levels
-        /// (speed), or the slow-scooter rule's fine levels (slowScooterLevels; #1017's hook). Never a verdict from one
-        /// answer: SPREAD only once SAMPLES are judged and fewer than the share agreed.
-        func judged(_ high: Bool, _ close: Bool, _ share: Double, _ needLevels: Bool, _ fine: Int) {
+        /// One judged answer: high (at speed or load), close (agreed). needLevels: VERIFIED also needs the link's descent and
+        /// LEVELS levels, or the link's fine levels (fine: bit i, i x FINE_KMH km/h) passing slowLevels (speed). Never a
+        /// verdict from one answer: SPREAD only once SAMPLES are judged and fewer than the share agreed.
+        func judged(_ high: Bool, _ close: Bool, _ share: Double, _ needLevels: Bool, _ fine: Int, _ descended: Bool) {
             if !open() { return }
             state = .VERIFYING
             samples = Swift.min(samples + 1, FastVerify.COUNT_MAX)
@@ -84,8 +101,16 @@ public enum FastVerify {
             if close { self.close = Swift.min(self.close + 1, FastVerify.COUNT_MAX) }
             if samples >= FastVerify.SAMPLES && self.high >= FastVerify.HIGH_SAMPLES {
                 if Double(self.close) < share * Double(samples) { fail(.SPREAD) }
-                else if !needLevels || levelCount() >= FastVerify.LEVELS || FastVerify.slowScooterLevels(fine) { state = .VERIFIED; strikes = 0 }
+                else if !needLevels || descended && (levelCount() >= FastVerify.LEVELS || Channel.slowLevels(fine)) { state = .VERIFIED; strikes = 0 }
             }
+        }
+        /// Whether fine levels (bit i: i x FINE_KMH km/h) pass the slow way: SLOW_LEVELS, lowest to highest SLOW_SPAN_KMH or
+        /// more.
+        static func slowLevels(_ fine: Int) -> Bool {
+            let f: Int = fine & ((1 << FastVerify.FINE_BINS) - 1)
+            if f.nonzeroBitCount < FastVerify.SLOW_LEVELS { return false }
+            let highest: Int = Int.bitWidth - 1 - f.leadingZeroBitCount
+            return Double(highest - f.trailingZeroBitCount) * FastVerify.FINE_KMH >= FastVerify.SLOW_SPAN_KMH
         }
         /// "verified", "verifying 23/60 (7 high, 3 levels)", "failed layout": the connection activity's words (English,
         /// diagnostic).
@@ -221,8 +246,15 @@ public enum FastVerify {
         private var powerWindow = [Bool](repeating: false, count: FastVerify.WATCH_WINDOW)
         /// Agreeing speed answers per level on this link (Channel.levels keeps the levels reached).
         private var levelHits = [Int](repeating: 0, count: FastVerify.LEVEL_BINS)
-        /// The slow-scooter rule's fine levels on this link (#1017's hook): none until it is ported.
-        private let fine = 0
+        /// Tight agreeing answers per fine level on this link (DESCENT_BINS), and the fine levels reached under FINE_BINS
+        /// (bit i: LEVEL_SAMPLES at level i).
+        private var fineHits = [Int](repeating: 0, count: FastVerify.DESCENT_BINS)
+        private var fine = 0
+        /// Per WRAP_KMH band: the highest fine level of a tight agreeing answer in it since a report or answer was last at or
+        /// above the band's top (-1: none).
+        private var peaks = [Int](repeating: -1, count: Int((Double(FastVerify.DESCENT_BINS) * FastVerify.FINE_KMH / FastSpeedReads.WRAP_KMH).rounded(.up)))
+        /// Whether a tight agreeing answer came DESCENT_KMH or more under its band's peak on this link.
+        private var descent = false
         private var speedSeen = 0, powerSeen = 0, speedChecked = 0, powerChecked = 0
         private var speedStopped = false, powerStopped = false, changed = false
 
@@ -237,28 +269,48 @@ public enum FastVerify {
         /// An unwrapped 0x71 answer (FastSpeedReads.checkKmh()), asked at askedMs and landed at atMs: held until the next
         /// report, then judged if two steady reports bracket it.
         public func speedAnswer(_ kmh: Double, _ askedMs: Int64, _ atMs: Int64) {
-            if kmh.isFinite { speedPending.answer([kmh], askedMs, atMs) }
+            if !kmh.isFinite { return }
+            passed(kmh)
+            speedPending.answer([kmh], askedMs, atMs)
         }
         public func speedReport(_ kmh: Double, _ atMs: Int64) {
             if !kmh.isFinite || kmh < 0 { return }
             speedPending.report([kmh], atMs) { a, before, from, to in
                 let v = FastVerify.speed(a[0], before?[0] ?? .nan, from[0], to[0])
                 if !v.counted { return }
-                if v.close && a[0].isFinite { level(a[0]) }
+                if v.close && a[0].isFinite { level(a[0], FastVerify.outside(a[0], from[0], to[0]) <= FastVerify.FINE_CLOSE_KMH) }
                 judge(true, v)
             }
+            passed(kmh)
+        }
+        /// A report or answer at this speed: every band whose top it reaches starts its peak over.
+        private func passed(_ kmh: Double) {
+            var band = 0
+            while band < peaks.count && kmh >= Double(band + 1) * FastSpeedReads.WRAP_KMH { peaks[band] = -1; band += 1 }
         }
         /// The reads found no band for an answer asked at askedMs (or a report against their chain: askedMs = atMs = that
         /// report's time) and dropped their chain (FastSpeedReads.disagreements()): judged like an answer, as one that
         /// didn't agree, and only where two steady reports bracket it.
         public func speedDisagreed(_ askedMs: Int64, _ atMs: Int64) { speedPending.answer([.nan], askedMs, atMs) }
-        private func level(_ kmh: Double) {
+        /// An agreeing answer: its level, and its fine level when also tight (within FINE_CLOSE_KMH of the band); a tight one
+        /// DESCENT_KMH or more under its band's peak is the descent.
+        private func level(_ kmh: Double, _ tight: Bool) {
             let bin = Int(Swift.min(Double(FastVerify.LEVEL_BINS - 1), Swift.max(0, (kmh / FastVerify.LEVEL_KMH).rounded(.down))))
             levelHits[bin] += 1
             if levelHits[bin] >= FastVerify.LEVEL_SAMPLES && (record.speed.levels & (1 << bin)) == 0 && record.speed.open() {
                 record.speed.levels |= 1 << bin; changed = true
             }
+            if !tight || kmh < 0 || kmh >= Double(FastVerify.DESCENT_BINS) * FastVerify.FINE_KMH { return }
+            let fineBin = Int((kmh / FastVerify.FINE_KMH).rounded(.down)), band = Int((kmh / FastSpeedReads.WRAP_KMH).rounded(.down))
+            if peaks[band] >= 0 && Double(peaks[band] - fineBin) * FastVerify.FINE_KMH >= FastVerify.DESCENT_KMH { descent = true }
+            peaks[band] = Swift.max(peaks[band], fineBin)
+            fineHits[fineBin] += 1
+            if fineHits[fineBin] >= FastVerify.LEVEL_SAMPLES && fineBin < FastVerify.FINE_BINS { fine |= 1 << fineBin }
         }
+        /// This link's fine levels (bit i: LEVEL_SAMPLES tight agreeing answers at i x FINE_KMH km/h).
+        func fineLevels() -> Int { fine }
+        /// Whether this link saw a descent (a tight agreeing answer DESCENT_KMH under an earlier one's fine level, same band).
+        func descended() -> Bool { descent }
         /// A 0x72 answer (FastPowerReads.decode), asked at askedMs; none is judged before a report carrying power.
         public func powerAnswer(_ volts: Double, _ amps: Double, _ askedMs: Int64, _ atMs: Int64) {
             if !volts.isFinite || !amps.isFinite { return }
@@ -301,7 +353,7 @@ public enum FastVerify {
         private func judge(_ isSpeed: Bool, _ v: Verdict) {
             let c = isSpeed ? record.speed : record.power
             if c.open() {
-                c.judged(v.high, v.close, isSpeed ? FastVerify.SPEED_SHARE : FastVerify.POWER_SHARE, isSpeed, isSpeed ? fine : 0)
+                c.judged(v.high, v.close, isSpeed ? FastVerify.SPEED_SHARE : FastVerify.POWER_SHARE, isSpeed, fine, descent)
                 changed = true
                 return
             }
