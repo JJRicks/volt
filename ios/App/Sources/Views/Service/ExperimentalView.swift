@@ -142,7 +142,7 @@ private struct ExperimentalContent: View {
             // Faster live readings (FastSpeedReads): an app switch that only reads, on unless switched off, offered where the
             // ride read (0x71) speed layout is known or this scooter can check it (Session.fasterReadingsOffered); hidden on
             // every other model.
-            if Session.fasterReadingsOffered(inputs.descriptor) {
+            if Session.fasterReadingsOffered(inputs.descriptor, simulated: connection?.isSimulated == true && !inputs.disconnected) {
                 SettingsGroup {
                     SettingsToggleRow(title: TextCatalog.string("more_lab_faster_readings"), subtitle: TextCatalog.string("more_lab_faster_readings_sub"),
                                       style: .more, icon: "speed", isOn: $fasterReadings)

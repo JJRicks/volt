@@ -1,4 +1,4 @@
-// The scooter pages' "Limited features on EU models" note (Android #1010) in the app: shown on a simulated ES GT3 Max
+// The scooter pages' "Limited features on EU models" note (Android #1010) in the app: shown on a simulated EU GT3 Max
 // (identified, a serial region outside the official app's USA bucket, Top speed region-ruled) with a saved scooter to
 // remember its × against, not on a US one; the × while simulating hides it for this session only and stores nothing.
 // Renders of the Controls page with the note at 320 and 375 pt, default and largest text, written only when RENDER_DIR is
@@ -47,10 +47,10 @@ final class EuModelsNoteAppTests: XCTestCase {
         XCTAssertEqual(model.connection?.phase, .ready, "fixture: the simulation is ready")
     }
 
-    func testAnEsModelShowsItAndTheSimulatorsDismissalIsThisSessionsOnly() {
-        simulate("ES")
-        XCTAssertEqual(model.connection?.session?.descriptor.region, "ES", "fixture: the simulated GT3 Max is an ES one")
-        XCTAssertTrue(model.euModelsNoteShows(model.connection), "identified, ES, Top speed region-ruled, a saved scooter: the note")
+    func testAnEuModelShowsItAndTheSimulatorsDismissalIsThisSessionsOnly() {
+        simulate("EU")
+        XCTAssertEqual(model.connection?.session?.descriptor.region, "EU", "fixture: the simulator's EU GT3 Max (its region groups are US and EU)")
+        XCTAssertTrue(model.euModelsNoteShows(model.connection), "identified, EU, Top speed region-ruled, a saved scooter: the note")
         XCTAssertFalse(model.limitedModel(model.connection), "and not the old banner")
         model.dismissEuModelsNote()
         XCTAssertFalse(model.euModelsNoteShows(model.connection), "the × hides it")
@@ -66,7 +66,7 @@ final class EuModelsNoteAppTests: XCTestCase {
     func testRenders() throws {
         guard let dir = ProcessInfo.processInfo.environment["RENDER_DIR"] else { throw XCTSkip("RENDER_DIR not set") }
         let out = URL(fileURLWithPath: dir)
-        simulate("ES")
+        simulate("EU")
         for width in [CGFloat(320), 375] {
             for (label, type) in [("default", DynamicTypeSize.large), ("largest", .accessibility5)] {
                 let page = NavigationStack { ControlsView() }.environmentObject(model).environmentObject(Router())

@@ -1981,8 +1981,10 @@ public final class Session {
     public func fastSpeedTop(_ sinceMs: Int64) -> Double? { state == .ready ? fastReads.top(sinceMs) : nil }
     /// Whether the Lab offers Faster live readings for this scooter: its family is verified by hand
     /// (ModelRegistry.rideReadSpeedKnown; a simulated model too, which never reads) or can be checked (rideReadSpeedToVerify).
-    public static func fasterReadingsOffered(_ d: DeviceDescriptor?) -> Bool {
-        ModelRegistry.rideReadSpeedKnown(d) != nil || ModelRegistry.rideReadSpeedToVerify(d) != nil
+    /// `simulated`: the connection is the simulator, whose default UT5 MAX descriptor isn't marked simulated on the
+    /// iPhone (only a chosen model's is): it is never checked, so only a family verified by hand offers it there.
+    public static func fasterReadingsOffered(_ d: DeviceDescriptor?, simulated: Bool = false) -> Bool {
+        ModelRegistry.rideReadSpeedKnown(d) != nil || (!simulated && ModelRegistry.rideReadSpeedToVerify(d) != nil)
     }
     /// This link's check record, for tests and diagnostics (nil where none runs).
     public var fasterVerifyRecord: FastVerify.Record? { fastCheckLink?.record }
@@ -1995,7 +1997,7 @@ public final class Session {
     /// The active scooter's check on this link, loaded from this phone's record (FastVerify.PREFIX), or nil where none runs.
     private func fastCheck() -> FastVerify.Link? {
         if let fastCheckLink { return fastCheckLink }
-        guard let profileId, !profileId.isEmpty, ModelRegistry.rideReadSpeedToVerify(descriptor) != nil else { return nil }
+        guard !simulated, let profileId, !profileId.isEmpty, ModelRegistry.rideReadSpeedToVerify(descriptor) != nil else { return nil }
         let link = FastVerify.Link(FastVerify.Record.decode(fasterVerifyLoad(profileId), fasterVerifyVersion))
         fastCheckLink = link
         fastCheckProfile = profileId
