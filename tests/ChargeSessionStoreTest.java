@@ -470,7 +470,25 @@ public final class ChargeSessionStoreTest {
             check(got.size()==1&&got.get(0).stop==ChargeSessionStore.Stop.INTERRUPTED&&got.get(0).points.size()==2,"No room at the stop, then a restart: recovered, both samples kept");
         }else System.out.println("ChargeSessionStoreTest: read-only files are writable here (root?); the failing-stop case was not run");
     }
+    /** A resume whose write failed after its line, losing only the newline (#985 r1 F02): the stop keeps that closing line and adds no second one. */
+    static void stopAfterAResumeTornAtItsNewline()throws Exception{
+        File dir=Files.createTempDirectory("charge-resume-torn-").toFile();ChargeSessionStore store=new ChargeSessionStore(dir);
+        store.start("one",ChargeSessionStore.Charger.STOCK,WALL,MONO);
+        check(store.sample(frame(MONO,50))&&store.sample(frame(MONO+10000,51)),"fixture: two samples");
+        store.pause(WALL+20000,MONO+20000);store.heartbeat(MONO+60000);
+        File journal=dir.listFiles()[0];
+        // What resume() leaves when its append throws after the line: the store is still paused.
+        try(FileOutputStream out=new FileOutputStream(journal,true)){out.write(("p,"+(WALL+90000)+","+(MONO+90000)+",0").getBytes(StandardCharsets.UTF_8));}
+        check(store.paused(),"fixture: the store still thinks it's paused");
+        check(store.stop(ChargeSessionStore.Stop.ERROR),"Resume torn at its newline: the recording is saved");
+        String text=journal(dir);int closing=0;for(String line:text.split("\n"))if(line.startsWith("p,")&&line.endsWith(",0"))closing++;
+        check(closing==1&&text.endsWith(",0\nend,ERROR\n"),"Resume torn at its newline: one closing pause line, then the end marker");
+        List<ChargeSessionStore.HistorySession> got=store.recordings("one");
+        check(got.size()==1&&got.get(0).stop==ChargeSessionStore.Stop.ERROR&&got.get(0).points.size()==2,"Resume torn at its newline: the charge is listed with both samples");
+        check(new ChargeSessionStore(dir).recordings("one").size()==1,"Resume torn at its newline: listed after a restart");
+    }
     public static void main(String[] args)throws Exception{
+        stopAfterAResumeTornAtItsNewline();
         recoveryEndsATornTailOnItsOwnLine();
         stopEndsATornTailOnItsOwnLine();
         gaugeChargeCheck();

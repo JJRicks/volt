@@ -1706,7 +1706,9 @@ public final class RideStore {
     private static void repairTail(File file) throws IOException {
         File replacement = new File(file.getParentFile(), file.getName() + ".repair");
         Reader reader = new BufferedReader(new InputStreamReader(new FileInputStream(file), "UTF-8"));
-        BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(replacement), "UTF-8"));
+        BufferedWriter writer;
+        try { writer = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(replacement), "UTF-8")); }
+        catch (IOException | RuntimeException failed) { reader.close(); throw failed; }
         List<List<String>> pending = null;
         try {
             List<String> row;
