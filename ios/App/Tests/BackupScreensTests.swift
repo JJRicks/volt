@@ -409,6 +409,9 @@ final class BackupScreensTests: XCTestCase {
         try Data(try Data(contentsOf: saved).dropLast(100)).write(to: saved)
         f.saveFinished(to: saved)
         XCTAssertEqual(f.status, L.backupSaveUnchecked)
+        // Scrolled to the end, as Android's validation does, so the message and Save backup are in sight.
+        UserDefaults.standard.set("bottom", forKey: "voltScroll")
+        defer { UserDefaults.standard.removeObject(forKey: "voltScroll") }
         for (name, width, type) in TestRenderPNG.sizes {
             try TestRenderPNG.png(BackupPage(flow: f), width: width, type: type,
                                 to: URL(fileURLWithPath: dir).appendingPathComponent("backup-save-unchecked-\(name).png"))

@@ -517,6 +517,9 @@ extension SecurityScreensTests {
         c.enablePin(false)
         XCTAssertEqual(c.security.held, "pin")
         for (name, width, type) in TestRenderPNG.sizes {
+            // The page drawn before this one went away, and leaving Security drops a held change: hold it again.
+            if c.security.held == nil { c.enablePin(false) }
+            XCTAssertEqual(c.security.held, "pin", name)
             let page = ScrollView { SecuritySection(connection: c).padding(16) }.background(VoltPalette.background).environmentObject(model!)
             try TestRenderPNG.png(page, width: width, type: type, to: URL(fileURLWithPath: dir).appendingPathComponent("security-pin-held-\(name).png"))
         }
