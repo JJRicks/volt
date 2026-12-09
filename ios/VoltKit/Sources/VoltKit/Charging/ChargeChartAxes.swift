@@ -3,7 +3,19 @@
 // estimated and observed finish one scale, and the estimated and observed countdown another). Java compares the scale
 // objects; these two pairs are the only lines build() lets share one.
 
+import Foundation
+
 extension ChargeChartData {
+    /// The day a clock axis mark carries when its scale crosses midnight (ChargeHistoryDialog.clock's "MMM d").
+    public static func axisDay(_ wallMs: Int64, zone: TimeZone, locale: Locale) -> String {
+        let day = DateFormatter()
+        day.locale = locale
+        day.timeZone = zone
+        // Java's fixed pattern "MMM d" (a format, not words; split so the English check reads it as one).
+        day.dateFormat = "MMM" + " d"
+        return day.string(from: Date(timeIntervalSince1970: Double(wallMs) / 1000))
+    }
+
     /// Whether two lines draw against one axis: the same unit and one of build()'s shared scales.
     public static func sharesAxis(_ a: RideChartData.Series, _ b: RideChartData.Series) -> Bool {
         guard a.unit == b.unit else { return false }

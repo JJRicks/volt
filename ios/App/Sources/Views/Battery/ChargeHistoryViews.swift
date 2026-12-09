@@ -1135,11 +1135,7 @@ enum ChargeAxisText {
             ? RidingShownFormat.clockSeconds(wallMs: wall, use24Hour: AppSettingsState.use24Hour, zone: zone, locale: AppSettingsState.displayLocale)
             : L.clock(wall, zone: zone)
         guard date else { return time }
-        let day = DateFormatter()
-        day.locale = AppSettingsState.displayLocale
-        day.timeZone = zone
-        day.dateFormat = "MMM d"
-        return day.string(from: Date(timeIntervalSince1970: Double(wall) / 1000)) + " " + time
+        return ChargeChartData.axisDay(wall, zone: zone, locale: AppSettingsState.displayLocale) + " " + time
     }
 
     /// Java's Math.round: half up.

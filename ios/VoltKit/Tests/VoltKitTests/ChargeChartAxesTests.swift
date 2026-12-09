@@ -31,4 +31,9 @@ final class ChargeChartAxesTests: XCTestCase {
         XCTAssertEqual(C.sharedAxes(both, among: [power, both[1], battery, observed]), [C.FINISH])
         XCTAssertEqual(C.sharedAxes(C.axes([power, battery]), among: [power, battery]), [])
     }
+
+    func testAxisDayIsTheMonthAndDay() {
+        let utc = TimeZone(identifier: "UTC")!
+        XCTAssertEqual(C.axisDay(1_795_000_000_000, zone: utc, locale: Locale(identifier: "en_US_POSIX")), "Nov 18")
+    }
 }
