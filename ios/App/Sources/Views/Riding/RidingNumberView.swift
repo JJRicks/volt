@@ -20,6 +20,11 @@ struct RidingNumberView: View {
     var centered = false
     /// Set at the box's vertical middle (a strip's one line) rather than its top.
     var middle = false
+    /// Range at this pace still learning, where the name is hidden (Halo's and Trace's big reading): the "?" sits at the
+    /// upper right of the value as drawn (LearningCue.placeByValue, council 2.0.8 P3).
+    var learning: RangeLearning.Why = .NONE
+    @Environment(\.ridingLearning) private var learningHook
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     struct Fit: Equatable {
         var size: CGFloat
@@ -68,7 +73,42 @@ struct RidingNumberView: View {
         return max(1, size)
     }
 
+    /// Where the value's line ends and its glyphs' top, in the box, as body draws it (NumberView.noteDrawn): the unit
+    /// counts only when it's beside the value. Nil with nothing drawn.
+    static func drawn(_ shown: RidingShown, maxSize: CGFloat, unitBelow: Bool, centered: Bool, middle: Bool, in box: CGSize) -> (right: CGFloat, top: CGFloat)? {
+        guard !shown.main.isEmpty, box.width > 0, box.height > 0 else { return nil }
+        let size = fit(shown, maxSize: maxSize, unitBelow: unitBelow, in: box)
+        let f = fonts(size, unitBelow: unitBelow)
+        let capHeight = cap(f.big)
+        let baseline = middle ? (box.height + capHeight) / 2 : capHeight + 2
+        let beside = unitBelow || shown.suffix.isEmpty ? 0 : gap(shown.suffix, f.small) + width(shown.suffix, f.small)
+        let line = width(shown.prefix, f.small) + width(shown.main, f.big) + width(shown.fraction, f.fraction) + beside
+        let x: CGFloat = centered ? max(0, (box.width - line) / 2) : 0
+        let glyphs = CTLineGetBoundsWithOptions(CTLineCreateWithAttributedString(NSAttributedString(string: shown.main, attributes: [.font: f.big])),
+                                                .useGlyphPathBounds)
+        return (x + line, baseline - glyphs.maxY)
+    }
+
     var body: some View {
+        canvas.overlay { cue }
+    }
+
+    /// The "?" beside the value (radius half the name's text size, as LearningCue's), with its rings while owed.
+    @ViewBuilder private var cue: some View {
+        if learning != .NONE, let hook = learningHook {
+            GeometryReader { g in
+                if let at = Self.drawn(shown, maxSize: maxSize, unitBelow: unitBelow, centered: centered, middle: middle, in: g.size) {
+                    let diameter = RidingType.size(RidingMetrics.labelSize, typeSize)
+                    let radius = diameter / 2
+                    RidingLearningCue(size: diameter, ringing: RangeLearning.rings(learning, seen: hook.seen, stopped: hook.stopped,
+                                                                                    motion: hook.motion, onScreen: hook.onScreen))
+                        .position(x: at.right + 6 + radius, y: at.top - radius * 0.35)
+                }
+            }
+        }
+    }
+
+    private var canvas: some View {
         Canvas { ctx, box in
             guard !shown.main.isEmpty else { return }
             let size = Self.fit(shown, maxSize: maxSize, unitBelow: unitBelow, in: box)

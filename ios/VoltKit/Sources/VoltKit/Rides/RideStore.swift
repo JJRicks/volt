@@ -63,6 +63,86 @@ public enum RideStore {
         /// maximum take it), or nil. A replay carries it; the saved index's preview doesn't (its layout is shared with
         /// Android): RideLibrary.trendWithTemperatures replays such a ride (#969).
         public var temperatureC: Double? = nil
+        /// The live readings (LIVE_* bits) missing on points a preview thinned away just before this one (#969 round 3,
+        /// Android #987): the live line breaks here as it would have there (RideChartData.live; keepThinned). In memory
+        /// only: the saved index keeps none, and a point that kept every one is 0.
+        var thinnedMissing = 0
+        static let LIVE_VOLTAGE = 1, LIVE_POWER = 2, LIVE_SPEED = 4, LIVE_BATTERY = 8
+
+        /// The LIVE_* bit of a live chart key (RideChartData.live's: power for anything else).
+        static func liveBit(_ key: String) -> Int {
+            key == "voltage_v" ? LIVE_VOLTAGE : key == "speed_kmh" ? LIVE_SPEED : key == "battery_percent" ? LIVE_BATTERY : LIVE_POWER
+        }
+        /// True when a point thinned away just before this one was missing key's live reading.
+        func missedBefore(_ key: String) -> Bool { thinnedMissing & Point.liveBit(key) != 0 }
+        /// The live readings this point misses (nil or not finite), with those its thinned-away neighbours missed.
+        var missingLive: Int {
+            var bits = thinnedMissing
+            if Point.absent(voltageV) { bits |= Point.LIVE_VOLTAGE }
+            if Point.absent(powerW) { bits |= Point.LIVE_POWER }
+            if Point.absent(speedKmh) { bits |= Point.LIVE_SPEED }
+            if Point.absent(batteryPercent) { bits |= Point.LIVE_BATTERY }
+            return bits
+        }
+        private static func absent(_ value: Double?) -> Bool { value == nil || !value!.isFinite }
+        /// This point, also missing missing's readings before it, with temperature as its battery temperature.
+        func thinned(_ missing: Int, _ temperature: Double?) -> Point {
+            var p = self
+            p.temperatureC = temperature
+            p.thinnedMissing = thinnedMissing | missing
+            return p
+        }
+    }
+
+    /// RideStore.trendPoints: the kept points plus the latest one when the stride left it out, spread over at most
+    /// maxPoints (and 600). What the spreading and the stride drop is kept (keepThinned): their missing live readings
+    /// break the live line at the kept point after them, and a battery temperature moves to a kept neighbour (#987).
+    static func trendPoints(_ a: Accumulator, _ maxPoints: Int) -> [Point] {
+        guard maxPoints > 0 else { return [] }
+        var source = a.points
+        // The latest sample, when the stride skipped it, takes what the samples skipped before it held.
+        if let last = a.lastPoint, source.isEmpty || source[source.count - 1] != last {
+            let kept = keepThinned(&source, source.count - 1, last, a.thinnedMissing, a.thinnedWarm)
+            source.append(kept)
+        }
+        var result: [Point] = []
+        let count = Swift.min(Swift.min(maxPoints, maxTrendPoints), source.count)
+        var taken = -1
+        for i in 0..<count {
+            let index = count <= 1 ? source.count - 1 : Int(Int64(i) * Int64(source.count - 1) / Int64(count - 1))
+            var missing = 0
+            var warm: Point?
+            var skipped = taken + 1
+            while skipped < index {
+                let dropped = source[skipped]
+                missing |= dropped.missingLive
+                if dropped.temperatureC != nil { warm = dropped }
+                skipped += 1
+            }
+            let kept = keepThinned(&result, result.count - 1, source[index], missing, warm)
+            result.append(kept)
+            taken = index
+        }
+        return result
+    }
+
+    /// What a preview keeps of the points it thins away (#969 round 3, Android #987): next, the kept point after them,
+    /// takes their missing live readings (Point.thinnedMissing), so the live line still breaks there, and, with no
+    /// battery temperature of its own, the latest one among them (warm) from its own recorded stretch, so a ride with only
+    /// a few temperatures keeps them. A temperature from before a recorded gap goes to the kept point before them instead
+    /// (kept's previous index, -1 for none), if that one has none. Returns next as kept.
+    static func keepThinned(_ kept: inout [Point], _ previous: Int, _ next: Point, _ missing: Int, _ warm: Point?) -> Point {
+        var temperature = next.temperatureC
+        if let warm {
+            if warm.segment == next.segment {
+                if temperature == nil { temperature = warm.temperatureC }
+            } else if previous >= 0 {
+                let before = kept[previous]
+                if before.temperatureC == nil && before.segment == warm.segment { kept[previous] = before.thinned(0, warm.temperatureC) }
+            }
+        }
+        let left = missing & ~next.missingLive
+        return left == 0 && temperature == next.temperatureC ? next : next.thinned(left, temperature)
     }
 
     // ---------------------------------------------------------------- stop reasons
@@ -167,6 +247,10 @@ public enum RideStore {
         var heldDrawWh = 0.0, heldRegeneratedWh = 0.0
         var previousSignUnknown = false
         var lastPoint: Point?
+        /// What the samples the stride skipped since the last kept point held (keepThinned): missing live readings, the
+        /// latest temperature.
+        var thinnedMissing = 0
+        var thinnedWarm: Point?
         var throughputWh = 0.0, drawWh = 0.0, regeneratedWh = 0.0, speedDistance = 0.0, movingDistance = 0.0
         var movingThroughputWh = 0.0, stationaryThroughputWh = 0.0, unknownMotionThroughputWh = 0.0
         public internal(set) var points: [Point] = []
@@ -331,11 +415,24 @@ public enum RideStore {
             if keepAllPoints { points.append(point) }
             else if (samples - 1) % pointStride == 0 {
                 if points.count >= RideStore.maxTrendPoints {
+                    // Halving: each dropped point's missing readings and temperature go to the kept ones beside it.
                     var i = points.count - 2
-                    while i > 0 { points.remove(at: i); i -= 2 }
+                    while i > 0 {
+                        let dropped = points.remove(at: i)
+                        let kept = RideStore.keepThinned(&points, i - 1, points[i], dropped.missingLive, dropped.temperatureC != nil ? dropped : nil)
+                        points[i] = kept
+                        i -= 2
+                    }
                     pointStride *= 2
                 }
-                points.append(point)
+                let kept = RideStore.keepThinned(&points, points.count - 1, point, thinnedMissing, thinnedWarm)
+                lastPoint = kept
+                thinnedMissing = 0
+                thinnedWarm = nil
+                points.append(kept)
+            } else {
+                thinnedMissing |= point.missingLive
+                if point.temperatureC != nil { thinnedWarm = point }
             }
         }
     }

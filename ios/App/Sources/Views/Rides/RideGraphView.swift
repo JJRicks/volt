@@ -28,6 +28,10 @@ struct RideChartPanel: View {
     /// (RideChartData.replayTemperatures). Nil never reads them.
     var wantTemperatures: ((Bool) -> Void)? = nil
     @State private var onScreen = false
+    /// The pages open over riding details when this panel appeared (RideChartCover): more later covers it (#987).
+    @State private var ownDepth = 0
+    @ObservedObject private var cover = RideChartCover.shared
+    @Environment(\.scenePhase) private var scenePhase
     @State private var chosen: Set<String> = []
     @State private var from = 0.0
     @State private var to = 1.0
@@ -77,7 +81,11 @@ struct RideChartPanel: View {
                     .overlay(Text(L.ridesLoading).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted))
                     .accessibilityElement(children: .ignore).accessibilityLabel(L.ridesLoading)
             } else {
-                RideChartChips(series: series, chosen: $chosen, settings: settings, miles: miles)
+                // A ride that recorded temperatures not read yet offers Battery temperature with data: choosing it reads
+                // them (RideChartData.offersData, #987).
+                RideChartChips(series: series, chosen: $chosen, settings: settings, miles: miles) {
+                    RideChartData.offersData($0, recordedMaximumC: ride.maximumTemperatureC, temperaturesRead: temperaturePoints != nil)
+                }
                 // RideChartView's layout, inline as in the full chart: each chosen line's own axis column (whole
                 // columns within a third of the width, the rest a drag away), then the plot with its time labels
                 // under it (0:00 … the end, thinned to fit: ChartTimeline).
@@ -106,7 +114,9 @@ struct RideChartPanel: View {
         .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(VoltPalette.surface))
         .accessibilityIdentifier("ride-chart")
         .onChange(of: points?.count) { _, _ in from = 0; to = 1; inspected = .nan; askTemperatures() }
-        .onAppear { chosen = Self.readChoice(settings); onScreen = true; askTemperatures() }
+        .onAppear { chosen = Self.readChoice(settings); ownDepth = cover.depth; onScreen = true; askTemperatures() }
+        .onChange(of: cover.depth) { _, _ in askTemperatures() }
+        .onChange(of: scenePhase) { _, _ in askTemperatures() }
         .onDisappear { onScreen = false; askTemperatures() }
         .onChange(of: reread) { _, _ in chosen = Self.readChoice(settings) }
         .onChange(of: chosen) { _, _ in askTemperatures() }
@@ -117,7 +127,11 @@ struct RideChartPanel: View {
     private func askTemperatures() {
         guard let wantTemperatures else { return }
         let wanted = points != nil && temperaturePoints == nil
-            && RideChartData.replayTemperatures(chosen: chosen.contains(RideChartData.temperatureKey), expandedPanel: false, onScreen: onScreen,
+            && RideChartData.replayTemperatures(chosen: chosen.contains(RideChartData.temperatureKey), expandedPanel: false,
+                                                // On screen: shown, the app not in the background, and no page opened
+                                                // over it (the comparison; #987 RidesScreen.coveredByPage).
+                                                onScreen: onScreen && scenePhase != .background
+                                                    && !RideChartCover.covered(depth: cover.depth, own: ownDepth),
                                                 previewHasTemperatures: RideChartData.anyTemperature(points),
                                                 recordedMaximumC: ride.maximumTemperatureC)
         wantTemperatures(wanted)
@@ -368,6 +382,8 @@ struct RideChartChips: View {
     @Binding var chosen: Set<String>
     let settings: UserDefaults
     let miles: Bool
+    /// Whether a line's chip offers it with data (no "· no data"); the line's own values unless the panel says more.
+    var offered: (RideChartData.Series) -> Bool = { $0.available }
 
     var body: some View {
         ChipFlow(spacing: 6) {
@@ -375,7 +391,8 @@ struct RideChartChips: View {
                 let on = chosen.contains(s.key)
                 let label = RideChartPanel.notedLabel(s)
                 let limit: String = s.key == "wh_per_distance" ? L.chartChipFrom(miles: miles) : ""
-                let words: String = RideChartPanel.mark(s.index) + label + limit + (s.available ? "" : L.chartChipNoData)
+                let data = offered(s)
+                let words: String = RideChartPanel.mark(s.index) + label + limit + (data ? "" : L.chartChipNoData)
                 let tint: Color = Color(hex: s.color)
                 let fill: Color = on ? tint.opacity(0.2) : VoltPalette.raised
                 let edge: Color = on ? tint : VoltPalette.outline
@@ -394,8 +411,8 @@ struct RideChartChips: View {
                         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(edge, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(s.key == "wh_per_distance" ? L.chartSeriesOnlyAt(label, miles: miles, available: s.available)
-                                    : L.chartSeries(label, available: s.available))
+                .accessibilityLabel(s.key == "wh_per_distance" ? L.chartSeriesOnlyAt(label, miles: miles, available: data)
+                                    : L.chartSeries(label, available: data))
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }

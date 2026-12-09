@@ -33,10 +33,12 @@ public enum RangeLearning {
             self.readable = readable; self.rides = rides; self.batteryPoints = batteryPoints; self.km = km; self.olderRides = olderRides
         }
 
-        /// Nil for no result.
+        /// Nil for no result. A result beside an unreadable journal isn't readable either, even when Volt's distance
+        /// model is ready (council 2.0.8 P3): the ride that couldn't be read might have counted, so no exact countdown.
         public static func of(_ r: LearnedRangeEstimate.Result?) -> Progress? {
             guard let r else { return nil }
-            return Progress(readable: r.status != .UNAVAILABLE, rides: r.energyRides, batteryPoints: r.gaugePoints, km: r.energyKm,
+            let readable = r.status != .UNAVAILABLE && r.unreadableRides == 0
+            return Progress(readable: readable, rides: r.energyRides, batteryPoints: r.gaugePoints, km: r.energyKm,
                             olderRides: r.olderRides)
         }
 
@@ -54,24 +56,36 @@ public enum RangeLearning {
     }
 
     /// Why Range at this pace carries the "?". `paceModel`: RidingSession.paceModel (the live energy model runs, or its
-    /// answer hasn't come yet); `powerSeen`: this riding mode has had a power reading; `readingsSeen`: it has had a
-    /// battery reading, so a missing power reading means the scooter has none.
-    public static func why(_ content: String?, paceModel: Bool, progress: Progress?, powerSeen: Bool, readingsSeen: Bool) -> Why {
+    /// answer hasn't come yet); `powerSeen`: this riding mode has had a power reading; `powerMissing`: battery readings
+    /// have kept coming for a while with no power reading among them (RidingSession.powerMissing), so the scooter has
+    /// none; never on the first battery reading.
+    public static func why(_ content: String?, paceModel: Bool, progress: Progress?, powerSeen: Bool, powerMissing: Bool) -> Why {
         if content != RidingLayout.RANGE_AT_PACE || paceModel { return .NONE }
         let power = powerSeen || progress?.powerEvidence == true
-        return !power && readingsSeen ? .NO_POWER : .LEARNING
+        return !power && powerMissing ? .NO_POWER : .LEARNING
+    }
+
+    /// How long battery readings come without a power reading before riding mode says the scooter has none: at least
+    /// 5 s, and three of the electrical report's intervals when it's polled slower (a battery reading can land a second
+    /// or more before the first power reading on a scooter that has them; council 2.0.8 P3).
+    public static let NO_POWER_WAIT_MS: Int64 = 5000
+    public static func noPowerWaitMs(_ electricalIntervalMs: Int64) -> Int64 {
+        Swift.max(NO_POWER_WAIT_MS, RidingValues.STALE_INTERVALS * Swift.max(0, electricalIntervalMs))
     }
 
     /// The shortfall against the energy model's thresholds: rides first, then battery used; distance only when it's the
     /// one thing left. No countdown without a readable result. The battery figure is what the rider must use, not what
-    /// the model still has to count: each ride's first, partial point never counts, so each ride still needed (at least
-    /// one whenever battery is short) adds that point back.
+    /// the model still has to count: each ride's first, partial point never counts, so each ride still needed adds that
+    /// point back. With the rides already enough, battery alone is short and the rides it takes are estimated from the
+    /// rider's own average ride (counted points per ride so far, never under 1), at least one (council 2.0.8 P3): three
+    /// 4% rides count 9, so 11 more to count is 4 more such rides, about 15%.
     public static func gap(_ p: Progress?) -> Gap {
         guard let p, p.readable else { return Gap(line: .NONE, rides: 0, batteryPoints: 0, km: 0, olderRides: false) }
         let rides = Swift.max(0, LearnedRangeEstimate.minRides - p.rides)
         let short: Double = LearnedRangeEstimate.minBatteryPoints - Double(p.batteryPoints) - 1e-9
         let counted = Int(Swift.max(0, short.rounded(.up)))
-        let points = counted > 0 ? counted + Swift.max(rides, 1) * UNCOUNTED_PER_RIDE : 0
+        let perRide = rides > 0 ? rides : ridesFor(counted, p)
+        let points = counted > 0 ? counted + perRide * UNCOUNTED_PER_RIDE : 0
         let km = Swift.max(0, LearnedRangeEstimate.minDistanceKm - p.km)
         let line: Line
         if rides > 0 && points > 0 { line = .RIDES_AND_BATTERY }
@@ -82,14 +96,24 @@ public enum RangeLearning {
         return Gap(line: line, rides: rides, batteryPoints: points, km: line == .DISTANCE ? km : 0, olderRides: p.olderRides > 0)
     }
 
+    /// The rides it takes to count this many more points at the rider's average ride so far (counted points per ride
+    /// with power readings, taken as at least 1, so a history of tiny rides can't ask for an endless number), at least one.
+    public static func ridesFor(_ counted: Int, _ p: Progress) -> Int {
+        if counted <= 0 { return 0 }
+        let average: Double = p.rides > 0 ? Swift.max(1, Double(p.batteryPoints) / Double(p.rides)) : 1
+        let needed: Double = Double(counted) / average - 1e-9
+        return Swift.max(1, Int(needed.rounded(.up)))
+    }
+
     /// A distance left, in the rider's unit, rounded up to a tenth so it never reads 0.0.
     public static func tenthsUp(_ km: Double, _ units: String?) -> Double {
         let tenths: Double = RidingFocus.distance(km, units) * 10 - 1e-9
         return tenths.rounded(.up) / 10
     }
 
-    /// The rings pulse until the first tap, only while stopped, never with animations off, and only while Volt is on
-    /// screen.
+    /// The rings pulse until the first tap, only while stopped, never with animations off, and only while Volt is in
+    /// sight: in front or visible but not active (the app switcher's card, Control Center or a notification over it),
+    /// as Android follows the activity's start and stop rather than its resume (council 2.0.8 P3).
     public static func rings(_ why: Why, seen: Bool, stopped: Bool, motion: Bool, onScreen: Bool) -> Bool {
         why != .NONE && !seen && stopped && motion && onScreen
     }
