@@ -125,6 +125,32 @@ final class SimulatedRideIsolationTests: XCTestCase {
         XCTAssertFalse(archived.contains { $0.contains(sim) }, "no simulated ride nor its phone files: \(archived)")
     }
 
+    /// Council #1028 r3 F05: finding the simulated rides (Back up's counts, every restore pick, every backup) reads only
+    /// each journal's head, never the whole journal. Here each journal goes on past its START with a record longer than
+    /// any reader takes and a megabyte of rows: a parse of the journal (as before) refuses it and misses the simulated
+    /// ride. F04 (r3): a phone holding only simulated rides has data (Replace everything isn't preselected over them),
+    /// though no backup counts them.
+    func testFindingSimulatedRidesReadsOnlyEachJournalsHead() throws {
+        let store = try BackupRestoreStore(root.appendingPathComponent("app"))
+        let lib = try RideLibrary(directory: store.files.appendingPathComponent("rides"), heldDirectory: root.appendingPathComponent("held"))
+        let sim = try ride(lib, "simulation", now - 2 * day)
+        XCTAssertEqual(try BackupArchive.inventory(store)["rides"]?[0], 0, "a simulated ride is never counted for a backup")
+        XCTAssertTrue(BackupArchive.hasData(store), "but it is this phone's data")
+        let real = try ride(lib, "A", now - day)
+        let long = "1,NOTE," + String(repeating: "x", count: 70_000) + "\n"
+        let tail = Data((long + String(repeating: "1,GAP,,0,0,,,,,,,,,,\n", count: 50_000)).utf8)
+        for id in [sim, real] {
+            var journal = try Data(contentsOf: try lib.journal(id))
+            journal.append(tail)
+            try journal.write(to: try lib.journal(id))
+        }
+        XCTAssertEqual(RideArchive.simulatedRides(store.files), [sim], "found from its head alone")
+        let collected = try BackupArchive.collect(BackupSourceFiles(files: store.files, database: nil), ["rides"]).map(\.name)
+        XCTAssertTrue(collected.contains("files/rides/\(real).csv"), "\(collected)")
+        XCTAssertFalse(collected.contains { $0.contains(sim) }, "\(collected)")
+        XCTAssertEqual(try BackupArchive.inventory(store)["rides"]?[0], 1, "Back up counts the real ride only")
+    }
+
     /// Council #1028 r2 F06: a phone journal left empty (Volt ended while its header was written) gets its header back
     /// when a recovery ends the ride, so a restore reads it; a journal with whole lines keeps them, an absent one stays
     /// absent. Real rides go through the same repair.
