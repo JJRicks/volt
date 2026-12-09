@@ -25,8 +25,9 @@ extension L {
     static var backupNotIncludedPreferences: String { TextCatalog.string("backup_not_included_preferences") }
     static var backupChooseFile: String { TextCatalog.string("backup_choose_file") }
     static var backupChooseAnother: String { TextCatalog.string("backup_choose_another") }
-    static var backupCloseVolt: String { TextCatalog.string("backup_close_volt") }
-    static var backupCloseTitle: String { TextCatalog.string("backup_close_title") }
+    /// The confirmation's title: Android's "Close Volt?" (backup_close_title) is literal there, as its process ends; the
+    /// iPhone closes only the page (and reads the app's data again), so it names the page (IOS-ANDROID-DIFFERENCES).
+    static var backupCloseTitle: String { TextCatalog.string("ios_backup_close_title") }
     static var backupCloseNothingChanged: String { TextCatalog.string("backup_close_nothing_changed") }
     static var backupStayHere: String { TextCatalog.string("backup_stay_here") }
     static var backupCounting: String { TextCatalog.string("backup_counting") }

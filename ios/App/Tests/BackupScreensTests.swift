@@ -746,6 +746,20 @@ final class BackupScreensTests: XCTestCase {
         XCTAssertEqual(BackupFlow.cutPassword(emoji), emoji)
     }
 
+
+    /// Owner, Dec 9: on the iPhone the bottom button doesn't close Volt (the page closes and the app's model is built
+    /// again), so it says Close (common_close), never Android's "Close Volt", and its confirmation names the page; the
+    /// confirmation's text and Stay here are Android's.
+    @MainActor
+    func testTheCloseButtonSaysWhatItDoes() {
+        XCTAssertEqual(BackupPage.closeButton, TextCatalog.string("common_close"))
+        XCTAssertNotEqual(BackupPage.closeButton, TextCatalog.string("backup_close_volt"))
+        XCTAssertEqual(BackupPage.closeConfirmTitle, TextCatalog.string("ios_backup_close_title"))
+        XCTAssertEqual(BackupPage.closeConfirmTitle, "Close Back up & restore?")
+        XCTAssertFalse(BackupPage.closeConfirmTitle.contains("Volt"))
+        XCTAssertEqual(L.backupCloseNothingChanged, TextCatalog.string("backup_close_nothing_changed"))
+        XCTAssertEqual(L.backupStayHere, TextCatalog.string("backup_stay_here"))
+    }
 }
 
 // MARK: - #1029 r1: which set-aside owner key a restore installs, through the page (F04, F05, F03)
