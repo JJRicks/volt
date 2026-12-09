@@ -276,7 +276,19 @@ public final class CapabilityResolverTest {
         CapabilityResolver.Decision noOff=decide("energy_recovery",sGroup,s,parked());
         check(Arrays.equals(noOff.values(),new int[]{30,60,90})&&noOff.variant.id.equals("energy_recovery.levels_no_off")&&!noOff.allows(0),"S has no Off");
         // Clean's round action fills at any setting but Off (QuickActionLayout.setting): the model's Off, or none.
-        check(Integer.valueOf(0).equals(decide("energy_recovery",q,s,parked()).offValue())&&noOff.offValue()==null,"Energy recovery's Off: 0 on 2585, none on S");
+        // Version 22: S shows an Off a kept Experimental try left, never offering it, so its Off is that shown 0 (council review 6251818003, F01).
+        check(Integer.valueOf(0).equals(decide("energy_recovery",q,s,parked()).offValue())&&Integer.valueOf(0).equals(noOff.offValue())
+                &&!noOff.allows(0)&&Arrays.equals(noOff.values(),new int[]{30,60,90}),"Energy recovery's Off: 0 on 2585, the shown (never offered) 0 on S");
+        byte[] keptData=data.clone();keptData[5]=0;
+        CapabilityResolver.Decision keptOff=decide("energy_recovery",sGroup,status(keptData,SEEN),parked());
+        check(keptOff.available()&&Integer.valueOf(0).equals(keptOff.current())&&"Off".equals(keptOff.label(0))&&!keptOff.allows(0)
+                &&Arrays.equals(keptOff.values(),new int[]{30,60,90}),"S reads a kept Off without offering it: "+keptOff);
+        // Clean's circle (QuickAccessGrid.offValue takes the decision's Off): off at the kept Off, on at Low, Medium and High.
+        check(QuickActionLayout.setting(keptOff.current(),keptOff.offValue(),true).look==QuickActionLayout.Look.OFF,"Clean's energy recovery circle on S at a kept Off is drawn off");
+        for(int level:new int[]{30,60,90})check(QuickActionLayout.setting(level,keptOff.offValue(),true).look==QuickActionLayout.Look.ON,"Clean's energy recovery circle on S at "+level+" is drawn on");
+        // A shown value that isn't labelled Off (S's kick-start below 3 km/h) is never an Off.
+        CapabilityResolver.Decision start=decide("start_speed",sGroup,s,parked());
+        check(start.variant==null||start.offValue()==null,"Kick-start has no Off on S: "+start.offValue());
         for(String pid:new String[]{"27011","25431","24021","24421","26191","23451","24411","26111","25451","27821"})
             check(decide("energy_recovery",ModelRegistryTest.both("Q"+pid.substring(0,4)+"ZZ9US7777777",pid),s,parked()).allows(0),"Off for "+pid);
         for(String pid:new String[]{"27141","27041","23451","24031"}){

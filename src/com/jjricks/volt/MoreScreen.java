@@ -2518,8 +2518,6 @@ public final class MoreScreen implements AppScreen {
             TextView why = ui.text(verify ? T.moreLabVerifyWhy()
                     : labWhy(f.key, ble.descriptor()), 13.5f, false);
             why.setTextColor(ui.muted); why.setPadding(0, ui.dp(4), 0, 0); cw.addView(why);
-            // Energy recovery Off beside a Low–High Scooter settings row: the official app does offer the control here, so no "why" line.
-            if (why.getText().length() == 0) why.setVisibility(View.GONE);
             LinearLayout.LayoutParams cwp = new LinearLayout.LayoutParams(0, -2, 1); cwp.leftMargin = ui.dp(12); caution.addView(cw, cwp);
             body.addView(caution);
             LinearLayout facts = ui.groupCard(); LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(-1, -2); fp.topMargin = ui.dp(12);
@@ -2693,8 +2691,10 @@ public final class MoreScreen implements AppScreen {
     private static String labWhy(String key, DeviceDescriptor d) {
         // A lower kick-start try beside the region's 3–5 km/h Scooter settings row: the official app does offer it here.
         if (key.equals("start_speed") && ModelRegistry.lowStartBesideOrdinary(d)) return T.moreLabWhyRegionStart();
-        if (key.equals("energy_recovery") && ModelRegistry.energyOffBesideOrdinary(d)) return "";
-        int[] n = ModelRegistry.offeredElsewhere(key, d);
+        // Energy recovery Off beside a Low–High Scooter settings row: the official app doesn't offer Off here, so the
+        // standard caveat (more_lab_why_none), never "offered on N other models".
+        boolean energyOff = key.equals("energy_recovery") && ModelRegistry.energyOffBesideOrdinary(d);
+        int[] n = energyOff ? new int[4] : ModelRegistry.offeredElsewhere(key, d);
         return n[2] > 0 ? T.moreLabWhyOffered(n[2], n[2])
                 : T.moreLabWhyNone();
     }
