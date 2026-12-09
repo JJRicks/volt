@@ -34,9 +34,10 @@ final class ParityExportSetup {
         out.open('{');
         out.key("format").str("volt-parity").key("version").num(ParityExport.VERSION).key("generator").str("tests/ParityExportSetup.java")
                 .key("covers").str("OwnerIdentityParser, KeyRoute, NewOwnerKey, NewKeyGate, MadeKeyPrompt, FindNearby, ProximityFollowUp, "
-                        + "OwnerRelease, ReleaseHolds, ScooterCommands' PIN rules and the frames setup and security send");
+                        + "OwnerRelease, ReleaseHolds, ScooterCommands' PIN rules and the frames setup and security send, SetupWays");
         parser(out);
         keyRoute(out);
+        setupWays(out);
         newKey(out);
         madeKeyPrompt(out);
         findNearby(out);
@@ -295,7 +296,7 @@ final class ParityExportSetup {
             }
         out.close(']');
         String[] words = {null, "", "made", "typed", "shizuku", "chrome_usb", "desktop_helper", "helper_file", "setup_file", "unknown",
-            "MADE", "future_route", "a", "abcdefghijklmnopqrstuvwxyzabcdef", "abcdefghijklmnopqrstuvwxyzabcdefg", "made ", "ma-de", "é", "x1"};
+            "account_id", "MADE", "future_route", "a", "abcdefghijklmnopqrstuvwxyzabcdef", "abcdefghijklmnopqrstuvwxyzabcdefg", "made ", "ma-de", "é", "x1"};
         out.key("words").open('[');
         for (String w : words) {
             out.open('{').key("word"); if (w == null) out.nul(); else out.str(w);
@@ -312,6 +313,73 @@ final class ParityExportSetup {
         }
         out.close(']');
         out.close('}');
+    }
+
+    // ------------------------------------------------------------------ setup's ways (2.0.8, #994)
+
+    /**
+     * SetupWays: the ranking for every combination of build, answers (each question's words, no answer and a word Volt
+     * doesn't know), ticks, Android version and a refused made key; which questions are asked; the report's words; and
+     * ConnectionReport's route groups.
+     */
+    private static void setupWays(ParityExport.Json out) {
+        out.key("setupWays").open('{');
+        String[] haves = {SetupWays.HAVE_YES, SetupWays.HAVE_NO, null, "maybe"};
+        String[] navees = {SetupWays.NAVEE_KEEP, SetupWays.NAVEE_VOLT_ONLY, SetupWays.NAVEE_NOT_SURE, null, "Volt_only"};
+        boolean[] tf = {false, true};
+        out.key("rank").open('[');
+        for (SetupWays.Build build : SetupWays.Build.values()) for (String have : haves) for (String navee : navees)
+            for (boolean computer : tf) for (boolean cable : tf) for (boolean android11 : tf) for (boolean refused : tf) {
+                SetupWays.Ranking r = SetupWays.rank(build, have, navee, computer, cable, android11, refused);
+                out.open('{').key("build").str(build.name()).key("have"); opt(out, have);
+                out.key("navee"); opt(out, navee);
+                out.key("computer").bool(computer).key("cable").bool(cable).key("android11").bool(android11).key("refused").bool(refused);
+                out.key("best"); ways(out, r.best);
+                out.key("other"); ways(out, r.other);
+                out.key("warning").bool(r.removeFromNaveeFirst).key("first").str(r.first()).close('}');
+            }
+        out.close(']');
+        out.key("questions").open('[');
+        for (String have : haves) for (String navee : navees) {
+            out.open('{').key("have"); opt(out, have);
+            out.key("navee"); opt(out, navee);
+            out.key("asksNavee").bool(SetupWays.asksNavee(have)).key("asksKit").bool(SetupWays.asksKit(have, navee))
+                    .key("keepsNavee").str(SetupWays.keepsNavee(have, navee)).close('}');
+        }
+        out.close(']');
+        String[] words = {null, "", "webadb", "shizuku", "capture", "new_key", "restore", "backup", "identity", "account", "none",
+            "new_key_refused", "account_refused", "owner_rejected", "yes", "no", "not_sure", "not_asked", "NONE", "Account", "x"};
+        out.key("words").open('[');
+        for (String w : words) {
+            out.open('{').key("word"); opt(out, w);
+            out.key("way").str(SetupWays.way(w)).key("shown").str(SetupWays.shown(w)).key("tag").str(w == null ? "" : SetupWays.tag(w))
+                    .key("group").str(ConnectionReport.routeGroup(w)).close('}');
+        }
+        out.close(']');
+        out.key("routeGroups").open('[');
+        for (String route : KeyRoute.ROUTES) out.open('{').key("route").str(route).key("group").str(ConnectionReport.routeGroup(route)).close('}');
+        out.close(']');
+        out.key("report").open('[');
+        for (String way : new String[]{null, "new_key", "unknown", "account"}) for (String keeps : new String[]{null, "yes", "no", "not_sure", "not_asked", "maybe"})
+            for (String shown : new String[]{null, "none", "new_key_refused", "account_refused", "owner_rejected", "OWNER_REJECTED"}) {
+                out.open('{').key("way"); opt(out, way);
+                out.key("keeps"); opt(out, keeps);
+                out.key("shown"); opt(out, shown);
+                out.key("report").open('{');
+                for (Map.Entry<String, Object> e : SetupWays.report(way, keeps, shown).entrySet()) {
+                    out.key(e.getKey());
+                    if (e.getValue() instanceof Boolean) out.bool((Boolean) e.getValue()); else out.str(String.valueOf(e.getValue()));
+                }
+                out.close('}').close('}');
+            }
+        out.close(']');
+        out.close('}');
+    }
+
+    private static void ways(ParityExport.Json out, List<SetupWays.Way> ways) {
+        out.open('[');
+        for (SetupWays.Way w : ways) out.open('{').key("route").str(w.route).key("detail").str(w.detail.name()).key("available").bool(w.available()).close('}');
+        out.close(']');
     }
 
     // ------------------------------------------------------------------ a new key
