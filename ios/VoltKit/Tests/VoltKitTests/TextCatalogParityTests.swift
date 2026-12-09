@@ -155,6 +155,20 @@ final class TextCatalogParityTests: XCTestCase {
         XCTAssertEqual(TextCatalog.pluralCategory(-1, language: "en"), "one")
     }
 
+    func testARegionalLanguageShowsItsParentsPluralByTheParentsRules() {
+        // gen_ios_catalog.py leaves out a pt-BR plural that only values-pt has: pt-BR then shows pt-PT's items by
+        // pt-PT's rules (0 is "other" there, "one" in pt-BR), as Java's parity export does.
+        let entry: [String: TextCatalog.Value] = ["en": .plural(["one": "%1$lld charge", "other": "%1$lld charges"]),
+                                                  "pt-PT": .plural(["one": "%1$lld carga", "other": "%1$lld cargas"])]
+        let (shown, value) = TextCatalog.shown(entry, language: "pt-BR")
+        XCTAssertEqual(shown, "pt-PT")
+        XCTAssertEqual(value, entry["pt-PT"])
+        XCTAssertEqual(TextCatalog.pluralCategory(0, language: shown), "other")
+        XCTAssertEqual(TextCatalog.shown(entry, language: "pt-PT").0, "pt-PT")
+        XCTAssertEqual(TextCatalog.shown(entry, language: "fr").0, "en", "no parent: English")
+        XCTAssertEqual(TextCatalog.shown(["en": .text("A"), "pt-BR": .text("B")], language: "pt-BR").1, .text("B"))
+    }
+
     /// Volt's integer plural rules against Apple's own CLDR data (a .stringsdict rendered by Foundation for each locale),
     /// for 0 to 200 and a few large numbers: an independent check of the rules both phones' cases share.
     func testPluralRulesMatchApplesCLDR() throws {
