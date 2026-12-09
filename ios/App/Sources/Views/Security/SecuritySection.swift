@@ -11,6 +11,7 @@ import VoltKit
 struct SecuritySection: View {
     @ObservedObject var connection: ScooterConnection
     @EnvironmentObject private var model: AppModel
+    @Environment(\.scenePhase) private var scenePhase
     @State private var settingPin = false
     @State private var guide = false
     @State private var pairInfo = false
@@ -54,6 +55,12 @@ struct SecuritySection: View {
         }
         // Leaving Security drops a switch change still waiting for its PIN read: never sent (MoreScreen.close).
         .onDisappear { connection.securityLeft() }
+        // Security on screen reads the PIN state itself, once per visit and link (Android #991, readOnOpen). Leaving
+        // Volt ends the visit (AppModel.appVisible → securityLeft), so coming back to Security is a new visit that reads
+        // again; nothing is asked while Volt isn't in front (#1029 r1 F01).
+        .onAppear { if scenePhase == .active { connection.securityShown() } }
+        .onChange(of: connection.controls) { _, _ in if scenePhase == .active { connection.securityShown() } }
+        .onChange(of: scenePhase) { _, phase in if phase == .active { connection.securityShown() } }
         #if DEBUG
         .onAppear {
             switch SecurityRenderScenes.sheet() {

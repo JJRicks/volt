@@ -87,14 +87,16 @@ enum KeyBackups {
     /// The guard fails closed on what the backup reader can't read (Android's KeyBackups.salvaged, #972): every entry the
     /// strict reader skipped is read leniently too, and a key in text no reader can parse counts as an owner key with no
     /// profile ID, which no backup keeps and no saved backup covers. A damaged list with no key in it guards nothing.
-    static func dropped(_ live: BackupPrefs, _ incoming: [BackupProfile]) -> [BackupProfile] {
+    /// `aside` false: the phone's restore keeps set-aside text and its keys whatever it restores (the iPhone's
+    /// joinsSetAside), so only the saved list's keys are guarded.
+    static func dropped(_ live: BackupPrefs, _ incoming: [BackupProfile], aside guardsAside: Bool = true) -> [BackupProfile] {
         let items: BackupValue? = live["profiles"]?["items"]
         var mine: [BackupProfile] = BackupProfiles.readable(items)
         mine += salvaged(items, mine)
         // Text set aside (design A), and while the list is held what Set aside would move there: every key in it, with no
         // ID. A key already read from the list (with its ID and role) is guarded as that entry; only keys found nowhere
         // else are added.
-        if let aside = aside(live) { for text in SavedScooterList.texts(aside) { mine += unlisted(text, mine) } }
+        if guardsAside, let aside = aside(live) { for text in SavedScooterList.texts(aside) { mine += unlisted(text, mine) } }
         var result: [BackupProfile] = []
         for p in mine where p.configured {
             // An unparseable key (no profile ID) is never kept by the backup: which scooter it was for can't be told.
@@ -448,13 +450,14 @@ extension BackupArchive {
         }
         if replace && (!prepared.complete || categories.count != CATEGORIES.count) { throw BackupError("backup_engine_replace_everything_needs_complete") }
         let live = copy(try storage.preferences())
+        let seenRecordings = recordingsSeen(storage)
         var lines: [BackupLine] = [], additions: [String] = []
         var mapping = OrderedMap<String>(), historyMapping = OrderedMap<String>()
         var result: BackupPrefs
         let history: Bool
         if replace {
             // An owner key this phone holds that the backup lacks is gone once everything is replaced (KeyBackups).
-            for dropped in KeyBackups.dropped(live, prepared.profiles) where KeyBackups.savedAt(live["app_settings"], dropped.id, dropped.identity) == 0 {
+            for dropped in KeyBackups.dropped(live, prepared.profiles, aside: !storage.joinsSetAside) where KeyBackups.savedAt(live["app_settings"], dropped.id, dropped.identity) == 0 {
                 // A key with no profile ID: covered only by a saved backup holding the text set aside (KeyBackups.saved).
                 if !KeyBackups.saved(live, dropped) { throw BackupError("backup_engine_replace_owner_key_unsaved") }
             }
@@ -501,7 +504,10 @@ extension BackupArchive {
                 let target = mapping[d.source]!
                 if target != SKIP && target != d.source && d.source != LAYOUT_SOURCE { lines.append(en("backup_engine_plan_destination", d.name, names[target] ?? "null")) }
             }
-            if categories.contains("scooters") { scooters(prepared, live, local, mapping, &result, &lines) }
+            if categories.contains("scooters") {
+                scooters(prepared, live, local, mapping, &result, &lines)
+                if storage.joinsSetAside { joinSetAside(prepared, live, mapping, &result) }
+            }
             if categories.contains("dashboards") { perScooter("dashboards", prepared, mapping, uses, names, &result, &lines) }
             if categories.contains("preferences") {
                 let incoming = subset(prepared.preferences, "preferences")
@@ -534,7 +540,52 @@ extension BackupArchive {
         var touched = BackupPrefs()
         for name in BackupPreferences.namespaces where result[name]! != live[name]! { touched.put(name, result[name]!) }
         return BackupPlan(prepared: prepared, categories: categories, replace: replace, mapping: mapping, historyMapping: historyMapping,
-                          additions: additions, lines: lines.map(\.english), messages: lines, preferences: touched, history: history)
+                          additions: additions, lines: lines.map(\.english), messages: lines, preferences: touched, history: history,
+                          recordings: seenRecordings)
+    }
+
+    /// This phone's recordings folders, each as its file count, newest change (ms) and total size (Android #966's
+    /// recordingsSeen). A folder that can't be listed counts as -1; Replace everything then refuses at its rollback copy,
+    /// before any change (BackupTransaction).
+    static func recordingsSeen(_ storage: BackupRestoreStorage) -> String {
+        var seen = ""
+        for folder in BackupTransaction.FOLDERS {
+            let directory = storage.files.appendingPathComponent(folder)
+            var newest: Int64 = 0, bytes: Int64 = 0, count = 0
+            if let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) {
+                count = names.count
+                for name in names {
+                    let attributes = try? FileManager.default.attributesOfItem(atPath: directory.appendingPathComponent(name).path)
+                    if let date = attributes?[.modificationDate] as? Date { newest = max(newest, Int64((date.timeIntervalSince1970 * 1000).rounded(.down))) }
+                    if let size = attributes?[.size] as? NSNumber { bytes += size.int64Value }
+                }
+            } else if FileManager.default.fileExists(atPath: directory.path) { count = -1 }
+            seen += folder + ":" + String(count) + ":" + String(newest) + ":" + String(bytes) + ";"
+        }
+        return seen
+    }
+
+    /// The iPhone's merge of Scooters (joinsSetAside): the backup's set-aside text joins this phone's, texts already
+    /// here first and none twice, so the owner keys it names come too (writeAsideKeys puts them where the phone has none;
+    /// #1004 r2 F10). Android's merge keeps only its own (#993 P3).
+    /// A text naming a backup scooter the rider didn't restore as itself (Don't restore, or its data into another of
+    /// this phone's scooters) stays out, as on Android, so no key is written for it (#1029 r1 F05); the backup file
+    /// still holds it.
+    static func joinSetAside(_ prepared: BackupPrepared, _ live: BackupPrefs, _ mapping: OrderedMap<String>, _ result: inout BackupPrefs) {
+        guard case let .string(theirs)? = prepared.preferences["profiles"]?["unreadable"] else { return }
+        var notHere = Set<String>()
+        for (source, target) in mapping.entries where target != source { notHere.insert(UUID(uuidString: source)?.uuidString ?? source) }
+        let incoming = SavedScooterList.texts(theirs).filter { text in
+            guard !notHere.isEmpty, let parsed = try? BackupJson.parse(text, BackupProfiles.MAX_DEPTH), case let .object(o) = parsed,
+                  case let .string(raw)? = o["id"] else { return true }
+            return !notHere.contains(UUID(uuidString: raw)?.uuidString ?? raw)
+        }
+        var here: [String] = []
+        if case let .string(mine)? = live["profiles"]?["unreadable"] { here = SavedScooterList.texts(mine) }
+        let joined = here + incoming.filter { !here.contains($0) }
+        guard joined != here, var profiles = result["profiles"] else { return }
+        profiles.put("unreadable", .string(SavedScooterList.text(joined)))
+        result.put("profiles", profiles)
     }
 
     /// HomeStyle, the background-recording notice, Clean Home's moments and the online-map line.

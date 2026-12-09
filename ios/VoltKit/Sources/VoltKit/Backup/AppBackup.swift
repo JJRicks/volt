@@ -85,8 +85,69 @@ public enum AppBackup {
     /// the staged files as they are, so before a Replace is planned every staged ride and charge journal is put back to
     /// the scooter the backup holds it under (#716's gate for the screens: Add previewed, then Replace on one file).
     public static func plan(_ storage: AppBackupStorage, _ prepared: BackupPrepared, _ categories: [String], replace: Bool, chosen: OrderedMap<String>?) throws -> BackupPlan {
-        if replace { try refusePendingUnsaved(storage, prepared); try putJournalsBack(prepared) } else { try refuseHeld(storage) }
+        if replace { try refusePendingUnsaved(storage, prepared); try refuseKeyOverwrite(storage, prepared); try putJournalsBack(prepared) } else { try refuseHeld(storage) }
         return try BackupArchive.plan(storage, prepared, categories, replace: replace, chosen: chosen)
+    }
+    /// Replace everything never writes over an owner key no readable record names (AppBackupStorage.writeKeys refuses
+    /// it): refused at the review, before anything is written, rather than rolled back. Its guard no longer counts such
+    /// keys (joinsSetAside: Replace keeps them), so this is the check that a backup naming that scooter with another key
+    /// can't go on (#1004 r2 F11).
+    static func refuseKeyOverwrite(_ storage: AppBackupStorage, _ prepared: BackupPrepared) throws {
+        storage.scooters.reload()
+        for p in prepared.profiles where !p.identity.isEmpty {
+            guard let id = UUID(uuidString: p.id), storage.scooters.scooter(id) == nil, let here = storage.keys.keyText(for: id) else { continue }
+            if here != OwnerKeyText.normalize(p.identity) { throw BackupError("backup_engine_replace_owner_key_unsaved") }
+        }
+    }
+    /// Whether this phone has data a restore of `prepared` should merge into rather than replace (BackupArchive.hasData),
+    /// where set-aside text the chosen backup holds doesn't count: the same text in its own set-aside text, or an owner
+    /// key it holds under the same scooter ID. After Volt is deleted and installed again, iOS keeps the Keychain's owner
+    /// keys, and a backup made before holds them, so the phone counts as new (#1004 r2 F11). Any other set-aside text
+    /// still counts.
+    public static func hasData(_ storage: AppBackupStorage, _ prepared: BackupPrepared) -> Bool {
+        guard let live = try? storage.preferences() else { return true }
+        if case let .string(aside)? = live["profiles"]?["unreadable"] {
+            var theirs: [String] = []
+            if case let .string(text)? = prepared.preferences["profiles"]?["unreadable"] { theirs = SavedScooterList.texts(text) }
+            for text in SavedScooterList.texts(aside) where !theirs.contains(text) && !holdsKey(prepared, text) { return true }
+        }
+        guard let counts = try? BackupArchive.inventory(storage) else { return true }
+        return ["scooters", "rides", "charges", "history"].contains { (counts[$0]?[0] ?? 0) > 0 }
+    }
+    /// A Keychain key's own text (`{"id","identity"}`) whose scooter the backup holds with that key.
+    static func holdsKey(_ prepared: BackupPrepared, _ text: String) -> Bool {
+        guard let parsed = try? BackupJson.parse(text, BackupProfiles.MAX_DEPTH), case let .object(o) = parsed, o.count == 2,
+              case let .string(id)? = o["id"], case let .string(identity)? = o["identity"], BackupProfiles.hex12(identity) else { return false }
+        return prepared.profiles.contains { $0.id == id && $0.configured && JavaText.equalsIgnoreCase($0.identity, identity) }
+    }
+    /// Back up's list counts (BackupArchive.inventory), with Scooters also counting the scooters only set-aside text
+    /// names (one per scooter ID, one per text naming none), so Scooters can be ticked when that is all there is
+    /// (#1004 r2 F16).
+    public static func inventory(_ storage: AppBackupStorage) throws -> OrderedMap<[Int64]> {
+        var result = try BackupArchive.inventory(storage)
+        let texts = SavedScooterList.texts(try storage.unreadableView())
+        guard !texts.isEmpty, var counts = result["scooters"] else { return result }
+        counts[0] += Int64(setAsideOnly(texts, storage.scooters.scooters.map(\.id.uuidString)))
+        result.put("scooters", counts)
+        return result
+    }
+    /// The scooters only set-aside text names: one per scooter ID no readable record has, one per text naming none.
+    /// Back up's count (inventory) and a staged backup's (BackupArchive.finish, #1029 r1 F03) both use it.
+    static func setAsideOnly(_ texts: [String], _ readableIDs: [String]) -> Int {
+        let readable = Set(readableIDs.map { UUID(uuidString: $0)?.uuidString ?? $0 })
+        var aside = Set<String>()
+        for text in texts {
+            if let parsed = try? BackupJson.parse(text, BackupProfiles.MAX_DEPTH), case let .object(o) = parsed,
+               case let .string(raw)? = o["id"], let id = UUID(uuidString: raw) {
+                if !readable.contains(id.uuidString) { aside.insert(id.uuidString) }
+            } else { aside.insert("text:" + text) }
+        }
+        return aside.count
+    }
+    /// setAsideOnly of a backup's own set-aside text (profiles.unreadable) beside its readable profiles.
+    static func setAsideOnly(_ prefs: BackupPrefs, _ readableIDs: [String]) -> Int {
+        guard case let .string(text)? = prefs["profiles"]?["unreadable"] else { return 0 }
+        return setAsideOnly(SavedScooterList.texts(text), readableIDs)
     }
     static func putJournalsBack(_ prepared: BackupPrepared) throws {
         for (recordings, charges) in [(prepared.rides, false), (prepared.charges, true)] {
@@ -112,7 +173,7 @@ public enum AppBackup {
     /// The approved plan, applied with every writer paused (refused, with Android's words, while a ride or a charge is
     /// being recorded). The transaction itself refuses to start unless the writers are paused.
     public static func apply(_ storage: AppBackupStorage, _ plan: BackupPlan) throws {
-        if plan.replace { try refusePendingUnsaved(storage, plan.prepared) } else { try refuseHeld(storage) }
+        if plan.replace { try refusePendingUnsaved(storage, plan.prepared); try refuseKeyOverwrite(storage, plan.prepared) } else { try refuseHeld(storage) }
         try storage.writers.whilePaused { try BackupTransaction.apply(storage, plan, planner: VoltBackupPlanner()) }
     }
 

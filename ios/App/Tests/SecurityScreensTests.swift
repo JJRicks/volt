@@ -419,6 +419,34 @@ extension SecurityScreensTests {
     // MARK: a PIN or proximity change that doesn't go through (#744 review F06)
 
     /// Connected, parked, the PIN read as set and on (1234, made up).
+    /// Android #991: Security on screen reads the PIN state itself (one 0x7A, no button), once per visit and link, so
+    /// the switch is usable at once; it writes nothing. Leaving the page (or Volt leaving the screen) lets the next visit
+    /// read again.
+    func testSecurityReadsThePinStateWhenItOpens() throws {
+        let c = try connect()
+        transport.scooter.pinReply = [0, 1, 1, 2, 3, 4]
+        parked()
+        XCTAssertEqual(c.security.pinStatus, SecurityText.pinNotRead)
+        c.securityShown()
+        clock.advance(200)
+        XCTAssertEqual(securityFrames().count, 1, "one read")
+        XCTAssertEqual(c.security.pinStatus, SecurityText.pinEnabled)
+        XCTAssertTrue(transport.scooter.changes.filter(\.security).isEmpty, "nothing written")
+        clock.advance(Session.pinFreshMs + 1); parked()
+        c.securityShown()
+        clock.advance(200)
+        XCTAssertEqual(securityFrames().count, 1, "once per visit")
+        c.securityLeft()
+        c.securityShown()
+        clock.advance(200)
+        XCTAssertEqual(securityFrames().count, 2, "a new visit reads again")
+        model.appVisible(false); model.appVisible(true)
+        clock.advance(Session.pinFreshMs + 1); parked()
+        c.securityShown()
+        clock.advance(200)
+        XCTAssertEqual(securityFrames().count, 3, "Volt back on screen: a new visit")
+    }
+
     private func pinRead() throws -> ScooterConnection {
         let c = try connect()
         transport.scooter.pinReply = [0, 1, 1, 2, 3, 4]

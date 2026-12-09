@@ -202,6 +202,38 @@ final class BackupScreensTests: XCTestCase {
         XCTAssertEqual(f.replaceAll, true)
     }
 
+    /// #1004 r2 F11: after Volt is deleted and installed again, iOS keeps the owner keys. A backup holding them (the
+    /// same scooter with the same key) finds the phone new, so Replace everything is the default, and it goes through.
+    func testAReinstalledPhoneWhoseKeysTheBackupHoldsDefaultsToReplaceEverything() throws {
+        let p = try phone("reinstalled")
+        try p.storage.keys.save(Self.keyA, for: UUID(uuidString: Self.A)!)
+        let f = flow(p, .restore)
+        try unlock(f)
+        XCTAssertEqual(f.replaceAll, true)
+        let q = try phone("reinstalled-other-key")
+        try q.storage.keys.save("123456123456", for: UUID(uuidString: Self.A)!)
+        let g = flow(q, .restore)
+        try unlock(g)
+        XCTAssertEqual(g.replaceAll, false, "another key for that scooter is this phone's data")
+    }
+
+    /// #1004 r2 F16 and F03: with only set-aside data (here an owner key no record names), Back up's Scooters row counts
+    /// it and can be ticked, and the note about data Volt can't read shows only while Scooters is ticked.
+    func testSetAsideOnlyDataCanBeBackedUpAndItsNoteFollowsScooters() throws {
+        let p = try phone("aside-only")
+        try p.storage.keys.save("ABCABCABCABC", for: UUID(uuidString: "F0000000-0000-4000-8000-00000000000F")!)
+        let f = backUpFlow(p)
+        let row = try XCTUnwrap(f.categories.first { $0.id == "scooters" })
+        XCTAssertTrue(row.enabled && row.checked, "\(row)")
+        XCTAssertEqual(row.detail, TextCatalog.string("backup_detail_private", Int64(1)))
+        XCTAssertTrue(f.keepsUnreadable)
+        XCTAssertTrue(f.showsUnreadableNote)
+        f.setChecked("scooters", false)
+        XCTAssertFalse(f.showsUnreadableNote, "Scooters unticked: the file keeps none of it")
+        f.setChecked("scooters", true)
+        XCTAssertTrue(f.showsUnreadableNote)
+    }
+
     // MARK: - refusals and ways back
 
     func testEveryRefusalLeavesThePhoneAsItWas() throws {
@@ -394,6 +426,57 @@ final class BackupScreensTests: XCTestCase {
         XCTAssertGreaterThan(AppBackup.backedUpAt(p.storage, c), 0)
         XCTAssertTrue(AppBackup.mayForget(p.storage, c))
         f.requestClose()
+    }
+
+    /// #1013 r2 F01: once Create backup has prepared the file, the password fields are locked until the session ends:
+    /// Save backup (after a cancelled sheet or a failed read-back) saves the copy made with the first password, so a new
+    /// one can't be typed and ignored. Before, and after a refusal, they stay open.
+    func testThePasswordFieldsLockWhileAPreparedBackupWaits() throws {
+        let p = try phone("backup-locked")
+        _ = try withScooterC(p)
+        let f = backUpFlow(p)
+        XCTAssertFalse(f.passwordsLocked)
+        f.createBackup(password: "short", repeated: "short")
+        XCTAssertFalse(f.passwordsLocked, "a refused password: still open")
+        f.createBackup(password: Self.password, repeated: Self.password)
+        XCTAssertNotNil(f.exported)
+        XCTAssertTrue(f.passwordsLocked)
+        f.launchSave()
+        f.saveFinished(to: nil)
+        XCTAssertTrue(f.passwordsLocked, "a cancelled sheet: the prepared copy waits, still locked")
+        f.requestClose()
+    }
+
+    /// Renders (RENDER_DIR): Back up with a prepared backup waiting for Save backup (the password fields locked), and
+    /// Back up with only set-aside data (Scooters counted and ticked, the note shown; then unticked, no note).
+    @MainActor
+    func testRenderLockedPasswordsAndSetAsideOnly() throws {
+        guard let dir = ProcessInfo.processInfo.environment["RENDER_DIR"] else { throw XCTSkip("RENDER_DIR not set") }
+        let p = try phone("backup-render-locked")
+        _ = try withScooterC(p)
+        let f = backUpFlow(p)
+        f.createBackup(password: Self.password, repeated: Self.password)
+        f.launchSave()
+        f.saveFinished(to: nil)
+        XCTAssertTrue(f.passwordsLocked)
+        UserDefaults.standard.set("bottom", forKey: "voltScroll")
+        defer { UserDefaults.standard.removeObject(forKey: "voltScroll") }
+        for (name, width, type) in TestRenderPNG.sizes {
+            try TestRenderPNG.png(BackupPage(flow: f), width: width, type: type,
+                                to: URL(fileURLWithPath: dir).appendingPathComponent("backup-save-waiting-locked-\(name).png"))
+        }
+        f.close()
+        let q = try phone("backup-render-aside")
+        try q.storage.keys.save("ABCABCABCABC", for: UUID(uuidString: "F0000000-0000-4000-8000-00000000000F")!)
+        let g = backUpFlow(q)
+        for ticked in [true, false] {
+            g.setChecked("scooters", ticked)
+            for (name, width, type) in TestRenderPNG.sizes {
+                try TestRenderPNG.png(BackupPage(flow: g), width: width, type: type,
+                                    to: URL(fileURLWithPath: dir).appendingPathComponent("backup-aside-only-\(ticked ? "ticked" : "unticked")-\(name).png"))
+            }
+        }
+        g.close()
     }
 
     /// Renders (RENDER_DIR): Back up after a saved file that didn't read back.
@@ -663,4 +746,99 @@ final class BackupScreensTests: XCTestCase {
         XCTAssertEqual(BackupFlow.cutPassword(emoji), emoji)
     }
 
+}
+
+// MARK: - #1029 r1: which set-aside owner key a restore installs, through the page (F04, F05, F03)
+
+extension BackupScreensTests {
+    static let other = "F0000000-0000-4000-8000-00000000000F", keyOld = "111111111111", keyNow = "222222222222"
+    static func keyOnly(_ id: String, _ key: String) -> String { "{\"id\":\"\(id)\",\"identity\":\"\(key)\"}" }
+
+    /// A `.voltbackup` written by AppBackup.write (Back up's own writer) from a phone whose set-aside text is `texts`
+    /// and whose Keychain holds `keys`; categories as given.
+    func backupFile(_ name: String, texts: [String], keys: [(String, String)] = [], restoring: String? = nil,
+                    categories: [String] = BackupArchive.CATEGORIES) throws -> URL {
+        let source = try phone(name + "-source")
+        if let restoring {
+            let f = flow(source, .restore)
+            try unlock(f, restoring)
+            f.setReplaceAll(true); f.next(); f.apply()
+            XCTAssertEqual(f.status, L.backupRestored)
+        }
+        for (id, key) in keys { try source.storage.keys.save(key, for: UUID(uuidString: id)!) }
+        if !texts.isEmpty { try source.secrets.write(Data(SavedScooterList.text(texts).utf8), account: SavedScooterList.UNREADABLE_ACCOUNT) }
+        let url = root.appendingPathComponent("picked/" + UUID().uuidString + "/" + name + ".voltbackup")
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try AppBackup.write(source.storage, to: url, password: Self.password, categories: categories)
+        return url
+    }
+    func open(_ f: BackupFlow, _ url: URL) {
+        f.choose(); f.picked(url); f.open(password: Self.password)
+        XCTAssertEqual(f.page, .categories, f.status)
+    }
+
+    /// F04 (P1), as #1029 r2 F07 changed it: the previous version's backup of a phone whose current key K2 for a scooter
+    /// no record names sat beside an older key-only K1 and a full record with K2; it appended K2 last. Restored through
+    /// the page on a new phone: the texts disagree, so no key is installed (never K1), and every text is kept.
+    func testARestoreThroughThePageNeverInstallsAnOlderSetAsideKey() throws {
+        let record = "{\"id\":\"\(Self.other)\",\"name\":\"Old\",\"identity\":\"\(Self.keyNow)\",\"role\":0}"
+        // Exactly the previous version's set-aside text (stored texts, then the phone's own key text appended).
+        let previous = [record, Self.keyOnly(Self.other, Self.keyOld), Self.keyOnly(Self.other, Self.keyNow)]
+        let url = try backupFile("previous-order", texts: previous)
+        let q = try phone("previous-order-new")
+        let f = flow(q, .restore)
+        open(f, url)
+        XCTAssertEqual(f.replaceAll, true)
+        f.next(); f.apply()
+        XCTAssertEqual(f.status, L.backupRestored)
+        let other = UUID(uuidString: Self.other)!
+        XCTAssertNil(q.storage.keys.keyText(for: other), "the texts disagree: no key, never the older one")
+        XCTAssertEqual(SavedScooterList.texts(try SavedScooterList.stored(q.secrets)), previous, "every text kept")
+        assertNoKeyOutside(q, [Self.keyOld, Self.keyNow])
+    }
+
+    /// F05: a merge where the rider picks Don't restore for a backup scooter writes no key for it, even when the backup's
+    /// set-aside text names it with a key; the scooter restores later with its real key.
+    func testDontRestoreOnThePageWritesNoSetAsideKeyForThatScooter() throws {
+        let a = UUID(uuidString: Self.A)!
+        let url = try backupFile("skip", texts: [Self.keyOnly(Self.A, Self.keyOld)], restoring: "complete.voltbackup")
+        let q = try phone("skip-new")
+        _ = try withScooterC(q)
+        let f = flow(q, .restore)
+        open(f, url)
+        XCTAssertEqual(f.replaceAll, false)
+        f.next()
+        XCTAssertEqual(f.page, .scooters)
+        let d = try XCTUnwrap(f.destinations.first { $0.source == Self.A })
+        f.choose(Self.A, try XCTUnwrap(d.names.firstIndex(of: L.backupDontRestore)))
+        f.reviewChoices(); XCTAssertEqual(f.page, .review)
+        f.apply()
+        XCTAssertEqual(f.status, L.backupRestored)
+        XCTAssertNil(q.storage.scooters.scooter(a))
+        XCTAssertNil(q.storage.keys.keyText(for: a), "no key for the scooter not restored")
+        // Restored later from the same file: A comes with its real key, not refused.
+        let g = flow(q, .restore)
+        open(g, url)
+        g.next(); g.reviewChoices(); g.apply()
+        XCTAssertEqual(g.status, L.backupRestored)
+        XCTAssertEqual(q.storage.keys.keyText(for: a), Self.keyA)
+    }
+
+    /// F03: a Scooters-only backup of a phone whose only data is an owner key no record names: its Scooters row can be
+    /// chosen at restore, and the key comes back on a new phone.
+    func testASetAsideOnlyScootersBackupRestoresThroughThePage() throws {
+        let url = try backupFile("aside-only", texts: [], keys: [(Self.other, Self.keyNow)], categories: ["scooters"])
+        let q = try phone("aside-only-new")
+        let f = flow(q, .restore)
+        open(f, url)
+        let row = try XCTUnwrap(f.categories.first { $0.id == "scooters" })
+        XCTAssertTrue(row.enabled, "\(row)")
+        f.setChecked("scooters", true)
+        f.next()
+        if f.page == .scooters { f.reviewChoices() }
+        XCTAssertEqual(f.page, .review, f.status)
+        f.apply()
+        XCTAssertEqual(f.status, L.backupRestored)
+        XCTAssertEqual(q.storage.keys.keyText(for: UUID(uuidString: Self.other)!), Self.keyNow)
+    }
 }

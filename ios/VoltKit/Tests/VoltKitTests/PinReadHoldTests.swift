@@ -474,3 +474,67 @@ final class PinReadHoldTests: XCTestCase {
         XCTAssertTrue(recorder.notices.contains(t("ble_pin_confirmed")))
     }
 }
+
+// Android #991's rest (iPhone port J): "already off", and Security's own PIN read when it opens.
+extension PinReadHoldTests {
+    /// Turning the PIN off when the fresh read shows it already off says "already off"; on when already on keeps
+    /// "already set". Nothing is written either way.
+    func testAlreadyOffSaysOff() {
+        let (session, scooter, recorder, clock) = open(pin: [0, 0, 1, 2, 3, 4])
+        XCTAssertEqual(session.enablePin(false), .held("pin"))
+        clock.advance(1_000)
+        XCTAssertTrue(securityChanges(scooter).isEmpty)
+        XCTAssertEqual(recorder.notices, [t("ble_pin_already_off")])
+        XCTAssertEqual(t("ble_pin_already_off"), "Handlebar PIN is already off.")
+        // Fresh, so the tap answers at once.
+        XCTAssertEqual(session.enablePin(false), .notice(t("ble_pin_already_off")))
+    }
+
+    /// PinReadHold.readOnOpen, one condition at a time (PinReadHoldTest.readOnOpen).
+    func testReadOnOpenRule() {
+        func read(simulating: Bool = false, ready: Bool = true, owner: Bool = true, offered: Bool = true, riding: Bool = false,
+                  fresh: Bool = false, reading: Bool = false, busy: Bool = false, readThisVisit: Bool = false) -> Bool {
+            PinReadHold.readOnOpen(simulating: simulating, ready: ready, owner: owner, offered: offered, riding: riding, fresh: fresh,
+                                   reading: reading, busy: busy, readThisVisit: readThisVisit)
+        }
+        XCTAssertTrue(read())
+        XCTAssertFalse(read(simulating: true))
+        XCTAssertFalse(read(ready: false))
+        XCTAssertFalse(read(owner: false))
+        XCTAssertFalse(read(offered: false))
+        XCTAssertFalse(read(riding: true))
+        XCTAssertFalse(read(fresh: true))
+        XCTAssertFalse(read(reading: true))
+        XCTAssertFalse(read(busy: true))
+        XCTAssertFalse(read(readThisVisit: true))
+    }
+
+    /// Security on screen: one read, read-only, once per visit and link; fresh, riding, simulating, a read on its way or
+    /// a change waiting read nothing; leaving the page or a new visit reads again. It never releases or writes.
+    func testSecurityReadsThePinStateOncePerVisit() {
+        let (session, scooter, _, clock) = open(pin: [0, 1, 1, 2, 3, 4])
+        XCTAssertFalse(session.securityShown(simulating: true), "the simulation sends nothing")
+        XCTAssertEqual(scooter.pinReads, 0)
+        XCTAssertTrue(session.securityShown(simulating: false))
+        XCTAssertFalse(session.securityShown(simulating: false), "a read on its way")
+        clock.advance(500)
+        XCTAssertEqual(scooter.pinReads, 1)
+        XCTAssertTrue(session.pinFresh)
+        XCTAssertFalse(session.securityShown(simulating: false), "fresh")
+        clock.advance(Session.pinFreshMs + 1); parked(scooter, clock)
+        XCTAssertFalse(session.securityShown(simulating: false), "already read on this link during this visit")
+        session.securityHidden()
+        XCTAssertTrue(session.securityShown(simulating: false), "a new visit reads again")
+        clock.advance(500)
+        XCTAssertEqual(scooter.pinReads, 2)
+        clock.advance(Session.pinFreshMs + 1); parked(scooter, clock)
+        session.securityLeft()
+        // A change waiting for its read: nothing more is asked.
+        XCTAssertEqual(session.enablePin(false), .held("pin"))
+        let before = scooter.pinReads
+        XCTAssertFalse(session.securityShown(simulating: false), "a change waits")
+        clock.advance(1_000)
+        XCTAssertEqual(scooter.pinReads, before + 2, "only the hold's read and the change's own confirming read")
+        XCTAssertTrue(securityChanges(scooter).allSatisfy { $0.target == 0 }, "the read never wrote anything of its own")
+    }
+}

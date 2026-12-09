@@ -165,3 +165,19 @@ private struct SeededRandom: RandomNumberGenerator {
         return z ^ (z >> 31)
     }
 }
+
+/// Android #991's account line (AccountNumberTest.lineLayout's cases): the digits never break; Show/Hide and Copy sit
+/// beside them only while all of it fits, else they go below.
+final class AccountLineRuleTests: XCTestCase {
+    func testButtonsGoBelowOnlyWhenTheyDontFit() {
+        let gap = 8
+        XCTAssertFalse(AccountNumber.buttonsBelow(width: 280, value: 100, buttons: [60, 60], gap: gap), "fits beside: 236 <= 280")
+        XCTAssertTrue(AccountNumber.buttonsBelow(width: 280, value: 135, buttons: [80, 85], gap: gap), "large text: 316 > 280")
+        XCTAssertFalse(AccountNumber.buttonsBelow(width: 236, value: 100, buttons: [60, 60], gap: gap), "exactly the width fits")
+        XCTAssertTrue(AccountNumber.buttonsBelow(width: 235, value: 100, buttons: [60, 60], gap: gap), "one point short goes below")
+        XCTAssertFalse(AccountNumber.buttonsBelow(width: 280, value: 200, buttons: [72], gap: gap), "hidden: dots and Show only")
+        XCTAssertFalse(AccountNumber.buttonsBelow(width: 280, value: 280, buttons: [], gap: gap), "no buttons: never below")
+        XCTAssertTrue(AccountNumber.buttonsBelow(width: 100, value: 300, buttons: [10], gap: gap), "digits wider than the line")
+        XCTAssertTrue(AccountNumber.buttonsBelow(width: Int.max - 10, value: Int.max - 10, buttons: [Int.max], gap: gap), "no overflow")
+    }
+}

@@ -32,8 +32,17 @@ public protocol BackupRestoreStorage: BackupStorage {
     func usableSpace(_ directory: URL) -> Int64
     /// A named boundary of the transaction, for fault injection in tests; the app does nothing.
     func step(_ boundary: String) throws
+    /// A rollback's write of the settings saved before the restore (BackupTransaction.rollback, LegacyRestore): the
+    /// iPhone installs no set-aside owner key from them (#1029 r3 F01). Default: setPreferences.
+    func rollBackPreferences(_ value: BackupPrefs) throws
+    /// The iPhone's stores (AppBackupStorage): a restore joins a backup's set-aside text (profiles.unreadable) into this
+    /// phone's and never drops it, nor the owner keys it names, so Replace everything needn't guard them, and a merge
+    /// of Scooters brings the backup's text in (#1004 r2 F10, F11). Android's rule (false): Replace drops the text.
+    var joinsSetAside: Bool { get }
 }
 public extension BackupRestoreStorage {
+    var joinsSetAside: Bool { false }
+    func rollBackPreferences(_ value: BackupPrefs) throws { try setPreferences(value) }
     func syncDirectory(_ directory: URL) throws { try Durable.syncDirectory(directory) }
     func usableSpace(_ directory: URL) -> Int64 { BackupSpace.usable(directory) }
     func step(_ boundary: String) throws {}
@@ -66,18 +75,23 @@ public struct BackupPlan {
     public let messages: [BackupLine]
     public let preferences: BackupPrefs
     public let history: Bool
+    /// This phone's recordings folders when planned (BackupArchive.recordingsSeen): what Replace everything removes.
+    public let recordings: String
 
     public init(prepared: BackupPrepared, categories: [String], replace: Bool, mapping: OrderedMap<String>, historyMapping: OrderedMap<String>,
-                additions: [String], lines: [String], messages: [BackupLine]? = nil, preferences: BackupPrefs, history: Bool) {
+                additions: [String], lines: [String], messages: [BackupLine]? = nil, preferences: BackupPrefs, history: Bool, recordings: String = "") {
         self.prepared = prepared; self.categories = categories; self.replace = replace; self.mapping = mapping
         self.historyMapping = historyMapping; self.additions = additions; self.lines = lines; self.preferences = preferences; self.history = history
         self.messages = messages ?? lines.map(BackupLine.text)
+        self.recordings = recordings
     }
-    /// Plan.same: the same effect on the same live data, so an approval still describes what apply will do.
+    /// Plan.same: the same effect on the same live data, so an approval still describes what apply will do. Replace
+    /// everything removes every recording here, so a ride or charge saved, or still being written, since the review needs
+    /// a fresh one; a merge removes none (its lines already count what it adds against what is here). Android #966.
     public func same(_ other: BackupPlan?) -> Bool {
         guard let other else { return false }
         return replace == other.replace && additions == other.additions && lines == other.lines && preferences == other.preferences
-            && historyMapping == other.historyMapping && history == other.history
+            && historyMapping == other.historyMapping && history == other.history && (!replace || recordings == other.recordings)
     }
 }
 
@@ -323,7 +337,7 @@ public enum BackupTransaction {
                 try Durable.makeLive(database)
             }
         }
-        if !prefs.isEmpty { try storage.setPreferences(prefs) }
+        if !prefs.isEmpty { try storage.rollBackPreferences(prefs) }
         try syncLive(storage)
         try state(storage, transaction, "committed")
         try BackupFiles.deleteTree(transaction)
@@ -430,7 +444,7 @@ enum LegacyRestore {
         }
         let db = source.appendingPathComponent("database/" + BackupTransaction.DATABASE)
         if FileManager.default.fileExists(atPath: db.path) { try Durable.copyFile(db, storage.database, limit: 64 * 1024 * 1024); try Durable.makeLive(storage.database) }
-        try storage.setPreferences(prefs)
+        try storage.rollBackPreferences(prefs)
         for name in BackupTransaction.FOLDERS { try storage.syncDirectory(storage.files.appendingPathComponent(name)) }
         try storage.syncDirectory(storage.files)
         let databaseDirectory = storage.database.deletingLastPathComponent()

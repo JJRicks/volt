@@ -100,6 +100,8 @@ public final class AppBackupStorage: BackupRestoreStorage {
         try finishPendingWrite()
     }
 
+    /// Set-aside text is joined, never dropped, and its owner keys are never deleted (writeUnreadable, writeAsideKeys).
+    public var joinsSetAside: Bool { true }
     public var files: URL { root }
     public var database: URL { root.appendingPathComponent("databases/telemetry-history.db") }
     public var work: URL { root.appendingPathComponent("no_backup/app-data-transfer") }
@@ -164,8 +166,13 @@ public final class AppBackupStorage: BackupRestoreStorage {
             o.put("mac", .string(s.hardwareAddress ?? ""))
             o.put("serial", .string(s.serial ?? ""))
             if !s.advertisedPid.isEmpty { o.put("pid_advertised", .string(s.advertisedPid)) }
-            // The owner's model answer, only when there is one (ScooterProfiles.save).
+            // The owner's model answer, only when there is one (ScooterProfiles.save). One an older restore left among the
+            // extras, not lifted yet (liftOwnerModels waits while the list is held), is the scooter's answer all the same
+            // (#1004 r2 F14).
             if !s.ownerModel.isEmpty { o.put("owner_model", .string(s.ownerModel)) }
+            else if case let .object(more)? = kept, case let .string(deferred)? = more["owner_model"], !deferred.isEmpty {
+                o.put("owner_model", .string(deferred))
+            }
             // Android's other fields this phone doesn't use (firmware seen, role, last connection), as they came. The
             // scooter's own answer is the only one written: an extras copy (liftOwnerModels) never comes back.
             if let raw = extras[s.id.uuidString], let parsed = try? BackupJson.parse(raw, 8), case let .object(more) = parsed {
@@ -189,8 +196,11 @@ public final class AppBackupStorage: BackupRestoreStorage {
         catch { throw BackupError("backup_engine_saved_scooters_phone_cant_read") }
         let view = SavedScooterList.backupView(scooters.storedList(), stored: stored)
         guard !orphans.isEmpty else { return view }
+        // The phone's own Keychain keys last, as the previous version appended them (a copy already stored moves there
+        // too). Order says nothing about which key is current: a restore installs a set-aside key only when every text
+        // naming its scooter agrees (asideKeys; #1029 r2 F07).
         let texts = SavedScooterList.texts(view)
-        return SavedScooterList.text(texts + orphans.filter { !texts.contains($0) })
+        return SavedScooterList.text(texts.filter { !orphans.contains($0) } + orphans)
     }
 
     /// The owner keys no readable saved scooter names, one text each, by account (pending keys excluded: never in a
@@ -213,9 +223,18 @@ public final class AppBackupStorage: BackupRestoreStorage {
     /// the namespace's new content (owner keys stripped) is kept under PENDING first and finished at the next start.
     /// For `profiles`, owner keys go to the Keychain before any scooter record names them, and a key goes only after
     /// its scooter record is gone, so the phone never holds a scooter without its key.
-    public func setPreferences(_ value: BackupPrefs) throws {
+    public func setPreferences(_ value: BackupPrefs) throws { try write(value, rollingBack: false) }
+    /// A rollback's write of the settings saved before the restore: as setPreferences, but it installs no set-aside key
+    /// (#1029 r3 F01); the keys the restore wrote go first (undoNewKeys).
+    public func rollBackPreferences(_ value: BackupPrefs) throws { try write(value, rollingBack: true) }
+    private func write(_ value: BackupPrefs, rollingBack: Bool) throws {
         for (name, values) in value.entries {
-            if name == "profiles" { try writeKeys(values); try writeUnreadable(values) }
+            if name == "profiles" {
+                // A journal left by this restore's own forward write also means this is its rollback.
+                let undoing = try undoNewKeys(values) || rollingBack
+                try writeKeys(values, journal: !undoing)
+                try writeUnreadable(values, journal: !undoing, installKeys: !undoing)
+            }
             if name == "scooter" { try writeLegacyIdentity(values) }
             var pending = BackupPrefs(); pending.put(name, Self.stripped(name, values))
             defaults.set(Data(try BackupPreferences.encode(pending, namespaces: [name])), forKey: Self.PENDING)
@@ -265,7 +284,9 @@ public final class AppBackupStorage: BackupRestoreStorage {
     }
 
     /// Owner keys first: each profile with a key gets it in the Keychain before its record exists.
-    private func writeKeys(_ values: OrderedMap<BackupValue>) throws {
+    /// A key written where the Keychain held none for that ID is journalled first (`journal`), so a rollback that finds
+    /// no record for it takes it out again (undoNewKeys): a death between a key and its record no longer leaves the key.
+    private func writeKeys(_ values: OrderedMap<BackupValue>, journal: Bool) throws {
         let items = try Self.parseItems(values["items"])
         // A key whose record this phone can't read (held, or set aside) is in no backup and no guard sees it: a restore
         // never writes another key over it (design A). Checked for every profile before any key is written.
@@ -277,41 +298,173 @@ public final class AppBackupStorage: BackupRestoreStorage {
         for p in items where !p.identity.isEmpty {
             guard let id = UUID(uuidString: p.id), OwnerKeyText.normalize(p.identity) != nil else { throw BackupError("backup_engine_backup_invalid_scooter_profile_identifiers") }
             if keys.keyText(for: id) == OwnerKeyText.normalize(p.identity) { continue }
+            if journal, keyAbsent(id), let key = OwnerKeyText.normalize(p.identity) { try journalNewKey(id, key) }
             do { try keys.save(p.identity, for: id) } catch { throw BackupError("backup_engine_app_preferences_could_not_written") }
             try boundary("key:" + p.id)
         }
     }
     /// A backup's set-aside text (Android's profiles.unreadable) joins this phone's in the Keychain, before anything else
     /// in the namespace: texts already here stay (a restore never drops set-aside text, which may name owner keys), and
-    /// one already held isn't added again. Never in UserDefaults (#993 r1 F02).
-    private func writeUnreadable(_ values: OrderedMap<BackupValue>) throws {
+    /// one already held isn't added again. Never in UserDefaults (#993 r1 F02). `installKeys` false (a rollback): the
+    /// text only, no set-aside key (#1029 r3 F01).
+    private func writeUnreadable(_ values: OrderedMap<BackupValue>, journal: Bool, installKeys: Bool) throws {
         guard case let .string(text)? = values["unreadable"] else { return }
         let incoming = SavedScooterList.texts(text)
         guard !incoming.isEmpty else { return }
         do {
             let here = SavedScooterList.texts(try SavedScooterList.stored(secrets))
             let joined = here + incoming.filter { !here.contains($0) }
-            if joined != here { try secrets.write(Data(SavedScooterList.text(joined).utf8), account: SavedScooterList.UNREADABLE_ACCOUNT) }
-            try writeAsideKeys(incoming, values)
+            if joined != here {
+                let written = SavedScooterList.text(joined)
+                // How many texts were here, and what the join wrote (its fingerprint, never the text): a rollback cuts the
+                // text back to those (undoNewKeys), so a failed restore leaves no text naming a key it took out again.
+                if journal {
+                    try journalLine("text \(here.count) " + KeyBackups.fingerprint(unreadable: written))
+                    // A held list writeScooters sets aside after this lands after the join (#1029 r4 F03): the text that
+                    // leaves, and how many of its texts are the held list's, which the cut-back keeps.
+                    if let after = SavedScooterList.setAside(scooters.storedList(), earlier: joined)?.aside, after.count > joined.count {
+                        try journalLine("text \(here.count) " + KeyBackups.fingerprint(unreadable: SavedScooterList.text(after)) + " \(after.count - joined.count)")
+                    }
+                }
+                try secrets.write(Data(written.utf8), account: SavedScooterList.UNREADABLE_ACCOUNT)
+            }
+            guard installKeys else { return }
+            // The held list's entries this same restore sets aside after this (writeScooters) are kept texts too
+            // (#1029 r3 F02). The key is chosen from every text the phone keeps plus the backup's (r2 F03), and only
+            // a text the chosen backup brings that the phone doesn't keep yet asks for one: a merge's text starts from
+            // this phone's, and a text the phone already kept without its key asks nothing again (r3 F03).
+            let held = SavedScooterList.setAside(scooters.storedList(), earlier: [])?.aside ?? []
+            let kept = here + held.filter { !here.contains($0) }
+            try writeAsideKeys(joined + held.filter { !joined.contains($0) }, naming: incoming.filter { !kept.contains($0) }, values, journal: journal)
         } catch let e as BackupError { throw e } catch { throw BackupError("backup_engine_app_preferences_could_not_written") }
         try boundary("unreadable")
     }
     /// A set-aside text's owner key (an entry with a scooter ID and a key: Back up's own key texts, or an Android record
     /// set aside) goes back into the Keychain under that ID, so a set-aside scooter's key survives a move to a new phone
-    /// (#1004 r1 F05). Only where the Keychain holds no key for that ID and neither this phone's readable list nor the
-    /// backup's items name it: a restore never writes over a key.
-    private func writeAsideKeys(_ texts: [String], _ values: OrderedMap<BackupValue>) throws {
+    /// (#1004 r1 F05). Only for a scooter `incoming` names (texts the chosen backup brings that the phone doesn't keep),
+    /// where the Keychain holds no key for that ID and neither this phone's readable list nor the backup's items name it:
+    /// a restore never writes over a key. Which key: asideKeys over `texts`, every text the phone keeps (set-aside
+    /// account and held list) plus the backup's, so anything kept that disagrees stops it (#1029 r2 F03, r3 F02). Each key written is journalled in the restore's transaction folder first
+    /// (`journal`), so a rollback takes it out again (undoNewKeys; #1004 r2 F12).
+    private func writeAsideKeys(_ texts: [String], naming incoming: [String], _ values: OrderedMap<BackupValue>, journal: Bool) throws {
         scooters.reload()
         var named = Set(scooters.scooters.map(\.id))
         for p in BackupProfiles.readable(values["items"]) { if let id = UUID(uuidString: p.id) { named.insert(id) } }
-        for text in texts {
-            guard let parsed = try? BackupJson.parse(text, BackupProfiles.MAX_DEPTH), case let .object(o) = parsed,
-                  case let .string(rawID)? = o["id"], let id = UUID(uuidString: rawID), !named.contains(id),
-                  case let .string(identity)? = o["identity"], OwnerKeyText.normalize(identity) != nil,
-                  try secrets.read(account: id.uuidString) == nil else { continue }
+        let asked = Set(incoming.compactMap { Self.keyClaim($0)?.0 })
+        for (id, identity) in Self.asideKeys(texts) where asked.contains(id) && !named.contains(id) {
+            guard try secrets.read(account: id.uuidString) == nil else { continue }
+            if journal { try journalNewKey(id, identity) }
             try keys.save(identity, for: id)
+            try boundary("aside-key:" + id.uuidString)
             named.insert(id)
         }
+    }
+    /// The one owner key a restore may install for each scooter set-aside texts name, in order of first mention: the
+    /// key every text naming that scooter with a key agrees on (#1029 r2 F07). Key-only texts (`{"id","identity"}`, the
+    /// phone's own Keychain keys Back up carries) and full records (an Android record set aside) count alike. Any
+    /// disagreement installs nothing: no position or kind of text says which key is current (a merge's join puts this
+    /// phone's texts first, a previous version's Back up could store the phone's own key before an older one, and a
+    /// set-aside record may be older or newer than a key-only text). A text naming the scooter with any other non-empty
+    /// identity that isn't a valid owner key (separators only, too: #1029 r3 F05) disagrees; an empty one names none.
+    /// A text that can't be read as one scooter's entry (a held list too broken to split, set aside whole; a damaged
+    /// set-aside text) but holds the scooter's ID, in any case, may name another key for it, so it disagrees too
+    /// (#1029 r4 F01); one that doesn't hold the ID doesn't count.
+    /// Nothing installed loses nothing: every text stays set aside (writeUnreadable joined them first), and the
+    /// scooter's own record can still bring its key later (writeKeys and refuseKeyOverwrite refuse only over a key
+    /// already in the Keychain).
+    static func asideKeys(_ texts: [String]) -> [(UUID, String)] {
+        var order: [UUID] = [], claimed: [UUID: Set<String>] = [:], unread: [String] = []
+        for text in texts {
+            guard let named = entry(text) else { unread.append(text.uppercased()); continue }
+            guard let key = Self.claim(named.1) else { continue }
+            if claimed[named.0] == nil { order.append(named.0) }
+            claimed[named.0, default: []].insert(key)
+        }
+        return order.compactMap { (id: UUID) -> (UUID, String)? in
+            guard let keys = claimed[id], keys.count == 1, let key = keys.first, !key.isEmpty,
+                  !unread.contains(where: { $0.contains(id.uuidString) }) else { return nil }
+            return (id, key)
+        }
+    }
+    /// The scooter a set-aside text names and the owner key it claims for it: the normalized key, or "" for an identity
+    /// that isn't a valid key (it never agrees). Nil for a text naming no scooter, or naming one with no key.
+    static func keyClaim(_ text: String) -> (UUID, String)? {
+        guard let named = entry(text), let key = Self.claim(named.1) else { return nil }
+        return (named.0, key)
+    }
+    /// A set-aside text read as one scooter's entry: its scooter ID and its "identity" value. Nil for a text that isn't
+    /// one (it doesn't parse, isn't an object, or has no scooter ID).
+    private static func entry(_ text: String) -> (UUID, BackupJsonValue?)? {
+        guard let parsed = try? BackupJson.parse(text, BackupProfiles.MAX_DEPTH), case let .object(o) = parsed,
+              case let .string(rawID)? = o["id"], let id = UUID(uuidString: rawID) else { return nil }
+        return (id, o["identity"])
+    }
+    /// The key an entry's identity claims: the normalized key, "" for one that isn't a valid key, nil for none.
+    private static func claim(_ identity: BackupJsonValue?) -> String? {
+        switch identity {
+        case nil, .null?: return nil
+        case let .string(identity)?:
+            return identity.isEmpty ? nil : OwnerKeyText.normalize(identity) ?? ""
+        default: return ""
+        }
+    }
+
+    /// The restore's record of the owner keys it wrote where the Keychain held none for that ID (scooter ID and
+    /// KeyBackups fingerprint, never a key), inside its transaction folder: gone with the folder once the restore
+    /// commits, read by a rollback.
+    var keyJournal: URL { work.appendingPathComponent("transaction/new-keys") }
+    /// The Keychain answers that it holds no key under this ID (a refused read isn't "none").
+    private func keyAbsent(_ id: UUID) -> Bool {
+        do { return try secrets.read(account: id.uuidString) == nil } catch { return false }
+    }
+    private func journalNewKey(_ id: UUID, _ key: String) throws {
+        try journalLine("key " + id.uuidString + " " + KeyBackups.fingerprint(id.uuidString, key))
+    }
+    private func journalLine(_ line: String) throws {
+        let folder = keyJournal.deletingLastPathComponent()
+        guard FileManager.default.fileExists(atPath: folder.path) else { return } // no transaction: nothing rolls back
+        var lines = (try? String(contentsOf: keyJournal, encoding: .utf8)) ?? ""
+        lines += line + "\n"
+        var bytes = Array(lines.utf8)
+        let temporary = folder.appendingPathComponent("new-keys.partial")
+        do {
+            try? FileManager.default.removeItem(at: temporary)
+            try Durable.writeFile(temporary, &bytes)
+            try Durable.replace(temporary, keyJournal)
+        } catch { throw BackupError("backup_engine_app_preferences_could_not_written") }
+    }
+    /// A rollback's profiles write (the journal exists only once the forward write saved a new key, and the transaction
+    /// folder is made anew for every restore): each journalled key goes again, only while the Keychain still holds
+    /// exactly that key under that ID and neither this phone's readable list nor the list being written back names it (a
+    /// record the forward write made goes with its key in writeScooters, as before). Such a key was written where none
+    /// was, and the backup file still holds it (#1004 r2 F12). True when it ran, so the rollback's own writes aren't
+    /// journalled again.
+    private func undoNewKeys(_ values: OrderedMap<BackupValue>) throws -> Bool {
+        guard let text = try? String(contentsOf: keyJournal, encoding: .utf8) else { return false }
+        scooters.reload()
+        var named = Set(scooters.scooters.map(\.id))
+        for p in BackupProfiles.readable(values["items"]) { if let id = UUID(uuidString: p.id) { named.insert(id) } }
+        for line in text.split(separator: "\n") {
+            let parts = line.split(separator: " ").map(String.init)
+            guard parts.count == 3 || (parts.count == 4 && parts[0] == "text") else { continue }
+            do {
+                if parts[0] == "key" {
+                    guard let id = UUID(uuidString: parts[1]), !named.contains(id),
+                          let here = keys.keyText(for: id), KeyBackups.fingerprint(id.uuidString, here) == parts[2] else { continue }
+                    try secrets.delete(account: id.uuidString)
+                } else if parts[0] == "text", let count = Int(parts[1]), count >= 0, let held = parts.count == 4 ? Int(parts[3]) : 0, held >= 0 {
+                    // Only while the text is still exactly what the join wrote (or the join and then the held list's set-
+                    // aside texts, the last `held`): cut back to the texts that were here, and the held list's.
+                    guard let stored = try SavedScooterList.stored(secrets), KeyBackups.fingerprint(unreadable: stored) == parts[2] else { continue }
+                    let texts = SavedScooterList.texts(stored)
+                    let before = Array(texts.prefix(count)) + Array(texts.suffix(min(held, max(0, texts.count - count))))
+                    if before.isEmpty { try secrets.delete(account: SavedScooterList.UNREADABLE_ACCOUNT) }
+                    else { try secrets.write(Data(SavedScooterList.text(before).utf8), account: SavedScooterList.UNREADABLE_ACCOUNT) }
+                }
+            } catch { throw BackupError("backup_engine_app_preferences_could_not_written") }
+        }
+        do { try FileManager.default.removeItem(at: keyJournal) } catch { throw BackupError("backup_engine_app_preferences_could_not_written") }
+        return true
     }
     private func writeLegacyIdentity(_ values: OrderedMap<BackupValue>) throws {
         if case let .string(identity)? = values["identity"] {
@@ -602,6 +755,19 @@ public final class AppBackupStorage: BackupRestoreStorage {
         more.put("name_default", .bool(false))
         extras[id.uuidString] = MaintenanceJson.write(.object(more))
         defaults.set(extras, forKey: EXTRAS)
+    }
+
+    /// My scooters' Set it aside (SavedScooterStore.setAside) for the app: a name the rider typed while the list was held
+    /// (nameTyped waits then) is a typed name once the list is written, so its restored name_default flag goes with it;
+    /// else the next launch's liftOwnerModels, or the next backup, would treat it as Volt's own name (#1004 r2 F15).
+    /// False, nothing changed, when Set aside couldn't write.
+    @discardableResult
+    public static func setAside(_ scooters: SavedScooterStore, defaults: UserDefaults, secrets: SecretBackend? = nil) -> Bool {
+        var stored: [UUID: String] = [:]
+        for s in SavedScooterList.read(scooters.storedList()).scooters where stored[s.id] == nil { stored[s.id] = s.name }
+        guard scooters.setAside(secrets) else { return false }
+        for s in scooters.scooters where stored[s.id].map({ $0 != s.name }) ?? false { nameTyped(defaults: defaults, s.id, scooters: scooters) }
+        return true
     }
 
     /// How this scooter's owner key reached Volt (KeyRoute), saved as Android's profile field `key_route`, so a backup
