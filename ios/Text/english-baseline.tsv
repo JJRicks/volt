@@ -100,6 +100,7 @@ ios/VoltKit/Sources/VoltKit/Rides/RideNames.swift	1	"Mode " before a raw drive-m
 ios/VoltKit/Sources/VoltKit/Rides/RideRecorder.swift	3	journal gap reasons: file data, as ScooterService.java writes them
 ios/VoltKit/Sources/VoltKit/Rides/RideStore.swift	7	ride summary notes: English in Java too (RideStore); move with Android
 ios/VoltKit/Sources/VoltKit/Rides/RideText.swift	1	Java number spellings (Infinity)
+ios/VoltKit/Sources/VoltKit/Riding/FastSpeedReads.swift	2	the Faster live readings counts line in the connection event log (Data › Diagnostics): English data as FastSpeedReads.summary writes it (untranslated on Android too, l10n/baseline/FastSpeedReads.txt)
 ios/VoltKit/Sources/VoltKit/Search/HubSearchTables.swift	105	Hub search's English search keys and row titles (Android's HubSearchTables, the same English data): matched, never shown
 ios/VoltKit/Sources/VoltKit/Session.swift	25	session event log lines (diagnostics); the app shows its own L text; the Couldn't connect report's Send and Receive activity lines (BleController.event's English, never shown, untranslated on Android too)
 ios/VoltKit/Sources/VoltKit/Settings/AppSettingsRules.swift	11	language endonyms: data, as the generated AppLanguages.ENDONYMS (l10n/lang/*.tsv), each in its own language; DisplayTime.recent's fixed English "dd MMM" pattern, as in Java
