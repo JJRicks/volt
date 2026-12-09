@@ -39,6 +39,8 @@ public enum LearnedRangeEstimate {
         public let reason: String?
         public let rides, rejectedRides, unreadableRides, energyRides, gaugePoints: Int
         public let distanceKm, batteryPoints, energyKm: Double
+        /// Rides past the 90-day window: kept on the phone, no longer counted (riding mode's still-learning sheet says so).
+        public let olderRides: Int
         public let fullRangeKm, minimumTemperatureC, maximumTemperatureC, minimumBatteryPercent, maximumBatteryPercent, whPerKm,
                    likelyLowFactor, likelyHighFactor: Double?
         public let computedWallMs: Int64
@@ -49,7 +51,8 @@ public enum LearnedRangeEstimate {
         init(profile: String?, problem: String?, count: Int, rejected: Int, unreadable: Int, km: Double, points: Double,
              lowTemp: Double?, highTemp: Double?, lowSoc: Double?, highSoc: Double?, now: Int64, energyCount: Int,
              energyDistance: Double, counted: Int, remaining: [Double]?, perKm: Double?, lowFactor: Double?, highFactor: Double?,
-             lowestSeenReading: Int?) {
+             lowestSeenReading: Int?, older: Int = 0) {
+            olderRides = older
             profileId = profile ?? ""; rides = count; rejectedRides = rejected; unreadableRides = unreadable
             distanceKm = km; batteryPoints = points; minimumTemperatureC = lowTemp
             maximumTemperatureC = highTemp; minimumBatteryPercent = lowSoc
@@ -111,7 +114,9 @@ public enum LearnedRangeEstimate {
         return inspector.finish(RideStore.Summary(replay))
     }
 
-    public static func calculate(profile: String?, evidence: [Evidence], now: Int64, unreadable: Int = 0) -> Result {
+    /// `olderSkipped`: this scooter's rides past the 90-day window that the caller didn't read (RideLibrary.learnedRange
+    /// skips them unread): added to olderRides only, never to what the estimate uses.
+    public static func calculate(profile: String?, evidence: [Evidence], now: Int64, unreadable: Int = 0, olderSkipped: Int = 0) -> Result {
         var order: [String] = [], unique: [String: Evidence] = [:]
         for e in evidence {
             guard let summary = e.summary, summary.scooterId == profile else { continue }
@@ -119,14 +124,14 @@ public enum LearnedRangeEstimate {
                 if summary.sampleCount > old.summary!.sampleCount { unique[summary.id] = e }
             } else { order.append(summary.id); unique[summary.id] = e }
         }
-        var count = 0, rejected = 0, energyCount = 0
+        var count = 0, rejected = 0, energyCount = 0, older = Swift.max(0, olderSkipped)
         var km = 0.0, points = 0.0, energyKm = 0.0, energyWh = 0.0
         var lowTemp: Double?, highTemp: Double?, lowSoc: Double?, highSoc: Double?
         var bandWh = [Double](repeating: 0, count: bands), bandPoints = [Int](repeating: 0, count: bands)
         var riding: [Evidence] = []
         for id in order {
             let e = unique[id]!, s = e.summary!
-            if s.endWallMs < now - Int64(windowDays) * day { continue }
+            if s.endWallMs < now - Int64(windowDays) * day { older += 1; continue }
             if s.endWallMs > now + 300000 { rejected += 1; continue }
             for b in 0..<bands { bandWh[b] += e.bandWh[b]; bandPoints[b] += e.bandPoints[b] }
             if let rideWh = e.rideWh { energyCount += 1; energyKm += s.distanceKm!; energyWh += rideWh; riding.append(e) }
@@ -151,7 +156,7 @@ public enum LearnedRangeEstimate {
         return Result(profile: profile, problem: problem, count: count, rejected: rejected, unreadable: unreadable, km: km, points: points,
                       lowTemp: lowTemp, highTemp: highTemp, lowSoc: lowSoc, highSoc: highSoc, now: now, energyCount: energyCount,
                       energyDistance: energyKm, counted: counted, remaining: remaining, perKm: perKm, lowFactor: lowFactor,
-                      highFactor: highFactor, lowestSeenReading: energy ? lowestSeenReading(bandPoints) : nil)
+                      highFactor: highFactor, lowestSeenReading: energy ? lowestSeenReading(bandPoints) : nil, older: older)
     }
 
     /// Energy left at each whole reading; thin bands pulled toward the pooled value, bands below the lowest seen at

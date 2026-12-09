@@ -123,11 +123,21 @@ struct OdometerCarrySheet: View {
         return f.string(from: Date(timeIntervalSince1970: Double(wall) / 1000))
     }
 
+    /// DashboardScreen.carryRow: the name, then the amount at the line's end. Where the two don't fit one line (the
+    /// largest sizes on a narrow phone) the amount goes under the name, so the name never breaks mid-word (G10).
     private func row(_ label: String, _ value: String) -> some View {
-        HStack {
-            Text(label).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.muted)
-            Spacer(minLength: 12)
-            Text(value).font(VoltType.rowValue.weight(.semibold).font).foregroundStyle(VoltPalette.text).multilineTextAlignment(.trailing)
+        let amount = Text(value).font(VoltType.rowValue.weight(.semibold).font).foregroundStyle(VoltPalette.text)
+        return ViewThatFits(in: .horizontal) {
+            HStack {
+                Text(label).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.muted).lineLimit(1).fixedSize()
+                Spacer(minLength: 12)
+                amount.lineLimit(1).fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                WholeWordText(text: label).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.muted)
+                WholeWordText(text: value).font(VoltType.rowValue.weight(.semibold).font).foregroundStyle(VoltPalette.text)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(minHeight: 40)
         .accessibilityElement(children: .combine)

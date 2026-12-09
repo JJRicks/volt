@@ -8,8 +8,9 @@ import java.util.*;
  * Faster live readings (FastSpeedReads; Lab, 2.0.8 docket item 3): the 0x71 speed layout for 2585 on synthesized answers
  * shaped like the UT5 Ultra X's (Dec 8 2026: 14 bytes, byte 0 speed x10, byte 1 0x2A/0x2B, byte 9 0x3F), which models
  * get it, the read scheduler (cadence on the answer, the write-in-flight pause, the background pause, the miss, error,
- * layout and disagreement stops), the 20 km/h cut-over, riding mode showing the faster speed without recording it,
- * the development capture's opcodes, and the switch's backup round trip.
+ * layout and disagreement stops), the 20 km/h cut-over, the wrapped-byte guards (a read follows on from the previous one;
+ * with none recent, a low read against a fast push isn't used) and real hard braking, riding mode showing the faster speed
+ * without recording it, its stillness gates and its watcher, and the switch's backup round trip.
  */
 public final class FastSpeedReadsTest {
     private static final int[] LAYOUT = {14, 0};
@@ -29,9 +30,13 @@ public final class FastSpeedReadsTest {
             refusedAndLayout();
             cutOver();
             disagreement();
+            wrapped();
+            launch();
+            braking();
             unasked();
             shown();
-            capture();
+            gates();
+            watcher();
             backup();
         } finally {
             for (File d : directories) delete(d);
@@ -80,35 +85,34 @@ public final class FastSpeedReadsTest {
         r.pushed(3.0, now);
         return r;
     }
-    private static boolean wanted(FastSpeedReads r, long now) { return r.wanted(true, true, true, false, now); }
+    private static boolean wanted(FastSpeedReads r, long now) { return r.wanted(true, true, true, now); }
 
     /** The next read goes when the previous answer lands, never sooner than PERIOD_MS after the previous ask. */
     private static void cadence() {
         FastSpeedReads r = running(0);
-        check(!r.wanted(false, true, true, false, 0), "switch off: no reads");
-        check(wanted(r, 0) && r.due(true, false, false, 0), "on, ready, in front, riding mode showing: a read is due");
+        check(!r.wanted(false, true, true, 0), "switch off: no reads");
+        check(wanted(r, 0) && r.due(true, false, 0), "on, ready, in front, riding mode showing: a read is due");
         r.asked(0);
-        check(!r.due(true, false, false, 100) && !r.due(true, false, false, 900), "one at a time: nothing while the answer is out");
+        check(!r.due(true, false, 100) && !r.due(true, false, 900), "one at a time: nothing while the answer is out");
         check(r.answered(0, answer(0x20, false), 150) != null, "the answer at 150 ms is shown");
-        check(!r.due(true, false, false, 200) && r.due(true, false, false, 300), "a quick answer: the next read 300 ms after the last ask");
+        check(!r.due(true, false, 200) && r.due(true, false, 300), "a quick answer: the next read 300 ms after the last ask");
         r.asked(300);
         r.answered(0, answer(0x21, false), 754);
-        check(r.due(true, false, false, 754), "a slow answer (454 ms): the next read as it lands");
+        check(r.due(true, false, 754), "a slow answer (454 ms): the next read as it lands");
         check(r.reads() == 2 && r.answers() == 2 && r.misses() == 0, "counts: 2 reads, 2 answers");
         check(r.summary().equals("Faster readings: 2 reads, 2 answers, 0 misses"), "the activity line is numbers only: " + r.summary());
     }
 
     private static void writeInFlight() {
         FastSpeedReads r = running(0);
-        check(!r.due(true, true, false, 0), "a write in flight: no read");
-        check(!r.due(true, true, true, 0), "not even for a development capture");
-        check(r.due(true, false, false, 50), "the write done: reads resume");
+        check(!r.due(true, true, 0), "a write in flight: no read");
+        check(r.due(true, false, 50), "the write done: reads resume");
     }
 
     private static void background() {
         FastSpeedReads r = running(0);
-        check(!r.wanted(true, true, false, false, 100), "Volt in the background: paused");
-        check(!r.wanted(true, false, true, false, 100), "the link not ready: paused");
+        check(!r.wanted(true, true, false, 100), "Volt in the background: paused");
+        check(!r.wanted(true, false, true, 100), "the link not ready: paused");
         check(wanted(r, FastSpeedReads.SHOWN_HOLD_MS), "riding mode said so within the hold: still wanted");
         check(!wanted(r, FastSpeedReads.SHOWN_HOLD_MS + 1), "riding mode closed (no refresh for the hold): paused");
         r.shown(5000);
@@ -116,7 +120,7 @@ public final class FastSpeedReadsTest {
         FastSpeedReads never = new FastSpeedReads();
         never.reset(null);
         never.shown(0);
-        check(!never.wanted(true, true, true, true, 0), "a model with no known layout: never, capture or not");
+        check(!never.wanted(true, true, true, 0), "a model with no known layout: never");
     }
 
     private static void misses() {
@@ -131,7 +135,7 @@ public final class FastSpeedReadsTest {
         for (long t = 2400; t < 5000; t += 1000) { r.asked(t); r.expire(t + 1000); }
         check(r.stop() == FastSpeedReads.Stop.MISSES, "three misses in a row: stopped");
         r.shown(5400);
-        check(!r.wanted(true, true, true, false, 5400) && !r.wanted(true, true, true, true, 5400), "stopped for misses: no reads, even for a capture");
+        check(!r.wanted(true, true, true, 5400), "stopped for misses: no reads");
         check(r.sampleKmh() == null && r.sampleMs() < 0, "and nothing shown from it: the pushes alone");
         check(r.misses() == 5, "misses counted: " + r.misses());
         r.reset(LAYOUT);
@@ -142,14 +146,12 @@ public final class FastSpeedReadsTest {
         FastSpeedReads r = running(0);
         r.asked(0);
         check(r.answered(1, new byte[0], 100) == null && r.stop() == FastSpeedReads.Stop.REFUSED, "an error status: stopped");
-        check(!r.wanted(true, true, true, true, 200), "refused: no reads, even for a capture");
+        check(!r.wanted(true, true, true, 200), "refused: no reads");
         FastSpeedReads l = running(0);
         l.asked(0);
         check(l.answered(0, Arrays.copyOf(answer(0x10, false), 12), 100) == null && l.stop() == FastSpeedReads.Stop.LAYOUT, "a different length: stopped");
-        check(!l.wanted(true, true, true, false, 200), "a layout stop ends the reads");
-        check(l.wanted(true, true, true, true, 200), "except for a development capture, which keeps the replies");
-        l.asked(300);
-        check(l.answered(0, answer(0x10, false), 400) == null && l.sampleKmh() == null, "but its speed is never shown again");
+        check(!l.wanted(true, true, true, 200), "a layout stop ends the reads");
+        check(l.sampleKmh() == null, "and nothing is shown from them");
     }
 
     /** One byte holds 25.5 km/h at most: the 0x71 speed is used only below 20 km/h, the pushes alone above. */
@@ -159,13 +161,12 @@ public final class FastSpeedReadsTest {
         r.asked(0);
         check(r.answered(0, answer(199, false), 100) != null, "push 19.9, 0x71 19.9: shown");
         r.pushed(20.0, 1000);
-        check(r.pushOnly(1000) && !r.due(true, false, false, 1000), "push at 20 km/h: pushes only, no read asked");
-        check(r.due(true, false, true, 1000), "a development capture still asks");
-        r.asked(1000);
-        check(r.answered(0, answer(150, false), 1100) == null, "an answer while the push reads 20 km/h is not used");
+        check(r.pushOnly(1000) && !r.due(true, false, 1000), "push at 20 km/h: pushes only, no read asked");
+        r.asked(950);
+        check(r.answered(0, answer(150, false), 1100) == null, "an answer still out when the push reached 20 km/h is not used");
         check(r.stop() == FastSpeedReads.Stop.NONE, "and is no fault");
         r.pushed(18.0, 2000);
-        check(!r.pushOnly(2000) && r.due(true, false, false, 2000), "back below 20 km/h: reads again");
+        check(!r.pushOnly(2000) && r.due(true, false, 2000), "back below 20 km/h: reads again");
         r.asked(2000);
         check(r.answered(0, answer(201, false), 2100) == null && r.stop() == FastSpeedReads.Stop.NONE, "0x71 at 20.1 km/h: not used, no fault");
         r.asked(2400);
@@ -179,7 +180,9 @@ public final class FastSpeedReadsTest {
     }
 
     private static void disagreement() {
-        check(FastSpeedReads.disagreeKmh(0) == 5 && FastSpeedReads.disagreeKmh(1000) == 11, "5 km/h, plus 6 km/h per second of the push's age");
+        check(FastSpeedReads.disagreeKmh(0, false) == 5 && FastSpeedReads.disagreeKmh(1000, false) == 15, "above the push: 5 km/h, plus 10 km/h per second of its age");
+        check(FastSpeedReads.disagreeKmh(1000, true) == 35, "below it: 5 km/h, plus 30 km/h per second (hard braking)");
+        check(FastSpeedReads.disagreeKmh(60_000, false) == 20, "the allowance stops growing at the push's freshness limit (1.5 s)");
         FastSpeedReads r = running(0);
         r.pushed(4.0, 0);
         r.asked(0);
@@ -187,21 +190,95 @@ public final class FastSpeedReadsTest {
         r.asked(400);
         check(r.answered(0, answer(150, false), 500) == null && r.stop() == FastSpeedReads.Stop.DISAGREES, "push 4.0, 0x71 15.0 after 500 ms: stopped");
         check(r.sampleKmh() == null, "nothing shown from it");
-        // Past 25.5 km/h one byte would wrap (if that is what the firmware does): a "0.4" right after a push at 19 km/h stops it.
+        // Following on from a read at 19.0, a wrapped "0.4" 300 ms later falls further than any brake: stopped.
         FastSpeedReads wrap = running(0);
         wrap.pushed(19.0, 0);
-        wrap.asked(200);
-        check(wrap.answered(0, answer(4, false), 300) == null && wrap.stop() == FastSpeedReads.Stop.DISAGREES, "a wrapped byte (0.4 against 19.0): stopped");
-        // The oldest push still counted (1.45 s): a hard start from 19.9 to a real 27 km/h would read 2.7 if wrapped; still stopped.
-        FastSpeedReads late = running(0);
-        late.pushed(19.9, 0);
-        late.asked(1350);
-        check(late.answered(0, answer(27, false), 1450) == null && late.stop() == FastSpeedReads.Stop.DISAGREES, "a wrapped byte 1.45 s after the push: stopped");
-        check(FastSpeedReads.disagreeKmh(60_000) == 14, "the allowance stops growing at the push's freshness limit (1.5 s): 14 km/h");
+        wrap.asked(0);
+        check(wrap.answered(0, answer(190, false), 100) == 19.0, "fixture: 19.0 read as the push says");
+        wrap.asked(300);
+        check(wrap.answered(0, answer(4, false), 400) == null && wrap.stop() == FastSpeedReads.Stop.DISAGREES, "a wrapped byte (0.4 right after 19.0): stopped");
+        check(wrap.sampleKmh() == null, "and the 19.0 is no longer shown either");
         FastSpeedReads older = running(0);
         older.pushed(19.9, 0);
         older.asked(1500);
         check(older.answered(0, answer(80, false), 1600) == null && older.stop() == FastSpeedReads.Stop.NONE, "a push 1.6 s old is no reference: not used, no fault");
+    }
+
+    /** A seat's probe (review of cfdd7953): one byte wrapped past 25.5 km/h, no read just before it, a push up to 1.5 s old. */
+    private static Double probe(double pushKmh, long ageMs, double realKmh, FastSpeedReads r) {
+        r.reset(LAYOUT); r.shown(0); r.pushed(pushKmh, 0);
+        r.asked(ageMs - 100);
+        return r.answered(0, answer((int) Math.round(realKmh * 10) & 255, false), ageMs);
+    }
+
+    private static void wrapped() {
+        // cfdd7953 showed each of these: the wire's 0.1 / 0.5 / 2.4 fit the old allowance for the push's age.
+        double[][] cases = {{14.0, 1500, 25.7}, {12.0, 1200, 26.1}, {15.0, 1400, 28.0}};
+        for (double[] c : cases) {
+            FastSpeedReads r = new FastSpeedReads();
+            Double got = probe(c[0], (long) c[1], c[2], r);
+            check(got == null && r.sampleKmh() == null, "push " + c[0] + " at " + (long) c[1] + " ms, a real " + c[2] + " wrapped: not shown (" + got + ")");
+            check(r.stop() == FastSpeedReads.Stop.NONE, "and no fault: wrapped or braking, the push shows");
+        }
+        FastSpeedReads hold = new FastSpeedReads();
+        probe(14.0, 1500, 25.7, hold);
+        hold.asked(1600);
+        check(hold.answered(0, answer(4, false), 1700) == null, "a second low read after it isn't used either: the first was no reference");
+        FastSpeedReads slow = new FastSpeedReads();
+        check(probe(7.9, 1000, 5.0, slow) == 5.0, "below a push under 8 km/h it is used: a byte can't wrap from there in 1.5 s");
+        FastSpeedReads up = new FastSpeedReads();
+        check(probe(14.0, 1000, 16.0, up) == 16.0, "at or above a fast push it is used: a wrap only ever reads low");
+        check(FastSpeedReads.fallKmh(300) == 13 && FastSpeedReads.fallKmh(500) == 19 && FastSpeedReads.fallKmh(5000) == 19,
+                "a read may fall 4 km/h plus 30 km/h per second below the previous one (up to the 500 ms that links them)");
+    }
+
+    /** A hard launch from 14 km/h at 8 km/h per second, read every 300 ms, with the next push late: the wrap stops the use. */
+    private static void launch() {
+        FastSpeedReads r = running(0);
+        r.pushed(14.0, 0);
+        double kmh = 14.0;
+        long t = 0;
+        boolean stopped = false;
+        for (int i = 0; i < 8 && !stopped; i++) {
+            t += 300; kmh += 8 * 0.3;
+            r.asked(t - 150);
+            Double got = r.answered(0, answer((int) Math.round(kmh * 10) & 255, false), t);
+            if (kmh >= 25.6) { check(got == null, "the wrapped byte at a real " + kmh + " is never shown"); stopped = r.stop() == FastSpeedReads.Stop.DISAGREES; }
+            else if (kmh < 20) check(got != null && Math.abs(got - kmh) < 0.05, "the launch below 20 km/h is shown: " + kmh);
+            else check(got == null && r.stop() == FastSpeedReads.Stop.NONE, "from 20 km/h it isn't, but no fault: " + kmh);
+        }
+        check(stopped, "the wrapped byte after the launch stopped the use");
+        check(r.sampleKmh() == null, "and nothing faster is shown for the rest of the link");
+    }
+
+    /** Real hard braking (25-30 km/h per second) is shown all the way down and never stops the use. */
+    private static void braking() {
+        for (double rate : new double[]{25, 28, 30}) {
+            for (long step : new long[]{300, 450}) {
+                FastSpeedReads r = running(0);
+                // Steady at 19 km/h: the reads follow on from each other. Braking starts at 2 s, as a push lands.
+                r.pushed(19.0, 1000);
+                for (long t = 1100; t <= 2000; t += 300) { r.asked(t - 100); r.answered(0, answer(190, false), t); }
+                check(r.sampleKmh() != null && r.sampleKmh() == 19.0, "fixture: steady at 19.0");
+                r.pushed(19.0, 2000);
+                double kmh = 19.0;
+                for (long t = 2000 + step; kmh > 0; t += step) {
+                    kmh = Math.max(0, 19.0 - rate * (t - 2000) / 1000.0);
+                    r.asked(t - 100);
+                    Double got = r.answered(0, answer((int) Math.round(kmh * 10), false), t);
+                    check(got != null && Math.abs(got - kmh) <= 0.051, "braking at " + rate + " km/h/s, reads " + step + " ms apart: " + kmh + " shown (" + got + ")");
+                }
+                check(r.stop() == FastSpeedReads.Stop.NONE, "hard braking is no fault");
+            }
+        }
+        // Braking after a gap in the reads (riding mode just opened, or back below 20 km/h): the push shows, no fault.
+        FastSpeedReads gap = running(0);
+        gap.pushed(15.0, 0);
+        gap.asked(500);
+        check(gap.answered(0, answer(50, false), 600) == null && gap.stop() == FastSpeedReads.Stop.NONE, "15 to 5 with no read before it: the push, no fault");
+        gap.pushed(6.0, 1000);
+        gap.asked(1100);
+        check(gap.answered(0, answer(30, false), 1200) == 3.0, "the next push under 8 km/h: shown again");
     }
 
     private static void unasked() {
@@ -234,17 +311,23 @@ public final class FastSpeedReadsTest {
         check(none.shownSpeed(1100).kmh == 5.0 && none.speed(1100).kmh == null, "even before any push the faster speed is only shown");
     }
 
-    private static void capture() {
-        FastSpeedCapture c = new FastSpeedCapture();
-        for (int cmd : new int[]{0x30, 0x31, 0x63, 0x7a, 0x70, 0x72, 0x74}) c.add(1, cmd, new byte[]{0, 1, 2});
-        check(c.size() == 0, "never the owner check, the PIN or any other read");
-        c.add(5, 0x92, new byte[]{0, 0x61, 0, 0x2a, 0});
-        c.add(3, 0x71, new byte[]{0, 0x2a, 0x2a});
-        c.add(4, 0x90, new byte[]{0, 1});
-        String text = c.text();
-        check(text.contains("3\t0x71\t002a2a\n4\t0x90\t0001\n5\t0x92\t0061002a00\n"), "time order, raw hex with the status byte: " + text);
-        for (int i = 0; i < FastSpeedCapture.REPLIES + 10; i++) c.add(10 + i, 0x71, new byte[]{0});
-        check(c.size() == FastSpeedCapture.REPLIES + 2, "a ring of " + FastSpeedCapture.REPLIES + " replies");
+    /** Riding mode's stillness gates: moving when either the push or a fresh faster speed says so. */
+    private static void gates() {
+        check(RidingValues.gateKmh(0.0, 3.2, 1000, 1200) == 3.2, "push 0, a fresh faster 3.2: moving");
+        check(RidingValues.gateKmh(4.0, 3.2, 1000, 1200) == 4.0, "push 4.0, faster 3.2: the higher");
+        check(RidingValues.gateKmh(0.0, 0.0, 1000, 1200) == 0.0, "both 0: still");
+        check(RidingValues.gateKmh(0.0, 3.2, 1000, 1000 + RidingValues.FAST_SPEED_FRESH_MS + 1) == 0.0, "a faster speed gone stale: the push alone");
+        check(RidingValues.gateKmh(0.0, null, -1, 1200) == 0.0, "no faster speed: the push alone");
+        check(RidingValues.gateKmh(null, 0.0, 1000, 1200) == null, "no push and a faster 0: still unknown (the stationary flag decides)");
+        check(RidingValues.gateKmh(null, 2.0, 1000, 1200) == 2.0, "no push and a faster 2.0: moving");
+    }
+
+    /** Riding mode's 100 ms watcher: only with Volt in front, and not forever on a sample that no longer changes. */
+    private static void watcher() {
+        check(RidingValues.watchFastSpeed(true, 1000, 1100), "in front, a fresh sample: keep looking");
+        check(!RidingValues.watchFastSpeed(false, 1000, 1100), "paused (Home, screen off): stop");
+        check(!RidingValues.watchFastSpeed(true, 1000, 1000 + RidingValues.FAST_SPEED_FRESH_MS + 1), "the same sample for 1.5 s: stop");
+        check(!RidingValues.watchFastSpeed(true, -1, 1100), "no sample: never starts");
     }
 
     /** The switch is an app preference: it travels in a backup. */
