@@ -497,6 +497,8 @@ public final class BleController {
      * outside the UT5 MAX layer.
      */
     public boolean limitedBanner(){return ready()&&ModelRegistry.limitedBanner(descriptor());}
+    /** The scooter pages' "Limited features on EU models" note before its per-scooter dismissal (EuModelsNote, ModelRegistry.regionLimitedBanner). */
+    public boolean regionLimitedBanner(){return ready()&&ModelRegistry.regionLimitedBanner(descriptor());}
     /** No advertised model ID yet (and no conflict): Identify can capture it. */
     public boolean modelUnidentified(){DeviceDescriptor d=descriptor();ModelRegistry.Resolution r=ModelRegistry.resolve(d);return r.layer==ModelRegistry.Layer.SHARED&&!r.conflict&&d.pidSource()!=DeviceDescriptor.PidSource.ADVERTISED;}
     /**

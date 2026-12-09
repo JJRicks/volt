@@ -839,6 +839,20 @@ public final class ModelRegistry {
         Resolution r=resolve(d);
         return r.layer==Layer.SHARED&&(r.conflict||d.pidSource()!=DeviceDescriptor.PidSource.ADVERTISED);
     }
+    /**
+     * The scooter pages' "Limited features on EU models" note (owner, Dec 8 2026: riders of EU models kept asking why a
+     * control was missing; EuModelsNote adds its per-scooter dismissal): an identified model (limitedBanner, which keeps
+     * its own banner, wins) whose serial names a region, and for which at least one control follows the official app's
+     * region rules (Reason.REGION_RULE; today Top speed outside its USA bucket). A serial without a region never shows
+     * it, though sku() counts it as EUR. No descriptor: no note.
+     */
+    static boolean regionLimitedBanner(DeviceDescriptor d){
+        if(d==null||d.region==null||limitedBanner(d))return false;
+        Resolution r=resolve(d);
+        for(ScooterCommands.Feature f:ScooterCommands.catalog())
+            if(rule(f.key,d,r,StatusFields.NONE).reason==CapabilityResolver.Reason.REGION_RULE)return true;
+        return false;
+    }
     private static boolean offered(Rule rule){return rule.support==CapabilityResolver.Support.KNOWN_ENCODING&&rule.reason==CapabilityResolver.Reason.NONE;}
     /**
      * Whether this model's kick-start try sits beside an offered Scooter settings row held to 3–5 km/h by region

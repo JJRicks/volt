@@ -3009,7 +3009,9 @@ public final class MainActivity extends Activity implements ScreenHost {
         private final java.util.HashMap<View,String[]> shownExtras=new java.util.HashMap<>();
         private final TextView results,bannerText,bannerAction,clockButton,nameValue;
         private final EditText search;
-        private final LinearLayout banner,readOnlyBanner,testBanner;private TextView identifyAction,testBannerText,testReviewAction;private String offeredKeys="";
+        private final LinearLayout banner,readOnlyBanner,testBanner;
+        /** An identified model's "Limited features on EU models" note with its × (ModelRegistry.regionLimitedBanner, EuModelsNote). */
+        private final LinearLayout euBanner;private TextView identifyAction,testBannerText,testReviewAction;private String offeredKeys="";
         /** Battery & charging's invite to record charges and send them to Volt (ChargeInvite); null on other pages. */
         private final LinearLayout invite;
         /** The invite's sheet while it shows (ChargeInviteSheet), closed with the page. */
@@ -3061,6 +3063,23 @@ public final class MainActivity extends Activity implements ScreenHost {
             identifyAction=pill(T.mainControlsIdentify(),()->{if(scooterService!=null){scooterService.ble.identifyModel();toast(scooterService.ble.displayText());redraw();}});identifyAction.setContentDescription(T.mainControlsIdentifyDescription());identifyAction.setTag(TAG_IDENTIFY);readOnlyBanner.addView(new BannerBody(readOnlyText,identifyAction),bannerBodyParams());
             readOnlyBanner.setVisibility(View.GONE);view.addView(readOnlyBanner,new LinearLayout.LayoutParams(-1,-2));
             ((LinearLayout.LayoutParams)readOnlyBanner.getLayoutParams()).bottomMargin=design.dp(10);
+            // An identified model whose serial region makes the official app hide a control (ModelRegistry.regionLimitedBanner;
+            // owner, Dec 8 2026: riders of EU models kept asking why a feature was missing). The same banner in its own words,
+            // with a × that dismisses it for good on this scooter (EuModelsNote); the old banner above wins where both apply.
+            euBanner=row();euBanner.setGravity(Gravity.CENTER_VERTICAL);euBanner.setPadding(design.dp(14),design.dp(2),design.dp(2),design.dp(2));euBanner.setMinimumHeight(design.dp(52));
+            euBanner.setBackground(design.shape(Ui.withAlpha(design.accent,design.dark?36:22),16,Ui.withAlpha(design.accent,design.dark?100:80)));
+            euBanner.addView(design.icon("lock",18,design.text),new LinearLayout.LayoutParams(design.dp(18),design.dp(18)));
+            TextView euText=design.text(T.mainControlsEuModels(),13,false);
+            euBanner.addView(euText,bannerBodyParams());
+            FrameLayout euDismiss=new FrameLayout(MainActivity.this);euDismiss.setTag(EuModelsNote.TAG_DISMISS);
+            android.graphics.drawable.GradientDrawable euDisc=new android.graphics.drawable.GradientDrawable();euDisc.setShape(android.graphics.drawable.GradientDrawable.OVAL);euDisc.setColor(android.graphics.Color.TRANSPARENT);
+            euDismiss.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(Ui.withAlpha(design.accent,40)),null,euDisc));
+            euDismiss.addView(design.icon("close",16,design.text),new FrameLayout.LayoutParams(design.dp(16),design.dp(16),Gravity.CENTER));
+            euDismiss.setContentDescription(T.mainControlsEuModelsDismiss());euDismiss.setClickable(true);euDismiss.setFocusable(true);
+            euDismiss.setOnClickListener(v->dismissEuModelsNote());
+            LinearLayout.LayoutParams euDismissParams=new LinearLayout.LayoutParams(design.dp(48),design.dp(48));euDismissParams.leftMargin=design.dp(4);euBanner.addView(euDismiss,euDismissParams);
+            euBanner.setVisibility(View.GONE);view.addView(euBanner,new LinearLayout.LayoutParams(-1,-2));
+            ((LinearLayout.LayoutParams)euBanner.getLayoutParams()).bottomMargin=design.dp(10);
             // An unfinished guided test (restoration outstanding) stays visible until the owner reviews it.
             testBanner=row();testBanner.setGravity(Gravity.CENTER_VERTICAL);testBanner.setPadding(design.dp(14),design.dp(4),design.dp(14),design.dp(4));testBanner.setMinimumHeight(design.dp(52));
             testBanner.setBackground(design.shape(Ui.withAlpha(design.accent,design.dark?36:22),16,Ui.withAlpha(design.accent,design.dark?100:80)));
@@ -3464,12 +3483,23 @@ public final class MainActivity extends Activity implements ScreenHost {
             if(invite==null)return;
             Motion.reveal(glides?Motion.pageOf(invite):null,invite,chargeInviteShows(),steadyRows());
         }
+        /** The EU models note shows for the connected scooter: it applies to its model and this saved scooter hasn't dismissed it. */
+        private boolean euModelsNoteShows(BleController ble){
+            ScooterProfiles.Profile p=ble==null?null:ble.profile();
+            return p!=null&&EuModelsNote.shows(ble.regionLimitedBanner(),p.id,preferences.getBoolean(EuModelsNote.key(p.id),false));
+        }
+        /** The note's ×: remembered for this saved scooter (committed, so a process ending right after the tap can't bring it back). */
+        private void dismissEuModelsNote(){
+            ScooterProfiles.Profile p=scooterService==null?null:scooterService.ble.profile();
+            if(p!=null)preferences.edit().putBoolean(EuModelsNote.key(p.id),true).commit();
+            refresh();
+        }
         /** The page's sections other than its banners: they glide as a banner comes or goes, their insides unchanged. */
         private View[] steady=new View[0];
         private View[] steadyRows(){
-            if(steady.length+(invite==null?3:4)==view.getChildCount())return steady;
+            if(steady.length+(invite==null?4:5)==view.getChildCount())return steady;
             java.util.List<View> rows=new java.util.ArrayList<>();
-            for(int i=0;i<view.getChildCount();i++){View child=view.getChildAt(i);if(child!=banner&&child!=readOnlyBanner&&child!=testBanner&&child!=invite)rows.add(child);}
+            for(int i=0;i<view.getChildCount();i++){View child=view.getChildAt(i);if(child!=banner&&child!=readOnlyBanner&&child!=euBanner&&child!=testBanner&&child!=invite)rows.add(child);}
             return steady=rows.toArray(new View[0]);
         }
         @Override public void refresh(){
@@ -3497,6 +3527,7 @@ public final class MainActivity extends Activity implements ScreenHost {
             bannerText.setText(connecting?T.bleStatusConnecting():T.mainControlsLastSeen());
             bannerAction.setVisibility(connecting||ControlsPages.CONNECT_ABOVE.contains(spec.page)?View.GONE:View.VISIBLE);
             Motion.reveal(glide,readOnlyBanner,ble!=null&&ble.limitedBanner(),still);
+            Motion.reveal(glide,euBanner,euModelsNoteShows(ble),still);
             java.util.List<TestJournal.Entry> unfinished=ble==null?java.util.Collections.<TestJournal.Entry>emptyList():ble.unresolvedTests();
             boolean recordsLost=ble!=null&&!ble.testRecordsHealthy();
             int elsewhere=ble==null?0:ble.unresolvedTestsElsewhere(),orphaned=ble==null?0:ble.orphanedTests().size();

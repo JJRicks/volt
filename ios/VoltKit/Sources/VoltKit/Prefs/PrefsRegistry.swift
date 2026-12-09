@@ -176,6 +176,8 @@ public enum PrefsRegistry {
             about: "Answers to the 'help support your model' offer.")
         public static let connectReport = PrefFamily<String>("app_settings", "connect_report_", .scooterPreferences, perProfile: true, fallback: .string(""), reads: ["\"\""],
             about: "Per scooter: answer to the couldn't-connect report offer.")
+        public static let euModelsNoteHidden = PrefFamily<Bool>("app_settings", "eu_models_note_hidden_", .scooterPreferences, perProfile: true, fallback: .boolean(false), reads: ["false"],
+            about: "Per scooter: the scooter pages' EU models note dismissed.")
         public static let dashboardV1 = PrefFamily<String>("app_settings", "dashboard_v1_", .dashboards, perProfile: true, reads: [],
             about: "Per scooter: the Widgets dashboard.")
         public static let dashboardSlotV1 = PrefFamily<String>("app_settings", "dashboard_slot_v1_", .dashboards, perProfile: true, slot: true, reads: [],
@@ -468,6 +470,7 @@ public enum PrefsRegistry {
         App.dashboardColumns.rule,
         App.reportInvite.rule,
         App.connectReport.rule,
+        App.euModelsNoteHidden.rule,
         App.dashboardV1.rule,
         App.dashboardSlotV1.rule,
         App.dashboardEmptyExampleV1.rule,
