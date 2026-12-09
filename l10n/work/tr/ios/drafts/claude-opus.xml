@@ -1,0 +1,154 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Draft claude-opus: written by tools/l10n/council.py; staging only, never compiled. -->
+<resources xmlns:volt="https://volt.jjricks.com/ns/l10n" volt:provider="claude" volt:model="claude-opus-5-5" volt:prompt="standard">
+    <string name="ios_scooters_yours" volt:src="faafee08b24dc8387581a9d28ab5f614aaeff96d">Scooter’larınız</string>
+    <string name="ios_scooters_none" volt:src="52f33f5e835ed8a7332ce28f92cb6192b876e5f9">Henüz scooter yok.</string>
+    <string name="ios_scooters_none_hint" volt:src="06d40e169849e14cbea7913140676c01ce20de39">Scooter’ınızı sahip anahtarıyla ekleyin veya Volt’u scooter olmadan deneyin.</string>
+    <string name="ios_simulation_try" volt:src="0c55d0b174d6ec68454ff4ffb5681ab3bc7e28db">Scooter olmadan deneyin</string>
+    <string name="ios_simulation_try_hint" volt:src="1778c6c8eaa322c670fec16c98d842edfed62bea">Şarj cihazına takılı simüle edilmiş bir UT5 MAX. Hiçbir şey bağlanmaz.</string>
+    <string name="ios_maps_source_apple" volt:src="5eba20476eb36ef74251b702393012701e400dbf">Apple Haritalar</string>
+    <string name="ios_maps_consent_message" volt:src="f0d97c7d0506e691eeea4f6df94481b8bcfe91b8">Apple IP adresinizi ve harita alanını görür. Sürüşler telefonda kalır.</string>
+    <string name="ios_scooters_forget_message" volt:src="b1c10d7348cfdce0b34da54670df16ba7791357f">Scooter’ın bağlantı ayarları ve sahip anahtarı bu iPhone’dan kaldırılır.</string>
+    <string name="ios_scooters_forget_save_key_title" volt:src="b8a4988f4ab77c6c7c8dc3845bee08212e185d92">Önce sahip anahtarını kaydedin</string>
+    <string name="ios_scooters_forget_save_key_body" volt:src="2c5daf6f262074bac50de14af18bb99801b4d03a">Volt’un bu scooter’ın sahip anahtarına ait tek kopyası bu iPhone’da ve scooter bu anahtara bağlı kalır. Scooter’ı unutmadan önce anahtarı bir yere yazın veya güvenli bir yere kopyalayın.</string>
+    <string name="ios_key_copy" volt:src="67541f2191dd538ea6a6bce7009fa1ddcc58b2db">Anahtarı kopyala</string>
+    <string name="ios_key_copied" volt:src="5907763974aa885970ba10ec245e1260ebffab2c">Kopyalandı</string>
+    <string name="ios_key_saved_confirm" volt:src="3b866e1b5509b0e12e10527cbc1d4e478d8e2101">Bu anahtarı güvenli bir yere kaydettim</string>
+    <string name="ios_keys_saved_confirm" volt:src="dc7bcd72f3061b1e256bed6549ab8641e329a63e">Bu anahtarları güvenli bir yere kaydettim</string>
+    <string name="ios_key_saved_label" volt:src="59094ccdc37d9021ad47aa77ec377caa1d65e61b">Kayıtlı anahtar</string>
+    <string name="ios_key_pending_label" volt:src="43c0c53d62cd1c41cd661c6653d4fe91536a2b26">Yeni anahtar, henüz onaylanmadı</string>
+    <string name="ios_key_replace_pending_title" volt:src="beb432d2fba061e2f67f2bb362c61bc1c241b0b4">Bekleyen anahtar değiştirilsin mi?</string>
+    <string name="ios_key_replace_pending_message" volt:src="c897aab691bf7296eae30dc811d66eb7c218a87b">Bu scooter için yeni bir anahtar hâlâ sahip kontrolünü bekliyor. Başka bir anahtar eklemek onun yerini alır.</string>
+    <string name="ios_key_replace_pending_save_body" volt:src="14943162daf8d0134738988ba6640382573baf35">Scooter bekleyen anahtara zaten bağlanmış olabilir. Değiştirmeden önce anahtarı bir yere yazın veya güvenli bir yere kopyalayın.</string>
+    <string name="ios_simulation_scooter_name" volt:src="0468e688256b544b9d6ac3fc1490dfcec2d64952">Simüle edilmiş UT5 MAX</string>
+    <string name="ios_ble_waiting" volt:src="d66f729c279804b311bc8046951d9e210b362ed6">Bluetooth bekleniyor</string>
+    <string name="ios_ble_off" volt:src="3fefbaf8e5b765479d5aac3eaf07a92560a84c20">Bluetooth kapalı</string>
+    <string name="ios_ble_denied" volt:src="e329b3e3d8b3add110b6fbb01b93011a9b276e6e">Ayarlar’da Volt için Bluetooth erişimi kapalı</string>
+    <string name="ios_ble_unsupported" volt:src="84113c66b3975cf34cd68d7ab19c0ff57c35c6e3">Bu cihazda Bluetooth kullanılamıyor</string>
+    <string name="ios_connection_searching" volt:src="3b79080775a902cfb80b17aa2576f16033c7a2de">Scooter aranıyor</string>
+    <string name="ios_connection_reconnecting" volt:src="77d61ad7e115e3eb96d39f2a623882d57bce6396">Yeniden bağlanıyor</string>
+    <string name="ios_connection_checking_owner" volt:src="746d708f8d7598d4761ee41a2361ee5e4996b969">Sahip anahtarı kontrol ediliyor</string>
+    <string name="ios_connection_opening" volt:src="497316f418eb0f67f44698666b01d95939f7e747">Scooter okunuyor</string>
+    <string name="ios_key_none" volt:src="5b7e00198589b8b1a7dc3ca8fd1786246c5b64d6">Bu scooter için kayıtlı sahip anahtarı yok</string>
+    <string name="ios_key_kept_previous" volt:src="e3ce6354103313d205549e841af3a4cec71517cc">Scooter yeni sahip anahtarını reddetti. Volt daha önce çalışan anahtarı tuttu.</string>
+    <string name="ios_key_not_this_scooter" volt:src="7da72ca944a3f1c003a6e754850592f550ea259a">Bu, kayıtlı scooter değil; bu yüzden Volt anahtarını göndermedi</string>
+    <string name="ios_scan_nearby" volt:src="08ebf8ae6cc6a5a533a89fe38362fe83187ec819">Yakındaki scooter’lar</string>
+    <string name="ios_scan_name_changes" volt:src="1ad5efdaf4b7458ad1c9fa9e8668b447124e61f5">Bir scooter’ın yayınladığı ad değişebilir. Volt sizinkini Bluetooth adresinden ve seri numarasından tanır.</string>
+    <string name="ios_qr_title" volt:src="489fae6fc143712db28bbf26926a6d53620e4356">QR kodu tarayın</string>
+    <string name="ios_key_placeholder" volt:src="a38f90d1be29abf6f0b117b999f2c2fb6f8413a2">12 karakter</string>
+    <string name="ios_key_hint" volt:src="6062c07344659c275722689a4cd5c0c3b1fc1a22">12 karakter, 0–9 ve A–F. Boşluk, iki nokta ve tire kullanılabilir.</string>
+    <string name="ios_key_invalid" volt:src="c111e6d1c32fc59b19150fb75a6668a64ee7eff8">Bu bir sahip anahtarı değil: tam olarak 12 karakter, 0–9 ve A–F olmalı.</string>
+    <string name="ios_key_stored" volt:src="bc7e36ff1ce2fdbc753c116883740c5122e635c4">Volt anahtarı bu iPhone’un Anahtar Zinciri’nde saklar ve yalnızca scooter’ınıza gönderir.</string>
+    <string name="ios_key_show" volt:src="6e157938f1b5f30aa7a64eb2e86934a2002086e7">Anahtarı göster</string>
+    <string name="ios_key_hide" volt:src="f7c67afbf7ffae4d0a950f3f07b1813671aa9fa3">Anahtarı gizle</string>
+    <string name="ios_name_optional" volt:src="61e0c7d0ed8498fba107d5b79a1c9ea708d49be6">Ad (isteğe bağlı)</string>
+    <string name="ios_key_save_failed" volt:src="59ca7975a20c2f65fe9e302b093a7e172965a579">Volt anahtarı Anahtar Zinciri’ne kaydedemedi.</string>
+    <string name="ios_charging_unknown" volt:src="d5d87f7b6e2039169b421456a57fa9e1ac361b29">Şarj durumu bilinmiyor</string>
+    <string name="ios_more_readings" volt:src="866cda1c5e66c9f13482a9d73166d2aa8e731335">Diğer ölçümler</string>
+    <string name="ios_last_known" volt:src="979171cf97229ab74ba3a938fd8e6cd7592a63c4">bilinen son değer</string>
+    <string name="ios_direction_unknown" volt:src="2c88ade171eee11ca11664ec6291c69030e82941">akım yönü bilinmiyor</string>
+    <string name="ios_look" volt:src="3030d4cea1d087d1ce988e8c14ed8edbc102d491">Görünüm</string>
+    <string name="ios_look_ios" volt:src="c0a2ebd1607d71a94926e85c92eed15a6154fb59">iOS</string>
+    <string name="ios_readings_none" volt:src="1fe9fdab4c1a676134f2020e61b42d7701ea4317">Henüz ölçüm yok.</string>
+    <string name="ios_key_box_accessibility" volt:src="b2b5abe0b3f343150eb69eb58ee0207a7dc9e98a">Sahip anahtarı, 12 karakterden %1$d tanesi girildi</string>
+    <string name="ios_key_count" volt:src="cbe9e471c34802f55df3f250de269925b0b8821b">%1$d / 12</string>
+    <string name="ios_signal_dbm" volt:src="ec75ce218156098a67a310e5f9f0384b871f74f8">%1$d dBm</string>
+    <string name="ios_signal_dbm_accessibility" volt:src="63b3eb9fea0312ba8c59bf91a4c254a9e6ae60d2">Sinyal %1$d dBm</string>
+    <string name="ios_owner_check_challenge" volt:src="6eefca1a21312344f45378702dd09e31eea07103">Sahip kontrolü geçildi (doğrulama sorusu)</string>
+    <string name="ios_owner_check_simple" volt:src="b9b3797f1ed5fa43973447681db93d1e07827fba">Sahip kontrolü geçildi (basit doğrulama sorusu)</string>
+    <string name="ios_owner_check_free" volt:src="47fb8b252b9545094cae80919f323074bcea3820">Sahip kontrolü geçildi (doğrulama sorusu yok)</string>
+    <string name="ios_connection_bluetooth_off_hint" volt:src="9003700996cd25b710aec4c474eb7bb31da38d23">Bluetooth’u Denetim Merkezi’nden veya Ayarlar › Bluetooth’tan açın.</string>
+    <string name="ios_owner_check_pending" volt:src="a4d85f84c2683c09a28da45b7f0923657a59b6a3">Sahip kontrolü henüz yapılmadı</string>
+    <string name="ios_lock_switch_locked" volt:src="d7e89a687297b1c72072b9662dc6b50131b2ec8d">Elektronik kilit, kilitli</string>
+    <string name="ios_lock_switch_unlocked" volt:src="d97f0b68b802d96cfb25f44bcbabb801ace3df2a">Elektronik kilit, kilidi açık</string>
+    <string name="ios_updating_accessibility" volt:src="8c4d5d6ec0efcfec7f5dc41e6924fd1e5e0ab27c">Güncelleniyor</string>
+    <string name="ios_controls_experimental_not_on_phone" volt:src="6ee4bf96e93dc4e8fa041dcb01cc3fcd209d5127">Henüz iPhone’da olmayan Deneysel özellikler’den denendi.</string>
+    <string name="ios_controls_unknown_model" volt:src="ca73fd7eb11f90a7c46ffce79cd2f9f30a172180">Volt bu modelin kumandalarını henüz bilmiyor. Ölçümler ve kilit çalışır.</string>
+    <string name="ios_controls_not_connected" volt:src="dc70aa8748fc00eb45972ab3a4846e85b0c560e8">Bu kumandaları değiştirmek için scooter’a bağlanın.</string>
+    <string name="ios_ble_permission_needed" volt:src="c79c6db3b4de53e4ba7de1f196378b0eb526b579">Bluetooth izni gerekli</string>
+    <string name="ios_ble_allow" volt:src="190a307ec62e4e154dfd206f235b4940aade1e51">Bluetooth’a izin ver</string>
+    <string name="ios_sweep_saved_choices" volt:src="ed222cc4647fdbc96a2351117b3678ee5a96998c">Kayıtlı scooter’lar: %1$s.</string>
+    <string name="ios_sweep_pick_none" volt:src="8f4e00bb3aa5a5e78d2757ed4713d2be80aed7ff">“%1$s” olarak gösterilen kayıtlı scooter yok.</string>
+    <string name="ios_sweep_pick_several_named" volt:src="82cf62cc87f34143325dbfafd52b27d91f571412">Birden fazla kayıtlı scooter “%1$s” olarak gösteriliyor.</string>
+    <string name="ios_sweep_pick_empty" volt:src="ca92ad30ba6eb683b56ce49d0bd8ebb0998abb60">Kayıtlı scooter yok. Önce bir tane ekleyin.</string>
+    <string name="ios_sweep_pick_several" volt:src="708f3019d3ed50238e398fb871031d06b1f66c4b">Birden fazla kayıtlı scooter var: -VoltSweepScooter &lt;name&gt; ile birini seçin.</string>
+    <string name="ios_sweep_simulated_scooter" volt:src="78fcc0abfc67eab0d7214bfe073d6a24afb2bb84">Simüle edilmiş scooter</string>
+    <string name="ios_sweep_using_simulation" volt:src="ff76a31c49975ed0cc7572195d3922e27774fb9c">Simüle edilmiş scooter kullanılıyor</string>
+    <string name="ios_sweep_nothing_run" volt:src="bbae658819b95ae072cee43f42a0b81c2b492321">Hiçbir şey çalıştırılmadı.</string>
+    <string name="ios_sweep_connecting" volt:src="3b178abc1bf308531bda58ad8d0ab6bcb601a039">Bağlanılıyor: %1$s</string>
+    <string name="ios_sweep_no_documents" volt:src="bf9f2f3b107cda9af3068677b6e8c18072d909d3">Taramanın kaydı için Belgeler klasörü yok.</string>
+    <string name="ios_sweep_report_files" volt:src="d16fd4e9dc867da0355b67e4341c9c29bc47545e">Rapor: Documents/%1$s.json ve .txt</string>
+    <string name="ios_sweep_report_failed" volt:src="4cffb616fafa9cd502d88c02610b50284f16a4b6">Rapor yazılamadı: %1$s</string>
+    <string name="ios_sweep_verdict" volt:src="85100c7369937fed9015d32f4b84a96ac0d441d8">Sonuç</string>
+    <string name="ios_sweep_plan" volt:src="52399d71bc990fbc50062a6f491ce6044f60265b">Plan (yalnızca okuma)</string>
+    <string name="ios_sweep_progress" volt:src="39a1e0c38026bba179a38445687a200a48418fa3">İlerleme</string>
+    <string name="ios_sweep_title_list" volt:src="d1aab0166a5618fa0cbc7ee7527b9b98f8627ced">Donanım taraması: liste</string>
+    <string name="ios_sweep_title" volt:src="c269ce65a28880a7de31831b33db64f10f4bf641">Donanım taraması</string>
+    <string name="ios_percent_literal" volt:src="a87d12a06fa3b6b278767f78ac2d0e635633aa53">%100 şarj edildi</string>
+    <string name="ios_about_bluetooth" volt:src="127b3fac856680b26dcfe4e81a23a2d725d9e3a7">Bluetooth</string>
+    <string name="ios_about_license_saira" volt:src="f26ab2b23e0d0f05e6a1c35bcea37328f523b073">Saira yazı tipi\nCopyright 2020 The Saira Project Authors. SIL Open Font License 1.1; uygulamanın MIT lisansı kapsamında değildir.</string>
+    <string name="ios_about_license_protocol" volt:src="990d30af7d5bf201594b365e97fa3870a651fc6d">Protokol araştırması kaynağı\npepperonas/navee-st3-pro, MIT License.</string>
+    <string name="ios_about_notifications_sub" volt:src="63b3e77f42332181091ffc88b0375a1e4bfed6e4">Sürüş, şarj ve bakım uyarıları</string>
+    <string name="ios_about_privacy_policy" volt:src="81062f739bbc00b2c9bc3c37fe2c4ab67a35a01e">Gizlilik politikası</string>
+    <string name="ios_about_license_photos" volt:src="733225686e2276d36cdf7a513c9c5a321613b662">UT5 MAX, N65i ve ST3 Pro fotoğrafları\n© NAVEE; uygulama lisansı kapsamında değildir.</string>
+    <string name="ios_ride_ended_auto_notice" volt:src="edb2b831d4264a0d40620bcac10d672259b515c1">Sürüş otomatik olarak bitti</string>
+    <string name="ios_alert_alarm_detail" volt:src="b1b45432d1e216e80e5f87424c7115820ac9ec71">Seçtiğiniz sesle yüksek sesli bir bildirim, en fazla bir dakika boyunca tekrarlanır. Sessiz mod ve Odak yine de onu sessiz tutabilir.</string>
+    <string name="ios_alert_sounds_off" volt:src="424994fe781411087ee64f6b71bc57274a140356">Ayarlar’da Volt için sesler kapalı</string>
+    <string name="ios_alert_background" volt:src="ed9c3f3a358402817f1c5bf69bcc2dec963e7419">Şarj uyarısı beklerken Volt arka planda en fazla 12 saat bağlı kalır. Düşük pil uyarısı için Volt’un zaten bağlı olması gerekir.</string>
+    <string name="ios_backup_owner_only_review" volt:src="dd88c696172cda259071a59a07e85eef96ca1757">Yalnızca scooter erişimi. Bu dosyada sürüş veya başka uygulama verisi yok.</string>
+    <string name="ios_backup_no_address" volt:src="04bc85e706b6a6c98c40cad752f2554c0c0f8fd4">Bu dosyada %1$s için Bluetooth adresi yok; bu yüzden bu iPhone onu henüz bulamaz. Yakınlarda bul iPhone’a geldiğinde bağlanabilir.</string>
+    <string name="ios_rides_export_hint_one" volt:src="813e8f7ab4a37d24a2500d376ae499849967ab90">Dosya için iPhone’unuzun paylaşma sayfası açılır.</string>
+    <string name="ios_rides_export_hint_several" volt:src="c3fe745b6b7f2682bcbd0a73ac81d93766fad5a0">iPhone’unuz bir klasör sorar ve Volt her dosyayı oraya kaydeder.</string>
+    <string name="ios_setup_qr_detail" volt:src="6f48c2f931d6869320086edd5c65c65b23f749af">QR kod olarak gösterilen anahtar · kamera</string>
+    <string name="ios_setup_qr_body" volt:src="b8f23bef73d67b0b818f52c332ff972ac1475bc1">Sahip anahtarınızı gösteren QR kodu çerçevenin içinde tutun.</string>
+    <string name="ios_setup_qr_ask" volt:src="9db7994ac1362839565e677aceac291ab3d0ab06">Volt kamerayı yalnızca QR kodu okumak için kullanır. Hiçbir şey kaydedilmez veya gönderilmez.</string>
+    <string name="ios_setup_qr_allow" volt:src="70aa88b05b90bfc744d2ffcd47fe3a0b5051c8b4">Kameraya izin ver</string>
+    <string name="ios_setup_qr_denied" volt:src="7db2795b0e58675e0d5cec6bc3e7ba7209605b80">Volt için kamera erişimi kapalı. Ayarlar’dan açın veya bunun yerine anahtarı girin.</string>
+    <string name="ios_setup_qr_no_camera" volt:src="301381adcb8b0fc2007c67d2143a7869d07cbcd9">Bu iPhone’da Volt’un kullanabileceği bir kamera yok. Bunun yerine anahtarı girin.</string>
+    <string name="ios_setup_qr_not_key" volt:src="919d791e275deccb4f13efd8a71c8f2bbf4449fd">Bu QR kod bir sahip anahtarı içermiyor.</string>
+    <string name="ios_setup_pick_saved" volt:src="de480d37b03c89359834c9a4a81b2ea9d069b8bf">Zaten kayıtlı. Scooter’larım bölümünden kullanın.</string>
+    <string name="ios_setup_way_account_detail" volt:src="27fda002674176607cba81addf4928aaaa2439bf">Bu iPhone · bir yakalama uygulaması · yaklaşık 10 dk</string>
+    <string name="ios_setup_account_how" volt:src="c8886dcb982c3712a4e2fe2b87604bb0e1568611">Kılavuzda gösterildiği gibi, kendi hesap numaranızı bir HTTPS yakalama uygulamasıyla okuyun.</string>
+    <string name="ios_setup_account_guide" volt:src="85530674dfa8adb3d61be8090d5555c81b456987">Kılavuzu okuyun</string>
+    <string name="ios_setup_account_privacy" volt:src="e60318610455cc70a574445d8abd0751586382c6">Bir yakalama uygulaması, çalıştığı sürece telefonunuzun web trafiğini görür; bu yüzden işiniz bitince sertifikasını kaldırın. Volt NAVEE parolanızı asla görmez ve bunun için asla internete bağlanmaz.</string>
+    <string name="ios_setup_account_label" volt:src="f93e9b19e21d9c6c2925ee4bc2aa26fd7bf23fac">Hesap numarası</string>
+    <string name="ios_setup_account_empty" volt:src="7e53b77d7a9ee9673943cd2e0ec36d2692694f2e">Hesap numaranızı girin.</string>
+    <string name="ios_setup_account_not_a_number" volt:src="cff1084cca5f1088f3df6a34fe2303cc4fcc3c66">Yalnızca 0–9 rakamları.</string>
+    <string name="ios_setup_account_zero" volt:src="5d1c03b5017fd9ed8bd77b0acae599dd8f99f078">0 bir hesap numarası değil.</string>
+    <string name="ios_setup_account_too_long" volt:src="6add26199a416365c2b5eac8fcc06fcbcad0a126">Bu numara bir hesap numarası için çok uzun.</string>
+    <string name="ios_setup_account_navee_id" volt:src="e56885921c6da599ed656bc684785a912a7643dd">Bu, NAVEE uygulamasının ayarlarındaki NAVEE ID gibi görünüyor. Volt için hesabınızın kullanıcı kimliği, yani daha kısa bir numara gerekiyor. Kılavuza bakın.</string>
+    <string name="ios_setup_account_already" volt:src="107ec983de2b3f4f3528e127e703901329c0325d">Volt’ta %1$s için bu anahtar zaten var.</string>
+    <string name="ios_setup_account_other_key" volt:src="55f460f1fe15a2f5cefcd925aab3da673834cee1">Volt’ta %1$s için farklı bir anahtar var. Numarayı kontrol edin. Hiçbir şey kaydedilmedi.</string>
+    <string name="ios_security_pin_read_simulation" volt:src="47817b8de5e64518914cafaa519c9843d297aade">Simülasyonda Gidon PIN’ine erişim kullanılamaz. Scooter’a hiçbir komut gönderilmedi.</string>
+    <string name="ios_security_pin_change_simulation" volt:src="dbf5ca10387490793f40b50807b1b85841c6e7a9">Simülasyonda Gidon PIN’i değiştirilemez. Scooter’a hiçbir komut gönderilmedi.</string>
+    <string name="ios_security_pair_simulation" volt:src="96fdf8ddd7d4c416f00447f6fb71004855e84958">Simülasyonda Bluetooth eşleştirme kullanılamaz. Scooter’a hiçbir komut gönderilmedi.</string>
+    <string name="ios_security_proximity_simulation" volt:src="a077194b2c865f6a4256878bb4278b3a1b684e9f">Simülasyonda yakınlıkla kilit açma kullanılamaz. Scooter’a hiçbir komut gönderilmedi.</string>
+    <string name="ios_security_release_simulation" volt:src="9041e6b478a21d66a842d70a63f0782674fb9a78">Simülasyonda scooter sahipliğini bırakma kullanılamaz. Scooter’a hiçbir komut gönderilmedi.</string>
+    <string name="ios_security_proximity_reconnecting" volt:src="ce06d8bb86e1aefb80ecc1e3aef54aa094d34736">Değişiklik gönderildikten sonra bağlantı koptu; bazı scooter’lar bu noktada Bluetooth’u yeniden başlatır. Onaylamak için yeniden bağlanılıyor…</string>
+    <string name="ios_security_proximity_unknown_pairing" volt:src="15b88f453a422b0b600cb88e92a9706fbb14fb8c">Yakınlıkla kilit açma açık. iOS, bu iPhone’un scooter ile eşleştirilip eşleştirilmediğini Volt’a bildirmez. Kullanmıyorsanız yakınlıkla kilit açmayı buradan kapatın.</string>
+    <string name="ios_security_pair_title" volt:src="a6476efb07452d2af4d0d26f29a4d0eec655b5b5">iPhone’da eşleştirme</string>
+    <string name="ios_security_pair_body" volt:src="aaea6f68e9147ea771c6bc74247cd9899cae5cba">iOS bir iPhone’u Bluetooth cihazıyla yalnızca kendi istemiyle, cihaz bunu istediğinde eşleştirir. Volt eşleştirme başlatamaz ve eşleştirme olup olmadığını göremez; bu yüzden yakınlıkla kilit açmayı bu iPhone’dan açamaz. Kapatmak çalışır.</string>
+    <string name="ios_security_pair_value" volt:src="f369696004a246cdd83bd41d9dfa96cf74b76431">Kullanılamaz</string>
+    <string name="ios_security_proximity_unknown_chip" volt:src="697d42a9dac2ec5973902547b9a83d322accc5d3">Eşleştirme bilinmiyor</string>
+    <string name="ios_security_release_backup_needed" volt:src="de296a10b5efc6384bb0387708f9969e1651c871">Başarılı bir sahiplik bırakma, bu scooter’ı ve sahip anahtarını bu iPhone’dan kaldırır. Scooter sahipliği bırakmazsa anahtar asla kaybolmasın diye önce bu anahtarla bir yedek kaydedin.</string>
+    <string name="ios_security_proximity_confirmed_on" volt:src="ee08129a596fe2fe7bb1998980bc17065a0d1975">Yakınlıkla kilit açma açık, onaylandı.</string>
+    <string name="ios_security_proximity_confirmed_off" volt:src="ca0b350c10d91afca4ae57a9851c12007e5b3544">Yakınlıkla kilit açma kapalı, onaylandı.</string>
+    <string name="ios_security_proximity_not_confirmed" volt:src="866517c011be2e94f61c25abb03ba566f9b11850">Yakınlıkla kilit açma değişikliği onaylanmadı</string>
+    <string name="ios_security_chip_pin_unread" volt:src="8828e38ac1f313c49e5d3736cfbba19249f892dd">Gidon PIN’i henüz okunmadı</string>
+    <string name="ios_add_shared_over_owner" volt:src="8e493aae77d58bf17b000524d7e4abaa44002a71">%1$s, sahibin anahtarıyla kayıtlı. Ortak kullanıcı anahtarı onun yerini alamaz. Sahibin anahtarını kullanın veya önce Volt’u yedekleyip %1$s scooter’ını unutun.</string>
+    <string name="ios_charge_live_off" volt:src="4a32581200579f3dfe32027087970c839d3f6ef0">Canlı Etkinlikler kapalı</string>
+    <string name="ios_charge_live_perm" volt:src="113027d3c0225b3c2524b71c2032ee1f9218e126">Ayarlar’da Volt için Canlı Etkinlikler kapalı olduğundan canlı şarj kartı gösterilemiyor.</string>
+    <string name="ios_charge_auto_record_sub" volt:src="e9ad27260e3cfda0fbea5139d5bbefc71f6bf3d8">Bağlı scooter şarj olmaya başladığında kayıt başlar. Volt bağlı değilken başlayan şarjlar kaydedilmez.</string>
+    <string name="ios_report_diagnostics_note" volt:src="d04fe6ed8dcd2a49d984726d83c877bf52ba4f49">Bir tanılama dosyası eklenecek: uygulama, telefon ve scooter bilgileri, Volt’un ayarları ve son çökmesi, kayıt sayıları, son bağlantı ve kumanda olayları ile seçili scooter’ın şarj zamanlaması ve saatleri. Sahip anahtarınız, PIN, seri numarası, konum veya adlar asla yer almaz.</string>
+    <string name="ios_recording_auto_background_note" volt:src="851f3d24d29e7a9a49929f512069167db3645926">Volt arka plandayken veya ekran kilitliyken başlayan bir sürüşün, siz Volt’u açana kadar GPS rotası olmaz.</string>
+    <string name="ios_whats_new_background" volt:src="2b12265f8c144bc3bfab03fe03460004dcc9a581">Volt artık yalnızca siz açarsanız arka planda kayıt başlatır. Volt arka plandayken veya ekran kilitliyken başlayan bir sürüşün, siz Volt’u açana kadar GPS rotası olmaz; açtığınızda da yalnızca Volt konumunuzu kullanabiliyorsa olur.</string>
+    <string name="ios_report_failure_privacy" volt:src="b9cb8fb47612843a4648c7dfb65ec29c048dd85c">Raporda her bağlantı adımı ve hata kodu, scooter’ın Model ID’si, iOS sürümünüz ve iPhone modeliniz yer alır. Seri numarası, MAC, sahip anahtarı, PIN veya adlar yer almaz.</string>
+    <string name="ios_chart_scale_clipped_spoken" volt:src="aa57aaa35625ebe54bd5541850739f783d080b68">ölçek %1$s değerinde bitiyor; daha yüksek değerler en üstte çizilir</string>
+    <plurals name="ios_dashboard_charging_check_value" volt:src="2226d9b04e5777d02b19f35fcd080a14bcad8d90">
+        <item quantity="one">%1$s · %2$s şarj</item>
+        <item quantity="other">%1$s · %2$s şarj</item>
+    </plurals>
+    <string name="ios_widget_battery_description" volt:src="90b081b5770890195a687cfdf042fb261aa415e8">Scooter’ınızın pil seviyesi ve menzili, Volt’un en son gördüğü haliyle.</string>
+    <string name="ios_widget_charging_description" volt:src="bdd6dcdeb33fdceab6f4f224a32d09b5506fd505">Scooter’ınızın şarjı ve dolmasına kalan süre, Volt’un en son gördüğü haliyle.</string>
+    <string name="ios_widget_lock_description" volt:src="d8c4b17b1f433eb49a228d691748cc4134f4c322">Volt scooter’ınızı en son gördüğünde kilitli olup olmadığı. Kilit çubuğunu açmak için dokunun.</string>
+</resources>
