@@ -1019,7 +1019,10 @@ final class RidingScreen implements AppScreen {
             // it is; their speed is only ever shown (shownSpeed), never recorded or estimated from.
             if (!service.simulating()) ble.liveSpeedShown();
             fastShownMs = ble.fastSpeedMs();
-            session.values.fastSpeed(ble.fastSpeedKmh(), fastShownMs);
+            Double fastKmh = ble.fastSpeedKmh();
+            session.values.fastSpeed(fastKmh, fastShownMs);
+            // Max counts the faster speed riding mode shows, so it is never below the speed on screen (review of 77667bf6, F09).
+            if (fastKmh != null) session.speed().top(fastKmh);
             if (RidingValues.watchFastSpeed(host.resumed(), fastShownMs, now)) lookForFastSpeed();
             // Simulated readings never change the real scooter's saved scale (RidingValues.followSimulation).
             session.values.followSimulation(service.simulating(), config::powerScale);
