@@ -132,6 +132,20 @@ are placeholders pending original replacements or verified permission. They are
 separate from the MIT-licensed application source; the source licence does not
 grant rights to the photos or NAVEE marks shown in them.
 
+VOLT'S OWN SCOOTER DRAWINGS (STORE BUILDS)
+
+Original 2D illustrations of every bundled scooter picture, drawn for Volt in
+December 2026 and bundled at:
+  store-art/res/drawable-nodpi/*.webp   (57 files, one for each picture in
+                                         res/drawable-nodpi, same name and size)
+  store-art/svg/*.svg                   (their hand-written sources)
+
+They were drawn by hand as SVG, measured against the photos for placement only:
+they contain no photo pixels, no tracing, and no NAVEE wordmark, logo or model
+lettering. They are part of this repository under its MIT licence. App store
+builds bundle them instead of the photos above (the iPhone's store flavour,
+VOLT_STORE_ART=1; see store-art/README.md); the GitHub builds keep the photos.
+
 SAIRA TYPEFACE (VOLT DESIGN)
 
 The interface font is Saira, bundled at:

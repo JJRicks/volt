@@ -12,7 +12,8 @@ words; overflow "short" on a full rung whose screen shows the group's _short run
 does not fit, see check.py's width check), glossary hits with the approved term in the language,
 neighbouring strings, and any current translation (with whether it is stale). Plus the language's settings and style guide. Packs are generated and never committed (l10n/.gitignore).
 
-Only UI strings go into a pack: the entries of res/values/strings_<area>.xml, without
+Only UI strings go into a pack: the entries of res/values/strings_<area>.xml (or, for the area "ios", the
+iPhone-only English in ios/Text/strings_ios.xml, whose translations live in ios/Text/values-<qual>/), without
 translatable="false" keys and without l10n_tag. Reports, diagnostics and user data never live in
 those files (plan R4 and section 8), and the pack reads nothing else. PACK_ENTRY_FIELDS is the whole
 of what a model ever sees about a string, apart from the opt-in width hints below.
@@ -82,8 +83,9 @@ def language_settings(lang):
 
 
 def read_current(paths, lang, area):
-    """{key: (kind, {quantity: text}, src_sha1 or None)} from res/<folder>/strings_<area>.xml, if any."""
-    path = paths.res(lang.folder, "strings_%s.xml" % area)
+    """{key: (kind, {quantity: text}, src_sha1 or None)} from res/<folder>/strings_<area>.xml (the iPhone area's
+    ios/Text/<folder>/strings_ios.xml), if any."""
+    path = paths.area_file(lang.folder, area)
     if not os.path.exists(path):
         return {}
     entries, problems = gen_catalog.read_strings_file(path, paths.rel(path))
@@ -157,9 +159,10 @@ def build_pack(paths, tag, area, measurer=None, sources=None, width_hint_tags=No
     translib.check_tag_area(tag, area)
     lang = translib.load_language(paths, tag)
     if sources is None:
-        sources, _ = translib.load_source(paths)
+        sources, _ = translib.load_source(paths, ios=True)
     if area not in sources:
-        raise translib.L10nError("no res/values/strings_%s.xml (areas: %s)" % (area, ", ".join(sources) or "none"))
+        raise translib.L10nError("no %s (areas: %s)" % (paths.rel(paths.area_file("values", area)),
+                                                          ", ".join(sources) or "none"))
     rows = [s for s in sources[area] if s.translatable]
     terms = translib.load_glossary(paths, tag)
     current = read_current(paths, lang, area)
@@ -221,7 +224,7 @@ def build_pack(paths, tag, area, measurer=None, sources=None, width_hint_tags=No
     language = language_settings(lang)
     pack = collections.OrderedDict([
         ("format", FORMAT), ("tag", tag), ("area", area), ("folder", lang.folder),
-        ("source_file", "res/values/strings_%s.xml" % area), ("language", language),
+        ("source_file", paths.rel(paths.area_file("values", area)).replace(os.sep, "/")), ("language", language),
         ("style_guide", style), ("width_method", measurer.method), ("entries", entries)])
     if width_hint_tags:
         pack["width_hints"] = collections.OrderedDict([
@@ -262,7 +265,7 @@ def main(argv=None):
     parser.add_argument("--tag", required=True)
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--area")
-    group.add_argument("--all", action="store_true", help="every res/values/strings_<area>.xml")
+    group.add_argument("--all", action="store_true", help="every res/values/strings_<area>.xml, and the iPhone-only area")
     parser.add_argument("--stdout", action="store_true", help="print the pack instead of writing it")
     parser.add_argument("--no-java", action="store_true", help="measure with the hmtx approximation only")
     parser.add_argument("--width-hints", metavar="TAGS", type=hint_tags,
@@ -272,7 +275,7 @@ def main(argv=None):
     paths = translib.Paths(args.root)
     try:
         translib.require_valid_glossary(paths, args.tag)
-        sources, _ = translib.load_source(paths)
+        sources, _ = translib.load_source(paths, ios=True)
         areas = list(sources) if args.all else [args.area]
         measurer = fontmetrics.Measurer(paths.font(), use_java=not args.no_java)
         for area in areas:

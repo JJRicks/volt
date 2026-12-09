@@ -328,26 +328,32 @@ final class HomeWidgets {
     }
 }
 
-/// Volt's own links (volt://): the Lock bar widget's tap opens Home, where the lock bar is. A link only ever navigates:
-/// it never locks, unlocks or writes anything, and a link Volt doesn't know is ignored.
+/// Volt's own links (volt://, VoltIdentifiers.urlScheme): the Lock bar widget's tap opens Home, where the lock bar is. A
+/// link only ever navigates: it never locks, unlocks or writes anything, and a link Volt doesn't know is ignored.
 final class VoltLinks: ObservableObject {
     static let shared = VoltLinks()
     enum Place: Equatable { case homeLock }
-    static let homeLock = URL(string: "volt://home/lock")!
+    static let homeLock = VoltIdentifiers.homeLockURL
     /// Bumped by each link the root should follow; Home's root watches it.
     @Published private(set) var request: (place: Place, serial: Int)?
     private var serial = 0
 
     static func place(_ url: URL) -> Place? {
-        guard url.scheme?.lowercased() == "volt", url.host?.lowercased() == "home", url.path == "/lock",
+        guard isVolts(url), url.host?.lowercased() == "home", url.path == "/lock",
               url.query == nil, url.fragment == nil else { return nil }
         return .homeLock
+    }
+
+    /// True when `url` has Volt's own scheme.
+    static func isVolts(_ url: URL) -> Bool {
+        let scheme = VoltIdentifiers.urlScheme.lowercased()
+        return !scheme.isEmpty && url.scheme?.lowercased() == scheme
     }
 
     /// True when `url` is Volt's own (followed or ignored here); false for anything else.
     @discardableResult
     func open(_ url: URL) -> Bool {
-        guard url.scheme?.lowercased() == "volt" else { return false }
+        guard VoltLinks.isVolts(url) else { return false }
         guard let place = VoltLinks.place(url) else { return true }
         serial += 1
         request = (place, serial)

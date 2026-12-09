@@ -1,0 +1,252 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1438 691" width="1438" height="691">
+<!-- UT5 MAX / UT5 Ultra X charging picture, style A ("close"), hand-drawn for Volt. One master, two style blocks
+     (build.py): only colours differ, every shape is shared, so both exports have the same alpha.
+     Low side view with the battery bay open. Every shape written by hand from points measured on the bundled photo
+     (tools/measure.py rows and gridded crops). No photo pixels, no tracing, no wordmark, no model text.
+     Geometry the app depends on (ChargeWireModels.UT5_MAX, kept exactly):
+       cable centre line M412,436.7 C565.67,425.13 719.33,365.97 873,343.77 C1061.33,316.55 1249.67,344.84 1438,373.12,
+       width 7.6; cells box x 434-776, y 442-551; dark panel lip 10.4 above the cells (y 431.6), 2 below (553), 1 right
+       (777), left wall from x 432.2 (top) to 428 (bottom), corner radius 2.
+     Measured (1438x691): bbox x 2-1437, y 40-687; contacts front (157,687), rear (1155,680); stem centre
+     x = 295 - 0.364*y, 64 px wide, faded in over y 40-64; bay top y 410 (x 420-920); lid top (915,405)-(1170,367);
+     tail 1200-1345 x 355-435; front tyre outline (156,570) 154x117, front red ring (158,598) 110x75; rear tyre
+     (1157,560) 158x120, rear ring (1168,595) 107x80; red handle 33-96 x 249-500; pivot ring (62,584), axle ring
+     (148,648); plug brass 350-398, collar 398-412 at y 437; kickstand 590-747 x 610-650. Widths are 2048 values x 0.7. -->
+<style>
+.dk{fill:url(#gDark)} .blk{fill:url(#gBlk)} .red{fill:#c9312a} .rimRed{stroke:#b8231d} .tyreSide{fill:url(#gSide)} .neck{fill:url(#gNeck)} .band{fill:url(#gBand)} .tail{fill:url(#gTail)} .blade{fill:url(#gBlade)} .stemT{fill:url(#gStem)} .handleS{stroke:url(#gHandle)} .ringS{stroke:url(#gRing)} .refl{fill:#b3261f}
+.s0{stop-color:#141517} .s1{stop-color:#2a2c2f} .s2{stop-color:#55595e} .s3{stop-color:#34373b} .s4{stop-color:#1f2124} .s5{stop-color:#121315}
+.n0{stop-color:#7a7d80} .n1{stop-color:#4e5053} .n2{stop-color:#2d2f31}
+.t0{stop-color:#eceeef} .t1{stop-color:#b6b9bc} .t2{stop-color:#7d8084}
+.h0{stop-color:#e8473e} .h1{stop-color:#9e1f19} .handleHi{stroke:#f5958c}
+.r0{stop-color:#ffffff} .r1{stop-color:#c4c7cb} .r2{stop-color:#8a8e93}
+.trim{stroke:#d9dce0}
+</style>
+<defs>
+  <linearGradient id="gStem" gradientUnits="userSpaceOnUse" x1="234" y1="120" x2="296" y2="141">
+    <stop offset="0" class="s0"/><stop offset=".15" class="s1"/><stop offset=".33" class="s2"/>
+    <stop offset=".5" class="s3"/><stop offset=".8" class="s4"/><stop offset="1" class="s5"/>
+  </linearGradient>
+  <linearGradient id="gFadeM" gradientUnits="userSpaceOnUse" x1="0" y1="27" x2="0" y2="57">
+    <stop offset="0" stop-color="#000"/><stop offset="1" stop-color="#fff"/>
+  </linearGradient>
+  <mask id="mStem" maskUnits="userSpaceOnUse" x="0" y="0" width="1438" height="691">
+    <rect x="0" y="0" width="1438" height="691" fill="url(#gFadeM)"/>
+  </mask>
+  <linearGradient id="gNeck" gradientUnits="userSpaceOnUse" x1="170" y1="300" x2="420" y2="620">
+    <stop offset="0" class="n0"/><stop offset=".45" class="n1"/><stop offset="1" class="n2"/>
+  </linearGradient>
+  <linearGradient id="gBand" gradientUnits="userSpaceOnUse" x1="340" y1="572" x2="340" y2="606">
+    <stop offset="0" class="n0"/><stop offset=".5" class="n1"/><stop offset="1" class="n2"/>
+  </linearGradient>
+  <linearGradient id="gTail" gradientUnits="userSpaceOnUse" x1="1200" y1="356" x2="1220" y2="436">
+    <stop offset="0" class="t0"/><stop offset=".5" class="t1"/><stop offset="1" class="t2"/>
+  </linearGradient>
+  <linearGradient id="gBlade" gradientUnits="userSpaceOnUse" x1="1210" y1="440" x2="940" y2="575">
+    <stop offset="0" class="t0"/><stop offset=".5" class="t1"/><stop offset="1" class="t2"/>
+  </linearGradient>
+  <linearGradient id="gHandle" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" class="h0"/><stop offset="1" class="h1"/>
+  </linearGradient>
+  <linearGradient id="gRing" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" class="r0"/><stop offset=".5" class="r1"/><stop offset="1" class="r2"/>
+  </linearGradient>
+  <linearGradient id="gDark" gradientUnits="userSpaceOnUse" x1="0" y1="250" x2="0" y2="640">
+    <stop offset="0" stop-color="#3c3f43"/><stop offset="1" stop-color="#222427"/>
+  </linearGradient>
+  <linearGradient id="gLid" gradientUnits="userSpaceOnUse" x1="920" y1="370" x2="1150" y2="560">
+    <stop offset="0" stop-color="#5a5c5f"/><stop offset=".6" stop-color="#4a4c4f"/><stop offset="1" stop-color="#3a3c3f"/>
+  </linearGradient>
+  <linearGradient id="gBlk" gradientUnits="userSpaceOnUse" x1="0" y1="160" x2="0" y2="330">
+    <stop offset="0" stop-color="#46494d"/><stop offset="1" stop-color="#232528"/>
+  </linearGradient>
+  <linearGradient id="gShield" gradientUnits="userSpaceOnUse" x1="50" y1="0" x2="160" y2="0">
+    <stop offset="0" stop-color="#26292c"/><stop offset=".55" stop-color="#3d4044"/><stop offset="1" stop-color="#2a2d30"/>
+  </linearGradient>
+  <linearGradient id="gCells" gradientUnits="userSpaceOnUse" x1="434" y1="442" x2="776" y2="551">
+    <stop offset="0" stop-color="#d9dadb"/><stop offset=".5" stop-color="#c9cacb"/><stop offset="1" stop-color="#b9babb"/>
+  </linearGradient>
+  <linearGradient id="gBrass" gradientUnits="userSpaceOnUse" x1="0" y1="430" x2="0" y2="444">
+    <stop offset="0" stop-color="#e6c78c"/><stop offset=".45" stop-color="#b88f4e"/><stop offset="1" stop-color="#6c4f24"/>
+  </linearGradient>
+  <linearGradient id="gCable" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#d0d2d4"/>
+  </linearGradient>
+  <linearGradient id="gGoldP" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#e2c48a"/><stop offset=".5" stop-color="#b8924f"/><stop offset="1" stop-color="#7d5f2c"/>
+  </linearGradient>
+  <radialGradient id="gSide" cx=".5" cy=".5" r=".5">
+    <stop offset=".7" stop-color="#1e2022"/><stop offset=".9" stop-color="#303336"/><stop offset="1" stop-color="#222427"/>
+  </radialGradient>
+  <pattern id="pCells" patternUnits="userSpaceOnUse" x="434" y="442" width="19" height="27.25">
+    <rect x="2" y="3" width="15" height="21" rx="3" fill="#a9abad"/>
+    <path d="M6,10 L9.5,14 L13,10 M6,18 L9.5,14 L13,18" fill="none" stroke="#7f8285" stroke-width="1.6"/>
+  </pattern>
+  <pattern id="pTread" patternUnits="userSpaceOnUse" width="10" height="10" patternTransform="rotate(35)">
+    <rect x="0" y="0" width="3" height="10" fill="#141517"/>
+  </pattern>
+  <pattern id="pMeshG" patternUnits="userSpaceOnUse" width="5" height="5">
+    <rect width="5" height="5" fill="#b8954f"/><rect x="1" y="1" width="2.6" height="2.6" fill="#5a4522"/>
+  </pattern>
+  <clipPath id="cFrontTyre"><ellipse cx="152" cy="562" rx="150" ry="122"/></clipPath>
+</defs>
+
+<!-- ============ REAR WHEEL AND SUSPENSION ============ -->
+<g id="rear">
+  <!-- rear fender bracket hanging behind the tail -->
+  <path class="dk" d="M1200,436 L1300,402 L1332,400 L1332,452 L1300,466 L1240,474 L1204,468 Z"/>
+  <path class="blk" d="M1286,462 L1300,456 L1344,498 L1341,512 L1330,510 Z"/>
+  <path class="blk" d="M1326,446 L1340,444 L1342,470 L1330,470 Z"/>
+  <!-- tyre -->
+  <ellipse cx="1150" cy="562" rx="156" ry="118" fill="#1c1e20"/>
+  <ellipse cx="1157" cy="560" rx="158" ry="120" class="tyreSide"/>
+  <ellipse cx="1157" cy="560" rx="150" ry="112" fill="none" stroke="#3b3e42" stroke-width="2.5" stroke-dasharray="150 900" stroke-dashoffset="-60"/>
+  <ellipse cx="1168" cy="595" rx="112" ry="85" fill="#18191b"/>
+  <ellipse cx="1168" cy="595" rx="107" ry="80" fill="none" class="rimRed" stroke-width="4"/>
+  <ellipse cx="1172" cy="600" rx="70" ry="54" fill="#55595e"/>
+  <g stroke="#2a2c30" stroke-width="4" stroke-linecap="round"><path d="M1238,600 L1226,600 M1232,624 L1222,620 M1218,642 L1210,635 M1196,652 L1192,644 M1172,656 L1172,646 M1148,652 L1152,644 M1126,642 L1134,635 M1112,624 L1122,620 M1106,600 L1118,600 M1112,576 L1122,580 M1126,558 L1134,565 M1148,548 L1152,556 M1196,548 L1192,556 M1218,558 L1210,565 M1232,576 L1222,580"/></g>
+  <ellipse cx="1174" cy="602" rx="38" ry="30" fill="#232528"/>
+  <!-- swing arm with the gold perforated cover, shock and red caliper -->
+  <path class="dk" d="M960,600 L1040,588 L1150,580 C1172,580 1186,596 1180,612 C1176,624 1164,630 1150,630 L1040,640 L968,640 Z"/>
+  <path d="M966,600 L1040,590 L1148,582" fill="none" stroke="#5a5e63" stroke-width="2.5"/>
+  <rect x="1000" y="610" width="80" height="24" rx="10" fill="url(#pMeshG)"/>
+  <rect x="1000" y="610" width="80" height="24" rx="10" fill="none" stroke="#e0c58e" stroke-width="2"/>
+  <path class="blk" d="M1080,520 L1108,512 L1122,580 L1094,588 Z"/>
+  <g stroke="#c8302a" stroke-width="3.5"><path d="M1084,532 L1110,525 M1086,544 L1112,537 M1088,556 L1114,549 M1090,568 L1116,561"/></g>
+  <path class="red" d="M1128,540 L1176,532 C1188,532 1194,542 1192,554 L1188,574 C1186,582 1178,586 1168,586 L1134,588 C1126,580 1124,552 1128,540 Z"/>
+  <ellipse cx="1160" cy="560" rx="11" ry="10" fill="#ef5a50"/><ellipse cx="1160" cy="560" rx="5" ry="5" fill="#a8241e"/>
+  <circle cx="1136" cy="546" r="3" fill="#1e2023"/><circle cx="1182" cy="578" r="3" fill="#1e2023"/>
+</g>
+
+<!-- ============ DECK, BAY, LID, TAIL ============ -->
+<g id="deck">
+  <!-- under-deck skirt -->
+  <path class="dk" d="M330,590 L960,590 L1010,560 L1050,600 L1000,628 L960,618 L940,611 L900,614 L760,616 L640,617 L560,620 L500,619 L440,624 L400,627 L358,628 Z"/>
+  <!-- deck side band with the red line on its top edge (lettering area plain) -->
+  <path class="band" d="M330,574 L940,570 L960,574 L948,598 L560,606 L344,606 Z"/>
+  <path d="M424,570.5 L926,570.5" stroke="#c8302a" stroke-width="3.5"/>
+  <path d="M348,604 L946,596" fill="none" stroke="#1d1f21" stroke-width="2" opacity=".6"/>
+  <!-- bay floor and walls -->
+  <path d="M420,410 L920,410 L920,568 L420,568 Z" fill="#2b2a29"/>
+  <path d="M420,410 L920,410 L920,418 L420,418 Z" fill="#3a3a39"/>
+  <g fill="#1b1c1d"><circle cx="452" cy="414" r="3"/><circle cx="606" cy="414" r="3"/><circle cx="756" cy="414" r="3"/><circle cx="890" cy="414" r="3"/>
+    <circle cx="452" cy="560" r="3"/><circle cx="606" cy="560" r="3"/><circle cx="756" cy="560" r="3"/></g>
+  <!-- the dark panel the cells sit in (ChargeWireModels numbers) -->
+  <path d="M434.2,431.6 L775,431.6 Q777,431.6 777,433.6 L777,551 Q777,553 775,553 L430,553 Q428,553 428.2,551 L432.2,433.6 Q432.4,431.6 434.2,431.6 Z" fill="#1f2021"/>
+  <!-- cells -->
+  <rect x="434" y="442" width="342" height="109" fill="url(#gCells)"/>
+  <rect x="434" y="442" width="342" height="109" fill="url(#pCells)" opacity=".55"/>
+  <path d="M434,442 L776,442" stroke="#eef0f1" stroke-width="2"/>
+  <!-- rear part of the bay: a darker plate with its screws and a connector strip -->
+  <path d="M784,428 L912,428 L912,558 L784,558 Z" fill="#232425"/>
+  <path d="M818,436 L904,436 L904,552 L818,552 Z" fill="#2e2f30"/>
+  <g stroke="#3d3f41" stroke-width="2"><path d="M790,470 L808,470 M790,480 L808,480 M790,490 L808,490 M790,500 L808,500 M790,510 L808,510 M790,520 L808,520"/></g>
+  <circle cx="826" cy="444" r="3" fill="#1b1c1d"/><circle cx="896" cy="444" r="3" fill="#1b1c1d"/><circle cx="826" cy="544" r="3" fill="#1b1c1d"/><circle cx="896" cy="544" r="3" fill="#1b1c1d"/>
+  <!-- raised lid over the rear of the bay -->
+  <path d="M912,414 C940,402 975,388 1010,380 C1060,368 1130,360 1176,360 C1196,366 1208,392 1210,412 C1210,424 1206,432 1198,438 C1150,466 1060,516 940,572 L914,574 Z" fill="url(#gLid)"/>
+  <path d="M918,410 C944,398 978,386 1010,382 C1060,370 1130,362 1174,362" fill="none" stroke="#2a2b2c" stroke-width="5" stroke-linecap="round"/>
+  <path d="M918,416 C944,404 978,392 1010,386" fill="none" stroke="#7e8083" stroke-width="2" opacity=".8"/>
+  <!-- end channel of the lid (ribbed) -->
+  <path d="M1170,372 C1190,376 1202,392 1204,410 C1204,422 1198,430 1190,434 C1186,416 1182,396 1170,384 Z" fill="#2c2d2e"/>
+  <g stroke="#45474a" stroke-width="2"><path d="M1178,384 L1196,382 M1182,394 L1200,392 M1184,404 L1202,402 M1184,414 L1202,412 M1182,424 L1198,424"/></g>
+  <!-- octagonal raised plate (plain, no mark) and the lid screws -->
+  <path d="M990,412 L1052,408 L1068,422 L1066,474 L1050,488 L988,492 L974,478 L976,424 Z" fill="#525457"/>
+  <path d="M990,412 L1052,408 L1068,422 L1066,474 L1050,488 L988,492 L974,478 L976,424 Z" fill="none" stroke="#2c2d2f" stroke-width="2.5"/>
+  <path d="M992,416 L1050,412 L1062,424" fill="none" stroke="#6c6e71" stroke-width="2"/>
+  <g fill="#2a2b2c"><circle cx="935" cy="432" r="5"/><circle cx="935" cy="480" r="5"/><circle cx="937" cy="526" r="5"/><circle cx="1070" cy="404" r="4"/><circle cx="1072" cy="460" r="4"/></g>
+  <!-- dark slots under the blade -->
+  <path d="M1000,520 L1130,474 L1160,470 L1060,520 L1000,540 Z" fill="#1d1e20"/>
+  <g stroke="#3d3f42" stroke-width="3"><path d="M1012,524 L1040,514 M1048,512 L1076,502 M1084,498 L1112,488"/></g>
+  <!-- silver blade sweeping from the tail down to the deck, white edge on top -->
+  <path class="blade" d="M1210,428 C1214,440 1214,452 1206,462 C1160,500 1080,540 980,576 L934,578 C1030,540 1120,486 1196,436 Z"/>
+  <path d="M1200,432 C1120,488 1030,542 936,576" fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round"/>
+  <!-- silver tail -->
+  <path class="tail" d="M1180,362 C1210,356 1260,352 1300,351 C1330,351 1342,360 1345,372 C1346,386 1340,398 1328,402 C1290,416 1250,428 1212,436 C1210,414 1206,388 1196,372 Z"/>
+  <path d="M1192,363 C1220,358 1268,355 1300,354 C1322,357 1334,360 1340,366" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round" opacity=".85"/>
+  <ellipse cx="1334" cy="378" rx="5" ry="6" fill="#2a2b2c"/>
+  <path d="M1212,434 C1250,426 1290,414 1328,402" fill="none" stroke="#3b3d40" stroke-width="2" opacity=".7"/>
+  <!-- kickstand -->
+  <path class="blk" d="M562,618 L650,616 L648,648 C640,653 600,653 592,650 Z"/>
+  <path class="blk" d="M644,626 L744,626 C748,626 750,630 750,636 L748,648 L736,648 L734,642 L646,642 Z"/>
+  <circle cx="612" cy="632" r="5" fill="none" stroke="#8a8e93" stroke-width="2"/>
+</g>
+
+<!-- ============ NECK AND FRONT BODY ============ -->
+<g id="neck">
+  <!-- dark window beside the bay where the charge plug sits -->
+  <path d="M300,346 L360,364 C380,378 400,394 420,410 L428,560 L372,566 C350,520 326,470 300,420 Z" fill="#141516"/>
+  <path d="M312,360 L360,374 C376,386 392,398 408,412 L412,430" fill="none" stroke="#2c2d2f" stroke-width="3"/>
+  <!-- neck body: from the column down and back to the deck -->
+  <path class="neck" d="M160,300 C190,288 230,300 250,312 C272,326 296,338 320,346 C300,354 296,380 300,420 C326,470 350,520 372,566 L380,606 L344,610 L250,640 L200,560 L180,420 Z"/>
+  <path d="M176,302 C206,294 236,304 254,316 C274,330 296,340 318,347" fill="none" stroke="#e9ebed" stroke-width="3" stroke-linecap="round" opacity=".8"/>
+  <!-- long diagonal face of the neck and the gap behind it -->
+  <path d="M206,380 C230,420 262,470 300,520 C320,546 340,574 360,604 L340,608 C320,580 300,552 280,528 C246,486 220,440 200,396 Z" fill="#1c1d1f" opacity=".55"/>
+  <path d="M302,424 C326,472 350,520 370,562" fill="none" stroke="#f2f3f4" stroke-width="2.5" opacity=".7"/>
+  <!-- the charge plug: brass body, white collar, cable start at the tip (412,436.7) -->
+  <rect x="350" y="430" width="48" height="14" rx="5" fill="url(#gBrass)"/>
+  <g stroke="#7a5a28" stroke-width="1.5"><path d="M362,431 L362,443 M372,431 L372,443 M382,431 L382,443"/></g>
+  <rect x="397" y="431" width="15.5" height="12" rx="2" fill="#e3e5e7"/>
+  <g stroke="#9ea2a6" stroke-width="1.2"><path d="M401,433 L401,441 M405,433 L405,441 M409,433 L409,441"/></g>
+</g>
+
+<!-- ============ STEM, JOINT, COLUMN ============ -->
+<g id="stem">
+  <!-- stem tube, faded in at the top as the photo is -->
+  <path class="stemT" d="M251,24 L320,24 L244,252 L182,252 Z" mask="url(#mStem)"/>
+  <path d="M290,70 L246,190" stroke="#ffffff" stroke-width="3" stroke-linecap="round" opacity=".22" mask="url(#mStem)"/>
+  <!-- column below the joint -->
+  <path class="blk" d="M166,262 L240,262 L236,316 L162,312 Z"/>
+  <path d="M176,266 L172,320" stroke="#5a5e63" stroke-width="3"/>
+  <!-- collar ring and its bolt -->
+  <path class="blk" d="M196,232 L262,238 C268,240 268,272 262,276 L196,272 C190,270 190,236 196,232 Z"/>
+  <path d="M198,236 L260,241" stroke="#686c71" stroke-width="2.5"/>
+  <circle cx="258" cy="262" r="8" fill="#1e2023"/><circle cx="258" cy="262" r="3.5" fill="#6d7177"/>
+  <!-- folding latch on the front of the joint -->
+  <path class="blk" d="M182,168 L198,164 L214,246 L202,268 L172,266 L162,250 L170,196 Z"/>
+  <path d="M184,170 L198,166" stroke="#686c71" stroke-width="2.5"/>
+  <path d="M178,166 L190,162 L194,176 L182,180 Z" fill="#17181a"/>
+  <rect x="176" y="200" width="10" height="28" rx="3" fill="#17181a" transform="rotate(-14 181 214)"/>
+  <circle cx="182" cy="256" r="7" fill="#1e2023"/><circle cx="182" cy="256" r="3" fill="#6d7177"/>
+</g>
+
+<!-- ============ FRONT WHEEL AND FORK ============ -->
+<g id="front">
+  <!-- tyre: outline seen at an angle, a band of tread on its left, dark sidewall, red rim ring -->
+  <ellipse cx="152" cy="562" rx="150" ry="122" fill="#1f2123"/><ellipse cx="157" cy="567" rx="152" ry="119" fill="#232527"/><ellipse cx="162" cy="572" rx="148" ry="115" fill="#26282b"/>
+  <g clip-path="url(#cFrontTyre)"><path d="M0,440 L90,440 L60,700 L0,700 Z" fill="url(#pTread)"/></g>
+  <ellipse cx="170" cy="572" rx="140" ry="112" class="tyreSide"/>
+  <ellipse cx="170" cy="572" rx="132" ry="104" fill="none" stroke="#3b3e42" stroke-width="2.5" stroke-dasharray="160 900" stroke-dashoffset="-120"/>
+  <ellipse cx="158" cy="598" rx="114" ry="79" fill="#17181a"/>
+  <ellipse cx="158" cy="598" rx="110" ry="75" fill="none" class="rimRed" stroke-width="4"/>
+  <ellipse cx="164" cy="604" rx="70" ry="48" fill="#44474b"/>
+  <g stroke="#2a2c30" stroke-width="4" stroke-linecap="round"><path d="M226,604 L214,604 M220,626 L210,622 M204,642 L198,634 M164,650 L164,640 M126,642 L132,634 M108,626 L118,622 M102,604 L114,604 M108,582 L118,586 M124,566 L130,574 M164,558 L164,568 M204,566 L198,574 M220,582 L210,586"/></g>
+  <ellipse cx="166" cy="606" rx="34" ry="24" fill="#232528"/>
+  <!-- dark fork structure behind the shield, front brake cable and red caliper -->
+  <path class="dk" d="M146,262 L210,282 L240,330 L248,420 L230,520 L170,560 L120,480 Z"/>
+  <path d="M206,450 C218,480 222,510 214,540" fill="none" stroke="#1e2023" stroke-width="3" stroke-linecap="round"/>
+  <path class="red" d="M192,548 L226,540 C236,540 240,550 238,562 L234,604 C232,612 226,616 218,616 L198,616 C192,606 190,566 192,548 Z"/>
+  <ellipse cx="216" cy="580" rx="10" ry="12" fill="#ef5a50"/><ellipse cx="216" cy="580" rx="5" ry="6" fill="#a8241e"/>
+  <circle cx="200" cy="556" r="3" fill="#1e2023"/><circle cx="228" cy="606" r="3" fill="#1e2023"/>
+  <!-- leading arm from the pivot to the axle, rings on both -->
+  <path d="M40,570 C50,560 74,560 86,568 L166,636 C174,646 170,662 156,664 C146,666 138,662 132,656 L48,600 C38,592 34,580 40,570 Z" fill="url(#gShield)"/>
+  <path d="M84,570 L164,638" stroke="#55595e" stroke-width="2.5"/>
+  <ellipse cx="62" cy="584" rx="34" ry="19" fill="#1b1c1e"/>
+  <ellipse cx="62" cy="584" rx="28" ry="14" fill="none" class="ringS" stroke-width="7"/>
+  <ellipse cx="62" cy="584" rx="17" ry="8" fill="#2b2e32"/>
+  <ellipse cx="148" cy="648" rx="20" ry="13" fill="#1b1c1e"/>
+  <ellipse cx="148" cy="648" rx="15" ry="9" fill="none" class="ringS" stroke-width="5"/>
+  <ellipse cx="148" cy="648" rx="8" ry="4.5" fill="#2b2e32"/>
+  <!-- tall black shield with its trim line, red reflector low down -->
+  <path d="M98,256 C108,246 134,244 146,256 L152,274 C152,330 142,400 126,450 C112,500 98,530 82,556 L56,572 C44,540 44,500 50,460 C60,390 76,310 98,256 Z" fill="url(#gShield)"/>
+  <path d="M102,256 C112,249 132,248 142,256" fill="none" stroke="#5d6166" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M128,252 C136,300 132,380 116,440 C102,490 82,530 60,556" fill="none" class="trim" stroke-width="4" stroke-linecap="round"/>
+  <path d="M66,482 L94,476 L96,540 L72,552 Z" class="refl"/>
+  <!-- handle: a tall loop in front of the shield -->
+  <path d="M86,334 C90,292 88,264 76,254 C64,246 52,252 49,272 C42,320 40,400 44,470" fill="none" class="handleS" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M34,364 L50,352 L56,470 L38,484 Z" class="refl"/>
+  <path d="M44,440 C38,400 40,330 48,280" fill="none" class="handleHi" stroke-width="3.5" stroke-linecap="round"/>
+</g>
+
+<!-- ============ CHARGE CABLE (ChargeWireModels centre line, width 7.6) ============ -->
+<path d="M412,436.7 C565.67,425.13 719.33,365.97 873,343.77 C1061.33,316.55 1249.67,344.84 1438,373.12" fill="none" stroke="#c9cbcd" stroke-width="7.6"/>
+<path d="M412,435.2 C565.67,423.63 719.33,364.47 873,342.27 C1061.33,315.05 1249.67,343.34 1438,371.62" fill="none" stroke="#eceeef" stroke-width="2.2" opacity=".9"/>
+</svg>

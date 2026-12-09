@@ -32,6 +32,16 @@ the working manual.
 | `l10n/decisions/<tag>/<area>.jsonl` | The audit trail of every translated or fallen-back key |
 | `l10n/owner-decisions/<tag>.jsonl` | Texts the owner chose over the council's; `decide` keeps them (see the decisions format below) |
 | `res/values-<qual>/strings_<area>.xml` | A language's text, written only by `merge.py` |
+| `ios/Text/strings_ios.xml`, `ios/Text/values-<qual>/strings_ios.xml` | The iPhone-only English (keys start with `ios_`) and its translations: the area `ios` (see below) |
+
+**The iPhone-only area.** The iPhone app shows every Android text through its catalog (`ios/README.md`, "Text") plus
+its own English in `ios/Text/strings_ios.xml`. The council's tools take that file as one more area, `ios`: `pack.py
+--area ios`, `council.py ... --area ios`, `decide` into `l10n/decisions/<tag>/ios.jsonl`, and `merge.py --area ios`
+(also `--all` and `--check`) writes and checks `ios/Text/values-<qual>/strings_ios.xml`, the same folder names and
+format as `res/`, which `gen_ios_catalog.py` reads (a key a folder lacks stays English; pt-BR falls back to pt-PT's
+`values-pt`, as on Android). Android's own counts leave it out: `ship_check.py` (the release gate), `council.py beta`
+and `draft_apk.py` count Android's areas only; `council.py beta --tag T --ios` is the same bar for the iPhone area
+alone. `translib.load_source(paths, ios=True)` is how a tool asks for it.
 
 Generated files (`T.java`, `M.java`, `EnglishText.java`, `AndroidText.java`, `AppLanguages.java`,
 `en.expected.tsv`) go to the build output only and are never committed.

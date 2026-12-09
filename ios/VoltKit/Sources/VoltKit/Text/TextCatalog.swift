@@ -3,7 +3,8 @@
 // ios/Text/strings_ios.xml (the iPhone-only English) for all of Volt's languages.
 //
 // It renders as Android's T does (T.render, T.renderPlural and AndroidText): a key's text in the shown language, else
-// English; a plural's item by the CLDR rules of the language whose text is shown, "other" when that item is missing;
+// its parent language's (pt-BR takes pt-PT's), else English; a plural's item by the CLDR rules of the language whose
+// text is shown, "other" when that item is missing;
 // numbered arguments in the translation's own order, numbers as plain ASCII digits (String.format with Locale.ROOT).
 // ios/Parity/text-v1.json holds Java's output for every formatted key and plural in every language, and the tests
 // replay it here.
@@ -68,14 +69,14 @@ public enum TextCatalog {
 
     // MARK: Rendering in any language (tests, and the language lane's previews)
 
-    /// The text of a key in a language: that language's text, else English (with English plural rules), as Android
-    /// serves res/values for a key a language folder lacks.
+    /// The text of a key in a language: that language's text, else its parent's (shown), else English (with English
+    /// plural rules), as Android serves values-pt, then res/values, for a key a language folder lacks.
     public static func render(_ key: String, language: String, quantity: Int64? = nil, args: [TextArg] = []) -> String {
         guard let entry = store.entries[key] else {
             assertionFailure("No text catalog key \(key)")
             return key
         }
-        let (shown, value) = entry[language].map { (language, $0) } ?? ("en", entry["en"]!)
+        let (shown, value) = Self.shown(entry, language: language)
         switch value {
         case .text(let text):
             assert(quantity == nil, "\(key) is not a plural")
@@ -88,6 +89,18 @@ public enum TextCatalog {
             let item = items[pluralCategory(quantity, language: shown)] ?? items["other"] ?? ""
             return fill(item, args, key: key)
         }
+    }
+
+    /// A regional language's parent, whose text it shows for a key it lacks (Android's values-pt for values-pt-rBR).
+    static let parents = ["pt-BR": "pt-PT"]
+
+    /// The language whose value a key shows in a language, and that value: its own, else its parent's, else English.
+    /// gen_ios_catalog.py copies a parent's string into the regional language, but leaves out an iPhone-only plural the
+    /// regional folder lacks, so that plural is shown here by its parent's rules (as tests/ParityExportText.java does).
+    static func shown(_ entry: [String: Value], language: String) -> (String, Value) {
+        if let value = entry[language] { return (language, value) }
+        if let parent = parents[language], let value = entry[parent] { return (parent, value) }
+        return ("en", entry["en"]!)
     }
 
     /// A formatted key's text in the shown language as a Java format template ("%1$s · net"), for ports of Java code

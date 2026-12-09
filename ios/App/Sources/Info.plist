@@ -33,8 +33,8 @@
 			<string>Owner</string>
 			<key>LSItemContentTypes</key>
 			<array>
-				<string>com.jjricks.volt.backup</string>
-				<string>com.jjricks.volt.rides</string>
+				<string>$(VOLT_BACKUP_UTI)</string>
+				<string>$(VOLT_RIDES_UTI)</string>
 			</array>
 		</dict>
 	</array>
@@ -44,7 +44,7 @@
 	<array>
 		<dict>
 			<key>UTTypeIdentifier</key>
-			<string>com.jjricks.volt.backup</string>
+			<string>$(VOLT_BACKUP_UTI)</string>
 			<key>UTTypeDescription</key>
 			<string>Volt backup</string>
 			<key>UTTypeConformsTo</key>
@@ -61,7 +61,7 @@
 		</dict>
 		<dict>
 			<key>UTTypeIdentifier</key>
-			<string>com.jjricks.volt.rides</string>
+			<string>$(VOLT_RIDES_UTI)</string>
 			<key>UTTypeDescription</key>
 			<string>Volt ride backup</string>
 			<key>UTTypeConformsTo</key>
@@ -84,12 +84,14 @@
 			<string>$(PRODUCT_BUNDLE_IDENTIFIER).links</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>volt</string>
+				<string>$(VOLT_URL_SCHEME)</string>
 			</array>
 		</dict>
 	</array>
+	<key>VoltURLScheme</key>
+	<string>$(VOLT_URL_SCHEME)</string>
 	<key>VoltAppGroup</key>
-	<string>group.$(VOLT_BUNDLE_ID)</string>
+	<string>$(VOLT_APP_GROUP)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
@@ -109,7 +111,7 @@
 	</array>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
-		<string>com.jjricks.volt.maintenance-check</string>
+		<string>$(VOLT_MAINTENANCE_TASK_ID)</string>
 	</array>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
@@ -120,7 +122,10 @@
 		<string>location</string>
 	</array>
 	<key>UILaunchScreen</key>
-	<dict/>
+	<dict>
+		<key>UIColorName</key>
+		<string>LaunchBackground</string>
+	</dict>
 	<key>UIRequiredDeviceCapabilities</key>
 	<array>
 		<string>arm64</string>

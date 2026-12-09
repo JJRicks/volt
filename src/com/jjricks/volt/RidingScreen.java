@@ -897,7 +897,7 @@ final class RidingScreen implements AppScreen {
         if (closed) return;
         long now = SystemClock.elapsedRealtime();
         BleController ble = service == null ? null : service.ble;
-        Double kmh = ble == null || !ble.connected() ? null : ble.telemetry.liveSpeedKmh(now);
+        Double kmh = ble == null || !ble.connected() ? null : RidingValues.gateKmh(ble.telemetry.liveSpeedKmh(now), ble.fastSpeedKmh(), ble.fastSpeedMs(), null, -1, now);
         boolean below = kmh == null || kmh < RidingFrames.MENU_CLOSE_KMH;
         if (KeptPlace.reopensTuneMenu(Boolean.TRUE.equals(place), controlsShown(now), below)) edit();
     }
@@ -924,10 +924,15 @@ final class RidingScreen implements AppScreen {
         alertBanner.close();
     }
 
-    /** The speed the menu's close rule looks at: the fastest reading from this connection since the last look, or null. */
+    /**
+     * The speed the menu's close rule looks at: the fastest reading from this connection since the last look, or the faster
+     * speed shown while it is fresh when that is higher (RidingFrames.menuKmh), or null.
+     */
     private Double liveKmh() {
         BleController ble = service == null ? null : service.ble;
-        return ble == null ? null : RidingFrames.menuKmh(ble.connected(), ble.telemetry.takeSpeedPeak(SystemClock.elapsedRealtime()));
+        if (ble == null) return null;
+        long now = SystemClock.elapsedRealtime();
+        return RidingFrames.menuKmh(ble.connected(), ble.telemetry.takeSpeedPeak(now), ble.fastSpeedKmh(), ble.fastSpeedMs(), now);
     }
 
     /**
