@@ -152,6 +152,7 @@ final class RidesParityRenderTests: XCTestCase {
             let cg = picture.cgImage!.cropping(to: CGRect(x: 0, y: y * format.scale, width: width * format.scale, height: height * format.scale))!
             return UIImage(cgImage: cg, scale: format.scale, orientation: .up)
         }
+        Self.dump(window)
         // Without a scroll view taller than the window, one shot is the page.
         guard let scroll = Self.scrollView(in: host.view) else {
             let image = shot()
@@ -188,6 +189,14 @@ final class RidesParityRenderTests: XCTestCase {
         window.isHidden = true
         window.rootViewController = nil
         return image
+    }
+
+    private static func dump(_ view: UIView, _ depth: Int = 0) {
+        if let s = view as? UIScrollView {
+            print("R3DIAG scroll \(type(of: s)) depth \(depth) frame \(s.frame) content \(s.contentSize) offset \(s.contentOffset) inset \(s.adjustedContentInset) window \(s.window != nil)")
+        }
+        if depth < 3 || view is UIScrollView { print("R3DIAG view \(depth) \(type(of: view)) \(view.frame)") }
+        for v in view.subviews { dump(v, depth + 1) }
     }
 
     /// The page's own scroll view: the tallest scrolling one in the hierarchy.
