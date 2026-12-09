@@ -97,7 +97,10 @@ final class RestoreProgressScreenTests: XCTestCase {
         runHeld()
         XCTAssertEqual(f.status, L.backupRestored)
         XCTAssertNil(f.bar)
-        XCTAssertTrue(restoring.now().fraction > 0.9, "the restore's own reports filled its bar: \(restoring.now())")
+        // As Android's (#1040 F06): the restore's last report is Saving's last writes, with no count; nothing fills the
+        // bar to the end (it goes once the restore is done), so with this small backup it stops part way.
+        let end = restoring.now()
+        XCTAssertTrue(end.step == .saving && !end.counted && end.fraction > 0, "the restore's own reports moved its bar to its last writes: \(end)")
     }
 
     /// A refused file (a wrong password) ends its wait: no bar, the spinner never left behind.
