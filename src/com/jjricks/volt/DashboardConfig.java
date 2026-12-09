@@ -394,6 +394,8 @@ public final class DashboardConfig {
     /** The stored dashboard couldn't be read: the defaults are shown, and the stored form is kept until the rider changes
      * something (a restore's one malformed field must not cost a later backup the recoverable widgets). */
     private boolean keepingUnreadable;
+    /** The fallback widgets' IDs: this prefix and their position. */
+    static final String FALLBACK_ID = "unreadable-fallback-";
 
     public DashboardConfig(SharedPreferences preferences, String profileId) {
         this(preferences, profileId, false);
@@ -567,9 +569,22 @@ public final class DashboardConfig {
 
     private void loadDefaults(boolean resetColumns, boolean persist) {
         widgets.clear();
-        widgets.addAll(DefaultDashboard.create());
+        // Unsaved defaults standing in for an unreadable dashboard get the same IDs on every rebuild, so an open picker
+        // (DashboardScreen's PickerMemo) finds its widget again after a rotation, fold or theme change.
+        widgets.addAll(persist ? DefaultDashboard.create() : withFallbackIds(DefaultDashboard.create()));
         adaptSettingTiles(modelTiles);
         if (persist) save(resetColumns);
+    }
+
+    /** The same widgets with the fallback's IDs (FALLBACK_ID and their position), through their storage form. */
+    private static ArrayList<Widget> withFallbackIds(List<Widget> defaults) {
+        try {
+            JSONArray stored = writeWidgets(defaults);
+            for (int i = 0; i < stored.length(); i++) stored.getJSONObject(i).put("id", FALLBACK_ID + i);
+            return readWidgets(stored);
+        } catch (JSONException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /** True while the defaults stand in for a stored dashboard that couldn't be read; the next save replaces it. */

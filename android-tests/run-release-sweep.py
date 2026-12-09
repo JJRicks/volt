@@ -222,6 +222,7 @@ STEPS += [
     inst('widgets-edit-412-light', T + 'WidgetsEditValidation', '-e', 'mode', 'edit', '-e', 'size_label', '412', '-e', 'theme', 'light', size='412x915'),
     inst('widgets-edit-344', T + 'WidgetsEditValidation', '-e', 'mode', 'edit', '-e', 'size_label', '344', '-e', 'theme', 'dark', size='344x882'),
     inst('widgets-edit-fold', T + 'WidgetsEditValidation', '-e', 'mode', 'edit', '-e', 'size_label', 'fold', '-e', 'theme', 'dark', size='790x820'),
+    inst('widgets-fallback-412', T + 'WidgetsEditValidation', '-e', 'mode', 'fallback', '-e', 'size_label', '412', '-e', 'theme', 'dark', size='412x915'),
     inst('widgets-tiles-412-large', T + 'WidgetsEditValidation', '-e', 'mode', 'tiles', '-e', 'size_label', '412', '-e', 'text_scale', '1.3', size='412x915'),
     inst('widgets-tiles-fold-large', T + 'WidgetsEditValidation', '-e', 'mode', 'tiles', '-e', 'size_label', 'fold', '-e', 'text_scale', '1.3', '-e', 'theme', 'light', size='790x820'),
     inst('charge-schedule-wire', PKG + '.ChargeScheduleWireValidation', hidden_api=True),
@@ -283,9 +284,10 @@ STEPS += [
     inst('scooter-off-344', T + 'ScooterOffValidation', '-e', 'size_label', '344', size=PHONE[0]),
     inst('scooter-off-fold', T + 'ScooterOffValidation', '-e', 'size_label', 'fold', size='790x820'),
     # 2.0.8's controls touch-ups (no limited banner on an identified model, Power tinted only when signed, a labelled
-    # sentinel on Home's tiles, the unlocked switch's words): phone and the unfolded Fold, dark and light.
+    # sentinel on Home's tiles, the unlocked switch's words): phone and the unfolded Fold, dark and light. 344 dp too, for
+    # the sentinel's short form on a one-row card of four tiles (#965 F05).
     *[inst(f'controls-touchups-{label}-{theme}', T + 'ControlsTouchupsValidation', '-e', 'size_label', label, '-e', 'theme', theme, size=size)
-      for label, size in (('412', '412x915'), ('fold', '790x820')) for theme in ('dark', 'light')],
+      for label, size in (('344', PHONE[0]), ('412', '412x915'), ('fold', '790x820')) for theme in ('dark', 'light')],
     inst('charging-pill-344-large', T + 'ChargingPillValidation', '-e', 'size_label', '344', '-e', 'text', '1.8', '-e', 'styles', 'clean', '-e', 'unit', 'c', size=PHONE[0]),
     # "Estimating time left" first (ChargeEstimateHold, owner Nov 23 2026): the held and shown time on the tile, the live card
     # and Charge done by, Widgets and Clean, dark and light, on a phone and the unfolded Fold.
@@ -524,6 +526,8 @@ STEPS += [inst('gps-accuracy-graph' + ('-' + tag if tag else ''), T + 'GpsAccura
 # RideChartsValidation sets its own window (1080x2400 or 2074x2153 at 420 dpi) and puts it back.
 STEPS += [inst(f'ride-charts-{size}', T + 'RideChartsValidation', '-e', 'part', 'ride', '-e', 'size', size) for size in ('phone', 'fold')]
 STEPS += [inst('charge-trace-detail', T + 'RideChartsValidation', '-e', 'part', 'charge', '-e', 'size', 'phone')]
+# Scooter warning codes in ride details (2.0.8): seeded rides with one code, four codes and none; phone and unfolded Fold.
+STEPS += [inst(f'ride-warning-codes-{size}', T + 'RideChartsValidation', '-e', 'part', 'warnings', '-e', 'size', size) for size in ('phone', 'fold')]
 # 2.0.8: the Ride page's live chart on a 40-minute ride, and the rides list's "Reading rides… N of M" (same window rule).
 STEPS += [inst(f'ride-live-chart-{size}', T + 'RideChartsValidation', '-e', 'part', 'live', '-e', 'size', size) for size in ('phone', 'fold')]
 STEPS += [inst(f'rides-loading-{size}', T + 'RideChartsValidation', '-e', 'part', 'loading', '-e', 'size', size) for size in ('phone', 'fold')]

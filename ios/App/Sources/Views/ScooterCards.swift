@@ -22,6 +22,9 @@ struct ScooterCardState: Equatable {
     let lastConnected: String?
     /// The current card's button: Connect, Disconnect or Cancel. Other cards show "Use this scooter" instead.
     let action: String
+    /// The NAVEE account number row (AccountNumber): nil hides the row. Its text forms say "hidden"; only the row's Show
+    /// and Copy read the digits.
+    var account: AccountNumber.Shown? = nil
 
     /// MoreScreen.refreshProfiles for one card. `phase` is this scooter's connection's phase when it has one.
     /// `shared`: a shared rider's key (the profile's role 1).
@@ -137,9 +140,21 @@ extension AppModel {
             AppBackupStorage.markConnected(defaults: settings, id, nowMs: seen)
             last = seen
         }
-        return ScooterCardState.make(selected: activeScooter?.id == id, phase: phase, held: releaseHeld(id), modelName: saved.modelName,
-                                     shared: AppBackupStorage.profileRole(defaults: settings, id) == 1,
-                                     lastConnectedMs: last > 0 ? last : nil, nowMs: DisplayTime.wallMs(now) ?? 0)
+        var state = ScooterCardState.make(selected: activeScooter?.id == id, phase: phase, held: releaseHeld(id), modelName: saved.modelName,
+                                          shared: AppBackupStorage.profileRole(defaults: settings, id) == 1,
+                                          lastConnectedMs: last > 0 ? last : nil, nowMs: DisplayTime.wallMs(now) ?? 0)
+        state.account = accountNumber(id)
+        return state
+    }
+
+    /// MoreScreen.accountNumber: a saved scooter's NAVEE account number, or nil: none for a shared scooter (its key is
+    /// the sharing owner's), a made key (its route word or its record) or a key no account sent. Never logged or kept.
+    func accountNumber(_ id: UUID) -> AccountNumber.Shown? {
+        let role = AppBackupStorage.profileRole(defaults: settings, id)
+        guard role == 0 else { return nil }
+        let record = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(settings))).get(NewOwnerKey.key(id.uuidString))
+        return AccountNumber.of(keys.keyText(for: id), role: role, keyRoute: AppBackupStorage.keyRoute(defaults: settings, id),
+                                madeRecord: record)
     }
 
     /// MoreScreen.connectScooter: only the current card's button, in place. Connected or connecting, it disconnects

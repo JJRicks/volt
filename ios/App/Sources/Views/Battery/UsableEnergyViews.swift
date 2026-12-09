@@ -6,7 +6,7 @@
 import SwiftUI
 import VoltKit
 
-/// The row: its name with the Experimental tag under it (SettingLine.tag puts the tag in the sub-line's place), and a
+/// The row: its name with the Experimental tag beside it, or under it where both don't fit (SettingLine.tag), and a
 /// chevron to Estimates & charger.
 struct UsableEnergyRow: View {
     @Environment(\.voltBareRows) private var bare
@@ -16,11 +16,7 @@ struct UsableEnergyRow: View {
         NavigationLink(value: Route(HubPages.batteryEstimates)) {
             HStack(spacing: VoltMetrics.rowIconGap) {
                 if !bare { VoltIconSquare(symbol: "battery.100percent") }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(name).font(VoltType.rowTitle.font).foregroundStyle(VoltPalette.text)
-                        .fixedSize(horizontal: false, vertical: true)
-                    ExperimentalTag()
-                }
+                ExperimentalTagged(name: name)
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.right").voltSymbol(13, weight: .semibold).foregroundStyle(VoltPalette.muted)
                     .accessibilityHidden(true)
@@ -42,18 +38,42 @@ struct UsableEnergyRow: View {
     }
 }
 
+/// A row's name with the Experimental tag (SettingLine's heading, MainActivity.java:3931-3947): after the name on its
+/// line when the whole name, 8 points and the tag fit, otherwise under the name, 4 points down.
+struct ExperimentalTagged: View {
+    let name: String
+    var color: Color = VoltPalette.text
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 8) {
+                title.lineLimit(1).fixedSize()
+                ExperimentalTag().fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                title.fixedSize(horizontal: false, vertical: true)
+                ExperimentalTag()
+            }
+        }
+    }
+
+    private var title: Text { Text(name).font(VoltType.rowTitle.font).foregroundStyle(color) }
+}
+
 /// The Experimental tag (Ui.experimentalTag): amber capitals on an amber tint. Silent where its row's label already says
-/// experimental; spoken where it is the only Experimental marking (the panel, #826 round 1 follow-up).
+/// experimental; spoken where it is the only Experimental marking (the panel, #826 round 1 follow-up). Its one word never
+/// breaks (the narrow-label ladder): at the largest sizes on a narrow phone it steps down a text size instead.
 struct ExperimentalTag: View {
     var spoken = false
 
     var body: some View {
-        Text(ControlsText.experimentalBadge.uppercased())
+        WholeWordText(text: ControlsText.experimentalBadge.uppercased())
             .font(VoltType.tag.font)
             .tracking(0.04 * VoltType.tag.size)
             .foregroundStyle(VoltPalette.lab)
             .padding(.horizontal, VoltMetrics.tagPaddingHorizontal).padding(.vertical, VoltMetrics.tagPaddingVertical)
             .background(RoundedRectangle(cornerRadius: VoltMetrics.tagRadius, style: .continuous).fill(VoltPalette.lab.opacity(0.16)))
+            .accessibilityElement(children: .ignore)
             .accessibilityLabel(ControlsText.experimentalBadge)
             .accessibilityHidden(!spoken)
     }

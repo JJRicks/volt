@@ -98,7 +98,8 @@ struct ScootersView: View {
                                         blocked: unavailable,
                                         connect: { model.connectScooterInPlace(row.id) },
                                         use: { model.useScooter(row.id) },
-                                        edit: { editing = FindTarget(id: row.id) })
+                                        edit: { editing = FindTarget(id: row.id) },
+                                        notify: { model.rides.notify($0) })
                         }
                     }
                 }
@@ -279,6 +280,20 @@ struct ScooterCard: View {
     let use: () -> Void
     /// The pencil: Edit scooter (name, model, Release, Forget, Find at a new address).
     let edit: () -> Void
+    /// A short message (Android's toast): Copy's "Account number copied."
+    var notify: (String) -> Void = { _ in }
+    /// The rider tapped Show on this card's account number; a card built again starts hidden, and leaving the active
+    /// state (the app switcher, another app, the screen locking) hides it first, so the switcher's snapshot keeps no
+    /// picture of it (MoreScreen.accountPause). No screenshot blocking (owner's rule).
+    @State private var accountShown = ScooterCard.startsShown
+    @Environment(\.scenePhase) private var scenePhase
+    #if DEBUG
+    /// Renders only (-voltRender scooters-account-shown): the account number's digits showing.
+    nonisolated(unsafe) static var renderAccountShown = false
+    static var startsShown: Bool { renderAccountShown }
+    #else
+    static var startsShown: Bool { false }
+    #endif
     @ScaledMetric(relativeTo: .title3) private var pictureWidth: CGFloat = VoltMetrics.scooterPictureWidth
     @ScaledMetric(relativeTo: .title3) private var pictureHeight: CGFloat = VoltMetrics.scooterPictureHeight
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -321,6 +336,11 @@ struct ScooterCard: View {
                         .padding(.top, 5)
                         .accessibilityIdentifier("scooter-last-connected")
                 }
+                if let number = state.account {
+                    ScooterAccountRow(number: number, shown: accountShown, scooter: row.title,
+                                      toggle: { accountShown.toggle() }, copy: { copyAccount(number) })
+                        .padding(.top, 10)
+                }
                 Group {
                     if state.current {
                         Button(state.action, action: connect)
@@ -339,6 +359,8 @@ struct ScooterCard: View {
                 .opacity(blocked ? 0.5 : 1)
                 .padding(.top, 12)
             }
+            .onChange(of: scenePhase) { _, phase in if phase != .active { accountShown = false } }
+            .onChange(of: state.account) { _, number in if number == nil { accountShown = false } }
             .overlay(alignment: .topTrailing) {
                 Button(action: edit) {
                     // Android's pencil button (MoreScreen.java:1000-1004): an 18 dp glyph on a raised 48 dp square, 14 dp corners.
@@ -355,6 +377,15 @@ struct ScooterCard: View {
                 .accessibilityIdentifier("scooter-edit")
             }
         }
+    }
+
+    /// MoreScreen.copyAccount: only while the digits show. This device only and gone after two minutes, as the owner
+    /// key's Copy (iOS has no sensitive-clip flag like Android 13's), then Android's own confirmation.
+    private func copyAccount(_ number: AccountNumber.Shown) {
+        guard accountShown else { return }
+        UIPasteboard.general.setItems([[UTType.plainText.identifier: number.digits]],
+                                      options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)])
+        notify(TextCatalog.string("more_scooters_account_copied"))
     }
 
     /// The 52 × 58 dp picture: the model's photo fitted inside, else the 28 dp scooter glyph centred.
@@ -379,6 +410,82 @@ struct ScooterCard: View {
             .font(VoltType.caption.font)
             .foregroundStyle(VoltPalette.muted)
             .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// My scooters' NAVEE account number (MoreScreen.ScooterCard's account row): its caption, then eight dots (the same
+/// for every number, so they say nothing of its length) or the digits, with Show / Hide and, while the digits show,
+/// Copy. The dots aren't read aloud: the caption and Show say it all.
+struct ScooterAccountRow: View {
+    let number: AccountNumber.Shown
+    let shown: Bool
+    /// The scooter's name, so VoiceOver tells two cards' buttons apart ("Show Home UT5 MAX").
+    let scooter: String
+    let toggle: () -> Void
+    let copy: () -> Void
+
+    /// Eight bullets (U+2022).
+    static let mask = String(repeating: "\u{2022}", count: 8)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(TextCatalog.string("more_scooters_account_number"))
+                .font(VoltType.caption.font)
+                .foregroundStyle(VoltPalette.muted)
+            HStack(spacing: 8) {
+                value
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                let label = TextCatalog.string(shown ? "more_scooters_account_hide" : "more_scooters_account_show")
+                chip(label, action: toggle)
+                    .accessibilityLabel(TextCatalog.string("more_scooters_action_named", label, scooter))
+                    .accessibilityIdentifier("account_show")
+                if shown {
+                    let copyWord = TextCatalog.string("onboarding_helper_copy")
+                    chip(copyWord, action: copy)
+                        .accessibilityLabel(TextCatalog.string("more_scooters_action_named", copyWord, scooter))
+                        .accessibilityIdentifier("account_copy")
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("account_row")
+    }
+
+    /// 16 sp semibold, left to right whatever the language; letter-spaced a little more as dots.
+    @ViewBuilder private var value: some View {
+        let font = VoltTypeSpec(.semibold, 16, .body).font
+        if shown {
+            Text(verbatim: number.digits)
+                .font(font).tracking(16 * 0.04)
+                .foregroundStyle(VoltPalette.text)
+                .environment(\.layoutDirection, .leftToRight)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("account_value")
+        } else {
+            Text(verbatim: ScooterAccountRow.mask)
+                .font(font).tracking(16 * 0.12)
+                .foregroundStyle(VoltPalette.text)
+                .lineLimit(1)
+                .accessibilityHidden(true)
+                .accessibilityIdentifier("account_value")
+        }
+    }
+
+    /// Ui.chip: 12.5 sp, 14 pt either side, on the raised fill, a 48 pt tall target.
+    private func chip(_ text: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(text)
+                .font(VoltTypeSpec(.regular, 12.5, .footnote).font)
+                .foregroundStyle(VoltPalette.text)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 14).padding(.vertical, 6)
+                .frame(minWidth: 48, minHeight: 36)
+                .background(Capsule().fill(VoltPalette.raised))
+                .frame(minHeight: 48)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 

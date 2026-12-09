@@ -510,6 +510,18 @@ public final class ModelRegistryTest {
             &&ModelRegistry.rule("drive_speed_limit",advertised("24431"),null,null).reason==CapabilityResolver.Reason.MODEL_NOT_MAPPED,"OEM-mapped rows; the D-mode cap stays unmapped");
         check(ModelRegistry.VERSION==22,"Registry version records energy recovery Off as a try beside Low–High, the XT5 Max's ignored tries and drive-mode names, every catalog scooter named and pictured, the lower kick-start try outside the low-start region, traction control wherever the official app shows it and the official region rules for Top speed and kick-start, beside the experimental table (including not-mapped tries), the known N65i, ST3 Pro (with its owner-verified controls), GT5 Max, GT3 Max, UT5 Ultra X and XT5 Pro, the other regional unions and control tables");
         check(ModelRegistry.rule("display_units",both("Q2547ZZ9US7777777","25381"),null,null).reason==CapabilityResolver.Reason.IDENTITY_CONFLICT,"Conflict reason");
+        // The Limited controls banner and its Identify pill (#965 F02): a model Volt can't tell yet, or an identity conflict
+        // (its controls are hidden too, and before the fix it had neither banner nor Identify); never an identified model,
+        // nor a UT5 MAX whose advertisement disagrees (its controls stay).
+        DeviceDescriptor conflict=both("Q2547ZZ9US7777777","25381");
+        check(ModelRegistry.resolve(conflict).conflict&&ModelRegistry.limitedBanner(conflict),"An identity conflict shows the banner with Identify");
+        check(ModelRegistry.limitedBanner(both("Q2401ZZ9US7777777","24431")),"A listed advertised ID that conflicts with its serial shows the banner too");
+        check(ModelRegistry.limitedBanner(serial("Q2547ZZ9US7777777"))&&ModelRegistry.limitedBanner(serial("")),"A model not identified yet shows the banner");
+        DeviceDescriptor ut5Disagrees=both("Q2538ZZ9US7777777","25471");
+        check(ModelRegistry.resolve(ut5Disagrees).conflict&&ModelRegistry.resolve(ut5Disagrees).layer==ModelRegistry.Layer.UT5_MAX&&!ModelRegistry.limitedBanner(ut5Disagrees),"A UT5 MAX an advertisement disagrees with keeps its controls: no banner");
+        check(!ModelRegistry.limitedBanner(both("Q2547ZZ9US7777777","25471"))&&!ModelRegistry.limitedBanner(advertised("24431"))&&!ModelRegistry.limitedBanner(advertised("25292"))
+            &&!ModelRegistry.limitedBanner(serial("Q2538ZZ9US7777777"))&&!ModelRegistry.limitedBanner(null),"An identified model (OEM-mapped, the UT5 MAX) has no banner");
+        check(!ModelRegistry.limitedBanner(advertised("39991"))&&!ModelRegistry.limitedBanner(both("Q2401ZZ9US7777777","24011")),"An advertised model Volt doesn't list is identified: no banner (#965)");
         boolean unknownKey=false;try{ModelRegistry.rule("not_a_feature",us,null,null);}catch(IllegalArgumentException expected){unknownKey=true;}
         check(unknownKey,"Unknown keys are rejected");
     }

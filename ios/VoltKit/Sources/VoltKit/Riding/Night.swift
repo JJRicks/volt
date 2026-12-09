@@ -149,8 +149,7 @@ public enum NightPlaces {
             let v = line.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
             if v.count < 6 { continue }
             guard let latitude = JavaText.parseDouble(v[3]), let longitude = JavaText.parseDouble(v[4]), let accuracy = JavaText.parseDouble(v[5]) else { continue }
-            // Not Java's: a NaN coordinate is skipped (the next fix, else the zone's city), where Android's Math.round(NaN)
-            // gives a place at latitude 0 (riding-logic-STATE.md, differences).
+            // NaN passes every range test below (and rounds to 0), so a fix must be finite first (Android since 2.0.8, #958).
             if !latitude.isFinite || !longitude.isFinite { continue }
             if Swift.abs(latitude) > 90 || Swift.abs(longitude) > 180 || !(accuracy >= 0) || accuracy > ACCURACY_M { continue }
             if latitude == 0 && longitude == 0 { continue }
@@ -159,16 +158,49 @@ public enum NightPlaces {
         return nil
     }
 
-    /// The last ride's area: the first good fix of the newest of the last five phone-ride journals that has one.
+    /// The last ride's area: the first good fix of the newest of the last five phone-ride journals that has one. Newest
+    /// by the journal's own START time, not its file date: a restore doesn't keep phone journals' dates. A journal with
+    /// no readable START (a torn first write) is placed by its file date instead (Android's NightPlaces.lastRide, #958).
     public static func lastRide(_ directory: URL?) -> NightSchedule.Place? {
         guard let directory, let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return nil }
-        let journals = names.filter { $0.hasSuffix("-phone.csv") }.map { directory.appendingPathComponent($0) }
-        let dated = journals.map { ($0, RideFileTime.of($0)?.modified ?? 0) }.sorted { $0.1 > $1.1 }.map(\.0)
+        let journals = names.filter { $0.hasSuffix("-phone.csv") }
+        let dated = journals.map { name -> (url: URL, name: String, key: Int64, modified: Int64) in
+            let url = directory.appendingPathComponent(name)
+            let modified: Int64 = RideFileTime.of(url)?.modified ?? 0
+            let start: Int64? = startWall(url)
+            return (url, name, start ?? modified, modified)
+        }.sorted { a, b in
+            if a.key != b.key { return a.key > b.key }
+            if a.modified != b.modified { return a.modified > b.modified }
+            return a.name < b.name
+        }.map(\.url)
         for url in dated.prefix(JOURNALS) {
             guard let handle = try? FileHandle(forReadingFrom: url) else { continue }
             defer { try? handle.close() }
             guard let data = try? handle.read(upToCount: READ_BYTES + 4096) else { continue }
             if let place = firstFix(String(decoding: data, as: UTF8.self)) { return place }
+        }
+        return nil
+    }
+
+    /// How much of a journal's start is read for its START row (the header line, then START).
+    static let START_BYTES = 1024
+
+    /// A phone journal's START wall time (PhoneRideStore.start: the header line, then START,wall,mono,…), or nil when
+    /// its first lines hold no readable one (Android's Long.MIN_VALUE).
+    static func startWall(_ journal: URL) -> Int64? {
+        guard let handle = try? FileHandle(forReadingFrom: journal) else { return nil }
+        defer { try? handle.close() }
+        guard let head = try? handle.read(upToCount: START_BYTES) else { return nil }
+        let lines = head.split(separator: 0x0a, omittingEmptySubsequences: false)
+        // The last piece may be cut off by the read; only whole lines count.
+        for i in 0..<Swift.max(0, Swift.min(3, lines.count - 1)) {
+            var line = String(decoding: lines[i], as: UTF8.self)
+            if line.hasSuffix("\r") { line.removeLast() }
+            if !line.hasPrefix("START,") { continue }
+            let v = line.split(separator: ",", omittingEmptySubsequences: false)
+            guard let wall = ChargeJava.parseLong(String(v[1])) else { return nil }
+            return wall > 0 ? wall : nil
         }
         return nil
     }

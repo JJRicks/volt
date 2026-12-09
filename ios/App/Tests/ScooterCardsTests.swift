@@ -151,6 +151,30 @@ final class ScooterCardsTests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(model.cardState(first.id)).model.hasSuffix(suffix))
     }
 
+    /// #959: My scooters' NAVEE account number row: an owner's key from the NAVEE app shows its number, which the account
+    /// number route turns back into the same key; none for a key no account sent, a made key (route word or record), or
+    /// a shared scooter. Synthetic key (docs/iphone-account-number.md's example).
+    func testTheAccountNumberRowIsForOwnerKeysFromTheNaveeAppOnly() throws {
+        XCTAssertNil(try XCTUnwrap(model.cardState(first.id)).account, "860012345678: no account sent it")
+        try model.keys.save("880000BC614E", for: first.id)
+        let shown = try XCTUnwrap(model.cardState(first.id)?.account)
+        XCTAssertEqual(shown.digits, "12345678")
+        XCTAssertEqual(AccountNumberKey.key(shown.digits).key, "880000BC614E", "typed back, the same key")
+        XCTAssertEqual("\(shown)", "hidden")
+        XCTAssertNil(model.cardState(second.id)?.account, "the other card's key is its own")
+        AppBackupStorage.keyRouteSaved(defaults: settings, first.id, route: KeyRoute.MADE)
+        XCTAssertNil(model.cardState(first.id)?.account, "a key Volt made (its route word)")
+        AppBackupStorage.keyRouteSaved(defaults: settings, first.id, route: KeyRoute.TYPED)
+        XCTAssertNotNil(model.cardState(first.id)?.account)
+        let records = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(settings)))
+        XCTAssertTrue(try records.write(NewOwnerKey.key(first.id.uuidString), NewOwnerKey.OFFERED))
+        XCTAssertNil(model.cardState(first.id)?.account, "a key Volt made (its record, whatever the word)")
+        XCTAssertTrue(try records.write(NewOwnerKey.key(first.id.uuidString), nil))
+        XCTAssertNotNil(model.cardState(first.id)?.account)
+        AppBackupStorage.setNewProfileRole(defaults: settings, first.id, role: 1)
+        XCTAssertNil(model.cardState(first.id)?.account, "a shared scooter: the key is the sharing owner's account")
+    }
+
     /// #761 r1 F08: Last connected is the profile's lastConnected, kept current while the scooter's readings arrive, and
     /// Clear history leaves it.
     func testLastConnectedIsTheProfilesAndClearHistoryKeepsIt() throws {

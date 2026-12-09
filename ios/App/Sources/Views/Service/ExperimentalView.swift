@@ -330,23 +330,46 @@ struct ExperimentalRowView: View {
 /// pill in its colour, a raised grey pill, or quiet words. VoiceOver reads the full words with the row.
 struct ExperimentalStatusPill: View {
     let status: ExperimentalPage.Status
+    /// One rung only (the try sheet tries each on the name's line in turn); nil: the longest rung that fits.
+    var only: String? = nil
+    /// Never nothing (the try sheet's line of its own): the longest non-empty rung that fits, else the shortest
+    /// wrapping between words.
+    var whole = false
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            ForEach(Array(status.rungs.enumerated()), id: \.offset) { _, words in
-                if words.isEmpty { Color.clear.frame(width: 0, height: 0) } else { pill(words) }
+        Group {
+            if let only {
+                pill(only)
+            } else if whole {
+                let said = status.rungs.filter { !$0.isEmpty }
+                ViewThatFits(in: .horizontal) {
+                    ForEach(Array(said.enumerated()), id: \.offset) { _, words in pill(words) }
+                    if let last = said.last { pill(last, wraps: true) }
+                }
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    ForEach(Array(status.rungs.enumerated()), id: \.offset) { _, words in
+                        if words.isEmpty { Color.clear.frame(width: 0, height: 0) } else { pill(words) }
+                    }
+                }
             }
         }
         .accessibilityHidden(true)
     }
 
-    private func pill(_ words: String) -> some View {
+    @ViewBuilder private func pill(_ words: String, wraps: Bool = false) -> some View {
+        if wraps {
+            styled(WholeWordText(text: words))
+        } else {
+            styled(Text(words).lineLimit(1).fixedSize())
+        }
+    }
+
+    private func styled<V: View>(_ words: V) -> some View {
         let color = ExperimentalStatusPill.color(status.tone)
-        return Text(words)
+        return words
             .font(VoltTypeSpec(.semibold, 11.5, .caption2).font)
-            .lineLimit(1)
-            .fixedSize()
             .foregroundStyle(status.quiet || status.filled ? color : VoltPalette.muted)
             .padding(.horizontal, status.quiet ? 0 : 9).padding(.vertical, 4)
             .background(Capsule().fill(status.quiet ? Color.clear

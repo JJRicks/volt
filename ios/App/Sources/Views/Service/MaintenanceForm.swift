@@ -23,6 +23,10 @@ struct ReminderForm: View {
     /// 0 Distance, 1 Time, 2 Either.
     @State private var mode = 0
     @State private var distance = ""
+    /// The text the distance field was filled with, and the reminder's own distance behind it (Android's filledDistance,
+    /// filledKm, #967): left as filled, Save keeps that distance unrounded. Nil once a shortcut sets the field.
+    @State private var filledDistance: String?
+    @State private var filledKm: Double?
     @State private var time = ""
     @State private var unit = MaintenanceView.week
     @State private var earlier = false
@@ -96,7 +100,8 @@ struct ReminderForm: View {
         let chips: [(String, String)] = MaintenanceView.distanceChips.map { v in
             (String(v), TextCatalog.string("fmt_quantity", ReminderForm.grouped(v), MaintenanceView.unit(units)))
         }
-        MaintenanceChips(items: chips, selected: "") { distance = $0; distanceError = nil }
+        // A shortcut is a change: its exact value is saved, even when its label equals the prefill.
+        MaintenanceChips(items: chips, selected: "") { filledDistance = nil; distance = $0; distanceError = nil }
         if s.distance.bits == MaintenanceDistance.bits8 { caption(L.maintenanceWholeKm) }
     }
 
@@ -118,13 +123,18 @@ struct ReminderForm: View {
     @ViewBuilder private func fromBox(_ s: MaintenanceStore.Settings) -> some View {
         MaintenanceFieldLabel(text: L.maintenanceCountingFrom)
         MaintenanceChips(items: [("now", L.maintenanceWhenNow), ("earlier", L.maintenanceWhenEarlier)],
-                         selected: earlier ? "earlier" : "now") { earlier = $0 == "earlier"; if !earlier { picked = false } }
+                         selected: earlier ? "earlier" : "now") { choice in
+            earlier = choice == "earlier"
+            // Now counts from today: the date goes back to today too, so Earlier again shows the date it uses (#967).
+            if !earlier { picked = false; day = Date() }
+        }
         if earlier {
             MaintenanceFieldLabel(text: L.maintenanceDate)
-            DatePicker(L.maintenanceDate, selection: $day, in: ...Date(), displayedComponents: .date)
+            // Only the rider's own pick counts as picked: Now's reset to today never does.
+            DatePicker(L.maintenanceDate, selection: Binding(get: { day }, set: { day = $0; picked = true }), in: ...Date(),
+                       displayedComponents: .date)
                 .labelsHidden()
                 .environment(\.locale, AppSettingsState.displayLocale)
-                .onChange(of: day) { picked = true }
             if s.distance.hasBaseline {
                 MaintenanceFieldLabel(text: L.maintenanceOdometerThen(MaintenanceView.unit(units)))
                 MaintenanceNumberField(text: $odometer, error: odometerError, identifier: "maintenance_odometer",
@@ -175,7 +185,12 @@ struct ReminderForm: View {
         mode = shown == nil ? (s.distance.everRead ? 0 : 1) : !(shown!.byDistance) ? 1 : shown!.byTime ? 2 : 0
         guard let shown else { return }
         name = MaintenanceView.name(shown)
-        if let km = shown.km { distance = MaintenanceView.editNumber(MaintenanceView.fromKm(km, units)) }
+        // Filled in the locale Save parses it in; left as filled, Save keeps the reminder's own distance (no rounding).
+        if let km = shown.km {
+            distance = MaintenanceBackdate.editNumber(MaintenanceView.fromKm(km, units))
+            filledDistance = distance
+            filledKm = km
+        }
         if shown.byTime {
             unit = shown.months > 0 ? MaintenanceView.month : shown.days % MaintenanceView.week == 0 ? MaintenanceView.week : MaintenanceView.day
             let count: Int = shown.months > 0 ? shown.months : unit == MaintenanceView.week ? shown.days / MaintenanceView.week : shown.days
@@ -189,8 +204,8 @@ struct ReminderForm: View {
         var km: Double? = nil
         var days = 0, months = 0
         if mode != 1 {
-            let value: Double = MaintenanceBackdate.parse(distance)
-            let inKm: Double = value.isNaN ? .nan : MaintenanceView.toKm(value, units)
+            let inKm: Double = MaintenanceView.distanceKm(distance, filled: filledDistance, filledKm: filledKm, units: units,
+                                                          parse: { MaintenanceBackdate.parse($0) })
             if inKm.isNaN || inKm <= 0 || inKm > MaintenancePolicy.maxKm { distanceError = L.maintenanceNumberInvalid; return }
             km = inKm
         }

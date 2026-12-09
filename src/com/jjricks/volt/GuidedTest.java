@@ -363,6 +363,12 @@ final class GuidedTest {
         if(!ready||d==null||!e.profileId.equals(profileId))return new Review(ReviewState.WAITING,M.compatReviewConnect(),null,false);
         if(!e.pidPrefix.equals(d.family())||!e.pidSource.equals(d.pidSource().name().toLowerCase(java.util.Locale.ROOT)))
             return new Review(ReviewState.MODEL_CHANGED,M.compatReviewModelChanged(),null,false);
+        // A try this model's firmware is known to ignore (ModelRegistry.TRIED_IGNORED, 2.0.8) is no longer offered, so the try
+        // rule has lost its variant: it is read by the variant it ran with, and a fresh reading of its earlier value resolves
+        // it as already restored (the scooter kept its setting), which no longer holds Record charges automatically. Volt
+        // never writes a retired try again, so it is never restorable.
+        FeatureVariant retired=e.isTry()?ModelRegistry.retiredTry(e.feature,d):null;
+        if(retired!=null&&retired.id.equals(e.variantId))v=retired;
         if(v==null||!v.id.equals(e.variantId))return new Review(ReviewState.MODEL_CHANGED,M.compatReviewRulesChanged(),null,false);
         if(!e.meterFw.isEmpty()&&!firmwareConfirmed&&!(d.firmwareThisSession&&e.meterFw.equals(d.firmware.meter)))
             return new Review(ReviewState.FIRMWARE_CHANGED,d.firmwareThisSession?M.compatReviewFirmwareChanged():M.compatReviewFirmwareNotRead(),null,false);
@@ -375,7 +381,7 @@ final class GuidedTest {
             // Another actor changed the coupled field: not restorable here; the owner keeps or dismisses it.
             if(related!=e.related)return new Review(ReviewState.CHANGED_OUTSIDE,M.compatReviewRelatedChanged(),current,false);
         }
-        boolean restorable=offered(v,s,e.baseline);
+        boolean restorable=v!=retired&&offered(v,s,e.baseline);
         if(current==e.baseline)return new Review(ReviewState.ALREADY_RESTORED,M.compatReviewAlreadyBack(v.text(e.baseline)),current,false);
         if(current==e.target)return new Review(ReviewState.RESTORE_NEEDED,M.compatReviewStillTestValue(v.text(e.target)),current,restorable);
         return new Review(ReviewState.CHANGED_OUTSIDE,M.compatReviewChangedOutside(v.text(current)),current,restorable);

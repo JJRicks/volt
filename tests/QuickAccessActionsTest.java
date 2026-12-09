@@ -49,6 +49,7 @@ public final class QuickAccessActionsTest {
         try { QuickAccessActions.catalog().clear(); throw new AssertionError("catalog mutable"); }
         catch (UnsupportedOperationException expected) { checks++; }
         labelledValues();
+        sentinelForms();
         System.out.println("QuickAccessActionsTest: " + checks + " checks passed");
     }
 
@@ -77,5 +78,39 @@ public final class QuickAccessActionsTest {
             check(speed.variant.sentinel < 0 && !QuickAccessActions.labelled(speed, 0), "Top speed 0 is unreadable");
             for (int v : speed.values()) check(QuickAccessActions.labelled(speed, v), "an offered Top speed is labelled: " + v);
         }
+    }
+
+    /**
+     * #965 F05 and F06: the charge limit's labelled sentinel on Home's Setting tiles. F05: a narrow tile's short form ("80%",
+     * the 80 choice's own label) is the rung after "Default (80%)" (QuickAccessGrid.measureTile: full, then short, never
+     * cut mid-number); no other value has one. F06: while the resolver refuses changes from it (VALUE_UNKNOWN, a fresh
+     * status), the tile keeps the Controls row's "can't change" meaning, in the row's own words (Decision.reasonText).
+     */
+    private static void sentinelForms() {
+        DeviceDescriptor groupS = ModelRegistryTest.advertised("24431");
+        CapabilityResolver.Decision offline = CapabilityResolver.decide("charge_limit", groupS, StatusFields.NONE, null);
+        Msg shortForm = QuickAccessActions.sentinelShort(offline, 0);
+        check(shortForm != null && "80%".equals(shortForm.english()) && "80%".equals(offline.variant.sentinelShort), "the unset charge limit's short form is 80%: " + shortForm);
+        check(shortForm.english().equals(offline.labelText(80).english()), "the short form reads as the 80% choice does, in every language");
+        check(!shortForm.english().equals(offline.oemLabel(0)) && offline.oemLabel(0).contains(shortForm.english()), "the short form is shorter and part of the full label, never a cut one");
+        for (int v : new int[] {80, 85, 90, 95, 100, 1, 87, 255}) check(QuickAccessActions.sentinelShort(offline, v) == null, "only the sentinel has a short form: " + v);
+        check(QuickAccessActions.sentinelShort(null, 0) == null, "no decision, no short form");
+        CapabilityResolver.Decision speed = CapabilityResolver.decide("maximum_speed", groupS, StatusFields.NONE, null);
+        check(QuickAccessActions.sentinelShort(speed, 0) == null, "a variant without a sentinel has no short form");
+        // The resolver refuses a change from the unset 0 on a fresh status: the tile says so, as the row does.
+        byte[] unset = CapabilityResolverTest.full(); unset[31] = 0;
+        CapabilityResolver.Decision refused = CapabilityResolver.decide("charge_limit", groupS, CapabilityResolverTest.status(unset, 100000), CapabilityResolverTest.parked());
+        check(refused.reason == CapabilityResolver.Reason.VALUE_UNKNOWN && QuickAccessActions.sentinelRefused(refused, 0), "the unset 0, freshly read, is refused and said so: " + refused.reason);
+        check(refused.rowRefusal() != null && refused.rowRefusal().equals(refused.reasonText())
+                && refused.reasonText().equals(CapabilityResolver.message(CapabilityResolver.Reason.VALUE_UNKNOWN).toString())
+                && "Unknown value · can't change safely".equals(refused.reasonText()), "the tile's words are the Controls row's: " + refused.reasonText());
+        byte[] set = CapabilityResolverTest.full(); set[31] = 90;
+        CapabilityResolver.Decision usable = CapabilityResolver.decide("charge_limit", groupS, CapabilityResolverTest.status(set, 100000), CapabilityResolverTest.parked());
+        check(usable.available() && !QuickAccessActions.sentinelRefused(usable, 90), "an offered limit isn't refused");
+        // Only the labelled sentinel: an unlabelled value is unreadable instead (its own words), and a waiting reason isn't a refusal.
+        byte[] odd = CapabilityResolverTest.full(); odd[31] = 87;
+        CapabilityResolver.Decision unreadable = CapabilityResolver.decide("charge_limit", groupS, CapabilityResolverTest.status(odd, 100000), CapabilityResolverTest.parked());
+        check(unreadable.reason == CapabilityResolver.Reason.VALUE_UNKNOWN && !QuickAccessActions.sentinelRefused(unreadable, 87), "an unlabelled 87 is unreadable, not a refused sentinel");
+        check(!QuickAccessActions.sentinelRefused(offline, 0) && !QuickAccessActions.sentinelRefused(null, 0), "not connected: the tile reads as last seen, not refused");
     }
 }

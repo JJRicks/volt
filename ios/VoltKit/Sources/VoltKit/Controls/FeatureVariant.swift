@@ -24,21 +24,24 @@ public final class FeatureVariant: Sendable, CustomStringConvertible {
     /// A raw readback outside the domain with a known meaning (an unset charge limit), or -1; never offered or sent.
     public let sentinel: Int
     public let sentinelLabel: String
+    /// Java's sentinelShort: the sentinel's short label for a narrow Quick access tile ("80%" for "Default (80%)"), the next
+    /// rung of the narrow-label ladder; "" where there is none.
+    public let sentinelShort: String
     /// Settings this field can hold that this model's official app doesn't offer here, shown but never offered or sent.
     let shown: [Int]
     let shownLabels: [String]
 
     init(_ id: String, _ feature: String, _ cmd: Int, _ selector: [Int], _ values: [Int], _ labels: [String], _ unit: String,
          _ min: Int, _ max: Int, _ step: Int, _ offset: Int, _ mask: Int, _ shift: Int, _ decode: Decode, _ parked: Bool, _ owner: Bool,
-         _ lab: Bool, _ dynamicChoices: Bool, _ readable: Bool, sentinel: Int = -1, sentinelLabel: String = "", shown: [Int] = [],
-         shownLabels: [String] = []) {
+         _ lab: Bool, _ dynamicChoices: Bool, _ readable: Bool, sentinel: Int = -1, sentinelLabel: String = "", sentinelShort: String = "",
+         shown: [Int] = [], shownLabels: [String] = []) {
         precondition(values.count == labels.count, "Variant domain is malformed")
         self.id = id; self.feature = feature; self.cmd = cmd; self.selector = selector; self.values = values; self.labels = labels
         self.unit = unit; self.min = min; self.max = max; self.step = Swift.max(1, step); self.offset = offset; self.mask = mask
         self.shift = shift; self.decode = decode; self.parked = parked; self.owner = owner; self.lab = lab
         self.dynamicChoices = dynamicChoices; self.readable = readable && offset >= 0 && decode != .be32
         precondition(sentinel < 0 || values.isEmpty || !values.contains(sentinel), "A sentinel is never an offered value")
-        self.sentinel = sentinel; self.sentinelLabel = sentinelLabel
+        self.sentinel = sentinel; self.sentinelLabel = sentinelLabel; self.sentinelShort = sentinelShort
         precondition(shown.count == shownLabels.count && (shown.isEmpty || !values.isEmpty), "Shown values need labels and an explicit domain")
         for v in shown { precondition(!values.contains(v) && v != sentinel, "A shown value is never an offered value or the sentinel") }
         self.shown = shown; self.shownLabels = shownLabels
@@ -52,12 +55,12 @@ public final class FeatureVariant: Sendable, CustomStringConvertible {
     }
 
     private func copy(id: String? = nil, values: [Int]? = nil, labels: [String]? = nil, parked: Bool? = nil, owner: Bool? = nil,
-                      lab: Bool? = nil, sentinel: Int? = nil, sentinelLabel: String? = nil, shown: [Int]? = nil,
-                      shownLabels: [String]? = nil) -> FeatureVariant {
+                      lab: Bool? = nil, sentinel: Int? = nil, sentinelLabel: String? = nil, sentinelShort: String? = nil,
+                      shown: [Int]? = nil, shownLabels: [String]? = nil) -> FeatureVariant {
         FeatureVariant(id ?? self.id, feature, cmd, selector, values ?? self.values, labels ?? self.labels, unit, min, max, step, offset, mask,
                        shift, decode, parked ?? self.parked, owner ?? self.owner, lab ?? self.lab, dynamicChoices, readable,
-                       sentinel: sentinel ?? self.sentinel, sentinelLabel: sentinelLabel ?? self.sentinelLabel, shown: shown ?? self.shown,
-                       shownLabels: shownLabels ?? self.shownLabels)
+                       sentinel: sentinel ?? self.sentinel, sentinelLabel: sentinelLabel ?? self.sentinelLabel,
+                       sentinelShort: sentinelShort ?? self.sentinelShort, shown: shown ?? self.shown, shownLabels: shownLabels ?? self.shownLabels)
     }
 
     /// The same wire field with fewer values (a regional ceiling). Values must already be allowed.
@@ -65,8 +68,11 @@ public final class FeatureVariant: Sendable, CustomStringConvertible {
         for v in values { precondition(allows(v), "Narrowed value is outside the variant domain") }
         return copy(id: id, values: values, labels: labels)
     }
-    /// The same variant with a labelled out-of-domain readback; the value still reads as unknown and is never sent.
-    func withSentinel(_ raw: Int, _ label: String) -> FeatureVariant { copy(sentinel: raw, sentinelLabel: label) }
+    /// The same variant with a labelled out-of-domain readback; the value still reads as unknown and is never sent. The short
+    /// label is the narrow tiles' rung for it ("80%" for "Default (80%)"), or "" for none.
+    func withSentinel(_ raw: Int, _ label: String, _ shortLabel: String) -> FeatureVariant {
+        copy(sentinel: raw, sentinelLabel: label, sentinelShort: shortLabel)
+    }
     /// The same variant that also shows these settings, outside its offered values, as the current value.
     func withShown(_ raw: [Int], _ rawLabels: [String]) -> FeatureVariant { copy(shown: raw, shownLabels: rawLabels) }
     /// The same wire field and readback as an experimental (Lab) variant: parked and owner only, id + ".lab".

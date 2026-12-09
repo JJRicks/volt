@@ -101,14 +101,24 @@ enum MaintenanceBackdate {
 
     /// Android's parse: a number in the app's language (its decimal mark and grouping); NaN when it isn't one, or is
     /// negative.
-    static func parse(_ text: String) -> Double {
+    static func parse(_ text: String, locale: Locale = AppSettingsState.displayLocale) -> Double {
         let t = text.trimmingCharacters(in: .whitespaces)
-        let f = NumberFormatter()
-        f.locale = AppSettingsState.displayLocale
-        f.numberStyle = .decimal
-        guard !t.isEmpty, let n = f.number(from: t) else { return .nan }
+        guard !t.isEmpty, let n = formatter(locale).number(from: t) else { return .nan }
         let v: Double = n.doubleValue
         return v.isFinite && v >= 0 ? v : .nan
+    }
+
+    /// A number for a field, in the locale `parse` reads it in (Android's editNumber in fieldLocale, #967): "310,7"
+    /// where a comma is the decimal mark, so a prefilled distance reads back as itself, never as 3107.
+    static func editNumber(_ value: Double, locale: Locale = AppSettingsState.displayLocale) -> String {
+        MaintenanceView.editNumber(value, decimalSeparator: formatter(locale).decimalSeparator ?? ".")
+    }
+
+    private static func formatter(_ locale: Locale) -> NumberFormatter {
+        let f = NumberFormatter()
+        f.locale = locale
+        f.numberStyle = .decimal
+        return f
     }
 
     /// A date picked for an earlier day, at its noon in the phone's zone (Android's noon(y, m, d)).
