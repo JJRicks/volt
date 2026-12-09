@@ -181,6 +181,12 @@ public protocol SessionDelegate: AnyObject {
     func sessionDiscoveryChanged(_ session: Session)
     /// An Experimental controls try (the guided test) moved on: prepared, approved, written, read back, answered, ended.
     func sessionTestChanged(_ session: Session)
+    /// The PIN or proximity switch change that waited for its PIN read ended with nothing sent (heldChange is nil now):
+    /// its read timed out or failed, its backstop ran out, a second tap cancelled it, or the Security page was left. Told
+    /// after any words for it (sessionNotice), so the page drops its pending switch in the same turn and no tap lands on
+    /// a held change that is gone (Android: endHeld's completion refreshes MoreScreen; #1013 F01). A closed or lost link
+    /// ends it quietly: the delegate hears the session's terminal state instead.
+    func sessionHeldChangeEnded(_ session: Session)
 }
 
 public extension SessionDelegate {
@@ -192,6 +198,7 @@ public extension SessionDelegate {
     func sessionNotice(_ session: Session, _ text: String) {}
     func sessionDiscoveryChanged(_ session: Session) {}
     func sessionTestChanged(_ session: Session) {}
+    func sessionHeldChangeEnded(_ session: Session) {}
 }
 
 public final class Session {
@@ -505,7 +512,9 @@ public final class Session {
         // the push and the battery poll); one shared with the poll's own 0x72 goes on to it (BleController's fed).
         let fed = f.cmd == 0x7a || f.cmd == 0x63 || fastFrame(f)
         if fed { feed(f) }
-        if f.cmd == 0x7a && role == .owner { pinReply(f) }
+        // The answer to a read that already timed out comes late: it is that read's, never a newer read's, so it is ignored
+        // (#964 review), unless it is the PIN write's own readback showing the scooter as asked (#991 review).
+        if f.cmd == 0x7a && role == .owner && !pinReply(f) { return }
         // The try sees every status reply (an unaccepted one is still an answer) and its own write's reply.
         if f.cmd == 0x70, let test, !test.terminal {
             test.onStatus(statusRead(f) ? StatusFields.of(f, observedMs: scheduler.nowMs) : nil, scheduler.nowMs)
@@ -1103,6 +1112,9 @@ public final class Session {
     /// A PIN read is out and unanswered.
     public private(set) var pinReadPending = false
     private var pinReadToken = 0, pinReadSequence = 0
+    /// Which of Volt's PIN reads each 0x7A answer belongs to: an answer to a read that already timed out is ignored
+    /// (PinReadHold.Reads, #964 review).
+    private var pinReads = PinReadHold.Reads()
     /// How long a PIN read waits for its answer (BleController: 4.5 s).
     public static let pinReadTimeoutMs: Int64 = 4500
     /// A PIN read is fresh for this long (BleController.pinFresh: 10 s).
@@ -1244,7 +1256,10 @@ public final class Session {
     /// pending meanwhile, with "Applying …". A read that can't be asked for drops it at once, with the read's words.
     private func holdForRead(_ request: MutationGate.Request) -> SecurityRequest {
         let reading = pinReadPending
-        let held = pinHold.hold(request.feature, value: request.value, generation: generation, nowMs: scheduler.nowMs)
+        // The read it waits for: the one on its way, else the next one sent (a late answer to an earlier read never
+        // releases it).
+        let readSeq = Int64(reading ? pinReadSequence : pinReadSequence + 1)
+        let held = pinHold.hold(request.feature, value: request.value, generation: generation, nowMs: scheduler.nowMs, readSeq: readSeq)
         if !reading {
             let asked = requestPinRead()
             if asked != .reading {
@@ -1267,6 +1282,7 @@ public final class Session {
             if self.pinHold.expire(token) != nil {
                 self.event("PIN-read wait ended, nothing sent: " + PinReadHold.End.expired.rawValue)
                 self.notice(TextCatalog.string("ble_pin_status_missing"))
+                self.delegate?.sessionHeldChangeEnded(self)
             }
         }
     }
@@ -1282,10 +1298,13 @@ public final class Session {
     }
 
     /// A wait ends with nothing sent. A second tap says so (its caller); a failed or missing read has already said so; a
-    /// closed link or page is quiet.
+    /// closed link or page is quiet. The delegate hears it ended (sessionHeldChangeEnded), after those words, so the
+    /// Security page never keeps a pending switch whose change is gone (#1013 F01); a closed or lost link is told by the
+    /// session's terminal state instead, so nothing runs on a session still on its way to closed.
     private func endHeld(_ why: PinReadHold.End) {
         guard pinHold.drop() != nil else { return }
         event("PIN-read wait ended, nothing sent: " + why.rawValue)
+        if why != .disconnected { delegate?.sessionHeldChangeEnded(self) }
     }
 
     /// Pair this phone (BleController.bond) up to the pairing itself, which is the phone's: BOND through the gate, then a
@@ -1355,16 +1374,35 @@ public final class Session {
         pinReadToken = mutation.map { $0.ack ? $0.token : 0 } ?? 0
         pinReadSequence += 1
         let request = pinReadSequence, session = generation
+        // Every PIN read is counted on its link and its timeout noted, so a late answer to it is known (#964 review).
+        pinReads.sent(Int64(request), link: session)
         scheduler.after(Session.pinReadTimeoutMs) { [weak self] in
-            guard let self, self.generation == session, self.pinReadSequence == request, self.pinReadPending else { return }
+            guard let self, self.generation == session else { return }
+            self.pinReads.timedOut(Int64(request), nowMs: self.scheduler.nowMs)
+            guard self.pinReadSequence == request, self.pinReadPending else { return }
             self.pinReadPending = false
             self.notice(TextCatalog.string("ble_pin_status_missing"))
             self.endHeld(.readTimedOut)
         }
     }
 
-    /// A 0x7A reply on the owner's link: its state (never its digits), and the PIN change it confirms.
-    private func pinReply(_ f: Frame) {
+    /// A 0x7A answer that shows the scooter as the acknowledged PIN write asked, while that write waits for its readback
+    /// (BleController.ownPinReadback).
+    private func ownPinReadback(_ f: Frame) -> Bool {
+        guard f.cmd == 0x7a, role == .owner, let pending = mutation, pending.frame.request.feature == "pin", pending.sent, pending.ack,
+              pinReadToken == pending.token else { return false }
+        return (try? PinRules.readbackMatches(f, expectedEnabled: pending.frame.target == 1, expectedPin: pending.desiredPin,
+                                              ownerAuthenticated: true)) == true
+    }
+
+    /// A 0x7A reply on the owner's link: its state (never its digits), and the PIN change it confirms. False when the
+    /// answer belongs to a read that already timed out (PinReadHold.Reads): ignored, as if it never came.
+    private func pinReply(_ f: Frame) -> Bool {
+        let answered = pinReads.reply(nowMs: scheduler.nowMs, link: generation)
+        // Except the PIN write's own readback (#991 review): after a read that timed out, the write's readback can be taken
+        // for that read's late answer, so a change the scooter applied would end not confirmed. One showing the scooter
+        // as asked confirms it.
+        if PinReadHold.Reads.ignored(answered, ownReadback: ownPinReadback(f)) { return false }
         pinReadPending = false
         do {
             pinState = try PinRules.parsePin(f, ownerAuthenticated: true)
@@ -1373,21 +1411,22 @@ public final class Session {
             pinState = nil
             pinStateMs = 0
             notice(TextCatalog.string("ble_pin_state_unavailable"))
+            endHeld(.readFailed)
         }
-        if let pending = mutation, pending.frame.request.feature == "pin", pending.sent, pending.ack, pinReadToken == pending.token,
-           (try? PinRules.readbackMatches(f, expectedEnabled: pending.frame.target == 1, expectedPin: pending.desiredPin,
-                                          ownerAuthenticated: true)) == true {
+        if ownPinReadback(f), let pending = mutation {
             finishChange(.confirmed(feature: "pin", value: pending.frame.target))
             notice(TextCatalog.string("ble_pin_confirmed"))
         }
-        // One tap: the change that waited for this read runs every usual check again, now on the fresh state. A read the
-        // scooter refused (an error status) is a failed read: the change ends there, unsent.
+        // One tap: the change that waited for this read runs every usual check again, now on the fresh state, but only on
+        // an answer to its own read or a later one. A read the scooter refused (an error status) is a failed read: the
+        // change ends there, unsent.
         if pinStateMs != 0, pinState?.status == 0 {
-            if let held = pinHold.release(generation: generation) { resumeHeld(held) }
-        } else if pinHold.key != nil {
+            if let held = pinHold.release(generation: generation, answered: answered) { resumeHeld(held) }
+        } else if pinHold.answeredBy(generation: generation, answered: answered) {
             if pinStateMs != 0 { notice(TextCatalog.string("ble_pin_state_unavailable")) }
             endHeld(.readFailed)
         }
+        return true
     }
 
     /// The scooter's 0x50 reply (BleController.releaseReply). Released: the session ends itself and the link first, so
