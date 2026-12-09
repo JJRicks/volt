@@ -530,7 +530,10 @@ public enum BackupArchive {
         for category in CATEGORIES where present.contains(category) {
             let count: Int
             switch category {
-            case "scooters": count = profiles.count
+            case "scooters":
+                // The iPhone's restore brings a backup's set-aside text and its owner keys back (joinsSetAside), so its
+                // Scooters row counts the scooters only that text names, as Back up's does (#1029 r1 F03).
+                count = profiles.count + ((storage as? BackupRestoreStorage)?.joinsSetAside == true ? AppBackup.setAsideOnly(prefs, profiles.map(\.id)) : 0)
             case "dashboards", "scooter-preferences": count = perProfile(prefs, category).count
             case "preferences": count = subset(prefs, category)["app_settings"]?.count ?? 0
             case "rides": count = rides.count

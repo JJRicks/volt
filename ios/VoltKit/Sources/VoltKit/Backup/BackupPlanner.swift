@@ -498,7 +498,7 @@ extension BackupArchive {
             }
             if categories.contains("scooters") {
                 scooters(prepared, live, local, mapping, &result, &lines)
-                if storage.joinsSetAside { joinSetAside(prepared, live, &result) }
+                if storage.joinsSetAside { joinSetAside(prepared, live, mapping, &result) }
             }
             if categories.contains("dashboards") { perScooter("dashboards", prepared, mapping, uses, names, &result, &lines) }
             if categories.contains("preferences") {
@@ -560,9 +560,18 @@ extension BackupArchive {
     /// The iPhone's merge of Scooters (joinsSetAside): the backup's set-aside text joins this phone's, texts already
     /// here first and none twice, so the owner keys it names come too (writeAsideKeys puts them where the phone has none;
     /// #1004 r2 F10). Android's merge keeps only its own (#993 P3).
-    static func joinSetAside(_ prepared: BackupPrepared, _ live: BackupPrefs, _ result: inout BackupPrefs) {
+    /// A text naming a backup scooter the rider didn't restore as itself (Don't restore, or its data into another of
+    /// this phone's scooters) stays out, as on Android, so no key is written for it (#1029 r1 F05); the backup file
+    /// still holds it.
+    static func joinSetAside(_ prepared: BackupPrepared, _ live: BackupPrefs, _ mapping: OrderedMap<String>, _ result: inout BackupPrefs) {
         guard case let .string(theirs)? = prepared.preferences["profiles"]?["unreadable"] else { return }
-        let incoming = SavedScooterList.texts(theirs)
+        var notHere = Set<String>()
+        for (source, target) in mapping.entries where target != source { notHere.insert(UUID(uuidString: source)?.uuidString ?? source) }
+        let incoming = SavedScooterList.texts(theirs).filter { text in
+            guard !notHere.isEmpty, let parsed = try? BackupJson.parse(text, BackupProfiles.MAX_DEPTH), case let .object(o) = parsed,
+                  case let .string(raw)? = o["id"] else { return true }
+            return !notHere.contains(UUID(uuidString: raw)?.uuidString ?? raw)
+        }
         var here: [String] = []
         if case let .string(mine)? = live["profiles"]?["unreadable"] { here = SavedScooterList.texts(mine) }
         let joined = here + incoming.filter { !here.contains($0) }

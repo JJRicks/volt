@@ -29,9 +29,10 @@ extension AppBackupStoresTests {
     }
     static func keyText(_ id: String, _ key: String) -> String { "{\"id\":\"\(id)\",\"identity\":\"\(key)\"}" }
 
-    /// F13: a set-aside record and a Keychain key name the same scooter. Back up puts the phone's own key first, and a
-    /// restore takes it, also from a backup that listed the older text first.
-    func testThePhonesOwnKeyWinsOverAnOlderTextForTheSameScooter() throws {
+    /// F13, as #1029 r1 F04 changed it: a set-aside record and a Keychain key name the same scooter. Back up puts the
+    /// phone's own key last (as the previous version did), and a restore never installs a key against a full record
+    /// naming another: it installs neither, keeps both texts, and the scooter's own record can still bring its key.
+    func testARecordAndTheKeychainKeyThatDisagreeInstallNeither() throws {
         let p = try phone("own-key-first")
         _ = try withScooterC(p)
         let older = "{\"id\":\"\(Self.otherID)\",\"name\":\"Old\",\"identity\":\"111111111111\",\"role\":0}"
@@ -39,13 +40,14 @@ extension AppBackupStoresTests {
         try p.storage.keys.save("222222222222", for: UUID(uuidString: Self.otherID)!)
         let prefs = try p.storage.preferences()
         guard case let .string(view)? = prefs["profiles"]?["unreadable"] else { return XCTFail("no set-aside text") }
-        XCTAssertEqual(SavedScooterList.texts(view), [Self.keyText(Self.otherID, "222222222222"), older], "the Keychain's key first")
-        for (name, texts) in [("own-key-new", SavedScooterList.texts(view)), ("own-key-old-order", [older, Self.keyText(Self.otherID, "222222222222")])] {
+        XCTAssertEqual(SavedScooterList.texts(view), [older, Self.keyText(Self.otherID, "222222222222")], "the Keychain's key last")
+        for (name, texts) in [("own-key-new", SavedScooterList.texts(view)), ("own-key-first-order", [Self.keyText(Self.otherID, "222222222222"), older])] {
             let q = try phone(name)
             var restored = prefs
             Self.withUnreadable(texts)(&restored)
             try q.storage.setPreferences(restored)
-            XCTAssertEqual(q.storage.keys.keyText(for: UUID(uuidString: Self.otherID)!), "222222222222", name)
+            XCTAssertNil(q.storage.keys.keyText(for: UUID(uuidString: Self.otherID)!), name)
+            XCTAssertEqual(SavedScooterList.texts(try SavedScooterList.stored(q.secrets)), texts, name)
         }
     }
 

@@ -127,7 +127,14 @@ public enum AppBackup {
         var result = try BackupArchive.inventory(storage)
         let texts = SavedScooterList.texts(try storage.unreadableView())
         guard !texts.isEmpty, var counts = result["scooters"] else { return result }
-        let readable = Set(storage.scooters.scooters.map(\.id.uuidString))
+        counts[0] += Int64(setAsideOnly(texts, storage.scooters.scooters.map(\.id.uuidString)))
+        result.put("scooters", counts)
+        return result
+    }
+    /// The scooters only set-aside text names: one per scooter ID no readable record has, one per text naming none.
+    /// Back up's count (inventory) and a staged backup's (BackupArchive.finish, #1029 r1 F03) both use it.
+    static func setAsideOnly(_ texts: [String], _ readableIDs: [String]) -> Int {
+        let readable = Set(readableIDs.map { UUID(uuidString: $0)?.uuidString ?? $0 })
         var aside = Set<String>()
         for text in texts {
             if let parsed = try? BackupJson.parse(text, BackupProfiles.MAX_DEPTH), case let .object(o) = parsed,
@@ -135,9 +142,12 @@ public enum AppBackup {
                 if !readable.contains(id.uuidString) { aside.insert(id.uuidString) }
             } else { aside.insert("text:" + text) }
         }
-        counts[0] += Int64(aside.count)
-        result.put("scooters", counts)
-        return result
+        return aside.count
+    }
+    /// setAsideOnly of a backup's own set-aside text (profiles.unreadable) beside its readable profiles.
+    static func setAsideOnly(_ prefs: BackupPrefs, _ readableIDs: [String]) -> Int {
+        guard case let .string(text)? = prefs["profiles"]?["unreadable"] else { return 0 }
+        return setAsideOnly(SavedScooterList.texts(text), readableIDs)
     }
     static func putJournalsBack(_ prepared: BackupPrepared) throws {
         for (recordings, charges) in [(prepared.rides, false), (prepared.charges, true)] {

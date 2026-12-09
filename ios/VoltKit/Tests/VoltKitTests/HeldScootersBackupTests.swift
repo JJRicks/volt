@@ -38,7 +38,7 @@ extension AppBackupStoresTests {
         XCTAssertEqual(try BackupArchive.profiles(prefs).map(\.id), [c.uuidString])
         XCTAssertEqual(try BackupArchive.profiles(prefs).first?.identity, keyC)
         guard case let .string(view)? = prefs["profiles"]?["unreadable"] else { return XCTFail("no set-aside text") }
-        XCTAssertEqual(SavedScooterList.texts(view), [Self.heldKeyText] + Self.heldEntries, "the key no readable record names, then the entries (#1004 r2 F13)")
+        XCTAssertEqual(SavedScooterList.texts(view), Self.heldEntries + [Self.heldKeyText], "the entries, then the key no readable record names (#1029 r1 F04)")
         XCTAssertEqual(p.defaults.data(forKey: "savedScooters.v1"), held, "the phone's list, byte for byte")
         XCTAssertTrue(try AppBackup.keepsUnreadable(p.storage), "Back up's note")
         XCTAssertEqual(try BackupArchive.inventory(p.storage)["scooters"]?[0], 1)
