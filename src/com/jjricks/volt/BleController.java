@@ -831,6 +831,11 @@ public final class BleController {
     /** The newest 0x71 speed accepted for showing (km/h) and when (elapsed ms), or null / -1. Never a recording's input. */
     public Double fastSpeedKmh(){return fastGeneration==generation&&state==State.READY?fastReads.sampleKmh():null;}
     public long fastSpeedMs(){return fastGeneration==generation&&state==State.READY?fastReads.sampleMs():-1;}
+    /** The stillness gates' moving evidence from the 0x71 answers (FastSpeedReads.movingKmh: kept through a drop or a stop until it ages out), or null / -1. */
+    public Double fastMovingKmh(){return fastGeneration==generation&&state==State.READY?fastReads.movingKmh():null;}
+    public long fastMovingMs(){return fastGeneration==generation&&state==State.READY?fastReads.movingMs():-1;}
+    /** Riding mode's Max share from the 0x71 answers: shown speeds a later push agreed with, since the session opened (FastSpeedReads.top), or null. */
+    public Double fastSpeedTop(long sinceMs){return fastGeneration==generation&&state==State.READY?fastReads.top(sinceMs):null;}
     /** A write in flight or waiting (every write is the admitted mutation), a PIN read, a test or a model check. */
     private boolean fastWriteBusy(){return mutation!=null||pinReadPending||testing()||discovering;}
     private void fastLink(){if(fastGeneration==generation)return;fastSummary(true);fastGeneration=generation;fastReads.reset(ModelRegistry.rideReadSpeed(descriptor()));fastLoggedReads=fastLoggedMisses=0;}
