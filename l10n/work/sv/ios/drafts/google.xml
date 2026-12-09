@@ -42,7 +42,7 @@
     <string name="ios_key_show" volt:src="6e157938f1b5f30aa7a64eb2e86934a2002086e7">Visa nyckel</string>
     <string name="ios_key_hide" volt:src="f7c67afbf7ffae4d0a950f3f07b1813671aa9fa3">Dölj nyckel</string>
     <string name="ios_name_optional" volt:src="61e0c7d0ed8498fba107d5b79a1c9ea708d49be6">Namn (valfritt)</string>
-    <string name="ios_key_save_failed" volt:src="59ca7975a20c2f65fe9e302b093a7e172965a579">Det gick inte att spara nyckeln i nyckelringen.</string>
+    <string name="ios_key_save_failed" volt:src="59ca7975a20c2f65fe9e302b093a7e172965a579" volt:attempt="2">Volt kunde inte spara nyckeln i Nyckelringen.</string>
     <string name="ios_charging_unknown" volt:src="d5d87f7b6e2039169b421456a57fa9e1ac361b29">Laddningsstatus okänd</string>
     <string name="ios_more_readings" volt:src="866cda1c5e66c9f13482a9d73166d2aa8e731335">Fler mätvärden</string>
     <string name="ios_last_known" volt:src="979171cf97229ab74ba3a938fd8e6cd7592a63c4">senast kända</string>
@@ -110,7 +110,7 @@
     <string name="ios_setup_way_account_detail" volt:src="27fda002674176607cba81addf4928aaaa2439bf">Den här iPhonen · en hämtningsapp · ca 10 min</string>
     <string name="ios_setup_account_how" volt:src="c8886dcb982c3712a4e2fe2b87604bb0e1568611">Läs av ditt eget kontonummer med en HTTPS-hämtningsapp, som guiden visar.</string>
     <string name="ios_setup_account_guide" volt:src="85530674dfa8adb3d61be8090d5555c81b456987">Läs guiden</string>
-    <string name="ios_setup_account_privacy" volt:src="e60318610455cc70a574445d8abd0751586382c6">En hämtningsapp ser telefonens webbtrafik medan den körs, så ta bort dess certifikat när du är klar. Volt ser aldrig ditt NAVEE-lösenord och ansluter aldrig till internet för detta.</string>
+    <string name="ios_setup_account_privacy" volt:src="e60318610455cc70a574445d8abd0751586382c6" volt:attempt="2">En app för hämtning ser telefonens webbtrafik medan den körs, så ta bort dess certifikat när du är klar. Volt ser aldrig ditt NAVEE-lösenord och ansluter aldrig till internet för detta.</string>
     <string name="ios_setup_account_label" volt:src="f93e9b19e21d9c6c2925ee4bc2aa26fd7bf23fac">Kontonummer</string>
     <string name="ios_setup_account_empty" volt:src="7e53b77d7a9ee9673943cd2e0ec36d2692694f2e">Ange ditt kontonummer.</string>
     <string name="ios_setup_account_not_a_number" volt:src="cff1084cca5f1088f3df6a34fe2303cc4fcc3c66">Bara siffrorna 0–9.</string>

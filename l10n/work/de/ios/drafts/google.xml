@@ -110,7 +110,7 @@
     <string name="ios_setup_way_account_detail" volt:src="27fda002674176607cba81addf4928aaaa2439bf">Dieses iPhone · eine Auslese-App · ca. 10 min</string>
     <string name="ios_setup_account_how" volt:src="c8886dcb982c3712a4e2fe2b87604bb0e1568611">Lies deine eigene Kontonummer mit einer HTTPS-Auslese-App aus, wie in der Anleitung beschrieben.</string>
     <string name="ios_setup_account_guide" volt:src="85530674dfa8adb3d61be8090d5555c81b456987">Anleitung lesen</string>
-    <string name="ios_setup_account_privacy" volt:src="e60318610455cc70a574445d8abd0751586382c6">Eine Auslese-App sieht den Web-Datenverkehr deines Telefons, während sie läuft. Entferne daher ihr Zertifikat, wenn du fertig bist. Volt sieht dein NAVEE-Passwort nie und geht dafür nie online.</string>
+    <string name="ios_setup_account_privacy" volt:src="e60318610455cc70a574445d8abd0751586382c6" volt:attempt="2">Eine App zum Auslesen sieht den Web-Datenverkehr deines Telefons, während sie läuft. Entferne daher ihr Zertifikat, wenn du fertig bist. Volt sieht dein NAVEE-Passwort nie und geht dafür nie online.</string>
     <string name="ios_setup_account_label" volt:src="f93e9b19e21d9c6c2925ee4bc2aa26fd7bf23fac">Kontonummer</string>
     <string name="ios_setup_account_empty" volt:src="7e53b77d7a9ee9673943cd2e0ec36d2692694f2e">Gib deine Kontonummer ein.</string>
     <string name="ios_setup_account_not_a_number" volt:src="cff1084cca5f1088f3df6a34fe2303cc4fcc3c66">Nur die Ziffern 0–9.</string>
