@@ -418,7 +418,58 @@ public final class RideLibrary {
     /// preview then stays in memory. A replay that can't run still has the saved preview to show. The Battery
     /// temperature line's points (#969).
     public func trendWithTemperatures(_ id: String) throws -> [RideStore.Point] {
-        try trend(id, maxPoints: RideStore.maxTrendPoints, temperatures: true)
+        switch try temperatureTrendSource(id) {
+        case .ready(let points): return points
+        case .replay(let url, let length, let modified, let fallback):
+            replays += 1
+            let parsed: RideStore.Accumulator?
+            do { parsed = try RideLibrary.replayTrend(url, id: id) } catch { if let fallback { return fallback }; throw error }
+            guard let parsed else { return fallback ?? [] }
+            return keepReplayed(id, length: length, modified: modified, parsed)
+        }
+    }
+
+    /// trendWithTemperatures in three steps, so its replay never holds the library's queue (#990 r1 F02, as the full
+    /// chart's fullTrendSource): what the library has (on its queue), the journal's replay (anywhere:
+    /// `RideJournal.replay(file:id:)`), then keepReplayed (on its queue again).
+    public enum TemperatureTrend {
+        /// The points to show now: the recording's, a preview with temperatures, or a ride that recorded none.
+        case ready([RideStore.Point])
+        /// A ride that recorded temperatures whose preview (the saved index's) has none: replay its journal. `fallback`
+        /// is that preview, to show if the replay can't run.
+        case replay(url: URL, length: Int64, modified: Int64, fallback: [RideStore.Point]?)
+    }
+
+    /// The first step, on the library's queue: trendWithTemperatures' answer when it needs no replay.
+    public func temperatureTrendSource(_ id: String) throws -> TemperatureTrend {
+        if let active, active.id == id { return .ready(RideLibrary.trendPoints(active, RideStore.maxTrendPoints)) }
+        let url = try file(checked: id)
+        guard let (length, modified) = RideFileTime.of(url) else { return .ready([]) }
+        var hit: [RideStore.Point]?
+        if let entry = cached(id, length, modified) ?? savedEntry(id, url, length, modified) {
+            let fromIndex = entry.preview == nil || entry.savedPreview
+            if let points = entry.preview ?? savedPreview(id, entry) {
+                if !(fromIndex && entry.summary.maximumTemperatureC != nil) { return .ready(points) }
+                hit = points
+            }
+        }
+        return .replay(url: url, length: length, modified: modified, fallback: hit)
+    }
+
+    /// The middle step, anywhere: the journal's replay (RideStore.read), touching no library state. Nil without a START.
+    public static func replayTrend(_ url: URL, id: String) throws -> RideStore.Accumulator? {
+        try RideJournal.replay(file: url, id: id)
+    }
+
+    /// The last step, on the library's queue: a finished journal's replay, unchanged since its source was taken, is kept
+    /// in memory and the saved index (once per launch, as trend's own replay); its preview, with temperatures.
+    public func keepReplayed(_ id: String, length: Int64, modified: Int64, _ parsed: RideStore.Accumulator) -> [RideStore.Point] {
+        let url = file(id)
+        if parsed.stopped, let after = RideFileTime.of(url), after == (length, modified), active?.id != id,
+           let points = cacheFinished(id, length, modified, parsed).preview {
+            return points
+        }
+        return RideLibrary.trendPoints(parsed, RideStore.maxTrendPoints)
     }
 
     private func trend(_ id: String, maxPoints: Int, temperatures: Bool) throws -> [RideStore.Point] {
@@ -457,11 +508,7 @@ public final class RideLibrary {
     /// RideStore.trendPoints: the kept points plus the latest one when the decimation left it out, spread over at most
     /// maxPoints (and 600).
     static func trendPoints(_ a: RideStore.Accumulator, _ maxPoints: Int) -> [RideStore.Point] {
-        guard maxPoints > 0 else { return [] }
-        var source = a.points
-        if let last = a.lastPoint, source.last != last { source.append(last) }
-        let count = Swift.min(Swift.min(maxPoints, RideStore.maxTrendPoints), source.count)
-        return (0..<count).map { i in source[count <= 1 ? source.count - 1 : Int(Int64(i) * Int64(source.count - 1) / Int64(count - 1))] }
+        RideStore.trendPoints(a, maxPoints)
     }
 
     // ---------------------------------------------------------------- files

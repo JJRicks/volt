@@ -368,6 +368,8 @@ public enum RideChartData {
                 : key == "battery_percent" ? p.batteryPercent : p.powerW
             if !result.isEmpty && p.segment != segment { broken = true }
             segment = p.segment
+            // A reading missing on a point the thinning dropped still breaks the line, here (#987).
+            if !result.isEmpty && p.missedBefore(key) { broken = true }
             guard let value, value.isFinite else {
                 if !result.isEmpty { broken = true }
                 continue
@@ -412,6 +414,14 @@ public enum RideChartData {
     public static func replayTemperatures(chosen: Bool, expandedPanel: Bool, onScreen: Bool, previewHasTemperatures: Bool,
                                           recordedMaximumC: Double?) -> Bool {
         chosen && !expandedPanel && onScreen && !previewHasTemperatures && recordedMaximumC != nil
+    }
+
+    /// Whether a line's chip offers it with data (no "· no data", RideChartData.offersData, #987): its own values, or
+    /// Battery temperature on a ride whose summary recorded temperatures (recordedMaximumC) that this panel hasn't read
+    /// yet (temperaturesRead false): its preview from the saved index has none, and choosing the line reads them. Once
+    /// read, the line's own values decide, so a read that finds none says no data.
+    public static func offersData(_ series: Series, recordedMaximumC: Double?, temperaturesRead: Bool) -> Bool {
+        series.available || series.key == temperatureKey && recordedMaximumC != nil && !temperaturesRead
     }
 
     /// True when any of the points carries a battery temperature.
@@ -522,14 +532,7 @@ public enum RideChartData {
     /// A finished ride's chart preview (RideStore.trend): at most maxPoints of the kept points, evenly spaced, the last
     /// reading included.
     public static func trendPoints(_ a: RideStore.Accumulator, maxPoints: Int = RideStore.maxTrendPoints) -> [RideStore.Point] {
-        if maxPoints <= 0 { return [] }
-        var source = a.points
-        if let last = a.lastPoint, source.last != last || source.isEmpty { source.append(last) }
-        let count = Swift.min(Swift.min(maxPoints, RideStore.maxTrendPoints), source.count)
-        return (0..<count).map { i in
-            let index = count <= 1 ? source.count - 1 : Int(Int64(i) * Int64(source.count - 1) / Int64(count - 1))
-            return source[index]
-        }
+        RideStore.trendPoints(a, maxPoints)
     }
 }
 

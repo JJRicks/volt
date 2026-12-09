@@ -38,6 +38,10 @@ enum RidingLaunch {
         let config = RidingConfig(UserDefaultsPrefStorage(app.settings), profileId: c.scooterID?.uuidString ?? app.activeScooter?.id.uuidString ?? "simulation")
         let layout = config.layout()
         if layout.setFrame(frame) { config.save(layout) }
+        // Renders run one after another on one install: start from the frame's own big reading and first chip.
+        if layout.setContent(frame, "big", RidingLayout.SPEED) && layout.setContent(frame, "chip_1", RidingLayout.frameDef(frame)?.spot("chip_1")?.fallback) {
+            config.save(layout)
+        }
         switch args.string(forKey: "VoltRidingPace") {
         case "big":
             if layout.setContent(frame, "big", RidingLayout.RANGE_AT_PACE) { config.save(layout) }
