@@ -69,6 +69,14 @@ public final class BackupActivity extends Activity {
     private Runnable refreshScope, destinations;
     /** The categories the Restore list shows, with their counts; null on other pages. */
     private Map<String,Integer> counts;
+    /** The wait the bar follows (2.0.9, RestoreProgress); null when no bar shows. */
+    private RestoreProgress tracked;
+    private LinearLayout tracking;
+    private ProgressBar bar;
+    private TextView stepWords, stepCount;
+    private int shownSerial, stepSerial;
+    private long wordsAt, stepAt;
+    private final Runnable tick=this::tick;
 
     @Override public void onCreate(Bundle state) {
         Intent active=DataMaintenance.preparedTransfer();
@@ -133,7 +141,7 @@ public final class BackupActivity extends Activity {
 
     // ---- Building blocks ---------------------------------------------------------------------
 
-    private void reset(CharSequence title){content.removeAllViews();boxes.clear();words.clear();hints.clear();refreshScope=destinations=null;counts=null;replaceAll=null;password=repeat=null;action=closeAction=null;heading(title);}
+    private void reset(CharSequence title){untrack();content.removeAllViews();boxes.clear();words.clear();hints.clear();refreshScope=destinations=null;counts=null;replaceAll=null;password=repeat=null;action=closeAction=null;heading(title);}
     private void heading(CharSequence title){TextView text=ui.text(title,28,true);words.put(text,title);if(Build.VERSION.SDK_INT>=28)text.setAccessibilityHeading(true);content.addView(text);}
     private TextView paragraph(CharSequence message){return paragraph(content,message);}
     private TextView paragraph(LinearLayout parent,CharSequence message){TextView text=ui.caption(message==null?null:message.toString());words.put(text,message);text.setFilters(new InputFilter[]{keep(text)});text.setTextSize(TypedValue.COMPLEX_UNIT_SP,15*textScale);text.setPadding(0,ui.dp(12),0,ui.dp(12));parent.addView(text);return text;}
@@ -357,11 +365,12 @@ public final class BackupActivity extends Activity {
     }
     /** On the worker. */
     private void stageFile(char[] secret){
+        RestoreProgress following=new RestoreProgress();following.source(sizeOf(picked));show(()->follow(following));
         try(InputStream in=getContentResolver().openInputStream(picked)){
             if(in==null)throw new IOException();
             AppDataBackup.PreparedRestore checked;
             // A file the engine refuses before any password shows the engine's reason (B10); with a password it is "wrong password".
-            try{checked=AppDataBackup.stage(this,in,secret);}catch(BackupException refused){if(secret!=null)throw refused;show(()->refuseFile(refused.msg()));return;}
+            try{checked=AppDataBackup.stage(this,in,secret,following);}catch(BackupException refused){if(secret!=null)throw refused;show(()->refuseFile(refused.msg()));return;}
             boolean data=AppDataBackup.hasData(this);
             runOnUiThread(()->{if(isDestroyed()||isFinishing()){submit(()->discardQuietly(checked));return;}staged=checked;hasData=data;busy=false;getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);restoreCategories();});
         }catch(Exception failure){show(()->{if(secret!=null)retry(M.backupWrongPassword());else refuseFile(message(failure));});}
@@ -461,7 +470,8 @@ public final class BackupActivity extends Activity {
     /** A non-null note means saved data changed after the last review: the new one replaces it, or the choices start over. */
     private void review(Set<String> categories,boolean replace,Map<String,String> chosen,String note){
         AppDataBackup.PreparedRestore current=staged;setBusy(M.backupComparing());
-        submit(()->{try{AppDataBackup.Review checked=AppDataBackup.review(this,current,categories,replace,chosen);show(()->showReview(checked,()->review(categories,replace,chosen,CHANGED),note));}
+        RestoreProgress following=track();
+        submit(()->{try{AppDataBackup.Review checked=AppDataBackup.review(this,current,categories,replace,chosen,following);show(()->showReview(checked,()->review(categories,replace,chosen,CHANGED),note));}
             catch(Exception failure){show(()->{if(note!=null)restoreCategories();retry(refusal(failure));});}});
     }
     private void showReview(AppDataBackup.Review review,Runnable again,CharSequence note){
@@ -476,6 +486,7 @@ public final class BackupActivity extends Activity {
     }
     private void applyRestore(AppDataBackup.Review review,Runnable again){
         if(staged==null||busy)return;AppDataBackup.PreparedRestore approved=staged;setBusy(M.backupRestoring());
+        review.progress=track();
         submit(()->{try{AppDataBackup.apply(this,review);show(()->{staged=null;done(M.backupRestored());});}
             catch(Exception failure){
                 BackupException.Code code=failure instanceof BackupException?((BackupException)failure).code():BackupException.Code.FAILED;
@@ -497,8 +508,80 @@ public final class BackupActivity extends Activity {
     // RideBackupValidation reflects setBusy(String); keep this overload.
     private void setBusy(String message){setBusy((CharSequence)message);}
     private void setBusy(CharSequence message){busy=true;status.setText(message);progress.setVisibility(View.VISIBLE);if(action!=null)action.setEnabled(false);if(closeAction!=null)closeAction.setEnabled(false);getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);}
-    private void retry(String message){busy=false;status.setText(message);progress.setVisibility(View.GONE);if(action!=null)action.setEnabled(true);if(closeAction!=null)closeAction.setEnabled(true);getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);}
+    private void retry(String message){untrack();busy=false;status.setText(message);progress.setVisibility(View.GONE);if(action!=null)action.setEnabled(true);if(closeAction!=null)closeAction.setEnabled(true);getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);}
     private void done(String message){busy=false;terminal=true;status.setText(message);progress.setVisibility(View.GONE);if(action!=null)action.setVisibility(View.GONE);if(closeAction==null)closeAction=button(M.backupCloseVolt(),this::requestClose);closeAction.setEnabled(true);getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);}
+    /** A new wait's bar, on the UI thread (the review, the restore); the engine reports into what it returns. */
+    private RestoreProgress track(){RestoreProgress next=new RestoreProgress();follow(next);return next;}
+    /**
+     * Shows a wait's bar in the spinner's place (2.0.9): the step's words under it and, on the line below, how far that
+     * step has got; both are paragraphs, so the largest text wraps them by words. Read ten times a second while busy.
+     * TalkBack hears each new step's words (a polite live region, at most every 1.5 s), never the count; the bar reads
+     * its own percentage when focused.
+     */
+    private void follow(RestoreProgress next){
+        if(isDestroyed()||isFinishing())return;
+        untrack();tracked=next;shownSerial=stepSerial=-1;wordsAt=0;
+        tracking=new LinearLayout(this);tracking.setOrientation(LinearLayout.VERTICAL);
+        bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);bar.setMax(1000);
+        bar.setProgressTintList(ColorStateList.valueOf(ui.accent));bar.setIndeterminateTintList(ColorStateList.valueOf(ui.accent));bar.setProgressBackgroundTintList(ColorStateList.valueOf(ui.outline));
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.topMargin=ui.dp(4);tracking.addView(bar,p);
+        stepWords=paragraph(tracking,"");stepWords.setTextColor(ui.text);stepWords.setPadding(0,ui.dp(8),0,0);
+        stepWords.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);stepWords.setVisibility(View.INVISIBLE);
+        stepCount=paragraph(tracking,"");stepCount.setPadding(0,ui.dp(2),0,ui.dp(8));stepCount.setVisibility(View.INVISIBLE);
+        int at=progress==null?-1:content.indexOfChild(progress);
+        content.addView(tracking,at<0?content.getChildCount():at);
+        if(progress!=null)progress.setVisibility(View.GONE);
+        handler.removeCallbacks(tick);handler.post(tick);
+    }
+    private void untrack(){
+        handler.removeCallbacks(tick);tracked=null;
+        if(tracking!=null){if(tracking.getParent()==content)content.removeView(tracking);words.remove(stepWords);words.remove(stepCount);}
+        tracking=null;bar=null;stepWords=stepCount=null;
+    }
+    /**
+     * One look at the wait. A step's words show when it starts, but no sooner than 1.5 s after the last ones (a short step
+     * may never show); its count follows its words. A step without a total that runs over 0.6 s (a database check, the
+     * last syncs) has no fraction to show, so the bar moves on its own until the next step.
+     */
+    private void tick(){
+        RestoreProgress following=tracked;if(following==null||bar==null)return;
+        if(!busy||isDestroyed()||isFinishing()){untrack();return;}
+        RestoreProgress.Now now=following.now();long time=android.os.SystemClock.uptimeMillis();
+        if(now.serial!=stepSerial){stepSerial=now.serial;stepAt=time;}
+        CharSequence named=stepName(now.step);
+        if(now.serial!=shownSerial&&named!=null&&(wordsAt==0||time-wordsAt>=1500)){shownSerial=now.serial;wordsAt=time;stepWords.setText(named);stepWords.setVisibility(View.VISIBLE);}
+        if(now.serial==shownSerial){
+            CharSequence count=now.counted()?M.backupStepCount(amount(now.done,now.unit),amount(now.total,now.unit)):null;
+            stepCount.setText(count==null?"":count);stepCount.setVisibility(count==null?View.INVISIBLE:View.VISIBLE);
+        }
+        boolean moving=now.total<=0&&time-stepAt>=600;
+        if(bar.isIndeterminate()!=moving)bar.setIndeterminate(moving);
+        if(!moving)bar.setProgress((int)Math.round(now.fraction*1000),true);
+        handler.postDelayed(tick,100);
+    }
+    /** A step's words: the category's own name for the per-category steps. */
+    private static CharSequence stepName(int step){
+        switch(step){
+            case RestoreProgress.UNPACKING:return M.backupStepUnpacking();
+            case RestoreProgress.RIDES:return AppDataBackup.labelMsg(BackupRegistry.RIDES);
+            case RestoreProgress.CHARGES:return AppDataBackup.labelMsg(BackupRegistry.CHARGES);
+            case RestoreProgress.HISTORY:return AppDataBackup.labelMsg(BackupRegistry.HISTORY);
+            case RestoreProgress.MATCHING:return M.backupStepMatching();
+            case RestoreProgress.SAFETY_COPY:return M.backupStepSafetyCopy();
+            case RestoreProgress.SAVING:return M.backupStepSaving();
+            default:return null;
+        }
+    }
+    private CharSequence amount(long value,int unit){return unit==RestoreProgress.BYTES?size(value):Fmt.groupedInteger(Locale.getDefault(),value);}
+    /** The chosen file's size, when its provider tells: decrypting fills the bar's first part by it. -1 otherwise. */
+    private long sizeOf(Uri uri){
+        if(uri==null)return -1;
+        if(android.content.ContentResolver.SCHEME_FILE.equals(uri.getScheme()))return new File(uri.getPath()).length();
+        try(android.database.Cursor row=getContentResolver().query(uri,new String[]{android.provider.OpenableColumns.SIZE},null,null,null)){
+            if(row!=null&&row.moveToFirst()&&!row.isNull(0))return row.getLong(0);
+        }catch(RuntimeException unavailable){/* No size: the first part fills when decrypting ends. */}
+        return -1;
+    }
     private void requestClose(){
         // Close Volt is disabled while busy; Back lands here too and simply waits.
         if(busy||OPERATIONS.get()>0)return;
@@ -631,7 +714,8 @@ public final class BackupActivity extends Activity {
     /** A review again after saved data changed (BackupException CHANGED): note is what the new review shows. */
     private void review(Set<String> categories,boolean replace,Map<String,String> chosen,CharSequence note){
         AppDataBackup.PreparedRestore current=staged;setBusy(M.backupComparing());
-        submit(()->{try{AppDataBackup.Review checked=AppDataBackup.review(this,current,categories,replace,chosen);show(()->showReview(checked,()->review(categories,replace,chosen,CHANGED),note));}
+        RestoreProgress following=track();
+        submit(()->{try{AppDataBackup.Review checked=AppDataBackup.review(this,current,categories,replace,chosen,following);show(()->showReview(checked,()->review(categories,replace,chosen,CHANGED),note));}
             catch(Exception failure){show(()->{if(note!=null)restoreCategories();retry(refusal(failure));});}});
     }
 }
