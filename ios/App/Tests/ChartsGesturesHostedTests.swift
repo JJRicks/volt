@@ -120,11 +120,17 @@ final class ChartsGesturesHostedTests: XCTestCase {
             TestAccessibility.elements(in: page).first { TestAccessibility.identifier($0) == "ride-chart-full-status" }?.accessibilityLabel
         }
         XCTAssertEqual(status(), L.ridesFullLoading, "the preview while the full load waits")
-        let scrolls = views(under: page).compactMap { $0 as? UIScrollView }
-        let scroll = try XCTUnwrap(views(under: page).compactMap { $0 as? UIScrollView }.first { $0.contentSize.height > $0.bounds.height + 40 },
-                                   "the page scrolls")
-        let surface = try XCTUnwrap(views(under: page).first { $0.gestureRecognizers?.contains { $0 is UIPinchGestureRecognizer } ?? false },
-                                    "the chart's touch surface")
+        // The page's scroll view (the one that scrolls up and down) and the chart's touch surface (the view with the pinch).
+        func pages() -> [UIScrollView] {
+            views(under: page).compactMap { $0 as? UIScrollView }.filter { $0.contentSize.height > $0.bounds.height + 40 }
+        }
+        func surfaces() -> [UIView] {
+            views(under: page).filter { $0.gestureRecognizers?.contains { $0 is UIPinchGestureRecognizer } ?? false }
+        }
+        let scroll = try XCTUnwrap(pages().first, "the page scrolls")
+        let surface = try XCTUnwrap(surfaces().first, "the chart's touch surface")
+        XCTAssertEqual(pages().count, 1)
+        XCTAssertEqual(surfaces().count, 1)
         scroll.setContentOffset(CGPoint(x: 0, y: 40), animated: false)
         spin(0.2)
         // The full load answers: its journal read (the rides queue, already waiting on the chart queue), its series built
@@ -140,15 +146,16 @@ final class ChartsGesturesHostedTests: XCTestCase {
         spin(until: { answered }, timeout: 5)
         XCTAssertTrue(answered)
         // The crossfade's 0.22 s run ends.
-        spin(0.8)
+        spin(1.0)
         XCTAssertEqual(status(), L.ridesAllSamplesDescription, "all samples drawn")
-        let now = views(under: page)
-        let scrollsNow = now.compactMap { $0 as? UIScrollView }
-        XCTAssertTrue(now.contains { $0 === scroll },
-                      "the same scroll view (\(scrolls.count) before: \(scrolls.map { "\(type(of: $0)) \(Int($0.contentSize.height))" }); "
-                      + "\(scrollsNow.count) now: \(scrollsNow.map { "\(type(of: $0)) \(Int($0.contentSize.height))" }))")
-        XCTAssertEqual(scroll.contentOffset.y, 40, accuracy: 0.5, "the page stays where it was scrolled")
-        XCTAssertTrue(now.contains { $0 === surface }, "the same touch surface: a pinch in progress goes on")
+        // One page, the same one, where it was scrolled (a page rebuilt shows a second scroll view while it fades in,
+        // then only its own, at the top); one touch surface, the same one.
+        let now = pages()
+        XCTAssertEqual(now.count, 1, "one page: \(now.map { "\(Int($0.contentOffset.y)) of \(Int($0.contentSize.height))" })")
+        XCTAssertTrue(now.first === scroll, "the same scroll view")
+        XCTAssertEqual(now.first?.contentOffset.y ?? -1, 40, accuracy: 0.5, "the page stays where it was scrolled")
+        XCTAssertEqual(surfaces().count, 1, "one touch surface")
+        XCTAssertTrue(surfaces().first === surface, "the same touch surface: a pinch in progress goes on")
     }
 }
 
