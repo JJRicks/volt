@@ -70,8 +70,10 @@ final class BackupRegistry {
         add(app, RangeLearning.SEEN_KEY, Boolean.class, PREFERENCES);
         // Auto-record's background switch (AutoStartPolicy.AUTO_RECORD_BACKGROUND_KEY) travels with it; absent is off.
         add(app, "auto_record_background", Boolean.class, PREFERENCES);
-        // Faster live readings (FastSpeedReads.KEY, Lab): the switch travels; absent is off.
+        // Faster live readings (FastSpeedReads.KEY, Lab): the switch travels; absent is on (an explicit off travels too).
         add(app, "faster_live_readings", Boolean.class, PREFERENCES);
+        // Its automatic check's verdict per scooter (FastVerify.PREFIX + profile id): this phone's, never backed up.
+        RULES.add(new Rule(app, FastVerify.PREFIX, true, String.class, null, DEVICE, true, false, false));
         exclude(app, AutoStartPolicy.LOCATION_ASKED_KEY, Boolean.class, PERMISSION);
         // Volt 1.13.2's recording note state, still held by an installation updated from it (read, never written here).
         exclude(app, AutoStartPolicy.BACKGROUND_NOTICE_KEY, String.class, PENDING);
