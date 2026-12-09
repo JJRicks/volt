@@ -428,6 +428,57 @@ final class BackupScreensTests: XCTestCase {
         f.requestClose()
     }
 
+    /// #1013 r2 F01: once Create backup has prepared the file, the password fields are locked until the session ends:
+    /// Save backup (after a cancelled sheet or a failed read-back) saves the copy made with the first password, so a new
+    /// one can't be typed and ignored. Before, and after a refusal, they stay open.
+    func testThePasswordFieldsLockWhileAPreparedBackupWaits() throws {
+        let p = try phone("backup-locked")
+        _ = try withScooterC(p)
+        let f = backUpFlow(p)
+        XCTAssertFalse(f.passwordsLocked)
+        f.createBackup(password: "short", repeated: "short")
+        XCTAssertFalse(f.passwordsLocked, "a refused password: still open")
+        f.createBackup(password: Self.password, repeated: Self.password)
+        XCTAssertNotNil(f.exported)
+        XCTAssertTrue(f.passwordsLocked)
+        f.launchSave()
+        f.saveFinished(to: nil)
+        XCTAssertTrue(f.passwordsLocked, "a cancelled sheet: the prepared copy waits, still locked")
+        f.requestClose()
+    }
+
+    /// Renders (RENDER_DIR): Back up with a prepared backup waiting for Save backup (the password fields locked), and
+    /// Back up with only set-aside data (Scooters counted and ticked, the note shown; then unticked, no note).
+    @MainActor
+    func testRenderLockedPasswordsAndSetAsideOnly() throws {
+        guard let dir = ProcessInfo.processInfo.environment["RENDER_DIR"] else { throw XCTSkip("RENDER_DIR not set") }
+        let p = try phone("backup-render-locked")
+        _ = try withScooterC(p)
+        let f = backUpFlow(p)
+        f.createBackup(password: Self.password, repeated: Self.password)
+        f.launchSave()
+        f.saveFinished(to: nil)
+        XCTAssertTrue(f.passwordsLocked)
+        UserDefaults.standard.set("bottom", forKey: "voltScroll")
+        defer { UserDefaults.standard.removeObject(forKey: "voltScroll") }
+        for (name, width, type) in TestRenderPNG.sizes {
+            try TestRenderPNG.png(BackupPage(flow: f), width: width, type: type,
+                                to: URL(fileURLWithPath: dir).appendingPathComponent("backup-save-waiting-locked-\(name).png"))
+        }
+        f.close()
+        let q = try phone("backup-render-aside")
+        try q.storage.keys.save("ABCABCABCABC", for: UUID(uuidString: "F0000000-0000-4000-8000-00000000000F")!)
+        let g = backUpFlow(q)
+        for ticked in [true, false] {
+            g.setChecked("scooters", ticked)
+            for (name, width, type) in TestRenderPNG.sizes {
+                try TestRenderPNG.png(BackupPage(flow: g), width: width, type: type,
+                                    to: URL(fileURLWithPath: dir).appendingPathComponent("backup-aside-only-\(ticked ? "ticked" : "unticked")-\(name).png"))
+            }
+        }
+        g.close()
+    }
+
     /// Renders (RENDER_DIR): Back up after a saved file that didn't read back.
     @MainActor
     func testRenderUncheckedSave() throws {

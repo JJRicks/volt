@@ -140,8 +140,19 @@ extension ScooterConnection {
     /// The Security page closed or Volt left the screen (BleController.securityLeft): a switch change still waiting for its
     /// PIN read is dropped, never sent (the session tells sessionHeldChangeEnded, which publishes).
     func securityLeft() {
-        guard let s = session, s.heldChange != nil else { return }
+        guard let s = session else { return }
+        // The next visit reads the PIN state again (Session.securityShown).
+        guard s.heldChange != nil else { s.securityHidden(); return }
         s.securityLeft()
+    }
+
+    /// Security is on screen (MoreScreen's refresh → BleController.securityShown): Volt reads the PIN state itself, once
+    /// per visit and link, so the switch is usable at once (PinReadHold.readOnOpen; Android #991). Read-only and quiet;
+    /// never in the simulation. The page calls it when it appears and whenever its state is published, so a link that
+    /// becomes ready while the page is open reads then.
+    func securityShown() {
+        guard let s = session else { return }
+        s.securityShown(simulating: isSimulated)
     }
 
     /// The switch change that waited for its PIN read ended with nothing sent (its read timed out or failed, its backstop,

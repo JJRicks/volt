@@ -221,3 +221,42 @@ extension AppBackupStoresTests {
         XCTAssertEqual(try AppBackup.inventory(q.storage)["scooters"]?[0], 4)
     }
 }
+
+extension AppBackupStoresTests {
+    /// Android #966 item 2: Replace everything removes every recording on this phone, so a ride or charge saved (or
+    /// still being written) after the review refuses it with CHANGED ("Saved data changed. Review again."), before
+    /// anything is written; a merge removes none, so it isn't refused for that.
+    func testReplaceEverythingRefusesARecordingSavedAfterTheReview() throws {
+        for (folder, change) in [("rides", "new"), ("phone-rides", "new"), ("charge-recordings", "new"), ("rides", "grown")] {
+            let p = try phone("changed-\(folder)-\(change)")
+            let directory = p.storage.files.appendingPathComponent(folder)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let existing = directory.appendingPathComponent("kept.bin")
+            if change == "grown" { try Data("start".utf8).write(to: existing) }
+            let prepared = try staged(p)
+            let plan = try AppBackup.plan(p.storage, prepared, BackupArchive.CATEGORIES, replace: true, chosen: nil)
+            if change == "grown" { try Data("start, and a row more".utf8).write(to: existing) }
+            else { try Data("a ride".utf8).write(to: directory.appendingPathComponent("saved-after.bin")) }
+            let before = try snapshot(p)
+            XCTAssertThrowsError(try AppBackup.apply(p.storage, plan), "\(folder) \(change)") {
+                XCTAssertEqual(($0 as? BackupError)?.key, "backup_engine_saved_data_changed_review")
+                XCTAssertEqual(($0 as? BackupError)?.code, .changed)
+            }
+            XCTAssertEqual(try snapshot(p), before)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: directory.appendingPathComponent(change == "grown" ? "kept.bin" : "saved-after.bin").path))
+            // Reviewed again, it goes through.
+            try AppBackup.apply(p.storage, try AppBackup.plan(p.storage, prepared, BackupArchive.CATEGORIES, replace: true, chosen: nil))
+        }
+        // The rule itself: recordings count for Replace only.
+        let p = try phone("changed-rule")
+        let prepared = try staged(p)
+        func plan(_ replace: Bool, _ recordings: String) -> BackupPlan {
+            BackupPlan(prepared: prepared, categories: [], replace: replace, mapping: OrderedMap(), historyMapping: OrderedMap(), additions: [],
+                       lines: [], preferences: BackupPrefs(), history: false, recordings: recordings)
+        }
+        XCTAssertFalse(plan(true, "rides:1:5:9;").same(plan(true, "rides:2:6:12;")))
+        XCTAssertTrue(plan(false, "rides:1:5:9;").same(plan(false, "rides:2:6:12;")))
+        XCTAssertTrue(plan(true, "rides:1:5:9;").same(plan(true, "rides:1:5:9;")))
+        XCTAssertEqual(BackupArchive.recordingsSeen(p.storage), "rides:0:0:0;phone-rides:0:0:0;charge-recordings:0:0:0;")
+    }
+}

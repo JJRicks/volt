@@ -13,6 +13,16 @@
 // it, for the row's Show and Copy.
 
 public enum AccountNumber {
+    /// The account line's layout (Android #991, AccountNumber.buttonsBelow): the digits stay on one line, never broken
+    /// (the narrow-label ladder), with Show/Hide and Copy beside them while everything fits in `width`; otherwise the
+    /// buttons go on the line below. `value` is the digits' (or the dots') one-line width, `buttons` the shown buttons'
+    /// widths, each with `gap` before it. Points; the sum never overflows.
+    public static func buttonsBelow(width: Int, value: Int, buttons: [Int], gap: Int) -> Bool {
+        var needed = Double(value)
+        for b in buttons { needed += Double(gap) + Double(b) }
+        return needed > Double(width)
+    }
+
     /// The smallest 13-digit number, 10^12: no account's user ID is this long.
     public static let NAVEE_ID_FLOOR: UInt64 = AccountNumberKey.naveeIDFloor
 

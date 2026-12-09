@@ -316,6 +316,9 @@ final class BackupFlow: ObservableObject {
         }
     }
     var saveName: String { exported?.lastPathComponent ?? "" }
+    /// A prepared backup waits for Save backup: it was encrypted with the password typed then, so the password fields
+    /// are locked and a new password can't be typed and silently ignored (#1013 r2 F01, both apps).
+    var passwordsLocked: Bool { page == .backUp && exported != nil }
 
     // MARK: - Restore
 

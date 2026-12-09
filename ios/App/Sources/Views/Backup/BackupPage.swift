@@ -95,8 +95,9 @@ struct BackupPage: View {
             // while Scooters is ticked, since that text travels with Scooters (#1004 r2 F03; Android shows it either way).
             if flow.showsUnreadableNote { paragraph(TextCatalog.string("backup_scooters_unreadable_note"), id: "backup-unreadable-note") }
             paragraph(L.backupNotIncludedPreferences)
-            passwordField(L.backupNewPassword, text: $password, error: flow.passwordError, id: "backup-password")
-            passwordField(L.backupRepeatPassword, text: $repeated, error: flow.repeatError, id: "backup-repeat")
+            // Locked while a prepared backup waits for Save backup: it keeps the password it was made with.
+            passwordField(L.backupNewPassword, text: $password, error: flow.passwordError, id: "backup-password", locked: flow.passwordsLocked)
+            passwordField(L.backupRepeatPassword, text: $repeated, error: flow.repeatError, id: "backup-repeat", locked: flow.passwordsLocked)
             paragraph(L.backupPasswordUnrecoverable)
         }
     }
@@ -263,7 +264,7 @@ struct BackupPage: View {
         .accessibilityIdentifier(id)
     }
 
-    private func passwordField(_ hint: String, text: Binding<String>, error: String?, id: String) -> some View {
+    private func passwordField(_ hint: String, text: Binding<String>, error: String?, id: String, locked: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             SecureField(hint, text: text)
                 .font(VoltType.backupField.font)
@@ -275,6 +276,7 @@ struct BackupPage: View {
                 .padding(.horizontal, 4)
                 .frame(minHeight: 56)
                 .overlay(alignment: .bottom) { Rectangle().fill(error == nil ? VoltPalette.outline : VoltPalette.accent).frame(height: 1) }
+                .disabled(locked)
                 .accessibilityIdentifier(id)
             if let error {
                 Text(error)

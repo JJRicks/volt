@@ -444,6 +444,7 @@ extension BackupArchive {
         }
         if replace && (!prepared.complete || categories.count != CATEGORIES.count) { throw BackupError("backup_engine_replace_everything_needs_complete") }
         let live = copy(try storage.preferences())
+        let seenRecordings = recordingsSeen(storage)
         var lines: [BackupLine] = [], additions: [String] = []
         var mapping = OrderedMap<String>(), historyMapping = OrderedMap<String>()
         var result: BackupPrefs
@@ -531,7 +532,29 @@ extension BackupArchive {
         var touched = BackupPrefs()
         for name in BackupPreferences.namespaces where result[name]! != live[name]! { touched.put(name, result[name]!) }
         return BackupPlan(prepared: prepared, categories: categories, replace: replace, mapping: mapping, historyMapping: historyMapping,
-                          additions: additions, lines: lines.map(\.english), messages: lines, preferences: touched, history: history)
+                          additions: additions, lines: lines.map(\.english), messages: lines, preferences: touched, history: history,
+                          recordings: seenRecordings)
+    }
+
+    /// This phone's recordings folders, each as its file count, newest change (ms) and total size (Android #966's
+    /// recordingsSeen). A folder that can't be listed counts as -1; Replace everything then refuses at its rollback copy,
+    /// before any change (BackupTransaction).
+    static func recordingsSeen(_ storage: BackupRestoreStorage) -> String {
+        var seen = ""
+        for folder in BackupTransaction.FOLDERS {
+            let directory = storage.files.appendingPathComponent(folder)
+            var newest: Int64 = 0, bytes: Int64 = 0, count = 0
+            if let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) {
+                count = names.count
+                for name in names {
+                    let attributes = try? FileManager.default.attributesOfItem(atPath: directory.appendingPathComponent(name).path)
+                    if let date = attributes?[.modificationDate] as? Date { newest = max(newest, Int64((date.timeIntervalSince1970 * 1000).rounded(.down))) }
+                    if let size = attributes?[.size] as? NSNumber { bytes += size.int64Value }
+                }
+            } else if FileManager.default.fileExists(atPath: directory.path) { count = -1 }
+            seen += folder + ":" + String(count) + ":" + String(newest) + ":" + String(bytes) + ";"
+        }
+        return seen
     }
 
     /// The iPhone's merge of Scooters (joinsSetAside): the backup's set-aside text joins this phone's, texts already

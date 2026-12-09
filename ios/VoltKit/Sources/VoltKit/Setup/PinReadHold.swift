@@ -177,6 +177,15 @@ public struct PinReadHold: Sendable {
         }
     }
 
+    /// Security reads the PIN state itself when it opens (Android #991, PinReadHold.readOnOpen; the owner's Ultra X, Dec 8):
+    /// once per visit and link, so its switch is usable at once. Never while simulating (a simulated session sends
+    /// nothing), before the link is ready, on a shared scooter, on a model without the PIN read, while riding, when the
+    /// state is already fresh, while a read is on its way, or while a change is in flight or waiting.
+    public static func readOnOpen(simulating: Bool, ready: Bool, owner: Bool, offered: Bool, riding: Bool, fresh: Bool,
+                                  reading: Bool, busy: Bool, readThisVisit: Bool) -> Bool {
+        !simulating && ready && owner && offered && !riding && !fresh && !reading && !busy && !readThisVisit
+    }
+
     /// Whether a fresh PIN read shows the PIN already as asked (on: 1, off: 0), so nothing is sent.
     public static func pinAlreadyInPlace(_ s: PinRules.PinState?, value: Int) -> Bool {
         guard let s, s.status == 0, let enabled = s.enabled else { return false }

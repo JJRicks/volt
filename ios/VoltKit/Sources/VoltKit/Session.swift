@@ -1087,7 +1087,28 @@ public final class Session {
     public var heldChange: String? { pinHold.key }
     /// The Security page closed, or Volt left the screen: a change waiting for its PIN read is dropped, never sent
     /// (BleController.securityLeft).
-    public func securityLeft() { endHeld(.pageLeft) }
+    public func securityLeft() { endHeld(.pageLeft); openReadLink = -1 }
+
+    /// The link Security's own PIN read went out on during this visit, or -1 (PinReadHold.readOnOpen).
+    private var openReadLink = -1
+    /// Security is on screen (BleController.securityShown): Volt's own PIN read, once per visit and link, so the
+    /// switches are usable at once (PinReadHold.readOnOpen). Read-only (0x7A) and quiet: no notice when it doesn't apply.
+    /// True when a read was asked. `simulating`: the app's simulated scooter, which never reads here.
+    @discardableResult
+    public func securityShown(simulating: Bool) -> Bool {
+        let owner = !simulating && role == .owner
+        let read = owner ? MutationGate.check(MutationGate.Request(.pinRead, "pin", 0, .user), descriptor, status, runtime) : nil
+        let change = owner ? MutationGate.check(MutationGate.Request(.pinEnable, "pin", 1, .user), descriptor, status, runtime) : nil
+        guard PinReadHold.readOnOpen(simulating: simulating, ready: state == .ready, owner: owner, offered: read?.available == true,
+                                     riding: change?.blockedByRide == true, fresh: pinFresh, reading: pinReadPending,
+                                     busy: mutation != nil || pinHold.key != nil, readThisVisit: openReadLink == generation) else { return false }
+        openReadLink = generation
+        event("Reading the PIN state for Security")
+        send(.pinRead())
+        return true
+    }
+    /// Security left the screen: its next visit reads again (BleController.securityHidden).
+    public func securityHidden() { openReadLink = -1 }
 
     /// BleController.pinFresh: a PIN read in the last ten seconds.
     public var pinFresh: Bool { pinStateMs != 0 && scheduler.nowMs - pinStateMs <= Session.pinFreshMs }
@@ -1156,6 +1177,8 @@ public final class Session {
         }
         // The fresh read already shows it as asked: nothing to send.
         if PinReadHold.pinAlreadyInPlace(pinState, value: value) {
+            // Already off says off (Android #991): "already set" reads as the PIN being on.
+            if !enabled { return .notice(TextCatalog.string("ble_pin_already_off")) }
             return .notice(TextCatalog.string("ble_already_set", ScooterCommands.find("pin").label))
         }
         let known = pinState?.status == 0 && pinState?.configured == true

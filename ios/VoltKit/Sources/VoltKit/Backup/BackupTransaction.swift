@@ -71,18 +71,23 @@ public struct BackupPlan {
     public let messages: [BackupLine]
     public let preferences: BackupPrefs
     public let history: Bool
+    /// This phone's recordings folders when planned (BackupArchive.recordingsSeen): what Replace everything removes.
+    public let recordings: String
 
     public init(prepared: BackupPrepared, categories: [String], replace: Bool, mapping: OrderedMap<String>, historyMapping: OrderedMap<String>,
-                additions: [String], lines: [String], messages: [BackupLine]? = nil, preferences: BackupPrefs, history: Bool) {
+                additions: [String], lines: [String], messages: [BackupLine]? = nil, preferences: BackupPrefs, history: Bool, recordings: String = "") {
         self.prepared = prepared; self.categories = categories; self.replace = replace; self.mapping = mapping
         self.historyMapping = historyMapping; self.additions = additions; self.lines = lines; self.preferences = preferences; self.history = history
         self.messages = messages ?? lines.map(BackupLine.text)
+        self.recordings = recordings
     }
-    /// Plan.same: the same effect on the same live data, so an approval still describes what apply will do.
+    /// Plan.same: the same effect on the same live data, so an approval still describes what apply will do. Replace
+    /// everything removes every recording here, so a ride or charge saved, or still being written, since the review needs
+    /// a fresh one; a merge removes none (its lines already count what it adds against what is here). Android #966.
     public func same(_ other: BackupPlan?) -> Bool {
         guard let other else { return false }
         return replace == other.replace && additions == other.additions && lines == other.lines && preferences == other.preferences
-            && historyMapping == other.historyMapping && history == other.history
+            && historyMapping == other.historyMapping && history == other.history && (!replace || recordings == other.recordings)
     }
 }
 
