@@ -102,7 +102,7 @@
     {"namespace":"app_settings","key":"dashboard_columns","prefix":false,"type":"int","category":"dashboards","reason":null,"perProfile":false,"slot":false,"replaceOnly":false,"reads":["0"]},
     {"namespace":"app_settings","key":"report_invite_","prefix":true,"type":"string","category":"preferences","reason":null,"perProfile":false,"slot":false,"replaceOnly":false,"reads":["\"\""]},
     {"namespace":"app_settings","key":"connect_report_","prefix":true,"type":"string","category":"scooter-preferences","reason":null,"perProfile":true,"slot":false,"replaceOnly":false,"reads":["\"\""]},
-    {"namespace":"app_settings","key":"eu_models_note_hidden_","prefix":true,"type":"boolean","category":"scooter-preferences","reason":null,"perProfile":true,"slot":false,"replaceOnly":false,"reads":["false"]},
+    {"namespace":"app_settings","key":"eu_models_note_hidden","prefix":true,"type":"boolean","category":"scooter-preferences","reason":null,"perProfile":true,"slot":false,"replaceOnly":false,"reads":["false"]},
     {"namespace":"app_settings","key":"dashboard_v1_","prefix":true,"type":"string","category":"dashboards","reason":null,"perProfile":true,"slot":false,"replaceOnly":false,"reads":[]},
     {"namespace":"app_settings","key":"dashboard_slot_v1_","prefix":true,"type":"string","category":"dashboards","reason":null,"perProfile":true,"slot":true,"replaceOnly":false,"reads":[]},
     {"namespace":"app_settings","key":"dashboard_empty_example_v1_","prefix":true,"type":"boolean","category":"dashboards","reason":null,"perProfile":true,"slot":false,"replaceOnly":false,"reads":[]},

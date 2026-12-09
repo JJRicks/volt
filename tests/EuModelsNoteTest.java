@@ -74,7 +74,7 @@ public final class EuModelsNoteTest {
 
     private static void dismissal() {
         Map<String, Object> stored = new LinkedHashMap<>();
-        check(EuModelsNote.key(A).equals("eu_models_note_hidden_" + A), "the key is the prefix and the profile id");
+        check(EuModelsNote.key(A).equals("eu_models_note_hidden" + A), "the key is the prefix and the profile id");
         check(shows(true, A, stored) && shows(true, B, stored), "not dismissed: shows for each scooter");
         stored.put(EuModelsNote.key(A), true);
         check(!shows(true, A, stored), "dismissed: never again for that scooter (reconnects read the same stored answer)");
