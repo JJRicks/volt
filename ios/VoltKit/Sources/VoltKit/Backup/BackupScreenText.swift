@@ -1,5 +1,6 @@
 // What the Back up & restore page shows beside each category (BackupActivity.backupCategories and restoreCategories),
-// and the category names (BackupRegistry.labelMsg). Counts are English in every language, as BackupArchive.plural.
+// and the category names (BackupRegistry.labelMsg). Android writes the counts in English (BackupArchive.plural, its l10n
+// baseline); the iPhone words them from the catalog (count(_:_:)).
 import Foundation
 
 public enum BackupScreenText {
@@ -21,10 +22,21 @@ public enum BackupScreenText {
     public static func restoreDetail(_ category: String, _ count: Int) -> String {
         if count == 0 { return TextCatalog.string("backup_detail_none") }
         switch category {
-        case "rides": return BackupArchive.plural(count, "ride")
-        case "charges": return BackupArchive.plural(count, "charge")
-        case "preferences": return BackupArchive.plural(count, "setting")
-        default: return BackupArchive.plural(count, "scooter")
+        case "rides": return Self.count("rides", count)
+        case "charges": return Self.count("charges", count)
+        case "preferences": return Self.count("settings", count)
+        default: return Self.count("scooters", count)
+        }
+    }
+
+    /// "3 rides", "1 scooter": Android's rides_history_count and menu_settings_count where they say the same, else the
+    /// iPhone's ios_backup_count_charges and _scooters (Android's readings_value_charges counts the scooter's charge cycles).
+    static func count(_ noun: String, _ count: Int) -> String {
+        switch noun {
+        case "rides": return TextCatalog.plural("rides_history_count", count, count)
+        case "settings": return TextCatalog.plural("menu_settings_count", count, count)
+        case "charges": return TextCatalog.plural("ios_backup_count_charges", count, count)
+        default: return TextCatalog.plural("ios_backup_count_scooters", count, count)
         }
     }
 
@@ -34,7 +46,7 @@ public enum BackupScreenText {
         if items <= 0 && bytes <= 0 { return TextCatalog.string("backup_detail_none") }
         switch category {
         case "scooters": return TextCatalog.string("backup_detail_private", items)
-        case "dashboards", "scooter-preferences": return BackupArchive.plural(Int(items), "scooter")
+        case "dashboards", "scooter-preferences": return Self.count("scooters", Int(items))
         case "preferences": return ""
         case "history": return size(bytes)
         default: return "\(items) · " + size(bytes)

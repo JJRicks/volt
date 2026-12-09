@@ -10,6 +10,7 @@ import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.io.Reader;
 import java.io.Writer;
+import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -1670,6 +1671,10 @@ public final class RideStore {
         Runnable hook = replayHook; if (hook != null) hook.run();
         String id = file.getName().substring(0, file.getName().length() - 4);
         Reader reader = new BufferedReader(new InputStreamReader(new FileInputStream(file), "UTF-8"));
+        return read(id, reader, keepAll, inspector);
+    }
+    /** One replay of a journal from a reader this call closes; `id` is the ride's (its file name). */
+    private static Accumulator read(String id, Reader reader, boolean keepAll, LearnedRangeEstimate.Inspector inspector) throws IOException {
         Accumulator a = null;
         Map<String, Sample> pending = null;
         String pendingFrame = null;
@@ -1756,6 +1761,17 @@ public final class RideStore {
         if (parsed == null || !parsed.stopped) throw new IOException("The backup contains an unfinished or unreadable ride.");
         return new Summary(parsed);
     }
+    /**
+     * inspectJournal for the restore's own checks (2.0.9): the same replay, read without BufferedReader's per-character
+     * lock (PlainReader), on any thread. Throws for a ride inspectJournal refuses; the restore only lists it as unreadable.
+     */
+    static Summary inspectStaged(File source) throws IOException {
+        if (!source.isFile()) throw new java.io.FileNotFoundException();
+        String name = source.getName();
+        Accumulator parsed = read(name.substring(0, name.length() - 4), new PlainReader(new InputStreamReader(new FileInputStream(source), StandardCharsets.UTF_8)), false, null);
+        if (parsed == null || !parsed.stopped) throw new java.io.EOFException();
+        return new Summary(parsed);
+    }
 
     /** A journal's scooter and START clocks, read from its first records only; null if unreadable.
      * With the scooter, the two clocks identify one recording even under another UUID. */
@@ -1780,7 +1796,9 @@ public final class RideStore {
     }
 
     /** Only used on private staging after the rider explicitly chooses a destination scooter. */
-    static void reassignJournal(File source, String profile) throws IOException {
+    static void reassignJournal(File source, String profile) throws IOException { reassignJournal(source, source, profile); }
+    /** The journal at `source` (the stage's kept original, 2.0.9), rewritten for `profile` into `destination`'s place. */
+    static void reassignJournal(File source, File destination, String profile) throws IOException {
         if (profile == null || profile.isEmpty() || profile.length() > 160)
             throw new IOException("Choose a destination scooter.");
         File temporary = new File(source.getPath() + ".mapping");
@@ -1798,7 +1816,7 @@ public final class RideStore {
             out.flush(); bytes.getFD().sync();
         } catch (IOException failure) { temporary.delete(); throw failure; }
         try {
-            if (!mapped || !profile.equals(inspectJournal(temporary).scooterId) || !temporary.renameTo(source))
+            if (!mapped || !profile.equals(inspectStaged(temporary).scooterId) || !temporary.renameTo(destination))
                 throw new IOException("Could not associate the restored ride.");
         } catch (IOException failure) { temporary.delete(); throw failure; }
     }
