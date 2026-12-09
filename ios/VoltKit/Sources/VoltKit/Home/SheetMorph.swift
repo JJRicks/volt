@@ -31,7 +31,7 @@ public enum SheetMorph {
 
         public init(left: Double, top: Double, right: Double, bottom: Double, radii: [Double], fill: UInt32, stroke: UInt32,
                     strokeWidth: Double, elevation: Double) {
-            precondition(radii.count == 4, "four corner radii")
+            precondition(radii.count == 4) // four corners
             self.left = left; self.top = top; self.right = right; self.bottom = bottom
             self.radii = radii; self.fill = fill; self.stroke = stroke; self.strokeWidth = strokeWidth; self.elevation = elevation
         }
