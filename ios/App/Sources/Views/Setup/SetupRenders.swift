@@ -1,7 +1,11 @@
 // DEBUG only: the setup renders (-voltRender setup-…), on RenderSetup's in-memory model. Every key here is made up:
 // RenderSetup.demoKey (ProtocolTest's identity) and the synthetic made key below, never a real scooter's.
 //
-//   setup-path | setup-path-newkey                         How would you like to set up? (the QR code, then New key chosen)
+//   setup-path | setup-path-given                          Already have a key or a backup? (no answer; "No" given before)
+//   setup-keep | setup-keep-not-sure                       Keep using the NAVEE app? (no answer; Not sure given before)
+//   setup-ways-keep | setup-ways-volt-only | setup-ways-key | setup-ways-refused | setup-ways-none
+//                                                           Best ways for you: keeping the NAVEE app; Volt only (the warning);
+//                                                           a key or a backup; after a refused made key; no answers
 //   setup-qr                                                the QR code page (-voltCamera ask | denied | none)
 //   setup-identity | setup-identity-invalid | setup-identity-backup     Enter owner key: typed, not a key, a backup's text
 //   setup-identity-refused                                  Enter owner key: 8600 12 typed, then a letter that isn't hex refused
@@ -37,6 +41,19 @@ enum SetupRenders {
     /// Enter owner key shows a refused letter (its error and red boxes), read once by the page.
     static var keyRefused = false
 
+    /// The answers behind a ways render (made-up riders; no key, profile or record involved).
+    static func questions(_ screen: String, session: SetupSession) {
+        switch screen {
+        case "setup-ways-keep": session.have = SetupWays.HAVE_NO; session.navee = SetupWays.NAVEE_KEEP
+        case "setup-ways-volt-only": session.have = SetupWays.HAVE_NO; session.navee = SetupWays.NAVEE_VOLT_ONLY
+        case "setup-ways-key": session.have = SetupWays.HAVE_YES
+        case "setup-ways-refused":
+            session.have = SetupWays.HAVE_NO; session.navee = SetupWays.NAVEE_VOLT_ONLY
+            session.recordRefusal(SetupWays.SHOWN_NEW_KEY_REFUSED)
+        default: break
+        }
+    }
+
     static func prepare(_ screen: String, model: AppModel, router: Router) {
         let session = SetupSession.shared
         session.reset()
@@ -45,9 +62,16 @@ enum SetupRenders {
         let demo = RenderSetup.demoKey
         switch screen {
         case "setup-path": router.path = [.setup(.path)]
-        case "setup-path-newkey":
-            session.path = .newKey
+        case "setup-path-given":
+            session.have = SetupWays.HAVE_NO
             router.path = [.setup(.path)]
+        case "setup-keep", "setup-keep-not-sure":
+            session.have = SetupWays.HAVE_NO
+            if screen == "setup-keep-not-sure" { session.navee = SetupWays.NAVEE_NOT_SURE }
+            router.path = [.setup(.path), .setup(.keep)]
+        case "setup-ways-keep", "setup-ways-volt-only", "setup-ways-key", "setup-ways-refused", "setup-ways-none":
+            questions(screen, session: session)
+            session.showWays(router: router)
         case "setup-qr": router.path = [.setup(.path), .setup(.qr)]
         case "setup-identity", "setup-identity-invalid", "setup-identity-backup":
             session.identityText = screen == "setup-identity" ? demo : screen == "setup-identity-invalid" ? "8600 12G4" : backupText
@@ -145,11 +169,11 @@ enum SetupRenders {
             router.path = [.scooters, .setup(.find(s.id))]
         case "setup-account-navee-id":
             accountText = "1234567890123" // made up: a 13-digit number the size of a NAVEE ID
-            router.path = [.setup(.path), .setup(.identity), .setup(.accountNumber)]
+            router.path = [.setup(.path), .setup(.keep), .setup(.ways), .setup(.accountNumber)]
         case "setup-account", "setup-account-invalid":
             accountText = screen == "setup-account" ? "12 345 678" : "1234.5"
             session.name = screen == "setup-account" ? "Commuter" : ""
-            router.path = [.setup(.path), .setup(.identity), .setup(.accountNumber)]
+            router.path = [.setup(.path), .setup(.keep), .setup(.ways), .setup(.accountNumber)]
         case "setup-account-already", "setup-account-other", "setup-account-refused":
             session.useAccount(accountKey)
             // "Other": a key an owner check accepted (its serial saved), so another number's key is refused.
@@ -167,7 +191,7 @@ enum SetupRenders {
                 if screen == "setup-account-refused" { return RenderSimulatedTransport(scheduler: scheduler, peripheral: picked.id) }
                 return SetupStalledTransport()
             }
-            router.path = [.setup(.path), .setup(.identity), .setup(.accountNumber), .setup(.connect)]
+            router.path = [.setup(.path), .setup(.keep), .setup(.ways), .setup(.accountNumber), .setup(.connect)]
             // The pick, as the rider makes it.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { SetupConnectView.add(picked, model: model, session: session) }
         case "setup-account-add", "setup-account-add-other":

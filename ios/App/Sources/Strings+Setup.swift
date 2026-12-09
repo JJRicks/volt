@@ -7,8 +7,37 @@ import VoltKit
 enum SetupText {
     static func t(_ key: String) -> String { TextCatalog.string(key) }
 
-    // The path page (choosePath).
-    static var pathTitle: String { t("onboarding_path_title") }
+    // Setup's questions and "Best ways for you" (#994).
+    static var haveTitle: String { t("onboarding_have_title") }
+    static var haveBody: String { t("onboarding_have_body") }
+    static var haveYes: String { t("onboarding_have_yes") }
+    static var haveYesDetail: String { t("onboarding_have_yes_detail") }
+    static var haveNo: String { t("onboarding_have_no") }
+    static var haveNoDetail: String { t("onboarding_have_no_detail") }
+    static var naveeTitle: String { t("onboarding_navee_title") }
+    static var naveeBody: String { t("onboarding_navee_body") }
+    static var naveeKeep: String { t("onboarding_navee_keep") }
+    static var naveeKeepDetail: String { t("onboarding_navee_keep_detail") }
+    static var naveeVoltOnly: String { t("onboarding_navee_volt_only") }
+    static var naveeVoltOnlyDetail: String { t("onboarding_navee_volt_only_detail") }
+    static var naveeNotSure: String { t("onboarding_navee_not_sure") }
+    static var waysTitle: String { t("onboarding_ways_title") }
+    static var waysOther: String { t("onboarding_ways_other") }
+    static var waysChange: String { t("onboarding_ways_change") }
+    static var summaryKey: String { t("onboarding_ways_summary_key") }
+    static var summaryVoltOnly: String { t("onboarding_ways_summary_volt_only") }
+    static var summaryKit: String { t("onboarding_ways_summary_kit") }
+    static var summaryPhone: String { t("onboarding_ways_summary_phone") }
+    static var summaryKeep: String { t("onboarding_ways_summary_keep") }
+    static var needsKit: String { t("onboarding_ways_needs_kit") }
+    static var onlyWithoutNavee: String { t("onboarding_ways_only_without_navee") }
+    static var keepsNavee: String { t("onboarding_ways_keeps_navee") }
+    static var removeFirst: String { t("onboarding_ways_remove_first") }
+    static var accountDetail: String { t("onboarding_ways_account_detail") }
+    /// iPhone only: the account number as the iPhone's copy route (the owner's mockup's line).
+    static var accountOnThisIPhone: String { t("ios_setup_way_account_detail") }
+    static func optionSpoken(_ title: String, _ detail: String) -> String { TextCatalog.string("onboarding_option_spoken_detail", title, detail) }
+
     static var qrTitle: String { t("ios_qr_title") }
     static var qrDetail: String { t("ios_setup_qr_detail") }
     static var newKeyTitle: String { t("onboarding_path_new_key") }
@@ -115,13 +144,14 @@ enum SetupText {
     static var pickSaved: String { t("ios_setup_pick_saved") }
 
     // Use your NAVEE account number (iPhone only: SetupAccountNumber.swift).
-    static var accountTitle: String { t("ios_setup_account_title") }
-    static var accountBody: String { t("ios_setup_account_body") }
+    // Android's own words since #994 (the same English).
+    static var accountTitle: String { t("onboarding_ways_account") }
+    static var accountBody: String { t("onboarding_account_body") }
     static var accountHow: String { t("ios_setup_account_how") }
     static var accountGuide: String { t("ios_setup_account_guide") }
     static var accountPrivacy: String { t("ios_setup_account_privacy") }
     static var accountLabel: String { t("ios_setup_account_label") }
-    static var accountRefused: String { t("ios_setup_account_refused") }
+    static var accountRefused: String { t("onboarding_account_refused") }
     static func accountAlready(_ name: String) -> String { TextCatalog.string("ios_setup_account_already", name) }
     static func accountOtherKey(_ name: String) -> String { TextCatalog.string("ios_setup_account_other_key", name) }
 

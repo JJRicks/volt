@@ -10,8 +10,9 @@ struct VoltLineIcon: View {
     var size: CGFloat
     var fallback: String? = nil
 
-    /// The setup guide's own keys (Welcome's tiles, the path cards, Settings' setup checklist).
-    static let drawnForSetup: Set<String> = ["download", "export", "tune", "settings", "info"]
+    /// The setup guide's own keys (Welcome's tiles, the path cards, Settings' setup checklist; #994's answer and way
+    /// cards and the ways page's warning).
+    static let drawnForSetup: Set<String> = ["download", "export", "tune", "settings", "info", "screen", "edit", "pencil", "warn"]
 
     static let drawn: Set<String> = ["speed", "speed_max", "speed_average", "clock", "history", "bulb", "stats", "chart", "analytics",
                                      "battery", "rides", "route", "lock", "unlock", "bolt", "energy", "record", "chevron", "back",
@@ -131,6 +132,20 @@ struct VoltLineIcon: View {
             arc(&strokes, CGRect(x: 4, y: 4, width: 16, height: 16), -45, 270); line(&strokes, 12, 2, 12, 11)
         case "record":
             strokes.addEllipse(in: circle(12, 12, 8.5)); fills.addEllipse(in: circle(12, 12, 4.5))
+        case "screen":
+            strokes.addRoundedRect(in: CGRect(x: 6, y: 2, width: 12, height: 20), cornerSize: CGSize(width: 2, height: 2))
+            line(&strokes, 10, 19, 14, 19)
+        case "edit", "pencil":
+            strokes.move(to: CGPoint(x: 4, y: 16)); strokes.addLine(to: CGPoint(x: 15.5, y: 4.5))
+            strokes.addQuadCurve(to: CGPoint(x: 18.5, y: 4.5), control: CGPoint(x: 17, y: 3))
+            strokes.addLine(to: CGPoint(x: 20, y: 6)); strokes.addQuadCurve(to: CGPoint(x: 20, y: 9), control: CGPoint(x: 21.5, y: 7.5))
+            strokes.addLines([CGPoint(x: 20, y: 9), CGPoint(x: 8, y: 20), CGPoint(x: 3, y: 21)]); strokes.closeSubpath()
+            line(&strokes, 14, 6, 19, 11); line(&strokes, 4, 16, 8, 20)
+        case "warn":
+            // OnboardingScreen.WarnIcon (the ways page's warning): a triangle with an exclamation mark.
+            strokes.addLines([CGPoint(x: 12, y: 4), CGPoint(x: 2.8, y: 19.5), CGPoint(x: 21.2, y: 19.5)]); strokes.closeSubpath()
+            line(&strokes, 12, 10, 12, 14.5)
+            fills.addEllipse(in: circle(12, 17.3, 1.1))
         case "chevron", "back":
             let back = key == "back"
             strokes.addLines([CGPoint(x: back ? 15 : 9, y: 5), CGPoint(x: back ? 8 : 16, y: 12), CGPoint(x: back ? 15 : 9, y: 19)])
