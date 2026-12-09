@@ -112,6 +112,9 @@ final class FastSpeedReads {
     /** Max's share (top()): the highest agreed peak that landed at or after topSinceMs (-1: nobody asked yet). */
     private double topKmh = Double.NaN;
     private long topSinceMs = -1;
+    /** The tune menu's share (takePeak()): the highest speed shown since its last look, and when it landed; NaN and -1 for none. */
+    private double lookKmh = Double.NaN;
+    private long lookMs = -1;
     /** The stillness gates' moving evidence (moving()): the latest answer whose wire byte wasn't 0, at least this fast, and when it landed. */
     private double movingKmh = Double.NaN;
     private long movingMs = -1;
@@ -122,22 +125,22 @@ final class FastSpeedReads {
     private boolean show = true;
     private long periodMs = PERIOD_MS;
     /** For FastVerify: the latest answer's speed when exactly one band fits (NaN otherwise), and the pushes that disagreed. */
-    private double checkKmh = Double.NaN;
+    private double checkKmh = Double.NaN, wireKmh = Double.NaN;
     private long disagreements, answerAskedMs = -1;
 
     /** A new link (or none): everything starts again with this model's layout (ModelRegistry.rideReadSpeed; null: none). */
     void reset(int[] layout) {
         this.layout = layout == null ? null : layout.clone();
         outstanding = false; askedMs = -1; missesInRow = 0; reads = answers = misses = 0; stop = Stop.NONE;
-        sampleKmh = Double.NaN; sampleMs = -1; pushKmh = Double.NaN; pushMs = -1; drop();
+        sampleKmh = Double.NaN; sampleMs = -1; pushKmh = Double.NaN; pushMs = -1; drop(); unlook();
         disagreeRun = 0; disagreePushMs = -1; pushAgreed = false; peakKmh = Double.NaN; movingKmh = Double.NaN; movingMs = -1;
-        checkKmh = Double.NaN; disagreements = 0;
+        checkKmh = wireKmh = Double.NaN; disagreements = 0;
     }
     /** The model became known (or changed) on this link: its layout, keeping the counts. */
     void layout(int[] layout) {
         if (java.util.Arrays.equals(this.layout, layout)) return;
         this.layout = layout == null ? null : layout.clone();
-        sampleKmh = Double.NaN; sampleMs = -1; peakKmh = Double.NaN; drop();
+        sampleKmh = Double.NaN; sampleMs = -1; peakKmh = Double.NaN; drop(); unlook();
     }
     boolean supported() { return layout != null; }
     /**
@@ -147,7 +150,7 @@ final class FastSpeedReads {
      * it ages out, as a stop does (review of 90cc5cc, F07).
      */
     void showing(boolean show) {
-        if (show != this.show) { sampleKmh = Double.NaN; sampleMs = -1; peakKmh = Double.NaN; topKmh = Double.NaN; }
+        if (show != this.show) { sampleKmh = Double.NaN; sampleMs = -1; peakKmh = Double.NaN; topKmh = Double.NaN; unlook(); }
         this.show = show; periodMs = show ? PERIOD_MS : FastVerify.VERIFY_PERIOD_MS;
     }
     boolean showing() { return show; }
@@ -184,6 +187,16 @@ final class FastSpeedReads {
     }
     /** A read went to the radio (BleController.pump): its answer is due within ANSWER_TIMEOUT_MS. */
     void asked(long nowMs) { outstanding = true; askedMs = nowMs; reads++; }
+    /**
+     * A queued read reaches the radio (BleController.pump): it goes, and counts as asked, only while reads are still wanted
+     * (wanted(): riding mode on screen, Volt in front, the switch on, the link ready) and no write started since it was
+     * queued. True when it goes; a dropped one leaves nothing outstanding and no read counted (review of #1019, F06).
+     */
+    boolean send(boolean wanted, boolean writeBusy, long nowMs) {
+        if (!wanted || writeBusy) return false;
+        asked(nowMs);
+        return true;
+    }
     boolean outstanding() { return outstanding; }
 
     /** An unanswered read past ANSWER_TIMEOUT_MS is a miss; true when this call counted one. */
@@ -200,11 +213,12 @@ final class FastSpeedReads {
      */
     Double answered(int status, byte[] payload, long nowMs) {
         if (!outstanding) return null;
-        outstanding = false; answers++; missesInRow = 0; checkKmh = Double.NaN; answerAskedMs = Math.min(askedMs, nowMs);
+        outstanding = false; answers++; missesInRow = 0; checkKmh = wireKmh = Double.NaN; answerAskedMs = Math.min(askedMs, nowMs);
         if (stop != Stop.NONE || layout == null) return null;
         if (status != 0) { stop = Stop.REFUSED; return null; }
         Double wire = speed(layout, payload);
         if (wire == null) { stop = Stop.LAYOUT; return null; }
+        wireKmh = wire;
         long askMs = Math.min(askedMs, nowMs);
         // A byte that isn't 0 means the wheel turns, whatever the band: the stillness gates' evidence, sure or not.
         if (wire > 0 && show) { movingKmh = wire; movingMs = nowMs; }
@@ -234,6 +248,8 @@ final class FastSpeedReads {
         if (pushMs >= 0 && pushMs > askMs || !show) return null;
         sampleKmh = kmh; sampleMs = nowMs;
         if (!(kmh <= peakKmh)) { peakKmh = kmh; peakAskMs = askMs; peakMs = nowMs; }
+        // An aged peak gives way to any newer answer, so a later crossing still counts at the next look.
+        if (!(kmh <= lookKmh) || lookMs < 0 || !fresh(lookMs, nowMs)) { lookKmh = kmh; lookMs = nowMs; }
         return kmh;
     }
 
@@ -264,7 +280,8 @@ final class FastSpeedReads {
         return null;
     }
     /** The chain disagrees with this answer and no push says which: dropped, its sample no longer shown. */
-    private Double dropped() { drop(); sampleKmh = Double.NaN; sampleMs = -1; peakKmh = Double.NaN; return null; }
+    private Double dropped() { drop(); sampleKmh = Double.NaN; sampleMs = -1; peakKmh = Double.NaN; unlook(); return null; }
+    private void unlook() { lookKmh = Double.NaN; lookMs = -1; }
     /** The chain ends: the next answer needs a push to start one. */
     private void drop() { readKmh = Double.NaN; readMs = readAskMs = -1; }
     /** The candidate (wire + WRAP_KMH x k, k >= 0) nearest a speed, to 0.1 km/h. */
@@ -308,6 +325,21 @@ final class FastSpeedReads {
      * (movingMs()) decides.
      */
     Double movingKmh() { return movingMs >= 0 ? movingKmh : null; }
+    /**
+     * The tune menu's and the still-learning sheet's look (RidingFrames.menuKmh), like Telemetry.takeSpeedPeak for the
+     * pushes: the newest speed shown while it is fresh (RidingValues.FAST_SPEED_FRESH_MS), as sampleKmh() gives it, or the
+     * highest one shown since the last look while that is fresh when it is higher, or null; then the peak starts over. The
+     * newest fresh sample counts at every look, however many came before (review of #1027, F01): the peak only ever adds
+     * a brief crossing between looks (review of #1022, F02), so a look is never below the rule on main (sampleKmh() while
+     * fresh). A dropped or cleared sample leaves it, as sampleKmh(); stopped or verifying: null.
+     */
+    Double takePeak(long nowMs) {
+        Double kmh = sampleMs >= 0 && Double.isFinite(sampleKmh) && fresh(sampleMs, nowMs) ? sampleKmh : null;
+        if (lookMs >= 0 && Double.isFinite(lookKmh) && fresh(lookMs, nowMs) && (kmh == null || lookKmh > kmh)) kmh = lookKmh;
+        unlook();
+        return show && stop == Stop.NONE ? kmh : null;
+    }
+    private static boolean fresh(long ms, long nowMs) { return nowMs >= ms && nowMs - ms <= RidingValues.FAST_SPEED_FRESH_MS; }
     long movingMs() { return movingMs; }
     /**
      * Riding mode's Max share: the highest shown speed a later push agreed with, among those that landed at or after
@@ -323,6 +355,11 @@ final class FastSpeedReads {
      * windows, shown or not, else null (two bands: no single speed to judge).
      */
     Double checkKmh() { return Double.isFinite(checkKmh) ? checkKmh : null; }
+    /**
+     * For FastVerify, after answered(): this answer's byte as read (km/h, before any band: under WRAP_KMH), whether or not a
+     * band fitted, else null (no answer read: a refusal, a wrong length, a stopped read).
+     */
+    Double wireKmh() { return Double.isFinite(wireKmh) ? wireKmh : null; }
     /** When the latest answer (checkKmh()'s, or one the reads disagreed with) was asked, or -1. */
     long answerAskedMs() { return answerAskedMs; }
     /** Pushes on this link the answers disagreed with (each counted once; the same count DISAGREES_TO_STOP runs on). */
