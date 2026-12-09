@@ -16,6 +16,11 @@ struct RideChartFullView: View {
     let units: String
     let settings: UserDefaults
     @ObservedObject var rides: RideController
+    /// The Battery temperature line's points the details' chart read (RideStore.trendWithTemperatures), for the preview
+    /// until the full load answers; nil uses the preview's own (#969).
+    var temperaturePoints: [RideStore.Point]? = nil
+    /// The Units setting's temperature_unit (DisplayTemperature).
+    var temperatureUnit: String? = nil
     @State private var chosen: Set<String>
     @State private var phoneLeftOut = false
     @Environment(\.dismiss) private var dismiss
@@ -28,8 +33,9 @@ struct RideChartFullView: View {
     @State private var panLast: CGFloat?
 
     init(id: String, ride: RideStore.Summary, preview: [RideStore.Point], phone: PhoneTrack? = nil, units: String, settings: UserDefaults,
-         rides: RideController) {
+         rides: RideController, temperaturePoints: [RideStore.Point]? = nil, temperatureUnit: String? = nil) {
         self.id = id; self.ride = ride; self.preview = preview; self.phone = phone; self.units = units; self.settings = settings
+        self.temperaturePoints = temperaturePoints; self.temperatureUnit = temperatureUnit
         _rides = ObservedObject(wrappedValue: rides)
         _chosen = State(initialValue: RideChartPanel.readChoice(settings))
     }
@@ -37,11 +43,15 @@ struct RideChartFullView: View {
     private var miles: Bool { units != "km" }
     /// The preview's series: the ride's preview points and its phone recording's preview, until the full load answers.
     private var previewSeries: [RideChartData.Series] {
-        RideChartFullView.previewSeries(preview, phone: phone, miles: miles, inferRegen: ride.unsignedCurrent, ride: ride)
+        RideChartFullView.previewSeries(preview, phone: phone, miles: miles, inferRegen: ride.unsignedCurrent, ride: ride,
+                                        temperaturePoints: temperaturePoints, temperatureUnit: temperatureUnit)
     }
+    /// The preview's lines, Battery temperature joined from the points the details' chart read (else the preview's own).
     static func previewSeries(_ preview: [RideStore.Point], phone: PhoneTrack?, miles: Bool, inferRegen: Bool,
-                              ride: RideStore.Summary? = nil) -> [RideChartData.Series] {
-        RideChartData.forRide(preview, phone: phone, miles: miles, inferRegen: inferRegen, ride: ride)
+                              ride: RideStore.Summary? = nil, temperaturePoints: [RideStore.Point]? = nil,
+                              temperatureUnit: String? = nil) -> [RideChartData.Series] {
+        RideChartData.withTemperature(RideChartData.forRide(preview, phone: phone, miles: miles, inferRegen: inferRegen, ride: ride),
+                                      temperaturePoints ?? preview, temperatureUnit: temperatureUnit)
     }
     /// Every series the chart offers (the chips).
     private var offered: [RideChartData.Series] { full ?? previewSeries }
@@ -137,7 +147,7 @@ struct RideChartFullView: View {
         guard full == nil else { return }
         failed = false
         load?.cancel()
-        load = rides.loadFullChart(id, miles: miles, inferRegen: ride.unsignedCurrent, ride: ride) { loaded, leftOut in
+        load = rides.loadFullChart(id, miles: miles, inferRegen: ride.unsignedCurrent, ride: ride, temperatureUnit: temperatureUnit) { loaded, leftOut in
             load = nil
             phoneLeftOut = leftOut
             // The full ride can run past its preview's last point: the timeline takes its whole length (RideChartView.set).

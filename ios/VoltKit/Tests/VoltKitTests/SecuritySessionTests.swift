@@ -187,12 +187,10 @@ final class SecuritySessionTests: XCTestCase {
     func testEnablePinReadsFirstThenSendsJavasBytes() {
         let (session, scooter, recorder, clock) = open(pin: [0, 0, 1, 2, 3, 4])
         parked(scooter, clock)
-        XCTAssertEqual(session.enablePin(true), .readingFirst(t("ble_pin_read_first")))
-        clock.advance(200)
-        parked(scooter, clock)
-        guard case .sent(let frame) = session.enablePin(true) else { return XCTFail("enable refused") }
-        XCTAssertEqual(frame.bytes, SecuritySessionTests.java["enablePin true true true"])
+        // One tap (#964): the stale read is refreshed first, and the change goes out after it by itself.
+        XCTAssertEqual(session.enablePin(true), .held("pin"))
         clock.advance(1_000)
+        XCTAssertEqual(scooter.changes.filter(\.security).map(\.bytes), [SecuritySessionTests.java["enablePin true true true"]!])
         XCTAssertEqual(recorder.outcomes, [.confirmed(feature: "pin", value: 1)])
         parked(scooter, clock)
         guard case .sent(let off) = session.enablePin(false) else { return XCTFail("disable refused") }
@@ -222,10 +220,12 @@ final class SecuritySessionTests: XCTestCase {
     func testProximityNeedsAFreshPinReadAndThePairing() {
         let (session, scooter, recorder, clock) = open(pin: [0, 1, 1, 2, 3, 4])
         parked(scooter, clock)
-        // No fresh PIN read: it goes out first (BleController.set's pinReadFirst).
-        XCTAssertEqual(session.setProximity(1), .readingFirst(t("ble_proximity_read_pin")))
+        // No fresh PIN read: it goes out first (BleController.set's pinReadFirst), the change waiting for it (#964).
+        XCTAssertEqual(session.setProximity(1), .held("proximity_key"))
         clock.advance(200); parked(scooter, clock)
-        // PIN on and fresh, but this phone isn't paired.
+        // PIN on and fresh, but this phone isn't paired: the released change says so, and nothing went out.
+        XCTAssertEqual(recorder.notices, [t("ble_needs_bond")])
+        XCTAssertTrue(scooter.changes.isEmpty)
         XCTAssertEqual(session.setProximity(1), .notice(t("ble_needs_bond")))
         session.bonded = true
         guard case .sent(let frame) = session.setProximity(1) else { return XCTFail("proximity refused") }

@@ -64,6 +64,33 @@ final class RideSummaryStoreTests: XCTestCase {
 
     // ---------------------------------------------------------------- Java wrote it, Swift reads it
 
+    /// #969 (RideReadingsTest.temperatureFromTheSavedIndex): the saved index's preview keeps no temperatures, so
+    /// trendWithTemperatures replays a ride that recorded some, once per launch; trend() never replays for them.
+    func testTemperaturesFromTheSavedIndexReplayOnce() throws {
+        var replayed = 0
+        for ride in try rides() where ride["served"] as! Bool {
+            let id = ride["id"] as! String, kind = ride["kind"] as! String
+            let ridesDir = try folder("temp-rides"), index = try folder("temp-index")
+            _ = try plant(ride, rides: ridesDir, index: index)
+            let library = try RideLibrary(directory: ridesDir, heldDirectory: try folder("held"), summaryDirectory: index)
+            let recorded = try XCTUnwrap(library.get(id)).maximumTemperatureC != nil
+            let preview = try library.trend(id)
+            XCTAssertFalse(RideChartData.anyTemperature(preview), "\(kind): the index's preview has none")
+            XCTAssertEqual(library.replays, 0, kind)
+            let warm = try library.trendWithTemperatures(id)
+            XCTAssertEqual(library.replays, recorded ? 1 : 0, "\(kind): a replay only for a ride that recorded temperatures")
+            XCTAssertEqual(RideChartData.anyTemperature(warm), recorded, kind)
+            XCTAssertEqual(warm.count, preview.count, "\(kind): the same 600-point preview, with temperatures")
+            XCTAssertEqual(warm.map(\.wallMs), preview.map(\.wallMs), kind)
+            _ = try library.trendWithTemperatures(id)
+            XCTAssertEqual(library.replays, recorded ? 1 : 0, "\(kind): once per launch; the replay's preview stays in memory")
+            XCTAssertEqual(RideChartData.anyTemperature(try library.trend(id)), recorded, "\(kind): trend() serves the replayed preview")
+            XCTAssertEqual(library.replays, recorded ? 1 : 0, kind)
+            if recorded { replayed += 1 }
+        }
+        XCTAssertGreaterThan(replayed, 0, "at least one Java ride recorded temperatures")
+    }
+
     func testJavaEntriesReadInSwiftWithoutAReplay() throws {
         var served = 0
         for ride in try rides() {
@@ -162,7 +189,9 @@ final class RideSummaryStoreTests: XCTestCase {
             let hit = try XCTUnwrap(cold.get(id)), hitPreview = try cold.trend(id)
             XCTAssertEqual(cold.replays, 0, kind)
             XCTAssertEqual(String(reflecting: hit), String(reflecting: replayed), kind)
-            XCTAssertEqual(hitPreview, replayedPreview, kind)
+            // The saved index keeps no temperatures (its layout is Android's): the same points otherwise (#969).
+            XCTAssertFalse(RideChartData.anyTemperature(hitPreview), kind)
+            XCTAssertEqual(hitPreview, replayedPreview.map { p -> RideStore.Point in var q = p; q.temperatureC = nil; return q }, kind)
             XCTAssertEqual(try cold.list().map(\.id), [id])
         }
     }

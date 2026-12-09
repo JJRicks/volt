@@ -777,6 +777,8 @@ final class AppModel: ObservableObject {
         }
         // Leaving sight with a hold recorded applies it to the link as it stands.
         if !visible { applyOffHold() }
+        // BleController.visibility: Volt leaving the screen drops a switch change waiting for its PIN read (one tap).
+        if !visible { connection?.securityLeft() }
     }
 
     /// Android's applyWorkPolicy(false) after a reason or the setting changed.
