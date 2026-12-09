@@ -302,11 +302,11 @@ public final class SetupQuestionsValidation extends ValidationInstrumentation {
         main(() -> require(setupReport(id[0]).equals("{recorded=true, way=account, keeps_navee=not_asked, refusal_shown=account_refused}"),
                 "The refusal line was not recorded: " + setupReport(id[0])));
         // Review F07: a way back to the number page, not only Try again with the same key.
-        await(() -> tag("setup_other_way") != null && tag("setup_other_way").isShown() && shown("Try again"),
+        await(() -> tag("setup_account_other_way") != null && tag("setup_account_other_way").isShown() && shown("Try again"),
                 "The refused number offers no way back to the number page");
         shot("6-account-refused");
         noNumberAnywhere();
-        click("setup_other_way");
+        click("setup_account_other_way");
         await(() -> step() == WAYS && tag("setup_way_account") != null, "Set up another way did not return to the ways");
         main(() -> require("account".equals(onboarding().getString("path", "")) && checked(tag("setup_way_account")),
                 "The account number route is no longer chosen after the refusal"));

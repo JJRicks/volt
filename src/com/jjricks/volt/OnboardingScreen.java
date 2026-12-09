@@ -2146,7 +2146,6 @@ public final class OnboardingScreen implements AppScreen {
      * profile stays, tied, and the key typed next is a new profile.
      */
     private void setUpAnotherWay() {
-        if (refusedSetupKey(host.service(), ACCOUNT_ROUTE)) { accountAnotherWay(); return; }
         prefs.edit().remove(KEY_PROFILE).remove(KEY_CREATED).remove(KEY_TRIED).remove(KEY_CONNECT).apply();
         // Re-ranked after the refusal: the copy routes lead and start chosen, the new key under Other ways (review F06).
         showWays();
@@ -2236,8 +2235,10 @@ public final class OnboardingScreen implements AppScreen {
         // Only after a scooter refused a key Volt made (it already has an owner), or an attempt stopped while setup's
         // typed key is tied to a scooter that may hold it (tiedTypedKey).
         TextView otherWay = footerLink(T.onboardingNewOtherWay(), this::setUpAnotherWay);
-        // Also after a refused account number: back to the ways, where Continue opens the number page (review F07).
-        otherWay.setTag("setup_other_way");
+        // After a refused account number (not tied, so a corrected number replaces it): back to the ways with the account
+        // route chosen, where Continue opens the number page (review F07). Never beside the link above.
+        TextView numberWay = ACCOUNT_ROUTE.equals(path()) ? footerLink(T.onboardingNewOtherWay(), this::accountAnotherWay) : null;
+        if (numberWay != null) numberWay.setTag("setup_account_other_way");
         // The problem last brought into view: a new one scrolls the page to it once (a short window or large text
         // would otherwise leave it under the footer), without pinning the page there on every refresh.
         String[] problemShown = new String[1];
@@ -2297,8 +2298,9 @@ public final class OnboardingScreen implements AppScreen {
             connect.setEnabled(needsNearby || (service != null && configured && !pendingOwnerFile().isFile()));
             Motion.reveal(page, connect, !(busy || waitingToStart));
             Motion.reveal(page, cancel, busy || waitingToStart);
-            Motion.reveal(page, otherWay, !busy && !waitingToStart
-                    && (refusedNewKey(service) || tiedTypedKey(service) || refusedSetupKey(service, ACCOUNT_ROUTE)));
+            Motion.reveal(page, otherWay, !busy && !waitingToStart && (refusedNewKey(service) || tiedTypedKey(service)));
+            if (numberWay != null) Motion.reveal(page, numberWay, !busy && !waitingToStart
+                    && refusedSetupKey(service, ACCOUNT_ROUTE) && !tiedTypedKey(service));
         });
     }
 
