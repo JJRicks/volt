@@ -130,7 +130,7 @@ final class RidingGaugeTests: XCTestCase {
     }
 
     func testSegmentsBesideTheNumberOnlyWhileItKeeps60() {
-        XCTAssertEqual(RidingBesideCell.numberWidth(300), (300 - 14) / 2.15, accuracy: 1e-9, "the number weight 1, the segments 1.15, 14 apart")
+        XCTAssertEqual(RidingBesideCell.numberWidth(300), (300 - 14) / (1 + CGFloat(RidingFocus.SEGMENTS_WEIGHT)), accuracy: 1e-9, "the number weight 1, the segments 1.15, 14 apart")
         var battery = RidingShown()
         battery.main = "64"; battery.suffix = "%"; battery.percent = 64
         let ems = RidingBesideCell.referenceEms(battery)
@@ -142,6 +142,7 @@ final class RidingGaugeTests: XCTestCase {
         XCTAssertFalse(RidingBesideCell.fits(battery, maxSize: 84, line: CGSize(width: 400, height: 25)), "a line under 26 tall: none")
         XCTAssertEqual(RidingFocus.SEGMENTS_HEIGHT_DP, 34)
         XCTAssertEqual(RidingFocus.BESIDE_GAP_DP, 14)
+        XCTAssertEqual(RidingFocus.SEGMENTS_WEIGHT, 1.15, "Android's float weight")
     }
 
     func testDividersHalosGapsAndTracesChart() {
