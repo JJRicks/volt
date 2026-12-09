@@ -38,13 +38,21 @@ extension AppModel {
     /// owner's model answer first, nothing attached. iOS has no advertised transport hint, so it reads "unknown"; the MTU
     /// is the last link's (CoreBluetooth's longest write without response plus 3), else 23 as on an Android phone whose
     /// link never came up.
+    /// The key's route as the report says it (KeyRoute.reported, #994): MADE for a key with a made key's record, else
+    /// the saved word (unknown when none). Never the key.
+    func reportKeyRoute(_ id: UUID) -> String {
+        let record = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(settings))).get(NewOwnerKey.key(id.uuidString))
+        return KeyRoute.reported(AppBackupStorage.keyRoute(defaults: settings, id), record)
+    }
+
     func connectReportDraft(_ id: UUID, choice: ScooterModels.Choice?) -> ReportDraft {
         let profile = id.uuidString
         let c = connection?.scooterID == id ? connection : nil
         let modelId = c?.reportModelId ?? saved.first { $0.id == id }?.advertisedPid ?? ""
         let json = ConnectionReport.json(appVersion: AppModel.appVersion, iosVersion: AppModel.iosVersion, phone: AppModel.phoneModel,
                                          modelId: modelId, transport: "unknown", mtu: connectJournal.linkMtu(profile) ?? 23,
-                                         records: connectJournal.records(profile), activity: connectJournal.activity(profile))
+                                         records: connectJournal.records(profile), activity: connectJournal.activity(profile),
+                                         keyRoute: reportKeyRoute(id), setup: SetupSession.shared.report(for: id))
         return ReportDraft(subject: ConnectionReport.subject(modelId), body: ConnectionReport.body(json, model: choice, modelId: modelId),
                            file: nil) { [weak self] in
             self?.answerConnectReport(id, "sent")

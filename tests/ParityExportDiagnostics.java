@@ -146,6 +146,19 @@ final class ParityExportDiagnostics {
         out.close(']');
         out.key("connection_report").str(ConnectionReport.json("2.0.7", 35, "Pixel 8", "25462", "ble", 185, connections(), activity));
         out.key("connection_failed_attempts").num(ConnectionReport.failedAttempts(connections()));
+        // 2.0.8 (#994): the setup section, for a route word and setup's record (and a damaged one).
+        out.key("connection_report_setup").open('[');
+        String[][] setups = {{"made", null, null, null}, {"account_id", "account", "not_asked", "account_refused"},
+            {"chrome_usb", "webadb", "yes", "none"}, {"typed", "identity", "maybe", "OWNER"}, {"future_route", null, null, null}};
+        for (String[] s : setups) {
+            Map<String, Object> setup = s[1] == null ? null : SetupWays.report(s[1], s[2], s[3]);
+            out.open('{').key("keyRoute").str(s[0]).key("way"); if (s[1] == null) out.nul(); else out.str(s[1]);
+            out.key("keeps"); if (s[2] == null) out.nul(); else out.str(s[2]);
+            out.key("shown"); if (s[3] == null) out.nul(); else out.str(s[3]);
+            out.key("json").str(ConnectionReport.json("2.0.8", 35, "Pixel 8", "25462", "ble", 185, connections(), activity, s[0], setup)).close('}');
+        }
+        out.close(']');
+        out.key("connection_report_no_setup").str(ConnectionReport.json("2.0.8", 35, "Pixel 8", "25462", "ble", 185, connections(), activity, null, null));
         out.close('}');
         return out.toString();
     }

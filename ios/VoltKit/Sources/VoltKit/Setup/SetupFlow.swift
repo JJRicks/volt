@@ -3,9 +3,9 @@
 // text becomes, the connect step's four checklist rows, and when the made-key popup is due. Pure, so it is tested here.
 
 public enum SetupFlow {
-    /// The ways to an owner key the iPhone offers, in its order. Android's are WEBADB, NEW_KEY, RESTORE, CAPTURE,
-    /// SHIZUKU, BACKUP, TYPED; the three computer and Shizuku routes copy the key off an Android phone, which an iPhone
-    /// can't, so the QR code takes their place (a key shown as a QR code).
+    /// The ways to an owner key the iPhone offers (SetupWays' route words; its IPHONE build ranks them). Android's
+    /// computer and Shizuku routes copy the key off an Android phone, which an iPhone can't: the account number is the
+    /// iPhone's copy route, and the QR code (a key shown as a QR code) joins the routes for a key the rider has.
     public enum Path: String, CaseIterable, Sendable {
         case qr
         case newKey = "new_key"
@@ -14,11 +14,10 @@ public enum SetupFlow {
         /// Import an owner setup file (Android's BACKUP): a navee-owner-setup.json or private backup picked in Files.
         case ownerFile = "backup"
         case identity
+        /// Use your NAVEE account number (SetupWays.ACCOUNT): the NAVEE app's own key, made from the account's number.
+        case account
     }
 
-    /// Android's order with its Android-only routes left out: the QR code in the copy routes' place, Make a new owner
-    /// key, Restore Volt backup, Import an owner setup file, then the typed key.
-    public static func paths() -> [Path] { [.qr, .newKey, .restore, .ownerFile, .identity] }
 
     /// What the identity step's status line says.
     public enum Status: Equatable, Sendable {
