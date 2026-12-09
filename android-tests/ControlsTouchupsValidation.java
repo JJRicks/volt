@@ -1,12 +1,14 @@
 package com.jjricks.volt.tests;
 
 import android.Manifest;
+import android.app.AlertDialog;
 import android.bluetooth.BluetoothManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
@@ -25,11 +27,13 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import com.jjricks.volt.BleController;
+import com.jjricks.volt.CapabilityResolver;
 import com.jjricks.volt.DashboardConfig;
 import com.jjricks.volt.DashboardLayout;
 import com.jjricks.volt.MainActivity;
 import com.jjricks.volt.ScooterProfiles;
 import com.jjricks.volt.ScooterService;
+import com.jjricks.volt.T;
 
 /**
  * Fresh disposable emulator only, Bluetooth off; the developer simulator, memory only (no scooter command). 2.0.8's controls
@@ -44,7 +48,11 @@ import com.jjricks.volt.ScooterService;
  *       shows whole ("80%" where "Default (80%)" doesn't fit, at 344 dp), muted, said with the Controls row's "Unknown
  *       value · can't change safely", and its tap opens no choices (#965 F05, F06);</li>
  *   <li>the unlocked lock switch draws its words in LockThumbInk's unlocked ink (light: the deeper red, at least 4.5:1 on
- *       the pink track), never the danger red.</li>
+ *       the pink track), never the danger red;</li>
+ *   <li>energy recovery Off as an Experimental try (registry version 22, owner, Dec 4 2026): on group S (24431, Low–High in
+ *       Scooter settings) Experimental controls lists it; its Try sheet offers Off with the motor-braking caution and the
+ *       standard "may do nothing here" caveat (never "N other models"); a simulated try at Off sets back to Low in one tap, and
+ *       Scooter settings keep Low–High; Clean Home's energy recovery circle at that Off is drawn off.</li>
  * </ul>
  * Pictures go to the app's external files (controls-touchups-validation).
  */
@@ -93,6 +101,7 @@ public final class ControlsTouchupsValidation extends ValidationPart {
             model("24431", null);
             chargeLimitTile();
             narrowChargeLimitTile();
+            energyOffTry();
             main(() -> require(field(activity.service().ble, "gatt") == null, "Fixture opened Bluetooth"));
             result.putString("result", "PASS");
         } catch (Throwable error) {
@@ -192,6 +201,89 @@ public final class ControlsTouchupsValidation extends ValidationPart {
                 "A charge limit with no label (87) is not unreadable");
         setChargeLimit(80);
         checks.add(theme() + ": group S's charge limit tile shows and says Default (80%) for the unset 0; 87 stays unreadable");
+    }
+
+    /** Energy recovery Off tried from Experimental controls on group S (simulator, memory only), then set back. */
+    private void energyOffTry() throws Exception {
+        main(() -> require(activity.service().ble.set("energy_recovery", 30), "Simulator refused energy recovery Low")); settle();
+        await(() -> energy() == 30, "Energy recovery did not read Low");
+        HubTestPages.reach(runner(), activity, "service.experimental"); settle();
+        Object more = HubTestPages.part(activity, "MoreScreen");
+        main(() -> {
+            View row = root().findViewWithTag("lab-row-energy_recovery"); require(row != null && row.isShown(), "No Experimental controls row for energy recovery");
+            row.requestRectangleOnScreen(new Rect(0, 0, row.getWidth(), row.getHeight()), true);
+        }); settle();
+        screenshot("lab-energy-row");
+        main(() -> root().findViewWithTag("lab-row-energy_recovery").performClick()); settle();
+        main(() -> {
+            Object sheet = field(more, "labSheet"); require(sheet != null, "The energy recovery Try sheet did not open");
+            View off = sheetBody(sheet).findViewWithTag("lab-option-0"); require(off != null, "The Try sheet offers no Off"); off.performClick();
+        }); settle();
+        main(() -> {
+            Object sheet = field(more, "labSheet"); String shown = texts(sheetBody(sheet));
+            require(shown.contains("Untested on "), "The Try sheet does not say untested: " + shown.replace('\n', '|'));
+            // The standard caveat (council review 6251818003, F04): the official app doesn't offer Off here; never "N other models".
+            require(shown.contains(T.moreLabWhyNone()) && !shown.contains("other model"), "The Try sheet lacks the standard 'may do nothing here' caveat: " + shown.replace('\n', '|'));
+            TextView warn = (TextView) field(sheet, "warn");
+            require(warn.isShown() && T.controlsExperimentalEnergyRecovery().contentEquals(warn.getText()), "Off without the motor-braking caution: " + warn.getText());
+            require(((View) field(sheet, "go")).isEnabled(), "Try Off disabled");
+            for (int value : new int[]{30, 60, 90}) require(sheetBody(sheet).findViewWithTag("lab-option-" + value) != null, "The Try sheet lacks " + value);
+        });
+        screenshot("lab-energy-sheet-off");
+        main(() -> ((View) field(field(more, "labSheet"), "go")).performClick()); settle();
+        await(() -> energy() == 0, "The simulated try did not set Off");
+        main(() -> {
+            View back = (View) field(field(more, "labSheet"), "back");
+            require(back.isShown() && back.isEnabled() && ((TextView) back).getText().toString().contains("Low"), "Set back to Low missing: " + ((TextView) back).getText());
+            // Scooter settings keep Low–High and show the Off the try left.
+            CapabilityResolver.Decision usual = activity.service().ble.decision("energy_recovery");
+            require(Arrays.equals(usual.values(), new int[]{30, 60, 90}) && !usual.allows(0) && "Off".equals(usual.label(0)), "Scooter settings energy recovery " + usual);
+        });
+        screenshot("lab-energy-sheet-tried");
+        main(() -> ((View) field(field(more, "labSheet"), "back")).performClick()); settle();
+        await(() -> energy() == 30, "Set back did not restore Low");
+        main(() -> { Object sheet = field(more, "labSheet"); if (sheet != null) ((AlertDialog) field(sheet, "dialog")).dismiss(); }); settle();
+        checks.add(theme() + ": energy recovery Off tried from Experimental controls on group S with the motor-braking caution and the standard 'may do nothing here' caveat, then set back to Low in one tap; Scooter settings keep Low–High");
+        cleanEnergyCircleAtOff();
+    }
+
+    /**
+     * Clean Home's energy recovery circle on group S at the Off a kept try leaves (council review 6251818003, F01): drawn
+     * off and said Off, though Scooter settings never offer Off there; at Low it is drawn on again.
+     */
+    private void cleanEnergyCircleAtOff() throws Exception {
+        main(() -> require(settings().edit().putString("home_style", "clean").putBoolean("home_whats_new_shown", true)
+                .putString("home_quick_v1_" + profileId, "riding,record,feature:energy_recovery,feature:headlight").commit(), "Clean fixture settings failed"));
+        // The readback a kept Off try leaves (set on the simulator itself: the ordinary row can't send Off here).
+        main(() -> { invoke(field(activity.service().ble, "simulation"), "setUnoffered", new Class<?>[]{String.class, int.class}, "energy_recovery", 0);
+            activity.service().ble.tickSimulation(); });
+        await(() -> energy() == 0, "The simulator did not read energy recovery Off");
+        main(() -> invoke(activity, "select", new Class<?>[]{String.class}, "home")); settle();
+        main(() -> { activity.service().ble.tickSimulation(); activity.redraw(); }); settle();
+        await(() -> { AtomicReference<Boolean> ok = new AtomicReference<>(false); main(() -> { View c = root().findViewWithTag("quick-action:feature:energy_recovery");
+            ok.set(c != null && c.isShown() && String.valueOf(c.getContentDescription()).contains("Off")); }); return ok.get(); },
+                "Clean Home shows no energy recovery quick action saying Off");
+        main(() -> {
+            View circle = root().findViewWithTag("quick-action:feature:energy_recovery");
+            require(!circle.isSelected(), "Clean's energy recovery circle is drawn on at a kept Off: " + circle.getContentDescription());
+            circle.requestRectangleOnScreen(new Rect(0, 0, circle.getWidth(), circle.getHeight()), true);
+        }); settle();
+        screenshot("clean-energy-off");
+        main(() -> require(activity.service().ble.set("energy_recovery", 30), "Simulator refused energy recovery Low")); settle();
+        await(() -> energy() == 30, "Energy recovery did not read Low");
+        main(() -> { activity.service().ble.tickSimulation(); activity.redraw(); }); settle();
+        await(() -> { AtomicReference<Boolean> ok = new AtomicReference<>(false); main(() -> { View c = root().findViewWithTag("quick-action:feature:energy_recovery");
+            ok.set(c != null && c.isSelected()); }); return ok.get(); }, "Clean's energy recovery circle is not drawn on at Low");
+        main(() -> require(settings().edit().putString("home_style", "widgets").remove("home_quick_v1_" + profileId).commit(), "Restoring Widgets Home failed"));
+        checks.add(theme() + ": Clean Home's energy recovery circle on group S is drawn off and said Off at a kept Off try, on again at Low");
+    }
+    private int energy() { AtomicReference<Integer> v = new AtomicReference<>(-1); main(() -> { Integer n = activity.service().ble.featureValue("energy_recovery"); v.set(n == null ? -1 : n); }); return v.get(); }
+    private View sheetBody(Object sheet) { return ((AlertDialog) field(sheet, "dialog")).getWindow().getDecorView(); }
+    private static String texts(View view) {
+        StringBuilder out = new StringBuilder();
+        if (view instanceof TextView && view.isShown()) out.append(((TextView) view).getText()).append('\n');
+        if (view instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) view).getChildCount(); i++) out.append(texts(((ViewGroup) view).getChildAt(i)));
+        return out.toString();
     }
 
     /**

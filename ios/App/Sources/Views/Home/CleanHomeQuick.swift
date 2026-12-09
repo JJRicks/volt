@@ -239,8 +239,8 @@ enum CleanHomeQuickLogic {
         return clockText(DisplayTime.wallMs(at) ?? 0)
     }
 
-    /// QuickAccessGrid.offValue: the mapped variant's Off where there's a live decision with choices (none where the model
-    /// has no Off, as energy recovery's Low, Medium and High), else the catalog feature's own.
+    /// QuickAccessGrid.offValue: the mapped variant's Off, offered or only shown (group S's energy recovery Off after a kept
+    /// Experimental try), where there's a live decision with choices, else the catalog feature's own.
     static func offValue(_ key: String, decision: CapabilityResolver.Decision?) -> Int? {
         if let decision, decision.variant != nil, !decision.values.isEmpty { return decision.offValue }
         return ScooterCommands.feature(key)?.offValue

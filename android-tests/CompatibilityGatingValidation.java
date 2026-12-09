@@ -371,7 +371,10 @@ public final class CompatibilityGatingValidation extends ValidationInstrumentati
                     // Anything the official app offers for this model keeps its Scooter row and never appears as an experiment, except
                     // kick-start held to 3–5 km/h by region (registry 19), which keeps its row and is also tried lower here.
                     boolean lowStart = feature.key.equals("start_speed") && ModelRegistry.lowStartBesideOrdinary(ble.descriptor());
-                    require(lowStart || !(usual.support == CapabilityResolver.Support.KNOWN_ENCODING && !usual.variant.lab), label + ": offered " + feature.key + " listed as experimental");
+                    // Energy recovery held to Low–High (registry 22) keeps its row and is also tried at Off here.
+                    boolean energyOff = feature.key.equals("energy_recovery") && ModelRegistry.energyOffBesideOrdinary(ble.descriptor());
+                    require(lowStart || energyOff || !(usual.support == CapabilityResolver.Support.KNOWN_ENCODING && !usual.variant.lab), label + ": offered " + feature.key + " listed as experimental");
+                    if (energyOff) require(!usual.variant.lab && !usual.allows(0) && usual.allows(30) && usual.allows(90) && java.util.Arrays.equals(tried.values(), new int[]{0, 30, 60, 90}), label + ": energy recovery Low–High in Scooter settings, Off tried here");
                     if (lowStart) require(usual.available() && !usual.allows(2) && usual.allows(3) && java.util.Arrays.equals(tried.values(), new int[]{0, 1, 2, 3}), label + ": kick-start 3–5 km/h in Scooter settings, 0–3 km/h tried here");
                     // An untried row reads Not tried yet: no Untested on your model since Nov 17 2026 (owner).
                     require(status.equals(T.moreLabStatusNotTried()), label + ": " + feature.key + " status " + status);
@@ -399,7 +402,8 @@ public final class CompatibilityGatingValidation extends ValidationInstrumentati
             // The custom speed cap ranks first: the official app offers it on more other models than the assists. Traction control is
             // an ordinary Group S row since registry version 18, so it is not listed. The simulator has no serial region, so since
             // registry version 19 kick-start (3–5 km/h in Scooter settings) also gets the lower try, first by TRY_PRIORITY.
-            if (pid.equals("24431")) require(listed.equals(Arrays.asList("start_speed", "speed_limit", "hill_start_assist", "parking_assist", "hill_descent_control", "prompt_tone")), "Mapped model rows " + listed);
+            // Registry version 22: energy recovery (Low–High in Scooter settings) is also tried at Off, ranked by the models offering Off.
+            if (pid.equals("24431")) require(listed.equals(Arrays.asList("start_speed", "energy_recovery", "speed_limit", "hill_start_assist", "parking_assist", "hill_descent_control", "prompt_tone")), "Mapped model rows " + listed);
         });
         screenshot(label + "-more-lab");
         if (!verifying.isEmpty()) { reveal("lab-verify"); screenshot(label + "-more-lab-verify"); }
