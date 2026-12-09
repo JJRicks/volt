@@ -235,4 +235,90 @@ final class SimulatedRideTests: XCTestCase {
         XCTAssertEqual(model.rides.message?.text, L.stopRecordingFirst)
         XCTAssertEqual(transports, 0)
     }
+
+    // MARK: an isolated record (council #1028 r1: simulation never touches real history)
+
+    /// F04: a simulated ride is listed (marked by its name) but never counts in the Ride page's totals.
+    func testASimulatedRideNeverCountsInTheRidePagesTotals() throws {
+        simulate()
+        XCTAssertEqual(tapStart(), .started)
+        let id = try XCTUnwrap(model.rides.active?.id)
+        walk(seconds: 30)
+        XCTAssertEqual(tapStop(), .stopped)
+        settle { self.model.rides.rides.contains { $0.id == id } }
+        let saved = try XCTUnwrap(model.rides.rides.first { $0.id == id }, "still listed in All rides")
+        XCTAssertEqual(saved.scooterId, "simulation")
+        XCTAssertTrue(saved.label.hasPrefix(TextCatalog.string("ios_sweep_simulated_scooter") + " · "), "marked as simulated: \(saved.label)")
+        let now = Date(timeIntervalSince1970: Double(w0 + clock.nowMs) / 1000)
+        for period in model.rides.totals(now: now) {
+            XCTAssertEqual(period.rides, 0, "a simulated ride is no ride of the rider's")
+            XCTAssertEqual(period.elapsedMs, 0)
+            XCTAssertEqual(period.km, 0)
+        }
+    }
+
+    /// F07: the ride is named after the model the simulator runs, not always the UT5 MAX.
+    func testASimulatedRideIsNamedAfterTheSimulatedModel() throws {
+        let gt3 = try XCTUnwrap(SimulatorModels.entries.first { $0.name.uppercased().contains("GT3") })
+        model.chooseSimulatedModel(gt3)
+        simulate()
+        XCTAssertEqual(tapStart(), .started)
+        let label = try XCTUnwrap(model.rides.active?.label)
+        XCTAssertTrue(label.hasPrefix(TextCatalog.string("ios_sweep_simulated_scooter") + " · " + gt3.label + " · "), label)
+    }
+
+    /// F03: the default Parked scene never moves; a walk recorded in it is not ended by the no-motion rule.
+    func testAParkedSimulationNeverEndsAWalkForNoMotion() throws {
+        simulate()
+        XCTAssertEqual(tapStart(), .started)
+        for _ in 0..<12 {
+            clock.advance(60_000)
+            model.rides.linkChanged()
+            model.rides.tick()
+            settle()
+        }
+        XCTAssertTrue(model.rides.recording, "twelve still minutes: still recording")
+    }
+
+    /// F01: a simulated ride whose stop can't be written still turns the phone's sensors off when the simulation ends.
+    func testExitingAfterAFailedStopStillTurnsThePhoneSensorsOff() throws {
+        simulate()
+        XCTAssertEqual(tapStart(), .started)
+        settle { self.hardware.started != nil }
+        let id = try XCTUnwrap(model.rides.active?.id)
+        walk(seconds: 10)
+        let journal = root.appendingPathComponent("rides/\(id).csv")
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: journal.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: journal.path) }
+        model.exitSimulation()
+        settle()
+        XCTAssertFalse(model.phone.running, "no GPS left on without its simulation")
+        XCTAssertEqual(hardware.stops, 1)
+    }
+
+    /// F05 and F06: a short simulated ride recovered at launch keeps its phone GPS distance (not discarded as quiet),
+    /// and its phone journal's torn last row is cut back, so a later backup can read it.
+    func testARecoveredShortSimulatedRideKeepsItsWalkAndARepairedPhoneJournal() throws {
+        simulate()
+        XCTAssertEqual(tapStart(), .started)
+        settle { self.hardware.started != nil }
+        let id = try XCTUnwrap(model.rides.active?.id)
+        walk(seconds: 15) // about 80 m: more than a quiet ride's 0.01 mi
+        // iOS ends Volt mid-batch: a torn last row in the phone journal.
+        let raw = root.appendingPathComponent("phone-rides/\(id)-phone.csv")
+        let handle = try FileHandle(forWritingTo: raw)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data("GPS,17918064".utf8))
+        try handle.close()
+        hardware = FakePhoneHardware()
+        clock.advance(60_000)
+        let relaunched = makeModel()
+        relaunched.rides.open()
+        settle(relaunched) { relaunched.rides.storageReady && relaunched.rides.history == .loaded }
+        XCTAssertNil(relaunched.rides.undoOffer, "kept, not held for Undo as a quiet ride")
+        XCTAssertTrue(relaunched.rides.rides.contains { $0.id == id }, "listed")
+        let text = try String(contentsOf: raw, encoding: .utf8)
+        XCTAssertTrue(text.hasSuffix("\n"), "the torn row is cut back to the last whole one")
+        XCTAssertFalse(text.contains("GPS,17918064\n") || text.hasSuffix("GPS,17918064"))
+    }
 }

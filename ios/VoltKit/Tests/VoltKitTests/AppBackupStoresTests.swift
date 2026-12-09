@@ -38,7 +38,8 @@ final class AppBackupStoresTests: XCTestCase {
 
     /// Java's staged copy of the complete backup, in this phone's work folder, read again and brought to the iPhone's
     /// spelling of scooter IDs.
-    func staged(_ p: Phone) throws -> BackupPrepared {
+    /// `extra`: more staged files, written into the staged copy's data folder before it is read.
+    func staged(_ p: Phone, extra: ((URL) throws -> Void)? = nil) throws -> BackupPrepared {
         let directory = p.storage.work.appendingPathComponent("stage-00000000-0000-4000-8000-0000000000ff")
         for pair in json["staged"] as! [[String]] {
             let url = directory.appendingPathComponent(pair[0])
@@ -46,6 +47,7 @@ final class AppBackupStoresTests: XCTestCase {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data(base64Encoded: blobs[pair[1]]!)!.write(to: url)
         }
+        try extra?(directory.appendingPathComponent("data"))
         let j = json["prepared"] as! [String: Any]
         var table = OrderedMap<BackupSource>()
         for s in j["sources"] as! [[String]] { table.put(s[0], BackupSource(id: s[0], name: s[1], serial: s[2])) }
@@ -394,6 +396,37 @@ final class AppBackupStoresTests: XCTestCase {
             XCTAssertEqual(BackupArchive.subset(copy, category), BackupArchive.subset(original, category), "\(category) on the second phone")
         }
         try assertNoKeyOutsideKeychain(q, [keyA])
+    }
+
+    // MARK: - The iPhone's simulated rides (council #1028 r1 F10)
+
+    /// A backup holding a simulated ride (scooter id "simulation", iPhone-only): the restore never offers a real scooter
+    /// for it, never names it "Saved scooter", and a choice that names one anyway is ignored: the ride comes back as the
+    /// simulated ride it was, so no real scooter's estimates can read it.
+    func testARestoreKeepsSimulatedRidesApartFromRealScooters() throws {
+        let p = try phone("phone")
+        let c = try withScooterC(p)
+        let made = scratch.appendingPathComponent("made")
+        let lib = try RideLibrary(directory: made.appendingPathComponent("rides"), heldDirectory: made.appendingPathComponent("held"))
+        let sim = try lib.start(scooterId: "simulation", label: "Simulated scooter · UT5 MAX · Ride", wallMs: 1_790_000_000_000, monoMs: 0)
+        try lib.sample(wallMs: 1_790_000_060_000, monoMs: 60_000, readings: [
+            ("speed_kmh", RideJournal.Reading(number: 0, text: "0", unit: "", sourceCmd: 0x92, updatedMonoMs: 60_000))])
+        _ = try lib.stop(wallMs: 1_790_000_120_000, monoMs: 120_000)
+        let prepared = try staged(p) { data in
+            let to = data.appendingPathComponent("files/rides/\(sim).csv")
+            try FileManager.default.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: made.appendingPathComponent("rides/\(sim).csv"), to: to)
+        }
+        XCTAssertTrue(prepared.rides.contains { $0.profile == "simulation" }, "the simulated ride is in the backup")
+        XCTAssertFalse(prepared.sources.contains { $0.id == "simulation" && $0.name == "Saved scooter" }, "not passed off as a saved scooter")
+        let needed = try AppBackup.destinations(p.storage, prepared, BackupArchive.CATEGORIES)
+        XCTAssertFalse(needed.contains { $0.source == "simulation" }, "no real scooter is offered for it")
+        var chosen = try suggested(p, prepared)
+        chosen.put("simulation", c.uuidString) // a choice naming a real scooter anyway
+        try AppBackup.apply(p.storage, try AppBackup.plan(p.storage, prepared, BackupArchive.CATEGORIES, replace: false, chosen: chosen))
+        let restored = try RideLibrary(directory: p.storage.files.appendingPathComponent("rides")).list()
+        XCTAssertEqual(restored.first { $0.id == sim }?.scooterId, "simulation", "still the simulated ride")
+        XCTAssertFalse(restored.contains { $0.scooterId == c.uuidString && $0.id == sim })
     }
 
     // MARK: - Shared rider's role (Android's ScooterProfiles.Profile.role)
