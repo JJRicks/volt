@@ -88,7 +88,7 @@ final class SimulatedRideIsolationTests: XCTestCase {
         XCTAssertEqual(policy.nextCountdown, .NONE)
     }
 
-    /// Council #1028 r2 F03 (P2): no backup and no .voltrides file ever holds a simulated ride or its phone files (its
+    /// Council #1028 r2 F05 (P2): no backup and no .voltrides file ever holds a simulated ride or its phone files (its
     /// GPS route and motion), so neither Android nor another iPhone can restore one onto a real scooter. The real
     /// ride beside it travels as before.
     func testNoBackupOrRideFileCarriesASimulatedRideOrItsPhoneFiles() throws {
@@ -97,7 +97,13 @@ final class SimulatedRideIsolationTests: XCTestCase {
         let sim = try ride(lib, "simulation", now - 2 * day)
         let phone = try PhoneRideJournal(directory: root.appendingPathComponent("phone-rides"))
         for id in [real, sim] { try phone.start(id, wallMs: now - day, monoMs: 0); try phone.stop(id, wallMs: now - day + 600_000, monoMs: 600_000) }
-        // A backup of the rides (the same files a complete backup writes).
+        // The files a backup of the rides (or a complete one) writes: collect's list, the writer's every recording file.
+        let collected = try BackupArchive.collect(BackupSourceFiles(files: root, database: nil), ["rides"]).map(\.name)
+        XCTAssertTrue(collected.contains("files/rides/\(real).csv"), "\(collected)")
+        XCTAssertTrue(collected.contains("files/phone-rides/\(real)-phone.csv"))
+        XCTAssertFalse(collected.contains { $0.contains(sim) }, "no simulated ride nor its phone files: \(collected)")
+        #if canImport(Darwin)
+        // The sealed backup itself (its encryption is Apple-only: Linux checks the list above).
         let password = "a long backup password"
         let sealed = MemorySink()
         try BackupArchive.write(sealed, password: password, categories: ["rides"], preferences: BackupPrefs(),
@@ -109,6 +115,7 @@ final class SimulatedRideIsolationTests: XCTestCase {
         XCTAssertTrue(names.contains("files/phone-rides/\(real)-phone.csv"))
         XCTAssertTrue(names.contains("files/phone-rides/\(real)-motion.csv"))
         XCTAssertFalse(names.contains { $0.contains(sim) }, "no simulated ride nor its phone files: \(names)")
+        #endif
         // A .voltrides file.
         let rides = MemorySink()
         XCTAssertEqual(try RideArchive.write(files: root, rides, profileNames: [:]), 1, "only the real ride")
@@ -144,7 +151,7 @@ final class SimulatedRideIsolationTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: try phone.rawURL(absent).path))
     }
 
-    /// Council #1028 r2 F05: Retry save after a recovery whose save failed (finishRecoveredAsStale) counts the phone's
+    /// Council #1028 r2 F03: Retry save after a recovery whose save failed (finishRecoveredAsStale) counts the phone's
     /// GPS distance as the recovery's own stop does: a short walk is kept, not held as too short.
     func testRetrySaveCountsThePhonesDistance() throws {
         func recovered() throws -> RideRecorder {

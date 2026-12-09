@@ -294,7 +294,7 @@ final class SimulatedRideTests: XCTestCase {
         settle()
         XCTAssertFalse(model.phone.running, "no GPS left on without its simulation")
         XCTAssertEqual(hardware.stops, 1)
-        // r2 F04: set aside with its simulation (held, never saved), so no Retry save holds a real scooter's auto-record.
+        // r2 F01: set aside with its simulation (held, never saved), so no Retry save holds a real scooter's auto-record.
         XCTAssertFalse(model.rides.recording, "the simulated ride left with its simulation")
         XCTAssertNil(model.rides.recordingError)
         XCTAssertFalse(FileManager.default.fileExists(atPath: journal.path), "its journal is held, never listed")
@@ -332,7 +332,7 @@ final class SimulatedRideTests: XCTestCase {
 
     // MARK: one rule (council #1028 r2): a simulated ride shows only in All rides and its own page
 
-    /// r2 F02 (P2): Home's last-ride surfaces skip a simulated ride: Just back never offers it and the Ride line says
+    /// r2 F04 (P2): Home's last-ride surfaces skip a simulated ride: Just back never offers it and the Ride line says
     /// "no rides", as its made-up distance isn't the rider's.
     func testHomesLastRideSurfacesNeverShowASimulatedRide() throws {
         simulate()
@@ -358,7 +358,7 @@ final class SimulatedRideTests: XCTestCase {
         XCTAssertFalse(model.searchIndex(units: "mi", temperature: "c").contains { $0.anchor == id }, "Search never finds it")
     }
 
-    /// r2 F01 (P2): a short simulated ride that recovery discards (held for Undo) takes its phone files with it, so no
+    /// r2 F02 (P2): a short simulated ride that recovery discards (held for Undo) takes its phone files with it, so no
     /// GPS file is left in phone-rides without a ride; Undo brings both back.
     func testARecoveredRideHeldAsTooShortTakesItsPhoneFilesWithIt() throws {
         simulate()
