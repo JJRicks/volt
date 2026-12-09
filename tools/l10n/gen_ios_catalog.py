@@ -27,7 +27,8 @@ ios/README.md, "Text"). Conversion rules:
     plural rules, as Android serves res/values. pt-BR (values-pt-rBR) falls back to pt-PT's values-pt first,
     as Android does. Untranslatable keys (translatable="false") exist in English only. An iPhone-only key takes
     its translations from ios/Text/<folder>/ by the same rules (pt-BR's ios/Text/values-pt-rBR/, then values-pt/),
-    so a key no language folder has yet stays English.
+    so a key no language folder has yet stays English; an iPhone-only plural only values-pt has is left out of pt-BR,
+    and TextCatalog shows pt-PT's by pt-PT's plural rules.
   * Comments carry the Android note and screen, for translators.
 
 Only English is switched on in the app (TextCatalog.enabledLanguages); the other languages are generated and
@@ -58,6 +59,8 @@ WIDGET_KEYS = ["dashboard_model_type_battery", "dashboard_model_type_charging", 
 # gallery speaks the app's languages, and switching one on fails here until every widget key has it.
 TEXT_CATALOG_SWIFT = os.path.join("ios", "VoltKit", "Sources", "VoltKit", "Text", "TextCatalog.swift")
 ENABLED = re.compile(r"static let enabledLanguages: \[String\] = \[([^\]]*)\]")
+# TextCatalog.parents: a regional language that shows its parent's value for a key it lacks.
+TEXT_CATALOG_PARENTS = {"pt-BR": "pt-PT"}
 IOS_TEXT = os.path.join("ios", "Text")
 IOS_SOURCE = os.path.join(IOS_TEXT, "strings_ios.xml")
 IOS_PREFIX = "ios_"
@@ -220,9 +223,14 @@ def build(res_dir=None, lang_dir=None, ios_source=None):
                     if entry is None:
                         continue
                     if i > 0 and entry.kind == "plural":
-                        # Android would pick the item by the fallback folder's plural rules; TextCatalog uses the
-                        # language's own. Refused until a language needs it.
-                        raise Problem("%s: plural %s is missing from %s but in %s" % (lang.folder, name, lang.tag, tag))
+                        # The fallback folder's plural rules pick the item. Copied here, TextCatalog would pick it by
+                        # the language's own (pt-BR counts 0 as one, pt-PT as other), so an iPhone-only plural is left
+                        # out and TextCatalog.shown serves the parent's value by the parent's rules, as
+                        # ParityExportText.iosText does. An Android plural is refused until a language needs it.
+                        if name in english or TEXT_CATALOG_PARENTS.get(lang.tag) != tag:
+                            raise Problem("%s: plural %s is missing from %s but in %s" % (
+                                lang.folder, name, lang.tag, tag))
+                        break
                     locs[lang.tag] = localization(source, entry, "%s (%s)" % (name, lang.tag))
                     break
         if not source.translatable:

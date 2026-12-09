@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -123,6 +124,38 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(strings["ios_a"]["localizations"]["pt-BR"]["stringUnit"]["value"], "A br")
         self.assertEqual(strings["ios_a"]["localizations"]["pt-PT"]["stringUnit"]["value"], "A pt")
         self.assertEqual(strings["ios_b"]["localizations"]["pt-BR"]["stringUnit"]["value"], "B pt")
+
+    def test_a_brazilian_iphone_plural_only_portuguese_has_is_left_to_textcatalogs_parent(self):
+        self.add_portuguese()
+        with open(self.ios, "w") as f:
+            f.write(RESOURCES % '<plurals name="ios_charges"><item quantity="one">%1$d charge</item>'
+                                '<item quantity="other">%1$d charges</item></plurals>')
+        pt = ('<plurals name="ios_charges"><item quantity="one">%1$d carga</item><item quantity="many">%1$d de cargas'
+              '</item><item quantity="other">%1$d cargas</item></plurals>')
+        self.write_ios("values-pt", pt)
+        strings = gen_ios_catalog.build(self.res, self.lang, self.ios)[0]["strings"]
+        self.assertEqual(sorted(strings["ios_charges"]["localizations"]), ["en", "pt-PT"])  # pt-BR: TextCatalog.shown
+        self.write_ios("values-pt-rBR", pt.replace("carga", "recarga"))
+        strings = gen_ios_catalog.build(self.res, self.lang, self.ios)[0]["strings"]
+        self.assertEqual(strings["ios_charges"]["localizations"]["pt-BR"]["variations"]["plural"]["one"],
+                         {"stringUnit": {"state": "translated", "value": "%1$lld recarga"}})
+
+    def test_an_android_plural_only_the_parent_folder_has_is_still_refused(self):
+        self.add_portuguese()
+        os.makedirs(os.path.join(self.res, "values-pt"))
+        with open(os.path.join(self.res, "values-pt", "strings.xml"), "w") as f:
+            f.write(RESOURCES % '<plurals name="count"><item quantity="one">%1$d viagem</item>'
+                                '<item quantity="many">%1$d de viagens</item><item quantity="other">%1$d viagens</item>'
+                                '</plurals>')
+        with self.assertRaises(gen_ios_catalog.Problem) as caught:
+            gen_ios_catalog.build(self.res, self.lang, self.ios)
+        self.assertIn("plural count is missing from pt-BR but in pt-PT", str(caught.exception))
+
+    def test_textcatalogs_parents_are_the_generators(self):
+        with open(os.path.join(gen_ios_catalog.ROOT, gen_ios_catalog.TEXT_CATALOG_SWIFT), encoding="utf-8") as f:
+            swift = f.read()
+        found = re.search(r"static let parents = \[([^\]]*)\]", swift)
+        self.assertEqual(dict(re.findall(r'"([^"]+)": "([^"]+)"', found.group(1))), gen_ios_catalog.TEXT_CATALOG_PARENTS)
 
     def test_ios_language_folders_hold_only_iphone_only_keys_of_listed_languages(self):
         self.write_ios("values-pl", '<string name="ios_gone">Old</string>')
