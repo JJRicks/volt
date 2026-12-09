@@ -158,3 +158,106 @@ extension AppBackupStoresTests {
         try assertNoKeyOutsideKeychain(q, [Self.keyNow])
     }
 }
+
+// #1029 r2: a set-aside key is installed only when every text naming its scooter agrees on the key (F07: order isn't
+// provenance), judged on every text the phone keeps after the join, not only the backup's (F03).
+extension AppBackupStoresTests {
+    func storedTexts(_ p: Phone) throws -> [String] { SavedScooterList.texts(try SavedScooterList.stored(p.secrets)) }
+
+    /// F03: Replace everything joins the phone's set-aside texts with the backup's, and chooses from the joined list: a
+    /// full record the phone already keeps stops a different key-only key from being installed, so the scooter's own
+    /// record isn't refused later.
+    func testAReplaceChoosesFromTheTextsThePhoneAlreadyKeeps() throws {
+        let other = UUID(uuidString: Self.otherID)!
+        let record = Self.fullRecord(Self.otherID, Self.keyNow), older = Self.keyText(Self.otherID, Self.keyOld)
+        let q = try restoreOnNewPhone("two-restores", [record, older])
+        XCTAssertNil(q.storage.keys.keyText(for: other), "the record's K2 and the key-only K1 disagree")
+        XCTAssertEqual(try storedTexts(q), [record, older])
+        // Replace everything with an older backup carrying only the key-only K1.
+        let prepared = try staged(q, change: Self.withUnreadable([older]))
+        try AppBackup.apply(q.storage, try AppBackup.plan(q.storage, prepared, BackupArchive.CATEGORIES, replace: true, chosen: nil))
+        XCTAssertNil(q.storage.keys.keyText(for: other), "the record the phone keeps still disagrees: nothing installed")
+        XCTAssertEqual(try storedTexts(q), [record, older], "every text kept, none twice")
+        // The scooter's own record with K2 is not refused, and brings its key.
+        XCTAssertNoThrow(try laterRestoreOfTheRecord(q, key: Self.keyNow))
+        XCTAssertEqual(q.storage.keys.keyText(for: other), Self.keyNow)
+        try assertNoKeyOutsideKeychain(q, [Self.keyOld, Self.keyNow])
+    }
+
+    /// F07, the review's merge chain: phone Q keeps a key-only (X, K2) and has no Keychain key for X; the backup from P
+    /// holds [(X, K1), (X, K2)], P's own key last. The planner's join puts Q's texts first ([K2, K1]), so the last
+    /// key-only text is the older K1: nothing is installed, every text is kept, and X's record with K2 isn't refused.
+    func testAMergesJoinNeverInstallsAnOlderKeyOnlyText() throws {
+        let other = UUID(uuidString: Self.otherID)!
+        let own = Self.keyText(Self.otherID, Self.keyNow), older = Self.keyText(Self.otherID, Self.keyOld)
+        let q = try phone("merge-chain")
+        try q.secrets.write(Data(SavedScooterList.text([own]).utf8), account: SavedScooterList.UNREADABLE_ACCOUNT)
+        let prepared = try staged(q, change: Self.withUnreadable([older, own]))
+        try AppBackup.apply(q.storage, try AppBackup.plan(q.storage, prepared, BackupArchive.CATEGORIES, replace: false, chosen: try suggested(q, prepared)))
+        XCTAssertNil(q.storage.keys.keyText(for: other), "K2 and K1 disagree: nothing installed, never the older K1")
+        XCTAssertEqual(try storedTexts(q), [own, older], "this phone's text first, the backup's after, every text kept")
+        XCTAssertNoThrow(try laterRestoreOfTheRecord(q, key: Self.keyNow))
+        XCTAssertEqual(q.storage.keys.keyText(for: other), Self.keyNow)
+    }
+
+    /// F07, the previous version's order: its Back up didn't append the phone's own key again when an identical text
+    /// was already stored, so the own K2 can come BEFORE an older K1, with or without a full record. Neither version's
+    /// file installs a key there; a later restore of the record with K2 goes through.
+    func testAPreviousVersionsOrderNeverInstallsAnOlderKey() throws {
+        let other = UUID(uuidString: Self.otherID)!
+        let own = Self.keyText(Self.otherID, Self.keyNow), older = Self.keyText(Self.otherID, Self.keyOld)
+        let cases: [(String, [String])] = [
+            ("own-stored-first", [own, older]),
+            ("own-stored-first-with-record", [Self.fullRecord(Self.otherID, Self.keyNow), own, older]),
+            ("older-key-only-and-record", [Self.fullRecord(Self.otherID, Self.keyNow), older]),
+        ]
+        for (name, stored) in cases {
+            for (variant, texts) in try bothOrderings(name, stored: stored, own: Self.keyNow) {
+                let q = try restoreOnNewPhone(variant, texts)
+                XCTAssertNil(q.storage.keys.keyText(for: other), variant)
+                XCTAssertEqual(try storedTexts(q), texts, "every text kept: \(variant)")
+                XCTAssertNoThrow(try laterRestoreOfTheRecord(q, key: Self.keyNow), variant)
+                XCTAssertEqual(q.storage.keys.keyText(for: other), Self.keyNow, variant)
+            }
+        }
+        // A text naming the scooter with something that isn't a valid owner key disagrees too.
+        let broken = "{\"id\":\"\(Self.otherID)\",\"name\":\"Old\",\"identity\":\"not a key\",\"role\":0}"
+        XCTAssertNil(try restoreOnNewPhone("broken-key", [broken, own]).storage.keys.keyText(for: other))
+    }
+
+    /// The agreeing cases still install: every text naming the scooter names the same key (a keyless record names
+    /// none), on a new phone, through a merge's join, and through a Replace that joins the phone's own texts.
+    func testSetAsideTextsThatAgreeStillInstallTheirKey() throws {
+        let other = UUID(uuidString: Self.otherID)!
+        let own = Self.keyText(Self.otherID, Self.keyNow), record = Self.fullRecord(Self.otherID, Self.keyNow)
+        let keyless = "{\"id\":\"\(Self.otherID)\",\"name\":\"Old\",\"identity\":\"\",\"role\":0}"
+        for (name, texts) in [("one-key-only", [own]), ("record-then-key", [record, own]), ("key-then-record", [own, record]),
+                              ("keyless-record", [keyless, own]), ("lower-case", [Self.keyText(Self.otherID, "abcdefabcdef"), Self.keyText(Self.otherID, "AB:CD:EF:AB:CD:EF")])] {
+            let q = try restoreOnNewPhone(name, texts)
+            XCTAssertEqual(q.storage.keys.keyText(for: other), name == "lower-case" ? "ABCDEFABCDEF" : Self.keyNow, name)
+            XCTAssertEqual(try storedTexts(q), texts, name)
+        }
+        // A merge: the phone keeps the same key-only text the backup carries.
+        let m = try phone("merge-agree")
+        _ = try withScooterC(m)
+        try m.secrets.write(Data(SavedScooterList.text([own]).utf8), account: SavedScooterList.UNREADABLE_ACCOUNT)
+        let merged = try staged(m, change: Self.withUnreadable([record, own]))
+        try AppBackup.apply(m.storage, try AppBackup.plan(m.storage, merged, BackupArchive.CATEGORIES, replace: false, chosen: try suggested(m, merged)))
+        XCTAssertEqual(m.storage.keys.keyText(for: other), Self.keyNow)
+        XCTAssertEqual(try storedTexts(m), [own, record])
+        // A Replace: the phone keeps a record with K2, the backup carries the key-only K2.
+        let r = try phone("replace-agree")
+        try r.secrets.write(Data(SavedScooterList.text([record]).utf8), account: SavedScooterList.UNREADABLE_ACCOUNT)
+        let replaced = try staged(r, change: Self.withUnreadable([own]))
+        try AppBackup.apply(r.storage, try AppBackup.plan(r.storage, replaced, BackupArchive.CATEGORIES, replace: true, chosen: nil))
+        XCTAssertEqual(r.storage.keys.keyText(for: other), Self.keyNow)
+        XCTAssertEqual(try storedTexts(r), [record, own])
+        // A scooter only the phone's own texts name isn't touched by a Replace whose backup doesn't name it.
+        let s = try phone("replace-unnamed")
+        try s.secrets.write(Data(SavedScooterList.text([record]).utf8), account: SavedScooterList.UNREADABLE_ACCOUNT)
+        let unnamed = try staged(s, change: Self.withUnreadable(["not a record"]))
+        try AppBackup.apply(s.storage, try AppBackup.plan(s.storage, unnamed, BackupArchive.CATEGORIES, replace: true, chosen: nil))
+        XCTAssertNil(s.storage.keys.keyText(for: other), "as before: a Replace installs keys only for scooters its backup's text names")
+        XCTAssertEqual(try storedTexts(s), [record, "not a record"])
+    }
+}
