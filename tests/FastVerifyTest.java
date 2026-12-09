@@ -45,6 +45,8 @@ public final class FastVerifyTest {
             slowLevelEdges();
             slowTripMax();
             mainTripMax();
+            pendingBeforeWrap();
+            segmentMaxRides();
             strikeKeepsMoving();
             disagreesStop();
             powerLoaded();
@@ -155,6 +157,7 @@ public final class FastVerifyTest {
                 FastSpeedReads.Stop before = r.stop(); long drops = r.disagreements();
                 r.answered(0, wire.payload(answerAt - 100), t);
                 Double kmh = r.checkKmh();
+                if (r.wireKmh() != null) link.speedRead(r.wireKmh(), r.answerAskedMs());
                 if (kmh != null) link.speedAnswer(kmh, r.answerAskedMs(), t);
                 if (r.disagreements() != drops) link.speedDisagreed(r.answerAskedMs(), t);
                 if (r.stop() != before && forwardStops) link.speedStop(r.stop());
@@ -622,6 +625,7 @@ public final class FastVerifyTest {
                 FastSpeedReads.Stop before = r.stop(); long drops = r.disagreements();
                 r.answered(0, wire.payload(answerAt - 100), t);
                 Double kmh = r.checkKmh();
+                if (r.wireKmh() != null) link.speedRead(r.wireKmh(), r.answerAskedMs());
                 if (kmh != null) link.speedAnswer(kmh, r.answerAskedMs(), t);
                 if (r.disagreements() != drops) link.speedDisagreed(r.answerAskedMs(), t);
                 if (r.stop() != before) link.speedStop(r.stop());
@@ -874,6 +878,137 @@ public final class FastVerifyTest {
         FastVerify.Link across = cruises(new FastVerify.Link(FastVerify.Record.fresh(68)), new double[]{27, 24}, 0, 20);
         check(!across.descended(), "27 then 24 (a band apart): no descent: " + across.record.encode());
     }
+    /**
+     * Review of #1017 at fa0bcddb, P3 1 (the seat's trace): a trip max at 24.9 is pending when the next answer, 28.9, passes
+     * band 0's top and starts its peak over; the report then judges the older 24.9, which must not set band 0's peak again.
+     * Otherwise the max's later wrapped value (36 reads 10.4) against 11 km/h reports is a "descent" from 24.9 and, with
+     * the levels already there, VERIFIES a byte that never falls.
+     */
+    private static void pendingBeforeWrap() {
+        FastVerify.Link max = cruises(new FastVerify.Link(FastVerify.Record.fresh(68)), new double[]{12, 17, 22, 27}, 0, 20);
+        check(max.record.speed.levelCount() >= FastVerify.LEVELS && max.record.speed.samples >= FastVerify.SAMPLES && !max.descended(),
+                "fixture: rising 12-27 km/h, 4 levels, no descent: " + max.record.encode());
+        wrapTrace(max, 24.9, 28.9);
+        check(!max.descended() && !max.record.speed.verified(),
+                "24.9 asked before 28.9 passed 25.6, judged after it: no peak, so 10.4 at 11 km/h is no descent: " + max.record.encode());
+        // The other order (28.9 first, then a fresh 24.9 asked after it): a real fall in band 0, so the descent counts.
+        FastVerify.Link fell = cruises(new FastVerify.Link(FastVerify.Record.fresh(68)), new double[]{12, 17, 22, 27}, 0, 20);
+        wrapTrace(fell, 28.9, 24.9);
+        check(fell.descended() && fell.record.speed.verified(), "28.9, then 24.9 asked after it, then 10.4: a descent: " + fell.record.encode());
+    }
+    /** Steady at 25-25.4 km/h, answers first then second inside one report gap, down to 11 km/h in steps, then 10.4 x5. */
+    private static void wrapTrace(FastVerify.Link l, double first, double second) {
+        long t = cruiseMs;
+        for (int i = 0; i < 3; i++) { l.speedReport(25.0, t); t += 1000; }
+        l.speedReport(25.0, t);
+        l.speedAnswer(first, t + 100, t + 300);
+        l.speedAnswer(second, t + 400, t + 600);
+        t += 1000;
+        for (double kmh : new double[]{25.4, 20, 15, 12, 11}) { l.speedReport(kmh, t); t += 1000; }
+        for (int i = 0; i < 5; i++) { l.speedReport(11, t); l.speedAnswer(10.4, t + 100, t + 300); t += 1000; }
+        l.speedReport(11, t);
+        cruiseMs = t + 5000;
+    }
+
+    /** Stop-and-go under 20 km/h (30 s laps), a different top each lap: launch at 4 km/h/s, cruise to 14 s, brake at 5, stand. */
+    static double stopTops(long t) {
+        double[] tops = {19, 15.5, 12.5, 17, 14, 18};
+        double top = tops[(int) (t / 30_000) % tops.length], s = (t % 30_000) / 1000.0;
+        if (s < top / 4) return s * 4;
+        if (s < 14) return top;
+        return Math.max(0, top - (s - 14) * 5);
+    }
+    /**
+     * The same at 31-55 km/h (40 s laps): launch at 6 km/h/s, ease off 2.5 km/h by 25 s, brake at 10 (too hard to judge: a
+     * max held through it is never caught out), stand.
+     */
+    static double fastStopTops(long t) {
+        double[] tops = {48, 36, 55, 31, 42, 52};
+        double top = tops[(int) (t / 40_000) % tops.length], s = (t % 40_000) / 1000.0, up = top / 6;
+        if (s < up) return s * 6;
+        if (s < 25) return top - 2.5 * (s - up) / (25 - up);
+        return Math.max(0, top - 2.5 - (s - 25) * 10);
+    }
+    /** A byte holding the highest speed since the rider last stood (under 1 km/h), sampled every 50 ms up to t, x10 mod 256. */
+    static Wire segmentMax(java.util.function.LongToDoubleFunction road) {
+        double[] max = {0};
+        long[] upTo = {-50};
+        return t -> {
+            for (long u = upTo[0] + 50; u <= t; u += 50) { double v = road.applyAsDouble(u); max[0] = v < 1 ? 0 : Math.max(max[0], v); }
+            upTo[0] = Math.max(upTo[0], t);
+            return answer(tenths(max[0]) & 255);
+        };
+    }
+
+    /**
+     * Review of #1017 at fa0bcddb, P3 2: a byte holding the maximum since the last stop falls at every stop, so a later lap's
+     * lower top was a descent across the stop. The descent must come inside one moving segment (no report under
+     * MOVING_KMH between the peak and the lower answer), on both ways to the levels. A good byte on the same roads still
+     * descends while braking inside a lap.
+     */
+    private static void segmentMaxRides() {
+        double[] top = {0};
+        FastVerify.Link slow = rideRoad(new FastVerify.Link(FastVerify.Record.fresh(68)), FastVerifyTest::stopTops,
+                segmentMax(FastVerifyTest::stopTops), 900_000, top);
+        check(top[0] < 20, "fixture: never a report at 20 km/h: " + top[0]);
+        check(!slow.record.speed.verified() && !slow.descended(),
+                "a stop-and-go max under 20 km/h (laps topping 12.5-19): never VERIFIED: " + slow.record.encode() + " " + slow.fineLevels());
+        check(Integer.bitCount(slow.fineLevels()) >= FastVerify.SLOW_LEVELS && slow.record.speed.samples >= FastVerify.SAMPLES
+                        && slow.record.speed.close >= FastVerify.SPEED_SHARE * slow.record.speed.samples,
+                "only the descent keeps it out (fine levels and share pass): " + slow.record.encode() + " " + slow.fineLevels());
+        FastVerify.Link fast = rideRoad(new FastVerify.Link(FastVerify.Record.fresh(68)), FastVerifyTest::fastStopTops,
+                segmentMax(FastVerifyTest::fastStopTops), 900_000, new double[1]);
+        check(!fast.record.speed.verified() && !fast.descended(),
+                "a stop-and-go max at 31-55 km/h: never VERIFIED (main's way): " + fast.record.encode());
+        check(fast.record.speed.levelCount() >= FastVerify.LEVELS && fast.record.speed.samples >= FastVerify.SAMPLES,
+                "only the descent keeps it out (levels pass): " + fast.record.encode());
+        FastVerify.Link goodSlow = rideRoad(new FastVerify.Link(FastVerify.Record.fresh(68)), FastVerifyTest::stopTops,
+                t -> answer(tenths(stopTops(t)) & 255), 900_000, new double[1]);
+        check(goodSlow.record.speed.verified() && goodSlow.record.speed.levelCount() < FastVerify.LEVELS,
+                "a good byte on the slow stop-and-go: VERIFIED (slow way): " + goodSlow.record.encode());
+        FastVerify.Link goodFast = rideRoad(new FastVerify.Link(FastVerify.Record.fresh(68)), FastVerifyTest::fastStopTops,
+                t -> answer(tenths(fastStopTops(t)) & 255), 900_000, new double[1]);
+        check(goodFast.record.speed.verified(), "a good byte on the fast stop-and-go: VERIFIED: " + goodFast.record.encode());
+        // The segment edge, by hand: 19 then 16.5 with a report at MOVING_KMH between them (no stop): a descent; with one
+        // just under it: none, until a lower answer in the new segment.
+        FastVerify.Link edge = cruises(new FastVerify.Link(FastVerify.Record.fresh(68)), new double[]{19}, 0, 20);
+        dip(edge, FastVerify.MOVING_KMH);
+        cruises(edge, new double[]{16.5}, 0, 20);
+        check(edge.descended(), "19, a report at " + FastVerify.MOVING_KMH + " km/h, then 16.5: a descent: " + edge.record.encode());
+        FastVerify.Link stop = cruises(new FastVerify.Link(FastVerify.Record.fresh(68)), new double[]{19}, 0, 20);
+        dip(stop, FastVerify.MOVING_KMH - 0.1);
+        cruises(stop, new double[]{16.5}, 0, 20);
+        check(!stop.descended(), "19, a report under " + FastVerify.MOVING_KMH + " km/h (a stop), then 16.5: no descent: " + stop.record.encode());
+        cruises(stop, new double[]{14}, 0, 20);
+        check(stop.descended(), "then 14 (2.5 under 16.5, the same segment): a descent: " + stop.record.encode());
+        // A stop can hide between reports a second apart, not from the answers (3 a second): an answer under MOVING_KMH ends
+        // the segment too, and so does any answer's byte reading under it at the band nearest the latest report, sure of its
+        // band or not (speedRead). At MOVING_KMH, or nearest the report a band up (2.0 beside 16: 27.6), it doesn't.
+        String[] how = {"an answer at " + FastVerify.MOVING_KMH, "an answer under " + FastVerify.MOVING_KMH, "a byte reading 2.0 beside 12",
+                "a byte reading 10.0 beside 12", "a byte reading 2.0 beside 16 (27.6)"};
+        boolean[] descends = {true, false, false, true, true};
+        for (int i = 0; i < how.length; i++) {
+            FastVerify.Link l = cruises(new FastVerify.Link(FastVerify.Record.fresh(68)), new double[]{19}, 0, 20);
+            long t = cruiseMs;
+            l.speedReport(i == 4 ? 16 : 12, t);
+            if (i < 2) l.speedAnswer(FastVerify.MOVING_KMH - (i == 0 ? 0 : 0.1), t + 100, t + 300);
+            else l.speedRead(i == 3 ? 10.0 : 2.0, t + 100);
+            cruiseMs = t + 5000;
+            cruises(l, new double[]{16.5}, 0, 20);
+            check(l.descended() == descends[i], "19, " + how[i] + ", then 16.5: " + (descends[i] ? "a descent" : "no descent") + ": " + l.record.encode());
+        }
+        // FastSpeedReads hands every answer's byte over, whether a band fitted or not; none for a refusal or a wrong length.
+        FastSpeedReads r = reads();
+        r.pushed(12, 0);
+        r.asked(100);
+        r.answered(0, answer(20), 300);
+        check(r.wireKmh() != null && r.wireKmh() == 2.0, "the byte read: 2.0: " + r.wireKmh());
+        r.asked(400);
+        r.answered(0, Arrays.copyOf(answer(20), 12), 600);
+        check(r.wireKmh() == null, "a wrong length: none");
+    }
+    /** One report at kmh inside cruises()' clock (no answers). */
+    private static void dip(FastVerify.Link l, double kmh) { l.speedReport(kmh, cruiseMs); cruiseMs += 5000; }
     /** cruises()' clock: only ever forward, past any link's own times. */
     static long cruiseMs = 1_000_000;
     /** Cruises at each speed (reports steady at it), n answers each, off km/h above it. */
@@ -986,6 +1121,8 @@ public final class FastVerifyTest {
         check(ble.contains("FastVerify.Link check=fastCheck();") && ble.contains("Double kmh=fastReads.checkKmh();\n            if(check!=null&&kmh!=null)check.speedAnswer(kmh,fastReads.answerAskedMs(),now());")
                 && ble.contains("if(check!=null&&fastReads.disagreements()!=drops)check.speedDisagreed(fastReads.answerAskedMs(),now());")
                 && ble.contains("check.powerAnswer(s.volts,s.amps,fastPower.askedMs(),now());"), "the check sees every confirmed answer and every dropped chain, with when each was asked");
+        check(ble.contains("Double wire=fastReads.wireKmh();\n            if(check!=null&&wire!=null)check.speedRead(wire,fastReads.answerAskedMs());\n            Double kmh=fastReads.checkKmh();"),
+                "and every answer's byte, sure of its band or not, before the answer itself (the moving segment's end)");
         check(ble.contains("boolean shown=c.speedShown();fastReads.showing(shown);"), "a scooter being checked shows nothing faster");
         check(ble.contains("c.end();fastCheckSave(before,true);") && ble.contains("private void fastStop(){handler.removeCallbacks(fastTickRun);fastLoop.stop();fastCheckEnd();"),
                 "every end of a link (close(), suspend()) saves what the check learned");
