@@ -172,6 +172,12 @@ final class RidingControlsRenderTests: XCTestCase {
         config.save(layout)
     }
 
+    /// A stop after a short roll: the speed push needs a reading before it (the scooter double's first 0 alone reads as none).
+    private func stop(_ m: RidingModel) {
+        ride(m, tenths: 60)
+        standStill(m)
+    }
+
     private func ride(_ m: RidingModel, tenths: Int) {
         for _ in 0..<4 { transport.ride(speedTenths: tenths); clock.advance(1_000); settle() }
         XCTAssertFalse(m.snapshot.stoppedShown, "moving: no stopped controls")
@@ -252,7 +258,7 @@ final class RidingControlsRenderTests: XCTestCase {
         pick(RidingLayout.FOCUS, ["chip_1": RidingLayout.BATTERY_TEMPERATURE, "chip_2": RidingLayout.CLOCK])
         connect()
         let m = open()
-        standStill(m)
+        stop(m)
         try shoot("focus-stopped", dir) { RidingView(model: m, leave: {}) }
         m.close()
     }
@@ -263,7 +269,7 @@ final class RidingControlsRenderTests: XCTestCase {
         pick(RidingLayout.HALO)
         connect()
         let m = open()
-        standStill(m)
+        stop(m)
         try shoot("tune-menu", dir) { RidingEditorSheet(model: m) }
         m.close()
     }
@@ -272,11 +278,11 @@ final class RidingControlsRenderTests: XCTestCase {
 extension RidingControlsRenderTests {
     /// Row 26: Android's riding haptics: the moon, each brightness step and Record's start tick; a refused stopped Lock
     /// buzzes (Haptics.reject). Nothing else changes: the refused tap sends nothing.
-    func testRidingHaptics() {
+    @MainActor func testRidingHaptics() {
         pick(RidingLayout.FOCUS)
         connect()
         let m = open()
-        standStill(m)
+        stop(m)
         VoltHaptics.played = []
         m.toggleNight()
         XCTAssertEqual(VoltHaptics.played, ["tick"], "the moon")

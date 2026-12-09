@@ -25,7 +25,7 @@ struct RidingDiscMotion: Equatable {
     /// Turns toward shown or gone from where it is now; the length (seconds) for the rest of the way, 0 with motion off.
     mutating func want(_ shown: Bool, nowMs: Double, animationsOn: Bool) -> Double {
         let here = at(nowMs)
-        let ms = RidingDisc.duration(fullMs: MotionTiming.CHANGE_MS, from: here, target: shown, animationsOn: animationsOn)
+        let ms = VoltKit.RidingDisc.duration(fullMs: MotionTiming.CHANGE_MS, from: here, target: shown, animationsOn: animationsOn)
         from = here; to = shown ? 1 : 0; startMs = nowMs; durationMs = Double(ms)
         return Double(ms) / 1000
     }
@@ -58,12 +58,12 @@ struct RidingDiscFrame: ViewModifier, Animatable {
         let p = Float(progress)
         switch part {
         case .readout:
-            content.opacity(Double(RidingDisc.readout(p)))
+            content.opacity(Double(VoltKit.RidingDisc.readout(p)))
         case .button:
-            content.scaleEffect(CGFloat(RidingDisc.scale(p))).opacity(Double(RidingDisc.alpha(p)))
+            content.scaleEffect(CGFloat(VoltKit.RidingDisc.scale(p))).opacity(Double(VoltKit.RidingDisc.alpha(p)))
         case .tune(let place):
-            content.scaleEffect(CGFloat(RidingDisc.scale(p))).opacity(Double(RidingDisc.alpha(p)))
-                .frame(width: place * CGFloat(RidingDisc.width(p)), alignment: .trailing)
+            content.scaleEffect(CGFloat(VoltKit.RidingDisc.scale(p))).opacity(Double(VoltKit.RidingDisc.alpha(p)))
+                .frame(width: place * CGFloat(VoltKit.RidingDisc.width(p)), alignment: .trailing)
         }
     }
 }

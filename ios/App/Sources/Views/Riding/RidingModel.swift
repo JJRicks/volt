@@ -171,10 +171,15 @@ final class RidingModel: ObservableObject {
         pumpLock()
     }
 
+    /// Riding mode's haptics (VoltHaptics, main-actor): played at once on the main thread, else queued there.
+    static func haptic(_ play: @escaping @MainActor () -> Void) {
+        if Thread.isMainThread { MainActor.assumeIsolated { play() } } else { Task { @MainActor in play() } }
+    }
+
     /// A stopped Lock tap refused or put back: its words, and Android's reject buzz (Haptics.reject).
     private func refuse(_ words: String?) {
         lockNote = words
-        VoltHaptics.reject()
+        RidingModel.haptic { VoltHaptics.reject() }
     }
 
     /// One look at a waiting tap: each refresh, and at once after a tap.
@@ -538,7 +543,7 @@ final class RidingModel: ObservableObject {
         session.feed(metrics, nowMs: now, charging: charging, units: units, tenths: layout.on(RidingLayout.TENTHS))
         if session.values.takeScaleChanged() { config.save(session.values.scale) }
         // The battery dropped into amber or red: a tick (RidingScreen.refresh's takeBandDrop).
-        if session.takeBandDrop() { VoltHaptics.tick() }
+        if session.takeBandDrop() { RidingModel.haptic { VoltHaptics.tick() } }
 
         var next = RidingSnapshot()
         next.nowMs = now
@@ -980,7 +985,7 @@ final class RidingModel: ObservableObject {
     func toggleNight() {
         guard !closed else { return }
         override = NightSchedule.tap(nightState, shown: snapshot.night)
-        VoltHaptics.tick()
+        RidingModel.haptic { VoltHaptics.tick() }
         refresh()
     }
 
@@ -995,7 +1000,7 @@ final class RidingModel: ObservableObject {
                                                showingStop: snapshot.recording)
         switch action {
         case RidingFrames.START:
-            VoltHaptics.tick()
+            RidingModel.haptic { VoltHaptics.tick() }
             // Home's Record (RidePageContent.recordTapped): GPS route's location ask first when never asked, then the
             // notifications prompt from this tap and the Live Activity once the ride is recording.
             let rides = app.rides
@@ -1015,7 +1020,7 @@ final class RidingModel: ObservableObject {
     func brightnessStep(_ delta: Int) {
         brightness.step(delta, clock.nowMs)
         // Each step ticks (RidingDisplay.changed).
-        VoltHaptics.tick()
+        RidingModel.haptic { VoltHaptics.tick() }
         refresh()
     }
 
