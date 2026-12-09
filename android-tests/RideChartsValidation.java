@@ -226,6 +226,12 @@ public final class RideChartsValidation extends ValidationInstrumentation {
         call(cold, "flushIndex", new Class<?>[0]);
         store = cold;
         Object kept = service.settings.getStringSet("ride_chart_series", null);
+        // Ride details' warning codes read (#992) replays this ride's journal, which would cache its temperatures too, so
+        // the graph would need no read: here those reads fail at once, leaving the index's preview as this step needs.
+        replayHook(() -> {
+            for (StackTraceElement frame : Thread.currentThread().getStackTrace())
+                if (frame.getClassName().contains("$WarningSection")) throw new IllegalStateException("no warning codes read in this step");
+        });
         main(() -> { setField(service, "rides", cold); service.settings.edit().putStringSet("ride_chart_series", new LinkedHashSet<>(Arrays.asList("power_w"))).commit(); });
         openRide(theme);
         View inline = panel();
@@ -260,6 +266,13 @@ public final class RideChartsValidation extends ValidationInstrumentation {
         note(theme + " uncovered: the read ran again, Battery temperature " + line.min + "–" + line.max + " " + line.unit);
         java.util.Set<String> back = (java.util.Set<String>) kept;
         main(() -> service.settings.edit().putStringSet("ride_chart_series", new LinkedHashSet<>(back)).commit());
+        replayHook(null);
+    }
+    /** Sets RideStore's test hook, run at the start of each journal replay (null: none). */
+    private static void replayHook(Runnable hook) throws Exception {
+        Field field = RideStore.class.getDeclaredField("replayHook");
+        field.setAccessible(true);
+        field.set(null, hook);
     }
     /** The series chip in panel whose text starts with label. */
     private static View choice(View panel, String label) {
@@ -552,10 +565,11 @@ public final class RideChartsValidation extends ValidationInstrumentation {
         main(() -> setField(service, "rides", cold));
         showRides("dark");
         Object screen = field(activity, "screen");
+        // Unfolded, the pane shows a ride already: its codes read (not held) finishes before the count starts.
+        await(() -> { for (Object section : (java.util.Set<?>) field(screen, "attachedWarnings")) if (field(section, "load") != null) return false; return true; },
+                "a codes read already running never finished", 20000);
         java.util.concurrent.atomic.AtomicInteger started = new java.util.concurrent.atomic.AtomicInteger(), interrupted = new java.util.concurrent.atomic.AtomicInteger();
-        Field hook = RideStore.class.getDeclaredField("replayHook");
-        hook.setAccessible(true);
-        hook.set(null, (Runnable) () -> {
+        replayHook(() -> {
             if (Thread.currentThread() != field(screen, "warningThread")) return;
             started.incrementAndGet();
             try { Thread.sleep(8000); } catch (InterruptedException cancelled) { interrupted.incrementAndGet(); Thread.currentThread().interrupt(); }
@@ -602,7 +616,7 @@ public final class RideChartsValidation extends ValidationInstrumentation {
             require(started.get() == (wide ? 4 : 3) && shownIn < 5000, "reopened, no codes read again: " + started.get() + " reads, " + shownIn + " ms");
             closePages();
         } finally {
-            hook.set(null, null);
+            replayHook(null);
         }
     }
 
@@ -995,6 +1009,7 @@ public final class RideChartsValidation extends ValidationInstrumentation {
     /** Undoes this run: its ride and charge, the window size and font scale, and the preference files as they were. */
     @SuppressWarnings("unchecked")
     private void cleanup(Map<String, Map<String, ?>> before) {
+        try { replayHook(null); } catch (Throwable ignored) { }
         try {
             if (activity != null) {
                 if (rideId != null) {
