@@ -48,9 +48,10 @@ final class RidingGaugeRenderTests: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(0.005))
     }
 
-    /// Riding mode in a frame on the simulation, `seconds` into its ride loop.
+    /// Riding mode in a frame on the simulation, `seconds` into its ride loop. Unplugged and unlocked: a locked
+    /// simulated scooter stands still (SimulationScene.riding), and Charge's defaults are plugged in and locked.
     private func open(_ frame: String, seconds: Int) -> RidingModel {
-        let c = app.startSimulation(charge: SimulationScene.Charge(startPercent: 64, limit: 50))
+        let c = app.startSimulation(charge: SimulationScene.Charge(startPercent: 64, limit: 50, pluggedIn: false, locked: false))
         let config = RidingConfig(UserDefaultsPrefStorage(settings), profileId: c.scooterID?.uuidString ?? app.activeScooter?.id.uuidString ?? "simulation")
         let layout = config.layout()
         if layout.setFrame(frame) { config.save(layout) }
