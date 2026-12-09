@@ -233,7 +233,11 @@ public final class Session {
     private var ownerCheckRounds = 0
     /// What waits to go out. A compatibility check's own reads are marked: they go out only while that check still
     /// wants them (BleController's discoveryQueue), and an ordinary read never merges into one.
-    private struct Queued: Equatable { let frame: OutboundFrame; let discovery: Bool }
+    private struct Queued: Equatable {
+        let frame: OutboundFrame; let discovery: Bool
+        /// Faster live readings' own 0x71 read (BleController's fastQueued): counted as asked only when pump() sends it.
+        var fast = false
+    }
     private var queue: [Queued] = []
     private var writing = false
     private var writeOperation = 0
@@ -346,7 +350,7 @@ public final class Session {
             #if DEBUG
             wakeTap?.received(cmd: frame.cmd, count: frame.data.count)
             #endif
-            if !frame.data.isEmpty, !ScooterCommands.sensitiveCommand(frame.cmd) {
+            if !frame.data.isEmpty, !ScooterCommands.sensitiveCommand(frame.cmd), !(frame.cmd == FastSpeedReads.CMD && fastLoop.running()) {
                 delegate?.sessionActivity(self, String(format: "Receive 0x%02lX · status %ld · %ld bytes", frame.cmd, frame.error, frame.data.count - 1))
             }
             handle(frame)
@@ -494,6 +498,7 @@ public final class Session {
         // A held change looks before the new report reaches the readings: a sample that went stale since the last
         // report closed its gate too, and this report would refresh it (the send-time look follows as before).
         if f.cmd == 0x91 || f.cmd == 0x92 { lookAtHeldChange() }
+        if f.cmd != 0x7a && f.cmd != 0x63 { fastFrame(f) }
         feed(f)
         if f.cmd == 0x7a && role == .owner { pinReply(f) }
         // The try sees every status reply (an unaccepted one is still an answer) and its own write's reply.
@@ -973,10 +978,12 @@ public final class Session {
 
     // MARK: writes, one at a time
 
-    private func send(_ frame: OutboundFrame, discovery: Bool = false) {
+    private func send(_ frame: OutboundFrame, discovery: Bool = false, fast: Bool = false) {
         guard !state.isTerminal else { return }
-        let entry = Queued(frame: frame, discovery: discovery)
-        if case .read = frame.kind, queue.contains(entry) { return }
+        let entry = Queued(frame: frame, discovery: discovery, fast: fast)
+        // A read already waiting for the same owner serves both (BleController.send): a faster read the queue already
+        // holds is no read of ours, and an ordinary one behind a faster read rides on it.
+        if case .read = frame.kind, queue.contains(where: { $0.frame == frame && $0.discovery == discovery }) { return }
         #if DEBUG
         if wakeInPoll && !discovery { wakePollFrames.append(frame) }
         #endif
@@ -1013,6 +1020,12 @@ public final class Session {
         }
         // Last line of defence: only reads, the owner check, its reply and the one admitted change reach the link.
         guard MutationGate.mayTransmit(frame.bytes, mutation?.frame.bytes) else { event("Unadmitted write dropped"); pump(); return }
+        // Faster live readings' read waits for no write: one started since it was queued drops it here (never the write).
+        if entry.fast {
+            fastQueued = false
+            if fastWriteBusy { pump(); return }
+            fastReads.asked(scheduler.nowMs)
+        }
         if case .read(let command) = frame.kind {
             policy?.requested(command, nowMs: scheduler.awakeMs)
             // Every status read out is counted, so a try never takes an older poll's reply for its own (GuidedTest).
@@ -1046,7 +1059,10 @@ public final class Session {
         if let i = wakePollFrames.firstIndex(of: frame) { wakePollFrames.remove(at: i); wakeTap?.sent("poll") }
         else { wakeTap?.sent(WakeTapKind.of(frame)) }
         #endif
-        if frame.bytes.count > 3, !ScooterCommands.sensitiveCommand(Int(frame.bytes[3])) {
+        // The extra reads' frames (several a second) are counted in one line instead (fastSummary), so the activity keeps
+        // its history.
+        if frame.bytes.count > 3, !ScooterCommands.sensitiveCommand(Int(frame.bytes[3])),
+           !(Int(frame.bytes[3]) == FastSpeedReads.CMD && fastLoop.running()) {
             delegate?.sessionActivity(self, String(format: "Send 0x%02lX (%ld bytes)", Int(frame.bytes[3]), frame.bytes.count))
         }
         link.write(frame)
@@ -1837,6 +1853,8 @@ public final class Session {
     private func setState(_ next: SessionState) {
         guard next != state else { return }
         state = next
+        // Every end of the link ends the faster reads' loop with it, and says their counts once.
+        if next.isTerminal && fastLinked { fastLoop.stop(); fastQueued = false; fastSummary(ending: true) }
         delegate?.sessionStateChanged(self)
     }
 
@@ -1849,12 +1867,87 @@ public final class Session {
     public var fasterReadingsEnabled: () -> Bool = { false }
     /// Volt is in front (BleController.visible).
     public var fasterReadingsInFront: () -> Bool = { true }
-    public func liveSpeedShown() {}
-    public func fastSpeedKmh() -> Double? { nil }
-    public func fastSpeedMs() -> Int64 { -1 }
-    public func fastMovingKmh() -> Double? { nil }
-    public func fastMovingMs() -> Int64 { -1 }
-    public func fastSpeedTop(_ sinceMs: Int64) -> Double? { nil }
+    /// This link's extra 0x71 reads (a Session is one link: a reconnect is a new Session, so they start again with it).
+    private let fastReads = FastSpeedReads()
+    private let fastLoop = FastSpeedReads.Loop()
+    private var fastLinked = false, fastQueued = false
+    private var fastLoggedReads: Int64 = 0, fastLoggedMisses: Int64 = 0, fastSummaryMs: Int64 = 0
+    static let fastTickMs: Int64 = 50, fastSummaryEveryMs: Int64 = 60_000
+
+    /// A screen showing the live speed says so on each refresh (riding mode); the extra reads run while one has within
+    /// FastSpeedReads.SHOWN_HOLD_MS, and stop on their own once none has. Never on the simulator.
+    public func liveSpeedShown() {
+        if simulated || state.isTerminal { return }
+        fastReads.shown(scheduler.nowMs)
+        if fastLoop.start(fasterReadingsEnabled()) { postFastTick(0) }
+    }
+    /// The newest 0x71 speed accepted for showing (km/h) and when (nowMs), or nil / -1. Never a recording's input.
+    public func fastSpeedKmh() -> Double? { state == .ready ? fastReads.sampleKmh() : nil }
+    public func fastSpeedMs() -> Int64 { state == .ready ? fastReads.sampleMs() : -1 }
+    /// The stillness gates' moving evidence from the 0x71 answers (FastSpeedReads.movingKmh), or nil / -1.
+    public func fastMovingKmh() -> Double? { state == .ready ? fastReads.movingKmh() : nil }
+    public func fastMovingMs() -> Int64 { state == .ready ? fastReads.movingMs() : -1 }
+    /// Riding mode's Max share from the 0x71 answers: shown speeds a later push agreed with, since the session opened.
+    public func fastSpeedTop(_ sinceMs: Int64) -> Double? { state == .ready ? fastReads.top(sinceMs) : nil }
+    /// Whether the Lab offers Faster live readings for this scooter: its 0x71 speed layout is known
+    /// (ModelRegistry.rideReadSpeedKnown; a simulated model too, which never reads).
+    public static func fasterReadingsOffered(_ d: DeviceDescriptor?) -> Bool { ModelRegistry.rideReadSpeedKnown(d) != nil }
+
+    /// A write in flight or waiting (every write is the admitted change), a PIN read, a try or a model check.
+    private var fastWriteBusy: Bool { mutation != nil || pinReadPending || (test.map { !$0.terminal } ?? false) || discovering }
+    private func fastLink() {
+        if fastLinked { return }
+        fastLinked = true
+        fastReads.reset(ModelRegistry.rideReadSpeed(descriptor))
+    }
+    private func postFastTick(_ delayMs: Int64) {
+        let session = generation
+        scheduler.after(delayMs) { [weak self] in
+            guard let self else { return }
+            guard self.generation == session, !self.state.isTerminal else { self.fastLoop.stop(); return }
+            self.fastTick()
+        }
+    }
+    private func fastTick() {
+        let t = scheduler.nowMs
+        fastLink()
+        fastReads.layout(ModelRegistry.rideReadSpeed(descriptor))
+        fastReads.expire(t)
+        if fastQueued && !queue.contains(where: { $0.fast }) { fastQueued = false }
+        let ready = !simulated && state == .ready && authenticated
+        let wanted = fastReads.wanted(fasterReadingsEnabled(), ready, fasterReadingsInFront(), t)
+        if !fastLoop.keep(wanted, fastReads.outstanding(), fastQueued) { fastSummary(ending: true); return }
+        // Queued, it counts as asked only when pump() sends it (its answer is due from then); a read the queue already
+        // held (send()'s duplicate check) or refused is no read of ours.
+        if !fastQueued && fastReads.due(wanted, fastWriteBusy, t) {
+            fastQueued = true
+            send(.read(.drive), fast: true)
+            if fastQueued && !queue.contains(where: { $0.fast }) { fastQueued = false }
+        }
+        if t - fastSummaryMs >= Session.fastSummaryEveryMs { fastSummary(ending: false) }
+        postFastTick(Session.fastTickMs)
+    }
+    /// The connection activity's counts (numbers only): once a minute while reading, and when the reads end.
+    private func fastSummary(ending: Bool) {
+        let reads = fastReads.reads(), misses = fastReads.misses()
+        fastSummaryMs = scheduler.nowMs
+        if reads == fastLoggedReads && misses == fastLoggedMisses { return }
+        fastLoggedReads = reads; fastLoggedMisses = misses
+        event(fastReads.summary())
+    }
+    /// A received frame, before telemetry: the push's speed for the cross-check, and a 0x71 answer.
+    private func fastFrame(_ f: Frame) {
+        fastLink()
+        if (f.cmd == 0x91 || f.cmd == 0x92) && f.error == 0 && f.data.count >= (f.cmd == 0x91 ? 4 : 5) {
+            let kmh: Double = f.cmd == 0x91 ? Double(f.data[3]) : Double(Int(f.data[3]) | Int(f.data[4]) << 8) / 10.0
+            fastReads.pushed(kmh, scheduler.nowMs)
+        }
+        if f.cmd == FastSpeedReads.CMD && fastReads.outstanding() {
+            let before = fastReads.stop()
+            fastReads.answered(f.error, Array(f.data.dropFirst()), scheduler.nowMs)
+            if before != fastReads.stop() { fastSummary(ending: true) }
+        }
+    }
 }
 
 /// A scheduler driven by hand, for tests and the simulated scooter.
