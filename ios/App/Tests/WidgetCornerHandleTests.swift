@@ -27,29 +27,6 @@ final class WidgetCornerHandleTests: XCTestCase {
         UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
     }
 
-    /// The simulation's default dashboard, being edited.
-    @MainActor
-    private func editing() -> (WidgetsEditor, ScooterConnection) {
-        let live = model.startSimulation()
-        clock.advance(6_000)
-        let editor = model.widgetsEditor(for: live)
-        if !editor.editing { editor.toggleEditing() }
-        XCTAssertTrue(editor.editing)
-        return (editor, live)
-    }
-
-    /// Home's grid as the page shows it: the page's sides, 12 pt under what's above it, on the page's background.
-    @MainActor
-    private func page(_ editor: WidgetsEditor, _ c: ScooterConnection) -> some View {
-        ScrollView {
-            WidgetsGrid(editor: editor, state: DashboardState(c), connection: c, actions: WidgetActions())
-                .padding(.horizontal, VoltMetrics.pageSide)
-                .padding(.top, 12)
-        }
-        .background(VoltPalette.background)
-        .environmentObject(model)
-    }
-
     @MainActor
     func testRenders() throws {
         guard let dir = ProcessInfo.processInfo.environment["RENDER_DIR"] else { throw XCTSkip("RENDER_DIR not set") }
@@ -61,5 +38,32 @@ final class WidgetCornerHandleTests: XCTestCase {
                 try TestRenderPNG.png(page(editor, live), width: width, type: type, to: url, scheme: scheme)
             }
         }
+    }
+
+    /// The simulation's default dashboard, being edited.
+    @MainActor
+    private func editing() -> (WidgetsEditor, ScooterConnection) {
+        let live = model.startSimulation()
+        clock.advance(6_000)
+        let editor = model.widgetsEditor(for: live)
+        if !editor.editing { editor.toggleEditing() }
+        XCTAssertTrue(editor.editing)
+        return (editor, live)
+    }
+
+    /// The grid's top in the drawing.
+    static let top: CGFloat = 12
+
+    /// Home's grid as the page shows it: the page's sides, 12 pt down, on the page's background, from the drawing's top
+    /// left (safe areas ignored, so the cards are where the test expects them).
+    @MainActor
+    private func page(_ editor: WidgetsEditor, _ c: ScooterConnection) -> some View {
+        WidgetsGrid(editor: editor, state: DashboardState(c), connection: c, actions: WidgetActions())
+            .padding(.horizontal, VoltMetrics.pageSide)
+            .padding(.top, WidgetCornerHandleTests.top)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .background(VoltPalette.background)
+            .ignoresSafeArea()
+            .environmentObject(model)
     }
 }
