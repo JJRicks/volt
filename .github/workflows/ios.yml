@@ -285,6 +285,7 @@ on:
       - 'src/com/jjricks/volt/RidingSpeed.java'
       - 'src/com/jjricks/volt/RidingUnitLine.java'
       - 'src/com/jjricks/volt/RidingValues.java'
+      - 'src/com/jjricks/volt/RidingVolumeKeys.java'
       - 'src/com/jjricks/volt/RoutePopupPlacement.java'
       - 'src/com/jjricks/volt/RouteSpeedScale.java'
       - 'src/com/jjricks/volt/ScooterCommands.java'

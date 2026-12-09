@@ -114,7 +114,7 @@ final class RidingSlider {
             super.onInitializeAccessibilityNodeInfo(info);
             if (!speaks) return;
             int count = Math.max(1, notches.count()), notch = Math.max(0, notches.notch());
-            info.setClassName("android.widget.SeekBar");
+            info.setClassName(android.widget.SeekBar.class.getName());
             info.setRangeInfo(AccessibilityNodeInfo.RangeInfo.obtain(AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_PERCENT,
                     0, 100, Math.round(100f * notch / count)));
             if (notch < count) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);

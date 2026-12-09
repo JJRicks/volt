@@ -1,12 +1,13 @@
 package com.jjricks.volt;
 
 import android.app.Activity;
-import android.content.BroadcastReceiver;
 import android.content.Context;
-import android.content.Intent;
-import android.content.IntentFilter;
+import android.database.ContentObserver;
 import android.media.AudioManager;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
@@ -26,7 +27,6 @@ import android.widget.TextView;
  * + by name and the track as "Media volume" with its percent.
  */
 final class RidingVolumeSlider {
-    private static final String CHANGED = "android.media.VOLUME_CHANGED_ACTION";
     private final Activity activity;
     private final Ui ui;
     private final AudioManager audio;
@@ -36,8 +36,9 @@ final class RidingVolumeSlider {
     private final RidingSlider.Track track;
     private boolean listening;
 
-    private final BroadcastReceiver changes = new BroadcastReceiver() {
-        @Override public void onReceive(Context context, Intent intent) { track.invalidate(); }
+    /** Android keeps each stream's volume in its system settings: a change there may be the media volume's. */
+    private final ContentObserver changes = new ContentObserver(new Handler(Looper.getMainLooper())) {
+        @Override public void onChange(boolean selfChange) { track.invalidate(); }
     };
 
     /** ignored: the volume buttons are Ignored, so riding mode shows the slider (unless the phone's volume is fixed). */
@@ -99,15 +100,15 @@ final class RidingVolumeSlider {
         track.invalidate();
     }
 
-    /** Volume changes made elsewhere redraw the track, only while the row is on screen. */
+    /**
+     * Volume changes made elsewhere (a headset's buttons, the notification shade) redraw the track, only while the row is
+     * on screen: Android saves each stream's volume in its system settings, so watching them catches the media volume's.
+     */
     private void listen(boolean on) {
         if (on == listening || on && !shown) return;
         try {
-            if (on) {
-                IntentFilter filter = new IntentFilter(CHANGED);
-                if (Build.VERSION.SDK_INT >= 33) activity.registerReceiver(changes, filter, Context.RECEIVER_NOT_EXPORTED);
-                else activity.registerReceiver(changes, filter);
-            } else activity.unregisterReceiver(changes);
+            if (on) activity.getContentResolver().registerContentObserver(Settings.System.CONTENT_URI, true, changes);
+            else activity.getContentResolver().unregisterContentObserver(changes);
             listening = on;
         } catch (RuntimeException alreadyGone) { listening = false; }
         track.invalidate();
