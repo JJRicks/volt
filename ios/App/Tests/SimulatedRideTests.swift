@@ -321,4 +321,56 @@ final class SimulatedRideTests: XCTestCase {
         XCTAssertTrue(text.hasSuffix("\n"), "the torn row is cut back to the last whole one")
         XCTAssertFalse(text.contains("GPS,17918064\n") || text.hasSuffix("GPS,17918064"))
     }
+
+    // MARK: one rule (council #1028 r2): a simulated ride shows only in All rides and its own page
+
+    /// r2 F02 (P2): Home's last-ride surfaces skip a simulated ride: Just back never offers it and the Ride line says
+    /// "no rides", as its made-up distance isn't the rider's.
+    func testHomesLastRideSurfacesNeverShowASimulatedRide() throws {
+        simulate()
+        XCTAssertEqual(tapStart(), .started)
+        let id = try XCTUnwrap(model.rides.active?.id)
+        walk(seconds: 30)
+        XCTAssertEqual(tapStop(), .stopped)
+        settle { self.model.rides.rides.contains { $0.id == id } }
+        model.exitSimulation()
+        settle()
+        clock.advance(60_000)
+        let wall = w0 + clock.nowMs
+        XCTAssertEqual(model.rideSummary(now: Date(timeIntervalSince1970: Double(wall) / 1000)), HubSummaryText.rideNone,
+                       "Home's Ride line: no ride of the rider's")
+        let keeper = HomeMomentKeeper()
+        let next = keeper.next(chargingOn: true, charging: false, recordingOn: true, rideOn: true, rides: model.rides, dismissed: nil, now: wall)
+        XCTAssertNil(next.ride, "Just back never picks a simulated ride")
+        XCTAssertNotEqual(next.moment, .justBack)
+    }
+
+    /// r2 F01 (P2): a short simulated ride that recovery discards (held for Undo) takes its phone files with it, so no
+    /// GPS file is left in phone-rides without a ride; Undo brings both back.
+    func testARecoveredRideHeldAsTooShortTakesItsPhoneFilesWithIt() throws {
+        simulate()
+        XCTAssertEqual(tapStart(), .started)
+        settle { self.hardware.started != nil }
+        let id = try XCTUnwrap(model.rides.active?.id)
+        clock.advance(2_000)
+        model.rides.tick()
+        settle()
+        model.phone.flush()
+        settle()
+        let raw = root.appendingPathComponent("phone-rides/\(id)-phone.csv"), motion = root.appendingPathComponent("phone-rides/\(id)-motion.csv")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: raw.path), "the phone journal was started")
+        // iOS ends Volt two seconds in; the relaunch finishes the ride at its last row, too short to keep.
+        hardware = FakePhoneHardware()
+        clock.advance(60_000)
+        let relaunched = makeModel()
+        relaunched.rides.open()
+        settle(relaunched) { relaunched.rides.storageReady && relaunched.rides.history == .loaded }
+        XCTAssertEqual(relaunched.rides.undoOffer?.rideId, id, "too short: held for Undo")
+        settle(relaunched)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: raw.path), "its GPS file is held with it, not left behind")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: motion.path))
+        relaunched.rides.undo(id)
+        settle(relaunched) { relaunched.rides.rides.contains { $0.id == id } }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: raw.path), "Undo brings the GPS file back with the ride")
+    }
 }

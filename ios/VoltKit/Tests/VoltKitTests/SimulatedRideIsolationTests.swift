@@ -87,4 +87,41 @@ final class SimulatedRideIsolationTests: XCTestCase {
         XCTAssertNil(policy.nextDeadline, "no countdown to wake for")
         XCTAssertEqual(policy.nextCountdown, .NONE)
     }
+
+    /// Council #1028 r2 F03 (P2): no backup and no .voltrides file ever holds a simulated ride or its phone files (its
+    /// GPS route and motion), so neither Android nor another iPhone can restore one onto a real scooter. The real
+    /// ride beside it travels as before.
+    func testNoBackupOrRideFileCarriesASimulatedRideOrItsPhoneFiles() throws {
+        let lib = try library()
+        let real = try ride(lib, "A", now - day)
+        let sim = try ride(lib, "simulation", now - 2 * day)
+        let phone = try PhoneRideJournal(directory: root.appendingPathComponent("phone-rides"))
+        for id in [real, sim] { try phone.start(id, wallMs: now - day, monoMs: 0); try phone.stop(id, wallMs: now - day + 600_000, monoMs: 600_000) }
+        // A backup of the rides (the same files a complete backup writes).
+        let password = "a long backup password"
+        let sealed = MemorySink()
+        try BackupArchive.write(sealed, password: password, categories: ["rides"], preferences: BackupPrefs(),
+                                sources: BackupSourceFiles(files: root, database: nil), versionCode: 1)
+        let plain = MemorySink()
+        try BackupContainer.decrypt(ByteSource(bytes: sealed.bytes), plain, password: password)
+        let names = try zipNames(plain.bytes)
+        XCTAssertTrue(names.contains("files/rides/\(real).csv"), "\(names)")
+        XCTAssertTrue(names.contains("files/phone-rides/\(real)-phone.csv"))
+        XCTAssertTrue(names.contains("files/phone-rides/\(real)-motion.csv"))
+        XCTAssertFalse(names.contains { $0.contains(sim) }, "no simulated ride nor its phone files: \(names)")
+        // A .voltrides file.
+        let rides = MemorySink()
+        XCTAssertEqual(try RideArchive.write(files: root, rides, profileNames: [:]), 1, "only the real ride")
+        let archived = try zipNames(rides.bytes)
+        XCTAssertTrue(archived.contains("rides/\(real).csv"), "\(archived)")
+        XCTAssertTrue(archived.contains("phone-rides/\(real)-phone.csv"))
+        XCTAssertFalse(archived.contains { $0.contains(sim) }, "no simulated ride nor its phone files: \(archived)")
+    }
+
+    private func zipNames(_ bytes: [UInt8]) throws -> [String] {
+        let zip = ZipReader(ByteSource(bytes: bytes))
+        var names: [String] = []
+        while let entry = try zip.nextEntry() { names.append(entry.name); _ = try BackupFiles.readBounded(zip, 64 << 20) }
+        return names
+    }
 }
