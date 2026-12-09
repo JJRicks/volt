@@ -88,6 +88,13 @@ final class SetupQuestionsTests: XCTestCase {
         }
     }
 
+    /// The answer and way cards' icons and the warning's triangle are Android's drawings, never the fallback circle.
+    func testTheNewIconsAreDrawn() {
+        for key in ["screen", "edit", "warn", "lock", "plus", "download", "chevron"] {
+            XCTAssertTrue(VoltLineIcon.drawn.contains(key) || VoltLineIcon.drawnForSetup.contains(key), key)
+        }
+    }
+
     // MARK: Back and Change
 
     func testChangeAndBackWalkTheQuestionsAndKeepTheAnswers() {

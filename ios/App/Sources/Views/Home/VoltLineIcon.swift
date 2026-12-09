@@ -10,8 +10,9 @@ struct VoltLineIcon: View {
     var size: CGFloat
     var fallback: String? = nil
 
-    /// The setup guide's own keys (Welcome's tiles, the path cards, Settings' setup checklist).
-    static let drawnForSetup: Set<String> = ["download", "export", "tune", "settings", "info"]
+    /// The setup guide's own keys (Welcome's tiles, the path cards, Settings' setup checklist; #994's answer and way
+    /// cards and the ways page's warning).
+    static let drawnForSetup: Set<String> = ["download", "export", "tune", "settings", "info", "screen", "edit", "pencil", "warn"]
 
     static let drawn: Set<String> = ["speed", "speed_max", "speed_average", "clock", "history", "bulb", "stats", "chart", "analytics",
                                      "battery", "rides", "route", "lock", "unlock", "bolt", "energy", "record", "chevron", "back",

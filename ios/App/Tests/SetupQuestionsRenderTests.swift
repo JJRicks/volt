@@ -32,8 +32,8 @@ final class SetupQuestionsRenderTests: XCTestCase {
         defer { session.reset(); settings.removePersistentDomain(forName: suite) }
         let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings)
         let shots: [(Double, String, DynamicTypeSize, UIUserInterfaceStyle, Double)] = [
-            (320, "default", .large, .light, 1000), (320, "largest", .accessibility5, .light, 3400),
-            (375, "default", .large, .light, 1000), (375, "largest", .accessibility5, .light, 3000),
+            (320, "default", .large, .light, 1000), (320, "largest", .accessibility5, .light, 2400),
+            (375, "default", .large, .light, 1000), (375, "largest", .accessibility5, .light, 2400),
             (375, "default", .large, .dark, 1000),
         ]
         for (name, step, answers) in Self.states {
@@ -70,7 +70,8 @@ final class SetupQuestionsRenderTests: XCTestCase {
         let end = Date().addingTimeInterval(0.4)
         while Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
         let format = UIGraphicsImageRendererFormat()
-        format.scale = 2
+        // Tall largest-text pages at 1x: drawHierarchy drew nothing at 2x past about 6,000 px.
+        format.scale = height > 1500 ? 1 : 2
         let image = UIGraphicsImageRenderer(bounds: host.view.bounds, format: format).image { _ in
             host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
         }
