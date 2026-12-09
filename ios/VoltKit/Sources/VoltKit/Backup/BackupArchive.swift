@@ -70,7 +70,6 @@ public struct BackupRecording: Equatable, Sendable {
     public let group: [String]
 }
 
-/// BackupArchive.Prepared: a staged file and what it holds.
 /// A stage's rides compared for another scooter without being written (BackupArchive.mappedDigest): by file, the digest
 /// for one scooter of that file as it was (its identity, size and date). Any thread.
 final class MappedDigests: @unchecked Sendable {
@@ -84,6 +83,7 @@ final class MappedDigests: @unchecked Sendable {
     func put(_ path: String, _ key: String, _ digest: (Int64, [UInt8])) { lock.lock(); known[path] = (key, digest); lock.unlock() }
 }
 
+/// BackupArchive.Prepared: a staged file and what it holds.
 public final class BackupPrepared {
     /// v2, v1, rides, layout or owner.
     public let kind: String
