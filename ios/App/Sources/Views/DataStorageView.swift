@@ -1,7 +1,8 @@
 // Data & history (Android's HubPages.DATA_STORAGE, MoreScreen.dataHistory), opened from the Data page's storage row:
 // Live Stats detail (comfortable or dense), the readings history switch, the local storage card (used of 50 MiB, a bar,
 // each tier's saved samples and how long it keeps them, the storage state), and clearing one scooter's history or all.
-// Ride auto-save belongs to the rides' export work and isn't on the iPhone yet.
+// Ride auto-save isn't here: as on Android (MoreScreen.autoSaveGroup, under Connection & background), it sits with the
+// recording settings (RecordingSettingsView's RideAutoSaveSection).
 import SwiftUI
 import VoltKit
 

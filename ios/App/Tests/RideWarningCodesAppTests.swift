@@ -157,6 +157,31 @@ final class RideWarningCodesAppTests: XCTestCase {
         XCTAssertEqual(reads, 2)
     }
 
+    /// #1007 r1: a read started again while the cancelled read's replay still runs finds no kept replay yet, so it queues
+    /// behind that replay on the codes' queue; once it runs the replay is kept, and the journal is never replayed twice.
+    func testARestartedReadDuringACancelledReplayReplaysOnce() throws {
+        let seeded = try seedThree()
+        open()
+        let hold = DispatchSemaphore(value: 0)
+        var reads = 0, holding = false
+        rides.beforeWarningRead = { reads += 1; holding = true; hold.wait() }
+        let reader = RideWarningReader()
+        reader.update(id: seeded.four, rides: rides, onScreen: true)
+        spin { holding }
+        reader.update(id: seeded.four, rides: rides, onScreen: false)
+        XCTAssertFalse(reader.reading, "cancelled, its replay still running")
+        // Back on screen while that replay runs: the rides queue finds no kept replay, so the new read queues behind it.
+        rides.beforeWarningRead = { reads += 1 }
+        reader.update(id: seeded.four, rides: rides, onScreen: true)
+        rides.queue.sync {}
+        XCTAssertEqual(reader.started, 2)
+        hold.signal()
+        spin { reader.known != nil }
+        drain()
+        XCTAssertEqual(reader.known?.codes.count, 4, "the kept replay answers")
+        XCTAssertEqual(reads, 1, "one replay, never a second")
+    }
+
     /// Leaving the ride, the app in the background or a page over it (onScreen false) cancels the read and drops its late
     /// answer; a read still queued never replays; on screen again it reads (the cancelled replay was kept meanwhile).
     func testOffScreenCancelsTheReadAndDropsItsLateAnswer() throws {

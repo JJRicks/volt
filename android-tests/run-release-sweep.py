@@ -160,6 +160,12 @@ STEPS = [
     runner('backup-render', 'run-backup-scenario.py', [], '--render'),
     runner('backup-render-damaged', 'run-backup-scenario.py', [], '--render', '--render-mode', 'render-damaged'),
     runner('backup-render-scooters', 'run-backup-scenario.py', [], '--render', '--render-mode', 'render-scooters'),
+    # The Restore screen mid-wait (2.0.9's progress bar): 344 and 360 dp phones and the unfolded Fold (790x820 dp), at
+    # default and largest text, dark and light.
+    runner('backup-render-progress', 'run-backup-scenario.py', [], '--render', '--render-mode', 'render-progress',
+           '--case', '344x882:dark:1', '--case', '344x882:light:1', '--case', '344x882:dark:2', '--case', '344x882:light:2',
+           '--case', '360x800:dark:1', '--case', '360x800:light:2',
+           '--case', '790x820:dark:1', '--case', '790x820:light:1', '--case', '790x820:dark:2', '--case', '790x820:light:2'),
     runner('guided', 'run-guided-tests.py', ['GuidedTestValidation']),
     runner('guided-queue', 'run-guided-tests.py', [], '--mode', 'queue'),
     runner('compat-gating', 'run-compat-gating.py', ['CompatibilityGatingValidation']),

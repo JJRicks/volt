@@ -260,6 +260,10 @@ final class RideRecorderTests: XCTestCase {
         XCTAssertEqual(RideNames.modeLabel(mode(3, 10_000), driveModeProduct: 2538, nowMs: 17_000), "SPORT")
         XCTAssertEqual(RideNames.modeLabel(mode(3, 10_000), driveModeProduct: 2538, nowMs: 17_001), "")
         XCTAssertEqual(RideNames.modeLabel(mode(7, 10_000), driveModeProduct: 2538, nowMs: 11_000), "Mode 7 (raw)")
+        XCTAssertEqual(RideNames.modeLabel(mode(7.5, 10_000), driveModeProduct: 2538, nowMs: 11_000), "Mode 7.5 (raw)")
+        // #1035 round 1: "(raw)" is the key's own words, so it translates; only the number is its argument.
+        XCTAssertEqual(TextCatalog.template("ios_ride_mode_raw", language: "en"), "Mode %1$s (raw)")
+        XCTAssertEqual(TextCatalog.string("ios_ride_mode_raw", "7"), "Mode 7 (raw)")
         XCTAssertEqual(RideNames.modeLabel(mode(nil, 10_000), driveModeProduct: 2538, nowMs: 11_000), "")
         XCTAssertEqual(RideNames.modeLabel(mode(3, 12_000), driveModeProduct: 2538, nowMs: 11_000), "")
     }

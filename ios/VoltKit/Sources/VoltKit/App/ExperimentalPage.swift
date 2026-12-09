@@ -366,7 +366,8 @@ public enum ExperimentalPage {
         public let backShown: Bool
         public let backTitle: String
         public let backEnabled: Bool
-        /// Android's English source line ("Command 0x6A · status byte 19"), never translated.
+        /// The source line ("Command 0x6A · status byte 19"): Android writes it in English (MoreScreen, its l10n
+        /// baseline); the iPhone says the same words through ios_lab_command_source and _selector.
         public let source: String?
     }
 
@@ -414,8 +415,10 @@ public enum ExperimentalPage {
         let why = d.available || d.reason == .busy ? nil : d.reasonText
         let showBack = setBackShown(d, current, before)
         let goShown = !(showBack && (selected == nil || selected == current || selected == before))
-        let source = v.map { v in
-            String(format: "Command 0x%02X%@ · status byte %d", v.cmd, v.selector.isEmpty ? "" : ", selector \(v.selector[0])", v.offset)
+        let source = v.map { v -> String in
+            let command = String(format: "0x%02X", v.cmd)
+            return v.selector.isEmpty ? s("ios_lab_command_source", command, v.offset)
+                : s("ios_lab_command_source_selector", command, v.selector[0], v.offset)
         }
         // Help verify (a control the official app offers here, not verified by Volt): its own caution words, and the
         // compatibility test's question for what to look for (MoreScreen.java:2407-2416, 2542).

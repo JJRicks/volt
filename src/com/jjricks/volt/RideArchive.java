@@ -239,7 +239,7 @@ final class RideArchive {
     static void validateText(File file,boolean scooter,boolean motion)throws IOException {
         regular(file);if(file.length()>MAX_FILE_BYTES)throw new BackupException(M.backupEngineRideFileTooLarge());
         CharsetDecoder decoder=StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT);
-        try(Reader in=new BufferedReader(new InputStreamReader(new FileInputStream(file),decoder))) {
+        try(Reader in=new PlainReader(new InputStreamReader(new FileInputStream(file),decoder))) {
             StringBuilder first=new StringBuilder(),phoneRecord=new StringBuilder();int count=0,c;boolean header=true,quoted=false,afterQuote=false;long rows=0;
             while((c=in.read())!=-1) {
                 if(++count>(scooter?65536:4096))throw new BackupException(M.backupEngineRideRecordTooLarge());

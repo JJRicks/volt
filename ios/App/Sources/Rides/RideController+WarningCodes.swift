@@ -30,6 +30,14 @@ extension RideController {
             }
             RideController.warningQueue.async { [self] in
                 guard !load.cancelled else { return }
+                // A read started again while a cancelled one's replay still ran found no kept replay then, and queued
+                // behind it: that replay is kept by now (its keep reached the rides queue before this block ran), so the
+                // cache is looked at again and the journal never replays twice (#1007 r1).
+                let again: RideLibrary.WarningCodesSource? = queue.sync { try? library?.warningCodesSource(id) }
+                if case .ready(let ready)? = again {
+                    DispatchQueue.main.async { if !load.cancelled { done(ready) } }
+                    return
+                }
                 beforeWarningRead?()
                 let parsed = try? RideLibrary.replayTrend(url, id: id)
                 queue.async { [self] in
