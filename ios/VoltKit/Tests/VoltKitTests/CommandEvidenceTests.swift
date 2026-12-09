@@ -112,6 +112,36 @@ final class CommandEvidenceTests: XCTestCase {
         XCTAssertEqual(CommandEvidence.activity([]), [])
     }
 
+    /// #1035 round 1: a try's result is its last outcome's English text (BleController.stepTest); Connection activity
+    /// shows it in the compat_outcome_* words of the language shown, as the compatibility card does. The token stays
+    /// English, and English shows it byte for byte.
+    func testATrysOutcomeShowsInTheLanguageShown() {
+        let restored = GuidedTest.Outcome.restorationConfirmed.text(-1)
+        XCTAssertEqual(restored, "Restoration confirmed")
+        TextCatalog.withLanguage("de") {
+            let words = TextCatalog.string("compat_outcome_restoration_confirmed")
+            XCTAssertNotEqual(words, restored)
+            XCTAssertEqual(CommandEvidence.display(restored), words)
+            XCTAssertEqual(CommandEvidence.lines([("start_speed", restored)]),
+                           [TextCatalog.string("more_lab_evidence_line", CommandEvidence.name("start_speed")!, words)])
+            XCTAssertEqual(CommandEvidence.display("Readback unchanged, value 3"),
+                           TextCatalog.string("compat_outcome_readback_unchanged", 3))
+            XCTAssertEqual(CommandEvidence.display("Rejected, code 5"), TextCatalog.string("compat_outcome_rejected", 5))
+            for o in GuidedTest.Outcome.allCases {
+                let code = o.carries ? 7 : -1
+                XCTAssertEqual(CommandEvidence.display(o.text(code)), o.label(code), o.rawValue)
+            }
+            // Only an outcome's exact text: anything else shows as it is.
+            for other in ["Readback unchanged, value 03", "Readback unchanged, value ", "Rejected, code 5 ", "Restoration confirmed.",
+                          CommandEvidence.closedToken(.cancelledAfterDisconnection, read: nil)] {
+                XCTAssertEqual(CommandEvidence.display(other), other)
+            }
+        }
+        for o in GuidedTest.Outcome.allCases {
+            for code in o.carries ? [0, 7, 255] : [-1] { XCTAssertEqual(CommandEvidence.display(o.text(code)), o.text(code)) }
+        }
+    }
+
     /// The event log never carries the owner key, a frame's bytes or a PIN: a session through the owner check, writes,
     /// a timeout and a drop writes only fixed words and small numbers; a line naming a PIN is never kept.
     func testEventLinesCarryNoKeyBytesOrPin() {
