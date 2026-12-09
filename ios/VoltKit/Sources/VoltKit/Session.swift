@@ -1103,7 +1103,6 @@ public final class Session {
                                      riding: change?.blockedByRide == true, fresh: pinFresh, reading: pinReadPending,
                                      busy: mutation != nil || pinHold.key != nil, readThisVisit: openReadLink == generation) else { return false }
         openReadLink = generation
-        event("Reading the PIN state for Security")
         send(.pinRead())
         return true
     }
