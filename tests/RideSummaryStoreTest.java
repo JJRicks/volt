@@ -397,6 +397,8 @@ public final class RideSummaryStoreTest {
         int compared = 0;
         for (Field field : RideStore.Summary.class.getDeclaredFields()) {
             if (Modifier.isStatic(field.getModifiers())) continue;
+            // The saved index keeps no warning codes (null: unknown); RideWarningCodesTest covers withWarningCodes' replay.
+            if (field.getName().startsWith("warningCodes") && (a.warningCodes == null || b.warningCodes == null)) continue;
             field.setAccessible(true);
             check(Objects.equals(field.get(a), field.get(b)), what + ": " + field.getName() + " " + field.get(a) + " vs " + field.get(b));
             compared++;
@@ -404,13 +406,17 @@ public final class RideSummaryStoreTest {
         check(compared >= 70 && a.toJson().equals(b.toJson()), what + ": all " + compared + " fields and the JSON match");
     }
     private static void samePoints(List<RideStore.Point> a, List<RideStore.Point> b, String what) throws Exception { samePoints(a, b, what, false); }
-    /** fromIndex: a is the saved index's preview, which keeps no temperatures (every other field must match). */
+    /**
+     * fromIndex: a is the saved index's preview, which keeps no temperatures and no thinned-away gap markers (the live
+     * chart's, #969 round 3); every other field must match.
+     */
     private static void samePoints(List<RideStore.Point> a, List<RideStore.Point> b, String what, boolean fromIndex) throws Exception {
         check(a != null && b != null && a.size() == b.size() && !a.isEmpty(), what + ": same number of points");
         for (int i = 0; i < a.size(); i++)
             for (Field field : RideStore.Point.class.getDeclaredFields()) {
                 if (Modifier.isStatic(field.getModifiers())) continue;
                 if (fromIndex && field.getName().equals("temperatureC")) { check(a.get(i).temperatureC == null, what + ": the index keeps no temperature"); continue; }
+                if (fromIndex && field.getName().equals("thinnedMissing")) { check(a.get(i).thinnedMissing == 0, what + ": the index keeps no gap marker"); continue; }
                 field.setAccessible(true);
                 check(Objects.equals(field.get(a.get(i)), field.get(b.get(i))), what + ": point " + i + " " + field.getName());
             }

@@ -118,6 +118,13 @@ public final class RideStore {
          * the iPhone): trendWithTemperatures() replays such a ride on a worker (missingTemperature).
          */
         public final Double temperatureC;
+        /**
+         * The live readings (LIVE_* bits) missing on points a preview thinned away just before this one (#969 round 3):
+         * the live line breaks here as it would have there (RideChartData.live; keepThinned). In memory only: the saved
+         * index keeps none, and a point that kept every one is 0.
+         */
+        final int thinnedMissing;
+        static final int LIVE_VOLTAGE = 1, LIVE_POWER = 2, LIVE_SPEED = 4, LIVE_BATTERY = 8;
         private Point(long wallMs, long monotonicMs, long elapsedMs, int segment, Double voltageV, Double powerW,
                 Double speedKmh, Double batteryPercent, Double odometerKm, Double chargingState, long speedCoverageMs) {
             this(wallMs, monotonicMs, elapsedMs, segment, voltageV, powerW, speedKmh, batteryPercent, odometerKm, chargingState,
@@ -126,10 +133,34 @@ public final class RideStore {
         private Point(long wallMs, long monotonicMs, long elapsedMs, int segment, Double voltageV, Double powerW,
                 Double speedKmh, Double batteryPercent, Double odometerKm, Double chargingState, long speedCoverageMs,
                 Double temperatureC) {
+            this(wallMs, monotonicMs, elapsedMs, segment, voltageV, powerW, speedKmh, batteryPercent, odometerKm, chargingState,
+                    speedCoverageMs, temperatureC, 0);
+        }
+        private Point(long wallMs, long monotonicMs, long elapsedMs, int segment, Double voltageV, Double powerW,
+                Double speedKmh, Double batteryPercent, Double odometerKm, Double chargingState, long speedCoverageMs,
+                Double temperatureC, int thinnedMissing) {
             this.wallMs = wallMs; this.monotonicMs = monotonicMs; this.elapsedMs = elapsedMs; this.segment = segment;
             this.voltageV = voltageV; this.powerW = powerW; this.speedKmh = speedKmh;
             this.batteryPercent = batteryPercent; this.odometerKm = odometerKm; this.chargingState = chargingState;
-            this.speedCoverageMs = speedCoverageMs; this.temperatureC = temperatureC;
+            this.speedCoverageMs = speedCoverageMs; this.temperatureC = temperatureC; this.thinnedMissing = thinnedMissing;
+        }
+        /** The LIVE_* bit of a live chart key (RideChartData.live's: power for anything else). */
+        static int liveBit(String key) {
+            return "voltage_v".equals(key) ? LIVE_VOLTAGE : "speed_kmh".equals(key) ? LIVE_SPEED
+                    : "battery_percent".equals(key) ? LIVE_BATTERY : LIVE_POWER;
+        }
+        /** True when a point thinned away just before this one was missing key's live reading. */
+        boolean missedBefore(String key) { return (thinnedMissing & liveBit(key)) != 0; }
+        /** The live readings this point misses (null or not finite), with those its thinned-away neighbours missed. */
+        int missingLive() {
+            return thinnedMissing | (absent(voltageV) ? LIVE_VOLTAGE : 0) | (absent(powerW) ? LIVE_POWER : 0)
+                    | (absent(speedKmh) ? LIVE_SPEED : 0) | (absent(batteryPercent) ? LIVE_BATTERY : 0);
+        }
+        private static boolean absent(Double value) { return value == null || !Double.isFinite(value); }
+        /** This point, also missing missing's readings before it, with temperature as its battery temperature. */
+        Point thinned(int missing, Double temperature) {
+            return new Point(wallMs, monotonicMs, elapsedMs, segment, voltageV, powerW, speedKmh, batteryPercent, odometerKm,
+                    chargingState, speedCoverageMs, temperature, thinnedMissing | missing);
         }
         public Map<String, Object> fields() {
             LinkedHashMap<String, Object> result = new LinkedHashMap<String, Object>();
@@ -142,6 +173,36 @@ public final class RideStore {
     }
 
     /** Immutable, unit-explicit values; JSON null means insufficient evidence. */
+    /**
+     * One stretch of a warning code the scooter reported during a ride (the home report's byte 0, Telemetry's
+     * warning_code; riding mode's "Scooter code N" chip). Derived from the journal's own warning_code readings, so every
+     * ride recorded since that reading existed has them, and no new rows are written. Volt doesn't know what the numbers mean.
+     */
+    public static final class WarningCode {
+        /** The number the scooter sent, 1 to 255. */
+        public final int code;
+        /** When the first reading of it was taken (wall clock). */
+        public final long startWallMs;
+        /**
+         * Until the first reading of another value (0 or another code); after a link gap, a reboot or a recovered
+         * recording, until Volt last saw it (at most MAX_SENSOR_AGE_MS past its last reading); when its readings go stale
+         * (older than MAX_SENSOR_AGE_MS) while the link stays, until its last fresh reading. With {@link #toEnd}, from
+         * the first to the last reading of it.
+         */
+        public final long durationMs;
+        /** It was still showing when the recording stopped (or, for a recording in progress, it is showing now). */
+        public final boolean toEnd;
+        WarningCode(int code, long startWallMs, long durationMs, boolean toEnd) {
+            this.code = code; this.startWallMs = startWallMs; this.durationMs = Math.max(0, durationMs); this.toEnd = toEnd;
+        }
+    }
+    /** The journal's warning code reading (Telemetry); 0 is no warning. */
+    static final String WARNING_KEY = "warning_code";
+    /** A code that clears and comes back sooner than this is one occurrence (a flicker), not two. */
+    static final long WARNING_MERGE_MS = 1000;
+    /** At most this many occurrences are kept per ride; the rest are only counted (Summary.warningCodesOmitted). */
+    static final int MAX_WARNING_CODES = 100;
+
     public static final class Summary {
         public final String id, scooterId, label, notes, currentDirection, energyInterpretation;
         /** START record clocks; with the scooter they identify a recording across UUIDs. */
@@ -198,8 +259,17 @@ public final class RideStore {
         public final long stopLastReadingMonotonicMs;
         public final int stopDisconnectCode;
         public final boolean stopPhoneBluetoothOff;
+        /**
+         * The warning codes the scooter reported, in time order (WarningCode); empty for a ride without any. Null when
+         * this summary came from the saved index, which keeps none: {@link RideStore#withWarningCodes} replays it.
+         */
+        public final List<WarningCode> warningCodes;
+        /** Occurrences past MAX_WARNING_CODES, counted but not listed (0 when warningCodes is null). */
+        public final long warningCodesOmitted;
         private Summary(Accumulator a) {
             id = a.id; scooterId = a.scooterId; label = a.label; notes = a.notes;
+            warningCodes = a.warningsKnown ? a.warningCodes() : null;
+            warningCodesOmitted = !a.warningsKnown ? 0 : a.warningsOmitted + (a.warningCode != 0 && a.warnings.size() >= MAX_WARNING_CODES ? 1 : 0);
             currentDirection = a.direction.name(); startWallMs = a.startWall; startMonotonicMs = a.startMono;
             endWallMs = a.lastWall; elapsedMs = a.elapsed;
             electricalCoverageMs = a.electricalMs;
@@ -907,6 +977,21 @@ public final class RideStore {
         synchronized (this) { summaryCache.put(id, new CachedSummary(length, modified, summary)); }
         return summary;
     }
+    /**
+     * get(id) with its {@link Summary#warningCodes} known, for a worker (it may replay a journal): a summary from the saved
+     * index, which keeps no warning codes, is replaced by a replay of the journal, cached like any other.
+     */
+    public Summary withWarningCodes(String id) throws IOException {
+        Summary summary = get(id);
+        if (summary == null || summary.warningCodes != null) return summary;
+        File source = file(id);
+        long length = source.length(), modified = source.lastModified();
+        Accumulator parsed = read(source);
+        if (parsed == null) return summary;
+        if (parsed.stopped && source.length() == length && source.lastModified() == modified)
+            return cacheFinished(id, length, modified, parsed).summary;
+        return new Summary(parsed);
+    }
     /** Not synchronized as a whole: each get() takes the monitor only to read or fill the cache. */
     public List<Summary> list() throws IOException { return list(null); }
     /** How far list() has got: the journals read so far and how many there are (the Rides list's "Reading rides…"). */
@@ -1142,15 +1227,42 @@ public final class RideStore {
     private static List<Point> trendPoints(Accumulator a, int maxPoints) {
         if (a == null || maxPoints <= 0) return Collections.emptyList();
         List<Point> source = new ArrayList<Point>(a.points);
+        // The latest sample, when the stride skipped it, takes what the samples skipped before it held.
         if (a.lastPoint != null && (source.isEmpty() || source.get(source.size() - 1) != a.lastPoint))
-            source.add(a.lastPoint);
+            source.add(keepThinned(source, source.size() - 1, a.lastPoint, a.thinnedMissing, a.thinnedWarm));
         ArrayList<Point> result = new ArrayList<Point>();
         int count = Math.min(Math.min(maxPoints, MAX_TREND_POINTS), source.size());
-        for (int i = 0; i < count; i++) {
+        for (int i = 0, taken = -1; i < count; i++) {
             int index = count <= 1 ? source.size() - 1 : (int) ((long) i * (source.size() - 1) / (count - 1));
-            result.add(source.get(index));
+            int missing = 0; Point warm = null;
+            for (int skipped = taken + 1; skipped < index; skipped++) {
+                Point dropped = source.get(skipped);
+                missing |= dropped.missingLive(); if (dropped.temperatureC != null) warm = dropped;
+            }
+            result.add(keepThinned(result, result.size() - 1, source.get(index), missing, warm));
+            taken = index;
         }
         return Collections.unmodifiableList(result);
+    }
+    /**
+     * What a preview keeps of the points it thins away (#969 round 3): next, the kept point after them, takes their
+     * missing live readings (Point.thinnedMissing), so the live line still breaks there, and, with no battery temperature
+     * of its own, the latest one among them (warm) from its own recorded stretch, so a ride with only a few temperatures
+     * keeps them. A temperature from before a recorded gap goes to the kept point before them instead (kept's previous
+     * index, -1 for none), if that one has none. The reading then shows at that kept point's time, at most a stride from
+     * its own. Returns next as kept.
+     */
+    private static Point keepThinned(List<Point> kept, int previous, Point next, int missing, Point warm) {
+        Double temperature = next.temperatureC;
+        if (warm != null) {
+            if (warm.segment == next.segment) { if (temperature == null) temperature = warm.temperatureC; }
+            else if (previous >= 0) {
+                Point before = kept.get(previous);
+                if (before.temperatureC == null && before.segment == warm.segment) kept.set(previous, before.thinned(0, warm.temperatureC));
+            }
+        }
+        missing &= ~next.missingLive();
+        return missing == 0 && temperature == next.temperatureC ? next : next.thinned(missing, temperature);
     }
 
     private static final class Accumulator {
@@ -1198,25 +1310,75 @@ public final class RideStore {
         double heldDrawWh, heldRegeneratedWh;
         boolean previousSignUnknown;
         Point lastPoint;
+        /** What the samples the stride skipped since the last kept point held (keepThinned): missing live readings, the latest temperature. */
+        int thinnedMissing; Point thinnedWarm;
         double throughputWh, drawWh, regeneratedWh, speedDistance, movingDistance;
         double movingThroughputWh, stationaryThroughputWh, unknownMotionThroughputWh;
         final ArrayList<Point> points = new ArrayList<Point>();
         boolean keepAllPoints;
         LearnedRangeEstimate.Inspector rangeInspector;
+        /** Warning codes (WarningCode): false for a state from the saved index, which keeps none. */
+        boolean warningsKnown = true;
+        final ArrayList<WarningCode> warnings = new ArrayList<WarningCode>();
+        long warningsOmitted;
+        /** The code showing now (0 for none), its first and last reading, and the last reading taken (its sensor clock). */
+        int warningCode; long warningStart, warningSeen, warningReading = Long.MIN_VALUE;
+        /** The newest listed occurrence ended at a reading of another value (so a flicker may join it again). */
+        boolean warningClosedByReading;
         Accumulator(String id, String scooterId, String label, long wall, long mono) {
             this.id = id; this.scooterId = scooterId; this.label = label;
             startWall = lastWall = wall; lastMono = startMono = mono;
         }
         void breakAnchor() { previousPower = null; previousSpeed = null; }
-        void recover() { recovered = true; gaps++; breakAnchor(); gapBegins(); }
+        void recover() { recovered = true; gaps++; breakAnchor(); gapBegins(); warningLost(warningSeen); }
         long advance(long wall, long mono) {
             long dt = mono >= lastMono ? mono - lastMono : 0;
-            if (mono < lastMono) { clockDiscontinuities++; gaps++; breakAnchor(); gapBegins(); }
+            if (mono < lastMono) { clockDiscontinuities++; gaps++; breakAnchor(); gapBegins(); warningLost(warningSeen); }
             // On a reboot use wall time only for the missing coverage, never for energy.
             if (mono < lastMono && wall > lastWall) dt = wall - lastWall;
             elapsed += dt; lastWall = wall; lastMono = mono; return dt;
         }
-        void gap(long wall, long mono) { advance(wall, mono); gaps++; breakAnchor(); gapBegins(); }
+        void gap(long wall, long mono) {
+            advance(wall, mono); gaps++; breakAnchor(); gapBegins();
+            // Volt can't see past a link gap: a code showing then lasted until the gap, at most a reading's age past its last one.
+            warningLost(Math.max(warningSeen, Math.min(wall, warningSeen + MAX_SENSOR_AGE_MS)));
+        }
+        /** A reading of the warning code taken at wall time {@code at}: opens, extends or ends an occurrence. */
+        void warning(double value, long at) {
+            if (value < 0 || value > 255 || value != Math.rint(value)) return;
+            int code = (int) value;
+            if (warningCode != 0) at = Math.max(at, warningSeen);
+            if (code == warningCode) { if (code != 0) warningSeen = at; return; }
+            // Only a listed occurrence may take a flicker back (past MAX_WARNING_CODES it was only counted).
+            if (warningCode != 0) { warningClosedByReading = listWarning(new WarningCode(warningCode, warningStart, at - warningStart, false)); warningCode = 0; }
+            if (code == 0) return;
+            WarningCode last = warnings.isEmpty() ? null : warnings.get(warnings.size() - 1);
+            if (warningClosedByReading && last != null && last.code == code && at - (last.startWallMs + last.durationMs) < WARNING_MERGE_MS) {
+                // A flicker: the same code back within a second of clearing continues its occurrence.
+                warnings.remove(warnings.size() - 1); warningStart = last.startWallMs;
+            } else warningStart = at;
+            warningCode = code; warningSeen = at;
+        }
+        /** The link, clock or recording broke while a code showed: its occurrence ends at {@code end}. */
+        void warningLost(long end) {
+            if (warningCode == 0) return;
+            listWarning(new WarningCode(warningCode, warningStart, end - warningStart, false));
+            warningCode = 0; warningClosedByReading = false;
+        }
+        /** Lists an ended occurrence, or past MAX_WARNING_CODES counts it; true when it was listed. */
+        private boolean listWarning(WarningCode code) {
+            warningClosedByReading = false;
+            if (warnings.size() < MAX_WARNING_CODES) { warnings.add(code); return true; }
+            warningsOmitted++;
+            return false;
+        }
+        /** The listed occurrences, and the one still showing (to the end). */
+        List<WarningCode> warningCodes() {
+            if (warnings.isEmpty() && warningCode == 0) return Collections.<WarningCode>emptyList();
+            ArrayList<WarningCode> all = new ArrayList<WarningCode>(warnings);
+            if (warningCode != 0 && all.size() < MAX_WARNING_CODES) all.add(new WarningCode(warningCode, warningStart, warningSeen - warningStart, true));
+            return Collections.unmodifiableList(all);
+        }
         void heartbeat(long wall, long mono) { advance(wall, mono); breakAnchor(); }
         void stop(long wall, long mono) { advance(wall, mono); stopped = true; breakAnchor(); }
         void accept(long wall, long mono, Map<String, Sample> m) {
@@ -1225,6 +1387,15 @@ public final class RideStore {
             // A reading after a gap: it reconnected (covered).
             if (gapOpen) { gapReconnected = true; gapOpen = false; openGapSwitchedOff = false; }
             boolean sameClock = mono >= previousMono;
+            // Each new warning code reading once, at the time it was taken (its sample's age taken off).
+            Double warning = number(m, WARNING_KEY, mono);
+            if (warning != null) {
+                long taken = m.get(WARNING_KEY).updatedMonoMs;
+                if (taken != warningReading) { warningReading = taken; warning(warning, Math.max(startWall, wall - (mono - taken))); }
+            }
+            // No fresh reading (the home reports stopped while the link stays): Volt can't see the code any more, so its
+            // occurrence ends at its last fresh reading, not at a later value or the stop (#992 round 1, F02).
+            else warningLost(warningSeen);
             Double voltage = number(m, "voltage_v", mono), current = number(m, "current_a", mono);
             if (voltage != null && (voltage <= 0 || voltage > 200)) voltage = null;
             if (current != null && Math.abs(current) > 500) current = null;
@@ -1315,10 +1486,19 @@ public final class RideStore {
             if (keepAllPoints) points.add(point);
             else if ((samples - 1) % pointStride == 0) {
                 if (points.size() >= MAX_TREND_POINTS) {
-                    for (int i = points.size() - 2; i > 0; i -= 2) points.remove(i);
+                    // Halving: each dropped point's missing readings and temperature go to the kept ones beside it.
+                    for (int i = points.size() - 2; i > 0; i -= 2) {
+                        Point dropped = points.remove(i);
+                        points.set(i, keepThinned(points, i - 1, points.get(i), dropped.missingLive(), dropped.temperatureC != null ? dropped : null));
+                    }
                     pointStride *= 2;
                 }
+                lastPoint = point = keepThinned(points, points.size() - 1, point, thinnedMissing, thinnedWarm);
+                thinnedMissing = 0; thinnedWarm = null;
                 points.add(point);
+            } else {
+                thinnedMissing |= point.missingLive();
+                if (point.temperatureC != null) thinnedWarm = point;
             }
         }
     }
@@ -1401,6 +1581,8 @@ public final class RideStore {
         a.throughputWh = e[0]; a.drawWh = e[1]; a.regeneratedWh = e[2]; a.speedDistance = e[3]; a.movingDistance = e[4];
         a.movingThroughputWh = e[5]; a.stationaryThroughputWh = e[6]; a.unknownMotionThroughputWh = e[7]; a.heldDrawWh = e[8]; a.heldRegeneratedWh = e[9];
         a.motionWall = still[0]; a.motionElapsed = still[1]; a.motionGaps = still[2];
+        // The saved state keeps no warning codes (its layout is shared with the iPhone): withWarningCodes replays the journal.
+        a.warningsKnown = false;
         return a;
     }
     /**
@@ -1637,7 +1819,9 @@ public final class RideStore {
     private static void repairTail(File file) throws IOException {
         File replacement = new File(file.getParentFile(), file.getName() + ".repair");
         Reader reader = new BufferedReader(new InputStreamReader(new FileInputStream(file), "UTF-8"));
-        BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(replacement), "UTF-8"));
+        BufferedWriter writer;
+        try { writer = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(replacement), "UTF-8")); }
+        catch (IOException | RuntimeException failed) { reader.close(); throw failed; }
         List<List<String>> pending = null;
         try {
             List<String> row;
@@ -1669,47 +1853,51 @@ public final class RideStore {
     private void appendActive(String text, boolean checkTail) throws IOException {
         File journal = file(active.id);
         try {
-            if (journal.isFile() && (tailTorn || checkTail && !endsWithNewline(journal))) text = endTornTail(journal) + text;
+            if (journal.isFile() && (tailTorn || checkTail && !endsWithNewline(journal))) endTornTail(journal);
             append(journal, text);
             tailTorn = false;
         } catch (IOException | RuntimeException failed) { tailTorn = true; throw failed; }
     }
     /**
-     * Repairs a torn tail as the recovery at the next launch would (repairTail) and returns "". The repair copies the
-     * journal, so it can fail where a row alone fits (storage still nearly full): then no copy is left behind, and this
-     * returns what ends the torn row so the next row is read as its own. Inside an open quoted field that is a closing
-     * quote, plus a column when the row would otherwise have the 15 of a whole one, so the reader skips it; after an
-     * unended row, a newline.
+     * Repairs a torn tail as the recovery at the next launch would (repairTail). The repair copies the journal, so it
+     * can fail where a row alone fits (storage still nearly full): then no copy is left behind, and the torn row is cut
+     * off in place instead, at the end of the last whole row as csvRecord reads it ({@link #wholeRowsEnd}). That needs
+     * no room, and drops exactly the unended last row the recovery would drop. Nothing is patched onto it: a closed
+     * quote or a newline would keep half a note (or half a character) as a real row (#958 r2 F02/F03). When even the
+     * cut fails, this throws, the write after it never happens, and the STOP is left to Retry save or to the recovery
+     * at the next launch.
      */
-    private static String endTornTail(File journal) throws IOException {
-        try { repairTail(journal); return ""; }
+    private static void endTornTail(File journal) throws IOException {
+        try { repairTail(journal); }
         catch (IOException | RuntimeException failed) {
             new File(journal.getPath() + ".repair").delete();
-            int open = openQuotedFields(journal);
-            if (open > 0) return open == 15 ? "\",\n" : "\"\n";
-            return endsWithNewline(journal) ? "" : "\n";
+            long end = wholeRowsEnd(journal);
+            try (java.io.RandomAccessFile out = new java.io.RandomAccessFile(journal, "rw")) { if (out.length() > end) out.setLength(end); }
         }
     }
     /**
-     * When the file ends inside a quoted field (as csvRecord reads it), the number of fields its unended row has so far,
-     * that one included; otherwise 0.
+     * The byte offset just past the file's last whole row as csvRecord reads it (its newline outside any quoted field),
+     * or 0 when it has none: what follows is an unended row, which csvRecord discards. Quotes, commas and newlines are
+     * single bytes in UTF-8 and never part of a longer character, so bytes are read as csvRecord reads characters.
      */
-    static int openQuotedFields(File file) throws IOException {
-        Reader reader = new BufferedReader(new InputStreamReader(new FileInputStream(file), "UTF-8"));
-        boolean quoted = false, afterQuote = false, empty = true;
-        int fields = 1, c;
+    static long wholeRowsEnd(File file) throws IOException {
+        java.io.InputStream in = new java.io.BufferedInputStream(new FileInputStream(file));
+        boolean quoted = false, afterQuote = false, fieldEmpty = true;
+        long offset = 0, end = 0;
+        int c;
         try {
-            while ((c = reader.read()) != -1) {
-                if (quoted) { if (c == '"') { quoted = false; afterQuote = true; } else empty = false; }
-                else if (afterQuote && c == '"') { quoted = true; afterQuote = false; empty = false; }
-                else if (c == ',') { fields++; empty = true; afterQuote = false; }
-                else if (c == '\n') { fields = 1; empty = true; afterQuote = false; }
+            while ((c = in.read()) != -1) {
+                offset++;
+                if (quoted) { if (c == '"') { quoted = false; afterQuote = true; } else fieldEmpty = false; }
+                else if (afterQuote && c == '"') { fieldEmpty = false; quoted = true; afterQuote = false; }
+                else if (c == ',') { fieldEmpty = true; afterQuote = false; }
+                else if (c == '\n') { end = offset; fieldEmpty = true; afterQuote = false; }
                 else if (c == '\r') { }
-                else if (c == '"' && empty && !afterQuote) quoted = true;
-                else { empty = false; afterQuote = false; }
+                else if (c == '"' && fieldEmpty && !afterQuote) quoted = true;
+                else { fieldEmpty = false; afterQuote = false; }
             }
-        } finally { reader.close(); }
-        return quoted ? fields : 0;
+        } finally { in.close(); }
+        return end;
     }
     /** Whether the file is empty or its last byte ends a line. */
     static boolean endsWithNewline(File file) throws IOException {

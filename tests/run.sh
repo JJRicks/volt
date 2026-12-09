@@ -140,10 +140,14 @@ sources+=("$APP_DIR/src/com/jjricks/volt/RidingSpeed.java" "$APP_DIR/src/com/jjr
 sources+=("$APP_DIR/src/com/jjricks/volt/RidingLink.java" "$TEST_DIR/RidingLinkTest.java")
 # Saved ride summaries for a fast first Rides open (RideSummaryStore; RideStore and RideArchive are above).
 sources+=("$APP_DIR/src/com/jjricks/volt/RideSummaryStore.java" "$TEST_DIR/RideSummaryStoreTest.java")
+# Scooter warning codes in ride details, derived from the journal (RideStore.WarningCode).
+sources+=("$TEST_DIR/RideWarningCodesTest.java")
 # The hardware check's Rides first-open timing helper (android-tests, no Android types).
 sources+=("$APP_DIR/android-tests/RidesOpenTiming.java" "$TEST_DIR/RidesOpenTimingTest.java")
 # Unified backup: category registry, archive, plan and transaction (pure Java, temporary files only).
 for name in BackupRegistry BackupJson BackupProfiles BackupArchive BackupTransaction; do sources+=("$APP_DIR/src/com/jjricks/volt/$name.java"); done
+# Saved scooters Volt can't read (design A, 2.0.8): ScooterProfiles holds them, Back up and the Replace guard read its Set aside.
+sources+=("$APP_DIR/src/com/jjricks/volt/ScooterProfiles.java" "$APP_DIR/src/com/jjricks/volt/SetupException.java" "$TEST_DIR/ScooterProfilesTest.java")
 for name in BackupRegistryTest BackupTestStore BackupArchiveTest BackupPlanTest BackupTransactionTest; do sources+=("$TEST_DIR/$name.java"); done
 # A saved backup counts only once read back and checked (2.0.8): damaged copies and refusing providers record nothing.
 sources+=("$APP_DIR/src/com/jjricks/volt/BackupSaveCheck.java" "$TEST_DIR/BackupSaveCheckTest.java")
@@ -348,6 +352,7 @@ java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.RideAutoStopStoreTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.RideAutoEndsTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.RidingLinkTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.RideSummaryStoreTest
+java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.RideWarningCodesTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.RidesOpenTimingTest
 
 # The owner's rule: Volt never blocks screenshots or screen recording. No window in the app sets FLAG_SECURE (or
@@ -384,6 +389,7 @@ for name in "${COMPAT_TESTS[@]}" OemControls ExperimentalControls; do (cd "$APP_
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.DualChargerEstimateTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.ChargeEvidenceTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.KeyRouteTest
+java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.ScooterProfilesTest "$APP_DIR/ios/VoltKit/Sources/VoltKit/Controls/ScooterModels.swift"
 (cd "$APP_DIR" && java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.AccountNumberTest)
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.Ut5MaxFastChargeReferenceTest "$TEST_DIR/fixtures/ut5-max-fast-charge-calibration.csv"
 

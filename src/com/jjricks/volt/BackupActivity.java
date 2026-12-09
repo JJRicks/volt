@@ -47,6 +47,8 @@ public final class BackupActivity extends Activity {
     private volatile Uri savedTo;
     private final LinkedHashMap<String,CheckBox> boxes=new LinkedHashMap<>();
     private Map<String,long[]> inventory;
+    /** The backup carries saved scooter data Volt can't read (BackupArchive.keepsUnreadable): its note shows. */
+    private boolean keepsUnreadable;
     private Uri picked;
     private AppDataBackup.PreparedRestore staged;
     private Switch replaceAll;
@@ -197,7 +199,7 @@ public final class BackupActivity extends Activity {
 
     private void backupForm(){
         reset(M.backupBackUpTitle());status=paragraph(M.backupCounting());progress=new ProgressBar(this);content.addView(progress);busy=true;
-        submit(()->{try{Map<String,long[]> counted=AppDataBackup.inventory(this);show(()->{busy=false;inventory=counted;backupCategories();});}
+        submit(()->{try{Map<String,long[]> counted=AppDataBackup.inventory(this);boolean kept=AppDataBackup.keepsUnreadable(this);show(()->{busy=false;inventory=counted;keepsUnreadable=kept;backupCategories();});}
             catch(Exception failure){show(()->done(M.backupInventoryUnreadable()));}});
     }
     /** A destination's name in its spoken labels: the layout file's display name, else the scooter's name as the backup has it.
@@ -229,6 +231,7 @@ public final class BackupActivity extends Activity {
                     :M.backupScopeSelected(missing,missing));
             estimate.setText(M.backupEstimate(size(total)));});
         list.addView(categories);content.addView(estimate);
+        if(keepsUnreadable)paragraph(M.backupScootersUnreadableNote()).setTag("backup_unreadable_note");
         paragraph(M.backupNotIncludedPreferences());
         password=passwordField(M.backupNewPassword());repeat=passwordField(M.backupRepeatPassword());paragraph(M.backupPasswordUnrecoverable());
         footer(M.backupCreate(),"backup-create",this::createBackup);
@@ -330,7 +333,7 @@ public final class BackupActivity extends Activity {
     }
     /** The owner keys the backup being written holds; none if the saved scooters can't be read (the backup failed then too). */
     private Map<String,String> heldKeys(){
-        try{return KeyBackups.held(AppDataBackup.localProfiles(this));}catch(IOException unreadable){return Collections.emptyMap();}
+        try{return AppDataBackup.heldKeys(this);}catch(IOException unreadable){return Collections.emptyMap();}
     }
     /** On the worker, once the backup's file is saved: Forget and Replace everything may now let these keys go (KeyBackups). */
     private void recordKeys(){

@@ -124,4 +124,24 @@
     <string name="riding_switch_chips_summary" volt:src="ec139f840f325b9badc2fe29ab303867141994d9">Modo de condução, temperatura da bateria e relógio</string>
     <string name="riding_switch_tenths" volt:src="5f4f09d1581687439fa5954fa724481005ceb383">Décimos</string>
     <string name="riding_switch_tenths_summary" volt:src="b9666aa051015e35a5a61be40bba91bde1892d67">Velocidade e autonomia com uma casa decimal</string>
+    <string name="riding_range_learning_open" volt:src="325c3354169ac88524472f1bf501b5a9829f007a">Sobre esta autonomia</string>
+    <string name="riding_range_learning_body" volt:src="023f6887b534024a838e9c6e072f1df0d7832432">O Volt aprende a autonomia deste patinete no seu ritmo a partir das viagens que você registra com ele.</string>
+    <plurals name="riding_range_learning_rides_battery" volt:src="acfa181eac8108ecfdf99c0ec9533fd960cffece">
+        <item quantity="one">Registre mais %1$d viagem, usando cerca de %2$s a mais da bateria.</item>
+        <item quantity="many">Registre mais %1$d viagens, usando cerca de %2$s a mais da bateria.</item>
+        <item quantity="other">Registre mais %1$d viagens, usando cerca de %2$s a mais da bateria.</item>
+    </plurals>
+    <plurals name="riding_range_learning_rides" volt:src="c2066c39eaff5f96e4daac0154ea3271f1e0c0c7">
+        <item quantity="one">Registre mais %1$d viagem.</item>
+        <item quantity="many">Registre mais %1$d viagens.</item>
+        <item quantity="other">Registre mais %1$d viagens.</item>
+    </plurals>
+    <string name="riding_range_learning_battery" volt:src="027c9fbd7b8a5e1002c09d4ac4378ca53aa1aaf5">Registre viagens usando cerca de %1$s a mais da bateria.</string>
+    <string name="riding_range_learning_distance" volt:src="2413e00bdac05e966a2d5c4655b00ee33cbc69e9">Registre viagens percorrendo cerca de %1$s a mais.</string>
+    <plurals name="riding_range_learning_window" volt:src="a786d720186e35bd746c27f3fd0d444f421668f0">
+        <item quantity="one">Somente viagens do período de %1$d dia mais recente contam.</item>
+        <item quantity="many">Somente viagens dos últimos %1$d dias contam.</item>
+        <item quantity="other">Somente viagens dos últimos %1$d dias contam.</item>
+    </plurals>
+    <string name="riding_range_learning_no_power" volt:src="395f4d7331d269ea4c80f6bb0d2c4dd8c123bdea">Este patinete não informa a potência consumida, então o Volt não consegue aprender sua autonomia no seu ritmo. Em vez disso, ele estima uma autonomia aproximada a partir das viagens que você registrou.</string>
 </resources>

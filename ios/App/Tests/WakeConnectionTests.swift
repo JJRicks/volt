@@ -542,7 +542,7 @@ final class IdentifyModelAppTests: XCTestCase {
 
     func testTheBannerAndItsPillForAModelVoltCantTell() throws {
         let c = try connected()
-        XCTAssertTrue(model.limitedModel(c), "limitedModel: ready, not the UT5 MAX layer")
+        XCTAssertTrue(model.limitedModel(c), "limitedBanner: ready, and the model can't be told yet")
         XCTAssertTrue(model.identifyOffered(c), "modelUnidentified: shared layer, no conflict, no advertised ID")
         XCTAssertEqual(IdentifyModel.bannerWords, "Limited controls on this model")
         XCTAssertEqual(IdentifyModel.pillWords, "Identify")
@@ -644,6 +644,26 @@ final class IdentifyModelAppTests: XCTestCase {
         XCTAssertFalse(model.limitedModel(c))
         XCTAssertFalse(model.identifyOffered(c))
         XCTAssertTrue(bannerPages().isEmpty, "the UT5 MAX layer: no banner on any scooter page")
+    }
+
+    /// #965 (#9, owner Dec 7 2026): an identified model outside the UT5 MAX layer (group S's 24431, its serial agreeing)
+    /// has no banner on any scooter page, and no Identify; before 2.0.8 it showed the banner without the pill.
+    @MainActor func testAnIdentifiedModelHasNoBanner() throws {
+        let serial = "N2443000US0000001"
+        let gs = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:03", advertisedPid: "24431", serial: serial)
+        model.store.put(gs)
+        try? model.keys.save(testKey, for: gs.id)
+        transport = IdentifyTransport(scheduler: clock, candidate: ScooterCandidate(peripheralID: gs.peripheralID!), serial: serial)
+        model.select(gs.id)
+        let c = try connected()
+        XCTAssertEqual(c.scooterID, gs.id)
+        let resolved = ModelRegistry.resolve(c.session?.descriptor)
+        XCTAssertNotEqual(resolved.layer, .ut5Max, "a model outside the UT5 MAX layer")
+        XCTAssertFalse(resolved.conflict, "identified, not a conflict")
+        XCTAssertFalse(model.limitedModel(c))
+        XCTAssertFalse(model.identifyOffered(c))
+        XCTAssertTrue(bannerPages().isEmpty, "an identified model: no banner on any scooter page")
+        assertNothingWritten()
     }
 
     /// The scooter pages hosted as the app hosts them, and the ones that drew the banner.

@@ -70,13 +70,15 @@ public final class AppDataBackup {
     public static Map<String,String> localScooters(Context context)throws IOException {
         Map<String,String> result=new LinkedHashMap<>();for(BackupProfiles.Profile p:BackupArchive.profiles(new AndroidStorage(context).preferences()))result.put(p.id,p.name);return result;
     }
-    /** This phone's saved scooters, for KeyBackups: what a backup of Scooters & setup keys holds. */
-    static List<BackupProfiles.Profile> localProfiles(Context context)throws IOException {
-        return BackupArchive.profiles(new AndroidStorage(context).preferences());
-    }
+    /** What a backup of Scooters & setup keys made now records once saved: its owner keys and any text set aside (KeyBackups). */
+    static Map<String,String> heldKeys(Context context)throws IOException {return BackupArchive.heldKeys(new AndroidStorage(context).preferences());}
+    /** A backup made now carries saved scooter data Volt can't read (Back up's note). */
+    static boolean keepsUnreadable(Context context)throws IOException {return BackupArchive.keepsUnreadable(new AndroidStorage(context).preferences());}
     /** A complete backup of every category. */
     public static synchronized void write(Context context,OutputStream destination,char[] password)throws IOException {write(context,destination,password,CATEGORIES);}
     public static synchronized void write(Context context,OutputStream destination,char[] password,Collection<String> categories)throws IOException {
+        // A 2.0.8 development build's setup-key ties move into app_settings first, so this backup carries them (#989, F06).
+        OnboardingScreen.foldSetupKeys(context);
         BackupArchive.write(new AndroidStorage(context),destination,password,categories);
     }
     public static int sniff(byte[] head,int length){return BackupArchive.sniff(head,length);}

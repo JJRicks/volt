@@ -549,6 +549,9 @@
     <string name="main_import_unavailable" volt:screen="Import and backup" volt:purpose="toast">Imported scooter is unavailable. Pick file again.</string>
     <string name="main_import_imported_owner" volt:screen="Import and backup" volt:purpose="toast" volt:safety="owner-key">Owner setup imported</string>
     <string name="main_import_paused" volt:screen="Import and backup" volt:purpose="toast">Import paused. Will retry.</string>
+    <!-- Toast, once while it waits: an owner setup import can't add its scooter, as Volt already keeps the most saved scooters
+         it can. The import file is kept and finishes by itself once a scooter is forgotten in My scooters. -->
+    <string name="main_import_too_many_scooters" volt:screen="Import and backup" volt:purpose="toast" volt:safety="owner-key">Too many saved scooters. Forget one to finish the import.</string>
     <string name="main_import_too_big" volt:screen="Import and backup" volt:purpose="toast" volt:safety="owner-key" volt:dnt="MiB">Owner setup files must be smaller than 1 MiB.</string>
     <!-- %1$s is the scooter's name. -->
     <string name="main_import_replace_body" volt:screen="Import and backup" volt:purpose="explanation">Replaces the dashboard for %1$s and all 3 slots.</string>

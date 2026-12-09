@@ -7,7 +7,7 @@ import Foundation
 import VoltKit
 
 extension AppModel {
-    /// The banner (BleController.limitedModel): a ready link to a model outside the UT5 MAX layer. Never the simulation.
+    /// The banner (BleController.limitedBanner): a ready link to a model Volt can't identify yet. Never the simulation.
     func limitedModel(_ c: ScooterConnection?) -> Bool {
         guard let c, !c.isSimulated else { return false }
         return IdentifyModel.limited(c.session?.descriptor, ready: c.phase == .ready)

@@ -30,7 +30,7 @@ extension ScooterConnection {
             let decision = s.releaseDecision
             if !decision.available { logReleaseRefused(s, decision.reason) }
             notSent(words)
-        case .reading, .nothing: notSent(nil)
+        case .reading, .nothing, .held: notSent(nil)
         }
         publishControls()
         catchUp()

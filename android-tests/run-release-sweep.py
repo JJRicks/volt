@@ -126,7 +126,7 @@ PARTS = ('ChargeTimeSizeValidation', 'ChargeTimeSteadyValidation', 'ChargingWord
          'ModelHomeValidation', 'ModelPhotosValidation', 'OwnerModelValidation', 'ReportShortcutsValidation',
          'RidingBatteryGaugeValidation', 'RidingChipRowValidation', 'RidingFromZeroValidation', 'RidingRangeLearningValidation', 'RidingRangeStartValidation',
          'ScooterOffValidation', 'UnlockGuideValidation', 'WidgetsEditValidation', 'ControlsTouchupsValidation',
-         'BackupSaveCheckValidation')
+         'SecurityHoldValidation', 'BackupSaveCheckValidation')
 
 
 def inst(name, cls, *extra, grant=ALL, size=None, hidden_api=False, pseudo=False, report_only=False):
@@ -203,6 +203,11 @@ for case in SIZES:
               # Setup's Make a new owner key route: keys kept or deleted, refusal, done note.
               inst(f'new-owner-key-{w}', T + 'NewOwnerKeyValidation', '-e', 'theme', theme, '-e', 'text_scale', text,
                    '-e', 'label', w, size=size)]
+    if case is PHONE:
+        # The account number line at 344 dp with 1.4x Volt text and a large system font (#959 review): the digits on one
+        # line, never broken, with Hide and Copy moved below them.
+        STEPS += [inst('my-scooters-344-large', T + 'MyScootersValidation', '-e', 'theme', theme, '-e', 'text_scale', '1.4',
+                       '-e', 'font_scale', '1.3', '-e', 'layout', 'phone', '-e', 'account_below', 'true', size=size)]
     # The Record charges automatically switch beside the recording controls, off and on.
     STEPS += [inst(f'charge-auto-record-page-{w}', PKG + '.ChargeAutoRecordValidation', '-e', 'mode', 'page', '-e', 'theme', theme,
                    '-e', 'text_scale', text, size=size, hidden_api=True)]
@@ -286,9 +291,10 @@ STEPS += [
     inst('scooter-off-344', T + 'ScooterOffValidation', '-e', 'size_label', '344', size=PHONE[0]),
     inst('scooter-off-fold', T + 'ScooterOffValidation', '-e', 'size_label', 'fold', size='790x820'),
     # 2.0.8's controls touch-ups (no limited banner on an identified model, Power tinted only when signed, a labelled
-    # sentinel on Home's tiles, the unlocked switch's words): phone and the unfolded Fold, dark and light.
+    # sentinel on Home's tiles, the unlocked switch's words): phone and the unfolded Fold, dark and light. 344 dp too, for
+    # the sentinel's short form on a one-row card of four tiles (#965 F05).
     *[inst(f'controls-touchups-{label}-{theme}', T + 'ControlsTouchupsValidation', '-e', 'size_label', label, '-e', 'theme', theme, size=size)
-      for label, size in (('412', '412x915'), ('fold', '790x820')) for theme in ('dark', 'light')],
+      for label, size in (('344', PHONE[0]), ('412', '412x915'), ('fold', '790x820')) for theme in ('dark', 'light')],
     inst('charging-pill-344-large', T + 'ChargingPillValidation', '-e', 'size_label', '344', '-e', 'text', '1.8', '-e', 'styles', 'clean', '-e', 'unit', 'c', size=PHONE[0]),
     # "Estimating time left" first (ChargeEstimateHold, owner Nov 23 2026): the held and shown time on the tile, the live card
     # and Charge done by, Widgets and Clean, dark and light, on a phone and the unfolded Fold.
@@ -363,6 +369,11 @@ STEPS += [
     inst('model-photos-fold', T + 'ModelPhotosValidation', '-e', 'theme', 'light', '-e', 'size_label', 'fold', size='790x820'),
     # Security's Unlock without phone guide and its handlebar drawing (owner, Nov 17 2026): light, dark and large text
     # at 412 dp, at 344 dp and on the unfolded Fold.
+    # Scooter › Security's one-tap PIN switch with a change waiting for Volt's own read (#964 review): the switch stays
+    # tappable and a second tap cancels; a timed-out read is said; a late answer never settles a retry; "already on/off".
+    inst('security-held-412', T + 'SecurityHoldValidation', '-e', 'size_label', '412', size='412x915', hidden_api=True),
+    inst('security-held-412-light', T + 'SecurityHoldValidation', '-e', 'size_label', '412', '-e', 'theme', 'light', size='412x915', hidden_api=True),
+    inst('security-held-fold', T + 'SecurityHoldValidation', '-e', 'size_label', 'fold', size='790x820', hidden_api=True),
     inst('unlock-guide-412', T + 'UnlockGuideValidation', '-e', 'size_label', '412', size='412x915'),
     inst('unlock-guide-344', T + 'UnlockGuideValidation', '-e', 'size_label', '344', size='344x882'),
     inst('unlock-guide-fold', T + 'UnlockGuideValidation', '-e', 'size_label', 'fold', size='790x820'),
@@ -527,6 +538,8 @@ STEPS += [inst('gps-accuracy-graph' + ('-' + tag if tag else ''), T + 'GpsAccura
 # RideChartsValidation sets its own window (1080x2400 or 2074x2153 at 420 dpi) and puts it back.
 STEPS += [inst(f'ride-charts-{size}', T + 'RideChartsValidation', '-e', 'part', 'ride', '-e', 'size', size) for size in ('phone', 'fold')]
 STEPS += [inst('charge-trace-detail', T + 'RideChartsValidation', '-e', 'part', 'charge', '-e', 'size', 'phone')]
+# Scooter warning codes in ride details (2.0.8): seeded rides with one code, four codes and none; phone and unfolded Fold.
+STEPS += [inst(f'ride-warning-codes-{size}', T + 'RideChartsValidation', '-e', 'part', 'warnings', '-e', 'size', size) for size in ('phone', 'fold')]
 # 2.0.8: the Ride page's live chart on a 40-minute ride, and the rides list's "Reading rides… N of M" (same window rule).
 STEPS += [inst(f'ride-live-chart-{size}', T + 'RideChartsValidation', '-e', 'part', 'live', '-e', 'size', size) for size in ('phone', 'fold')]
 STEPS += [inst(f'rides-loading-{size}', T + 'RideChartsValidation', '-e', 'part', 'loading', '-e', 'size', size) for size in ('phone', 'fold')]

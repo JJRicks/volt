@@ -250,4 +250,32 @@
     <string name="riding_switch_tenths">Decimi</string>
     <!-- src:b9666aa051015e35a5a61be40bba91bde1892d67 -->
     <string name="riding_switch_tenths_summary">Velocità e autonomia con una cifra decimale</string>
+    <!-- src:325c3354169ac88524472f1bf501b5a9829f007a -->
+    <string name="riding_range_learning_open">Informazioni su questa autonomia</string>
+    <!-- src:023f6887b534024a838e9c6e072f1df0d7832432 -->
+    <string name="riding_range_learning_body">Volt impara l\'autonomia di questo monopattino al tuo ritmo dalle corse che registri con esso.</string>
+    <!-- src:acfa181eac8108ecfdf99c0ec9533fd960cffece -->
+    <plurals name="riding_range_learning_rides_battery">
+        <item quantity="one">Registra ancora %1$d corsa, usando circa %2$s di batteria in più.</item>
+        <item quantity="many">Registra ancora %1$d di corse, usando circa %2$s di batteria in più.</item>
+        <item quantity="other">Registra ancora %1$d corse, usando circa %2$s di batteria in più.</item>
+    </plurals>
+    <!-- src:c2066c39eaff5f96e4daac0154ea3271f1e0c0c7 -->
+    <plurals name="riding_range_learning_rides">
+        <item quantity="one">Registra ancora %1$d corsa.</item>
+        <item quantity="many">Registra ancora %1$d di corse.</item>
+        <item quantity="other">Registra ancora %1$d corse.</item>
+    </plurals>
+    <!-- src:027c9fbd7b8a5e1002c09d4ac4378ca53aa1aaf5 -->
+    <string name="riding_range_learning_battery">Registra corse usando circa %1$s di batteria in più.</string>
+    <!-- src:2413e00bdac05e966a2d5c4655b00ee33cbc69e9 -->
+    <string name="riding_range_learning_distance">Registra corse percorrendo circa %1$s in più.</string>
+    <!-- src:a786d720186e35bd746c27f3fd0d444f421668f0 -->
+    <plurals name="riding_range_learning_window">
+        <item quantity="one">Contano solo le corse dell\'ultimo %1$d giorno.</item>
+        <item quantity="many">Contano solo le corse degli ultimi %1$d di giorni.</item>
+        <item quantity="other">Contano solo le corse degli ultimi %1$d giorni.</item>
+    </plurals>
+    <!-- src:395f4d7331d269ea4c80f6bb0d2c4dd8c123bdea -->
+    <string name="riding_range_learning_no_power">Questo monopattino non indica il proprio consumo di potenza, quindi Volt non può imparare la sua autonomia al tuo ritmo. Stima invece un\'autonomia approssimativa dalle tue corse registrate.</string>
 </resources>

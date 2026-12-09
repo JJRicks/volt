@@ -250,4 +250,32 @@
     <string name="riding_switch_tenths">Dixièmes</string>
     <!-- src:b9666aa051015e35a5a61be40bba91bde1892d67 -->
     <string name="riding_switch_tenths_summary">Vitesse et autonomie à une décimale</string>
+    <!-- src:325c3354169ac88524472f1bf501b5a9829f007a -->
+    <string name="riding_range_learning_open">À propos de cette autonomie</string>
+    <!-- src:023f6887b534024a838e9c6e072f1df0d7832432 -->
+    <string name="riding_range_learning_body">Volt apprend l’autonomie de cette trottinette à votre rythme à partir des trajets que vous enregistrez avec elle.</string>
+    <!-- src:acfa181eac8108ecfdf99c0ec9533fd960cffece -->
+    <plurals name="riding_range_learning_rides_battery">
+        <item quantity="one">Enregistrez %1$d trajet supplémentaire en consommant environ %2$s de batterie en plus.</item>
+        <item quantity="many">Enregistrez %1$d de trajets supplémentaires en consommant environ %2$s de batterie en plus.</item>
+        <item quantity="other">Enregistrez %1$d trajets supplémentaires en consommant environ %2$s de batterie en plus.</item>
+    </plurals>
+    <!-- src:c2066c39eaff5f96e4daac0154ea3271f1e0c0c7 -->
+    <plurals name="riding_range_learning_rides">
+        <item quantity="one">Enregistrez %1$d trajet supplémentaire.</item>
+        <item quantity="many">Enregistrez %1$d de trajets supplémentaires.</item>
+        <item quantity="other">Enregistrez %1$d trajets supplémentaires.</item>
+    </plurals>
+    <!-- src:027c9fbd7b8a5e1002c09d4ac4378ca53aa1aaf5 -->
+    <string name="riding_range_learning_battery">Enregistrez des trajets en consommant environ %1$s de batterie en plus.</string>
+    <!-- src:2413e00bdac05e966a2d5c4655b00ee33cbc69e9 -->
+    <string name="riding_range_learning_distance">Enregistrez des trajets couvrant environ %1$s de plus.</string>
+    <!-- src:a786d720186e35bd746c27f3fd0d444f421668f0 -->
+    <plurals name="riding_range_learning_window">
+        <item quantity="one">Seuls comptent les trajets de moins de %1$d jour.</item>
+        <item quantity="many">Seuls comptent les trajets de moins de %1$d de jours.</item>
+        <item quantity="other">Seuls comptent les trajets de moins de %1$d jours.</item>
+    </plurals>
+    <!-- src:395f4d7331d269ea4c80f6bb0d2c4dd8c123bdea -->
+    <string name="riding_range_learning_no_power">Cette trottinette n’indique pas sa consommation d’énergie, Volt ne peut donc pas apprendre son autonomie à votre rythme. À la place, Volt estime une autonomie approximative à partir de vos trajets enregistrés.</string>
 </resources>

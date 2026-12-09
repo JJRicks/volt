@@ -190,6 +190,9 @@ final class BackupRegistry {
         // A key Volt made (NewOwnerKey): whether it was offered, and the scooter it is tied to, travel with its profile, as
         // its key does. BackupArchive restores it with the profile it describes, never loosening this phone's record.
         prefix(app, NewOwnerKey.PREFIX, String.class, SCOOTERS, true);
+        // A key setup saved from its typed-key page (SetupKeyOffers): the same record, under a prefix of its own, travels
+        // and restores with its profile as a made key's does, so a restored phone keeps the tie too (#972's F01).
+        prefix(app, SetupKeyOffers.PREFIX, String.class, SCOOTERS, true);
         // A made key's popup setup left to Home (a slow service bind, MadeKeyPrompt.OWED): only this phone's setup owes it.
         exclude(app, MadeKeyPrompt.OWED, String.class, DEVICE);
         // Each scooter's lifetime odometer record (OdometerCarry): what it last read and what a reset carried over travel
@@ -212,6 +215,8 @@ final class BackupRegistry {
         // The language choice belongs to this phone; on Android 13 and later the system owns it (AppLanguage).
         exclude(app, "app_language", String.class, DEVICE);exclude(app, "app_language_migrated", Boolean.class, DEVICE);
         add("profiles", "items", String.class, SCOOTERS);add("profiles", "active", String.class, SCOOTERS);add("profiles", "legacy_migrated", Boolean.class, SCOOTERS);
+        // Saved scooter text Volt couldn't read, set aside byte for byte (ScooterProfiles.UNREADABLE): every Scooters backup carries it.
+        add("profiles", "unreadable", String.class, SCOOTERS);
         // The pre-profile setup is read only by a one-time migration: exact restores keep it, merges never do.
         for (String key : "identity mac serial last_connected_mac".split(" ")) RULES.add(new Rule("scooter", key, false, String.class, SCOOTERS, null, false, false, true));
         RULES.add(new Rule("scooter", "role", false, Integer.class, SCOOTERS, null, false, false, true));
@@ -265,8 +270,8 @@ final class BackupRegistry {
         {"no_backup/rides-index", null, DEVICE},
         // Short rides held a day for Undo (RideHold): this installation's only, never exported or restored.
         {"no_backup/rides-held", null, DEVICE},
-        // Whether a key setup saved from its identity step went to a scooter (SetupKeyOffers): this phone's setup state, never
-        // exported or restored, as the iPhone's AccountKeyOffers.
+        // Where 2.0.8's development builds kept setup keys' records (SetupKeyOffers.LEGACY_FILE): folded into app_settings
+        // on first use and deleted once every record is stored (SetupKeyOffers.fold), never exported or restored.
         {"no_backup/setup-key-offers", null, DEVICE}, {"no_backup/setup-key-offers.tmp", null, DEVICE},
         // The map tiles Volt has shown (MapStore, MapTiles.store): this phone's rolling store, never in a backup. Its limit
         // (MapStore.LIMIT_KEY) travels with App preferences.

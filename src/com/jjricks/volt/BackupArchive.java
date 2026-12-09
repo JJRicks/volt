@@ -152,7 +152,7 @@ final class BackupArchive {
         Map<String, Map<String, Object>> live = storage.preferences();
         LinkedHashMap<String, long[]> result = new LinkedHashMap<>();
         for (String category : CATEGORIES) result.put(category, new long[2]);
-        result.get(BackupRegistry.SCOOTERS)[0] = profiles(live).size();
+        result.get(BackupRegistry.SCOOTERS)[0] = profiles(backupView(live)).size();
         result.get(BackupRegistry.DASHBOARDS)[0] = perProfile(live, BackupRegistry.DASHBOARDS).size();
         result.get(BackupRegistry.SCOOTER_PREFERENCES)[0] = perProfile(live, BackupRegistry.SCOOTER_PREFERENCES).size();
         result.get(BackupRegistry.PREFERENCES)[0] = subset(live, BackupRegistry.PREFERENCES).get("app_settings").size();
@@ -167,6 +167,7 @@ final class BackupArchive {
      * backup must remain usable for repair without trusting the destination's profile JSON. */
     static boolean hasData(Storage storage) {
         try {
+            if (!ScooterProfiles.unreadableTexts(unreadable(backupView(storage.preferences()))).isEmpty()) return true;
             Map<String, long[]> counts = inventory(storage);
             for (String category : new String[]{BackupRegistry.SCOOTERS, BackupRegistry.RIDES, BackupRegistry.CHARGES, BackupRegistry.HISTORY})
                 if (counts.get(category)[0] > 0) return true;
@@ -181,7 +182,9 @@ final class BackupArchive {
         for (String category : CATEGORIES) if (selected.contains(category)) categories.add(category);
         if (categories.isEmpty() || categories.size() != new HashSet<>(selected).size()) throw new BackupException(M.backupEngineChooseWhatBackUp());
         boolean complete = categories.size() == CATEGORIES.length;
-        Map<String, Map<String, Object>> live = copy(storage.preferences());
+        // Saved scooters Volt holds (ScooterProfiles.held) go in as Set aside would leave them: items every restore takes,
+        // and the rest, byte for byte, in profiles.unreadable. Only the backup's copy changes.
+        Map<String, Map<String, Object>> live = backupView(copy(storage.preferences()));
         // A phone still holding the retired Route CSV switch backs it up as the one switch (the ride JSON key), so an
         // older Volt restores auto-save as its ride JSON switch. Only the backup's copy changes.
         RideAutoExport.normalize(live.get("app_settings"));
@@ -602,15 +605,19 @@ final class BackupArchive {
             // without a backup of it saved here, that is the only copy Volt has.
             for (BackupProfiles.Profile dropped : KeyBackups.dropped(live, prepared.profiles))
                 if (KeyBackups.savedAt(live.get("app_settings"), dropped.id, dropped.identity) == 0)
+                    // A key with no profile ID: covered only by a saved backup holding the text set aside (KeyBackups.saved).
+                    if (!KeyBackups.saved(live, dropped))
                     throw new BackupException(M.backupEngineReplaceOwnerKeyUnsaved());
             result = replacement(live, prepared.preferences);
-            // A made key's record (NewOwnerKey) for a key this phone and the backup hold under one profile ID: replacing
+            // A made or typed key's record (NewOwnerKey, SetupKeyOffers) for a key this phone and the backup hold under one profile ID: replacing
             // never loosens what this phone knows about where that key went.
             Map<String, Object> liveProfiles = live.get("profiles"), liveSettings = live.get("app_settings");
             for (BackupProfiles.Profile mine : BackupProfiles.readable(liveProfiles == null ? null : liveProfiles.get("items"))) {
                 BackupProfiles.Profile theirs = BackupProfiles.find(prepared.profiles, mine.id);
-                if (theirs != null && sameKey(mine, theirs) && liveSettings != null)
+                if (theirs != null && sameKey(mine, theirs) && liveSettings != null) {
                     madeKeyRecord(result, mine.id, liveSettings.get(NewOwnerKey.key(mine.id)), result.get("app_settings").get(NewOwnerKey.key(mine.id)));
+                    setupKeyRecord(result, mine.id, liveSettings.get(SetupKeyOffers.key(mine.id)), result.get("app_settings").get(SetupKeyOffers.key(mine.id)));
+                }
             }
             // The odometer record (OdometerCarry) of a profile this phone and the backup share by ID: the newer reading wins.
             for (BackupProfiles.Profile mine : BackupProfiles.readable(liveProfiles == null ? null : liveProfiles.get("items")))
@@ -729,15 +736,20 @@ final class BackupArchive {
                 profiles.put("active", active instanceof String && BackupProfiles.find(added, (String) active) != null ? active : added.get(0).id);
             }
         }
-        // A made key's record (NewOwnerKey) goes where its key does: under the backup profile's own ID when that profile is
+        // A made key's record (NewOwnerKey), and a typed key's (SetupKeyOffers), goes where its key does: under the backup profile's own ID when that profile is
         // added or already here, or onto the chosen profile only when that holds the same key (a record describes a key,
         // and a merge never copies a key onto another profile). This phone's record is never loosened (NewOwnerKey.merged).
+        // Each merges against the running result, not this phone's record alone, so two backup profiles mapped onto one
+        // profile here can't undo each other's tie (#989 round 1, F02). A profile can then hold both kinds of record;
+        // the connection gate reads both before writing either (OnboardingScreen.keyOffered, F03).
         for (BackupProfiles.Profile p : prepared.profiles) {
             String target = mapping.get(p.id);
             if (target == null || target.equals(SKIP)) continue;
             BackupProfiles.Profile mine = BackupProfiles.find(local, target);
             if (mine == null ? !target.equals(p.id) : !sameKey(mine, p)) continue;
-            madeKeyRecord(result, target, live.get("app_settings").get(NewOwnerKey.key(target)), prepared.preferences.get("app_settings").get(NewOwnerKey.key(p.id)));
+            Map<String, Object> running = result.get("app_settings");
+            madeKeyRecord(result, target, running.get(NewOwnerKey.key(target)), prepared.preferences.get("app_settings").get(NewOwnerKey.key(p.id)));
+            setupKeyRecord(result, target, running.get(SetupKeyOffers.key(target)), prepared.preferences.get("app_settings").get(SetupKeyOffers.key(p.id)));
         }
         // The odometer record (OdometerCarry) goes only to the profile with the backup's own ID (added or already here),
         // never onto another scooter's profile; the record whose last reading is newer stays (this phone's on a tie).
@@ -760,6 +772,11 @@ final class BackupArchive {
     private static void madeKeyRecord(Map<String, Map<String, Object>> result, String target, Object here, Object incoming) {
         String kept = NewOwnerKey.merged(here instanceof String ? (String) here : null, incoming instanceof String ? (String) incoming : null);
         if (kept != null) result.get("app_settings").put(NewOwnerKey.key(target), kept);
+    }
+    /** Profile {@code target}'s setup-key record (SetupKeyOffers) after a restore: merged by the same rule as a made key's. */
+    private static void setupKeyRecord(Map<String, Map<String, Object>> result, String target, Object here, Object incoming) {
+        String kept = NewOwnerKey.merged(here instanceof String ? (String) here : null, incoming instanceof String ? (String) incoming : null);
+        if (kept != null) result.get("app_settings").put(SetupKeyOffers.key(target), kept);
     }
     /** Profile {@code id}'s odometer record after a restore: this phone's and the backup's, merged (OdometerCarry.merged). */
     private static void odometerRecord(Map<String, Map<String, Object>> result, String id, Object here, Object incoming) {
@@ -952,10 +969,59 @@ final class BackupArchive {
     static void checkStage(Storage storage, Prepared prepared) throws IOException {
         if (prepared == null || prepared.consumed || !AppDataArchive.isStage(storage, prepared.directory) || !prepared.data.isDirectory()) throw new BackupException(M.backupEngineChooseBackupAgain());
     }
+    /**
+     * This phone's saved scooters, read by the rule a restore uses (model evidence included), so Back up never records keys
+     * from a list that wouldn't restore. A held list (ScooterProfiles.held) is refused: set aside first, or read through
+     * {@link #backupView}.
+     */
     static List<BackupProfiles.Profile> profiles(Map<String, Map<String, Object>> prefs) throws IOException {
         Map<String, Object> profiles = prefs.get("profiles");
+        refuseHeld(profiles);
         try { return BackupProfiles.parse(profiles == null ? null : profiles.get("items")); }
         catch (IOException unreadable) { throw new BackupException(M.backupEngineSavedScootersPhoneCantRead(), unreadable); }
+    }
+    /**
+     * A held list (ScooterProfiles.held) is refused, with the engine's message as before 2.0.8 (My scooters says how to set it aside). Held means the restore rule (model evidence
+     * included) refuses it, so a list that passes here also passes that rule: profiles() reads by it.
+     */
+    private static void refuseHeld(Map<String, Object> profiles) throws IOException {
+        Object items = profiles == null ? null : profiles.get("items");
+        if (items instanceof String && ScooterProfiles.held((String) items)) throw new BackupException(M.backupEngineSavedScootersPhoneCantRead());
+    }
+    /**
+     * Back up's view of the phone's preferences (design A, A5): while the saved scooters are held, a copy with
+     * ScooterProfiles.setAside applied (items clean, the rest in profiles.unreadable); otherwise the preferences themselves.
+     * The count, the file, the keys recorded and the note all read this one view.
+     */
+    static Map<String, Map<String, Object>> backupView(Map<String, Map<String, Object>> prefs) {
+        Map<String, Object> profiles = prefs.get("profiles");
+        Object items = profiles == null ? null : profiles.get("items");
+        if (!(items instanceof String) || !ScooterProfiles.held((String) items)) return prefs;
+        Object unreadable = profiles.get(ScooterProfiles.UNREADABLE);
+        String[] aside = ScooterProfiles.setAside((String) items, unreadable instanceof String ? (String) unreadable : null);
+        Map<String, Map<String, Object>> view = copy(prefs);
+        view.get("profiles").put("items", aside[0]);
+        if (aside[1] != null) view.get("profiles").put(ScooterProfiles.UNREADABLE, aside[1]);
+        return view;
+    }
+    /** The saved scooter text set aside in these preferences (profiles.unreadable), or null. */
+    static String unreadable(Map<String, Map<String, Object>> prefs) {
+        Map<String, Object> profiles = prefs.get("profiles");
+        Object text = profiles == null ? null : profiles.get(ScooterProfiles.UNREADABLE);
+        return text instanceof String ? (String) text : null;
+    }
+    /** Back up holds saved scooter data Volt can't read (its note): the one rule the file and the note share. */
+    static boolean keepsUnreadable(Map<String, Map<String, Object>> prefs) { return !ScooterProfiles.unreadableTexts(unreadable(backupView(prefs))).isEmpty(); }
+    /**
+     * What a backup of Scooters & setup keys records once its file is saved (KeyBackups): each owner key its list holds,
+     * and the fingerprint of the text set aside when there is any.
+     */
+    static Map<String, String> heldKeys(Map<String, Map<String, Object>> prefs) throws IOException {
+        Map<String, Map<String, Object>> view = backupView(prefs);
+        Map<String, String> result = KeyBackups.held(profiles(view));
+        String unreadable = unreadable(view);
+        if (!ScooterProfiles.unreadableTexts(unreadable).isEmpty()) result.put(KeyBackups.UNREADABLE, KeyBackups.fingerprint(unreadable));
+        return result;
     }
     /** Keys of one category, by namespace; every namespace is present. */
     static Map<String, Map<String, Object>> subset(Map<String, Map<String, Object>> prefs, String category) {

@@ -3051,7 +3051,8 @@ public final class MainActivity extends Activity implements ScreenHost {
             bannerAction=pill(T.mainActionConnect(),MainActivity.this::connect);bannerAction.setContentDescription(T.mainActionConnectDescription());
             banner.addView(new BannerBody(bannerText,bannerAction),bannerBodyParams());
             LinearLayout.LayoutParams bannerParams=new LinearLayout.LayoutParams(-1,-2);bannerParams.bottomMargin=design.dp(10);view.addView(banner,bannerParams);
-            // Connected to a model Volt can't identify yet: one banner with Identify; unmapped controls are hidden. An identified
+            // Connected to a model Volt can't identify yet, or whose Model ID conflicts with its serial (ModelRegistry.limitedBanner):
+            // one banner with Identify; unmapped controls are hidden. An identified
             // model has none (owner, Dec 7 2026: "we pretty much know what supports what"), so Identify keeps its only home here.
             readOnlyBanner=row();readOnlyBanner.setGravity(Gravity.CENTER_VERTICAL);readOnlyBanner.setPadding(design.dp(14),design.dp(4),design.dp(14),design.dp(4));readOnlyBanner.setMinimumHeight(design.dp(52));
             readOnlyBanner.setBackground(design.shape(Ui.withAlpha(design.accent,design.dark?36:22),16,Ui.withAlpha(design.accent,design.dark?100:80)));
@@ -3513,7 +3514,8 @@ public final class MainActivity extends Activity implements ScreenHost {
                 if(!text.contentEquals(testBannerText.getText()))testBannerText.setText(text);
                 testReviewAction.setContentDescription(recordsLost?T.mainTestReviewRecords():testing?T.mainTestReviewSetting():!unfinished.isEmpty()&&unfinished.get(0).isTry()?T.mainTestReviewTry():T.mainControlsReviewUnfinished());
             }
-            Motion.reveal(glide,identifyAction,ble!=null&&ble.modelUnidentified(),still);
+            // Identify comes with the banner: an unidentified model's scan reads its Model ID, a conflicting one's reads it again.
+            Motion.reveal(glide,identifyAction,ble!=null&&ble.limitedBanner(),still);
             if(invite!=null)Motion.reveal(glide,invite,chargeInviteShows(),still);
             if(refilter){offeredKeys=offered.toString();applyFilter();}
             boolean clockPending=ble!=null&&"clock_sync".equals(ble.pending());
@@ -3645,6 +3647,10 @@ public final class MainActivity extends Activity implements ScreenHost {
                 || decision.reason == CapabilityResolver.Reason.FIRMWARE_OLD || decision.reason == CapabilityResolver.Reason.FULL_PID_NEEDED) {
             toast(decision.reasonMessage()); return;
         }
+        // A labelled sentinel the resolver won't change from (the charge limit's "Default (80%)"): the tap says why, in its
+        // Controls row's words, instead of opening choices it would refuse.
+        Integer shownValue = scooterService.ble.featureValue(feature.key);
+        if (shownValue != null && QuickAccessActions.sentinelRefused(decision, shownValue)) { toast(decision.reasonMessage()); return; }
         String securityPage = HubRoutes.forFeature(feature, false);
         if (securityPage != null) { openRoute(securityPage, null); return; }
         BleController ble = scooterService.ble;
@@ -5953,6 +5959,9 @@ public final class MainActivity extends Activity implements ScreenHost {
         if(scooterService==null){if(hasBluetoothPermission())ensureService();return;}
         String unavailable=scooterService.scooterChangeUnavailable();
         if(unavailable!=null){if(!importWaitNotified){toast(unavailable);importWaitNotified=true;}return;}
+        // A held list (ScooterProfiles.held) takes no new or changed scooter: the import waits with its staged key file,
+        // and no link is ended, until the unreadable data is set aside. Said once per wait.
+        if(scooterService.profiles.held()){if(!importWaitNotified){toast(T.moreScootersUnreadableFirst());importWaitNotified=true;}return;}
         applyingOwnerImport=true;
         try(InputStream in=new FileInputStream(pending)){
             String text=readLimited(in);OwnerIdentityParser.Result parsed=OwnerIdentityParser.parse(text);JSONObject json=new JSONObject(text);String importId=json.getString("import_id");
@@ -5980,6 +5989,8 @@ public final class MainActivity extends Activity implements ScreenHost {
             }
             if(applied&&match==null)throw new SetupException(M.mainImportUnavailable());
             if(applied&&onboarding==null){pending.delete();return;}
+            // At the profile limit a new profile couldn't be saved: the import waits with its staged key file, and says why once.
+            if(!scooterService.profiles.roomFor(match==null?1:0)){if(!importWaitNotified){toast(T.mainImportTooManyScooters());importWaitNotified=true;}return;}
             // Bind an existing target in the private recovery file before changing it. Newly
             // created targets use the request's deterministic ID from their very first save.
             String selectedId=match==null?newProfileId:match.id;
@@ -5994,6 +6005,8 @@ public final class MainActivity extends Activity implements ScreenHost {
             if(match.keyRoute.isEmpty())match.keyRoute=KeyRoute.saved(route);
             if(match.id.equals(newProfileId)&&(match.name.trim().isEmpty()||IMPORTED_NAME.equals(match.name.trim())))match.nameDefault=true;
             if(!mac.isEmpty())match.mac=mac;if(!serial.isEmpty())match.serial=serial;scooterService.profiles.update(match);
+            // The staged key file goes only once the profile is really saved (2.0.8): a save refused or not on disk waits and retries.
+            if(!scooterService.profiles.saveNow())throw new java.io.IOException();
             // Commit the existing profile snapshot before deleting its recovery staging file.
             SharedPreferences profilePrefs=getSharedPreferences("profiles",MODE_PRIVATE);String savedProfiles=profilePrefs.getString("items","[]");if(!profilePrefs.edit().putString("items",savedProfiles).commit())throw new java.io.IOException();
             if(!preferences.edit().putString("owner_import_applied",importId).commit())throw new java.io.IOException();
@@ -6001,6 +6014,10 @@ public final class MainActivity extends Activity implements ScreenHost {
             if(onboarding!=null){onboarding.onOwnerImported(true);pending.delete();importWaitNotified=false;return;}
             pending.delete();importWaitNotified=false;
             showPage(HubPages.HOME);scrollPositions.put(HubPages.HOME,0);scrollPage=PAGE_HOME;if(scroll!=null)scroll.scrollTo(0,0);rebuild();toast(M.mainImportImportedOwner());scooterService.ble.connectLast();if(match.mac.isEmpty())showScanner(false);
+        // A held list (ScooterProfiles.held) takes no new scooter: the import waits, its staged key file kept, until the
+        // unreadable data is set aside.
+        }catch(ScooterProfiles.Held held){if(!importWaitNotified){toast(T.moreScootersUnreadableFirst());importWaitNotified=true;}
+        // A permanent refusal (the scooter removed, no longer matching, unavailable) ends the import as before 2.0.8.
         }catch(IllegalArgumentException e){pending.delete();if(onboarding==null)toast(SetupException.shown(e));else onboarding.onOwnerImported(false);}
         catch(Exception e){if(!importWaitNotified){toast(T.mainImportPaused());importWaitNotified=true;}}
         finally{applyingOwnerImport=false;}

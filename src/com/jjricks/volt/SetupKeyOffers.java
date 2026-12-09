@@ -4,10 +4,12 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
-import java.util.HashMap;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -18,83 +20,138 @@ import java.util.Map;
  * address: tied to it; offered: the tied scooter refused it), written by the same offerTo and refusedBy, just before the
  * owner check and on its refusal (OnboardingScreen.keyOffered, keyRefused).
  *
- * It lives in a store of its own, never the made keys' one, so these keys never get the made-key popup and diagnostics
- * never call them made. The store is this phone's setup state, as the iPhone's AccountKeyOffers is: a file in no-backup
- * storage (BackupRegistry.ROOTS), never in a backup. A file that can't be read reads as empty, which only ever keeps a
- * profile (no record: setup keeps it) and sends as before (no record: no tie).
+ * It lives in app_settings under a prefix of its own ({@link #PREFIX} + profile ID), never the made keys' one, so these
+ * keys never get the made-key popup and diagnostics never call them made. Like a made key's record it travels with its
+ * profile in backups (Scooters & setup keys; BackupRegistry, BackupArchive), restored by NewOwnerKey.merged, which
+ * never loosens this phone's record: a restore on another phone keeps the tie, so that phone never offers the key to a
+ * second scooter either (#972's F01).
+ *
+ * Volt 2.0.8's development builds kept these records in a no-backup file ({@link #LEGACY_FILE}); {@link #fold} moves
+ * them in. The file goes only once every line in it was a record and every record is stored; a record that couldn't be
+ * stored stays in the file and is honoured from it ({@link #records(NewOwnerKey.Records, Map)}), and a line that isn't
+ * a record, or a file that can't be read, keeps the file (#989 round 1, F05 and F08).
  */
 final class SetupKeyOffers {
-    /** The file, in the app's no-backup storage: one line per record, NewOwnerKey.key(profile ID), a tab, the record. */
-    static final String FILE = "setup-key-offers";
-
-    private static final Map<String, Map<String, String>> CACHE = new HashMap<>();
+    /** The app_settings key prefix: {@code PREFIX + profile ID} → NewOwnerKey's record. */
+    static final String PREFIX = "setup_key_offer";
+    /** Where development builds of 2.0.8 kept these records, in no-backup storage: one line per record, NewOwnerKey.key(profile ID), a tab, the record. */
+    static final String LEGACY_FILE = "setup-key-offers";
 
     private SetupKeyOffers() { }
 
-    /** The records in this file, read once per process and kept in memory (the connection reads them on every owner check). */
-    static NewOwnerKey.Records records(File file) {
+    /** The app_settings key holding this profile's record. */
+    static String key(String profileId) { return PREFIX + profileId; }
+
+    /**
+     * NewOwnerKey's Records read and write under NewOwnerKey.key(profile ID); this maps each to {@link #key} in
+     * {@code store} (SharedPreferences' memory and commit(), as made keys' records), so the same offerTo, refusedBy and
+     * recordNew drive both stores.
+     */
+    static NewOwnerKey.Records records(NewOwnerKey.Records store) {
         return new NewOwnerKey.Records() {
-            @Override public String get(String key) { return SetupKeyOffers.get(file, key); }
-            @Override public boolean write(String key, String value) { return SetupKeyOffers.write(file, key, value); }
+            @Override public String get(String key) { return store.get(stored(key)); }
+            @Override public boolean write(String key, String value) { return store.write(stored(key), value); }
         };
+    }
+
+    /** The app_settings key for one of NewOwnerKey's record keys. */
+    static String stored(String recordKey) {
+        if (!recordKey.startsWith(NewOwnerKey.PREFIX) || recordKey.length() == NewOwnerKey.PREFIX.length()) throw new IllegalArgumentException(recordKey);
+        return key(recordKey.substring(NewOwnerKey.PREFIX.length()));
     }
 
     /** Whether a profile setup may remove has a record that lets it go: never offered, or refused by the scooter it was tied to. */
     static boolean releasable(String record) { return record != null && NewOwnerKey.tie(record).isEmpty(); }
 
-    private static synchronized String get(File file, String key) { return loaded(file).get(key); }
+    /**
+     * As {@link #records(NewOwnerKey.Records)}, also honouring a development build's records not yet stored
+     * ({@link #fold}'s result): each read is NewOwnerKey.merged of the stored record and the file's, so a tie in the file
+     * still keeps the key from every other scooter while the store refuses it (F08). Writes go to the store only.
+     */
+    static NewOwnerKey.Records records(NewOwnerKey.Records store, Map<String, String> unfolded) {
+        NewOwnerKey.Records records = records(store);
+        if (unfolded == null || unfolded.isEmpty()) return records;
+        return new NewOwnerKey.Records() {
+            @Override public String get(String key) { return NewOwnerKey.merged(records.get(key), unfolded.get(key)); }
+            @Override public boolean write(String key, String value) { return records.write(key, value); }
+        };
+    }
 
     /**
-     * put (value non-null) or remove (null), then the whole file to a synced temporary sibling renamed over the old one.
-     * Memory changes only once the file did, so a failed write leaves what was there (NewOwnerKey.save then writes it back,
-     * which changes nothing).
+     * Stores a development build's file records in {@code store}: each profile's record becomes NewOwnerKey.merged of
+     * the one already stored and the file's (a tie wins; nothing is loosened). Returns the records not stored (a write
+     * that failed or threw), empty once every one is.
      */
-    private static synchronized boolean write(File file, String key, String value) {
-        if (!plain(key) || (value != null && !plain(value))) return false;
-        Map<String, String> next = new HashMap<>(loaded(file));
-        if (value == null) next.remove(key); else next.put(key, value);
-        try { save(file, next); } catch (IOException | RuntimeException failed) { return false; }
-        CACHE.put(file.getAbsolutePath(), next);
-        return true;
-    }
-
-    private static Map<String, String> loaded(File file) {
-        Map<String, String> records = CACHE.get(file.getAbsolutePath());
-        if (records == null) { records = read(file); CACHE.put(file.getAbsolutePath(), records); }
-        return records;
-    }
-
-    /** The file's records; none for a missing file, and none for one that can't be read (see the class note). */
-    static Map<String, String> read(File file) {
-        Map<String, String> records = new HashMap<>();
-        if (!file.isFile()) return records;
-        try {
-            for (String line : new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8).split("\n", -1)) {
-                if (line.isEmpty()) continue;
-                int tab = line.indexOf('\t');
-                if (tab <= 0 || tab != line.lastIndexOf('\t') || tab == line.length() - 1) throw new IOException(FILE);
-                records.put(line.substring(0, tab), line.substring(tab + 1));
-            }
-        } catch (IOException | RuntimeException unreadable) { records.clear(); }
-        return records;
-    }
-
-    /** A key or record the line format can hold: not empty, no tab or line break. */
-    private static boolean plain(String text) { return !text.isEmpty() && text.indexOf('\t') < 0 && text.indexOf('\n') < 0 && text.indexOf('\r') < 0; }
-
-    private static void save(File file, Map<String, String> records) throws IOException {
-        File parent = file.getParentFile();
-        if (parent != null && !parent.isDirectory() && !parent.mkdirs()) throw new IOException(FILE);
-        StringBuilder text = new StringBuilder();
-        for (Map.Entry<String, String> record : new java.util.TreeMap<>(records).entrySet()) text.append(record.getKey()).append('\t').append(record.getValue()).append('\n');
-        File temporary = new File(parent, file.getName() + ".tmp");
-        try (FileOutputStream out = new FileOutputStream(temporary)) {
-            out.write(text.toString().getBytes(StandardCharsets.UTF_8)); out.flush(); out.getFD().sync();
+    static Map<String, String> adopt(Map<String, String> legacy, NewOwnerKey.Records store) {
+        Map<String, String> left = new LinkedHashMap<>();
+        NewOwnerKey.Records records = records(store);
+        for (Map.Entry<String, String> entry : legacy.entrySet()) {
+            boolean stored;
+            try {
+                String here = records.get(entry.getKey()), kept = NewOwnerKey.merged(here, entry.getValue());
+                stored = kept == null || kept.equals(here) || NewOwnerKey.save(records, entry.getKey(), here, kept);
+            } catch (RuntimeException failed) { stored = false; }
+            if (!stored) left.put(entry.getKey(), entry.getValue());
         }
-        try { Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING); }
-        catch (AtomicMoveNotSupportedException unsupported) { Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING); }
+        return left;
     }
 
-    /** Tests only: forget what this process read, as a new process would. */
-    static synchronized void forgetCache() { CACHE.clear(); }
+    /** A development build's file as read: its records, and the lines that aren't records. */
+    static final class Legacy {
+        /** NewOwnerKey.key(profile ID) → record, in the file's order. */
+        final Map<String, String> records = new LinkedHashMap<>();
+        /** Lines that aren't a record, kept in the file as they are. */
+        final List<String> damaged = new ArrayList<>();
+        /** The file exists but couldn't be read: nothing is known, so it stays. */
+        boolean unreadable;
+    }
+
+    /** Reads a development build's file: none for a missing file; a line that isn't a record is kept aside, not dropped. */
+    static Legacy legacy(File file) {
+        Legacy legacy = new Legacy();
+        if (!file.exists()) return legacy;
+        String text;
+        try { text = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8); }
+        catch (IOException | RuntimeException unreadable) { legacy.unreadable = true; return legacy; }
+        for (String line : text.split("\n", -1)) {
+            if (line.isEmpty()) continue;
+            int tab = line.indexOf('\t');
+            boolean record = tab > 0 && tab == line.lastIndexOf('\t') && tab < line.length() - 1;
+            String key = record ? line.substring(0, tab) : null;
+            if (record && key.startsWith(NewOwnerKey.PREFIX) && key.length() > NewOwnerKey.PREFIX.length() && !legacy.records.containsKey(key))
+                legacy.records.put(key, line.substring(tab + 1));
+            else legacy.damaged.add(line);
+        }
+        return legacy;
+    }
+
+    /**
+     * Moves a development build's file into {@code store} ({@link #adopt}) and returns the records still only in the
+     * file, for {@link #records(NewOwnerKey.Records, Map)} to honour. Never deletes a record it hasn't stored: the file
+     * goes only when it was read, every line was a record and every record is stored; when only some are stored it is
+     * rewritten (a whole new file, then a rename) with what is left, and a rewrite that fails keeps the file as it was,
+     * whose ties are then folded in again (never loosened). A file that can't be read stays as it is for the next try,
+     * and a line that isn't a record stays in it. Never throws.
+     */
+    static Map<String, String> fold(File file, NewOwnerKey.Records store) {
+        try {
+            if (!file.exists()) return Collections.emptyMap();
+            Legacy legacy = legacy(file);
+            if (legacy.unreadable) return Collections.emptyMap();
+            Map<String, String> left = adopt(legacy.records, store);
+            File tmp = new File(file.getPath() + ".tmp");
+            if (left.isEmpty() && legacy.damaged.isEmpty()) {
+                if (file.delete()) tmp.delete();
+            } else if (left.size() < legacy.records.size()) {
+                StringBuilder kept = new StringBuilder();
+                for (String line : legacy.damaged) kept.append(line).append('\n');
+                for (Map.Entry<String, String> entry : left.entrySet()) kept.append(entry.getKey()).append('\t').append(entry.getValue()).append('\n');
+                try {
+                    try (FileOutputStream out = new FileOutputStream(tmp)) { out.write(kept.toString().getBytes(StandardCharsets.UTF_8)); out.getFD().sync(); }
+                    Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                } catch (IOException | RuntimeException rewrite) { tmp.delete(); return legacy.records; }
+            }
+            return left;
+        } catch (RuntimeException failed) { return Collections.emptyMap(); }
+    }
 }
