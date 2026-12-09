@@ -408,19 +408,19 @@ final class BackupLaunchTests: XCTestCase {
     func testTheHostReadsAndWritesAndroidsVersionCode() throws {
         let secrets = InMemorySecretBackend()
         let host = try AppBackupHost.makeStorage(root: folder.appendingPathComponent("host"), defaults: settings, secrets: secrets)
-        XCTAssertEqual(host.versionCode, 67)
+        XCTAssertEqual(host.versionCode, AppBackup.ANDROID_VERSION_CODE)
         let c = UUID(uuidString: "C0000000-0000-4000-8000-00000000000C")!
         try host.keys.save("0C0C0C0C0C0C", for: c)
         host.scooters.put(SavedScooter(id: c, name: "Phone UT5", hardwareAddress: "02:00:00:00:00:C0"))
         let current = folder.appendingPathComponent("current.voltbackup"), newer = folder.appendingPathComponent("newer.voltbackup")
         try AppBackup.write(host, to: current, password: "a long backup password", categories: BackupArchive.CATEGORIES)
         let android = try AppBackupStorage(root: folder.appendingPathComponent("android"), defaults: settings, scooters: SavedScooterStore(storage: InMemoryScooterListStorage()),
-                                           secrets: secrets, versionCode: 68, history: SQLiteHistoryDatabase(), layouts: FixtureLayoutReader())
+                                           secrets: secrets, versionCode: AppBackup.ANDROID_VERSION_CODE + 1, history: SQLiteHistoryDatabase(), layouts: FixtureLayoutReader())
         try AppBackup.write(android, to: newer, password: "a long backup password", categories: BackupArchive.CATEGORIES)
         let reader = try AppBackupHost.makeStorage(root: folder.appendingPathComponent("reader"), defaults: UserDefaults(suiteName: suite + "-reader")!, secrets: InMemorySecretBackend())
         defer { UserDefaults().removePersistentDomain(forName: suite + "-reader") }
         let staged = try AppBackup.stage(reader, file: current, password: "a long backup password")
-        XCTAssertEqual(staged.appVersionCode, 67, "the iPhone's backup says it comes from Android's version 67")
+        XCTAssertEqual(staged.appVersionCode, AppBackup.ANDROID_VERSION_CODE, "the iPhone's backup says it comes from Android's current version code")
         try BackupArchive.discard(reader, staged)
         XCTAssertThrowsError(try AppBackup.stage(reader, file: newer, password: "a long backup password")) {
             XCTAssertEqual(($0 as? BackupError)?.message, TextCatalog.string("backup_engine_backup_needs_newer_app"))
