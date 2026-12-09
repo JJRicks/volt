@@ -205,11 +205,11 @@ public final class FastPowerReadsTest {
             RidingValues.Power shown = v.shownPower(t);
             check(Math.abs(shown.watts - volts[i] * amps[i]) < 1e-6 && shown.direction == RidingValues.Direction.DRAW, "riding mode shows it: " + shown.watts);
             check(v.shownPowerReading(t).sourceCmd == 0x72, "the bar glides to it");
+            check(Math.abs(v.power(t).watts - 62.0 * 58.3) < 1e-6, "power() itself stays on the push in between");
         }
         r.pushed(64.9, -0.1, 2050); v.sample(RidingValues.POWER_KEY, 64.9 * -0.1, 0x90, 2050);
         check(r.stop() == FastSpeedReads.Stop.NONE, "no stop through the cut");
         check(v.shownPower(2060).watts == 64.9 * -0.1 && v.shownPowerReading(2060).sourceCmd == 0x90, "the newer push is shown again");
-        check(v.power(1900).watts != null && Math.abs(v.power(1900).watts - 62.0 * 58.3) < 1e-6, "power() itself stayed on the push in between");
     }
 
     /** Braking: regen shows before the push says so (pushes 43.0 A then -5.9 A; reads -2.2 and -3.0 between). */
@@ -234,11 +234,11 @@ public final class FastPowerReadsTest {
         FastPowerReads r = running(0);
         r.pushed(62, 5, 1000);
         r.asked(1050, false);
-        check(r.answered(0, answer(62, 40), null, 1100) == null && r.sampleW() == null, "35 A off 100 ms after the push: held, not shown");
-        r.pushed(62, 38, 2000);
+        check(r.answered(0, answer(62, 50), null, 1100) == null && r.sampleW() == null, "45 A off 100 ms after the push (allowed: 15 + 80 x 0.3 s): held, not shown");
+        r.pushed(62, 48, 2000);
         check(r.stop() == FastSpeedReads.Stop.NONE, "the next push came to it: no stop");
         r.asked(2100, false);
-        check(r.answered(0, answer(62, 37), null, 2200) != null, "and reads are used again");
+        check(r.answered(0, answer(62, 47), null, 2200) != null, "and reads are used again");
         FastPowerReads bad = running(0);
         bad.pushed(62, 5, 1000);
         bad.asked(1050, false); bad.answered(0, answer(62, 300), null, 1100);

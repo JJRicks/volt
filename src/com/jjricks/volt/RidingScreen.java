@@ -160,10 +160,10 @@ final class RidingScreen implements AppScreen {
         fastLooking = false;
         if (closed || service == null) return;
         // The faster power (FastPowerReads) lands between the faster speeds: a newer one of either refreshes.
-        long at = service.ble.fastSpeedMs(), power = service.ble.fastPowerMs();
-        if (at < 0 && power < 0) return;
-        if (at != fastShownMs || power != fastPowerShownMs) refresh();
-        else if (RidingValues.watchFastSpeed(host.resumed(), Math.max(at, power), SystemClock.elapsedRealtime())) lookForFastSpeed();
+        long at = service.ble.fastSpeedMs(), powerAt = service.ble.fastPowerMs();
+        if (at < 0 && powerAt < 0) return;
+        if (at != fastShownMs || powerAt != fastPowerShownMs) refresh();
+        else if (RidingValues.watchFastSpeed(host.resumed(), Math.max(at, powerAt), SystemClock.elapsedRealtime())) lookForFastSpeed();
     }
     private void stopFastLook() { clockHandler.removeCallbacks(fastLook); fastLooking = false; }
     private void lookForFastSpeed() {
