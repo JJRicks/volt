@@ -129,7 +129,8 @@ final class ChartsGesturesRenderTests: XCTestCase {
     @MainActor
     private func png<V: View>(_ view: V, width: CGFloat, height: CGFloat, style: UIUserInterfaceStyle, settle: TimeInterval = 1.2,
                               to url: URL) throws {
-        let host = UIHostingController(rootView: view.environmentObject(Router()))
+        // The window measured at the root, as the app's AppSession does (Android's tooltip keeps to it).
+        let host = UIHostingController(rootView: view.modifier(VoltWindowReader()).environmentObject(Router()))
         host.overrideUserInterfaceStyle = style
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: width, height: height))
         window.overrideUserInterfaceStyle = style
