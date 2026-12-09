@@ -369,7 +369,7 @@ public enum HubSearch {
                                               "more_dev_recordings", "more_dev_clear_charges", "charge_live_update_row"]
         case HubPages.security: return ["more_pin_fallback", "more_pin_set_row", "more_proximity_pair", "more_pin_guide_row"]
         case HubPages.service: return ["hub_page_service_diagnostics"]
-        case HubPages.serviceExperimental: return ["more_lab_untested", "more_lab_evidence", "more_lab_clear_tries"]
+        case HubPages.serviceExperimental: return ["more_lab_untested", "more_lab_evidence", "more_lab_clear_tries", "more_lab_faster_readings"]
         case HubPages.data: return ["stats_favourites_title"]
         case HubPages.dataStorage: return ["more_history_save", "more_history_clear_scooter", "more_history_clear_all"]
         case HubPages.settings: return ["more_prefs_appearance"]

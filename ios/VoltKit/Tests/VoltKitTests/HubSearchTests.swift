@@ -38,6 +38,14 @@ final class HubSearchTests: XCTestCase {
     private func pages(_ found: [HubSearch.Entry]) -> Set<String> { Set(found.map(\.page)) }
     private func firstPage(_ index: [HubSearch.Entry], _ query: String) -> String { HubSearch.search(index, query).first?.page ?? "?" }
 
+    /// Faster live readings (Lab, #996/#997): Experimental controls' own words name it, and the page lists its row title
+    /// (HubSearchTables.pageOwnWords, HubText.pageRowTitles), so a search finds the page by the switch's name.
+    func testFasterLiveReadingsFindsExperimentalControls() {
+        let found = HubSearch.search(everything(), "faster live readings")
+        XCTAssertTrue(pages(found).contains(HubPages.serviceExperimental), "\(pages(found))")
+        XCTAssertEqual(firstPage(everything(), TextCatalog.string("more_lab_faster_readings")), HubPages.serviceExperimental)
+    }
+
     func testNormalize() {
         XCTAssertEqual(HubSearch.normalize("Top speed_max-SPEED"), "topspeedmaxspeed")
         XCTAssertEqual(HubSearch.normalize(nil), "")

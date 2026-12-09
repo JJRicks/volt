@@ -527,6 +527,9 @@ final class AppModel: ObservableObject {
         // Telemetry refresh, read at every poll tick (BleController.pollTick): BleController's recording flag is
         // isRecording() || isChargeRecording() || holding() (ScooterService.bleVisibility's argument).
         c.recordingNow = { [weak self] in self?.checkBlockedByRecording ?? false }
+        // Faster live readings (Lab; FastSpeedReads): the switch in this app's settings, read at each tick.
+        let fasterSettings = Prefs(UserDefaultsPrefStorage(settings))
+        c.fasterReadingsEnabled = { fasterSettings.get(PrefsRegistry.App.fasterLiveReadings) ?? false }
         c.batteryReadIntervalMs = { [weak self] in
             let r = self?.workReasons ?? .none
             return ConnectionSettings.batteryReadIntervalMs(storedMs: ConnectionSettings.refreshMs(settings),

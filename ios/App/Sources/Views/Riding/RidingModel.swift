@@ -121,6 +121,14 @@ final class RidingModel: ObservableObject {
     private let zone: () -> TimeZone
     private var token = 0
     private var hideToken = 0
+    /// Faster live readings (RidingScreen's fast look): the page refreshes once a second, slower than the extra reads, so
+    /// while they run this looks every fastLookMs and refreshes as soon as a newer faster speed is there. It looks only
+    /// with Volt in front and while the latest faster speed is fresh (RidingValues.watchFastSpeed); a pause stops it.
+    static let fastLookMs: Int64 = 100
+    private var fastShownMs: Int64 = -1
+    private var fastLooking = false, fastLookToken = 0
+    /// Volt in front (Android's host.resumed()).
+    private var resumed = true
     private var override: NightSchedule.Override?
     private var nightState = NightSchedule.state(mode: NightSchedule.OFF, schedule: nil, startMin: 0, endMin: 0, place: nil, zone: .current, nowMs: 0)
     private var fastestKmh = 0.0
@@ -212,7 +220,33 @@ final class RidingModel: ObservableObject {
 
     /// Riding mode's complete stop (its still gate): the scooter's own stationary flag and the live speed.
     private func lockStill(_ s: Session?, now: Int64) -> Bool {
-        RidingFrames.still(stationary: s?.stationary ?? false, liveKmh: liveKmh(s, now: now))
+        RidingFrames.still(stationary: s?.stationary ?? false, liveKmh: gateKmh(s, now: now))
+    }
+
+    /// The speed the stillness gates judge (RidingScreen.gateKmh): the push's, or a fresh faster speed above it, and the
+    /// 0x71 answers' moving evidence (RidingValues.gateKmh: it only ever adds moving).
+    private func gateKmh(_ s: Session?, now: Int64) -> Double? {
+        guard let s else { return nil }
+        return RidingValues.gateKmh(liveKmh(s, now: now), s.fastSpeedKmh(), s.fastSpeedMs(), s.fastMovingKmh(), s.fastMovingMs(), now)
+    }
+
+    private func lookAtFastSpeed() {
+        fastLooking = false
+        guard !closed, let s = app?.connection?.session else { return }
+        let at = s.fastSpeedMs()
+        if at < 0 { return }
+        if at != fastShownMs { refresh() }
+        else if RidingValues.watchFastSpeed(resumed, at, clock.nowMs) { lookForFastSpeed() }
+    }
+    private func stopFastLook() { fastLookToken += 1; fastLooking = false }
+    private func lookForFastSpeed() {
+        if fastLooking || closed { return }
+        fastLooking = true
+        let mine = fastLookToken
+        clock.after(RidingModel.fastLookMs) { [weak self] in
+            guard let self, self.fastLookToken == mine else { return }
+            self.lookAtFastSpeed()
+        }
     }
 
     /// A stopped-only tap whose frame hadn't left the phone when the scooter started moving: nothing went out, the bar
@@ -377,6 +411,7 @@ final class RidingModel: ObservableObject {
     /// brightness or keep-awake set and put back in the same turn).
     func start(inFront: Bool = true) {
         guard !closed else { return }
+        resumed = inFront
         phone.setForeground(inFront)
         phone.enter()
         brightness.start(clock.nowMs)
@@ -400,6 +435,7 @@ final class RidingModel: ObservableObject {
     func close(rebuild: Bool = false) {
         guard !closed else { return }
         closed = true
+        stopFastLook()
         if !rebuild { app?.chargeAlerts.ridingModeClosed() }
         appWatch = nil
         token += 1
@@ -414,7 +450,9 @@ final class RidingModel: ObservableObject {
     /// The app went to the background or came back (Android's onPause/onResume for this screen).
     func setForeground(_ inFront: Bool) {
         guard !closed else { return }
+        resumed = inFront
         if !inFront {
+            stopFastLook()
             session.left(linkLog.now(), elapsedMs: clock.nowMs)
             phone.setForeground(false)
             token += 1
@@ -474,6 +512,15 @@ final class RidingModel: ObservableObject {
             }
             session.values.setLinkGeneration(number, connectionStartMs: generationStart!.1)
         }
+        // Faster live readings (Lab, FastSpeedReads): the live speed is on screen, so the extra ride reads may run while
+        // it is; their speed is only ever shown (shownSpeed), never recorded or estimated from.
+        if let s, !simulating, !closed { s.liveSpeedShown() }
+        fastShownMs = s?.fastSpeedMs() ?? -1
+        session.values.fastSpeed(s?.fastSpeedKmh(), fastShownMs)
+        // Max keeps only the faster speeds a later push agreed with, since this session opened; the one on screen counts
+        // while it shows (shownMaxKmh).
+        if let fastTop = s?.fastSpeedTop(session.openedMs) { session.speedCollector().top(fastTop) }
+        if RidingValues.watchFastSpeed(resumed, fastShownMs, now) { lookForFastSpeed() }
         let charging = (s?.telemetry.number("charging_state") ?? 0) > 0
         session.values.followSimulation(simulating) { [config] in config.powerScale() }
         session.feed(metrics, nowMs: now, charging: charging, units: units, tenths: layout.on(RidingLayout.TENTHS))
@@ -512,7 +559,7 @@ final class RidingModel: ObservableObject {
         next.speedTrace = session.values.speedTrace(now, RidingFrames.TRACE_WINDOW_MS)
         next.powerTrace = session.values.powerTrace(now, RidingFrames.TRACE_WINDOW_MS)
         // The stopped controls: one look at the gate.
-        let live = liveKmh(s, now: now)
+        let live = gateKmh(s, now: now)
         next.stoppedShown = session.stoppedGate.update(nowMs: now, connected: linkUp, stationary: s?.stationary ?? false, speedKmh: live)
         lookAgainAt(session.stoppedGate.hideAtMs(), now: now)
         let recording = app.rides.recording
@@ -719,16 +766,17 @@ final class RidingModel: ObservableObject {
             n.ringShare = RidingFrames.share(Swift.abs(watts), regen ? v.scale.regenW : v.scale.drawW)
             return
         }
-        let speed = v.speed(now)
+        let speed = v.shownSpeed(now)
+        let shownMax = v.shownMaxKmh(session.maxKmh(), now)
         n.ringTone = speed.kmh != nil && speed.stale ? .dim : .text
         n.ringCaptionDim = speed.kmh == nil
         n.ringShare = RidingFrames.share(speed.kmh.map { RidingFocus.distance($0, units) }, n.ringTop)
-        if let maxKmh = session.maxKmh() {
+        if let maxKmh = shownMax {
             n.ringMaxShare = RidingFrames.share(RidingFocus.distance(maxKmh, units), n.ringTop)
         }
         if let last = n.speedLast {
             n.ringCaption = last
-        } else if let maxKmh = session.maxKmh() {
+        } else if let maxKmh = shownMax {
             let figure = RidingShownFormat.quantity(RidingShownFormat.decimal(RidingFocus.distance(maxKmh, units), 1), RidingShownFormat.speedUnit(units))
             n.ringCaption = TextCatalog.string("riding_ring_max", figure)
         }
@@ -749,7 +797,7 @@ final class RidingModel: ObservableObject {
     }
 
     private func speedLast(_ n: inout RidingSnapshot, now: Int64, units: String) {
-        let speed = session.values.speed(now)
+        let speed = session.values.shownSpeed(now)
         guard speed.kmh == nil, let last = speed.lastKmh else { return }
         let figure = RidingShownFormat.quantity(RidingShownFormat.decimal(RidingFocus.distance(last, units), 1), RidingShownFormat.speedUnit(units))
         n.speedLast = TextCatalog.string("riding_speed_last", figure)

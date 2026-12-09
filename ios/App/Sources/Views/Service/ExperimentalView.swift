@@ -110,6 +110,8 @@ private struct ExperimentalContent: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var clearing = false
     @State private var evidence = false
+    /// Faster live readings (Lab, off by default; FastSpeedReads.KEY): an app switch, saved only once chosen.
+    @AppStorage(PrefsRegistry.App.fasterLiveReadings.name) private var fasterReadings = PrefsRegistry.App.fasterLiveReadings.defaultValue ?? false
 
     var body: some View {
         let inputs = experimentalInputs(connection, model: model, units: units)
@@ -136,6 +138,15 @@ private struct ExperimentalContent: View {
                 footnote(TextCatalog.string("more_lab_absent_note"))
             }
             footnote(page.footer)
+            // Faster live readings (FastSpeedReads): an app switch that only reads, offered where this scooter's ride read
+            // (0x71) speed layout is known (ModelRegistry.rideReadSpeedKnown); hidden on every other model.
+            if Session.fasterReadingsOffered(inputs.descriptor) {
+                SettingsGroup {
+                    SettingsToggleRow(title: TextCatalog.string("more_lab_faster_readings"), subtitle: TextCatalog.string("more_lab_faster_readings_sub"),
+                                      style: .more, icon: "speed", isOn: $fasterReadings)
+                }
+                .accessibilityIdentifier("lab_faster_readings")
+            }
             SettingsGroup {
                 SettingsActionRow(title: TextCatalog.string("more_lab_evidence"), style: .more, icon: "stats", identifier: "lab-evidence") {
                     evidence = true

@@ -138,7 +138,8 @@ public enum RidingShownFormat {
         switch content {
         case RidingLayout.SPEED:
             s.rungs = [t("riding_label_speed")]
-            let speed = v.speed(now)
+            // A newer faster speed (Faster live readings) while it runs, else the push (RidingValues.shownSpeed).
+            let speed = v.shownSpeed(now)
             let unit = speedUnit(c.units)
             s.suffix = unit
             guard let kmh = speed.kmh else { none(&s); break }
@@ -209,7 +210,8 @@ public enum RidingShownFormat {
             let average = content == RidingLayout.AVERAGE_SPEED
             s.rungs = average ? [t("riding_label_average_speed"), t("riding_label_average_speed_short")]
                 : [t("riding_label_max_speed"), t("riding_label_max_speed_short")]
-            guard let kmh = average ? session.averageKmh() : session.maxKmh() else { none(&s); break }
+            // Max is never below the faster speed on screen (RidingValues.shownMaxKmh); the average stays on the pushes.
+            guard let kmh = average ? session.averageKmh() : v.shownMaxKmh(session.maxKmh(), now) else { none(&s); break }
             let number = decimal(RidingFocus.distance(kmh, c.units), 1)
             split(&s, quantity(number, speedUnit(c.units)), number: number)
         case RidingLayout.EFFICIENCY:

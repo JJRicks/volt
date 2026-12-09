@@ -1,0 +1,292 @@
+// Faster live readings in the app (Android #996 r5 and #997): the Lab's switch is offered only where the 0x71 speed
+// layout is known (a simulated UT5 Ultra X shows it, the simulated UT5 MAX doesn't), off and unsaved until chosen; and
+// riding mode, on a real-path connection to a scooter double that answers like a UT5 Ultra X, asks for the reads only
+// with the switch on, shows the faster speed over the push without recording it, keeps Max at least the speed shown,
+// and the stillness gates count it. Renders of the Lab row and of riding mode's speed and Max at 320 and 375 pt, default
+// and largest text, written only when RENDER_DIR is set (remote-test.sh --renders). Synthetic data only.
+
+import SwiftUI
+import UIKit
+import XCTest
+import VoltKit
+@testable import Volt
+
+private let fasterKey = "860012345678"
+
+/// A non-simulated connection to a SimulatedScooter answering as a UT5 Ultra X (25852): pushes and 0x71 answers on cue.
+private final class UltraXTransport: ConnectionTransport {
+    weak var events: TransportEvents?
+    let scheduler: ManualScheduler
+    var candidate: ScooterCandidate?
+    var advertisedPid: String? = "25852"
+    private(set) var scooter: SimulatedScooter?
+
+    init(scheduler: ManualScheduler, candidate: ScooterCandidate?) { self.scheduler = scheduler; self.candidate = candidate }
+    var link: ScooterLink { scooter! }
+    var isSimulated: Bool { false }
+
+    func open() {
+        let s = SimulatedScooter(owner: fasterKey, style: .aes, serial: "N2585000US0000001", scheduler: scheduler)
+        // One notification per frame: two replies due in the same millisecond would interleave their chunks.
+        s.chunkSize = 256
+        scooter = s
+        events?.transportConnecting()
+        scheduler.after(100) { [weak self] in self?.events?.transportReady() }
+    }
+    func attach(_ session: Session) { scooter?.session = session }
+    func shutdown() { scooter?.close() }
+
+    /// The push (0x92) at `pushTenths`, and the 0x71 answer from now on at `readTenths` (byte 0 = tenths mod 256).
+    func ride(pushTenths: Int, readTenths: Int) {
+        var d = [UInt8](repeating: 0, count: 19)
+        d[1] = 67
+        d[2] = pushTenths > 0 ? 1 : 0
+        d[3] = UInt8(pushTenths & 255); d[4] = UInt8((pushTenths >> 8) & 255)
+        scooter?.replies[.drive] = [0] + (0..<14).map { $0 == 0 ? UInt8(readTenths & 255) : $0 == 1 ? 0x2a : $0 == 9 ? 0x3f : 0 }
+        scooter?.push(0x92, d)
+    }
+    var driveReads: Int { scooter?.written.filter { $0.kind == .read(.drive) }.count ?? 0 }
+}
+
+private final class FasterTestPhone: RidingPhoneControls, RidingPhoneMemory {
+    var brightness = 0.5
+    var savedBrightness: Double?
+    func setIdleTimerDisabled(_ disabled: Bool) {}
+    func holdOrientation(_ hold: Bool) {}
+}
+
+@MainActor
+final class FasterReadingsAppTests: XCTestCase {
+    private var suite: String!
+    private var settings: UserDefaults!
+    private var clock: ManualScheduler!
+    private var transport: UltraXTransport!
+    private var app: AppModel!
+    private var scooter: SavedScooter!
+    private var root: URL!
+    private var owner: RidingPhone!
+
+    override func setUp() {
+        suite = "volt-faster-readings-\(UUID().uuidString)"
+        settings = UserDefaults(suiteName: suite)!
+        settings.set(false, forKey: PrefsRegistry.App.phoneGps.name)
+        settings.set("km", forKey: UnitPreferences.unitsKey)
+        AppModel.makeNoticeCenter = { FakeNoticeCenter() }
+        clock = ManualScheduler()
+        root = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
+        app = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
+                       makeScheduler: { [unowned self] in self.clock }, policyClock: clock, ridesRoot: root)
+        historyOffIfListed(app)
+        app.rides.timerTicks = false
+        app.makeTransport = { [unowned self] _, _ in
+            let t = UltraXTransport(scheduler: self.clock, candidate: ScooterCandidate(peripheralID: self.scooter.peripheralID!))
+            self.transport = t
+            return t
+        }
+        scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25852")
+        app.store.put(scooter)
+        try? app.keys.save(fasterKey, for: scooter.id)
+        owner = RidingPhone()
+        let phone = FasterTestPhone()
+        owner.attach(phone, memory: phone)
+        RidingModel.reduceMotionOverride = true
+    }
+
+    override func tearDown() {
+        app.connection?.close()
+        settings.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: root)
+        RidingModel.reduceMotionOverride = nil
+        AppModel.makeNoticeCenter = { SystemNoticeCenter() }
+    }
+
+    private func settle() {
+        for _ in 0..<5 {
+            app.rides.drain()
+            app.rides.rangeQueue.sync {}
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            MainQueueWait.drain()
+        }
+    }
+
+    private func connect() {
+        app.connection?.fasterReadingsInFront = { true }
+        app.appVisible(true)
+        app.connection?.fasterReadingsInFront = { true }
+        clock.advance(3_000)
+        settle()
+        XCTAssertEqual(app.connection?.phase, .ready)
+    }
+
+    private func open() -> RidingModel {
+        let m = RidingModel(app: app, clock: clock, settings: settings, phone: owner, wall: { [unowned self] in 1_783_000_000_000 + self.clock.nowMs },
+                            zone: { TimeZone(identifier: "America/Boise")! })
+        m.start()
+        let deadline = Date().addingTimeInterval(30)
+        while !m.session.priorSet && Date() < deadline { app.rides.rangeQueue.sync {}; app.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        settle()
+        return m
+    }
+
+    /// Pushes once a second at `push` km/h while the 0x71 answers say `read` km/h, for `seconds`.
+    private func ride(push: Double, read: Double, seconds: Int) {
+        for _ in 0..<seconds {
+            transport.ride(pushTenths: Int(RidingValues.round(push * 10)), readTenths: Int(RidingValues.round(read * 10)))
+            for _ in 0..<10 { clock.advance(100) }
+            settle()
+        }
+    }
+
+    private func shown(_ m: RidingModel, _ content: String) -> RidingShown {
+        let c = RidingShownContext(nowMs: clock.nowMs, units: "km", tenthsOn: m.layout.on(RidingLayout.TENTHS), simulating: false,
+                                   temperatureUnit: UnitPreferences.temperature(settings), driveMode: nil, clock: "")
+        return RidingShownFormat.shown(content, session: m.session, c)
+    }
+
+    // MARK: the Lab's switch
+
+    func testTheLabOffersTheSwitchOnlyWhereTheLayoutIsKnown() {
+        let sim = ManualScheduler()
+        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings, makeScheduler: { sim },
+                             ridesRoot: root.appendingPathComponent("sim", isDirectory: true))
+        let ut5 = model.startSimulation()
+        sim.advance(4_000)
+        XCTAssertFalse(Session.fasterReadingsOffered(experimentalInputs(ut5, model: model, units: "km").descriptor), "the simulated UT5 MAX: hidden")
+        model.chooseSimulatedModel(SimulatorModels.find("25852", nil))
+        sim.advance(4_000)
+        let ultraX = model.connection
+        XCTAssertTrue(Session.fasterReadingsOffered(experimentalInputs(ultraX, model: model, units: "km").descriptor), "a simulated Ultra X: shown")
+        XCTAssertNil(settings.object(forKey: PrefsRegistry.App.fasterLiveReadings.name), "off and nothing saved until chosen")
+        // The simulator never reads, even with the switch on.
+        settings.set(true, forKey: PrefsRegistry.App.fasterLiveReadings.name)
+        ultraX?.session?.liveSpeedShown()
+        sim.advance(2_000)
+        XCTAssertNil(ultraX?.session?.fastSpeedKmh())
+        ultraX?.close()
+        // Offline, the saved scooter's model decides (BleController.descriptor offline).
+        XCTAssertTrue(Session.fasterReadingsOffered(DeviceDescriptor.of(serial: "N2585000US0000001", advertisedPid: "25852", advertisedWallMs: 1)))
+        XCTAssertFalse(Session.fasterReadingsOffered(DeviceDescriptor.of(serial: "N2538000US0000001", advertisedPid: "25382", advertisedWallMs: 1)))
+    }
+
+    // MARK: riding mode
+
+    func testOffByDefaultRidingModeAsksForNothingMore() {
+        connect()
+        let m = open()
+        let before = transport.driveReads
+        ride(push: 20.0, read: 21.4, seconds: 4)
+        XCTAssertEqual(transport.driveReads, before, "the switch off: no 0x71 beyond the session's own")
+        XCTAssertEqual(shown(m, RidingLayout.SPEED).main, "20", "the push")
+        m.close()
+    }
+
+    func testRidingModeShowsTheFasterSpeedWithoutRecordingIt() {
+        settings.set(true, forKey: PrefsRegistry.App.fasterLiveReadings.name)
+        connect()
+        let m = open()
+        let before = transport.driveReads
+        ride(push: 20.0, read: 21.4, seconds: 4)
+        XCTAssertGreaterThan(transport.driveReads - before, 8, "the reads run while riding mode shows")
+        XCTAssertEqual(app.connection?.session?.fastSpeedKmh(), 21.4)
+        let speed = shown(m, RidingLayout.SPEED)
+        XCTAssertEqual(speed.main + speed.fraction, m.layout.on(RidingLayout.TENTHS) ? "21.4" : "21", "the newer faster speed: \(speed)")
+        XCTAssertEqual(m.snapshot.readings[RidingLayout.SPEED]?.text, speed.text, "on screen")
+        XCTAssertEqual(m.session.values.speed(clock.nowMs).kmh, 20.0, "speed() (the range estimate's input, the trace) stays on the push")
+        XCTAssertGreaterThanOrEqual(m.session.values.shownMaxKmh(m.session.maxKmh(), clock.nowMs) ?? 0, 21.4, "Max is never below the speed shown")
+        XCTAssertEqual(m.session.maxKmh(), 21.4, "agreed by the next push: Max's own")
+        XCTAssertFalse(m.snapshot.stoppedShown, "moving")
+        // A stop: the push and the reads both say 0.
+        ride(push: 0, read: 0, seconds: 4)
+        XCTAssertTrue(m.snapshot.stoppedShown, "the stopped controls show")
+        // Riding mode closed: the reads stop on their own within 1.5 s.
+        m.close()
+        for _ in 0..<20 { clock.advance(100) }
+        let stopped = transport.driveReads
+        for _ in 0..<30 { clock.advance(100) }
+        XCTAssertEqual(transport.driveReads, stopped, "no reads with riding mode closed")
+    }
+
+    func testTheStillnessGatesCountAFasterSpeedOverAZeroPush() throws {
+        settings.set(true, forKey: PrefsRegistry.App.fasterLiveReadings.name)
+        connect()
+        let m = open()
+        ride(push: 0, read: 0, seconds: 3)
+        XCTAssertTrue(m.snapshot.stoppedShown, "fixture: stopped")
+        // The pushes still say 0 while the 0x71 answers say 3.2 (rolling off): moving, as Android's gate, so the stopped
+        // controls hide after their 2 s.
+        ride(push: 0, read: 3.2, seconds: 4)
+        let s = try XCTUnwrap(app.connection?.session)
+        let gate = RidingValues.gateKmh(0.0, s.fastSpeedKmh(), s.fastSpeedMs(), s.fastMovingKmh(), s.fastMovingMs(), clock.nowMs)
+        XCTAssertGreaterThanOrEqual(gate ?? 0, 3.2, "the gate counts the faster speed")
+        XCTAssertFalse(m.snapshot.stoppedShown, "the stopped controls hide: moving")
+        m.close()
+    }
+
+    // MARK: renders
+
+    func testRenders() throws {
+        guard let dir = ProcessInfo.processInfo.environment["RENDER_DIR"] else { throw XCTSkip("RENDER_DIR not set") }
+        let out = URL(fileURLWithPath: dir)
+        // The Lab on a simulated Ultra X: the switch off, then on.
+        let sim = ManualScheduler()
+        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings, makeScheduler: { sim },
+                             ridesRoot: root.appendingPathComponent("sim", isDirectory: true))
+        model.chooseSimulatedModel(SimulatorModels.find("25852", nil))
+        _ = model.startSimulation()
+        sim.advance(4_000)
+        for width in [CGFloat(320), 375] {
+            for (label, type) in [("default", DynamicTypeSize.large), ("largest", .accessibility5)] {
+                let page = NavigationStack { ExperimentalView() }.environmentObject(model).environmentObject(Router())
+                let image = render(AnyView(page), width: width, height: 1400, type: type, scheme: .dark, scroll: true)
+                try XCTUnwrap(image.pngData()).write(to: out.appendingPathComponent("faster-readings-lab-w\(Int(width))-\(label).png"))
+            }
+        }
+        model.connection?.close()
+        // Riding mode with the faster speed over the push.
+        settings.set(true, forKey: PrefsRegistry.App.fasterLiveReadings.name)
+        connect()
+        let m = open()
+        ride(push: 28.0, read: 30.6, seconds: 4)
+        XCTAssertEqual(app.connection?.session?.fastSpeedKmh(), 30.6, "fixture: the wire's 5.0 at 30.6 km/h (one wrap)")
+        for width in [CGFloat(320), 375] {
+            for (label, type) in [("default", DynamicTypeSize.large), ("largest", .accessibility5)] {
+                let image = render(AnyView(RidingView(model: m, leave: {})), width: width, height: width == 320 ? 568 : 667, type: type, scheme: .dark, scroll: false)
+                try XCTUnwrap(image.pngData()).write(to: out.appendingPathComponent("faster-readings-riding-w\(Int(width))-\(label).png"))
+            }
+        }
+        m.close()
+    }
+
+    private func render(_ view: AnyView, width: CGFloat, height: CGFloat, type: DynamicTypeSize, scheme: ColorScheme, scroll: Bool) -> UIImage {
+        let host = UIHostingController(rootView: AnyView(view.environment(\.dynamicTypeSize, type)))
+        host.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
+        host.traitOverrides.preferredContentSizeCategory = type == .large ? .large : .accessibilityExtraExtraExtraLarge
+        let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+        let window = UIWindow(frame: bounds)
+        window.overrideUserInterfaceStyle = host.overrideUserInterfaceStyle
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.frame = bounds
+        host.view.layoutIfNeeded()
+        let end = Date().addingTimeInterval(0.5)
+        while Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        if scroll, let list = FasterReadingsAppTests.scrollView(in: host.view) {
+            // The switch sits below the page's rows: scroll to the end so it is in the picture.
+            list.setContentOffset(CGPoint(x: 0, y: max(0, list.contentSize.height - list.bounds.height + list.adjustedContentInset.bottom)), animated: false)
+            let more = Date().addingTimeInterval(0.3)
+            while Date() < more { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        let image = UIGraphicsImageRenderer(bounds: bounds, format: format).image { _ in host.view.drawHierarchy(in: bounds, afterScreenUpdates: true) }
+        window.isHidden = true
+        window.rootViewController = nil
+        return image
+    }
+
+    private static func scrollView(in view: UIView) -> UIScrollView? {
+        if let s = view as? UIScrollView, s.contentSize.height > s.bounds.height { return s }
+        for sub in view.subviews { if let s = scrollView(in: sub) { return s } }
+        return nil
+    }
+}
