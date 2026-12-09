@@ -239,4 +239,20 @@
          phone; wraps, no shorter rung. -->
     <string name="backup_scooters_unreadable_note" volt:screen="Back up" volt:purpose="note" volt:safety="owner-key"
         volt:dnt="Volt">This backup also keeps saved scooter data Volt can\'t read, unchanged.</string>
+
+    <!-- ===== Restore: progress while it works (2.0.9) =====
+         Under the status line (Checking backup…, Comparing with this phone…, Restoring your data…) a bar fills, with the
+         step it is on below it and, on the next line, how far that step has got. The Rides, Charges and Readings
+         history steps show those category names. Full page width, about 300 dp on a 344 dp phone; each wraps by words,
+         no shorter rung. -->
+    <!-- The backup file is being decrypted and its files written to this phone's private storage. -->
+    <string name="backup_step_unpacking" volt:screen="Restore" volt:purpose="status">Unpacking</string>
+    <!-- Rides and charges from the backup are being re-labelled for the scooter chosen for them on this phone. -->
+    <string name="backup_step_matching" volt:screen="Restore" volt:purpose="status">Matching to scooters</string>
+    <!-- Before the restore changes anything, Volt copies this phone's data aside, so an interrupted restore can put it back. -->
+    <string name="backup_step_safety_copy" volt:screen="Restore review" volt:purpose="status">Making a safety copy</string>
+    <!-- The restored data is being put in place and written to storage. -->
+    <string name="backup_step_saving" volt:screen="Restore review" volt:purpose="status">Saving</string>
+    <!-- How far a step has got: %1$s done of %2$s in all, each a count (42 of 156) or a size (120 MB of 650 MB). -->
+    <string name="backup_step_count" volt:screen="Restore" volt:purpose="progress">%1$s of %2$s</string>
 </resources>

@@ -43,6 +43,8 @@ final class BackupArchive {
         default long usableSpace(File directory) { return directory.getUsableSpace(); }
         /** Fault injection at a named transaction boundary. */
         default void step(String boundary) throws IOException { }
+        /** Where this call reports how far it has got (the Restore screen's bar); none by default. */
+        default RestoreProgress progress() { return RestoreProgress.NONE; }
     }
     static final class Source {
         final String id, name, serial;
@@ -311,10 +313,15 @@ final class BackupArchive {
     private static Prepared encrypted(Storage storage, InputStream in, char[] password) throws IOException {
         AppDataArchive.requirePassword(password);
         File directory = newStage(storage);
+        RestoreProgress progress = storage.progress();
+        // Decrypting takes the first tenth of the bar; extract() splits the rest once the backup's own list of contents is read.
+        progress.plan(new int[]{RestoreProgress.UNPACKING, RestoreProgress.UNPACKING}, new long[]{1, 9});
+        progress.step(RestoreProgress.UNPACKING, progress.sourceBytes(), RestoreProgress.UNCOUNTED);
         try {
             File payload = new File(directory, "payload.zip");
-            // Authenticate every record, including the terminal record, before interpreting ZIP input.
-            try (FileOutputStream out = new FileOutputStream(payload)) { AppDataArchive.decrypt(in, out, password); out.getFD().sync(); }
+            // Authenticate every record, including the terminal record, before interpreting ZIP input. The payload is this
+            // stage's own temporary copy, read back at once and removed: no sync (a stage never outlives a restart).
+            try (FileOutputStream out = new FileOutputStream(payload)) { AppDataArchive.decrypt(progress.counting(in), out, password); }
             File data = new File(directory, "data"); AppDataArchive.mkdir(data);
             String format;
             try (ZipInputStream zip = new ZipInputStream(new BufferedInputStream(new FileInputStream(payload)))) {
@@ -325,6 +332,7 @@ final class BackupArchive {
             Prepared result;
             if ("volt-full-app-data".equals(format)) {
                 AppDataArchive.Prepared legacy = AppDataArchive.extract(storage, payload, data);
+                planChecks(progress, 0, legacy.totalBytes, 0, 0);
                 AppDataArchive.deleteTree(new File(data, "preferences.bin"));
                 result = finish(storage, "v1", directory, data, legacy.createdAtMs, true, Arrays.asList(CATEGORIES), legacy.preferences, null, legacy.fileCount, legacy.totalBytes);
             } else if (FORMAT.equals(format)) result = extract(storage, payload, directory, data);
@@ -338,7 +346,9 @@ final class BackupArchive {
         LinkedHashMap<String, long[]> declared = new LinkedHashMap<>(), actual = new LinkedHashMap<>();
         LinkedHashMap<String, Source> table = new LinkedHashMap<>();
         long created, expectedBytes, total = 0; int expectedEntries, entries = 0, fileCount = 0, appCode; boolean complete;
-        try (ZipInputStream zip = new ZipInputStream(new BufferedInputStream(new FileInputStream(archive)))) {
+        RestoreProgress progress = storage.progress();
+        // Each unpacked file is synced to storage on another thread while the next is written; all are synced before staging ends.
+        try (RestoreWorkers syncs = new RestoreWorkers(); ZipInputStream zip = new ZipInputStream(new BufferedInputStream(new FileInputStream(archive)))) {
             zip.getNextEntry();
             DataInputStream in = new DataInputStream(new ByteArrayInputStream(AppDataArchive.readBounded(zip, MAX_MANIFEST)));
             if (!FORMAT.equals(in.readUTF()) || in.readInt() != VERSION) throw new BackupException(M.backupEngineUnsupportedBackupFormat());
@@ -357,6 +367,8 @@ final class BackupArchive {
             }
             expectedEntries = in.readInt(); expectedBytes = in.readLong();
             if (in.read() != -1 || expectedEntries < 0 || expectedEntries > AppDataArchive.MAX_ENTRIES || expectedBytes < 0 || expectedBytes > AppDataArchive.MAX_BYTES) throw new BackupException(M.backupEngineBackupInvalidMetadata());
+            planChecks(progress, expectedBytes, bytes(declared, BackupRegistry.RIDES), bytes(declared, BackupRegistry.CHARGES), bytes(declared, BackupRegistry.HISTORY));
+            progress.step(RestoreProgress.UNPACKING, expectedBytes, RestoreProgress.BYTES);
             zip.closeEntry();
             Set<String> seen = new HashSet<>(Collections.singleton(MANIFEST)); ZipEntry entry;
             while ((entry = zip.getNextEntry()) != null) {
@@ -367,6 +379,7 @@ final class BackupArchive {
                     category = name.equals(UNASSIGNED) ? null : name.substring(6, Math.max(6, name.length() - 4));
                     if (category == null ? !complete : !name.equals("prefs/" + category + ".bin") || !declared.containsKey(category)) throw new BackupException(M.backupEngineBackupContainsUnsupportedEntry());
                     byte[] bytes = AppDataArchive.readBounded(zip, AppDataArchive.MAX_PREFERENCES); length = bytes.length;
+                    progress.add(length);
                     try {
                         for (Map.Entry<String, Map<String, Object>> namespace : AppDataArchive.decodePreferences(bytes, true).entrySet()) {
                             Map<String, Object> values = prefs.computeIfAbsent(namespace.getKey(), k -> new LinkedHashMap<>());
@@ -377,13 +390,15 @@ final class BackupArchive {
                     category = fileCategory(name);
                     if (category == null || !declared.containsKey(category)) throw new BackupException(M.backupEngineBackupContainsUnsupportedOut());
                     File target = AppDataArchive.contained(data, name); AppDataArchive.mkdir(target.getParentFile());
-                    try (FileOutputStream out = new FileOutputStream(target)) { length = AppDataArchive.copy(zip, out, new byte[AppDataArchive.BLOCK], Math.min(AppDataArchive.fileLimit(name), AppDataArchive.MAX_BYTES - total)); out.getFD().sync(); }
+                    try (FileOutputStream out = new FileOutputStream(target)) { length = AppDataArchive.copy(zip, progress.counting(out), new byte[AppDataArchive.BLOCK], Math.min(AppDataArchive.fileLimit(name), AppDataArchive.MAX_BYTES - total)); }
+                    syncs.sync(target);
                     fileCount++;
                 }
                 total = AppDataArchive.addBounded(total, length, AppDataArchive.MAX_BYTES);
                 if (category != null) { long[] sum = actual.computeIfAbsent(category, k -> new long[2]); sum[0]++; sum[1] += length; }
                 zip.closeEntry();
             }
+            syncs.await();
         }
         if (entries != expectedEntries || total != expectedBytes) throw new BackupException(M.backupEngineBackupIncompleteInconsistentContents());
         for (Map.Entry<String, long[]> category : declared.entrySet()) {
@@ -407,6 +422,7 @@ final class BackupArchive {
             public void sync(File directory) throws IOException { storage.syncDirectory(directory); }
         };
         RideArchive.Prepared rides = RideArchive.stage(view, in);
+        planChecks(storage.progress(), 0, rides.bytes, 0, 0);
         try {
             File data = new File(rides.directory, "data"), files = new File(data, "files"); AppDataArchive.mkdir(files);
             for (String folder : new String[]{"rides", "phone-rides"}) {
@@ -500,23 +516,35 @@ final class BackupArchive {
         LinkedHashMap<String, Source> sources = new LinkedHashMap<>();
         if (table != null) sources.putAll(table);
         for (BackupProfiles.Profile p : profiles) if (!sources.containsKey(p.id)) sources.put(p.id, new Source(p.id, p.name, p.serial));
-        List<Recording> rides = new ArrayList<>(), charges = new ArrayList<>(); List<String> orphans = new ArrayList<>();
+        // Rides are checked side by side (below), each adding itself here; sorted back into name order afterwards.
+        List<Recording> rides = Collections.synchronizedList(new ArrayList<>()), charges = new ArrayList<>(); List<String> orphans = new ArrayList<>();
         File files = new File(data, "files");
         Set<String> rideIds = new HashSet<>();
         File[] journals = new File(files, "rides").listFiles();
+        RestoreProgress progress = storage.progress();
+        progress.step(RestoreProgress.RIDES, journals == null ? 0 : journals.length, RestoreProgress.ITEMS);
+        // Each ride is checked on one of a few threads: its files' text, then its journal.
+        try (RestoreWorkers workers = new RestoreWorkers()) {
         if (journals != null) for (File journal : sorted(journals)) {
             String id = journal.getName().substring(0, journal.getName().length() - 4); rideIds.add(id.toLowerCase(Locale.ROOT));
+            workers.run(() -> {
             List<String> group = new ArrayList<>();
             for (String path : RideArchive.paths(id)) if (new File(files, path).isFile()) group.add(path);
             RideStore.Summary summary = null;
             try {
                 for (String path : group) RideArchive.validateText(new File(files, path), path.startsWith("rides/"), path.endsWith("-motion.csv"));
-                summary = RideStore.inspectJournal(journal);
+                summary = RideStore.inspectStaged(journal);
                 if (summary.scooterId.isEmpty() || summary.scooterId.length() > 160) summary = null;
             } catch (IOException unreadable) { summary = null; }
             rides.add(summary == null ? new Recording(id, "rides/" + journal.getName(), "", 0, 0, false, group)
                     : new Recording(id, "rides/" + journal.getName(), summary.scooterId, summary.startWallMs, summary.startMonotonicMs, true, group));
+            progress.add(1);
+            return null;
+            });
         }
+        workers.await();
+        }
+        rides.sort((a, b) -> a.path.compareTo(b.path));
         File[] phones = new File(files, "phone-rides").listFiles();
         if (phones != null) for (File phone : sorted(phones)) {
             String name = phone.getName(); String id = name.length() > 36 ? name.substring(0, 36) : "";
@@ -524,7 +552,9 @@ final class BackupArchive {
         }
         Set<String> chargeIds = new HashSet<>();
         File[] saved = new File(files, "charge-recordings").listFiles();
+        progress.step(RestoreProgress.CHARGES, saved == null ? 0 : saved.length, RestoreProgress.ITEMS);
         if (saved != null) for (File charge : sorted(saved)) {
+            progress.add(1);
             String id = charge.getName().substring(0, 36);
             if (!chargeIds.add(id.toLowerCase(Locale.ROOT))) throw new BackupException(M.backupEngineBackupRepeatsChargeRecording());
             ChargeSessionStore.Journal journal = null;
@@ -540,6 +570,7 @@ final class BackupArchive {
         }
         Set<String> history = new LinkedHashSet<>();
         File database = new File(data, DATABASE);
+        if (database.exists()) progress.step(RestoreProgress.HISTORY, 0, RestoreProgress.UNCOUNTED);
         if (database.exists()) { storage.validateDatabase(database); history.addAll(storage.historyProfiles(database)); }
         for (String source : referenced(prefs, profiles, rides, charges, history, new HashSet<>(Arrays.asList(CATEGORIES))))
             if (!sources.containsKey(source)) sources.put(source, new Source(source, "Saved scooter", ""));
@@ -558,6 +589,14 @@ final class BackupArchive {
         return new Prepared(kind, directory, data, created, complete, categories, sources, prefs, profiles, rides, charges, orphans, history, fileCount, totalBytes);
     }
     private static File[] sorted(File[] files) { Arrays.sort(files, (a, b) -> a.getName().compareTo(b.getName())); return files; }
+    /** A category's bytes as the backup's list of contents declares them; 0 when it holds none. */
+    private static long bytes(Map<String, long[]> declared, String category) { long[] sum = declared.get(category); return sum == null ? 0 : sum[1]; }
+    /** The rest of opening a file's bar: unpacking (when the file is a version 2 backup) and checking each kind, by size. */
+    private static void planChecks(RestoreProgress progress, long unpack, long rides, long charges, long history) {
+        progress.plan(new int[]{RestoreProgress.UNPACKING, RestoreProgress.RIDES, RestoreProgress.CHARGES, RestoreProgress.HISTORY},
+                new long[]{RestoreProgress.cost(RestoreProgress.UNPACKING, unpack), RestoreProgress.cost(RestoreProgress.RIDES, rides),
+                        RestoreProgress.cost(RestoreProgress.CHARGES, charges), RestoreProgress.cost(RestoreProgress.HISTORY, history)});
+    }
 
     // ---- Plan --------------------------------------------------------------------------------
 
@@ -665,6 +704,7 @@ final class BackupArchive {
                 }
                 lines.add(M.backupEnginePlanPreferences(count(incoming), count(incoming)));
             }
+            match(storage, prepared, categories, mapping);
             if (categories.contains(BackupRegistry.RIDES)) recordings(storage, prepared, prepared.rides, false, mapping, additions, lines, prepared.orphans);
             if (categories.contains(BackupRegistry.CHARGES)) recordings(storage, prepared, prepared.charges, true, mapping, additions, lines, null);
             if (categories.contains(BackupRegistry.HISTORY)) {
@@ -845,7 +885,10 @@ final class BackupArchive {
         }
         int identical = 0, conflicts = 0, notRestored = 0, unreadable = 0;
         List<Recording> candidates = new ArrayList<>();
+        RestoreProgress progress = storage.progress();
+        progress.step(charges ? RestoreProgress.CHARGES : RestoreProgress.RIDES, staged.size(), RestoreProgress.ITEMS);
         for (Recording recording : staged) {
+            progress.add(1);
             if (!recording.readable) { unreadable++; continue; }
             String target = mapping.get(recording.profile);
             if (target == null || target.equals(SKIP)) { notRestored++; continue; }
@@ -854,7 +897,8 @@ final class BackupArchive {
             // refuse it). #452 review, round 2; #670 review, F01: listed, not silently dropped.
             if (charges && !ChargeSessionStore.validProfile(target)) { notRestored++; continue; }
             File journal = AppDataArchive.contained(data, "files/" + recording.path);
-            if (!recording.profile.equals(target) || !current(journal, charges).equals(target)) {
+            // A journal that already names its destination (match(), or this file's earlier review) is never rewritten again.
+            if (!current(journal, charges).equals(target)) {
                 // Back to the backup's own scooter: its own bytes, when an earlier preview kept them.
                 if (!recording.profile.equals(target) || !restoreOriginal(prepared, recording.path)) {
                     keepOriginal(prepared, recording.path);
@@ -892,6 +936,57 @@ final class BackupArchive {
         if (notRestored > 0) lines.add(plural(notRestored, noun) + " skipped · scooter not restored");
         if (unreadable > 0) lines.add(plural(unreadable, noun) + " skipped · unreadable");
         if (orphans != null && !orphans.isEmpty()) lines.add(M.backupEnginePlanPhoneFilesSkipped(orphans.size(), orphans.size()));
+    }
+    /**
+     * Names each staged ride and charge these choices send to another scooter for that scooter, before recordings()
+     * compares them with this phone (2.0.9): side by side on a few threads, and only a journal that doesn't name it yet.
+     * A ride's journal moves aside as the kept original (keepOriginal's copy, without copying) and is written again from
+     * it; if that fails, the original goes back. A charge keeps the copy (they are small).
+     */
+    private static void match(Storage storage, Prepared prepared, Set<String> categories, Map<String, String> mapping) throws IOException {
+        List<Recording> moved = new ArrayList<>(); List<Boolean> kinds = new ArrayList<>(); long bytes = 0;
+        for (boolean charges : new boolean[]{false, true}) {
+            if (!categories.contains(charges ? BackupRegistry.CHARGES : BackupRegistry.RIDES)) continue;
+            for (Recording recording : charges ? prepared.charges : prepared.rides) {
+                String target = mapping.get(recording.profile);
+                if (!recording.readable || target == null || target.equals(SKIP) || target.equals(recording.profile) || (charges && !ChargeSessionStore.validProfile(target))) continue;
+                moved.add(recording); kinds.add(charges); bytes += AppDataArchive.contained(new File(prepared.data, "files"), recording.path).length();
+            }
+        }
+        RestoreProgress progress = storage.progress();
+        if (!progress.planned()) progress.plan(new int[]{RestoreProgress.MATCHING, RestoreProgress.RIDES, RestoreProgress.CHARGES},
+                new long[]{RestoreProgress.cost(RestoreProgress.MATCHING, bytes), (prepared.rides.size() + 1L) * RestoreProgress.PER_ITEM, (prepared.charges.size() + 1L) * RestoreProgress.PER_ITEM});
+        if (moved.isEmpty()) return;
+        progress.step(RestoreProgress.MATCHING, moved.size(), RestoreProgress.ITEMS);
+        // Folders first, here: two threads making one folder at once would see the other's and fail (AppDataArchive.mkdir).
+        File originals = new File(prepared.directory, ORIGINALS);
+        for (Recording recording : moved) AppDataArchive.mkdir(AppDataArchive.contained(originals, recording.path).getParentFile());
+        try (RestoreWorkers workers = new RestoreWorkers()) {
+            for (int i = 0; i < moved.size(); i++) {
+                Recording recording = moved.get(i); boolean charges = kinds.get(i); String target = mapping.get(recording.profile);
+                workers.run(() -> {
+                    File journal = AppDataArchive.contained(new File(prepared.data, "files"), recording.path);
+                    if (!current(journal, charges).equals(target)) {
+                        if (charges) { keepOriginal(prepared, recording.path); ChargeSessionStore.reassignJournal(journal, target); }
+                        else rewrite(prepared, recording.path, journal, target);
+                    }
+                    progress.add(1);
+                    return null;
+                });
+            }
+            workers.await();
+        }
+    }
+    /** One staged ride's journal written for `target` from the backup's own bytes, kept aside (see match()). */
+    private static void rewrite(Prepared prepared, String path, File journal, String target) throws IOException {
+        File kept = AppDataArchive.contained(new File(prepared.directory, ORIGINALS), path);
+        if (kept.exists()) { RideStore.reassignJournal(kept, journal, target); return; }
+        Files.move(journal.toPath(), kept.toPath(), StandardCopyOption.ATOMIC_MOVE);
+        try { RideStore.reassignJournal(kept, journal, target); }
+        catch (IOException | RuntimeException failure) {
+            try { Files.move(kept.toPath(), journal.toPath(), StandardCopyOption.ATOMIC_MOVE); } catch (IOException back) { failure.addSuppressed(back); }
+            throw failure;
+        }
     }
     /** Keeps a staged journal as the backup held it (bytes and date), once, before a merge plan re-associates it in place. */
     private static void keepOriginal(Prepared prepared, String path) throws IOException {

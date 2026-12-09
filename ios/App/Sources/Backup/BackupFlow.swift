@@ -522,8 +522,12 @@ final class BackupFlow: ObservableObject {
             allSkip = allSkip && ids.count == 1
             let selection = accountChoice ? 0 : d.suggested == nil ? ids.count - 1 : max(0, ids.firstIndex(of: d.suggested) ?? 0)
             let isLayout = d.source == BackupArchive.LAYOUT_SOURCE
-            let prompt = accountChoice ? L.backupDestinationSetup : isLayout ? L.backupDestinationLayout : L.backupDestinationData(d.name)
-            let spoken = isLayout && d.name == TextCatalog.render("backup_file_layout", language: "en") ? L.backupFileLayout : d.name
+            // A backup scooter without a saved name: the engine keeps Java's English "Saved scooter" in d.name (data, as
+            // Android shows it); the iPhone words it as ios_backup_saved_scooter.
+            let unnamed = !isLayout && d.name == TextCatalog.render("ios_backup_saved_scooter", language: "en")
+            let name = unnamed ? TextCatalog.string("ios_backup_saved_scooter") : d.name
+            let prompt = accountChoice ? L.backupDestinationSetup : isLayout ? L.backupDestinationLayout : L.backupDestinationData(name)
+            let spoken = isLayout && d.name == TextCatalog.render("backup_file_layout", language: "en") ? L.backupFileLayout : name
             return Destination(source: d.source, prompt: prompt, ownerChoice: accountChoice, targets: ids, names: names, selection: selection, spokenName: spoken)
         }
         onlySkip = allSkip

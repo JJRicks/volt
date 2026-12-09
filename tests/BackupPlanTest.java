@@ -34,6 +34,8 @@ public final class BackupPlanTest {
             estimateTip(root);
             replaceAfterAddPreview(root, source, complete);
             keptCopyFails(root, complete);
+            rideRewriteFails(root, complete);
+            matchedOnce(root, complete);
             keyTiesOntoOneProfile(root);
             replaceInstallFailsPartway(root, source, complete);
             copyCutShortIsRemoved(root);
@@ -103,13 +105,15 @@ public final class BackupPlanTest {
      * A merge plan's copy of a journal it is about to re-associate fails part way (no space, on a phone): the partial copy
      * goes at once, so it holds no space while the rider retries in the same session (council P3 on #966), the journal is
      * left as the backup held it, and the retry plans and later Replace everything still installs the backup's own files.
-     * The failure here is a folder in the partial copy's place, which no copy can write over.
+     * The failure here is a folder in the partial copy's place, which no copy can write over. Since 2.0.9 only a charge
+     * is copied (a ride's journal moves aside instead: rideRewriteFails), so the charge's copy fails here.
      */
     private static void keptCopyFails(File root, byte[] complete) throws Exception {
         BackupTestStore phone = BackupArchiveTest.phone(new File(root, "kept-copy-fails"));
         BackupArchive.Prepared prepared = phone.stage(complete);
         Map<String, String> pristine = stagedHashes(prepared);
-        String path = null; for (BackupArchive.Recording r : prepared.rides) if (r.profile.equals(A)) { path = r.path; break; }
+        String path = null; for (BackupArchive.Recording r : prepared.charges) if (r.profile.equals(A) && r.readable) { path = r.path; break; }
+        check(path != null, "the backup holds a readable charge on A");
         File partial = new File(prepared.directory, "originals/" + path + ".partial");
         BackupTestStore.file(new File(partial, "blocker"), "a copy cut short");
         Map<String, String> chosen = new LinkedHashMap<>(); chosen.put(A, C); chosen.put(B, C);
@@ -121,6 +125,66 @@ public final class BackupPlanTest {
         BackupArchive.plan(phone, prepared, BackupTestStore.all(), true, Collections.<String, String>emptyMap());
         check(stagedHashes(prepared).equals(pristine), "Replace everything after the retry plans on the backup's own files");
         BackupArchive.discard(phone, prepared);
+    }
+
+    /**
+     * A merge plan rewriting a ride's journal for another scooter fails part way (2.0.9: the journal moved aside as the
+     * kept original, then is written again from it): the plan refuses, the journal is back in its place as the backup held
+     * it (same bytes, nothing kept aside for it), the retry plans, and Replace everything still installs the backup's own
+     * files. The failure here is a folder in the rewrite's temporary file's place.
+     */
+    private static void rideRewriteFails(File root, byte[] complete) throws Exception {
+        BackupTestStore phone = BackupArchiveTest.phone(new File(root, "ride-rewrite-fails"));
+        BackupArchive.Prepared prepared = phone.stage(complete);
+        Map<String, String> pristine = stagedHashes(prepared);
+        String path = null; for (BackupArchive.Recording r : prepared.rides) if (r.profile.equals(A)) { path = r.path; break; }
+        // The rewrite's temporary file sits beside the kept original (RideStore.reassignJournal(source, destination, profile)).
+        File journal = new File(prepared.data, "files/" + path), blocker = new File(prepared.directory, "originals/" + path + ".mapping");
+        BackupTestStore.file(new File(blocker, "blocker"), "a rewrite that can't start");
+        Map<String, String> chosen = new LinkedHashMap<>(); chosen.put(A, C); chosen.put(B, C);
+        rejects(() -> BackupArchive.plan(phone, prepared, BackupTestStore.all(), false, chosen), "a failed rewrite fails the plan");
+        check(journal.isFile() && Base64.getEncoder().encodeToString(RideArchive.digest(journal)).equals(pristine.get(path)), "the journal whose rewrite failed is back as the backup held it");
+        check(!new File(prepared.directory, "originals/" + path).exists(), "nothing is kept aside for a journal that went back");
+        BackupTestStore.delete(blocker);
+        BackupArchive.Plan retry = BackupArchive.plan(phone, prepared, BackupTestStore.all(), false, chosen);
+        check(retry.lines.contains("“Fold UT5” → Phone UT5") && new File(prepared.directory, "originals/" + path).isFile(), "the retry plans and keeps the original aside");
+        check(RideStore.inspectJournal(journal).scooterId.equals(C), "the retry names the chosen scooter");
+        BackupArchive.plan(phone, prepared, BackupTestStore.all(), true, Collections.<String, String>emptyMap());
+        check(stagedHashes(prepared).equals(pristine), "Replace everything after the retry plans on the backup's own files");
+        BackupArchive.discard(phone, prepared);
+    }
+
+    /**
+     * Each journal a merge sends to another scooter is rewritten once (2.0.9): the restore's own check that nothing changed
+     * since the review (BackupTransaction plans again) found the journals already named for their scooter and rewrote
+     * every one again, as long as the first time. A rewrite writes a new file, so a journal not rewritten keeps its
+     * identity. A review mapped elsewhere, and one mapped back, still give the backup's bytes for that scooter.
+     */
+    private static void matchedOnce(File root, byte[] complete) throws Exception {
+        BackupTestStore phone = BackupArchiveTest.phone(new File(root, "matched-once"));
+        BackupArchive.Prepared prepared = phone.stage(complete);
+        Map<String, String> pristine = stagedHashes(prepared);
+        Map<String, String> chosen = new LinkedHashMap<>(); chosen.put(A, C); chosen.put(B, C);
+        BackupArchive.Plan first = BackupArchive.plan(phone, prepared, BackupTestStore.all(), false, chosen);
+        Map<String, String> identities = new TreeMap<>(), rewritten = stagedHashes(prepared);
+        for (BackupArchive.Recording r : prepared.rides) identities.put(r.path, RideArchive.identity(new File(prepared.data, "files/" + r.path)));
+        for (BackupArchive.Recording r : prepared.charges) identities.put(r.path, RideArchive.identity(new File(prepared.data, "files/" + r.path)));
+        BackupArchive.Plan again = BackupArchive.plan(phone, prepared, BackupTestStore.all(), false, chosen);
+        check(again.same(first) && stagedHashes(prepared).equals(rewritten), "planning again changes nothing");
+        for (Map.Entry<String, String> e : identities.entrySet())
+            check(RideArchive.identity(new File(prepared.data, "files/" + e.getKey())).equals(e.getValue()), "planning again rewrites no journal: " + e.getKey());
+        // Applying plans once more first; nothing is rewritten there either, and every ride lands on C.
+        BackupArchive.Prepared copy = phone.copyStage(prepared);
+        BackupArchive.Plan copied = BackupArchive.plan(phone, copy, BackupTestStore.all(), false, chosen);
+        BackupTransaction.apply(phone, copied);
+        int onC = 0; for (RideStore.Summary ride : new RideStore(new File(phone.files(), "rides")).list()) if (ride.scooterId.equals(C)) onC++;
+        check(onC == 4, "every restored ride lands on the chosen scooter: " + onC);
+        // Replace everything planned on a copy of this mapped stage: the backup's own bytes come back.
+        BackupTestStore fresh = new BackupTestStore(new File(root, "matched-once-fresh"));
+        BackupArchive.Prepared moved = fresh.copyStage(prepared);
+        BackupArchive.plan(fresh, moved, BackupTestStore.all(), true, Collections.<String, String>emptyMap());
+        check(stagedHashes(moved).equals(pristine), "Replace everything plans on the backup's own bytes after a mapped review");
+        BackupArchive.discard(fresh, moved); BackupArchive.discard(phone, prepared);
     }
 
     /**

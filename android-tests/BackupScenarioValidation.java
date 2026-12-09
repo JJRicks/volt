@@ -29,6 +29,10 @@ import com.jjricks.volt.*;
  *                  a valid complete backup still reaches explicit Replace review, partial
  *                  merges refuse it, and a genuinely wrong password still reports bad file.
  * -e mode render-scooters  checks Scooters-only destination choices and Don't restore.
+ * -e mode render-progress  same setup; renders the screen mid-wait (2.0.9's progress bar) while opening the file,
+ *                  comparing and restoring: restore-progress-checking, -matching and -restoring. Each wait is shown
+ *                  at a fixed point by hand (a real one passes too fast to catch); a build without the bar shows its
+ *                  spinner, so the same mode renders the "before". Applies nothing.
  */
 public final class BackupScenarioValidation extends ValidationInstrumentation {
     static final char[] PASSWORD = "synthetic scenario password".toCharArray();
@@ -44,6 +48,7 @@ public final class BackupScenarioValidation extends ValidationInstrumentation {
             else if ("target".equals(mode)) { fresh(); target(); flush(); }
             else if ("inspect".equals(mode)) inspect(result);
             else if ("render".equals(mode) || "render-damaged".equals(mode) || "render-scooters".equals(mode)) { fresh(); target(); flush(); render(result); }
+            else if ("render-progress".equals(mode)) { fresh(); target(); flush(); renderProgress(result); }
             else throw new IllegalArgumentException("Use mode source, target or inspect");
             result.putString("result", "PASS");
         } catch (Throwable failure) { result.putString("result", "FAIL"); result.putString("error", failure.toString()); }
@@ -196,6 +201,93 @@ public final class BackupScenarioValidation extends ValidationInstrumentation {
         require(new File(app.getFilesDir(), "charge-recordings").listFiles().length == 12, "Review changed nothing");
         bad.delete(); good.delete();
         result.putString("renders", "restore-bad-file, restore-categories, restore-destinations, restore-review");
+    }
+    /** See render-progress above. The page under each wait is the one it runs on: the password step, the destinations, the review. */
+    private void renderProgress(Bundle result) throws Exception {
+        File good = new File(app.getCacheDir(), "picked-complete.voltbackup");
+        java.nio.file.Files.copy(new File(app.getExternalFilesDir(null), "scenario-complete.voltbackup").toPath(), good.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        require(prefs("app_settings").edit().putString("theme", theme).putBoolean("connect_on_open", false).commit(), "Store theme");
+        ActivityMonitor mainMonitor = addMonitor(MainActivity.class.getName(), null, false);
+        MainActivity main = (MainActivity) startActivitySync(new android.content.Intent(app, MainActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)); current = main;
+        long limit = android.os.SystemClock.elapsedRealtime() + 10000;
+        while (Boolean.TRUE.equals(field(main, "startupRedirect")) && android.os.SystemClock.elapsedRealtime() < limit) { android.app.Activity next = waitForMonitorWithTimeout(mainMonitor, 500); if (next instanceof MainActivity) { main = (MainActivity) next; current = main; } }
+        removeMonitor(mainMonitor); final MainActivity activity = main; await(() -> activity.service() != null, "Service did not open");
+        ActivityMonitor backupMonitor = addMonitor(BackupActivity.class.getName(), null, false);
+        runOnMainSync(() -> activity.dataBackup(true, null)); waitForIdleSync();
+        android.app.AlertDialog consent = (android.app.AlertDialog) field(activity, "controlDialog");
+        runOnMainSync(() -> consent.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick());
+        android.app.Activity opened = waitForMonitorWithTimeout(backupMonitor, 20000); require(opened instanceof BackupActivity, "Restore screen did not open");
+        BackupActivity backup = (BackupActivity) opened; current = backup;
+        await(() -> view(backup, "restore-choose") != null, "Choose file missing");
+        pick(backup, "restore-choose", good); await(() -> view(backup, "restore-open") != null, "Password step missing");
+        long mb = 1000L * 1000;
+        boolean bar = midway(backup, M.backupCheckingBackup(), new Object[][]{
+                {"plan", new String[]{"UNPACKING", "UNPACKING"}, new long[]{1, 9}}, {"step", "UNPACKING", 96 * mb, "UNCOUNTED"}, {"add", 96 * mb},
+                {"plan", new String[]{"UNPACKING", "RIDES", "CHARGES", "HISTORY"}, new long[]{1953, 1302, 3, 0}}, {"step", "UNPACKING", 651 * mb, "BYTES"}, {"add", 651 * mb},
+                {"step", "RIDES", 156L, "ITEMS"}, {"add", 42L}});
+        shot(backup, "restore-progress-checking.png");
+        idle(backup);
+        password(backup); await(() -> view(backup, "restore-next") != null, "Category list missing");
+        click(backup, "restore-next"); await(() -> view(backup, "restore-review") != null, "Destination step missing");
+        List<android.widget.Spinner> spinners = new ArrayList<>(); spinners(backup.getWindow().getDecorView(), spinners);
+        require(spinners.size() == 2, "Two backup scooters need a destination");
+        select(spinners.get(0), "Fold UT5"); select(spinners.get(1), "Add from backup");
+        midway(backup, M.backupComparing(), new Object[][]{
+                {"plan", new String[]{"MATCHING", "RIDES", "CHARGES"}, new long[]{2360, 157, 21}}, {"step", "MATCHING", 156L, "ITEMS"}, {"add", 42L}});
+        shot(backup, "restore-progress-matching.png");
+        idle(backup);
+        click(backup, "restore-review"); await(() -> view(backup, "restore-apply") != null, "Review missing");
+        midway(backup, M.backupRestoring(), new Object[][]{
+                {"plan", new String[]{"MATCHING", "RIDES", "CHARGES", "HISTORY", "SAFETY_COPY", "SAVING"}, new long[]{176, 157, 21, 0, 1953, 166}},
+                {"step", "SAFETY_COPY", 651 * mb, "BYTES"}, {"add", 240 * mb}});
+        shot(backup, "restore-progress-restoring.png");
+        idle(backup);
+        require(new File(app.getFilesDir(), "charge-recordings").listFiles().length == 12, "The renders changed nothing");
+        good.delete();
+        result.putString("renders", "restore-progress-checking, restore-progress-matching, restore-progress-restoring" + (bar ? "" : " (spinner: no bar in this build)"));
+    }
+    /**
+     * Puts the open page in a wait, as the screen does, and moves its bar by hand (2.0.9: track() and RestoreProgress, by
+     * reflection, so a build without them compiles and shows its spinner instead). False when the build has no bar.
+     */
+    private boolean midway(BackupActivity backup, CharSequence status, Object[][] steps) throws Exception {
+        java.lang.reflect.Method busy = BackupActivity.class.getDeclaredMethod("setBusy", CharSequence.class); busy.setAccessible(true);
+        java.lang.reflect.Method track = null;
+        for (java.lang.reflect.Method m : BackupActivity.class.getDeclaredMethods()) if (m.getName().equals("track") && m.getParameterTypes().length == 0) track = m;
+        if (track != null) track.setAccessible(true);
+        final java.lang.reflect.Method tracker = track; Object[] progress = new Object[1]; Exception[] failure = new Exception[1];
+        runOnMainSync(() -> { try { busy.invoke(backup, status); if (tracker != null) progress[0] = tracker.invoke(backup); } catch (Exception e) { failure[0] = e; } });
+        if (failure[0] != null) throw failure[0];
+        if (progress[0] != null) {
+            Class<?> type = progress[0].getClass();
+            for (Object[] command : steps) {
+                if (command[0].equals("plan")) {
+                    String[] names = (String[]) command[1]; int[] ids = new int[names.length];
+                    for (int i = 0; i < names.length; i++) ids[i] = constant(type, names[i]);
+                    method(type, "plan").invoke(progress[0], ids, command[2]);
+                } else if (command[0].equals("step")) method(type, "step").invoke(progress[0], constant(type, (String) command[1]), command[2], constant(type, (String) command[3]));
+                else method(type, "add").invoke(progress[0], command[1]);
+            }
+        }
+        Thread.sleep(600); waitForIdleSync();
+        require(Boolean.TRUE.equals(fieldQuiet(backup, "busy")), "The page is waiting");
+        if (progress[0] != null) require(fieldQuiet(backup, "bar") != null, "The bar shows while waiting");
+        return progress[0] != null;
+    }
+    /** Ends a render's wait as a refused step does (retry), so the page takes taps again. */
+    private void idle(BackupActivity backup) throws Exception {
+        java.lang.reflect.Method retry = BackupActivity.class.getDeclaredMethod("retry", String.class); retry.setAccessible(true);
+        Exception[] failure = new Exception[1];
+        runOnMainSync(() -> { try { retry.invoke(backup, ""); } catch (Exception e) { failure[0] = e; } });
+        if (failure[0] != null) throw failure[0];
+        waitForIdleSync();
+        require(!hasField(backup, "bar") || fieldQuiet(backup, "bar") == null, "The bar goes when the wait ends");
+    }
+    private static boolean hasField(Object object, String name) { try { object.getClass().getDeclaredField(name); return true; } catch (NoSuchFieldException none) { return false; } }
+    private static int constant(Class<?> type, String name) throws Exception { java.lang.reflect.Field f = type.getDeclaredField(name); f.setAccessible(true); return f.getInt(null); }
+    private static java.lang.reflect.Method method(Class<?> type, String name) {
+        for (java.lang.reflect.Method m : type.getDeclaredMethods()) if (m.getName().equals(name) && !java.lang.reflect.Modifier.isStatic(m.getModifiers())) { m.setAccessible(true); return m; }
+        throw new AssertionError("No " + name);
     }
     private void pick(BackupActivity backup, String tag, File file) {
         android.content.IntentFilter filter = new android.content.IntentFilter(android.content.Intent.ACTION_OPEN_DOCUMENT); filter.addCategory(android.content.Intent.CATEGORY_OPENABLE);
