@@ -1318,6 +1318,9 @@ public final class OnboardingScreen implements AppScreen {
         if (parsed == null) return;
         ScooterProfiles store = profiles();
         if (store == null) return;
+        // Nothing is added to a held list (ScooterProfiles.held), and nothing is touched first: the owner file waiting
+        // below may hold the only copy of a key, so it stays. No record, no profile, nothing sent.
+        if (store.held()) { host.toast(T.moreScootersUnreadableFirst()); return; }
         if (!prepareProfileChange()) return;
         // A typed identity supersedes an owner file picked earlier in this flow but not yet
         // applied; otherwise granting Nearby devices later would import and select that file.
@@ -1340,8 +1343,6 @@ public final class OnboardingScreen implements AppScreen {
                 // Its record first, under the new profile's ID, as a made key's: the connection ties it to the first
                 // scooter offered it. Then the profile, on disk (commit), before anything can send it. If either can't
                 // be saved, nothing changes and nothing is sent: an unowned scooter may keep a key Volt has no record of.
-                // Nothing is added to a held list (ScooterProfiles.held): no record, no profile, nothing sent.
-                if (store.held()) { host.toast(T.moreScootersUnreadableFirst()); return; }
                 String id = UUID.randomUUID().toString();
                 if (!recordSetupKey(id)) { keyNotSaved(); return; }
                 ScooterProfiles.Profile active = store.active();
@@ -1464,6 +1465,9 @@ public final class OnboardingScreen implements AppScreen {
     private void makeNewKey() {
         ScooterProfiles store = profiles();
         if (!NewKeyGate.continueEnabled(store != null, notInNaveeTicked())) return;
+        // Nothing is added to a held list (ScooterProfiles.held), and nothing is touched first: the owner file waiting
+        // below may hold the only copy of a key, so it stays. No key made, no record, nothing sent.
+        if (store.held()) { host.toast(T.moreScootersUnreadableFirst()); return; }
         if (!prepareProfileChange()) return;
         // As with a typed key: an owner file picked earlier in this flow but not yet applied is dropped, with its name.
         File abandoned = pendingOwnerFile();
@@ -1486,8 +1490,6 @@ public final class OnboardingScreen implements AppScreen {
                 }
             } else {
                 ScooterProfiles.Profile active = store.active();
-                // Nothing is added to a held list (ScooterProfiles.held): no key made, no record, nothing sent.
-                if (store.held()) { host.toast(T.moreScootersUnreadableFirst()); return; }
                 String id = UUID.randomUUID().toString();
                 if (!recordMade(id)) { keyNotSaved(); return; }
                 profile = store.createMade(id, name, NewOwnerKey.generate());

@@ -38,6 +38,9 @@ public final class ScooterProfilesTest {
         veryDeep();
         twoAsides();
         importHeld();
+        importAtLimit();
+        setupChecksFirst();
+        releaseHeld();
         randomCleanWrites();
         writerBounds(iosModels);
         guardText();
@@ -282,16 +285,86 @@ public final class ScooterProfilesTest {
         check(ScooterProfiles.unreadableTexts(three[1]).get(0).equals("{broken"), "a damaged earlier value is kept as one string");
     }
 
-    /** Owner import while held: Held, not an IllegalArgumentException, so MainActivity keeps the staged key file. */
+    /**
+     * Owner import while held (#993 r1): Held, not an IllegalArgumentException, and the import waits before it ends any
+     * link (F10). Only a held list keeps a refused file: a permanent refusal (the scooter removed, no longer matching,
+     * unavailable) deletes it as before 2.0.8 (F12). The file goes only once the profile is really saved (F20).
+     */
     private static void importHeld() throws Exception {
         check(!IllegalArgumentException.class.isInstance(new ScooterProfiles.Held()), "Held is never an IllegalArgumentException");
         check(IllegalStateException.class.isInstance(new ScooterProfiles.Held()), "Held is an IllegalStateException");
-        String main = new String(Files.readAllBytes(new File("src/com/jjricks/volt/MainActivity.java").toPath()), "UTF-8");
-        int at = main.indexOf("catch(IllegalArgumentException e){", main.indexOf("createForOwnerImport("));
+        String apply = method("src/com/jjricks/volt/MainActivity.java", "private void maybeApplyOwnerImport()");
+        int waits = apply.indexOf("profiles.held()"), room = apply.indexOf("profiles.roomFor("), disconnect = apply.indexOf("ble.disconnect()");
+        check(waits > 0 && waits < disconnect, "a held list's import waits before it ends the link (F10)");
+        check(room > 0 && room < disconnect, "an import with no room left waits before it ends the link (F20)");
+        int at = apply.indexOf("catch(IllegalArgumentException e){");
         check(at > 0, "owner import catches a refusal");
-        String refused = main.substring(at, main.indexOf('\n', at));
-        check(!refused.contains("pending.delete()"), "a refused owner import keeps its staged key file: " + refused);
-        check(main.indexOf("catch(ScooterProfiles.Held held)") > 0 && main.indexOf("catch(ScooterProfiles.Held held)") < at, "Held is caught before the refusal, and keeps the file too");
+        String refused = apply.substring(at, apply.indexOf('\n', at));
+        check(refused.contains("pending.delete()"), "a permanent refusal deletes the staged file, as before 2.0.8 (F12): " + refused);
+        int held = apply.indexOf("catch(ScooterProfiles.Held held)");
+        check(held > 0 && held < at && !apply.substring(held, apply.indexOf('\n', held)).contains("pending.delete()"), "Held is caught before the refusal, and keeps the file");
+        int created = apply.indexOf("createForOwnerImport("), saved = apply.indexOf("profiles.saveNow()", created), deleted = apply.indexOf("pending.delete()", created);
+        check(created > 0 && saved > created && saved < deleted, "the staged file goes only after the profile is saved (F20)");
+    }
+
+    /** F20: at the profile limit a new profile isn't saved (saveNow false, the list unchanged); Forget one and it is. */
+    private static void importAtLimit() throws Exception {
+        String[] entries = new String[BackupProfiles.MAX_PROFILES];
+        for (int i = 0; i < entries.length; i++) entries[i] = item(String.format("%08x-0000-4000-8000-00000000000%x", i, i % 16), KEY_A, 0);
+        String stored = list(entries);
+        Phone full = phone(stored);
+        ScooterProfiles store = new ScooterProfiles(full);
+        check(!store.held() && store.all().size() == BackupProfiles.MAX_PROFILES, "a list at the limit is clean");
+        check(!store.roomFor(1) && store.roomFor(0), "at the limit there is no room for one more, and room for an update");
+        store.createForOwnerImport("01234567-89ab-4cde-8f01-23456789abcd", "Imported", KEY_B, 0);
+        check(!store.saveNow() && stored.equals(full.items()), "a profile past the limit isn't saved: the import keeps its file");
+        store.remove(store.all().get(0).id);
+        check(store.saveNow() && full.items().contains(KEY_B) && !store.held(), "after a Forget it is saved");
+        check(new ScooterProfiles(phone(list(item(A, KEY_A, 0)))).roomFor(1), "an ordinary list has room");
+    }
+
+    /** F13: setup refuses a held list before it deletes a waiting owner file (it may hold the only copy of a key). */
+    private static void setupChecksFirst() throws Exception {
+        for (String name : new String[]{"private void saveIdentity()", "private void makeNewKey()"}) {
+            String body = method("src/com/jjricks/volt/OnboardingScreen.java", name);
+            int held = body.indexOf("store.held()"), dropped = body.indexOf("abandoned.delete()");
+            check(held > 0 && dropped > 0 && held < dropped, name + ": a held list is refused before the waiting owner file is deleted");
+        }
+    }
+
+    /**
+     * F22: Release is refused on a held list before anything is sent, in My scooters (as Forget) and in the service for
+     * any caller. A confirmed release whose profile a held list still keeps is held (no reconnect, the release sheet),
+     * and reported as not confirmed, never left active silently.
+     */
+    private static void releaseHeld() throws Exception {
+        check(method("src/com/jjricks/volt/MoreScreen.java", "private boolean releaseReady(String id)").contains("profiles.held()"), "Release is refused on a held list before its confirmation");
+        String release = method("src/com/jjricks/volt/ScooterService.java", "void releaseScooter(String id,Consumer<OwnerRelease.Outcome> done)");
+        int held = release.indexOf("profiles.held()"), sent = release.indexOf("ble.releaseOwner(");
+        check(held > 0 && sent > held && release.substring(held, sent).contains("NOT_SENT"), "the service sends no release from a held list, whoever asks");
+        check(release.contains("holdRelease(id)") && release.contains("NOT_CONFIRMED"), "a confirmed release whose profile stays is held and not reported as released");
+        check(method("src/com/jjricks/volt/BleController.java", "public void holdRelease(String profileId)").contains("ended(profileId,true)"), "holdRelease holds as an unconfirmed release does");
+        Phone damaged = phone(list(K_ENTRY, item(A, KEY_A, 0)));
+        ScooterProfiles store = new ScooterProfiles(damaged);
+        check(store.held() && !store.remove(A) && store.all().size() == 1, "a held list keeps the profile a release would remove");
+    }
+
+    /** A method's source, from its signature to its closing brace (quoted text and comments skipped). */
+    static String method(String file, String signature) throws Exception {
+        String src = new String(Files.readAllBytes(new File(file).toPath()), "UTF-8");
+        int at = src.indexOf(signature);
+        if (at < 0) throw new AssertionError(signature + " not in " + file);
+        int depth = 0; char quote = 0;
+        for (int i = src.indexOf('{', at); i < src.length(); i++) {
+            char c = src.charAt(i);
+            if (quote != 0) { if (c == '\\') i++; else if (c == quote) quote = 0; continue; }
+            if (c == '/' && i + 1 < src.length() && src.charAt(i + 1) == '/') { i = src.indexOf('\n', i); continue; }
+            if (c == '/' && i + 1 < src.length() && src.charAt(i + 1) == '*') { i = src.indexOf("*/", i) + 1; continue; }
+            if (c == '"' || c == '\'') quote = c;
+            else if (c == '{') depth++;
+            else if (c == '}' && --depth == 0) return src.substring(at, i + 1);
+        }
+        throw new AssertionError(signature + " never closes in " + file);
     }
 
     /** Property: any sequence of Volt's own changes to a clean list leaves it clean (Volt never writes a list it would hold). */
@@ -359,6 +432,10 @@ public final class ScooterProfilesTest {
             check(key, "the guard finds the key in " + items);
         }
         check(KeyBackups.salvaged("[{\"id\":\"" + A + "\",\"x\":1", Collections.<BackupProfiles.Profile>emptyList()).isEmpty(), "a profile ID's last group isn't read as a key");
+        // F08: a list nested too deep for org.json's recursion is read as text, never a crash.
+        boolean deepKey = false;
+        for (BackupProfiles.Profile p : KeyBackups.salvaged("[{\"identity\":\"" + KEY_K + "\",\"x\":" + deep(50000) + "}]", Collections.<BackupProfiles.Profile>emptyList())) deepKey |= p.identity.equals(KEY_K) && p.id.isEmpty();
+        check(deepKey, "the guard reads a 50,000-deep list as text and finds its key");
     }
 
     // ---- Back up, merge and Replace everything (A5-A7) -------------------------------------------------------------

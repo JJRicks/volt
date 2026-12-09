@@ -176,6 +176,8 @@ final class KeyBackups {
         List<BackupProfiles.Profile> result = new ArrayList<>();
         if (!(items instanceof String)) return result;
         String text = (String) items;
+        // Too deep for org.json's recursion (ScooterProfiles.MAX_READ_DEPTH): read as text, never a crash.
+        if (ScooterProfiles.depth(text) > ScooterProfiles.MAX_READ_DEPTH) { unreadable(text, result); return result; }
         org.json.JSONArray list;
         try { list = new org.json.JSONArray(text); }
         catch (org.json.JSONException | RuntimeException unparseable) { unreadable(text, result); return result; }

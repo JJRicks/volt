@@ -2681,11 +2681,11 @@ public final class ScooterService extends Service {
         if(current)ble.disconnect();
         forgetProfile(id,current);
     }
-    /** The profile's part of forgetting: its profile, maintenance and evidence; the link is already closed. */
-    private void forgetProfile(String id,boolean current){
+    /** The profile's part of forgetting: its profile, maintenance and evidence; the link is already closed. False if it stays. */
+    private boolean forgetProfile(String id,boolean current){
         ScooterProfiles.Profile forgotten=null;for(ScooterProfiles.Profile p:profiles.all())if(p.id.equals(id))forgotten=p;
         // Refused while held: the profile stays, and so do its backup record, maintenance and evidence.
-        if(!profiles.remove(id))return;
+        if(!profiles.remove(id))return false;
         settings.edit().remove(KeyBackups.key(id)).apply();
         if(maintenance!=null)maintenance.forget(id);
         if(odometerRecords!=null)odometerRecords.forget(id,forgotten==null?null:forgotten.serial);
@@ -2694,6 +2694,7 @@ public final class ScooterService extends Service {
         // A held release ends with the profile: nothing is left to reconnect to.
         ble.endReleaseHold(id);
         if(current)ble.scooterSwitched();
+        return true;
     }
     /**
      * Release this scooter (OwnerRelease, More › Scooters): asks the connected owner scooter to forget its owner key.
@@ -2703,7 +2704,13 @@ public final class ScooterService extends Service {
      * owner chooses. done gets the outcome on the main thread.
      */
     void releaseScooter(String id,Consumer<OwnerRelease.Outcome> done){
-        ble.releaseOwner(id,()->{ScooterProfiles.Profile selected=profiles.active();forgetProfile(id,selected!=null&&selected.id.equals(id));},done);
+        // A held list (ScooterProfiles.held) can't remove the profile after a release: nothing is sent, whoever asks.
+        if(profiles.held()){if(done!=null)handler.post(()->done.accept(OwnerRelease.Outcome.NOT_SENT));return;}
+        // Should the list be held by the time the scooter confirms, the profile stays: it is held from every reconnect (its
+        // key may be one the scooter no longer knows), and the release sheet asks, as for a release not confirmed.
+        boolean[] kept={false};
+        ble.releaseOwner(id,()->{ScooterProfiles.Profile selected=profiles.active();kept[0]=!forgetProfile(id,selected!=null&&selected.id.equals(id));if(kept[0])ble.holdRelease(id);},
+                outcome->{if(done!=null)done.accept(kept[0]&&outcome==OwnerRelease.Outcome.RELEASED?OwnerRelease.Outcome.NOT_CONFIRMED:outcome);});
     }
     /** Forgetting a scooter removes its evidence (MoreScreen's forget flow). */
     void forgetEvidence(String profileId){if(profileId!=null&&profileId.equals(evidenceScope))evidenceScope=null;if(evidence!=null)evidence.forget(profileId);}

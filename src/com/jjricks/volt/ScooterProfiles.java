@@ -254,6 +254,8 @@ public final class ScooterProfiles {
     }
 
     public synchronized List<Profile> all(){return new ArrayList<>(profiles);}
+    /** The list can be saved with more profiles added (BackupProfiles.MAX_PROFILES, the limit clean() holds it to). */
+    synchronized boolean roomFor(int more){return profiles.size()+more<=BackupProfiles.MAX_PROFILES;}
     /** Hardware belongs to one profile; the same owner identity may belong to several scooters. */
     public synchronized Profile hardwareMatch(String excludedProfileId,String mac,String serial){
         for(Profile p:profiles){

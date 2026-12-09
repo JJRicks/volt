@@ -1320,6 +1320,9 @@ public final class MoreScreen implements AppScreen {
      */
     private boolean releaseReady(String id) {
         if (!canChangeScooter()) return false;
+        // Nothing is released from a held list (ScooterProfiles.held), as nothing is forgotten: its profile couldn't be
+        // removed after, and would stay with a key the scooter no longer knows. Refused before anything is sent.
+        if (service().profiles.held()) { host.toast(T.moreScootersUnreadableFirst()); return false; }
         ScooterService s = service(); ScooterProfiles.Profile connected = s.ble.profile();
         boolean thisScooter = s.ble.ready() && !s.simulating() && connected != null && id.equals(connected.id);
         if (!thisScooter) { host.toast(T.moreScootersReleaseConnectFirst()); return false; }

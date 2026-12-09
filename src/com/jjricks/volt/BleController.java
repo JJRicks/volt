@@ -1340,6 +1340,8 @@ public final class BleController {
     public void releaseAsked(String profileId){releaseHolds().asked(profileId);}
     /** The owner chose Reconnect, or the profile is gone (Forget, a confirmed release): Volt may connect to it again. */
     public void endReleaseHold(String profileId){releaseHolds().end(profileId);}
+    /** Holds a profile as a release sent and not confirmed does (no automatic reconnect, its question owed). */
+    public void holdRelease(String profileId){releaseHolds().ended(profileId,true);}
     /** A connection to a held profile is refused here, saying why; the explicit Connect paths ask first (MainActivity). */
     private boolean heldBack(ScooterProfiles.Profile p){if(!releaseHeld(p.id))return false;notice(M.bleReleaseHeld());return true;}
     // ---- Compatibility check (read-only) ------------------------------------------------------
