@@ -18,10 +18,10 @@ enum ChargePictureKind: Equatable {
         #if DEBUG
         let key = ChargePictureTour.key ?? key
         #endif
-        if let m = ChargeWireModels.forKey(key) {
+        if let m = ChargeWireModels.forKey(key, art: ScooterArt.bundled) {
             return ChargePictureAsset.image(m.key + "_charge", m.width, m.height) == nil ? nil : .wire(m.key)
         }
-        if let m = ChargeFolded.forKey(key) {
+        if let m = ChargeFolded.forKey(key, art: ScooterArt.bundled) {
             return ChargePictureAsset.image(m.key + "_folded", m.width, m.height) == nil ? nil : .folded(m.key)
         }
         return nil
@@ -118,12 +118,12 @@ struct ChargePictureLayer: UIViewRepresentable {
     static func bounds(_ kind: ChargePictureKind, width: CGFloat, floor: CGFloat, box: CGFloat) -> CGRect? {
         switch kind {
         case .wire(let key):
-            guard let model = ChargeWireModels.forKey(key) else { return nil }
+            guard let model = ChargeWireModels.forKey(key, art: ScooterArt.bundled) else { return nil }
             let at = ChargeWireModels.place(model, Int(width.rounded(.down)), Float(floor), Float(box))
             let s = CGFloat(at.scale)
             return s > 0 ? CGRect(x: CGFloat(at.left), y: CGFloat(at.top), width: CGFloat(model.width) * s, height: CGFloat(model.height) * s) : nil
         case .folded(let key):
-            guard let model = ChargeFolded.forKey(key) else { return nil }
+            guard let model = ChargeFolded.forKey(key, art: ScooterArt.bundled) else { return nil }
             let widthBox = CGFloat(ChargePictureFit.widthBox(Float(width)))
             let at = ChargeFolded.place(model, Int(width.rounded(.down)), Float(floor), widthBox <= 0 ? 0 : Float(box / widthBox))
             let s = CGFloat(at.scale)
@@ -187,7 +187,7 @@ final class ChargePictureUIView: UIView {
         if kind != self.kind || (wire.map { $0.dark != dark } ?? false) {
             self.kind = kind
             wire = nil
-            if case .wire(let key) = kind, let model = ChargeWireModels.forKey(key),
+            if case .wire(let key) = kind, let model = ChargeWireModels.forKey(key, art: ScooterArt.bundled),
                let cut = ChargePictureAsset.image(key + "_charge", model.width, model.height) {
                 wire = ChargeWireDrawing(model: model, cut: cut, dark: dark)
             }
@@ -223,7 +223,7 @@ final class ChargePictureUIView: UIView {
         case .folded(let key):
             live.run(false)
             live.draw = nil
-            guard let model = ChargeFolded.forKey(key), let cut = ChargePictureAsset.image(key + "_folded", model.width, model.height) else { return }
+            guard let model = ChargeFolded.forKey(key, art: ScooterArt.bundled), let cut = ChargePictureAsset.image(key + "_folded", model.width, model.height) else { return }
             // It grows and shrinks with the reference box (ChargePictureFit), from 80% of the width at full size.
             let widthBox = CGFloat(ChargePictureFit.widthBox(Float(width)))
             let at = ChargeFolded.place(model, Int(width.rounded(.down)), Float(floor), widthBox <= 0 ? 0 : Float(box / widthBox))

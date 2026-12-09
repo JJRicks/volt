@@ -40,10 +40,6 @@ targets:
       # Saira's licence, the one bundled notice that applies to the iPhone app (About › Licenses › View full notices).
       - path: ../../licenses/Saira-OFL.txt
         buildPhase: resources
-      # The scooter photos Android bundles (ScooterPhotos), shown in Home's battery card, and the charging pictures'
-      # cut-outs (ChargePicture: *_charge.webp for the animated wire, *_folded.webp for the folded stills).
-      - path: ../../res/drawable-nodpi
-        buildPhase: resources
       # The iPhone's release notes: Home's one-time What's new sheet shows the installed version's (Areas/WhatsNewArea.swift).
       - path: ../RELEASE-NOTES.md
         buildPhase: resources
@@ -63,6 +59,14 @@ targets:
     # About's version line (Android's versionName): voltVersionName in the built Info.plist, set from this commit at
     # every build (Config/version-name.sh). The script reads the git checkout, so it runs outside the script sandbox.
     postBuildScripts:
+      # The scooter pictures (ScooterPhotos: Home's battery card, the welcome screen, the widgets; ChargePicture's
+      # *_charge.webp and *_folded.webp cut-outs): Android's photos (res/drawable-nodpi), or in the store flavour
+      # (VOLT_STORE_ART=1) our own drawings (store-art/res/drawable-nodpi) and no photo. Config/scooter-art.sh.
+      - name: Scooter pictures
+        script: exec /bin/bash "${SRCROOT}/Config/scooter-art.sh"
+        inputFiles:
+          - $(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)
+        basedOnDependencyAnalysis: false
       - name: Version name
         # Run as the bash script it is (Xcode's phases run under /bin/sh, which has no process substitution).
         script: exec /bin/bash "${SRCROOT}/Config/version-name.sh"

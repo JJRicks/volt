@@ -164,18 +164,6 @@ final class WholeWordTests: XCTestCase {
         } }
     }
 
-    /// The Record tile beside Riding mode (half the row, 10 apart): its name on one line, wrapped between words, or the
-    /// icon alone; never a piece of a word.
-    func testRecordTileSimulating() {
-        for width in widths { for (tag, size) in sizes {
-            let half = (width - 2 * VoltMetrics.pageSide - 10) / 2
-            let tile = RecordTile(look: .simulating, storage: true, ready: true, tap: {}).frame(width: half, alignment: .leading)
-            let image = render(tile.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, VoltMetrics.pageSide), width: width, size: size, page: true)
-            save(image, "record-tile-\(Int(width))-\(tag)")
-            assertWhole(image, [L.rideSimulatingExit, L.simulating], whole: false, "Record tile \(width) \(tag)")
-        } }
-    }
-
     /// The Record tile while recording (RidesScreen.recordRungs): "Recording", then the riding screen's "Rec.", before
     /// the icon alone; never a piece of a word.
     func testRecordTileRecording() {
@@ -310,12 +298,6 @@ final class WholeWordTests: XCTestCase {
             save(render(names.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, VoltMetrics.pageSide), width: 375,
                         size: .large, page: true), "record-tile-dot-critical-\(tag)")
         }
-        for width in widths { for (tag, size) in sizes {
-            let half = (width - 2 * VoltMetrics.pageSide - 10) / 2
-            let tile = RecordTile(look: .simulating, storage: true, ready: true, tap: {}).frame(width: half, alignment: .leading)
-            save(render(tile.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, VoltMetrics.pageSide), width: width,
-                        size: size, page: true), "record-tile-dot-\(Int(width))-\(tag)")
-        } }
     }
 
     /// #902 r2 F03: a one-word scooter name wider than the row is cut on its own; My scooters' "· connected" stays.

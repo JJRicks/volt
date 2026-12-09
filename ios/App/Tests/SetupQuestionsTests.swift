@@ -269,6 +269,53 @@ final class SetupQuestionsTests: XCTestCase {
         XCTAssertEqual(try section(m.connectReportDraft(a.id, choice: nil).body)["recorded"] as? Bool, false)
     }
 
+    /// Review F01: Cancel, Skip and Go to Home end setup before the Couldn't-connect offer can show (it waits for setup's
+    /// pages to close), so the report keeps the ended setup's section for its scooter until another setup opens.
+    func testTheReportKeepsTheSetupThatJustEnded() throws {
+        let m = model(), s = SetupSession.shared
+        let a = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:0D", advertisedPid: "25382")
+        let b = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:0E", advertisedPid: "25382")
+        m.store.put(a); m.store.put(b)
+        for (end, rerun) in [("leave", true), ("finish", false)] {
+            let router = Router()
+            router.path = rerun ? [.settings] : []
+            SetupSession.open(router: router, rerun: rerun)
+            s.answerHave(SetupWays.HAVE_NO, router: router)
+            s.answerNavee(SetupWays.NAVEE_VOLT_ONLY, router: router)
+            s.scooterID = a.id
+            s.recordRefusal(SetupWays.SHOWN_NEW_KEY_REFUSED)
+            if end == "leave" { SetupBack.leave(router: router, session: s) } else { SetupBack.finish(router: router, session: s) }
+            XCTAssertNil(s.scooterID, end)
+            let kept = try section(m.connectReportDraft(a.id, choice: nil).body)
+            XCTAssertEqual(kept["recorded"] as? Bool, true, end)
+            XCTAssertEqual(kept["way"] as? String, "new_key", end)
+            XCTAssertEqual(kept["keeps_navee"] as? String, "no", end)
+            XCTAssertEqual(kept["refusal_shown"] as? String, "new_key_refused", end)
+            XCTAssertEqual(try section(m.connectReportDraft(b.id, choice: nil).body)["recorded"] as? Bool, false, "\(end): another scooter")
+            // Another setup opening drops it.
+            SetupSession.open(router: router, rerun: false)
+            XCTAssertEqual(try section(m.connectReportDraft(a.id, choice: nil).body)["recorded"] as? Bool, false, end)
+        }
+    }
+
+    /// Review F04: a setup with no way set (Add a scooter's QR card skips the questions) reports way "unknown", as
+    /// Android's SetupWays.way(null) for an unset KEY_PATH.
+    func testAnUnsetWayReportsUnknown() throws {
+        let m = model(), s = SetupSession.shared
+        let a = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:0F", advertisedPid: "25382")
+        m.store.put(a)
+        s.reset()
+        s.scooterID = a.id
+        XCTAssertFalse(s.pathSet)
+        let unset = try section(m.connectReportDraft(a.id, choice: nil).body)
+        XCTAssertEqual(unset["recorded"] as? Bool, true)
+        XCTAssertEqual(unset["way"] as? String, "unknown")
+        s.path = .qr
+        XCTAssertEqual(try section(m.connectReportDraft(a.id, choice: nil).body)["way"] as? String, "qr")
+        s.reset()
+        XCTAssertFalse(s.pathSet, "reset forgets the way")
+    }
+
     private func section(_ body: String) throws -> [String: Any] {
         let start = try XCTUnwrap(body.range(of: "{")?.lowerBound)
         let end = try XCTUnwrap(body.range(of: "}", options: .backwards)?.upperBound)

@@ -426,7 +426,8 @@ public final class DiagnosticsBundle {
                 Self.ages(&rides, times, r.nowWallMs)
                 rides.put("recording_now", .bool(r.rideActive))
                 rides.put("summaries_in_memory", .bool(r.rides != nil))
-                let last = r.rides?.first { !$0.active }
+                // The rider's last ride: never the iPhone's simulated one (RideStore.simulationScooterId; council #1028 r2).
+                let last = r.rides?.first { !$0.active && !RideStore.simulated($0.scooterId) }
                 rides.put("last", last.map { .map(Self.lastRide($0)) } ?? .null)
                 m.put("rides", .map(rides))
             } else { m.put("rides", .null) }

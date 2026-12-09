@@ -119,7 +119,8 @@ public enum LearnedRangeEstimate {
     public static func calculate(profile: String?, evidence: [Evidence], now: Int64, unreadable: Int = 0, olderSkipped: Int = 0) -> Result {
         var order: [String] = [], unique: [String: Evidence] = [:]
         for e in evidence {
-            guard let summary = e.summary, summary.scooterId == profile else { continue }
+            // A simulated ride (iPhone-only) never teaches a range, whatever profile is asked.
+            guard let summary = e.summary, summary.scooterId == profile, !RideStore.simulated(summary.scooterId) else { continue }
             if let old = unique[summary.id] {
                 if summary.sampleCount > old.summary!.sampleCount { unique[summary.id] = e }
             } else { order.append(summary.id); unique[summary.id] = e }

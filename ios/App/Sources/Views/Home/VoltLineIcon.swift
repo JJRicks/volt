@@ -39,6 +39,13 @@ struct VoltLineIcon: View {
         let k = side / 24
         context.scaleBy(x: k, y: k)
         let style = StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round)
+        let (strokes, fills) = paths(key)
+        context.fill(fills, with: shading)
+        context.stroke(strokes, with: shading, style: style)
+    }
+
+    /// One icon's stroked and filled paths on the 24-unit grid (Ui.drawSymbol's). Empty for a key not drawn here.
+    static func paths(_ key: String) -> (strokes: Path, fills: Path) {
         var strokes = Path(), fills = Path()
         switch key {
         case "download", "export":
@@ -139,7 +146,8 @@ struct VoltLineIcon: View {
             strokes.move(to: CGPoint(x: 4, y: 16)); strokes.addLine(to: CGPoint(x: 15.5, y: 4.5))
             strokes.addQuadCurve(to: CGPoint(x: 18.5, y: 4.5), control: CGPoint(x: 17, y: 3))
             strokes.addLine(to: CGPoint(x: 20, y: 6)); strokes.addQuadCurve(to: CGPoint(x: 20, y: 9), control: CGPoint(x: 21.5, y: 7.5))
-            strokes.addLines([CGPoint(x: 20, y: 9), CGPoint(x: 8, y: 20), CGPoint(x: 3, y: 21)]); strokes.closeSubpath()
+            // lineTo, as Android's: addLines would start a new subpath at (20, 9), and the close would draw back to it.
+            strokes.addLine(to: CGPoint(x: 8, y: 20)); strokes.addLine(to: CGPoint(x: 3, y: 21)); strokes.closeSubpath()
             line(&strokes, 14, 6, 19, 11); line(&strokes, 4, 16, 8, 20)
         case "warn":
             // OnboardingScreen.WarnIcon (the ways page's warning): a triangle with an exclamation mark.
@@ -203,8 +211,7 @@ struct VoltLineIcon: View {
         default:
             break
         }
-        context.fill(fills, with: shading)
-        context.stroke(strokes, with: shading, style: style)
+        return (strokes, fills)
     }
 
     private static func circle(_ x: CGFloat, _ y: CGFloat, _ r: CGFloat) -> CGRect { CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r) }

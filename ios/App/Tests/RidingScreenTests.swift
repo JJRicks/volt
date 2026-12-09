@@ -335,7 +335,7 @@ final class RidingScreenTests: XCTestCase {
         connect()
         settle()
         let m = open()
-        app.phone.rideStarted("riding-save-1", visible: true, simulating: false)
+        app.phone.rideStarted("riding-save-1", visible: true)
         var gate = DispatchSemaphore(value: 0)
         app.phone.queue.async { [gate] in gate.wait() }
         app.phone.rideStopped(discarded: nil)

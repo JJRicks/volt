@@ -16,7 +16,8 @@ import java.util.List;
  *   lines (PhoneRideRecorder's line: values joined by commas, null empty), stop; a restart after a crash with a torn
  *   tail (repairTail, then GAP); a storage failure's boundary (a batch that begins with a blank line and a GAP); a lost
  *   fix (GAP); a wall clock that jumps (a time zone or clock change); a ride of one fix; an empty ride; delete. Each
- *   script's two files' final text and Track's summary as load reads it.
+ *   script's two files' final text and Track's summary as load reads it (with the acceleration extremes ride details
+ *   show).
  *
  * Values are typed so the Swift side writes the same text: {"d": bits} a Double, {"l": n} a Long, {"i": n} an Integer,
  * {"s": text} a String.
@@ -167,6 +168,11 @@ final class ParityExportPhoneJournal {
                 optional(out, "ascentMeters", t.ascentMeters);
                 optional(out, "descentMeters", t.descentMeters);
                 optional(out, "maxLinearAccelerationMps2", t.maxLinearAccelerationMps2);
+                // Ride details' Acceleration group (RidesScreen.phoneRide): GPS and scooter speed change, min and max.
+                optional(out, "minGpsAccelerationMps2", t.minGpsAccelerationMps2);
+                optional(out, "maxGpsAccelerationMps2", t.maxGpsAccelerationMps2);
+                optional(out, "minScooterAccelerationMps2", t.minScooterAccelerationMps2);
+                optional(out, "maxScooterAccelerationMps2", t.maxScooterAccelerationMps2);
                 out.key("segments").open('[');
                 for (PhoneRideStore.Point p : t.fullPoints()) out.num(p.segment);
                 out.close(']');

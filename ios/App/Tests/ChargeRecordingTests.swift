@@ -616,7 +616,7 @@ final class ChargeRecordingTests: XCTestCase {
         openRides()
         settle(3_000)
         XCTAssertEqual(charges.active?.automatic, true)
-        model.phone.rideStarted("charge-save-1", visible: true, simulating: false)
+        model.phone.rideStarted("charge-save-1", visible: true)
         let gate = DispatchSemaphore(value: 0)
         model.phone.queue.async { gate.wait() }
         defer { gate.signal() }

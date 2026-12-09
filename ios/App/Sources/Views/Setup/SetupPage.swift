@@ -360,13 +360,13 @@ enum SetupBack {
     /// Cancel (setup run again from My scooters or Settings): back to where it was opened, setup's progress dropped.
     static func leave(router: Router, session: SetupSession) {
         let back = session.returnPath
-        session.reset()
+        session.endWithReport()
         router.path = back
     }
 
     /// finish(true) on first-run setup's Skip, and Go to Home: Home, setup's progress dropped.
     static func finish(router: Router, session: SetupSession) {
-        session.reset()
+        session.endWithReport()
         router.path = []
     }
 }

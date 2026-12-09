@@ -72,6 +72,19 @@ public final class PhoneRideJournal {
         if size(motion) == 0 { try append(motion, Self.motionHeader) }
     }
 
+    /// A ride ended without its phone recording going on (a recovery that finishes it at launch, iPhone-only): each
+    /// journal's torn last row cut back to the last whole line, as start does for one that goes on, so a later backup
+    /// can read it. A journal left empty (Volt ended while its header was being written) gets its header again, as start
+    /// writes it, so a restore doesn't skip the ride as unreadable (council #1028 r2 F06); a journal with any whole line
+    /// is never touched beyond its tail, and an absent one stays absent.
+    public func repairTails(_ id: String) throws {
+        let raw = try rawURL(id), motion = try motionURL(id)
+        for (url, header) in [(raw, Self.header), (motion, Self.motionHeader)] where exists(url) {
+            try Self.repairTail(url)
+            if size(url) == 0 { try append(url, header) }
+        }
+    }
+
     public func appendBatch(_ id: String, journal: String, motion: String) throws {
         if !journal.isEmpty { try append(try rawURL(id), journal) }
         if !motion.isEmpty { try append(try motionURL(id), motion) }

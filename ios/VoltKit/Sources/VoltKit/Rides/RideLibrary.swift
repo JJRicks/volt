@@ -217,6 +217,19 @@ public final class RideLibrary {
         return result
     }
 
+    /// iPhone-only (council #1028 r2 F01): the simulated ride whose STOP couldn't be written leaves with its simulation
+    /// rather than waiting for Retry save (which would keep a real scooter's auto-record waiting). Its journal moves into
+    /// the hold as it is (a rename, no write), so it is never listed, saved or resumed, and the hold's purge removes it.
+    /// False when it couldn't be moved: the ride stays for Retry save.
+    public func abandonActive(heldAtWallMs: Int64) -> Bool {
+        guard let active else { return false }
+        guard hold.hold(active.id, wallMs: heldAtWallMs, files: [file(active.id)]) else { return false }
+        clearGapKind()
+        self.active = nil
+        forget(active.id); index?.remove(active.id)
+        return true
+    }
+
     /// Direction changes affect future intervals only.
     public func setCurrentDirection(_ direction: RideStore.CurrentDirection) throws {
         if let active, direction != active.direction {
@@ -351,7 +364,7 @@ public final class RideLibrary {
             guard RideFileTime.of(url) != nil, let parsed = try? RideJournal.replay(file: url, id: id, inspector: inspector) else {
                 unreadable += 1; continue
             }
-            if profile != parsed.scooterId { continue }
+            if profile != parsed.scooterId || RideStore.simulated(parsed.scooterId) { continue }
             // Past the 90-day window: not read into the estimate, only counted, so the still-learning sheet can say why
             // these rides no longer count (RangeLearning).
             if parsed.lastWall < now - Int64(LearnedRangeEstimate.windowDays) * 86_400_000 { older += 1; continue }

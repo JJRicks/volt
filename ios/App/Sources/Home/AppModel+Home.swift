@@ -126,7 +126,7 @@ extension AppModel {
         }
         guard rides.history == .loaded else { return nil }
         let nowMs = Int64(now.timeIntervalSince1970 * 1000)
-        guard let last = AppModel.endedLast(rides.rides, active: \.active, end: \.shownEndWallMs, now: nowMs) else { return HubSummaryText.rideNone }
+        guard let last = AppModel.endedLast(rides.homeRides, active: \.active, end: \.shownEndWallMs, now: nowMs) else { return HubSummaryText.rideNone }
         // CleanSubjects.rideSummary: no line for a ride with no distance; one decimal (the rides list has two).
         guard let km = last.distanceKm, km.isFinite else { return nil }
         // An end no phone could have written has no day to say: no line (#846 r1).

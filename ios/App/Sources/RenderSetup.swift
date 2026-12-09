@@ -53,6 +53,7 @@
 //                                                               Battery & charging (BatteryRenders)
 //   -voltRender home-edit | home-edit-picker | home-due | page@<HubPages id>   Edit Home, its picker, a check due, a page
 //   -voltRender home-find-nearby | connect-report-offer | connect-report-picker   Find it nearby's card, Couldn't connect
+//   -voltSimKey <photo key>                                   the simulation answers as a model with that picture (e.g. gt3max)
 //   -dashboardLook volt | ios                                 the dashboard's look (also the DEBUG switch's setting)
 //   Sheets and dialogs (Dec 5 2026, the sheets parity pass; each opens by itself over its page, nothing answered):
 //   -voltRender data-readings-details | widgets-edit-actions@<type> | widgets-capacity-details | widgets-edit-layout-restore
@@ -117,6 +118,12 @@ struct RenderSetup {
         let model = AppModel(storage: InMemoryScooterListStorage(options.scooterList), secrets: InMemorySecretBackend(), settings: settings,
                              ridesRoot: options.ridesRoot ?? RenderSetup.defaultRoot())
         options.prepareModel?(model)
+        // -voltSimKey <photo key>: the simulation answers as the first simulator model with that picture (ModelRegistry.photo),
+        // so a render shows its pictures (store art's photo and drawing pairs).
+        if let key = UserDefaults.standard.string(forKey: "voltSimKey"),
+           let entry = SimulatorModels.entries.first(where: { ModelRegistry.photo($0.descriptor) == key }) {
+            model.chooseSimulatedModel(entry)
+        }
         if scene?.savedScooters == true {
             model.store.put(SavedScooter(name: "Commuter", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01",
                                          advertisedPid: "25382", serial: "N2538000US0000001"))
