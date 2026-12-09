@@ -23,4 +23,16 @@ final class EuModelsNote {
     static boolean shows(boolean applies, String profileId, boolean dismissedHere) {
         return applies && profileId != null && !profileId.isEmpty() && !dismissedHere;
     }
+
+    /**
+     * Whether a × is stored: only on a real connection. The simulator's model and region live in memory only, while
+     * BleController.profile() still names the active saved scooter, so a × while simulating is kept for this session
+     * ({@link #dismissed}'s inSession) and never reaches that scooter's preferences or a backup.
+     */
+    static boolean stored(boolean simulating) { return !simulating; }
+
+    /** Whether the note counts as dismissed: the stored answer on a real connection, this session's while simulating. */
+    static boolean dismissed(boolean simulating, boolean storedDismissed, boolean inSession) {
+        return simulating ? inSession : storedDismissed;
+    }
 }

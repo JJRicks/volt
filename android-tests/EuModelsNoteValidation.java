@@ -36,8 +36,9 @@ import com.jjricks.volt.ScooterService;
  *       "Limited controls on this model" banner and Identify stay away;</li>
  *   <li>its words fit beside the × without a word broken across lines, at full size;</li>
  *   <li>the same model with a US serial region (the official app's USA bucket) has no note;</li>
- *   <li>the × hides it and remembers that for this saved scooter: a reconnect (simulation off and on) and a page opened
- *       again keep it away; another saved scooter still shows it.</li>
+ *   <li>the × hides it for this saved scooter for the session, writing nothing to its preferences while simulating
+ *       (#1010 F05): a reconnect (simulation off and on) and a page opened again keep it away; another saved scooter still
+ *       shows it.</li>
  * </ul>
  * Pictures go to the app's external files (eu-models-note-validation).
  */
@@ -100,10 +101,11 @@ public final class EuModelsNoteValidation extends ValidationPart {
             });
             settle(); SystemClock.sleep(500); settle();
             requireNote(false, "the × leaves the note on screen");
-            require(settings().getBoolean(KEY_PREFIX + first, false) && !settings().contains(KEY_PREFIX + second),
-                    "The × was not remembered for this scooter only");
+            // While simulating, the × lasts this session only: nothing on the real saved scooter or in a backup (#1010 F05).
+            require(!settings().contains(KEY_PREFIX + first) && !settings().contains(KEY_PREFIX + second),
+                    "A × while simulating was stored on a real saved scooter");
             screenshot("eu-note-dismissed");
-            checks.add(label() + ": the × hides the note and remembers it for this saved scooter only");
+            checks.add(label() + ": the × hides the note for this scooter, for this simulation session, storing nothing");
 
             // Volt's own reconnect: the simulated link dropped and made again.
             main(() -> activity.service().setSimulation(false)); settle();

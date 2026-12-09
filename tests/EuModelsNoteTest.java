@@ -81,6 +81,26 @@ public final class EuModelsNoteTest {
         check(shows(true, B, stored), "another scooter still shows it");
         check(!shows(false, B, stored), "a model the note doesn't apply to: none");
         check(!EuModelsNote.shows(true, null, false) && !EuModelsNote.shows(true, "", false), "no saved scooter to remember the × against: none");
+
+        // Simulating (#1010 F05): the × is never stored on the active saved scooter; it lasts this session only, and a
+        // stored real dismissal doesn't hide the simulator's note either.
+        check(EuModelsNote.stored(false) && !EuModelsNote.stored(true), "only a real connection's × is stored");
+        check(EuModelsNote.dismissed(false, true, false) && !EuModelsNote.dismissed(false, false, true), "real connection: the stored answer only");
+        check(EuModelsNote.dismissed(true, false, true) && !EuModelsNote.dismissed(true, true, false), "simulating: this session's answer only");
+        Map<String, Object> phone = new LinkedHashMap<>(); java.util.Set<String> session = new java.util.HashSet<>();
+        dismiss(true, A, phone, session);
+        check(phone.isEmpty() && session.contains(A), "a × while simulating writes nothing to the phone's preferences: " + phone);
+        check(!EuModelsNote.shows(true, A, EuModelsNote.dismissed(true, Boolean.TRUE.equals(phone.get(EuModelsNote.key(A))), session.contains(A))),
+                "and hides the simulator's note for the rest of the session");
+        check(EuModelsNote.shows(true, A, EuModelsNote.dismissed(false, Boolean.TRUE.equals(phone.get(EuModelsNote.key(A))), session.contains(A))),
+                "the real scooter still shows its note on a real connection");
+        dismiss(false, A, phone, session);
+        check(Boolean.TRUE.equals(phone.get(EuModelsNote.key(A))), "a real connection's × is stored");
+    }
+
+    /** As MainActivity.dismissEuModelsNote: stored on a real connection, this session only while simulating. */
+    private static void dismiss(boolean simulating, String profile, Map<String, Object> phone, java.util.Set<String> session) {
+        if (EuModelsNote.stored(simulating)) phone.put(EuModelsNote.key(profile), true); else session.add(profile);
     }
 
     private static boolean shows(boolean applies, String profile, Map<String, Object> stored) {

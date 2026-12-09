@@ -102,6 +102,8 @@ public final class MainActivity extends Activity implements ScreenHost {
     private final LinkedHashMap<String,Integer> scrollPositions=new LinkedHashMap<>();
     private ScooterService scooterService;
     private SharedPreferences preferences,documents;
+    /** Saved scooters whose EU models note was dismissed while simulating: this session only, never stored (EuModelsNote.stored). */
+    private final java.util.HashSet<String> euNotesHiddenInSimulation=new java.util.HashSet<>();
     private Ui design;
     private FoldMonitor fold;
     private FrameLayout root,pageFrame;
@@ -3072,7 +3074,7 @@ public final class MainActivity extends Activity implements ScreenHost {
             TextView euText=design.text(T.mainControlsEuModels(),13,false);
             euBanner.addView(euText,bannerBodyParams());
             FrameLayout euDismiss=new FrameLayout(MainActivity.this);euDismiss.setTag(EuModelsNote.TAG_DISMISS);
-            android.graphics.drawable.GradientDrawable euDisc=new android.graphics.drawable.GradientDrawable();euDisc.setShape(android.graphics.drawable.GradientDrawable.OVAL);euDisc.setColor(android.graphics.Color.TRANSPARENT);
+            android.graphics.drawable.GradientDrawable euDisc=new android.graphics.drawable.GradientDrawable();euDisc.setShape(android.graphics.drawable.GradientDrawable.OVAL);euDisc.setColor(android.graphics.Color.WHITE);
             euDismiss.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(Ui.withAlpha(design.accent,40)),null,euDisc));
             euDismiss.addView(design.icon("close",16,design.text),new FrameLayout.LayoutParams(design.dp(16),design.dp(16),Gravity.CENTER));
             euDismiss.setContentDescription(T.mainControlsEuModelsDismiss());euDismiss.setClickable(true);euDismiss.setFocusable(true);
@@ -3486,12 +3488,17 @@ public final class MainActivity extends Activity implements ScreenHost {
         /** The EU models note shows for the connected scooter: it applies to its model and this saved scooter hasn't dismissed it. */
         private boolean euModelsNoteShows(BleController ble){
             ScooterProfiles.Profile p=ble==null?null:ble.profile();
-            return p!=null&&EuModelsNote.shows(ble.regionLimitedBanner(),p.id,preferences.getBoolean(EuModelsNote.key(p.id),false));
+            return p!=null&&EuModelsNote.shows(ble.regionLimitedBanner(),p.id,
+                    EuModelsNote.dismissed(ble.simulating(),preferences.getBoolean(EuModelsNote.key(p.id),false),euNotesHiddenInSimulation.contains(p.id)));
         }
-        /** The note's ×: remembered for this saved scooter (committed, so a process ending right after the tap can't bring it back). */
+        /**
+         * The note's ×: remembered for this saved scooter (committed, so a process ending right after the tap can't bring it
+         * back); while simulating, only for this session (EuModelsNote.stored), never in the real scooter's preferences.
+         */
         private void dismissEuModelsNote(){
-            ScooterProfiles.Profile p=scooterService==null?null:scooterService.ble.profile();
-            if(p!=null)preferences.edit().putBoolean(EuModelsNote.key(p.id),true).commit();
+            BleController ble=scooterService==null?null:scooterService.ble;ScooterProfiles.Profile p=ble==null?null:ble.profile();
+            if(p!=null&&EuModelsNote.stored(ble.simulating()))preferences.edit().putBoolean(EuModelsNote.key(p.id),true).commit();
+            else if(p!=null)euNotesHiddenInSimulation.add(p.id);
             refresh();
         }
         /** The page's sections other than its banners: they glide as a banner comes or goes, their insides unchanged. */
