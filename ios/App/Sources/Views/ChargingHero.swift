@@ -88,6 +88,8 @@ struct ChargingHero: View {
         .frame(minWidth: 0, maxWidth: .infinity)
         .background(alignment: .top) { measures }
         .background { CoverProbe(watching: animates) { covered = $0 }.frame(width: 0, height: 0).accessibilityHidden(true) }
+        // The estimate tip under the tiles lines up with the time tile (EstimateTipSlot).
+        .environment(\.timeTileColumn, timeColumn)
         .id("charging")
     }
 
@@ -456,6 +458,18 @@ struct ChargingHero: View {
         }
     }
 
+    /// Where the time tile sits across the hero: the right half beside the power tile, the whole width under it.
+    private var timeColumn: TimeTileColumn? {
+        guard width > 0 else { return nil }
+        return Self.timeColumn(width: width, stacked: width < CGFloat(ChargingFit.PAIR_DP) || !captionsFitPaired)
+    }
+
+    static func timeColumn(width: CGFloat, stacked: Bool) -> TimeTileColumn {
+        if stacked { return TimeTileColumn(leading: 0, width: width) }
+        let tile = (width - VoltMetrics.chargeTileGap) / 2
+        return TimeTileColumn(leading: width - tile, width: tile)
+    }
+
     /// The pair stays side by side at any text size (ChargingFit.PAIR_DP) unless a caption's longest word couldn't fit
     /// a paired tile: then the pair stacks rather than break a word (#760 r1 F02; never mid-word breaks). The caption
     /// never shrinks, so its words are measured at full size, and the time tile's beside its dots (#786 P3).
@@ -733,6 +747,22 @@ struct TimeCaptionRow<C: View>: View {
                 if dotsShown { Dots(fills: Dots.at(current)).padding(.top, 8) } else { Dots(fills: Dots.at(current)).padding(.top, 8).hidden() }
             }
         }
+    }
+}
+
+/// The time tile's place across the charging hero, for what lines up under it (the estimate tip: EstimateTipSlot's
+/// anchor, the tile's start and width).
+struct TimeTileColumn: Equatable {
+    let leading: CGFloat
+    let width: CGFloat
+}
+
+private struct TimeTileColumnKey: EnvironmentKey { static let defaultValue: TimeTileColumn? = nil }
+
+extension EnvironmentValues {
+    var timeTileColumn: TimeTileColumn? {
+        get { self[TimeTileColumnKey.self] }
+        set { self[TimeTileColumnKey.self] = newValue }
     }
 }
 

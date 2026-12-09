@@ -3,7 +3,7 @@
 // hero's time tile; also the estimate tip's icon-alone rung). A long press shows the text in a small 2 pt-rounded
 // bubble, 90% grey with white words on a light page and 90% white with black words on a dark one, 14 pt, wrapping at
 // 256 pt with 16 pt sides and 6.5 pt above and below, inside an 8 pt margin. From a touch it sits 16 pt above the view
-// (above the touch point on a view 96 pt or taller), centred on the touch on a view 96 pt or wider, kept on the screen,
+// (above the touch point on a view 96 pt or taller), centred on the touch on a view 96 pt or wider, kept on the window,
 // and below the view only when there's no room above. It takes no touches, and it goes 1.5 s after the finger lifts
 // (ViewConfiguration.getLongPressTooltipHideTimeout).
 
@@ -71,6 +71,8 @@ private struct AndroidTooltipAnchor: ViewModifier {
     let text: String
     let touch: CGPoint?
     @State private var frame: CGRect = .zero
+    /// The window (on the iPhone Duo open, the inner display's: never UIScreen.main), to keep the bubble on it.
+    @Environment(\.voltWindow) private var window
 
     func body(content: Content) -> some View {
         content
@@ -81,7 +83,7 @@ private struct AndroidTooltipAnchor: ViewModifier {
                         .fixedSize()
                         .alignmentGuide(.leading) { d in
                             -AndroidTooltip.left(touchX: touch.x, bubble: d.width, anchorWidth: frame.width, anchorMinX: frame.minX,
-                                                 screen: UIScreen.main.bounds.width)
+                                                 screen: VoltScene.window(window).width)
                         }
                         .alignmentGuide(.top) { d in
                             -AndroidTooltip.top(touchY: touch.y, bubble: d.height, anchorHeight: frame.height, anchorMinY: frame.minY)

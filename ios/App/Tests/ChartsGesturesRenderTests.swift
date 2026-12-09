@@ -107,6 +107,13 @@ final class ChartsGesturesRenderTests: XCTestCase {
                         }.background(VoltPalette.background),
                         width: width, height: 600, style: style, to: out.appendingPathComponent("rc1-charging-hero-tooltip-\(name).png"))
                 ChargingHero.rendersTooltip = false
+                // The estimate tip in its place under the tiles: its start on the time tile's (EstimateTipSlot).
+                try png(ScrollView {
+                            ChargingHero(display: .layoutStandIn(), preferred: ChargeTimeReadings.LIMIT, switchTime: {},
+                                         below: { _ in AnyView(EstimateTipPlaced(tip: .noRecordings) {}) })
+                                .padding(.horizontal, 16)
+                        }.background(VoltPalette.background),
+                        width: width, height: 600, style: style, to: out.appendingPathComponent("rc1-charging-hero-tip-\(name).png"))
                 // The estimate tips' pills: each at full width, then in rooms that take the short words and the icon alone.
                 try png(VStack(alignment: .leading, spacing: 0) {
                             ForEach(ChargeEstimateTip.Tip.allCases, id: \.self) { tip in EstimateTipPill(tip: tip) {} }

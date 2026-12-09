@@ -10,11 +10,14 @@ import VoltKit
 @testable import Volt
 
 final class ChartsGesturesParityTests: XCTestCase {
-    private func line(_ key: String, _ unit: String = "W", _ points: [(Int64, Double?)], scale: ChartScale.Range = ChartScale.Range(0, 10),
+    private func line(_ key: String, _ unit: String, _ points: [(Int64, Double?)], scale: ChartScale.Range = ChartScale.Range(0, 10),
                       index: Int = 0) -> RideChartData.Series {
         RideChartData.Series(key: key, unit: unit, color: 0xffe69f00, index: index,
                              values: points.map { RideChartData.Value(time: $0.0, value: $0.1, segment: 0) }, scale: scale)
     }
+
+    /// A line in watts.
+    private func line(_ key: String, _ points: [(Int64, Double?)]) -> RideChartData.Series { line(key, "W", points) }
 
     // MARK: the plot (RideChartView.onDraw)
 
@@ -27,7 +30,7 @@ final class ChartsGesturesParityTests: XCTestCase {
         let speed = line("speed_kmh", "km/h", [(500, 2.5), (2500, 7.5)])
         let size = CGSize(width: 300, height: 100)
         let dots = RideChartPlot.cursorDots([power, speed], at: 1500, size: size, start: 0, end: 3000)
-        XCTAssertEqual(dots.map(\.key), ["power_w", "speed_kmh"])
+        XCTAssertEqual(dots.map { $0.key }, ["power_w", "speed_kmh"])
         // At the nearest real sample's own time (RideChartData.sampleAt), not the cursor's: power's 1000 ms sample (5 of
         // 0...10), speed's 500 ms one.
         XCTAssertEqual(dots[0].point, CGPoint(x: 100, y: 50))
@@ -146,6 +149,12 @@ final class ChartsGesturesParityTests: XCTestCase {
     }
 
     // MARK: the estimate tip (C10)
+
+    func testEstimateTipLinesUpWithTheTimeTile() {
+        // Beside the power tile: the right half, 8 pt gap between; stacked: the whole width (EstimateTipSlot's anchor).
+        XCTAssertEqual(ChargingHero.timeColumn(width: 343, stacked: false), TimeTileColumn(leading: 175.5, width: 167.5))
+        XCTAssertEqual(ChargingHero.timeColumn(width: 200, stacked: true), TimeTileColumn(leading: 0, width: 200))
+    }
 
     func testEstimateTipPillSizes() {
         XCTAssertEqual(EstimateTipPill.target, 48)

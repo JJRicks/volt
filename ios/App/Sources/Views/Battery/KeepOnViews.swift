@@ -125,8 +125,7 @@ private struct EstimateTipLines: View {
         VStack(spacing: 0) {
             if let back { KeepOnLine(set: KeepOnCharging.hours(KeepOnCharging.raisedValue), back: back).transition(.opacity) }
             if let tip = showing {
-                EstimateTipPill(tip: tip) { tips.open(tip) }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                EstimateTipPlaced(tip: tip) { tips.open(tip) }
                 // Shown once it's really on screen, not when Home builds it below the fold (#753 r1 F07).
                 .onGeometryChange(for: Bool.self) { proxy in
                     KeepOnHomeLines.onScreen(proxy.size, viewport: proxy.bounds(of: .scrollView))
@@ -168,6 +167,21 @@ private struct EstimateTipLines: View {
         if KeepOnRenders.showsTip { next = .keepOn }
         #endif
         if next != showing { showing = next }
+    }
+}
+
+/// EstimateTipSlot's place under the charging hero's tiles: the pill's start lines up with the time tile's (the whole
+/// width under a stacked pair), and it has the tile's width to step down its ladder in.
+struct EstimateTipPlaced: View {
+    let tip: ChargeEstimateTip.Tip
+    let open: () -> Void
+    @Environment(\.timeTileColumn) private var column
+
+    var body: some View {
+        EstimateTipPill(tip: tip, open: open)
+            .frame(maxWidth: column?.width ?? .infinity, alignment: .leading)
+            .padding(.leading, column?.leading ?? 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
