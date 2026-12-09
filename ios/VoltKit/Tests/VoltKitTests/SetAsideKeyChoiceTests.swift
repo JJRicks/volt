@@ -136,6 +136,12 @@ extension AppBackupStoresTests {
     /// counts it at restore, and restoring it on a new phone brings the key back.
     func testASetAsideOnlyScootersBackupRestoresOnANewPhone() throws {
         let other = UUID(uuidString: Self.otherID)!
+        // A text naming a readable profile of the same backup doesn't count twice; one naming no scooter counts once.
+        let r = try phone("aside-count")
+        XCTAssertEqual(try staged(r).categories["scooters"], 2)
+        XCTAssertEqual(try staged(r, change: Self.withUnreadable([Self.keyText(A, keyA), Self.keyText(Self.otherID, Self.keyNow), "not a record"])).categories["scooters"], 4)
+        // The file round trip needs the backup encryption (Apple platforms only).
+        try XCTSkipUnless(hasBackupCrypto, "The Linux test build has no backup encryption")
         let p = try phone("aside-only-source")
         try p.storage.keys.save(Self.keyNow, for: other)
         XCTAssertEqual(try AppBackup.inventory(p.storage)["scooters"]?[0], 1)
@@ -150,9 +156,5 @@ extension AppBackupStoresTests {
         XCTAssertEqual(q.storage.keys.keyText(for: other), Self.keyNow, "the key is back")
         XCTAssertEqual(SavedScooterList.texts(try SavedScooterList.stored(q.secrets)), [Self.keyText(Self.otherID, Self.keyNow)])
         try assertNoKeyOutsideKeychain(q, [Self.keyNow])
-        // A text naming a readable profile of the same backup doesn't count twice; one naming no scooter counts once.
-        let r = try phone("aside-count")
-        XCTAssertEqual(try staged(r).categories["scooters"], 2)
-        XCTAssertEqual(try staged(r, change: Self.withUnreadable([Self.keyText(A, keyA), Self.keyText(Self.otherID, Self.keyNow), "not a record"])).categories["scooters"], 4)
     }
 }
