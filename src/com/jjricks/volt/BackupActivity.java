@@ -257,9 +257,6 @@ public final class BackupActivity extends Activity {
         for(CheckBox box:boxes.values())box.setEnabled(false);
         View all=content.findViewWithTag("backup-select-all");if(all!=null)all.setEnabled(false);
         setBusy(M.backupEncrypting());
-        // The check unpacks a copy of what is saved (BackupSaveCheck): its size, as the screen counted it.
-        long unpacked=0;if(inventory!=null)for(String id:categories){long[] count=inventory.get(id);if(count!=null)unpacked+=count[1];}
-        long unpackedBytes=unpacked;
         submit(()->{
             File file=null;
             try{file=File.createTempFile("volt-encrypted-",".voltbackup",getCacheDir());
@@ -268,7 +265,7 @@ public final class BackupActivity extends Activity {
                 // While the password is still held: the copy stages as a restore would, or the backup failed.
                 show(()->status.setText(M.backupCheckingBackup()));
                 BackupSaveCheck.Checked checked;
-                try{checked=AppDataBackup.check(this,file,secret,categories,keys,unpackedBytes);}
+                try{checked=AppDataBackup.check(this,file,secret,categories,keys);}
                 catch(BackupSaveCheck.NoRoom full){
                     // No room to unpack the check's copy: say so ("Not enough free storage"), not "Backup failed".
                     file.delete();

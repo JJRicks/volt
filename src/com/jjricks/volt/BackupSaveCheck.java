@@ -26,7 +26,8 @@ import java.util.Set;
  * ZIP parsing; then bounded extraction and validation into a stage folder that is removed afterwards). Its categories,
  * completeness and the owner keys it holds must be what was written. The length and SHA-256 of the bytes staged are
  * kept, taken from the same read, so a later change to the cache copy can't move what the save is compared with.
- * Before staging, the work folder must have room for the unpacked copy, or it fails as "Not enough free storage".</li>
+ * Before staging, the work folder must have room for the decrypted ZIP and the files it unpacks (BackupArchive.unpacked),
+ * or it fails as "Not enough free storage".</li>
  * <li>{@link #matches}: after the storage framework write, the saved file is opened again and read to its end. Only a
  * file of the checked length and SHA-256 passes; one that can't be opened or read again fails too, and so does a
  * provider that makes no progress for {@link #STALL_MS} (the read is abandoned and the stream closed).</li>
@@ -60,11 +61,10 @@ final class BackupSaveCheck {
      * Stage the encrypted copy at file as a restore would, compare it with what was written (categories, completeness,
      * and keys: the KeyBackups records the backup would make, empty without Scooters & setup keys), then discard the
      * staging. Throws if the copy fails any of it; {@link NoRoom} before staging when the work folder hasn't room for
-     * unpacked bytes (the selected categories' size) and MARGIN.
+     * {@link #room}.
      */
-    static Checked written(BackupArchive.Storage storage, File file, char[] password, Collection<String> categories, Map<String, String> keys, long unpacked) throws IOException {
-        if (storage.usableSpace(storage.work()) < MARGIN + Math.max(0, unpacked))
-            throw new NoRoom();
+    static Checked written(BackupArchive.Storage storage, File file, char[] password, Collection<String> categories, Map<String, String> keys) throws IOException {
+        if (storage.usableSpace(storage.work()) < room(storage, file, categories)) throw new NoRoom();
         Set<String> selected = new LinkedHashSet<>(categories);
         BackupArchive.Prepared prepared = null;
         MessageDigest digest = RideArchive.sha256();
@@ -79,6 +79,14 @@ final class BackupSaveCheck {
                 throw new BackupException(M.backupEngineBackupIncompleteInconsistentContents());
         } finally { BackupArchive.discard(storage, prepared); }
         return new Checked(length, digest.digest(), keys);
+    }
+
+    /**
+     * Room the check needs: the decrypted ZIP beside the files it unpacks (no larger than the encrypted copy), those files
+     * at their plain size as the backup was written (BackupArchive.unpacked), and MARGIN.
+     */
+    static long room(BackupArchive.Storage storage, File file, Collection<String> categories) throws IOException {
+        return MARGIN + file.length() + BackupArchive.unpacked(storage, categories);
     }
 
     /**

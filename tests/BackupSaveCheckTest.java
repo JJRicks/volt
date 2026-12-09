@@ -29,7 +29,7 @@ public final class BackupSaveCheckTest {
             File written = new File(root, "written.voltbackup"); Files.write(written.toPath(), phone.export(all));
             byte[] bytes = Files.readAllBytes(written.toPath());
 
-            BackupSaveCheck.Checked checked = BackupSaveCheck.written(phone, written, BackupTestStore.PASSWORD, all, keys, 0);
+            BackupSaveCheck.Checked checked = BackupSaveCheck.written(phone, written, BackupTestStore.PASSWORD, all, keys);
             check(checked.length == bytes.length && checked.keys.equals(keys), "the checked copy keeps its length and keys");
             untouched(phone, prefs, files, "a passing check");
             check(BackupSaveCheck.matches(saved(bytes), checked, null), "an intact saved file matches");
@@ -53,7 +53,7 @@ public final class BackupSaveCheckTest {
                 check(BackupSaveCheck.evidence(checked, matched).isEmpty(), "saved file " + copy.getKey() + " records nothing");
                 // The restore's own check refuses the same file: the byte comparison is no looser than staging it.
                 File bad = new File(root, "bad.voltbackup"); Files.write(bad.toPath(), copy.getValue());
-                rejects(() -> BackupSaveCheck.written(phone, bad, BackupTestStore.PASSWORD, all, keys, 0), "staging refuses a copy " + copy.getKey());
+                rejects(() -> BackupSaveCheck.written(phone, bad, BackupTestStore.PASSWORD, all, keys), "staging refuses a copy " + copy.getKey());
                 untouched(phone, prefs, files, copy.getKey());
             }
 
@@ -75,24 +75,24 @@ public final class BackupSaveCheckTest {
             check(!BackupSaveCheck.matches(saved(bytes), checked, () -> true), "a cancelled read-back records nothing");
 
             // The written copy itself: the wrong password, or a copy that isn't what was written, fails before the picker.
-            rejects(() -> BackupSaveCheck.written(phone, written, "a different password".toCharArray(), all, keys, 0), "the wrong password fails the check");
+            rejects(() -> BackupSaveCheck.written(phone, written, "a different password".toCharArray(), all, keys), "the wrong password fails the check");
             Map<String, String> extra = new LinkedHashMap<>(keys); extra.put(KeyBackups.key("d0000000-0000-4000-8000-00000000000d"), "a000000000000000");
-            rejects(() -> BackupSaveCheck.written(phone, written, BackupTestStore.PASSWORD, all, extra, 0), "a key the backup doesn't hold fails the check");
+            rejects(() -> BackupSaveCheck.written(phone, written, BackupTestStore.PASSWORD, all, extra), "a key the backup doesn't hold fails the check");
             Map<String, String> changed = new LinkedHashMap<>(); for (String k : keys.keySet()) changed.put(k, "a000000000000000");
-            rejects(() -> BackupSaveCheck.written(phone, written, BackupTestStore.PASSWORD, all, changed, 0), "a changed key fails the check");
-            rejects(() -> BackupSaveCheck.written(phone, written, BackupTestStore.PASSWORD, Collections.singleton(BackupRegistry.SCOOTERS), keys, 0), "other categories than written fail the check");
+            rejects(() -> BackupSaveCheck.written(phone, written, BackupTestStore.PASSWORD, all, changed), "a changed key fails the check");
+            rejects(() -> BackupSaveCheck.written(phone, written, BackupTestStore.PASSWORD, Collections.singleton(BackupRegistry.SCOOTERS), keys), "other categories than written fail the check");
             untouched(phone, prefs, files, "refused checks");
 
             // A backup without Scooters & setup keys records no key, and must hold none.
             Set<String> rides = Collections.singleton(BackupRegistry.RIDES);
             File ridesOnly = new File(root, "rides.voltbackup"); Files.write(ridesOnly.toPath(), phone.export(rides));
-            BackupSaveCheck.Checked ridesChecked = BackupSaveCheck.written(phone, ridesOnly, BackupTestStore.PASSWORD, rides, Collections.<String, String>emptyMap(), 0);
+            BackupSaveCheck.Checked ridesChecked = BackupSaveCheck.written(phone, ridesOnly, BackupTestStore.PASSWORD, rides, Collections.<String, String>emptyMap());
             check(ridesChecked.keys.isEmpty() && BackupSaveCheck.matches(saved(Files.readAllBytes(ridesOnly.toPath())), ridesChecked, null), "a rides-only backup checks and records no key");
-            rejects(() -> BackupSaveCheck.written(phone, ridesOnly, BackupTestStore.PASSWORD, rides, keys, 0), "a rides-only backup can't claim owner keys");
+            rejects(() -> BackupSaveCheck.written(phone, ridesOnly, BackupTestStore.PASSWORD, rides, keys), "a rides-only backup can't claim owner keys");
             // Scooters only, partial: the keys still check.
             Set<String> scooters = Collections.singleton(BackupRegistry.SCOOTERS);
             File scootersOnly = new File(root, "scooters.voltbackup"); Files.write(scootersOnly.toPath(), phone.export(scooters));
-            check(BackupSaveCheck.written(phone, scootersOnly, BackupTestStore.PASSWORD, scooters, keys, 0).keys.equals(keys), "a scooters-only backup records its keys");
+            check(BackupSaveCheck.written(phone, scootersOnly, BackupTestStore.PASSWORD, scooters, keys).keys.equals(keys), "a scooters-only backup records its keys");
             untouched(phone, prefs, files, "partial checks");
 
             // The cache copy changed after the check, same length (from outside Volt): what gets saved now is not what was
@@ -105,17 +105,20 @@ public final class BackupSaveCheckTest {
             check(BackupSaveCheck.matches(saved(bytes), checked, null), "the bytes checked still match with the cache copy changed");
             check(written.delete() && BackupSaveCheck.matches(saved(bytes), checked, null), "the bytes checked still match with the cache copy gone");
 
-            // Not enough room to unpack the check's copy: NoRoom (the screen says "Not enough free storage") before any staging.
+            // Not enough room for the check: NoRoom (the screen says "Not enough free storage") before any staging. The need
+            // counts the decrypted ZIP (no larger than the encrypted copy) beside the files it unpacks, and MARGIN.
             File roomy = new File(root, "room.voltbackup"); Files.write(roomy.toPath(), bytes);
-            long unpacked = 5L * 1024 * 1024;
-            phone.usable = BackupSaveCheck.MARGIN + unpacked - 1;
-            try { BackupSaveCheck.written(phone, roomy, BackupTestStore.PASSWORD, all, keys, unpacked); check(false, "a phone without room refuses the check"); }
+            long need = BackupSaveCheck.room(phone, roomy, all), unpacked = BackupArchive.unpacked(phone, all);
+            check(unpacked > 0 && need == BackupSaveCheck.MARGIN + unpacked + bytes.length, "the room needed counts the backup's own size beside its files: " + need + " for " + unpacked + " + " + bytes.length);
+            phone.usable = need - 1;
+            try { BackupSaveCheck.written(phone, roomy, BackupTestStore.PASSWORD, all, keys); check(false, "a phone without room for the ZIP beside its files refuses the check"); }
             catch (BackupSaveCheck.NoRoom refused) { check(true, "a phone without room is refused for room"); }
             untouched(phone, prefs, files, "a check without room");
-            phone.usable = BackupSaveCheck.MARGIN + unpacked;
-            check(BackupSaveCheck.written(phone, roomy, BackupTestStore.PASSWORD, all, keys, unpacked).keys.equals(keys), "a phone with just enough room checks");
+            phone.usable = need;
+            check(BackupSaveCheck.written(phone, roomy, BackupTestStore.PASSWORD, all, keys).keys.equals(keys), "a phone with just enough room checks");
             phone.usable = Long.MAX_VALUE;
             untouched(phone, prefs, files, "a check with just enough room");
+            corruptJournal(new File(root, "corrupt"));
 
             // A provider that stalls (opening, or part way) is abandoned after the stall limit: nothing recorded, and a
             // stream it opened is closed. A slow provider that keeps making progress still matches.
@@ -175,21 +178,42 @@ public final class BackupSaveCheckTest {
             Map<String, String> keys = BackupArchive.heldKeys(prefs);
             check(keys.containsKey(KeyBackups.UNREADABLE) && keys.size() == 3, "the fixture " + when + " records two owner keys and the text: " + keys.keySet());
             File copy = new File(root, "held-" + setAside + ".voltbackup"); byte[] bytes = held.export(all); Files.write(copy.toPath(), bytes);
-            BackupSaveCheck.Checked checked = BackupSaveCheck.written(held, copy, BackupTestStore.PASSWORD, all, keys, 0);
+            BackupSaveCheck.Checked checked = BackupSaveCheck.written(held, copy, BackupTestStore.PASSWORD, all, keys);
             check(checked.keys.equals(keys), "a backup carrying set-aside text " + when + " checks with its keys and the text's fingerprint");
             check(BackupSaveCheck.evidence(checked, BackupSaveCheck.matches(saved(bytes), checked, null)).equals(keys), "its saved file records exactly those " + when);
             untouched(held, prefs, files, "checking a backup carrying set-aside text " + when);
             // Only the right keys pass: without the text's record (the list-only rule), or with another fingerprint for it.
             Map<String, String> listOnly = new LinkedHashMap<>(keys); listOnly.remove(KeyBackups.UNREADABLE);
-            rejects(() -> BackupSaveCheck.written(held, copy, BackupTestStore.PASSWORD, all, listOnly, 0), "keys without the text's record fail the check " + when);
+            rejects(() -> BackupSaveCheck.written(held, copy, BackupTestStore.PASSWORD, all, listOnly), "keys without the text's record fail the check " + when);
             Map<String, String> otherText = new LinkedHashMap<>(keys); otherText.put(KeyBackups.UNREADABLE, KeyBackups.fingerprint("[\"something else\"]"));
-            rejects(() -> BackupSaveCheck.written(held, copy, BackupTestStore.PASSWORD, all, otherText, 0), "another text's fingerprint fails the check " + when);
+            rejects(() -> BackupSaveCheck.written(held, copy, BackupTestStore.PASSWORD, all, otherText), "another text's fingerprint fails the check " + when);
             // Without Scooters & setup keys the backup carries no text and records nothing.
             Set<String> rides = Collections.singleton(BackupRegistry.RIDES);
             File ridesCopy = new File(root, "held-rides-" + setAside + ".voltbackup"); Files.write(ridesCopy.toPath(), held.export(rides));
-            check(BackupSaveCheck.written(held, ridesCopy, BackupTestStore.PASSWORD, rides, Collections.<String, String>emptyMap(), 0).keys.isEmpty(), "a rides-only backup " + when + " records nothing");
+            check(BackupSaveCheck.written(held, ridesCopy, BackupTestStore.PASSWORD, rides, Collections.<String, String>emptyMap()).keys.isEmpty(), "a rides-only backup " + when + " records nothing");
             untouched(held, prefs, files, "the refused checks " + when);
         }
+    }
+
+    /**
+     * A compressed charge journal whose gzip size field (the last four bytes) claims about 4 GiB, its data damaged: the
+     * Back up list's cheap hint believes it, but the room check counts it as write() packs it, at its own size, so the
+     * backup still checks on a phone with ordinary free space.
+     */
+    private static void corruptJournal(File root) throws Exception {
+        BackupTestStore phone = BackupArchiveTest.phone(root);
+        byte[] journal = new byte[4096]; journal[0] = 0x1f; journal[1] = (byte) 0x8b; journal[2] = 8;
+        for (int i = 10; i < journal.length - 4; i++) journal[i] = (byte) (i * 31);
+        for (int i = journal.length - 4; i < journal.length; i++) journal[i] = (byte) 0xff;
+        File file = new File(phone.files(), "charge-recordings/" + UUID.randomUUID() + ".csv"); file.getParentFile().mkdirs(); Files.write(file.toPath(), journal);
+        Set<String> all = BackupTestStore.all();
+        check(BackupArchive.inventory(phone).get(BackupRegistry.CHARGES)[1] >= 0xffffffffL, "the fixture journal's size field claims about 4 GiB");
+        long unpacked = BackupArchive.unpacked(phone, all);
+        check(unpacked < 16L * 1024 * 1024, "the room check counts a corrupt journal at its own size: " + unpacked);
+        Map<String, String> keys = KeyBackups.held(BackupArchive.profiles(phone.preferences()));
+        File copy = new File(root.getParentFile(), "corrupt.voltbackup"); Files.write(copy.toPath(), phone.export(all));
+        phone.usable = BackupSaveCheck.MARGIN + 64L * 1024 * 1024;
+        check(BackupSaveCheck.written(phone, copy, BackupTestStore.PASSWORD, all, keys).keys.equals(keys), "a backup holding a corrupt journal checks with ordinary free space");
     }
 
     private static BackupSaveCheck.Source saved(byte[] bytes) { return () -> new ByteArrayInputStream(bytes); }
@@ -210,7 +234,7 @@ public final class BackupSaveCheckTest {
         long t0 = System.nanoTime();
         try (OutputStream out = new FileOutputStream(written)) { BackupArchive.write(phone, out, BackupTestStore.PASSWORD, all); }
         long t1 = System.nanoTime();
-        BackupSaveCheck.Checked checked = BackupSaveCheck.written(phone, written, BackupTestStore.PASSWORD, all, keys, 0);
+        BackupSaveCheck.Checked checked = BackupSaveCheck.written(phone, written, BackupTestStore.PASSWORD, all, keys);
         long t2 = System.nanoTime();
         boolean matched; try (InputStream ignored = null) { matched = BackupSaveCheck.matches(() -> new FileInputStream(written), checked, null); }
         long t3 = System.nanoTime();
