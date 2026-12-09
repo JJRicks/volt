@@ -16,6 +16,8 @@ settings:
     # Android's versionName (AndroidManifest.xml): the iPhone carries Android's version numbers, and a release bump moves
     # both (RELEASING.md; VoltKit's AppVersionMatchesAndroidTests checks it).
     MARKETING_VERSION: "2.0.7"
+    # A placeholder: every build writes the real build number into the app's and the extension's built Info.plist,
+    # Android's versionCode × 100000 + the commits since its bump (Config/build-number.sh; ios/README.md, "Build number").
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.0"
 targets:
@@ -71,11 +73,17 @@ targets:
         inputFiles:
           - $(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)
         basedOnDependencyAnalysis: false
+      - name: Build number
+        script: exec /bin/bash "${SRCROOT}/Config/build-number.sh"
+        inputFiles:
+          - $(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)
+        basedOnDependencyAnalysis: false
     settings:
       base:
         INFOPLIST_FILE: Sources/Info.plist
-        # The App Group the home-screen widgets read (Widgets/HomeWidgets.swift): group.$(VOLT_BUNDLE_ID).
-        CODE_SIGN_ENTITLEMENTS: Sources/Volt.entitlements
+        # The App Group the home-screen widgets read (Widgets/HomeWidgets.swift): VOLT_APP_GROUP. With
+        # VOLT_TIME_SENSITIVE_ALERTS = YES (Config/Volt.xcconfig), the copy that adds the Time Sensitive entitlement.
+        CODE_SIGN_ENTITLEMENTS: $(VOLT_APP_ENTITLEMENTS_$(VOLT_TIME_SENSITIVE_ALERTS))
         ENABLE_USER_SCRIPT_SANDBOXING: NO
         TARGETED_DEVICE_FAMILY: "1"
         SUPPORTS_MACCATALYST: NO
@@ -98,6 +106,13 @@ targets:
         buildPhase: resources
       - path: ../../res/font/saira_bold.ttf
         buildPhase: resources
+    # The same build number as the app's (App Store Connect refuses an extension whose CFBundleVersion differs).
+    postBuildScripts:
+      - name: Build number
+        script: exec /bin/bash "${SRCROOT}/Config/build-number.sh"
+        inputFiles:
+          - $(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)
+        basedOnDependencyAnalysis: false
     settings:
       base:
         INFOPLIST_FILE: Live/Extension/Info.plist
@@ -106,6 +121,8 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         SKIP_INSTALL: YES
         APPLICATION_EXTENSION_API_ONLY: YES
+        # The build number script reads the git checkout (as the app's).
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
   VoltTests:
     type: bundle.unit-test
     platform: iOS

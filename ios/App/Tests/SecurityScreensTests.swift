@@ -476,6 +476,134 @@ extension SecurityScreensTests {
         XCTAssertTrue(c.security.pinOn)
     }
 
+    /// #991 (#964 review finding 5, #990 F01): the switch whose change waits for its PIN read stays enabled, so a second
+    /// tap reaches the hold and cancels it with nothing sent; the other switch stays disabled, as for any change in flight.
+    func testTheHeldSwitchStaysEnabledAndASecondTapCancels() throws {
+        let c = try pinRead()
+        transport.scooter.pinReply = nil // the next read goes unanswered: the change waits
+        clock.advance(Session.pinFreshMs + 1)
+        parked()
+        c.enablePin(false)
+        XCTAssertEqual(c.security.pending, "pin")
+        XCTAssertEqual(c.security.held, "pin")
+        XCTAssertTrue(c.security.busy)
+        XCTAssertTrue(c.security.pinSwitchEnabled, "the waiting switch stays enabled")
+        XCTAssertFalse(c.security.proximitySwitchEnabled, "the other switch waits")
+        c.enablePin(false)
+        XCTAssertEqual(c.securityMessage, t("ble_result_cancelled"))
+        XCTAssertNil(c.security.pending)
+        XCTAssertNil(c.security.held)
+        transport.scooter.pinReply = [0, 1, 1, 2, 3, 4]
+        clock.advance(Session.pinReadTimeoutMs + PinReadHold.expiryMs)
+        XCTAssertEqual(securityFrames().map { $0[3] }, [0x7a, 0x7a], "the two reads; no change went out")
+        // A change in flight (sent, not a held one) keeps both switches disabled.
+        clock.advance(Session.pinFreshMs + 1); parked()
+        c.readPin(); clock.advance(200); parked()
+        transport.scooter.acknowledgesChanges = false
+        c.enablePin(false)
+        XCTAssertEqual(c.security.pending, "pin")
+        XCTAssertNil(c.security.held)
+        XCTAssertFalse(c.security.pinSwitchEnabled, "a change in flight can't be cancelled from the switch")
+    }
+
+    /// #1013 F01: every way a held switch change ends leaves the page's state without it at that moment, before any later
+    /// reading could refresh it, so the switch stops showing as pending with the words. Before, a read that timed out
+    /// said "PIN status missing" with the hold still published and dropped it unpublished: the switch stayed pending and
+    /// enabled, and a tap meant to cancel found no hold and started a fresh read and the change again.
+    func testEveryEndOfAHeldChangeLeavesNoPendingSwitch() throws {
+        let c = try pinRead()
+        /// Holds the PIN switch's change (the read stale and, with `reply` nil, unanswered).
+        func hold(_ reply: [UInt8]?) {
+            transport.scooter.pinReply = reply
+            clock.advance(Session.pinFreshMs + 1)
+            parked()
+            c.enablePin(false)
+            XCTAssertEqual(c.security.held, "pin")
+            XCTAssertEqual(c.securityMessage, Self.applyingPin)
+        }
+        func assertEnded(_ words: String?, _ why: String, line: UInt = #line) {
+            if let words { XCTAssertEqual(c.securityMessage, words, why, line: line) }
+            XCTAssertNil(c.security.held, why + ": the held change is gone from the page", line: line)
+            XCTAssertNil(c.security.pending, why + ": the switch no longer shows as pending", line: line)
+            XCTAssertFalse(c.security.busy, why, line: line)
+        }
+
+        // The read times out: stepped 1 ms at a time, so the page is looked at the moment the words come, before any
+        // later reading.
+        hold(nil)
+        var waited: Int64 = 0
+        while c.securityMessage != t("ble_pin_status_missing") && waited < Session.pinReadTimeoutMs + 1_000 { clock.advance(1); waited += 1 }
+        assertEnded(t("ble_pin_status_missing"), "read timed out")
+        // A tap now is a new change, as any first tap: it reads again (nothing is cancelled, nothing is sent yet).
+        let reads = securityFrames().count
+        parked()
+        c.enablePin(false)
+        XCTAssertEqual(c.securityMessage, Self.applyingPin)
+        XCTAssertEqual(securityFrames().count, reads + 1, "a new read, no change")
+        c.enablePin(false)
+        assertEnded(t("ble_result_cancelled"), "second tap")
+        // That read goes unanswered too; its late window passes, so the next answer is the next read's.
+        clock.advance(Session.pinReadTimeoutMs + PinReadHold.Reads.lateMs)
+
+        // The read answers with something that doesn't parse, or the scooter's error status.
+        for reply: [UInt8] in [[0, 5, 1, 2, 3, 4], [7]] {
+            hold(reply)
+            var steps = 0
+            while c.security.held != nil && c.securityMessage == Self.applyingPin && steps < 1_000 { clock.advance(1); steps += 1 }
+            assertEnded(t("ble_pin_state_unavailable"), "failed read \(reply)")
+        }
+
+        // The page left.
+        hold(nil)
+        c.securityLeft()
+        assertEnded(nil, "page left")
+        clock.advance(Session.pinReadTimeoutMs + PinReadHold.expiryMs)
+
+        // The link drops mid-wait: the page goes empty with the link.
+        hold(nil)
+        transport.events?.transportLost()
+        assertEnded(nil, "link lost")
+        XCTAssertEqual(securityFrames().filter { $0[3] != 0x7a }, [], "no change went out on any of these")
+    }
+
+    private static var applyingPin: String { ScooterConnection.applying("pin") }
+
+    /// Renders (RENDER_DIR): Security with the PIN switch's change waiting for its read; the switch stays enabled.
+    @MainActor
+    func testRenderHeldPinSwitch() throws {
+        guard let dir = ProcessInfo.processInfo.environment["RENDER_DIR"] else { throw XCTSkip("RENDER_DIR not set") }
+        let c = try pinRead()
+        transport.scooter.pinReply = nil
+        clock.advance(Session.pinFreshMs + 1)
+        parked()
+        c.enablePin(false)
+        XCTAssertEqual(c.security.held, "pin")
+        var heldWhenDrawn: String?, enabledWhenDrawn = false
+        for (name, width, type) in TestRenderPNG.sizes {
+            let page = ScrollView { SecuritySection(connection: c).padding(16) }.background(VoltPalette.background).environmentObject(model!)
+            // The page drawn before this one went away, and leaving Security drops a held change: hold it again once this
+            // page is on screen.
+            try TestRenderPNG.png(page, width: width, type: type, to: URL(fileURLWithPath: dir).appendingPathComponent("security-pin-held-\(name).png"),
+                                  prepare: {
+                                      if c.security.held == nil { c.enablePin(false) }
+                                      heldWhenDrawn = c.security.held; enabledWhenDrawn = c.security.pinSwitchEnabled
+                                  })
+            XCTAssertEqual(heldWhenDrawn, "pin", name + ": held when drawn")
+            XCTAssertTrue(enabledWhenDrawn, name)
+        }
+    }
+
+    /// The proximity switch's change held for its read: its switch stays enabled (a second tap cancels); the PIN switch
+    /// waits. (A held proximity change needs a known pairing, which the iPhone never has: the rule as Android's.)
+    func testAHeldProximitySwitchStaysEnabled() {
+        var s = SecurityState()
+        s.owner = true; s.busy = true; s.pending = "proximity_key"; s.held = "proximity_key"; s.proximity = 1
+        XCTAssertTrue(s.proximitySwitchEnabled)
+        XCTAssertFalse(s.pinSwitchEnabled, "the other switch waits")
+        s.held = nil
+        XCTAssertFalse(s.proximitySwitchEnabled, "a change in flight disables it")
+    }
+
     func testAnUnconfirmedPinSetSaysSoAndForgetsThePin() throws {
         let c = try pinRead()
         // Acknowledged, but the scooter keeps its old PIN: the follow-up read never matches.

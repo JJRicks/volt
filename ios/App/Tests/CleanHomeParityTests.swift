@@ -262,7 +262,11 @@ final class CleanHomeParityTests: XCTestCase {
         let words = try XCTUnwrap(row.currentText)
         XCTAssertEqual(words, "Default (80%)")
         let entry = try XCTUnwrap(QuickAccessActions.find("feature:charge_limit"))
-        XCTAssertEqual(CleanHomeQuickLogic.item(entry.id, entry, connection: c, recording: false).spokenState, words)
+        // The iPhone's simulated session judges an ordinary row's runtime as a real one's (only tries skip it), so a fresh
+        // unset limit is refused here as on a real scooter (#979 F06): the circle says the Controls row's words after it.
+        XCTAssertEqual(c.session?.decision("charge_limit").reason, .valueUnknown)
+        XCTAssertEqual(CleanHomeQuickLogic.item(entry.id, entry, connection: c, recording: false).spokenState,
+                       words + ", unknown value · can't change safely")
         XCTAssertEqual(SettingTile.valueText(row, units: UnitPreferences.unitsDefault), words, "as the tile shows it")
         scene.scooter.silent = true
         clock.advance(8_000)

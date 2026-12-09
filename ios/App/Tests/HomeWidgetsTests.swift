@@ -472,7 +472,9 @@ final class HomeWidgetsTests: XCTestCase {
     // MARK: Volt's own links
 
     func testOnlyHomesLockLinkIsFollowedAndItOnlyNavigates() throws {
-        XCTAssertEqual(VoltLinks.place(VoltLinks.homeLock), .homeLock)
+        let homeLock = try XCTUnwrap(VoltLinks.homeLock, "the app's Info.plist carries VoltURLScheme")
+        XCTAssertEqual(homeLock.absoluteString, "volt://home/lock")
+        XCTAssertEqual(VoltLinks.place(homeLock), .homeLock)
         for unknown in ["volt://home/unlock", "volt://home/lock/now", "volt://home/lock?unlock=1", "volt://home/lock#x", "volt://settings",
                         "volt://lock", "volt:", "https://volt.jjricks.com/home/lock"] {
             XCTAssertNil(VoltLinks.place(URL(string: unknown)!), unknown)
@@ -486,7 +488,7 @@ final class HomeWidgetsTests: XCTestCase {
         widgets.reload = {}
         let c = try XCTUnwrap(model.connection)
         let lockBefore = c.controls.lock
-        XCTAssertTrue(links.open(VoltLinks.homeLock))
+        XCTAssertTrue(links.open(homeLock))
         let request = try XCTUnwrap(links.request)
         let router = Router()
         router.path = [.settings, .units]
