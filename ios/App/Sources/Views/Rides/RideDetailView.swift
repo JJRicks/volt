@@ -1,5 +1,6 @@
 // A ride's details (RidesScreen.showDetails: buildOverview, then detailSections), as a page: the date and the name
-// with Rename; the readings chart; Journey and Battery & energy tiles; Electrical energy with its direction chip,
+// with Rename; the readings chart; Journey and Battery & energy tiles; Scooter warning codes (#992, only on a ride with
+// one); Electrical energy with its direction chip,
 // rows and split; Measurement quality; the recovered and Saved automatically pills; the note; Export ride data; Delete.
 // A ride with a phone recording adds its route map under the heading (RideRouteMap) and Phone & route (its fixes, GPS
 // distance, Ascent / descent).
@@ -38,6 +39,14 @@ private struct RideDetailContent: View {
     @State private var expanding = false
     /// Bumped when the full chart closes, so the ride's chart reads the series chosen there.
     @State private var chartClosed = 0
+    /// Scooter warning codes (#992): the summary's, else read while the section is on screen (RideWarningReader).
+    @StateObject private var warnings = RideWarningReader()
+    /// The page is shown (between its appear and disappear: another ride's details pushed over it disappears it).
+    @State private var pageShown = false
+    /// The pages open over riding details when this page appeared (RideChartCover): more later covers it, as the chart.
+    @State private var ownDepth = 0
+    @ObservedObject private var cover = RideChartCover.shared
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         Group {
@@ -57,10 +66,13 @@ private struct RideDetailContent: View {
         .routeMapOutsideTaps()
         .defaultScrollAnchor(renderAnchor ?? (showsTop ? nil : .bottom))
         .onAppear(perform: load)
+        .onAppear { ownDepth = cover.depth; pageShown = true; askWarnings() }
+        .onChange(of: cover.depth) { _, _ in askWarnings() }
+        .onChange(of: scenePhase) { _, _ in askWarnings() }
         .onAppear { if RideExportRender.scene != nil { RideExportRender.seed(id, in: rides); openExport() } }
         .onChange(of: points?.count) { _, count in if count != nil, RideExportRender.chartScene { expanding = true } }
         // Leaving the page drops a chart preview still being read.
-        .onDisappear { trend?.cancel(); trend = nil; wantTemperatures(false) }
+        .onDisappear { trend?.cancel(); trend = nil; wantTemperatures(false); pageShown = false; askWarnings() }
         // A rename or the list reloading (a delete, a new save) brings the ride's current summary.
         .onChange(of: rides.rides.first { $0.id == id }?.label) { _, _ in reloadSummary() }
         .sheet(isPresented: $renaming) {
@@ -133,8 +145,17 @@ private struct RideDetailContent: View {
 
     private func reloadSummary() {
         rides.summary(id) { summary in
-            if let summary { ride = summary } else { missing = ride == nil }
+            if let summary { ride = summary; warnings.summary(summary) } else { missing = ride == nil }
+            askWarnings()
         }
+    }
+
+    /// WarningSection.load: the codes are read while they aren't known yet and the section is on screen (the page shown,
+    /// the app not in the background, no page opened over it: #992 round 1, F05); otherwise a read in progress is
+    /// cancelled and its late answer dropped.
+    private func askWarnings() {
+        let onScreen = ride != nil && pageShown && scenePhase != .background && !RideChartCover.covered(depth: cover.depth, own: ownDepth)
+        warnings.update(id: id, rides: rides, onScreen: onScreen)
     }
 
     private func page(_ s: RideStore.Summary) -> some View {
@@ -151,6 +172,7 @@ private struct RideDetailContent: View {
                 RideStatTiles(tiles: d.energyTiles, reasons: [nil, d.efficiencyReason, nil, nil],
                               descriptions: [d.batteryDescription, nil, nil, nil]) { rides.notify($0) }
             }
+            if let known = warnings.known { RideWarningCodesSection(known: known) { rows($0) } }
             // RidesScreen.phoneRide without its map (the maps lane): the fixes, GPS distance and Ascent / descent.
             if let phone {
                 let route = PhoneRouteText.section(phone, units: units)
@@ -324,6 +346,33 @@ struct RideStatTile: View {
             (Text(number).font(VoltType.readingValue.font).foregroundStyle(VoltPalette.text)
              + Text(rest.isEmpty ? "" : " " + rest).font(VoltType.caption.weight(.medium).font).foregroundStyle(VoltPalette.muted))
         }
+    }
+}
+
+/// RidesScreen.WarningSection's rows: under Battery & energy, only on a ride where the scooter sent a code (no heading
+/// and no "No codes" row otherwise): one row per occurrence ("Code 36" · "3:42:18 PM · 4s"), then past the first 100 how
+/// many more were left out, then the quiet note.
+struct RideWarningCodesSection<Rows: View>: View {
+    let known: RideWarningReader.Known
+    @ViewBuilder let rows: ([RideHistoryText.Row]) -> Rows
+
+    var body: some View {
+        let use24 = RideFormat.uses24Hour()
+        let clock: (Int64) -> String = {
+            RidingShownFormat.clockSeconds(wallMs: $0, use24Hour: use24, zone: TimeZone.current, locale: Locale.current)
+        }
+        if let section = RideHistoryText.warningSection(known.codes, omitted: known.omitted, clock: clock) {
+            SettingsLabel(text: section.title)
+            SettingsGroup { rows(section.rows) }
+                .accessibilityIdentifier("ride-warning-codes")
+            if let more = section.more { note(more, id: "ride-warning-codes-more") }
+            note(section.note, id: "ride-warning-codes-note")
+        }
+    }
+
+    private func note(_ text: String, id: String) -> some View {
+        Text(text).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+            .padding(.horizontal, 4).accessibilityIdentifier(id)
     }
 }
 
