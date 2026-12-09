@@ -524,6 +524,49 @@ final class RidingValues {
         return resumed && fastMs >= 0 && nowMs >= fastMs && nowMs - fastMs <= FAST_SPEED_FRESH_MS;
     }
 
+    /** A faster 0x72 power newer than this many ms is no longer shown over the push (FastPowerReads). */
+    static final long FAST_POWER_FRESH_MS = 1500;
+    /** The faster power's pace (FastPowerReads.PERIOD_MS) before any gap is measured, and its opcode. */
+    static final long FAST_POWER_NOMINAL_MS = 350;
+    static final int FAST_POWER_CMD = 0x72;
+    /** Faster live power (FastPowerReads): the newest 0x72 power (W, regen negative) and its time, for what riding mode shows only. */
+    private double fastW = Double.NaN;
+    private long fastWMs = -1;
+    private double fastPowerIntervalMs = FAST_POWER_NOMINAL_MS;
+
+    /**
+     * The newest faster power (BleController.fastPowerW/fastPowerMs), or null to drop it. It never enters a track: power(),
+     * energy, peaks, the scale, inference and the trace stay on the push; only shownPower() and shownPowerReading() use it.
+     */
+    void fastPower(Double watts, long updatedMs) {
+        if (watts == null || !Double.isFinite(watts) || updatedMs < 0) { fastW = Double.NaN; fastWMs = -1; return; }
+        if (updatedMs <= fastWMs) return;
+        if (fastWMs >= 0 && updatedMs - fastWMs <= 3 * FAST_POWER_NOMINAL_MS)
+            fastPowerIntervalMs = clampInterval(fastPowerIntervalMs * (1 - EMA_ALPHA) + (updatedMs - fastWMs) * EMA_ALPHA);
+        fastW = watts; fastWMs = updatedMs;
+    }
+    /**
+     * True when the faster power is the one shown: recent, newer than the push's power, and read under a known sign
+     * (PowerSign.signedNow). An unsigned current's direction is a judgement on the push's reading (inference), never made
+     * here, so the push stays.
+     */
+    private boolean fastPowerShown(long nowMs) {
+        Track t = tracks.get(POWER_KEY);
+        return fastWMs >= 0 && nowMs >= fastWMs && nowMs - fastWMs <= FAST_POWER_FRESH_MS && t != null && t.updatedMs >= 0
+                && t.updatedMs < fastWMs && signDirection(fastW) != Direction.UNKNOWN;
+    }
+    /** The power riding mode's readout and bar show: power(), or a newer faster power while Faster live readings runs. */
+    Power shownPower(long nowMs) {
+        if (!fastPowerShown(nowMs)) return power(nowMs);
+        return new Power(fastW, fastW, signDirection(fastW), peakDrawW, peakRegenW, peakInferredRegenW);
+    }
+    /** The reading the power bar glides to: reading(POWER_KEY), or the newer faster one, at the faster pace. */
+    Reading shownPowerReading(long nowMs) {
+        Reading pushed = reading(POWER_KEY, nowMs);
+        if (fastPowerShown(nowMs)) return new Reading(fastW, fastWMs, Math.round(fastPowerIntervalMs), Math.max(0, nowMs - fastWMs), FAST_POWER_CMD);
+        return pushed;
+    }
+
     private Direction signDirection(double watts) { return !sign.signedNow() ? Direction.UNKNOWN : watts < 0 ? Direction.REGEN : Direction.DRAW; }
 
     /**

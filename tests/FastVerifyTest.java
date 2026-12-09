@@ -32,6 +32,7 @@ public final class FastVerifyTest {
             powerFails();
             refusalsAndMisses();
             writePause();
+            powerCheckMode();
             reconnect();
             restartsAndUpdates();
             laterDisagreement();
@@ -218,16 +219,25 @@ public final class FastVerifyTest {
     static void put(byte[] p, int at, long v) { for (int i = 0; i < 4; i++) p[at + i] = (byte) (v >> (8 * i)); }
 
     interface Battery { byte[] payload(long t); }
+    /** As BleController: FastPowerReads decodes both (Telemetry's sign rule; no 0x79 sign state here). */
+    static double[] decode(byte[] p) {
+        FastPowerReads.Sample s = FastPowerReads.decode(p, FastPowerReads.VOLTAGE_AT, FastPowerReads.CURRENT_AT, null);
+        return s == null ? null : new double[]{s.volts, s.amps};
+    }
+    static double[] report(byte[] p) { FastPowerReads.Sample s = FastPowerReads.push(p, null); return s == null ? null : new double[]{s.volts, s.amps}; }
 
     static FastVerify.Record ridePower(FastVerify.Link link, Battery wire, long fromMs, long toMs) {
         long report = fromMs + 300;
         for (long t = fromMs; t < toMs; t += 500) {
             if (t >= report) {
-                double[] s = FastVerify.status(status(volts(t), amps(t)));
+                double[] s = report(status(volts(t), amps(t)));
                 link.powerReport(s[0], s[1], t); report = t + 1000;
             } else {
-                double[] b = FastVerify.battery(wire.payload(t));
-                if (b == null) { link.powerStop(FastVerify.Why.LAYOUT); continue; }
+                byte[] p = wire.payload(t);
+                // FastPowerReads.answered stops on a length other than LENGTH (LAYOUT); BleController hands the stop over.
+                if (p.length != FastPowerReads.LENGTH) { link.powerStop(FastVerify.Link.why(FastSpeedReads.Stop.LAYOUT)); continue; }
+                double[] b = decode(p);
+                if (b == null) continue;   // a voltage of 0 reads as absent (FastPowerReads.decode): nothing to judge
                 link.powerAnswer(b[0], b[1], t);
             }
         }
@@ -235,10 +245,9 @@ public final class FastVerifyTest {
     }
 
     private static void powerPasses() {
-        check(Arrays.equals(FastVerify.battery(battery(60.123, -9.69)), new double[]{60.123, -9.69}), "0x72: volts at 2-5, amps at 6-9 with bit 31 the sign");
-        check(Arrays.equals(FastVerify.status(status(59.66, 58.34)), new double[]{59.66, 58.34}), "0x90: volts at 8-11, amps at 12-15");
-        check(FastVerify.status(new byte[15]) == null, "a 0x90 too short to carry them: none");
-        check(FastVerify.battery(new byte[9]) == null, "a 0x72 too short: none");
+        check(Arrays.equals(decode(battery(60.123, -9.69)), new double[]{60.123, -9.69}), "fixture: 0x72 volts at 2-5, amps at 6-9 with bit 31 the sign");
+        check(Arrays.equals(report(status(59.66, 58.34)), new double[]{59.66, 58.34}), "fixture: 0x90 volts at 8-11, amps at 12-15");
+        check(report(new byte[15]) == null, "a 0x90 too short to carry them: none");
         FastVerify.Link link = new FastVerify.Link(FastVerify.Record.fresh(68));
         ridePower(link, t -> battery(volts(t), amps(t)), 0, 120_000);
         check(link.record.power.verified(), "a well-behaved 0x72 passes: " + link.record.power.text());
@@ -258,8 +267,15 @@ public final class FastVerifyTest {
         FastVerify.Record shortAnswer = ridePower(new FastVerify.Link(FastVerify.Record.fresh(68)), t -> new byte[8], 0, 10_000);
         check(shortAnswer.power.failed() && shortAnswer.power.why == FastVerify.Why.LAYOUT, "a 0x72 too short: FAILED (layout)");
         FastVerify.Link unreported = new FastVerify.Link(FastVerify.Record.fresh(68));
-        unreported.powerUnreported();
-        check(unreported.record.power.failed() && unreported.record.power.why == FastVerify.Why.NO_REPORT && unreported.takeChanged(), "reports without power: nothing to agree with, FAILED");
+        for (int i = 0; i < FastVerify.UNREPORTED - 1; i++) unreported.powerAnswer(60, 10, i * 1000L);
+        check(unreported.record.power.open(), "a few answers before the first report: still checking");
+        unreported.powerAnswer(60, 10, 10_000);
+        check(unreported.record.power.failed() && unreported.record.power.why == FastVerify.Why.NO_REPORT && unreported.takeChanged(),
+                "reports that never carry power (a short 0x90): nothing to agree with, FAILED (no_report)");
+        FastVerify.Link reported = new FastVerify.Link(FastVerify.Record.fresh(68));
+        reported.powerReport(60, 10, 0);
+        for (int i = 0; i < 2 * FastVerify.UNREPORTED; i++) reported.powerAnswer(60, 10, 100 + i);
+        check(reported.record.power.open(), "once a report carried power: never no_report");
     }
 
     private static void refusalsAndMisses() {
@@ -276,6 +292,20 @@ public final class FastVerifyTest {
         missed.speedStop(m.stop());
         check(missed.record.speed.open() && !missed.takeChanged(), "misses are the link's, not the model's: nothing stored");
         check(FastVerify.Link.why(FastSpeedReads.Stop.NONE) == FastVerify.Why.NONE && FastVerify.Link.why(null) == FastVerify.Why.NONE, "no stop: no reason");
+    }
+
+    /** The power reads in check mode: the check's pace, nothing shown, the write pause. */
+    private static void powerCheckMode() {
+        FastPowerReads p = new FastPowerReads();
+        p.reset(true); p.showing(false); p.shown(0);
+        p.pushed(60, 10, 0);
+        check(!p.due(true, true, true, false, 0), "checking power, a write in flight: no read");
+        check(p.due(true, true, false, false, 0), "the write done: the read goes");
+        p.asked(0, false);
+        check(p.answered(0, battery(60, 10), null, 150) != null && p.sampleW() == null && p.sampleMs() < 0, "checking: an agreeing answer is not shown");
+        check(!p.due(true, true, false, false, 999) && p.due(true, true, false, false, 1000), "one 0x72 a second while checking");
+        p.showing(true);
+        check(p.due(true, true, false, false, FastPowerReads.PERIOD_MS) && p.sampleW() != null, "VERIFIED: shown, at the faster pace");
     }
 
     private static void writePause() {

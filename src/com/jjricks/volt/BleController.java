@@ -819,6 +819,13 @@ public final class BleController {
     private final FastSpeedReads fastReads=new FastSpeedReads();private final FastSpeedReads.Loop fastLoop=new FastSpeedReads.Loop();private int fastGeneration=-1;private long fastLoggedReads,fastLoggedMisses,fastSummaryMs;
     /** The loop's one runnable (close() removes it) and the read it has queued but not yet sent (pump() sends or drops it), or null. */
     private final Runnable fastTickRun=this::fastTick;private byte[] fastQueued;
+    /**
+     * Faster live power (FastPowerReads): this link's extra 0x72 reads between the 0x71 ones, the one it has queued but not
+     * yet sent (pump() sends or drops it) or null, and whether the battery poll's own 0x72 joined it in the queue (send()).
+     */
+    private final FastPowerReads fastPower=new FastPowerReads();private byte[] fastPowerQueued;private boolean fastPowerShared;
+    /** The one model gate for the faster reads, speed and power alike: the 0x71 speed layout (ModelRegistry.rideReadSpeed), or null. */
+    private int[] fastLayout(){return ModelRegistry.rideReadSpeed(descriptor());}
     private static final long FAST_TICK_MS=50,FAST_SUMMARY_MS=60_000;
     /** The switch: on when never set (the owner, Dec 8 2026); an explicit off stays off. */
     private boolean fastEnabled(){return context.getSharedPreferences("app_settings",Context.MODE_PRIVATE).getBoolean(FastSpeedReads.KEY,true);}
@@ -862,25 +869,44 @@ public final class BleController {
         return shown||c.record.speed.open()?toVerify:null;
     }
     /**
+     * Whether the 0x72 reads run on this link, and in which mode: a family verified by hand reads and shows (fastLayout());
+     * a scooter whose power is being checked reads at the check's pace and shows nothing; VERIFIED power reads and shows
+     * (until a disagreement on this link); FAILED power, or no check, doesn't read.
+     */
+    private boolean fastPowerSupported(){
+        if(fastLayout()!=null){fastPower.showing(true);return true;}
+        FastVerify.Link c=ModelRegistry.rideReadSpeedToVerify(descriptor())==null?null:fastCheck();
+        if(c==null){fastPower.showing(true);return false;}
+        boolean shown=c.powerShown();fastPower.showing(shown);
+        return shown||c.record.power.open();
+    }
+    /**
      * A screen showing the live speed says so on each refresh (riding mode); the extra reads run while one has within
      * FastSpeedReads.SHOWN_HOLD_MS, and stop on their own once none has.
      */
-    public void liveSpeedShown(){if(simulating())return;fastReads.shown(now());if(fastLoop.start(fastEnabled()))handler.post(fastTickRun);}
+    public void liveSpeedShown(){if(simulating())return;fastReads.shown(now());fastPower.shown(now());if(fastLoop.start(fastEnabled()))handler.post(fastTickRun);}
     /** The newest 0x71 speed accepted for showing (km/h) and when (elapsed ms), or null / -1. Never a recording's input. */
     public Double fastSpeedKmh(){return fastGeneration==generation&&state==State.READY?fastReads.sampleKmh():null;}
     public long fastSpeedMs(){return fastGeneration==generation&&state==State.READY?fastReads.sampleMs():-1;}
+    /** The newest 0x72 power accepted for showing (W, regen negative) and when (elapsed ms), or null / -1. Never a recording's input. */
+    public Double fastPowerW(){return fastGeneration==generation&&state==State.READY?fastPower.sampleW():null;}
+    public long fastPowerMs(){return fastGeneration==generation&&state==State.READY?fastPower.sampleMs():-1;}
     /** A write in flight or waiting (every write is the admitted mutation), a PIN read, a test or a model check. */
     private boolean fastWriteBusy(){return mutation!=null||pinReadPending||testing()||discovering;}
-    private void fastLink(){if(fastGeneration==generation)return;fastSummary(true);fastCheckEnd();fastGeneration=generation;fastReads.reset(fastSpeedLayout());fastLoggedReads=fastLoggedMisses=0;}
+    private void fastLink(){if(fastGeneration==generation)return;fastSummary(true);fastCheckEnd();fastGeneration=generation;fastReads.reset(fastSpeedLayout());fastPower.reset(fastPowerSupported());fastLoggedReads=fastLoggedMisses=0;}
     private void fastTick(){
-        long t=now();fastLink();fastReads.layout(fastSpeedLayout());fastReads.expire(t);
+        long t=now();fastLink();fastReads.layout(fastSpeedLayout());fastReads.expire(t);fastPower.supported(fastPowerSupported());fastPower.expire(t);
         if(fastQueued!=null&&!queued(fastQueued))fastQueued=null;
+        if(fastPowerQueued!=null&&!queued(fastPowerQueued))fastPowerQueued=null;
         boolean ready=!simulating()&&state==State.READY&&authenticated&&gatt!=null&&workAllowed();
-        boolean wanted=fastReads.wanted(fastEnabled(),ready,visible,t);
-        if(!fastLoop.keep(wanted,fastReads.outstanding(),fastQueued!=null)){fastSummary(true);return;}
+        boolean wanted=fastReads.wanted(fastEnabled(),ready,visible,t),powerWanted=fastPower.wanted(fastEnabled(),ready,visible,t);
+        if(!fastLoop.keep(wanted||powerWanted,fastReads.outstanding()||fastPower.outstanding(),fastQueued!=null||fastPowerQueued!=null)){fastSummary(true);return;}
         // Queued, it counts as asked only when pump() sends it (its answer is due from then); a read the queue already held
         // (send()'s duplicate check) or refused is no read of ours.
-        if(fastQueued==null&&fastReads.due(wanted,fastWriteBusy(),t)){byte[] frame=Protocol.frame(FastSpeedReads.CMD,null);fastQueued=frame;send(frame);if(fastQueued==frame&&!queued(frame))fastQueued=null;}
+        // The 0x71 read waits while the 0x72 read is queued or out, and the 0x72 read while the 0x71 one is, so they alternate
+        // with one extra read on the link at a time.
+        if(fastQueued==null&&fastPowerQueued==null&&!fastPower.outstanding()&&fastReads.due(wanted,fastWriteBusy(),t)){byte[] frame=Protocol.frame(FastSpeedReads.CMD,null);fastQueued=frame;send(frame);if(fastQueued==frame&&!queued(frame))fastQueued=null;}
+        if(fastPowerQueued==null&&fastPower.due(powerWanted,readPolicy!=null&&readPolicy.allowed(FastPowerReads.CMD),fastWriteBusy(),fastQueued!=null||fastReads.outstanding(),t)){byte[] frame=Protocol.frame(FastPowerReads.CMD,null);fastPowerQueued=frame;fastPowerShared=false;send(frame);if(fastPowerQueued==frame&&!queued(frame))fastPowerQueued=null;}
         if(t-fastSummaryMs>=FAST_SUMMARY_MS)fastSummary(false);
         handler.postDelayed(fastTickRun,FAST_TICK_MS);
     }
@@ -888,17 +914,21 @@ public final class BleController {
      * Every end of a link (close()) and a pause that cancels the handler's work (suspend()): the loop ends with them, so the
      * next link's riding-mode refresh (liveSpeedShown) starts it again.
      */
-    private void fastStop(){handler.removeCallbacks(fastTickRun);fastLoop.stop();fastQueued=null;fastCheckEnd();}
+    private void fastStop(){handler.removeCallbacks(fastTickRun);fastLoop.stop();fastCheckEnd();fastQueued=null;fastPowerQueued=null;}
     private boolean queued(byte[] frame){for(byte[] q:queue)if(q==frame)return true;return false;}
     /** The connection activity's counts (numbers only): once a minute while reading, and when the reads end. */
     private void fastSummary(boolean ending){
-        long reads=fastReads.reads(),misses=fastReads.misses();
+        long reads=fastReads.reads()+fastPower.reads(),misses=fastReads.misses()+fastPower.misses();
         if(reads==fastLoggedReads&&misses==fastLoggedMisses){fastSummaryMs=now();return;}
-        fastLoggedReads=reads;fastLoggedMisses=misses;fastSummaryMs=now();event(fastReads.summary());
+        fastLoggedReads=reads;fastLoggedMisses=misses;fastSummaryMs=now();event(fastReads.summary(fastPower));
         if(fastCheck!=null)event(fastCheck.record.summary());
     }
-    /** A received frame, before telemetry: the push's speed for the cross-check, and a 0x71 answer. */
-    private void fastFrame(Protocol.Frame f){
+    /**
+     * A received frame, before telemetry: the pushes' speed and power for the cross-checks, and a 0x71 or 0x72 answer. False:
+     * telemetry doesn't take it (the extra 0x72 read's own answer, so every reading but riding mode's shown power stays on
+     * the push and the battery poll as before); an answer shared with the poll's own 0x72 (send()) goes on to telemetry.
+     */
+    private boolean fastFrame(Protocol.Frame f){
         fastLink();
         int cmd=f.cmd;
         FastVerify.Link check=fastCheck();String verdicts=check==null?null:verdicts(check.record);
@@ -913,7 +943,26 @@ public final class BleController {
             if(check!=null&&kmh!=null)check.speedAnswer(kmh,now());
             if(before!=fastReads.stop()){if(check!=null)check.speedStop(fastReads.stop());fastSummary(true);}
         }
+        if(cmd==0x90&&f.error()==0&&f.data.length>1){
+            FastPowerReads.Sample p=FastPowerReads.push(Arrays.copyOfRange(f.data,1,f.data.length),telemetry.currentSignState());
+            if(p!=null){fastPower.pushed(p.volts,p.amps,now());if(check!=null)check.powerReport(p.volts,p.amps,now());}
+        }
+        if(cmd==FastPowerReads.CMD&&fastPower.outstanding()){
+            boolean feed=fastPower.shared();FastSpeedReads.Stop before=fastPower.stop();
+            byte[] payload=f.data.length>0?Arrays.copyOfRange(f.data,1,f.data.length):new byte[0];
+            fastPower.answered(f.error(),payload,telemetry.currentSignState(),now());
+            // The check judges every answer of the layout's length (FastPowerReads shows only those near the push); a stop is
+            // its evidence too.
+            if(check!=null&&before==FastSpeedReads.Stop.NONE&&f.error()==0&&payload.length==FastPowerReads.LENGTH){
+                FastPowerReads.Sample s=FastPowerReads.decode(payload,FastPowerReads.VOLTAGE_AT,FastPowerReads.CURRENT_AT,telemetry.currentSignState());
+                if(s!=null)check.powerAnswer(s.volts,s.amps,now());
+            }
+            if(before!=fastPower.stop()){if(check!=null)check.powerStop(FastVerify.Link.why(fastPower.stop()));fastSummary(true);}
+            if(check!=null)fastCheckSave(verdicts);
+            return feed;
+        }
         if(check!=null)fastCheckSave(verdicts);
+        return true;
     }
     private void event(String text){SimpleDateFormat f=new SimpleDateFormat("HH:mm:ss",Locale.ROOT);String line=f.format(new Date())+"  "+text;events.add(line);while(events.size()>180)events.remove(0);if(profile!=null)journal.line(profile.id,line);}
     private static long now(){return SystemClock.elapsedRealtime();}
@@ -976,7 +1025,7 @@ public final class BleController {
     private void sendQuietly(byte[] frame){quietReads.add(frame);send(frame);boolean queued=false;for(byte[] q:queue)queued|=q==frame;if(!queued)quietReads.remove(frame);}
     private void send(byte[] frame,DiscoveryCoordinator owner){if(simulating())return;if(!workAllowed()||gatt==null||writer==null)return;
         // Last line of defence: a write that is not the admitted mutation never reaches the queue.
-        if(!MutationGate.mayTransmit(frame,mutation==null?null:mutation.bytes)){event("Unadmitted write dropped");return;}if(frame.length==7&&(frame[3]&255)==0x70)cadence.requested();if(frame.length==7)for(byte[] existing:queue)if(discoveryQueue.get(existing)==owner&&Arrays.equals(frame,existing))return;if(owner!=null)discoveryQueue.put(frame,owner);if(frame.length>7&&authenticated)queue.addFirst(frame);else queue.addLast(frame);pump();}
+        if(!MutationGate.mayTransmit(frame,mutation==null?null:mutation.bytes)){event("Unadmitted write dropped");return;}if(frame.length==7&&(frame[3]&255)==0x70)cadence.requested();if(frame.length==7)for(byte[] existing:queue)if(discoveryQueue.get(existing)==owner&&Arrays.equals(frame,existing)){if(existing==fastPowerQueued&&frame!=existing)fastPowerShared=true;return;}if(owner!=null)discoveryQueue.put(frame,owner);if(frame.length>7&&authenticated)queue.addFirst(frame);else queue.addLast(frame);pump();}
     private void pump(){
         if(simulating()){queue.clear();discoveryQueue.clear();quietReads.clear();writing=false;return;}
         if(!workAllowed()||writing||queue.isEmpty()||gatt==null||writer==null)return;byte[] frame=queue.removeFirst();int cmd=frame[3]&255;int type=(writer.getProperties()&BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE)!=0?BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE:BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT;
@@ -988,13 +1037,16 @@ public final class BleController {
         if(owner!=null&&(!discovering||owner!=discovery||!owner.transmitted(cmd,awake()))){pump();return;}
         // Faster live readings' read waits for no write: one started since it was queued drops it here (never the write).
         if(frame==fastQueued){fastQueued=null;if(fastWriteBusy()){pump();return;}fastReads.asked(now());}
+        // The same for the extra 0x72 read, unless the battery poll's own joined it (then it goes as the poll's would).
+        boolean fastPowerOwn=false;
+        if(frame==fastPowerQueued){fastPowerQueued=null;fastPowerOwn=!fastPowerShared;if(fastWriteBusy()&&fastPowerOwn){pump();return;}fastPower.asked(now(),fastPowerShared);fastPowerShared=false;}
         // Quiet only while still out of sight with no battery watch or recording: in sight the read counts as before.
         if(frame.length==7&&readPolicy!=null)readPolicy.requested(cmd,awake(),quiet&&!(visible||recording||batteryWatch()));
         if(frame.length==7&&cmd==0x70){outstandingStatusReads++;if(test!=null&&!test.terminal())test.onReadRequested(cmd,now());}
         writing=true;if(mutation!=null&&Arrays.equals(frame,mutation.bytes)){mutation.sent=true;mutation.sentMs=now();long token=mutation.token;int s=generation;handler.postDelayed(()->mutationTimeout(s,token),6500);}
         if(cmd==0x7a){pinReadPending=true;pinReadToken=mutation!=null&&mutation.ack?mutation.token:0;int s=generation;long request=++pinReadSequence;handler.postDelayed(()->{if(s==generation&&request==pinReadSequence&&pinReadPending){pinReadPending=false;logCommand(CommandLog.Kind.READ,null,"pin",-1,CommandLog.Outcome.TIMEOUT,-1,null,null,4500);pinReadMissing();endHeld(PinReadHold.End.READ_TIMED_OUT);}},4500);}
         // The extra reads' frames (several a second) are counted in one line instead (fastSummary), so the activity keeps its history.
-        if(!ScooterCommands.sensitiveCommand(cmd)&&!(cmd==FastSpeedReads.CMD&&fastLoop.running()))event(String.format(Locale.ROOT,"Send 0x%02X (%d bytes)",cmd,frame.length));
+        if(!ScooterCommands.sensitiveCommand(cmd)&&!(cmd==FastSpeedReads.CMD&&fastLoop.running())&&!fastPowerOwn)event(String.format(Locale.ROOT,"Send 0x%02X (%d bytes)",cmd,frame.length));
         int result;if(Build.VERSION.SDK_INT>=33)result=gatt.writeCharacteristic(writer,frame,type);else{writer.setWriteType(type);writer.setValue(frame);result=gatt.writeCharacteristic(writer)?0:-1;}
         if(result!=0){writing=false;if(mutation!=null&&Arrays.equals(frame,mutation.bytes))mutation.sent=false;failed("Send failed",true,ConnectionEventLog.Reason.WRITE_FAILED,result);return;}
         if(mutation!=null&&Arrays.equals(frame,mutation.bytes)&&mutation.sentHook!=null){Runnable hook=mutation.sentHook;mutation.sentHook=null;hook.run();}
@@ -1038,7 +1090,7 @@ public final class BleController {
         if(!checksumNoted&&decoder.checksum()==Protocol.Checksum.AFTER_HEADER){checksumNoted=true;event("Scooter replies use the header-free checksum");}
         for(Protocol.Frame f:frames){
             lastFrameMs=now();frameSleptMs=cadence.slept();if(f.flag!=0){failed(M.bleFailedUnsupportedFirmware(),false,ConnectionEventLog.Reason.UNSUPPORTED_RESPONSE,-1);return;}
-            if(!ScooterCommands.sensitiveCommand(f.cmd)&&!(f.cmd==FastSpeedReads.CMD&&fastLoop.running()))event(String.format(Locale.ROOT,"Receive 0x%02X · status %d · %d bytes",f.cmd,f.error(),f.data.length-1));
+            if(!ScooterCommands.sensitiveCommand(f.cmd)&&!(f.cmd==FastSpeedReads.CMD&&fastLoop.running())&&!(f.cmd==FastPowerReads.CMD&&fastPower.outstanding()&&!fastPower.shared()))event(String.format(Locale.ROOT,"Receive 0x%02X · status %d · %d bytes",f.cmd,f.error(),f.data.length-1));
             if(f.cmd==0x30){
                 if(f.error()!=0){ownerRefused(f.error());return;}
                 if(f.data.length>1){authVariant=CompatibilityReport.authVariant(f.data.length,f.data[1]&255);try{send(Protocol.challengeResponse(f,1));challengePending=true;}catch(Exception e){failed(M.bleFailedOwnerCheck(),false,ConnectionEventLog.Reason.AUTHENTICATION_FAILED,-1);return;}}
@@ -1054,8 +1106,8 @@ public final class BleController {
                 // connected() also covers the owner handshake. Neither telemetry nor public
                 // status/features/motion may expose this account's other scooter during it.
                 if(state!=State.READY){changed();continue;}
-                if(f.cmd!=0x7a&&f.cmd!=0x63)fastFrame(f);
-                if(f.cmd!=0x7a&&f.cmd!=0x63)feed(f.cmd,f.data,now());if(f.cmd==0x73){sessionFirmware=null;if(commandSession&&!commandFirmware)noteSession();}
+                boolean fed=f.cmd!=0x7a&&f.cmd!=0x63&&fastFrame(f);
+                if(fed)feed(f.cmd,f.data,now());if(f.cmd==0x73){sessionFirmware=null;if(commandSession&&!commandFirmware)noteSession();}
                 if(statusRead(f)){confirmRecheck();confirmMutation(f);checkStatus(f);}
                 if(f.cmd==0x70&&test!=null&&!test.terminal()){boolean sane=statusRead(f);test.onStatus(sane?StatusFields.of(f,now()):StatusFields.NONE,now());stepTest();}
                 if(f.cmd==0x90&&f.error()==0&&f.data.length>=9){warning=f.data[1]&255;warningMs=now();}

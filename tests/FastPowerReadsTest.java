@@ -1,0 +1,384 @@
+package com.jjricks.volt;
+
+import java.io.File;
+import java.nio.file.Files;
+import java.util.*;
+
+/**
+ * Faster live power (FastPowerReads, with Faster live readings' switch): the 0x72 battery read's voltage and current on
+ * synthesized answers shaped like the UT5 Ultra X's (Dec 8 2026 ride: 36 bytes after the status byte, mV at 2-5, mA at
+ * 6-9, little-endian, sign-magnitude), the read scheduler alternating with the 0x71 read (cadence, the write-in-flight
+ * pause, the miss, error and layout stops, each stopping the power reads only), the agreement with the push (a throttle
+ * cut from 58 A, regen starting before the push, a held reading the next push confirms or contradicts), a reconnect, and
+ * riding mode showing the faster power under the existing sign rules without recording it.
+ */
+public final class FastPowerReadsTest {
+    private static int checks;
+
+    private static void check(boolean ok, String message) { checks++; if (!ok) throw new AssertionError(message); }
+
+    public static void main(String[] args) throws Exception {
+        decode();
+        gate();
+        cadence();
+        writeInFlight();
+        refusedStopsOnlyPower();
+        misses();
+        layout();
+        throttleOff();
+        regenOnset();
+        held();
+        noAnchor();
+        reconnect();
+        rides();
+        shown();
+        signRule();
+        fallback();
+        summary();
+        sources();
+        System.out.println("FastPowerReadsTest: " + checks + " checks passed");
+    }
+
+    private static void le32(byte[] b, int at, long v) { for (int i = 0; i < 4; i++) b[at + i] = (byte) (v >> (8 * i)); }
+    /** A 0x72 answer's payload (after the status byte) as the Ultra X sends it: mV at 2-5, mA at 6-9 (bit 31: regen). */
+    static byte[] answer(double volts, double amps) {
+        byte[] p = new byte[FastPowerReads.LENGTH];
+        p[1] = 87; p[10] = 98; p[11] = 21;  // the battery %, health and temperature around them: not read here
+        le32(p, 2, Math.round(volts * 1000));
+        long ma = Math.round(Math.abs(amps) * 1000);
+        le32(p, 6, amps < 0 ? ma | 0x80000000L : ma);
+        return p;
+    }
+    /** A home report's payload (0x90, after the status byte): V at 8-11, I at 12-15, 17 bytes like the Ultra X's. */
+    static byte[] push(double volts, double amps) {
+        byte[] p = new byte[17];
+        p[2] = 87;
+        le32(p, 8, Math.round(volts * 1000));
+        long ma = Math.round(Math.abs(amps) * 1000);
+        le32(p, 12, amps < 0 ? ma | 0x80000000L : ma);
+        return p;
+    }
+
+    private static void decode() {
+        FastPowerReads.Sample s = FastPowerReads.decode(answer(63.21, 12.5), FastPowerReads.VOLTAGE_AT, FastPowerReads.CURRENT_AT, null);
+        check(s != null && Math.abs(s.volts - 63.21) < 1e-9 && Math.abs(s.amps - 12.5) < 1e-9, "63.21 V, 12.5 A");
+        check(Math.abs(s.watts - 63.21 * 12.5) < 1e-6, "watts = V x I");
+        FastPowerReads.Sample r = FastPowerReads.decode(answer(64.8, -9.69), 2, 6, null);
+        check(r.amps == -9.69 && r.watts < 0, "bit 31 set: regen, negative (sign-magnitude, not two's complement)");
+        FastPowerReads.Sample flagged = FastPowerReads.decode(answer(64.8, 3.0), 2, 6, 1);
+        check(flagged.amps == -3.0, "a separate sign state of 1 (0x79) signs it as Telemetry does");
+        check(FastPowerReads.decode(answer(64.8, 3.0), 2, 6, 0).amps == 3.0, "sign state 0: as the bits say");
+        check(FastPowerReads.decode(answer(0, 3.0), 2, 6, null) == null, "0 V is absent");
+        check(FastPowerReads.decode(new byte[8], 2, 6, null) == null, "too short");
+        FastPowerReads.Sample p = FastPowerReads.push(push(59.66, -7.93), null);
+        check(p != null && p.volts == 59.66 && p.amps == -7.93, "0x90's voltage and current at 8 and 12, same rule");
+        // Telemetry decodes the same bytes the same way (one sign rule for both).
+        Telemetry t = new Telemetry();
+        byte[] withStatus = new byte[FastPowerReads.LENGTH + 1];
+        System.arraycopy(answer(61.5, -4.25), 0, withStatus, 1, FastPowerReads.LENGTH);
+        t.accept(0x72, withStatus, 100);
+        check(Math.abs(t.number("current_a") - -4.25) < 1e-9 && Math.abs(t.number("voltage_v") - 61.5) < 1e-9, "Telemetry reads this answer as 61.5 V, -4.25 A too");
+    }
+
+    /** Reads run only behind the model gate, the switch, the link, Volt in front and riding mode's heartbeat. */
+    private static void gate() {
+        FastPowerReads r = new FastPowerReads();
+        r.reset(false); r.shown(0);
+        check(!r.wanted(true, true, true, 10), "no model gate: no reads");
+        r.supported(true);
+        check(r.wanted(true, true, true, 10), "gate, switch, link, front, shown: wanted");
+        check(!r.wanted(false, true, true, 10) && !r.wanted(true, false, true, 10) && !r.wanted(true, true, false, 10), "switch off, link not ready or Volt behind: none");
+        check(!r.wanted(true, true, true, 10 + FastPowerReads.SHOWN_HOLD_MS + 1), "riding mode gone quiet: they end");
+    }
+
+    /** One extra read at a time on the link: 0x71 and 0x72 alternate, each about every 300-350 ms. */
+    private static void cadence() {
+        FastSpeedReads speed = new FastSpeedReads();
+        FastPowerReads power = new FastPowerReads();
+        speed.reset(new int[]{14, 0}); power.reset(true);
+        int[] counts = alternate(speed, power, 0, 10_000, false, -1);
+        check(counts[0] >= 25 && counts[1] >= 25, "both run: " + counts[0] + " x 0x71, " + counts[1] + " x 0x72 in 10 s");
+        check(counts[2] == 0, "never two extra reads out at once");
+        check(counts[0] <= 10_000 / FastSpeedReads.PERIOD_MS + 1 && counts[1] <= 10_000 / FastPowerReads.PERIOD_MS + 1, "never faster than their periods");
+    }
+
+    /**
+     * BleController's tick with both readers (answers land 150 ms after the ask, pushes every 1000 ms). writeFrom..: a
+     * write in flight from writeFrom for 2 s (-1: none). Returns {0x71 asked, 0x72 asked, overlaps, 0x72 asked during the write}.
+     */
+    private static int[] alternate(FastSpeedReads speed, FastPowerReads power, long from, long to, boolean refuse72, long writeFrom) {
+        int speeds = 0, powers = 0, overlaps = 0, duringWrite = 0;
+        long speedAnswerAt = -1, powerAnswerAt = -1;
+        for (long t = from; t <= to; t += 10) {
+            if (t % 1000 == 0) { speed.pushed(20.0, t); power.pushed(63.0, 10.0, t); speed.shown(t); power.shown(t); }
+            if (speedAnswerAt >= 0 && t >= speedAnswerAt) { speed.answered(0, FastSpeedReadsTest.answer(200, false), t); speedAnswerAt = -1; }
+            if (powerAnswerAt >= 0 && t >= powerAnswerAt) { power.answered(refuse72 ? 1 : 0, answer(63.0, 10.0), null, t); powerAnswerAt = -1; }
+            if (t % 50 != 0) continue;
+            boolean writeBusy = writeFrom >= 0 && t >= writeFrom && t < writeFrom + 2000;
+            speed.expire(t); power.expire(t);
+            boolean sw = speed.wanted(true, true, true, t), pw = power.wanted(true, true, true, t);
+            if (!power.outstanding() && speed.due(sw, writeBusy, t)) { speed.asked(t); speeds++; speedAnswerAt = t + 150; }
+            if (power.due(pw, true, writeBusy, speed.outstanding(), t)) { power.asked(t, false); powers++; powerAnswerAt = t + 150; if (writeBusy) duringWrite++; }
+            if (speed.outstanding() && power.outstanding()) overlaps++;
+        }
+        return new int[]{speeds, powers, overlaps, duringWrite};
+    }
+
+    /** A write in progress pauses the 0x72 read (due() and again at the radio, BleController.pump). */
+    private static void writeInFlight() {
+        FastPowerReads r = running(0);
+        check(!r.due(true, true, true, false, 1000), "a write in flight: no 0x72 read");
+        check(r.due(true, true, false, false, 1000), "after it: reads again");
+        check(!r.due(true, false, false, false, 1000), "the read policy dropped 0x72: none");
+        FastSpeedReads speed = new FastSpeedReads();
+        FastPowerReads power = new FastPowerReads();
+        speed.reset(new int[]{14, 0}); power.reset(true);
+        int[] counts = alternate(speed, power, 0, 6000, false, 2000);
+        check(counts[3] == 0 && counts[1] >= 8, "none asked during a 2 s write, and they go on after it: " + counts[1]);
+    }
+
+    /** A refused 0x72 stops the power reads only; the speed reads go on. A refused 0x71 leaves the power reads running. */
+    private static void refusedStopsOnlyPower() {
+        FastSpeedReads speed = new FastSpeedReads();
+        FastPowerReads power = new FastPowerReads();
+        speed.reset(new int[]{14, 0}); power.reset(true);
+        int[] counts = alternate(speed, power, 0, 5000, true, -1);
+        check(power.stop() == FastSpeedReads.Stop.REFUSED && counts[1] == 1, "one refusal stops the power reads: " + counts[1]);
+        check(speed.stop() == FastSpeedReads.Stop.NONE && counts[0] >= 12, "speed reads go on, now unhindered: " + counts[0]);
+        check(!power.wanted(true, true, true, 4000) && power.sampleW() == null, "stopped: not wanted, nothing shown");
+        FastSpeedReads s2 = new FastSpeedReads();
+        FastPowerReads p2 = new FastPowerReads();
+        s2.reset(new int[]{14, 0}); p2.reset(true);
+        s2.shown(0); s2.asked(0); s2.answered(1, new byte[0], 100);
+        check(s2.stop() == FastSpeedReads.Stop.REFUSED, "fixture: the 0x71 read refused");
+        int[] c2 = alternate(s2, p2, 1000, 5000, false, -1);
+        check(p2.stop() == FastSpeedReads.Stop.NONE && c2[1] >= 10, "power reads go on alone: " + c2[1]);
+    }
+
+    private static FastPowerReads running(long t) {
+        FastPowerReads r = new FastPowerReads();
+        r.reset(true); r.shown(t);
+        return r;
+    }
+
+    private static void misses() {
+        FastPowerReads r = running(0);
+        long t = 0;
+        for (int i = 0; i < FastPowerReads.MISSES_TO_STOP; i++) {
+            check(r.due(true, true, false, false, t), "due " + i);
+            r.asked(t, false); t += FastPowerReads.ANSWER_TIMEOUT_MS;
+            check(r.expire(t), "a miss " + i);
+        }
+        check(r.stop() == FastSpeedReads.Stop.MISSES && r.misses() == 3, "three in a row: stopped");
+        FastPowerReads s = running(0);
+        s.pushed(63, 10, 0);
+        s.asked(0, false); s.expire(1000); s.asked(1000, false); s.expire(2000);
+        s.asked(2000, false); s.answered(0, answer(63, 10), null, 2100);
+        s.asked(2400, false); s.expire(3400); s.asked(3400, false); s.expire(4400);
+        check(s.stop() == FastSpeedReads.Stop.NONE, "an answer resets the count");
+    }
+
+    private static void layout() {
+        FastPowerReads r = running(0);
+        r.pushed(63, 10, 0);
+        r.asked(100, false);
+        check(r.answered(0, Arrays.copyOf(answer(63, 10), 35), null, 250) == null && r.stop() == FastSpeedReads.Stop.LAYOUT, "35 bytes: not this model's layout, stopped");
+        FastPowerReads u = running(0);
+        check(u.answered(0, answer(63, 10), null, 50) == null && u.answers() == 0, "an answer nobody here asked for (the poll's) is not ours");
+    }
+
+    /** The ride's throttle cut: pushes 58.3 A then -0.1 A, the reads between them falling 58.3, 48.3, 32.7. */
+    private static void throttleOff() {
+        FastPowerReads r = running(0);
+        RidingValues v = new RidingValues();
+        r.pushed(62.0, 58.3, 1000); v.sample(RidingValues.POWER_KEY, 62.0 * 58.3, 0x90, 1000);
+        double[] amps = {58.3, 48.3, 32.7};
+        double[] volts = {62.0, 62.9, 63.8};
+        long t = 1000;
+        for (int i = 0; i < amps.length; i++) {
+            r.shown(t);
+            r.asked(t + 150, false);
+            t += 300;
+            FastPowerReads.Sample s = r.answered(0, answer(volts[i], amps[i]), null, t);
+            check(s != null && Math.abs(s.amps - amps[i]) < 1e-9, "read " + i + " used: " + amps[i] + " A");
+            v.fastPower(r.sampleW(), r.sampleMs());
+            RidingValues.Power shown = v.shownPower(t);
+            check(Math.abs(shown.watts - volts[i] * amps[i]) < 1e-6 && shown.direction == RidingValues.Direction.DRAW, "riding mode shows it: " + shown.watts);
+            check(v.shownPowerReading(t).sourceCmd == 0x72, "the bar glides to it");
+            check(Math.abs(v.power(t).watts - 62.0 * 58.3) < 1e-6, "power() itself stays on the push in between");
+        }
+        r.pushed(64.9, -0.1, 2050); v.sample(RidingValues.POWER_KEY, 64.9 * -0.1, 0x90, 2050);
+        check(r.stop() == FastSpeedReads.Stop.NONE, "no stop through the cut");
+        check(v.shownPower(2060).watts == 64.9 * -0.1 && v.shownPowerReading(2060).sourceCmd == 0x90, "the newer push is shown again");
+    }
+
+    /** Braking: regen shows before the push says so (pushes 43.0 A then -5.9 A; reads -2.2 and -3.0 between). */
+    private static void regenOnset() {
+        FastPowerReads r = running(0);
+        RidingValues v = new RidingValues();
+        r.pushed(61.0, 43.0, 1000); v.sample(RidingValues.POWER_KEY, 61.0 * 43.0, 0x90, 1000);
+        r.asked(1300, false);
+        FastPowerReads.Sample a = r.answered(0, answer(64.5, -2.2), null, 1450);
+        check(a != null && a.watts < 0, "-2.2 A 450 ms after a 43 A push: within 15 A + 80 A/s, used");
+        v.fastPower(r.sampleW(), r.sampleMs());
+        RidingValues.Power p = v.shownPower(1460);
+        check(p.direction == RidingValues.Direction.REGEN && p.watts < 0, "shown as regen (negative) before the push says so");
+        r.asked(1650, false); r.answered(0, answer(64.6, -3.0), null, 1800);
+        v.fastPower(r.sampleW(), r.sampleMs());
+        check(Math.abs(v.shownPower(1810).watts - 64.6 * -3.0) < 1e-6, "then -3.0 A");
+        check(v.power(1810).peakRegenW == 0 && v.power(1810).direction == RidingValues.Direction.DRAW, "peaks and the stored direction stay on the push");
+    }
+
+    /** A reading far from the push is held back; the next push confirms it (early news) or contradicts it (stop). */
+    private static void held() {
+        FastPowerReads r = running(0);
+        r.pushed(62, 5, 1000);
+        r.asked(1050, false);
+        check(r.answered(0, answer(62, 50), null, 1100) == null && r.sampleW() == null, "45 A off 100 ms after the push (allowed: 15 + 80 x 0.3 s): held, not shown");
+        r.pushed(62, 48, 2000);
+        check(r.stop() == FastSpeedReads.Stop.NONE, "the next push came to it: no stop");
+        r.asked(2100, false);
+        check(r.answered(0, answer(62, 47), null, 2200) != null, "and reads are used again");
+        FastPowerReads bad = running(0);
+        bad.pushed(62, 5, 1000);
+        bad.asked(1050, false); bad.answered(0, answer(62, 300), null, 1100);
+        bad.pushed(62, 5.5, 2000);
+        check(bad.stop() == FastSpeedReads.Stop.DISAGREES && bad.sampleW() == null, "300 A, and the next push says 5.5: stopped (DISAGREES)");
+        FastPowerReads volts = running(0);
+        volts.pushed(62, 5, 1000);
+        volts.asked(1050, false);
+        check(volts.answered(0, answer(6.2, 5), null, 1100) == null, "a voltage 10x off: held");
+        volts.pushed(62, 5, 2000);
+        check(volts.stop() == FastSpeedReads.Stop.DISAGREES, "not confirmed: stopped");
+        check(FastPowerReads.agrees(62, 5 + 15 + 80, 62, 5, 1000) && !FastPowerReads.agrees(62, 5 + 15 + 80.5, 62, 5, 1000), "tolerance: 15 A + 80 A per second");
+        check(FastPowerReads.agrees(62 + 10, 5, 62, 5, 1000) && !FastPowerReads.agrees(62 + 10.1, 5, 62, 5, 1000), "and 5 V + 5 V per second");
+    }
+
+    /** No push to anchor it (none yet, or older than PUSH_FRESH_MS): not used, no stop. */
+    private static void noAnchor() {
+        FastPowerReads r = running(0);
+        r.asked(100, false);
+        check(r.answered(0, answer(62, 5), null, 250) == null && r.stop() == FastSpeedReads.Stop.NONE, "no push yet: not used");
+        r.pushed(62, 5, 1000);
+        r.asked(1000 + FastPowerReads.PUSH_FRESH_MS, false);
+        check(r.answered(0, answer(62, 5), null, 1001 + FastPowerReads.PUSH_FRESH_MS) == null, "a push older than 2.5 s: not used");
+    }
+
+    /** A reconnect (a new connection generation) starts everything again: stops, samples, pushes and counts. */
+    private static void reconnect() {
+        FastPowerReads r = running(0);
+        r.pushed(62, 5, 0);
+        r.asked(100, false); r.answered(0, answer(62, 6), null, 250);
+        r.asked(400, false); r.answered(2, new byte[0], null, 550);
+        check(r.stop() == FastSpeedReads.Stop.REFUSED && r.sampleW() == null, "refused on the first link");
+        r.reset(true); r.shown(5000);
+        check(r.stop() == FastSpeedReads.Stop.NONE && r.reads() == 0 && r.sampleW() == null, "the new link starts clean");
+        r.asked(5100, false);
+        check(r.answered(0, answer(62, 6), null, 5250) == null, "the old link's push doesn't anchor the new one");
+        r.pushed(62, 6, 6000); r.asked(6100, false);
+        check(r.answered(0, answer(62, 7), null, 6250) != null, "the new link's push does");
+        r.asked(6400, false); r.reset(true);
+        check(!r.outstanding(), "a read out on the old link isn't waited for");
+    }
+
+    /**
+     * Rides shaped like the owner's: current swings between -10 and 58 A at up to 60 A/s, voltage sagging 0.1 V per amp,
+     * pushes every ~1070 ms (lagging up to 150 ms), 0x72 answered 100-400 ms after its ask with the value at a random
+     * moment in between. 25 seeds: no stop, every read with a fresh push used.
+     */
+    private static void rides() {
+        for (int seed = 1; seed <= 25; seed++) {
+            Random rnd = new Random(seed);
+            FastPowerReads r = running(0);
+            double amps = 0, target = 0;
+            double[] trace = new double[70_001];
+            for (int t = 0; t < trace.length; t++) {
+                if (t % 800 == 0) target = rnd.nextDouble() < 0.2 ? -10 + rnd.nextDouble() * 6 : rnd.nextDouble() * 58;
+                double step = 0.06;  // 60 A/s
+                amps += Math.max(-step, Math.min(step, target - amps));
+                trace[t] = amps;
+            }
+            long nextPush = 1000, askAt = 300, answerAt = -1, measured = -1;
+            int used = 0, asked = 0;
+            for (int t = 0; t < trace.length; t++) {
+                if (t == nextPush) { int at = Math.max(0, t - rnd.nextInt(150)); r.pushed(65 - 0.1 * trace[at], trace[at], t); nextPush += 1040 + rnd.nextInt(60); }
+                if (t == answerAt) { if (r.answered(0, answer(65 - 0.1 * trace[(int) measured], trace[(int) measured]), null, t) != null) used++; answerAt = -1; }
+                if (t == askAt) { r.shown(t); r.asked(t, false); asked++; answerAt = t + 100 + rnd.nextInt(300); measured = t + rnd.nextInt((int) (answerAt - t)); askAt = answerAt + 200; }
+            }
+            check(r.stop() == FastSpeedReads.Stop.NONE, "seed " + seed + ": no stop");
+            check(used >= asked - 3, "seed " + seed + ": " + used + " of " + asked + " used");
+        }
+    }
+
+    /** Only riding mode's shown power takes the faster one: energy, peaks and the scale stay on the push. */
+    private static void shown() {
+        RidingValues v = new RidingValues();
+        v.sample(RidingValues.POWER_KEY, 600, 0x90, 1000);
+        double energy = v.rideEnergyWh(), drawScale = v.scale().drawW;
+        v.fastPower(5000.0, 1300);
+        check(v.shownPower(1310).watts == 5000.0, "the newer faster power is shown");
+        check(v.power(1310).watts == 600 && v.power(1310).peakDrawW == 600, "power() and its peak stay on the push");
+        check(v.rideEnergyWh() == energy && v.scale().drawW == drawScale && !v.takeScaleChanged(), "no energy, no scale growth from it");
+        v.fastPower(4000.0, 1200);
+        check(v.shownPower(1310).watts == 5000.0, "an older faster sample is ignored");
+        v.fastPower(null, -1);
+        check(v.shownPower(1310).watts == 600, "dropped (stopped or reconnected): the push");
+    }
+
+    /** The sign rule (PowerSign): a signed current shows draw / regen; an unsigned one keeps the push's reading. */
+    private static void signRule() {
+        RidingValues signed = new RidingValues();
+        signed.sample(RidingValues.POWER_KEY, 300, 0x90, 1000);
+        signed.fastPower(-250.0, 1300);
+        check(signed.shownPower(1310).direction == RidingValues.Direction.REGEN && signed.shownPower(1310).watts == -250, "signed: regen, negative");
+        signed.fastPower(800.0, 1600);
+        check(signed.shownPower(1610).direction == RidingValues.Direction.DRAW, "signed: draw");
+        RidingValues unsigned = new RidingValues();
+        unsigned.sample(RidingValues.SIGN_KEY, 254, 0x79, 900);
+        unsigned.sample(RidingValues.POWER_KEY, 300, 0x90, 1000);
+        unsigned.fastPower(-250.0, 1300);
+        check(unsigned.shownPower(1310).watts == 300 && unsigned.shownPowerReading(1310).sourceCmd == 0x90, "a current this scooter doesn't sign: the push stays");
+    }
+
+    /** Stale or disagreeing: the push. */
+    private static void fallback() {
+        RidingValues v = new RidingValues();
+        v.sample(RidingValues.POWER_KEY, 300, 0x90, 1000);
+        v.fastPower(700.0, 1300);
+        check(v.shownPower(1300 + RidingValues.FAST_POWER_FRESH_MS).watts == 700, "fresh: the faster power");
+        check(v.shownPower(1301 + RidingValues.FAST_POWER_FRESH_MS).watts == null || v.shownPower(1301 + RidingValues.FAST_POWER_FRESH_MS).watts == 300,
+                "older than 1.5 s: the push (or nothing once that's stale)");
+        RidingValues none = new RidingValues();
+        none.fastPower(700.0, 1300);
+        check(none.shownPower(1310).watts == null, "no push at all: nothing");
+        FastPowerReads r = running(0);
+        r.pushed(62, 5, 1000);
+        r.asked(1050, false); r.answered(0, answer(62, 300), null, 1100);
+        r.pushed(62, 5, 2000);
+        v.fastPower(r.sampleW(), r.sampleMs());
+        check(r.sampleW() == null && v.shownPower(1310).watts == 300, "disagreed and stopped: the push");
+    }
+
+    private static void summary() {
+        FastSpeedReads s = new FastSpeedReads();
+        s.reset(new int[]{14, 0}); s.shown(0); s.asked(0); s.answered(0, FastSpeedReadsTest.answer(10, false), 150);
+        FastPowerReads p = running(0);
+        p.asked(300, false); p.answered(0, answer(62, 5), null, 450); p.asked(800, false); p.expire(1800);
+        check(s.summary(p).equals("Faster readings: 3 reads, 2 answers, 1 misses"), "the activity line counts both, numbers only: " + s.summary(p));
+        check(s.summary().equals(s.summary(null)), "speed alone as before");
+    }
+
+    /** BleController wiring the pure rules can't show. */
+    private static void sources() throws Exception {
+        String ble = new String(Files.readAllBytes(new File("src/com/jjricks/volt/BleController.java").toPath()), java.nio.charset.StandardCharsets.UTF_8);
+        check(ble.contains("fastReads.reset(fastSpeedLayout());fastPower.reset(fastPowerSupported());"), "each link starts again on the gates: a family verified by hand (fastLayout) or this scooter's check (FastVerify)");
+        check(ble.contains("private boolean fastPowerSupported(){\n        if(fastLayout()!=null){fastPower.showing(true);return true;}"), "a family verified by hand reads and shows power");
+        check(ble.contains("if(frame==fastPowerQueued){fastPowerQueued=null;fastPowerOwn=!fastPowerShared;if(fastWriteBusy()&&fastPowerOwn){pump();return;}"), "pump drops our 0x72 when a write started since it was queued");
+        check(ble.contains("fastPower.due(powerWanted,readPolicy!=null&&readPolicy.allowed(FastPowerReads.CMD),fastWriteBusy(),"), "queued only with no write in flight");
+        check(ble.contains("boolean fed=f.cmd!=0x7a&&f.cmd!=0x63&&fastFrame(f);\n                if(fed)feed(f.cmd,f.data,now());"), "our own 0x72 answers never reach telemetry (recordings, estimates)");
+        check(ble.contains("fastQueued=null;fastPowerQueued=null;}"), "fastStop forgets the queued 0x72 too");
+        String screen = new String(Files.readAllBytes(new File("src/com/jjricks/volt/RidingScreen.java").toPath()), java.nio.charset.StandardCharsets.UTF_8);
+        check(!screen.contains(".power(now)"), "riding mode's power displays all read shownPower");
+        check(screen.contains("RidingValues.Power p = session.values.shownPower(now);\n        RidingValues.Reading sample = session.values.shownPowerReading(now);"), "the readout and bar take the shown power");
+    }
+}

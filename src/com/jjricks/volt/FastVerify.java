@@ -48,33 +48,10 @@ final class FastVerify {
     static final double HIGH_AMPS = 5, VOLT_MARGIN_V = 0.5, AMP_MARGIN_A = 3, WILD_VOLTS = 3, POWER_SHARE = 0.90;
     static final int WATCH_WINDOW = 20, STRIKES_TO_DEMOTE = 2;
     static final double WATCH_SHARE = 0.8;
+    /** Power answers with no status report carrying power before them on a link: the reports have none (NO_REPORT). */
+    static final int UNREPORTED = 10;
     /** A link that checked this many answers with no strike clears the strikes. */
     static final int CLEAN_LINK = SAMPLES;
-
-    /**
-     * The battery read's (0x72) voltage and current, as the official app and Telemetry.battery read them on every model
-     * (payload after the status byte: voltage mV at 2-5, current mA at 6-9, both 4 bytes little-endian, current's bit 31 the
-     * sign); the UT5 Ultra X answers 36 bytes (Dec 8 2026). Any answer holding both is checked: the comparison with the
-     * status report proves the offsets, and Volt already shows a 0x72 voltage and current every 2 s on every model.
-     */
-    static final int BATTERY_MIN_LENGTH = 10, BATTERY_VOLTS_AT = 2, BATTERY_AMPS_AT = 6;
-    /** The status report's (0x90) voltage and current (payload after the status byte: 8-11 and 12-15, the same encoding). */
-    static final int STATUS_VOLTS_AT = 8, STATUS_AMPS_AT = 12;
-
-    /** A 0x72 answer's {volts, amps}, or null when it is too short to hold them. */
-    static double[] battery(byte[] payload) {
-        if (payload == null || payload.length < BATTERY_MIN_LENGTH) return null;
-        return new double[]{u32(payload, BATTERY_VOLTS_AT) / 1000.0, signed(u32(payload, BATTERY_AMPS_AT)) / 1000.0};
-    }
-    /** A 0x90 report's {volts, amps}, or null when it carries none (shorter: some families report power only in 0x72). */
-    static double[] status(byte[] payload) {
-        if (payload == null || payload.length < STATUS_AMPS_AT + 4) return null;
-        return new double[]{u32(payload, STATUS_VOLTS_AT) / 1000.0, signed(u32(payload, STATUS_AMPS_AT)) / 1000.0};
-    }
-    private static long u32(byte[] b, int at) {
-        return (b[at] & 255L) | (b[at + 1] & 255L) << 8 | (b[at + 2] & 255L) << 16 | (b[at + 3] & 255L) << 24;
-    }
-    private static long signed(long raw) { return (raw & 0x80000000L) != 0 ? -(raw & 0x7fffffffL) : raw; }
 
     enum State { UNKNOWN, VERIFYING, VERIFIED, FAILED }
     /** Why a reading FAILED (NONE otherwise). Stored by ordinal: only ever add at the end. */
@@ -203,6 +180,7 @@ final class FastVerify {
         private long reportMs = -1;
 
         void clear() { times.clear(); values.clear(); report = null; reportMs = -1; }
+        boolean reported() { return reportMs >= 0; }
         /** An answer (only once a report has come; one older than the last report has missed its turn). */
         void answer(double[] v, long atMs) {
             if (reportMs < 0 || atMs < reportMs) return;
@@ -231,7 +209,7 @@ final class FastVerify {
         final Record record;
         private final Pending speedPending = new Pending(), powerPending = new Pending();
         private final boolean[] speedWindow = new boolean[WATCH_WINDOW], powerWindow = new boolean[WATCH_WINDOW];
-        private int speedSeen, powerSeen, speedChecked, powerChecked;
+        private int speedSeen, powerSeen, speedChecked, powerChecked, powerUnreported;
         private boolean speedStopped, powerStopped, changed;
 
         Link(Record record) { this.record = record; }
@@ -250,8 +228,11 @@ final class FastVerify {
                 if (v.counted) judge(true, v);
             });
         }
+        /** A 0x72 answer (FastPowerReads.decode); UNREPORTED of them before any report with power: NO_REPORT. */
         void powerAnswer(double volts, double amps, long atMs) {
-            if (Double.isFinite(volts) && Double.isFinite(amps)) powerPending.answer(new double[]{volts, amps}, atMs);
+            if (!Double.isFinite(volts) || !Double.isFinite(amps)) return;
+            if (!powerPending.reported() && ++powerUnreported >= UNREPORTED) powerUnreported();
+            powerPending.answer(new double[]{volts, amps}, atMs);
         }
         void powerReport(double volts, double amps, long atMs) {
             if (!Double.isFinite(volts) || !Double.isFinite(amps)) return;
