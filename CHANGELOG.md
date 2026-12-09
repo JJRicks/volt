@@ -2,48 +2,67 @@
 
 ## 2.0.8 — 2026-12-08
 
-Volt 2.0.8 keeps Range at this pace in riding mode while Volt is still learning your scooter, with a **?** that says what it needs, adds a Battery temperature line to a ride's readings, counts the rides as a long Rides list loads, can show your NAVEE account number in My scooters, and turns the handlebar PIN or proximity unlock on or off in one tap. Plus fixes to backups and restores, recordings, controls and Maintenance.
+Volt 2.0.8 makes setup ask what you have before it shows the ways in, keeps every saved scooter when part of that list can't be read, checks a backup after saving it, and lists the scooter's warning codes in a ride's details. It adds energy recovery **Off** as an Experimental try where NAVEE's app offers only Low to High, faster live readings for the UT5 Ultra X (Experimental), and a note on EU models that you can dismiss. It also keeps Range at this pace in riding mode while Volt is still learning your scooter, makes the PIN switches one tap, and can show your NAVEE account number. Plus fixes to backups and restores, recordings, controls and Maintenance.
 
+- **Setup asks first.** Setup now asks one question a page: whether you already have a key or a backup, whether you'll keep using the NAVEE app with this scooter, and what you have to hand (a computer with Chrome or Edge, a USB cable). Then it lists the best ways in for you, with the first one chosen, and every other way below them. **Make a new owner key** comes first only when this is your first time and you'll use Volt only.
+- **Set up with your NAVEE account number.** If you have a key, setup now offers **Use your NAVEE account number**: type the number shown in My scooters in Volt on another phone, and Volt makes the same key the NAVEE app uses.
+- **Saved scooters Volt can't read.** If part of the phone's saved scooter list can't be read, Volt no longer drops the scooters after it, owner keys included. It shows and connects to every scooter it can read and keeps the rest unchanged. **My scooters** explains, and **Set it aside** moves the unreadable part out of the way, still on the phone and still in your next backup. Until then, changes to your scooters last only until Volt closes, and adding, forgetting or releasing a scooter waits.
+- **Backups are checked after saving.** Volt now reads a backup file back after saving it, wherever you saved it. Only a file that matches what Volt wrote counts as backed up. If not, Volt says **Volt couldn't check the saved backup. Save it again or somewhere else.**
+- **Scooter warning codes after the ride.** Ride details get a **Scooter warning codes** section when the scooter showed a code during the ride, such as code 36: each code, when it showed and for how long. Rides recorded before the update show theirs too.
+- **Energy recovery Off (Experimental).** On models where NAVEE's app offers only Low, Medium and High, **Experimental controls** now offers Off as a try. With it off, your brakes do more of the stopping.
+- **Faster live readings (UT5 Ultra X, Experimental).** A new switch in **Experimental controls**, off to start, lets riding mode ask the scooter for its speed between its own once-a-second updates, so the big number keeps up better. It only reads, uses a little more Bluetooth, and shows only on the UT5 Ultra X for now. Recordings and the range estimate are unchanged.
+- **[PLACEHOLDER: #1006 / #1008, not merged yet. Fill in or remove before release.]** Faster live power, and faster readings on by default with an automatic check per scooter.
+- **"Limited features on EU models".** On a scooter whose region keeps a control from it (today, Top speed outside the US, China and Russia), the scooter pages now say so, with an **×** to dismiss it. Once dismissed, it stays away for that scooter.
 - **Range at this pace while Volt learns.** On a scooter Volt hasn't learned yet, riding mode's Range at this pace no longer quietly turns into the scooter's own range under the same name. It stays, greyed, with a blue **?** beside it. While you're stopped, tap it to see what Volt still needs, for example **Record 2 more rides, using about 13% more battery.**
 - **Battery temperature on a ride.** Ride details' **Ride readings** graph can show the battery's temperature during the ride, in °C or °F as your units say. It's off until you choose it.
 - **Reading rides… 42 of 135.** When Rides takes more than a moment to load, a line under the placeholder rows counts the rides read so far.
 - **Your NAVEE account number.** In **My scooters**, a scooter whose owner key came from NAVEE's app shows its NAVEE account number. It stays hidden until you tap **Show**, then offers **Copy**, and hides again when you leave Volt.
-- **One tap for the PIN and proximity unlock.** Turning the handlebar PIN on or off, or turning proximity unlock on, needs a recent reading of the PIN state. Before, Volt read it and asked you to tap again; now it reads it and finishes the change.
+- **One tap for the PIN and proximity unlock.** Turning the handlebar PIN on or off, or turning proximity unlock on, needs a recent reading of the PIN state. Volt now reads it when Security opens, and if a change still needs one, it reads it and finishes the change instead of asking you to tap again.
 - **Control names in your language.** **Applying …**, **Reading …** and the confirmation after a change now name the control in Volt's language. They used its English name in every language.
-- **No "Limited controls" banner on known models.** **Limited controls on this model** now shows only while Volt can't yet tell which model your scooter is, still with **Identify**.
+- **No "Limited controls" banner on known models.** **Limited controls on this model** now shows only while Volt can't yet tell which model your scooter is, or when what the scooter says about its model disagrees, still with **Identify**.
 - **Languages:** all new and changed text in this release is translated in all ten beta languages, with no English fallback. The What's new notes themselves stay in English.
 
-### Riding mode
+### Setup
 
-- **The ?.** It shows wherever Range at this pace does, in Focus, Halo and Trace. Two rings pulse out of it until your first tap, never while you're moving or with animations turned off. Tapping while moving does nothing, and riding off closes the sheet. The sheet counts rides, battery used and distance from your own recordings; only rides from the last 90 days count, and it says so when older ones no longer do. A scooter that never reports its power use keeps Volt's approximate range, and the **?** explains why.
+- **The questions.** Answers you've given are outlined when you come back, and a line above the ways sums them up, with **Change** to go back to the first question. Not sure about the NAVEE app counts as keeping it, so Volt suggests the ways that copy its key. On the unfolded Fold, the question pages show the steps beside them. A way your phone can't take, such as Shizuku before Android 11, stays listed, dimmed, and says why.
+- **The account number.** Spaces between digit groups are fine. Volt refuses a number with 13 digits or more (that's the NAVEE ID, not the account number) and anything that isn't a whole number. If the scooter refuses the key, nothing changes on it, and **Set up another way** takes you back to the ways. The number itself is never saved or sent anywhere.
+- **Correcting a mistyped key.** If you type an owner key in setup, then correct it, Volt now keeps the first key while a scooter may have taken it, instead of deleting the only copy. A typed key also goes to no other scooter until the one it went to first refuses it, and **Set up another way** shows when it's stuck there. A backup now carries which scooter a typed key went to.
+- **The connection report** you can send now says which way the scooter was set up, never the key or the account number.
 
 ### Rides and recording
 
+- **Warning codes.** A code that flickers off for under a second stays one row. A code still showing when the recording stopped says **to the end**, and a Bluetooth gap ends it at what Volt last saw. Volt doesn't know what each number means, and the section says so. Rides without a code look as before.
 - **The live chart on long rides.** On a ride longer than about 20 minutes, the Ride page's live chart broke into separate dots. It now stays a line, breaking only where the recording has a gap, as the saved ride's chart does.
-- **Battery temperature.** Past rides get the line too. A missing reading or a gap breaks the line, and a ride without temperatures shows no data.
-- **Retry save finishes the ride.** After a storage-full pause, **Retry save** could leave the ride unfinished, to be recovered at the next launch. It now saves as it should.
-- **A charge recording cut short stays readable.** If Android closed Volt in the middle of writing a charge recording, the recording could become unreadable. It's now closed off cleanly and kept.
+- **Battery temperature.** Past rides get the line too. A missing reading or a gap breaks the line, and a ride without temperatures shows no data. On long rides, the shortened preview no longer loses the line's breaks or its few temperature readings.
+- **Retry save finishes the ride.** After a storage-full pause, **Retry save** could leave the ride unfinished, to be recovered at the next launch. It now saves as it should, even when the failed write left half a row behind.
+- **A charge recording cut short stays readable.** If Android closed Volt, or storage filled, in the middle of writing a charge recording, the recording could become unreadable. It's now closed off cleanly and kept.
 - **Night vision's schedule after a restore.** Sunset and sunrise come from the area of your latest ride again; after a restore they could come from an older one. A broken GPS reading can no longer place them at latitude 0.
+
+### Riding mode
+
+- **The ?.** It shows wherever Range at this pace does, in Focus, Halo and Trace, on chips too. Two rings pulse out of it until your first tap, never while you're moving or with animations turned off. Tapping while moving does nothing, and riding off closes the sheet. The sheet counts rides, battery used and distance from your own recordings; only rides from the last 90 days count, and it says so when older ones no longer do. A scooter that never reports its power use keeps Volt's approximate range, and the **?** explains why.
+- **Faster live readings.** Only the big number, Halo's ring and its glide use them, and only while riding mode is in front. If the scooter's answers stop or don't match its own updates, riding mode goes back to those until the next connection.
 
 ### Controls and Home
 
-- **XT5 Max.** **Experimental controls** no longer offers the speed cap, hill descent control, hill start assist or parking assist: its firmware ignored every try. Its drive modes are named Walk, Drive and Sport, and Volt stops asking its owners for a compatibility report.
+- **Energy recovery Off.** It's offered only on identified models whose official app has no Off, with the usual Experimental checks: parked, owner, unlocked, not recording. If the scooter keeps its level, the try ends as **No change seen**. A scooter left at Off now reads Off on the ordinary row, which still offers Low, Medium and High.
+- **The EU models note.** It shows only once the model and its region are known, and never on US, Chinese or Russian scooters. The dismissal is kept in backups with its scooter.
+- **XT5 Max.** **Experimental controls** no longer offers the speed cap, hill descent control, hill start assist or parking assist: its firmware ignored every try. A try of one of them left unfinished by 2.0.7 no longer holds automatic charge recording. Its drive modes are named Walk, Drive and Sport, and Volt stops asking its owners for a compatibility report.
 - **Power without a direction.** On a scooter that doesn't say whether current is flowing in or out, such as the GT3 Max, the Battery card's Power is plain instead of tinted as draw or regen.
-- **Unset values on Home.** A Home tile or Clean Home circle showing a setting that's at its default, such as an unset charge limit, now shows it the way the Controls page names it, instead of **—** read out as an unreadable value.
+- **Unset values on Home.** A Home tile or Clean Home circle showing a setting that's at its default, such as an unset charge limit, now shows it the way the Controls page names it, shortened to fit a narrow tile, instead of **—** read out as an unreadable value.
+- **The handlebar PIN.** Turning the PIN off when it's already off now says **Handlebar PIN is already off.** A second tap on a switch that's waiting for its reading cancels the change with nothing sent, and a reading that times out says so. A late answer to an earlier reading no longer counts as the answer to a newer one.
 - **Unlocked is easier to read** on the lock bar, in both themes.
 
 ### Back up & restore
 
+- **Checking the saved file.** The check reads the whole file back from where you saved it, Drive or an SD card included. A save that can't be read back within 20 seconds counts as unchecked. Before the save, Volt also checks that the backup restores, and says **Not enough free storage** if there isn't room to check it. Your owner keys count as backed up only after both checks pass.
+- **Unreadable saved scooters.** While part of the list can't be read, a merge restore and **Replace everything** wait, and Back up saves what Set it aside would. Owner keys in the set-aside part are protected like any other: **Replace everything** asks for a backup holding them first.
 - **Replace everything after an Add preview.** Previewing **Add** with a scooter matched, then going back and choosing **Replace everything**, installed the backup's rides and charges under the scooter you'd matched. It now installs them as the backup holds them.
 - **A ride saved after the review.** If a ride or charge is saved between the review and your tap, **Replace everything** now stops before changing anything and asks you to review again, so it can't remove a recording it didn't list.
 - **Layout files keep riding mode's layout.** Restoring a Widgets layout file no longer clears that scooter's riding-mode layout and power scale.
 - **A damaged Widgets layout is kept.** If the stored Widgets Home layout can't be read, for example after a damaged restore, Home shows the default widgets but keeps the stored layout until you change something, instead of overwriting it and carrying the defaults into every later backup.
 - **Owner keys in a damaged scooter list.** **Replace everything** now protects an owner key even when this phone's list of saved scooters can't be fully read, and asks you to back up this phone first.
 - **Screenshots work** on the Back up & restore screen. It was the only screen in Volt that blocked them.
-
-### Setup
-
-- **Correcting a mistyped key.** If you type an owner key in setup, then correct it, Volt now keeps the first key while a scooter may have taken it, instead of deleting the only copy. A typed key also goes to no other scooter until the one it went to first refuses it.
 
 ### Charging and Maintenance
 
