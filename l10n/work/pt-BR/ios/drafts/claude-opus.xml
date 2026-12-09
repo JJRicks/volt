@@ -128,7 +128,7 @@
     <string name="ios_security_proximity_unknown_pairing" volt:src="15b88f453a422b0b600cb88e92a9706fbb14fb8c">O desbloqueio por proximidade está ativado. O iOS não informa ao Volt se este iPhone está pareado com o patinete. Desative aqui o desbloqueio por proximidade se você não o usa.</string>
     <string name="ios_security_pair_title" volt:src="a6476efb07452d2af4d0d26f29a4d0eec655b5b5">Pareamento no iPhone</string>
     <string name="ios_security_pair_body" volt:src="aaea6f68e9147ea771c6bc74247cd9899cae5cba">O iOS só pareia um iPhone com um dispositivo Bluetooth pelo próprio aviso, quando o dispositivo pede. O Volt não consegue iniciar um pareamento nem ver se existe um, então não consegue ativar o desbloqueio por proximidade a partir deste iPhone. Desativar funciona.</string>
-    <string name="ios_security_pair_value" volt:src="f369696004a246cdd83bd41d9dfa96cf74b76431">Indisponível</string>
+    <string name="ios_security_pair_value" volt:src="f369696004a246cdd83bd41d9dfa96cf74b76431" volt:attempt="2">Não disponível</string>
     <string name="ios_security_proximity_unknown_chip" volt:src="697d42a9dac2ec5973902547b9a83d322accc5d3">Pareamento desconhecido</string>
     <string name="ios_security_release_backup_needed" volt:src="de296a10b5efc6384bb0387708f9969e1651c871">Uma desassociação bem-sucedida remove este patinete e a chave de proprietário dele deste iPhone. Salve primeiro um backup com esta chave, para que a chave nunca se perca se o patinete não tiver sido desassociado.</string>
     <string name="ios_security_proximity_confirmed_on" volt:src="ee08129a596fe2fe7bb1998980bc17065a0d1975">Desbloqueio por proximidade ativado, confirmado.</string>

@@ -150,5 +150,5 @@
     </plurals>
     <string name="ios_widget_battery_description" volt:src="90b081b5770890195a687cfdf042fb261aa415e8">Scooter’ınızın pil seviyesi ve menzili, Volt’un en son gördüğü haliyle.</string>
     <string name="ios_widget_charging_description" volt:src="bdd6dcdeb33fdceab6f4f224a32d09b5506fd505">Scooter’ınızın şarjı ve dolmasına kalan süre, Volt’un en son gördüğü haliyle.</string>
-    <string name="ios_widget_lock_description" volt:src="d8c4b17b1f433eb49a228d691748cc4134f4c322">Volt scooter’ınızı en son gördüğünde kilitli olup olmadığı. Kilit çubuğunu açmak için dokunun.</string>
+    <string name="ios_widget_lock_description" volt:src="d8c4b17b1f433eb49a228d691748cc4134f4c322" volt:attempt="2">Volt scooter’ınızı en son gördüğünde kilitli olup olmadığı. Kilit çubuğuna gitmek için dokunun.</string>
 </resources>

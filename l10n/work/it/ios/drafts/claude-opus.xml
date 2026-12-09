@@ -16,7 +16,7 @@
     <string name="ios_key_saved_confirm" volt:src="3b866e1b5509b0e12e10527cbc1d4e478d8e2101">Ho salvato questa chiave in un posto sicuro</string>
     <string name="ios_keys_saved_confirm" volt:src="dc7bcd72f3061b1e256bed6549ab8641e329a63e">Ho salvato queste chiavi in un posto sicuro</string>
     <string name="ios_key_saved_label" volt:src="59094ccdc37d9021ad47aa77ec377caa1d65e61b">Chiave salvata</string>
-    <string name="ios_key_pending_label" volt:src="43c0c53d62cd1c41cd661c6653d4fe91536a2b26">Nuova chiave, non ancora confermata</string>
+    <string name="ios_key_pending_label" volt:src="43c0c53d62cd1c41cd661c6653d4fe91536a2b26" volt:attempt="2">Nuova chiave, ancora non confermata</string>
     <string name="ios_key_replace_pending_title" volt:src="beb432d2fba061e2f67f2bb362c61bc1c241b0b4">Sostituire la chiave in attesa?</string>
     <string name="ios_key_replace_pending_message" volt:src="c897aab691bf7296eae30dc811d66eb7c218a87b">Una nuova chiave per questo monopattino è ancora in attesa del controllo del proprietario. Se aggiungi un\'altra chiave, la sostituisce.</string>
     <string name="ios_key_replace_pending_save_body" volt:src="14943162daf8d0134738988ba6640382573baf35">Il monopattino potrebbe essere già legato alla chiave in attesa. Scrivila o copiala in un posto sicuro prima di sostituirla.</string>

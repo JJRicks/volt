@@ -128,7 +128,7 @@
     <string name="ios_security_proximity_unknown_pairing" volt:src="15b88f453a422b0b600cb88e92a9706fbb14fb8c">Odblokowanie zbliżeniowe jest włączone. iOS nie informuje aplikacji Volt, czy ten iPhone jest sparowany z hulajnogą. Jeśli nie korzystasz z odblokowania zbliżeniowego, wyłącz je tutaj.</string>
     <string name="ios_security_pair_title" volt:src="a6476efb07452d2af4d0d26f29a4d0eec655b5b5">Parowanie na iPhonie</string>
     <string name="ios_security_pair_body" volt:src="aaea6f68e9147ea771c6bc74247cd9899cae5cba">iOS paruje iPhone’a z urządzeniem Bluetooth tylko przez własny monit, gdy urządzenie o to poprosi. Volt nie może rozpocząć parowania ani sprawdzić, czy istnieje, więc nie może włączyć odblokowania zbliżeniowego z tego iPhone’a. Wyłączanie działa.</string>
-    <string name="ios_security_pair_value" volt:src="f369696004a246cdd83bd41d9dfa96cf74b76431">Niedostępne</string>
+    <string name="ios_security_pair_value" volt:src="f369696004a246cdd83bd41d9dfa96cf74b76431" volt:attempt="2">Nie jest dostępne</string>
     <string name="ios_security_proximity_unknown_chip" volt:src="697d42a9dac2ec5973902547b9a83d322accc5d3">Parowanie nieznane</string>
     <string name="ios_security_release_backup_needed" volt:src="de296a10b5efc6384bb0387708f9969e1651c871">Udane zrzeczenie się usuwa tę hulajnogę i jej klucz właściciela z tego iPhone’a. Najpierw zapisz kopię zapasową z tym kluczem, aby klucz nigdy nie przepadł, jeśli zrzeczenie się nie powiodło.</string>
     <string name="ios_security_proximity_confirmed_on" volt:src="ee08129a596fe2fe7bb1998980bc17065a0d1975">Odblokowanie zbliżeniowe włączone, potwierdzono.</string>
