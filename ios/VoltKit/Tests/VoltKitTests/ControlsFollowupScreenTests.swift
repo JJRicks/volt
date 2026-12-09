@@ -101,6 +101,19 @@ final class ControlsFollowupScreenTests: XCTestCase {
         }
     }
 
+    /// P4 (port I's follow-up): the Controls row's spoken note and chip are lower-cased in English, as Android's row
+    /// (MainActivity.rowStateNote's lowerInEnglish), and keep their case in other languages.
+    func testTheRowsSpokenNoteIsLowerCasedInEnglishOnly() {
+        let refused = CapabilityResolver.decide("charge_limit", Self.groupS, Self.status(limit: 0), Self.parked())
+        let words = refused.reasonText
+        XCTAssertNotEqual(words, words.lowercased(), "a note with capitals: \(words)")
+        XCTAssertEqual(ControlsText.rowStateNote(words), ControlsText.stateNote(words.lowercased(with: SearchFold.root)))
+        TextCatalog.withLanguage("de") {
+            let german = refused.reasonText
+            XCTAssertEqual(ControlsText.rowStateNote(german), ControlsText.stateNote(german), "only English lower-cases (Fmt.legacy)")
+        }
+    }
+
     // MARK: #988: the try sheet's "why" line
 
     /// Android's labWhy (version 22) gives energy recovery Off beside a Low–High settings row the standard caveat

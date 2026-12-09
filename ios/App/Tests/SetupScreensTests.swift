@@ -1481,6 +1481,13 @@ final class SetupScreensTests: XCTestCase {
         XCTAssertEqual(AccountKeyOffers.Records(settings).get(kW), sighting.address!.text, "W's tie unchanged")
         XCTAssertEqual(NewOwnerKey.offer(AccountKeyOffers.Records(settings).get(kW), savedMac: nil, address: sightingB.address!.text), .ELSEWHERE)
         XCTAssertFalse(MadeKeyPromptHost.due(r!, key: key, settings: settings), "no made-key popup for a typed key")
+        // #1016 r2: setup ends (skipped): a Couldn't connect report on W, whose attempts were made during setup before
+        // Set up another way let go of it, still says so, as one on R does; another scooter's doesn't.
+        session.path = .account
+        session.endWithReport()
+        XCTAssertEqual(session.report(for: w.id)["recorded"], .bool(true), "W's attempts were made during setup")
+        XCTAssertEqual(session.report(for: r!.id)["recorded"], .bool(true))
+        XCTAssertEqual(session.report(for: UUID())["recorded"], .bool(false))
     }
 
     /// #989 F01 + F03: a typed key's tie and a made key's record merged onto setup's own scooter by a restore: setup

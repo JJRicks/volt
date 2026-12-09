@@ -67,6 +67,11 @@ extension SetupSession {
             if let ended = endedReport, ended.ids.contains(id) { return ended.report }
             return SetupWays.report(way: nil, keepsNavee: nil, shown: nil)
         }
+        return setupReport()
+    }
+
+    /// This setup's view for its scooters: the way, the NAVEE answer and the refusal shown (any of its scooters alike).
+    func setupReport() -> DiagnosticsMap {
         let hasKey = have == SetupWays.HAVE_YES
         return SetupWays.report(way: SetupWays.way(pathSet ? path.rawValue : nil),
                                 keepsNavee: SetupWays.keepsNavee(hasKey ? SetupWays.HAVE_YES : SetupWays.HAVE_NO, navee),

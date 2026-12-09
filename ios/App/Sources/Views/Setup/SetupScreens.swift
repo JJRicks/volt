@@ -85,6 +85,9 @@ final class SetupSession: ObservableObject {
     /// The scooter this setup created (Android's KEY_CREATED): until an owner check accepts its key, a corrected key or
     /// another route reuses or releases it (SetupConnectView.reuseOrRelease).
     @Published var createdID: UUID?
+    /// The scooters "Set up another way" let go of (keepReport): the setup that ends still reports its attempts on them
+    /// (endWithReport), so a later Couldn't connect report doesn't say they weren't made during setup (#1016 r2).
+    private(set) var letGo: Set<UUID> = []
     @Published var error: String?
     /// Setup run again from My scooters' Add a scooter or Settings' checklist (Android's restart: KEY_RERUN): the path
     /// page says Cancel instead of Skip, and Cancel returns to `returnPath`.
@@ -144,13 +147,19 @@ final class SetupSession: ObservableObject {
         madeKey = nil; accountKey = nil; notice = nil; scooterID = nil; createdID = nil; error = nil; rerun = false; returnPath = []
         ownerFile = nil; ownerFileRefusal = nil; keyUpdatePick = nil; madeKeylessID = nil; madeKeylessPriorRole = 0; keyUpdateRole = nil
         homeStylePick = nil
-        pathSet = false; endedReport = nil
+        pathSet = false; endedReport = nil; letGo = []
     }
 
-    /// The report section of the setup about to end, kept over the reset (SetupBack.leave, finish).
+    /// Before setup lets go of its scooters ("Set up another way"): they stay this setup's for the report it ends with.
+    func keepReport() {
+        letGo.formUnion([scooterID, createdID].compactMap { $0 })
+    }
+
+    /// The report section of the setup about to end, kept over the reset (SetupBack.leave, finish): for its scooters now
+    /// and the ones it let go of on the way (keepReport).
     func endWithReport() {
-        let ids = Set([scooterID, createdID].compactMap { $0 })
-        let ended = ids.first.map { (ids: ids, report: report(for: $0)) }
+        let ids = Set([scooterID, createdID].compactMap { $0 }).union(letGo)
+        let ended: (ids: Set<UUID>, report: DiagnosticsMap)? = ids.isEmpty ? nil : (ids: ids, report: setupReport())
         reset()
         endedReport = ended
     }

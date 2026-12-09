@@ -154,6 +154,25 @@ final class SimulatedRideIsolationTests: XCTestCase {
         XCTAssertEqual(try BackupArchive.inventory(store)["rides"]?[0], 1, "Back up counts the real ride only")
     }
 
+    /// #1028 r4: a START row longer than the 4 KB head (only a crafted file has one) isn't complete in the head, so the
+    /// bounded read decides: the simulated ride is still found and never travels; a real ride with as long a START
+    /// still does.
+    func testAStartLongerThanTheHeadIsStillFound() throws {
+        let store = try BackupRestoreStore(root.appendingPathComponent("app"))
+        let lib = try RideLibrary(directory: store.files.appendingPathComponent("rides"), heldDirectory: root.appendingPathComponent("held"))
+        let label = String(repeating: "x", count: 5_000)
+        let sim = try lib.start(scooterId: "simulation", label: label, wallMs: now - 2 * day, monoMs: 0)
+        _ = try lib.stop(wallMs: now - 2 * day + 60_000, monoMs: 60_000)
+        let real = try lib.start(scooterId: "A", label: label, wallMs: now - day, monoMs: 0)
+        _ = try lib.stop(wallMs: now - day + 60_000, monoMs: 60_000)
+        let head = try XCTUnwrap(RideArchive.journalHead(try lib.journal(sim)))
+        XCTAssertNil(RideJournal.start(String(decoding: head, as: UTF8.self)), "no complete START in the head")
+        XCTAssertEqual(RideArchive.simulatedRides(store.files), [sim])
+        let collected = try BackupArchive.collect(BackupSourceFiles(files: store.files, database: nil), ["rides"]).map(\.name)
+        XCTAssertTrue(collected.contains("files/rides/\(real).csv"), "\(collected)")
+        XCTAssertFalse(collected.contains { $0.contains(sim) }, "\(collected)")
+    }
+
     /// Council #1028 r2 F06: a phone journal left empty (Volt ended while its header was written) gets its header back
     /// when a recovery ends the ride, so a restore reads it; a journal with whole lines keeps them, an absent one stays
     /// absent. Real rides go through the same repair.

@@ -149,6 +149,11 @@ final class BuildNumberScriptTests: XCTestCase {
         try edit("    android:versionCode=\"67\"\n    android:versionName", "  android:versionCode=\"67\"\n    android:versionName", "re-indent")
         XCTAssertEqual(try number(own), "6700006", "a re-indented attribute isn't a bump")
         XCTAssertEqual(try number(own, ["VOLT_RELEASE": "1"]), "6700006")
+        // #1033 r1 F01: a commented-out attribute with spaces around '=', on its own line above <manifest>, is neither
+        // read as the code (it comes first) nor taken for a bump to 66.
+        try edit("<manifest ", "<!--\n    android:versionCode = \"66\"\n-->\n<manifest ", "a spaced comment")
+        XCTAssertEqual(try number(own), "6700007", "a spaced, commented-out attribute isn't the code")
+        XCTAssertEqual(try number(own, ["VOLT_RELEASE": "1"]), "6700007")
         // A real bump still is.
         try edit("android:versionCode=\"67\"\n    android:versionName", "android:versionCode=\"68\"\n    android:versionName", "bump to 68")
         XCTAssertEqual(try number(own), "6800000", "the bump to 68")
