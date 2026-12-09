@@ -60,6 +60,10 @@ on:
       - 'tools/l10n/gen_catalog.py'
       - 'tools/l10n/gen_ios_catalog.py'
       - 'tools/l10n/ios_english_check.py'
+      # The scooter pictures: the app bundles Android's photos, or in the store flavour our own drawings
+      # (Config/scooter-art.sh), and StoreArtScriptTests compares the two sets byte for byte.
+      - 'res/drawable-nodpi/**'
+      - 'store-art/**'
       # The app bundles the Android app's Saira font files.
       - 'res/font/**'
       # ... and Saira's licence, shown in About › Licenses › View full notices (SettingsIndexLayoutTests reads it).

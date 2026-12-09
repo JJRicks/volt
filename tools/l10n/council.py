@@ -743,10 +743,11 @@ SET_ID = re.compile(r"^[0-9a-f]{12}$")
 
 
 def current_english(paths, area):
-    """{key: (kind, source hash)} of an area's translatable keys in file order, from res/values/, not a pack."""
-    sources, _ = translib.load_source(paths)
+    """{key: (kind, source hash)} of an area's translatable keys in file order, from res/values/ (the iPhone area's
+    ios/Text/strings_ios.xml), not a pack."""
+    sources, _ = translib.load_source(paths, ios=True)
     if area not in sources:
-        raise translib.L10nError("no res/values/strings_%s.xml" % area)
+        raise translib.L10nError("no %s" % paths.rel(paths.area_file("values", area)))
     return collections.OrderedDict((s.key, (s.kind, translib.source_sha1(s.kind, s.items)))
                                    for s in sources[area] if s.translatable)
 
@@ -758,7 +759,7 @@ def pack_out_of_date(paths, pack):
     if english != shown:
         return "the English changed: %s" % ", ".join(sorted(k for k in set(english) | set(shown)
                                                             if english.get(k) != shown.get(k))[:5])
-    sources, _ = translib.load_source(paths)
+    sources, _ = translib.load_source(paths, ios=True)
     safety = translib.effective_safety([s for s in sources[pack["area"]] if s.translatable])
     marked = sorted(e["key"] for e in pack["entries"] if safety.get(e["key"]) != e["safety"])
     if marked:
@@ -1279,7 +1280,7 @@ def audit_compare(paths, tag, area, name, model, partial=False, out=None):
     draft = translib.read_draft(draft_file(paths, tag, area, draft_name))
     if model in translib.drafter_models(draft):
         out.write("  note: %s also drafted this text; this record shows that\n" % model)
-    sources, _ = translib.load_source(paths)
+    sources, _ = translib.load_source(paths, ios=True)
     english = dict((s.key, s) for s in sources.get(area, []) if s.translatable)
     path = paths.work(tag, area, "audit", "compare.tsv")
     table = read_audit_table(path, AUDIT_COMPARE_HEADER)
@@ -1485,7 +1486,7 @@ def print_usage(totals, out=None):
 
 def drafts_status(paths, tag, names=None, use_java=True):
     translib.load_language(paths, tag)
-    sources, _ = translib.load_source(paths)
+    sources, _ = translib.load_source(paths, ios=True)
     font = fontmetrics.Font(paths.font())
     measurer = fontmetrics.Measurer(paths.font(), use_java=use_java)
     approx = fontmetrics.Measurer(paths.font(), use_java=False)
@@ -2767,7 +2768,7 @@ def decide(paths, tag, area, final=False, use_java=True):
 def owner_decisions(paths, tag, area, pack):
     """{key: owner decision} of this area; L10nError when one cannot be kept (translib.owner_pin_problems)."""
     pins = dict((k, p) for k, p in translib.load_owner_decisions(paths, tag).items() if p["area"] == area)
-    problems = translib.owner_pin_problems(paths, tag, translib.load_source(paths)[0], area)
+    problems = translib.owner_pin_problems(paths, tag, translib.load_source(paths, ios=True)[0], area)
     entries = dict((e["key"], e) for e in pack["entries"])
     for key, pin in translib.load_owner_decisions(paths, tag).items():
         if key in entries and pin["area"] != area:
@@ -2926,15 +2927,20 @@ def write_decisions(paths, tag, area, final=False, use_java=True, out=None):
 BETA_MAX_FALLBACK = 0.02
 
 
-def beta_report(paths, tag):
+def beta_report(paths, tag, ios=False):
     """(passes, lines). Fallback counts every translatable key merge.py would leave to English.
+
+    Android's areas only; with ios, the iPhone-only area alone (ios/Text/strings_ios.xml, which Android never shows),
+    by the same rules.
 
     A lock or alarm key must also be safety-agreed, the only translated outcome decide() gives one: all
     three providers, a back-translation and the judge's confirmation. Claude's drafts alone never reach it.
     """
     lang = translib.load_language(paths, tag)
     categories = translib.plural_categories(lang)
-    sources, _ = translib.load_source(paths)
+    sources, _ = translib.load_source(paths, ios=ios)
+    if ios:
+        sources = collections.OrderedDict((a, rows) for a, rows in sources.items() if a == translib.IOS_AREA)
     total = fallback = 0
     blocking, unconfirmed, refused, lines = [], [], [], []
     for area, rows in sources.items():
@@ -3068,6 +3074,7 @@ def main(argv=None):
     p.add_argument("--final", action="store_true", help="keys still waiting fall back to English")
     p = sub.add_parser("beta")
     p.add_argument("--tag", required=True)
+    p.add_argument("--ios", action="store_true", help="the iPhone-only area (ios/Text/strings_ios.xml) instead of Android's")
     p = sub.add_parser("audit-prompt", help="a blind back-translation prompt of a draft's safety keys (QA record)")
     area_args(p)
     p.add_argument("--name", required=True)
@@ -3170,7 +3177,7 @@ def main(argv=None):
         if args.command == "decide":
             return 0 if write_decisions(paths, args.tag, args.area, args.final, use_java) else 1
         if args.command == "beta":
-            passes, lines = beta_report(paths, args.tag)
+            passes, lines = beta_report(paths, args.tag, args.ios)
             print("\n".join(lines))
             return 0 if passes else 1
         if args.command == "audit-prompt":

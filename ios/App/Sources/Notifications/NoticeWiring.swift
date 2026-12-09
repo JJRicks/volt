@@ -126,7 +126,8 @@ extension AppModel {
 /// decides when, and whether, it runs: it is asked for no sooner than 18 hours ahead while a scooter needs it
 /// (MaintenanceNotify.needsJob) and cancelled otherwise. The planned notifications don't depend on it.
 enum MaintenanceJob {
-    static let identifier = "com.jjricks.volt.maintenance-check"
+    /// The Info.plist's one permitted identifier (VOLT_MAINTENANCE_TASK_ID in Config/Volt.xcconfig).
+    static let identifier = (Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String])?.first ?? ""
     private static var registered = false
     /// The current model's check. iOS takes one handler per process, so it calls whichever model is current: after Back
     /// up & restore builds the model again (AppSession.restart), the new one's.
@@ -139,7 +140,7 @@ enum MaintenanceJob {
     static func register(_ run: @escaping (_ done: @escaping () -> Void) -> Void) {
         MaintenanceJob.run = run
         paused = false
-        guard !registered else { return }
+        guard !registered, !identifier.isEmpty else { return }
         registered = true
         BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: .main) { task in
             fire { task.setTaskCompleted(success: true) }
@@ -153,6 +154,7 @@ enum MaintenanceJob {
     }
 
     static func schedule(_ needed: Bool) {
+        guard !identifier.isEmpty else { return }
         guard needed else { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: identifier); return }
         // One already asked for is left alone, so its day isn't restarted by every change (as MaintenanceNotices.plan).
         BGTaskScheduler.shared.getPendingTaskRequests { pending in

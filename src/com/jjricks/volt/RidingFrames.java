@@ -177,6 +177,14 @@ final class RidingFrames {
 
     /** The speed the tune menu's close rule uses: the peak of this connection's newest fresh readings (Telemetry.takeSpeedPeak), or null with no scooter connected. */
     static Double menuKmh(boolean connected, Double peakKmh) { return connected ? peakKmh : null; }
+    /**
+     * The same with the faster speed riding mode shows (BleController.fastSpeedKmh/fastSpeedMs) while it is fresh, as the
+     * stillness gates take it (RidingValues.gateKmh): only ever the peak or higher, so it never lets a change through that
+     * the push peak alone would refuse (review of #1019, finding 1).
+     */
+    static Double menuKmh(boolean connected, Double peakKmh, Double fastKmh, long fastMs, long nowMs) {
+        return menuKmh(connected, RidingValues.gateKmh(peakKmh, fastKmh, fastMs, null, -1, nowMs));
+    }
 
     /**
      * A switch whose turn-on may ask something first: the speed check runs before the question opens, and
