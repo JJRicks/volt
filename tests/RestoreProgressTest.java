@@ -1,6 +1,8 @@
 package com.jjricks.volt;
 
 import java.io.*;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
@@ -23,6 +25,9 @@ public final class RestoreProgressTest {
     private static final int IDLE = RestoreProgress.IDLE, UNPACKING = RestoreProgress.UNPACKING, RIDES = RestoreProgress.RIDES, CHARGES = RestoreProgress.CHARGES,
             HISTORY = RestoreProgress.HISTORY, MATCHING = RestoreProgress.MATCHING, SAFETY_COPY = RestoreProgress.SAFETY_COPY, SAVING = RestoreProgress.SAVING,
             ITEMS = RestoreProgress.ITEMS, BYTES = RestoreProgress.BYTES, UNCOUNTED = RestoreProgress.UNCOUNTED;
+    /** BackupArchiveTest's older files: a 1.3.1 full backup and ride file, with their password and scooter. */
+    private static final File FIXTURES = new File("tests/fixtures/legacy");
+    private static final String FIXTURE_PROFILE = "8c1f3a52-0d7e-4b8e-9a41-5b2f6c7d8e90";
 
     public static void main(String[] args) throws Exception {
         bar();
@@ -41,8 +46,13 @@ public final class RestoreProgressTest {
             remapBackAndForth(root, complete);
             safetyCopyFails(root, complete);
             unpackFailsCleanly(root, complete);
+            olderBackupUnpacks(root);
+            rideFileUnpacks(root);
+            comparisonCountsAfter(root, complete);
+            savingUntilCommit(root, complete);
             System.out.println("RestoreProgressTest: " + checks + " checks passed (bar rules, threads, byte counts, lock-free reader, "
-                    + "steps of opening, review and restore, side-by-side checks, staged replay, remapping, failed safety copy, failed unpack)");
+                    + "steps of opening, review and restore, side-by-side checks, staged replay, remapping, failed safety copy, failed unpack, "
+                    + "older backup and ride file unpacking, comparison count, Saving until the commit)");
         } finally { AppDataArchive.deleteTree(root); }
     }
 
@@ -390,5 +400,100 @@ public final class RestoreProgressTest {
         File[] left = phone.work().listFiles();
         check(left == null || left.length == 0, "the stage is gone: " + (left == null ? "" : Arrays.toString(left)));
         check(trail.size() >= 2 && trail.get(trail.size() - 1)[0] == UNPACKING, "it failed while unpacking: " + steps(trail));
+    }
+
+    /**
+     * An older (v1) full backup lists its sizes only inside what it unpacks, and AppDataArchive.extract reports nothing:
+     * after decrypting, its unpacking is a step of its own without a total, so the bar moves on its own instead of holding
+     * at a tenth (#1038 F01).
+     */
+    private static void olderBackupUnpacks(File root) throws Exception {
+        File full = new File(FIXTURES, "full-v1.voltbackup");
+        BackupTestStore phone = new BackupTestStore(new File(root, "v1-steps")); phone.sqliteProfiles.add(FIXTURE_PROFILE);
+        List<long[]> trail = trail(phone, full.length());
+        BackupArchive.Prepared prepared = phone.stage(full, "synthetic fixture password".toCharArray());
+        RestoreProgress p = phone.progress; p.finish(); phone.progress = RestoreProgress.NONE;
+        String seen = steps(trail);
+        check(prepared.kind.equals("v1"), "the fixture is an older full backup");
+        check(trail.size() >= 4 && trail.get(1)[0] == UNPACKING && trail.get(1)[1] == full.length() && trail.get(1)[2] == full.length()
+                && trail.get(2)[0] == UNPACKING && trail.get(2)[2] == 0 && trail.get(2)[3] == UNCOUNTED && trail.get(3)[0] == RIDES,
+                "an older backup: decrypting by the file's bytes, then unpacking without a total (a moving bar), then the checks: " + seen);
+        check(near(p.now().fraction, 1.0), "the bar is full at the end");
+        BackupArchive.discard(phone, prepared);
+    }
+
+    /**
+     * A ride file (.voltrides) is unpacked and checked by RideArchive.stage before its sizes are known: Unpacking's words
+     * show, without a total (a moving bar), and then its rides are counted (#1038 F02).
+     */
+    private static void rideFileUnpacks(File root) throws Exception {
+        File rides = new File(FIXTURES, "rides-v1.voltrides");
+        BackupTestStore phone = new BackupTestStore(new File(root, "ride-file-steps"));
+        List<long[]> trail = trail(phone, rides.length());
+        BackupArchive.Prepared prepared = phone.stage(rides, null);
+        RestoreProgress p = phone.progress; p.finish(); phone.progress = RestoreProgress.NONE;
+        String seen = steps(trail);
+        List<Long> ids = new ArrayList<>(); for (long[] s : trail) ids.add(s[0]);
+        check(prepared.kind.equals("rides"), "the fixture is a ride file");
+        check(ids.equals(Arrays.asList((long) IDLE, (long) UNPACKING, (long) RIDES, (long) CHARGES)) && trail.get(1)[2] == 0 && trail.get(1)[3] == UNCOUNTED,
+                "a ride file: unpacking (its words, no total), then its rides checked: " + seen);
+        check(trail.get(2)[1] == prepared.rides.size() && trail.get(2)[2] == prepared.rides.size(), "each ride checked once: " + seen);
+        BackupArchive.discard(phone, prepared);
+    }
+
+    /**
+     * The review's comparison counts a ride or charge once it is compared, so the count never reads an item done while Volt
+     * still reads it (#1038 F03). The comparison asks the store only for files(): a store that looks at the count each time
+     * shows what the screen would while the first ride, and then the first charge, is compared.
+     */
+    private static void comparisonCountsAfter(File root, byte[] complete) throws Exception {
+        BackupTestStore phone = BackupArchiveTest.phone(new File(root, "comparison-count"));
+        BackupArchive.Prepared prepared = phone.stage(complete);
+        Map<String, String> chosen = new LinkedHashMap<>(); chosen.put(A, C); chosen.put(B, C);
+        List<long[]> trail = trail(phone, -1);
+        RestoreProgress p = phone.progress;
+        List<long[]> asked = Collections.synchronizedList(new ArrayList<long[]>());
+        BackupArchive.Storage watched = (BackupArchive.Storage) Proxy.newProxyInstance(BackupArchive.Storage.class.getClassLoader(), new Class<?>[]{BackupArchive.Storage.class},
+                (proxy, method, args) -> {
+                    if (method.getName().equals("files")) { RestoreProgress.Now n = p.now(); asked.add(new long[]{n.step, n.done, n.total}); }
+                    try { return method.invoke(phone, args); } catch (InvocationTargetException failure) { throw failure.getCause(); }
+                });
+        BackupArchive.plan(watched, prepared, BackupTestStore.all(), false, chosen);
+        p.finish(); phone.progress = RestoreProgress.NONE;
+        for (boolean charges : new boolean[]{false, true}) {
+            List<BackupArchive.Recording> staged = charges ? prepared.charges : prepared.rides;
+            int first = -1; for (int i = 0; i < staged.size() && first < 0; i++) if (staged.get(i).readable) first = i;
+            long[] seen = null; for (long[] a : asked) if (a[0] == (charges ? CHARGES : RIDES)) { seen = a; break; }
+            check(first >= 0 && seen != null && seen[1] == first && seen[2] == staged.size(), (charges ? "charges" : "rides")
+                    + ": while the first readable one is compared, the count holds only those before it: " + (seen == null ? "not asked" : seen[1] + " of " + seen[2]) + ", expected " + first);
+        }
+        check(trail.get(2)[0] == RIDES && trail.get(2)[1] == prepared.rides.size() && trail.get(3)[0] == CHARGES && trail.get(3)[1] == prepared.charges.size(),
+                "each item still counts once: " + steps(trail));
+        BackupArchive.discard(phone, prepared);
+    }
+
+    /**
+     * After the last added file, Saving goes on without a count until the restore commits, so the bar is never full while
+     * the readings history, settings and last syncs are still being written (#1038 F06). Stopped at its last boundary
+     * (the commit), the restore rolls back; the bar there is still short of full.
+     */
+    private static void savingUntilCommit(File root, byte[] complete) throws Exception {
+        BackupTestStore phone = BackupArchiveTest.phone(new File(root, "saving-until-commit"));
+        BackupArchive.Prepared prepared = phone.stage(complete);
+        Map<String, String> chosen = new LinkedHashMap<>(); chosen.put(A, C); chosen.put(B, C);
+        BackupArchive.Plan plan = BackupArchive.plan(phone, prepared, BackupTestStore.all(), false, chosen);
+        check(!plan.additions.isEmpty(), "the restore adds files (the case under test)");
+        Map<String, String> before = phone.fileHashes();
+        List<long[]> trail = trail(phone, -1);
+        RestoreProgress p = phone.progress;
+        phone.failStep = "commit";
+        rejects(() -> BackupTransaction.apply(phone, plan), "a restore stopped at its commit fails");
+        RestoreProgress.Now n = p.now(); phone.progress = RestoreProgress.NONE;
+        check(n.step == SAVING && n.total <= 0 && !n.counted() && n.fraction < 1,
+                "at the commit, Saving has no count and the bar is short of full: " + n.fraction + " (" + n.done + "/" + n.total + ") after " + steps(trail));
+        long[] counted = trail.get(trail.size() - 1);
+        check(counted[0] == SAVING && counted[1] == plan.additions.size() && counted[2] == plan.additions.size() && counted[3] == ITEMS,
+                "every added file counted before that: " + steps(trail));
+        check(phone.fileHashes().equals(before) && !new File(phone.work(), "transaction").exists(), "the restore rolled back");
     }
 }
