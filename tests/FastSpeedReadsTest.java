@@ -41,6 +41,7 @@ public final class FastSpeedReadsTest {
             max();
             probes();
             maxAgreed();
+            maxNeverDips();
             movingEvidence();
             reconnect();
             unasked();
@@ -392,6 +393,97 @@ public final class FastSpeedReadsTest {
         v.fastSpeed(33.0, 2300);
         check(v.shownMaxKmh(30.0, 2300 + RidingValues.FAST_SPEED_FRESH_MS + 1) == 30.0, "an expired faster speed: not counted");
         check(v.shownMaxKmh(null, 2400) == null, "no Max before the first push stays none");
+    }
+
+    /**
+     * Review of 90f90eb0, F10: the Max riding mode shows never goes down between pushes. It keeps the highest faster speed
+     * shown since the latest push, not the one on screen now; only a push that disagrees takes it back to the session's.
+     */
+    private static void maxNeverDips() {
+        // The review's example: a session Max of 30.0 from pushes, faster 33.0 then 31.5 before the next push.
+        RidingValues v = new RidingValues();
+        v.sample(RidingValues.SPEED_KEY, 30.0, 0x92, 1000);
+        v.fastSpeed(33.0, 1300);
+        check(v.shownMaxKmh(30.0, 1350) == 33.0, "a new top of 33.0 on screen: Max 33.0");
+        v.fastSpeed(31.5, 1600);
+        check(v.shownMaxKmh(30.0, 1650) == 33.0, "a lower 31.5 next: Max stays 33.0 (" + v.shownMaxKmh(30.0, 1650) + ")");
+        v.fastSpeed(32.2, 1900);
+        check(v.shownMaxKmh(30.0, 1950) == 33.0, "and 32.2: still 33.0");
+        // The next push agrees: the session's Max takes 33.0 (FastSpeedReads.top), so nothing moves.
+        v.sample(RidingValues.SPEED_KEY, 32.0, 0x92, 2000);
+        check(v.shownMaxKmh(33.0, 2050) == 33.0, "an agreeing push: 33.0, now the session's");
+        v.fastSpeed(32.5, 2300);
+        check(v.shownMaxKmh(33.0, 2350) == 33.0, "a lower faster speed after it: 33.0");
+
+        // A push that disagrees: the one correction, back to the session's Max at that push, then no dip until the next.
+        RidingValues d = new RidingValues();
+        d.sample(RidingValues.SPEED_KEY, 30.0, 0x92, 1000);
+        d.fastSpeed(33.0, 1300); d.shownMaxKmh(30.0, 1350);
+        d.fastSpeed(31.5, 1600);
+        check(d.shownMaxKmh(30.0, 1650) == 33.0, "fixture: 33.0 held");
+        d.sample(RidingValues.SPEED_KEY, 29.0, 0x92, 2000);
+        check(d.shownMaxKmh(30.0, 2050) == 30.0, "a disagreeing push: back to the session's 30.0, never kept");
+        d.fastSpeed(31.0, 2300);
+        check(d.shownMaxKmh(30.0, 2350) == 31.0, "a new faster top over it: 31.0");
+        d.fastSpeed(30.4, 2600);
+        check(d.shownMaxKmh(30.0, 2650) == 31.0, "a lower one after it: 31.0 held");
+        d.sample(RidingValues.SPEED_KEY, 30.0, 0x92, 3000);
+        check(d.shownMaxKmh(31.0, 3050) == 31.0, "the next push agrees: 31.0, the session's");
+        // A faster speed older than the latest push isn't shown, so it never reaches Max.
+        d.fastSpeed(40.0, 2900);
+        check(d.shownMaxKmh(31.0, 3100) == 31.0, "an answer older than the push: not shown, not Max (" + d.shownMaxKmh(31.0, 3100) + ")");
+
+        // Zero and unsure answers, and the faster speed ageing out, don't take a shown top away before the next push.
+        RidingValues z = new RidingValues();
+        z.sample(RidingValues.SPEED_KEY, 30.0, 0x92, 1000);
+        z.fastSpeed(33.0, 1300);
+        check(z.shownMaxKmh(30.0, 1350) == 33.0, "fixture: 33.0 shown");
+        z.fastSpeed(0.0, 1600);
+        check(z.shownMaxKmh(30.0, 1650) == 33.0, "a faster 0: Max stays 33.0 (" + z.shownMaxKmh(30.0, 1650) + ")");
+        z.fastSpeed(null, 1900);
+        check(z.shownMaxKmh(30.0, 1950) == 33.0, "an unsure answer (dropped): Max stays 33.0 (" + z.shownMaxKmh(30.0, 1950) + ")");
+        check(z.shownMaxKmh(30.0, 1300 + RidingValues.FAST_SPEED_FRESH_MS + 500) == 33.0, "the faster speed aged out, no push yet: still 33.0");
+        check(z.shownMaxKmh(35.0, 3000) == 35.0, "a higher session Max always shows");
+        z.sample(RidingValues.SPEED_KEY, 29.0, 0x92, 3100);
+        check(z.shownMaxKmh(30.0, 3150) == 30.0, "the next push (disagreeing): the session's 30.0");
+        // A peak counts only for the push it was shown over: the one after the next starts again.
+        z.fastSpeed(30.5, 3400);
+        check(z.shownMaxKmh(30.0, 3450) == 30.5, "a new faster top: 30.5");
+        z.sample(RidingValues.SPEED_KEY, 28.0, 0x92, 4100);
+        check(z.shownMaxKmh(30.0, 4150) == 30.0, "another disagreeing push: 30.0, the old 33.0 not back");
+
+        // A new riding session starts with no shown peak: only its own Max.
+        RidingValues n = new RidingValues();
+        n.sample(RidingValues.SPEED_KEY, 20.0, 0x92, 1000);
+        check(n.shownMaxKmh(20.0, 1050) == 20.0, "a new session: its own Max, nothing of the last one's 33.0");
+        check(n.shownMaxKmh(null, 1100) == null, "no Max yet stays none");
+
+        // With FastSpeedReads deciding what shows and what Max agrees to, as riding mode wires them (refresh): the Max shown
+        // over a ride never goes down between pushes, and goes up as soon as a higher speed shows.
+        FastSpeedReads r = running(0);
+        r.top(0);
+        RidingValues w = new RidingValues();
+        double pushMax = 0;
+        // {time, 1 for a push or 0 for a faster answer, km/h}
+        double[][] ride = {{0, 1, 30.0}, {300, 0, 33.0}, {600, 0, 31.5}, {900, 0, 32.2}, {1000, 1, 32.5}, {1300, 0, 34.0},
+                {1600, 0, 33.6}, {1900, 0, 33.0}, {2000, 1, 33.5}, {2300, 0, 30.0}, {2600, 0, 29.0}, {3000, 1, 29.0}};
+        Double last = null;
+        for (double[] e : ride) {
+            long t = (long) e[0];
+            if (e[1] == 1) {
+                r.pushed(e[2], t); w.sample(RidingValues.SPEED_KEY, e[2], 0x92, t); pushMax = Math.max(pushMax, e[2]);
+                last = null;
+            } else {
+                r.asked(t - 200);
+                check(r.answered(0, answer((int) Math.round(e[2] * 10) & 255, false), t) != null, "fixture: " + e[2] + " shown at " + t);
+            }
+            w.fastSpeed(r.sampleKmh(), r.sampleMs());
+            Double top = r.top(0);
+            Double shown = w.shownMaxKmh(top == null ? pushMax : Math.max(pushMax, top), t + 10);
+            check(shown != null && (last == null || shown >= last), "t=" + t + ": Max " + shown + " never below the " + last + " shown since the push");
+            last = shown;
+        }
+        check(last == 34.0, "the ride's Max: 34.0, agreed by the push at 2000 (" + last + ")");
     }
 
     /**

@@ -521,14 +521,23 @@ final class RidingValues {
     private static boolean fresh(Double kmh, long ms, long nowMs) {
         return kmh != null && Double.isFinite(kmh) && ms >= 0 && nowMs >= ms && nowMs - ms <= FAST_SPEED_FRESH_MS;
     }
+    /** The highest faster speed Max has shown since the push it was shown over (shownPeakPushMs); NaN for none. */
+    private double shownPeakKmh = Double.NaN;
+    private long shownPeakPushMs = -1;
     /**
      * The Max riding mode shows: the session's (pushes, and faster speeds a later push agreed with: FastSpeedReads.top), or
-     * the faster speed on screen when that is higher, so Max is never below the speed shown. The one on screen is never
-     * kept: a later push may disagree with it (review of b7251ffe, F14).
+     * the highest faster speed shown since the latest push when that is higher, so Max is never below the speed shown and
+     * never goes down between pushes: a lower, zero or unsure answer after a new top keeps it (review of 90f90eb0, F10).
+     * That peak is never kept past the next push: one that agrees put it into the session's Max (top), and one that
+     * disagrees takes Max back to the session's (review of b7251ffe, F14).
      */
     Double shownMaxKmh(Double sessionMaxKmh, long nowMs) {
-        if (sessionMaxKmh == null || !fastShown(nowMs) || !(fastKmh > sessionMaxKmh)) return sessionMaxKmh;
-        return fastKmh;
+        Track t = tracks.get(SPEED_KEY);
+        long pushMs = t == null ? -1 : t.updatedMs;
+        if (pushMs != shownPeakPushMs) { shownPeakKmh = Double.NaN; shownPeakPushMs = pushMs; }
+        if (sessionMaxKmh == null) return null;
+        if (fastShown(nowMs) && !(fastKmh <= shownPeakKmh)) shownPeakKmh = fastKmh;
+        return shownPeakKmh > sessionMaxKmh ? shownPeakKmh : sessionMaxKmh;
     }
     /**
      * Whether riding mode keeps looking for a newer faster speed between its once-a-second refreshes: only with Volt in front
