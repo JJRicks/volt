@@ -604,13 +604,15 @@ final class BackupArchive {
                 if (KeyBackups.savedAt(live.get("app_settings"), dropped.id, dropped.identity) == 0)
                     throw new BackupException(M.backupEngineReplaceOwnerKeyUnsaved());
             result = replacement(live, prepared.preferences);
-            // A made key's record (NewOwnerKey) for a key this phone and the backup hold under one profile ID: replacing
+            // A made or typed key's record (NewOwnerKey, SetupKeyOffers) for a key this phone and the backup hold under one profile ID: replacing
             // never loosens what this phone knows about where that key went.
             Map<String, Object> liveProfiles = live.get("profiles"), liveSettings = live.get("app_settings");
             for (BackupProfiles.Profile mine : BackupProfiles.readable(liveProfiles == null ? null : liveProfiles.get("items"))) {
                 BackupProfiles.Profile theirs = BackupProfiles.find(prepared.profiles, mine.id);
-                if (theirs != null && sameKey(mine, theirs) && liveSettings != null)
+                if (theirs != null && sameKey(mine, theirs) && liveSettings != null) {
                     madeKeyRecord(result, mine.id, liveSettings.get(NewOwnerKey.key(mine.id)), result.get("app_settings").get(NewOwnerKey.key(mine.id)));
+                    setupKeyRecord(result, mine.id, liveSettings.get(SetupKeyOffers.key(mine.id)), result.get("app_settings").get(SetupKeyOffers.key(mine.id)));
+                }
             }
             // The odometer record (OdometerCarry) of a profile this phone and the backup share by ID: the newer reading wins.
             for (BackupProfiles.Profile mine : BackupProfiles.readable(liveProfiles == null ? null : liveProfiles.get("items")))
@@ -729,15 +731,20 @@ final class BackupArchive {
                 profiles.put("active", active instanceof String && BackupProfiles.find(added, (String) active) != null ? active : added.get(0).id);
             }
         }
-        // A made key's record (NewOwnerKey) goes where its key does: under the backup profile's own ID when that profile is
+        // A made key's record (NewOwnerKey), and a typed key's (SetupKeyOffers), goes where its key does: under the backup profile's own ID when that profile is
         // added or already here, or onto the chosen profile only when that holds the same key (a record describes a key,
         // and a merge never copies a key onto another profile). This phone's record is never loosened (NewOwnerKey.merged).
+        // Each merges against the running result, not this phone's record alone, so two backup profiles mapped onto one
+        // profile here can't undo each other's tie (#989 round 1, F02). A profile can then hold both kinds of record;
+        // the connection gate reads both before writing either (OnboardingScreen.keyOffered, F03).
         for (BackupProfiles.Profile p : prepared.profiles) {
             String target = mapping.get(p.id);
             if (target == null || target.equals(SKIP)) continue;
             BackupProfiles.Profile mine = BackupProfiles.find(local, target);
             if (mine == null ? !target.equals(p.id) : !sameKey(mine, p)) continue;
-            madeKeyRecord(result, target, live.get("app_settings").get(NewOwnerKey.key(target)), prepared.preferences.get("app_settings").get(NewOwnerKey.key(p.id)));
+            Map<String, Object> running = result.get("app_settings");
+            madeKeyRecord(result, target, running.get(NewOwnerKey.key(target)), prepared.preferences.get("app_settings").get(NewOwnerKey.key(p.id)));
+            setupKeyRecord(result, target, running.get(SetupKeyOffers.key(target)), prepared.preferences.get("app_settings").get(SetupKeyOffers.key(p.id)));
         }
         // The odometer record (OdometerCarry) goes only to the profile with the backup's own ID (added or already here),
         // never onto another scooter's profile; the record whose last reading is newer stays (this phone's on a tie).
@@ -760,6 +767,11 @@ final class BackupArchive {
     private static void madeKeyRecord(Map<String, Map<String, Object>> result, String target, Object here, Object incoming) {
         String kept = NewOwnerKey.merged(here instanceof String ? (String) here : null, incoming instanceof String ? (String) incoming : null);
         if (kept != null) result.get("app_settings").put(NewOwnerKey.key(target), kept);
+    }
+    /** Profile {@code target}'s setup-key record (SetupKeyOffers) after a restore: merged by the same rule as a made key's. */
+    private static void setupKeyRecord(Map<String, Map<String, Object>> result, String target, Object here, Object incoming) {
+        String kept = NewOwnerKey.merged(here instanceof String ? (String) here : null, incoming instanceof String ? (String) incoming : null);
+        if (kept != null) result.get("app_settings").put(SetupKeyOffers.key(target), kept);
     }
     /** Profile {@code id}'s odometer record after a restore: this phone's and the backup's, merged (OdometerCarry.merged). */
     private static void odometerRecord(Map<String, Map<String, Object>> result, String id, Object here, Object incoming) {

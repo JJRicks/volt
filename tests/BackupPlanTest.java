@@ -34,6 +34,7 @@ public final class BackupPlanTest {
             estimateTip(root);
             replaceAfterAddPreview(root, source, complete);
             keptCopyFails(root, complete);
+            keyTiesOntoOneProfile(root);
             replaceInstallFailsPartway(root, source, complete);
             copyCutShortIsRemoved(root);
             System.out.println("BackupPlanTest: " + checks + " checks passed (profile resolution, merge rules, UUID and clock duplicates, shared destinations, fresh install, charge limit, no-scooter layout, model evidence fields, Home style, estimate tip, Replace after an Add preview)");
@@ -379,6 +380,40 @@ public final class BackupPlanTest {
         check(A.equals(empty.preferences().get("profiles").get("active")) && BackupArchive.profiles(empty.preferences()).size() == 2 && empty.preferences().get("onboarding").equals(Collections.singletonMap("onboarding_done", true)), "merging into an empty phone selects the backup's scooter and finishes setup");
     }
 
+    /**
+     * Two backup profiles holding one owner key, both merged onto this phone's profile with that key (#989 round 1, F02):
+     * each record merges against the running result, so the one tied to a scooter keeps its tie whichever comes first,
+     * for a typed key's record (SetupKeyOffers) and a made key's (NewOwnerKey) alike. Through the real plan and transaction.
+     */
+    private static void keyTiesOntoOneProfile(File root) throws Exception {
+        String local = "a1000000-0000-4000-8000-0000000000a1", first = "b1000000-0000-4000-8000-0000000000b1", second = "b2000000-0000-4000-8000-0000000000b2";
+        String tie = "C0:FF:EE:00:00:0A", other = "C0:FF:EE:00:00:0B";
+        String[][] orders = {{NewOwnerKey.MADE, tie}, {tie, NewOwnerKey.MADE}, {NewOwnerKey.OFFERED, tie}, {tie, null}};
+        int n = 0;
+        for (String prefix : new String[]{SetupKeyOffers.PREFIX, NewOwnerKey.PREFIX}) for (String[] order : orders) {
+            n++;
+            BackupTestStore backup = new BackupTestStore(new File(root, "ties-backup-" + n));
+            backup.put("profiles", "items", "[" + keyItem(first) + "," + keyItem(second) + "]"); backup.put("profiles", "active", first);
+            backup.put("onboarding", "onboarding_done", true);
+            if (order[0] != null) backup.put("app_settings", prefix + first, order[0]);
+            if (order[1] != null) backup.put("app_settings", prefix + second, order[1]);
+            for (String here : new String[]{null, NewOwnerKey.MADE}) {
+                BackupTestStore phone = new BackupTestStore(new File(root, "ties-phone-" + n + "-" + (here == null ? "none" : here)));
+                phone.put("profiles", "items", "[" + keyItem(local) + "]"); phone.put("profiles", "active", local); phone.put("onboarding", "onboarding_done", true);
+                if (here != null) phone.put("app_settings", prefix + local, here);
+                Map<String, String> chosen = new LinkedHashMap<>(); chosen.put(first, local); chosen.put(second, local);
+                Set<String> scooters = set(BackupRegistry.SCOOTERS);
+                BackupTransaction.apply(phone, BackupArchive.plan(phone, phone.stage(backup.export(scooters)), scooters, false, chosen));
+                Map<String, Object> app = phone.preferences().get("app_settings");
+                check(tie.equals(app.get(prefix + local)), "F02: two same-key backup profiles onto one (" + prefix + ", " + Arrays.toString(order) + ", here " + here + "): the tie stays, got " + app.get(prefix + local));
+                check(!app.containsKey(prefix + first) && !app.containsKey(prefix + second), "F02: no record under the backup's own IDs (no profile of theirs added)");
+                check(NewOwnerKey.offer((String) app.get(prefix + local), "", other) == NewOwnerKey.Offer.ELSEWHERE, "F02: the merged profile refuses another scooter");
+            }
+        }
+    }
+    private static String keyItem(String id) {
+        return "{\"id\":\"" + id + "\",\"name\":\"Typed key\",\"identity\":\"0000000000A1\",\"role\":0,\"mac\":\"\",\"serial\":\"\",\"lastConnected\":0}";
+    }
     private static void duplicates(File root, BackupTestStore source) throws Exception {
         BackupTestStore phone = BackupArchiveTest.phone(new File(root, "duplicates"));
         String[] ids = new File(source.files(), "rides").list(); Arrays.sort(ids);

@@ -50,8 +50,11 @@ import java.io.FileInputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -215,11 +218,10 @@ public final class OnboardingScreen implements AppScreen {
      * read per store for any other key.
      */
     static NewOwnerKey.Offer keyOffered(Context context, String profileId, String savedMac, String address) {
-        try {
-            NewOwnerKey.Offer made = NewOwnerKey.offerTo(madeKeyRecords(context), profileId, savedMac, address);
-            if (made != NewOwnerKey.Offer.SEND) return made;
-            return NewOwnerKey.offerTo(setupKeyRecords(context), profileId, savedMac, address);
-        } catch (RuntimeException failed) { return NewOwnerKey.Offer.UNSAVED; }
+        // Both records are read before either is written (NewOwnerKey.offerToAll): a restore can leave a made key's record
+        // and a typed key's tie on one profile, and a tie in either one decides (#989 round 1, F03).
+        try { return NewOwnerKey.offerToAll(Arrays.asList(madeKeyRecords(context), setupKeyRecords(context)), profileId, savedMac, address); }
+        catch (RuntimeException failed) { return NewOwnerKey.Offer.UNSAVED; }
     }
 
     /**
@@ -233,9 +235,23 @@ public final class OnboardingScreen implements AppScreen {
         try { NewOwnerKey.refusedBy(setupKeyRecords(context), profileId, address); } catch (RuntimeException ignored) { }
     }
 
-    /** Setup keys' records (SetupKeyOffers): this phone's no-backup storage, never a backup, never the made keys' store. */
+    /**
+     * Setup keys' records (SetupKeyOffers): app_settings under their own prefix, never the made keys' records, and in
+     * backups with their profiles. A development build's no-backup file is folded in first (SetupKeyOffers.fold), and
+     * any record it couldn't store is honoured from the file, so its tie still refuses another scooter (F08).
+     */
     static NewOwnerKey.Records setupKeyRecords(Context context) {
-        return SetupKeyOffers.records(new File(context.getNoBackupFilesDir(), SetupKeyOffers.FILE));
+        Map<String, String> unfolded = foldSetupKeys(context);
+        return SetupKeyOffers.records(madeKeyRecords(context), unfolded);
+    }
+
+    /**
+     * Moves a 2.0.8 development build's no-backup file of setup keys' records into app_settings (SetupKeyOffers.fold),
+     * returning any it couldn't store. Back up runs it first too (AppDataBackup.write), so a backup carries those ties (F06).
+     */
+    static Map<String, String> foldSetupKeys(Context context) {
+        try { return SetupKeyOffers.fold(new File(context.getNoBackupFilesDir(), SetupKeyOffers.LEGACY_FILE), madeKeyRecords(context)); }
+        catch (RuntimeException failed) { return Collections.emptyMap(); }
     }
 
     /** A setup key's record for this profile (SetupKeyOffers), or null for none; unreadable counts as none (kept). */
@@ -1543,9 +1559,11 @@ public final class OnboardingScreen implements AppScreen {
             try { setupKeyRecords(host.activity()).write(NewOwnerKey.key(created.id), null); } catch (RuntimeException ignored) { }
             return true;
         }
-        if (!removableMade(created)) return false;
+        // A typed key's record merged onto a made key by a restore (F03): offered to any scooter, it may be there, so it stays.
+        if (!removableMade(created) || NewOwnerKey.offered(setupKeyRecord(host.activity(), created.id))) return false;
         if (madeHere(created)) prefs.edit().remove(KEY_GENERATED).apply();
         try { madeKeys(host.activity()).edit().remove(NewOwnerKey.key(created.id)).apply(); } catch (RuntimeException ignored) { }
+        try { setupKeyRecords(host.activity()).write(NewOwnerKey.key(created.id), null); } catch (RuntimeException ignored) { }
         return true;
     }
 
@@ -1561,10 +1579,28 @@ public final class OnboardingScreen implements AppScreen {
     }
 
     /**
+     * The last connection attempt stopped while setup's typed key (SetupKeyOffers) is tied to a scooter, with no scooter
+     * address saved: the owner check went to that scooter and its reply was lost, so it may hold the key, and no other
+     * scooter is sent it (the "went to another scooter first" stop, or a timeout there). Typing the same key again on
+     * the typed-key page reuses that profile and its tie (saveIdentity), so "Set up another way" is the way on (#972's
+     * F06): it keeps that profile, tie and all, and a key typed after it gets a profile and a record of its own, tied to
+     * whichever scooter it goes to. Nothing is released or deleted, so no key a scooter may hold is ever dropped.
+     */
+    private boolean tiedTypedKey(ScooterService service) {
+        if (service == null || !prefs.getBoolean(KEY_TRIED, false)) return false;
+        ScooterProfiles.Profile active = service.profiles.active();
+        if (active == null || !active.mac.isEmpty() || !active.id.equals(prefs.getString(KEY_CREATED, ""))) return false;
+        BleController.State state = service.ble.state();
+        if (state != BleController.State.DISCONNECTED && state != BleController.State.WAITING) return false;
+        return !NewOwnerKey.tie(setupKeyRecord(host.activity(), active.id)).isEmpty();
+    }
+
+    /**
      * "Set up another way" after a refusal: back to the routes, keeping the made key. The refusal came from the scooter
      * just tried; an earlier one may have taken the key before its address was saved, so it stays in My scooters (Forget
      * removes it there), and coming back to this route reuses it. Only setup's pointers to it as the current profile go,
-     * so the next route starts clean.
+     * so the next route starts clean. The same for a typed key tied to a scooter that may hold it (tiedTypedKey): its
+     * profile stays, tied, and the key typed next is a new profile.
      */
     private void setUpAnotherWay() {
         prefs.edit().remove(KEY_PROFILE).remove(KEY_CREATED).remove(KEY_TRIED).remove(KEY_CONNECT).apply();
@@ -1642,8 +1678,9 @@ public final class OnboardingScreen implements AppScreen {
             connectNow();
         });
         TextView cancel = footerLink(T.commonCancel(), this::stopConnecting);
-        // Only after a scooter refused a key Volt made (it already has an owner).
-        TextView otherWay = NEW_KEY.equals(path()) ? footerLink(T.onboardingNewOtherWay(), this::setUpAnotherWay) : null;
+        // Only after a scooter refused a key Volt made (it already has an owner), or an attempt stopped while setup's
+        // typed key is tied to a scooter that may hold it (tiedTypedKey).
+        TextView otherWay = footerLink(T.onboardingNewOtherWay(), this::setUpAnotherWay);
         // The problem last brought into view: a new one scrolls the page to it once (a short window or large text
         // would otherwise leave it under the footer), without pinning the page there on every refresh.
         String[] problemShown = new String[1];
@@ -1699,7 +1736,7 @@ public final class OnboardingScreen implements AppScreen {
             connect.setEnabled(needsNearby || (service != null && configured && !pendingOwnerFile().isFile()));
             Motion.reveal(page, connect, !(busy || waitingToStart));
             Motion.reveal(page, cancel, busy || waitingToStart);
-            if (otherWay != null) Motion.reveal(page, otherWay, !busy && !waitingToStart && refusedNewKey(service));
+            Motion.reveal(page, otherWay, !busy && !waitingToStart && (refusedNewKey(service) || tiedTypedKey(service)));
         });
     }
 
