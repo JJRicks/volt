@@ -231,29 +231,42 @@ struct SetupWaysView: View {
 struct SetupWaysSummary: View {
     let text: String?
     let change: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(alignment: .center, spacing: 8) {
-            if let text {
-                Text(text)
-                    .font(VoltTypeSpec(.regular, CGFloat(SetupLayout.waysSummaryText), .footnote).font)
-                    .foregroundStyle(VoltPalette.muted)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                Spacer(minLength: 0)
+        // The largest text sizes: Change under the answers, so neither is squeezed into a narrow column.
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 0) { summary; link }
+        } else {
+            HStack(alignment: .center, spacing: 8) {
+                if text != nil { summary } else { Spacer(minLength: 0) }
+                link
             }
+        }
+    }
+
+    @ViewBuilder private var summary: some View {
+        if let text {
+            Text(text)
+                .font(VoltTypeSpec(.regular, CGFloat(SetupLayout.waysSummaryText), .footnote).font)
+                .foregroundStyle(VoltPalette.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var link: some View {
             Button(action: change) {
                 Text(SetupText.waysChange)
                     .font(VoltTypeSpec(.regular, CGFloat(SetupLayout.waysSummaryText), .footnote).font)
                     .foregroundStyle(VoltPalette.accentText)
+                    .fixedSize()
                     .padding(.horizontal, 8)
                     .frame(minHeight: SetupLayout.linkMinHeight)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("setup_ways_change")
-        }
     }
 }
 

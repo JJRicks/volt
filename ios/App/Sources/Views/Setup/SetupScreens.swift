@@ -247,6 +247,8 @@ struct SetupChoiceCard: View {
             if let chip {
                 Text(chip)
                     .font(VoltTypeSpec(.semibold, CGFloat(SetupLayout.chipText), .caption).font)
+                    // One word: never broken mid-word at the largest sizes on a 320 pt phone; a little smaller instead.
+                    .lineLimit(1).minimumScaleFactor(0.8)
                     .foregroundStyle(VoltPalette.accentText)
                     .padding(.horizontal, SetupLayout.chipPaddingH).padding(.vertical, SetupLayout.chipPaddingV)
                     .background(Capsule().fill(SetupColors.chip))
