@@ -61,8 +61,10 @@ final class WidgetsDockSheet: ObservableObject {
     private var link: CADisplayLink?
     /// The dock's touch: its pull's token, whether this touch swiped, when it went down, where the swipe was recognised.
     private var dockPull = -1, dockSwiped = false, dockDown: Date?, dockFromY: CGFloat = 0, dockSwipeEnded = Date.distantPast
-    /// The catcher's touch (over a closing sheet): its drag's token, and when it went down.
-    private var catchDrag = -1, catchDown: Date?
+    /// The catcher's touch (over a closing sheet): its drag's token, when it went down, and where it last was.
+    private var catchDrag = -1, catchDown: Date?, catchLastY: CGFloat = 0
+    /// VoiceOver was told of the sheet opening (its sheetID), and of it going.
+    private var announcedOpen = 0, announcedGone = 0
     private(set) var catching = false
     let listPan: DockSheetListPan
 
@@ -147,7 +149,12 @@ final class WidgetsDockSheet: ObservableObject {
     }
 
     /// Every move of a touch on the dock (from its touch down): the swipe is recognised, then the sheet follows it.
-    func dockChanged(_ v: DragGesture.Value) {
+    func dockChanged(_ v: DragGesture.Value) { dockChanged(DockTouch(v)) }
+    func dockEnded(_ v: DragGesture.Value) { dockEnded(DockTouch(v)) }
+    func catcherChanged(_ v: DragGesture.Value) { catcherChanged(DockTouch(v)) }
+    func catcherEnded(_ v: DragGesture.Value) { catcherEnded(DockTouch(v)) }
+
+    func dockChanged(_ v: DockTouch) {
         if dockDown == nil { dockDown = v.time; dockSwiped = false; dockPull = -1 }
         if !dockSwiped {
             let up = Double(v.startLocation.y - v.location.y), across = Double(abs(v.location.x - v.startLocation.x))
@@ -165,7 +172,7 @@ final class WidgetsDockSheet: ObservableObject {
         changed()
     }
 
-    func dockEnded(_ v: DragGesture.Value) {
+    func dockEnded(_ v: DockTouch) {
         let down = dockDown
         dockDown = nil
         guard dockSwiped, let m = motion else { return }
@@ -175,6 +182,20 @@ final class WidgetsDockSheet: ObservableObject {
         m.release(dockPull, velocity: Double(v.velocity.height), gestureMs: WidgetsDockSheet.millis(down, v.time), now: clock())
         dockPull = -1
         settled()
+    }
+
+    /// The dock's touch ended without its end (the system took it): the pull settles by where it is, as ACTION_CANCEL
+    /// does. Looked at after the end's own handling, which comes first when there is one.
+    func dockTouchGone() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.dockDown != nil else { return }
+            self.dockDown = nil
+            guard self.dockSwiped, let m = self.motion else { return }
+            self.dockSwipeEnded = Date()
+            m.release(self.dockPull, velocity: 0, gestureMs: -1, now: self.clock())
+            self.dockPull = -1
+            self.settled()
+        }
     }
 
     /// A dock item's tap acts only when no swipe took this touch (Android: the swipe takes it from the item) and no sheet shows.
@@ -228,8 +249,9 @@ final class WidgetsDockSheet: ObservableObject {
     }
 
     /// A touch on the catcher: the first move is its touch down.
-    func catcherChanged(_ v: DragGesture.Value) {
+    func catcherChanged(_ v: DockTouch) {
         guard let m = motion else { return }
+        catchLastY = v.location.y
         if catchDown == nil {
             catchDown = v.time
             catching = true
@@ -250,7 +272,7 @@ final class WidgetsDockSheet: ObservableObject {
         changed()
     }
 
-    func catcherEnded(_ v: DragGesture.Value) {
+    func catcherEnded(_ v: DockTouch) {
         let down = catchDown
         catchDown = nil
         catching = false
@@ -261,6 +283,20 @@ final class WidgetsDockSheet: ObservableObject {
         }
         catchDrag = -1
         settled()
+    }
+
+    /// The catcher's touch ended without its end: a caught sheet settles by where it is.
+    func catcherTouchGone() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.catchDown != nil else { return }
+            self.catchDown = nil
+            self.catching = false
+            if let m = self.motion, self.catchDrag >= 0 {
+                m.drop(self.catchDrag, y: Double(self.catchLastY), velocity: 0, gestureMs: -1, now: self.clock())
+            }
+            self.catchDrag = -1
+            self.settled()
+        }
     }
 
     /// The surface's rectangle now (the catcher's "on the sheet"), in the overlay's coordinates.
@@ -305,7 +341,31 @@ final class WidgetsDockSheet: ObservableObject {
         link = nil
     }
 
-    func changed() { objectWillChange.send() }
+    func changed() {
+        objectWillChange.send()
+        announce()
+    }
+
+    /// VoiceOver moves into the sheet once it is open, and back to the page once it has gone (a dialog's window would).
+    private func announce() {
+        guard UIAccessibility.isVoiceOverRunning, let m = motion else { return }
+        if m.state == .open && announcedOpen != sheetID {
+            announcedOpen = sheetID
+            UIAccessibility.post(notification: .screenChanged, argument: nil)
+        } else if m.state == .gone && announcedOpen == sheetID && announcedGone != sheetID {
+            announcedGone = sheetID
+            UIAccessibility.post(notification: .screenChanged, argument: nil)
+        }
+    }
+}
+
+/// A touch's moment as the dock and the catcher read it (a DragGesture's value, or a test's).
+struct DockTouch {
+    var startLocation: CGPoint, location: CGPoint, time: Date, velocity: CGSize
+    init(start: CGPoint, at location: CGPoint, time: Date, velocity: CGSize = .zero) {
+        startLocation = start; self.location = location; self.time = time; self.velocity = velocity
+    }
+    init(_ v: DragGesture.Value) { self.init(start: v.startLocation, at: v.location, time: v.time, velocity: v.velocity) }
 }
 
 /// The display link's target (it holds its target strongly; the sheet holds the link).
@@ -484,6 +544,7 @@ struct WidgetsDockSheetLayer: View {
     @ObservedObject var sheet: WidgetsDockSheet
     @EnvironmentObject private var router: Router
     @Environment(\.colorScheme) private var scheme
+    @GestureState private var catcherTouching = false
 
     var body: some View {
         Color.clear
@@ -523,6 +584,7 @@ struct WidgetsDockSheetLayer: View {
                     Color.clear
                         .contentShape(Rectangle())
                         .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                            .updating($catcherTouching) { _, touching, _ in touching = true }
                             .onChanged { sheet.catcherChanged($0) }
                             .onEnded { sheet.catcherEnded($0) })
                         .accessibilityHidden(true)
@@ -530,6 +592,7 @@ struct WidgetsDockSheetLayer: View {
             }
             .accessibilityAddTraits(.isModal)
             .accessibilityAction(.escape) { sheet.close() }
+            .onChange(of: catcherTouching) { _, touching in if !touching { sheet.catcherTouchGone() } }
         }
     }
 

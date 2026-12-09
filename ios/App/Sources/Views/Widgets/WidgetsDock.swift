@@ -42,6 +42,9 @@ struct WidgetsDock: View {
     /// The All sheet the dock grows into (WidgetsDockSheet), drawn over Home by Home.
     @ObservedObject var sheet: WidgetsDockSheet
     @EnvironmentObject private var router: Router
+    /// The dock's touch is down: a touch the system takes ends without its onEnded (an alert, a call), and the pull it
+    /// started then settles by where it is (DragSheet.Pull's ACTION_CANCEL).
+    @GestureState private var touching = false
 
     var body: some View {
         // While the sheet shows it draws the dock (its surface, then its buttons fading out), so the dock itself is hidden
@@ -51,8 +54,10 @@ struct WidgetsDock: View {
             .opacity(sheet.handed ? 0 : 1)
             .contentShape(Rectangle())
             .simultaneousGesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                .updating($touching) { _, down, _ in down = true }
                 .onChanged { sheet.dockChanged($0) }
                 .onEnded { sheet.dockEnded($0) })
+            .onChange(of: touching) { _, down in if !down { sheet.dockTouchGone() } }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { sheet.dockMoved($0) }
             // The dock goes (Home edited, or left for a page): the sheet goes too, or finishes its close.
             .onDisappear { sheet.leave() }

@@ -112,6 +112,78 @@ final class WidgetsDockSheetTests: XCTestCase {
         XCTAssertEqual(router.path, [], "covered by the sheet: nothing")
     }
 
+    /// The dock's touch: a swipe up past 16 pt shows the sheet at the dock exactly, then the sheet follows 1:1; a quick
+    /// flick opens it, and the swipe took the touch from the item under it.
+    @MainActor
+    func testTheDocksSwipePullsTheSheetAndTakesTheTouchFromTheItem() {
+        let sheet = scripted()
+        let t0 = Date()
+        let start = CGPoint(x: 100, y: 740)
+        sheet.dockChanged(DockTouch(start: start, at: start, time: t0))
+        sheet.dockChanged(DockTouch(start: start, at: CGPoint(x: 104, y: 726), time: t0.addingTimeInterval(0.02)))
+        XCTAssertFalse(sheet.handed, "14 pt up: not a swipe yet")
+        sheet.dockChanged(DockTouch(start: start, at: CGPoint(x: 104, y: 720), time: t0.addingTimeInterval(0.04)))
+        XCTAssertTrue(sheet.handed, "past twice the slop: the sheet shows")
+        XCTAssertEqual(sheet.motion?.state, .pulled)
+        let travel = sheet.motion!.travel
+        XCTAssertEqual(sheet.motion?.offset, travel, "at the dock exactly: no jump by the slop")
+        sheet.dockChanged(DockTouch(start: start, at: CGPoint(x: 104, y: 690), time: t0.addingTimeInterval(0.08)))
+        XCTAssertEqual(sheet.motion!.offset, travel - 30, accuracy: 1e-9, "then 1:1 with the finger")
+        let router = Router()
+        sheet.openItem(Route(HubPages.battery), router: router)
+        XCTAssertEqual(router.path, [], "the swipe took the touch: the item under it opens nothing")
+        sheet.dockEnded(DockTouch(start: start, at: CGPoint(x: 104, y: 680), time: t0.addingTimeInterval(0.12), velocity: CGSize(width: 0, height: -400)))
+        XCTAssertEqual(sheet.motion?.state, .opening, "a 120 ms flick at 400 pt/s opens it")
+    }
+
+    /// A dock touch the system takes (no end): the pull settles by where it is, as Android's ACTION_CANCEL.
+    @MainActor
+    func testADockTouchTakenBySystemSettlesByPosition() {
+        let sheet = scripted()
+        let t0 = Date(), start = CGPoint(x: 100, y: 740)
+        sheet.dockChanged(DockTouch(start: start, at: start, time: t0))
+        sheet.dockChanged(DockTouch(start: start, at: CGPoint(x: 100, y: 700), time: t0.addingTimeInterval(0.1)))
+        sheet.dockChanged(DockTouch(start: start, at: CGPoint(x: 100, y: 600), time: t0.addingTimeInterval(0.3)))
+        XCTAssertEqual(sheet.motion?.state, .pulled)
+        sheet.dockTouchGone()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(sheet.motion?.state, .closing, "100 of \(sheet.motion!.travel) pt shown, under a quarter: back to the dock")
+        // An ordinary end first: the later notice changes nothing.
+        runSettle(sheet)
+        sheet.dockChanged(DockTouch(start: start, at: start, time: t0))
+        sheet.dockChanged(DockTouch(start: start, at: CGPoint(x: 100, y: 720), time: t0.addingTimeInterval(0.1)))
+        sheet.dockChanged(DockTouch(start: start, at: CGPoint(x: 100, y: 400), time: t0.addingTimeInterval(0.5)))
+        sheet.dockEnded(DockTouch(start: start, at: CGPoint(x: 100, y: 400), time: t0.addingTimeInterval(0.6)))
+        XCTAssertEqual(sheet.motion?.state, .opening)
+        sheet.dockTouchGone()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(sheet.motion?.state, .opening)
+    }
+
+    /// A finger on a closing sheet catches it; a plain tap lets it carry on, and a touch on the dim is swallowed.
+    @MainActor
+    func testTheCatcher() {
+        let sheet = scripted()
+        sheet.openAll()
+        runSettle(sheet)
+        sheet.close()
+        now += 0.05
+        sheet.tick()
+        let t0 = Date()
+        let onSheet = CGPoint(x: 180, y: 700)
+        sheet.catcherChanged(DockTouch(start: onSheet, at: onSheet, time: t0))
+        XCTAssertEqual(sheet.motion?.state, .dragged, "caught where it is")
+        sheet.catcherEnded(DockTouch(start: onSheet, at: onSheet, time: t0.addingTimeInterval(0.08)))
+        XCTAssertEqual(sheet.motion?.state, .closing, "a plain tap: carries on closing")
+        let onDim = CGPoint(x: 180, y: 100)
+        sheet.catcherChanged(DockTouch(start: onDim, at: onDim, time: t0))
+        XCTAssertEqual(sheet.motion?.state, .closing, "the dim swallows it")
+        XCTAssertTrue(sheet.catcherShown)
+        sheet.catcherEnded(DockTouch(start: onDim, at: onDim, time: t0.addingTimeInterval(0.1)))
+        runSettle(sheet)
+        XCTAssertFalse(sheet.handed)
+    }
+
     @MainActor
     func testTheMorphsColoursAreTheDocksAndTheSheets() {
         for scheme in [ColorScheme.dark, .light] {
