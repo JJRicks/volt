@@ -238,6 +238,9 @@ struct WidgetsGrid: View {
             .frame(width: frame.width, height: frame.height)
             .background { if editor.editing { editChrome(widget, lifted: editor.gesture?.id == widget.id) } }
             .overlay { if editor.editing { editControls(widget, frame: frame, measure: measure) } }
+            // The resize corner flush with the card's own lower-right corner, as Android's (addFloating: Gravity.BOTTOM |
+            // RIGHT), apart from the editor bar, which can run taller than a one-row card.
+            .overlay(alignment: .bottomTrailing) { if editor.editing { cornerHandle(widget, measure: measure) } }
             // A note's own tap target over it and over the editor's controls' touch margins, but not over their drawn
             // squares, which keep their taps (#927 r1 F01).
             .overlayPreferenceValue(WidgetNoteTarget.self) { (value: WidgetNoteTarget.Value) in noteTarget(widget, value) }
@@ -314,17 +317,9 @@ struct WidgetsGrid: View {
                     .accessibilityAction { placing = widget }
                     .accessibilityIdentifier("widget-grip:" + widget.type)
             }
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            .padding(4)
-            // The corner flush with the card's own lower-right corner, as Android's (addFloating: Gravity.BOTTOM | RIGHT).
-            WidgetCornerHandle()
-                .highPriorityGesture(resizeGesture(widget, measure: measure))
-                .accessibilityElement()
-                .accessibilityLabel(TextCatalog.string("dashboard_resize_widget_named", name))
-                .accessibilityAddTraits(.isButton)
-                .accessibilityAction { sizing = widget }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
+        .padding(4)
         // VoiceOver: the card's edits as actions (the pickers stand in for dragging).
         .accessibilityElement(children: .contain)
         .accessibilityAction(named: Text(TextCatalog.string("dashboard_move_widget_named", name))) { placing = widget }
@@ -337,6 +332,16 @@ struct WidgetsGrid: View {
             }
         }
         .accessibilityAction(named: Text(TextCatalog.string("dashboard_remove_named", name))) { editor.remove(widget) }
+    }
+
+    /// The resize corner (Tile.cornerHandle): drag to resize; a tap opens Size.
+    private func cornerHandle(_ widget: DashboardConfig.Widget, measure: Measure) -> some View {
+        WidgetCornerHandle()
+            .highPriorityGesture(resizeGesture(widget, measure: measure))
+            .accessibilityElement()
+            .accessibilityLabel(TextCatalog.string("dashboard_resize_widget_named", DashboardConfig.displayTitle(widget)))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { sizing = widget }
     }
 
     /// Android's touch slop (8 dp) and long-press time (ViewConfiguration: 400 ms).
