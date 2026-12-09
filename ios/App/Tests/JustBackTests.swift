@@ -134,6 +134,7 @@ final class JustBackTests: XCTestCase {
         XCTAssertEqual(next(keeper, dismissed: a).0, .parked, "and its X closes it")
         // The clock goes back again: B runs 90 s and ends 15 s before A's end.
         shift -= wall - (first.shownEndWallMs - 105_000)
+        model.awaitPhoneSaved() // the stop's phone save is over before the next start (#866's gate)
         XCTAssertEqual(model.rides.start(), .started)
         let b = try XCTUnwrap(model.rides.active?.id)
         ride(seconds: 90)
