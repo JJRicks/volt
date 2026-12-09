@@ -84,6 +84,17 @@ public final class GuidedTest {
         }
         /// describe(token) as the panel shows it, in the current language.
         public static func label(_ token: String) -> String { parse(token).map { $0.label(code(token)) } ?? "" }
+        /// An outcome's exact English text (text(code), a try's result token in Connection activity) in the current
+        /// language, or nil for any other text. Android shows that token as it is (displayResult's OTHER); the iPhone
+        /// says it in the compatibility card's words (#1035 r1).
+        public static func label(english: String) -> String? {
+            let digits = String(english.reversed().prefix { $0.isASCII && $0.isNumber }.reversed())
+            let code = Int(digits) ?? -1
+            for o in allCases where o.carries ? !digits.isEmpty && o.text(code) == english : o.english == english {
+                return o.label(o.carries ? code : -1)
+            }
+            return nil
+        }
         /// Report token (the docs/03 wording in snake case); the code or value travels separately.
         public var reportToken: String { self == .ackUnconfirmed ? "acknowledged_unconfirmed" : rawValue }
     }

@@ -60,6 +60,16 @@ public enum BatteryCapacityEstimate {
         /// The reason, as the card shows it (the current language).
         public var reasonText: String? { reasonKey.map { TextCatalog.string($0) } }
 
+        /// label's catalog key and arguments (nil for an unavailable reason, which the caller already words).
+        private let labelKey: String?
+        private let labelArgs: [TextArg]
+        /// The label as the card shows it, in the current language. label stays Java's English, which Android shows
+        /// as it is (DashboardScreen's B5 deferral, its l10n baseline); the iPhone says the same words through
+        /// ios_dashboard_capacity_label_*. An unavailable reason shows as the caller gave it.
+        public var labelText: String {
+            labelKey.map { TextCatalog.render($0, language: TextCatalog.language, args: labelArgs) } ?? label
+        }
+
         fileprivate init(profileId: String?, advertisedWh: Double?, windowDays: Int, now: Int64, confirmed: Pool, proxy: Pool,
                          rejected: Counts, unavailable: String?, charging: ChargeEvidence?) {
             self.profileId = profileId ?? ""
@@ -107,17 +117,26 @@ public enum BatteryCapacityEstimate {
             let common: String? = rejected.items.isEmpty ? nil : rejected.mostCommon()
             reason = common.flatMap { BatteryCapacityEstimate.shortReason($0) }
             reasonKey = common.flatMap { BatteryCapacityEstimate.shortReasonKey($0) }
+            var key: String?, args: [TextArg] = []
             if let unavailable { label = unavailable }
-            else if usable != nil { label = "Experimental estimate" }
-            else if throughput != nil { label = "Proxy · not health" }
+            else if usable != nil { label = "Experimental estimate"; key = "ios_dashboard_capacity_label_estimate" }
+            else if throughput != nil { label = "Proxy · not health"; key = "ios_dashboard_capacity_label_proxy" }
             else if confirmed.count + proxy.count > 0 {
                 let larger: Pool = confirmed.drop >= proxy.drop ? confirmed : proxy
-                label = progress >= BatteryCapacityEstimate.MIN_TOTAL_DROP
-                    ? "\(larger.count) / \(BatteryCapacityEstimate.MIN_RIDES) rides"
-                    : String(format: "%.0f / %.0f pts", locale: Locale(identifier: "en_US_POSIX"), progress.rounded(.down),
-                             BatteryCapacityEstimate.MIN_TOTAL_DROP)
-            } else if !rejected.items.isEmpty { label = "No usable rides yet" }
-            else { label = "Record a longer ride" }
+                if progress >= BatteryCapacityEstimate.MIN_TOTAL_DROP {
+                    label = "\(larger.count) / \(BatteryCapacityEstimate.MIN_RIDES) rides"
+                    key = "ios_dashboard_capacity_label_rides"
+                    args = [.number(Int64(larger.count)), .number(Int64(BatteryCapacityEstimate.MIN_RIDES))]
+                } else {
+                    let points: Double = progress.rounded(.down), needed: Double = BatteryCapacityEstimate.MIN_TOTAL_DROP
+                    label = String(format: "%.0f / %.0f pts", locale: Locale(identifier: "en_US_POSIX"), points, needed)
+                    key = "ios_dashboard_capacity_label_points"
+                    args = [.text(String(format: "%.0f", locale: Locale(identifier: "en_US_POSIX"), points)),
+                            .text(String(format: "%.0f", locale: Locale(identifier: "en_US_POSIX"), needed))]
+                }
+            } else if !rejected.items.isEmpty { label = "No usable rides yet"; key = "ios_dashboard_capacity_label_no_usable" }
+            else { label = "Record a longer ride"; key = "ios_dashboard_capacity_label_longer_ride" }
+            labelKey = key; labelArgs = args
         }
     }
 

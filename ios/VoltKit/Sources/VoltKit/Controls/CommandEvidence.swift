@@ -1,6 +1,7 @@
 // BleController's commandResults and their words for About › Connection activity (MoreScreen.commandEvidence): each
 // control's latest result as Android's English token (an id, never shown as it is), in the order each control first had
 // one (LinkedHashMap.put), and displayResult's words for it. The tokens and the order are Android's; reports stay English.
+// A try's token (its last outcome's English text) shows in the compatibility card's words, where Android shows it as it is.
 
 import Foundation
 
@@ -64,7 +65,8 @@ public enum CommandEvidence {
         }
     }
 
-    /// BleController.displayResult: the catalogue's words for a known token, any other token as it is.
+    /// BleController.displayResult: the catalogue's words for a known token, a try's outcome in the compatibility card's
+    /// words (GuidedTest's compat_outcome_* keys, #1035 r1; Android shows it as it is), any other token as it is.
     public static func display(_ token: String) -> String {
         switch token {
         case confirmed: return ControlsText.resultConfirmed
@@ -75,6 +77,7 @@ public enum CommandEvidence {
         case cancelled: return ControlsText.resultCancelled
         case guidedTest: return TextCatalog.string("ble_result_guided_test")
         default:
+            if let outcome = GuidedTest.Outcome.label(english: token) { return outcome }
             // REJECTED: "Rejected (" + the scooter's code + ")"; its words only when they print the token back exactly.
             guard token.hasPrefix(rejectedStart) else { return token }
             let code = String(token.dropFirst(rejectedStart.count).dropLast(token.hasSuffix(")") ? 1 : 0))
