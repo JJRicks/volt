@@ -1330,6 +1330,15 @@ class StopSensesRealGlossaryTest(unittest.TestCase):
         self.assertEqual([h["term"] for h in check._terms_in(both, "Recording label · stop to change")], ["Stop"])
         self.assertEqual([h["term"] for h in check._terms_in(both, "Stop to change")], ["Stop to change"])
 
+    def test_stop_using_an_app_is_not_the_alarm_stop(self):
+        # Giving up an app is not silencing an alarm (translib.OTHER_SENSE): natural "no longer use"
+        # verbs pass, and the alarm sense still needs the term.
+        def ids(english):
+            return [h["id"] for h in self._hits("de", english) if h["id"].startswith("stop")]
+        self.assertEqual(ids("Only if you stop using the NAVEE app"), [])
+        self.assertEqual(ids("Stop alarm"), ["stop"])
+        self._assert_error("de", "Stop alarm", "Alarm aus", "alarm")
+
 
 class TurkishCaseTest(unittest.TestCase):
     """Turkish lower case: "KAPALI" is "kapalı" and "AÇIK" is "açık" (I to ı, İ to i), so changing
