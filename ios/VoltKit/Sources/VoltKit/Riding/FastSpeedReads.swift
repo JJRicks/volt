@@ -12,20 +12,35 @@
 // - Wanted only with the switch on, a known layout, the link ready, Volt in front and a screen that shows the live speed
 //   saying so within SHOWN_HOLD_MS (shown()). Never while a write is in flight (due()'s writeBusy).
 // - One read at a time: the next is asked when the previous answer lands, no sooner than PERIOD_MS after the previous ask,
-//   or once it has gone ANSWER_TIMEOUT_MS unanswered (a miss).
+//   or once it has gone ANSWER_TIMEOUT_MS unanswered (a miss) and its late window has closed (below).
+// - The scooter's answers carry no sequence number, so a reply is used only when its owner is certain (Android #1032,
+//   rule 2; one read in flight, and no new read while an older one's late window is open). At most one 0x71 read can own
+//   a reply at any time: ours out; ours timed out and waiting Late.LATE_MS for its late answer; or another sender's (a
+//   diagnostics refresh's, the connection's probe) out or within ANSWER_TIMEOUT_MS + LATE_MS of going (Others). Ours waits
+//   until that read's reply lands or its window closes (free()); another sender's that meets ours out joins it and one that
+//   meets our late window doesn't go (other(); Session.pump), so replies never cross.
+//   - The read out's answer is shown under the rules below. A late answer is never shown, never a reference, never Max's
+//     and never the check's judged answer; its stops (an error status, a wrong length) count, and its byte goes to the
+//     check's speedRead with its own read's ask time. A reply when nothing of ours is out or waiting (another sender's, or
+//     beyond every window) is nobody's here: never shown, never a stop, nothing for the check.
+// - Rule 1: every reply whose byte isn't 0 is the stillness gates' moving evidence whenever it lands: the read out's, a
+//   late one, another sender's or nobody's, and after any stop or with the reads no longer wanted (answered() records it
+//   before anything else; Session hands every 0x71 reply to answered() and looks at a held change after each one).
+// - Rule 4: any reply resets the misses in a row (the scooter is answering), late or not ours too.
 // - Each answer is unwrapped by WINDOWS around the latest push (PUSH_FRESH_MS) and the chain's last SURE answer
 //   (CONTINUITY_MS), intersected: sure only when exactly one candidate (wire + 25.6 x k) fits; two or more: unsure, never
 //   shown, never a reference; none: the answers disagree with the push or the chain, which is dropped.
 // - Each push checks the chain at once; an answer asked before the latest push landed is never shown over it.
 // - Max takes a shown speed only once the next push agrees with it (pushed(), top()), never one from before the riding
 //   session opened.
-// - The stillness gates take moving evidence from every answer whose wire byte isn't 0 (moving()), kept through a
-//   refused, dropped or disagreeing read until it ages out.
-// - It stops for the rest of the link after MISSES_TO_STOP misses in a row, an error status, an answer whose length
-//   doesn't match the layout, or DISAGREES_TO_STOP pushes in a row that disagree (each push counts once).
+// - The stillness gates take moving evidence from every reply whose wire byte isn't 0 (moving()), kept through a
+//   refused, dropped or disagreeing read and a stop until it ages out (rule 1 above).
+// - It stops for the rest of the link after MISSES_TO_STOP misses in a row (no reply at all between them), an error
+//   status, an answer whose length doesn't match the layout, or DISAGREES_TO_STOP pushes in a row that disagree (each
+//   push counts once).
 // - Verifying (FastVerify; a family not verified by hand, while this scooter's check runs): the same reads and stops, at
 //   FastVerify.VERIFY_PERIOD_MS, and no fast evidence at all: nothing shown, no Max, no moving evidence for the stillness
-//   gates (showing(false)). The check takes every answer exactly one band fits (checkKmh(), shown or not) and each push
+//   gates (showing(false): the byte isn't known to be the speed yet, so no reply is evidence of anything). The check takes every answer exactly one band fits (checkKmh(), shown or not) and each push
 //   the answers disagreed with (disagreements()) as one that didn't agree; its verdict rests on those statistics.
 
 public final class FastSpeedReads {
@@ -58,6 +73,8 @@ public final class FastSpeedReads {
 
     private var speedLayout: [Int]?
     private var isOutstanding = false
+    private let late = Late()
+    private let others = Others(FastSpeedReads.ANSWER_TIMEOUT_MS)
     private var askedMs: Int64 = -1, shownMs: Int64 = -1
     private var missesInRow = 0
     private var readCount: Int64 = 0, answerCount: Int64 = 0, missCount: Int64 = 0
@@ -100,7 +117,8 @@ public final class FastSpeedReads {
     /// A new link (or none): everything starts again with this model's layout (ModelRegistry.rideReadSpeed; nil: none).
     public func reset(_ layout: [Int]?) {
         speedLayout = layout
-        isOutstanding = false; askedMs = -1; missesInRow = 0; readCount = 0; answerCount = 0; missCount = 0; stopped = .NONE
+        isOutstanding = false; late.clear(); others.clear(); askedMs = -1; missesInRow = 0; readCount = 0; answerCount = 0
+        missCount = 0; stopped = .NONE
         sample = .nan; sampleAtMs = -1; pushKmh = .nan; pushMs = -1; drop(); unlook()
         disagreeRun = 0; disagreePushMs = -1; pushAgreed = false; peakKmh = .nan; movingAt = .nan; movingAtMs = -1
         checkAt = .nan; wireAt = .nan; disagreementCount = 0
@@ -153,45 +171,82 @@ public final class FastSpeedReads {
 
     /// Whether to ask for a 0x71 now.
     public func due(_ wanted: Bool, _ writeBusy: Bool, _ nowMs: Int64) -> Bool {
-        if !wanted || writeBusy || isOutstanding { return false }
+        if !wanted || writeBusy || !free(nowMs) { return false }
         return askedMs < 0 || nowMs - askedMs >= period
     }
-    /// A read went to the radio (Session.pump): its answer is due within ANSWER_TIMEOUT_MS.
+    /// Whether no 0x71 read is out or waiting for its late answer, ours or another sender's: a read asked now is then the only
+    /// one that can own the next reply (Android #1032, rule 2).
+    private func free(_ nowMs: Int64) -> Bool { !isOutstanding && late.waiting(nowMs) == nil && !others.busy(nowMs) }
+    /// A read went to the radio (Session.pump, through send()): its answer is due within ANSWER_TIMEOUT_MS.
     public func asked(_ nowMs: Int64) { isOutstanding = true; askedMs = nowMs; readCount += 1 }
     /// A queued read reaches the radio (Session.pump): it goes, and counts as asked, only while reads are still wanted
-    /// (wanted(): riding mode on screen, Volt in front, the switch on, the link ready) and no write started since it was
-    /// queued. True when it goes; a dropped one leaves nothing outstanding and no read counted (review of #1019, F06;
-    /// Android #1027).
+    /// (wanted(): riding mode on screen, Volt in front, the switch on, the link ready), no write started since it was queued
+    /// and no other 0x71 read is out or waiting (free()). True when it goes; a dropped one leaves nothing outstanding and no
+    /// read counted (review of #1019, F06; Android #1027, #1032).
     public func send(_ wanted: Bool, _ writeBusy: Bool, _ nowMs: Int64) -> Bool {
-        if !wanted || writeBusy { return false }
+        if !wanted || writeBusy || !free(nowMs) { return false }
         asked(nowMs)
         return true
     }
     public func outstanding() -> Bool { isOutstanding }
+    /// What another sender's read does at the radio (other()).
+    public enum Other: Sendable {
+        /// Ours is out: it doesn't go, and our reply answers both (Session hands every reply to every reader).
+        case JOIN
+        /// Ours waits for its late answer: it doesn't go (a reply could then be either's).
+        case SKIP
+        /// Nothing of ours out or waiting: it goes, and ours waits for its reply or its window (free()).
+        case SEND
+    }
+    /// Another sender's 0x71 (a diagnostics refresh's, the connection's probe) reaches the radio (Session.pump).
+    public func other(_ nowMs: Int64) -> Other {
+        if isOutstanding { return .JOIN }
+        if late.waiting(nowMs) != nil { return .SKIP }
+        others.sent(nowMs)
+        return .SEND
+    }
 
-    /// An unanswered read past ANSWER_TIMEOUT_MS is a miss; true when this call counted one.
+    /// An unanswered read past ANSWER_TIMEOUT_MS is a miss; true when this call counted one. It waits Late.LATE_MS for its
+    /// late answer, and no read goes meanwhile (free()).
     @discardableResult
     public func expire(_ nowMs: Int64) -> Bool {
         if !isOutstanding || nowMs - askedMs < FastSpeedReads.ANSWER_TIMEOUT_MS { return false }
         isOutstanding = false; missCount += 1
+        late.timedOut(nowMs, false, askedMs)
         missesInRow += 1
         if missesInRow >= FastSpeedReads.MISSES_TO_STOP && stopped == .NONE { stopped = .MISSES }
         return true
     }
 
-    /// A 0x71 answer: status and the payload after it. Only an answer to a read this asked for counts (the connection's own
-    /// probe gets its answer too). Returns the speed it accepted for showing (unwrapped), or nil.
+    /// Every 0x71 reply: status and the payload after it. First, whoever it is from: a byte that isn't 0 is moving evidence
+    /// (rule 1) and the misses in a row start again (rule 4). Then its one possible owner (rule 2): a timed-out read's late
+    /// answer (its stops count, its byte goes to the check, nothing is shown), else the read out's answer (shown or counted as
+    /// below), else nobody's here (another sender's read, which it answers, or none). Returns the speed it accepted for
+    /// showing (unwrapped), or nil.
     @discardableResult
     public func answered(_ status: Int, _ payload: [UInt8], _ nowMs: Int64) -> Double? {
-        if !isOutstanding { return nil }
-        isOutstanding = false; answerCount += 1; missesInRow = 0; checkAt = .nan; wireAt = .nan; answerAskedAt = Swift.min(askedMs, nowMs)
-        guard stopped == .NONE, let layout = speedLayout else { return nil }
+        // Cleared for every reply: one nobody here asked for hands FastVerify nothing, never the previous answer's.
+        checkAt = .nan; wireAt = .nan
+        missesInRow = 0
+        let wireByte = status == 0 ? FastSpeedReads.speed(speedLayout, payload) : nil
+        // A byte that isn't 0 means the wheel turns, whatever the band, sure or not, whoever's and whenever (the stillness
+        // gates' evidence), while the byte is known to be the speed (showing; verifying offers no evidence at all).
+        if let w = wireByte, w > 0 && show { movingAt = w; movingAtMs = nowMs }
+        if let timedOut = late.take(nowMs) {
+            guard stopped == .NONE, speedLayout != nil else { return nil }
+            if status != 0 { stopped = .REFUSED; return nil }
+            guard let wire = wireByte else { stopped = .LAYOUT; return nil }
+            // FastVerify's raw-byte look (speedRead) takes it, with its own read's ask time; it is judged no further.
+            wireAt = wire; answerAskedAt = Swift.min(timedOut.askedMs, nowMs)
+            return nil
+        }
+        if !isOutstanding { others.answered(); return nil }
+        isOutstanding = false; answerCount += 1; answerAskedAt = Swift.min(askedMs, nowMs)
+        guard stopped == .NONE, speedLayout != nil else { return nil }
         if status != 0 { stopped = .REFUSED; return nil }
-        guard let wire = FastSpeedReads.speed(layout, payload) else { stopped = .LAYOUT; return nil }
+        guard let wire = wireByte else { stopped = .LAYOUT; return nil }
         wireAt = wire
         let askMs = Swift.min(askedMs, nowMs)
-        // A byte that isn't 0 means the wheel turns, whatever the band: the stillness gates' evidence, sure or not.
-        if wire > 0 && show { movingAt = wire; movingAtMs = nowMs }
         let chained = chain(nowMs) && nowMs > readMs
         let push = pushMs >= 0 && pushMs <= nowMs && nowMs - pushMs <= FastSpeedReads.PUSH_FRESH_MS
         if !chained && !push { drop(); return nil }
@@ -338,6 +393,54 @@ public final class FastSpeedReads {
     public func reads() -> Int64 { readCount }
     public func answers() -> Int64 { answerCount }
     public func misses() -> Int64 { missCount }
+
+    /// Reads that went unanswered past their timeout, oldest first, each waiting LATE_MS for its late answer; modeled on
+    /// PinReadHold.Reads. No read goes while one waits (free()), so one waits at most, and an answer landing then is its late
+    /// answer, never a newer read's. FastPowerReads uses it too (shared: the battery poll had joined that read).
+    public final class Late {
+        /// How long after its timeout a read's late answer is still expected.
+        public static let LATE_MS: Int64 = 6_000
+        /// At most this many waiting; the oldest go first (a backstop: no read goes while one waits).
+        public static let MAX_OPEN = 8
+        /// A read waiting: when it timed out, whether the battery poll had joined it, and when it was asked.
+        public struct Entry: Equatable, Sendable { public let timedOutMs: Int64; public let shared: Bool; public let askedMs: Int64 }
+        private var open: [Entry] = []
+
+        public init() {}
+        public func clear() { open.removeAll() }
+        /// A read asked at askedMs timed out at nowMs.
+        public func timedOut(_ nowMs: Int64, _ shared: Bool, _ askedMs: Int64) {
+            while open.count >= Late.MAX_OPEN { open.removeFirst() }
+            open.append(Entry(timedOutMs: nowMs, shared: shared, askedMs: askedMs))
+        }
+        /// Whether the oldest read still waiting at nowMs (windows past LATE_MS closed) had the poll joined; nil: none waits.
+        public func waiting(_ nowMs: Int64) -> Bool? {
+            while let first = open.first, nowMs < first.timedOutMs || nowMs - first.timedOutMs > Late.LATE_MS { open.removeFirst() }
+            return open.first?.shared
+        }
+        /// An answer landed: the oldest waiting read when it is that read's late answer, else nil.
+        public func take(_ nowMs: Int64) -> Entry? {
+            waiting(nowMs) == nil ? nil : open.removeFirst()
+        }
+    }
+
+    /// Another sender's reads of the same opcode that went with nothing of ours out or waiting (other()): ours waits until each
+    /// has its reply, or until timeoutMs + Late.LATE_MS after the last one went (its reply lost, or later than any window).
+    /// FastPowerReads uses it for the battery poll's own 0x72.
+    public final class Others {
+        private let windowMs: Int64
+        private var out = 0
+        private var lastMs: Int64 = -1
+        public init(_ timeoutMs: Int64) { windowMs = timeoutMs + Late.LATE_MS }
+        public func clear() { out = 0; lastMs = -1 }
+        public func sent(_ nowMs: Int64) { out += 1; lastMs = nowMs }
+        /// A reply that wasn't ours: one of theirs answered.
+        public func answered() { if out > 0 { out -= 1 } }
+        public func busy(_ nowMs: Int64) -> Bool {
+            if out > 0 && (nowMs < lastMs || nowMs - lastMs > windowMs) { out = 0 }
+            return out > 0
+        }
+    }
 
     /// Session's read loop (one tick every TICK_MS while it runs). Riding mode's refresh starts it; a tick that finds
     /// nothing wanted, outstanding or queued ends it; and every end of a link must stop() it, or the loop stays marked

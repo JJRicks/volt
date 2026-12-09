@@ -115,19 +115,359 @@ final class FastSpeedReadsTests: XCTestCase {
         r.asked(0)
         check(!r.expire(999) && r.outstanding(), "not a miss before the timeout")
         check(r.expire(1000) && !r.outstanding(), "unanswered for 1 s: a miss")
-        r.asked(1000); r.expire(2000)
-        r.asked(2000); r.answered(0, answer(0x10), 2100)
+        let open: Int64 = 1000 + FastSpeedReads.Late.LATE_MS
+        check(!r.due(true, false, 1000) && !r.due(true, false, open), "no read while it waits for its late answer (rule 2)")
+        check(r.due(true, false, open + 1), "its window closed: the next read is due")
+        let t = open + 1
+        r.asked(t); r.expire(t + 1000)
+        r.answered(0, answer(0x10), t + 1100)
+        check(r.answers() == 0 && r.due(true, false, t + 1100), "its late answer is its own (not counted as an answer), and the next read goes")
+        r.asked(t + 1100); r.answered(0, answer(0x10), t + 1250)
+        check(r.answers() == 1 && !r.outstanding(), "the read out's own answer")
         check(r.stop() == .NONE, "an answer resets the misses in a row")
-        r.shown(2100)
-        var t: Int64 = 2400
-        while t < 5000 { r.asked(t); r.expire(t + 1000); t += 1000 }
+        var s = t + 1550
+        for _ in 0..<FastSpeedReads.MISSES_TO_STOP {
+            check(r.due(true, false, s), "the read at \(s)")
+            r.asked(s); r.expire(s + 1000); s += 1001 + FastSpeedReads.Late.LATE_MS
+        }
         check(r.stop() == .MISSES, "three misses in a row: stopped")
-        r.shown(5400)
-        check(!r.wanted(true, true, true, 5400), "stopped for misses: no reads")
+        r.shown(s)
+        check(!r.wanted(true, true, true, s), "stopped for misses: no reads")
         check(r.sampleKmh() == nil && r.sampleMs() < 0, "and nothing shown from it: the pushes alone")
         check(r.misses() == 5, "misses counted: \(r.misses())")
         r.reset(FastSpeedReadsTests.LAYOUT)
         check(r.stop() == .NONE && r.reads() == 0, "a new link starts again")
+    }
+
+    // Android #1032 (late replies; review of #1019 round 2, F14, and of 079416b1): the four rules for replies with no
+    // sequence number. Android's source checks on BleController are Session tests here (FastPowerReadsSessionTests).
+
+    /// A still-gate on a zero push that stays fresh (pushes every second), as Android's tests read telemetry's live speed.
+    private func stillGate(_ r: FastSpeedReads, _ now: @escaping () -> Int64) -> () -> Bool {
+        { RidingFrames.still(stationary: true, liveKmh: RidingValues.gateKmh(0.0, r.sampleKmh(), r.sampleMs(), r.movingKmh(), r.movingMs(), now())) }
+    }
+
+    /// Review of #1019 round 2, F14: the scooter's 0x71 answers carry no sequence number. A read while stopped times out,
+    /// the next is sent as the scooter moves off, the old read's late zero lands, then the moving answer. The late zero must
+    /// not take the newer read's place: else the moving answer finds no read out, is dropped, and a Lock queued on a slow
+    /// write goes out on the stale stopped push. Session hands every 0x71 reply to answered() and looks at the held change
+    /// after each one.
+    func testLateReply() {
+        let r = running(0)
+        r.pushed(0.0, 1_000)
+        var now: Int64 = 1_000
+        let still = stillGate(r) { now }
+        let lock = LatchedCondition(still)
+        check(lock.holds(), "the Lock tapped while stopped: held")
+        r.asked(1_050)
+        check(r.expire(2_050) && !r.outstanding(), "the read while stopped goes unanswered for 1 s: a miss")
+        check(!r.due(true, false, 2_100) && !r.send(true, false, 2_100), "no newer read while it waits for its late answer (rule 2)")
+        now = 2_150
+        check(r.answered(0, answer(0), now) == nil, "its late zero lands: not shown")
+        check(lock.holds(), "fixture: a zero says nothing new; the Lock still waits")
+        check(r.send(true, false, 2_150) && r.outstanding(), "the late zero closes its window: the newer read goes and waits for its own answer")
+        now = 2_250
+        r.answered(0, answer(60), now)
+        check((r.movingKmh() ?? 0) >= 6.0 && r.movingMs() == 2_250, "the moving answer is the newer read's and taken: moving evidence (\(String(describing: r.movingKmh())))")
+        check(!lock.holds(), "the look after it closes the held Lock")
+        now = 2_250 + RidingValues.FAST_SPEED_FRESH_MS + 1
+        check(still(), "fixture: at the send the moving evidence aged out and the zero push is still fresh")
+        check(!lock.holds(), "so the Lock never goes out on the stale stopped push")
+
+        let s = running(0)
+        _ = s.top(0)
+        s.pushed(3.0, 2_000)
+        s.asked(900); s.expire(1_900)
+        check(s.answered(0, answer(30), 2_150) == nil && s.sampleKmh() == nil && s.checkKmh() == nil, "a late 3.0 (one band fits): not shown, not judged")
+        check(s.movingKmh() == 3.0 && s.movingMs() == 2_150, "but its nonzero byte is moving evidence")
+        check(s.send(true, false, 2_150), "fixture: the newer read goes")
+        let own = s.answered(0, answer(32), 2_250)
+        check(own == 3.2 && s.sampleKmh() == 3.2, "the newer read's own 3.2 is shown")
+        s.pushed(3.3, 2_900)
+        check(s.top(0) == 3.2, "Max takes the shown 3.2 the push agreed with, never the late one: \(String(describing: s.top(0)))")
+    }
+
+    /// The order rules around a late answer (FastSpeedReads.Late), at their edges.
+    func testLateOrder() {
+        let r = running(0)
+        r.asked(0); r.expire(1_000)
+        let open: Int64 = 1_000 + FastSpeedReads.Late.LATE_MS
+        check(!r.due(true, false, open) && !r.send(true, false, open), "no read while its window is open")
+        r.pushed(3.0, open)
+        check(r.send(true, false, open + 1), "the window closed: the next read goes")
+        let next = r.answered(0, answer(32), open + 150)
+        check(next == 3.2, "its answer is its own and shown: \(String(describing: next))")
+        check(r.reads() == 2 && r.answers() == 1 && r.misses() == 1, "counted: \(r.summary())")
+        let silent = running(0)
+        var t: Int64 = 0
+        while t < 21_000 { check(silent.send(true, false, t), "the read at \(t)"); silent.expire(t + 1_000); t += 7_001 }
+        check(silent.stop() == .MISSES, "three misses in a row: stopped")
+        let n = running(0)
+        n.asked(0); n.expire(1_000); n.reset(FastSpeedReadsTests.LAYOUT); n.shown(1_000); n.pushed(3.0, 1_000)
+        check(n.send(true, false, 1_050), "a new link waits for no late answer")
+        check(n.answered(0, answer(30), 1_150) != nil, "and the answer is the read out's")
+        let x = running(0)
+        x.asked(0); x.expire(1_000)
+        x.answered(2, [], 1_100)
+        check(x.stop() == .REFUSED, "a late refusal: stopped")
+        let y = running(0)
+        y.asked(0); y.expire(1_000)
+        y.answered(0, Array(answer(30).prefix(12)), 1_100)
+        check(y.stop() == .LAYOUT, "a late answer of 12 bytes: stopped")
+        let u = running(0)
+        check(u.answered(0, answer(50), 200) == nil && u.answers() == 0 && u.movingKmh() == 5.0 && u.movingMs() == 200, "an answer nobody here asked for: moving evidence only")
+        u.answered(1, [], 300)
+        check(u.stop() == .NONE, "and its refusal isn't ours")
+        let f = running(0)
+        f.asked(100); f.expire(1_100)
+        f.answered(0, answer(5), 1_200)
+        check(f.wireKmh() == 0.5 && f.answerAskedMs() == 100, "the late byte, with the timed-out read's ask time: \(String(describing: f.wireKmh())) @\(f.answerAskedMs())")
+        check(f.send(true, false, 1_200), "fixture: the next read goes")
+        f.answered(0, answer(6), 1_300)
+        check(f.wireKmh() == 0.6 && f.answerAskedMs() == 1_200, "then the newer read's own byte and ask time")
+        f.answered(0, answer(7), 1_400)
+        check(f.wireKmh() == nil, "a reply nobody here asked for: nothing for the check")
+        let fv = running(0)
+        fv.showing(false); fv.asked(0); fv.expire(1_000)
+        fv.answered(0, answer(5), 1_100)
+        check(fv.wireKmh() == 0.5, "verifying: the late byte still reaches the check")
+        let v = running(0)
+        v.showing(false); v.asked(0); v.expire(1_000)
+        v.answered(0, answer(50), 1_100)
+        check(v.movingKmh() == nil, "verifying: a late answer gives no moving evidence")
+    }
+
+    /// Session's 0x71 loop on a scripted scooter, for the order rules (review of 079416b1): every 10 ms the replies due land
+    /// in time order and the pushes due land; every 50 ms riding mode says it shows, then expire(), due() and send()
+    /// (fastTick, pump). Each read's reply lands after its own delay; plan(n, askMs) gives read n's [delay ms (a multiple of
+    /// 10; -1: lost), tenths on the wire, status]. Every reply answered() shows must be the newest read's own (the scooter's
+    /// truth): else wrong names the first one that wasn't.
+    final class Line71 {
+        let r: FastSpeedReads
+        let plan: (Int, Int64) -> [Int64]
+        /// Each read sent: [asked, lands (-1: lost), tenths, status].
+        var reads: [[Int64]] = []
+        var landing: [Int64: [Int]] = [:]
+        var pushes: [Int64: Double] = [:]
+        /// Each shown answer: landed, km/h, read n.
+        var shown: [(ms: Int64, kmh: Double, n: Int)] = []
+        var wrong: String?
+        var each: (Int64) -> Void = { _ in }
+        init(_ r: FastSpeedReads, _ plan: @escaping (Int, Int64) -> [Int64]) { self.r = r; self.plan = plan }
+        @discardableResult
+        func push(_ ms: Int64, _ kmh: Double) -> Line71 { pushes[ms] = kmh; return self }
+        @discardableResult
+        func run(_ from: Int64, _ to: Int64) -> Line71 {
+            var t = from
+            while t <= to {
+                for n in landing.removeValue(forKey: t) ?? [] {
+                    let read = reads[n]
+                    let payload = read[3] == 0 ? FastSpeedReadsTests.answer(Int(read[2]) & 255, false) : []
+                    guard let kmh = r.answered(Int(read[3]), payload, t) else { continue }
+                    shown.append((t, kmh, n))
+                    if n != reads.count - 1 && wrong == nil {
+                        wrong = "read \(n)'s reply (asked at \(read[0])) shown at \(t) as \(kmh) while read \(reads.count - 1) was out"
+                    }
+                }
+                if let push = pushes[t] { r.pushed(push, t) }
+                if t % 50 == 0 {
+                    r.shown(t)
+                    r.expire(t)
+                    if r.due(r.wanted(true, true, true, t), false, t) && r.send(true, false, t) {
+                        let p = plan(reads.count, t)
+                        let lands = p[0] < 0 ? -1 : t + p[0]
+                        reads.append([t, lands, p[1], p.count > 2 ? p[2] : 0])
+                        if lands >= 0 { landing[lands, default: []].append(reads.count - 1) }
+                    }
+                }
+                each(t)
+                t += 10
+            }
+            return self
+        }
+    }
+
+    /// Review of 079416b1, F07 (P1; rule 1): every 0x71 reply whose byte isn't 0 is moving evidence whenever it lands, after
+    /// any stop too. Reads go unanswered until they stop (MISSES) while a Lock waits behind a slow write; a moving reply then
+    /// lands late: it must close the held Lock, or the Lock goes out on the stale stopped push.
+    func testLateMovingAfterStop() {
+        let r = running(0)
+        r.pushed(0.0, 1_000)
+        var now: Int64 = 1_000
+        let still = stillGate(r) { now }
+        let lock = LatchedCondition(still)
+        check(lock.holds(), "the Lock tapped while stopped: held")
+        r.asked(0); r.expire(1_000)
+        r.asked(7_100); r.expire(8_100)
+        r.asked(14_200); r.expire(15_200)
+        check(r.stop() == .MISSES, "fixture: three misses in a row stop the reads")
+        r.pushed(0.0, 15_000)
+        now = 15_300
+        r.answered(0, answer(60), now)
+        check((r.movingKmh() ?? 0) >= 6.0 && r.movingMs() == 15_300, "the third read's late moving reply, after the stop: moving evidence (\(String(describing: r.movingKmh())))")
+        check(!lock.holds(), "the look after it closes the held Lock")
+        now = 15_300 + RidingValues.FAST_SPEED_FRESH_MS + 1
+        check(still() && !lock.holds(), "so the Lock never goes out on the stale stopped push")
+        r.answered(0, answer(70), 30_000)
+        check(r.movingKmh() == 7.0 && r.movingMs() == 30_000, "stopped, a reply nobody here asked for: moving evidence")
+        let x = running(0)
+        x.asked(0); x.answered(1, [], 100)
+        check(x.stop() == .REFUSED, "fixture: refused")
+        x.answered(0, answer(50), 400)
+        check(x.movingKmh() == 5.0 && x.movingMs() == 400, "refused, then a moving reply: evidence (\(String(describing: x.movingKmh())))")
+        let y = running(0)
+        y.asked(0); y.answered(0, Array(answer(30).prefix(12)), 100)
+        check(y.stop() == .LAYOUT, "fixture: a wrong length")
+        y.answered(0, answer(40), 400)
+        check(y.movingKmh() == 4.0, "a wrong length, then a moving reply of the layout's length: evidence (\(String(describing: y.movingKmh())))")
+        y.answered(0, Array(answer(90).prefix(12)), 500)
+        check(y.movingKmh() == 4.0 && y.movingMs() == 400, "one of another length reads no byte: nothing")
+        let z = running(0)
+        check(!z.wanted(false, true, true, 100), "fixture: the switch off")
+        z.answered(0, answer(30), 100)
+        check(z.movingKmh() == 3.0, "the switch off: a moving reply is still evidence")
+        let v = running(0)
+        v.showing(false); v.asked(0); v.answered(1, [], 100)
+        v.answered(0, answer(50), 200)
+        check(v.movingKmh() == nil, "verifying: no evidence, stopped or not")
+        let c = FastSpeedReads()
+        c.reset(FastSpeedReadsTests.LAYOUT)
+        var at: Int64 = 0
+        let held = LatchedCondition(stillGate(c) { at })
+        let line = Line71(c) { n, _ in n == 0 || n == 2 ? [-1, 0] : n == 4 ? [1_500, 80] : n < 4 ? [150, 0] : [150, 80] }
+        var p: Int64 = 0
+        while p <= 60_000 { line.push(p, 0.0); p += 1_000 }
+        var closed = false
+        line.each = { t in
+            at = t
+            if line.reads.count >= 4 && !closed { closed = !held.holds() }
+        }
+        check(held.holds(), "the Lock tapped while stopped: held")
+        line.run(0, 60_000)
+        check(line.reads.count >= 5, "fixture: five reads went: \(line.reads.count)")
+        check(closed, "the late moving reply closed the held Lock: \(c.summary())")
+    }
+
+    /// Review of 079416b1, F06 (rule 2): a read while stopped times out and a newer one would go as the scooter moves off; if
+    /// the newer read's 10 km/h landed first and the old zero second, the zero was shown as the newer read's: 0 km/h while
+    /// moving. No read goes while an older read's late window is open, so the order is never in doubt.
+    func testOutOfOrderZero() {
+        let r = FastSpeedReads()
+        r.reset(FastSpeedReadsTests.LAYOUT)
+        let line = Line71(r) { n, _ in n == 0 ? [1_300, 0] : [100, 100] }.push(0, 0.0).push(1_000, 0.0).run(0, 2_500)
+        for s in line.shown { check(!(s.ms >= 1_100 && s.kmh == 0.0), "the old zero is never shown once the scooter moved: \(s.kmh) at \(s.ms)") }
+        check(line.wrong == nil, "only the read out's own reply is shown: \(line.wrong ?? "")")
+        check(r.sampleKmh() == 10.0, "the moving speed is shown: \(String(describing: r.sampleKmh()))")
+        check(line.reads.count > 1 && line.reads[1][0] >= 1_300, "the newer read went only once the old zero had landed: \(line.reads)")
+    }
+
+    /// Review of 079416b1, F04 (rule 2): A times out and B goes; A's late reply lands while B is out, so B's owner is in
+    /// doubt; B times out too and C goes; B's 6 km/h then landed as C's and was shown over a newer stopped push.
+    func testAmbiguousTimeout() {
+        let r = FastSpeedReads()
+        r.reset(FastSpeedReadsTests.LAYOUT)
+        let line = Line71(r) { n, _ in n <= 1 ? [1_400, 60] : n == 2 ? [600, 0] : [150, 0] }
+            .push(0, 6.0).push(1_000, 6.0).push(1_950, 0.0).push(2_950, 0.0).push(3_950, 0.0).run(0, 6_000)
+        check(line.wrong == nil, "a late reply is never shown as a newer read's: \(line.wrong ?? "")")
+        for s in line.shown { check(s.kmh == 0.0 || s.ms < 1_950, "nothing moving shown over the newer stopped push: \(s.kmh) at \(s.ms)") }
+    }
+
+    /// Rule 2 on seeded rides, pushes every second: under stress (replies 1-4 s late 10%, 4-6.5 s late 5%, lost 5%) every
+    /// reply shown is the read out's own; on a clean link (the Ultra X on Dec 8: every 0x71 answered, the longest in 454 ms)
+    /// the rate is as before; with 1% late and 1% lost it stays near it (a lost reply holds the reads for its window).
+    func testOwnersCertain() {
+        let stress = rides(200, 0.05, 0.10, 0.05)
+        let clean = rides(50, 0, 0, 0)
+        let mild = rides(100, 0.01, 0.01, 0)
+        check(clean.reads >= 2.8, "a clean link: \(clean.reads) reads/s")
+        check(mild.reads >= 0.75 * clean.reads, "1% late, 1% lost: \(mild.reads) reads/s (clean \(clean.reads))")
+        check(stress.reads >= 0.75, "under stress the reads go on: \(stress.reads) reads/s, \(stress.shown) shown/s")
+    }
+    /// Seeded rides as testOwnersCertain() says: reads/s, shown/s; checks every shown reply is the read out's own.
+    private func rides(_ seeds: Int, _ lost: Double, _ late: Double, _ veryLate: Double) -> (reads: Double, shown: Double) {
+        var reads = 0, shown = 0, ms: Int64 = 0
+        for seed in 1...seeds {
+            var rnd = JavaRandom(Int64(seed))
+            let r = FastSpeedReads()
+            r.reset(FastSpeedReadsTests.LAYOUT)
+            let truth: (Int64) -> Double = { t in
+                let c = t % 40_000
+                return c < 5_000 ? 0 : c < 15_000 ? Double(c - 5_000) * 0.0025 : c < 25_000 ? 25 : c < 30_000 ? 25 - Double(c - 25_000) * 0.005 : 0
+            }
+            let line = Line71(r) { _, ask in
+                let u = rnd.nextDouble()
+                let d: Int64 = u < lost ? -1 : u < lost + late ? 1_000 + Int64(rnd.nextInt(300)) * 10
+                    : u < lost + late + veryLate ? 4_000 + Int64(rnd.nextInt(250)) * 10 : 100 + Int64(rnd.nextInt(36)) * 10
+                return [d, Int64((truth(ask + 60) * 10).rounded())]
+            }
+            var p: Int64 = 0
+            while p <= 60_000 { line.push(p, (truth(p - 100) * 10).rounded() / 10.0); p += 1_000 }
+            line.run(0, 60_000)
+            check(line.wrong == nil, "seed \(seed): \(line.wrong ?? "")")
+            check(r.stop() == .NONE || r.stop() == .MISSES, "seed \(seed): no other stop: \(r.summary())")
+            reads += line.reads.count; shown += line.shown.count; ms += 60_000
+        }
+        return (Double(reads) * 1000.0 / Double(ms), Double(shown) * 1000.0 / Double(ms))
+    }
+
+    /// Review of 079416b1, F05 (rule 4): any reply received resets the misses in a row (the scooter is answering). Lost,
+    /// answered, lost, answered, lost (and lost, lost, answered, answered, lost) never stop the reads; a reply nobody here
+    /// asked for resets them too.
+    func testAnyReplyResets() {
+        let lost: [Int64] = [-1, 0], ok: [Int64] = [150, 30]
+        for pattern in [[lost, ok, lost, ok, lost], [lost, lost, ok, ok, lost]] {
+            let r = running(0)
+            let line = Line71(r) { n, _ in n < pattern.count ? pattern[n] : ok }
+            line.run(0, 60_000)
+            check(line.reads.count > pattern.count && r.stop() == .NONE, "scattered losses never stop the reads: \(r.summary())")
+        }
+        let u = running(0)
+        u.asked(0); u.expire(1_000)
+        u.asked(7_100); u.expire(8_100)
+        u.answered(0, answer(30), 16_000)
+        u.asked(16_100); u.expire(17_100)
+        check(u.stop() == .NONE, "two misses, a reply nobody here asked for, a miss: still reading")
+        let s = running(0)
+        s.asked(0); s.expire(1_000)
+        s.answered(0, answer(30), 2_000)
+        s.asked(2_050); s.expire(3_050)
+        s.asked(9_100); s.expire(10_100)
+        check(s.stop() == .NONE, "a miss, its late answer, two misses: still reading")
+        s.asked(16_200); s.expire(17_200)
+        check(s.stop() == .MISSES, "three misses with no reply between them still stop the reads")
+    }
+
+    /// Rule 2 with another sender's 0x71 (a diagnostics refresh, the connection's own probe): no two 0x71 reads cross. One
+    /// that meets ours out joins it (it doesn't go; our reply serves both), one that meets ours waiting for its late answer
+    /// doesn't go either, and one that goes makes ours wait for its reply or its window (ANSWER_TIMEOUT_MS + LATE_MS). Its
+    /// reply is nobody's here: moving evidence only.
+    func testOtherReads() {
+        let r = running(0)
+        r.asked(0)
+        check(r.other(50) == .JOIN, "ours out: it joins ours")
+        check(r.answered(0, answer(30), 150) != nil && r.answers() == 1, "and our reply is ours")
+        r.asked(300); r.expire(1_300)
+        check(r.other(1_400) == .SKIP, "ours waiting for its late answer: it doesn't go")
+        check(!r.due(true, false, 1_400), "and ours waits too")
+        r.answered(0, answer(30), 1_500)
+        check(r.due(true, false, 1_500), "the late answer closes the window")
+        check(r.other(1_550) == .SEND, "nothing of ours out or waiting: it goes")
+        check(!r.due(true, false, 1_600) && !r.send(true, false, 1_600) && !r.outstanding(), "ours waits for its reply")
+        let answers = r.answers()
+        r.pushed(4.0, 1_600)
+        check(r.answered(0, answer(40), 1_700) == nil && r.answers() == answers && r.sampleKmh() == 3.0, "its reply is nobody's here: not shown")
+        check(r.movingKmh() == 4.0 && r.movingMs() == 1_700, "but its nonzero byte is moving evidence")
+        check(r.due(true, false, 1_700), "then ours goes")
+        check(r.other(2_000) == .SEND && r.other(2_100) == .SEND, "two go")
+        r.answered(0, answer(40), 2_200)
+        check(!r.due(true, false, 2_250), "one reply: ours still waits for the other")
+        r.answered(0, answer(40), 2_300)
+        check(r.due(true, false, 2_300), "both replies: ours goes")
+        check(r.other(3_000) == .SEND, "one goes and is never answered")
+        let until: Int64 = 3_000 + FastSpeedReads.ANSWER_TIMEOUT_MS + FastSpeedReads.Late.LATE_MS
+        check(!r.due(true, false, until) && r.due(true, false, until + 1), "ours waits out its timeout and window: \(until)")
+        _ = r.other(until + 100); r.reset(FastSpeedReadsTests.LAYOUT); r.shown(until + 100)
+        check(r.due(true, false, until + 100), "a new link waits for nothing")
     }
 
     func testRefusedAndLayout() {

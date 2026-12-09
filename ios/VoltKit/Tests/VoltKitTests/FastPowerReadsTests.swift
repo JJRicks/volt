@@ -145,14 +145,237 @@ final class FastPowerReadsTests: XCTestCase {
             check(r.due(true, true, false, false, t), "due \(i)")
             r.asked(t, false); t += FastPowerReads.ANSWER_TIMEOUT_MS
             check(r.expire(t), "a miss \(i)")
+            check(!r.due(true, true, false, false, t + FastSpeedReads.Late.LATE_MS), "none while it waits for its late answer")
+            t += FastSpeedReads.Late.LATE_MS + 1
         }
         check(r.stop() == .MISSES && r.misses() == 3, "three in a row: stopped")
         let s = running(0)
         s.pushed(63, 10, 0)
-        s.asked(0, false); s.expire(1000); s.asked(1000, false); s.expire(2000)
-        s.asked(2000, false); s.answered(0, answer(63, 10), nil, 2100)
-        s.asked(2400, false); s.expire(3400); s.asked(3400, false); s.expire(4400)
+        s.asked(0, false); s.expire(1000)
+        s.answered(0, answer(63, 10), nil, 1100)
+        check(s.answers() == 0 && s.due(true, true, false, false, 1100), "its late answer is its own; the next read goes")
+        s.asked(1100, false); s.answered(0, answer(63, 10), nil, 1250)
+        check(s.answers() == 1 && !s.outstanding(), "the read out's own answer")
+        s.asked(1550, false); s.expire(2550); s.asked(8600, false); s.expire(9600)
         check(s.stop() == .NONE, "an answer resets the count")
+    }
+
+    // Android #1032 (late replies; review of 079416b1): one possible owner for every 0x72 reply, and the battery poll's own
+    // 0x72 never crosses a faster one.
+
+    /// Session's routing of a 0x72 reply (handle, fastFrame): the read policy hears it unless it is a faster read's own
+    /// (FastPowerReads.Reply.own); then FastPowerReads takes every 0x72 reply (one that isn't a faster read's answers the
+    /// poll's own read). Returns whether telemetry takes it.
+    @discardableResult
+    private func route(_ policy: ReadPolicy, _ r: FastPowerReads, _ status: Int, _ payload: [UInt8], _ now: Int64) -> Bool {
+        let who = r.reply(now)
+        if !who.own { policy.responded(cmd: FastPowerReads.CMD, status: status, dataLength: payload.count, nowMs: now) }
+        r.answered(status, payload, nil, now)
+        return who != .OWN
+    }
+    private func policy() -> ReadPolicy { ReadPolicy.forLayer(.shared) }
+
+    /// Review of #1019 round 2, F13: the read policy stops asking for a refused optional read (0x72) for the rest of the
+    /// link. Fed the faster read's refusal, it stopped the regular battery poll for the link. A faster read's refusal (its
+    /// own, late or not) stops the faster power only; a refusal of a read the poll joined is the poll's too, as before.
+    func testPollKeepsGoing() {
+        let policy = policy()
+        check(!policy.isLegacy && policy.allowed(.battery), "fixture: an adaptive policy asks for 0x72")
+        let r = running(0)
+        r.pushed(63, 10, 0)
+        r.asked(100, false)
+        check(r.reply(250) == .OWN, "the faster read's own reply")
+        check(!route(policy, r, 3, [], 250), "not telemetry's")
+        check(r.stop() == .REFUSED && !r.wanted(true, true, true, 300), "a refused faster read stops the faster power")
+        check(policy.allowed(.battery) && policy.periodicBattery() == [.battery], "and the battery poll still asks for 0x72")
+        let late = self.policy()
+        let l = running(0)
+        l.asked(0, false); l.expire(1000)
+        check(l.reply(1200) == .LATE_OWN, "a timed-out faster read's late reply is still the faster read's")
+        route(late, l, 3, [], 1200)
+        check(l.stop() == .REFUSED && late.allowed(.battery), "late and refused: the faster power stops, the poll goes on")
+        let joined = self.policy()
+        let j = running(0)
+        j.asked(0, false); j.share()
+        check(j.reply(150) == .SHARED && route(joined, j, 3, [], 150), "shared with the poll: telemetry's too")
+        check(!joined.allowed(.battery) && j.stop() == .REFUSED, "a shared refusal stops the poll, as before")
+        let joinedLate = self.policy()
+        let jl = running(0)
+        jl.asked(0, true); jl.expire(1000)
+        check(jl.reply(1300) == .LATE_SHARED, "a shared read's late reply")
+        route(joinedLate, jl, 3, [], 1300)
+        check(!joinedLate.allowed(.battery), "is the poll's too, as before")
+        let own = self.policy()
+        let n = running(0)
+        check(n.reply(50) == .NONE && route(own, n, 0, answer(63, 10), 50) && own.answered(.battery), "the poll's answer: telemetry's and the policy's")
+        route(own, n, 3, [], 2100)
+        check(!own.allowed(.battery) && n.stop() == .NONE, "the poll's own refusal stops the poll, never the faster power")
+        let order = self.policy()
+        let o = running(0)
+        o.asked(0, false); o.expire(1000)
+        route(order, o, 0, answer(63, 10), 1100)
+        check(o.reply(1200) == .NONE, "the late answer taken, the next reply is the poll's")
+        route(order, o, 3, [], 1200)
+        check(!order.allowed(.battery) && o.stop() == .NONE, "the poll's refusal is the poll's")
+        let quiet = self.policy()
+        quiet.requested(.battery, nowMs: 0); quiet.tick(nowMs: ReadPolicy.silenceMs)
+        check(quiet.allowed(.battery), "fixture: one silence of the poll's own leaves it asking")
+    }
+
+    /// Session's 0x72 wiring around FastPowerReads and the read policy: pump (the battery poll's own 0x72 asks other(): one
+    /// that joins the faster read out is the poll's request too, one that goes is the poll's own, one skipped isn't asked at
+    /// all) and handle/fastFrame (route()).
+    private final class Bus {
+        let policy: ReadPolicy
+        let r: FastPowerReads
+        let route: (Int, [UInt8], Int64) -> Bool
+        init(_ policy: ReadPolicy, _ r: FastPowerReads, _ route: @escaping (ReadPolicy, FastPowerReads, Int, [UInt8], Int64) -> Bool) {
+            self.policy = policy; self.r = r
+            self.route = { route(policy, r, $0, $1, $2) }
+        }
+        /// The poll's 0x72 reaches the radio: true when it goes.
+        @discardableResult
+        func poll(_ now: Int64) -> Bool {
+            let o = r.other(now)
+            if o != .SKIP { policy.requested(.battery, nowMs: now) }
+            return o == .SEND
+        }
+        @discardableResult
+        func reply(_ status: Int, _ payload: [UInt8], _ now: Int64) -> Bool { route(status, payload, now) }
+        /// fastTick from from to to (every 50 ms): the first time a faster read is due it goes; its time, or -1.
+        func faster(_ from: Int64, _ to: Int64) -> Int64 {
+            var t = from
+            while t <= to {
+                r.expire(t)
+                if r.due(true, true, false, false, t) { r.asked(t, false); return t }
+                t += 50
+            }
+            return -1
+        }
+    }
+    private func bus(_ policy: ReadPolicy, _ r: FastPowerReads) -> Bus { Bus(policy, r) { self.route($0, $1, $2, $3, $4) } }
+
+    /// Review of 079416b1, F01 (rule 3): the battery poll's own 0x72 is slow (over a second). A faster 0x72 that went once
+    /// the poll's timed out took the poll's late reply as its own, and its refusal then reached the read policy as the
+    /// poll's: 0x72 suppressed for the link. A faster 0x72 never goes while the poll's is out or in its late window.
+    func testLatePollReply() {
+        let policy = policy()
+        let r = running(0)
+        r.pushed(63, 10, 0)
+        let bus = bus(policy, r)
+        check(bus.poll(0), "fixture: the poll's 0x72 goes")
+        var faster = bus.faster(50, 1_050)
+        let fed = bus.reply(0, answer(63, 10), 1_100)
+        if faster < 0 { faster = bus.faster(1_100, 9_000) }
+        bus.reply(3, [], faster + 150)
+        check(policy.allowed(.battery) && policy.periodicBattery() == [.battery], "the battery poll still asks for 0x72")
+        check(fed && policy.answered(.battery), "the poll's answer, over a second late, is the poll's: telemetry's and the policy's")
+        check(faster >= 1_100, "no faster 0x72 while the poll's is out or waiting: \(faster)")
+        check(r.stop() == .REFUSED, "the refused faster read stops the faster power only")
+        let q = running(0)
+        let quiet = self.bus(self.policy(), q)
+        quiet.poll(0)
+        let after = quiet.faster(50, 20_000)
+        check(after > FastPowerReads.ANSWER_TIMEOUT_MS + FastSpeedReads.Late.LATE_MS, "the poll's reply lost: the faster reads wait \(after) ms")
+        let two = running(0)
+        let b2 = self.bus(self.policy(), two)
+        b2.poll(0); b2.poll(100)
+        b2.reply(0, answer(63, 10), 300)
+        check(!two.due(true, true, false, false, 350), "one reply in: the faster read still waits")
+        b2.reply(0, answer(63, 10), 400)
+        check(two.due(true, true, false, false, 400), "both in: it goes")
+    }
+
+    /// Review of 079416b1, F02 (rule 3): a faster 0x72 lost, the poll's own 0x72 went while its late window was open, and
+    /// the poll's answer was taken as the faster read's late one: the policy never heard it and counted a silence; twice,
+    /// and the battery poll stopped. The poll's 0x72 doesn't go while a faster read waits for its late answer (nothing is
+    /// asked of the policy for it), so the two never cross.
+    func testPollInFasterWindow() {
+        let policy = policy()
+        let r = running(0)
+        let bus = bus(policy, r)
+        var anySent = false, lateOwn = true
+        var base: Int64 = 0
+        while base < 24_000 {
+            r.shown(base); r.asked(base, false); r.expire(base + 1_000)
+            let sent = bus.poll(base + 1_500)
+            anySent = anySent || sent
+            lateOwn = lateOwn && r.reply(base + 1_600) == .LATE_OWN
+            if sent { bus.reply(0, answer(63, 10), base + 1_700) }
+            policy.tick(nowMs: base + 4_500)
+            base += 8_000
+        }
+        check(policy.allowed(.battery), "the battery poll still asks for 0x72")
+        check(!anySent, "the poll's 0x72 doesn't go while a faster read waits for its late answer")
+        check(lateOwn, "a reply then can only be the faster read's late one")
+    }
+
+    /// Review of 079416b1, F03 (rule 3): the poll joined a faster 0x72 that was never answered; a newer faster-only 0x72
+    /// went and was refused, and its refusal was taken as the lost shared read's late reply: the poll suppressed. No faster
+    /// read goes while an older one waits for its late answer.
+    func testSharedLostThenRefused() {
+        let policy = policy()
+        let r = running(0)
+        let bus = bus(policy, r)
+        r.asked(0, false)
+        check(!bus.poll(50) && r.shared(), "fixture: the poll joins the faster read out")
+        let next = bus.faster(1_000, 20_000)
+        bus.reply(3, [], next + 150)
+        policy.tick(nowMs: next + 150)
+        check(policy.allowed(.battery), "a newer faster-only refusal never lands on the lost shared read: the battery poll goes on")
+        check(next > 1_000 + FastSpeedReads.Late.LATE_MS, "no faster read while the shared read's late window is open: \(next)")
+        check(r.stop() == .REFUSED, "the faster power stopped")
+    }
+
+    /// Review of 079416b1, F05 (rule 4): any 0x72 reply resets the misses in a row; scattered losses never stop the reads.
+    func testAnyReplyResets() {
+        let r = running(0)
+        r.pushed(63, 10, 0)
+        let answeredRead = [false, true, false, true, false]
+        var n = 0
+        var answerAt: Int64 = -1
+        var t: Int64 = 0
+        while t <= 60_000 && r.stop() == .NONE {
+            defer { t += 10 }
+            if answerAt >= 0 && t >= answerAt { r.answered(0, answer(63, 10), nil, t); answerAt = -1 }
+            if t % 50 != 0 { continue }
+            r.shown(t); r.expire(t)
+            if r.due(true, true, false, false, t) {
+                r.asked(t, false)
+                if n >= answeredRead.count || answeredRead[n] { answerAt = t + 150 }
+                n += 1
+            }
+        }
+        check(r.stop() == .NONE && n > answeredRead.count, "lost, answered, lost, answered, lost: still reading (\(n) reads)")
+        let u = running(0)
+        u.asked(0, false); u.expire(1_000); u.asked(7_100, false); u.expire(8_100)
+        u.answered(0, answer(63, 10), nil, 16_000)
+        u.asked(16_100, false); u.expire(17_100)
+        check(u.stop() == .NONE, "two misses, the poll's reply, a miss: still reading")
+    }
+
+    /// One possible owner at a time (FastSpeedReads.Late, Others): a late answer never takes the newer read's place.
+    func testLateAnswers() {
+        let r = running(0)
+        r.pushed(63, 10, 900)
+        r.asked(0, false); r.expire(1000)
+        check(!r.due(true, true, false, false, 1000) && r.other(1050) == .SKIP, "while it waits for its late answer no 0x72 goes, ours or the poll's")
+        check(r.reply(1100) == .LATE_OWN && r.answered(0, answer(63, 10), nil, 1100) == nil && r.sampleW() == nil, "the late answer: not shown")
+        check(r.due(true, true, false, false, 1100), "it closes the window: the next read goes")
+        r.asked(1100, false)
+        check(r.reply(1200) == .OWN && r.answered(0, answer(63, 11), nil, 1200) != nil, "the newer read's own answer is shown")
+        check(r.answers() == 1 && r.misses() == 1 && r.reads() == 2, "counted once each: \(r.answers())/\(r.misses())/\(r.reads())")
+        let w = running(0)
+        w.asked(0, false); w.expire(1000)
+        let open: Int64 = 1000 + FastSpeedReads.Late.LATE_MS
+        check(w.reply(open) == .LATE_OWN && w.reply(open + 1) == .NONE, "past the late window: nobody's")
+        check(w.due(true, true, false, false, open + 1), "and the next read goes")
+        w.asked(10_000, false); w.expire(11_000); w.reset(true); w.shown(11_000)
+        check(w.reply(11_100) == .NONE && w.due(true, true, false, false, 11_100), "a new link waits for no late answer")
+        let bad = running(0)
+        bad.asked(0, false); bad.expire(1000)
+        bad.answered(0, Array(answer(63, 10).prefix(35)), nil, 1200)
+        check(bad.stop() == .LAYOUT, "a late answer of 35 bytes: stopped")
     }
 
     func testLayout() {

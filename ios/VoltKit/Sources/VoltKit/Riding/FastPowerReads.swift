@@ -14,7 +14,23 @@
 // - Wanted only with the switch on, the model gate passed, the link ready, Volt in front and riding mode saying it shows
 //   the live readings within SHOWN_HOLD_MS (shown()). Never while a write is in flight, nor while the 0x71 read is queued
 //   or out (due()'s writeBusy and speedBusy): the two alternate.
-// - One read at a time, no sooner than PERIOD_MS after the previous ask; unanswered ANSWER_TIMEOUT_MS: a miss.
+// - One read at a time, no sooner than PERIOD_MS after the previous ask; unanswered ANSWER_TIMEOUT_MS: a miss. A reply's
+//   owner is certain as FastSpeedReads' is (Android #1032, rule 2): at most one 0x72 read can own a reply at any time, ours
+//   out, ours timed out and waiting FastSpeedReads.Late.LATE_MS for its late answer, or the battery poll's own out or
+//   within ANSWER_TIMEOUT_MS + LATE_MS of going (FastSpeedReads.Others). A late answer is never shown; its error status or
+//   wrong length still stops these reads, and Session hands it to telemetry as the poll's answer would be (a real battery
+//   reading about as fresh as the poll's).
+// - Rule 3: the battery poll's own 0x72 (ReadPolicy, which stops asking for a refused optional read, or one silent twice,
+//   for the rest of the link) and a faster 0x72 never cross. A faster read never goes while the poll's is out or in its
+//   window (due()); the poll's that meets a faster read out joins it (other(): JOIN; its request is registered with the
+//   policy then, and the reply is the poll's too: SHARED, LATE_SHARED), and one that meets a faster read waiting for its
+//   late answer doesn't go and isn't asked of the policy at all (SKIP). So ReadPolicy hears a 0x72 reply only when the
+//   poll's request is its only possible owner (the poll's own read, or a faster read it joined), and a faster-only read's
+//   request, refusal, silence or late reply never reaches it (reply(): OWN, LATE_OWN). Failure modes (Android's reviews):
+//   a slow poll reply taken as a faster read's and the faster read's refusal as the poll's; the poll's own answer in a
+//   faster late window hidden from the policy, which counted it as a silence; a newer faster refusal taken for a lost
+//   shared read's late reply; first of all, every 0x72 reply going to the policy (review of #1019, round 2, F13).
+// - Rule 4: any 0x72 reply resets the misses in a row (answered() takes every one, the poll's included).
 // - An answer is used only with a push at most PUSH_FRESH_MS old to anchor it, and only when it agrees with that push
 //   (agrees()). One that doesn't is held back, not shown: if the next push lands near it, it was early news; if not, the
 //   decoding can't be trusted and the use stops (DISAGREES). An answer asked before the latest push never shows over it.
@@ -49,6 +65,9 @@ public final class FastPowerReads {
     }
 
     private var isSupported = false, isOutstanding = false, isShared = false
+    private let late = FastSpeedReads.Late()
+    /// The battery poll's own 0x72 reads that went with nothing of ours out or waiting (other()).
+    private let polls = FastSpeedReads.Others(FastPowerReads.ANSWER_TIMEOUT_MS)
     private var askedAt: Int64 = -1, shownMs: Int64 = -1
     private var missesInRow = 0
     private var readCount: Int64 = 0, answerCount: Int64 = 0, missCount: Int64 = 0
@@ -70,7 +89,7 @@ public final class FastPowerReads {
     /// A new link (or none): everything starts again; supported is the model gate.
     public func reset(_ supported: Bool) {
         isSupported = supported
-        isOutstanding = false; isShared = false; askedAt = -1; missesInRow = 0; readCount = 0; answerCount = 0; missCount = 0
+        isOutstanding = false; isShared = false; late.clear(); polls.clear(); askedAt = -1; missesInRow = 0; readCount = 0; answerCount = 0; missCount = 0
         stopped = .NONE
         sampleWatts = .nan; sampleAt = -1; pushV = .nan; pushA = .nan; pushMs = -1; clearHeld()
     }
@@ -110,9 +129,9 @@ public final class FastPowerReads {
     }
 
     /// Whether to ask for a 0x72 now. allowed: the read policy still sends 0x72 on this link; speedBusy: the 0x71 read is
-    /// queued or out.
+    /// queued or out. Never while another 0x72 read is out or waiting (free()).
     public func due(_ wanted: Bool, _ allowed: Bool, _ writeBusy: Bool, _ speedBusy: Bool, _ nowMs: Int64) -> Bool {
-        if !wanted || !allowed || writeBusy || speedBusy || isOutstanding { return false }
+        if !wanted || !allowed || writeBusy || speedBusy || !free(nowMs) { return false }
         return askedAt < 0 || nowMs - askedAt >= period
     }
     /// A read went to the radio (Session.pump). shared: the battery poll's own 0x72 joined it in the queue.
@@ -124,23 +143,68 @@ public final class FastPowerReads {
     public func share() { if isOutstanding { isShared = true } }
     /// True while the read out is shared with the battery poll: its answer then also goes to the readings as before.
     public func shared() -> Bool { isOutstanding && isShared }
+    /// Whether no 0x72 read is out or waiting for its late answer, ours or the battery poll's (rules 2 and 3).
+    public func free(_ nowMs: Int64) -> Bool { !isOutstanding && late.waiting(nowMs) == nil && !polls.busy(nowMs) }
+    /// The battery poll's own 0x72 (or another sender's) reaches the radio (Session.pump): JOIN while a faster read is out
+    /// (it doesn't go; the read out is shared, and the poll's request is registered with the policy), SKIP while one waits
+    /// for its late answer (it doesn't go, and nothing is asked of the policy), else SEND (it goes, and the faster reads wait
+    /// for its reply or its window).
+    public func other(_ nowMs: Int64) -> FastSpeedReads.Other {
+        if isOutstanding { share(); return .JOIN }
+        if late.waiting(nowMs) != nil { return .SKIP }
+        polls.sent(nowMs)
+        return .SEND
+    }
 
-    /// An unanswered read past ANSWER_TIMEOUT_MS is a miss; true when this call counted one.
+    /// An unanswered read past ANSWER_TIMEOUT_MS is a miss; true when this call counted one. It waits for its late answer
+    /// (FastSpeedReads.Late), and no 0x72 read goes meanwhile (free(), other()).
     @discardableResult
     public func expire(_ nowMs: Int64) -> Bool {
         if !isOutstanding || nowMs - askedAt < FastPowerReads.ANSWER_TIMEOUT_MS { return false }
+        let joined = isShared
         isOutstanding = false; isShared = false; missCount += 1
+        late.timedOut(nowMs, joined, askedAt)
         missesInRow += 1
         if missesInRow >= FastPowerReads.MISSES_TO_STOP && stopped == .NONE { stopped = .MISSES }
         return true
     }
 
-    /// A 0x72 answer: status, the payload after it and the current's separate sign state (Telemetry's, or nil). Only an
-    /// answer to a read this asked for counts. Returns the reading it accepted for showing, or nil.
+    /// Whose a 0x72 reply landing now is, before answered() takes it (Session routes it by this).
+    public enum Reply: Sendable {
+        /// Not a faster read's: the battery poll's own (or another sender's), or nobody's.
+        case NONE
+        /// The faster read out, the poll not joined.
+        case OWN
+        /// The faster read out, the poll's own 0x72 joined to it.
+        case SHARED
+        /// A timed-out faster read's late answer, the poll not joined.
+        case LATE_OWN
+        /// A timed-out read's late answer, the poll joined to it.
+        case LATE_SHARED
+        /// A faster read's alone: the read policy (the battery poll's suppression) never hears it.
+        public var own: Bool { self == .OWN || self == .LATE_OWN }
+    }
+    /// Whose the 0x72 reply landing now is, its one possible owner: a timed-out read's late answer, the read out's, or NONE.
+    public func reply(_ nowMs: Int64) -> Reply {
+        if let joined = late.waiting(nowMs) { return joined ? .LATE_SHARED : .LATE_OWN }
+        return !isOutstanding ? .NONE : isShared ? .SHARED : .OWN
+    }
+
+    /// Every 0x72 reply: status, the payload after it and the current's separate sign state (Telemetry's, or nil). Any reply
+    /// resets the misses in a row (rule 4). Matched as reply() says: a late answer is never shown, but its error status or
+    /// wrong length stops these reads; one that isn't a faster read's (NONE) answers the poll's own read and is not ours
+    /// otherwise. Returns the reading it accepted for showing, or nil.
     @discardableResult
     public func answered(_ status: Int, _ payload: [UInt8], _ signState: Int?, _ nowMs: Int64) -> Sample? {
-        if !isOutstanding { return nil }
-        isOutstanding = false; isShared = false; answerCount += 1; missesInRow = 0
+        missesInRow = 0
+        if late.take(nowMs) != nil {
+            if stopped == .NONE && isSupported {
+                if status != 0 { stopped = .REFUSED } else if payload.count != FastPowerReads.LENGTH { stopped = .LAYOUT }
+            }
+            return nil
+        }
+        if !isOutstanding { polls.answered(); return nil }
+        isOutstanding = false; isShared = false; answerCount += 1
         if stopped != .NONE || !isSupported { return nil }
         if status != 0 { stopped = .REFUSED; return nil }
         if payload.count != FastPowerReads.LENGTH { stopped = .LAYOUT; return nil }

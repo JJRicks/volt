@@ -105,13 +105,14 @@ final class FastPowerReadsSessionTests: XCTestCase {
     }
 
     /// The battery poll's own 0x72 never crosses a faster one: it joins the read out (its answer then feeds telemetry), or
-    /// the faster read waits for its reply. With replies 400 ms late, no two 0x72 writes come closer than that.
+    /// the faster read waits for its reply. With replies 400 ms late, no two 0x72 writes come closer than that (less the ride's
+    /// 10 ms sampling: a read that goes the moment the previous reply lands is seen up to 10 ms early).
     func testNeverTwo0x72RepliesInFlight() {
         let r = rig(batteryEveryMs: 700)
         r.scooter.readDelayMs[.battery] = 400
         let writes = r.ride(8_000, health: 50)
         XCTAssertGreaterThan(writes.count, 6, "fixture: 0x72 reads ran: \(writes)")
-        for (a, b) in zip(writes, writes.dropFirst()) { XCTAssertGreaterThanOrEqual(b - a, 400, "0x72 written at \(a) and \(b): never two out") }
+        for (a, b) in zip(writes, writes.dropFirst()) { XCTAssertGreaterThanOrEqual(b - a, 390, "0x72 written at \(a) and \(b): never two out") }
         XCTAssertEqual(r.session.telemetry.number("battery_health_percent"), 50, "the poll's reads (joined or its own) still reach telemetry")
         onlyReads(r)
     }
@@ -138,6 +139,21 @@ final class FastPowerReadsSessionTests: XCTestCase {
         XCTAssertEqual(r.batteryReads, stopped, "an error status: power reads stopped for the link")
         XCTAssertGreaterThan(r.driveReads, speeds + 5, "the speed reads go on")
         XCTAssertNil(r.session.fastPowerW())
+    }
+
+    /// Review of #1019 round 2, F13 (Android #1032, rule 3): a refused faster 0x72 stops the faster power only. The read
+    /// policy never hears a faster read's own reply, so the battery poll goes on asking for 0x72 for the rest of the link.
+    func testARefusedFasterReadNeverStopsTheBatteryPoll() {
+        let r = rig(batteryEveryMs: 2_500)
+        r.ride(1_000)
+        r.scooter.replies[.battery] = [3]
+        var t: Int64 = 0
+        while t < 600 { r.session.liveSpeedShown(); r.clock.advance(50); t += 50 }
+        XCTAssertNil(r.session.fastPowerW(), "fixture: the refused faster read stopped the faster power")
+        let before = r.batteryReads
+        r.ride(6_000, health: 55)
+        XCTAssertGreaterThan(r.batteryReads, before, "the battery poll still asks for 0x72")
+        XCTAssertEqual(r.session.telemetry.number("battery_health_percent"), 55, "and its answers reach telemetry")
     }
 
     // MARK: the automatic check (FastVerify) on a family not verified by hand

@@ -1088,6 +1088,14 @@ final class FastVerifyTests: XCTestCase {
         check(p.answered(0, FastVerifyTests.battery(60, 1), nil, 850) != nil && p.sampleW() == 60.0, "asked after the push: shown")
         p.asked(1000, false); p.share()
         check(p.shared(), "the battery poll's 0x72 joining the read out: its answer feeds the readings")
+        // The poll's own 0x72 joins a faster read out, doesn't go while one waits for its late answer, and else holds the
+        // faster reads until its reply or window (FastPowerReads.other, free; Android #1032 rule 3).
+        let q = FastPowerReads(); q.reset(true); q.shown(0)
+        q.asked(0, false)
+        check(q.other(100) == .JOIN && q.shared(), "the poll's 0x72 while a faster one is out: joins it")
+        q.expire(1000)
+        check(q.other(1100) == .SKIP, "while it waits for its late answer: doesn't go")
+        check(q.other(1000 + FastSpeedReads.Late.LATE_MS + 1) == .SEND && !q.due(true, true, false, false, 7100), "else goes, and the faster read waits for it")
     }
 
     /// The switch: on for a fresh install, an explicit off respected; and in a backup it travels while the verdicts don't.

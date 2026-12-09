@@ -69,6 +69,9 @@ final class FastSpeedReadsSessionTests: XCTestCase {
 
     func testOnAnUltraXTheReadsRunBetweenPushesAndTheSpeedComesThrough() {
         let r = rig()
+        // The connection's own 0x71 probe went before the link was ready, so its reply never reaches the reads: they wait out
+        // its window first (Android #1032, rule 2: another sender's read out or within ANSWER_TIMEOUT_MS + LATE_MS of going).
+        r.clock.advance(FastSpeedReads.ANSWER_TIMEOUT_MS + FastSpeedReads.Late.LATE_MS)
         let before = r.driveReads
         r.ride(5_000, from: 12.0)
         let reads = r.driveReads - before

@@ -360,7 +360,7 @@ public final class Session {
             wakeTap?.received(cmd: frame.cmd, count: frame.data.count)
             #endif
             if !frame.data.isEmpty, !ScooterCommands.sensitiveCommand(frame.cmd), !(frame.cmd == FastSpeedReads.CMD && fastLoop.running()),
-               !(frame.cmd == FastPowerReads.CMD && fastPower.outstanding() && !fastPower.shared()) {
+               !(frame.cmd == FastPowerReads.CMD && fastPower.reply(scheduler.nowMs).own) {
                 delegate?.sessionActivity(self, String(format: "Receive 0x%02lX · status %ld · %ld bytes", frame.cmd, frame.error, frame.data.count - 1))
             }
             handle(frame)
@@ -455,7 +455,11 @@ public final class Session {
         }
         guard authenticated else { return }
         if f.cmd == 0x70 && outstandingStatusReads > 0 { outstandingStatusReads -= 1 }
-        policy?.responded(cmd: f.cmd, status: f.error, dataLength: f.data.count - 1, nowMs: scheduler.awakeMs)
+        // A faster 0x72 read's own reply (late or not) stops the faster power only (FastPowerReads), never the battery poll:
+        // the read policy hears a 0x72 reply only when the poll's request is its only possible owner (Android #1032, rule 3).
+        if !(f.cmd == FastPowerReads.CMD && fastPower.reply(scheduler.nowMs).own) {
+            policy?.responded(cmd: f.cmd, status: f.error, dataLength: f.data.count - 1, nowMs: scheduler.awakeMs)
+        }
         if discovering, let check = discovery {
             check.onFrame(f.cmd, f.error, f.data.count - 1, scheduler.awakeMs)
             delegate?.sessionDiscoveryChanged(self)
@@ -1041,33 +1045,45 @@ public final class Session {
         guard MutationGate.mayTransmit(frame.bytes, mutation?.frame.bytes) else { event("Unadmitted write dropped"); pump(); return }
         // Faster live readings' read waits for no write: one started since it was queued drops it here (never the write),
         // as does riding mode closing or Volt leaving the screen since then (FastSpeedReads.send; review of #1019, F06).
-        // One another read joined still goes, as that one would, just not as ours (Android #1027, F02).
+        // One another read joined still goes, as that one would, just not as ours (Android #1027, F02). Another sender's 0x71
+        // (a diagnostics refresh's, the connection's probe; or our queued one it joined that no longer goes as ours) joins
+        // our read out or waits out our late window, so no two 0x71 reads cross (FastSpeedReads.other; Android #1032, rule 2).
+        // A compatibility check's own reads never take part (the faster reads never run during a check).
         if entry.fast {
             fastQueued = false
             let shared = fastShared
             fastShared = false
             let now = scheduler.nowMs
             let wanted = fastReads.wanted(fasterReadingsEnabled(), fastReady, fasterReadingsInFront(), now)
-            if !fastReads.send(wanted, fastWriteBusy, now) && !shared { pump(); return }
+            if !fastReads.send(wanted, fastWriteBusy, now) && (!shared || fastReads.other(now) != .SEND) { pump(); return }
+        } else if case .read(.drive) = frame.kind, !entry.discovery {
+            fastLink()
+            if fastReads.other(scheduler.nowMs) != .SEND { pump(); return }
         }
-        // The same for the extra 0x72 read, a write or no longer wanted, unless the battery poll's own joined it (then it
-        // goes as the poll's would).
+        // The same for the extra 0x72 read, a write, no longer wanted or another 0x72 out or waiting, unless the battery
+        // poll's own joined it (then it goes as the poll's would).
         var fastPowerOwn = false
         if entry.fastPower {
             fastPowerQueued = false
             fastPowerOwn = !fastPowerShared
             let powerWanted = fastPower.wanted(fasterReadingsEnabled(), fastReady, fasterReadingsInFront(), scheduler.nowMs)
-            if (fastWriteBusy || !powerWanted) && fastPowerOwn { pump(); return }
+            if (fastWriteBusy || !powerWanted || !fastPower.free(scheduler.nowMs)) && fastPowerOwn { pump(); return }
             fastPower.asked(scheduler.nowMs, fastPowerShared)
             fastPowerShared = false
         } else if case .read(.battery) = frame.kind, !entry.discovery {
-            // The battery poll's own 0x72 while the extra one is out joins that one (its reply goes on to the readings as
-            // the poll's would), so two 0x72 replies never cross.
-            if fastPower.outstanding() { fastPower.share(); pump(); return }
-            fastPollPowerMs = scheduler.nowMs
+            // The battery poll's own 0x72 never crosses a faster one (FastPowerReads.other; Android #1032, rule 3). While the
+            // extra one is out it joins that one (its reply goes on to the readings as the poll's would), and the joined
+            // poll's read counts for the read policy from here. While a faster one waits for its late answer it doesn't go,
+            // and nothing is asked of the policy. Else it goes, and the faster reads wait for its reply or its window.
+            fastLink()
+            let other = fastPower.other(scheduler.nowMs)
+            if other == .JOIN { policy?.requested(.battery, nowMs: scheduler.awakeMs) }
+            if other != .SEND { pump(); return }
         }
         if case .read(let command) = frame.kind {
-            policy?.requested(command, nowMs: scheduler.awakeMs)
+            // The faster 0x72 read alone is not the battery poll's: its request and reply never decide the poll's
+            // suppression (FastPowerReads.Reply; review of #1019, round 2, F13).
+            if !fastPowerOwn { policy?.requested(command, nowMs: scheduler.awakeMs) }
             // Every status read out is counted, so a try never takes an older poll's reply for its own (GuidedTest).
             if command == .vehicle {
                 outstandingStatusReads += 1
@@ -1925,7 +1941,7 @@ public final class Session {
         state = next
         // Every end of the link ends the faster reads' loop with it, and says their counts once.
         if next.isTerminal && fastLinked {
-            fastLoop.stop(); fastQueued = false; fastPowerQueued = false; fastPollPowerMs = -1
+            fastLoop.stop(); fastQueued = false; fastPowerQueued = false
             fastSummary(ending: true)
             fastCheckEnd()
         }
@@ -1959,8 +1975,7 @@ public final class Session {
     /// (pump() sends or drops it), and whether the battery poll's own 0x72 joined it in the queue (send()).
     private let fastPower = FastPowerReads()
     private var fastPowerQueued = false, fastPowerShared = false
-    /// When the battery poll's own 0x72 went out and its reply hasn't come (-1: none), and whether 0x71 went last (turns).
-    private var fastPollPowerMs: Int64 = -1
+    /// Whether 0x71 went last (they alternate). The battery poll's own 0x72 out or waiting is FastPowerReads' (other()).
     private var fastSpeedLast = false
     /// This link's check (FastVerify), or nil (a family verified by hand, no profile, the simulator, or not yet needed);
     /// its profile, and when its counts were last saved.
@@ -2102,14 +2117,14 @@ public final class Session {
         // held (send()'s duplicate check) or refused is no read of ours.
         // The 0x71 read waits while the 0x72 read is queued or out, and the 0x72 read while the 0x71 one is, so they
         // alternate with one extra read on the link at a time; when both are due they take turns (fastSpeedLast). A model
-        // being checked (not verified by hand) asks 0x71 only while the read policy still sends it. The 0x72 read never
-        // goes while the battery poll's own 0x72 is out (fastPollPowerMs): their replies can't cross.
-        if fastPollPowerMs >= 0 && t - fastPollPowerMs >= FastPowerReads.ANSWER_TIMEOUT_MS { fastPollPowerMs = -1 }
+        // being checked (not verified by hand) asks 0x71 only while the read policy still sends it. Neither read goes while
+        // another of its opcode is out or waiting for its late answer, ours or another sender's (the battery poll's 0x72, a
+        // refresh's 0x71): their replies can't cross (FastSpeedReads.free, FastPowerReads.free; Android #1032).
         let speedAllowed = fastLayout() != nil || (policy?.allowed(.drive) ?? false)
         let speedDue = speedAllowed && !fastQueued && !fastPowerQueued && !fastPower.outstanding() && fastReads.due(wanted, fastWriteBusy, t)
         let powerAllowed = policy?.allowed(.battery) ?? false
         let speedBusy = fastQueued || fastReads.outstanding()
-        let powerDue = !fastPowerQueued && fastPollPowerMs < 0 && fastPower.due(powerWanted, powerAllowed, fastWriteBusy, speedBusy, t)
+        let powerDue = !fastPowerQueued && fastPower.due(powerWanted, powerAllowed, fastWriteBusy, speedBusy, t)
         if speedDue && (!powerDue || !fastSpeedLast) {
             fastSpeedLast = true
             fastQueued = true
@@ -2137,8 +2152,8 @@ public final class Session {
         if let c = fastCheckLink { event(c.record.summary()) }
     }
     /// A received frame, before telemetry: the pushes' speed and power for the cross-checks, and a 0x71 or 0x72 answer.
-    /// False: telemetry doesn't take it (the extra 0x72 read's own answer); an answer shared with the poll's own 0x72
-    /// goes on to telemetry.
+    /// False: telemetry doesn't take it (the extra 0x72 read's own answer); an answer shared with the poll's own 0x72, or a
+    /// timed-out read's late answer, goes on to telemetry.
     private func fastFrame(_ f: Frame) -> Bool {
         fastLink()
         let now = scheduler.nowMs
@@ -2154,7 +2169,9 @@ public final class Session {
             if let check, fastReads.disagreements() != drops { check.speedDisagreed(now, now) }
             if before != fastReads.stop() { check?.speedStop(fastReads.stop()); fastSummary(ending: true) }
         }
-        if f.cmd == FastSpeedReads.CMD && fastReads.outstanding() {
+        // Every 0x71 reply: answered() gives it its one possible owner (a timed-out read's late answer never takes the newer
+        // read's place; Android #1032), and one nobody here asked for still gives moving evidence (review of #1019, r2 F14).
+        if f.cmd == FastSpeedReads.CMD {
             let before = fastReads.stop(), drops = fastReads.disagreements()
             fastReads.answered(f.error, Array(f.data.dropFirst()), now)
             // The check judges each unwrapped answer (shown or not) against the reports either side of it when it was
@@ -2166,7 +2183,8 @@ public final class Session {
             if let check, fastReads.disagreements() != drops { check.speedDisagreed(fastReads.answerAskedMs(), now) }
             if before != fastReads.stop() { check?.speedStop(fastReads.stop()); fastSummary(ending: true) }
             // Its moving evidence reaches a held change at once, as a motion report does (lookAtHeldChange), so a queued
-            // Lock is latched closed before that evidence ages out (review of 3fda8f06, F07).
+            // Lock is latched closed before that evidence ages out (review of 3fda8f06, F07). After every 0x71 reply, late or
+            // not ours too.
             lookAtHeldChange()
         }
         if f.cmd == 0x90 && f.error == 0 && f.data.count > 1,
@@ -2177,14 +2195,17 @@ public final class Session {
             // A push can stop the reads (a held answer it disagrees with): the check hears it as from an answer.
             if before != fastPower.stop() { check?.powerStop(FastVerify.Link.why(fastPower.stop())); fastSummary(ending: true) }
         }
-        if f.cmd == FastPowerReads.CMD { fastPollPowerMs = -1 }
-        if f.cmd == FastPowerReads.CMD && fastPower.outstanding() {
-            let feed = fastPower.shared(), before = fastPower.stop()
+        // Every 0x72 reply, its one possible owner (FastPowerReads.reply): the poll's own read's answer (NONE) only resets the
+        // faster reads' misses in a row and lets them go again; a faster read's is matched as below. Telemetry takes a shared
+        // or a late answer as the poll's would; the faster read's own answer only riding mode.
+        if f.cmd == FastPowerReads.CMD {
+            let power = fastPower.reply(now)
+            let feed = power != .OWN, before = fastPower.stop()
             let payload = Array(f.data.dropFirst())
             fastPower.answered(f.error, payload, telemetry.currentSignState, now)
-            // The check judges every answer of the layout's length (FastPowerReads shows only those near the push); a stop
-            // is its evidence too.
-            if let check, before == .NONE, f.error == 0, payload.count == FastPowerReads.LENGTH,
+            // The check judges every answer of the layout's length to the read out (FastPowerReads shows only those near the
+            // push); a stop is its evidence too.
+            if let check, power == .OWN || power == .SHARED, before == .NONE, f.error == 0, payload.count == FastPowerReads.LENGTH,
                let s = FastPowerReads.decode(payload, FastPowerReads.VOLTAGE_AT, FastPowerReads.CURRENT_AT, telemetry.currentSignState) {
                 check.powerAnswer(s.volts, s.amps, fastPower.askedMs(), now)
             }
