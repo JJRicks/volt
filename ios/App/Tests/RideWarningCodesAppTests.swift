@@ -71,9 +71,13 @@ final class RideWarningCodesAppTests: XCTestCase {
         let four = try seed(library, "Four codes", Self.wall + day, [[14, 5, 2], [36, 200, 1], [36, 400, 4], [22, 404, -1]])
         let none = try seed(library, "No codes", Self.wall + 2 * day, [])
         if flapping { try seed(library, "Flapping", Self.wall + 3 * day, (0..<130).map { [36, 3 * $0, 1] }) }
-        // Until a fresh library serves them from the index (the stop saves each on the index's own queue).
-        spin({ ((try? RideLibrary(directory: dir, heldDirectory: self.root.appendingPathComponent("rides-held"), summaryDirectory: index)
-                    .get(four))??.warningCodes) == nil }, timeout: 10)
+        // Until a fresh library serves every ride from the index (the stop saves each on the index's own queue).
+        let ids = [one, four, none]
+        spin({
+            guard let fresh = try? RideLibrary(directory: dir, heldDirectory: self.root.appendingPathComponent("rides-held"),
+                                               summaryDirectory: index) else { return false }
+            return ids.allSatisfy { ((try? fresh.get($0)) ?? nil)?.warningCodes == nil }
+        }, timeout: 15)
         return Seeded(one: one, four: four, none: none)
     }
 
@@ -231,6 +235,8 @@ final class RideWarningCodesAppTests: XCTestCase {
                 for scheme in [ColorScheme.dark, .light] {
                     let page = NavigationStack { RideDetailView(id: id) }
                         .environment(\.searchPage, Route.rideDetailPage)
+                        // A hosted window has no scene: in the app the scene is active while the page shows.
+                        .environment(\.scenePhase, .active)
                         .environmentObject(model).environmentObject(Router())
                     let image = render(page, size, scheme, settle: 2.0)
                     try XCTUnwrap(image.pngData()).write(to: URL(fileURLWithPath: dir)
@@ -243,21 +249,23 @@ final class RideWarningCodesAppTests: XCTestCase {
         reader.update(id: flapping, rides: model.rides, onScreen: true)
         spin { reader.known != nil }
         let known = try XCTUnwrap(reader.known)
-        let section = VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
-            RideWarningCodesSection(known: known) { rows in
-                ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
-                    if i > 0 { Divider().padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal) }
-                    HStack { Text(row.label); Spacer(); Text(row.value).bold() }
-                        .font(VoltType.rowValue.font).foregroundStyle(VoltPalette.text)
-                        .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal).frame(minHeight: 48)
+        // Scrolled to its end, as Android's omitted shot: the last rows, the "more" line and the note.
+        let section = ScrollView {
+            VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
+                RideWarningCodesSection(known: known) { rows in
+                    ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
+                        if i > 0 { Divider().padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal) }
+                        HStack { Text(row.label); Spacer(); Text(row.value).bold() }
+                            .font(VoltType.rowValue.font).foregroundStyle(VoltPalette.text)
+                            .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal).frame(minHeight: 48)
+                    }
                 }
             }
-            Spacer(minLength: 0)
+            .padding(.horizontal, VoltMetrics.pageSide).padding(.bottom, 24)
         }
-        .padding(.horizontal, VoltMetrics.pageSide)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .defaultScrollAnchor(.bottom)
         .background(VoltPalette.background)
-        let image = render(section, CGSize(width: 393, height: 5300), .dark, settle: 0.4, scale: 1)
+        let image = render(section, CGSize(width: 393, height: 852), .dark, settle: 0.6)
         try XCTUnwrap(image.pngData()).write(to: URL(fileURLWithPath: dir).appendingPathComponent("ride-warning-codes-phone-omitted-dark.png"))
     }
 
