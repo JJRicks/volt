@@ -123,7 +123,7 @@ final class FastSpeedReads {
     private long periodMs = PERIOD_MS;
     /** For FastVerify: the latest answer's speed when exactly one band fits (NaN otherwise), and the pushes that disagreed. */
     private double checkKmh = Double.NaN;
-    private long disagreements;
+    private long disagreements, answerAskedMs = -1;
 
     /** A new link (or none): everything starts again with this model's layout (ModelRegistry.rideReadSpeed; null: none). */
     void reset(int[] layout) {
@@ -142,10 +142,12 @@ final class FastSpeedReads {
     boolean supported() { return layout != null; }
     /**
      * Showing (PERIOD_MS; the fast evidence offered) or verifying (FastVerify.VERIFY_PERIOD_MS; none offered or kept). A
-     * change either way starts the evidence again, so nothing read while verifying is ever shown, held as Max or as motion.
+     * change either way starts the shown evidence again, so nothing read while verifying is ever shown or held as Max. The
+     * stillness gates' moving evidence is only ever taken while showing, and a change to verifying (a strike) keeps it until
+     * it ages out, as a stop does (review of 90cc5cc, F07).
      */
     void showing(boolean show) {
-        if (show != this.show) { sampleKmh = Double.NaN; sampleMs = -1; peakKmh = Double.NaN; topKmh = Double.NaN; movingKmh = Double.NaN; movingMs = -1; }
+        if (show != this.show) { sampleKmh = Double.NaN; sampleMs = -1; peakKmh = Double.NaN; topKmh = Double.NaN; }
         this.show = show; periodMs = show ? PERIOD_MS : FastVerify.VERIFY_PERIOD_MS;
     }
     boolean showing() { return show; }
@@ -198,7 +200,7 @@ final class FastSpeedReads {
      */
     Double answered(int status, byte[] payload, long nowMs) {
         if (!outstanding) return null;
-        outstanding = false; answers++; missesInRow = 0; checkKmh = Double.NaN;
+        outstanding = false; answers++; missesInRow = 0; checkKmh = Double.NaN; answerAskedMs = Math.min(askedMs, nowMs);
         if (stop != Stop.NONE || layout == null) return null;
         if (status != 0) { stop = Stop.REFUSED; return null; }
         Double wire = speed(layout, payload);
@@ -305,8 +307,8 @@ final class FastSpeedReads {
      * itself when its band is unsure), or null. Kept through a refused, dropped or disagreeing read and a stop: its age
      * (movingMs()) decides.
      */
-    Double movingKmh() { return show && movingMs >= 0 ? movingKmh : null; }
-    long movingMs() { return show ? movingMs : -1; }
+    Double movingKmh() { return movingMs >= 0 ? movingKmh : null; }
+    long movingMs() { return movingMs; }
     /**
      * Riding mode's Max share: the highest shown speed a later push agreed with, among those that landed at or after
      * sinceMs (the riding session's opening), or null. Asking with another sinceMs (a new session) starts it again.
@@ -321,8 +323,8 @@ final class FastSpeedReads {
      * windows, shown or not, else null (two bands: no single speed to judge).
      */
     Double checkKmh() { return Double.isFinite(checkKmh) ? checkKmh : null; }
-    /** Kept for BleController's call: every checkKmh() is a single-band pick, so a sure one. */
-    boolean checkSure() { return Double.isFinite(checkKmh); }
+    /** When the latest answer (checkKmh()'s, or one the reads disagreed with) was asked, or -1. */
+    long answerAskedMs() { return answerAskedMs; }
     /** Pushes on this link the answers disagreed with (each counted once; the same count DISAGREES_TO_STOP runs on). */
     long disagreements() { return disagreements; }
     long reads() { return reads; }

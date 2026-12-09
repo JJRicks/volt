@@ -284,7 +284,8 @@ public final class FastPowerReadsTest {
     /**
      * Rides shaped like the owner's: current swings between -10 and 58 A at up to 60 A/s, voltage sagging 0.1 V per amp,
      * pushes every ~1070 ms (lagging up to 150 ms), 0x72 answered 100-400 ms after its ask with the value at a random
-     * moment in between. 25 seeds: no stop, every read with a fresh push used.
+     * moment in between. 25 seeds: no stop, every read with a fresh push used, except one asked before the latest push landed
+     * (never shown over that newer push: review of 90cc5cc, F06).
      */
     private static void rides() {
         for (int seed = 1; seed <= 25; seed++) {
@@ -298,15 +299,22 @@ public final class FastPowerReadsTest {
                 amps += Math.max(-step, Math.min(step, target - amps));
                 trace[t] = amps;
             }
-            long nextPush = 1000, askAt = 300, answerAt = -1, measured = -1;
-            int used = 0, asked = 0;
+            long nextPush = 1000, askAt = 300, answerAt = -1, measured = -1, lastPush = -1, askedAt = -1;
+            int used = 0, asked = 0, early = 0;
             for (int t = 0; t < trace.length; t++) {
-                if (t == nextPush) { int at = Math.max(0, t - rnd.nextInt(150)); r.pushed(65 - 0.1 * trace[at], trace[at], t); nextPush += 1040 + rnd.nextInt(60); }
-                if (t == answerAt) { if (r.answered(0, answer(65 - 0.1 * trace[(int) measured], trace[(int) measured]), null, t) != null) used++; answerAt = -1; }
-                if (t == askAt) { r.shown(t); r.asked(t, false); asked++; answerAt = t + 100 + rnd.nextInt(300); measured = t + rnd.nextInt((int) (answerAt - t)); askAt = answerAt + 200; }
+                if (t == nextPush) { int at = Math.max(0, t - rnd.nextInt(150)); r.pushed(65 - 0.1 * trace[at], trace[at], t); lastPush = t; nextPush += 1040 + rnd.nextInt(60); }
+                if (t == answerAt) {
+                    boolean before = lastPush > askedAt;
+                    if (before) early++;
+                    FastPowerReads.Sample s = r.answered(0, answer(65 - 0.1 * trace[(int) measured], trace[(int) measured]), null, t);
+                    if (s != null) used++;
+                    check(!(before && s != null), "seed " + seed + ": asked before the latest push: not shown");
+                    answerAt = -1;
+                }
+                if (t == askAt) { r.shown(t); r.asked(t, false); asked++; askedAt = t; answerAt = t + 100 + rnd.nextInt(300); measured = t + rnd.nextInt((int) (answerAt - t)); askAt = answerAt + 200; }
             }
             check(r.stop() == FastSpeedReads.Stop.NONE, "seed " + seed + ": no stop");
-            check(used >= asked - 3, "seed " + seed + ": " + used + " of " + asked + " used");
+            check(used >= asked - early - 3, "seed " + seed + ": " + used + " of " + asked + " used (" + early + " asked before a push)");
         }
     }
 

@@ -14,25 +14,26 @@ import java.util.Locale;
  * this phone only (PREFIX + profile id; never backed up): VERIFIED turns that reading's faster display on for the scooter,
  * FAILED keeps it off until the app's version changes. Only reads Volt already sends; never another opcode.
  *
- * The numbers, against the owner's three captures on the UT5 Ultra X (Dec 8 2026; 2,800 answers, rides to 59.6 km/h and
- * 58 A), replayed locally:
- * - Speed: an answer counts once either side says moving (MOVING_KMH). It agrees when within CLOSE_KMH of the reports'
- *   straight line at its time (the reports' own timing makes the gap): on the captures 99.5-99.7% of moving answers did,
- *   the worst 3.55 km/h off, and the worst run of 60 had 59 within 3 km/h (but only 55 within 2, so 2 km/h at 95% would
- *   have failed the very model it was measured on). Passes with SPEED_SHARE agreeing over SAMPLES moving answers,
- *   HIGH_SAMPLES of them at HIGH_KMH or more (a byte that only looks right at walking pace doesn't pass); one answer beyond
- *   WILD_KMH fails it at once. A wrong byte is wrong by far more: a whole-km/h byte, a percentage or a counter all fail.
- * - Power: 0x72 is fresher than the reports between them (its current led the next report by up to 25 A on throttle
- *   changes), so its answer is judged against the band the two reports span: voltage within VOLT_MARGIN_V, current within
- *   AMP_MARGIN_A of it. On the captures 99.4% of the voltages and 98.8% of the currents of moving answers sat in it (the
- *   worst 0.83 V and 3.9 A outside), against 87% for a fixed 0.5 V / 3 A around the straight line. Passes with POWER_SHARE in
- *   the band over SAMPLES answers (the captures' worst run of 60: 57), HIGH_SAMPLES of them drawing or regenerating
- *   HIGH_AMPS or more; one voltage beyond WILD_VOLTS fails it at once.
- * Replayed through this class, both riding captures VERIFY speed (after 44 s and 93 s of riding) and the power capture
- * VERIFIES power (89 s), with no strike afterwards; the walking-pace capture stays UNKNOWN (never 3 km/h for long).
- * After VERIFIED the same check keeps watching each link (Link.check): an answer beyond the wild limit, or fewer than
- * WATCH_SHARE agreeing over the last WATCH_WINDOW, stops that reading's faster display for the link and counts a strike;
- * STRIKES_TO_DEMOTE strikes in a row (no clean link between them) demote it to FAILED. Pure Java.
+ * Speed (round 1 of review, Dec 9 2026): an answer is judged only where two steady reports bracket it: it was asked after
+ * one 0x92 report landed and landed before the next, and those two and the report before them are at HIGH_KMH or more,
+ * each within STEADY_KMH of the last. It agrees when within CLOSE_KMH of the band the two span. Everything else (hard
+ * launches and braking, stops, answers that straddle a report) isn't judged at all, so hard riding can't fail a good byte,
+ * and no single answer is a verdict.
+ * VERIFIED needs SPEED_SHARE agreeing over SAMPLES judged answers AND agreeing answers at LEVELS distinct speed levels
+ * (LEVEL_KMH wide: the answers must follow real changes of speed). A constant byte can only ever agree at one value per
+ * 25.6 km/h band (e.g. 87: 8.7, 34.3, 59.9 km/h), so it never reaches LEVELS; at other cruises its answers don't fit
+ * (the reads' disagreements, judged the same way) and it FAILS SPREAD.
+ * Power: 0x72 is fresher than the reports between them (its current led the next report by up to 25 A on throttle
+ * changes), so its answer is judged against the band the two reports span: voltage within VOLT_MARGIN_V, current within
+ * AMP_MARGIN_A of it. Only loaded answers count (either report at HIGH_AMPS or more): parked time adds nothing. On the
+ * owner's captures 99.4% of the voltages and 98.8% of the currents of moving answers sat in it. Passes with POWER_SHARE
+ * in the band over SAMPLES loaded answers. Power answers on a link with no 0x90 report carrying power are not judged.
+ * A stop of the reads (LAYOUT, REFUSED) fails a reading still being verified; a DISAGREES stop only ends that reading on
+ * the link (its disagreements were already judged as samples). Replayed through this class, the owner's riding captures
+ * VERIFY speed and power; the walking-pace capture stays UNKNOWN.
+ * After VERIFIED the same judgement keeps watching each link (Link): fewer than WATCH_SHARE agreeing over the last
+ * WATCH_WINDOW judged answers, or the reads' DISAGREES stop, stops that reading's faster display for the link and counts
+ * a strike; STRIKES_TO_DEMOTE strikes in a row (no clean link between them) demote it to FAILED. Pure Java.
  */
 final class FastVerify {
     /** app_settings, + profile id: this phone's verdict for that scooter (Record.encode()). Device-only. */
@@ -48,12 +49,18 @@ final class FastVerify {
     /** Answers waiting for the next report, at most. */
     static final int PENDING_MAX = 16;
     static final int SAMPLES = 60, HIGH_SAMPLES = 20;
-    static final double MOVING_KMH = 3, HIGH_KMH = 10, CLOSE_KMH = 3, WILD_KMH = 6, SPEED_SHARE = 0.90;
-    static final double HIGH_AMPS = 5, VOLT_MARGIN_V = 0.5, AMP_MARGIN_A = 3, WILD_VOLTS = 3, POWER_SHARE = 0.90;
+    /**
+     * A speed answer is judged only between two reports that, with the report before them, are all at HIGH_KMH or more and
+     * each within STEADY_KMH of the one before (about a second apart: under 8 km/h/s). The third report keeps out the
+     * turn of a stop-and-go or a launch-and-brake between two reports that happen to read alike.
+     */
+    static final double HIGH_KMH = 10, STEADY_KMH = 8, CLOSE_KMH = 3, SPEED_SHARE = 0.90;
+    /** Speed levels: agreeing answers in this many LEVEL_KMH-wide bins, LEVEL_SAMPLES each, before speed can VERIFY. */
+    static final double LEVEL_KMH = 5;
+    static final int LEVELS = 4, LEVEL_SAMPLES = 3, LEVEL_BINS = 30;
+    static final double HIGH_AMPS = 5, VOLT_MARGIN_V = 0.5, AMP_MARGIN_A = 3, POWER_SHARE = 0.90;
     static final int WATCH_WINDOW = 20, STRIKES_TO_DEMOTE = 2;
     static final double WATCH_SHARE = 0.8;
-    /** Power answers with no status report carrying power before them on a link: the reports have none (NO_REPORT). */
-    static final int UNREPORTED = 10;
     /** A link that checked this many answers with no strike clears the strikes. */
     static final int CLEAN_LINK = SAMPLES;
 
@@ -67,38 +74,46 @@ final class FastVerify {
         Why why = Why.NONE;
         /** Answers judged, those at speed or load (HIGH_*), those that agreed; strikes since the last clean link. */
         int samples, high, close, strikes;
+        /** Speed only: the LEVEL_KMH bins (bit i: i x LEVEL_KMH km/h) holding LEVEL_SAMPLES agreeing answers so far. */
+        int levels;
 
         boolean verified() { return state == State.VERIFIED; }
         boolean failed() { return state == State.FAILED; }
         /** Whether this reading still needs verifying (reads at the slow pace, shows nothing). */
         boolean open() { return state == State.UNKNOWN || state == State.VERIFYING; }
         void fail(Why why) { state = State.FAILED; this.why = why; }
-        /** One judged answer: high (at speed or load), close (agreed), wild (fails at once). */
-        void judged(boolean high, boolean close, boolean wild, Why wildWhy, double share) {
+        /** The distinct levels so far (bits of levels). */
+        int levelCount() { return Integer.bitCount(levels & ((1 << LEVEL_BINS) - 1)); }
+        /**
+         * One judged answer: high (at speed or load), close (agreed). needLevels: VERIFIED also needs LEVELS levels (speed).
+         * Never a verdict from one answer: SPREAD only once SAMPLES are judged and fewer than the share agreed.
+         */
+        void judged(boolean high, boolean close, double share, boolean needLevels) {
             if (!open()) return;
-            if (wild) { fail(wildWhy); return; }
             state = State.VERIFYING;
             samples = Math.min(samples + 1, 999_999);
             if (high) this.high = Math.min(this.high + 1, 999_999);
             if (close) this.close = Math.min(this.close + 1, 999_999);
             if (samples >= SAMPLES && this.high >= HIGH_SAMPLES) {
-                if (this.close >= share * samples) { state = State.VERIFIED; strikes = 0; } else fail(Why.SPREAD);
+                if (this.close < share * samples) fail(Why.SPREAD);
+                else if (!needLevels || levelCount() >= LEVELS) { state = State.VERIFIED; strikes = 0; }
             }
         }
         /** "verified", "verifying 23/60", "failed layout": the connection activity's words (English, diagnostic). */
         String text() {
             String s = state.name().toLowerCase(Locale.ROOT);
-            if (state == State.VERIFYING) return s + " " + samples + "/" + SAMPLES + " (" + high + " high)";
+            if (state == State.VERIFYING) return s + " " + samples + "/" + SAMPLES + " (" + high + " high, " + levelCount() + " levels)";
             if (state == State.FAILED) return s + " " + why.name().toLowerCase(Locale.ROOT);
             return s;
         }
         int code() { return state == State.FAILED ? 3 + Math.max(0, why.ordinal() - 1) : state.ordinal(); }
-        static Channel of(int code, int samples, int high, int close, int strikes) {
+        static Channel of(int code, int samples, int high, int close, int strikes, int levels) {
             Channel c = new Channel();
             if (code >= 3 && code - 2 < Why.values().length) { c.state = State.FAILED; c.why = Why.values()[code - 2]; }
             else if (code == 1 || code == 2) c.state = State.values()[code];
             if (c.state == State.VERIFYING || c.state == State.VERIFIED) {
                 c.samples = clamp(samples); c.high = Math.min(clamp(high), c.samples); c.close = Math.min(clamp(close), c.samples);
+                c.levels = levels & ((1 << LEVEL_BINS) - 1);
             }
             if (c.state == State.VERIFIED) c.strikes = Math.min(clamp(strikes), STRIKES_TO_DEMOTE);
             return c;
@@ -108,7 +123,7 @@ final class FastVerify {
 
     /**
      * A scooter's record: speed, power and the app version (versionCode) it was written by. Stored as
-     * "v=68;s=2;sn=60;sh=20;sw=59;sk=0;p=1;pn=12;ph=3;pw=12;pk=0" (DiagnosticsSettings shows it as it is: numbers only).
+     * "v=68;s=2;sn=60;sh=20;sw=59;sk=0;sl=120;p=1;pn=12;ph=3;pw=12;pk=0" (DiagnosticsSettings shows it as it is: numbers only).
      */
     static final class Record {
         final Channel speed, power;
@@ -118,7 +133,7 @@ final class FastVerify {
 
         String encode() {
             return "v=" + Math.max(0, Math.min(version, 999_999)) + ";s=" + speed.code() + ";sn=" + speed.samples + ";sh=" + speed.high
-                    + ";sw=" + speed.close + ";sk=" + speed.strikes + ";p=" + power.code() + ";pn=" + power.samples
+                    + ";sw=" + speed.close + ";sk=" + speed.strikes + ";sl=" + speed.levels + ";p=" + power.code() + ";pn=" + power.samples
                     + ";ph=" + power.high + ";pw=" + power.close + ";pk=" + power.strikes;
         }
         /**
@@ -134,8 +149,8 @@ final class FastVerify {
                 try { f.put(part.substring(0, eq), Integer.parseInt(part.substring(eq + 1))); } catch (NumberFormatException e) { return fresh(version); }
             }
             if (!f.containsKey("v") || !f.containsKey("s") || !f.containsKey("p")) return fresh(version);
-            Channel speed = Channel.of(f.get("s"), get(f, "sn"), get(f, "sh"), get(f, "sw"), get(f, "sk"));
-            Channel power = Channel.of(f.get("p"), get(f, "pn"), get(f, "ph"), get(f, "pw"), get(f, "pk"));
+            Channel speed = Channel.of(f.get("s"), get(f, "sn"), get(f, "sh"), get(f, "sw"), get(f, "sk"), get(f, "sl"));
+            Channel power = Channel.of(f.get("p"), get(f, "pn"), get(f, "ph"), get(f, "pw"), get(f, "pk"), 0);
             if (f.get("v") != version) {
                 if (speed.failed()) speed = new Channel();
                 if (power.failed()) power = new Channel();
@@ -148,24 +163,28 @@ final class FastVerify {
         String summary() { return "Faster readings check: speed " + speed.text() + ", power " + power.text(); }
     }
 
-    /** One judged answer against the reports either side of it. */
+    /** One judged answer against the reports either side of it: counted (judged at all), high, close. */
     static final class Verdict {
-        final boolean counted, high, close, wild;
-        Verdict(boolean counted, boolean high, boolean close, boolean wild) { this.counted = counted; this.high = high; this.close = close; this.wild = wild; }
+        final boolean counted, high, close;
+        Verdict(boolean counted, boolean high, boolean close) { this.counted = counted; this.high = high; this.close = close; }
     }
 
-    /** Speed: the answer against the reports' straight line at its time (only once either says moving). */
-    static Verdict speed(double kmh, long atMs, double fromKmh, long fromMs, double toKmh, long toMs) {
-        double line = toMs > fromMs ? fromKmh + (toKmh - fromKmh) * (atMs - fromMs) / (double) (toMs - fromMs) : toKmh;
-        double off = Math.abs(kmh - line);
-        boolean moving = line >= MOVING_KMH || kmh >= MOVING_KMH;
-        return new Verdict(moving, line >= HIGH_KMH, off <= CLOSE_KMH, off > WILD_KMH);
+    /**
+     * Speed: judged only between two steady reports (they and the report before them at HIGH_KMH or more, each within
+     * STEADY_KMH of the last; beforeKmh NaN: none); then it agrees within CLOSE_KMH of the band from and to span. NaN kmh
+     * (the reads found no band near the report): judged, never close.
+     */
+    static Verdict speed(double kmh, double beforeKmh, double fromKmh, double toKmh) {
+        boolean steady = Math.min(fromKmh, toKmh) >= HIGH_KMH && Math.abs(fromKmh - toKmh) <= STEADY_KMH
+                && Double.isFinite(beforeKmh) && beforeKmh >= HIGH_KMH && Math.abs(beforeKmh - fromKmh) <= STEADY_KMH;
+        if (!steady) return new Verdict(false, false, false);
+        return new Verdict(true, true, Double.isFinite(kmh) && outside(kmh, fromKmh, toKmh) <= CLOSE_KMH);
     }
-    /** Power: the answer's voltage and current against the band the two reports span. */
+    /** Power: the answer's voltage and current against the band the two reports span; counted only under load. */
     static Verdict power(double volts, double amps, double fromVolts, double fromAmps, double toVolts, double toAmps) {
         double vOut = outside(volts, fromVolts, toVolts), aOut = outside(amps, fromAmps, toAmps);
         boolean high = Math.max(Math.abs(fromAmps), Math.abs(toAmps)) >= HIGH_AMPS;
-        return new Verdict(true, high, vOut <= VOLT_MARGIN_V && aOut <= AMP_MARGIN_A, vOut > WILD_VOLTS);
+        return new Verdict(high, high, vOut <= VOLT_MARGIN_V && aOut <= AMP_MARGIN_A);
     }
     /** How far a value lies outside the band [min(a, b), max(a, b)]; 0 inside. */
     static double outside(double v, double a, double b) {
@@ -175,34 +194,35 @@ final class FastVerify {
 
     /**
      * Answers waiting for the next report: each is judged against the reports either side of it, at most REPORT_GAP_MS
-     * apart. Values are {speed} or {volts, amps}.
+     * apart, and only when it was asked at or after the first landed and landed at or before the second (one that straddles
+     * a report is never judged). Values are {speed} or {volts, amps}.
      */
     static final class Pending {
         private final ArrayDeque<long[]> times = new ArrayDeque<>();
         private final ArrayDeque<double[]> values = new ArrayDeque<>();
-        private double[] report;
+        private double[] report, before;
         private long reportMs = -1;
 
-        void clear() { times.clear(); values.clear(); report = null; reportMs = -1; }
+        void clear() { times.clear(); values.clear(); report = before = null; reportMs = -1; }
         boolean reported() { return reportMs >= 0; }
-        /** The latest report's values, or null. */
-        double[] last() { return report == null ? null : report.clone(); }
-        /** An answer (only once a report has come; one older than the last report has missed its turn). */
-        void answer(double[] v, long atMs) {
-            if (reportMs < 0 || atMs < reportMs) return;
+        /** An answer asked at askedMs, landed at atMs (only once a report has come, and asked after the latest one). */
+        void answer(double[] v, long askedMs, long atMs) {
+            if (reportMs < 0 || askedMs < reportMs || atMs < askedMs) return;
             if (times.size() >= PENDING_MAX) { times.removeFirst(); values.removeFirst(); }
-            times.addLast(new long[]{atMs}); values.addLast(v.clone());
+            times.addLast(new long[]{askedMs, atMs}); values.addLast(v.clone());
         }
-        interface Judge { void judge(double[] answer, long atMs, double[] from, long fromMs, double[] to, long toMs); }
+        interface Judge { void judge(double[] answer, double[] before, double[] from, double[] to); }
         /** A report: the answers since the previous one are judged (if it was recent enough), then it is the new start. */
         void report(double[] v, long atMs, Judge judge) {
             if (reportMs >= 0 && atMs >= reportMs && atMs - reportMs <= REPORT_GAP_MS) {
                 while (!times.isEmpty()) {
-                    long t = times.removeFirst()[0]; double[] a = values.removeFirst();
-                    if (t <= atMs) judge.judge(a, t, report, reportMs, v, atMs);
+                    long[] t = times.removeFirst(); double[] a = values.removeFirst();
+                    if (t[0] >= reportMs && t[1] <= atMs) judge.judge(a, before, report, v);
                 }
             }
             times.clear(); values.clear();
+            boolean chained = reportMs >= 0 && atMs >= reportMs && atMs - reportMs <= REPORT_GAP_MS;
+            before = chained ? report : null;
             report = v.clone(); reportMs = atMs;
         }
     }
@@ -215,56 +235,63 @@ final class FastVerify {
         final Record record;
         private final Pending speedPending = new Pending(), powerPending = new Pending();
         private final boolean[] speedWindow = new boolean[WATCH_WINDOW], powerWindow = new boolean[WATCH_WINDOW];
-        private int speedSeen, powerSeen, speedChecked, powerChecked, powerUnreported;
+        /** Agreeing speed answers per level on this link (Channel.levels keeps the levels reached). */
+        private final int[] levelHits = new int[LEVEL_BINS];
+        private int speedSeen, powerSeen, speedChecked, powerChecked;
         private boolean speedStopped, powerStopped, changed;
 
         Link(Record record) { this.record = record; }
 
         /** Whether the record changed since the last call (save it then). */
         boolean takeChanged() { boolean c = changed; changed = false; return c; }
-        /** Whether this reading shows faster values on this link: VERIFIED and not stopped by a disagreement. */
+        /** Whether this reading shows faster values on this link: VERIFIED and not stopped on this link. */
         boolean speedShown() { return record.speed.verified() && !speedStopped; }
         boolean powerShown() { return record.power.verified() && !powerStopped; }
 
-        void speedAnswer(double kmh, long atMs) { speedAnswer(kmh, true, atMs); }
         /**
-         * An unwrapped 0x71 answer (FastSpeedReads.checkKmh()). Unsure (no push or sure chain confirmed its band: most of them
-         * at the check's 1 s pace) it could be a wrap away, so it is judged but never wild: off, it is one that didn't agree.
+         * An unwrapped 0x71 answer (FastSpeedReads.checkKmh()), asked at askedMs and landed at atMs: held until the next
+         * report, then judged if two steady reports bracket it.
          */
-        void speedAnswer(double kmh, boolean sure, long atMs) { if (Double.isFinite(kmh)) speedPending.answer(new double[]{kmh, sure ? 1 : 0}, atMs); }
+        void speedAnswer(double kmh, long askedMs, long atMs) { if (Double.isFinite(kmh)) speedPending.answer(new double[]{kmh}, askedMs, atMs); }
         void speedReport(double kmh, long atMs) {
             if (!Double.isFinite(kmh) || kmh < 0) return;
-            speedPending.report(new double[]{kmh}, atMs, (a, t, from, fromMs, to, toMs) -> {
-                Verdict v = speed(a[0], t, from[0], fromMs, to[0], toMs);
-                if (v.wild && a[1] == 0) v = new Verdict(v.counted, v.high, false, false);
-                if (v.counted) judge(true, v);
+            speedPending.report(new double[]{kmh}, atMs, (a, before, from, to) -> {
+                Verdict v = speed(a[0], before == null ? Double.NaN : before[0], from[0], to[0]);
+                if (!v.counted) return;
+                if (v.close && Double.isFinite(a[0])) level(a[0]);
+                judge(true, v);
             });
         }
         /**
-         * A push disagreed with the reads' unwrapped speed and they dropped their chain (FastSpeedReads.disagreements()): one
-         * answer that didn't agree. Never wild on its own: a wrong band near a wrap is not a wrong layout. Only the reads'
-         * DISAGREES stop (several pushes in a row) says that (speedStop()).
+         * The reads found no band for an answer asked at askedMs (or a report against their chain: askedMs = atMs = that
+         * report's time) and dropped their chain (FastSpeedReads.disagreements()): judged like an answer, as one that didn't
+         * agree, and only where two steady reports bracket it.
          */
-        void speedDisagreed() {
-            double[] push = speedPending.last();
-            judge(true, new Verdict(true, push != null && push[0] >= HIGH_KMH, false, false));
+        void speedDisagreed(long askedMs, long atMs) { speedPending.answer(new double[]{Double.NaN}, askedMs, atMs); }
+        private void level(double kmh) {
+            int bin = (int) Math.min(LEVEL_BINS - 1, Math.max(0, Math.floor(kmh / LEVEL_KMH)));
+            if (++levelHits[bin] >= LEVEL_SAMPLES && (record.speed.levels & 1 << bin) == 0 && record.speed.open()) {
+                record.speed.levels |= 1 << bin; changed = true;
+            }
         }
-        /** A 0x72 answer (FastPowerReads.decode); UNREPORTED of them before any report with power: NO_REPORT. */
-        void powerAnswer(double volts, double amps, long atMs) {
+        /** A 0x72 answer (FastPowerReads.decode), asked at askedMs; none is judged before a report carrying power. */
+        void powerAnswer(double volts, double amps, long askedMs, long atMs) {
             if (!Double.isFinite(volts) || !Double.isFinite(amps)) return;
-            if (!powerPending.reported() && ++powerUnreported >= UNREPORTED) powerUnreported();
-            powerPending.answer(new double[]{volts, amps}, atMs);
+            powerPending.answer(new double[]{volts, amps}, askedMs, atMs);
         }
         void powerReport(double volts, double amps, long atMs) {
             if (!Double.isFinite(volts) || !Double.isFinite(amps)) return;
-            powerPending.report(new double[]{volts, amps}, atMs, (a, t, from, fromMs, to, toMs) ->
-                    judge(false, power(a[0], a[1], from[0], from[1], to[0], to[1])));
+            powerPending.report(new double[]{volts, amps}, atMs, (a, before, from, to) -> {
+                Verdict v = power(a[0], a[1], from[0], from[1], to[0], to[1]);
+                if (v.counted) judge(false, v);
+            });
         }
 
         /**
-         * The reads stopped themselves on this link (FastSpeedReads.Stop, or the power reads' own): a wrong length or an
-         * error status fails a reading still being verified; a disagreement fails it, or is a strike on a VERIFIED one.
-         * Misses are the link's, not the model's: nothing.
+         * The reads stopped themselves on this link (FastSpeedReads.Stop, or the power reads' own), on an answer or on a
+         * report: a wrong length or an error status fails a reading still being verified. A disagreement ends the reading
+         * on this link and is evidence, never a verdict on its own: a strike on a VERIFIED one (two in a row demote it),
+         * nothing more on one still verifying (its disagreements were judged as answers). Misses are the link's: nothing.
          */
         void speedStop(FastSpeedReads.Stop stop) { stopped(true, why(stop)); }
         void powerStop(Why why) { stopped(false, why); }
@@ -277,20 +304,22 @@ final class FastVerify {
                 default: return Why.NONE;
             }
         }
-        /** The reports on this scooter carry no voltage and current (0x90 too short): power has nothing to agree with. */
-        void powerUnreported() { Channel c = record.power; if (c.open()) { c.fail(Why.NO_REPORT); changed = true; } }
 
         private void stopped(boolean isSpeed, Why why) {
             if (why == Why.NONE) return;
             Channel c = isSpeed ? record.speed : record.power;
+            if (why == Why.DISAGREES) {
+                if (c.verified()) strike(isSpeed);
+                else if (isSpeed) speedStopped = true; else powerStopped = true;
+                return;
+            }
             if (c.open()) { c.fail(why); changed = true; }
-            else if (c.verified() && why == Why.DISAGREES) strike(isSpeed);
         }
 
         private void judge(boolean isSpeed, Verdict v) {
             Channel c = isSpeed ? record.speed : record.power;
             if (c.open()) {
-                c.judged(v.high, v.close, v.wild, Why.DISAGREES, isSpeed ? SPEED_SHARE : POWER_SHARE);
+                c.judged(v.high, v.close, isSpeed ? SPEED_SHARE : POWER_SHARE, isSpeed);
                 changed = true;
                 return;
             }
@@ -301,7 +330,7 @@ final class FastVerify {
             window[seen % WATCH_WINDOW] = v.close;
             int agreeing = 0, n = Math.min(seen + 1, WATCH_WINDOW);
             for (int i = 0; i < n; i++) if (window[i]) agreeing++;
-            if (v.wild || (n == WATCH_WINDOW && agreeing < WATCH_SHARE * WATCH_WINDOW)) strike(isSpeed);
+            if (n == WATCH_WINDOW && agreeing < WATCH_SHARE * WATCH_WINDOW) strike(isSpeed);
         }
 
         private void strike(boolean isSpeed) {

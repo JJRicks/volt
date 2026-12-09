@@ -124,6 +124,10 @@ final class FastPowerReads {
     /** A read went to the radio (BleController.pump). shared: the battery poll's own 0x72 joined it in the queue. */
     void asked(long nowMs, boolean shared) { outstanding = true; this.shared = shared; askedMs = nowMs; reads++; }
     boolean outstanding() { return outstanding; }
+    /** When the latest read was asked (-1: none yet): the check judges its answer only between the reports around it. */
+    long askedMs() { return askedMs; }
+    /** The battery poll's own 0x72 joined the read already out (BleController.pump): its answer goes to the readings too. */
+    void share() { if (outstanding) shared = true; }
     /** True while the read out is shared with the battery poll: its answer then also goes to the readings as before. */
     boolean shared() { return outstanding && shared; }
 
@@ -156,6 +160,8 @@ final class FastPowerReads {
             if (heldAskMs < 0) { heldV = s.volts; heldA = s.amps; heldAskMs = askMs; heldMs = nowMs; }
             return null;
         }
+        // Asked before the latest push landed, it is no newer than that push: never shown over it (review of 90cc5cc, F06).
+        if (pushMs > askMs) return null;
         sampleW = s.watts; sampleMs = nowMs;
         return s;
     }

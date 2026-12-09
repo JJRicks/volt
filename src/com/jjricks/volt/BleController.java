@@ -851,6 +851,8 @@ public final class BleController {
      * yet sent (pump() sends or drops it) or null, and whether the battery poll's own 0x72 joined it in the queue (send()).
      */
     private final FastPowerReads fastPower=new FastPowerReads();private byte[] fastPowerQueued;private boolean fastPowerShared;
+    /** When the battery poll's own 0x72 went out and its reply hasn't come (-1: none), and whether 0x71 went last (they alternate). */
+    private long fastPollPowerMs=-1;private boolean fastSpeedLast;
     /** The one model gate for the faster reads, speed and power alike: the 0x71 speed layout (ModelRegistry.rideReadSpeed), or null. */
     private int[] fastLayout(){return ModelRegistry.rideReadSpeed(descriptor());}
     private static final long FAST_TICK_MS=50,FAST_SUMMARY_MS=60_000;
@@ -946,8 +948,15 @@ public final class BleController {
         // (send()'s duplicate check) or refused is no read of ours.
         // The 0x71 read waits while the 0x72 read is queued or out, and the 0x72 read while the 0x71 one is, so they alternate
         // with one extra read on the link at a time.
-        if(fastQueued==null&&fastPowerQueued==null&&!fastPower.outstanding()&&fastReads.due(wanted,fastWriteBusy(),t)){byte[] frame=Protocol.frame(FastSpeedReads.CMD,null);fastQueued=frame;send(frame);if(fastQueued==frame&&!queued(frame))fastQueued=null;}
-        if(fastPowerQueued==null&&fastPower.due(powerWanted,readPolicy!=null&&readPolicy.allowed(FastPowerReads.CMD),fastWriteBusy(),fastQueued!=null||fastReads.outstanding(),t)){byte[] frame=Protocol.frame(FastPowerReads.CMD,null);fastPowerQueued=frame;fastPowerShared=false;send(frame);if(fastPowerQueued==frame&&!queued(frame))fastPowerQueued=null;}
+        // When both are due they take turns (fastSpeedLast), so a slow 0x71 reply can't starve the 0x72 read. A model being
+        // checked (not verified by hand) asks 0x71 only while the read policy still sends it (docs/development-notes.md).
+        // The 0x72 read never goes while the battery poll's own 0x72 is out (fastPollPowerMs): their replies can't cross.
+        if(fastPollPowerMs>=0&&t-fastPollPowerMs>=FastPowerReads.ANSWER_TIMEOUT_MS)fastPollPowerMs=-1;
+        boolean speedAllowed=fastLayout()!=null||readPolicy!=null&&readPolicy.allowed(FastSpeedReads.CMD);
+        boolean speedDue=speedAllowed&&fastQueued==null&&fastPowerQueued==null&&!fastPower.outstanding()&&fastReads.due(wanted,fastWriteBusy(),t);
+        boolean powerDue=fastPowerQueued==null&&fastPollPowerMs<0&&fastPower.due(powerWanted,readPolicy!=null&&readPolicy.allowed(FastPowerReads.CMD),fastWriteBusy(),fastQueued!=null||fastReads.outstanding(),t);
+        if(speedDue&&(!powerDue||!fastSpeedLast)){fastSpeedLast=true;byte[] frame=Protocol.frame(FastSpeedReads.CMD,null);fastQueued=frame;send(frame);if(fastQueued==frame&&!queued(frame))fastQueued=null;}
+        else if(powerDue){fastSpeedLast=false;byte[] frame=Protocol.frame(FastPowerReads.CMD,null);fastPowerQueued=frame;fastPowerShared=false;send(frame);if(fastPowerQueued==frame&&!queued(frame))fastPowerQueued=null;}
         if(t-fastSummaryMs>=FAST_SUMMARY_MS)fastSummary(false);
         handler.postDelayed(fastTickRun,FAST_TICK_MS);
     }
@@ -955,7 +964,7 @@ public final class BleController {
      * Every end of a link (close()) and a pause that cancels the handler's work (suspend()): the loop ends with them, so the
      * next link's riding-mode refresh (liveSpeedShown) starts it again.
      */
-    private void fastStop(){handler.removeCallbacks(fastTickRun);fastLoop.stop();fastCheckEnd();fastQueued=null;fastPowerQueued=null;}
+    private void fastStop(){handler.removeCallbacks(fastTickRun);fastLoop.stop();fastCheckEnd();fastPollPowerMs=-1;fastQueued=null;fastPowerQueued=null;}
     private boolean queued(byte[] frame){for(byte[] q:queue)if(q==frame)return true;return false;}
     /** The connection activity's counts (numbers only): once a minute while reading, and when the reads end. */
     private void fastSummary(boolean ending){
@@ -975,25 +984,33 @@ public final class BleController {
         FastVerify.Link check=fastCheck();String verdicts=check==null?null:verdicts(check.record);
         if((cmd==0x91||cmd==0x92)&&f.error()==0&&f.data.length>=(cmd==0x91?4:5)){
             double kmh=cmd==0x91?(f.data[3]&255):((f.data[3]&255)|(f.data[4]&255)<<8)/10.0;
-            long drops=fastReads.disagreements();
+            long drops=fastReads.disagreements();FastSpeedReads.Stop before=fastReads.stop();
             fastReads.pushed(kmh,now());if(check!=null)check.speedReport(kmh,now());
-            // A push that drops the chain (it disagreed with the answers) is one answer that didn't agree.
-            if(check!=null&&fastReads.disagreements()!=drops)check.speedDisagreed();
+            // A push that drops the chain (it disagreed with the answers) is one answer that didn't agree (judged like one,
+            // between two steady reports); a stop it raises reaches the check as one raised by an answer does.
+            if(check!=null&&fastReads.disagreements()!=drops)check.speedDisagreed(now(),now());
+            if(before!=fastReads.stop()){if(check!=null)check.speedStop(fastReads.stop());fastSummary(true);}
         }
         if(cmd==FastSpeedReads.CMD&&fastReads.outstanding()){
             FastSpeedReads.Stop before=fastReads.stop();long drops=fastReads.disagreements();
             fastReads.answered(f.error(),f.data.length>0?Arrays.copyOfRange(f.data,1,f.data.length):new byte[0],now());
-            // The check judges each unwrapped answer (shown or not) against the reports either side of it, an unsure band never
-            // as wild; a dropped chain is one that didn't agree, and a stop is its evidence too.
+            // The check judges each unwrapped answer (shown or not) against the reports either side of it when it was asked
+            // after the first and landed before the second; a dropped chain is one that didn't agree, and a stop is evidence.
             Double kmh=fastReads.checkKmh();
-            if(check!=null&&kmh!=null)check.speedAnswer(kmh,fastReads.checkSure(),now());
-            if(check!=null&&fastReads.disagreements()!=drops)check.speedDisagreed();
+            if(check!=null&&kmh!=null)check.speedAnswer(kmh,fastReads.answerAskedMs(),now());
+            if(check!=null&&fastReads.disagreements()!=drops)check.speedDisagreed(fastReads.answerAskedMs(),now());
             if(before!=fastReads.stop()){if(check!=null)check.speedStop(fastReads.stop());fastSummary(true);}
         }
         if(cmd==0x90&&f.error()==0&&f.data.length>1){
             FastPowerReads.Sample p=FastPowerReads.push(Arrays.copyOfRange(f.data,1,f.data.length),telemetry.currentSignState());
-            if(p!=null){fastPower.pushed(p.volts,p.amps,now());if(check!=null)check.powerReport(p.volts,p.amps,now());}
+            if(p!=null){
+                FastSpeedReads.Stop before=fastPower.stop();
+                fastPower.pushed(p.volts,p.amps,now());if(check!=null)check.powerReport(p.volts,p.amps,now());
+                // A push can stop the reads (a held answer it disagrees with): the check hears it as from an answer.
+                if(before!=fastPower.stop()){if(check!=null)check.powerStop(FastVerify.Link.why(fastPower.stop()));fastSummary(true);}
+            }
         }
+        if(cmd==FastPowerReads.CMD)fastPollPowerMs=-1;
         if(cmd==FastPowerReads.CMD&&fastPower.outstanding()){
             boolean feed=fastPower.shared();FastSpeedReads.Stop before=fastPower.stop();
             byte[] payload=f.data.length>0?Arrays.copyOfRange(f.data,1,f.data.length):new byte[0];
@@ -1002,7 +1019,7 @@ public final class BleController {
             // its evidence too.
             if(check!=null&&before==FastSpeedReads.Stop.NONE&&f.error()==0&&payload.length==FastPowerReads.LENGTH){
                 FastPowerReads.Sample s=FastPowerReads.decode(payload,FastPowerReads.VOLTAGE_AT,FastPowerReads.CURRENT_AT,telemetry.currentSignState());
-                if(s!=null)check.powerAnswer(s.volts,s.amps,now());
+                if(s!=null)check.powerAnswer(s.volts,s.amps,fastPower.askedMs(),now());
             }
             if(before!=fastPower.stop()){if(check!=null)check.powerStop(FastVerify.Link.why(fastPower.stop()));fastSummary(true);}
             if(check!=null)fastCheckSave(verdicts,false);
@@ -1087,6 +1104,10 @@ public final class BleController {
         // The same for the extra 0x72 read, unless the battery poll's own joined it (then it goes as the poll's would).
         boolean fastPowerOwn=false;
         if(frame==fastPowerQueued){fastPowerQueued=null;fastPowerOwn=!fastPowerShared;if(fastWriteBusy()&&fastPowerOwn){pump();return;}fastPower.asked(now(),fastPowerShared);fastPowerShared=false;}
+        // The battery poll's own 0x72 while the extra one is out: it joins that one (its reply goes on to the readings as the
+        // poll's would), so two 0x72 replies never cross (review of 90cc5cc, F05).
+        else if(frame.length==7&&cmd==FastPowerReads.CMD&&fastPower.outstanding()){fastPower.share();pump();return;}
+        else if(frame.length==7&&cmd==FastPowerReads.CMD)fastPollPowerMs=now();
         // Quiet only while still out of sight with no battery watch or recording: in sight the read counts as before.
         if(frame.length==7&&readPolicy!=null)readPolicy.requested(cmd,awake(),quiet&&!(visible||recording||batteryWatch()));
         if(frame.length==7&&cmd==0x70){outstandingStatusReads++;if(test!=null&&!test.terminal())test.onReadRequested(cmd,now());}
