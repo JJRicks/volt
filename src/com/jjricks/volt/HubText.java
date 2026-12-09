@@ -785,6 +785,9 @@ public final class HubText {
         // Settings › Home style: its three moment switches, the recording moment's last. Answered here so the switch's
         // case below keeps its line as it was (an added switch is an added line).
         if (HubPages.SETTINGS_HOME.equals(page)) return new Msg[] {M.homeMomentCharging(), M.homeMomentRide(), M.hubMomentRecording()};
+        // Experimental controls: Faster live readings, shown only where the scooter's 0x71 speed layout is known, after the
+        // page's rows (its English is in HubSearchTables.pageOwnWords). Answered here for the same reason as Home style.
+        if (HubPages.SERVICE_EXPERIMENTAL.equals(page)) return new Msg[] {M.moreLabUntested(), M.moreLabEvidence(), M.moreLabClearTries(), M.moreLabFasterReadings()};
         switch (page) {
             case HubPages.RIDE_RIDES: return new Msg[] {M.ridesCompareTwo()};
             // Then, as on every page below, the rows shown only in some states, whose English is in the page's own words
