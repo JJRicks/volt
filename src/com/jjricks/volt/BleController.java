@@ -820,9 +820,47 @@ public final class BleController {
     /** The loop's one runnable (close() removes it) and the read it has queued but not yet sent (pump() sends or drops it), or null. */
     private final Runnable fastTickRun=this::fastTick;private byte[] fastQueued;
     private static final long FAST_TICK_MS=50,FAST_SUMMARY_MS=60_000;
-    private boolean fastEnabled(){return context.getSharedPreferences("app_settings",Context.MODE_PRIVATE).getBoolean(FastSpeedReads.KEY,false);}
-    /** Whether the Lab offers Faster live readings for this scooter: its 0x71 speed layout is known (ModelRegistry.rideReadSpeedKnown; a simulated model too, which never reads). */
-    public boolean fasterReadingsOffered(){return ModelRegistry.rideReadSpeedKnown(descriptor())!=null;}
+    /** The switch: on when never set (the owner, Dec 8 2026); an explicit off stays off. */
+    private boolean fastEnabled(){return context.getSharedPreferences("app_settings",Context.MODE_PRIVATE).getBoolean(FastSpeedReads.KEY,true);}
+    /**
+     * Whether the Lab offers Faster live readings for this scooter: its family is verified by hand
+     * (ModelRegistry.rideReadSpeedKnown; a simulated model too, which never reads) or can be checked (rideReadSpeedToVerify).
+     */
+    public boolean fasterReadingsOffered(){DeviceDescriptor d=descriptor();return ModelRegistry.rideReadSpeedKnown(d)!=null||ModelRegistry.rideReadSpeedToVerify(d)!=null;}
+    // ---- Faster live readings' automatic check (FastVerify): a family not verified by hand, per scooter ----
+    /** This link's check, or null (a family verified by hand, no profile, the simulator, or not yet needed); its profile. */
+    private FastVerify.Link fastCheck;private String fastCheckProfile;private long appVersionCode=-1;
+    private long appVersionCode(){if(appVersionCode<0){try{appVersionCode=context.getPackageManager().getPackageInfo(context.getPackageName(),0).versionCode;}catch(Exception e){appVersionCode=0;}}return appVersionCode;}
+    /** The active scooter's check on this link, loaded from this phone's record (FastVerify.PREFIX), or null where none runs. */
+    private FastVerify.Link fastCheck(){
+        if(fastCheck!=null)return fastCheck;
+        if(profile==null||ModelRegistry.rideReadSpeedToVerify(descriptor())==null)return null;
+        String stored=context.getSharedPreferences("app_settings",Context.MODE_PRIVATE).getString(FastVerify.PREFIX+profile.id,null);
+        fastCheck=new FastVerify.Link(FastVerify.Record.decode(stored,appVersionCode()));fastCheckProfile=profile.id;
+        return fastCheck;
+    }
+    /** Saves the record when it changed, and notes a changed verdict in the connection activity. */
+    private void fastCheckSave(String before){
+        FastVerify.Link c=fastCheck;if(c==null||!c.takeChanged())return;
+        context.getSharedPreferences("app_settings",Context.MODE_PRIVATE).edit().putString(FastVerify.PREFIX+fastCheckProfile,c.record.encode()).apply();
+        if(before==null||!before.equals(verdicts(c.record)))event(c.record.summary());
+    }
+    private static String verdicts(FastVerify.Record r){return r.speed.state+"/"+r.speed.why+"/"+r.power.state+"/"+r.power.why;}
+    /** The link ended: the check keeps what it learned and lets go of this link. */
+    private void fastCheckEnd(){FastVerify.Link c=fastCheck;if(c==null)return;String before=verdicts(c.record);c.end();fastCheckSave(before);fastCheck=null;fastCheckProfile=null;}
+    /**
+     * The speed reads' layout and mode for this link: a family verified by hand reads and shows; a scooter being checked
+     * reads at the check's pace and shows nothing; a scooter the check VERIFIED reads and shows (until a disagreement on
+     * this link); a FAILED one, or one with no check, doesn't read.
+     */
+    private int[] fastSpeedLayout(){
+        DeviceDescriptor d=descriptor();int[] verified=ModelRegistry.rideReadSpeed(d);
+        if(verified!=null){fastReads.showing(true);return verified;}
+        int[] toVerify=ModelRegistry.rideReadSpeedToVerify(d);FastVerify.Link c=toVerify==null?null:fastCheck();
+        if(c==null){fastReads.showing(true);return null;}
+        boolean shown=c.speedShown();fastReads.showing(shown);
+        return shown||c.record.speed.open()?toVerify:null;
+    }
     /**
      * A screen showing the live speed says so on each refresh (riding mode); the extra reads run while one has within
      * FastSpeedReads.SHOWN_HOLD_MS, and stop on their own once none has.
@@ -833,9 +871,9 @@ public final class BleController {
     public long fastSpeedMs(){return fastGeneration==generation&&state==State.READY?fastReads.sampleMs():-1;}
     /** A write in flight or waiting (every write is the admitted mutation), a PIN read, a test or a model check. */
     private boolean fastWriteBusy(){return mutation!=null||pinReadPending||testing()||discovering;}
-    private void fastLink(){if(fastGeneration==generation)return;fastSummary(true);fastGeneration=generation;fastReads.reset(ModelRegistry.rideReadSpeed(descriptor()));fastLoggedReads=fastLoggedMisses=0;}
+    private void fastLink(){if(fastGeneration==generation)return;fastSummary(true);fastCheckEnd();fastGeneration=generation;fastReads.reset(fastSpeedLayout());fastLoggedReads=fastLoggedMisses=0;}
     private void fastTick(){
-        long t=now();fastLink();fastReads.layout(ModelRegistry.rideReadSpeed(descriptor()));fastReads.expire(t);
+        long t=now();fastLink();fastReads.layout(fastSpeedLayout());fastReads.expire(t);
         if(fastQueued!=null&&!queued(fastQueued))fastQueued=null;
         boolean ready=!simulating()&&state==State.READY&&authenticated&&gatt!=null&&workAllowed();
         boolean wanted=fastReads.wanted(fastEnabled(),ready,visible,t);
@@ -850,24 +888,32 @@ public final class BleController {
      * Every end of a link (close()) and a pause that cancels the handler's work (suspend()): the loop ends with them, so the
      * next link's riding-mode refresh (liveSpeedShown) starts it again.
      */
-    private void fastStop(){handler.removeCallbacks(fastTickRun);fastLoop.stop();fastQueued=null;}
+    private void fastStop(){handler.removeCallbacks(fastTickRun);fastLoop.stop();fastQueued=null;fastCheckEnd();}
     private boolean queued(byte[] frame){for(byte[] q:queue)if(q==frame)return true;return false;}
     /** The connection activity's counts (numbers only): once a minute while reading, and when the reads end. */
     private void fastSummary(boolean ending){
         long reads=fastReads.reads(),misses=fastReads.misses();
         if(reads==fastLoggedReads&&misses==fastLoggedMisses){fastSummaryMs=now();return;}
         fastLoggedReads=reads;fastLoggedMisses=misses;fastSummaryMs=now();event(fastReads.summary());
+        if(fastCheck!=null)event(fastCheck.record.summary());
     }
     /** A received frame, before telemetry: the push's speed for the cross-check, and a 0x71 answer. */
     private void fastFrame(Protocol.Frame f){
         fastLink();
         int cmd=f.cmd;
-        if((cmd==0x91||cmd==0x92)&&f.error()==0&&f.data.length>=(cmd==0x91?4:5))fastReads.pushed(cmd==0x91?(f.data[3]&255):((f.data[3]&255)|(f.data[4]&255)<<8)/10.0,now());
+        FastVerify.Link check=fastCheck();String verdicts=check==null?null:verdicts(check.record);
+        if((cmd==0x91||cmd==0x92)&&f.error()==0&&f.data.length>=(cmd==0x91?4:5)){
+            double kmh=cmd==0x91?(f.data[3]&255):((f.data[3]&255)|(f.data[4]&255)<<8)/10.0;
+            fastReads.pushed(kmh,now());if(check!=null)check.speedReport(kmh,now());
+        }
         if(cmd==FastSpeedReads.CMD&&fastReads.outstanding()){
             FastSpeedReads.Stop before=fastReads.stop();
-            fastReads.answered(f.error(),f.data.length>0?Arrays.copyOfRange(f.data,1,f.data.length):new byte[0],now());
-            if(before!=fastReads.stop())fastSummary(true);
+            Double kmh=fastReads.answered(f.error(),f.data.length>0?Arrays.copyOfRange(f.data,1,f.data.length):new byte[0],now());
+            // The check judges each unwrapped answer against the reports either side of it; a stop is its evidence too.
+            if(check!=null&&kmh!=null)check.speedAnswer(kmh,now());
+            if(before!=fastReads.stop()){if(check!=null)check.speedStop(fastReads.stop());fastSummary(true);}
         }
+        if(check!=null)fastCheckSave(verdicts);
     }
     private void event(String text){SimpleDateFormat f=new SimpleDateFormat("HH:mm:ss",Locale.ROOT);String line=f.format(new Date())+"  "+text;events.add(line);while(events.size()>180)events.remove(0);if(profile!=null)journal.line(profile.id,line);}
     private static long now(){return SystemClock.elapsedRealtime();}

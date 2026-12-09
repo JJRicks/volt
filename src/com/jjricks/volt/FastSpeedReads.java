@@ -1,7 +1,7 @@
 package com.jjricks.volt;
 
 /**
- * Faster live readings (Lab, off by default; 2.0.8 docket item 3). The scooter pushes its ride report (0x92) about once a
+ * Faster live readings (Lab; on unless switched off, 2.0.8; docket item 3). The scooter pushes its ride report (0x92) about once a
  * second; with this on, BleController also asks for the ride read (0x71) between pushes while riding mode is on screen,
  * and riding mode shows that speed when it is newer than the push. It only ever reads, and only feeds what is shown:
  * recordings, the range estimate and every other reading still take the pushed speed alone.
@@ -26,9 +26,12 @@ package com.jjricks.volt;
  * - It stops for the rest of the link, silently, after MISSES_TO_STOP misses in a row, an error status, an answer whose
  *   length doesn't match the model's layout, or an unwrapped speed further from the latest push than disagreeKmh() allows
  *   (a wrong layout, not a wrap).
+ * - Verifying (FastVerify; a family not verified by hand, while this scooter's check runs): the same reads and stops, at
+ *   FastVerify.VERIFY_PERIOD_MS, and nothing is shown (sampleKmh() is null); answered() still returns each unwrapped speed
+ *   for the check.
  */
 final class FastSpeedReads {
-    /** The Lab switch (app_settings; travels in a backup). Off when absent. */
+    /** The Lab switch (app_settings; travels in a backup). On when absent (the owner, Dec 8 2026); an explicit off stays off. */
     static final String KEY = "faster_live_readings";
     static final int CMD = 0x71;
     static final long PERIOD_MS = 300;
@@ -69,6 +72,9 @@ final class FastSpeedReads {
     private int missesInRow;
     private long reads, answers, misses;
     private Stop stop = Stop.NONE;
+    /** Showing (a verified family or scooter) at PERIOD_MS, or verifying: nothing shown, at the slower pace. */
+    private boolean show = true;
+    private long periodMs = PERIOD_MS;
     private double sampleKmh = Double.NaN;
     private long sampleMs = -1;
     /** The latest push's speed and time (elapsed ms), or -1. */
@@ -91,6 +97,9 @@ final class FastSpeedReads {
         sampleKmh = Double.NaN; sampleMs = -1; readKmh = Double.NaN; readMs = readAskMs = -1;
     }
     boolean supported() { return layout != null; }
+    /** Showing (PERIOD_MS, sampleKmh() offered) or verifying (FastVerify.VERIFY_PERIOD_MS, nothing shown). */
+    void showing(boolean show) { this.show = show; periodMs = show ? PERIOD_MS : FastVerify.VERIFY_PERIOD_MS; }
+    boolean showing() { return show; }
 
     /** A screen showing the live speed says so (riding mode's refresh). */
     void shown(long nowMs) { shownMs = nowMs; }
@@ -106,7 +115,7 @@ final class FastSpeedReads {
     /** Whether to ask for a 0x71 now. */
     boolean due(boolean wanted, boolean writeBusy, long nowMs) {
         if (!wanted || writeBusy || outstanding) return false;
-        return askedMs < 0 || nowMs - askedMs >= PERIOD_MS;
+        return askedMs < 0 || nowMs - askedMs >= periodMs;
     }
     /** A read went to the radio (BleController.pump): its answer is due within ANSWER_TIMEOUT_MS. */
     void asked(long nowMs) { outstanding = true; askedMs = nowMs; reads++; }
@@ -188,9 +197,9 @@ final class FastSpeedReads {
         return (payload[layout[1]] & 255) / 10.0;
     }
 
-    /** The latest speed accepted for showing, or null: none, stopped, or nothing on this link. */
-    Double sampleKmh() { return stop == Stop.NONE && sampleMs >= 0 ? sampleKmh : null; }
-    long sampleMs() { return stop == Stop.NONE ? sampleMs : -1; }
+    /** The latest speed accepted for showing, or null: none, stopped, verifying, or nothing on this link. */
+    Double sampleKmh() { return show && stop == Stop.NONE && sampleMs >= 0 ? sampleKmh : null; }
+    long sampleMs() { return show && stop == Stop.NONE ? sampleMs : -1; }
     Stop stop() { return stop; }
     long reads() { return reads; }
     long answers() { return answers; }
