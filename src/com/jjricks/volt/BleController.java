@@ -1000,6 +1000,9 @@ public final class BleController {
             if(check!=null&&kmh!=null)check.speedAnswer(kmh,fastReads.answerAskedMs(),now());
             if(check!=null&&fastReads.disagreements()!=drops)check.speedDisagreed(fastReads.answerAskedMs(),now());
             if(before!=fastReads.stop()){if(check!=null)check.speedStop(fastReads.stop());fastSummary(true);}
+            // Its moving evidence closes a held change now: it ages out (1.5 s) before a zero push does, so a look only at the
+            // next push or the send could miss it (review of #1019, finding 2).
+            lookAtHeldChange();
         }
         if(cmd==0x90&&f.error()==0&&f.data.length>1){
             FastPowerReads.Sample p=FastPowerReads.push(Arrays.copyOfRange(f.data,1,f.data.length),telemetry.currentSignState());
