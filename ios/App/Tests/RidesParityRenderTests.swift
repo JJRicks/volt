@@ -1,0 +1,150 @@
+// Renders for Rides parity (lane R3): ride details' Phone & route (the GPS fixes line, the Acceleration group and the
+// motion samples line, RidesScreen.phoneRide) and Compare two rides (its GPS distance and estimated ascent / descent lines,
+// RidesScreen.showComparison), at 320 and 375 pt, default and largest text, dark. Written only when RENDER_DIR is set
+// (remote-test.sh --renders). Synthetic rides only: the route is open ocean near 0.5 N, 160 W.
+
+import SwiftUI
+import UIKit
+import XCTest
+import VoltKit
+@testable import Volt
+
+final class RidesParityRenderTests: XCTestCase {
+    private static let wall: Int64 = 1_791_806_400_000
+    private static let seconds = 300
+    private var suite: String!
+    private var settings: UserDefaults!
+    private var root: URL!
+
+    override func setUp() {
+        AppModel.makeNoticeCenter = { FakeNoticeCenter() }
+        suite = "volt-rides-parity-render-\(UUID().uuidString)"
+        settings = UserDefaults(suiteName: suite)!
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("volt-rides-parity-\(UUID().uuidString)", isDirectory: true)
+    }
+
+    override func tearDown() {
+        AppModel.makeNoticeCenter = { SystemNoticeCenter() }
+        UserDefaults.standard.removeObject(forKey: "voltScroll")
+        settings.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    private func spin(_ until: () -> Bool, timeout: TimeInterval = 20) {
+        let end = Date().addingTimeInterval(timeout)
+        while !until() && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    }
+
+    /// Two five-minute rides a day apart; the first has a phone recording (fixes and pressure every second, the scooter's
+    /// speed, motion summaries), the second none.
+    private func seed() throws -> (phone: String, plain: String) {
+        let library = try RideLibrary(directory: root.appendingPathComponent("rides"), heldDirectory: root.appendingPathComponent("rides-held"))
+        var ids: [String] = []
+        for (i, name) in ["Harbour loop", "Errand"].enumerated() {
+            let wall = Self.wall + Int64(i) * 86_400_000
+            let id = try library.start(scooterId: "UT5", label: name, wallMs: wall, monoMs: 1000)
+            for s in 0..<Self.seconds {
+                let mono = 1000 + Int64(s) * 1000
+                let kmh = 18 + 4 * sin(Double(s) / 20)
+                try library.sample(wallMs: wall + Int64(s) * 1000, monoMs: mono, readings: [
+                    ("voltage_v", RideJournal.Reading(number: 52 - Double(s) * 0.004, unit: "V", sourceCmd: 0x72, updatedMonoMs: mono)),
+                    ("current_a", RideJournal.Reading(number: 3 + kmh * 0.5, unit: "A", sourceCmd: 0x72, updatedMonoMs: mono)),
+                    ("speed_kmh", RideJournal.Reading(number: kmh, updatedMonoMs: mono)),
+                    ("battery_percent", RideJournal.Reading(number: (84 - Double(s) / 45.0).rounded(.down), updatedMonoMs: mono)),
+                    ("odometer_km", RideJournal.Reading(number: 812.3 + (Double(s) * 20 / 360.0).rounded(.down) / 10, updatedMonoMs: mono))])
+            }
+            _ = try library.stop(wallMs: wall + Int64(Self.seconds) * 1000, monoMs: 1000 + Int64(Self.seconds) * 1000)
+            ids.append(id)
+        }
+        try seedPhone(ids[0], wall: Self.wall, mono: 1000)
+        return (ids[0], ids[1])
+    }
+
+    /// The phone journal: a fix and a pressure reading each second heading north-east at about 20 km/h over a gentle rise
+    /// and fall, the scooter's speed each second, and a motion summary every ten seconds (50 samples, its linear peak).
+    private func seedPhone(_ id: String, wall w0: Int64, mono m0: Int64) throws {
+        let journal = try PhoneRideJournal(directory: root.appendingPathComponent("phone-rides", isDirectory: true))
+        try journal.start(id, wallMs: w0 + 800, monoMs: m0 + 800)
+        var rows = ""
+        for t in 1..<Self.seconds {
+            let wall = w0 + Int64(t) * 1000, mono = m0 + Int64(t) * 1000
+            let step = Double(t) * 5.5 / 111_195.0
+            let speed = 5.5 + 1.5 * sin(Double(t) / 40)
+            rows += PhoneRideJournal.row("GPS", wall, mono, [.double(0.5 + step), .double(-160.0 + step * 0.6), .double(4.0), .double(speed),
+                                                              .double(0.4), .double(12.0 + 6 * sin(Double(t) / 150)), .double(3.0)])
+            rows += PhoneRideJournal.row("PRESSURE", wall + 100, mono + 100, [.double(1013.25 - 0.7 * sin(Double(t) / 150))])
+            let kmh = 18 + 4 * sin(Double(t) / 20)
+            rows += PhoneRideJournal.row("TELEMETRY", wall + 200, mono + 200, [.double(kmh), .double(300 + 40 * sin(Double(t) / 20)), .double(84),
+                                                                                .long(mono + 150), .long(mono + 150), .long(mono - 400)])
+            if t % 10 == 0 { rows += PhoneRideJournal.row("MOTION", wall + 300, mono + 300, [.int(50), .double(1.2 + 0.9 * sin(Double(t) / 33))]) }
+        }
+        try journal.appendBatch(id, journal: rows, motion: "")
+        try journal.stop(id, wallMs: w0 + Int64(Self.seconds) * 1000, monoMs: m0 + Int64(Self.seconds) * 1000)
+    }
+
+    private static let widths: [CGFloat] = [320, 375]
+    private static let sizes: [(String, DynamicTypeSize)] = [("default", .large), ("largest", .accessibility5)]
+
+    @MainActor
+    func testRenders() throws {
+        guard let dir = ProcessInfo.processInfo.environment["RENDER_DIR"] else { throw XCTSkip("RENDER_DIR not set") }
+        let ids = try seed()
+        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings, ridesRoot: root)
+        model.rides.open()
+        spin { model.rides.storageReady && model.rides.history == .loaded }
+        // Ride details from the warning codes down (the DEBUG -voltScroll bottom render: no heading, map, chart or tiles),
+        // so Phone & route sits at the top.
+        UserDefaults.standard.set("bottom", forKey: "voltScroll")
+        for width in Self.widths {
+            for (label, size) in Self.sizes {
+                let page = NavigationStack { RideDetailView(id: ids.phone) }
+                    .environment(\.searchPage, Route.rideDetailPage)
+                    .environment(\.scenePhase, .active)
+                    .environment(\.dynamicTypeSize, size)
+                    .environmentObject(model).environmentObject(Router())
+                let height: CGFloat = size == .large ? 1500 : 4200
+                let image = render(page, CGSize(width: width, height: height), size, settle: 2.0)
+                try XCTUnwrap(image.pngData()).write(to: URL(fileURLWithPath: dir)
+                    .appendingPathComponent("ride-detail-phone-\(Int(width))-\(label).png"))
+            }
+        }
+        UserDefaults.standard.removeObject(forKey: "voltScroll")
+        // Compare two rides: the first with a phone recording, the second without.
+        let summaries = model.rides.rides
+        let a = try XCTUnwrap(summaries.first { $0.id == ids.phone }), b = try XCTUnwrap(summaries.first { $0.id == ids.plain })
+        for width in Self.widths {
+            for (label, size) in Self.sizes {
+                let sheet = ComparisonSheet(a: a, b: b, units: UnitPreferences.unitsDefault)
+                    .environment(\.dynamicTypeSize, size)
+                    .environmentObject(model).environmentObject(Router())
+                let height: CGFloat = size == .large ? 1100 : 4000
+                let image = render(sheet, CGSize(width: width, height: height), size, settle: 2.0)
+                try XCTUnwrap(image.pngData()).write(to: URL(fileURLWithPath: dir)
+                    .appendingPathComponent("ride-compare-\(Int(width))-\(label).png"))
+            }
+        }
+    }
+
+    @MainActor
+    private func render<V: View>(_ view: V, _ size: CGSize, _ type: DynamicTypeSize, settle: TimeInterval) -> UIImage {
+        let host = UIHostingController(rootView: view)
+        host.overrideUserInterfaceStyle = .dark
+        host.traitOverrides.preferredContentSizeCategory = type == .large ? .large : .accessibilityExtraExtraExtraLarge
+        let window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        window.overrideUserInterfaceStyle = .dark
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.frame = window.bounds
+        host.view.layoutIfNeeded()
+        let end = Date().addingTimeInterval(settle)
+        while Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = type == .large ? 2 : 1
+        let image = UIGraphicsImageRenderer(bounds: host.view.bounds, format: format).image { _ in
+            host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+        }
+        window.isHidden = true
+        window.rootViewController = nil
+        return image
+    }
+}
