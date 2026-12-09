@@ -231,12 +231,12 @@ extension RideArchive {
                 let sink = try FileSink(creating: temporary)
                 do { try write(sink); try sink.close() } catch { try? sink.close(sync: false); throw error }
             }
-        } catch { try? FileManager.default.removeItem(at: temporary); throw error is BackupError ? error : BackupError.io("Could not associate the restored ride.") }
+        } catch { try? FileManager.default.removeItem(at: temporary); throw error is BackupError ? error : notAssociated() }
         var reversible = false
         if let own, mapped.scooter == own, let canonical = mapped.canonical, let raw = try? digest(source) { reversible = raw == canonical }
         guard mapped.scooter != nil, (try? inspectStaged(temporary))?.scooterId == profile, rename(temporary.path, destination.path) == 0 else {
             try? FileManager.default.removeItem(at: temporary)
-            throw BackupError.io("Could not associate the restored ride.")
+            throw notAssociated()
         }
         return reversible
     }
@@ -254,10 +254,12 @@ extension RideArchive {
                 try write(sink)
                 result = sink.finish()
             }
-            guard mapped.scooter != nil, let result else { throw BackupError.io("Could not associate the restored ride.") }
+            guard mapped.scooter != nil, let result else { throw notAssociated() }
             return result
-        } catch { throw error is BackupError ? error : BackupError.io("Could not associate the restored ride.") }
+        } catch { throw error is BackupError ? error : notAssociated() }
     }
+    /// Java's plain IOException for a ride that couldn't be written for another scooter.
+    private static func notAssociated() -> BackupError { BackupError.io("Could not associate the restored ride.") }
     /// What mapRecords met: the replaced START's own scooter (nil: none was replaced) and, when asked, the size and SHA-256
     /// of the records written back as they were.
     struct Mapped { var scooter: String?; var canonical: (Int64, [UInt8])? }
