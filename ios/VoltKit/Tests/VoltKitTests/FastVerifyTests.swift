@@ -438,6 +438,27 @@ final class FastVerifyTests: XCTestCase {
         check(Record.decode(r.encode(), 67).speed.open(), "another version either way: checks again")
     }
 
+    /// The iPhone's version is its build number, versionCode x 100000 + commits (#1023), well past Android's 999_999 cap:
+    /// round 3 F03. encode() then decode() by the same build keeps FAILED; the next build checks again.
+    func testRealBuildNumbersRoundTrip() {
+        for build: Int64 in [6_700_123, 6_700_124, 6_800_000, 999_999, 1_000_000, Int64(Int32.max) - 1] {
+            let r = Record.fresh(build)
+            r.speed.fail(.SPREAD); r.power.fail(.LAYOUT)
+            let stored = r.encode()
+            check(stored.hasPrefix("v=\(build);"), "the whole build number is stored: \(stored)")
+            let same = Record.decode(stored, build)
+            check(same.speed.failed() && same.speed.why == .SPREAD && same.power.failed() && same.encode() == stored,
+                  "the same build \(build), any link: still FAILED: \(same.encode())")
+            let next = Record.decode(stored, build + 1)
+            check(next.speed.open() && next.power.open(), "build \(build + 1): checks again: \(next.encode())")
+        }
+        // Past an int (never a real build number): stored at the int's top and compared there, so it never resets per link.
+        let huge = Record.fresh(Int64(Int32.max) + 5)
+        huge.speed.fail(.SPREAD)
+        check(huge.encode().hasPrefix("v=2147483647;") && Record.decode(huge.encode(), Int64(Int32.max) + 5).speed.failed(),
+              "a version past an int: clamped on both sides: \(huge.encode())")
+    }
+
     /// A VERIFIED scooter that later disagrees: that link stops showing; a repeat on the next link demotes it.
     func testLaterDisagreement() {
         let r = Record.fresh(68)

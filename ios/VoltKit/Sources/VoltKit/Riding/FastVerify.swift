@@ -147,11 +147,17 @@ public enum FastVerify {
         public static func fresh(_ version: Int64) -> Record { Record(Channel(), Channel(), version) }
 
         public func encode() -> String {
-            let v = Swift.max(0, Swift.min(version, Int64(FastVerify.COUNT_MAX)))
+            let v = Record.stored(version)
             let s = "v=\(v);s=\(speed.code());sn=\(speed.samples);sh=\(speed.high);sw=\(speed.close);sk=\(speed.strikes);sl=\(speed.levels)"
             let p = ";p=\(power.code());pn=\(power.samples);ph=\(power.high);pw=\(power.close);pk=\(power.strikes)"
             return s + p
         }
+        /// The version as stored and compared: the whole build number, within an int's range. Android stores
+        /// min(versionCode, 999_999); the iPhone's build number is versionCode x 100000 + the commits since its bump
+        /// (#1023, Config/build-number.sh), so the same cap would store 999999 for every build and reset a FAILED reading
+        /// on every link (round 3 F03). An int's range keeps Integer.parseInt's shape on decode for every field.
+        static func stored(_ version: Int64) -> Int64 { Swift.max(0, Swift.min(version, Int64(Int32.max))) }
+
         /// The stored record (nil or unreadable: fresh). Written by another app version, a FAILED reading starts again
         /// (the owner's rule: no retry until the app changes); the rest carries over.
         public static func decode(_ stored: String?, _ version: Int64) -> Record {
@@ -170,7 +176,7 @@ public enum FastVerify {
             func get(_ k: String) -> Int { f[k] ?? 0 }
             var speed = Channel.of(s, get("sn"), get("sh"), get("sw"), get("sk"), get("sl"))
             var power = Channel.of(p, get("pn"), get("ph"), get("pw"), get("pk"), 0)
-            if Int64(v) != version {
+            if Int64(v) != Record.stored(version) {
                 if speed.failed() { speed = Channel() }
                 if power.failed() { power = Channel() }
             }
