@@ -192,7 +192,7 @@ struct BackupPage: View {
             .accessibilityIdentifier("restore-preview")
             ForEach(flow.reviewNotes, id: \.self) { note in paragraph(note, color: VoltPalette.text, id: "restore-cant-connect") }
             if flow.ownerOnly { paragraph(L.backupOwnerOnlyReview, id: "restore-owner-only") }
-            paragraph(L.backupClosesWhenDone)
+            paragraph(L.backupReloadsWhenDone)
         }
     }
 

@@ -760,6 +760,31 @@ final class BackupScreensTests: XCTestCase {
         XCTAssertEqual(L.backupCloseNothingChanged, TextCatalog.string("backup_close_nothing_changed"))
         XCTAssertEqual(L.backupStayHere, TextCatalog.string("backup_stay_here"))
     }
+
+    /// Owner, Dec 9 (#1037 round 2): the restore's texts say what the iPhone does. Its Volt never closes: a restore ends
+    /// on the page, and the page's Close reloads Volt's data (onClose → AppSession.restart). So the review's note says
+    /// Volt reloads, and the end says to tap Close. Android keeps its own texts (its process ends there).
+    func testTheRestoreTextsSayVoltReloadsOnClose() throws {
+        XCTAssertEqual(L.backupReloadsWhenDone, TextCatalog.string("ios_backup_reloads_when_done"))
+        XCTAssertEqual(L.backupReloadsWhenDone, "Volt reloads when the restore is done.")
+        XCTAssertEqual(L.backupRestored, TextCatalog.string("ios_backup_restored"))
+        XCTAssertEqual(L.backupRestored, "Restored. Tap Close to reload Volt.")
+        XCTAssertTrue(L.backupRestored.contains(BackupPage.closeButton), "it names the page's own button")
+        XCTAssertEqual(TextCatalog.string("backup_restored"), "Restored. Reopen Volt.", "Android's own, unchanged")
+        XCTAssertEqual(TextCatalog.string("backup_closes_when_done"), "Volt closes when the restore is done.")
+        // The restore ends on the page; nothing reloads until Close.
+        let p = try phone("reload-on-close")
+        let f = flow(p, .restore)
+        try unlock(f)
+        var closed = false
+        f.onClose = { closed = true }
+        f.setReplaceAll(true); f.next(); f.apply()
+        XCTAssertEqual(f.status, L.backupRestored)
+        XCTAssertTrue(f.terminal)
+        XCTAssertFalse(closed, "the reload waits for Close")
+        f.requestClose()
+        XCTAssertTrue(closed, "Close reloads")
+    }
 }
 
 // MARK: - #1029 r1: which set-aside owner key a restore installs, through the page (F04, F05, F03)
