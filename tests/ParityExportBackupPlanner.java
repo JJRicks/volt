@@ -55,7 +55,8 @@ final class ParityExportBackupPlanner {
             prepared(out.key("prepared"), p);
             BackupArchive.discard(first, p);
             out.key("variants").open('[');
-            for (String variant : new String[]{"phone", "fresh", "key-lacking", "key-lacking-saved", "made-key", "key-held", "shared-identity"})
+            for (String variant : new String[]{"phone", "fresh", "key-lacking", "key-lacking-saved", "made-key", "key-held", "shared-identity",
+                    "aside-key", "aside-key-saved", "aside-plain", "aside-listed"})
                 variant(out, root, variant, phoneTree, blobs, complete);
             out.close(']');
             records(out.key("records"));
@@ -92,6 +93,17 @@ final class ParityExportBackupPlanner {
                 // Two scooters of one account share a key; the backup holds the key only for the first's scooter.
                 profiles.put("items", "[" + phoneC + "," + BackupTestStore.profileItem(E, "Account twin", "0123456789AB", "SERIAL-E") + "]");
                 break;
+            case "aside-key": case "aside-key-saved": case "aside-plain": case "aside-listed": {
+                // Saved scooter text set aside (design A, #993): a key in it no profile holds guards Replace everything until
+                // a backup holding exactly that text was saved here (KeyBackups.saved); with no key, or a key a profile
+                // already holds (guarded as that profile), it guards nothing more. Single-quoted and unquoted keys count.
+                String aside = variant.equals("aside-plain") ? "[\"{\\\"name\\\":5}\",\"x\"]"
+                        : variant.equals("aside-listed") ? "[\"{'identity':'0123456789ab'}\"]"
+                        : "[\"{'identity':'FEDCBA987654'}\",\"key 0A0B0C0D0E0F\"]";
+                profiles.put(ScooterProfiles.UNREADABLE, aside);
+                if (variant.equals("aside-key-saved")) app.put(KeyBackups.UNREADABLE, KeyBackups.value(KeyBackups.fingerprint(aside), 1749000000000L));
+                break;
+            }
             default: throw new AssertionError(variant);
         }
         s.write(p);

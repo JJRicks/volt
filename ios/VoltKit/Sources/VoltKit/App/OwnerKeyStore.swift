@@ -17,6 +17,14 @@ public protocol SecretBackend: AnyObject {
     func read(account: String) throws -> Data?
     func write(_ data: Data, account: String) throws
     func delete(account: String) throws
+    /// Every account this place holds, sorted: Back up carries an owner key no readable record names (#1004 r1 F05).
+    /// Throws when the place can't be listed.
+    func allAccounts() throws -> [String]
+}
+
+public extension SecretBackend {
+    /// A place that can't list its accounts (test doubles) lists none.
+    func allAccounts() throws -> [String] { [] }
 }
 
 public final class InMemorySecretBackend: SecretBackend {
@@ -26,6 +34,7 @@ public final class InMemorySecretBackend: SecretBackend {
     public func read(account: String) throws -> Data? { items[account] }
     public func write(_ data: Data, account: String) throws { items[account] = data }
     public func delete(account: String) throws { items[account] = nil }
+    public func allAccounts() throws -> [String] { accounts }
 }
 
 #if canImport(Security)
@@ -64,6 +73,17 @@ public final class KeychainSecretBackend: SecretBackend {
     public func delete(account: String) throws {
         let status = SecItemDelete(query(account) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw SecretStoreError.keychain(status) }
+    }
+
+    public func allAccounts() throws -> [String] {
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                kSecReturnAttributes as String: true, kSecMatchLimit as String: kSecMatchLimitAll]
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(q as CFDictionary, &result)
+        if status == errSecItemNotFound { return [] }
+        guard status == errSecSuccess else { throw SecretStoreError.keychain(status) }
+        let items = (result as? [[String: Any]]) ?? []
+        return items.compactMap { $0[kSecAttrAccount as String] as? String }.sorted()
     }
 }
 #endif

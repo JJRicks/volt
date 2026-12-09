@@ -55,7 +55,16 @@ enum KeyBackups {
     static func key(_ profileId: String) -> String { PREFIX + profileId }
     /// 16 lower-case hex digits: UUID.nameUUIDFromBytes(key + identity upper-cased)'s high 64 bits, shifted, led by "a".
     static func fingerprint(_ profileId: String, _ identity: String) -> String {
-        var md5 = Backup.platform.md5(Array((key(profileId) + JavaText.upper(identity)).utf8))
+        nameFingerprint(key(profileId) + JavaText.upper(identity))
+    }
+    /// The record of saved scooter text set aside (profiles.unreadable): a backup holding exactly that text was saved
+    /// here. Under the same prefix, so it is excluded from backups like the per-profile records.
+    static let UNREADABLE = "key_backup_unreadable"
+    /// 16 lower-case hex digits for text set aside: a changed text no longer matches.
+    static func fingerprint(unreadable: String) -> String { nameFingerprint(UNREADABLE + unreadable) }
+    /// UUID.nameUUIDFromBytes(text's UTF-8)'s high 64 bits, shifted, led by "a".
+    private static func nameFingerprint(_ text: String) -> String {
+        var md5 = Backup.platform.md5(Array(text.utf8))
         md5[6] = (md5[6] & 0x0f) | 0x30
         md5[8] = (md5[8] & 0x3f) | 0x80
         var bits: UInt64 = 0
@@ -82,6 +91,10 @@ enum KeyBackups {
         let items: BackupValue? = live["profiles"]?["items"]
         var mine: [BackupProfile] = BackupProfiles.readable(items)
         mine += salvaged(items, mine)
+        // Text set aside (design A), and while the list is held what Set aside would move there: every key in it, with no
+        // ID. A key already read from the list (with its ID and role) is guarded as that entry; only keys found nowhere
+        // else are added.
+        if let aside = aside(live) { for text in SavedScooterList.texts(aside) { mine += unlisted(text, mine) } }
         var result: [BackupProfile] = []
         for p in mine where p.configured {
             // An unparseable key (no profile ID) is never kept by the backup: which scooter it was for can't be told.
@@ -103,7 +116,7 @@ enum KeyBackups {
     static func salvaged(_ items: BackupValue?, _ read: [BackupProfile]) -> [BackupProfile] {
         guard case let .string(text)? = items else { return [] }
         var result: [BackupProfile] = []
-        guard let elements = try? BackupJson.elements(text, BackupProfiles.MAX_DEPTH) else { return unreadable(text) }
+        guard let elements = try? BackupJson.elements(text, BackupProfiles.MAX_DEPTH) else { return once(unreadable(text)) }
         for element in elements {
             guard let parsed = try? BackupJson.parse(element, BackupProfiles.MAX_DEPTH), case let .object(o) = parsed else {
                 result += unreadable(element); continue
@@ -114,7 +127,7 @@ enum KeyBackups {
             let role: Int = lenientRole(o["role"]) == 1 ? 1 : 0
             result.append(BackupProfile(id: id, name: "", identity: identity, mac: "", serial: "", raw: element, role: role))
         }
-        return result
+        return once(result)
     }
 
     /// optString: text as it is, a whole number as its digits; anything else none.
@@ -138,9 +151,10 @@ enum KeyBackups {
         }
     }
 
-    /// Every quoted twelve-hex-digit string in text no reader can parse, as an owner key with no profile ID.
+    /// Every quoted twelve-hex-digit string in text no reader can parse, as an owner key with no profile ID, and (2.0.8)
+    /// every other run of exactly twelve hex digits however it is quoted, not beside a "-" (anyKeys). Each key once.
     static func unreadable(_ text: String) -> [BackupProfile] {
-        let bytes: [UInt8] = Array(text.utf8)
+        let bytes: [UInt8] = Array((text + anyKeys(text)).utf8)
         var result: [BackupProfile] = []
         var i = 0
         while i + 13 < bytes.count {
@@ -150,7 +164,60 @@ enum KeyBackups {
                 i += 14
             } else { i += 1 }
         }
-        return result
+        return once(result)
+    }
+    /// Every run of exactly twelve ASCII hex digits, however quoted (single, escaped or none), not after or before a
+    /// "-" (a profile ID's last group), each in double quotes, for unreadable's scan to find too. Matching more only
+    /// refuses more (Android's KeyBackups.anyKeys).
+    static func anyKeys(_ text: String) -> String {
+        let units: [UInt16] = Array(text.utf16)
+        var found = "", run = 0
+        for i in 0...units.count {
+            let c: UInt16 = i < units.count ? units[i] : 0
+            if c < 128 && isHex(UInt8(c)) { run += 1; continue }
+            let start = i - run
+            if run == 12 && c != 0x2D && (start == 0 || units[start - 1] != 0x2D) {
+                found += "\"" + String(decoding: units[start..<i], as: UTF16.self) + "\""
+            }
+            run = 0
+        }
+        return found
+    }
+    /// Each key with no profile ID once, its first place kept (Android's KeyBackups.once).
+    static func once(_ keys: [BackupProfile]) -> [BackupProfile] {
+        var seen: Set<String> = []
+        return keys.filter { p in p.id.isEmpty ? seen.insert(JavaText.upper(p.identity)).inserted : true }
+    }
+    /// The keys in text set aside that no entry in mine already holds, each with no profile ID.
+    static func unlisted(_ text: String, _ mine: [BackupProfile]) -> [BackupProfile] {
+        unreadable(text).filter { key in !mine.contains { JavaText.equalsIgnoreCase($0.identity, key.identity) } }
+    }
+    /// The text set aside as a backup made now would hold it: Set aside's result on a held list, else
+    /// profiles.unreadable (Android's KeyBackups.aside). The iPhone's own list is always clean here (its backup view
+    /// already set the rest aside); a list of Android's that isn't clean adds its whole text, which holds every key
+    /// Set aside would move (a stricter fingerprint, so only more is refused).
+    static func aside(_ live: BackupPrefs) -> String? {
+        guard let profiles = live["profiles"] else { return nil }
+        var stored: String?
+        if case let .string(text)? = profiles["unreadable"] { stored = text }
+        if case let .string(items)? = profiles["items"], !clean(items) {
+            return SavedScooterList.text(SavedScooterList.texts(stored) + [items])
+        }
+        return SavedScooterList.texts(stored).isEmpty ? nil : stored
+    }
+    /// Android's ScooterProfiles.clean: blank, or a list the restore rule (model evidence included) accepts.
+    static func clean(_ items: String) -> Bool {
+        items.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (try? BackupProfiles.parse(.string(items), modelEvidence: true)) != nil
+    }
+    /// A backup holding this key was saved here. A key with no profile ID (in text no reader can parse, or set aside) is
+    /// covered only by a saved backup holding exactly the text set aside, as Back up would set it aside now.
+    static func saved(_ live: BackupPrefs, _ key: BackupProfile) -> Bool {
+        let settings = live["app_settings"]
+        if !key.id.isEmpty { return savedAt(settings, key.id, key.identity) > 0 }
+        guard let aside = aside(live), case let .string(text)? = settings?[UNREADABLE] else { return false }
+        guard text.utf16.count > FINGERPRINT_DIGITS, text.hasPrefix(fingerprint(unreadable: aside)) else { return false }
+        guard let time = ChargeJava.parseLong(String(text.dropFirst(FINGERPRINT_DIGITS))) else { return false }
+        return time > 0
     }
     private static func isHex(_ b: UInt8) -> Bool { (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x46) || (b >= 0x61 && b <= 0x66) }
     /// The same scooter address with no conflicting serial.
@@ -325,6 +392,9 @@ extension BackupArchive {
     }
     /// Unreadable saved data still requires an explicit Replace everything choice.
     public static func hasData(_ storage: BackupRestoreStorage) -> Bool {
+        // Saved scooter text set aside (design A) is data too.
+        guard let live = try? storage.preferences() else { return true }
+        if case let .string(aside)? = live["profiles"]?["unreadable"], !SavedScooterList.texts(aside).isEmpty { return true }
         guard let counts = try? inventory(storage) else { return true }
         return ["scooters", "rides", "charges", "history"].contains { counts[$0]![0] > 0 }
     }
@@ -379,7 +449,8 @@ extension BackupArchive {
         if replace {
             // An owner key this phone holds that the backup lacks is gone once everything is replaced (KeyBackups).
             for dropped in KeyBackups.dropped(live, prepared.profiles) where KeyBackups.savedAt(live["app_settings"], dropped.id, dropped.identity) == 0 {
-                throw BackupError("backup_engine_replace_owner_key_unsaved")
+                // A key with no profile ID: covered only by a saved backup holding the text set aside (KeyBackups.saved).
+                if !KeyBackups.saved(live, dropped) { throw BackupError("backup_engine_replace_owner_key_unsaved") }
             }
             result = replacement(live, prepared.preferences)
             let liveSettings = live["app_settings"]
@@ -760,6 +831,9 @@ extension BackupArchive {
         }
     }
     static func profiles(_ prefs: BackupPrefs) throws -> [BackupProfile] {
+        // A held list (one the restore rule, model evidence included, refuses) is refused with the engine's message, as
+        // before 2.0.8 (Android's refuseHeld): set aside first, or read through Back up's view.
+        if case let .string(items)? = prefs["profiles"]?["items"], !KeyBackups.clean(items) { throw BackupError("backup_engine_saved_scooters_phone_cant_read") }
         do { return try BackupProfiles.parse(prefs["profiles"]?["items"]) } catch { throw BackupError("backup_engine_saved_scooters_phone_cant_read") }
     }
     /// Every namespace present, values copied.

@@ -114,7 +114,7 @@ struct RenderSetup {
         let options = scene?.options(screen) ?? AreaRegistry.ModelOptions()
         // Every scene's rides and charges in a temporary root: a scene without its own never opens (or recovers into) the
         // app's real rides and charge recordings (#730 r2 F01).
-        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
+        let model = AppModel(storage: InMemoryScooterListStorage(options.scooterList), secrets: InMemorySecretBackend(), settings: settings,
                              ridesRoot: options.ridesRoot ?? RenderSetup.defaultRoot())
         options.prepareModel?(model)
         if scene?.savedScooters == true {

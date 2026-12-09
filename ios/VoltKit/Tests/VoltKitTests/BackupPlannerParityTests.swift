@@ -157,7 +157,9 @@ final class BackupPlannerParityTests: XCTestCase {
     /// backup of it, is refused in Android's words before anything is touched.
     func testOwnerKeyRule() throws {
         let refusal = TextCatalog.render("backup_engine_replace_owner_key_unsaved", language: "en")
-        let expected: [String: Bool] = ["phone": true, "fresh": true, "key-lacking": false, "key-lacking-saved": true, "made-key": false, "key-held": true, "shared-identity": false]
+        let expected: [String: Bool] = ["phone": true, "fresh": true, "key-lacking": false, "key-lacking-saved": true, "made-key": false, "key-held": true, "shared-identity": false,
+                                         // Saved scooter text set aside (#993): a key only it holds guards until that text's backup was saved.
+                                         "aside-key": false, "aside-key-saved": true, "aside-plain": true, "aside-listed": true]
         for variant in variants {
             let name = variant["name"] as! String
             let replaceAll = (variant["requests"] as! [[String: Any]]).first { ($0["replace"] as! Bool) && ($0["categories"] as! [String]).count == 7 }!
