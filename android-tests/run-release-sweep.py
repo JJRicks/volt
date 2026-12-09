@@ -542,6 +542,8 @@ STEPS += [inst('gps-accuracy-graph' + ('-' + tag if tag else ''), T + 'GpsAccura
 # RideChartsValidation sets its own window (1080x2400 or 2074x2153 at 420 dpi) and puts it back.
 STEPS += [inst(f'ride-charts-{size}', T + 'RideChartsValidation', '-e', 'part', 'ride', '-e', 'size', size) for size in ('phone', 'fold')]
 STEPS += [inst('charge-trace-detail', T + 'RideChartsValidation', '-e', 'part', 'charge', '-e', 'size', 'phone')]
+# Scooter warning codes in ride details (2.0.8): seeded rides with one code, four codes and none; phone and unfolded Fold.
+STEPS += [inst(f'ride-warning-codes-{size}', T + 'RideChartsValidation', '-e', 'part', 'warnings', '-e', 'size', size) for size in ('phone', 'fold')]
 # 2.0.8: the Ride page's live chart on a 40-minute ride, and the rides list's "Reading rides… N of M" (same window rule).
 STEPS += [inst(f'ride-live-chart-{size}', T + 'RideChartsValidation', '-e', 'part', 'live', '-e', 'size', size) for size in ('phone', 'fold')]
 STEPS += [inst(f'rides-loading-{size}', T + 'RideChartsValidation', '-e', 'part', 'loading', '-e', 'size', size) for size in ('phone', 'fold')]

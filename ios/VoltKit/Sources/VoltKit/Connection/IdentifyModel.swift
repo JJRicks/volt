@@ -2,7 +2,8 @@
 // whose model Volt can't tell from its serial or a saved advertisement, an intentional disconnect, an 8 s scan for that
 // scooter only, reading the model ID its advertisement carries, then the ordinary keyed connection. It sends no
 // scooter command of its own. Shown as the Controls page's "Identify" pill on the "Limited controls on this model"
-// banner (MainActivity.ControlsScreen: readOnlyBanner while limitedModel(), its pill while modelUnidentified()).
+// banner (MainActivity.ControlsScreen: readOnlyBanner while limitedBanner(), its pill while modelUnidentified()). Since
+// 2.0.8 (#965, owner Dec 7 2026) the banner shows only while the model can't be told, so it always carries the pill.
 
 import Foundation
 
@@ -10,9 +11,11 @@ public enum IdentifyModel {
     /// BleController.scan(only): a scan for one saved scooter ends after 8 s (14 s for discovery).
     public static let scanMs: Int64 = 8000
 
-    /// BleController.limitedModel: a ready link to a model outside the UT5 MAX layer (the banner).
+    /// BleController.limitedBanner: a ready link to a model Volt can't identify yet (offered). An identified model never
+    /// shows the banner, whatever Volt maps for it (owner, Dec 7 2026); before 2.0.8 every model outside the UT5 MAX
+    /// layer did.
     public static func limited(_ d: DeviceDescriptor?, ready: Bool) -> Bool {
-        ready && ModelRegistry.resolve(d).layer != .ut5Max
+        ready && offered(d)
     }
 
     /// BleController.modelUnidentified: the shared layer, no identity conflict, and no advertised model ID yet (the pill).

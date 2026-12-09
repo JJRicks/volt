@@ -64,6 +64,18 @@ extension RideController {
         return load
     }
 
+    /// RideStore.trendWithTemperatures on the rides queue (it may replay the journal of a ride whose saved preview has
+    /// no temperatures): the Battery temperature line's points for the ride's chart (#969). Nil when it can't be read.
+    func loadTemperatureTrend(_ id: String, done: @escaping ([RideStore.Point]?) -> Void) -> TrendLoad {
+        let load = TrendLoad()
+        queue.async { [self] in
+            guard !load.cancelled else { return }
+            let points: [RideStore.Point]? = try? library?.trendWithTemperatures(id)
+            DispatchQueue.main.async { if !load.cancelled { done(points) } }
+        }
+        return load
+    }
+
     final class TrendLoad {
         private let lock = NSLock()
         private var stopped = false

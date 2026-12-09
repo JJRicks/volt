@@ -59,6 +59,10 @@ public enum RideStore {
         /// Cumulative speed coverage at this point.
         let speedCoverageMs: Int64
         public let voltageV, powerW, speedKmh, batteryPercent, odometerKm, chargingState: Double?
+        /// The battery's temperature in °C (the journal's temperature_c, fresh and in range as the summary's minimum and
+        /// maximum take it), or nil. A replay carries it; the saved index's preview doesn't (its layout is shared with
+        /// Android): RideLibrary.trendWithTemperatures replays such a ride (#969).
+        public var temperatureC: Double? = nil
     }
 
     // ---------------------------------------------------------------- stop reasons
@@ -321,7 +325,7 @@ public enum RideStore {
             if moved { motionWall = wall; motionElapsed = elapsed; motionGaps = gaps; speedAtMotion = lastSpeedMeasured; skippedAtMotion = speedSkipped }
             let point = Point(wallMs: wall, monotonicMs: mono, elapsedMs: elapsed, segment: Int(Swift.min(Int64(Int32.max), gaps)),
                               speedCoverageMs: speedMs, voltageV: voltage, powerW: power, speedKmh: speed, batteryPercent: soc,
-                              odometerKm: odo, chargingState: chargingState)
+                              odometerKm: odo, chargingState: chargingState, temperatureC: temperature)
             lastPoint = point
             rangeInspector?.accept(point)
             if keepAllPoints { points.append(point) }

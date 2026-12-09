@@ -449,6 +449,33 @@ extension SecurityScreensTests {
         XCTAssertEqual(c.security.pinStatus, SecurityText.pinNotRead)
     }
 
+    /// #964, one tap: with a stale PIN read the switch's change waits for Volt's own read, shown as pending with
+    /// "Applying …", then goes out by itself; leaving Security drops a waiting one with nothing sent.
+    func testOneTapWaitsForVoltsOwnPinReadThenSends() throws {
+        let c = try connect()
+        transport.scooter.pinReply = [0, 0, 1, 2, 3, 4]
+        parked()
+        c.enablePin(true)
+        XCTAssertEqual(c.security.pending, "pin", "held for the read: pending, as a change in flight")
+        XCTAssertTrue(c.security.busy)
+        XCTAssertEqual(c.securityMessage, TextCatalog.string("ble_applying", (ScooterCommands.feature("pin")?.label ?? "pin").lowercased()))
+        XCTAssertEqual(securityFrames().map { $0[3] }, [0x7a], "only the read so far")
+        clock.advance(1_000)
+        XCTAssertEqual(securityFrames().map { $0[3] }, [0x7a, 0x63, 0x7a], "the read, the change, its own read")
+        XCTAssertTrue(c.security.pinOn)
+        XCTAssertNil(c.security.pending)
+        // Stale again: a tap, then the page closes before the read answers. Nothing is sent.
+        clock.advance(Session.pinFreshMs + 1)
+        parked()
+        c.enablePin(false)
+        XCTAssertEqual(c.security.pending, "pin")
+        c.securityLeft()
+        XCTAssertNil(c.security.pending)
+        clock.advance(1_000)
+        XCTAssertEqual(securityFrames().map { $0[3] }, [0x7a, 0x63, 0x7a, 0x7a], "the read answered; no change went out")
+        XCTAssertTrue(c.security.pinOn)
+    }
+
     func testAnUnconfirmedPinSetSaysSoAndForgetsThePin() throws {
         let c = try pinRead()
         // Acknowledged, but the scooter keeps its old PIN: the follow-up read never matches.

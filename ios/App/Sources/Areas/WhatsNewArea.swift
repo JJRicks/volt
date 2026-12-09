@@ -244,7 +244,7 @@ enum WhatsNewRenderNotes {
     ## \(AppVersionName.number) — 2026-12-04
 
     - **Search.** Find any setting, control, reading or ride from Home's magnifier.
-    - **Limited controls.** Models Volt only partly maps show a short banner, with `Identify` where it helps.
+    - **Limited controls.** While Volt can't tell your model, a short banner offers `Identify`.
       - Unmapped controls stay hidden.
     - Sub-pages close back to their subject after a minute away.
     """

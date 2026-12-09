@@ -354,6 +354,32 @@ public enum RideChartData {
         })
     }
 
+    /// RideChartData.live: the Rides page's live chart line for key (power_w, voltage_v, speed_kmh in mph with imperial,
+    /// battery_percent): each point's reading at its wall time, numbered by run. A new run starts where the recording has
+    /// a gap (a new segment, as connects() breaks a saved ride's line) or the reading is missing, and nowhere else. The
+    /// live preview thins itself as the ride grows (the stride doubles past 600 points), so after about 20 minutes its
+    /// points are 4 s or more apart: a rule on the time between points would break every one of them apart (#969).
+    public static func live(_ source: [RideStore.Point], key: String, imperial: Bool) -> [Value] {
+        var result: [Value] = []
+        var run = 0, segment = 0
+        var broken = false
+        for p in source {
+            let value: Double? = key == "voltage_v" ? p.voltageV : key == "speed_kmh" ? p.speedKmh
+                : key == "battery_percent" ? p.batteryPercent : p.powerW
+            if !result.isEmpty && p.segment != segment { broken = true }
+            segment = p.segment
+            guard let value, value.isFinite else {
+                if !result.isEmpty { broken = true }
+                continue
+            }
+            if broken { run += 1 }
+            broken = false
+            let shown: Double = key == "speed_kmh" && imperial ? value / RideStore.kmPerMile : value
+            result.append(Value(time: p.wallMs, value: shown, segment: run))
+        }
+        return result
+    }
+
     /// forRide: the lines Ride details' Ride readings graph offers: build()'s eight, then GPS accuracy and distance (off
     /// unless chosen). `ride`, the ride's summary (nil without one), is what the distance line counts from.
     public static func forRide(_ scooter: [RideStore.Point], phone: PhoneTrack?, miles: Bool, fullDetail: Bool = false, inferRegen: Bool = false,
@@ -361,6 +387,67 @@ public enum RideChartData {
         build(scooter, phone: phone, miles: miles, fullDetail: fullDetail, inferRegen: inferRegen)
             + [gpsAccuracy(scooter, phone: phone, miles: miles, fullDetail: fullDetail),
                distance(scooter, phone: phone, miles: miles, fullDetail: fullDetail, ride: ride)]
+    }
+
+    /// forRide with Battery temperature (off unless chosen, as GPS accuracy and distance are) after GPS accuracy, so
+    /// distance stays last. `temperatureUnit` is the Units setting's temperature_unit ("f" for °F; anything else, nil
+    /// included, is °C), read as the charge graph reads it (DisplayTemperature) (#969).
+    public static func forRide(_ scooter: [RideStore.Point], phone: PhoneTrack?, miles: Bool, fullDetail: Bool = false, inferRegen: Bool = false,
+                               ride: RideStore.Summary? = nil, temperatureUnit: String?) -> [Series] {
+        withTemperature(forRide(scooter, phone: phone, miles: miles, fullDetail: fullDetail, inferRegen: inferRegen, ride: ride),
+                        scooter, temperatureUnit: temperatureUnit, fullDetail: fullDetail)
+    }
+
+    /// forRide()'s lines with Battery temperature from `scooter`'s points added before the last (distance).
+    public static func withTemperature(_ forRide: [Series], _ scooter: [RideStore.Point], temperatureUnit: String?, fullDetail: Bool = false) -> [Series] {
+        var lines = forRide
+        lines.insert(temperature(scooter, temperatureUnit: temperatureUnit, fullDetail: fullDetail), at: Swift.max(0, lines.count - 1))
+        return lines
+    }
+
+    /// RideChartData.replayTemperatures (#969 round 2, F03): whether a Ride readings panel wants its ride's journal
+    /// replayed for the Battery temperature line now: only the inline panel (the expanded one's full load reads the
+    /// journal itself), only while it is on screen, only when the rider has the line chosen, and only for a ride that
+    /// recorded temperatures whose preview (the saved index's) has none. A panel that stops wanting it cancels its read.
+    public static func replayTemperatures(chosen: Bool, expandedPanel: Bool, onScreen: Bool, previewHasTemperatures: Bool,
+                                          recordedMaximumC: Double?) -> Bool {
+        chosen && !expandedPanel && onScreen && !previewHasTemperatures && recordedMaximumC != nil
+    }
+
+    /// True when any of the points carries a battery temperature.
+    public static func anyTemperature(_ points: [RideStore.Point]?) -> Bool {
+        points?.contains { $0.temperatureC != nil } ?? false
+    }
+
+    /// True when the lines already hold the Battery temperature line.
+    public static func hasTemperature(_ lines: [Series]) -> Bool { lines.contains { $0.key == temperatureKey } }
+
+    /// The Battery temperature line's key: the journal's own, as the charge graph's Temperature line.
+    public static let temperatureKey = "temperature_c"
+    /// Its colour, a warm red no other ride line uses, and its pattern slot (10: dashed, index % 3 == 1, as Wheel speed,
+    /// Battery % and Energy / distance, whose blue, yellow and grey it stands apart from).
+    public static let temperatureColor: UInt32 = 0xffe8675f, temperatureIndex = 10
+
+    /// RideChartData.temperature: the battery's temperature at each scooter point, in °C or °F as the charge graph's
+    /// Temperature line (DisplayTemperature.fromCelsius), with its scale (ChartScale.range for a temperature, which may go
+    /// below zero). A point without a reading is a break, and a recorded gap stays one (connects()), as the other
+    /// scooter lines. A ride that recorded none has no values ("no data").
+    public static func temperature(_ scooter: [RideStore.Point], temperatureUnit: String?, fullDetail: Bool = false) -> Series {
+        let preference = temperatureUnit ?? ""
+        // DisplayTemperature.unit: the symbol as data, as Java writes it.
+        let unit = preference == "f" ? "\u{00B0}F" : "\u{00B0}C"
+        var values: [Value] = []
+        values.reserveCapacity(scooter.count)
+        var low = Double.infinity, high = -Double.infinity
+        for p in scooter {
+            var shown: Double? = p.temperatureC.map { DisplayTemperature.fromCelsius($0, preference) }
+            if let s = shown, !s.isFinite { shown = nil }
+            if let s = shown { low = RideJava.min(low, s); high = RideJava.max(high, s) }
+            values.append(Value(time: p.elapsedMs, value: shown, segment: p.segment))
+        }
+        if !low.isFinite { low = 0; high = 1 }
+        return Series(key: temperatureKey, label: temperatureKey, unit: unit, color: temperatureColor, index: temperatureIndex, values: values,
+                      scale: ChartScale.range(metric: temperatureKey, unit: unit, absolute: false, low: low, high: high))
     }
 
     /// RideChartData.gpsAccuracy: each fix's reported accuracy (metres, or feet for miles), on the scooter's timeline like

@@ -52,15 +52,20 @@ final class ControlsArea: VoltArea {
                 c.change(arg, to: value)
             }
         }
-        r.scene(["controls-identify", "controls-identify-battery"]) { s, model, router in
+        r.scene(["controls-identify", "controls-identify-battery", "controls-identified"]) { s, model, router in
             // A saved scooter of a model Volt can't tell (serial family 3990, no advertised model ID), answered by a
             // simulated one: the "Limited controls on this model" banner with Identify (synthetic serial only).
+            // controls-identified: an identified model outside the UT5 MAX layer (group S's 24431, its serial agreeing).
+            let identified = s == "controls-identified"
+            let serial = identified ? "N2443000US0000001" : "N3990000US0000001"
             let saved = SavedScooter(name: "Commuter", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01",
-                                     advertisedPid: "", serial: "N3990000US0000001")
+                                     advertisedPid: identified ? "24431" : "", serial: serial)
             model.store.put(saved)
             model.select(saved.id)
             try? model.keys.save(SimulationScene.ownerKey, for: saved.id)
-            model.makeTransport = { _, scheduler in UnknownModelRenderTransport(scheduler: scheduler, peripheral: saved.peripheralID!) }
+            model.makeTransport = { _, scheduler in
+                UnknownModelRenderTransport(scheduler: scheduler, peripheral: saved.peripheralID!, serial: serial)
+            }
             router.path = s == "controls-identify-battery" ? [.battery] : [.controls]
             model.connect(saved.id)
         }
@@ -107,13 +112,16 @@ private final class UnknownModelRenderTransport: ConnectionTransport {
     private let scheduler: SessionScheduler
     private let peripheral: UUID
     private var scooter: SimulatedScooter?
-    init(scheduler: SessionScheduler, peripheral: UUID) { self.scheduler = scheduler; self.peripheral = peripheral }
+    private let serial: String
+    init(scheduler: SessionScheduler, peripheral: UUID, serial: String = "N3990000US0000001") {
+        self.scheduler = scheduler; self.peripheral = peripheral; self.serial = serial
+    }
     var link: ScooterLink { scooter! }
     var isSimulated: Bool { false }
     var candidate: ScooterCandidate? { ScooterCandidate(peripheralID: peripheral) }
     var advertisedPid: String? { nil }
     func open() {
-        scooter = SimulatedScooter(owner: SimulationScene.ownerKey, style: .aes, serial: "N3990000US0000001", scheduler: scheduler)
+        scooter = SimulatedScooter(owner: SimulationScene.ownerKey, style: .aes, serial: serial, scheduler: scheduler)
         events?.transportConnecting()
         scheduler.after(300) { [weak self] in self?.events?.transportReady() }
     }
