@@ -46,6 +46,7 @@
     <string name="backup_saving" volt:src="60febe597604a2959f387165bcb44392beea8405">Salvataggio del backup in corso…</string>
     <string name="backup_save_failed" volt:src="d4baa2ae4b9958766f6644b44d0201fcb480e7ef">Salvataggio non riuscito. Riprova in un\'altra posizione.</string>
     <string name="backup_saved" volt:src="4b3b36c1ba114244543783cb5de4c42690b0ead1">Backup salvato.</string>
+    <string name="backup_save_unchecked" volt:src="e9573271538a9f4bdf616b055acbdc5e0815db46">Volt non è riuscita a verificare il backup salvato. Salvalo di nuovo o in un\'altra posizione.</string>
     <string name="backup_restore_title" volt:src="fc408ea6948516eb021bacde18ce5b83fa08254e">Ripristino</string>
     <string name="backup_restore_intro" volt:src="3edbbca81c00f0869ecd161d0877696640456cf8">Scegli un backup di Volt per recuperare i dati salvati dell\'app. Funzionano anche i vecchi file di configurazione del proprietario, delle corse e del layout; vedrai esattamente cosa contengono prima del ripristino.</string>
     <string name="backup_not_included" volt:src="8c9d4d0b988fb099efc22ba73dff5d3e84ffbe48">Le autorizzazioni e l\'accoppiamento Bluetooth non sono inclusi.</string>

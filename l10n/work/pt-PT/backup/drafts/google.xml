@@ -46,6 +46,7 @@
     <string name="backup_saving" volt:src="60febe597604a2959f387165bcb44392beea8405">A guardar a cópia de segurança…</string>
     <string name="backup_save_failed" volt:src="d4baa2ae4b9958766f6644b44d0201fcb480e7ef">Falha ao guardar. Tenta noutro local.</string>
     <string name="backup_saved" volt:src="4b3b36c1ba114244543783cb5de4c42690b0ead1">Cópia de segurança guardada.</string>
+    <string name="backup_save_unchecked" volt:src="e9573271538a9f4bdf616b055acbdc5e0815db46">A Volt não conseguiu verificar a cópia de segurança guardada. Guarda-a novamente ou noutro local.</string>
     <string name="backup_restore_title" volt:src="fc408ea6948516eb021bacde18ce5b83fa08254e">Restauro</string>
     <string name="backup_restore_intro" volt:src="3edbbca81c00f0869ecd161d0877696640456cf8">Escolhe uma cópia de segurança da Volt para recuperar os teus dados guardados da app. Ficheiros mais antigos de configuração do proprietário, de viagens e de esquemas também funcionam; verás exatamente o que contêm antes de restaurar.</string>
     <string name="backup_not_included" volt:src="8c9d4d0b988fb099efc22ba73dff5d3e84ffbe48">As permissões e o emparelhamento Bluetooth não estão incluídos.</string>

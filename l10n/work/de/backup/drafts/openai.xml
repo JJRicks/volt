@@ -45,6 +45,7 @@
     <string name="backup_saving" volt:src="60febe597604a2959f387165bcb44392beea8405">Das Backup wird gespeichert…</string>
     <string name="backup_save_failed" volt:src="d4baa2ae4b9958766f6644b44d0201fcb480e7ef">Speichern fehlgeschlagen. Versuche es erneut an einem anderen Speicherort.</string>
     <string name="backup_saved" volt:src="4b3b36c1ba114244543783cb5de4c42690b0ead1">Backup gespeichert.</string>
+    <string name="backup_save_unchecked" volt:src="e9573271538a9f4bdf616b055acbdc5e0815db46">Volt konnte das gespeicherte Backup nicht prüfen. Speichere es erneut oder an einem anderen Ort.</string>
     <string name="backup_restore_title" volt:src="fc408ea6948516eb021bacde18ce5b83fa08254e">Wiederherstellung</string>
     <string name="backup_restore_intro" volt:src="3edbbca81c00f0869ecd161d0877696640456cf8">Wähle ein Volt-Backup aus, um deine gespeicherten App-Daten wiederherzustellen. Ältere Dateien für die Besitzer-Einrichtung, Fahrten und Layouts funktionieren ebenfalls. Vor der Wiederherstellung siehst du genau, was sie enthalten.</string>
     <string name="backup_not_included" volt:src="8c9d4d0b988fb099efc22ba73dff5d3e84ffbe48">Berechtigungen und Bluetooth-Kopplung sind nicht enthalten.</string>
