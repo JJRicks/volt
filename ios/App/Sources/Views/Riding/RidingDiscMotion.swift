@@ -33,7 +33,7 @@ struct RidingDiscMotion: Equatable {
     static func nowMs() -> Double { CACurrentMediaTime() * 1000 }
 
     /// Motion.STANDARD over `seconds`; nil (no animation) for none.
-    static func animation(_ seconds: Double) -> Animation? { seconds > 0 ? .timingCurve(0.2, 0, 0, 1, duration: seconds) : nil }
+    static func curve(_ seconds: Double) -> Animation? { seconds > 0 ? .timingCurve(0.2, 0, 0, 1, duration: seconds) : nil }
 }
 
 /// One part of the motion drawn at an animated progress, so each frame uses RidingDisc's own shapes (the readout gone by
@@ -79,12 +79,13 @@ struct RidingDiscMotionState {
     static func follow(_ state: Binding<RidingDiscMotionState>, shown: Bool, reduceMotion: Bool, isShown: @escaping () -> Bool) {
         let seconds = state.wrappedValue.motion.want(shown, nowMs: RidingDiscMotion.nowMs(), animationsOn: !reduceMotion)
         if shown { state.wrappedValue.present = true }
-        guard let animation = RidingDiscMotion.animation(seconds) else {
+        // With Reduce Motion the length is 0 (RidingDisc.duration), so no curve: an instant change.
+        guard let curve = RidingDiscMotion.curve(seconds) else {
             state.wrappedValue.progress = shown ? 1 : 0
             state.wrappedValue.present = shown
             return
         }
-        withAnimation(animation) { state.wrappedValue.progress = shown ? 1 : 0 } completion: {
+        withAnimation(VoltMotion.animation(curve, reduce: reduceMotion)) { state.wrappedValue.progress = shown ? 1 : 0 } completion: {
             if !isShown() { state.wrappedValue.present = false }
         }
     }

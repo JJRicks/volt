@@ -390,8 +390,10 @@ struct RidingScreenCover: View {
     }
 
     private func fade(to target: Double) {
-        guard !(RidingModel.reduceMotionOverride ?? reduceMotion) else { shown = target; return }
-        withAnimation(.timingCurve(0.4, 0, 0.6, 1, duration: RidingCrossfade.seconds)) { shown = target }
+        // FADE over 220 ms; at once with Reduce Motion.
+        VoltMotion.animate(reduce: RidingModel.reduceMotionOverride ?? reduceMotion, .timingCurve(0.4, 0, 0.6, 1, duration: RidingCrossfade.seconds)) {
+            shown = target
+        }
     }
 
     /// RidingView's night look for what sits over it: the same night-vision filter, and dark whenever night vision

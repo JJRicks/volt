@@ -130,7 +130,7 @@ final class RidingControlsTests: XCTestCase {
         var still = RidingDiscMotion()
         XCTAssertEqual(still.want(true, nowMs: 0, animationsOn: false), 0)
         XCTAssertEqual(still.at(0), 1)
-        XCTAssertNil(RidingDiscMotion.animation(0))
+        XCTAssertNil(RidingDiscMotion.curve(0))
     }
 
     /// Rows 7 and 12: a 220 ms crossfade, and the edge swipe's rule (far enough or flung, mostly sideways, either direction).
