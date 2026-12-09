@@ -124,6 +124,28 @@ final class UsableEnergyTests: XCTestCase {
         XCTAssertEqual(model.usableEnergy.analyses, 3)
     }
 
+    /// #1035 round 1: an answer is worded in the language it was asked in (the unreadable rides' reason), so a page
+    /// rebuilt in another language inside the 10 s reads again rather than getting the kept answer's words.
+    func testAnotherLanguageIsItsOwnAnswer() throws {
+        model.store.put(scooter)
+        try seedRides()
+        openRides()
+        let english = ask()
+        settle(until: { english() != nil }, "the English answer")
+        XCTAssertEqual(model.usableEnergy.analyses, 1)
+        mono += 1_000
+        model.usableEnergy.languageSource = { "de" }
+        let german = ask()
+        XCTAssertEqual(model.usableEnergy.analyses, 2, "not the English answer kept 10 s")
+        settle(until: { german() != nil }, "the German answer")
+        XCTAssertNotNil(ask()())
+        XCTAssertEqual(model.usableEnergy.analyses, 2, "kept 10 s in its own language")
+        // English keeps its own.
+        model.usableEnergy.languageSource = { "en" }
+        XCTAssertEqual(ask()()?.computedWallMs, english()?.computedWallMs)
+        XCTAssertEqual(model.usableEnergy.analyses, 2)
+    }
+
     func testADeletedRideMakesTheAnswerOld() throws {
         model.store.put(scooter)
         let ids = try seedRides()

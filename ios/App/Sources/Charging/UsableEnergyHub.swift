@@ -1,9 +1,9 @@
 // Usable ride energy for the selected scooter (ScooterService.requestCapacityEstimate): display-only analysis that never
 // starts a recording, connects or asks for sensors. The rides are replayed off the main thread on the rides' range queue
 // (Android's capacityWorker), the recording's own snapshot read on the recorder's queue, the charges' gauge evidence
-// beside it (never mixed in). Answers are kept 10 s per scooter, window and reference; callers asking while one runs
-// share it; a ride starting or ending (kept, held or removed) makes them old, and a caller who asked meanwhile gets a
-// fresh one.
+// beside it (never mixed in). Answers are kept 10 s per scooter, window, reference and language (an unreadable folder's
+// reason is worded when asked); callers asking while one runs share it; a ride starting or ending (kept, held or
+// removed) makes them old, and a caller who asked meanwhile gets a fresh one.
 // The simulation answers "Sample data", as Android's does.
 //
 // Widgets Home's capacity widget and Battery & charging's Usable ride energy panel both read it (the widget's rating,
@@ -24,6 +24,8 @@ final class UsableEnergyHub {
     private var started, simulation: AnyCancellable?
     /// Tests: the cache's monotonic clock (the window's wall time is the rides' own clock), and how many analyses ran.
     var monoSource: (() -> Int64)?
+    /// Tests: the language an answer is worded in (TextCatalog.language).
+    var languageSource: (() -> String)?
     private(set) var analyses = 0
 
     init(model: AppModel) {
@@ -53,7 +55,7 @@ final class UsableEnergyHub {
         let profile = model.activeScooter?.id.uuidString ?? ""
         if model.connection?.isSimulated == true {
             done(BatteryCapacityEstimate.unavailable(profileId: profile, advertisedWh: advertisedWh, windowDays: windowDays,
-                                                     reason: "Sample data", now: nowWall()))
+                                                     reason: TextCatalog.string("ios_dashboard_capacity_sample_data"), now: nowWall()))
             return
         }
         let days = Swift.max(1, Swift.min(3650, windowDays))
@@ -61,11 +63,14 @@ final class UsableEnergyHub {
         let rides = model.rides
         if profile.isEmpty || !rides.storageReady {
             done(BatteryCapacityEstimate.unavailable(profileId: profile, advertisedWh: reference, windowDays: days,
-                                                     reason: profile.isEmpty ? "No scooter set up" : "Ride storage unavailable", now: nowWall()))
+                                                     reason: TextCatalog.string(profile.isEmpty ? "dashboard_no_scooter" : "rides_storage_unavailable"),
+                                                     now: nowWall()))
             return
         }
         let generation = self.generation
-        let key = profile + ":" + String(days) + ":" + (reference.map { String($0) } ?? "null")
+        // The language too: a page rebuilt in another language inside the 10 s gets its own words (#1035 r1).
+        let key = profile + ":" + String(days) + ":" + (reference.map { String($0) } ?? "null") + ":"
+            + (languageSource?() ?? TextCatalog.language)
         let mono = nowMono()
         // A ride deleted or ended since (the rides' count moved) makes it old, as Android's invalidate clears it.
         if let cached = cache[key], cached.generation == generation, mono >= cached.mono, mono - cached.mono < 10_000 {
@@ -78,6 +83,8 @@ final class UsableEnergyHub {
         let charging = gauge.map { BatteryCapacityEstimate.ChargeEvidence(ah: $0.ah, points: $0.points, sessions: $0.sessions) }
         let wall = nowWall()
         let directory = rides.root.appendingPathComponent("rides", isDirectory: true)
+        // Worded here, on the main thread, for the range queue's failure.
+        let unreadable = TextCatalog.string("ios_dashboard_capacity_rides_unreadable")
         analyses += 1
         // The recording's snapshot on its own queue, then the folder on the range queue.
         rides.queue.async { [weak rides] in
@@ -92,7 +99,7 @@ final class UsableEnergyHub {
                                                                windowDays: days, charging: charging)
                 } catch {
                     result = BatteryCapacityEstimate.unavailable(profileId: profile, advertisedWh: reference, windowDays: days,
-                                                                 reason: "Recorded rides could not be analyzed", now: wall)
+                                                                 reason: unreadable, now: wall)
                 }
                 DispatchQueue.main.async { self?.finished(key, days, reference, generation, result) }
             }

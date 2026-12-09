@@ -29,6 +29,8 @@ final class CapacityParityTests: XCTestCase {
     private func check(_ r: BatteryCapacityEstimate.Result, _ e: [String: Any], _ name: String) {
         XCTAssertEqual(r.profileId, e["profileId"] as! String, name)
         XCTAssertEqual(r.label, e["label"] as! String, name)
+        // The card's words (ios_dashboard_capacity_label_*) say Java's English label exactly, in English.
+        XCTAssertEqual(TextCatalog.withLanguage("en") { r.labelText }, r.label, name)
         XCTAssertEqual(r.unavailableReason, R.string(e["unavailableReason"]), name)
         XCTAssertEqual(r.reason, R.string(e["reason"]), name)
         XCTAssertEqual(r.reasonKey, R.string(e["reasonKey"]), name)

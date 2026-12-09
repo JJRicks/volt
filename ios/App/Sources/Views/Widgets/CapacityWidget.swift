@@ -2,8 +2,9 @@
 // by UsableEnergyHub (BatteryCapacityEstimate over the widget's window, 90 days by default), as energy drawn per full
 // gauge with its comparison to the reference, the rides it rests on and an Estimate details sheet. The simulation shows
 // a sample. The same card is Battery & charging › Estimates & charger's panel (UsableEnergyPanel, panel mode: no Set
-// reference pill, since a reference is stored on a dashboard widget). Android's unavailable reasons and the estimate's
-// label are English there too (its B5/F1 deferrals).
+// reference pill, since a reference is stored on a dashboard widget). Android shows its unavailable reasons and the
+// estimate's label in English (its B5/F1 deferrals); the iPhone words them from the catalog (UsableEnergyHub's reasons,
+// Result.labelText).
 
 import SwiftUI
 import VoltKit
@@ -53,14 +54,14 @@ struct CapacityShown: Equatable {
         var out = CapacityShown(value: value.map { TextCatalog.string("dashboard_approx_energy", JavaFormat.fixed($0, 0), wh) }
                                     ?? TextCatalog.string("dashboard_not_enough_data"),
                                 tone: value == nil ? .muted : proxy ? .proxy : .text,
-                                chip: proxy ? r.label : nil, chipWarning: true, summary: r.label)
+                                chip: proxy ? r.labelText : nil, chipWarning: true, summary: r.labelText)
         guard value != nil else {
             // The bar becomes progress toward the points and rides one evidence group needs.
             let some = r.qualifiedRides + r.proxyRides > 0
             let groupRides = r.batteryDropPoints >= r.proxyBatteryDropPoints ? r.qualifiedRides : r.proxyRides
             out.bar = some ? min(100, 100 * min(r.progressPoints / BatteryCapacityEstimate.MIN_TOTAL_DROP,
                                                Double(groupRides) / Double(BatteryCapacityEstimate.MIN_RIDES))) : nil
-            out.barLabel = some ? r.label : nil
+            out.barLabel = some ? r.labelText : nil
             return out
         }
         let rides = estimated ? r.qualifiedRides : r.proxyRides
@@ -149,7 +150,7 @@ struct CapacityShown: Equatable {
             rows.append((TextCatalog.string("dashboard_rejected"),
                          why.map { TextCatalog.string("dashboard_rejected_reason", String(r.rejectedRides), $0) } ?? String(r.rejectedRides)))
         }
-        if !estimated && !proxy && r.qualifiedRides + r.proxyRides == 0 && r.rejectedRides == 0 { caveats.append(r.label) }
+        if !estimated && !proxy && r.qualifiedRides + r.proxyRides == 0 && r.rejectedRides == 0 { caveats.append(r.labelText) }
         caveats.append(TextCatalog.string(proxy ? "dashboard_proxy_caveat" : "dashboard_energy_caveat"))
         if let unavailable { caveats.append(unavailable) }
         return (rows, caveats)
