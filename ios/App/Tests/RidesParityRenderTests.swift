@@ -92,10 +92,9 @@ final class RidesParityRenderTests: XCTestCase {
         let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings, ridesRoot: root)
         model.rides.open()
         spin { model.rides.storageReady && model.rides.history == .loaded }
-        // The whole of ride details, opened at its top (the DEBUG -voltScroll fraction 0). The bottom render (-voltScroll
-        // bottom: no heading, map, chart or tiles) can't be stitched: anchored at the bottom, its scroll view reported 456 pt
-        // of content with a 1,099 pt bottom inset, so only its last window could be drawn.
-        UserDefaults.standard.set("0", forKey: "voltScroll")
+        // Ride details from the warning codes down (the DEBUG -voltScroll bottom render: no heading, map, chart or tiles),
+        // so Phone & route sits at the top.
+        UserDefaults.standard.set("bottom", forKey: "voltScroll")
         for width in Self.widths {
             for (label, size) in Self.sizes {
                 let page = NavigationStack { RideDetailView(id: ids.phone) }
@@ -153,19 +152,19 @@ final class RidesParityRenderTests: XCTestCase {
             let cg = picture.cgImage!.cropping(to: CGRect(x: 0, y: y * format.scale, width: width * format.scale, height: height * format.scale))!
             return UIImage(cgImage: cg, scale: format.scale, orientation: .up)
         }
-        // The page fills in after it appears (the ride, its phone recording, the warning codes): wait until its scroll
-        // content keeps one height for a second.
+        // The page fills in after it appears (ride details: its skeleton, then the ride). The hosted window's views only
+        // catch up when a screen update is forced, so until a shot the scroll view still held the 456 pt skeleton and no
+        // scroll view was taller than the window. Draw (and discard) a shot every quarter second until the scroll content
+        // keeps one height for a second.
         var filled: CGFloat = -1, steady = Date()
         let limit = Date().addingTimeInterval(20)
         while Date() < limit {
+            _ = shot()
             let now = Self.scrollView(in: host.view, scrolling: false)?.contentSize.height ?? 0
             if now != filled { filled = now; steady = Date() } else if Date().timeIntervalSince(steady) >= 1 { break }
-            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.25))
         }
-        if let s = Self.scrollView(in: host.view, scrolling: false) {
-            NSLog("RidesParityRenderTests: %ld pt, content %.1f pt, offset %.1f, insets %.1f / %.1f", Int(width), s.contentSize.height,
-                  s.contentOffset.y, s.adjustedContentInset.top, s.adjustedContentInset.bottom)
-        }
+        NSLog("RidesParityRenderTests: %ld pt wide, %.1f pt of content", Int(width), filled)
         // Without a scroll view taller than the window, one shot is the page.
         guard let scroll = Self.scrollView(in: host.view) else {
             let image = shot()
