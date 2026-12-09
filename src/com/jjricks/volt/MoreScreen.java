@@ -143,6 +143,8 @@ public final class MoreScreen implements AppScreen {
     private final List<Row> profileEditActions = new ArrayList<>();
     private LinearLayout scooterList;
     private TextView addScooterButton, scooterListNotice;
+    /** Saved scooter data Volt can't read (ScooterProfiles.held, design A): the notice and its Set it aside button. */
+    private LinearLayout heldNotice;
     private final Map<String, ScooterCard> scooterCards = new LinkedHashMap<>();
     private Row scootersIndexRow;
     private Row setPinRow, bondRow, pinRow, proximityRow;
@@ -929,6 +931,15 @@ public final class MoreScreen implements AppScreen {
         scooterListNotice.setPadding(ui.dp(2), 0, ui.dp(2), ui.dp(12));
         scooterListNotice.setTag("scooters-notice");
         cardDestination.addView(scooterListNotice);
+        heldNotice = column(); heldNotice.setTag("scooters_held");
+        TextView heldText = ui.caption(T.moreScootersUnreadableNotice());
+        heldText.setPadding(ui.dp(2), 0, ui.dp(2), ui.dp(8)); heldNotice.addView(heldText);
+        TextView setAside = ui.secondaryButton(T.moreScootersUnreadableSetAside(), this::setAsideUnreadable);
+        setAside.setTag("scooters_set_aside");
+        LinearLayout.LayoutParams aside = new LinearLayout.LayoutParams(-1, -2); aside.bottomMargin = ui.dp(18);
+        heldNotice.addView(setAside, aside);
+        heldNotice.setVisibility(View.GONE);
+        cardDestination.addView(heldNotice);
         scooterList = column(); scooterList.setTag("scooters-list");
         cardDestination.addView(scooterList);
         // How Volt keeps in touch with the scooter (moved here from App preferences, hub layout plan, PR 5).
@@ -1128,6 +1139,23 @@ public final class MoreScreen implements AppScreen {
         if (service() != null) for (ScooterProfiles.Profile p : service().profiles.all()) if (p.id.equals(id)) return p;
         return null;
     }
+    /**
+     * Set it aside (ScooterProfiles.setAside, design A): asks first, then moves the saved scooter data Volt can't read,
+     * byte for byte, out of the list to where the next backup carries it. A scooter whose entry went aside ends its link.
+     */
+    private void setAsideUnreadable() {
+        if (!canChangeScooter()) return;
+        confirm(T.moreScootersUnreadableSetAside(), T.moreScootersUnreadableConfirmBody(), T.moreScootersUnreadableSetAside(), () -> {
+            if (!canChangeScooter()) return;
+            ScooterService s = service();
+            if (!s.profiles.setAside()) { host.toast(T.onboardingNewSaveFailed()); host.redraw(); return; }
+            ScooterProfiles.Profile linked = s.ble.profile();
+            // Its link ends: the scooter it was set up as went aside (the transport closes before the selection is redone).
+            BleController link = s.ble;
+            if (linked != null && findScooter(linked.id) == null) { if (s.simulating()) s.setSimulation(false); link.disconnect(); link.scooterSwitched(); }
+            host.redraw();
+        });
+    }
     /** One guard for switching, adding and forgetting; none can silently end a recording. */
     private boolean canChangeScooter() {
         ScooterService s = service();
@@ -1235,6 +1263,8 @@ public final class MoreScreen implements AppScreen {
     }
     private void forgetScooter(String id) {
         if (!canChangeScooter()) return;
+        // Nothing leaves a held list (ScooterProfiles.held): the data Volt can't read is set aside first.
+        if (service().profiles.held()) { host.toast(T.moreScootersUnreadableFirst()); return; }
         ScooterProfiles.Profile p = findScooter(id); if (p == null) return;
         LinearLayout box = dialogBox(T.moreScootersForgetTitle(p.displayName()), T.moreScootersForgetBody());
         // Scrolls, so a short window (landscape, split screen) with large text still reaches the buttons.
@@ -1290,6 +1320,9 @@ public final class MoreScreen implements AppScreen {
      */
     private boolean releaseReady(String id) {
         if (!canChangeScooter()) return false;
+        // Nothing is released from a held list (ScooterProfiles.held), as nothing is forgotten: its profile couldn't be
+        // removed after, and would stay with a key the scooter no longer knows. Refused before anything is sent.
+        if (service().profiles.held()) { host.toast(T.moreScootersUnreadableFirst()); return false; }
         ScooterService s = service(); ScooterProfiles.Profile connected = s.ble.profile();
         boolean thisScooter = s.ble.ready() && !s.simulating() && connected != null && id.equals(connected.id);
         if (!thisScooter) { host.toast(T.moreScootersReleaseConnectFirst()); return false; }
@@ -3418,6 +3451,7 @@ public final class MoreScreen implements AppScreen {
         String unavailable = s.scooterChangeUnavailable();
         scooterListNotice.setText(unavailable != null ? unavailable : all.isEmpty() ? T.moreScootersEmpty() : "");
         reveal(scooterListNotice, scooterListNotice.getText().length() > 0);
+        reveal(heldNotice, s.profiles.held());
         // Keep blocked actions tappable so their reason is available, including to screen readers.
         addScooterButton.setAlpha(unavailable == null ? 1f : .5f);
         List<String> ids = new ArrayList<>(); for (ScooterProfiles.Profile item : all) ids.add(item.id);

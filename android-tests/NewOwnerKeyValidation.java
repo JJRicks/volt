@@ -127,6 +127,7 @@ public final class NewOwnerKeyValidation extends ValidationInstrumentation {
             // After launch: an IntentFilter monitor may also match the explicit launch intent and block it.
             bluetoothPrompt = addMonitor(new IntentFilter(BluetoothAdapter.ACTION_REQUEST_ENABLE), new ActivityResult(Activity.RESULT_CANCELED, null), true);
             routeList();
+            heldRefusesMadeKey();
             String[] made = makeAndReuse();
             neverOfferedMayGo(made[0]);
             String dropped = importDropsNeverOffered();
@@ -294,6 +295,31 @@ public final class NewOwnerKeyValidation extends ValidationInstrumentation {
      * Continue makes one key, on disk with setup's pointer to it before Connect; Connect itself sends nothing here
      * (Bluetooth is off), so nothing is recorded as offered. Back and Continue again reuse the key.
      */
+    /**
+     * Saved scooters Volt can't read hold the list (design A, 2.0.8): Continue makes no key, saves no record and no
+     * profile, and setup stays on the page, so nothing can be sent. The list is then emptied for the rest of the run.
+     */
+    private void heldRefusesMadeKey() throws Exception {
+        main(() -> {
+            require(prefs("profiles").edit().putString("items", "[\"x\"]").putBoolean("legacy_migrated", true).commit(), "Damaged list not saved");
+            ScooterProfiles held = new ScooterProfiles(getTargetContext());
+            require(held.held() && held.all().isEmpty(), "The damaged list is not held");
+            set(activity.service(), "profiles", held); set(activity.service().ble, "profiles", held);
+        });
+        clickText("Continue");
+        waitForIdleSync();
+        main(() -> {
+            require(step() == IDENTITY && profiles().all().isEmpty(), "A held list took a made key");
+            require("[\"x\"]".equals(prefs("profiles").getString("items", null)), "The held list changed");
+            for (String key : prefs("app_settings").getAll().keySet()) require(!key.startsWith("made_owner_key"), "A made key's record was saved while held");
+            require(onboarding().getString("generated_profile_id", null) == null, "Setup points at a made key while held");
+            require(prefs("profiles").edit().remove("items").remove("legacy_migrated").commit(), "Reset the list");
+            ScooterProfiles clean = new ScooterProfiles(getTargetContext());
+            require(!clean.held(), "The emptied list is still held");
+            set(activity.service(), "profiles", clean); set(activity.service().ble, "profiles", clean);
+        });
+        shot("held-refused");
+    }
     private String[] makeAndReuse() {
         clickText("Continue");
         await(() -> step() == CONNECT, "The new-key page's Continue did not reach Connect");

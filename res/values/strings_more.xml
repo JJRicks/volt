@@ -1114,4 +1114,23 @@
     <string name="more_paired" volt:screen="PIN &amp; proximity" volt:purpose="value" volt:safety="lock">Paired</string>
     <!-- Footnote of PIN & proximity for the owner. -->
     <string name="more_security_notice" volt:screen="PIN &amp; proximity" volt:purpose="caption" volt:safety="lock">Test while parked. After proximity unlock is turned on, the scooter may disconnect for a moment; Volt reconnects and confirms the change.</string>
+    <!-- My scooters, under Add a scooter, when Volt's saved list of scooters holds data it can't read (storage damage, a
+         hand edit, or an older or newer Volt). Wraps across the full card width (about 300 dp on a 344 dp phone, 620 dp
+         unfolded); no shorter rung. Volt keeps the list exactly as stored and saves no change to it until the rider taps
+         Set it aside below this text. -->
+    <string name="more_scooters_unreadable_notice" volt:screen="My scooters" volt:purpose="note" volt:safety="owner-key"
+        volt:dnt="Volt">Some saved scooter data can\'t be read. Volt keeps it unchanged, and changes to your scooters aren\'t saved until you set it aside.</string>
+    <!-- Button under that notice, full card width: moves the data Volt can't read out of the list (asks first). If it is
+         too long for one line it wraps by whole words; no shorter rung. -->
+    <string name="more_scooters_unreadable_set_aside" volt:screen="My scooters" volt:purpose="button" volt:safety="owner-key">Set it aside</string>
+    <!-- Body of the confirmation Set it aside opens (the title is the notice's button text above; buttons Cancel and Set
+         it aside). Dialog width, about 300 dp on a 344 dp phone; wraps, no shorter rung. Nothing is deleted: the data
+         stays on the phone and is carried by the next backup. -->
+    <string name="more_scooters_unreadable_confirm_body" volt:screen="My scooters" volt:purpose="dialog" volt:safety="owner-key"
+        volt:dnt="Volt">Scooters Volt can read stay in your list. The rest stays on this phone, unchanged, and goes into your next backup.</string>
+    <!-- Refusal while that data hasn't been set aside: a toast in setup (adding a scooter, importing an owner setup) and
+         a toast for Forget and Release. Toast width, up to about 300 dp, two or three lines; no shorter rung. "My scooters" is the
+         page's name. -->
+    <string name="more_scooters_unreadable_first" volt:screen="My scooters" volt:purpose="reason" volt:safety="owner-key"
+        volt:dnt="Volt">First set aside the saved scooter data Volt can\'t read, in My scooters.</string>
 </resources>

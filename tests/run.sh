@@ -146,6 +146,8 @@ sources+=("$TEST_DIR/RideWarningCodesTest.java")
 sources+=("$APP_DIR/android-tests/RidesOpenTiming.java" "$TEST_DIR/RidesOpenTimingTest.java")
 # Unified backup: category registry, archive, plan and transaction (pure Java, temporary files only).
 for name in BackupRegistry BackupJson BackupProfiles BackupArchive BackupTransaction; do sources+=("$APP_DIR/src/com/jjricks/volt/$name.java"); done
+# Saved scooters Volt can't read (design A, 2.0.8): ScooterProfiles holds them, Back up and the Replace guard read its Set aside.
+sources+=("$APP_DIR/src/com/jjricks/volt/ScooterProfiles.java" "$APP_DIR/src/com/jjricks/volt/SetupException.java" "$TEST_DIR/ScooterProfilesTest.java")
 for name in BackupRegistryTest BackupTestStore BackupArchiveTest BackupPlanTest BackupTransactionTest; do sources+=("$TEST_DIR/$name.java"); done
 # Charge recordings as a compressed rotating buffer: budget, rotation, compression, recovery and the plain backup round trip.
 sources+=("$TEST_DIR/ChargeRecordingBudgetTest.java")
@@ -385,6 +387,7 @@ for name in "${COMPAT_TESTS[@]}" OemControls ExperimentalControls; do (cd "$APP_
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.DualChargerEstimateTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.ChargeEvidenceTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.KeyRouteTest
+java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.ScooterProfilesTest "$APP_DIR/ios/VoltKit/Sources/VoltKit/Controls/ScooterModels.swift"
 (cd "$APP_DIR" && java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.AccountNumberTest)
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.Ut5MaxFastChargeReferenceTest "$TEST_DIR/fixtures/ut5-max-fast-charge-calibration.csv"
 

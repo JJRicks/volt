@@ -409,6 +409,10 @@ public final class OnboardingScreen implements AppScreen {
         }
         // Read-only look at the stored list so an unbound service never triggers a write here.
         SharedPreferences stored = context.getSharedPreferences("profiles", Context.MODE_PRIVATE);
+        // As ScooterProfiles reads it: every entry it can read counts, past any it can't (design A). Then the older read.
+        try {
+            for (ScooterProfiles.Profile p : ScooterProfiles.stored(stored)) if (p.configured()) return true;
+        } catch (Exception ignored) { }
         try {
             JSONArray items = new JSONArray(stored.getString("items", "[]"));
             for (int i = 0; i < items.length(); i++) {
@@ -1330,6 +1334,9 @@ public final class OnboardingScreen implements AppScreen {
         if (parsed == null) return;
         ScooterProfiles store = profiles();
         if (store == null) return;
+        // Nothing is added to a held list (ScooterProfiles.held), and nothing is touched first: the owner file waiting
+        // below may hold the only copy of a key, so it stays. No record, no profile, nothing sent.
+        if (store.held()) { host.toast(T.moreScootersUnreadableFirst()); return; }
         if (!prepareProfileChange()) return;
         // A typed identity supersedes an owner file picked earlier in this flow but not yet
         // applied; otherwise granting Nearby devices later would import and select that file.
@@ -1370,6 +1377,7 @@ public final class OnboardingScreen implements AppScreen {
             }
             prefs.edit().putString(KEY_PROFILE, profile.id).putString(KEY_CREATED, profile.id).apply();
             scooterSwitched();
+        } catch (ScooterProfiles.Held held) { host.toast(T.moreScootersUnreadableFirst()); return; // held since the check above: nothing was saved
         } catch (IllegalArgumentException invalid) { host.toast(String.valueOf(SetupException.shown(invalid))); return; }
         identityField.setText("");
         hideKeyboard();
@@ -1473,6 +1481,9 @@ public final class OnboardingScreen implements AppScreen {
     private void makeNewKey() {
         ScooterProfiles store = profiles();
         if (!NewKeyGate.continueEnabled(store != null, notInNaveeTicked())) return;
+        // Nothing is added to a held list (ScooterProfiles.held), and nothing is touched first: the owner file waiting
+        // below may hold the only copy of a key, so it stays. No key made, no record, nothing sent.
+        if (store.held()) { host.toast(T.moreScootersUnreadableFirst()); return; }
         if (!prepareProfileChange()) return;
         // As with a typed key: an owner file picked earlier in this flow but not yet applied is dropped, with its name.
         File abandoned = pendingOwnerFile();
@@ -1517,6 +1528,7 @@ public final class OnboardingScreen implements AppScreen {
             // never an owner's own, and never the made key itself (a typed key saved after a made key was kept leaves both).
             if (earlier != null && !earlier.id.equals(profile.id) && mayRemoveCreated(earlier)) store.remove(earlier.id);
             scooterSwitched();
+        } catch (ScooterProfiles.Held held) { host.toast(T.moreScootersUnreadableFirst()); return; // held since the check above: nothing was saved
         } catch (IllegalArgumentException invalid) { host.toast(String.valueOf(SetupException.shown(invalid))); return; }
         hideKeyboard();
         afterProfile();
