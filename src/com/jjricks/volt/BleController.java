@@ -934,14 +934,18 @@ public final class BleController {
     public long fastMovingMs(){return fastGeneration==generation&&state==State.READY?fastReads.movingMs():-1;}
     /** Riding mode's Max share from the 0x71 answers: shown speeds a later push agreed with, since the session opened (FastSpeedReads.top), or null. */
     public Double fastSpeedTop(long sinceMs){return fastGeneration==generation&&state==State.READY?fastReads.top(sinceMs):null;}
+    /** The tune menu's look at the 0x71 speeds shown since its last one (FastSpeedReads.takePeak), or null; it starts over. */
+    public Double takeFastSpeedPeak(long nowMs){return fastGeneration==generation&&state==State.READY?fastReads.takePeak(nowMs):null;}
     /** A write in flight or waiting (every write is the admitted mutation), a PIN read, a test or a model check. */
     private boolean fastWriteBusy(){return mutation!=null||pinReadPending||testing()||discovering;}
+    /** The link the extra reads run on: ready, signed in and allowed to work. */
+    private boolean fastReady(){return !simulating()&&state==State.READY&&authenticated&&gatt!=null&&workAllowed();}
     private void fastLink(){if(fastGeneration==generation)return;fastSummary(true);fastCheckEnd();fastGeneration=generation;fastReads.reset(fastSpeedLayout());fastPower.reset(fastPowerSupported());fastLoggedReads=fastLoggedMisses=0;}
     private void fastTick(){
         long t=now();fastLink();fastReads.layout(fastSpeedLayout());fastReads.expire(t);fastPower.supported(fastPowerSupported());fastPower.expire(t);
         if(fastQueued!=null&&!queued(fastQueued))fastQueued=null;
         if(fastPowerQueued!=null&&!queued(fastPowerQueued))fastPowerQueued=null;
-        boolean ready=!simulating()&&state==State.READY&&authenticated&&gatt!=null&&workAllowed();
+        boolean ready=fastReady();
         boolean wanted=fastReads.wanted(fastEnabled(),ready,visible,t),powerWanted=fastPower.wanted(fastEnabled(),ready,visible,t);
         if(!fastLoop.keep(wanted||powerWanted,fastReads.outstanding()||fastPower.outstanding(),fastQueued!=null||fastPowerQueued!=null)){fastSummary(true);return;}
         // Queued, it counts as asked only when pump() sends it (its answer is due from then); a read the queue already held
@@ -1102,8 +1106,9 @@ public final class BleController {
         if(!MutationGate.mayTransmit(frame,mutation==null?null:mutation.bytes)){event("Unadmitted queued write dropped");pump();return;}
         if(mutation!=null&&Arrays.equals(frame,mutation.bytes)&&!admitQueuedMutation()){pump();return;}
         if(owner!=null&&(!discovering||owner!=discovery||!owner.transmitted(cmd,awake()))){pump();return;}
-        // Faster live readings' read waits for no write: one started since it was queued drops it here (never the write).
-        if(frame==fastQueued){fastQueued=null;if(fastWriteBusy()){pump();return;}fastReads.asked(now());}
+        // Faster live readings' read waits for no write: one started since it was queued drops it here (never the write), as
+        // does riding mode closing or Volt leaving the screen since then (FastSpeedReads.send; review of #1019, F06).
+        if(frame==fastQueued){fastQueued=null;if(!fastReads.send(fastReads.wanted(fastEnabled(),fastReady(),visible,now()),fastWriteBusy(),now())){pump();return;}}
         // The same for the extra 0x72 read, unless the battery poll's own joined it (then it goes as the poll's would).
         boolean fastPowerOwn=false;
         if(frame==fastPowerQueued){fastPowerQueued=null;fastPowerOwn=!fastPowerShared;if(fastWriteBusy()&&fastPowerOwn){pump();return;}fastPower.asked(now(),fastPowerShared);fastPowerShared=false;}
