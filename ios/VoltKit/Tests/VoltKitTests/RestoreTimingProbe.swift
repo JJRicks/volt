@@ -52,17 +52,26 @@ final class RestoreTimingProbe: XCTestCase {
         prepared = try stage(p, backup, "merge")
         let chosen = try destinations(p, prepared)
         print("merge/destinations: \(chosen.entries.map(\.value))")
-        plan = try watched("merge/review (plan)") { try AppBackup.plan(p, prepared, BackupArchive.CATEGORIES, replace: false, chosen: chosen, progress: $0) }
+        plan = try watched("merge/review (plan)", stage: prepared.directory) { try AppBackup.plan(p, prepared, BackupArchive.CATEGORIES, replace: false, chosen: chosen, progress: $0) }
         try watched("merge/apply") { try AppBackup.apply(p, plan, progress: $0) }
         print("merge: \(try FileManager.default.contentsOfDirectory(atPath: p.files.appendingPathComponent("rides").path).count) rides here after")
 
         // The same file again onto that phone: every ride is already here (each compared by digest).
         prepared = try stage(p, backup, "again")
-        plan = try watched("again/review (plan)") { try AppBackup.plan(p, prepared, BackupArchive.CATEGORIES, replace: false, chosen: chosen, progress: $0) }
+        plan = try watched("again/review (plan)", stage: prepared.directory) { try AppBackup.plan(p, prepared, BackupArchive.CATEGORIES, replace: false, chosen: chosen, progress: $0) }
         print("again/review lines: \(plan.lines)")
         // The owner's way (Dec 9): a merge review first, then Replace everything chosen instead, and restored.
-        plan = try watched("again/review, Replace everything after the merge review") { try AppBackup.plan(p, prepared, BackupArchive.CATEGORIES, replace: true, chosen: nil, progress: $0) }
+        plan = try watched("again/review, Replace everything after the merge review", stage: prepared.directory) { try AppBackup.plan(p, prepared, BackupArchive.CATEGORIES, replace: true, chosen: nil, progress: $0) }
         try watched("again/apply, Replace everything") { try AppBackup.apply(p, plan, progress: $0) }
+        try FileManager.default.removeItem(at: p.root)
+
+        // A merge review on a phone that has none of these rides yet, then Replace everything chosen instead (#1042 r1:
+        // the stage's size through each review, and what Replace does with the rides the review wrote).
+        p = try phone(root, "first", withC: true)
+        prepared = try stage(p, backup, "first")
+        plan = try watched("first/review (plan)", stage: prepared.directory) { try AppBackup.plan(p, prepared, BackupArchive.CATEGORIES, replace: false, chosen: chosen, progress: $0) }
+        plan = try watched("first/review, Replace everything after the merge review", stage: prepared.directory) { try AppBackup.plan(p, prepared, BackupArchive.CATEGORIES, replace: true, chosen: nil, progress: $0) }
+        try BackupArchive.discard(p, prepared)
         try FileManager.default.removeItem(at: p.root)
 
         // The passes inside staging, one at a time, on the backup's own files.
@@ -109,11 +118,15 @@ final class RestoreTimingProbe: XCTestCase {
     }
     final class WatchBox: @unchecked Sendable { let lock = NSLock(); var done = false; var report = "" }
     static let names = ["idle", "unpacking", "rides", "charges", "history", "matching", "safety copy", "saving"]
-    /// Times one wait and watches its bar every 10 ms: each step's time, and the longest the bar held one value.
-    func watched<T>(_ label: String, _ body: (RestoreProgress) throws -> T) throws -> T {
+    /// Times one wait and watches its bar every 10 ms: each step's time, and the longest the bar held one value. With
+    /// `stage`, that folder's size (every file below it) before, at most during (looked at every 50 ms) and after.
+    func watched<T>(_ label: String, stage: URL? = nil, _ body: (RestoreProgress) throws -> T) throws -> T {
         let progress = RestoreProgress()
         let box = WatchBox()
+        let before = stage.map(Self.bytes) ?? 0
+        let peak = PeakBox(before)
         let watcher = Thread {
+            var looks = 0
             var serial = -1, step = RestoreProgress.Step.idle, fraction = -1.0
             let start = DispatchTime.now().uptimeNanoseconds
             var stepStart = start, held = start, longest: UInt64 = 0
@@ -126,6 +139,8 @@ final class RestoreTimingProbe: XCTestCase {
                     serial = n.serial; step = n.step; stepStart = at
                 }
                 if n.fraction != fraction { longest = max(longest, at - held); held = at; fraction = n.fraction }
+                looks += 1
+                if let stage, looks % 5 == 0 { peak.see(Self.bytes(stage)) }
                 if done {
                     longest = max(longest, at - held)
                     out += String(format: " %@ %.0f ms | bar held one value at most %.0f ms, ended at %.3f", Self.names[step.rawValue], Double(at - stepStart) / 1e6, Double(longest) / 1e6, n.fraction)
@@ -142,6 +157,12 @@ final class RestoreTimingProbe: XCTestCase {
             while true { box.lock.lock(); let r = box.report; box.lock.unlock(); if !r.isEmpty { break }; usleep(1000) }
             print("\(label): \(ms(t))")
             print("  steps:" + box.report)
+            if let stage {
+                let after = Self.bytes(stage)
+                peak.see(after)
+                print(String(format: "  stage: %.1f MB before, %.1f MB at most during, %.1f MB after (%@%.1f MB)", Double(before) / 1e6, Double(peak.most) / 1e6,
+                             Double(after) / 1e6, after >= before ? "+" : "", Double(after - before) / 1e6))
+            }
         }
         return try body(progress)
     }
@@ -227,6 +248,21 @@ final class RestoreTimingProbe: XCTestCase {
         return total
     }
     struct Random { var state: UInt64; init(seed: UInt64) { state = seed }; mutating func next() -> Int { state = state &* 6364136223846793005 &+ 1442695040888963407; return Int(state >> 33) } }
+    final class PeakBox: @unchecked Sendable {
+        let lock = NSLock(); private var value: Int64
+        init(_ v: Int64) { value = v }
+        func see(_ v: Int64) { lock.lock(); value = max(value, v); lock.unlock() }
+        var most: Int64 { lock.lock(); defer { lock.unlock() }; return value }
+    }
+    /// Every file's bytes below a folder (0 once it's gone).
+    static func bytes(_ folder: URL) -> Int64 {
+        var n: Int64 = 0
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] {
+            let url = folder.appendingPathComponent(name)
+            n += BackupTransaction.isDirectory(url) ? bytes(url) : max(0, BackupArchive.size(url))
+        }
+        return n
+    }
     func count(_ folder: URL) -> Int {
         var n = 0
         for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] {
