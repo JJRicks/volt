@@ -288,6 +288,8 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(TextCatalog.language, "de")
         XCTAssertEqual(AppSettingsState.displayLocale.identifier.hasPrefix("de"), true)
         XCTAssertEqual(Fmt.decimal(.us, 2.5, 1), "2,5")
+        // Ride dates take the display locale's pattern outside English (RidesScreen.datePattern): 6 Dec 2025.
+        XCTAssertTrue(RideFormat.monthDay(1_765_000_000_000).contains("Dez"), RideFormat.monthDay(1_765_000_000_000))
         UserDefaults.standard.set("xx", forKey: "app_language")
         AppSettingsState.applyScaleAndLanguage()
         XCTAssertEqual(TextCatalog.language, "en")
@@ -298,6 +300,7 @@ final class SettingsTests: XCTestCase {
         AppSettingsState.applyScaleAndLanguage()
         XCTAssertEqual(TextCatalog.language, "en")
         XCTAssertEqual(AppSettingsState.displayLocale.identifier.hasPrefix("en"), true)
+        XCTAssertEqual(RideFormat.monthDay(1_765_000_000_000).hasPrefix("Dec"), true, "English keeps its legacy pattern")
     }
 
     func testConnectionCuesFollowAndroidsRules() {
