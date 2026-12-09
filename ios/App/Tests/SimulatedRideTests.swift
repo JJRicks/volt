@@ -294,7 +294,15 @@ final class SimulatedRideTests: XCTestCase {
         settle()
         XCTAssertFalse(model.phone.running, "no GPS left on without its simulation")
         XCTAssertEqual(hardware.stops, 1)
+        // r2 F04: set aside with its simulation (held, never saved), so no Retry save holds a real scooter's auto-record.
+        XCTAssertFalse(model.rides.recording, "the simulated ride left with its simulation")
+        XCTAssertNil(model.rides.recordingError)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: journal.path), "its journal is held, never listed")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("phone-rides/\(id)-phone.csv").path),
+                       "its GPS file is held with it")
+        XCTAssertFalse(model.rides.rides.contains { $0.id == id })
     }
+
 
     /// F05 and F06: a short simulated ride recovered at launch keeps its phone GPS distance (not discarded as quiet),
     /// and its phone journal's torn last row is cut back, so a later backup can read it.
@@ -343,6 +351,11 @@ final class SimulatedRideTests: XCTestCase {
         let next = keeper.next(chargingOn: true, charging: false, recordingOn: true, rideOn: true, rides: model.rides, dismissed: nil, now: wall)
         XCTAssertNil(next.ride, "Just back never picks a simulated ride")
         XCTAssertNotEqual(next.moment, .justBack)
+        XCTAssertFalse(model.rides.lastStopKept, "no saved hand-off holds Home's card for it")
+        // The Ride page's Recent rides and Search read homeRides; All rides still lists it.
+        XCTAssertFalse(model.rides.homeRides.contains { $0.id == id }, "not in Recent rides")
+        XCTAssertTrue(model.rides.rides.contains { $0.id == id }, "still in All rides")
+        XCTAssertFalse(model.searchIndex(units: "mi", temperature: "c").contains { $0.anchor == id }, "Search never finds it")
     }
 
     /// r2 F01 (P2): a short simulated ride that recovery discards (held for Undo) takes its phone files with it, so no

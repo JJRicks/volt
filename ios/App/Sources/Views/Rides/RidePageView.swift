@@ -100,7 +100,7 @@ private struct RidePageBody: View {
                     .buttonStyle(VoltSecondaryButtonStyle())
             }
             // RideTotalsView: gone until the rides are read, and while there are no saved rides.
-            if rides.history == .loaded && !rides.rides.isEmpty { RideTotalsTiles(totals: rides.totals(), units: units) }
+            if rides.history == .loaded && !rides.homeRides.isEmpty { RideTotalsTiles(totals: rides.totals(), units: units) }
             RecentRidesSection(rides: rides, units: units)
             // HubPages.RIDE's two settings links (Recording settings, Riding mode), and RidesScreen's Ride backups (its
             // one home, the Ride page: Back up & restore with Rides chosen).
@@ -567,7 +567,8 @@ struct RecentRidesSection: View {
     let units: String
 
     var body: some View {
-        let stopped = rides.rides
+        // Never the iPhone's simulated rides: All rides lists those (#1028 r2).
+        let stopped = rides.homeRides
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .lastTextBaseline) {
                 SettingsLabel(text: L.recentRides)

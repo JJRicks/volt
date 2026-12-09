@@ -282,10 +282,11 @@ public final class RideRecorder {
     /// After a stale recovery's save failed (Retry save): ends the ride where that recovery would have, as of the
     /// journal's last row with the automatic reason, never at the time of the retry. `nowWallMs`: the wall time now, for
     /// the Undo hold's stamp (#867 r2).
-    public func finishRecoveredAsStale(nowWallMs: Int64? = nil) throws -> StopOutcome? {
+    /// `phoneKm`: the phone track's distance, as the recovery's own stop counts it (#1028 r2 F03).
+    public func finishRecoveredAsStale(nowWallMs: Int64? = nil, phoneKm: (() -> Double?)? = nil) throws -> StopOutcome? {
         guard let last = library.activeLast else { return nil }
         let reason: String = RideStore.quietStopReason(disconnectCode: -1, phoneBluetoothOff: false)
-        return try stop(reason: reason, wallMs: last.wall, monoMs: last.mono, heldAtWallMs: nowWallMs)
+        return try stop(reason: reason, wallMs: last.wall, monoMs: last.mono, phoneKm: phoneKm, heldAtWallMs: nowWallMs)
     }
 
     /// A write to the recording failed: the next stop repairs the journal's tail first.
@@ -348,6 +349,15 @@ public final class RideRecorder {
     public func currentUndoOffer(monoMs: Int64, onScreen: Bool = false) -> String? {
         guard let undoOffer else { return nil }
         return onScreen || monoMs - undoOfferedAt <= RideRecorder.undoNoticeMs ? undoOffer : nil
+    }
+
+    /// iPhone-only (council #1028 r2 F01): a simulated ride whose stop couldn't be written is set aside as its simulation
+    /// ends (RideLibrary.abandonActive): nothing records on, and no Retry save waits. A real ride is never set aside.
+    public func abandonSimulated(heldAtWallMs: Int64) -> Bool {
+        guard RideStore.simulated(library.activeScooterId), library.abandonActive(heldAtWallMs: heldAtWallMs) else { return false }
+        autoStop = nil
+        repairBeforeStop = false
+        return true
     }
 
     /// The service is going away mid-ride: a GAP ("Service ended"); the next start recovers the journal.

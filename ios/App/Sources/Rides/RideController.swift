@@ -297,7 +297,8 @@ final class RideController: ObservableObject {
                 }
                 // A simulated ride's Stop holds no auto-record: that hold would carry over to the real scooter after it.
                 let riderHold = recorder.library.activeScooterId != RideController.simulationScooterId
-                return asStale ? try recorder.finishRecoveredAsStale(nowWallMs: wall)
+                // Retry save counts the phone's GPS distance as the recovery's first try did (#1028 r2 F03).
+                return asStale ? try recorder.finishRecoveredAsStale(nowWallMs: wall, phoneKm: phoneSavedKm())
                     : try recorder.stop(reason: "", wallMs: wall, monoMs: now, phoneKm: phoneSavedKm(), riderHold: riderHold)
             }
             catch { recorder.repairBeforeStop = true; failed = true; return nil }
@@ -310,6 +311,20 @@ final class RideController: ObservableObject {
         stopped(outcome)
         return .stopped
     }
+    /// The simulation ends while its ride's stop can't be written (#1028 r2 F01): the simulated ride is set aside with
+    /// it (RideRecorder.abandonSimulated: its journal and phone files held, never saved or listed, purged with the hold),
+    /// so nothing waits for Retry save and a real scooter's auto-record isn't held up. False (the ride stays for Retry
+    /// save) for a real ride, or when the journal couldn't be moved.
+    func abandonSimulated() -> Bool {
+        guard recordingSimulation else { return false }
+        let wall = wallClock()
+        let gone = queue.sync { recorder?.abandonSimulated(heldAtWallMs: wall) ?? false }
+        guard gone else { return false }
+        let id = active?.id
+        stopped(nil, discardedPhone: id)
+        return true
+    }
+
     /// The recovered ride's stale save failed: the next stop (Retry save) ends it as that recovery would have (an
     /// announced end: at its deadline, `staleRetryAnnounced`).
     internal(set) var staleRetry = false
@@ -633,6 +648,11 @@ final class RideController: ObservableObject {
     /// background location without a scooter). Saved scooters' ids are UUIDs, so it is never one of theirs.
     static let simulationScooterId = RideStore.simulationScooterId
 
+    /// The saved rides Home and the Ride page's recent rows may show (#1028 r2): every one but the iPhone's simulated
+    /// rides, which appear only in All rides (marked by their name) and on their own page. Just back, Home's Ride line,
+    /// Recent rides and Search read this; All rides reads `rides`.
+    var homeRides: [RideStore.Summary] { rides.filter { !RideStore.simulated($0.scooterId) } }
+
     /// Queue-only. A recovered ride's phone journals with their torn last rows cut back (PhoneRideJournal.repairTails).
     private func repairPhoneTails(_ id: String) {
         try? PhoneRideJournal(directory: phoneDirectory).repairTails(id)
@@ -917,7 +937,8 @@ final class RideController: ObservableObject {
 
     /// After any stop (the rider's, auto-stop, a charge's end, a stale recovery): the live card goes, a short ride
     /// offers Undo, Retry save's stale mode ends, and the list reloads.
-    func stopped(_ outcome: RideRecorder.StopOutcome?) {
+    /// `discardedPhone`: a ride set aside without a stop (abandonSimulated), whose phone files go to the hold with it.
+    func stopped(_ outcome: RideRecorder.StopOutcome?, discardedPhone: String? = nil) {
         stepsHeld = false
         // Any stop ends the held recovery's retry: a later ride's stop is the rider's own (#731 r3 F11).
         staleRetry = false; staleRetryAnnounced = nil
@@ -935,8 +956,10 @@ final class RideController: ObservableObject {
         // RideStore.lastStopWallMs: only a kept ride's stop (a discarded one, held for Undo, leaves it as it was, so
         // nothing reads it as a saved ride), and at the ride's own end: an automatic end that ran while Volt was
         // suspended saved the ride at its deadline, which Home's hand-off measures from (#766 r2 F02).
-        if let outcome { lastStopKept = !outcome.discarded }
-        if let outcome, !outcome.discarded {
+        // A simulated ride hands nothing to Home either: Just back never shows it, so no saved hand-off holds the card
+        // for it (#1028 r2).
+        if let outcome { lastStopKept = !outcome.discarded && !RideStore.simulated(outcome.summary?.scooterId) }
+        if outcome != nil, lastStopKept {
             lastStopWallMs = libraryStop >= 0 ? libraryStop : wallClock()
             // The hand-off's window ends: Home picks its slower clock again (#766 r2 F03).
             // A nonsense clock (wall time far from the stop, either way) gets no timer: the age must be a sane count of
@@ -948,13 +971,14 @@ final class RideController: ObservableObject {
         }
         rangeGeneration += 1
         // stopPhoneRecording, then discardPhoneRide for a ride too short to keep: its phone files join it for Undo.
-        phone?.rideStopped(discarded: outcome?.discarded == true ? outcome?.rideId : nil,
+        phone?.rideStopped(discarded: outcome?.discarded == true ? outcome?.rideId : discardedPhone,
                            hold: { id, files in held?.add(id, files: files) ?? false })
         if let outcome {
             // Counted kept or not: a riding mode open for it closes either way (ScooterService.stopRide's autoEnds.stopped).
             if outcome.endedByItself { autoEnds += 1 }
-            // Saved: the ride waits for its automatic copy (a discarded one only after Undo).
-            if !outcome.discarded { autoExport.queue(outcome.rideId); autoExport.start() }
+            // Saved: the ride waits for its automatic copy (a discarded one only after Undo); a simulated ride never gets
+            // one (#1028 r2: it never leaves the phone).
+            if !outcome.discarded, !RideStore.simulated(outcome.summary?.scooterId) { autoExport.queue(outcome.rideId); autoExport.start() }
             if outcome.discarded { undoOffer = UndoOffer(rideId: outcome.rideId, offeredMs: clock.nowMs, onScreen: facts().visible) }
             // Parked, went quiet or no motion: "Ride saved automatically" (a charge's end says nothing).
             else if !outcome.reason.isEmpty, outcome.reason != RideStore.stopCharging { say(L.rideSavedAuto) }

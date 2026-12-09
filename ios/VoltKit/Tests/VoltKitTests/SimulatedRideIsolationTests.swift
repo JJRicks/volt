@@ -118,6 +118,49 @@ final class SimulatedRideIsolationTests: XCTestCase {
         XCTAssertFalse(archived.contains { $0.contains(sim) }, "no simulated ride nor its phone files: \(archived)")
     }
 
+    /// Council #1028 r2 F06: a phone journal left empty (Volt ended while its header was written) gets its header back
+    /// when a recovery ends the ride, so a restore reads it; a journal with whole lines keeps them, an absent one stays
+    /// absent. Real rides go through the same repair.
+    func testTailRepairGivesAnEmptyPhoneJournalItsHeaderBack() throws {
+        let directory = root.appendingPathComponent("phone-rides")
+        let phone = try PhoneRideJournal(directory: directory)
+        let torn = "00000000-0000-4000-8000-000000000001", whole = "00000000-0000-4000-8000-000000000002"
+        let absent = "00000000-0000-4000-8000-000000000003"
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data("event,wall_ms,mono".utf8).write(to: try phone.rawURL(torn))
+        try Data().write(to: try phone.motionURL(torn))
+        try phone.start(whole, wallMs: now, monoMs: 0)
+        try phone.appendBatch(whole, journal: "GPS,170", motion: "")
+        try phone.repairTails(torn)
+        try phone.repairTails(whole)
+        try phone.repairTails(absent)
+        XCTAssertEqual(try String(contentsOf: try phone.rawURL(torn), encoding: .utf8), PhoneRideJournal.header)
+        XCTAssertEqual(try String(contentsOf: try phone.motionURL(torn), encoding: .utf8), PhoneRideJournal.motionHeader)
+        XCTAssertNoThrow(try RideArchive.validateText(try phone.rawURL(torn), scooter: false, motion: false), "readable at restore")
+        XCTAssertNoThrow(try RideArchive.validateText(try phone.motionURL(torn), scooter: false, motion: true))
+        let kept = try String(contentsOf: try phone.rawURL(whole), encoding: .utf8)
+        XCTAssertTrue(kept.hasPrefix(PhoneRideJournal.header + "START,"), kept)
+        XCTAssertFalse(kept.contains("GPS,170"), "only the torn row goes")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: try phone.rawURL(absent).path))
+    }
+
+    /// Council #1028 r2 F05: Retry save after a recovery whose save failed (finishRecoveredAsStale) counts the phone's
+    /// GPS distance as the recovery's own stop does: a short walk is kept, not held as too short.
+    func testRetrySaveCountsThePhonesDistance() throws {
+        func recovered() throws -> RideRecorder {
+            try? FileManager.default.removeItem(at: root)
+            let lib = try library()
+            _ = try lib.start(scooterId: "simulation", label: "Ride", wallMs: now, monoMs: 0)
+            try lib.sample(wallMs: now + 10_000, monoMs: 10_000, readings: [
+                ("speed_kmh", RideJournal.Reading(number: 0, text: "0", unit: "", sourceCmd: 0x92, updatedMonoMs: 10_000))])
+            return RideRecorder(library: try library(), autoStart: AutoStartPolicy()) // relaunched: recovers the ride
+        }
+        let without = try XCTUnwrap(try recovered().finishRecoveredAsStale(nowWallMs: now + 60_000))
+        XCTAssertTrue(without.discarded, "ten still seconds alone: too short")
+        let walked = try XCTUnwrap(try recovered().finishRecoveredAsStale(nowWallMs: now + 60_000, phoneKm: { 0.08 }))
+        XCTAssertFalse(walked.discarded, "an 80 m walk on the phone's GPS is kept")
+    }
+
     private func zipNames(_ bytes: [UInt8]) throws -> [String] {
         let zip = ZipReader(ByteSource(bytes: bytes))
         var names: [String] = []

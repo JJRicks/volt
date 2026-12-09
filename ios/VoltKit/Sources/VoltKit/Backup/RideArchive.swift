@@ -105,6 +105,22 @@ public enum RideArchive {
         }
     }
 
+    /// The ids of the iPhone's simulated rides in `files`' rides/ folder (each journal's START names its scooter:
+    /// RideStore.simulationScooterId). No backup or ride file ever holds one or its phone files (council #1028 r2:
+    /// App Review's simulated ride records the phone's real GPS, and must never reach a real scooter's history,
+    /// Android's included). A journal whose START can't be read isn't one (it travels, and its restore judges it).
+    static func simulatedRides(_ files: URL) -> Set<String> {
+        let folder = files.appendingPathComponent("rides")
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return [] }
+        var ids = Set<String>()
+        for name in names where name.hasSuffix(".csv") {
+            let file = folder.appendingPathComponent(name)
+            guard BackupFiles.isFile(file), let start = BackupArchive.rideStart(file), RideStore.simulated(start.scooterId) else { continue }
+            ids.insert(String(name.dropLast(4)))
+        }
+        return ids
+    }
+
     /// RideStore.inspectJournal: a stopped ride's summary, else Java's plain IOException.
     static func inspectJournal(_ file: URL) throws -> RideStore.Summary {
         let name = file.lastPathComponent
@@ -197,7 +213,7 @@ public enum RideArchive {
     }
 
     /// RideArchive.write: every saved ride of `files` (its rides/ and phone-rides/ folders) into a `.voltrides` ZIP;
-    /// the number of rides. `profileNames` names each scooter ("Saved scooter" otherwise).
+    /// the number of rides. The iPhone's simulated rides stay out (simulatedRides). `profileNames` names each scooter ("Saved scooter" otherwise).
     @discardableResult
     public static func write(files: URL, to out: OutputStream, profileNames: [String: String], now: Date = Date()) throws -> Int {
         if out.streamStatus == .notOpen { out.open() }
@@ -221,6 +237,9 @@ public enum RideArchive {
             guard BackupFiles.isFile(file) else { throw BackupError("backup_engine_unexpected_recording_file") }
             try validateText(file, scooter: true, motion: false)
             let summary = try inspectJournal(file)
+            // The iPhone's simulated rides (RideStore.simulationScooterId) never leave the phone: not one of them, nor its
+            // phone files (council #1028 r2). iPhone-only: Android has none.
+            if RideStore.simulated(summary.scooterId) { continue }
             rides += 1
             guard rides <= MAX_RIDES else { throw BackupError("backup_engine_too_many_rides_one") }
             let profile = summary.scooterId

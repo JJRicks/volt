@@ -149,7 +149,12 @@ final class PhoneSensors: ObservableObject, PhoneSensorSink {
     /// The ride stopped: sensors off, the last batch and STOP written. A ride too short to keep (`discarded`) takes its
     /// phone files to its held entry for Undo (`hold`), else they go (discardPhoneRide).
     func rideStopped(discarded: String?, hold: ((String, [URL]) -> Bool)? = nil) {
-        guard running else { return }
+        guard running else {
+            // A ride this run never recorded the phone for (one a recovery ended at launch) still takes its phone files
+            // with it when it is discarded: held for Undo, else removed, never left without a ride (#1028 r2 F02).
+            if let id = discarded { let urls = self.files(id); queue.async { Self.discard(id, urls, hold) } }
+            return
+        }
         running = false
         mainRideId = nil
         hardware.stop()
@@ -165,9 +170,7 @@ final class PhoneSensors: ObservableObject, PhoneSensorSink {
                 do { try journal.stop(id, wallMs: wall, monoMs: now) } catch { core.writeFailed(wallMs: wall, monoMs: now) }
                 core.stopped()
             }
-            if let id = discarded, let journal, let files = try? [journal.rawURL(id), journal.motionURL(id)] {
-                if !(hold?(id, files) ?? false) { try? journal.delete(id) }
-            }
+            if let id = discarded { Self.discard(id, files(id), hold) }
             publish()
             rideId = nil
         }
@@ -218,6 +221,12 @@ final class PhoneSensors: ObservableObject, PhoneSensorSink {
             }
             return true
         }
+    }
+
+    /// Queue-only. A discarded ride's phone files: into its Undo hold (`hold`), else removed.
+    private static func discard(_ id: String, _ files: [URL], _ hold: ((String, [URL]) -> Bool)?) {
+        guard !files.isEmpty, !(hold?(id, files) ?? false) else { return }
+        for url in files where FileManager.default.fileExists(atPath: url.path) { try? FileManager.default.removeItem(at: url) }
     }
 
     /// The phone files of a ride (Undo puts them back beside its journal).
