@@ -470,6 +470,17 @@ final class RidingValues {
     private double fastKmh = Double.NaN;
     private long fastMs = -1;
     private double fastIntervalMs = FAST_NOMINAL_MS;
+    /** When this riding session opened (RidingSession): a faster speed that landed before it is never held as Max; -1 for no line. */
+    private long openedMs = -1;
+    /** The last speed shownSpeed() gave a value for: what "last 18.4" says once the speed is gone. Null before one. */
+    private Double lastShownKmh;
+
+    /**
+     * The riding session opened at this time: a faster speed that landed before it (the session just closed) is never held
+     * as Max, as FastSpeedReads.top keeps it out of the session's Max (review of #1015, F02). It may still show as the
+     * current speed while fresh, as a push from then does (review of #1027, F06).
+     */
+    void opened(long openedMs) { this.openedMs = openedMs; }
 
     /**
      * The newest faster speed (BleController.fastSpeedKmh/fastSpeedMs), or null to drop it. It never enters a track: speed(),
@@ -491,10 +502,16 @@ final class RidingValues {
         return fastActive(nowMs) && (t == null || t.updatedMs < fastMs);
     }
 
-    /** The speed riding mode shows: speed(), or a newer faster speed (in tenths, live) while Faster live readings runs. */
+    /**
+     * The speed riding mode shows: speed(), or a newer faster speed (in tenths, live) while Faster live readings runs. Once
+     * the speed is gone, its last value is the last one this gave: the faster speed when that was still on screen (pushes
+     * stalled while the answers went on, then the link went), else the latest push (review of #1019, F04).
+     */
     Speed shownSpeed(long nowMs) {
-        if (!fastShown(nowMs)) return speed(nowMs);
-        return new Speed(fastKmh, fastKmh, true, false);
+        Speed shown = fastShown(nowMs) ? new Speed(fastKmh, fastKmh, true, false) : speed(nowMs);
+        if (shown.kmh != null) lastShownKmh = shown.kmh;
+        else if (lastShownKmh != null) return new Speed(null, lastShownKmh, shown.tenths, shown.stale);
+        return shown;
     }
     /** The reading the speed gauge glides to (GaugeSmoother): reading(SPEED_KEY), or the newer faster one, at the faster pace. */
     Reading shownSpeedReading(long nowMs) {
@@ -529,15 +546,38 @@ final class RidingValues {
      * the highest faster speed shown since the latest push when that is higher, so Max is never below the speed shown and
      * never goes down between pushes: a lower, zero or unsure answer after a new top keeps it (review of 90f90eb0, F10).
      * That peak is never kept past the next push: one that agrees put it into the session's Max (top), and one that
-     * disagrees takes Max back to the session's (review of b7251ffe, F14).
+     * disagrees takes Max back to the session's (review of b7251ffe, F14). A faster speed under the session Max's moving
+     * line (RidingSpeed.MOVING_KMH) is never held, as the session's Max never takes one (review of #1015, F03).
      */
     Double shownMaxKmh(Double sessionMaxKmh, long nowMs) {
         Track t = tracks.get(SPEED_KEY);
         long pushMs = t == null ? -1 : t.updatedMs;
-        if (pushMs != shownPeakPushMs) { shownPeakKmh = Double.NaN; shownPeakPushMs = pushMs; }
+        // No push yet on a rebuilt screen keeps the peak it was handed (heldMax): only a different push ends it.
+        if (pushMs >= 0 && pushMs != shownPeakPushMs) { shownPeakKmh = Double.NaN; shownPeakPushMs = pushMs; }
         if (sessionMaxKmh == null) return null;
-        if (fastShown(nowMs) && !(fastKmh <= shownPeakKmh)) shownPeakKmh = fastKmh;
+        if (fastShown(nowMs) && fastMs >= openedMs && fastKmh >= RidingSpeed.MOVING_KMH && !(fastKmh <= shownPeakKmh)) shownPeakKmh = fastKmh;
         return shownPeakKmh > sessionMaxKmh ? shownPeakKmh : sessionMaxKmh;
+    }
+    /**
+     * What the session that replaces this one carries on with: the held peak (shownMaxKmh) and the push it was shown over,
+     * and the last speed shown (shownSpeed's "last"), as {km/h, ms, km/h} with NaN for a part that's missing; null for none.
+     */
+    double[] heldMax() {
+        if (!Double.isFinite(shownPeakKmh) && lastShownKmh == null) return null;
+        return new double[]{shownPeakKmh, shownPeakPushMs, lastShownKmh == null ? Double.NaN : lastShownKmh};
+    }
+    /**
+     * A recreated riding screen carries on with the held peak the last one had (heldMax), until a push other than the one it
+     * was shown over (review of #1015, F01), and with its last speed shown (review of #1027, F04). Anything else (another
+     * shape, under the moving line, a later time, a negative speed) is ignored, each part on its own.
+     */
+    void heldMax(double[] held, long nowMs) {
+        if (held == null || held.length != 3) return;
+        if (Double.isFinite(held[0]) && held[0] >= RidingSpeed.MOVING_KMH && held[1] <= nowMs) {
+            shownPeakKmh = held[0];
+            shownPeakPushMs = (long) held[1];
+        }
+        if (Double.isFinite(held[2]) && held[2] >= 0) lastShownKmh = held[2];
     }
     /**
      * Whether riding mode keeps looking for a newer faster speed between its once-a-second refreshes: only with Volt in front

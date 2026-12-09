@@ -329,7 +329,7 @@ public final class MainActivity extends Activity implements ScreenHost {
         // A notice tap still waiting for riding mode or setup to close survives a cold start (into unfinished setup, say), as on main.
         maintenancePending|=MaintenanceScreen.pending(preferences);
         selectedPage=nav.current();
-        if(saved!=null&&saved.containsKey("riding_opened_ms"))ridingResume=RidingSession.Resume.of(saved.getString("riding_profile"),saved.getLong("riding_opened_ms"),saved.getDoubleArray("riding_distance"),saved.getDoubleArray("riding_speed"),saved.getLong("riding_auto_ends",-1),saved.getBoolean("riding_link_seen",false),saved.getLongArray("riding_leave"));
+        if(saved!=null&&saved.containsKey("riding_opened_ms"))ridingResume=RidingSession.Resume.of(saved.getString("riding_profile"),saved.getLong("riding_opened_ms"),saved.getDoubleArray("riding_distance"),saved.getDoubleArray("riding_speed"),saved.getLong("riding_auto_ends",-1),saved.getBoolean("riding_link_seen",false),saved.getLongArray("riding_leave"),saved.getDoubleArray("riding_held_max"));
         // A fresh start has no stack to keep, so a clock left by the last run never cuts a notice's route short.
         if(saved!=null)expireAway();else clearAway();
         // A maintenance notice's tap opens Service › Maintenance reminders, for the active scooter only.
@@ -546,7 +546,7 @@ public final class MainActivity extends Activity implements ScreenHost {
         saved.putString("pending_home_find_id",pendingHomeFindId);
         noteRidingLeft();saved.putBoolean("riding",riding!=null||ridingRestore);
         RidingSession.Resume ridingState=riding!=null?riding.resume():ridingResume;
-        if(ridingState!=null){saved.putLong("riding_opened_ms",ridingState.openedMs());saved.putString("riding_profile",ridingState.profileId());saved.putDoubleArray("riding_distance",ridingState.distance());saved.putDoubleArray("riding_speed",ridingState.speed());saved.putLong("riding_auto_ends",ridingState.autoEnds());saved.putBoolean("riding_link_seen",ridingState.linkSeen());saved.putLongArray("riding_leave",ridingState.leave());}
+        if(ridingState!=null){saved.putLong("riding_opened_ms",ridingState.openedMs());saved.putString("riding_profile",ridingState.profileId());saved.putDoubleArray("riding_distance",ridingState.distance());saved.putDoubleArray("riding_speed",ridingState.speed());saved.putLong("riding_auto_ends",ridingState.autoEnds());saved.putBoolean("riding_link_seen",ridingState.linkSeen());saved.putLongArray("riding_leave",ridingState.leave());saved.putDoubleArray("riding_held_max",ridingState.heldMax());}
         for(String page:HubPages.ALL)saved.putInt("scroll_"+page,scrollPositions.containsKey(page)?scrollPositions.get(page):0);
         // Settings' kept scroll counts the Nearby devices card while it shows: so does its restored copy (#536 council review, finding 2).
         saved.putInt("settings_nearby_height",settingsNearbyHeight);
