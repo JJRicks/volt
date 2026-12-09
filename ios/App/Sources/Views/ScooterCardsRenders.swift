@@ -4,6 +4,9 @@
 //   scooters                   both offline: the current card's Connect, the other's "Use this scooter", Last connected
 //   scooters-connected         the current card connected (Connected, Disconnect, no Last connected)
 //   scooters-connecting        the current card connecting (Connecting…, Cancel)
+//   scooters-account           the current card's key from the NAVEE app (synthetic 880000BC614E): its account number
+//                              row, hidden; the other card shared (no row)
+//   scooters-account-shown     the same with the digits shown (Hide and Copy)
 //   home-connection-offline    the details over Home for the saved scooter offline: Connect in red, the full date
 //   home-connection-refused    the details after the scooter refused the key: the red reason and "Check owner setup"
 
@@ -13,6 +16,13 @@ import VoltKit
 
 enum ScooterCardsRenders {
     static func register(_ r: AreaRegistry) {
+        r.scene(["scooters-account", "scooters-account-shown"], savedScooters: true) { screen, model, router in
+            seed(model)
+            if let first = model.store.scooters.first { try? model.keys.save("880000BC614E", for: first.id) }
+            if model.store.scooters.count > 1 { AppBackupStorage.setNewProfileRole(defaults: model.settings, model.store.scooters[1].id, role: 1) }
+            ScooterCard.renderAccountShown = screen == "scooters-account-shown"
+            router.path = [.settings, .scooters]
+        }
         r.scene(["scooters-connected", "scooters-connecting"], savedScooters: true) { screen, model, router in
             seed(model)
             connect(model, answers: screen == "scooters-connected")

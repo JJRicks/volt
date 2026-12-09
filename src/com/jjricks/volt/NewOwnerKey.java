@@ -155,6 +155,37 @@ final class NewOwnerKey {
         return save(records, key, record, address) ? Offer.SEND : Offer.UNSAVED;
     }
 
+    /**
+     * {@link #offerTo} for one profile with a record in each of several stores (a made key's and a typed key's, which a
+     * restore can merge onto one profile): every record is read before any is written, and a tie in any of them decides.
+     * With no saved scooter address and at least one record: no address, or one no tie names while a tie stands, sends
+     * nothing (ELSEWHERE); otherwise each record not yet tied is tied to this address, all on disk or none (a write that
+     * fails puts back the ones already written, UNSAVED), then SEND. A scooter a tie already names may hold the key, so
+     * sending to it again adds no scooter that may; and a record tied to another address stays tied (never loosened).
+     * With one store this is {@link #offerTo}.
+     */
+    static Offer offerToAll(java.util.List<Records> stores, String profileId, String savedMac, String address) {
+        String key = key(profileId);
+        String[] records = new String[stores.size()];
+        boolean any = false, named = false, tied = false;
+        for (int i = 0; i < records.length; i++) {
+            records[i] = stores.get(i).get(key);
+            if (records[i] == null) continue;
+            any = true;
+            String tie = tie(records[i]);
+            if (!tie.isEmpty()) { tied = true; named |= address != null && tie.equalsIgnoreCase(address); }
+        }
+        if (!any || (savedMac != null && !savedMac.isEmpty())) return Offer.SEND;
+        if (address == null || address.isEmpty() || (tied && !named)) return Offer.ELSEWHERE;
+        for (int i = 0; i < records.length; i++) {
+            if (records[i] == null || !tie(records[i]).isEmpty()) continue;
+            if (save(stores.get(i), key, records[i], address)) continue;
+            for (int j = 0; j < i; j++) if (records[j] != null && tie(records[j]).isEmpty()) save(stores.get(j), key, address, records[j]);
+            return Offer.UNSAVED;
+        }
+        return Offer.SEND;
+    }
+
     /** The scooter at {@code address} refused {@code profileId}'s owner check ({@link #afterRefusal}); false if that write failed. */
     static boolean refusedBy(Records records, String profileId, String address) {
         String key = key(profileId), record = records.get(key), after = afterRefusal(record, address);

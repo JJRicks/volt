@@ -29,6 +29,12 @@ final class BackupPlannerParityTests: XCTestCase {
 
     /// The variant's phone, with Java's staged folder in its work folder, staged again by VoltKit's finish.
     func phone(_ variant: [String: Any], _ name: String) throws -> (BackupRestoreStore, BackupPrepared) {
+        try Self.phone(variant, name, scratch: scratch)
+    }
+    /// The same, for other test classes (DataSafetyPort208Tests), in a folder of theirs.
+    static func phone(_ variant: [String: Any], _ name: String, scratch: URL) throws -> (BackupRestoreStore, BackupPrepared) {
+        let json = golden, blobs = golden["blobs"] as! [String: String]
+        func pairs(_ value: Any?) -> [[String]] { value as! [[String]] }
         let store = try BackupRestoreStore(scratch.appendingPathComponent(name))
         try store.materialise(pairs(variant["phone"]), blobs: blobs)
         let directory = store.work.appendingPathComponent("stage-" + BackupRestoreStore.stageId)

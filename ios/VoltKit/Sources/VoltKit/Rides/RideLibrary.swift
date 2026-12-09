@@ -345,17 +345,20 @@ public final class RideLibrary {
 
     static func learnedRange(journals found: [(String, URL)], excluding: String?, profile: String, now: Int64) -> LearnedRangeEstimate.Result {
         var evidence: [LearnedRangeEstimate.Evidence] = []
-        var unreadable = 0
+        var unreadable = 0, older = 0
         for (id, url) in found where id != excluding {
             let inspector = LearnedRangeEstimate.Inspector()
             guard RideFileTime.of(url) != nil, let parsed = try? RideJournal.replay(file: url, id: id, inspector: inspector) else {
                 unreadable += 1; continue
             }
-            if profile != parsed.scooterId || parsed.lastWall < now - Int64(LearnedRangeEstimate.windowDays) * 86_400_000 { continue }
+            if profile != parsed.scooterId { continue }
+            // Past the 90-day window: not read into the estimate, only counted, so the still-learning sheet can say why
+            // these rides no longer count (RangeLearning).
+            if parsed.lastWall < now - Int64(LearnedRangeEstimate.windowDays) * 86_400_000 { older += 1; continue }
             if !parsed.stopped { unreadable += 1; continue }
             evidence.append(inspector.finish(RideStore.Summary(parsed)))
         }
-        return LearnedRangeEstimate.calculate(profile: profile, evidence: evidence, now: now, unreadable: unreadable)
+        return LearnedRangeEstimate.calculate(profile: profile, evidence: evidence, now: now, unreadable: unreadable, olderSkipped: older)
     }
 
     /// Deletes a saved ride's journal; false when there was none. The recording can't be deleted.

@@ -32,13 +32,14 @@ struct RidingCell: View {
     /// Its place in a name group (`ridingNameGroup()`) and its reading's content key; nil: its name decides alone.
     var member: Int? = nil
     var content: String? = nil
+    @Environment(\.ridingLearning) private var learningHook
 
     var body: some View {
         let s = shown ?? RidingShown()
         VStack(alignment: centered ? .center : .leading, spacing: 2) {
             if showLabel {
                 RidingLadder(rungs: s.rungs, size: RidingMetrics.labelSize, color: VoltPalette.muted, icon: s.icon,
-                             member: member, content: content, cue: s.inferredWatts != nil)
+                             member: member, content: content, cue: s.inferredWatts != nil, learning: s.learning)
             }
             RidingNumber(shown: s, maxSize: maxSize, unitBelow: unitBelow, centered: centered)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -48,6 +49,7 @@ struct RidingCell: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(s.spokenReading)
+        .ridingLearningTap(s, hook: learningHook)
     }
 }
 
@@ -311,17 +313,19 @@ struct RidingCard: View {
     /// Its place in a name group and its reading's content key (RidingCell's).
     var member: Int? = nil
     var content: String? = nil
+    @Environment(\.ridingLearning) private var learningHook
     var body: some View {
         Group {
             if inline {
                 let s = shown ?? RidingShown()
                 HStack(spacing: 8) {
                     RidingLadder(rungs: s.rungs, size: RidingMetrics.labelSize, color: VoltPalette.muted, icon: s.icon,
-                                 member: member, content: content, cue: s.inferredWatts != nil)
+                                 member: member, content: content, cue: s.inferredWatts != nil, learning: s.learning)
                     RidingNumber(shown: s, maxSize: maxSize, middle: true).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(s.spokenReading)
+                .ridingLearningTap(s, hook: learningHook)
             } else {
                 VStack(alignment: .leading, spacing: 6) {
                     RidingCell(shown: shown, maxSize: maxSize, member: member, content: content)
@@ -357,6 +361,7 @@ struct RidingStrip: View {
     /// Each reading's content key: small readings side by side show their names one way, both names or both icons
     /// (RidingScreen.strip's NameGroup).
     var contents: [String?] = []
+    @Environment(\.ridingLearning) private var learningHook
     var body: some View {
         HStack(spacing: 10) {
             ForEach(Array(readings.enumerated()), id: \.offset) { i, r in
@@ -364,11 +369,12 @@ struct RidingStrip: View {
                 let s = r ?? RidingShown()
                 HStack(spacing: 8) {
                     RidingLadder(rungs: s.rungs, size: RidingMetrics.labelSize, color: VoltPalette.muted, icon: s.icon,
-                                 member: i, content: i < contents.count ? contents[i] : nil, cue: s.inferredWatts != nil)
+                                 member: i, content: i < contents.count ? contents[i] : nil, cue: s.inferredWatts != nil, learning: s.learning)
                     RidingNumber(shown: s, maxSize: 30, middle: true).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(s.spokenReading)
+                .ridingLearningTap(s, hook: learningHook)
             }
         }
         .ridingNameGroup()
@@ -381,6 +387,7 @@ struct RidingHalo: View {
     @ObservedObject var model: RidingModel
     let side: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.ridingLearning) private var learningHook
     private var s: RidingSnapshot { model.snapshot }
     private func shown(_ spot: String) -> RidingShown? { s.spots[spot].flatMap { s.readings[$0] } }
     private var strip: [String] { RidingFrames.haloStrip(largeText: RidingWindow.largeText(typeSize) && !side).filter { s.spots[$0].map(RidingLayout.shows) ?? false } }
@@ -443,6 +450,9 @@ struct RidingHalo: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(RidingHalo.spoken(shown("big"), s))
+        // The big reading's name is hidden (Cell.hideLabel), so it has no "?"; as Android's big Cell, its tap still opens
+        // the still-learning sheet.
+        .ridingLearningTap(shown("big"), hook: learningHook)
     }
 
     /// What VoiceOver reads for the ring: the big reading, then its caption (this ride's max, the last speed, or the

@@ -123,10 +123,20 @@ struct ControlRowView: View {
             HStack(spacing: VoltMetrics.rowIconGap) {
                 // Battery & charging's rows have no icon tile (SettingLine.bare).
                 if !bare { VoltIconSquare(symbol: ControlIcons.symbol(row.key)) }
-                words
-                Spacer(minLength: 8)
-                status
-                control
+                if row.kind == .experimental {
+                    // The name takes the line up to the chevron, 6 points short of it as Android's heading ends, so
+                    // its tag sits beside it wherever Android's does (SettingLine.tag).
+                    HStack(spacing: 6) {
+                        words.frame(maxWidth: .infinity, alignment: .leading)
+                        status
+                        control
+                    }
+                } else {
+                    words
+                    Spacer(minLength: 8)
+                    status
+                    control
+                }
             }
         }
     }
@@ -136,19 +146,16 @@ struct ControlRowView: View {
     /// own text, as TalkBack reads the row's sub TextView.
     private var words: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(row.rowName)
-                .font(VoltType.rowTitle.font)
-                // Android greys the name of a row it can't change now (usable is false).
-                .foregroundStyle(nameMuted ? VoltPalette.muted : VoltPalette.text)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityHidden(row.kind != .experimental)
             if row.kind == .experimental {
-                Text(ControlsText.experimentalBadge.uppercased())
-                    .font(VoltType.tag.font)
-                    .tracking(0.04 * VoltType.tag.size)
-                    .foregroundStyle(VoltPalette.lab)
-                    .padding(.horizontal, VoltMetrics.tagPaddingHorizontal).padding(.vertical, VoltMetrics.tagPaddingVertical)
-                    .background(RoundedRectangle(cornerRadius: VoltMetrics.tagRadius, style: .continuous).fill(VoltPalette.lab.opacity(0.16)))
+                // The tag after the name where both fit, else under it (SettingLine.tag).
+                ExperimentalTagged(name: row.rowName)
+            } else {
+                Text(row.rowName)
+                    .font(VoltType.rowTitle.font)
+                    // Android greys the name of a row it can't change now (usable is false).
+                    .foregroundStyle(nameMuted ? VoltPalette.muted : VoltPalette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityHidden(true)
             }
             if let sub = subLine {
                 Text(sub)

@@ -11,6 +11,12 @@
 //                                               a battery alert firing in riding mode (its banner): silent, or the
 //                                               charge alert with the alarm sounding (no sound in a render)
 //   -VoltRidingNightAmount <0...1>               night vision held part way through its fade
+//   -VoltRidingLearning learning | distance | days | nopower | ready
+//                                               Range at this pace still learning (RangeLearning): one 10% ride; distance
+//                                               alone short; one ride and three past the 90 days; a scooter reporting no
+//                                               power; ready (the simulation's own model, no "?")
+//   -VoltRidingLearningSeen 1                    the "?" opened once already (no rings)
+//   -VoltRidingSheet learning                    the still-learning sheet open (needs -VoltRidingScene stopped)
 
 #if DEBUG
 import Foundation
@@ -24,6 +30,8 @@ enum RidingLaunch {
         let scene = args.string(forKey: "VoltRidingScene") ?? "moving"
         app.settings.set(scene == "night" ? NightSchedule.ON : NightSchedule.OFF, forKey: NightSchedule.MODE_KEY)
         if let amount = args.object(forKey: "VoltRidingNightAmount") as? String, let value = Float(amount) { RidingModel.nightAmountOverride = value }
+        learning(args.string(forKey: "VoltRidingLearning"))
+        app.settings.set(args.string(forKey: "VoltRidingLearningSeen") == "1", forKey: RangeLearning.SEEN_KEY)
         let c = app.startSimulation(charge: SimulationScene.Charge(startPercent: 64, limit: 50))
         let config = RidingConfig(UserDefaultsPrefStorage(app.settings), profileId: c.scooterID?.uuidString ?? app.activeScooter?.id.uuidString ?? "simulation")
         let layout = config.layout()
@@ -46,6 +54,9 @@ enum RidingLaunch {
             if args.string(forKey: "VoltRidingSheet") == "editor" {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { model?.showEditorForRender() }
             }
+            if args.string(forKey: "VoltRidingSheet") == "learning" {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { model?.showLearningForRender() }
+            }
             if scene == "gone" { DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { app.disconnect() } }
             if let alert = args.string(forKey: "VoltRidingAlert") {
                 let event: ChargeAlertPolicy.Event = alert == "low" ? .low : alert == "full" ? .full : .charge
@@ -55,6 +66,21 @@ enum RidingLaunch {
                     model?.refresh()
                 }
             }
+        }
+    }
+
+    /// -VoltRidingLearning: the counts riding mode opens with (Android's b3 renders' cases).
+    private static func learning(_ kind: String?) {
+        func p(_ rides: Int, _ points: Int, _ km: Double, older: Int = 0) -> RangeLearning.Progress {
+            RangeLearning.Progress(readable: true, rides: rides, batteryPoints: points, km: km, olderRides: older)
+        }
+        RidingModel.renderNoPower = kind == "nopower"
+        switch kind {
+        case "learning": RidingModel.renderLearning = p(1, 9, 1.25)
+        case "distance": RidingModel.renderLearning = p(3, 30, 2.4)
+        case "days": RidingModel.renderLearning = p(1, 9, 1.25, older: 3)
+        case "nopower": RidingModel.renderLearning = p(0, 0, 0)
+        default: RidingModel.renderLearning = nil
         }
     }
 }

@@ -15,6 +15,10 @@ struct WholeWordText: View {
     /// The one part of text the one-line cut may shorten (My scooters' line: the scooter's name, never its
     /// "· connected"); nil or not found: the cut falls at the text's end.
     var cuts: String? = nil
+    /// A heading that must show every letter (a sheet's title: Forget's and Release's carry the scooter's name): where one
+    /// word is wider than the row even at the smallest step, the text wraps inside that word, as a plain Text does,
+    /// rather than being cut to one line.
+    var breaksLongWords = false
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
@@ -24,8 +28,17 @@ struct WholeWordText: View {
                 WholeWordWrap(text: text, alignment: alignment).dynamicTypeSize(step)
             }
             // A single word wider than the row even so (a 48-letter scooter name): one line, cut rather than drawn past
-            // the row's edge; only in `cuts` where it's given, so the words around it stay whole.
-            oneLine.dynamicTypeSize(WholeWordText.smaller(than: size).last ?? size)
+            // the row's edge; only in `cuts` where it's given, so the words around it stay whole. A heading that
+            // breaks long words wraps inside the word instead, every letter shown.
+            lastResort.dynamicTypeSize(WholeWordText.smaller(than: size).last ?? size)
+        }
+    }
+
+    @ViewBuilder private var lastResort: some View {
+        if breaksLongWords {
+            Text(text).multilineTextAlignment(alignment).fixedSize(horizontal: false, vertical: true)
+        } else {
+            oneLine
         }
     }
 
@@ -57,9 +70,10 @@ struct WholeWordText: View {
         return steps.filter { $0 < size }
     }
 
-    /// The parts a line may break between: ordinary spaces only (a no-break space joins, as RideRecordTile.words).
+    /// The parts a line may break between: ordinary spaces (a no-break space joins, as RideRecordTile.words), and a
+    /// zero-width space, a file name's own break point (Export ride data: RideExportFiles.shownName).
     static func words(_ text: String) -> [String] {
-        text.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
+        text.split(whereSeparator: { $0 == " " || $0 == "\u{200B}" }).map(String.init)
     }
 }
 

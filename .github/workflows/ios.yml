@@ -284,6 +284,7 @@ on:
       - 'src/com/jjricks/volt/SettingsChange.java'
       - 'src/com/jjricks/volt/SettingsRows.java'
       - 'src/com/jjricks/volt/SetupException.java'
+      - 'src/com/jjricks/volt/SetupKeyOffers.java'
       - 'src/com/jjricks/volt/SimulatedConfirmation.java'
       - 'src/com/jjricks/volt/SimulatorModels.java'
       - 'src/com/jjricks/volt/StatsFavouriteOrder.java'

@@ -165,8 +165,9 @@ extension ModelRegistry {
     static let oemTcs = oem("traction_control.oem", "traction_control", 0x5f, [0, 1], offOn, 11, true)
     static let oemLowPower = oemAt("low_power.oem", "low_power", 0x6f, [5], [0, 1], offOn, 32, 255, 0, true)
     static let oemLongRange = oemAt("long_range_mode.oem", "long_range_mode", 0x6f, [7], [0, 1], offOn, 38, 255, 0, true)
+    /// Raw 0 is the OEM's "not set" value (it shows 80%): shown but treated as unknown. A narrow tile shortens it to "80%".
     static let oemChargeLimit = oemAt("charge_limit.oem", "charge_limit", 0x6f, [4], [80, 85, 90, 95, 100],
-                                      ["80%", "85%", "90%", "95%", "100%"], 31, 255, 0, true).withSentinel(0, "Default (80%)")
+                                      ["80%", "85%", "90%", "95%", "100%"], 31, 255, 0, true).withSentinel(0, "Default (80%)", "80%")
     static let oemTimedCharging = oemAt("timed_charging.oem", "timed_charging", 0x6f, [1], [0, 1], offOn, 33, 255, 0, true)
     static let oemChargeStart = FeatureVariant("charge_start.oem_hours", "charge_start", 0x6f, [3], [], [], "", 0, Int(Int32.max), 1, 27, 255,
                                                0, .be32, true, false, false, false, false)
@@ -528,13 +529,29 @@ extension ModelRegistry {
     /// Model ID prefix. The XT5 Max (2529, a tester's diagnostics, December 4 2026): the speed cap, hill descent control,
     /// hill start assist and parking assist. Group S's other prefixes (2416, 2443) haven't been tried, so they keep the tries.
     static let triedIgnoredTries: [String: Set<String>] = ["2529": ["speed_limit", "hill_descent_control", "hill_start_assist", "parking_assist"]]
-    /// Java's IGNORED_NOTE: why Experimental controls doesn't offer an ignored try here.
+    /// Java's IGNORED_NOTE: why Experimental controls doesn't offer an ignored try here. Internal, like every oemNote: only
+    /// tests and the parity fingerprint read it, and no screen shows it, so it has no string key.
     static let ignoredNote = "Tried on this model: the scooter acknowledged it and kept its setting"
     /// Java's triedIgnored: whether this model's firmware is known to ignore an Experimental try of this control.
     static func triedIgnored(_ feature: String, _ d: DeviceDescriptor?) -> Bool {
         guard let d else { return false }
         let prefix = longestPrefix(d.rulePid, Array(triedIgnoredTries.keys))
         return !prefix.isEmpty && triedIgnoredTries[prefix]?.contains(feature) == true
+    }
+    /// Java's retiredTry: the Lab variant a try of this control ran with on this model before triedIgnoredTries retired it
+    /// there, or nil. GuidedTest.review reads an interrupted try's field by it, so it resolves instead of "rules changed".
+    static func retiredTry(_ feature: String, _ d: DeviceDescriptor?) -> FeatureVariant? {
+        guard triedIgnored(feature, d) else { return nil }
+        let r = resolve(d)
+        return r.layer == .oemGroup && !r.conflict ? tryVariants[feature] : nil
+    }
+    /// Java's limitedBanner: the scooter pages' "Limited controls on this model" banner and its Identify pill. A model Volt
+    /// can't tell yet (the shared layer, no advertised Model ID) or one whose advertised Model ID conflicts with its serial
+    /// (the shared layer, its controls hidden); never an identified model, nor a UT5 MAX an advertisement disagrees with.
+    public static func limitedBanner(_ d: DeviceDescriptor?) -> Bool {
+        guard let d else { return false }
+        let r = resolve(d)
+        return r.layer == .shared && (r.conflict || d.pidSource != .advertised)
     }
     private static func offered(_ rule: Rule) -> Bool { rule.support == .knownEncoding && rule.reason == .none }
 

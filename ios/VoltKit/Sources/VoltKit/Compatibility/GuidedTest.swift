@@ -417,11 +417,16 @@ public final class GuidedTest {
     /// same meter firmware when one was recorded (else confirmation), and a fresh 0x70 with the field present. It never
     /// writes; Restore is a separate explicit tap.
     public static func review(_ e: TestJournal.Entry, profileId: String, ready: Bool, descriptor d: DeviceDescriptor?, status s: StatusFields?,
-                              nowMs: Int64, variant v: FeatureVariant?, firmwareConfirmed: Bool) -> Review {
+                              nowMs: Int64, variant given: FeatureVariant?, firmwareConfirmed: Bool) -> Review {
         guard ready, let d, e.profileId == profileId else { return Review(state: .waiting, message: Note("compat_review_connect"), current: nil, restorable: false) }
         if e.pidPrefix != d.family || e.pidSource != d.pidSource.rawValue.lowercased() {
             return Review(state: .modelChanged, message: Note("compat_review_model_changed"), current: nil, restorable: false)
         }
+        // Java's review: a try this model's firmware is known to ignore (ModelRegistry.triedIgnoredTries, 2.0.8) is read by the
+        // variant it ran with, so a fresh reading of its earlier value resolves it as already restored; never restorable.
+        let retired = e.isTry ? ModelRegistry.retiredTry(e.feature, d) : nil
+        var v = given
+        if let retired, retired.id == e.variantId { v = retired }
         guard let v, v.id == e.variantId else { return Review(state: .modelChanged, message: Note("compat_review_rules_changed"), current: nil, restorable: false) }
         if !e.meterFw.isEmpty && !firmwareConfirmed && !(d.firmwareThisSession && e.meterFw == d.firmware.meter) {
             return Review(state: .firmwareChanged, message: Note(d.firmwareThisSession ? "compat_review_firmware_changed" : "compat_review_firmware_not_read"),
@@ -437,7 +442,7 @@ public final class GuidedTest {
             // Another actor changed the coupled field: not restorable here; the owner keeps or dismisses it.
             if related != Int(e.related) { return Review(state: .changedOutside, message: Note("compat_review_related_changed"), current: current, restorable: false) }
         }
-        let restorable = offered(v, s, Int(e.baseline))
+        let restorable = v !== retired && offered(v, s, Int(e.baseline))
         if current == Int(e.baseline) {
             return Review(state: .alreadyRestored, message: Note("compat_review_already_back", v.text(Int(e.baseline))), current: current, restorable: false)
         }

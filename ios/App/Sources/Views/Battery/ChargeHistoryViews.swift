@@ -1034,8 +1034,20 @@ private struct ChargeChart: View {
 
     struct Point: Identifiable { let id: String; let key: String; let segment: Int; let t: Double; let y: Double }
 
+    /// The plot's width (the chart's: its value axis is hidden), for the time marks.
+    @State private var width: CGFloat = 0
+    /// The first and last time labels' spacing from the plot's edges (AxisValueLabel's horizontalSpacing, which
+    /// otherwise adds a few points of its own): the marks are placed with the same, so none touch (Android: 0).
+    static let labelInset: CGFloat = 0
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
         let points = makePoints()
+        let domain = xDomain
+        // RideChartView's time marks (ChartTimeline): as many as 60-point steps fit, a label left out where it would
+        // repeat or crowd the one before, so they never overlap as the text grows (G05).
+        let marks = ChartTimeline.marks(from: domain.lowerBound * 60000, to: domain.upperBound * 60000, width: width,
+                                        typeSize: typeSize, inset: Self.labelInset) { ms, _ in ChargeHistoryText.duration(Int64(ms)) }
         HStack(alignment: .top, spacing: 6) {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(series, id: \.key) { s in
@@ -1058,15 +1070,24 @@ private struct ChargeChart: View {
                 }
             }
             .chartYScale(domain: 0...1)
-            .chartXScale(domain: xDomain)
+            .chartXScale(domain: domain)
             .chartPlotStyle { $0.clipped() }
             .chartYAxis(.hidden)
             .chartXAxis {
-                AxisMarks { value in
+                AxisMarks(values: marks.map { $0.time / 60000 }) { value in
                     AxisGridLine()
-                    AxisValueLabel { if let m = value.as(Double.self) { Text(ChargeHistoryText.duration(Int64(m * 60000))) } }
+                    if value.index < marks.count {
+                        let mark = marks[value.index]
+                        AxisValueLabel(anchor: mark.first ? .topLeading : mark.last ? .topTrailing : .top,
+                                       collisionResolution: .disabled, horizontalSpacing: Self.labelInset) {
+                            Text(mark.text).font(VoltType.caption.font)
+                        }
+                    }
                 }
             }
+            // The marks' labels grow to a point, as the ride chart's (ChartTimeline.largest).
+            .dynamicTypeSize(...ChartTimeline.largest)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .chartOverlay { proxy in
                 GeometryReader { geo in
                     let plot = proxy.plotFrame.map { geo[$0] } ?? CGRect(origin: .zero, size: geo.size)
@@ -1121,7 +1142,8 @@ struct ReadingsAtCursor: View {
     var tallest: ((CGFloat) -> Void)? = nil
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        // Android's readings row: a sideways scroll whose edges fade over 16 dp where there's more (G06).
+        FadingEdgeScroll {
             HStack(alignment: .top, spacing: 0) {
                 ForEach(series, id: \.key) { s in
                     let value = s.chart.sampleAt(Double(time))

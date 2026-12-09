@@ -123,6 +123,8 @@ final class RidingScreen implements AppScreen {
     private boolean closed;
     /** The tune menu, owned here so a rebuild or real speed can close it. */
     private final RidingFrames.PickerSheet sheetState = new RidingFrames.PickerSheet();
+    /** Volt is in sight (started, not stopped), for the "?" rings: cueLifecycle keeps it. */
+    private boolean cuesInSight;
     /** Range at this pace's still-learning sheet (RangeLearning), apart from the tune menu: a rebuild never reopens it. */
     private AlertDialog learningSheet;
     /** The rings behind every "?" on Range at this pace (RangeLearning.rings), one animator for them all. */
@@ -344,19 +346,24 @@ final class RidingScreen implements AppScreen {
     }
 
     /**
-     * The "?" rings follow Volt on and off the screen (RangeLearning.rings reads host.resumed()): a pause or stop stops the
-     * animator at once (the host's resumed flag is already down by then); a resume looks again once onResume has finished
-     * and the flag is up, so rings still owed start again without waiting for the next refresh.
+     * The "?" rings follow Volt in and out of sight (RangeLearning.rings reads cuesInSight): a stop stops the animator at
+     * once; a start looks again once onStart has finished, so rings still owed start again without waiting for the next
+     * refresh. A pause alone keeps them: Volt beside another app in split screen is paused on Android 9 and earlier while
+     * still in sight (council 2.0.8 P3); Android 10 and later keep both apps resumed.
      */
     private android.app.Application.ActivityLifecycleCallbacks cueLifecycle() {
         android.app.Activity activity = host.activity();
+        // Built while Volt shows (the usual case) or while it's paused in sight (a fold or theme change in split screen);
+        // built during onCreate, before the window is shown, the start that follows turns it on.
+        View decor = activity.getWindow().getDecorView();
+        cuesInSight = host.resumed() || decor.isAttachedToWindow() && decor.getWindowVisibility() == View.VISIBLE;
         Runnable look = () -> { if (!closed) showCues(controlsShown(SystemClock.elapsedRealtime())); };
         return new android.app.Application.ActivityLifecycleCallbacks() {
-            @Override public void onActivityResumed(android.app.Activity a) { if (a == activity) clockHandler.post(look); }
-            @Override public void onActivityPaused(android.app.Activity a) { if (a == activity) { clockHandler.removeCallbacks(look); look.run(); } }
-            @Override public void onActivityStopped(android.app.Activity a) { if (a == activity) { clockHandler.removeCallbacks(look); look.run(); } }
+            @Override public void onActivityStarted(android.app.Activity a) { if (a == activity) { cuesInSight = true; clockHandler.post(look); } }
+            @Override public void onActivityStopped(android.app.Activity a) { if (a == activity) { cuesInSight = false; clockHandler.removeCallbacks(look); look.run(); } }
+            @Override public void onActivityResumed(android.app.Activity a) { }
+            @Override public void onActivityPaused(android.app.Activity a) { }
             @Override public void onActivityCreated(android.app.Activity a, android.os.Bundle saved) { }
-            @Override public void onActivityStarted(android.app.Activity a) { }
             @Override public void onActivitySaveInstanceState(android.app.Activity a, android.os.Bundle out) { }
             @Override public void onActivityDestroyed(android.app.Activity a) { }
         };
@@ -1025,13 +1032,20 @@ final class RidingScreen implements AppScreen {
         boolean shownNow = controlsShown(now);
         disc.show(shownNow);
         showCues(shownNow);
-        // Riding off closes the still-learning sheet at the tune menu's close speed.
-        Double learningKmh = ble == null || !ble.connected() ? null : ble.telemetry.liveSpeedKmh(now);
-        if (learningSheet != null && learningKmh != null && learningKmh >= RidingFrames.MENU_CLOSE_KMH) dismissLearning();
         lookAgainAt(session.stoppedGate.hideAtMs(), now);
         showStopped(shownNow, RidingBurnIn.chromeAlpha(now - session.openedMs));
+        // Riding off closes the still-learning sheet at the tune menu's close speed, on the tune menu's peak since the last
+        // refresh, so a burst past it between refreshes closes it too (council 2.0.8 P3). takeSpeedPeak empties the peak,
+        // so only the sheet that's open takes it (the two never show together: each opens only without the other).
+        if (learningSheet != null && sheet == null) {
+            Double peakKmh = liveKmh();
+            if (peakKmh != null && peakKmh >= RidingFrames.MENU_CLOSE_KMH) dismissLearning();
+        }
         // Only real speed closes the tune menu, at 4 mph or more; losing the readings doesn't.
-        if (sheetState.update(liveKmh())) dismissSheet();
+        else if (sheetState.update(liveKmh())) dismissSheet();
+        // The ride history changed (a recording stopped, from here or anywhere): ask again, so the "?" counts it.
+        if (service != null && !service.simulating() && session.relearnDue(service.learnedRangeRevision()))
+            service.requestLearnedRangeEstimate(session::relearned);
         // OLED care: the whole layout drifts slowly and the static chrome dims on a long ride.
         float[] offset = RidingBurnIn.offsetDp(now - session.openedMs);
         frame.setTranslationX(ui.dp(offset[0]));
@@ -1453,7 +1467,7 @@ final class RidingScreen implements AppScreen {
                 // this scooter it keeps its name over a greyed dash, with a "?" that says what's missing.
                 RidingFocus.Range range = RidingFocus.shown(content, session.range(), scooter == null ? null : scooter.value,
                         scooter == null || scooter.stale, session.learnedKm(percent), percent, battery == null || battery.stale, units);
-                s.learning = RangeLearning.why(content, session.paceModel(), session.learning(), session.powerSeen(), session.batterySeen());
+                s.learning = RangeLearning.why(content, session.paceModel(), session.learning(), session.powerSeen(), session.powerMissing(now));
                 // The label names whose estimate it is; a chosen source keeps its name with no reading.
                 // The same rule as RidingFocus.namedAs, which the chip's sizing uses (RidingChipSteadyTest holds the two together).
                 if (range.kind == RidingFocus.RangeKind.SCOOTER || content.equals(RidingLayout.RANGE_SCOOTER))
@@ -1978,9 +1992,11 @@ final class RidingScreen implements AppScreen {
             learning = s.learning;
             learningTitle = s.rungs.length > 0 ? s.rungs[0] : null;
             boolean wanted = learning != RangeLearning.Why.NONE;
+            if (cue != null) cue.why = learning;
             if (wanted == (cue != null)) return;
             if (wanted) {
-                cue = new LearningCue(this);
+                cue = new LearningCue(this, null);
+                cue.why = learning;
                 cues.add(cue);
                 label.setPaddingRelative(0, 0, cue.room(), 0);
                 label.fit();
@@ -2030,18 +2046,32 @@ final class RidingScreen implements AppScreen {
      * odometer carry-over cue's timing and easing (OdometerAttention). Drawn in the frame's overlay, so the name and number
      * keep their places and the rings may reach past the cell's top; the name gives up room() at its end for it. It drifts
      * and dims with the frame and the name.
+     *
+     * Where the name is hidden (Halo's and Trace's big reading) it sits at the upper right of the value instead, and on a
+     * chip just after the chip's dash, sized from the chip's name (council 2.0.8 P3).
      */
     private final class LearningCue extends Drawable implements android.view.ViewTreeObserver.OnGlobalLayoutListener {
+        /** The cell or the chip it belongs to (the other is null). */
         final Cell cell;
+        final Chip chip;
+        /** Why it shows: its owner's RangeLearning.Why, kept current on every refresh. */
+        RangeLearning.Why why = RangeLearning.Why.NONE;
         boolean ringing;
         private float progress, cx, cy, radius, reach;
-        private boolean placed;
+        /** Placed: where it was drawn last, for the validation (and draw's own check). */
+        boolean placed;
+        /** Which anchor it was last placed against (the validation reads it): BY_NAME, BY_VALUE or BY_CHIP, 0 when not placed. */
+        int placedBy;
+        static final int BY_NAME = 1, BY_VALUE = 2, BY_CHIP = 3;
+        /** The view whose fade it follows: the name (the chrome dims it), the value, or the chip. */
+        private View alphaFrom;
         private final Paint circle = new Paint(Paint.ANTI_ALIAS_FLAG), mark = new Paint(Paint.ANTI_ALIAS_FLAG), ring = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Rect at = new Rect(), letters = new Rect();
         private final Path question = new Path();
-        LearningCue(Cell cell) {
+        LearningCue(Cell cell, Chip chip) {
             this.cell = cell;
-            radius = cell.label.getTextSize() * .5f;
+            this.chip = chip;
+            radius = cell != null ? cell.label.getTextSize() * .5f : chip.name.getTextSize() * .5f;
             float stroke = Math.max(1, ui.dp(1.5f));
             circle.setColor(ui.blue);
             circle.setStyle(Paint.Style.STROKE);
@@ -2064,19 +2094,40 @@ final class RidingScreen implements AppScreen {
         static final float RING_REACH = 2.4f;
         /** The room the name leaves at its end: the circle and a gap either side. */
         int room() { return Math.round(2 * radius + ui.dp(12)); }
+        /** The room a chip's value leaves after it at a name size, px: a gap and the circle (the chip's own padding follows). */
+        static final int CHIP_GAP_DP = 6;
         void dispose() {
             frame.getViewTreeObserver().removeOnGlobalLayoutListener(this);
             frame.getOverlay().remove(this);
         }
         @Override public void onGlobalLayout() { place(); }
-        /** Just past the end of the name's line, its centre a little above the middle of the name's capitals. */
+        /**
+         * Just past the end of the name's line, its centre a little above the middle of the name's capitals; with the name
+         * hidden, at the upper right of the value as drawn; on a chip, just after its dash, at the dash's height.
+         */
         void place() {
+            boolean inside = cell != null && cell.label.isShown() ? placeByName() : cell != null ? placeByValue() : placeOnChip();
+            if (!inside) { placed = false; placedBy = 0; setBounds(0, 0, 0, 0); return; }
+            float room = Math.min(Math.min(cx, frame.getWidth() - cx), Math.min(cy, frame.getHeight() - cy)) - ring.getStrokeWidth();
+            reach = Math.max(radius, Math.min(radius * RING_REACH, room));
+            int r = (int) Math.ceil(reach + ring.getStrokeWidth() + 1);
+            placed = true;
+            placedBy = cell == null ? BY_CHIP : cell.label.isShown() ? BY_NAME : BY_VALUE;
+            setBounds((int) Math.floor(cx) - r, (int) Math.floor(cy) - r, (int) Math.ceil(cx) + r, (int) Math.ceil(cy) + r);
+            invalidateSelf();
+        }
+        /** Where a view is in the frame, into at; false when it's not shown or not in the frame. */
+        private boolean located(View view) {
+            at.set(0, 0, 0, 0);
+            if (!view.isShown()) return false;
+            try { frame.offsetDescendantRectToMyCoords(view, at); return true; } catch (IllegalArgumentException gone) { return false; }
+        }
+        private boolean placeByName() {
             TextView label = cell.label;
             android.text.Layout layout = label.getLayout();
-            at.set(0, 0, 0, 0);
-            boolean inside = label.isShown() && layout != null && layout.getLineCount() > 0;
-            if (inside) try { frame.offsetDescendantRectToMyCoords(label, at); } catch (IllegalArgumentException gone) { inside = false; }
-            if (!inside) { placed = false; setBounds(0, 0, 0, 0); return; }
+            if (layout == null || layout.getLineCount() == 0 || !located(label)) return false;
+            radius = label.getTextSize() * .5f;
+            alphaFrom = label;
             boolean rtl = label.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
             float gap = ui.dp(6);
             float left = label.getTotalPaddingLeft() + layout.getLineLeft(0), right = label.getTotalPaddingLeft() + layout.getLineRight(0);
@@ -2086,12 +2137,32 @@ final class RidingScreen implements AppScreen {
             if (name.length() > 0) { label.getPaint().getTextBounds(name.toString(), 0, 1, letters); top = letters.top; }
             cx = at.left + (rtl ? left - gap - radius : right + gap + radius);
             cy = at.top + label.getTotalPaddingTop() + layout.getLineBaseline(0) + top + radius * .15f;
-            float room = Math.min(Math.min(cx, frame.getWidth() - cx), Math.min(cy, frame.getHeight() - cy)) - ring.getStrokeWidth();
-            reach = Math.max(radius, Math.min(radius * RING_REACH, room));
-            int r = (int) Math.ceil(reach + ring.getStrokeWidth() + 1);
-            placed = true;
-            setBounds((int) Math.floor(cx) - r, (int) Math.floor(cy) - r, (int) Math.ceil(cx) + r, (int) Math.ceil(cy) + r);
-            invalidateSelf();
+            return true;
+        }
+        /** Halo's and Trace's big reading hide their name: the "?" sits at the upper right of the value as last drawn. */
+        private boolean placeByValue() {
+            NumberView number = cell.number;
+            if (!number.drawn || !located(number)) return false;
+            radius = cell.label.getTextSize() * .5f;
+            alphaFrom = number;
+            cx = at.left + number.drawnRight + ui.dp(6) + radius;
+            cy = at.top + number.drawnTop - radius * .35f;
+            return true;
+        }
+        /** A chip: just after its value (the dash), centred on the dash, in the room its value leaves (Chip.learning). */
+        private boolean placeOnChip() {
+            TextView text = chip.text;
+            android.text.Layout layout = text.getLayout();
+            if (layout == null || layout.getLineCount() == 0 || text.length() == 0 || !located(text)) return false;
+            radius = chip.name.getTextSize() * .5f;
+            alphaFrom = chip;
+            boolean rtl = text.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+            float gap = ui.dp(CHIP_GAP_DP);
+            float left = text.getTotalPaddingLeft() + layout.getLineLeft(0), right = text.getTotalPaddingLeft() + layout.getLineRight(0);
+            text.getPaint().getTextBounds(text.getText().toString(), 0, text.length(), letters);
+            cx = at.left + (rtl ? left - gap - radius : right + gap + radius);
+            cy = at.top + text.getTotalPaddingTop() + layout.getLineBaseline(0) + letters.exactCenterY();
+            return true;
         }
         void frame(float progress) {
             this.progress = progress;
@@ -2099,7 +2170,7 @@ final class RidingScreen implements AppScreen {
         }
         @Override public void draw(Canvas canvas) {
             if (!placed) return;
-            float alpha = cell.label.getAlpha();
+            float alpha = alphaFrom == null ? 1 : alphaFrom.getAlpha();
             if (ringing) for (float p : new float[]{progress, (progress + .5f) % 1}) {
                 ring.setAlpha(Math.round(255 * alpha * .8f * OdometerAttention.ringAlpha(p)));
                 canvas.drawCircle(cx, cy, OdometerAttention.ringRadius(radius, reach, p), ring);
@@ -2130,9 +2201,8 @@ final class RidingScreen implements AppScreen {
      */
     private void showCues(boolean stopped) {
         boolean seen = preferences.getBoolean(RangeLearning.SEEN_KEY, false), motion = Ui.endlessMotionEnabled(), any = false;
-        boolean onScreen = host.resumed();
         for (LearningCue cue : cues) {
-            boolean ringing = RangeLearning.rings(cue.cell.learning, seen, stopped, motion, onScreen);
+            boolean ringing = RangeLearning.rings(cue.why, seen, stopped, motion, cuesInSight);
             if (ringing != cue.ringing) { cue.ringing = ringing; cue.invalidateSelf(); }
             any |= ringing;
         }
@@ -2355,6 +2425,12 @@ final class RidingScreen implements AppScreen {
         private float baseline;
         /** Centred across its box (inside Halo's ring), or set at its vertical middle (a strip's one line). */
         boolean centered, middle;
+        /**
+         * The value's line as last drawn, px in this view: its right end and the top of its glyphs, for a "?" set beside a
+         * value whose name is hidden (LearningCue.placeByValue). drawn is false before the first draw.
+         */
+        boolean drawn;
+        float drawnRight, drawnTop;
         NumberView(float maxSp, boolean unitBelow) {
             super(host.activity());
             maxPx = ui.dp(maxSp);
@@ -2543,6 +2619,18 @@ final class RidingScreen implements AppScreen {
                 if (unitBelow) canvas.drawText(suffix, 0, suffix.length(), unitX, baseline + capHeight(small) * 1.9f, small);
                 else canvas.drawText(suffix, 0, suffix.length(), x + gap(), baseline, small);
             }
+            noteDrawn(x + (unitBelow || suffix.length() == 0 ? 0 : gap() + small.measureText(suffix, 0, suffix.length())), main);
+        }
+        /** Keeps where the line ended and its glyphs' top; a move places any "?" set against it again. */
+        private void noteDrawn(float right, CharSequence main) {
+            Rect glyphs = new Rect();
+            big.getTextBounds(main.toString(), 0, main.length(), glyphs);
+            float top = baseline + glyphs.top;
+            if (drawn && right == drawnRight && top == drawnTop) return;
+            drawn = true;
+            drawnRight = right;
+            drawnTop = top;
+            if (!cues.isEmpty()) post(() -> { for (LearningCue cue : cues) if (cue.cell != null && cue.cell.number == this) cue.place(); });
         }
         /**
          * A fixed two-digit reading's width and height per pixel of number size, measured as onDraw does.
@@ -3097,7 +3185,9 @@ final class RidingScreen implements AppScreen {
      * scooter's own badge, the thermometer or clock face with "31 °C" or "12:48") and look as they always have. Every other
      * reading carries its name ahead of its value, the tile's own names: the full one ("Average speed"), the short one
      * ("Avg"), then the tile's icon when that's narrower and no other chip in the group has it. It shows a value only; it
-     * takes no taps. Spoken, it's always the reading's full name and its value, whatever the rung.
+     * takes no taps, except Range at this pace while Volt is still learning, which carries its "?" after the dash and opens
+     * the same sheet as the cell's (council 2.0.8 P3). Spoken, it's always the reading's full name and its value, whatever
+     * the rung.
      *
      * Its widths are its widest: the widest value its reading can show (samples, every figure the font's widest) beside the
      * widest name it can carry at that step, so its fit never follows the value on show.
@@ -3329,6 +3419,8 @@ final class RidingScreen implements AppScreen {
             probe.setLetterSpacing(mode && rung == RidingChipFit.FULL ? MODE_SPACING : 0);
             int value = 0;
             for (String v : values) value = Math.max(value, measured(probe, v));
+            // Still learning: the dash and its "?" must fit too (a chip sized from its widest values almost always has it).
+            if (cue != null) value = Math.max(value, measured(probe, T.ridingNoValue()) + cueRoom(size));
             int padding = rung == RidingChipFit.TIGHT ? ui.dp(TIGHT_PADDING_DP) * 2 : ui.dp(START_PADDING_DP) + ui.dp(END_PADDING_DP);
             int mark = 0;
             if (namesItself) mark = icon != null && rung < RidingChipFit.NO_ICONS ? iconPx(size) + ui.dp(ICON_GAP_DP) : 0;
@@ -3377,6 +3469,7 @@ final class RidingScreen implements AppScreen {
             this.size = size;
             sized(text, valuePx * scale(size));
             sized(name, namePx * scale(size));
+            if (cue != null) text.setPaddingRelative(0, 0, cueRoom(size), 0);
             if (icon != null) {
                 LayoutParams p = (LayoutParams) icon.getLayoutParams();
                 p.width = iconPx(size);
@@ -3498,8 +3591,44 @@ final class RidingScreen implements AppScreen {
             }
             if (changed) requestLayout();
         }
+        /** Range at this pace's "?" while Volt is still learning, or null. */
+        private LearningCue cue;
+        private RangeLearning.Why learning = RangeLearning.Why.NONE;
+        private String learningTitle;
+        /**
+         * Shows or drops the "?" after the value; while it shows, a tap on the chip explains it. The dash then stands alone
+         * (no unit beside it), and the value leaves the circle's room after it, counted in every width (measureWidth), so a
+         * chip that follows its value makes room for it and one sized from its widest values almost always has it already.
+         */
+        private void learning(Shown s) {
+            learning = s.learning;
+            learningTitle = s.rungs.length > 0 ? s.rungs[0] : null;
+            boolean wanted = learning != RangeLearning.Why.NONE;
+            if (cue != null) cue.why = learning;
+            if (wanted == (cue != null)) return;
+            if (wanted) {
+                cue = new LearningCue(null, this);
+                cue.why = learning;
+                cues.add(cue);
+                setOnClickListener(v -> learningTap(learning, learningTitle));
+            } else {
+                cue.dispose();
+                cues.remove(cue);
+                cue = null;
+                setOnClickListener(null);
+                setClickable(false);
+            }
+            text.setPaddingRelative(0, 0, cueRoom(size), 0);
+            widths = newWidths();
+            widestWidths = newWidths();
+            strictWidths = newWidths();
+            requestLayout();
+        }
+        /** The room the "?" takes after the value at a size, px: a gap and the circle, sized from the chip's name (0 without). */
+        private int cueRoom(int size) { return cue == null ? 0 : Math.round(namePx * scale(size) + ui.dp(LearningCue.CHIP_GAP_DP)); }
         void show(long now, String units) {
             Shown s = shown(content, now, units);
+            learning(s);
             if (s.inferredWatts != null) {
                 // An inferred regen reading: a chip has no room for the "direction unknown" cue, so it shows the size alone
                 // (RidingPowerCue's last rung), and the cue is heard with it.
@@ -3530,7 +3659,8 @@ final class RidingScreen implements AppScreen {
             // No reading yet: the dash keeps the reading's unit beside it ("— Wh/mi"), dim like the dash, so a pill sized for
             // its widest value reads as a reading waiting for a value rather than an empty pill. Its size never changes: the
             // unit and dash are always narrower than the widest value.
-            if (s.spoken == null && !mode && !s.seconds) value = emptyValue(value, units);
+            // With the "?" (still learning), the dash stands alone: the circle takes the unit's place.
+            if (s.spoken == null && !mode && !s.seconds && cue == null) value = emptyValue(value, units);
             String was = full;
             full = value;
             // A planned compact form shows a state's words where they fit: a new state works that out again.
@@ -3573,6 +3703,8 @@ final class RidingScreen implements AppScreen {
             super.onInitializeAccessibilityNodeInfo(info);
             String now = spokenNow(content);
             if (now != null) info.setContentDescription(now);
+            if (cue == null) return;
+            info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, T.ridingRangeLearningOpen()));
         }
     }
 

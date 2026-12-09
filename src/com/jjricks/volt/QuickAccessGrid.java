@@ -129,6 +129,11 @@ final class QuickAccessGrid extends ViewGroup {
             // charge limit's unset 0, "Default (80%)", or a shown setting) is shown and said by its label, as the Controls row does.
             boolean unreadable = !unmapped && value != null && decision != null && feature.type == ScooterCommands.Type.CHOICE && !QuickAccessActions.labelled(decision, value);
             if (unreadable) value = null;
+            // A labelled sentinel the resolver won't change from (the charge limit's "Default (80%)"): shown by its label,
+            // but muted and said as the Controls row says it ("Unknown value · can't change safely"); its tap says so too.
+            boolean refused = !unmapped && value != null && QuickAccessActions.sentinelRefused(decision, value);
+            // The Controls row's words for it (MainActivity.controlNote, rowStateNote), lower-cased in English as there.
+            String refusedNote = !refused ? null : Fmt.legacy() ? decision.reasonMessage().toString().toLowerCase(java.util.Locale.ROOT) : decision.reasonMessage().toString();
             // A change the scooter hasn't confirmed: the old value stays for a second (a quicker answer shows nothing new),
             // then "Updating" and a spinner on the tile's cue or the round action's circle (PendingControl). A charge
             // control's schedule writes go one after another, so its second counts from the first busy look.
@@ -179,6 +184,11 @@ final class QuickAccessGrid extends ViewGroup {
             if (manual && !unmapped && charge != null && charge.manualEnabled && charge.startWallMs > 0 && !pending)
                 state += T.dashboardModelTileAtTime(DisplayTime.clock(host.activity(), preferences, charge.startWallMs));
             String shortValue = null;
+            // A labelled sentinel's short form on a narrow tile ("80%" for "Default (80%)"): full, then short, never cut.
+            if (!pending && !unmapped && value != null && !chargeControl) {
+                Msg sentinelShort = QuickAccessActions.sentinelShort(decision, value);
+                if (sentinelShort != null) shortValue = sentinelShort.render();
+            }
             Integer level = null, low = null;
             if (alerts) {
                 ChargeAlertPolicy.Settings alertSettings = service == null ? null : service.chargeAlerts();
@@ -229,10 +239,12 @@ final class QuickAccessGrid extends ViewGroup {
                 }
                 cell.label.setTag(state.isEmpty() ? "" : tileLabel(cell.entry));
                 // The lead tile's accent fill would make an unmapped control look active; it stays muted.
-                boolean highlight = index == 0 && (live || doneTime || alerts) && !editing && !unmapped && !alertsMissing
+                boolean highlight = index == 0 && (live || doneTime || alerts) && !editing && !unmapped && !alertsMissing && !refused
                         && (!chargeControl || chargeBlocked == null);
                 boolean muted = (feature != null || chargeControl) && !featureLive;
                 muted |= alerts && !featureLive;
+                // Greyed as the Controls row's name is while it can't be changed (refused).
+                muted |= refused;
                 cell.label.setTextColor(highlight ? Ui.withAlpha(ui.onAccent, 220) : ui.muted);
                 int tone = highlight ? ui.onAccent : muted ? ui.muted : ui.text;
                 cell.value.setTextColor(tone);
@@ -259,7 +271,7 @@ final class QuickAccessGrid extends ViewGroup {
                 // A round action has no value line: its state is the circle's fill and what it says (below).
                 cell.value.setVisibility(clean || iconsOnly || state.isEmpty() ? GONE : VISIBLE);
                 cell.value.setTag(state);
-                cell.value.setTextColor(featureLive ? ui.text : ui.muted);
+                cell.value.setTextColor(featureLive && !refused ? ui.text : ui.muted);
                 // A round action is filled while it is on: a control switched on, or Record while a ride records.
                 if (clean) selected |= HomeQuickActions.RECORD.equals(cell.entry.id) && service != null && service.isRecording();
                 if (look != null) selected = look.look == QuickActionLayout.Look.ON;
@@ -270,6 +282,7 @@ final class QuickAccessGrid extends ViewGroup {
                 if (alerts && !featureLive) cell.setAlpha(.65f);
                 // Clean's circles that show a saved or last known state are dimmed only while it is a last known one.
                 if (look != null) cell.setAlpha(look.dimmed ? .65f : 1f);
+                if (refused) cell.setAlpha(.65f);
             }
             cell.setEnabled(!editing);
             String description = (tiles ? tileSpokenName(cell.entry) : cell.entry.label()) + (state.isEmpty() ? NO_STATE : T.dashboardModelTileDescPart(state))
@@ -277,7 +290,7 @@ final class QuickAccessGrid extends ViewGroup {
                     + (unmapped ? (decision.reason == CapabilityResolver.Reason.REGION_RULE ? T.dashboardModelTileDescRegion() : T.dashboardModelTileDescModel())
                             : alertsMissing ? (alertsReason == null || alertsReason == CapabilityResolver.Reason.MODEL_EXCLUDED ? T.dashboardModelTileDescModel()
                                     : T.dashboardModelTileDescPart(CapabilityResolver.message(alertsReason)))
-                            : unreadable ? T.dashboardModelTileDescUnreadable() : chargeControl && chargeBlocked != null ? T.dashboardModelTileDescPart(chargeBlocked)
+                            : unreadable ? T.dashboardModelTileDescUnreadable() : refused || chargeControl && chargeBlocked != null ? T.dashboardModelTileDescPart(refused ? refusedNote : chargeBlocked)
                             : feature != null && !featureLive && !lockUnknown ? T.dashboardModelTileDescLastSeen() : "")
                     + (toggle ? T.dashboardModelTileDescToggle() : T.dashboardModelTileDescOpen());
             // The RIDE action is spoken as the RIDE pill is ("Open riding mode"), not as a shortcut that opens a menu.
