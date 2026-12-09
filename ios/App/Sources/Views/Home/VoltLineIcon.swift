@@ -39,6 +39,13 @@ struct VoltLineIcon: View {
         let k = side / 24
         context.scaleBy(x: k, y: k)
         let style = StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round)
+        let (strokes, fills) = paths(key)
+        context.fill(fills, with: shading)
+        context.stroke(strokes, with: shading, style: style)
+    }
+
+    /// One icon's stroked and filled paths on the 24-unit grid (Ui.drawSymbol's). Empty for a key not drawn here.
+    static func paths(_ key: String) -> (strokes: Path, fills: Path) {
         var strokes = Path(), fills = Path()
         switch key {
         case "download", "export":
@@ -203,8 +210,7 @@ struct VoltLineIcon: View {
         default:
             break
         }
-        context.fill(fills, with: shading)
-        context.stroke(strokes, with: shading, style: style)
+        return (strokes, fills)
     }
 
     private static func circle(_ x: CGFloat, _ y: CGFloat, _ r: CGFloat) -> CGRect { CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r) }

@@ -21,6 +21,9 @@ enum SetupStep: Hashable {
     /// Find it nearby's sheet as a page (renders only; My scooters opens it as a sheet).
     case find(UUID)
 
+    /// Every page SetupArea registers by its step: all but Find it nearby's, which carries its scooter's id.
+    static let pages: [SetupStep] = [.path, .keep, .ways, .qr, .identity, .newKey, .ownerFile, .connect, .done, .accountNumber]
+
     /// The page id's last part (Route.setup).
     var id: String {
         switch self {
@@ -159,7 +162,20 @@ final class SetupSession: ObservableObject {
 struct SetupScreen: View {
     let step: SetupStep
 
+    #if DEBUG
+    /// Tests only: each setup page's id as it appears (SetupPagesReachTests: a page reached through the app's navigation
+    /// is drawn, not the registry's empty view).
+    nonisolated(unsafe) static var appeared: [String] = []
+    #endif
+
     var body: some View {
+        page
+        #if DEBUG
+            .onAppear { SetupScreen.appeared.append(step.id) }
+        #endif
+    }
+
+    @ViewBuilder private var page: some View {
         switch step {
         case .path: SetupHaveView()
         case .keep: SetupKeepView()
