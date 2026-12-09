@@ -41,10 +41,15 @@ final class ChartsGesturesHostedTests: XCTestCase {
         while !until() && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
     }
 
+    /// The view in a window of the test host's scene: a frame-only window draws its first layout and never a change
+    /// after it (as DataScrollResetTests found), so a page rebuilt by a state change would go unseen there.
     @MainActor
-    private func show<V: View>(_ view: V, width: CGFloat, height: CGFloat) -> UIView {
+    private func show<V: View>(_ view: V, width: CGFloat, height: CGFloat) throws -> UIView {
+        func scene() -> UIWindowScene? { UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first }
+        spin(until: { scene() != nil }, timeout: 10)
         let host = UIHostingController(rootView: view.modifier(VoltWindowReader()).environmentObject(Router()))
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: width, height: height))
+        let window = UIWindow(windowScene: try XCTUnwrap(scene(), "the test host's scene"))
+        window.frame = CGRect(x: 0, y: 0, width: width, height: height)
         window.rootViewController = host
         window.makeKeyAndVisible()
         host.view.frame = window.bounds
@@ -64,7 +69,7 @@ final class ChartsGesturesHostedTests: XCTestCase {
         let was = TestAccessibility.turnOn()
         defer { TestAccessibility.restore(was) }
         var switched = 0
-        let page = show(ChargingHero(display: .layoutStandIn(), preferred: ChargeTimeReadings.LIMIT, switchTime: { switched += 1 })
+        let page = try show(ChargingHero(display: .layoutStandIn(), preferred: ChargeTimeReadings.LIMIT, switchTime: { switched += 1 })
                             .padding(.horizontal, 16),
                         width: 375, height: 600)
         let elements = TestAccessibility.elements(in: page)
@@ -114,7 +119,7 @@ final class ChartsGesturesHostedTests: XCTestCase {
         var held = true
         defer { if held { RideController.chartQueue.resume() } }
         // 320 by 480: the page doesn't fit, so it scrolls with the chart at its fixed height.
-        let page = show(RideChartFullView(id: id, ride: ride, preview: points, units: "km", settings: settings, rides: model.rides),
+        let page = try show(RideChartFullView(id: id, ride: ride, preview: points, units: "km", settings: settings, rides: model.rides),
                         width: 320, height: 480)
         func status() -> String? {
             TestAccessibility.elements(in: page).first { TestAccessibility.identifier($0) == "ride-chart-full-status" }?.accessibilityLabel
