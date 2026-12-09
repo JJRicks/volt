@@ -50,9 +50,10 @@ extension AppBackupStoresTests {
         try AppBackup.apply(q.storage, try AppBackup.plan(q.storage, prepared, BackupArchive.CATEGORIES, replace: true, chosen: nil))
     }
 
-    /// F04 (P1), the review's case: the previous version kept an older key-only text K1 and a full record with the
-    /// current K2, and appended the phone's own K2 last. Both orderings install K2, never K1, and a later restore of the
-    /// scooter's record with K2 goes through.
+    /// F04 (P1), the review's case, as #1029 r2 F07 changed it: the previous version kept an older key-only text K1 and
+    /// a full record with the current K2, and appended the phone's own K2 last. Back up still puts the phone's own key
+    /// last, but order isn't provenance: the texts disagree, so neither ordering installs a key (never K1), every text is
+    /// kept, and a later restore of the scooter's record with K2 goes through.
     func testAnOlderKeyOnlyTextNeverWinsOverTheBackupsOwnKey() throws {
         let other = UUID(uuidString: Self.otherID)!
         let stored = [Self.fullRecord(Self.otherID, Self.keyNow), Self.keyText(Self.otherID, Self.keyOld)]
@@ -61,7 +62,7 @@ extension AppBackupStoresTests {
                        "both versions put the phone's own key last")
         for (name, texts) in orderings {
             let q = try restoreOnNewPhone(name, texts)
-            XCTAssertEqual(q.storage.keys.keyText(for: other), Self.keyNow, name)
+            XCTAssertNil(q.storage.keys.keyText(for: other), name)
             XCTAssertEqual(SavedScooterList.texts(try SavedScooterList.stored(q.secrets)), texts, "every text kept: \(name)")
             XCTAssertNoThrow(try laterRestoreOfTheRecord(q, key: Self.keyNow), name)
             XCTAssertEqual(q.storage.keys.keyText(for: other), Self.keyNow, name)
@@ -69,12 +70,12 @@ extension AppBackupStoresTests {
         // No full record: two key-only texts, the phone's own last in both orderings.
         for (name, texts) in try bothOrderings("older-key-only-plain", stored: [Self.keyText(Self.otherID, Self.keyOld)], own: Self.keyNow) {
             XCTAssertEqual(texts.last, Self.keyText(Self.otherID, Self.keyNow), name)
-            XCTAssertEqual(try restoreOnNewPhone(name, texts).storage.keys.keyText(for: other), Self.keyNow, name)
+            XCTAssertNil(try restoreOnNewPhone(name, texts).storage.keys.keyText(for: other), name)
         }
         // The phone's own key equal to a stored text: the previous version didn't append it again, this one moves it last.
         let same = try bothOrderings("own-already-stored", stored: [Self.keyText(Self.otherID, Self.keyNow), Self.keyText(Self.otherID, Self.keyOld)], own: Self.keyNow)
         XCTAssertEqual(same.last?.1, [Self.keyText(Self.otherID, Self.keyOld), Self.keyText(Self.otherID, Self.keyNow)])
-        XCTAssertEqual(try restoreOnNewPhone("own-already-stored-this", same.last!.1).storage.keys.keyText(for: other), Self.keyNow)
+        XCTAssertNil(try restoreOnNewPhone("own-already-stored-this", same.last!.1).storage.keys.keyText(for: other))
     }
 
     /// F04: a key is never installed against a full record naming the same scooter with another key, and full records that

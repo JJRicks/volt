@@ -197,8 +197,8 @@ public final class AppBackupStorage: BackupRestoreStorage {
         let view = SavedScooterList.backupView(scooters.storedList(), stored: stored)
         guard !orphans.isEmpty else { return view }
         // The phone's own Keychain keys last, as the previous version appended them (a copy already stored moves there
-        // too), so in a backup from either version the last key-only text for a scooter is the backing-up phone's own
-        // key (asideKeys; #1029 r1 F04).
+        // too). Order says nothing about which key is current: a restore installs a set-aside key only when every text
+        // naming its scooter agrees (asideKeys; #1029 r2 F07).
         let texts = SavedScooterList.texts(view)
         return SavedScooterList.text(texts.filter { !orphans.contains($0) } + orphans)
     }
@@ -311,21 +311,25 @@ public final class AppBackupStorage: BackupRestoreStorage {
                 if journal { try journalLine("text \(here.count) " + KeyBackups.fingerprint(unreadable: written)) }
                 try secrets.write(Data(written.utf8), account: SavedScooterList.UNREADABLE_ACCOUNT)
             }
-            try writeAsideKeys(incoming, values, journal: journal)
+            // Chosen from every text the phone keeps after the join (#1029 r2 F03), for the scooters the backup's text
+            // names.
+            try writeAsideKeys(joined, naming: incoming, values, journal: journal)
         } catch let e as BackupError { throw e } catch { throw BackupError("backup_engine_app_preferences_could_not_written") }
         try boundary("unreadable")
     }
     /// A set-aside text's owner key (an entry with a scooter ID and a key: Back up's own key texts, or an Android record
     /// set aside) goes back into the Keychain under that ID, so a set-aside scooter's key survives a move to a new phone
-    /// (#1004 r1 F05). Only where the Keychain holds no key for that ID and neither this phone's readable list nor the
-    /// backup's items name it: a restore never writes over a key. Which key, when texts disagree: asideKeys. Each key
-    /// written is journalled in the restore's transaction folder first (`journal`), so a rollback takes it out again
-    /// (undoNewKeys; #1004 r2 F12).
-    private func writeAsideKeys(_ texts: [String], _ values: OrderedMap<BackupValue>, journal: Bool) throws {
+    /// (#1004 r1 F05). Only for a scooter `incoming` (the restore's own set-aside text) names, where the Keychain holds no
+    /// key for that ID and neither this phone's readable list nor the backup's items name it: a restore never writes over
+    /// a key. Which key: asideKeys over `texts`, every text the phone keeps after the join, so a text already here that
+    /// disagrees stops it (#1029 r2 F03). Each key written is journalled in the restore's transaction folder first
+    /// (`journal`), so a rollback takes it out again (undoNewKeys; #1004 r2 F12).
+    private func writeAsideKeys(_ texts: [String], naming incoming: [String], _ values: OrderedMap<BackupValue>, journal: Bool) throws {
         scooters.reload()
         var named = Set(scooters.scooters.map(\.id))
         for p in BackupProfiles.readable(values["items"]) { if let id = UUID(uuidString: p.id) { named.insert(id) } }
-        for (id, identity) in Self.asideKeys(texts) where !named.contains(id) {
+        let asked = Set(incoming.compactMap { Self.keyClaim($0)?.0 })
+        for (id, identity) in Self.asideKeys(texts) where asked.contains(id) && !named.contains(id) {
             guard try secrets.read(account: id.uuidString) == nil else { continue }
             if journal { try journalNewKey(id, identity) }
             try keys.save(identity, for: id)
@@ -333,37 +337,40 @@ public final class AppBackupStorage: BackupRestoreStorage {
             named.insert(id)
         }
     }
-    /// The one owner key a restore may install for each scooter set-aside texts name, in order of first mention
-    /// (#1029 r1 F04). Back up appends the phone's own Keychain keys last as key-only texts (`{"id","identity"}`, this
-    /// version and the previous one), so the LAST key-only text for a scooter is the backing-up phone's own key; an
-    /// earlier one may be an older key an earlier restore joined. A full record (an Android record set aside: more than
-    /// the ID and key) is never contradicted. Per scooter:
-    /// - full records naming different keys: none;
-    /// - a key-only text: the last one's key, if every full record holds that same key, else none;
-    /// - only full records: their key.
-    /// None installs nothing for that scooter; every text stays set aside (writeUnreadable joined them first), so
-    /// nothing is lost and no key that may be the wrong one is installed: the scooter's own record can still bring its
-    /// key later (writeKeys refuses only over a key already here).
+    /// The one owner key a restore may install for each scooter set-aside texts name, in order of first mention: the
+    /// key every text naming that scooter with a key agrees on (#1029 r2 F07). Key-only texts (`{"id","identity"}`, the
+    /// phone's own Keychain keys Back up carries) and full records (an Android record set aside) count alike. Any
+    /// disagreement installs nothing: no position or kind of text says which key is current (a merge's join puts this
+    /// phone's texts first, a previous version's Back up could store the phone's own key before an older one, and a
+    /// set-aside record may be older or newer than a key-only text). A text naming the scooter with something that isn't
+    /// a valid owner key disagrees too; one with no key (an empty identity) names none.
+    /// Nothing installed loses nothing: every text stays set aside (writeUnreadable joined them first), and the
+    /// scooter's own record can still bring its key later (writeKeys and refuseKeyOverwrite refuse only over a key
+    /// already in the Keychain).
     static func asideKeys(_ texts: [String]) -> [(UUID, String)] {
-        var order: [UUID] = [], lastKeyOnly: [UUID: String] = [:], records: [UUID: Set<String>] = [:]
+        var order: [UUID] = [], claimed: [UUID: Set<String>] = [:]
         for text in texts {
-            guard let parsed = try? BackupJson.parse(text, BackupProfiles.MAX_DEPTH), case let .object(o) = parsed,
-                  case let .string(rawID)? = o["id"], let id = UUID(uuidString: rawID),
-                  case let .string(identity)? = o["identity"], let key = OwnerKeyText.normalize(identity) else { continue }
-            if lastKeyOnly[id] == nil && records[id] == nil { order.append(id) }
-            if o.count == 2 { lastKeyOnly[id] = key } else { records[id, default: []].insert(key) }
+            guard let claim = keyClaim(text) else { continue }
+            if claimed[claim.0] == nil { order.append(claim.0) }
+            claimed[claim.0, default: []].insert(claim.1)
         }
-        var result: [(UUID, String)] = []
-        for id in order {
-            let held = records[id] ?? []
-            guard held.count <= 1 else { continue }
-            if let key = lastKeyOnly[id] {
-                if held.isEmpty || held.contains(key) { result.append((id, key)) }
-            } else if let key = held.first {
-                result.append((id, key))
-            }
+        return order.compactMap { (id: UUID) -> (UUID, String)? in
+            guard let keys = claimed[id], keys.count == 1, let key = keys.first, !key.isEmpty else { return nil }
+            return (id, key)
         }
-        return result
+    }
+    /// The scooter a set-aside text names and the owner key it claims for it: the normalized key, or "" for an identity
+    /// that isn't a valid key (it never agrees). Nil for a text naming no scooter, or naming one with no key.
+    static func keyClaim(_ text: String) -> (UUID, String)? {
+        guard let parsed = try? BackupJson.parse(text, BackupProfiles.MAX_DEPTH), case let .object(o) = parsed,
+              case let .string(rawID)? = o["id"], let id = UUID(uuidString: rawID) else { return nil }
+        switch o["identity"] {
+        case nil, .null?: return nil
+        case let .string(identity)?:
+            if OwnerKeyText.digitCount(identity) == 0 { return nil }
+            return (id, OwnerKeyText.normalize(identity) ?? "")
+        default: return (id, "")
+        }
     }
 
     /// The restore's record of the owner keys it wrote where the Keychain held none for that ID (scooter ID and

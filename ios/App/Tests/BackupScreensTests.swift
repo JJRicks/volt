@@ -777,9 +777,9 @@ extension BackupScreensTests {
         XCTAssertEqual(f.page, .categories, f.status)
     }
 
-    /// F04 (P1): the previous version's backup of a phone whose current key K2 for a scooter no record names sat beside
-    /// an older key-only K1 and a full record with K2; it appended K2 last. Restored through the page on a new phone:
-    /// K2 is installed, never K1, and the scooter's own record with K2 restores later.
+    /// F04 (P1), as #1029 r2 F07 changed it: the previous version's backup of a phone whose current key K2 for a scooter
+    /// no record names sat beside an older key-only K1 and a full record with K2; it appended K2 last. Restored through
+    /// the page on a new phone: the texts disagree, so no key is installed (never K1), and every text is kept.
     func testARestoreThroughThePageNeverInstallsAnOlderSetAsideKey() throws {
         let record = "{\"id\":\"\(Self.other)\",\"name\":\"Old\",\"identity\":\"\(Self.keyNow)\",\"role\":0}"
         // Exactly the previous version's set-aside text (stored texts, then the phone's own key text appended).
@@ -792,7 +792,7 @@ extension BackupScreensTests {
         f.next(); f.apply()
         XCTAssertEqual(f.status, L.backupRestored)
         let other = UUID(uuidString: Self.other)!
-        XCTAssertEqual(q.storage.keys.keyText(for: other), Self.keyNow, "the current key, never the older one")
+        XCTAssertNil(q.storage.keys.keyText(for: other), "the texts disagree: no key, never the older one")
         XCTAssertEqual(SavedScooterList.texts(try SavedScooterList.stored(q.secrets)), previous, "every text kept")
         assertNoKeyOutside(q, [Self.keyOld, Self.keyNow])
     }
