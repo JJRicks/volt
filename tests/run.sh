@@ -155,6 +155,8 @@ sources+=("$APP_DIR/src/com/jjricks/volt/BackupSaveCheck.java" "$TEST_DIR/Backup
 sources+=("$TEST_DIR/ChargeRecordingBudgetTest.java")
 # Range at this pace while Volt is still learning (riding mode's "?"): why, the shortfall, rings, the seen flag's backup.
 sources+=("$APP_DIR/src/com/jjricks/volt/RangeLearning.java" "$TEST_DIR/RangeLearningTest.java")
+# Faster live readings (Lab): the 0x71 speed layout, the read scheduler and its guards, riding mode's shown speed, the backup.
+sources+=("$APP_DIR/src/com/jjricks/volt/FastSpeedReads.java" "$TEST_DIR/FastSpeedReadsTest.java")
 # Report diagnostics' charging evidence (fuller diagnostics, part 1); uses the compat suites' CommandLog.
 sources+=("$APP_DIR/src/com/jjricks/volt/ChargeEvidence.java" "$TEST_DIR/ChargeEvidenceTest.java")
 # Report diagnostics, part 2: the settings allow-list, this connection's drive modes and power sign (Telemetry above
@@ -377,6 +379,7 @@ for name in BackupArchiveTest BackupPlanTest BackupTransactionTest BackupSaveChe
     (cd "$APP_DIR" && "${backup_java[@]}" -cp "$TEST_BUILD_DIR/classes" "com.jjricks.volt.$name")
 done
 (cd "$APP_DIR" && "${backup_java[@]}" -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.RangeLearningTest)
+(cd "$APP_DIR" && "${backup_java[@]}" -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.FastSpeedReadsTest)
 
 # Maintenance reminders (MaintenanceStoreTest uses the compat suites' NaveeModels; the backup round trip uses the backup stores).
 for name in MaintenanceDistanceTest MaintenancePolicyTest MaintenanceStoreTest; do java -cp "$TEST_BUILD_DIR/classes" "com.jjricks.volt.$name"; done

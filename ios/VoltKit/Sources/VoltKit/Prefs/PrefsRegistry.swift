@@ -92,6 +92,8 @@ public enum PrefsRegistry {
         public static let ridingRangeLearningSeen = Pref<Bool>("app_settings", "riding_range_learning_seen", .preferences, fallback: .boolean(false), reads: ["false"])
         public static let autoRecordBackground = Pref<Bool>("app_settings", "auto_record_background", .preferences, fallback: .boolean(false), reads: ["false"],
             about: "Start ride recording in the background too.")
+        // Faster live readings (Android's FastSpeedReads.KEY, Lab): also read 0x71 between pushes while riding mode shows; absent is off.
+        public static let fasterLiveReadings = Pref<Bool>("app_settings", "faster_live_readings", .preferences, fallback: .boolean(false), reads: ["false"])
         public static let autoRecordLocationAsked = Pref<Bool>("app_settings", "auto_record_location_asked", nil, reason: "Tied to this installation's Android permission prompts", fallback: .boolean(false), reads: ["false"],
             about: "This phone asked for background location (not backed up).")
         public static let autoRecordBackgroundNotice = Pref<String>("app_settings", "auto_record_background_notice", nil, reason: "Pending operation of this installation", reads: [],
@@ -429,6 +431,7 @@ public enum PrefsRegistry {
         App.ridingAutoOpen.rule,
         App.ridingRangeLearningSeen.rule,
         App.autoRecordBackground.rule,
+        App.fasterLiveReadings.rule,
         App.autoRecordLocationAsked.rule,
         App.autoRecordBackgroundNotice.rule,
         App.chargeAutoRecord.rule,
