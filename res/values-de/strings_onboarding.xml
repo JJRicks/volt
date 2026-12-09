@@ -538,7 +538,7 @@
     <!-- src:f3cfeee7fe347278dc96dab0b501a2324207435e -->
     <string name="onboarding_ways_needs_kit">Benötigt einen Computer und ein USB-Kabel</string>
     <!-- src:38452ca5aa9b22389b37b028bee0a1c4659c2105 -->
-    <string name="onboarding_ways_only_without_navee">Nur beim Stopp der Nutzung der NAVEE-App</string>
+    <string name="onboarding_ways_only_without_navee">Nur wenn du die NAVEE-App nicht mehr nutzt</string>
     <!-- src:083d912ba6b2ea1f0c3e5c6c0dc534abfbbcd4bb -->
     <string name="onboarding_ways_keeps_navee">Die NAVEE-App funktioniert weiterhin</string>
     <!-- src:e85ae5c50596e23ff531ed22422011c9e565ced7 -->

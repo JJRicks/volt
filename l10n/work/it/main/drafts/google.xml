@@ -140,6 +140,8 @@
     <string name="main_controls_last_seen" volt:src="95147b39ffcde610427a035ba0e264fd07ec2207">Ultima lettura (disconnesso)</string>
     <string name="main_controls_identify" volt:src="9d087c810cbe1d3da20889a6a829b131419a26ac">Identifica</string>
     <string name="main_controls_identify_description" volt:src="3969a4abb9a765df45508c907767c4de1d0a3f72">Identifica il modello di monopattino</string>
+    <string name="main_controls_eu_models" volt:src="f15506bf1f498054a64bdd3a39a970ba2af091ce">Funzionalità limitate sui modelli UE</string>
+    <string name="main_controls_eu_models_dismiss" volt:src="357f442668834b02cba4440476ab26e1438dc133">Ignora la nota sui modelli UE</string>
     <string name="main_controls_unfinished_test" volt:src="d652782cf5839a767a0f62a85d4a316a3da674b1">Test non terminato</string>
     <string name="main_controls_review" volt:src="3e30d82633f78b913bc67cff1197932813b3e9a4">Rivedi</string>
     <string name="main_controls_review_unfinished" volt:src="1d32e0c760678ad4385b6259d0a95a675df43f7d">Rivedi il test non terminato</string>
