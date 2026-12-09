@@ -1,0 +1,206 @@
+// The charts and charging gestures lane (RC1) in a window, #1043 round 1: VoiceOver's double tap on the charging time
+// tile switches the time again (F04), and the full ride chart keeps its page (the scroll view and the touch surface, so
+// a scrolled page and a pinch in progress) when all samples arrive (F06). Synthetic rides only.
+
+import SwiftUI
+import UIKit
+import XCTest
+import VoltKit
+@testable import Volt
+
+final class ChartsGesturesHostedTests: XCTestCase {
+    private static let wall: Int64 = 1_791_806_400_000
+    private var suite: String!
+    private var settings: UserDefaults!
+    private var root: URL!
+    private var window: UIWindow?
+
+    override func setUp() {
+        AppModel.makeNoticeCenter = { FakeNoticeCenter() }
+        suite = "volt-rc1-hosted-\(UUID().uuidString)"
+        settings = UserDefaults(suiteName: suite)!
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("volt-rc1-hosted-\(UUID().uuidString)", isDirectory: true)
+    }
+
+    override func tearDown() {
+        window?.isHidden = true
+        window?.rootViewController = nil
+        window = nil
+        AppModel.makeNoticeCenter = { SystemNoticeCenter() }
+        settings.removePersistentDomain(forName: suite)
+        if let root { try? FileManager.default.removeItem(at: root) }
+    }
+
+    private func spin(_ seconds: TimeInterval) {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    }
+
+    private func spin(until: () -> Bool, timeout: TimeInterval = 20) {
+        let end = Date().addingTimeInterval(timeout)
+        while !until() && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    }
+
+    @MainActor
+    private func show<V: View>(_ view: V, width: CGFloat, height: CGFloat) -> UIView {
+        let host = UIHostingController(rootView: view.modifier(VoltWindowReader()).environmentObject(Router()))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: width, height: height))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.frame = window.bounds
+        host.view.layoutIfNeeded()
+        self.window = window
+        spin(0.8)
+        return host.view
+    }
+
+    /// Every view under `view`, depth first.
+    private func views(under view: UIView) -> [UIView] { view.subviews.flatMap { [$0] + views(under: $0) } }
+
+    // MARK: VoiceOver's double tap on the time tile (F04)
+
+    @MainActor
+    func testVoiceOverDoubleTapSwitchesTheTimeTile() throws {
+        let was = TestAccessibility.turnOn()
+        defer { TestAccessibility.restore(was) }
+        var switched = 0
+        let page = show(ChargingHero(display: .layoutStandIn(), preferred: ChargeTimeReadings.LIMIT, switchTime: { switched += 1 })
+                            .padding(.horizontal, 16),
+                        width: 375, height: 600)
+        let elements = TestAccessibility.elements(in: page)
+        let tile = try XCTUnwrap(elements.first { TestAccessibility.identifier($0) == "charging-time-tile" }
+                                     ?? elements.first { ($0.accessibilityCustomActions ?? []).contains { $0.name == ChargingText.timeSwitch } },
+                                 "the time tile is one VoiceOver element (\(elements.count) looked at)")
+        XCTAssertTrue((tile.accessibilityCustomActions ?? []).contains { $0.name == ChargingText.timeSwitch },
+                      "the Switch time action stays")
+        XCTAssertTrue(tile.accessibilityActivate(), "a double tap activates the tile")
+        spin(until: { switched > 0 }, timeout: 2)
+        XCTAssertEqual(switched, 1, "a double tap switches the time, as a tap does")
+    }
+
+    // MARK: the full chart when all samples arrive (F06)
+
+    /// A five-minute ride, a reading a second.
+    private func seedRide() throws -> (RideLibrary, String) {
+        let library = try RideLibrary(directory: root.appendingPathComponent("rides"), heldDirectory: root.appendingPathComponent("rides-held"))
+        let id = try library.start(scooterId: "UT5", label: "Harbour loop", wallMs: Self.wall, monoMs: 1000)
+        for s in 0..<300 {
+            let mono = 1000 + Int64(s) * 1000
+            let kmh = 18 + 4 * sin(Double(s) / 20)
+            try library.sample(wallMs: Self.wall + Int64(s) * 1000, monoMs: mono, readings: [
+                ("voltage_v", RideJournal.Reading(number: 52 - Double(s) * 0.004, unit: "V", sourceCmd: 0x72, updatedMonoMs: mono)),
+                ("current_a", RideJournal.Reading(number: 3 + kmh * 0.5, unit: "A", sourceCmd: 0x72, updatedMonoMs: mono)),
+                ("speed_kmh", RideJournal.Reading(number: kmh, updatedMonoMs: mono)),
+                ("battery_percent", RideJournal.Reading(number: (84 - Double(s) / 45.0).rounded(.down), updatedMonoMs: mono))])
+        }
+        _ = try library.stop(wallMs: Self.wall + 300_000, monoMs: 301_000)
+        return (library, id)
+    }
+
+    @MainActor
+    func testTheFullChartKeepsItsPageWhenAllSamplesArrive() throws {
+        let (library, id) = try seedRide()
+        let points = try library.trend(id)
+        settings.set(["power_w", "speed_kmh"], forKey: RideChartPanel.choiceKey)
+        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings, ridesRoot: root)
+        model.rides.open()
+        spin(until: { model.rides.storageReady && model.rides.history == .loaded })
+        let ride = try XCTUnwrap(model.rides.rides.first { $0.id == id })
+        // The full load waits on the chart queue while the page is scrolled.
+        RideController.chartQueue.suspend()
+        var held = true
+        defer { if held { RideController.chartQueue.resume() } }
+        // 320 by 480: the page doesn't fit, so it scrolls with the chart at its fixed height.
+        let page = show(RideChartFullView(id: id, ride: ride, preview: points, units: "km", settings: settings, rides: model.rides),
+                        width: 320, height: 480)
+        let scroll = try XCTUnwrap(views(under: page).compactMap { $0 as? UIScrollView }.first { $0.contentSize.height > $0.bounds.height + 40 },
+                                   "the page scrolls")
+        let surface = try XCTUnwrap(views(under: page).first { $0.gestureRecognizers?.contains { $0 is UIPinchGestureRecognizer } ?? false },
+                                    "the chart's touch surface")
+        scroll.setContentOffset(CGPoint(x: 0, y: 40), animated: false)
+        spin(0.2)
+        // The full load answers: its journal read (the rides queue, already waiting on the chart queue), its series built
+        // (the chart queue), its answer on main; each queue keeps its order, so a mark sent after it lands after it.
+        var read = false
+        model.rides.queue.async { DispatchQueue.main.async { read = true } }
+        spin(until: { read }, timeout: 5)
+        RideController.chartQueue.resume()
+        held = false
+        var answered = false
+        RideController.chartQueue.async { DispatchQueue.main.async { answered = true } }
+        spin(until: { answered }, timeout: 5)
+        XCTAssertTrue(answered)
+        // The crossfade's 0.22 s run ends.
+        spin(0.8)
+        let now = views(under: page)
+        XCTAssertTrue(now.contains { $0 === scroll }, "the same scroll view")
+        XCTAssertEqual(scroll.contentOffset.y, 40, accuracy: 0.5, "the page stays where it was scrolled")
+        XCTAssertTrue(now.contains { $0 === surface }, "the same touch surface: a pinch in progress goes on")
+    }
+}
+
+/// SwiftUI builds its VoiceOver elements only for an assistive client. In a test the app's accessibility automation is
+/// turned on for that (as AccessibilitySnapshot's ASAccessibilityEnabler does), and put back after.
+enum TestAccessibility {
+    private typealias Getter = @convention(c) () -> Int32
+    private typealias Setter = @convention(c) (Int32) -> Void
+    private static let library: UnsafeMutableRawPointer? = {
+        let path = "/usr/lib/libAccessibility.dylib"
+        if let simulator = ProcessInfo.processInfo.environment["IPHONE_SIMULATOR_ROOT"], let handle = dlopen(simulator + path, RTLD_NOW) {
+            return handle
+        }
+        return dlopen(path, RTLD_NOW)
+    }()
+
+    private static func pair(_ get: String, _ set: String) -> (Getter, Setter)? {
+        guard let library, let g = dlsym(library, get), let s = dlsym(library, set) else { return nil }
+        return (unsafeBitCast(g, to: Getter.self), unsafeBitCast(s, to: Setter.self))
+    }
+
+    private static var switches: [(Getter, Setter)] {
+        [pair("_AXSAutomationEnabled", "_AXSSetAutomationEnabled"),
+         pair("_AXSApplicationAccessibilityEnabled", "_AXSApplicationAccessibilitySetEnabled")].compactMap { $0 }
+    }
+
+    /// Turns it on; returns what each switch was.
+    @MainActor
+    static func turnOn() -> [Int32] {
+        let was = switches.map { $0.0() }
+        for s in switches { s.1(1) }
+        // Let UIKit load its accessibility support before anything is hosted.
+        let end = Date().addingTimeInterval(0.5)
+        while Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        return was
+    }
+
+    static func restore(_ was: [Int32]) {
+        for (s, value) in zip(switches, was) { s.1(value) }
+    }
+
+    /// Every accessibility element and view under `root`, depth first.
+    @MainActor
+    static func elements(in root: NSObject) -> [NSObject] {
+        var out: [NSObject] = []
+        var seen = Set<ObjectIdentifier>()
+        func walk(_ object: NSObject, _ depth: Int) {
+            guard depth < 80, seen.insert(ObjectIdentifier(object)).inserted else { return }
+            out.append(object)
+            var children: [Any] = []
+            if let list = object.accessibilityElements {
+                children += list
+            } else {
+                let count = object.accessibilityElementCount()
+                if count != NSNotFound && count > 0 { children += (0..<count).compactMap { object.accessibilityElement(at: $0) } }
+            }
+            if let view = object as? UIView { children += view.subviews }
+            for child in children { if let child = child as? NSObject { walk(child, depth + 1) } }
+        }
+        walk(root, 0)
+        return out
+    }
+
+    static func identifier(_ object: NSObject) -> String? {
+        guard object.responds(to: #selector(getter: UIAccessibilityIdentification.accessibilityIdentifier)) else { return nil }
+        return object.value(forKey: "accessibilityIdentifier") as? String
+    }
+}

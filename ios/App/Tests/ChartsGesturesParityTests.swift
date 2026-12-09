@@ -98,6 +98,30 @@ final class ChartsGesturesParityTests: XCTestCase {
         XCTAssertEqual(ChargeAxisText.labels(line(ChargeChartData.POWER, "W", [(0, nil)])).dropFirst(), ["—", "—", "—", "—", "—"])
     }
 
+    /// #1043 r1 F03: a restored journal's absurd but finite estimate opens its chart's axis without trapping. Every path the
+    /// axis takes (the column widths, the day check, each label) reads the time as ChargeChartMs.whole does, saturating
+    /// past Int64's range (#730 r1 F12), on its own scale and on the one the line gives itself.
+    func testChargeAxisOpensWithAnAbsurdFiniteEstimate() {
+        let utc = TimeZone(identifier: "UTC")!
+        let start: Double = 1_795_000_000_000
+        for absurd in [1e300, -1e300, 9.3e18, -9.3e18] {
+            let points: [(Int64, Double?)] = [(0, start), (60_000, absurd)]
+            let own = RideChartData.Series(key: ChargeChartData.FINISH, unit: ChargeChartData.UNIT_TIME, color: 0xffe69f00, index: 0,
+                                           values: points.map { RideChartData.Value(time: $0.0, value: $0.1, segment: 0) }, scale: nil)
+            let given = line(ChargeChartData.FINISH, ChargeChartData.UNIT_TIME, points,
+                             scale: ChartScale.Range(Swift.min(start, absurd), Swift.max(start, absurd)))
+            for finish in [own, given] {
+                let axes = ChargeChartData.axes([finish])
+                XCTAssertEqual(ChargeAxisText.columns(axes, zone: utc), [96], "\(absurd): the ends fall on different days")
+                XCTAssertTrue(ChargeAxisText.crossesDay(finish, zone: utc), "\(absurd)")
+                let labels = ChargeAxisText.labels(finish)
+                XCTAssertEqual(labels.count, 6, "\(absurd)")
+                XCTAssertEqual(labels.first, ChargeStatsUnit.symbol(ChargeChartData.UNIT_TIME))
+                _ = ChargeAxisText.label(finish, absurd, zone: utc)
+            }
+        }
+    }
+
     func testChargeCursorStartsAtTheLastSampleEveryLineHas() {
         let power = line("power_w", [(0, 1), (60_000, 2), (120_000, 3)])
         let battery = line("battery_percent", "%", [(0, 40), (90_000, 41), (120_000, nil)])
@@ -134,11 +158,11 @@ final class ChartsGesturesParityTests: XCTestCase {
     func testAndroidTooltipPlacement() {
         typealias T = AndroidTooltip
         // Centred on the touch on a wide view, kept on the screen.
-        XCTAssertEqual(T.left(touchX: 100, bubble: 120, anchorWidth: 200, anchorMinX: 20, screen: 375), 40)
-        XCTAssertEqual(T.left(touchX: 190, bubble: 120, anchorWidth: 200, anchorMinX: 250, screen: 375), 5)
-        XCTAssertEqual(T.left(touchX: 5, bubble: 120, anchorWidth: 200, anchorMinX: 10, screen: 375), -10)
+        XCTAssertEqual(T.left(touchX: 100, bubble: 120, anchorWidth: 200, anchorMinX: 20, visible: 0...375), 40)
+        XCTAssertEqual(T.left(touchX: 190, bubble: 120, anchorWidth: 200, anchorMinX: 250, visible: 0...375), 5)
+        XCTAssertEqual(T.left(touchX: 5, bubble: 120, anchorWidth: 200, anchorMinX: 10, visible: 0...375), -10)
         // A narrow view: centred on the view.
-        XCTAssertEqual(T.left(touchX: 5, bubble: 60, anchorWidth: 80, anchorMinX: 100, screen: 375), 10)
+        XCTAssertEqual(T.left(touchX: 5, bubble: 60, anchorWidth: 80, anchorMinX: 100, visible: 0...375), 10)
         // Above a short view by 16 pt; below it with no room above; above the touch on a tall one.
         XCTAssertEqual(T.top(touchY: 20, bubble: 40, anchorHeight: 80, anchorMinY: 300), -56)
         XCTAssertEqual(T.top(touchY: 20, bubble: 40, anchorHeight: 80, anchorMinY: 30), 96)
@@ -146,6 +170,32 @@ final class ChartsGesturesParityTests: XCTestCase {
         XCTAssertEqual(T.hideAfter, 1.5)
         // The words wrap at the 256 pt message less its sides.
         XCTAssertEqual(T.textWidth(String(repeating: "Estimating ", count: 20)), 224)
+    }
+
+    /// #1043 r1 F01: the bubble is drawn inside Home's scroll view, which clips it, so it keeps to what that scroll view
+    /// shows (within the window), not only to the window: below the tile when the scroll view's top leaves no room above,
+    /// and inside a scroll view narrower than the window.
+    func testAndroidTooltipKeepsToTheVisibleScrollFrame() {
+        typealias T = AndroidTooltip
+        let window = CGSize(width: 375, height: 812)
+        // Home scrolled so the tile is 40 pt under the scroll view's top, which is 120 pt down the window. The scroll
+        // view's bounds come in the tile's own space (GeometryProxy.bounds(of: .scrollView)).
+        let tile = CGRect(x: 16, y: 160, width: 168, height: 80)
+        let shown = T.visible(anchor: tile, window: window, viewport: CGRect(x: -16, y: -40, width: 375, height: 600))
+        XCTAssertEqual(shown, CGRect(x: 0, y: 120, width: 375, height: 600))
+        XCTAssertEqual(T.top(touchY: 20, bubble: 40, anchorHeight: 80, anchorMinY: tile.minY, visibleTop: shown.minY), 96,
+                       "the window has room above, the scroll view hasn't: below")
+        XCTAssertEqual(T.top(touchY: 20, bubble: 40, anchorHeight: 80, anchorMinY: 300, visibleTop: shown.minY), -56, "room above: above")
+        // No scroll view, or one reaching past the window's edges: the window.
+        XCTAssertEqual(T.visible(anchor: tile, window: window, viewport: nil), CGRect(origin: .zero, size: window))
+        XCTAssertEqual(T.visible(anchor: CGRect(x: 16, y: 30, width: 168, height: 80), window: window,
+                                 viewport: CGRect(x: -16, y: -100, width: 375, height: 900)), CGRect(origin: .zero, size: window))
+        // A scroll view narrower than the window (a side pane from x 384): kept inside its sides.
+        let pane = T.visible(anchor: CGRect(x: 400, y: 300, width: 200, height: 80), window: CGSize(width: 800, height: 600),
+                             viewport: CGRect(x: -16, y: -300, width: 300, height: 600))
+        XCTAssertEqual(pane, CGRect(x: 384, y: 0, width: 300, height: 600))
+        XCTAssertEqual(T.left(touchX: 10, bubble: 120, anchorWidth: 200, anchorMinX: 400, visible: pane.minX...pane.maxX), -16)
+        XCTAssertEqual(T.left(touchX: 190, bubble: 200, anchorWidth: 200, anchorMinX: 400, visible: pane.minX...pane.maxX), 84)
     }
 
     // MARK: the estimate tip (C10)

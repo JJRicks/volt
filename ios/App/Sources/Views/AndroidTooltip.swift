@@ -28,21 +28,24 @@ enum AndroidTooltip {
 
     /// The bubble's left edge in the anchor's space (its margin included): centred on the touch on a wide anchor, else
     /// on the anchor, then kept on the screen (`anchorMinX` and `screen` in the screen's space).
-    static func left(touchX: CGFloat, bubble: CGFloat, anchorWidth: CGFloat, anchorMinX: CGFloat, screen: CGFloat) -> CGFloat {
+    static func left(touchX: CGFloat, bubble: CGFloat, anchorWidth: CGFloat, anchorMinX: CGFloat, visible: ClosedRange<CGFloat>) -> CGFloat {
         let centre = anchorWidth >= precise ? touchX : anchorWidth / 2
         let x = anchorMinX + centre - bubble / 2
-        let kept = max(0, min(x, screen - bubble))
+        let kept = max(0, min(x, visible.upperBound - bubble))
         return kept - anchorMinX
     }
 
     /// The bubble's top in the anchor's space (its margin included): above the anchor (above the touch on a tall one),
     /// else below it when that would leave the screen's top (`anchorMinY` in the screen's space).
-    static func top(touchY: CGFloat, bubble: CGFloat, anchorHeight: CGFloat, anchorMinY: CGFloat) -> CGFloat {
+    static func top(touchY: CGFloat, bubble: CGFloat, anchorHeight: CGFloat, anchorMinY: CGFloat, visibleTop: CGFloat = 0) -> CGFloat {
         let tall = anchorHeight >= precise
         let aboveEdge = tall ? touchY - extra : 0, belowEdge = tall ? touchY + extra : anchorHeight
         let above = aboveEdge - offset - bubble
         return anchorMinY + above >= 0 ? above : belowEdge + offset
     }
+
+    /// STUB (failing-first): the window, as before.
+    static func visible(anchor: CGRect, window: CGSize, viewport: CGRect?) -> CGRect { CGRect(origin: .zero, size: window) }
 }
 
 /// The bubble itself, its margin included.
@@ -86,7 +89,7 @@ private struct AndroidTooltipAnchor: ViewModifier {
                         .fixedSize()
                         .onGeometryChange(for: CGSize.self) { $0.size } action: { bubble = $0 }
                         .offset(x: AndroidTooltip.left(touchX: touch.x, bubble: bubble.width, anchorWidth: frame.width,
-                                                       anchorMinX: frame.minX, screen: VoltScene.window(window).width),
+                                                       anchorMinX: frame.minX, visible: 0...VoltScene.window(window).width),
                                 y: AndroidTooltip.top(touchY: touch.y, bubble: bubble.height, anchorHeight: frame.height,
                                                       anchorMinY: frame.minY))
                         .opacity(bubble == .zero ? 0 : 1)
