@@ -6,7 +6,6 @@ import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
@@ -66,7 +65,7 @@ final class BackupSaveCheck {
             throw new BackupException(BackupException.Code.NO_SPACE, M.backupEngineNotEnoughFreeStorage());
         Set<String> selected = new LinkedHashSet<>(categories);
         BackupArchive.Prepared prepared = null;
-        MessageDigest digest = sha256();
+        MessageDigest digest = RideArchive.sha();
         long length;
         try (Counting in = new Counting(new FileInputStream(file), digest)) {
             prepared = BackupArchive.stage(storage, in, password);
@@ -95,7 +94,7 @@ final class BackupSaveCheck {
     static boolean matches(Source saved, Checked checked, Cancel cancel, long stallMillis) {
         if (saved == null || checked == null) return false;
         ReadBack job = new ReadBack(saved, checked, cancel);
-        Thread reader = new Thread(job, "volt-backup-read-back"); reader.setDaemon(true); reader.start();
+        Thread reader = new Thread(job); reader.setDaemon(true); reader.start();
         try {
             synchronized (job) {
                 while (!job.done) {
@@ -120,7 +119,7 @@ final class BackupSaveCheck {
             try (InputStream in = saved.open()) {
                 synchronized (this) { if (abandoned) return; open = in; progressAt = System.nanoTime(); }
                 if (in != null) {
-                    MessageDigest digest = sha256(); byte[] buffer = new byte[BLOCK]; long total = 0; boolean over = false;
+                    MessageDigest digest = RideArchive.sha(); byte[] buffer = new byte[BLOCK]; long total = 0; boolean over = false;
                     for (int n; (n = in.read(buffer)) != -1; ) {
                         synchronized (this) { if (abandoned) return; progressAt = System.nanoTime(); }
                         if (cancel != null && cancel.cancelled()) { over = true; break; }
@@ -137,7 +136,7 @@ final class BackupSaveCheck {
             InputStream in;
             synchronized (this) { abandoned = true; in = open; open = null; }
             if (in == null) return;
-            Thread closer = new Thread(() -> { try { in.close(); } catch (IOException | RuntimeException ignored) { } }, "volt-backup-read-back-close");
+            Thread closer = new Thread(() -> { try { in.close(); } catch (IOException | RuntimeException ignored) { } });
             closer.setDaemon(true); closer.start();
         }
     }
@@ -145,10 +144,6 @@ final class BackupSaveCheck {
     /** The KeyBackups records to write: the checked copy's, only once the saved file matched it; otherwise none. */
     static Map<String, String> evidence(Checked checked, boolean savedMatches) {
         return checked != null && savedMatches ? checked.keys : Collections.<String, String>emptyMap();
-    }
-
-    private static MessageDigest sha256() throws IOException {
-        try { return MessageDigest.getInstance("SHA-256"); } catch (NoSuchAlgorithmException missing) { throw new IOException(missing); }
     }
 
     /** Counts and digests every byte read; mark and reset aren't offered, so nothing is counted twice. */
