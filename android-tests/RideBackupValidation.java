@@ -135,9 +135,18 @@ public final class RideBackupValidation extends ValidationInstrumentation {
         await(()->{try{return ((java.util.concurrent.atomic.AtomicInteger)field(transfer,"OPERATIONS")).get()==0;}catch(Exception e){throw new RuntimeException(e);}},"Synthetic worker did not finish");
         onMain(()->callUnchecked(transfer,"retry",new Class<?>[]{String.class},""));
     }
+    /**
+     * Save, then retry after the destination fails on close. Since 2.0.8 (BackupSaveCheck) a save counts only once the saved
+     * document reads back with the checked copy's length and SHA-256, so this sets what the real flow holds by then:
+     * checkedCopy (from the check before the picker) and savedTo (the picked document: here a real file the retry writes).
+     */
     private void failedDestinationClose(BackupActivity transfer,byte[] archiveBytes)throws Exception {
         File ready=new File(getTargetContext().getCacheDir(),"synthetic-export-retry.voltbackup");Files.write(ready.toPath(),archiveBytes);
-        onMain(()->{setField(transfer,"terminal",false);setField(transfer,"exported",ready);((View)fieldQuiet(transfer,"action")).setVisibility(View.VISIBLE);callUnchecked(transfer,"setBusy",new Class<?>[]{String.class},"Saving synthetic backup");});
+        // The destination already holds an exact copy when close fails: the close failure alone must keep the save unsaved.
+        File saved=new File(getTargetContext().getCacheDir(),"synthetic-saved-retry.voltbackup");Files.write(saved.toPath(),archiveBytes);
+        Constructor<?> checkedType=Class.forName("com.jjricks.volt.BackupSaveCheck$Checked").getDeclaredConstructor(long.class,byte[].class,Map.class);checkedType.setAccessible(true);
+        Object checked=checkedType.newInstance((long)archiveBytes.length,java.security.MessageDigest.getInstance("SHA-256").digest(archiveBytes),Collections.<String,String>emptyMap());
+        onMain(()->{setField(transfer,"terminal",false);setField(transfer,"exported",ready);setField(transfer,"checkedCopy",checked);setField(transfer,"savedTo",Uri.fromFile(saved));((View)fieldQuiet(transfer,"action")).setVisibility(View.VISIBLE);callUnchecked(transfer,"setBusy",new Class<?>[]{String.class},"Saving synthetic backup");});
         ByteArrayOutputStream broken=new ByteArrayOutputStream(){@Override public void close()throws IOException{throw new IOException("Injected document close failure");}};
         call(transfer.getClass(),transfer,"saveExport",new Class<?>[]{File.class,OutputStream.class},ready,broken);
         await(()->!Boolean.TRUE.equals(fieldQuiet(transfer,"busy")),"Save failure did not become retryable");
@@ -146,10 +155,12 @@ public final class RideBackupValidation extends ValidationInstrumentation {
         // retry() runs on the main thread after busy clears; wait for it rather than racing it.
         await(()->!Boolean.TRUE.equals(fieldQuiet(transfer,"terminal"))&&((View)fieldQuiet(transfer,"action")).isEnabled()&&((View)fieldQuiet(transfer,"action")).getVisibility()==View.VISIBLE,"Close failure leaves retry visible and enabled");
         require(!((TextView)field(transfer,"status")).getText().toString().equals("Backup saved."),"Close failure is not reported as saved");
-        ByteArrayOutputStream good=new ByteArrayOutputStream();onMain(()->callUnchecked(transfer,"setBusy",new Class<?>[]{String.class},"Retrying synthetic backup"));
-        call(transfer.getClass(),transfer,"saveExport",new Class<?>[]{File.class,OutputStream.class},ready,good);
+        require(saved.delete(),"Synthetic destination cleared before the retry");
+        onMain(()->callUnchecked(transfer,"setBusy",new Class<?>[]{String.class},"Retrying synthetic backup"));
+        call(transfer.getClass(),transfer,"saveExport",new Class<?>[]{File.class,OutputStream.class},ready,new FileOutputStream(saved));
         await(()->Boolean.TRUE.equals(fieldQuiet(transfer,"terminal")),"Successful retry did not complete");
-        require(!ready.exists()&&field(transfer,"exported")==null&&Arrays.equals(archiveBytes,good.toByteArray()),"Successful retry writes exact archive then removes staging");
+        require(!ready.exists()&&field(transfer,"exported")==null&&Arrays.equals(archiveBytes,Files.readAllBytes(saved.toPath())),"Successful retry writes exact archive then removes staging");
+        require("Backup saved.".equals(((TextView)field(transfer,"status")).getText().toString()),"Retry that reads back intact says Backup saved.");saved.delete();
     }
     private static void setField(Object target,String name,Object value){try{Field f=target.getClass().getDeclaredField(name);f.setAccessible(true);f.set(target,value);}catch(Exception e){throw new RuntimeException(e);}}
     private void render(View view,String name){
