@@ -96,6 +96,8 @@ final class RideController: ObservableObject {
     private var messageSerial = 0
     /// Tests: runs on the queue before each journal is read (a slow library).
     var beforeEachRead: (() -> Void)?
+    /// Tests and renders: runs on the warning codes' queue before each codes replay (a slow journal; #992).
+    var beforeWarningRead: (() -> Void)?
     /// The link's facts, gathered on the main thread (AppModel gives them).
     var facts: () -> Facts = { Facts() }
     /// A charge recording's say on a ride started by hand (AppModel+Charging): nil lets it start, else the refusal's words.
