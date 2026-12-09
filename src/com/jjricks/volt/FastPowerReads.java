@@ -151,7 +151,7 @@ final class FastPowerReads {
         boolean joined = shared;
         outstanding = shared = false; misses++;
         if (ambiguous) return true;
-        late.timedOut(nowMs, joined);
+        late.timedOut(nowMs, joined, askedMs);
         if (++missesInRow >= MISSES_TO_STOP && stop == FastSpeedReads.Stop.NONE) stop = FastSpeedReads.Stop.MISSES;
         return true;
     }
@@ -184,7 +184,7 @@ final class FastPowerReads {
      * one that isn't a faster read's (NONE) is not ours. Returns the reading it accepted for showing, or null.
      */
     Sample answered(int status, byte[] payload, Integer signState, long nowMs) {
-        if (late.take(nowMs)) {
+        if (late.take(nowMs) != null) {
             if (outstanding) ambiguous = true;
             if (stop == FastSpeedReads.Stop.NONE && supported) {
                 if (status != 0) stop = FastSpeedReads.Stop.REFUSED;

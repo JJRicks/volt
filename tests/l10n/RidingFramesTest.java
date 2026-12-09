@@ -329,7 +329,7 @@ public final class RidingFramesTest {
         check(screen.contains("session.stoppedGate.update(now, ble != null && ble.connected(), ble != null && ble.stationary(), ble == null ? null : gateKmh(ble, now))")
                 && screen.contains("RidingValues.gateKmh(ble.telemetry.liveSpeedKmh(now), ble.fastSpeedKmh(), ble.fastSpeedMs(), ble.fastMovingKmh(), ble.fastMovingMs(), now)"), "the tune button, Lock and Record follow the live speed's gate (a fresh faster speed counts too)");
         check(screen.contains("if (sheetState.update(liveKmh())) dismissSheet();"), "live speed alone closes the menu");
-        check(screen.contains("long now = SystemClock.elapsedRealtime();\n        return RidingFrames.menuKmh(ble.connected(), ble.telemetry.takeSpeedPeak(now), ble.fastSpeedKmh(), ble.fastSpeedMs(), now);"), "only this connection's fresh readings count, peak and a fresh faster speed included, on the clock they arrive on, and stale settings don't matter");
+        check(screen.contains("long now = SystemClock.elapsedRealtime();\n        return RidingFrames.menuKmh(ble.connected(), ble.telemetry.takeSpeedPeak(now), ble.takeFastSpeedPeak(now), now, now);"), "only this connection's fresh readings count, peak and the faster speeds' peak since the last look included, on the clock they arrive on, and stale settings don't matter");
         check(screen.contains("if (!menuChangeAllowed()) return;"), "a menu change looks at the newest speed, not the last screen refresh");
         check(screen.contains("liveKmh(); // Speeds from before the menu opened"), "a menu starts with a clean peak");
         String more = new String(Files.readAllBytes(Paths.get("src/com/jjricks/volt/MoreScreen.java")), StandardCharsets.UTF_8);
