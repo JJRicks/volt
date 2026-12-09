@@ -442,6 +442,14 @@ public final class NightScheduleTest {
                     && NightPlaces.firstFixWall(write(dir, "f2-phone.csv", "event\nGPS,0,1,1,1,1\nGPS,-5,1,1,1,1\nGPS,abc,1\nGPS,17", 1)) == Long.MIN_VALUE
                     && NightPlaces.firstFixWall(write(dir, "f3-phone.csv", "event\nGPS,,1\nGPS,1700000000000,1,1,1,1\n", 1)) == 1_700_000_000_000L,
                     "firstFixWall: no GPS row, zero, negative, malformed and a torn last row; then the first readable one");
+            // #985 r1 F03: one huge line (a corrupt restored journal) is read only up to READ_BYTES, never whole.
+            StringBuilder huge = new StringBuilder("event\n");
+            for (int i = 0; i < NightPlaces.READ_BYTES + 10; i++) huge.append('x');
+            check(NightPlaces.firstFixWall(write(dir, "f4-phone.csv", huge + "\nGPS,1700000000000,1,1,1,1\n", 1)) == Long.MIN_VALUE,
+                    "firstFixWall: a fix past READ_BYTES behind one huge line is not read");
+            check(NightPlaces.firstFixWall(write(dir, "f5-phone.csv", "event\n" + huge.substring(6, 6 + NightPlaces.READ_BYTES / 2) + "\nGPS,1700000000000,1,1,1,1\r\n", 1)) == 1_700_000_000_000L
+                    && NightPlaces.firstFixWall(write(dir, "f6-phone.csv", "event\nGPS,1700000000000", 1)) == Long.MIN_VALUE,
+                    "firstFixWall: a fix after a long line within the budget, with CRLF; an unended wall time doesn't count");
         } finally {
             File[] left = dir.listFiles();
             if (left != null) for (File f : left) f.delete();
