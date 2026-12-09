@@ -155,11 +155,11 @@ final class RidesParityRenderTests: XCTestCase {
         // The page fills in after it appears (the ride, its phone recording, the warning codes): wait until its scroll
         // content keeps one height for a second (at 2 s it was still the first 456 pt), else the shot is of a page
         // still growing under the bottom anchor.
-        var height: CGFloat = -1, steady = Date()
+        var filled: CGFloat = -1, steady = Date()
         let limit = Date().addingTimeInterval(20)
         while Date() < limit {
             let now = Self.scrollView(in: host.view, scrolling: false)?.contentSize.height ?? 0
-            if now != height { height = now; steady = Date() } else if Date().timeIntervalSince(steady) >= 1 { break }
+            if now != filled { filled = now; steady = Date() } else if Date().timeIntervalSince(steady) >= 1 { break }
             RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         }
         // Without a scroll view taller than the window, one shot is the page.
