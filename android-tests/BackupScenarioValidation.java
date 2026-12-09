@@ -271,7 +271,7 @@ public final class BackupScenarioValidation extends ValidationInstrumentation {
         }
         Thread.sleep(600); waitForIdleSync();
         require(Boolean.TRUE.equals(fieldQuiet(backup, "busy")), "The page is waiting");
-        if (progress[0] != null) require(view(backup, "restore-progress-bar") != null, "The bar shows while waiting");
+        if (progress[0] != null) require(fieldQuiet(backup, "bar") != null, "The bar shows while waiting");
         return progress[0] != null;
     }
     /** Ends a render's wait as a refused step does (retry), so the page takes taps again. */
@@ -281,8 +281,9 @@ public final class BackupScenarioValidation extends ValidationInstrumentation {
         runOnMainSync(() -> { try { retry.invoke(backup, ""); } catch (Exception e) { failure[0] = e; } });
         if (failure[0] != null) throw failure[0];
         waitForIdleSync();
-        require(view(backup, "restore-progress-bar") == null, "The bar goes when the wait ends");
+        require(!hasField(backup, "bar") || fieldQuiet(backup, "bar") == null, "The bar goes when the wait ends");
     }
+    private static boolean hasField(Object object, String name) { try { object.getClass().getDeclaredField(name); return true; } catch (NoSuchFieldException none) { return false; } }
     private static int constant(Class<?> type, String name) throws Exception { java.lang.reflect.Field f = type.getDeclaredField(name); f.setAccessible(true); return f.getInt(null); }
     private static java.lang.reflect.Method method(Class<?> type, String name) {
         for (java.lang.reflect.Method m : type.getDeclaredMethods()) if (m.getName().equals(name) && !java.lang.reflect.Modifier.isStatic(m.getModifiers())) { m.setAccessible(true); return m; }

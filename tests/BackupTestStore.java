@@ -80,6 +80,9 @@ final class BackupTestStore implements BackupArchive.Storage {
         return result;
     }
     public long usableSpace(File directory) { return usable; }
+    /** Where the engine reports its steps (RestoreProgressTest, RestoreTimingProbe); none unless a test sets one. */
+    RestoreProgress progress = RestoreProgress.NONE;
+    public RestoreProgress progress() { return progress; }
     public void step(String boundary) throws IOException {
         events.add(boundary);
         if (boundary.equals(failStep)) { failStep = null; throw new IOException("Injected failure at " + boundary); }

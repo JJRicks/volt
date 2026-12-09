@@ -30,9 +30,10 @@ public final class RestoreTimingProbe {
         BackupTestStore fresh = new BackupTestStore(new File(root, "fresh"));
         Timed staged = stage(fresh, backup);
         print("replace/stage: %s", staged);
-        t = System.nanoTime(); BackupArchive.Plan plan = BackupArchive.plan(fresh, staged.prepared, BackupTestStore.all(), true, Collections.<String, String>emptyMap());
+        BackupArchive.Plan plan;
+        try (Watch w = new Watch(fresh, "review", -1)) { t = System.nanoTime(); plan = BackupArchive.plan(fresh, staged.prepared, BackupTestStore.all(), true, Collections.<String, String>emptyMap()); }
         print("replace/review (plan): %s", ms(t));
-        t = System.nanoTime(); BackupTransaction.apply(fresh, plan); print("replace/apply: %s", ms(t));
+        try (Watch w = new Watch(fresh, "apply", -1)) { t = System.nanoTime(); BackupTransaction.apply(fresh, plan); } print("replace/apply: %s", ms(t));
         check(fresh, rides);
         AppDataArchive.deleteTree(fresh.root);
 
@@ -46,14 +47,14 @@ public final class RestoreTimingProbe {
         Map<String, String> chosen = new LinkedHashMap<>();
         for (BackupArchive.Destination d : BackupArchive.destinations(other, staged.prepared, BackupTestStore.all())) chosen.put(d.source, d.suggested != null ? d.suggested : BackupArchive.SKIP);
         print("merge/destinations: %s", chosen.values());
-        t = System.nanoTime(); plan = BackupArchive.plan(other, staged.prepared, BackupTestStore.all(), false, chosen);
+        try (Watch w = new Watch(other, "review", -1)) { t = System.nanoTime(); plan = BackupArchive.plan(other, staged.prepared, BackupTestStore.all(), false, chosen); }
         print("merge/review (plan): %s", ms(t));
-        t = System.nanoTime(); BackupTransaction.apply(other, plan); print("merge/apply: %s", ms(t));
+        try (Watch w = new Watch(other, "apply", -1)) { t = System.nanoTime(); BackupTransaction.apply(other, plan); } print("merge/apply: %s", ms(t));
         print("merge: %d rides here after", Objects.requireNonNull(new File(other.files(), "rides").list()).length);
 
         // The same file again onto that phone: every ride is already here (each compared by digest).
         staged = stage(other, backup);
-        t = System.nanoTime(); plan = BackupArchive.plan(other, staged.prepared, BackupTestStore.all(), false, chosen);
+        try (Watch w = new Watch(other, "review", -1)) { t = System.nanoTime(); plan = BackupArchive.plan(other, staged.prepared, BackupTestStore.all(), false, chosen); }
         print("again/review (plan): %s; %s", ms(t), plan.lines);
         BackupArchive.discard(other, staged.prepared);
         AppDataArchive.deleteTree(other.root);
@@ -73,6 +74,8 @@ public final class RestoreTimingProbe {
         print("parts/validateText every ride file: %s", ms(t));
         t = System.nanoTime(); for (File f : all) if (f.getParentFile().getName().equals("rides")) RideStore.inspectJournal(f);
         print("parts/inspectJournal every journal: %s", ms(t));
+        t = System.nanoTime(); for (File f : all) if (f.getParentFile().getName().equals("rides")) RideStore.inspectStaged(f);
+        print("parts/inspectStaged every journal (no per-character lock): %s", ms(t));
         t = System.nanoTime(); for (File f : all) try (FileOutputStream out = new FileOutputStream(f, true)) { out.getFD().sync(); }
         print("parts/fsync every staged file (%d): %s", all.size(), ms(t));
         t = System.nanoTime(); for (File f : all) if (f.getParentFile().getName().equals("rides")) RideStore.reassignJournal(f, C);
@@ -90,7 +93,36 @@ public final class RestoreTimingProbe {
     }
     static Timed stage(BackupTestStore store, File backup) throws IOException {
         long t = System.nanoTime();
-        try (InputStream in = new FileInputStream(backup)) { BackupArchive.Prepared prepared = BackupArchive.stage(store, in, BackupTestStore.PASSWORD); return new Timed(prepared, System.nanoTime() - t); }
+        try (InputStream in = new FileInputStream(backup); Watch watch = new Watch(store, "stage", backup.length())) { BackupArchive.Prepared prepared = BackupArchive.stage(store, in, BackupTestStore.PASSWORD); return new Timed(prepared, System.nanoTime() - t); }
+    }
+    static final String[] NAMES = {"idle", "unpacking", "rides", "charges", "history", "matching", "safety copy", "saving"};
+    /**
+     * Watches a store's progress every 10 ms while one wait runs: prints each step's time, and the longest stretch the bar
+     * held one value (the screen's "never stuck" rule) when that is over 250 ms.
+     */
+    static final class Watch implements AutoCloseable {
+        final Thread thread; volatile boolean done; final String label; final BackupTestStore store;
+        Watch(BackupTestStore store, String label, long size) {
+            this.store = store; this.label = label;
+            RestoreProgress progress = new RestoreProgress(); progress.source(size); store.progress = progress;
+            thread = new Thread(() -> {
+                long start = System.nanoTime(), stepStart = start, held = start, longest = 0; int serial = -1, step = 0; double fraction = -1; StringBuilder out = new StringBuilder();
+                while (!done) {
+                    RestoreProgress.Now now = progress.now(); long at = System.nanoTime();
+                    if (now.serial != serial) {
+                        if (serial >= 0) out.append(String.format(Locale.ROOT, " %s %.0f ms;", NAMES[step], (at - stepStart) / 1e6));
+                        serial = now.serial; step = now.step; stepStart = at;
+                    }
+                    if (now.fraction != fraction) { longest = Math.max(longest, at - held); held = at; fraction = now.fraction; }
+                    try { Thread.sleep(10); } catch (InterruptedException e) { break; }
+                }
+                long end = System.nanoTime(); longest = Math.max(longest, end - held);
+                out.append(String.format(Locale.ROOT, " %s %.0f ms", NAMES[step], (end - stepStart) / 1e6));
+                System.out.println("  " + label + " steps:" + out + String.format(Locale.ROOT, " | bar held one value at most %.0f ms, ended at %.3f", longest / 1e6, progress.now().fraction));
+            });
+            thread.setDaemon(true); thread.start();
+        }
+        @Override public void close() { done = true; try { thread.join(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); } store.progress = RestoreProgress.NONE; }
     }
     static void check(BackupTestStore store, int rides) throws IOException {
         int here = Objects.requireNonNull(new File(store.files(), "rides").list()).length;

@@ -146,6 +146,9 @@ sources+=("$TEST_DIR/RideWarningCodesTest.java")
 sources+=("$APP_DIR/android-tests/RidesOpenTiming.java" "$TEST_DIR/RidesOpenTimingTest.java")
 # Unified backup: category registry, archive, plan and transaction (pure Java, temporary files only).
 for name in BackupRegistry BackupJson BackupProfiles BackupArchive BackupTransaction; do sources+=("$APP_DIR/src/com/jjricks/volt/$name.java"); done
+# The restore's progress bar, its worker threads and the lock-free reader its checks use (2.0.9; RideStore reads with it too).
+for name in RestoreProgress RestoreWorkers PlainReader; do sources+=("$APP_DIR/src/com/jjricks/volt/$name.java"); done
+sources+=("$TEST_DIR/RestoreProgressTest.java")
 # Saved scooters Volt can't read (design A, 2.0.8): ScooterProfiles holds them, Back up and the Replace guard read its Set aside.
 sources+=("$APP_DIR/src/com/jjricks/volt/ScooterProfiles.java" "$APP_DIR/src/com/jjricks/volt/SetupException.java" "$TEST_DIR/ScooterProfilesTest.java")
 for name in BackupRegistryTest BackupTestStore BackupArchiveTest BackupPlanTest BackupTransactionTest; do sources+=("$TEST_DIR/$name.java"); done
@@ -381,7 +384,7 @@ if [[ -d /dev/shm && -w /dev/shm ]]; then
     # The java function puts its own -Djava.io.tmpdir first, and the later one on a command line wins.
     backup_java+=(-Djava.io.tmpdir="$TEST_SHM_TMP")
 fi
-for name in BackupArchiveTest BackupPlanTest BackupTransactionTest BackupSaveCheckTest ChargeRecordingBudgetTest; do
+for name in BackupArchiveTest BackupPlanTest BackupTransactionTest BackupSaveCheckTest ChargeRecordingBudgetTest RestoreProgressTest; do
     (cd "$APP_DIR" && "${backup_java[@]}" -cp "$TEST_BUILD_DIR/classes" "com.jjricks.volt.$name")
 done
 (cd "$APP_DIR" && "${backup_java[@]}" -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.RangeLearningTest)
