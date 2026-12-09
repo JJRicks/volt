@@ -23,6 +23,14 @@ import java.util.Locale;
  * (LEVEL_KMH wide: the answers must follow real changes of speed). A constant byte can only ever agree at one value per
  * 25.6 km/h band (e.g. 87: 8.7, 34.3, 59.9 km/h), so it never reaches LEVELS; at other cruises its answers don't fit
  * (the reads' disagreements, judged the same way) and it FAILS SPREAD.
+ * Slow scooters (Dec 9 2026): judged answers sit at 7 km/h or more, so one that never reads 20 km/h (a 20 km/h-limited
+ * model, an Eco cap, a slow rider) has only 3 levels and could never VERIFY. The levels may instead be SLOW_LEVELS fine
+ * levels on one link (FINE_KMH wide, under FINE_BINS x FINE_KMH = 25 km/h), the lowest and highest SLOW_SPAN_KMH or more
+ * apart, from answers within FINE_CLOSE_KMH of the reports' band. Levels are the answers' own unwrapped values (wire +
+ * 25.6 x k) and the fine range is narrower than one wrap, so a constant byte has one value there: one fine level, never
+ * more. Any byte at one steady speed (reports within +-0.5 km/h) keeps its tight answers inside 3 km/h, under
+ * SLOW_SPAN_KMH: the answers must follow a real change of speed here too. Fine levels aren't stored (the record and its
+ * diagnostics shape stay as they were): one ride has to show them.
  * Power: 0x72 is fresher than the reports between them (its current led the next report by up to 25 A on throttle
  * changes), so its answer is judged against the band the two reports span: voltage within VOLT_MARGIN_V, current within
  * AMP_MARGIN_A of it. Only loaded answers count (either report at HIGH_AMPS or more): parked time adds nothing. On the
@@ -58,6 +66,14 @@ final class FastVerify {
     /** Speed levels: agreeing answers in this many LEVEL_KMH-wide bins, LEVEL_SAMPLES each, before speed can VERIFY. */
     static final double LEVEL_KMH = 5;
     static final int LEVELS = 4, LEVEL_SAMPLES = 3, LEVEL_BINS = 30;
+    /**
+     * Slow scooters' second way to the levels, per link: answers within FINE_CLOSE_KMH of the band (LEVEL_SAMPLES each) in
+     * SLOW_LEVELS distinct FINE_KMH-wide fine levels under FINE_BINS x FINE_KMH, the lowest and highest SLOW_SPAN_KMH or
+     * more apart. FINE_BINS x FINE_KMH stays under FastSpeedReads.WRAP_KMH (a constant byte has one fine level at most),
+     * and SLOW_SPAN_KMH over 2 x FINE_CLOSE_KMH + 1 (one steady speed can't span it).
+     */
+    static final double FINE_KMH = 1, FINE_CLOSE_KMH = 1, SLOW_SPAN_KMH = 4;
+    static final int FINE_BINS = 25, SLOW_LEVELS = 4;
     static final double HIGH_AMPS = 5, VOLT_MARGIN_V = 0.5, AMP_MARGIN_A = 3, POWER_SHARE = 0.90;
     static final int WATCH_WINDOW = 20, STRIKES_TO_DEMOTE = 2;
     static final double WATCH_SHARE = 0.8;
@@ -85,10 +101,11 @@ final class FastVerify {
         /** The distinct levels so far (bits of levels). */
         int levelCount() { return Integer.bitCount(levels & ((1 << LEVEL_BINS) - 1)); }
         /**
-         * One judged answer: high (at speed or load), close (agreed). needLevels: VERIFIED also needs LEVELS levels (speed).
+         * One judged answer: high (at speed or load), close (agreed). needLevels: VERIFIED also needs LEVELS levels, or the
+         * link's fine levels (fine: bit i, i x FINE_KMH km/h) passing slowLevels (speed).
          * Never a verdict from one answer: SPREAD only once SAMPLES are judged and fewer than the share agreed.
          */
-        void judged(boolean high, boolean close, double share, boolean needLevels) {
+        void judged(boolean high, boolean close, double share, boolean needLevels, int fine) {
             if (!open()) return;
             state = State.VERIFYING;
             samples = Math.min(samples + 1, 999_999);
@@ -96,8 +113,14 @@ final class FastVerify {
             if (close) this.close = Math.min(this.close + 1, 999_999);
             if (samples >= SAMPLES && this.high >= HIGH_SAMPLES) {
                 if (this.close < share * samples) fail(Why.SPREAD);
-                else if (!needLevels || levelCount() >= LEVELS) { state = State.VERIFIED; strikes = 0; }
+                else if (!needLevels || levelCount() >= LEVELS || slowLevels(fine)) { state = State.VERIFIED; strikes = 0; }
             }
+        }
+        /** Whether fine levels (bit i: i x FINE_KMH km/h) pass the slow way: SLOW_LEVELS, lowest to highest SLOW_SPAN_KMH or more. */
+        static boolean slowLevels(int fine) {
+            int f = fine & ((1 << FINE_BINS) - 1);
+            if (Integer.bitCount(f) < SLOW_LEVELS) return false;
+            return (31 - Integer.numberOfLeadingZeros(f) - Integer.numberOfTrailingZeros(f)) * FINE_KMH >= SLOW_SPAN_KMH;
         }
         /** "verified", "verifying 23/60", "failed layout": the connection activity's words (English, diagnostic). */
         String text() {
@@ -237,6 +260,9 @@ final class FastVerify {
         private final boolean[] speedWindow = new boolean[WATCH_WINDOW], powerWindow = new boolean[WATCH_WINDOW];
         /** Agreeing speed answers per level on this link (Channel.levels keeps the levels reached). */
         private final int[] levelHits = new int[LEVEL_BINS];
+        /** Tight agreeing answers per fine level on this link, and the fine levels reached (bit i: LEVEL_SAMPLES at level i). */
+        private final int[] fineHits = new int[FINE_BINS];
+        private int fine;
         private int speedSeen, powerSeen, speedChecked, powerChecked;
         private boolean speedStopped, powerStopped, changed;
 
@@ -258,7 +284,7 @@ final class FastVerify {
             speedPending.report(new double[]{kmh}, atMs, (a, before, from, to) -> {
                 Verdict v = speed(a[0], before == null ? Double.NaN : before[0], from[0], to[0]);
                 if (!v.counted) return;
-                if (v.close && Double.isFinite(a[0])) level(a[0]);
+                if (v.close && Double.isFinite(a[0])) level(a[0], outside(a[0], from[0], to[0]) <= FINE_CLOSE_KMH);
                 judge(true, v);
             });
         }
@@ -268,12 +294,18 @@ final class FastVerify {
          * agree, and only where two steady reports bracket it.
          */
         void speedDisagreed(long askedMs, long atMs) { speedPending.answer(new double[]{Double.NaN}, askedMs, atMs); }
-        private void level(double kmh) {
+        /** An agreeing answer: its level, and its fine level when also tight (within FINE_CLOSE_KMH of the band). */
+        private void level(double kmh, boolean tight) {
             int bin = (int) Math.min(LEVEL_BINS - 1, Math.max(0, Math.floor(kmh / LEVEL_KMH)));
             if (++levelHits[bin] >= LEVEL_SAMPLES && (record.speed.levels & 1 << bin) == 0 && record.speed.open()) {
                 record.speed.levels |= 1 << bin; changed = true;
             }
+            if (!tight || kmh < 0 || kmh >= FINE_BINS * FINE_KMH) return;
+            int fineBin = (int) Math.floor(kmh / FINE_KMH);
+            if (++fineHits[fineBin] >= LEVEL_SAMPLES) fine |= 1 << fineBin;
         }
+        /** This link's fine levels (bit i: LEVEL_SAMPLES tight agreeing answers at i x FINE_KMH km/h). */
+        int fineLevels() { return fine; }
         /** A 0x72 answer (FastPowerReads.decode), asked at askedMs; none is judged before a report carrying power. */
         void powerAnswer(double volts, double amps, long askedMs, long atMs) {
             if (!Double.isFinite(volts) || !Double.isFinite(amps)) return;
@@ -319,7 +351,7 @@ final class FastVerify {
         private void judge(boolean isSpeed, Verdict v) {
             Channel c = isSpeed ? record.speed : record.power;
             if (c.open()) {
-                c.judged(v.high, v.close, isSpeed ? SPEED_SHARE : POWER_SHARE, isSpeed);
+                c.judged(v.high, v.close, isSpeed ? SPEED_SHARE : POWER_SHARE, isSpeed, isSpeed ? fine : 0);
                 changed = true;
                 return;
             }

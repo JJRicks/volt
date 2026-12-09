@@ -40,6 +40,9 @@ public final class FastVerifyTest {
             laterDisagreement();
             hardStops();
             constantByte();
+            slowScooter();
+            slowConstantBytes();
+            slowLevelEdges();
             strikeKeepsMoving();
             disagreesStop();
             powerLoaded();
@@ -557,6 +560,200 @@ public final class FastVerifyTest {
             for (int i = 0; i < 20; i++) { g.speedReport(kmh, t); g.speedAnswer(kmh + 0.4, t + 100, t + 300); t += 1000; }
         }
         check(g.record.speed.verified(), "a byte that follows 4 cruises: VERIFIED: " + g.record.speed.text());
+    }
+
+    // ---- Slow scooters (review of f5f79c94, P3: one that never reads 20 km/h could never verify faster speed) ----
+
+    /** A 20 km/h-limited model's loop (60 s): launch to 19.6, cruise just under it, ease to 12, cruise, up to 15, stop. Never 20. */
+    static double limited(long t) {
+        double s = (t % 60_000) / 1000.0;
+        if (s < 5) return s * 3.92;
+        if (s < 20) return 19.6 - 0.3 * Math.abs(Math.sin(s));
+        if (s < 27.6) return 19.6 - (s - 20);
+        if (s < 38) return 12 + 0.5 * Math.sin(s);
+        if (s < 41) return 12 + (s - 38);
+        if (s < 50) return 15;
+        return s < 53 ? 15 - (s - 50) * 5 : 0;
+    }
+    /** A rider who never passes 15 km/h (an Eco cap): launch to 15, cruise, ease to 10, cruise, back to 15, stop. */
+    static double eco(long t) {
+        double s = (t % 50_000) / 1000.0;
+        if (s < 5) return s * 3;
+        if (s < 18) return 15;
+        if (s < 23) return 15 - (s - 18);
+        if (s < 33) return 10.5 + 0.4 * Math.sin(s);
+        if (s < 38) return 10.5 + (s - 33) * 0.9;
+        if (s < 44) return 15;
+        return s < 47 ? 15 - (s - 44) * 5 : 0;
+    }
+
+    /** Stop-and-go under 20 km/h (25 s): launch to 19.5 at 4 km/h/s, cruise, brake to 11, cruise, launch again, stop. */
+    static double stopGo(long t) {
+        double s = (t % 25_000) / 1000.0;
+        if (s < 4.875) return s * 4;
+        if (s < 9) return 19.5;
+        if (s < 11.125) return 19.5 - (s - 9) * 4;
+        if (s < 14) return 11;
+        if (s < 16.125) return 11 + (s - 14) * 4;
+        if (s < 19) return 19.5;
+        return s < 22.9 ? 19.5 - (s - 19) * 5 : 0;
+    }
+    /** rideSpeed's loop on another road (km/h at t ms); top[0] gets the highest report. */
+    static FastVerify.Link rideRoad(FastVerify.Link link, java.util.function.LongToDoubleFunction road, Wire wire, long toMs, double[] top) {
+        FastSpeedReads r = reads();
+        long nextReport = 400, answerAt = -1;
+        for (long t = 0; t < toMs; t += 50) {
+            r.showing(link.speedShown());
+            if (!link.record.speed.open() && !link.speedShown()) break;
+            r.shown(t);
+            if (t >= nextReport) {
+                double kmh = Math.round(road.applyAsDouble(t) * 10) / 10.0;
+                top[0] = Math.max(top[0], kmh);
+                long drops = r.disagreements(); FastSpeedReads.Stop before = r.stop();
+                r.pushed(kmh, t); link.speedReport(kmh, t);
+                if (r.disagreements() != drops) link.speedDisagreed(t, t);
+                if (r.stop() != before) link.speedStop(r.stop());
+                nextReport = t + 1050;
+            }
+            r.expire(t);
+            if (answerAt >= 0 && t >= answerAt) {
+                FastSpeedReads.Stop before = r.stop(); long drops = r.disagreements();
+                r.answered(0, wire.payload(answerAt - 100), t);
+                Double kmh = r.checkKmh();
+                if (kmh != null) link.speedAnswer(kmh, r.answerAskedMs(), t);
+                if (r.disagreements() != drops) link.speedDisagreed(r.answerAskedMs(), t);
+                if (r.stop() != before) link.speedStop(r.stop());
+                answerAt = -1;
+            }
+            if (r.due(r.wanted(true, true, true, t), false, t)) { r.asked(t); answerAt = t + 150; }
+        }
+        return link;
+    }
+
+    /** A scooter that never reads 20 km/h, or never 15: VERIFIED by the slow way (fewer than LEVELS 5 km/h levels). */
+    private static void slowScooter() {
+        double[] top = {0};
+        FastVerify.Link limited = rideRoad(new FastVerify.Link(FastVerify.Record.fresh(68)), FastVerifyTest::limited,
+                t -> answer(tenths(limited(t)) & 255), 600_000, top);
+        check(top[0] < 20, "fixture: never a report at 20 km/h: " + top[0]);
+        check(limited.record.speed.verified() && limited.record.speed.levelCount() < FastVerify.LEVELS,
+                "a 20 km/h-limited model with a good byte: VERIFIED (slow way): " + limited.record.speed.text() + " " + limited.record.encode());
+        check(limited.speedShown(), "and it shows on this link");
+        top[0] = 0;
+        FastVerify.Link eco = rideRoad(new FastVerify.Link(FastVerify.Record.fresh(68)), FastVerifyTest::eco,
+                t -> answer(tenths(eco(t)) & 255), 600_000, top);
+        check(top[0] <= 15, "fixture: never over 15 km/h: " + top[0]);
+        check(eco.record.speed.verified() && eco.record.speed.levelCount() < FastVerify.LEVELS,
+                "an Eco cap at 15 km/h with a good byte: VERIFIED (slow way): " + eco.record.speed.text() + " " + eco.record.encode());
+        top[0] = 0;
+        FastVerify.Link stopGo = rideRoad(new FastVerify.Link(FastVerify.Record.fresh(68)), FastVerifyTest::stopGo,
+                t -> answer(tenths(stopGo(t)) & 255), 600_000, top);
+        check(top[0] < 20 && stopGo.record.speed.verified() && stopGo.record.speed.levelCount() < FastVerify.LEVELS,
+                "stop-and-go under 20 km/h with a good byte: VERIFIED (slow way): " + stopGo.record.encode());
+        // The slow way keeps every other rule: whole km/h or a counter never VERIFY on the 20 km/h roads, nor a byte 2.5 s
+        // late in stop-and-go (on a gentle road a late byte agrees within 3 km/h: see the PR; the watch then strikes it).
+        String[] names = {"in whole km/h", "a counter", "2.5 s late"};
+        Wire[] bad = {t -> answer((int) Math.round(limited(t)) & 255), t -> answer((int) ((t / 300) * 37 & 255)),
+                t -> answer(tenths(stopGo(Math.max(0, t - 2500))) & 255)};
+        for (int i = 0; i < bad.length; i++) {
+            FastVerify.Link l = rideRoad(new FastVerify.Link(FastVerify.Record.fresh(68)), i < 2 ? FastVerifyTest::limited : FastVerifyTest::stopGo, bad[i], 600_000, new double[1]);
+            check(!l.record.speed.verified(), "a byte " + names[i] + " under 20 km/h: never VERIFIED: " + l.record.speed.text() + " " + l.record.encode());
+        }
+    }
+
+    /**
+     * A constant byte never VERIFIES the slow way: decoded, it is one value per 25.6 km/h band, so one value under 25 km/h
+     * (one fine level). Each of the 256 bytes, ridden where it agrees most (every speed it can match from 10 to 25 km/h, its
+     * window straddling fine and 5 km/h edges alike), and the review's examples (87; windows at 8-14, 11-17, 14-20 km/h).
+     */
+    private static void slowConstantBytes() {
+        for (int b = 0; b < 256; b++) {
+            double wire = b / 10.0;
+            FastVerify.Link l = new FastVerify.Link(FastVerify.Record.fresh(68));
+            long t = 0;
+            // Cruise at each speed in its window (wire + 25.6 k within 3 km/h), 10 to 25 km/h, 0.5 km/h apart, back and forth.
+            for (int pass = 0; pass < 4; pass++) {
+                for (double kmh = 10; kmh <= 25; kmh += 0.5) {
+                    double v = FastSpeedReads.nearest(wire, kmh);
+                    if (Math.abs(v - kmh) > 2.9) continue;
+                    for (int i = 0; i < 6; i++) { l.speedReport(kmh, t); l.speedAnswer(v, t + 100, t + 300); l.speedAnswer(v, t + 400, t + 600); t += 1000; }
+                }
+            }
+            FastVerify.Channel c = l.record.speed;
+            check(!c.verified() && Integer.bitCount(l.fineLevels()) <= 1, "byte " + b + ": never VERIFIED, one fine level at most: " + c.text() + " " + l.fineLevels());
+            if (b == 87 || b == 110 || b == 140 || b == 170) {
+                check(c.samples >= FastVerify.SAMPLES && c.close == c.samples && c.high >= FastVerify.HIGH_SAMPLES,
+                        "byte " + b + ": every judged answer agrees, so only the levels keep it out: " + c.text());
+            }
+        }
+        // One byte held 87 through cruises at every speed it matches in two bands (8.7 + 25.6 = 34.3): still one fine level.
+        FastVerify.Link two = new FastVerify.Link(FastVerify.Record.fresh(68));
+        long t = 0;
+        for (double kmh : new double[]{11.0, 34.3, 11.5, 33.0, 10.5, 36.0}) {
+            for (int i = 0; i < 30; i++) { two.speedReport(kmh, t); two.speedAnswer(FastSpeedReads.nearest(8.7, kmh), t + 100, t + 300); t += 1000; }
+        }
+        check(!two.record.speed.verified() && Integer.bitCount(two.fineLevels()) <= 1, "87 in two bands: never VERIFIED: " + two.record.encode());
+    }
+
+    /** The slow way's edges: fine levels counted only from tight answers, the span by level, the record, across links. */
+    private static void slowLevelEdges() {
+        // Answers 1.5 km/h off a steady 12-16 km/h: they agree (within 3), never tight: no fine level.
+        FastVerify.Link loose = cruises(new FastVerify.Link(FastVerify.Record.fresh(68)), new double[]{12, 13, 14, 15, 16}, 1.5, 20);
+        check(loose.fineLevels() == 0 && !loose.record.speed.verified() && loose.record.speed.close == loose.record.speed.samples,
+                "answers 1.5 km/h off: agree, no fine levels, not VERIFIED: " + loose.record.encode());
+        // One steady speed, any byte inside +-3 km/h of it (a jittery byte): its tight answers span 2 km/h at most.
+        FastVerify.Link jitter = new FastVerify.Link(FastVerify.Record.fresh(68));
+        Random rnd = new Random(7);
+        long t = 0;
+        for (int i = 0; i < 400; i++) {
+            double kmh = 15 + (rnd.nextDouble() - 0.5);
+            jitter.speedReport(Math.round(kmh * 10) / 10.0, t);
+            jitter.speedAnswer(Math.round((kmh + (rnd.nextDouble() - 0.5) * 5.4) * 10) / 10.0, t + 100, t + 300);
+            t += 1000;
+        }
+        check(!jitter.record.speed.verified() && jitter.record.speed.samples >= FastVerify.SAMPLES, "a jittery byte at one steady speed: not VERIFIED: " + jitter.record.encode());
+        // Levels 10, 11, 12 and 13.9 (fine levels 10-13: a span of 3): not yet; 14.0 makes it 4.
+        FastVerify.Link edge = cruises(new FastVerify.Link(FastVerify.Record.fresh(68)), new double[]{10.0, 11.0, 12.0, 13.9}, 0, 20);
+        check(edge.fineLevels() == 0b1111 << 10 && edge.record.speed.state == FastVerify.State.VERIFYING && edge.record.speed.samples >= FastVerify.SAMPLES,
+                "fine levels 10-13 (13.9 is level 13): a span of 3, not VERIFIED: " + edge.record.encode() + " " + edge.fineLevels());
+        cruises(edge, new double[]{14.0}, 0, 20);
+        check(edge.record.speed.verified() && edge.record.speed.levelCount() == 1, "and 14.0 (level 14): VERIFIED by the slow way: " + edge.record.encode());
+        // Three fine levels spanning 6 km/h: not enough levels.
+        FastVerify.Link three = cruises(new FastVerify.Link(FastVerify.Record.fresh(68)), new double[]{10, 13, 16, 10, 13, 16}, 0, 20);
+        check(Integer.bitCount(three.fineLevels()) == 3 && !three.record.speed.verified(), "three fine levels: not VERIFIED: " + three.record.encode());
+        // A fine level needs LEVEL_SAMPLES tight answers on one link, and the slow way needs its levels on one link: they
+        // aren't stored (the record keeps its 12 fields; the diagnostics show it as it is).
+        FastVerify.Link a = cruises(new FastVerify.Link(FastVerify.Record.fresh(68)), new double[]{10, 11}, 0, 40);
+        check(a.fineLevels() == 0b11 << 10 && a.record.speed.state == FastVerify.State.VERIFYING && a.record.speed.samples >= FastVerify.SAMPLES,
+                "first link: fine levels 10 and 11: " + a.record.encode());
+        FastVerify.Record stored = FastVerify.Record.decode(a.record.encode(), 68);
+        check(a.record.encode().split(";").length == 12 && stored.encode().equals(a.record.encode()), "the record as before: " + stored.encode());
+        FastVerify.Link b = new FastVerify.Link(stored);
+        check(b.fineLevels() == 0, "a new link starts with no fine levels");
+        long u = 0;
+        for (double kmh : new double[]{13, 14}) for (int i = 0; i < 2; i++) { b.speedReport(kmh, u); b.speedAnswer(kmh, u + 100, u + 300); u += 1000; }
+        b.speedReport(14, u);
+        check(b.fineLevels() == 0, "under LEVEL_SAMPLES tight answers per level: none yet: " + b.fineLevels());
+        cruises(b, new double[]{13, 14}, 0, 20);
+        check(b.fineLevels() == 0b11 << 13 && !b.record.speed.verified(), "levels 13 and 14 on this link, 10 and 11 on the last: not VERIFIED: " + b.record.encode());
+        cruises(b, new double[]{10, 11}, 0, 20);
+        check(b.record.speed.verified(), "and all four on this link: VERIFIED: " + b.record.encode());
+        check(FastVerify.Channel.slowLevels(0b1001011 << 9) && !FastVerify.Channel.slowLevels(0b111 << 10 | 1 << 30)
+                && !FastVerify.Channel.slowLevels(0b111 << 22 | 1 << 26), "4 levels spanning 4 km/h or more pass; bits past 25 km/h never count");
+        check(FastVerify.FINE_BINS * FastVerify.FINE_KMH < FastSpeedReads.WRAP_KMH && FastVerify.SLOW_SPAN_KMH > 2 * FastVerify.FINE_CLOSE_KMH + 1,
+                "the fine range is under one wrap; one steady speed can't span SLOW_SPAN_KMH");
+    }
+    /** cruises()' clock: only ever forward, past any link's own times. */
+    static long cruiseMs = 1_000_000;
+    /** Cruises at each speed (reports steady at it), n answers each, off km/h above it. */
+    static FastVerify.Link cruises(FastVerify.Link l, double[] speeds, double off, int n) {
+        long t = cruiseMs;
+        for (double kmh : speeds) {
+            for (int i = 0; i < n; i++) { l.speedReport(kmh, t); l.speedAnswer(kmh + off, t + 100, t + 300); t += 1000; }
+            l.speedReport(kmh, t); t += 5000;
+        }
+        cruiseMs = t;
+        return l;
     }
 
     /** F07: a strike (showing to verifying) keeps fresh moving evidence for the stillness gates until it ages out. */
