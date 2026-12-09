@@ -17,6 +17,8 @@
 //                                               power; ready (the simulation's own model, no "?")
 //   -VoltRidingLearningSeen 1                    the "?" opened once already (no rings)
 //   -VoltRidingSheet learning                    the still-learning sheet open (needs -VoltRidingScene stopped)
+//   -VoltRidingPace big | chip                   Range at this pace as the frame's big reading, or as its first chip with
+//                                               the chips on (#986's "?" beside the value and after a chip's dash)
 
 #if DEBUG
 import Foundation
@@ -36,6 +38,13 @@ enum RidingLaunch {
         let config = RidingConfig(UserDefaultsPrefStorage(app.settings), profileId: c.scooterID?.uuidString ?? app.activeScooter?.id.uuidString ?? "simulation")
         let layout = config.layout()
         if layout.setFrame(frame) { config.save(layout) }
+        switch args.string(forKey: "VoltRidingPace") {
+        case "big":
+            if layout.setContent(frame, "big", RidingLayout.RANGE_AT_PACE) { config.save(layout) }
+        case "chip":
+            if layout.setContent(frame, "chip_1", RidingLayout.RANGE_AT_PACE) && layout.setOn(frame, RidingLayout.CHIPS, true) { config.save(layout) }
+        default: break
+        }
         c.simulationScene?.speedRaw = scene == "moving" ? 290 : 0
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
             let model = host.open(app, active: UIApplication.shared.applicationState == .active)

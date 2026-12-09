@@ -683,6 +683,48 @@ final class RidingScreenTests: XCTestCase {
         m.close()
     }
 
+    /// #986 item 4: a burst past the close speed between two refreshes (newest speed 0 again by the refresh) still
+    /// closes the still-learning sheet, on the tune menu's speed peak (Telemetry.takeSpeedPeak), taken once a refresh.
+    func testABurstBetweenRefreshesClosesTheLearningSheet() throws {
+        connect()
+        let m = open()
+        standStill(m)
+        let pace = m.snapshot.readings[RidingLayout.RANGE_AT_PACE]
+        XCTAssertNotEqual(pace?.learning, RangeLearning.Why.NONE, "the \"?\" shows")
+        m.learningTap(pace!.learning, title: pace?.rungs.first)
+        XCTAssertNotNil(m.learningSheet, "opened while stopped")
+        let telemetry = try XCTUnwrap(app.connection?.session?.telemetry)
+        let at = clock.nowMs
+        telemetry.accept(cmd: 0x91, dataWithStatus: [0, 72, 1, 20, 38, 3, 12, 30, 15, 100], elapsedMs: at)
+        telemetry.accept(cmd: 0x91, dataWithStatus: [0, 72, 1, 0, 38, 3, 12, 30, 15, 100], elapsedMs: at)
+        m.refresh()
+        XCTAssertNil(m.learningSheet, "the burst closed it though the newest speed is 0")
+        XCTAssertNil(telemetry.takeSpeedPeak(at), "the refresh took the peak")
+        m.close()
+    }
+
+    /// #986 item 8: a ride recorded and stopped while riding mode is open moves the ride history's revision; riding
+    /// mode asks for the learned counts again, once per change, and never on the simulation.
+    func testAStoppedRecordingAsksForTheLearnedCountsAgain() {
+        connect()
+        let m = open()
+        settle()
+        let before = app.rides.rangeReplays
+        m.refresh(); settle()
+        XCTAssertEqual(app.rides.rangeReplays, before, "nothing changed: no new request")
+        app.rides.rangeGeneration += 1
+        m.refresh(); settle()
+        XCTAssertGreaterThan(app.rides.rangeReplays, before, "the history changed: asked again")
+        let after = app.rides.rangeReplays
+        m.refresh(); settle()
+        XCTAssertEqual(app.rides.rangeReplays, after, "asked once per change")
+        XCTAssertTrue(m.session.priorSet && m.session.learning != nil, "the counts are still there")
+        m.close()
+        app.rides.rangeGeneration += 1
+        m.refresh(); settle()
+        XCTAssertEqual(app.rides.rangeReplays, after, "closed: no request")
+    }
+
     /// F10: auto ride mode opens only over the pages Android lists as clear (HubPages.CLEAR_FOR_RIDING).
     func testAutoRideModeOpensOnlyOverClearPages() {
         XCTAssertTrue(RidingHost.clearForRiding([]))

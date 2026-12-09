@@ -19,21 +19,23 @@ final class RangeLearningTests: XCTestCase {
     /// The "?" shows only on Range at this pace without the live energy model; no power readings get their own reason.
     func testWhy() {
         let none = RangeLearning.Progress(readable: true, rides: 0, batteryPoints: 0, km: 0, olderRides: 0)
-        XCTAssertEqual(RangeLearning.why(RidingLayout.RANGE_SCOOTER, paceModel: false, progress: none, powerSeen: true, readingsSeen: true), .NONE, "the scooter's range has no ?")
-        XCTAssertEqual(RangeLearning.why(RidingLayout.RANGE_VOLT, paceModel: false, progress: none, powerSeen: true, readingsSeen: true), .NONE, "Volt's range chosen has no ?")
-        XCTAssertEqual(RangeLearning.why(RidingLayout.BATTERY, paceModel: false, progress: none, powerSeen: true, readingsSeen: true), .NONE, "other readings have no ?")
-        XCTAssertEqual(RangeLearning.why(RidingLayout.RANGE_AT_PACE, paceModel: true, progress: none, powerSeen: true, readingsSeen: true), .NONE,
+        XCTAssertEqual(RangeLearning.why(RidingLayout.RANGE_SCOOTER, paceModel: false, progress: none, powerSeen: true, powerMissing: true), .NONE, "the scooter's range has no ?")
+        XCTAssertEqual(RangeLearning.why(RidingLayout.RANGE_VOLT, paceModel: false, progress: none, powerSeen: true, powerMissing: true), .NONE, "Volt's range chosen has no ?")
+        XCTAssertEqual(RangeLearning.why(RidingLayout.BATTERY, paceModel: false, progress: none, powerSeen: true, powerMissing: true), .NONE, "other readings have no ?")
+        XCTAssertEqual(RangeLearning.why(RidingLayout.RANGE_AT_PACE, paceModel: true, progress: none, powerSeen: true, powerMissing: true), .NONE,
                        "the live energy model (or its answer still to come): no ?")
-        XCTAssertEqual(RangeLearning.why(RidingLayout.RANGE_AT_PACE, paceModel: false, progress: none, powerSeen: true, readingsSeen: true), .LEARNING,
+        XCTAssertEqual(RangeLearning.why(RidingLayout.RANGE_AT_PACE, paceModel: false, progress: none, powerSeen: true, powerMissing: true), .LEARNING,
                        "power readings, no model yet: learning")
-        XCTAssertEqual(RangeLearning.why(RidingLayout.RANGE_AT_PACE, paceModel: false, progress: nil, powerSeen: true, readingsSeen: true), .LEARNING,
+        XCTAssertEqual(RangeLearning.why(RidingLayout.RANGE_AT_PACE, paceModel: false, progress: nil, powerSeen: true, powerMissing: true), .LEARNING,
                        "no counts but power: learning")
-        XCTAssertEqual(RangeLearning.why(RidingLayout.RANGE_AT_PACE, paceModel: false, progress: none, powerSeen: false, readingsSeen: false), .LEARNING,
+        XCTAssertEqual(RangeLearning.why(RidingLayout.RANGE_AT_PACE, paceModel: false, progress: none, powerSeen: false, powerMissing: false), .LEARNING,
                        "before any reading: learning, not a guess at no power")
-        XCTAssertEqual(RangeLearning.why(RidingLayout.RANGE_AT_PACE, paceModel: false, progress: none, powerSeen: false, readingsSeen: true), .NO_POWER,
-                       "battery readings but never power: no power")
+        XCTAssertEqual(RangeLearning.why(RidingLayout.RANGE_AT_PACE, paceModel: false, progress: none, powerSeen: false, powerMissing: false), .LEARNING,
+                       "battery readings, power not yet missing for the window: learning (council 2.0.8 P3)")
+        XCTAssertEqual(RangeLearning.why(RidingLayout.RANGE_AT_PACE, paceModel: false, progress: none, powerSeen: false, powerMissing: true), .NO_POWER,
+                       "battery readings for the window but never power: no power")
         let recorded = RangeLearning.Progress(readable: true, rides: 1, batteryPoints: 9, km: 1.2, olderRides: 0)
-        XCTAssertEqual(RangeLearning.why(RidingLayout.RANGE_AT_PACE, paceModel: false, progress: recorded, powerSeen: false, readingsSeen: true), .LEARNING,
+        XCTAssertEqual(RangeLearning.why(RidingLayout.RANGE_AT_PACE, paceModel: false, progress: recorded, powerSeen: false, powerMissing: true), .LEARNING,
                        "a recorded ride had power: learning, even before this ride's first power reading")
     }
 
@@ -46,7 +48,9 @@ final class RangeLearningTests: XCTestCase {
         var small: [LearnedRangeEstimate.Evidence] = []
         for i in 0..<3 { small.append(try energy("B", 5, 60, 1.5, 600, NOW - Int64(i) * DAY)) }
         let battery = gap("B", small)
-        XCTAssertTrue(battery.line == .BATTERY && battery.rides == 0 && battery.batteryPoints == 9, "three short rides: battery only, 9%: \(battery)")
+        // Three rides of 5 points (4 counted each): battery alone, 8 to count, which at 4 a ride is 2 more rides, each
+        // losing one: 10% (council 2.0.8 P3).
+        XCTAssertTrue(battery.line == .BATTERY && battery.rides == 0 && battery.batteryPoints == 10, "three short rides: battery only, 10%: \(battery)")
         let rides = gap("C", [try energy("C", 20, 60, 2.5, 600, NOW), try energy("C", 20, 30, 2.5, 600, NOW - DAY)])
         XCTAssertTrue(rides.line == .RIDES && rides.rides == 1 && rides.batteryPoints == 0, "two long rides: one more ride: \(rides)")
         var slow: [LearnedRangeEstimate.Evidence] = []
@@ -79,7 +83,7 @@ final class RangeLearningTests: XCTestCase {
         XCTAssertTrue(distanceModel.status == .READY && distanceModel.model == .DISTANCE && !LiveRangeEstimator.Prior.of(distanceModel)!.energy,
                       "no power: the distance model, as today")
         XCTAssertTrue(!noPower.powerEvidence
-                      && RangeLearning.why(RidingLayout.RANGE_AT_PACE, paceModel: false, progress: noPower, powerSeen: false, readingsSeen: true) == .NO_POWER,
+                      && RangeLearning.why(RidingLayout.RANGE_AT_PACE, paceModel: false, progress: noPower, powerSeen: false, powerMissing: true) == .NO_POWER,
                       "no power readings: the ? says why, with no countdown")
     }
 
@@ -110,7 +114,9 @@ final class RangeLearningTests: XCTestCase {
         row(0, 0, 0, .RIDES_AND_BATTERY, 3, 23, 0)
         row(2, 19, 4, .RIDES_AND_BATTERY, 1, 2, 0)
         row(2, 25, 5, .RIDES, 1, 0, 0)
-        row(3, 12, 4.5, .BATTERY, 0, 9, 0)
+        row(3, 12, 4.5, .BATTERY, 0, 10, 0)   // battery alone: 8 at 4 a ride, 2 rides: 8 + 2
+        row(3, 3, 4.5, .BATTERY, 0, 34, 0)    // tiny rides, 1 a ride: 17 + 17
+        row(3, 18, 4.5, .BATTERY, 0, 3, 0)    // 6 a ride, 2 to count: 2 + 1
         row(4, 19, 6, .BATTERY, 0, 2, 0)
         row(3, 30, 2.4, .DISTANCE, 0, 0, 0.6)
         row(3, 20, 3, .NONE, 0, 0, 0)
@@ -142,6 +148,138 @@ final class RangeLearningTests: XCTestCase {
         let recent = try RideLibrary(directory: fresh, heldDirectory: temp(), nowWallMs: NOW)
         _ = try record(recent, "S", 10, 60, 1.25, 600, NOW)
         XCTAssertEqual(try RideLibrary.learnedRange(directory: fresh, excluding: nil, profile: "S", now: NOW).olderRides, 0, "no aged rides: no 90-day line")
+    }
+
+    /// Council 2.0.8 P3 (round 2, F3): with the rides already enough, battery alone is short, and the rest of the
+    /// battery takes several rides, each losing its first point. The rides are estimated from the rider's own average
+    /// ride. The review's case: three 4% rides (3 counted each).
+    func testBatteryAlone() throws {
+        let NOW = Self.NOW, DAY = Self.DAY
+        var three: [LearnedRangeEstimate.Evidence] = []
+        for i in 0..<3 { three.append(try energy("Q", 4, 60, 1.5, 600, NOW - Int64(10 + i) * DAY)) }
+        let before = LearnedRangeEstimate.calculate(profile: "Q", evidence: three, now: NOW)
+        XCTAssertTrue(before.energyRides == 3 && before.gaugePoints == 9, "fixture: three 4% rides count 9: \(before.gaugePoints)")
+        let ask = RangeLearning.gap(RangeLearning.Progress.of(before))
+        XCTAssertTrue(ask.line == .BATTERY && ask.rides == 0 && ask.batteryPoints == 15, "three 4% rides: about 15%: \(ask)")
+        var kept = three
+        for i in 0..<4 { kept.append(try energy("Q", 4, 50, 1.5, 600, NOW - Int64(1 + i) * DAY)) }
+        let done = LearnedRangeEstimate.calculate(profile: "Q", evidence: kept, now: NOW)
+        XCTAssertTrue(done.gaugePoints >= 20 && LiveRangeEstimator.Prior.of(done)!.energy, "four more rides like theirs (16%): ready: \(done.gaugePoints)")
+        XCTAssertEqual(RangeLearning.gap(RangeLearning.Progress.of(done)).line, .NONE, "the battery-alone promise kept: nothing short")
+        var shortOf = three
+        for i in 0..<3 { shortOf.append(try energy("Q", 4, 50, 1.5, 600, NOW - Int64(1 + i) * DAY)) }
+        let fell = LearnedRangeEstimate.calculate(profile: "Q", evidence: shortOf, now: NOW)
+        XCTAssertTrue(fell.gaugePoints == 18 && 3 * 4 < ask.batteryPoints, "three more 4% rides (12%) use less than asked, 18 counted: \(fell.gaugePoints)")
+        func p(_ rides: Int, _ points: Int) -> RangeLearning.Progress {
+            RangeLearning.Progress(readable: true, rides: rides, batteryPoints: points, km: 4, olderRides: 0)
+        }
+        XCTAssertEqual(RangeLearning.ridesFor(1, p(3, 19)), 1, "one point short: one ride")
+        XCTAssertEqual(RangeLearning.ridesFor(5, p(3, 60)), 1, "big rides: still one ride, never none")
+        XCTAssertEqual(RangeLearning.ridesFor(17, p(3, 3)), 17, "1 counted a ride: 17 rides for 17")
+        XCTAssertEqual(RangeLearning.ridesFor(20, p(4, 0)), 20, "no counted points yet: taken as 1 a ride, never endless")
+        XCTAssertEqual(RangeLearning.ridesFor(0, p(3, 25)), 0, "nothing to count: no rides")
+    }
+
+    /// Council 2.0.8 P3 (round 1, F3): Volt's distance model is ready, and one ride journal can't be read. The ride that
+    /// couldn't be read might have counted, so the sheet shows its body without a count, never an exact countdown.
+    func testUnreadableBeside() throws {
+        let NOW = Self.NOW, DAY = Self.DAY
+        var rides: [LearnedRangeEstimate.Evidence] = []
+        for i in 0..<3 { rides.append(try distanceOnly("U", 20, 3, NOW - Int64(2 + i) * DAY)) }
+        rides.append(try energy("U", 10, 60, 1.25, 600, NOW))
+        let clean = LearnedRangeEstimate.calculate(profile: "U", evidence: rides, now: NOW, unreadable: 0)
+        XCTAssertTrue(clean.status == .READY && clean.model == .DISTANCE && RangeLearning.gap(RangeLearning.Progress.of(clean)).line == .RIDES_AND_BATTERY,
+                      "fixture: a ready distance model and a ride with power: a countdown when every journal reads")
+        let beside = LearnedRangeEstimate.calculate(profile: "U", evidence: rides, now: NOW, unreadable: 1)
+        XCTAssertTrue(beside.status == .READY && beside.unreadableRides == 1, "fixture: still READY beside the unreadable journal")
+        let p = RangeLearning.Progress.of(beside)!
+        XCTAssertTrue(!p.readable && RangeLearning.gap(p).line == .NONE, "an unreadable journal: no exact countdown")
+        XCTAssertTrue(p.powerEvidence && RangeLearning.why(RidingLayout.RANGE_AT_PACE, paceModel: false, progress: p, powerSeen: false, powerMissing: false) == .LEARNING,
+                      "still the learning sheet, with its body and no count")
+        XCTAssertEqual(RangeLearning.lines(.LEARNING, p, units: "km"), [TextCatalog.string("riding_range_learning_body")], "the body alone")
+        // Through the ride folder: a journal cut off halfway (its stop never written), beside the readable one.
+        let dir = temp()
+        let library = try RideLibrary(directory: dir, heldDirectory: temp(), nowWallMs: NOW)
+        let id = try record(library, "V", 10, 60, 1.25, 600, NOW)
+        let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+        let journal = try XCTUnwrap(files.filter { $0.lastPathComponent.hasPrefix(id) }.sorted { $0.lastPathComponent < $1.lastPathComponent }.first,
+                                    "fixture: a journal on disk")
+        let whole = try Data(contentsOf: journal)
+        let cut = dir.appendingPathComponent("00000000-0000-0000-0000-000000000000." + journal.pathExtension)
+        try whole.prefix(whole.count / 2).write(to: cut)
+        let stored = try RideLibrary.learnedRange(directory: dir, excluding: nil, profile: "V", now: NOW)
+        XCTAssertTrue(stored.unreadableRides >= 1 && !RangeLearning.Progress.of(stored)!.readable,
+                      "from the folder: no countdown beside an unreadable journal: \(stored.unreadableRides)")
+    }
+
+    /// Council 2.0.8 P3: a battery reading can land a second or more before the first power reading on a scooter that
+    /// has them. "No power readings" waits for a window of battery readings without power (5 s, or three electrical
+    /// intervals when slower), never the first battery reading.
+    func testNoPowerWindow() {
+        let wait = RangeLearning.noPowerWaitMs(RidingValues.RECORDING_ELECTRICAL_MS)
+        XCTAssertTrue(wait == 6000 && RangeLearning.noPowerWaitMs(500) == RangeLearning.NO_POWER_WAIT_MS && RangeLearning.noPowerWaitMs(10_000) == 30_000,
+                      "the window: 5 s, or three electrical intervals when slower: \(wait)")
+        let none = RangeLearning.Progress(readable: true, rides: 0, batteryPoints: 0, km: 0, olderRides: 0)
+        func battery(_ t: Int64) -> [Metric] { [metric("battery_percent", 70, 0x90, t), metric("speed_kmh", 12, 0x92, t)] }
+        // A scooter with power: battery first, power a second later. Never "no power".
+        let powered = RidingSession(profileId: "p1", scale: RidingValues.PowerScale(), nowMs: 0)
+        powered.feed(battery(1000), nowMs: 1000, charging: false, units: "km", tenths: true)
+        XCTAssertTrue(!powered.powerMissing(1000)
+                      && RangeLearning.why(RidingLayout.RANGE_AT_PACE, paceModel: false, progress: none, powerSeen: powered.powerSeen,
+                                           powerMissing: powered.powerMissing(1000)) == .LEARNING,
+                      "the first battery reading, no power yet: learning, not 'no power'")
+        powered.feed(battery(2000) + [metric(RidingValues.POWER_KEY, 300, 0x72, 2000)], nowMs: 2000, charging: false, units: "km", tenths: true)
+        XCTAssertTrue(powered.powerSeen && !powered.powerMissing(60_000), "power a second later: never 'no power'")
+        // A scooter without power: learning until the window has passed since the first battery reading, then no power.
+        let unpowered = RidingSession(profileId: "p1", scale: RidingValues.PowerScale(), nowMs: 0)
+        for t in stride(from: Int64(1000), through: 10_000, by: 1000) {
+            unpowered.feed(battery(t), nowMs: t, charging: false, units: "km", tenths: true)
+            let due = t - 1000 >= wait
+            XCTAssertEqual(unpowered.powerMissing(t), due, "no power at \(t) ms")
+            XCTAssertEqual(RangeLearning.why(RidingLayout.RANGE_AT_PACE, paceModel: false, progress: none, powerSeen: unpowered.powerSeen,
+                                             powerMissing: unpowered.powerMissing(t)), due ? .NO_POWER : .LEARNING, "the sheet's reason at \(t) ms")
+        }
+        // The electrical report polled every 5 s (the telemetry refresh setting): the window is 15 s.
+        let slow = RidingSession(profileId: "p1", scale: RidingValues.PowerScale(), nowMs: 0)
+        slow.values.setNominalIntervals(rideMs: 1000, electricalMs: 5000)
+        slow.feed(battery(1000), nowMs: 1000, charging: false, units: "km", tenths: true)
+        XCTAssertTrue(!slow.powerMissing(1000 + 14_999) && slow.powerMissing(1000 + 15_000), "a 5 s electrical report: 15 s before 'no power'")
+    }
+
+    /// Council 2.0.8 P3: a ride recorded and stopped from riding mode's own Record control moves the ride history's
+    /// revision; riding mode asks again and the counts follow, for this open session only.
+    func testRelearn() throws {
+        let NOW = Self.NOW, DAY = Self.DAY
+        let first = try energy("R", 10, 60, 1.25, 600, NOW - DAY)
+        let one = LearnedRangeEstimate.calculate(profile: "R", evidence: [first], now: NOW)
+        let session = RidingSession(profileId: "R", scale: RidingValues.PowerScale(), nowMs: 0)
+        XCTAssertFalse(session.relearnDue(7), "the first look only notes the revision (the opening request is on its way)")
+        session.relearned(one)
+        XCTAssertNil(session.learning, "before the opening answer: a relearned answer waits for it")
+        learned(session, one) { "R" }
+        XCTAssertEqual(RangeLearning.gap(session.learning).rides, 2, "opening answer: 2 more rides")
+        XCTAssertFalse(session.relearnDue(7), "nothing changed: no new request")
+        XCTAssertTrue(session.relearnDue(8), "the history changed (a recording stopped): ask again")
+        XCTAssertFalse(session.relearnDue(8), "asked once per change")
+        let second = try energy("R", 10, 50, 1.25, 600, NOW)
+        session.relearned(LearnedRangeEstimate.calculate(profile: "R", evidence: [first, second], now: NOW))
+        let g = RangeLearning.gap(session.learning)
+        XCTAssertTrue(g.line == .RIDES_AND_BATTERY && g.rides == 1 && g.batteryPoints == 3, "after the ride: 1 more ride, 2 to count + 1: \(g)")
+        XCTAssertFalse(session.paceModel, "still learning: no live model yet")
+        session.relearned(LearnedRangeEstimate.unavailable(profile: "other", reason: "x", now: NOW))
+        XCTAssertEqual(RangeLearning.gap(session.learning).rides, 1, "another scooter's answer: ignored")
+        let third = try energy("R", 10, 40, 1.25, 600, NOW - 3_600_000)
+        let ready = LearnedRangeEstimate.calculate(profile: "R", evidence: [first, second, third], now: NOW)
+        XCTAssertTrue(session.relearnDue(9), "another stop")
+        session.relearned(ready)
+        XCTAssertTrue(RangeLearning.gap(session.learning).line == .NONE && session.paceModel, "learned: no countdown, and Range at this pace runs")
+        let closed = RidingSession(profileId: "R", scale: RidingValues.PowerScale(), nowMs: 0)
+        learned(closed, one) { "R" }
+        _ = closed.relearnDue(1)
+        closed.close()
+        XCTAssertFalse(closed.relearnDue(2), "closed: no new request")
+        closed.relearned(LearnedRangeEstimate.calculate(profile: "R", evidence: [first, second], now: NOW))
+        XCTAssertEqual(RangeLearning.gap(closed.learning).rides, 2, "closed: a late answer is dropped")
     }
 
     /// Rings until the first tap, only while stopped and with animations on; the tap opens only while stopped.
@@ -193,11 +331,11 @@ final class RangeLearningTests: XCTestCase {
         learned(closed, insufficient) { "p1" }
         XCTAssertNil(closed.learning, "a closed riding mode drops a late answer")
 
-        XCTAssertTrue(!session.powerSeen && !session.batterySeen, "nothing seen before a reading")
+        XCTAssertTrue(!session.powerSeen && !session.powerMissing(0), "nothing seen before a reading")
         for t in stride(from: Int64(1000), through: 5000, by: 1000) {
             session.feed([metric("battery_percent", 70, 0x90, t), metric("speed_kmh", 12, 0x92, t)], nowMs: t, charging: false, units: "km", tenths: true)
         }
-        XCTAssertTrue(session.batterySeen && !session.powerSeen, "battery without power readings")
+        XCTAssertTrue(!session.powerSeen && session.powerMissing(5000 + 6000), "battery without power readings, for the window")
         for t in stride(from: Int64(6000), through: 8000, by: 1000) {
             session.feed([metric("battery_percent", 70, 0x90, t), metric(RidingValues.POWER_KEY, 300, 0x72, t)], nowMs: t, charging: false, units: "km", tenths: true)
         }
@@ -211,9 +349,14 @@ final class RangeLearningTests: XCTestCase {
         learned(session, LearnedRangeEstimate.unavailable(profile: "p1", reason: "x", now: Self.NOW)) { "p1" }
         session.feed([metric("battery_percent", 70, 0x90, 1000), metric(RidingValues.SCOOTER_RANGE_KEY, 38.4, 0x90, 1000)],
                      nowMs: 1000, charging: false, units: "km", tenths: true)
-        let context = RidingShownContext(nowMs: 1000, units: "km", tenthsOn: true, simulating: false, temperatureUnit: nil, driveMode: nil, clock: "")
+        let first = RidingShownContext(nowMs: 1000, units: "km", tenthsOn: true, simulating: false, temperatureUnit: nil, driveMode: nil, clock: "")
+        XCTAssertEqual(RidingShownFormat.shown(RidingLayout.RANGE_AT_PACE, session: session, first).learning, .LEARNING,
+                       "the first battery reading alone: still learning, not 'no power' (council 2.0.8 P3)")
+        session.feed([metric("battery_percent", 70, 0x90, 7000), metric(RidingValues.SCOOTER_RANGE_KEY, 38.4, 0x90, 7000)],
+                     nowMs: 7000, charging: false, units: "km", tenths: true)
+        let context = RidingShownContext(nowMs: 7000, units: "km", tenthsOn: true, simulating: false, temperatureUnit: nil, driveMode: nil, clock: "")
         let pace = RidingShownFormat.shown(RidingLayout.RANGE_AT_PACE, session: session, context)
-        XCTAssertEqual(pace.learning, .NO_POWER, "battery readings, never power, no recorded power: the no-power ?")
+        XCTAssertEqual(pace.learning, .NO_POWER, "battery readings for the window, never power, no recorded power: the no-power ?")
         XCTAssertTrue(pace.missing, "a dash, never the scooter's 38 km")
         XCTAssertEqual(pace.rungs.first, TextCatalog.string("riding_label_range_at_pace"))
         let scooter = RidingShownFormat.shown(RidingLayout.RANGE_SCOOTER, session: session, context)
@@ -232,7 +375,7 @@ final class RangeLearningTests: XCTestCase {
         XCTAssertEqual(RangeLearning.lines(.LEARNING, p(2, 19, 4), units: "km"), [body, "Record 1 more ride, using about 2% more battery."])
         XCTAssertEqual(RangeLearning.lines(.LEARNING, p(2, 25, 5), units: "km"), [body, "Record 1 more ride."])
         XCTAssertEqual(RangeLearning.lines(.LEARNING, p(1, 25, 5), units: "km"), [body, "Record 2 more rides."])
-        XCTAssertEqual(RangeLearning.lines(.LEARNING, p(3, 12, 4.5), units: "km"), [body, "Record rides using about 9% more battery."])
+        XCTAssertEqual(RangeLearning.lines(.LEARNING, p(3, 12, 4.5), units: "km"), [body, "Record rides using about 10% more battery."])
         XCTAssertEqual(RangeLearning.lines(.LEARNING, p(3, 30, 2.4), units: "km"), [body, "Record rides covering about 0.6 km more."])
         XCTAssertEqual(RangeLearning.lines(.LEARNING, p(3, 30, 2.4), units: "mi"), [body, "Record rides covering about 0.4 mi more."])
         XCTAssertEqual(RangeLearning.lines(.LEARNING, p(1, 9, 1.25, older: 3), units: "km"),

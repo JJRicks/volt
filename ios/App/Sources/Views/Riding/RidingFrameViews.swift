@@ -60,8 +60,10 @@ struct RidingNumber: View {
     var unitBelow = false
     var centered = false
     var middle = false
+    /// The "?" beside the value where the name is hidden (Halo's and Trace's big reading).
+    var learning: RangeLearning.Why = .NONE
     var body: some View {
-        RidingNumberView(shown: shown, maxSize: maxSize, unitBelow: unitBelow, centered: centered, middle: middle)
+        RidingNumberView(shown: shown, maxSize: maxSize, unitBelow: unitBelow, centered: centered, middle: middle, learning: learning)
     }
 }
 
@@ -437,7 +439,8 @@ struct RidingHalo: View {
                 RidingRing(share: s.ringShare, maxShare: s.ringMaxShare, color: RidingColors.ringColor(s.ringTone))
                     .frame(width: side, height: side)
                     .position(x: g.size.width / 2, y: top + side / 2)
-                RidingNumber(shown: shown("big") ?? RidingShown(), maxSize: 150, unitBelow: true, centered: true)
+                RidingNumber(shown: shown("big") ?? RidingShown(), maxSize: 150, unitBelow: true, centered: true,
+                             learning: shown("big")?.learning ?? .NONE)
                     .frame(width: side * 0.64, height: side * 0.46)
                     .position(x: g.size.width / 2, y: top + side * 0.49)
                 if let caption = s.ringCaption {
@@ -450,8 +453,8 @@ struct RidingHalo: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(RidingHalo.spoken(shown("big"), s))
-        // The big reading's name is hidden (Cell.hideLabel), so it has no "?"; as Android's big Cell, its tap still opens
-        // the still-learning sheet.
+        // The big reading's name is hidden (Cell.hideLabel): its "?" sits at the value's upper right (council 2.0.8 P3),
+        // and as Android's big Cell, its tap opens the still-learning sheet.
         .ridingLearningTap(shown("big"), hook: learningHook)
     }
 
@@ -522,13 +525,15 @@ struct RidingTrace: View {
     let side: Bool
     /// The window is under RidingFocus.SHORT_HEIGHT_DP tall: sideways, the cards go inline.
     let short: Bool
+    @Environment(\.ridingLearning) private var learningHook
     private var s: RidingSnapshot { model.snapshot }
     private func shown(_ spot: String) -> RidingShown? { s.spots[spot].flatMap { s.readings[$0] } }
 
     private var head: some View {
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                RidingNumber(shown: shown("big") ?? RidingShown(), maxSize: side ? 120 : 150, unitBelow: !(side && short))
+                RidingNumber(shown: shown("big") ?? RidingShown(), maxSize: side ? 120 : 150, unitBelow: !(side && short),
+                             learning: shown("big")?.learning ?? .NONE)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if let last = s.speedLast {
                     RidingLadder(rungs: [last], size: RidingMetrics.labelSize, color: RidingColors.dim)
@@ -536,6 +541,8 @@ struct RidingTrace: View {
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(shown("big")?.spokenReading ?? "")
+            // Its name is hidden, so its "?" sits at the value (council 2.0.8 P3); the tap opens the sheet as the cell's.
+            .ridingLearningTap(shown("big"), hook: learningHook)
             if s.chipsOn { RidingChipColumn(model: model, spots: RidingFrames.TRACE_COLUMN) }
         }
     }

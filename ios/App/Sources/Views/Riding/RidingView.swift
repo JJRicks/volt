@@ -82,7 +82,9 @@ struct RidingView: View {
     /// Range at this pace's "?" (RangeLearning): its rings' inputs, and its tap.
     private var learningHook: RidingLearningHook {
         RidingLearningHook(seen: s.learningSeen, stopped: s.stoppedShown, motion: !(RidingModel.reduceMotionOverride ?? reduceMotion),
-                           onScreen: scenePhase == .active) { [model] why, title in model.learningTap(why, title: title) }
+                           // In sight, not only active (council 2.0.8 P3; Android follows start and stop, not resume): an
+                           // inactive scene (Control Center, a notification or call banner over it) still shows Volt.
+                           onScreen: scenePhase != .background) { [model] why, title in model.learningTap(why, title: title) }
     }
 
     /// RidingAlert.inline: over the top bar only with the scooter connected, no warning chip, and room for the short title
