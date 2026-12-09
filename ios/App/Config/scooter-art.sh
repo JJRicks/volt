@@ -1,7 +1,9 @@
 #!/bin/bash
 # Volt for iPhone: the scooter pictures the app bundles (Home's battery card, the welcome screen, the widgets and the
 # charging pictures), by flavour (store-art/README.md):
-#   VOLT_STORE_ART=1  the App Store flavour: our own drawings, store-art/res/drawable-nodpi. No NAVEE photo is copied.
+#   VOLT_STORE_ART=1  the App Store flavour: our own drawings, store-art/res/drawable-nodpi. No NAVEE photo is copied,
+#                     and the build fails if any picture in the app is one, under any name. ios/Tools/archive.sh always
+#                     builds this flavour.
 #   VOLT_STORE_ART=0  (or unset) the dev and GitHub builds: the photos Android bundles, res/drawable-nodpi.
 # Both folders hold the same 57 file names at the same pixel sizes (StoreArtScriptTests), so the app reads either set
 # by the same names. Every picture either set could have left in the bundle is removed first, so switching flavours in
@@ -45,15 +47,27 @@ for f in "$photos"/*.webp "$drawings"/*.webp; do
 done
 cp "${sources[@]}" "$dest/"
 
-# The store flavour must hold no photo: every copied file differs from the photo of its own name.
+# The store flavour must hold no photo under any name (#1021 F02): every .webp in the destination, at any depth and in
+# any case, copied now or left there by an earlier build, is hashed (cksum's CRC and size) against every photo, and a
+# match is compared byte for byte. One that is a photo fails the build.
 if [ "$set_name" = drawings ]; then
-    for f in "${sources[@]}"; do
-        n="$(basename "$f")"
-        if [ -f "$photos/$n" ] && cmp -s "$dest/$n" "$photos/$n"; then
-            echo "error: scooter-art.sh: store-art's $n is the NAVEE photo" >&2
-            exit 1
-        fi
-    done
+    all_photos=("$photos"/*.webp)
+    sums=()
+    for p in ${all_photos[@]+"${all_photos[@]}"}; do sums+=("$(cksum < "$p")"); done
+    leaked=0
+    if [ ${#sums[@]} -gt 0 ]; then
+        while IFS= read -r -d '' f; do
+            sum="$(cksum < "$f")"
+            for i in "${!sums[@]}"; do
+                if [ "${sums[$i]}" = "$sum" ] && cmp -s "$f" "${all_photos[$i]}"; then
+                    echo "error: scooter-art.sh: ${f#"$dest"/} is the NAVEE photo $(basename "${all_photos[$i]}");" \
+                        "a store build holds none (if an earlier build left it, clean the build folder)" >&2
+                    leaked=$((leaked + 1))
+                fi
+            done
+        done < <(find "$dest" \( -type f -o -type l \) -iname '*.webp' -print0)
+    fi
+    [ "$leaked" -eq 0 ] || exit 1
 fi
 
 if [ -n "$plist" ]; then
