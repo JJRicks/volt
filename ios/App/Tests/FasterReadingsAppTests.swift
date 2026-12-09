@@ -30,6 +30,10 @@ private final class UltraXTransport: ConnectionTransport {
         let s = SimulatedScooter(owner: fasterKey, style: .aes, serial: "N2585000US0000001", scheduler: scheduler)
         // One notification per frame: two replies due in the same millisecond would interleave their chunks.
         s.chunkSize = 256
+        // It answers 0x71 from connect, as an Ultra X does (standing still until ride() says otherwise). Unanswered, the
+        // connection's own 0x71 probe would hold the faster reads for its whole window (Android #1032, rule 2: another
+        // sender's read out or within ANSWER_TIMEOUT_MS + LATE_MS of going).
+        s.replies[.drive] = [0] + UltraXTransport.driveAnswer(0)
         scooter = s
         events?.transportConnecting()
         scheduler.after(100) { [weak self] in self?.events?.transportReady() }
@@ -48,8 +52,12 @@ private final class UltraXTransport: ConnectionTransport {
         d[1] = 67
         d[2] = pushTenths > 0 ? 1 : 0
         d[3] = UInt8(pushTenths & 255); d[4] = UInt8((pushTenths >> 8) & 255)
-        scooter?.replies[.drive] = [0] + (0..<14).map { $0 == 0 ? UInt8(readTenths & 255) : $0 == 1 ? 0x2a : $0 == 9 ? 0x3f : 0 }
+        scooter?.replies[.drive] = [0] + UltraXTransport.driveAnswer(readTenths)
         scooter?.push(0x92, d)
+    }
+    /// The Ultra X's 14-byte 0x71 answer (after the status byte): byte 0 the speed in tenths mod 256.
+    static func driveAnswer(_ tenths: Int) -> [UInt8] {
+        (0..<14).map { $0 == 0 ? UInt8(tenths & 255) : $0 == 1 ? 0x2a : $0 == 9 ? 0x3f : 0 }
     }
     var driveReads: Int { scooter?.written.filter { $0.kind == .read(.drive) }.count ?? 0 }
     var batteryReads: Int { scooter?.written.filter { $0.kind == .read(.battery) }.count ?? 0 }
