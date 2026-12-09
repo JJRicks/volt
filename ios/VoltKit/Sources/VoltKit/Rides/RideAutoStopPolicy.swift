@@ -92,11 +92,16 @@ public final class RideAutoStopPolicy {
     private var heldOdometer = Double.nan, heldTrip = Double.nan
     private var carryHold: Int64 = 0, carryAfter: Int64 = 0
     private var carryOdometer = Double.nan, carryTrip = Double.nan
+    /// Rule 3 (no motion) applies: not on the iPhone's simulated rides, whose Parked scooter never moves while the phone
+    /// records a walk (RideStore.simulationScooterId; council #1028 r1 F03). Rules 1 and 2 still apply, though the
+    /// simulation's link stays up while it records.
+    private let noMotionRule: Bool
 
     /// A ride on a verified scooter: nil when any of the three is missing.
     public init?(rideId: String, profile: String, serial: String) {
         guard !rideId.isEmpty, !profile.isEmpty, !serial.isEmpty else { return nil }
         self.rideId = rideId; self.profile = profile; self.serial = serial
+        noMotionRule = !RideStore.simulated(profile)
     }
 
     public var armed: Bool { parkedArmed || quietArmed }
@@ -116,7 +121,7 @@ public final class RideAutoStopPolicy {
             let quietDue: Int64 = quietFrom + quietMs
             soonest = soonest.map { Swift.min($0, quietDue) } ?? quietDue
         }
-        if bound && stillFrom > 0 {
+        if noMotionRule && bound && stillFrom > 0 {
             let stillDue: Int64 = stillFrom + Self.noMotionMs
             soonest = soonest.map { Swift.min($0, stillDue) } ?? stillDue
         }
@@ -129,7 +134,7 @@ public final class RideAutoStopPolicy {
         var best: (due: Int64, stop: Stop)?
         if parkedArmed { best = (lossMono + Self.disconnectGraceMs, .PARKED) }
         if quietArmed, best.map({ quietFrom + quietMs < $0.due }) ?? true { best = (quietFrom + quietMs, .QUIET) }
-        if bound && stillFrom > 0, best.map({ stillFrom + Self.noMotionMs < $0.due }) ?? true { best = (stillFrom + Self.noMotionMs, .NO_MOTION) }
+        if noMotionRule && bound && stillFrom > 0, best.map({ stillFrom + Self.noMotionMs < $0.due }) ?? true { best = (stillFrom + Self.noMotionMs, .NO_MOTION) }
         return best?.stop ?? .NONE
     }
 
@@ -297,7 +302,7 @@ public final class RideAutoStopPolicy {
 
     /// True once when this ride's scooter is connected and has not moved for noMotionMs.
     public func dueNoMotion(now: Int64) -> Bool {
-        if !clock(now) || !bound || stillFrom <= 0 || lastFrame <= 0 || now - lastFrame > Self.lossWindowMs || now - stillFrom < Self.noMotionMs { return false }
+        if !clock(now) || !noMotionRule || !bound || stillFrom <= 0 || lastFrame <= 0 || now - lastFrame > Self.lossWindowMs || now - stillFrom < Self.noMotionMs { return false }
         if carryHold > 0 && now < carryHold { return false }
         clearStill(); return true
     }

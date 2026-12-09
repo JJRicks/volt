@@ -173,14 +173,9 @@ private struct RideDetailContent: View {
                               descriptions: [d.batteryDescription, nil, nil, nil]) { rides.notify($0) }
             }
             if let known = warnings.known { RideWarningCodesSection(known: known) { rows($0) } }
-            // RidesScreen.phoneRide without its map (the maps lane): the fixes, GPS distance and Ascent / descent.
-            if let phone {
-                let route = PhoneRouteText.section(phone, units: units)
-                SettingsLabel(text: route.title)
-                Text(route.caption).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
-                    .padding(.horizontal, 4).accessibilityIdentifier("ride-phone-fixes")
-                RideStatTiles(tiles: route.tiles, reasons: [nil, nil], descriptions: [nil, nil]) { rides.notify($0) }
-            }
+            // RidesScreen.phoneRide without its map (the maps lane): the fixes, GPS distance and Ascent / descent, the
+            // Acceleration group, the motion samples. Only for a recording with a fix or a motion sample (PhoneOverview).
+            if let phone, PhoneRouteText.shows(phone) { phoneRoute(PhoneRouteText.section(phone, units: units)) }
             // RidesScreen.detailSections: the label with its Direction chip 4 points after it; where the two don't fit one
             // line (the largest sizes), the chip goes under the label, so neither breaks a word.
             ViewThatFits(in: .horizontal) {
@@ -228,6 +223,31 @@ private struct RideDetailContent: View {
             .buttonStyle(RideDangerButtonStyle())
             .accessibilityIdentifier("ride-delete")
         }
+    }
+
+    @ViewBuilder private func phoneRoute(_ route: PhoneRouteText.Section) -> some View {
+        SettingsLabel(text: route.title)
+        Text(route.caption).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+            .padding(.horizontal, 4).accessibilityLabel(route.spokenCaption).accessibilityIdentifier("ride-phone-fixes")
+        RideStatTiles(tiles: route.tiles, reasons: [nil, nil], descriptions: [nil, nil]) { rides.notify($0) }
+        // The label with the LAB badge 4 points after it, centred on its words; under it where the two don't fit.
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                SettingsLabel(text: route.accelerationTitle).fixedSize()
+                LabBadge(text: L.labBadge)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                SettingsLabel(text: route.accelerationTitle, whole: true)
+                LabBadge(text: L.labBadge).padding(.leading, 4)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(route.accelerationTitle + ", " + L.labDescription)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityIdentifier("ride-phone-acceleration")
+        SettingsGroup { rows(route.acceleration) }
+        Text(route.motionSamples).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+            .padding(.horizontal, 4).accessibilityIdentifier("ride-phone-motion-samples")
     }
 
     /// The Direction ✓ / ? chip, which says its reason on a tap, in a 48-point target.

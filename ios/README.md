@@ -213,10 +213,11 @@ and refuses every such frame.
   property, so `displayFold` names the Latin, Greek and Cyrillic blocks whose accents it strips.
 - **The advertised model ID comes from the manufacturer data**, which iOS hands over already parsed. Android's fallback
   to raw scan-record bytes has no counterpart.
-- **Owner key from the NAVEE account number (iPhone only).** Setup's Enter owner key links to "Use your NAVEE account
-  number": the rider types their own account's user ID, read with an HTTPS capture app from the App Store, and
-  `AccountNumberKey` makes the key NAVEE's app sends (six big-endian bytes, 0x88 on top when the number leaves it zero:
-  NewOwnerKey.java). The profile saves `key_route` `account_id`, which Android keeps as a newer Volt's word. The app
+- **Owner key from the NAVEE account number (iPhone only).** "Use your NAVEE account number" is one of setup's ways on
+  "Best ways for you" (2.0.8, #994: recommended to a rider keeping the NAVEE app; Make a new owner key's "Copy its key
+  instead" opens it too): the rider types their own account's user ID, read with an HTTPS capture app from the App
+  Store, and `AccountNumberKey` makes the key NAVEE's app sends (six big-endian bytes, 0x88 on top when the number
+  leaves it zero: NewOwnerKey.java). The profile saves `key_route` `account_id`, Android's KeyRoute.ACCOUNT_ID. The app
   gives one sentence and links to the steps in [docs/iphone-account-number.md](../docs/iphone-account-number.md)
   (`AccountNumberKey.guideURL`): App Review guideline 2.4.4 rules out an in-app walkthrough of trusting a
   certificate. Volt makes no network call for it, and the number is never logged or kept. Android has its own capture
@@ -327,12 +328,15 @@ xcodebuild -project Volt.xcodeproj -scheme Volt -destination 'platform=iOS Simul
   with no manifest, as `git archive` of `ios/` alone). Diagnostics' `version_code` is this number. Tests:
   `BuildNumberScriptTests` (VoltKit) and `ReleasePlumbingTests` (the app).
 - **Archive and export:** `Tools/archive.sh` (needs a full clone with no changes) builds a Release archive with
-  `VOLT_RELEASE=1`, checks the build number, version name and bundle ID that went in, keeps both dSYMs (in the archive
-  and zipped beside it), and exports an .ipa with `App/Config/ExportOptions.plist` (`app-store-connect`, written to
-  disk). It never uploads. The bundle ID and team come from `VOLT_STORE_BUNDLE_ID` and `VOLT_STORE_TEAM`; while those
-  are empty it archives with the development ones and doesn't export. `--unsigned` makes a dry run with no team;
-  `--allow-provisioning` lets Xcode create or renew certificates and profiles on the Apple account signed into Xcode
-  (the owner's call; off by default).
+  `VOLT_RELEASE=1` and the store flavour's scooter drawings (`VOLT_STORE_ART=1`, always: no NAVEE photo), checks the
+  build number, version name, bundle ID and pictures that went in, keeps both dSYMs (in the archive and zipped beside
+  it), and exports an .ipa with `App/Config/ExportOptions.plist` (`app-store-connect`, written to disk). It never
+  uploads. Archive only from main (RELEASE-IDENTIFIERS.md, "Archive only from main"): the build number rises along main,
+  but two branches made from one commit reach the same numbers. An `<out dir>` is read from the directory it's run
+  from, and must be outside the checkout. The bundle ID and team come from `VOLT_STORE_BUNDLE_ID` and
+  `VOLT_STORE_TEAM`; while those are empty it archives with the development ones and doesn't export. `--unsigned`
+  makes a dry run with no team; `--allow-provisioning` lets Xcode create or renew certificates and profiles on the
+  Apple account signed into Xcode (the owner's call; off by default).
   ```sh
   ios/Tools/archive.sh --unsigned             # a dry run: ios/App/build/release/<version>-<build>/Volt.xcarchive
   ios/Tools/archive.sh                        # with VOLT_STORE_BUNDLE_ID and VOLT_STORE_TEAM set: archive and .ipa

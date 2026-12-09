@@ -117,6 +117,80 @@ final class StoreArtScriptTests: XCTestCase {
         }
     }
 
+    /// #1021 F02: the store flavour refuses any photo in the build, under any name, not only a drawing that is the photo
+    /// of its own name: an extra file in store-art, a drawing that is another model's photo, and a photo an earlier build
+    /// left in the build folder under a name neither set has now. A copy of the script runs in a small stand-in tree.
+    func testTheStoreFlavourRefusesAPhotoUnderAnyName() throws {
+        let tree = work.appendingPathComponent("tree", isDirectory: true)
+        let config = tree.appendingPathComponent("ios/App/Config", isDirectory: true)
+        try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+        let script = config.appendingPathComponent("scooter-art.sh")
+        try FileManager.default.copyItem(at: Self.script, to: script)
+        let photos = tree.appendingPathComponent("res/drawable-nodpi", isDirectory: true)
+        let drawings = tree.appendingPathComponent("store-art/res/drawable-nodpi", isDirectory: true)
+        func put(_ dir: URL, _ name: String, _ text: String) throws {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: dir.appendingPathComponent(name))
+        }
+        func reset() throws {
+            try? FileManager.default.removeItem(at: drawings)
+            try put(photos, "a.webp", "photo a"); try put(photos, "b.webp", "photo b")
+            try put(drawings, "a.webp", "drawing a"); try put(drawings, "b.webp", "drawing b")
+        }
+        /// The stand-in script's exit status and output, into `dest`, with VOLT_STORE_ART=`store`.
+        func run(_ store: String, _ dest: URL) throws -> (status: Int32, out: String) {
+            try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/bash")
+            p.arguments = [script.path, "--dest", dest.path]
+            var env = ProcessInfo.processInfo.environment
+            env["VOLT_STORE_ART"] = store
+            p.environment = env
+            let out = Pipe()
+            p.standardOutput = out
+            p.standardError = out
+            try p.run()
+            let data = out.fileHandleForReading.readDataToEndOfFile()
+            p.waitUntilExit()
+            return (p.terminationStatus, String(decoding: data, as: UTF8.self))
+        }
+        var n = 0
+        func fresh() -> URL { n += 1; return work.appendingPathComponent("dest-\(n)", isDirectory: true) }
+
+        try reset()
+        var r = try run("1", fresh())
+        XCTAssertEqual(r.status, 0, "the stand-in's drawings pass: " + r.out)
+
+        // A photo copied into store-art under a new name.
+        try put(drawings, "a_new.webp", "photo a")
+        r = try run("1", fresh())
+        XCTAssertNotEqual(r.status, 0, "an extra file in store-art that is a photo: " + r.out)
+        XCTAssertTrue(r.out.contains("a_new.webp"), r.out)
+        XCTAssertEqual(try run("0", fresh()).status, 0, "the photo build isn't checked")
+
+        // A drawing that is another model's photo, and one that is its own model's photo.
+        try reset(); try put(drawings, "a.webp", "photo b")
+        XCTAssertNotEqual(try run("1", fresh()).status, 0, "a drawing that is another photo")
+        try reset(); try put(drawings, "b.webp", "photo b")
+        XCTAssertNotEqual(try run("1", fresh()).status, 0, "a drawing that is its own photo")
+
+        // A photo an earlier build left in the build folder under a name neither set has now (a renamed picture), at
+        // the top or deeper, in any case of extension.
+        for stale in ["old.webp", "old.WEBP", "PlugIns/Widgets.appex/old.webp"] {
+            try reset()
+            let dest = fresh(), file = dest.appendingPathComponent(stale)
+            try put(file.deletingLastPathComponent(), file.lastPathComponent, "photo a")
+            r = try run("1", dest)
+            XCTAssertNotEqual(r.status, 0, "a stale photo in the build folder, \(stale): " + r.out)
+            XCTAssertTrue(r.out.contains("old."), r.out)
+        }
+        // Anything that isn't a photo stays allowed.
+        try reset()
+        let dest = fresh()
+        try put(dest, "other.webp", "not a photo")
+        XCTAssertEqual(try run("1", dest).status, 0)
+    }
+
     #if os(macOS)
     /// The script marks the built app with the set it copied (voltScooterArt in its Info.plist), which picks the matching
     /// geometry (ScooterArt).

@@ -107,6 +107,8 @@ extension BackupArchive {
     static func collect(_ sources: BackupSourceFiles, _ categories: Set<String>) throws -> [FileEntry] {
         var result: [FileEntry] = []
         if let files = sources.files {
+            // The iPhone's simulated rides and their phone files are never backed up (RideArchive.simulatedRides).
+            let simulated: Set<String> = categories.contains("rides") ? RideArchive.simulatedRides(files) : []
             for folder in ["rides", "phone-rides", "charge-recordings"] {
                 let category = folder == "charge-recordings" ? "charges" : "rides"
                 guard categories.contains(category) else { continue }
@@ -121,6 +123,7 @@ extension BackupArchive {
                     children = listed
                 }
                 for child in children {
+                    if !simulated.isEmpty, folder != "charge-recordings", simulated.contains(rideId(child)) { continue }
                     let name = "files/" + folder + "/" + child
                     let url = directory.appendingPathComponent(child)
                     if !BackupFiles.allowedFile(name) {
@@ -144,6 +147,11 @@ extension BackupArchive {
             result.append(FileEntry(name: DATABASE, category: "history", url: database, length: size(database), disk: size(database), inflate: false))
         }
         return result.sorted { JavaText.javaLess($0.name, $1.name) }
+    }
+    /// The ride id a rides/ or phone-rides/ file belongs to: its name without ".csv", "-phone.csv" or "-motion.csv".
+    static func rideId(_ name: String) -> String {
+        for suffix in ["-phone.csv", "-motion.csv", ".csv"] where name.hasSuffix(suffix) { return String(name.dropLast(suffix.count)) }
+        return name
     }
     /// ChargeSessionStore.plainLength: a compressed journal's plain length read through once in blocks, or -1 when it is
     /// corrupt, cut short or larger than a journal may be (it then travels as it is).

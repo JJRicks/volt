@@ -472,7 +472,7 @@ final class PhoneSensorsTests: XCTestCase {
 
     /// A phone recording of its own (no scooter ride), so only the phone's save can hold the connection.
     private func phoneRecording(_ id: String) {
-        model.phone.rideStarted(id, visible: true, simulating: false)
+        model.phone.rideStarted(id, visible: true)
         settle { self.hardware.started != nil }
         XCTAssertTrue(model.phone.running)
     }
@@ -621,7 +621,7 @@ final class PhoneSensorsTests: XCTestCase {
         model.holdBackgroundTime = { _ in deny ? nil : {} }
         try openAndConnect(visible: false)
         XCTAssertFalse(model.backgroundConnection)
-        model.phone.rideStarted("phone-save-15", visible: false, simulating: false)
+        model.phone.rideStarted("phone-save-15", visible: false)
         settle { self.hardware.started != nil }
         let gate = holdPhoneQueue()
         defer { gate.signal() }
@@ -752,7 +752,7 @@ final class PhoneSensorsTests: XCTestCase {
         let gate = holdPhoneQueue()
         defer { gate.signal() }
         model.phone.rideStopped(discarded: nil)
-        model.phone.rideStarted("phone-save-5", visible: true, simulating: false)
+        model.phone.rideStarted("phone-save-5", visible: true)
         model.phone.rideStopped(discarded: nil)
         XCTAssertEqual(model.phone.saving, 2)
         XCTAssertEqual(holds, 1, "one hold while any save runs")
@@ -900,7 +900,7 @@ final class PhoneSensorsTests: XCTestCase {
         model.holdBackgroundTime = { _ in {} }
         try openAndConnect(visible: false)
         XCTAssertFalse(model.backgroundConnection)
-        model.phone.rideStarted("phone-save-10", visible: false, simulating: false)
+        model.phone.rideStarted("phone-save-10", visible: false)
         settle { self.hardware.started != nil }
         let gate = holdPhoneQueue()
         defer { gate.signal() }

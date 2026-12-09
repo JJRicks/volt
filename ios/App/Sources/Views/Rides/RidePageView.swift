@@ -31,12 +31,9 @@ struct RidePageContent: View {
 }
 
 extension RidePageContent {
-    /// RidesScreen.tapRecordTile: start, or leave the simulation (the tile says so while simulating).
+    /// RidesScreen.tapRecordTile: start. In the simulation that's a simulated ride (iPhone-only: Android's tile leaves the
+    /// simulation), so App Review sees the ride's background location without a scooter.
     static func recordTapped(_ model: AppModel) {
-        if model.connection?.isSimulated == true && model.connection?.phase != .closed {
-            model.exitSimulation()
-            return
-        }
         // With GPS route on and location never asked, the rider's tap asks first, so the ride starts with its route.
         let rides = model.rides
         rides.startFromTap { _ in
@@ -94,7 +91,7 @@ private struct RidePageBody: View {
             // The two equal tiles, 8 dp apart, as tall as the taller one.
             HStack(alignment: .top, spacing: 8) {
                 RidingModeTile()
-                RecordTile(look: RideRecordLook.of(recording: rides.recording, simulating: simulating, saving: saving),
+                RecordTile(look: RideRecordLook.of(recording: rides.recording, saving: saving),
                            storage: rides.storageReady, ready: ready, tap: tapRecord)
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -103,7 +100,7 @@ private struct RidePageBody: View {
                     .buttonStyle(VoltSecondaryButtonStyle())
             }
             // RideTotalsView: gone until the rides are read, and while there are no saved rides.
-            if rides.history == .loaded && !rides.rides.isEmpty { RideTotalsTiles(totals: rides.totals(), units: units) }
+            if rides.history == .loaded && !rides.homeRides.isEmpty { RideTotalsTiles(totals: rides.totals(), units: units) }
             RecentRidesSection(rides: rides, units: units)
             // HubPages.RIDE's two settings links (Recording settings, Riding mode), and RidesScreen's Ride backups (its
             // one home, the Ride page: Back up & restore with Rides chosen).
@@ -161,14 +158,15 @@ struct RideTileNames: View {
 
 /// RideRecordTile.Look.
 enum RideRecordLook: Equatable {
-    case start, simulating, saving, recording
-    /// RideRecordTile.look: a recording ride, then the simulation, then the last ride's phone files still saving.
-    static func of(recording: Bool, simulating: Bool, saving: Bool = false) -> RideRecordLook {
-        recording ? .recording : simulating ? .simulating : saving ? .saving : .start
+    case start, saving, recording
+    /// RideRecordTile.look: a recording ride, then the last ride's phone files still saving. The simulation's tile is
+    /// Record ride (iPhone-only: Android's reads Simulating · Exit).
+    static func of(recording: Bool, saving: Bool = false) -> RideRecordLook {
+        recording ? .recording : saving ? .saving : .start
     }
     /// RideRecordTile.taps.
     func taps(storage: Bool, ready: Bool) -> Bool {
-        switch self { case .simulating: return true; case .start: return storage && ready; case .saving, .recording: return false }
+        switch self { case .start: return storage && ready; case .saving, .recording: return false }
     }
     /// RideRecordTile.dim: saving, and a start that can't happen yet.
     func dim(storage: Bool, ready: Bool) -> Bool { self == .saving || (self == .start && !(storage && ready)) }
@@ -192,9 +190,9 @@ struct RecordTile: View {
         let _ = RecordTile.drawn?(look)
         #endif
         let dim = look.dim(storage: storage, ready: ready)
-        let ink: Color = dim ? RidingColors.dim : look == .simulating ? VoltPalette.muted : VoltPalette.text
+        let ink: Color = dim ? RidingColors.dim : VoltPalette.text
         Button(action: { if look.taps(storage: storage, ready: ready) { tap() } }) {
-            RideTile(glyph: "record", glyphColor: dim || look == .simulating ? ink : VoltPalette.accent, fill: VoltPalette.surface) {
+            RideTile(glyph: "record", glyphColor: dim ? ink : VoltPalette.accent, fill: VoltPalette.surface) {
                 // RidesScreen.recordWraps: every look but Record ride and Recording wraps its full name first.
                 RideTileNames(names: names, ink: ink, wrapsFirst: look != .start && look != .recording)
             }
@@ -212,7 +210,6 @@ struct RecordTile: View {
         case .start: return [L.recordRide, L.recordRideShort]
         // The riding screen's abbreviation ("Rec.", "REC"), not its reading name (RidingScreen.recordingRungs()[1]).
         case .recording: return [L.rideRecordingState, RidingShownFormat.recordingRungs()[1]]
-        case .simulating: return [RideTileNames.dotsLead(L.rideSimulatingExit), L.simulating]
         case .saving: return [L.ridesSavingSensors]
         }
     }
@@ -220,7 +217,6 @@ struct RecordTile: View {
         switch look {
         case .start: return L.recordRide
         case .recording: return L.rideRecordingState
-        case .simulating: return L.rideSimulatingExitSpoken
         case .saving: return L.ridesSavingSensors
         }
     }
@@ -571,7 +567,8 @@ struct RecentRidesSection: View {
     let units: String
 
     var body: some View {
-        let stopped = rides.rides
+        // Never the iPhone's simulated rides: All rides lists those (#1028 r2).
+        let stopped = rides.homeRides
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .lastTextBaseline) {
                 SettingsLabel(text: L.recentRides)

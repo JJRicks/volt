@@ -8,7 +8,8 @@
 // hand every sample to the queue. The ride controller calls rideStarted and rideStopped on the main thread.
 //
 // When it records (Android's rules): from a ride's start (Start, auto-record, or a ride recovered at launch, as a
-// restarted Android service starts it again) to its stop; never while simulating. GPS only when the GPS route switch is
+// restarted Android service starts it again) to its stop, a simulated ride's too (iPhone-only: App Review sees the
+// background location without a scooter; Android never records while simulating). GPS only when the GPS route switch is
 // on, Volt is on screen at the start and location is allowed (When In Use; Volt never asks for Always): a ride that
 // starts out of sight records the barometer and motion without a route, as Android's does. Once started, GPS goes on
 // with the phone locked (the location background mode and iOS's blue indicator, Android's foreground-service notice).
@@ -107,9 +108,10 @@ final class PhoneSensors: ObservableObject, PhoneSensorSink {
 
     // MARK: start and stop (ScooterService.startPhoneRecording, stopPhoneRecording)
 
-    /// A ride started or was recovered. `visible`: Volt on screen (GPS starts only then); `simulating`: nothing records.
-    func rideStarted(_ id: String, visible: Bool, simulating: Bool) {
-        guard !simulating, !running else { return }
+    /// A ride started or was recovered, a simulated one too (the phone's own sensors are real either way). `visible`: Volt
+    /// on screen (GPS starts only then).
+    func rideStarted(_ id: String, visible: Bool) {
+        guard !running else { return }
         running = true
         mainRideId = id
         let permitted = hardware.locationPermitted
@@ -147,7 +149,12 @@ final class PhoneSensors: ObservableObject, PhoneSensorSink {
     /// The ride stopped: sensors off, the last batch and STOP written. A ride too short to keep (`discarded`) takes its
     /// phone files to its held entry for Undo (`hold`), else they go (discardPhoneRide).
     func rideStopped(discarded: String?, hold: ((String, [URL]) -> Bool)? = nil) {
-        guard running else { return }
+        guard running else {
+            // A ride this run never recorded the phone for (one a recovery ended at launch) still takes its phone files
+            // with it when it is discarded: held for Undo, else removed, never left without a ride (#1028 r2 F02).
+            if let id = discarded { let urls = self.files(id); queue.async { Self.discard(id, urls, hold) } }
+            return
+        }
         running = false
         mainRideId = nil
         hardware.stop()
@@ -163,9 +170,7 @@ final class PhoneSensors: ObservableObject, PhoneSensorSink {
                 do { try journal.stop(id, wallMs: wall, monoMs: now) } catch { core.writeFailed(wallMs: wall, monoMs: now) }
                 core.stopped()
             }
-            if let id = discarded, let journal, let files = try? [journal.rawURL(id), journal.motionURL(id)] {
-                if !(hold?(id, files) ?? false) { try? journal.delete(id) }
-            }
+            if let id = discarded { Self.discard(id, files(id), hold) }
             publish()
             rideId = nil
         }
@@ -216,6 +221,12 @@ final class PhoneSensors: ObservableObject, PhoneSensorSink {
             }
             return true
         }
+    }
+
+    /// Queue-only. A discarded ride's phone files: into its Undo hold (`hold`), else removed.
+    private static func discard(_ id: String, _ files: [URL], _ hold: ((String, [URL]) -> Bool)?) {
+        guard !files.isEmpty, !(hold?(id, files) ?? false) else { return }
+        for url in files where FileManager.default.fileExists(atPath: url.path) { try? FileManager.default.removeItem(at: url) }
     }
 
     /// The phone files of a ride (Undo puts them back beside its journal).

@@ -100,13 +100,13 @@ final class RideListTests: XCTestCase {
         XCTAssertEqual(model.rides.stop(), .stopped)
     }
 
-    /// RidesScreen.refresh: the record button works with the storage and a ready scooter, or while simulating (a tap
-    /// leaves the simulation); otherwise it waits greyed.
+    /// RidesScreen.refresh: the record button works with the storage and a ready scooter (the simulation's simulated one
+    /// included: it starts a simulated ride on the iPhone); otherwise it waits greyed.
     func testAllRidesRecordButtonRule() {
-        XCTAssertTrue(AllRidesRecordCard.enabled(simulating: false, storage: true, ready: true))
-        XCTAssertFalse(AllRidesRecordCard.enabled(simulating: false, storage: true, ready: false))
-        XCTAssertFalse(AllRidesRecordCard.enabled(simulating: false, storage: false, ready: true))
-        XCTAssertTrue(AllRidesRecordCard.enabled(simulating: true, storage: false, ready: false))
+        XCTAssertTrue(AllRidesRecordCard.enabled(storage: true, ready: true))
+        XCTAssertFalse(AllRidesRecordCard.enabled(storage: true, ready: false))
+        XCTAssertFalse(AllRidesRecordCard.enabled(storage: false, ready: true))
+        XCTAssertFalse(AllRidesRecordCard.enabled(storage: true, ready: true, saving: true))
         XCTAssertEqual(L.ridesStartRecording, "Start recording")
         XCTAssertEqual(L.recordInBackground, "Start recording in the background")
     }

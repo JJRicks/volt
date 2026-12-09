@@ -99,6 +99,18 @@ public enum ConnectionReport {
     /// writes "ios_version".
     public static func json(appVersion: String, iosVersion: String, phone: String, modelId: String?, transport: String, mtu: Int,
                             records: [ConnectionEventLog.Record], activity: [String]) -> String {
+        json(appVersion: appVersion, iosVersion: iosVersion, phone: phone, modelId: modelId, transport: transport, mtu: mtu,
+             records: records, activity: activity, keyRoute: nil, setup: nil)
+    }
+
+    /// The same, with how the scooter was set up (approved Dec 7; 2.0.8, #994): `keyRoute` its key's route as diagnostics
+    /// report it (KeyRoute.reported; nil leaves the section out), the route group the owner reads (made, typed, account,
+    /// file, captured or unknown), and setup's record for it (`setup`, SetupWays.report: the way setup was on, the rider's
+    /// "keep using the NAVEE app" answer, and the refusal line Connect showed). Fixed words only: never the key, the
+    /// account number or a name.
+    public static func json(appVersion: String, iosVersion: String, phone: String, modelId: String?, transport: String, mtu: Int,
+                            records: [ConnectionEventLog.Record], activity: [String], keyRoute: String?,
+                            setup: DiagnosticsMap?) -> String {
         var tree = DiagnosticsMap()
         tree.put("format", .string("volt-connection-report-v1"))
         tree.put("app_version", .string(appVersion))
@@ -109,6 +121,15 @@ public enum ConnectionReport {
         scooter.put("pid", .string((modelId ?? "").isEmpty ? "unknown" : modelId!))
         scooter.put("transport", .string(transport)); scooter.put("mtu", .long(Int64(mtu)))
         tree.put("scooter", .map(scooter))
+        if let keyRoute {
+            var section = DiagnosticsMap()
+            let route = KeyRoute.known(keyRoute)
+            section.put("key_route", .string(route))
+            section.put("route", .string(routeGroup(route)))
+            let record = setup ?? SetupWays.report(way: nil, keepsNavee: nil, shown: nil)
+            for key in record.keys { section.put(key, record[key] ?? .null) }
+            tree.put("setup", .map(section))
+        }
         let from = max(0, records.count - MAX_EVENTS)
         let start = records.isEmpty ? 0 : records[from].elapsedMs
         tree.put("connection_events", .list(records[from...].map { r in
@@ -122,6 +143,18 @@ public enum ConnectionReport {
         let lines = activity.filter(safe).map { DiagnosticsValue.string(String($0.dropFirst(10))) }
         tree.put("activity", .list(Array(lines.suffix(MAX_ACTIVITY))))
         return DiagnosticsJSON.json(tree)
+    }
+
+    /// The owner's groups (Dec 7): made, typed, account (typed as a number), file, captured, or unknown.
+    public static func routeGroup(_ route: String?) -> String {
+        switch KeyRoute.known(route) {
+        case KeyRoute.MADE: return "made"
+        case KeyRoute.TYPED: return "typed"
+        case KeyRoute.ACCOUNT_ID: return "account"
+        case KeyRoute.HELPER_FILE, KeyRoute.SETUP_FILE: return "file"
+        case KeyRoute.SHIZUKU, KeyRoute.CHROME_USB, KeyRoute.DESKTOP_HELPER: return "captured"
+        default: return "unknown"
+        }
     }
 
     public static func subject(_ modelId: String?) -> String {

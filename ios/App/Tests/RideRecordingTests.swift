@@ -368,14 +368,21 @@ final class RideRecordingTests: XCTestCase {
         settle { self.model.rides.storageReady }
         XCTAssertEqual(model.rides.start(), .notConnected)
         XCTAssertEqual(model.rides.message?.text, "Connect first")
+        // The simulation records a simulated ride on the iPhone (SimulatedRideTests), under its own scooter id, and its
+        // ride ends with it.
         model.startSimulation()
-        XCTAssertEqual(model.rides.start(), .simulating)
-        XCTAssertEqual(model.rides.message?.text, "Exit simulation first")
-        XCTAssertFalse(model.rides.recording, "a simulated ride is never written")
-        model.exitSimulation()
         clock.advance(3_000)
         settle()
         XCTAssertEqual(model.rides.start(), .started)
+        XCTAssertEqual(model.rides.active?.scooterId, RideController.simulationScooterId)
+        model.exitSimulation()
+        settle()
+        XCTAssertFalse(model.rides.recording, "the simulated ride ended with its simulation")
+        clock.advance(3_000)
+        settle()
+        model.awaitPhoneSaved()
+        XCTAssertEqual(model.rides.start(), .started)
+        XCTAssertNotEqual(model.rides.active?.scooterId, RideController.simulationScooterId)
         XCTAssertEqual(model.rides.start(), .alreadyRecording, "one recording at a time")
         XCTAssertEqual(model.rides.stop(), .stopped)
         XCTAssertEqual(model.rides.stop(), .notRecording)
@@ -1254,7 +1261,6 @@ extension RideRecordingTests {
         // A simulation never gets one.
         center.enabled = true
         model.startSimulation(); clock.advance(3_000); settle()
-        XCTAssertEqual(model.rides.start(), .simulating)
         live.leaving()
         XCTAssertTrue(center.up.isEmpty)
     }
