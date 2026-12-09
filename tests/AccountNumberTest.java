@@ -21,7 +21,34 @@ public final class AccountNumberTest {
         sharedScooters();
         hiddenInText();
         noLogging();
+        lineLayout();
         System.out.println("AccountNumber tests passed: " + checks + " assertions");
+    }
+
+    /**
+     * The account line (#959 review): the digits never break; Show/Hide and Copy sit beside them only while all of it
+     * fits, else they go below. Widths in pixels, synthetic: the case the review found is 344 dp at 1.4x Volt text and
+     * a large system font, where the digits plus Hide and Copy are wider than the card.
+     */
+    private static void lineLayout() throws Exception {
+        int gap = 8;
+        require(!AccountNumber.buttonsBelow(280, 100, new int[]{60, 60}, gap), "Fits beside at 1x: 100 + 8 + 60 + 8 + 60 = 236 <= 280");
+        require(AccountNumber.buttonsBelow(280, 135, new int[]{80, 85}, gap), "344 dp at large text: 135 + 8 + 80 + 8 + 85 = 316 > 280, so below");
+        require(!AccountNumber.buttonsBelow(236, 100, new int[]{60, 60}, gap), "Exactly the width fits beside");
+        require(AccountNumber.buttonsBelow(235, 100, new int[]{60, 60}, gap), "One pixel short goes below");
+        require(!AccountNumber.buttonsBelow(280, 200, new int[]{72}, gap), "Hidden: dots and Show only");
+        require(!AccountNumber.buttonsBelow(280, 280, new int[0], gap), "No buttons: never below");
+        require(AccountNumber.buttonsBelow(100, 300, new int[]{10}, gap), "Digits wider than the line alone: the buttons go below (the digits still never break)");
+        require(AccountNumber.buttonsBelow(Integer.MAX_VALUE - 10, Integer.MAX_VALUE - 10, new int[]{Integer.MAX_VALUE}, gap), "Sums never overflow into fitting");
+        // MoreScreen lays the line out by this rule, the digits on one line and out of content capture.
+        String more = new String(Files.readAllBytes(Paths.get("src/com/jjricks/volt/MoreScreen.java")), StandardCharsets.UTF_8);
+        require(more.contains("below = n > 0 && AccountNumber.buttonsBelow(width, natural, widths, gap);"), "The account line uses the rule");
+        require(more.contains("accountValue.setSingleLine(true);"), "The digits are one line");
+        require(more.contains("accountValue.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS)"), "Content capture never gets the number");
+        require(more.contains("private final android.view.ViewTreeObserver.OnWindowFocusChangeListener accountFocus = focused -> { if (!focused) hideAccounts(); };")
+                && more.contains("accountFocusObserver.addOnWindowFocusChangeListener(accountFocus);") && more.contains("removeOnWindowFocusChangeListener(accountFocus)"),
+                "Losing the window's focus hides the number (a gesture swipe to Recents), and the listener goes in close()");
+        require(!more.contains("FLAG_SECURE"), "Never screenshot blocking (owner's rule)");
     }
 
     /** Keys starting 88: the other ten hex digits read as decimal, any case. */
