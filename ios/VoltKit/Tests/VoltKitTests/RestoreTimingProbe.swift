@@ -42,8 +42,8 @@ final class RestoreTimingProbe: XCTestCase {
         // Replace everything on a new phone.
         var p = try phone(root, "fresh")
         var prepared = try stage(p, backup, "replace")
-        t = now(); var plan = try AppBackup.plan(p, prepared, BackupArchive.CATEGORIES, replace: true, chosen: nil); print("replace/review (plan): " + ms(t))
-        t = now(); try AppBackup.apply(p, plan); print("replace/apply: " + ms(t))
+        var plan = try watched("replace/review (plan)") { try AppBackup.plan(p, prepared, BackupArchive.CATEGORIES, replace: true, chosen: nil, progress: $0) }
+        try watched("replace/apply") { try AppBackup.apply(p, plan, progress: $0) }
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: p.files.appendingPathComponent("rides").path).count, rides)
         try FileManager.default.removeItem(at: p.root)
 
@@ -52,16 +52,17 @@ final class RestoreTimingProbe: XCTestCase {
         prepared = try stage(p, backup, "merge")
         let chosen = try destinations(p, prepared)
         print("merge/destinations: \(chosen.entries.map(\.value))")
-        t = now(); plan = try AppBackup.plan(p, prepared, BackupArchive.CATEGORIES, replace: false, chosen: chosen); print("merge/review (plan): " + ms(t))
-        t = now(); try AppBackup.apply(p, plan); print("merge/apply: " + ms(t))
+        plan = try watched("merge/review (plan)") { try AppBackup.plan(p, prepared, BackupArchive.CATEGORIES, replace: false, chosen: chosen, progress: $0) }
+        try watched("merge/apply") { try AppBackup.apply(p, plan, progress: $0) }
         print("merge: \(try FileManager.default.contentsOfDirectory(atPath: p.files.appendingPathComponent("rides").path).count) rides here after")
 
         // The same file again onto that phone: every ride is already here (each compared by digest).
         prepared = try stage(p, backup, "again")
-        t = now(); plan = try AppBackup.plan(p, prepared, BackupArchive.CATEGORIES, replace: false, chosen: chosen); print("again/review (plan): \(ms(t)); \(plan.lines)")
+        plan = try watched("again/review (plan)") { try AppBackup.plan(p, prepared, BackupArchive.CATEGORIES, replace: false, chosen: chosen, progress: $0) }
+        print("again/review lines: \(plan.lines)")
         // The owner's way (Dec 9): a merge review first, then Replace everything chosen instead, and restored.
-        t = now(); plan = try AppBackup.plan(p, prepared, BackupArchive.CATEGORIES, replace: true, chosen: nil); print("again/review, Replace everything after the merge review: " + ms(t))
-        t = now(); try AppBackup.apply(p, plan); print("again/apply, Replace everything: " + ms(t))
+        plan = try watched("again/review, Replace everything after the merge review") { try AppBackup.plan(p, prepared, BackupArchive.CATEGORIES, replace: true, chosen: nil, progress: $0) }
+        try watched("again/apply, Replace everything") { try AppBackup.apply(p, plan, progress: $0) }
         try FileManager.default.removeItem(at: p.root)
 
         // The passes inside staging, one at a time, on the backup's own files.
@@ -87,6 +88,7 @@ final class RestoreTimingProbe: XCTestCase {
         }
         print("parts/validateText every ride file: " + ms(t))
         t = now(); for f in journals { _ = try RideArchive.inspectJournal(f) }; print("parts/inspectJournal every journal: " + ms(t))
+        t = now(); for f in journals { _ = try RideArchive.inspectStaged(f) }; print("parts/inspectStaged every journal (bytes, one at a time): " + ms(t))
         t = now(); for f in journals { _ = BackupArchive.rideStart(f) }; print("parts/rideStart every journal: " + ms(t))
         t = now(); for f in all { try Durable.syncFile(f) }; print("parts/full flush every staged file (\(all.count)): " + ms(t))
         t = now()
@@ -101,13 +103,47 @@ final class RestoreTimingProbe: XCTestCase {
     // MARK: helpers
 
     func stage(_ p: AppBackupStorage, _ backup: URL, _ label: String) throws -> BackupPrepared {
-        var t = now()
-        let staged = try BackupArchive.stage(p, file: backup, password: Self.password)
-        let unpacked = ms(t)
-        t = now()
-        let canonical = try AppBackup.canonicalize(p, staged)
-        print("\(label)/stage: \(unpacked) (BackupArchive.stage) + \(ms(t)) (the iPhone's spelling of scooter IDs)")
-        return canonical
+        try watched(label + "/stage (AppBackup.stage: open the file, check it, the iPhone's spelling of scooter IDs)") {
+            try AppBackup.stage(p, file: backup, password: Self.password, progress: $0)
+        }
+    }
+    static let names = ["idle", "unpacking", "rides", "charges", "history", "matching", "safety copy", "saving"]
+    /// Times one wait and watches its bar every 10 ms: each step's time, and the longest the bar held one value.
+    func watched<T>(_ label: String, _ body: (RestoreProgress) throws -> T) throws -> T {
+        let progress = RestoreProgress()
+        final class Box: @unchecked Sendable { let lock = NSLock(); var done = false; var report = "" }
+        let box = Box()
+        let watcher = Thread {
+            var serial = -1, step = RestoreProgress.Step.idle, fraction = -1.0
+            let start = DispatchTime.now().uptimeNanoseconds
+            var stepStart = start, held = start, longest: UInt64 = 0
+            var out = ""
+            while true {
+                box.lock.lock(); let done = box.done; box.lock.unlock()
+                let n = progress.now(), at = DispatchTime.now().uptimeNanoseconds
+                if n.serial != serial {
+                    if serial >= 0 { out += String(format: " %@ %.0f ms;", Self.names[step.rawValue], Double(at - stepStart) / 1e6) }
+                    serial = n.serial; step = n.step; stepStart = at
+                }
+                if n.fraction != fraction { longest = max(longest, at - held); held = at; fraction = n.fraction }
+                if done {
+                    longest = max(longest, at - held)
+                    out += String(format: " %@ %.0f ms | bar held one value at most %.0f ms, ended at %.3f", Self.names[step.rawValue], Double(at - stepStart) / 1e6, Double(longest) / 1e6, n.fraction)
+                    box.lock.lock(); box.report = out; box.lock.unlock()
+                    return
+                }
+                usleep(10_000)
+            }
+        }
+        let t = now()
+        watcher.start()
+        defer {
+            box.lock.lock(); box.done = true; box.lock.unlock()
+            while true { box.lock.lock(); let r = box.report; box.lock.unlock(); if !r.isEmpty { break }; usleep(1000) }
+            print("\(label): \(ms(t))")
+            print("  steps:" + box.report)
+        }
+        return try body(progress)
     }
     func destinations(_ p: AppBackupStorage, _ prepared: BackupPrepared) throws -> OrderedMap<String> {
         var chosen = OrderedMap<String>()

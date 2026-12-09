@@ -449,6 +449,9 @@ extension BackupArchive {
             throw BackupError("backup_engine_choose_what_restore")
         }
         if replace && (!prepared.complete || categories.count != CATEGORIES.count) { throw BackupError("backup_engine_replace_everything_needs_complete") }
+        // Replace everything installs the staged folders as they are: an earlier merge review of this file re-associated
+        // some journals, so the backup's own bytes go back first, each by a rename (never written again, 2.0.9).
+        if replace { try restoreOriginals(prepared) }
         let live = copy(try storage.preferences())
         let seenRecordings = recordingsSeen(storage)
         var lines: [BackupLine] = [], additions: [String] = []
@@ -520,8 +523,9 @@ extension BackupArchive {
                 let n = BackupArchive.count(incoming)
                 lines.append(enPlural("backup_engine_plan_preferences", n, n))
             }
-            if categories.contains("rides") { try recordings(storage, prepared.data, prepared.rides, false, mapping, &additions, &lines, prepared.orphans) }
-            if categories.contains("charges") { try recordings(storage, prepared.data, prepared.charges, true, mapping, &additions, &lines, nil) }
+            try match(storage, prepared, categories, mapping)
+            if categories.contains("rides") { try recordings(storage, prepared, prepared.rides, false, mapping, &additions, &lines, prepared.orphans) }
+            if categories.contains("charges") { try recordings(storage, prepared, prepared.charges, true, mapping, &additions, &lines, nil) }
             if categories.contains("history") {
                 var targets: [String] = []
                 var skipped = 0
@@ -728,8 +732,9 @@ extension BackupArchive {
     }
 
     /// Add-only by UUID, then by scooter and START clocks; a differing local copy is kept.
-    private static func recordings(_ storage: BackupRestoreStorage, _ data: URL, _ staged: [BackupRecording], _ charges: Bool, _ mapping: OrderedMap<String>,
+    private static func recordings(_ storage: BackupRestoreStorage, _ prepared: BackupPrepared, _ staged: [BackupRecording], _ charges: Bool, _ mapping: OrderedMap<String>,
                                    _ additions: inout [String], _ lines: inout [BackupLine], _ orphans: [String]?) throws {
+        let data = prepared.data
         let liveFolder = storage.files.appendingPathComponent(charges ? "charge-recordings" : "rides")
         var clocks: [String: String] = [:]
         var existing: [String]?
@@ -751,14 +756,23 @@ extension BackupArchive {
         }
         var identical = 0, conflicts = 0, notRestored = 0, unreadable = 0
         var candidates: [BackupRecording] = []
+        let progress = storage.progress
+        progress.step(charges ? .charges : .rides, Int64(staged.count), .items)
         for recording in staged {
+            // Counted once compared (Android #1038 r1 F03: after, not before).
+            defer { progress.add(1) }
             guard recording.readable else { unreadable += 1; continue }
             guard let target = mapping[recording.profile], target != SKIP else { notRestored += 1; continue }
             if charges && !ChargeJava.validProfile(target) { notRestored += 1; continue }
             let journal = try BackupFiles.contained(data, "files/" + recording.path)
-            let moves = recording.profile != target ? true : try current(journal, charges) != target
-            if moves {
-                if charges { try reassignCharge(journal, target) } else { try RideArchive.reassignJournal(journal, target) }
+            // A journal that already names its destination (match(), or this file's earlier review) is never written again.
+            if try current(journal, charges) != target {
+                // Back to the backup's own scooter: its own bytes, when an earlier review kept them.
+                let restored = recording.profile == target ? try restoreOriginal(prepared, recording.path) : false
+                if !restored {
+                    try keepOriginal(prepared, recording.path)
+                    if charges { try reassignCharge(journal, target) } else { try RideArchive.reassignJournal(journal, target) }
+                }
             }
             var exists = false, equal = true
             let group = charges ? ["charge-recordings/" + recording.id + ".csv", "charge-recordings/" + recording.id + ".active"] : RideArchive.paths(recording.id)
@@ -804,13 +818,99 @@ extension BackupArchive {
         if unreadable > 0 { lines.append(enPlural("ios_backup_plan_" + noun + "_skipped_unreadable", unreadable, unreadable)) }
         if let orphans, !orphans.isEmpty { lines.append(enPlural("backup_engine_plan_phone_files_skipped", orphans.count, orphans.count)) }
     }
+    /// Names each staged ride and charge these choices send to another scooter for that scooter, before recordings()
+    /// compares them with this phone (Android's match, 2.0.9): side by side on a few threads, and only a journal that
+    /// doesn't name it yet. A ride's journal moves aside as the kept original (a rename, not a copy) and is written again
+    /// from it; if that fails, the original goes back. A charge keeps a copy (they are small).
+    static func match(_ storage: BackupRestoreStorage, _ prepared: BackupPrepared, _ categories: [String], _ mapping: OrderedMap<String>) throws {
+        var moved: [(recording: BackupRecording, charge: Bool, target: String)] = []
+        var bytes: Int64 = 0
+        for charges in [false, true] where categories.contains(charges ? "charges" : "rides") {
+            for recording in charges ? prepared.charges : prepared.rides {
+                guard recording.readable, let target = mapping[recording.profile], target != SKIP, target != recording.profile,
+                      !(charges && !ChargeJava.validProfile(target)) else { continue }
+                moved.append((recording, charges, target))
+                bytes += max(0, size(try BackupFiles.contained(prepared.data, "files/" + recording.path)))
+            }
+        }
+        let progress = storage.progress
+        if !progress.planned {
+            progress.plan([.matching, .rides, .charges], [RestoreProgress.cost(.matching, bytes), (Int64(prepared.rides.count) + 1) * RestoreProgress.perItem,
+                                                          (Int64(prepared.charges.count) + 1) * RestoreProgress.perItem])
+        }
+        guard !moved.isEmpty else { return }
+        progress.step(.matching, Int64(moved.count), .items)
+        // Folders first, here: two threads making one folder at once could each see the other's.
+        let originals = prepared.directory.appendingPathComponent(ORIGINALS)
+        for m in moved { try BackupFiles.mkdir(try BackupFiles.contained(originals, m.recording.path).deletingLastPathComponent()) }
+        try RestoreWorkers.with { workers in
+            for m in moved {
+                workers.run {
+                    let journal = try BackupFiles.contained(prepared.data, "files/" + m.recording.path)
+                    if try current(journal, m.charge) != m.target {
+                        if m.charge { try keepOriginal(prepared, m.recording.path); try reassignCharge(journal, m.target) }
+                        else { try rewrite(prepared, m.recording.path, journal, m.target) }
+                    }
+                    progress.add(1)
+                }
+            }
+        }
+    }
+    /// Where a stage keeps the journals a merge review re-associated, as the backup held them (Android's ORIGINALS):
+    /// beside its data/, never installed, removed with the stage.
+    static let ORIGINALS = "originals"
+    /// One staged ride's journal written for `target` from the backup's own bytes, kept aside (see match()).
+    static func rewrite(_ prepared: BackupPrepared, _ path: String, _ journal: URL, _ target: String) throws {
+        let kept = try BackupFiles.contained(prepared.directory.appendingPathComponent(ORIGINALS), path)
+        if BackupFiles.isFile(kept) { try RideArchive.reassignJournal(from: kept, into: journal, target); return }
+        try Durable.replace(journal, kept)
+        do { try RideArchive.reassignJournal(from: kept, into: journal, target) }
+        catch { try? Durable.replace(kept, journal); throw error }
+    }
+    /// Keeps a staged journal as the backup held it (bytes and date), once, before a review re-associates it in place.
+    static func keepOriginal(_ prepared: BackupPrepared, _ path: String) throws {
+        let kept = try BackupFiles.contained(prepared.directory.appendingPathComponent(ORIGINALS), path)
+        if FileManager.default.fileExists(atPath: kept.path) { return }
+        let journal = try BackupFiles.contained(prepared.data, "files/" + path), partial = URL(fileURLWithPath: kept.path + ".partial")
+        do {
+            try Durable.copyFile(journal, partial, limit: BackupContainer.MAX_FILE_BYTES)
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: Double(lastModifiedMs(journal)) / 1000)], ofItemAtPath: partial.path)
+            try Durable.replace(partial, kept)
+        } catch {
+            // A copy cut short (no space) goes at once: left in the stage, it would hold that space until the stage goes.
+            try? BackupFiles.deleteTree(partial)
+            throw error
+        }
+    }
+    /// Puts one kept journal back in the stage; false when none was kept.
+    static func restoreOriginal(_ prepared: BackupPrepared, _ path: String) throws -> Bool {
+        let kept = try BackupFiles.contained(prepared.directory.appendingPathComponent(ORIGINALS), path)
+        guard BackupFiles.isFile(kept) else { return false }
+        try Durable.replace(kept, try BackupFiles.contained(prepared.data, "files/" + path))
+        return true
+    }
+    /// Every kept journal back in the stage, so the stage holds the backup's files as they were.
+    static func restoreOriginals(_ prepared: BackupPrepared) throws {
+        let originals = prepared.directory.appendingPathComponent(ORIGINALS)
+        guard FileManager.default.fileExists(atPath: originals.path) else { return }
+        for folder in ["rides", "charge-recordings"] {
+            for name in BackupFiles.sortedNames(originals.appendingPathComponent(folder)) where !name.hasSuffix(".partial") && !name.hasSuffix(".mapping") {
+                _ = try restoreOriginal(prepared, folder + "/" + name)
+            }
+        }
+        try BackupFiles.deleteTree(originals)
+    }
     static func current(_ journal: URL, _ charge: Bool) throws -> String {
         if charge {
             guard let data = try? Data(contentsOf: journal), let j = ChargeLibrary.inspectJournal(data) else { throw BackupError("backup_engine_backup_contains_unreadable_ride") }
             return j.profile
         }
-        guard let start = rideStart(journal) else { throw BackupError("backup_engine_backup_contains_unreadable_ride") }
-        return start.scooterId
+        if let start = rideStart(journal) { return start.scooterId }
+        // A START past the journal's first records (all rideStart reads): the whole journal read as staging read it, so
+        // whatever staging accepted the review accepts, and it is written again only if it names another scooter
+        // (Android #1040, #1038 F04). Unreadable only when that read fails too.
+        guard let summary = try? RideArchive.inspectStaged(journal) else { throw BackupError("backup_engine_backup_contains_unreadable_ride") }
+        return summary.scooterId
     }
     static func rideStart(_ file: URL) -> RideJournal.Start? {
         guard let head = try? ByteSource(file: file).readUpTo(4 * 64 * 1024) else { return nil }

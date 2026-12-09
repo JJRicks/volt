@@ -4,6 +4,11 @@
 // numbers, SimpleDateFormat's UTC stamp, RFC 4180 quoting only where needed); the reader is RideStore.read's state
 // machine, so a damaged or half-written journal reads the same on both phones. Parity: ios/Parity/rides-recorder-v1.json.
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 
 public enum RideJournal {
     public static let schemaVersion = 1
@@ -343,6 +348,56 @@ public enum RideJournal {
         var replayer = Replayer(id: id, keepAllPoints: keepAllPoints, inspector: nil)
         try forEachRecord(in: text) { replayer.take($0) }
         return replayer.accumulator
+    }
+
+    /// replay(file:) for a restore's own checks (2.0.9; Android's RideStore.inspectStaged): the same records, read as
+    /// UTF-8 bytes in 1 MiB blocks with no text decoded but each field, so a staged journal replays several times
+    /// faster. Gives exactly what replay(file:) gives: a byte that isn't valid UTF-8 (which replay would read as U+FFFD)
+    /// throws `StagedRead.notUTF8` before anything depends on it, and the caller replays the usual way.
+    enum StagedRead: Error { case notUTF8 }
+    static func replayStaged(file: URL, id: String) throws -> RideStore.Accumulator? {
+        var replayer = Replayer(id: id, keepAllPoints: false, inspector: nil)
+        try forEachStagedRecord(in: file) { replayer.take($0) }
+        return replayer.accumulator
+    }
+    /// forEachRecord(in: file) over UTF-8 bytes (see replayStaged). The delimiters are ASCII, which never occur inside a
+    /// UTF-8 sequence, so each field holds the same characters; a record's size counts UTF-16 units as Java does.
+    static func forEachStagedRecord(in file: URL, _ body: ([String]) throws -> Void) throws {
+        let fd = open(file.path, O_RDONLY)
+        guard fd >= 0 else { throw Failure.unreadable(file.lastPathComponent) }
+        defer { close(fd) }
+        let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: 1 << 20, alignment: 1)
+        defer { buffer.deallocate() }
+        var utf8 = StrictUTF8()
+        var record: [String] = [], field: [UInt8] = []
+        var quoted = false, afterQuote = false, size = 0
+        field.reserveCapacity(256)
+        while true {
+            let n = read(fd, buffer.baseAddress, buffer.count)
+            if n < 0 { throw Failure.unreadable(file.lastPathComponent) }
+            if n == 0 { break }
+            for c in UnsafeRawBufferPointer(rebasing: buffer[0..<n]) {
+                if c >= 0x80 || !utf8.idle {
+                    guard utf8.feed(c, { _ in }) else { throw StagedRead.notUTF8 }
+                    // A UTF-16 unit for each character's first byte, two for a 4-byte one.
+                    if c & 0xC0 != 0x80 { size += c >= 0xF0 ? 2 : 1 }
+                } else { size += 1 }
+                if size > maxRecordUnits { throw utf8.idle ? Failure.recordTooLarge : StagedRead.notUTF8 }
+                if quoted {
+                    if c == 0x22 { quoted = false; afterQuote = true } else { field.append(c) }
+                } else if afterQuote && c == 0x22 { field.append(c); quoted = true; afterQuote = false }
+                else if c == 0x2C { record.append(String(decoding: field, as: UTF8.self)); field.removeAll(keepingCapacity: true); afterQuote = false }
+                else if c == 0x0A {
+                    record.append(String(decoding: field, as: UTF8.self))
+                    let done = record
+                    record = []; record.reserveCapacity(15); field.removeAll(keepingCapacity: true); quoted = false; afterQuote = false; size = 0
+                    try body(done)
+                } else if c == 0x0D { /* CRLF; a CR inside quotes was kept above. */ }
+                else if c == 0x22 && field.isEmpty && !afterQuote { quoted = true }
+                else { field.append(c); afterQuote = false }
+            }
+        }
+        if !utf8.idle { throw StagedRead.notUTF8 }
     }
 
     /// A journal file read and replayed one record at a time, as RideStore.read streams it: memory stays at one record

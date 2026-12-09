@@ -215,22 +215,34 @@ extension RideArchive {
 
     /// RideStore.reassignJournal: the first accepted START record's scooter replaced, written beside as `.mapping`,
     /// flushed, checked and renamed over the journal. Records are read one at a time.
-    static func reassignJournal(_ source: URL, _ profile: String) throws {
+    static func reassignJournal(_ source: URL, _ profile: String) throws { try reassignJournal(from: source, into: source, profile) }
+    /// The journal at `source` (a stage's kept original, 2.0.9) rewritten for `profile` into `destination`'s place. The
+    /// rows are gathered into 1 MiB blocks before they are written (one write per record took seconds a ride on a phone).
+    static func reassignJournal(from source: URL, into destination: URL, _ profile: String) throws {
         guard !profile.isEmpty, profile.utf16.count <= 160 else { throw BackupError("backup_engine_choose_destination_every_scooter") }
         let temporary = URL(fileURLWithPath: source.path + ".mapping")
         var mapped = false
-        do {
+        /// Writes the records `read` gives, with the START's scooter replaced; flushed.
+        func write(_ read: (([String]) throws -> Void) throws -> Void) throws {
+            mapped = false
             let sink = try FileSink(creating: temporary)
             do {
-                try RideJournal.forEachRecord(in: source) { record in
+                let blocks = BufferedSink(sink)
+                try read { record in
                     var r = record
                     if !mapped && RideJournal.acceptedStart(r) { r[6] = profile; mapped = true }
-                    try sink.write(Array(RideJournal.csvRow(r).utf8))
+                    try blocks.append(RideJournal.csvRow(r))
                 }
+                try blocks.flush()
                 try sink.close()
             } catch { try? sink.close(sync: false); throw error }
+        }
+        do {
+            // Read as bytes (RideJournal.forEachStagedRecord); a journal that isn't valid UTF-8 is read again the usual way.
+            do { try write { try RideJournal.forEachStagedRecord(in: source, $0) } }
+            catch RideJournal.StagedRead.notUTF8 { try write { try RideJournal.forEachRecord(in: source, $0) } }
         } catch { try? FileManager.default.removeItem(at: temporary); throw error is BackupError ? error : BackupError.io("Could not associate the restored ride.") }
-        guard mapped, (try? inspectJournal(temporary))?.scooterId == profile, rename(temporary.path, source.path) == 0 else {
+        guard mapped, (try? inspectStaged(temporary))?.scooterId == profile, rename(temporary.path, destination.path) == 0 else {
             try? FileManager.default.removeItem(at: temporary)
             throw BackupError.io("Could not associate the restored ride.")
         }

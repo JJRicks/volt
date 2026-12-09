@@ -1,5 +1,6 @@
 // Back up & restore's page (BackupActivity): one scrolling column with the heading, the step's content, the status line
-// (announced when it changes), the progress, the step's button and Close Volt, as Android lays it out. The page covers
+// (announced when it changes), the progress (a bar with the step and its count while a restore's file is opened,
+// compared or restored: RestoreBarView), the step's button and Close Volt, as Android lays it out. The page covers
 // the app while it is open; closing it builds the app's model again (BackupFlow, AppSession).
 import SwiftUI
 import UniformTypeIdentifiers
@@ -56,6 +57,12 @@ struct BackupPage: View {
         } message: { Text(L.backupCloseNothingChanged) }
         .onChange(of: flow.status) { _, text in
             if !text.isEmpty { UIAccessibility.post(notification: .announcement, argument: text) }
+        }
+        // Each new step's words, queued behind what VoiceOver is saying (at most every 1.5 s: RestoreBar); never the counts.
+        .onChange(of: flow.bar?.wordsSerial) { _, _ in
+            guard let words = flow.bar?.words.flatMap(RestoreBar.words) else { return }
+            UIAccessibility.post(notification: .announcement,
+                                 argument: NSAttributedString(string: words, attributes: [.accessibilitySpeechQueueAnnouncement: true]))
         }
         .interactiveDismissDisabled(true)
     }
@@ -301,7 +308,11 @@ struct BackupPage: View {
                     .padding(.top, 12)
                     .accessibilityIdentifier("backup-status")
             }
-            if flow.busy { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 4) }
+            if flow.busy {
+                // Opening the file, the review and the restore show how far they have got (2.0.9); other waits spin.
+                if let bar = flow.bar { RestoreBarView(bar: bar, status: flow.status, size: flow.sizeText) }
+                else { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 4) }
+            }
             if !flow.terminal, let action { action }
             if !flow.terminal, flow.page == .restore, flow.askingPassword {
                 Button(L.backupChooseAnother) { password = ""; flow.choose() }

@@ -12,10 +12,20 @@ public enum AppBackup {
     public static let ANDROID_VERSION_CODE: Int32 = 68
 
     /// Stages a picked file (BackupArchive.stage), then renames its scooter identifiers to the iPhone's spelling.
-    public static func stage(_ storage: AppBackupStorage, file: URL, password: String?) throws -> BackupPrepared {
-        let prepared = try BackupArchive.stage(storage, file: file, password: password)
-        do { return try canonicalize(storage, prepared) }
-        catch { try? BackupArchive.discard(storage, prepared); throw error }
+    /// `progress`: the Restore screen's bar for opening the file (2.0.9); the file's size fills its first part.
+    public static func stage(_ storage: AppBackupStorage, file: URL, password: String?, progress: RestoreProgress = .none) throws -> BackupPrepared {
+        if progress.sourceBytes < 0 { progress.sourceBytes = BackupArchive.size(file) }
+        return try following(storage, progress) {
+            let prepared = try BackupArchive.stage(storage, file: file, password: password)
+            do { return try canonicalize(storage, prepared) }
+            catch { try? BackupArchive.discard(storage, prepared); throw error }
+        }
+    }
+    /// Runs one engine call with the storage reporting into `progress` (the backup worker runs one call at a time).
+    static func following<T>(_ storage: AppBackupStorage, _ progress: RestoreProgress, _ body: () throws -> T) throws -> T {
+        storage.progress = progress
+        defer { storage.progress = .none }
+        return try body()
     }
 
     /// A backup's profile IDs that are UUIDs written another way (Android writes them in lower case) become the iPhone's
@@ -44,16 +54,44 @@ public enum AppBackup {
             prefs.put(name, values)
         }
         let files = prepared.data.appendingPathComponent("files")
-        for ride in prepared.rides where ride.readable { if let to = map[ride.profile] { try RideArchive.reassignJournal(files.appendingPathComponent(ride.path), to) } }
+        let rides = try renameRides(storage.progress, files, prepared.rides, map)
         for charge in prepared.charges where charge.readable { if let to = map[charge.profile] { try BackupArchive.reassignCharge(files.appendingPathComponent(charge.path), to) } }
         let database = prepared.data.appendingPathComponent(BackupArchive.DATABASE)
         if FileManager.default.fileExists(atPath: database.path) { try storage.history.rename(database, map) }
         var table = OrderedMap<BackupSource>()
         for s in prepared.sources { let id = map[s.id] ?? s.id; table.put(id, BackupSource(id: id, name: s.name, serial: s.serial)) }
         let result = try BackupArchive.finish(storage, prepared.kind, prepared.directory, prepared.data, prepared.createdAtMs, prepared.complete,
-                                              prepared.categories.keys, prefs, table, prepared.fileCount, prepared.totalBytes)
+                                              prepared.categories.keys, prefs, table, prepared.fileCount, prepared.totalBytes, checked: rides)
         result.appVersionCode = prepared.appVersionCode
         return result
+    }
+    /// Every readable ride whose scooter `map` renames, its journal written again for the new spelling, side by side on a
+    /// few threads (2.0.9; one after another this was most of the 7 minutes the owner's restore sat on Checking backup).
+    /// Staging already checked each ride's files: a rewritten journal is checked again as staging would (its text; its
+    /// replay names the new spelling, reassignJournal's own check), and its START clocks, the only other thing staging
+    /// reads from it, are unchanged. Sidecars aren't touched. The list keeps staging's order.
+    static func renameRides(_ progress: RestoreProgress, _ files: URL, _ rides: [BackupRecording], _ map: [String: String]) throws -> [BackupRecording] {
+        let renamed = rides.enumerated().filter { $0.element.readable && map[$0.element.profile] != nil }
+        guard !renamed.isEmpty else { return rides }
+        progress.step(.matching, Int64(renamed.count), .items)
+        let slots = BackupArchive.RideSlots(rides.count)
+        for (index, ride) in rides.enumerated() where !(ride.readable && map[ride.profile] != nil) { slots.put(index, ride) }
+        try RestoreWorkers.with { workers in
+            for (index, ride) in renamed {
+                let to = map[ride.profile]!
+                workers.run {
+                    let journal = files.appendingPathComponent(ride.path)
+                    try RideArchive.reassignJournal(journal, to)
+                    if (try? RideArchive.validateText(journal, scooter: true, motion: false)) != nil {
+                        slots.put(index, BackupRecording(id: ride.id, path: ride.path, profile: to, wall: ride.wall, mono: ride.mono, readable: true, group: ride.group))
+                    } else {
+                        slots.put(index, BackupRecording(id: ride.id, path: ride.path, profile: "", wall: 0, mono: 0, readable: false, group: ride.group))
+                    }
+                    progress.add(1)
+                }
+            }
+        }
+        return slots.all
     }
     static func renameItems(_ items: String, _ map: [String: String]) throws -> String {
         let elements = try BackupJson.elements(items, BackupProfiles.MAX_DEPTH).map { element -> String in
@@ -84,9 +122,13 @@ public enum AppBackup {
     /// Planning an Add re-associates the staged journals in place (onto the chosen scooters). Replace everything installs
     /// the staged files as they are, so before a Replace is planned every staged ride and charge journal is put back to
     /// the scooter the backup holds it under (#716's gate for the screens: Add previewed, then Replace on one file).
-    public static func plan(_ storage: AppBackupStorage, _ prepared: BackupPrepared, _ categories: [String], replace: Bool, chosen: OrderedMap<String>?) throws -> BackupPlan {
-        if replace { try refusePendingUnsaved(storage, prepared); try refuseKeyOverwrite(storage, prepared); try putJournalsBack(prepared) } else { try refuseHeld(storage) }
-        return try BackupArchive.plan(storage, prepared, categories, replace: replace, chosen: chosen)
+    /// A review kept each journal it re-associated as the backup held it (BackupArchive.match, `originals/`), so the
+    /// Replace plan moves those back by a rename and rewrites none (2.0.9; it used to rewrite every journal back).
+    /// `progress`: the Restore screen's bar for the review.
+    public static func plan(_ storage: AppBackupStorage, _ prepared: BackupPrepared, _ categories: [String], replace: Bool, chosen: OrderedMap<String>?,
+                            progress: RestoreProgress = .none) throws -> BackupPlan {
+        if replace { try refusePendingUnsaved(storage, prepared); try refuseKeyOverwrite(storage, prepared) } else { try refuseHeld(storage) }
+        return try following(storage, progress) { try BackupArchive.plan(storage, prepared, categories, replace: replace, chosen: chosen) }
     }
     /// Replace everything never writes over an owner key no readable record names (AppBackupStorage.writeKeys refuses
     /// it): refused at the review, before anything is written, rather than rolled back. Its guard no longer counts such
@@ -149,15 +191,6 @@ public enum AppBackup {
         guard case let .string(text)? = prefs["profiles"]?["unreadable"] else { return 0 }
         return setAsideOnly(SavedScooterList.texts(text), readableIDs)
     }
-    static func putJournalsBack(_ prepared: BackupPrepared) throws {
-        for (recordings, charges) in [(prepared.rides, false), (prepared.charges, true)] {
-            for recording in recordings where recording.readable {
-                let journal = try BackupFiles.contained(prepared.data, "files/" + recording.path)
-                guard try BackupArchive.current(journal, charges) != recording.profile else { continue }
-                if charges { try BackupArchive.reassignCharge(journal, recording.profile) } else { try RideArchive.reassignJournal(journal, recording.profile) }
-            }
-        }
-    }
     /// The owner-key rule for the iPhone's pending keys (a new key typed for a saved scooter, waiting for its owner
     /// check; Android has none): Replace everything removes every scooter the backup lacks, and a pending key that
     /// differs from the scooter's saved one is in no backup, so such a Replace is refused with Android's words until the
@@ -172,9 +205,10 @@ public enum AppBackup {
     }
     /// The approved plan, applied with every writer paused (refused, with Android's words, while a ride or a charge is
     /// being recorded). The transaction itself refuses to start unless the writers are paused.
-    public static func apply(_ storage: AppBackupStorage, _ plan: BackupPlan) throws {
+    /// `progress`: the Restore screen's bar for the restore.
+    public static func apply(_ storage: AppBackupStorage, _ plan: BackupPlan, progress: RestoreProgress = .none) throws {
         if plan.replace { try refusePendingUnsaved(storage, plan.prepared); try refuseKeyOverwrite(storage, plan.prepared) } else { try refuseHeld(storage) }
-        try storage.writers.whilePaused { try BackupTransaction.apply(storage, plan, planner: VoltBackupPlanner()) }
+        try following(storage, progress) { try storage.writers.whilePaused { try BackupTransaction.apply(storage, plan, planner: VoltBackupPlanner()) } }
     }
 
     /// A `.voltbackup` of the chosen categories from this phone's live data, written to `destination` with every writer
