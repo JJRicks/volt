@@ -97,20 +97,31 @@ final class RestoreSpeedRulesTests: XCTestCase {
     /// review, which names this phone's scooter once and reads it whole again next time (Android #1040, #1038 F04).
     func testAStartPastTheFirstRecordsIsReadWhole() throws {
         var id = ""
-        let (store, prepared) = try phone("late-start") { data in
+        let lateStart: (URL) throws -> Void = { data in
             let rides = data.appendingPathComponent("files/rides")
-            let name = try XCTUnwrap(try FileManager.default.contentsOfDirectory(atPath: rides.path).sorted().first { name in
-                (try? BackupArchive.current(rides.appendingPathComponent(name), false)) == Self.A
-            })
+            var name = ""
+            for candidate in try FileManager.default.contentsOfDirectory(atPath: rides.path).sorted() {
+                let scooter: String? = try? BackupArchive.current(rides.appendingPathComponent(candidate), false)
+                if scooter == Self.A { name = candidate; break }
+            }
+            XCTAssertFalse(name.isEmpty, "a ride on Fold UT5")
             id = String(name.dropLast(4))
             let journal = rides.appendingPathComponent(name)
-            let text = String(decoding: try Data(contentsOf: journal), as: UTF8.self), skipped = "2,NOTE,,0,0,,,,,,,,,,\n"
-            let header = text.firstIndex(of: "\n")!
-            try Data((text[...header] + skipped + skipped + skipped + text[text.index(after: header)...]).utf8).write(to: journal)
+            let text = String(decoding: try Data(contentsOf: journal), as: UTF8.self)
+            let skipped = "2,NOTE,,0,0,,,,,,,,,,\n"
+            let header: String.Index = text.firstIndex(of: "\n")!
+            var edited = String(text[...header])
+            edited += skipped
+            edited += skipped
+            edited += skipped
+            edited += String(text[text.index(after: header)...])
+            try Data(edited.utf8).write(to: journal)
             XCTAssertNil(BackupArchive.rideStart(journal), "START past the first four records (the case under test)")
             XCTAssertEqual(try RideArchive.inspectJournal(journal).scooterId, Self.A)
         }
-        let ride = try XCTUnwrap(prepared.rides.first { $0.id == id })
+        let (store, prepared) = try phone("late-start", edit: lateStart)
+        let found: BackupRecording? = prepared.rides.first { (r: BackupRecording) -> Bool in r.id == id }
+        let ride = try XCTUnwrap(found)
         XCTAssertTrue(ride.readable && ride.profile == Self.A, "staging reads the whole journal and accepts it")
         let staged = prepared.data.appendingPathComponent("files/" + ride.path)
         var rides = OrderedMap<String>()
