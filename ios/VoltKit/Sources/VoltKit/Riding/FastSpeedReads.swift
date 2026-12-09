@@ -79,6 +79,10 @@ public final class FastSpeedReads {
     private var peakAskMs: Int64 = -1, peakMs: Int64 = -1
     /// Max's share (top()): the highest agreed peak that landed at or after topSinceMs (-1: nobody asked yet).
     private var topKmh = Double.nan
+    /// The tune menu's share (takePeak()): the highest speed shown since its last look, and when it landed; NaN and -1 for
+    /// none (Android #1027).
+    private var lookKmh = Double.nan
+    private var lookMs: Int64 = -1
     private var topSinceMs: Int64 = -1
     /// The stillness gates' moving evidence (moving()): the latest answer whose wire byte wasn't 0, at least this fast.
     private var movingAt = Double.nan
@@ -97,7 +101,7 @@ public final class FastSpeedReads {
     public func reset(_ layout: [Int]?) {
         speedLayout = layout
         isOutstanding = false; askedMs = -1; missesInRow = 0; readCount = 0; answerCount = 0; missCount = 0; stopped = .NONE
-        sample = .nan; sampleAtMs = -1; pushKmh = .nan; pushMs = -1; drop()
+        sample = .nan; sampleAtMs = -1; pushKmh = .nan; pushMs = -1; drop(); unlook()
         disagreeRun = 0; disagreePushMs = -1; pushAgreed = false; peakKmh = .nan; movingAt = .nan; movingAtMs = -1
         checkAt = .nan; wireAt = .nan; disagreementCount = 0
     }
@@ -105,7 +109,7 @@ public final class FastSpeedReads {
     public func layout(_ layout: [Int]?) {
         if speedLayout == layout { return }
         speedLayout = layout
-        sample = .nan; sampleAtMs = -1; peakKmh = .nan; drop()
+        sample = .nan; sampleAtMs = -1; peakKmh = .nan; drop(); unlook()
     }
     public func supported() -> Bool { speedLayout != nil }
     /// Showing (PERIOD_MS; the fast evidence offered) or verifying (FastVerify.VERIFY_PERIOD_MS; none offered or kept). A
@@ -113,7 +117,7 @@ public final class FastSpeedReads {
     /// stillness gates' moving evidence is only ever taken while showing, and a change to verifying (a strike) keeps it until
     /// it ages out, as a stop does.
     public func showing(_ show: Bool) {
-        if show != self.show { sample = .nan; sampleAtMs = -1; peakKmh = .nan; topKmh = .nan }
+        if show != self.show { sample = .nan; sampleAtMs = -1; peakKmh = .nan; topKmh = .nan; unlook() }
         self.show = show
         period = show ? FastSpeedReads.PERIOD_MS : FastVerify.VERIFY_PERIOD_MS
     }
@@ -154,6 +158,15 @@ public final class FastSpeedReads {
     }
     /// A read went to the radio (Session.pump): its answer is due within ANSWER_TIMEOUT_MS.
     public func asked(_ nowMs: Int64) { isOutstanding = true; askedMs = nowMs; readCount += 1 }
+    /// A queued read reaches the radio (Session.pump): it goes, and counts as asked, only while reads are still wanted
+    /// (wanted(): riding mode on screen, Volt in front, the switch on, the link ready) and no write started since it was
+    /// queued. True when it goes; a dropped one leaves nothing outstanding and no read counted (review of #1019, F06;
+    /// Android #1027).
+    public func send(_ wanted: Bool, _ writeBusy: Bool, _ nowMs: Int64) -> Bool {
+        if !wanted || writeBusy { return false }
+        asked(nowMs)
+        return true
+    }
     public func outstanding() -> Bool { isOutstanding }
 
     /// An unanswered read past ANSWER_TIMEOUT_MS is a miss; true when this call counted one.
@@ -213,6 +226,8 @@ public final class FastSpeedReads {
         if (pushMs >= 0 && pushMs > askMs) || !show { return nil }
         sample = kmh; sampleAtMs = nowMs
         if !(kmh <= peakKmh) { peakKmh = kmh; peakAskMs = askMs; peakMs = nowMs }
+        // An aged peak gives way to any newer answer, so a later crossing still counts at the next look.
+        if !(kmh <= lookKmh) || lookMs < 0 || !FastSpeedReads.fresh(lookMs, nowMs) { lookKmh = kmh; lookMs = nowMs }
         return kmh
     }
 
@@ -245,7 +260,8 @@ public final class FastSpeedReads {
         return nil
     }
     /// The chain disagrees with this answer and no push says which: dropped, its sample no longer shown.
-    private func dropped() -> Double? { drop(); sample = .nan; sampleAtMs = -1; peakKmh = .nan; return nil }
+    private func dropped() -> Double? { drop(); sample = .nan; sampleAtMs = -1; peakKmh = .nan; unlook(); return nil }
+    private func unlook() { lookKmh = .nan; lookMs = -1 }
     /// The chain ends: the next answer needs a push to start one.
     private func drop() { readKmh = .nan; readMs = -1; readAskMs = -1 }
     /// The candidate (wire + WRAP_KMH x k, k >= 0) nearest a speed, to 0.1 km/h.
@@ -288,6 +304,19 @@ public final class FastSpeedReads {
     /// itself when its band is unsure), or nil. Kept through a refused, dropped or disagreeing read and a stop: its age
     /// (movingMs()) decides.
     public func movingKmh() -> Double? { movingAtMs >= 0 ? movingAt : nil }
+    /// The tune menu's and the still-learning sheet's look (RidingFrames.menuKmh), like Telemetry.takeSpeedPeak for the
+    /// pushes: the newest speed shown while it is fresh (RidingValues.FAST_SPEED_FRESH_MS), as sampleKmh() gives it, or
+    /// the highest one shown since the last look while that is fresh when it is higher, or nil; then the peak starts over.
+    /// The newest fresh sample counts at every look, however many came before (review of #1027, F01): the peak only ever
+    /// adds a brief crossing between looks (review of #1022, F02), so a look is never below the newest fresh sample. A
+    /// dropped or cleared sample leaves it, as sampleKmh(); stopped or verifying: nil.
+    public func takePeak(_ nowMs: Int64) -> Double? {
+        var kmh: Double? = sampleAtMs >= 0 && sample.isFinite && FastSpeedReads.fresh(sampleAtMs, nowMs) ? sample : nil
+        if lookMs >= 0 && lookKmh.isFinite && FastSpeedReads.fresh(lookMs, nowMs) && (kmh == nil || lookKmh > kmh!) { kmh = lookKmh }
+        unlook()
+        return show && stopped == .NONE ? kmh : nil
+    }
+    private static func fresh(_ ms: Int64, _ nowMs: Int64) -> Bool { nowMs >= ms && nowMs - ms <= RidingValues.FAST_SPEED_FRESH_MS }
     public func movingMs() -> Int64 { movingAtMs }
     /// Riding mode's Max share: the highest shown speed a later push agreed with, among those that landed at or after
     /// sinceMs (the riding session's opening), or nil. Asking with another sinceMs (a new session) starts it again.

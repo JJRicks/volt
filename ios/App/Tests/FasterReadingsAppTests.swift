@@ -290,6 +290,42 @@ final class FasterReadingsAppTests: XCTestCase {
         m.close()
     }
 
+    /// Android #1027 rule 4 (review of #1022, F03): a tap on the still-learning cue while pulling away on the 0x71 answers
+    /// (the pushes still 0) is refused on the close rule's fast-aware speed: no sheet, and the cue isn't retired.
+    func testTheLearningTapCountsTheFasterSpeed() throws {
+        settings.set(true, forKey: PrefsRegistry.App.fasterLiveReadings.name)
+        settings.removeObject(forKey: RangeLearning.SEEN_KEY)
+        connect()
+        let m = open()
+        ride(push: 0, read: 0, seconds: 3)
+        XCTAssertTrue(m.snapshot.stoppedShown, "fixture: stopped")
+        ride(push: 0, read: 7, seconds: 1)
+        XCTAssertEqual(try XCTUnwrap(app.connection?.session).fastSpeedKmh(), 7.0, "fixture: a faster 7 km/h over the zero pushes")
+        XCTAssertTrue(m.snapshot.stoppedShown, "fixture: still in the stopped controls' hold")
+        m.learningTap(.LEARNING, title: nil)
+        XCTAssertNil(m.learningSheet, "pulling away at 7 km/h: no sheet")
+        XCTAssertFalse(settings.bool(forKey: RangeLearning.SEEN_KEY), "and the cue isn't retired")
+        ride(push: 0, read: 0, seconds: 4)
+        XCTAssertTrue(m.snapshot.stoppedShown, "fixture: stopped again")
+        m.learningTap(.LEARNING, title: nil)
+        XCTAssertNotNil(m.learningSheet, "stopped: it opens")
+        m.close()
+    }
+
+    /// Android #1027 rule 5 (review of #1019, F02): Halo's ring top takes the faster speed on screen, not only the pushes and
+    /// the trip max: pushes at 28 km/h with a faster 30.6 put the top at 35, not 30.
+    func testTheRingTopTakesTheFasterSpeed() throws {
+        settings.set(true, forKey: PrefsRegistry.App.fasterLiveReadings.name)
+        connect()
+        let m = open()
+        ride(push: 28, read: 28, seconds: 2)
+        XCTAssertEqual(m.snapshot.ringTop, RidingFrames.ringTop(28.0, "km"), "fixture: pushes at 28")
+        ride(push: 28, read: 30.6, seconds: 1)
+        XCTAssertEqual(try XCTUnwrap(app.connection?.session).fastSpeedKmh(), 30.6, "fixture: a faster 30.6 over the 28 pushes")
+        XCTAssertEqual(m.snapshot.ringTop, RidingFrames.ringTop(30.6, "km"), "the ring's top covers the speed on screen")
+        m.close()
+    }
+
     /// Faster live power (Android #1006): riding mode's power reading shows the 0x72 power over the push's, and nothing else
     /// takes it (the push's power stays in power()).
     func testRidingModeShowsTheFasterPower() {

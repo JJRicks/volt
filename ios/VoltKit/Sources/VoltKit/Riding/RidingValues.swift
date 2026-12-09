@@ -404,10 +404,25 @@ public final class RidingValues {
         return t.updatedMs < fastMs
     }
 
+    /// When this riding session opened (RidingSession): a faster speed that landed before it is never held as Max; -1 for
+    /// no line.
+    private var openedMs: Int64 = -1
+    /// The last speed shownSpeed() gave a value for: what "last 18.4" says once the speed is gone. Nil before one.
+    private var lastShownKmh: Double?
+
+    /// The riding session opened at this time: a faster speed that landed before it (the session just closed) is never
+    /// held as Max, as FastSpeedReads.top keeps it out of the session's Max (review of #1015, F02). It may still show as
+    /// the current speed while fresh, as a push from then does (review of #1027, F06).
+    public func opened(_ openedMs: Int64) { self.openedMs = openedMs }
+
     /// The speed riding mode shows: speed(), or a newer faster speed (in tenths, live) while Faster live readings runs.
+    /// Once the speed is gone, its last value is the last one this gave: the faster speed when that was still on screen
+    /// (pushes stalled while the answers went on, then the link went), else the latest push (review of #1019, F04).
     public func shownSpeed(_ nowMs: Int64) -> Speed {
-        if !fastShown(nowMs) { return speed(nowMs) }
-        return Speed(kmh: fastKmh, lastKmh: fastKmh, tenths: true, stale: false)
+        let shown = fastShown(nowMs) ? Speed(kmh: fastKmh, lastKmh: fastKmh, tenths: true, stale: false) : speed(nowMs)
+        if let kmh = shown.kmh { lastShownKmh = kmh }
+        else if let last = lastShownKmh { return Speed(kmh: nil, lastKmh: last, tenths: shown.tenths, stale: shown.stale) }
+        return shown
     }
 
     /// The speed riding mode's stillness gates judge (Lock and the other stopped controls showing, and a lock tap's wait
@@ -427,30 +442,40 @@ public final class RidingValues {
     /// The highest faster speed Max has shown since the push it was shown over (shownPeakPushMs); NaN for none.
     private var shownPeakKmh = Double.nan
     private var shownPeakPushMs: Int64 = -1
-    /// Faster speeds that landed before this (the riding session's opening; RidingSession sets it) never become Max's held
-    /// peak: a sample from the riding session just closed can't seed the new one's (review of #1015, P3 2). -1: none.
-    public var fastSinceMs: Int64 = -1
     /// The Max riding mode shows: the session's (pushes, and faster speeds a later push agreed with: FastSpeedReads.top),
     /// or the highest faster speed shown since the latest push when that is higher, so Max is never below the speed shown
     /// and never goes down between pushes: a lower, zero or unsure answer after a new top keeps it (Android #1015). That
     /// peak is never kept past the next push: one that agrees put it into the session's Max (top), and one that disagrees
-    /// takes Max back to the session's. As the session's Max, a faster speed under RidingSpeed.MOVING_KMH is never held
-    /// (review of #1015, P3 3).
+    /// takes Max back to the session's. A faster speed under the session Max's moving line (RidingSpeed.MOVING_KMH) is
+    /// never held, as the session's Max never takes one (review of #1015, F03), nor one that landed before this riding
+    /// session opened (F02).
     public func shownMaxKmh(_ sessionMaxKmh: Double?, _ nowMs: Int64) -> Double? {
         let pushMs: Int64 = tracks[RidingValues.SPEED_KEY]?.updatedMs ?? -1
-        if pushMs != shownPeakPushMs { shownPeakKmh = .nan; shownPeakPushMs = pushMs }
+        // No push yet on a rebuilt screen keeps the peak it was handed (heldMax): only a different push ends it.
+        if pushMs >= 0 && pushMs != shownPeakPushMs { shownPeakKmh = .nan; shownPeakPushMs = pushMs }
         guard let sessionMax = sessionMaxKmh else { return nil }
-        if fastShown(nowMs) && fastMs >= fastSinceMs && fastKmh >= RidingSpeed.MOVING_KMH && !(fastKmh <= shownPeakKmh) {
+        if fastShown(nowMs) && fastMs >= openedMs && fastKmh >= RidingSpeed.MOVING_KMH && !(fastKmh <= shownPeakKmh) {
             shownPeakKmh = fastKmh
         }
         return shownPeakKmh > sessionMax ? shownPeakKmh : sessionMax
     }
-    /// Max's held peak and the push it was shown over, for a rebuilt riding mode (RidingSession.Resume), or nil for none.
-    public func shownPeak() -> [Double]? { shownPeakKmh.isFinite ? [shownPeakKmh, Double(shownPeakPushMs)] : nil }
-    /// A rebuilt riding mode takes the held peak back (review of #1015, P3 1): it still counts only until the next push.
-    public func restoreShownPeak(_ peak: [Double]?) {
-        guard let peak, peak.count == 2, peak[0].isFinite, peak[0] >= RidingSpeed.MOVING_KMH, peak[1].isFinite, peak[1] >= 0 else { return }
-        shownPeakKmh = peak[0]; shownPeakPushMs = Int64(peak[1])
+    /// What the session that replaces this one carries on with: the held peak (shownMaxKmh) and the push it was shown
+    /// over, and the last speed shown (shownSpeed's "last"), as [km/h, ms, km/h] with NaN for a part that's missing; nil
+    /// for none.
+    public func heldMax() -> [Double]? {
+        if !shownPeakKmh.isFinite && lastShownKmh == nil { return nil }
+        return [shownPeakKmh, Double(shownPeakPushMs), lastShownKmh ?? .nan]
+    }
+    /// A rebuilt riding screen carries on with the held peak the last one had (heldMax), until a push other than the one
+    /// it was shown over (review of #1015, F01), and with its last speed shown (review of #1027, F04). Anything else
+    /// (another shape, under the moving line, a later time, a negative speed) is ignored, each part on its own.
+    public func heldMax(_ held: [Double]?, _ nowMs: Int64) {
+        guard let held, held.count == 3 else { return }
+        if held[0].isFinite && held[0] >= RidingSpeed.MOVING_KMH && held[1] <= Double(nowMs) {
+            shownPeakKmh = held[0]
+            shownPeakPushMs = RidingSpeed.javaLong(held[1])
+        }
+        if held[2].isFinite && held[2] >= 0 { lastShownKmh = held[2] }
     }
     /// Whether riding mode keeps looking for a newer faster speed between its once-a-second refreshes: only with Volt in
     /// front and while the latest faster speed is fresh.

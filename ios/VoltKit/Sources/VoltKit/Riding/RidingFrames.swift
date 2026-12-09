@@ -62,6 +62,20 @@ public enum RidingFrames {
         return best
     }
 
+    /// The same with the speed on screen (RidingValues.shownSpeed: the faster one while it shows), so the ring's top covers
+    /// it (Android #1027).
+    public static func fastest(_ speeds: [RidingValues.TracePoint], _ alsoKmh: Double?, _ shownKmh: Double?) -> Double? {
+        var best = fastest(speeds, alsoKmh)
+        if let shown = shownKmh, shown.isFinite, best == nil || shown > best! { best = shown }
+        return best
+    }
+    /// The higher of two speeds, either of which may be nil or not finite (ignored).
+    public static func higher(_ aKmh: Double?, _ bKmh: Double?) -> Double? {
+        var best: Double? = aKmh.flatMap { $0.isFinite ? $0 : nil }
+        if let b = bKmh, b.isFinite, best == nil || b > best! { best = b }
+        return best
+    }
+
     public static func haloStrip(largeText: Bool) -> [String] { largeText ? [] : HALO_STRIP }
 
     public static func slow(stationary: Bool, speedKmh: Double?) -> Bool { RidingStopped.slow(stationary: stationary, speedKmh: speedKmh) }
@@ -76,6 +90,13 @@ public enum RidingFrames {
         menuKmh(connected: connected, peakKmh: RidingValues.gateKmh(peakKmh, fastKmh, fastMs, nil, -1, nowMs))
     }
     public static func menuKmh(connected: Bool, peakKmh: Double?) -> Double? { connected ? peakKmh : nil }
+    /// A tap that opens a sheet the close rule watches (the still-learning sheet): the higher of the close rule's own look
+    /// (menuKmh) and the live speed (RidingValues.gateKmh), or nil when both are (Android #1027).
+    public static func tapKmh(_ lookKmh: Double?, _ liveKmh: Double?) -> Double? {
+        guard let look = lookKmh else { return liveKmh }
+        guard let live = liveKmh else { return look }
+        return Swift.max(look, live)
+    }
 
     /// A switch whose turn-on may ask something first (see the Java).
     public static func askBeforeSave(may: () -> Bool, ask: (@escaping () -> Void) -> Void, save: @escaping () -> Void, showStored: () -> Void) {

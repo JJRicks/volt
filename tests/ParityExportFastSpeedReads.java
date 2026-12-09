@@ -15,6 +15,9 @@ import java.util.Set;
  *   with a 2 s gap in the reads and with a reconnect): each ride's answers shown, answers, top speed shown, Max's agreed
  *   share, the stop and the sum of every shown speed in tenths, so the iPhone's replay must match answer for answer.
  * - "junk": FastSpeedReadsTest's random bytes on a stop-and-go ride (seed 7): every answer's result and the stop.
+ * - "looks" (#1027): seeded rides (java.util.Random(1027)) of pushes, answers (some refused, some with the odd byte 1),
+ *   showing changes, queued reads reaching the radio wanted or not (send()) and the tune menu's looks (takePeak): every
+ *   look's, answer's and send's result, event for event, and the reads, answers, misses and stop at the end.
  *
  * Synthetic rides only; the owner's capture isn't used.
  */
@@ -26,10 +29,11 @@ final class ParityExportFastSpeedReads {
         ParityExport.Json out = new ParityExport.Json();
         out.open('{');
         out.key("format").str("volt-parity").key("version").num(ParityExport.VERSION).key("generator").str("tests/ParityExportFastSpeedReads.java")
-                .key("covers").str("FastSpeedReads (unwrap, reachKmh, window, answered, pushed, top, stop)");
+                .key("covers").str("FastSpeedReads (unwrap, reachKmh, window, answered, pushed, top, stop, takePeak, send)");
         unwrap(out);
         rides(out);
         junk(out);
+        looks(out);
         out.close('}');
         return out.toString();
     }
@@ -90,6 +94,52 @@ final class ParityExportFastSpeedReads {
                 if (moving == null) out.nul(); else out.dbl(moving);
                 out.close(']');
             }
+        }
+        out.close(']');
+    }
+
+    /** Each event: {0, t, km/h} a push; {1, t, look or null}; {2, t, showing}; {3, t, wanted, busy, sent}; {4, asked, at, status, byte, odd, shown or null}. */
+    private static void looks(ParityExport.Json out) {
+        Random rnd = new Random(1027);
+        out.key("looks").open('[');
+        for (int ride = 0; ride < 60; ride++) {
+            FastSpeedReads f = new FastSpeedReads();
+            f.reset(LAYOUT); f.shown(0); f.pushed(3.0, 0);
+            long t = 0;
+            out.open('[').open('[');
+            for (int step = 0; step < 80; step++) {
+                t += 20 + rnd.nextInt(rnd.nextInt(8) == 0 ? 2500 : 400);
+                int pick = rnd.nextInt(12);
+                out.open('[');
+                if (pick < 2) {
+                    double kmh = rnd.nextInt(120) / 10.0;
+                    f.pushed(kmh, t);
+                    out.num(0).num(t).dbl(kmh);
+                } else if (pick < 5) {
+                    Double look = f.takePeak(t);
+                    out.num(1).num(t);
+                    if (look == null) out.nul(); else out.dbl(look);
+                } else if (pick == 5) {
+                    boolean show = rnd.nextInt(3) != 0;
+                    f.showing(show);
+                    out.num(2).num(t).bool(show);
+                } else if (pick < 8) {
+                    boolean wanted = rnd.nextInt(4) != 0, busy = rnd.nextInt(6) == 0;
+                    out.num(3).num(t).bool(wanted).bool(busy).bool(f.send(wanted, busy, t));
+                } else {
+                    int status = rnd.nextInt(40) == 0 ? 1 : 0, b = rnd.nextInt(120);
+                    boolean odd = rnd.nextInt(5) == 0;
+                    long asked = t;
+                    t += 10 + rnd.nextInt(300);
+                    f.asked(asked);
+                    Double got = f.answered(status, FastSpeedReadsTest.answer(b, odd), t);
+                    out.num(4).num(asked).num(t).num(status).num(b).bool(odd);
+                    if (got == null) out.nul(); else out.dbl(got);
+                }
+                f.expire(t);
+                out.close(']');
+            }
+            out.close(']').open('[').num(f.reads()).num(f.answers()).num(f.misses()).str(f.stop().name()).close(']').close(']');
         }
         out.close(']');
     }

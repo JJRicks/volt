@@ -9,6 +9,11 @@ import XCTest
 /// gates' moving evidence, riding mode showing the faster speed without recording it, its gates and watcher, and the
 /// switch's backup row. Not ported: Android's gauge glide (shownSpeedReading; the iPhone's riding mode doesn't glide) and
 /// the BleController source checks (the iPhone's Session wiring is tested in FastSpeedReadsSessionTests).
+extension JavaRandom {
+    /// java.util.Random.nextBoolean.
+    mutating func nextBoolean() -> Bool { next(1) != 0 }
+}
+
 final class FastSpeedReadsTests: XCTestCase {
     static let LAYOUT = [14, 0]
     /// The checks run, as the Java counts them.
@@ -764,46 +769,354 @@ final class FastSpeedReadsTests: XCTestCase {
         check(last == 34.0, "the ride's Max: 34.0, agreed by the push at 2000 (\(String(describing: last)))")
     }
 
-    /// #1015's three P3s, fixed on the iPhone (review of b06eec80): the held peak survives a rebuilt riding mode within a
-    /// push gap; a faster sample from before this riding session opened never seeds its held peak; and a faster speed
-    /// under RidingSpeed.MOVING_KMH is never held as Max (the session's Max ignores it too).
-    func testMaxHeldPeakP3s() {
-        // 1. A rebuild (RidingHost.sceneTornDown → RidingSession.resume → a new RidingSession) within the push gap.
-        let first = RidingSession(profileId: "p1", scale: nil, nowMs: 500)
-        first.values.sample(RidingValues.SPEED_KEY, 30.0, 0x92, 1000)
-        first.values.fastSpeed(33.0, 1300)
-        check(first.values.shownMaxKmh(30.0, 1350) == 33.0, "fixture: 33.0 held over a 30.0 push")
-        first.values.fastSpeed(31.5, 1600)
-        check(first.values.shownMaxKmh(30.0, 1650) == 33.0, "fixture: still 33.0")
-        let rebuilt = RidingSession(profileId: "p1", scale: nil, nowMs: 1700, resume: first.resume())
-        rebuilt.values.sample(RidingValues.SPEED_KEY, 30.0, 0x92, 1000)   // the same push, fed again from telemetry
-        rebuilt.values.fastSpeed(31.5, 1600)
-        check(rebuilt.values.shownMaxKmh(30.0, 1750) == 33.0, "rebuilt within the push gap: Max stays 33.0 (\(String(describing: rebuilt.values.shownMaxKmh(30.0, 1750))))")
-        rebuilt.values.sample(RidingValues.SPEED_KEY, 29.0, 0x92, 2000)
-        check(rebuilt.values.shownMaxKmh(30.0, 2050) == 30.0, "and the next push still decides")
-        let other = RidingSession(profileId: "p2", scale: nil, nowMs: 1700, resume: first.resume())
-        other.values.sample(RidingValues.SPEED_KEY, 30.0, 0x92, 1000)
-        check(other.values.shownMaxKmh(30.0, 1750) == 30.0, "another scooter's riding mode never takes it")
-        // 2. A new riding session: the previous one's faster sample (before this one opened) never seeds its peak.
-        let fresh = RidingSession(profileId: "p1", scale: nil, nowMs: 1500)
+    // MARK: Android #1027 (riding polish around faster live readings), its rules as merged (main 4999080d)
+
+    private func str(_ v: Double?) -> String { v.map { "\($0)" } ?? "nil" }
+
+    /// Review of #1015, F01: the held faster peak survives a rebuilt riding mode inside a push gap (RidingHost.sceneTornDown
+    /// → RidingSession.resume → a new RidingSession, Android's saved state), until a push other than the one it was shown
+    /// over; only the same riding session takes it, and a held push time after now or another shape is ignored.
+    func testHeldMaxRecreated() {
+        let s = RidingSession(profileId: "p", scale: nil, nowMs: 500)
+        s.values.sample(RidingValues.SPEED_KEY, 30.0, 0x92, 1000)
+        s.values.fastSpeed(33.0, 1300)
+        check(s.values.shownMaxKmh(30.0, 1350) == 33.0, "fixture: 33.0 shown over a Max of 30.0")
+        s.values.fastSpeed(31.5, 1600)
+        check(s.values.shownMaxKmh(30.0, 1650) == 33.0, "fixture: 33.0 held under a faster 31.5")
+        // Through Resume's own parts, as Android's MainActivity saves and restores them.
+        let r = s.resume()
+        let saved = RidingSession.Resume.of(r.profileId, r.openedMs, r.distance(), speed: r.speed, autoEnds: r.autoEnds, linkSeen: r.linkSeen,
+                                            leave: r.leaveState(), heldMax: r.heldMax)
+        let again = RidingSession(profileId: "p", scale: nil, nowMs: 1700, resume: saved)
+        check(again.values.shownMaxKmh(30.0, 1700) == 33.0, "recreated, before its first feed: Max 33.0 (\(str(again.values.shownMaxKmh(30.0, 1700))))")
+        again.values.sample(RidingValues.SPEED_KEY, 30.0, 0x92, 1000)
+        again.values.fastSpeed(31.5, 1600)
+        check(again.values.shownMaxKmh(30.0, 1750) == 33.0, "recreated, the same push fed again: Max still 33.0 (\(str(again.values.shownMaxKmh(30.0, 1750))))")
+        again.values.fastSpeed(32.0, 1900)
+        check(again.values.shownMaxKmh(30.0, 1950) == 33.0, "a lower faster speed after it: 33.0")
+        again.values.sample(RidingValues.SPEED_KEY, 29.0, 0x92, 2000)
+        check(again.values.shownMaxKmh(30.0, 2050) == 30.0, "the next push (disagreeing): back to the session's 30.0, never kept")
+        // Only the same riding session takes it: a fresh open, another scooter, or a peak from a later time doesn't.
+        let fresh = RidingSession(profileId: "p", scale: nil, nowMs: 1700)
         fresh.values.sample(RidingValues.SPEED_KEY, 30.0, 0x92, 1000)
-        fresh.values.fastSpeed(33.0, 1300)
-        check(fresh.values.shownMaxKmh(30.0, 1550) == 30.0, "33.0 from before this session opened: not its Max")
-        fresh.values.fastSpeed(31.5, 1600)
-        check(fresh.values.shownMaxKmh(30.0, 1650) == 31.5, "its own 31.5: Max 31.5")
-        // 3. A crawl under MOVING_KMH is never held.
-        let crawl = RidingValues()
-        crawl.sample(RidingValues.SPEED_KEY, 0.0, 0x92, 1000)
-        crawl.fastSpeed(0.8, 1300)
-        check(crawl.shownMaxKmh(0.0, 1350) == 0.0, "0.8 km/h: not Max (under \(RidingSpeed.MOVING_KMH) km/h)")
-        crawl.fastSpeed(RidingSpeed.MOVING_KMH, 1600)
-        check(crawl.shownMaxKmh(0.0, 1650) == RidingSpeed.MOVING_KMH, "at the moving threshold: held")
+        check(fresh.values.shownMaxKmh(30.0, 1750) == 30.0, "a new riding mode: its own Max")
+        let other = RidingSession(profileId: "q", scale: nil, nowMs: 1700, resume: saved)
+        other.values.sample(RidingValues.SPEED_KEY, 30.0, 0x92, 1000)
+        check(other.values.shownMaxKmh(30.0, 1750) == 30.0, "another scooter's saved state: not taken")
+        let later = RidingSession.Resume.of("p", 500, r.distance(), speed: r.speed, autoEnds: 0, linkSeen: true, leave: nil, heldMax: [33.0, 9_000, .nan])
+        let future = RidingSession(profileId: "p", scale: nil, nowMs: 1700, resume: later)
+        future.values.sample(RidingValues.SPEED_KEY, 30.0, 0x92, 1000)
+        check(future.values.shownMaxKmh(30.0, 1750) == 30.0, "a held push time after now (another boot): ignored")
+        let bad = RidingSession.Resume.of("p", 500, r.distance(), speed: r.speed, autoEnds: 0, linkSeen: true, leave: nil, heldMax: [33.0])
+        check(RidingSession(profileId: "p", scale: nil, nowMs: 1700, resume: bad).values.shownMaxKmh(30.0, 1700) == 30.0, "another shape: ignored")
+        check(RidingSession.Resume.of("p", 500, r.distance(), speed: r.speed, autoEnds: 0, linkSeen: true, leave: nil)?.heldMax == nil,
+              "an older save without it: none")
+        let none = RidingValues()
+        none.sample(RidingValues.SPEED_KEY, 30.0, 0x92, 1000)
+        check(none.shownMaxKmh(30.0, 1050) == 30.0 && none.heldMax() == nil, "nothing held: nothing to save")
+    }
+
+    /// Review of #1015, F02: a faster speed from the riding session just closed (landed before this one opened) is never
+    /// held as the new session's Max, but shows while fresh, as a push from then would (review of #1027, F06).
+    func testHeldMaxThisSession() {
+        let s = RidingSession(profileId: "p", scale: nil, nowMs: 2000)
+        s.values.sample(RidingValues.SPEED_KEY, 30.0, 0x92, 1000)
+        s.values.fastSpeed(33.0, 1900)
+        check(s.values.shownMaxKmh(30.0, 2050) == 30.0, "a faster 33.0 that landed before opening: not Max (\(str(s.values.shownMaxKmh(30.0, 2050))))")
+        check(s.values.shownSpeed(2050).kmh == 33.0, "but shown while fresh, as a push from then would be (review of #1027, F06)")
+        s.values.fastSpeed(31.5, 2200)
+        check(s.values.shownMaxKmh(30.0, 2250) == 31.5 && s.values.shownSpeed(2250).kmh == 31.5, "the first one after opening: shown, and Max 31.5")
+        let at = RidingSession(profileId: "p", scale: nil, nowMs: 2000)
+        at.values.sample(RidingValues.SPEED_KEY, 30.0, 0x92, 1000)
+        at.values.fastSpeed(33.0, 2000)
+        check(at.values.shownMaxKmh(30.0, 2050) == 33.0, "one landing as it opens counts (FastSpeedReads.top's line)")
+    }
+
+    /// Review of #1015, F03: a faster speed under Max's moving line (1 km/h) is shown, but never held as Max.
+    func testHeldMaxMoving() {
+        let v = RidingValues()
+        v.sample(RidingValues.SPEED_KEY, 0.0, 0x92, 1000)
+        v.fastSpeed(0.8, 1300)
+        check(v.shownSpeed(1350).kmh == 0.8, "fixture: 0.8 shown")
+        check(v.shownMaxKmh(0.0, 1350) == 0.0, "a crawl of 0.8: Max stays 0 (\(str(v.shownMaxKmh(0.0, 1350))))")
+        v.sample(RidingValues.SPEED_KEY, 0.0, 0x92, 2000)
+        check(v.shownMaxKmh(0.0, 2050) == 0.0, "and no drop at the next push")
+        v.fastSpeed(RidingSpeed.MOVING_KMH, 2300)
+        check(v.shownMaxKmh(0.0, 2350) == RidingSpeed.MOVING_KMH, "at the line: held, as the session's Max would take it")
+        let speed = RidingSpeed(openedMs: 0)
+        speed.accept(0.0, 1000)
+        speed.top(0.8)
+        check(speed.maxKmh() == 0.0, "the session's own rule: no Max under the line")
+    }
+
+    /// Review of #1022, F01, as #1027 F01 settled it: opening the menu looks once (openPicker), so a push from before it
+    /// opened never counts against it; a faster answer still fresh (1.5 s) always does, so the change gate is never
+    /// looser. Once that answer ages out, nothing from before the opening counts.
+    func testMenuSinceOpen() {
+        let r = running(0)
+        r.asked(10)
+        check(r.answered(0, answer(70, false), 100) == 7.0, "fixture: a faster 7.0 shown")
+        r.pushed(0.0, 400)
+        _ = r.takePeak(500)   // the menu opens at 500: its look takes everything so far
+        let sheet = RidingFrames.PickerSheet()
+        check(sheet.open(allowed: true), "fixture: open")
+        var kmh = RidingFrames.menuKmh(connected: true, peakKmh: 0.0, fastKmh: r.takePeak(1000), fastMs: 1000, nowMs: 1000)
+        check(kmh == 7.0 && !sheet.accept(speedKmh: kmh), "the 7.0 from before it opened, still fresh: a change is refused (\(str(kmh)))")
+        let later = RidingFrames.PickerSheet()
+        check(later.open(allowed: true), "fixture: open")
+        kmh = RidingFrames.menuKmh(connected: true, peakKmh: 0.0, fastKmh: r.takePeak(100 + RidingValues.FAST_SPEED_FRESH_MS + 1), fastMs: 1700, nowMs: 1700)
+        check(!later.update(speedKmh: kmh) && later.accept(speedKmh: kmh) && later.isOpen, "aged out: it stays open and takes changes (\(str(kmh)))")
+        r.pushed(0.0, 1705)
+        r.asked(1710)
+        check(r.answered(0, answer(70, false), 1800) == 7.0, "fixture: a faster 7.0 after opening")
+        kmh = RidingFrames.menuKmh(connected: true, peakKmh: nil, fastKmh: r.takePeak(1900), fastMs: 1900, nowMs: 1900)
+        check(later.update(speedKmh: kmh) && !later.isOpen, "a faster 7.0 after it opened closes it (\(str(kmh)))")
+    }
+
+    /// Review of #1027, F01: a fresh faster 7 km/h over an older zero push; the menu opens (its opening look) and an option
+    /// changes before the next answer lands: the change gate refuses it and the menu closes, as main's rule did.
+    func testMenuGateFresh() {
+        let r = running(0)
+        r.pushed(0.0, 50)
+        r.asked(60)
+        check(r.answered(0, answer(70, false), 100) == 7.0, "fixture: a faster 7.0 over the zero push")
+        let sheet = RidingFrames.PickerSheet()
+        check(sheet.open(allowed: true), "fixture: the menu opens in the controls' hold")
+        _ = r.takePeak(300)   // openPicker's opening look
+        let kmh = RidingFrames.menuKmh(connected: true, peakKmh: nil, fastKmh: r.takePeak(500), fastMs: 500, nowMs: 500)
+        let closes = sheet.update(speedKmh: kmh)
+        let accepted = sheet.accept(speedKmh: kmh)
+        check(!accepted, "a change with a fresh faster 7.0 on screen is refused (look \(str(kmh)))")
+        check(closes && !sheet.isOpen, "and the menu closes, as on main")
+        check(r.takePeak(600) == 7.0 && r.takePeak(700) == 7.0, "every look sees the fresh 7.0")
+    }
+
+    /// Review of #1027, F01: on seeded random rides (Android's own, java.util.Random(1027)), every look of the close rule and
+    /// change gate is at least main's rule at that moment, and a change it accepts main's would too.
+    func testMenuNeverLooser() {
+        var rnd = JavaRandom(1027)
+        var looks = 0, refusedByFast = 0
+        for _ in 0..<400 {
+            let f = running(0)
+            var t: Int64 = 0
+            for _ in 0..<80 {
+                let wide = rnd.nextInt(8) == 0
+                t += Int64(20 + rnd.nextInt(wide ? 2500 : 400))
+                let pick = rnd.nextInt(12)
+                if pick < 2 { f.pushed(Double(rnd.nextInt(120)) / 10.0, t) }
+                else if pick < 5 {
+                    let connected = rnd.nextInt(8) != 0
+                    let pushPeak: Double? = rnd.nextInt(3) == 0 ? nil : Double(rnd.nextInt(80)) / 10.0
+                    let main = RidingFrames.menuKmh(connected: connected, peakKmh: pushPeak, fastKmh: f.sampleKmh(), fastMs: f.sampleMs(), nowMs: t)
+                    let now = RidingFrames.menuKmh(connected: connected, peakKmh: pushPeak, fastKmh: f.takePeak(t), fastMs: t, nowMs: t)
+                    check(main == nil || now != nil && now! >= main!, "never below main's rule: \(str(main)) -> \(str(now))")
+                    let a = RidingFrames.PickerSheet(), b = RidingFrames.PickerSheet()
+                    _ = a.open(allowed: true); _ = b.open(allowed: true)
+                    check(a.accept(speedKmh: main) || !b.accept(speedKmh: now), "never accepted where main's refused: \(str(main)) -> \(str(now))")
+                    check(!a.update(speedKmh: main) || b.update(speedKmh: now), "closes wherever main's closes: \(str(main)) -> \(str(now))")
+                    looks += 1
+                    if let m = main, m >= RidingFrames.MENU_CLOSE_KMH, pushPeak == nil || pushPeak! < RidingFrames.MENU_CLOSE_KMH { refusedByFast += 1 }
+                } else if pick == 5 { f.showing(rnd.nextBoolean()) }
+                else if pick == 6 {
+                    f.asked(t)
+                    let status = rnd.nextInt(10) == 0 ? 1 : 0
+                    let byte = rnd.nextInt(120)
+                    f.answered(status, answer(byte, rnd.nextBoolean()), t + 10)
+                    t += 10
+                } else {
+                    f.asked(t)
+                    let byte = rnd.nextInt(120)
+                    let at = t + 20 + Int64(rnd.nextInt(200))
+                    f.answered(0, answer(byte, false), at)
+                    t += 220
+                }
+                f.expire(t)
+            }
+        }
+        check(looks > 5000 && refusedByFast > 200, "the rides exercise the fast-only refusals: \(looks) looks, \(refusedByFast)")
+    }
+
+    /// Review of #1022, F02: the faster speeds' peak since the last look, so a brief crossing of 4 mph between refreshes
+    /// closes the menu; and never looser than the newest sample alone (java.util.Random(1022)).
+    func testMenuPeak() {
+        let r = running(0)
+        _ = r.takePeak(0)
+        r.asked(200); check(r.answered(0, answer(70, false), 300) == 7.0, "fixture: 7.0")
+        r.asked(300); check(r.answered(0, answer(60, false), 600) == 6.0, "fixture: then 6.0")
+        let kmh = RidingFrames.menuKmh(connected: true, peakKmh: nil, fastKmh: r.takePeak(1000), fastMs: 1000, nowMs: 1000)
+        check(kmh != nil && kmh! >= RidingFrames.MENU_CLOSE_KMH, "7.0 then 6.0 between refreshes: the 7.0 closes the menu (\(str(kmh)))")
+        check(r.takePeak(1100) == 6.0, "a look starts the peak over; the newest 6.0, still fresh, stays")
+        r.asked(1100); check(r.answered(0, answer(80, false), 1150) == 8.0, "fixture: 8.0")
+        r.asked(1150); check(r.answered(0, answer(60, false), 1500) == 6.0, "fixture: 8.0 then 6.0")
+        let aged = r.takePeak(2700)
+        check(aged == 6.0, "the 8.0 aged out (1.55 s): the fresh 6.0 (\(str(aged)))")
+        check(r.takePeak(2800) == 6.0 && r.takePeak(1500 + RidingValues.FAST_SPEED_FRESH_MS + 1) == nil, "and over again, until the 6.0 ages out")
+        let v = running(0)
+        v.asked(10); v.answered(0, answer(70, false), 100)
+        v.showing(false)
+        check(v.takePeak(200) == nil, "verifying: none")
+        var rnd = JavaRandom(1022)
+        for _ in 0..<300 {
+            let f = running(0)
+            var t: Int64 = 0, lastLook: Int64 = 0
+            _ = f.takePeak(0)
+            for _ in 0..<60 {
+                t += Int64(50 + rnd.nextInt(400))
+                if rnd.nextInt(6) == 0 { f.pushed(Double(rnd.nextInt(90)) / 10.0, t) }
+                else if rnd.nextInt(3) == 0 {
+                    let sample = f.sampleKmh(), at = f.sampleMs()
+                    let before: Double? = sample != nil && at > lastLook && t - at <= RidingValues.FAST_SPEED_FRESH_MS ? sample : nil
+                    let after = f.takePeak(t)
+                    check(before == nil || after != nil && after! >= before!, "never below the newest fresh sample: \(str(before)) -> \(str(after))")
+                    lastLook = t
+                } else {
+                    f.asked(t)
+                    let byte = rnd.nextInt(90)
+                    f.answered(0, answer(byte, false), t + 20 + Int64(rnd.nextInt(200)))
+                    t += 220
+                }
+            }
+        }
+    }
+
+    /// Review of #1022, F03: a tap on the still-learning cue opens the sheet on the close rule's own speed and the live
+    /// fast-aware one (RidingFrames.tapKmh), so a tap while pulling away is refused.
+    func testLearningTap() {
+        let why = RangeLearning.Why.LEARNING
+        let look = RidingFrames.menuKmh(connected: true, peakKmh: 5.0, fastKmh: 7.0, fastMs: 1000, nowMs: 1000)
+        let live = RidingValues.gateKmh(5.0, 7.0, 1000, nil, -1, 1000)
+        check(!RangeLearning.opens(why, stopped: true, kmh: RidingFrames.tapKmh(look, live)), "a faster 7.0 while the push reads 5.0: refused")
+        check(!RangeLearning.opens(why, stopped: true, kmh: RidingFrames.tapKmh(7.0, 6.0)), "a 7.0 since the last look, 6.0 now: refused")
+        check(!RangeLearning.opens(why, stopped: true, kmh: RidingFrames.tapKmh(nil, 7.0)), "nothing since the last look, 7.0 live: refused")
+        check(RangeLearning.opens(why, stopped: true, kmh: RidingFrames.tapKmh(2.0, 3.0)), "slow: opens")
+        check(RangeLearning.opens(why, stopped: true, kmh: RidingFrames.tapKmh(nil, nil)), "no speed at all: opens, as before")
+        check(RidingFrames.tapKmh(3.0, nil) == 3.0 && RidingFrames.tapKmh(nil, 4.0) == 4.0, "either alone")
+    }
+
+    /// Review of #1019 F02 and #1027 F03: Halo's ring top covers the faster speed shown and the Max shown (the held peak
+    /// included, after a rebuild too), not only pushes and the trip max.
+    func testRingTop() {
+        let trace = RidingValues().speedTrace(0, 1000)
+        let seen = RidingFrames.fastest(trace, 28.0, 30.6)
+        check(seen == 30.6 && RidingFrames.ringTop(seen, "km") == 35, "pushes and trip max 28, faster 30.6 shown: top 35 (\(str(seen)))")
+        check(RidingFrames.fastest(trace, 28.0, 20.0) == 28.0, "a slower faster speed leaves the trip max")
+        check(RidingFrames.fastest(trace, nil, nil) == nil && RidingFrames.fastest(trace, 28.0, nil) == 28.0, "none shown: as before")
+        let v = RidingValues()
+        v.sample(RidingValues.SPEED_KEY, 28.0, 0x92, 1000)
+        v.fastSpeed(30.6, 1300)
+        let withShown = RidingFrames.fastest(v.speedTrace(1350, RidingValues.TRACE_KEEP_MS), 28.0, v.shownSpeed(1350).kmh)
+        check(withShown == 30.6, "through RidingValues: 30.6 (\(str(withShown)))")
+        let s = RidingSession(profileId: "p", scale: nil, nowMs: 500)
+        s.speedCollector().accept(28.0, 1000)
+        s.values.sample(RidingValues.SPEED_KEY, 28.0, 0x92, 1000)
+        s.values.fastSpeed(30.6, 1300)
+        check(s.values.shownMaxKmh(s.maxKmh(), 1350) == 30.6, "fixture: Max 30.6 over pushes of 28")
+        let r = s.resume()
+        let again = RidingSession(profileId: "p", scale: nil, nowMs: 1700, resume: RidingSession.Resume.of(r.profileId, r.openedMs, r.distance(), speed: r.speed,
+                                  autoEnds: r.autoEnds, linkSeen: r.linkSeen, leave: r.leaveState(), heldMax: r.heldMax))
+        again.values.sample(RidingValues.SPEED_KEY, 28.0, 0x92, 1000)
+        again.values.fastSpeed(25.0, 1650)
+        let rebuilt = RidingFrames.fastest(again.values.speedTrace(1700, RidingValues.TRACE_KEEP_MS), 28.0, again.values.shownSpeed(1700).kmh)
+        check(rebuilt == 28.0, "fixture: trace, trip max and speed shown alone say 28 (\(str(rebuilt)))")
+        let top = RidingFrames.higher(rebuilt, again.values.shownMaxKmh(again.maxKmh(), 1700))
+        check(top == 30.6 && RidingFrames.ringTop(top, "km") == 35, "with the session's held Max: 30.6, top 35 (\(str(top)))")
+        check(RidingFrames.higher(nil, nil) == nil && RidingFrames.higher(2.0, nil) == 2.0 && RidingFrames.higher(.nan, 3.0) == 3.0, "higher: either alone")
+    }
+
+    /// Review of #1019, F03: a tiny faster peak a push agreed with raises Max, but leaves Avg at 0 while no push has moved;
+    /// the pushes' own top is an eighth saved number when a faster peak made the two differ (review of #1027, F05).
+    func testAverageAgreedPeak() {
+        let s = RidingSpeed(openedMs: 0)
+        s.accept(0.0, 1000)
+        s.accept(0.0, 2000)
+        s.top(1.2)
+        s.accept(0.0, 3000)
+        check(s.maxKmh() == 1.2, "fixture: Max 1.2")
+        check(s.averageKmh() == 0, "Avg stays 0, not a dash (\(str(s.averageKmh())))")
+        s.accept(10.0, 4000)
+        check(s.averageKmh() != nil && s.averageKmh()! > 0, "pushes that move: an average")
+        let moving = RidingSpeed(openedMs: 0)
+        moving.accept(20.0, 1000)
+        check(moving.averageKmh() == nil, "a moving push with no measurable time: the dash, as before")
+        let restored = RidingSpeed(openedMs: 0, saved: s.state(), nowMs: 5000)
+        check(restored.averageKmh() != nil && restored.averageKmh()! > 0, "restored: its average")
+        let agreed = RidingSpeed(openedMs: 0)
+        agreed.accept(0.0, 1000)
+        agreed.top(1.2)
+        let back = RidingSpeed(openedMs: 0, saved: agreed.state(), nowMs: 2000)
+        check(back.maxKmh() == 1.2 && back.averageKmh() == 0, "restored from saved state: Avg still 0, Max kept (\(str(back.averageKmh())))")
+        check(agreed.state().count == 8 && back.state().count == 8, "the pushes' own top saved when a faster peak made it differ")
+        let older = RidingSpeed(openedMs: 0, saved: Array(agreed.state().prefix(7)), nowMs: 2000)
+        check(older.maxKmh() == 1.2 && older.averageKmh() == nil, "a save without it: the rule before (a dash)")
+        let odd = RidingSpeed(openedMs: 0, saved: [1, 1.2, 0, 0, 1000, 0, 1000, 5.0], nowMs: 2000)
+        check(odd.averageKmh() == nil && odd.maxKmh() == 1.2, "a saved pushes' top above the top is capped at it")
+        check(RidingSpeed(openedMs: 0, saved: [1, 1.2, 0, 0, 1000, 0, 1000, .nan], nowMs: 2000).averageKmh() == nil, "not a number: as a save without it")
+        check(RidingSpeed(openedMs: 0, saved: [Double](repeating: 0, count: 9), nowMs: 2000).maxKmh() == nil, "another shape: ignored")
+        check(moving.state().count == 7 && s.state().count == 7, "no faster peak over the pushes: saved as before (7)")
+    }
+
+    /// Review of #1019, F04: once the speed is gone, "last" names the last speed riding mode showed: the faster one when it
+    /// was still on screen, the push when that showed after it; kept across a rebuild (review of #1027, F04).
+    func testLastShown() {
+        let v = RidingValues()
+        v.sample(RidingValues.SPEED_KEY, 20.0, 0x92, 1000)
+        v.fastSpeed(28.0, 6000)
+        check(v.shownSpeed(6100).kmh == 28.0, "fixture: 28.0 shown")
+        check(v.shownSpeed(7100).kmh == 28.0, "fixture: the push is gone, the faster 28.0 still shows")
+        v.fastSpeed(nil, 7200)
+        let gone = v.shownSpeed(7300)
+        check(gone.kmh == nil && gone.lastKmh == 28.0, "last 28.0, the speed shown, not the push's 20.0 (\(str(gone.lastKmh)))")
+        let w = RidingValues()
+        w.sample(RidingValues.SPEED_KEY, 20.0, 0x92, 1000)
+        w.fastSpeed(28.0, 1300)
+        check(w.shownSpeed(1350).kmh == 28.0, "fixture: 28.0 shown")
+        w.fastSpeed(nil, 1500)
+        check(w.shownSpeed(1600).kmh == 20.0, "fixture: the link lost, the push's 20.0 shows (dim once stale)")
+        check(w.shownSpeed(1000 + RidingValues.SPEED_GONE_MS + 100).lastKmh == 20.0, "then last 20.0, the last on screen")
+        let p = RidingValues()
+        p.sample(RidingValues.SPEED_KEY, 18.4, 0x92, 1000)
+        check(p.shownSpeed(1000 + RidingValues.SPEED_GONE_MS + 100).lastKmh == 18.4, "pushes only: last 18.4")
+        check(RidingValues().shownSpeed(0).lastKmh == nil, "nothing yet: no last")
+        let s = RidingSession(profileId: "p", scale: nil, nowMs: 500)
+        s.values.sample(RidingValues.SPEED_KEY, 20.0, 0x92, 1000)
+        s.values.fastSpeed(28.0, 6000)
+        check(s.values.shownSpeed(6100).kmh == 28.0, "fixture: 28.0 shown, pushes stalled at 20.0")
+        let r = s.resume()
+        check(r.heldMax?.count == 3 && r.heldMax?[2] == 28.0, "saved: the last speed shown")
+        let again = RidingSession(profileId: "p", scale: nil, nowMs: 6200, resume: RidingSession.Resume.of(r.profileId, r.openedMs, r.distance(), speed: r.speed,
+                                  autoEnds: r.autoEnds, linkSeen: r.linkSeen, leave: r.leaveState(), heldMax: r.heldMax))
+        again.values.sample(RidingValues.SPEED_KEY, 20.0, 0x92, 1000)
+        let after = again.values.shownSpeed(7300)
+        check(after.kmh == nil && after.lastKmh == 28.0, "recreated, then the speed goes: last 28.0, not 20.0 (\(str(after.lastKmh)))")
+        let bad = RidingValues()
+        bad.heldMax([.nan, -1, -3.0], 100)
+        check(bad.heldMax() == nil, "a negative last speed: ignored")
+        bad.heldMax([.nan, -1, 12.5], 100)
+        check(bad.heldMax()?[2] == 12.5 && bad.heldMax()![0].isNaN, "a last speed alone, no held peak: kept")
+    }
+
+    /// Review of #1019, F06: a 0x71 read queued while it was wanted isn't sent if, by the time it reaches the radio, riding
+    /// mode closed or Volt left the screen; it leaves nothing outstanding, and the next read is asked as usual.
+    func testRadioBoundary() {
+        let r = running(0)
+        check(r.due(wanted(r, 100), false, 100), "fixture: due at 100, queued behind a long read")
+        let at = FastSpeedReads.SHOWN_HOLD_MS + 1
+        check(!r.send(r.wanted(true, true, true, at), false, at), "riding mode closed since: not sent")
+        check(!r.outstanding() && r.reads() == 0 && !r.expire(at + FastSpeedReads.ANSWER_TIMEOUT_MS), "nothing outstanding, no read, no miss")
+        let b = running(0)
+        check(!b.send(b.wanted(true, true, false, 200), false, 200) && !b.outstanding() && b.reads() == 0, "Volt left the screen: not sent")
+        check(!b.send(b.wanted(false, true, true, 200), false, 200), "the switch turned off: not sent")
+        check(!b.send(b.wanted(true, false, true, 200), false, 200), "the link no longer ready: not sent")
+        check(!b.send(b.wanted(true, true, true, 200), true, 200) && !b.outstanding(), "a write started since: dropped, as before")
+        check(b.due(wanted(b, 300), false, 300), "after a dropped read the next is due as usual")
+        check(b.send(b.wanted(true, true, true, 300), false, 300) && b.outstanding() && b.reads() == 1, "still wanted: sent and asked")
     }
 }
 
 /// Replays ios/Parity/fast-speed-reads-v1.json (tests/ParityExportFastSpeedReads.java): unwrap(), reachKmh(), window()
 /// and nearest() over a grid, bit for bit; every seeded ride's answers shown, the sum of the shown speeds, Max's share and
-/// the stop, answer for answer with Android's FastSpeedReads; and the random bytes on a stop-and-go ride, answer by answer.
+/// the stop, answer for answer with Android's FastSpeedReads; the random bytes on a stop-and-go ride, answer by answer; and
+/// #1027's seeded rides of pushes, answers, showing changes, sends at the radio and the tune menu's looks, event for event.
 final class FastSpeedReadsParityTests: XCTestCase {
     private func d(_ v: Any?) -> Double? { Parity.double(v) }
 
@@ -862,5 +1175,39 @@ final class FastSpeedReadsParityTests: XCTestCase {
         }
         XCTAssertEqual(n, rows.count)
         XCTAssertEqual(junk.stop(), .DISAGREES)
+    }
+
+    func testLooksAndSendsEventForEvent() throws {
+        let rides = try XCTUnwrap(try Parity.load("fast-speed-reads-v1.json")["looks"] as? [[Any]])
+        XCTAssertEqual(rides.count, 60)
+        var looks = 0
+        for (n, ride) in rides.enumerated() {
+            let events = ride[0] as! [[Any]], end = ride[1] as! [Any]
+            let f = FastSpeedReads()
+            f.reset(FastSpeedReadsTests.LAYOUT); f.shown(0); f.pushed(3.0, 0)
+            for (i, e) in events.enumerated() {
+                func n64(_ k: Int) -> Int64 { Int64(e[k] as! Int) }
+                let tag = "ride \(n) event \(i) \(e)"
+                var t = n64(1)
+                switch e[0] as! Int {
+                case 0: f.pushed(d(e[2])!, t)
+                case 1:
+                    let look = f.takePeak(t)
+                    XCTAssertEqual(look, e[2] is NSNull ? nil : d(e[2]), tag)
+                    looks += 1
+                case 2: f.showing(e[2] as! Bool)
+                case 3: XCTAssertEqual(f.send(e[2] as! Bool, e[3] as! Bool, t), e[4] as? Bool, tag)
+                default:
+                    f.asked(t)
+                    t = n64(2)
+                    let got = f.answered(e[3] as! Int, FastSpeedReadsTests.answer(e[4] as! Int, e[5] as! Bool), t)
+                    XCTAssertEqual(got, e[6] is NSNull ? nil : d(e[6]), tag)
+                }
+                f.expire(t)
+            }
+            XCTAssertEqual([f.reads(), f.answers(), f.misses()], [Int64(end[0] as! Int), Int64(end[1] as! Int), Int64(end[2] as! Int)], "ride \(n)")
+            XCTAssertEqual(f.stop().rawValue, end[3] as? String, "ride \(n)")
+        }
+        XCTAssertEqual(looks, 1195)
     }
 }

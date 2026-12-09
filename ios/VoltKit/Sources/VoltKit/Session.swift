@@ -1000,6 +1000,7 @@ public final class Session {
         // faster power's: its answer then feeds the readings as the poll's would).
         if case .read = frame.kind, let existing = queue.first(where: { $0.frame == frame && $0.discovery == discovery }) {
             if existing.fastPower && !fastPower { fastPowerShared = true }
+            if existing.fast && !fast { fastShared = true }
             return
         }
         #if DEBUG
@@ -1038,18 +1039,25 @@ public final class Session {
         }
         // Last line of defence: only reads, the owner check, its reply and the one admitted change reach the link.
         guard MutationGate.mayTransmit(frame.bytes, mutation?.frame.bytes) else { event("Unadmitted write dropped"); pump(); return }
-        // Faster live readings' read waits for no write: one started since it was queued drops it here (never the write).
+        // Faster live readings' read waits for no write: one started since it was queued drops it here (never the write),
+        // as does riding mode closing or Volt leaving the screen since then (FastSpeedReads.send; review of #1019, F06).
+        // One another read joined still goes, as that one would, just not as ours (Android #1027, F02).
         if entry.fast {
             fastQueued = false
-            if fastWriteBusy { pump(); return }
-            fastReads.asked(scheduler.nowMs)
+            let shared = fastShared
+            fastShared = false
+            let now = scheduler.nowMs
+            let wanted = fastReads.wanted(fasterReadingsEnabled(), fastReady, fasterReadingsInFront(), now)
+            if !fastReads.send(wanted, fastWriteBusy, now) && !shared { pump(); return }
         }
-        // The same for the extra 0x72 read, unless the battery poll's own joined it (then it goes as the poll's would).
+        // The same for the extra 0x72 read, a write or no longer wanted, unless the battery poll's own joined it (then it
+        // goes as the poll's would).
         var fastPowerOwn = false
         if entry.fastPower {
             fastPowerQueued = false
             fastPowerOwn = !fastPowerShared
-            if fastWriteBusy && fastPowerOwn { pump(); return }
+            let powerWanted = fastPower.wanted(fasterReadingsEnabled(), fastReady, fasterReadingsInFront(), scheduler.nowMs)
+            if (fastWriteBusy || !powerWanted) && fastPowerOwn { pump(); return }
             fastPower.asked(scheduler.nowMs, fastPowerShared)
             fastPowerShared = false
         } else if case .read(.battery) = frame.kind, !entry.discovery {
@@ -1943,6 +1951,9 @@ public final class Session {
     private let fastReads = FastSpeedReads()
     private let fastLoop = FastSpeedReads.Loop()
     private var fastLinked = false, fastQueued = false
+    /// Another read of the same 0x71 joined the queued one (send()): it then goes at the radio even if ours is no longer
+    /// wanted, as that one would, just not as ours (Android #1027, F02).
+    private var fastShared = false
     private var fastLoggedReads: Int64 = 0, fastLoggedMisses: Int64 = 0, fastSummaryMs: Int64 = 0
     /// Faster live power: this link's extra 0x72 reads between the 0x71 ones, whether one is queued and not yet sent
     /// (pump() sends or drops it), and whether the battery poll's own 0x72 joined it in the queue (send()).
@@ -1979,6 +1990,11 @@ public final class Session {
     public func fastMovingMs() -> Int64 { state == .ready ? fastReads.movingMs() : -1 }
     /// Riding mode's Max share from the 0x71 answers: shown speeds a later push agreed with, since the session opened.
     public func fastSpeedTop(_ sinceMs: Int64) -> Double? { state == .ready ? fastReads.top(sinceMs) : nil }
+    /// The tune menu's look at the 0x71 speeds (FastSpeedReads.takePeak): the newest while fresh, or the peak since its last
+    /// look when higher; or nil.
+    public func takeFastSpeedPeak(_ nowMs: Int64) -> Double? { state == .ready ? fastReads.takePeak(nowMs) : nil }
+    /// The link the extra reads run on: ready and signed in (never the simulator).
+    private var fastReady: Bool { !simulated && state == .ready && authenticated }
     /// Whether the Lab offers Faster live readings for this scooter: its family is verified by hand
     /// (ModelRegistry.rideReadSpeedKnown; a simulated model too, which never reads) or can be checked (rideReadSpeedToVerify).
     /// `simulated`: the connection is the simulator, whose default UT5 MAX descriptor isn't marked simulated on the
@@ -1990,6 +2006,10 @@ public final class Session {
     public var fasterVerifyRecord: FastVerify.Record? { fastCheckLink?.record }
     /// This link's check itself, for tests (its descent and fine levels are never stored).
     var fasterVerifyLink: FastVerify.Link? { fastCheckLink }
+    /// For tests: whether a faster 0x71 / 0x72 read waits in the queue, and the reads each counted as asked.
+    var fastReadQueued: Bool { fastQueued }
+    var fastPowerReadQueued: Bool { fastPowerQueued }
+    var fastReadsAsked: (speed: Int64, power: Int64) { (fastReads.reads(), fastPower.reads()) }
 
     /// A write in flight or waiting (every write is the admitted change), a PIN read, a try or a model check.
     private var fastWriteBusy: Bool { mutation != nil || pinReadPending || (test.map { !$0.terminal } ?? false) || discovering }
@@ -2073,7 +2093,7 @@ public final class Session {
         fastPower.expire(t)
         if fastQueued && !queue.contains(where: { $0.fast }) { fastQueued = false }
         if fastPowerQueued && !queue.contains(where: { $0.fastPower }) { fastPowerQueued = false }
-        let ready = !simulated && state == .ready && authenticated
+        let ready = fastReady
         let enabled = fasterReadingsEnabled(), front = fasterReadingsInFront()
         let wanted = fastReads.wanted(enabled, ready, front, t), powerWanted = fastPower.wanted(enabled, ready, front, t)
         let out = fastReads.outstanding() || fastPower.outstanding(), queued = fastQueued || fastPowerQueued
@@ -2093,6 +2113,7 @@ public final class Session {
         if speedDue && (!powerDue || !fastSpeedLast) {
             fastSpeedLast = true
             fastQueued = true
+            fastShared = false
             send(.read(.drive), fast: true)
             if fastQueued && !queue.contains(where: { $0.fast }) { fastQueued = false }
         } else if powerDue {

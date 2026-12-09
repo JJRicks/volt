@@ -6,11 +6,18 @@ import Foundation
 public final class RidingSpeed: @unchecked Sendable {
     /// Max and Avg's moving line, km/h.
     public static let MOVING_KMH = 1.0
+    /// Length of state(): seen, top, moving time, moving km/h-ms, last reading's time and speed, and its interval; then the
+    /// pushes' own top (pushedTopKmh) as an eighth only when a faster peak made the two differ, so a ride without one saves
+    /// as before (and the riding parity files stay as they are).
     static let STATE_LENGTH = 7
     public let openedMs: Int64
     private let lock = NSLock()
     private var seen = false
     private var topKmh = 0.0, movingMs = 0.0, movingKmhMs = 0.0, lastKmh = 0.0
+    /// The top of the pushed readings alone: Avg's dash (moved for no measurable time) looks at it, never at a faster peak
+    /// top() added (review of #1019, F03). In state() when it differs from topKmh (review of #1027, F05); a save without it
+    /// restores it as topKmh, the rule before this.
+    private var pushedTopKmh = 0.0
     private var lastMs: Int64 = -1
     private var unanchored = false
     private var intervalMs = Double(RidingValues.RIDE_NOMINAL_MS)
@@ -20,12 +27,17 @@ public final class RidingSpeed: @unchecked Sendable {
     /// Carries on from state(); saved is ignored unless it has that shape, and a time from a later boot is no baseline.
     public convenience init(openedMs: Int64, saved: [Double]?, nowMs: Int64) {
         self.init(openedMs: openedMs)
-        guard let saved, saved.count == RidingSpeed.STATE_LENGTH else { return }
+        guard let saved, saved.count == RidingSpeed.STATE_LENGTH || saved.count == RidingSpeed.STATE_LENGTH + 1 else { return }
         seen = saved[0] != 0
         topKmh = saved[1]; movingMs = saved[2]; movingKmhMs = saved[3]
         lastMs = RidingSpeed.javaLong(saved[4])
         lastKmh = saved[5]; intervalMs = saved[6]
         if lastMs > nowMs { lastMs = -1 }
+        pushedTopKmh = topKmh
+        // The pushes' own top, when saved: never above the top (which takes every push), and a number.
+        if saved.count > RidingSpeed.STATE_LENGTH && saved[RidingSpeed.STATE_LENGTH].isFinite && saved[RidingSpeed.STATE_LENGTH] >= 0 {
+            pushedTopKmh = Swift.min(saved[RidingSpeed.STATE_LENGTH], topKmh)
+        }
     }
     /// Java's (long) cast of a double: truncation, NaN to 0, saturating.
     static func javaLong(_ x: Double) -> Int64 {
@@ -38,7 +50,8 @@ public final class RidingSpeed: @unchecked Sendable {
     /// Saved without the last time once unanchored: a restored collector has no repeats to spot.
     public func state() -> [Double] {
         lock.lock(); defer { lock.unlock() }
-        return [seen ? 1 : 0, topKmh, movingMs, movingKmhMs, unanchored ? -1 : Double(lastMs), lastKmh, intervalMs]
+        let state: [Double] = [seen ? 1 : 0, topKmh, movingMs, movingKmhMs, unanchored ? -1 : Double(lastMs), lastKmh, intervalMs]
+        return pushedTopKmh == topKmh ? state : state + [pushedTopKmh]
     }
 
     /// A new connection: Max and Avg stand, and the next reading starts a new interval however soon it comes.
@@ -53,7 +66,7 @@ public final class RidingSpeed: @unchecked Sendable {
         unanchored = false
         seen = true
         lastMs = atMs; lastKmh = kmh
-        if kmh >= RidingSpeed.MOVING_KMH { topKmh = Swift.max(topKmh, kmh) }
+        if kmh >= RidingSpeed.MOVING_KMH { topKmh = Swift.max(topKmh, kmh); pushedTopKmh = Swift.max(pushedTopKmh, kmh) }
         if first { return }
         let stepMs = atMs - previousMs
         let gapLimit = Double(RidingValues.GAP_INTERVALS) * intervalMs
@@ -71,7 +84,7 @@ public final class RidingSpeed: @unchecked Sendable {
     }
 
     /// A faster live reading a later push agreed with (FastSpeedReads.top): it raises Max only. Nothing else (the average,
-    /// the moving time) takes it; before the first pushed reading it is ignored.
+    /// the moving time, Avg's dash) takes it; before the first pushed reading it is ignored.
     public func top(_ kmh: Double) {
         lock.lock(); defer { lock.unlock() }
         if seen && kmh.isFinite && kmh >= RidingSpeed.MOVING_KMH { topKmh = Swift.max(topKmh, kmh) }
@@ -80,11 +93,12 @@ public final class RidingSpeed: @unchecked Sendable {
     /// Top speed since opening: nil before the first speed reading, then 0 until something has moved.
     public func maxKmh() -> Double? { lock.lock(); defer { lock.unlock() }; return seen ? topKmh : nil }
 
-    /// Moving average since opening (see the Java).
+    /// Moving average since opening: nil before the first reading or when the pushes have moved for no measurable time, 0
+    /// when no push has moved (a faster peak alone, however agreed, leaves it 0).
     public func averageKmh() -> Double? {
         lock.lock(); defer { lock.unlock() }
         if !seen { return nil }
         if movingMs > 0 { return movingKmhMs / movingMs }
-        return topKmh > 0 ? nil : 0
+        return pushedTopKmh > 0 ? nil : 0
     }
 }

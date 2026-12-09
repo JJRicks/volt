@@ -152,6 +152,44 @@ final class FastSpeedReadsSessionTests: XCTestCase {
         XCTAssertGreaterThan(r.driveReads, after, "the write done: reads resume")
     }
 
+    /// Android #1027 rules 8 and 9 (review of #1019, F06): a faster 0x71 or 0x72 read queued behind a slow write isn't sent
+    /// if, by the time it reaches the radio, Volt left the screen or riding mode closed: nothing written, nothing counted
+    /// as asked, and the reads go on as usual once wanted again.
+    func testAQueuedReadIsDroppedAtTheRadioOnceNoLongerWanted() {
+        for power in [false, true] {
+            for away in [true, false] {
+                var front = true
+                let r = rig()
+                r.session.fasterReadingsInFront = { front }
+                r.session.batteryReadIntervalMs = { 600_000 }   // the battery poll's own 0x72 never joins ours here
+                r.ride(2_000)
+                r.scooter.readWriteDelayMs[.vehicle] = 3_000
+                func queued() -> Bool { power ? r.session.fastPowerReadQueued : r.session.fastReadQueued }
+                var steps = 0
+                while !queued() && steps < 10_000 {
+                    if steps % 100 == 0 { r.session.liveSpeedShown() }
+                    r.clock.advance(10)
+                    steps += 1
+                }
+                let tag = "\(power ? "0x72" : "0x71"), \(away ? "Volt left the screen" : "riding mode closed")"
+                XCTAssertTrue(queued(), "fixture: a read waits behind the slow write: \(tag)")
+                let kind: OutboundFrame.Kind = power ? .read(.battery) : .read(.drive)
+                let written = r.scooter.written.filter { $0.kind == kind }.count
+                let asked = r.session.fastReadsAsked
+                if away { front = false }
+                r.scooter.readWriteDelayMs[.vehicle] = nil
+                r.clock.advance(3_400)   // the slow write ends; riding mode not refreshed since
+                XCTAssertFalse(queued(), tag)
+                XCTAssertEqual(r.scooter.written.filter { $0.kind == kind }.count, written, "not sent: \(tag)")
+                XCTAssertTrue(r.session.fastReadsAsked == asked, "nothing counted as asked: \(tag)")
+                XCTAssertEqual(r.session.state, .ready, tag)
+                front = true
+                r.ride(3_000)
+                XCTAssertGreaterThan(r.scooter.written.filter { $0.kind == kind }.count, written, "wanted again: the reads go on: \(tag)")
+            }
+        }
+    }
+
     func testARefusedReadStopsForTheLinkAndTheActivityKeepsOneLine() {
         let r = rig()
         r.ride(2_000)
