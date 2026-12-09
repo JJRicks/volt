@@ -45,24 +45,23 @@ enum RideFormat {
     /// (#846 r1), as the header's last seen treats one.
     static let unknown = RecordingFit.DASH
 
-    /// DisplayTime.clock: "9:41 AM" or "21:41".
+    /// DisplayTime.clock: "9:41 AM" or "21:41"; outside English the display locale's clock (Fmt.locale).
     static func timeOfDay(_ wallMs: Int64, use24: Bool) -> String {
         guard DisplayTime.shows(wallMs) else { return unknown }
+        if !Fmt.legacy { return DisplayTime.clock(wallMs: wallMs, use24Hour: use24, locale: AppSettingsState.displayLocale) }
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = use24 ? "HH:mm" : "h:mm a"
         return f.string(from: Date(timeIntervalSince1970: Double(wallMs) / 1000))
     }
 
-    /// RidesScreen.longDate: "Wed, Dec 2 · 9:41 AM" (English's legacy pattern, as Android keeps for English).
+    /// RidesScreen.longDate: "Wed, Dec 2 · 9:41 AM" (RIDE_DAY_DATE, English's legacy pattern); "Mi., 2. Dez. · 09:41"
+    /// in German (Fmt.datePattern).
     static func longDate(_ wallMs: Int64, use24: Bool) -> String {
         guard DisplayTime.shows(wallMs) else { return unknown }
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
         // RIDE_DAY_DATE, "EEE, MMM d": pattern letters, not words.
         let weekday = "EEE", month = "MMM"
-        f.dateFormat = weekday + ", " + month + " d"
-        return f.string(from: Date(timeIntervalSince1970: Double(wallMs) / 1000)) + " · " + timeOfDay(wallMs, use24: use24)
+        return date(wallMs, legacy: weekday + ", " + month + " d") + " · " + timeOfDay(wallMs, use24: use24)
     }
 
     /// RidesScreen.shortDate: "Dec 2 · 9:41 AM" (RIDE_DATE, "MMM d", English's legacy pattern).
@@ -74,16 +73,29 @@ enum RideFormat {
     /// RIDE_DATE alone ("Dec 2"): the comparison's dates.
     static func monthDay(_ wallMs: Int64) -> String {
         guard DisplayTime.shows(wallMs) else { return unknown }
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
         let month = "MMM"
-        f.dateFormat = month + " d"
+        return date(wallMs, legacy: month + " d")
+    }
+
+    /// Fmt.datePattern: English keeps the legacy pattern; another language takes the display locale's best pattern
+    /// for the same fields (RidesScreen.skeleton: the pattern's letters).
+    static func date(_ wallMs: Int64, legacy pattern: String) -> String {
+        let f = DateFormatter()
+        if Fmt.legacy {
+            f.locale = Locale(identifier: "en_US_POSIX")
+            f.dateFormat = pattern
+        } else {
+            let locale = AppSettingsState.displayLocale
+            f.locale = locale
+            f.dateFormat = DateFormatter.dateFormat(fromTemplate: pattern.filter(\.isLetter), options: 0, locale: locale) ?? pattern
+        }
         return f.string(from: Date(timeIntervalSince1970: Double(wallMs) / 1000))
     }
 
-    /// RideText.numberAndRest: "12.34 mi" as ("12.34", "mi").
+    /// RideText.numberAndRest: "12.34 mi" as ("12.34", "mi"), split at a space or the no-break space a language's
+    /// fmt_quantity puts there ("12,34 km" in German; ShownValue.unitSpaces, #1036 r1 F10).
     static func numberAndRest(_ text: String) -> (String, String) {
-        guard let space = text.firstIndex(of: " ") else { return (text, "") }
+        guard let space = text.firstIndex(where: { ShownValue.unitSpaces.contains($0) }) else { return (text, "") }
         return (String(text[..<space]), String(text[text.index(after: space)...]))
     }
 

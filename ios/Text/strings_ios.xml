@@ -140,6 +140,13 @@
     <string name="ios_setup_qr_allow">Allow camera</string>
     <string name="ios_setup_qr_denied">Camera access is off for Volt. Turn it on in Settings, or enter the key instead.</string>
     <string name="ios_setup_qr_no_camera">This iPhone has no camera Volt can use. Enter the key instead.</string>
+    <!-- iOS's permission prompts (Info.plist usage descriptions): iOS shows one once, under its own question ("Allow
+         "Volt" to use Bluetooth?"). gen_ios_catalog.py writes them into ios/App/Sources/InfoPlist.xcstrings; Info.plist
+         keeps the same English, which iOS shows in a language that has no translation yet. -->
+    <string name="ios_permission_bluetooth" volt:screen="iOS permission prompt" volt:purpose="message" volt:dnt="Volt|Bluetooth">Volt connects to your scooter over Bluetooth to read and change its settings.</string>
+    <string name="ios_permission_camera" volt:screen="iOS permission prompt" volt:purpose="message" volt:safety="owner-key" volt:dnt="Volt">Volt uses the camera only to read an owner key from a QR code.</string>
+    <string name="ios_permission_location" volt:screen="iOS permission prompt" volt:purpose="message" volt:safety="privacy" volt:dnt="Volt|GPS">Volt records your ride\'s route with the phone\'s GPS, only while a ride records.</string>
+    <string name="ios_permission_motion" volt:screen="iOS permission prompt" volt:purpose="message" volt:safety="privacy" volt:dnt="Volt">Volt records elevation with the phone\'s barometer, only while a ride records.</string>
     <string name="ios_setup_qr_not_key" volt:safety="owner-key">That QR code doesn\'t hold an owner key.</string>
     <string name="ios_setup_pick_saved">Already saved. Use it from My scooters.</string>
     <!-- Setup's account number route (iPhone only): the rider types their own NAVEE account number and Volt makes the key

@@ -180,6 +180,57 @@ final class HomeWidgetsTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: snapshotURL.path))
     }
 
+    /// A language switch during a simulation reaches the real scooter's kept snapshot when Volt leaves (the forced
+    /// refresh): the lock's words, the titles, "last seen", the range line and VoiceOver's sentences in the new language
+    /// (r2 F03); the scooter, its level and its lock state as they were. Nothing more is written while the language
+    /// stays (#1036 r1 F07).
+    func testAForcedRefreshDuringASimulationRewordsTheKeptSnapshot() throws {
+        let widgets = try connected()
+        var reloads = 0
+        widgets.reload = { reloads += 1 }
+        widgets.refresh()
+        model.dropConnection()
+        _ = model.startSimulation()
+        settle(3_000)
+        widgets.refresh(force: true)
+        let english = try XCTUnwrap(VoltWidgetStore.read(folder))
+        XCTAssertEqual(english.words.battery, TextCatalog.render("dashboard_battery", language: "en"))
+        let written = reloads
+        TextCatalog.chosenLanguage = "de"
+        defer { TextCatalog.chosenLanguage = AppLanguages.english }
+        widgets.refresh(force: true)
+        let german = try XCTUnwrap(VoltWidgetStore.read(folder))
+        XCTAssertEqual(reloads, written + 1)
+        XCTAssertEqual(german.words.battery, TextCatalog.render("dashboard_battery", language: "de"))
+        XCTAssertNotEqual(german.words.battery, english.words.battery)
+        XCTAssertEqual(german.lock.state, english.lock.state)
+        let lockKey = ["locked": "main_lock_locked", "unlocked": "main_lock_unlocked"][german.lock.state.rawValue]
+        if let lockKey {
+            XCTAssertEqual(german.lock.words, TextCatalog.render(lockKey, language: "de"))
+        }
+        let heard = try XCTUnwrap(english.seen.first?.from)
+        XCTAssertEqual(german.seen.first?.from, heard)
+        XCTAssertNotEqual(german.seen.first?.rungs, english.seen.first?.rungs)
+        XCTAssertEqual(german.name, english.name)
+        XCTAssertEqual(german.battery.amount, english.battery.amount)
+        XCTAssertEqual(german.battery.percent, english.battery.percent)
+        XCTAssertNil(german.freshUntil)
+        // The range line and VoiceOver's sentences too, from what the snapshot was made from (#1036 r2 F03).
+        XCTAssertFalse(english.battery.line.isEmpty, "the kept snapshot has a range line")
+        XCTAssertNotEqual(german.battery.line, english.battery.line)
+        XCTAssertNotEqual(german.battery.spoken, english.battery.spoken)
+        XCTAssertNotEqual(german.battery.spokenStale, english.battery.spokenStale)
+        widgets.refresh(force: true)
+        XCTAssertEqual(reloads, written + 1, "written once")
+        // Back in English: exactly the words first written.
+        TextCatalog.chosenLanguage = AppLanguages.english
+        let back = HomeWidgets.reworded(german)
+        XCTAssertEqual(back.battery.line, english.battery.line)
+        XCTAssertEqual(back.battery.spoken, english.battery.spoken)
+        XCTAssertEqual(back.battery.spokenStale, english.battery.spokenStale)
+        XCTAssertEqual(back.battery, english.battery)
+    }
+
     func testForgettingTheActiveScooterClearsBothFiles() throws {
         let widgets = try connected()
         var reloads = 0

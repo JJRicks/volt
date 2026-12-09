@@ -23,9 +23,9 @@ extension UIColor {
 // MARK: words shared by the card, the list and the details (ChargeHistoryDialog's statics)
 
 enum ChargeHistoryText {
-    /// "42% → 90%".
+    /// "42% → 90%" (Fmt.decimal(Locale.getDefault(), …): the phone's digits in English).
     static func span(_ first: Double, _ last: Double) -> String {
-        TextCatalog.string("stats_charge_battery_span", JavaFormat.fixed(first, 0), JavaFormat.fixed(last, 0))
+        TextCatalog.string("stats_charge_battery_span", Fmt.decimal(.phone, first, 0), Fmt.decimal(.phone, last, 0))
     }
     /// "2 h 10 min" or "45 min" (Math.round of the minutes).
     static func duration(_ ms: Int64) -> String {
@@ -1129,7 +1129,7 @@ private struct ChargeChart: View {
         if s.chart.unit == ChargeChartData.UNIT_TIME { return L.clock(ChargeChartMs.whole(value)) }
         let step = s.chart.max / 4 - s.chart.min / 4
         let places = step > 0 ? max(0, min(6, Int(ceil(-log10(step))))) : 0
-        return JavaFormat.fixed(value, places) + " " + ChargeStatsUnit.symbol(s.chart.unit)
+        return Fmt.decimal(.phone, value, places) + " " + ChargeStatsUnit.symbol(s.chart.unit)
     }
 }
 
@@ -1219,7 +1219,7 @@ struct ReadingsAtCursor: View {
     private static func reading(_ s: ChargeChartData.Series, _ value: RideChartData.Value?) -> String {
         guard let value, let v = value.value, v.isFinite else { return "—" }
         if s.chart.unit == ChargeChartData.UNIT_TIME { return ChargeHistoryText.dateTime(ChargeChartMs.whole(v)) }
-        return JavaFormat.fixed(v, abs(v) >= 100 ? 0 : 1) + " " + ChargeStatsUnit.symbol(s.chart.unit)
+        return Fmt.decimal(.us, v, abs(v) >= 100 ? 0 : 1) + " " + ChargeStatsUnit.symbol(s.chart.unit)
     }
 
     /// Panel.estimateAt: the saved estimate at exactly this sample.
@@ -1238,7 +1238,7 @@ struct ReadingsAtCursor: View {
         let from = source(limit ? e.limitSource : e.fullSource)
         var more = ""
         if e.learnedSessions > 0 { more += TextCatalog.plural("stats_charge_learned", e.learnedSessions, e.learnedSessions) }
-        if limit, let target = e.targetPercent { more += TextCatalog.string("stats_charge_target", JavaFormat.fixed(target, 0)) }
+        if limit, let target = e.targetPercent { more += TextCatalog.string("stats_charge_target", Fmt.decimal(.phone, target, 0)) }
         return TextCatalog.string("stats_charge_estimator", from, ChargeTraceDetail.joined(e.version)) + more
     }
 

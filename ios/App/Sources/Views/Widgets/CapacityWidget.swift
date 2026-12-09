@@ -37,10 +37,10 @@ struct CapacityShown: Equatable {
     /// The simulation's sample: 95% of the reference (610 Wh without one), 8 rides of ±4%.
     static func sample(advertised: Double?) -> CapacityShown {
         let sample = advertised.map { $0 * 0.95 } ?? 610
-        var out = CapacityShown(value: TextCatalog.string("dashboard_approx_energy", JavaFormat.fixed(sample, 0), wh), tone: .text,
+        var out = CapacityShown(value: TextCatalog.string("dashboard_approx_energy", Fmt.decimal(.us, sample, 0), wh), tone: .text,
                                 chip: TextCatalog.string("dashboard_sample"),
-                                summary: TextCatalog.string("dashboard_sample_rides", JavaFormat.fixed(sample * 0.96, 0),
-                                                            JavaFormat.fixed(sample * 1.04, 0), wh))
+                                summary: TextCatalog.string("dashboard_sample_rides", Fmt.decimal(.us, sample * 0.96, 0),
+                                                            Fmt.decimal(.us, sample * 1.04, 0), wh))
         out.compare(advertised == nil ? nil : 95, advertised, proxy: false, sample: true, panel: false)
         return out
     }
@@ -51,7 +51,7 @@ struct CapacityShown: Equatable {
         let proxy = !estimated && r.throughputEquivalentWh != nil
         let value = estimated ? r.estimatedUsableWh : r.throughputEquivalentWh
         let percent = estimated ? r.percentOfAdvertised : r.throughputPercentOfAdvertised
-        var out = CapacityShown(value: value.map { TextCatalog.string("dashboard_approx_energy", JavaFormat.fixed($0, 0), wh) }
+        var out = CapacityShown(value: value.map { TextCatalog.string("dashboard_approx_energy", Fmt.decimal(.us, $0, 0), wh) }
                                     ?? TextCatalog.string("dashboard_not_enough_data"),
                                 tone: value == nil ? .muted : proxy ? .proxy : .text,
                                 chip: proxy ? r.labelText : nil, chipWarning: true, summary: r.labelText)
@@ -68,7 +68,7 @@ struct CapacityShown: Equatable {
         let low = estimated ? r.estimatedLowWh : r.throughputLowWh, high = estimated ? r.estimatedHighWh : r.throughputHighWh
         if let low, let high {
             out.summary = TextCatalog.string("dashboard_capacity_summary", ridesWords(rides),
-                                             TextCatalog.string("fmt_range", JavaFormat.fixed(low, 0), JavaFormat.fixed(high, 0), wh))
+                                             TextCatalog.string("fmt_range", Fmt.decimal(.us, low, 0), Fmt.decimal(.us, high, 0), wh))
         } else {
             out.summary = points(rides, estimated ? r.batteryDropPoints : r.proxyBatteryDropPoints)
         }
@@ -79,7 +79,7 @@ struct CapacityShown: Equatable {
     /// showComparison: "95% of 716 Wh" with its bar; without a reference, the Set reference pill instead.
     private mutating func compare(_ percent: Double?, _ reference: Double?, proxy: Bool, sample: Bool, panel: Bool) {
         let compared = percent != nil && reference != nil
-        compare = compared ? TextCatalog.string("dashboard_percent_of", JavaFormat.fixed(percent!, 0), JavaFormat.fixed(reference!, 0), Self.wh) : nil
+        compare = compared ? TextCatalog.string("dashboard_percent_of", Fmt.decimal(.us, percent!, 0), Fmt.decimal(.us, reference!, 0), Self.wh) : nil
         compareProxy = proxy
         self.reference = reference == nil && !sample && !panel
         bar = compared ? percent : nil
@@ -92,7 +92,7 @@ struct CapacityShown: Equatable {
     static func points(_ rides: Int, _ points: Double) -> String {
         let rounded = Int(points.rounded())
         return TextCatalog.string("dashboard_capacity_summary", ridesWords(rides),
-                                  TextCatalog.plural("dashboard_capacity_points_used", rounded, JavaFormat.fixed(points, 0)))
+                                  TextCatalog.plural("dashboard_capacity_points_used", rounded, Fmt.decimal(.us, points, 0)))
     }
 
     /// showCapacityDetails' rows (label, value) and caveat lines: the sample's, the reason or checking line before any
@@ -111,24 +111,24 @@ struct CapacityShown: Equatable {
         let rides = confirmed ? r.qualifiedRides : r.proxyRides
         let points = confirmed ? r.batteryDropPoints : r.proxyBatteryDropPoints
         rows.append((TextCatalog.string("dashboard_rides"), String(rides)))
-        rows.append((TextCatalog.string("dashboard_points"), estimated || proxy ? JavaFormat.fixed(points, 0)
-                        : TextCatalog.string("fmt_dual", JavaFormat.fixed(r.progressPoints.rounded(.down), 0),
-                                             JavaFormat.fixed(BatteryCapacityEstimate.MIN_TOTAL_DROP, 0))))
+        rows.append((TextCatalog.string("dashboard_points"), estimated || proxy ? Fmt.decimal(.us, points, 0)
+                        : TextCatalog.string("fmt_dual", Fmt.decimal(.us, r.progressPoints.rounded(.down), 0),
+                                             Fmt.decimal(.us, BatteryCapacityEstimate.MIN_TOTAL_DROP, 0))))
         if !estimated && !proxy && rides > 0 && rides < BatteryCapacityEstimate.MIN_RIDES {
             rows.append((TextCatalog.string("dashboard_rides_needed"), String(BatteryCapacityEstimate.MIN_RIDES)))
         }
         let low = estimated ? r.estimatedLowWh : proxy ? r.throughputLowWh : nil
         let high = estimated ? r.estimatedHighWh : proxy ? r.throughputHighWh : nil
         if let low, let high {
-            rows.append((TextCatalog.string("dashboard_range_90"), TextCatalog.string("fmt_range", JavaFormat.fixed(low, 0), JavaFormat.fixed(high, 0), wh)))
+            rows.append((TextCatalog.string("dashboard_range_90"), TextCatalog.string("fmt_range", Fmt.decimal(.us, low, 0), Fmt.decimal(.us, high, 0), wh)))
         }
         let ah = TextCatalog.string("units_amp_hour")
         if let per = r.ahPerGauge {
             if let lo = r.ahPerGaugeLow, let hi = r.ahPerGaugeHigh {
                 rows.append((TextCatalog.string("dashboard_charge_per_gauge"),
-                             TextCatalog.string("dashboard_ah_range", JavaFormat.fixed(per, 1), ah, JavaFormat.fixed(lo, 1), JavaFormat.fixed(hi, 1))))
+                             TextCatalog.string("dashboard_ah_range", Fmt.decimal(.us, per, 1), ah, Fmt.decimal(.us, lo, 1), Fmt.decimal(.us, hi, 1))))
             } else {
-                rows.append((TextCatalog.string("dashboard_charge_per_gauge"), TextCatalog.string("fmt_quantity", JavaFormat.fixed(per, 1), ah)))
+                rows.append((TextCatalog.string("dashboard_charge_per_gauge"), TextCatalog.string("fmt_quantity", Fmt.decimal(.us, per, 1), ah)))
             }
         }
         if let charging = r.chargingAhPerGauge {
@@ -138,7 +138,7 @@ struct CapacityShown: Equatable {
                                             TextCatalog.string("fmt_quantity", JavaFormat.fixed(charging, 1), ah), String(r.chargingSessions))))
         }
         if rides > 0 {
-            rows.append((TextCatalog.string("dashboard_coverage"), TextCatalog.string("fmt_percent", JavaFormat.fixed(r.electricalCoverage * 100, 0))))
+            rows.append((TextCatalog.string("dashboard_coverage"), TextCatalog.string("fmt_percent", Fmt.decimal(.us, r.electricalCoverage * 100, 0))))
         }
         if let lo = r.minimumTemperatureC, let hi = r.maximumTemperatureC {
             rows.append((TextCatalog.string("dashboard_pack_temp"), DisplayTemperature.range(lo, hi, temperature, decimals: 0)))

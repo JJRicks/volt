@@ -23,6 +23,10 @@ final class AppSession: ObservableObject {
 
     init(make: @escaping () -> AppModel) {
         self.make = make
+        // The saved language and text size before anything is built: the model's notices (the alarm's Stop), and a
+        // background launch's words (state restoration, the maintenance check, the widgets), which no page applies
+        // (#1036 r1 F05).
+        AppSettingsState.applyScaleAndLanguage()
         model = AppBackupHost.recoveryError == nil ? make() : nil
         AppSession.current = self
     }
@@ -49,6 +53,8 @@ final class AppSession: ObservableObject {
         // IOS-ANDROID-DIFFERENCES).
         let activity = model?.activity
         recover()
+        // A restore may bring another language or text size: applied before the new model is built, as at launch.
+        AppSettingsState.applyScaleAndLanguage()
         model = AppBackupHost.recoveryError == nil ? make() : nil
         if let activity { model?.activity = activity }
         if restored {

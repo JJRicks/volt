@@ -69,8 +69,8 @@ final class SettingsIndexLayoutTests: XCTestCase {
         }
     }
 
-    func testLanguageRowWaitsForASecondLanguage() {
-        XCTAssertFalse(AppLanguages.offered(), "English only: Settings has no Language row")
+    func testLanguageRowShowsWithTheTenLanguages() {
+        XCTAssertTrue(AppLanguages.offered(), "Android's ten languages ship: Settings has its Language row")
     }
 
     func testPermissionStates() {
