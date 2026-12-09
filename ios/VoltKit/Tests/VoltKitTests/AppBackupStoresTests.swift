@@ -751,6 +751,23 @@ final class AppBackupStoresTests: XCTestCase {
         XCTAssertEqual(Set(SavedScooterStore(storage: UserDefaultsScooterListStorage(defaults: p.defaults)).scooters.map(\.id.uuidString)), [c.uuidString, A, B])
     }
 
+    /// Android's set-aside text (profiles.unreadable, design A, 2.0.8) may hold an owner key: a restore never stores it on
+    /// the iPhone, neither among the settings nor carried, nor in an interrupted write's pending copy (#993 r1 F02). The
+    /// iPhone's own A6 port takes it up.
+    func testSetAsideTextIsNeverStored() throws {
+        let p = try phone("set-aside")
+        let c = try withScooterC(p)
+        var prefs = try p.storage.preferences()
+        var profiles = prefs["profiles"] ?? OrderedMap()
+        profiles.put("unreadable", .string("[\"{\\\"identity\\\":\\\"\(keyA)\\\",\\\"role\\\":0}\"]"))
+        prefs.put("profiles", profiles)
+        try p.storage.setPreferences(prefs)
+        XCTAssertNil(try p.storage.preferences()["profiles"]?["unreadable"], "not kept")
+        XCTAssertEqual(p.storage.keys.keyText(for: c), keyC, "the phone's own scooter and key stay")
+        try assertNoKeyOutsideKeychain(p, [keyA, keyC])
+        XCTAssertFalse(AppBackupStorage.stripped("profiles", profiles).contains("unreadable"), "the pending copy leaves it out too")
+    }
+
     /// The pause asks busy again once every writer has paused: a recording that started while it waited refuses, and
     /// every writer resumes.
     func testPauseAsksAgainAfterDraining() throws {

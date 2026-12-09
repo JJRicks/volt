@@ -302,6 +302,9 @@ public final class AppBackupStorage: BackupRestoreStorage {
     static func stripped(_ name: String, _ values: OrderedMap<BackupValue>) -> OrderedMap<BackupValue> {
         var v = values
         if name == "scooter" { v.remove("identity") }
+        // Android's set-aside text (profiles.unreadable, design A) may hold owner keys: never stored here until the
+        // iPhone's own A6 port. The backup keeps it.
+        if name == "profiles" { v.remove("unreadable") }
         if name == "profiles", case let .string(text)? = values["items"], let elements = try? BackupJson.elements(text, BackupProfiles.MAX_DEPTH) {
             let clean = elements.compactMap { e -> String? in
                 guard let parsed = try? BackupJson.parse(e, BackupProfiles.MAX_DEPTH), case var .object(o) = parsed else { return nil }

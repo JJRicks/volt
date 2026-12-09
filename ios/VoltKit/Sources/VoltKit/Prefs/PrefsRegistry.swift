@@ -331,6 +331,9 @@ public enum PrefsRegistry {
             about: "The active scooter's profile ID.")
         public static let legacyMigrated = Pref<Bool>("profiles", "legacy_migrated", .scooters, fallback: .boolean(false), reads: ["false"],
             about: "Pre-profile setup was migrated.")
+        // Android's saved scooter text that Volt couldn't read, set aside byte for byte (design A, 2.0.8; Android's
+        // ScooterProfiles.UNREADABLE): carried by every Scooters backup, never read as scooters.
+        public static let unreadable = Pref<String>("profiles", "unreadable", .scooters, fallback: .string(""), reads: ["\"\""])
     }
 
     /// The "scooter" namespace.
@@ -543,6 +546,7 @@ public enum PrefsRegistry {
         Profiles.items.rule,
         Profiles.active.rule,
         Profiles.legacyMigrated.rule,
+        Profiles.unreadable.rule,
         Scooter.identity.rule,
         Scooter.mac.rule,
         Scooter.serial.rule,
