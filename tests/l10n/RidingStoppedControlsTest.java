@@ -321,8 +321,9 @@ public final class RidingStoppedControlsTest {
         check(main.contains("lockQueue.stoppedGateClosed(") && main.indexOf("lockQueue.stoppedGateClosed(") < main.indexOf("decisionOnceIdle(\"lock\",Boolean.TRUE"), "a waiting tap meets the stopped gate before the lock's own gate");
         check(main.indexOf("lockQueue.stoppedGateClosed(") < main.indexOf("lockQueue.untilStill(") && main.indexOf("lockQueue.untilStill(") < main.indexOf("decisionOnceIdle(\"lock\",Boolean.TRUE")
                 && main.contains("if(still==LockTapQueue.Action.HOLD)return;"), "then the complete stop, holding it before the lock's own gate");
-        check(screen.contains("RidingFrames.still(ble.stationary(), ble.telemetry.liveSpeedKmh(SystemClock.elapsedRealtime()))"), "the complete stop is the stationary flag and a fresh speed of 0");
-        check(screen.contains("session.stoppedGate.update(now, ble != null && ble.connected(), ble != null && ble.stationary(), ble == null ? null : ble.telemetry.liveSpeedKmh(now))"), "the gate reads this connection's live speed, and the stationary flag without one");
+        // Faster live readings: a fresh faster speed counts too (RidingValues.gateKmh; FastSpeedReadsTest.gates).
+        check(screen.contains("RidingFrames.still(ble.stationary(), gateKmh(ble, now))") && screen.contains("RidingValues.gateKmh(ble.telemetry.liveSpeedKmh(now), ble.fastSpeedKmh(), ble.fastSpeedMs(), now)"), "the complete stop is the stationary flag and a fresh speed of 0");
+        check(screen.contains("session.stoppedGate.update(now, ble != null && ble.connected(), ble != null && ble.stationary(), ble == null ? null : gateKmh(ble, now))"), "the gate reads this connection's live speed, and the stationary flag without one");
         check(screen.contains("lookAgainAt(session.stoppedGate.hideAtMs(), now);") && screen.contains("clockHandler.removeCallbacks(hideCheck);"), "a pending hide lands on time, and stops with the screen");
         check(main.contains("stoppedGate!=null&&!stoppedGate.getAsBoolean()") && main.contains("lockQueue.sending(true);"), "a tap as motion starts is refused, and a send is held from redraws");
         check(screen.contains("RidingFrames.recordAction(service.ble.connected(), controlsShown(SystemClock.elapsedRealtime())") && screen.contains("recordGlyph.stop);")
