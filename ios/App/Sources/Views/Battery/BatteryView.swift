@@ -53,7 +53,7 @@ private struct BatteryContent: View {
             if let connection { BatterySummaryCard(connection: connection) }
             // HubBatterySummary over ControlsScreen: its "Last seen (disconnected)" banner with Connect under the summary.
             LastSeenBannerHost(page: HubPages.battery)
-            // Then ControlsScreen's "Limited controls on this model" banner, after its Last seen banner.
+            // Then ControlsScreen's "Limited controls on this model" banner (a model Volt can't identify yet), after its Last seen banner.
             if let connection { LimitedModelNotice(connection: connection) }
             TestReviewBannerHost()
             if let message = hub.pageMessage { MessageCard(text: message) }

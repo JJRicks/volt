@@ -168,7 +168,7 @@ struct LockBarView: View {
             // One line, never broken mid-word: the word shrinks a little at the largest sizes instead.
             Text(bar.word)
                 .font(VoltType.lockWord.font)
-                .foregroundStyle(bar.state == .unlocked && !bar.pending ? VoltPalette.accentText : VoltPalette.text)
+                .foregroundStyle(bar.state == .unlocked && !bar.pending ? VoltPalette.unlockedWord : VoltPalette.text)
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
                 .frame(maxWidth: .infinity)
@@ -362,8 +362,7 @@ private struct HomeLockDrawing: View {
     let textScale: CGFloat
     @Environment(\.colorScheme) private var scheme
 
-    /// Ui's danger and dim (Android): the unlocked word and arrow, the unavailable thumb.
-    static let danger = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0xFF6B6E) : UIColor(hex: 0xC21F2E) })
+    /// Ui's dim (Android): the unavailable thumb. The unlocked word and arrow are LockThumbInk.unlockedWord (#965).
     static let dim = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0x878982) : UIColor(hex: 0x7A7C76) })
 
     var body: some View {
@@ -376,7 +375,7 @@ private struct HomeLockDrawing: View {
         let radius = min(20, h / 2)
         let knob = CGFloat(geometry.radius)
         let cx = CGFloat(geometry.centerFor(position))
-        let wordColor: Color = !available ? HomeLockDrawing.dim : unlocked ? HomeLockDrawing.danger.opacity(235.0 / 255) : VoltPalette.muted
+        let wordColor: Color = !available ? HomeLockDrawing.dim : unlocked ? VoltPalette.unlockedWord : VoltPalette.muted
         let alpha = Double(max(0, 1 - 4 * abs(position - resting)))
         let arrow = available && known && !dragging && !bar.pending
         let lane: CGFloat = CGFloat(arrow ? HomeLockBarFit.arrowLaneDp : HomeLockBarFit.plainLaneDp)
@@ -414,7 +413,7 @@ private struct HomeLockDrawing: View {
         // While a change waits the switch keeps the state word of the side asked for (lockRungs of the shown value); the
         // spinner on the thumb says it's waiting.
         let shown: String = bar.pending ? (locked ? ControlsText.lockLocked : ControlsText.lockUnlocked) : bar.word
-        let color: Color = !available ? HomeLockDrawing.dim : unlocked ? HomeLockDrawing.danger : VoltPalette.text
+        let color: Color = !available ? HomeLockDrawing.dim : unlocked ? VoltPalette.unlockedWord : VoltPalette.text
         return ViewThatFits(in: .horizontal) {
             Text(shown).font(.custom(Saira.Weight.semibold.rawValue, fixedSize: CGFloat(HomeLockBarFit.wordSp) * textScale)).lineLimit(1).fixedSize()
             Text(shown).font(.custom(Saira.Weight.semibold.rawValue, fixedSize: CGFloat(HomeLockBarFit.smallWordSp) * textScale)).lineLimit(1).fixedSize()

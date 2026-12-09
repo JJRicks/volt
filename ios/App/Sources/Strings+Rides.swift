@@ -69,9 +69,10 @@ extension L {
 
     // MARK: recent rides
     static var ridesLoading: String { TextCatalog.string("rides_history_loading") }
-    /// iPhone-only (ios/Text/strings_ios.xml): the loader's count under the placeholder rows.
+    /// The loader's count under the placeholder rows: Android's rides_loading_progress (#969), its digits as
+    /// Fmt.integer writes them.
     static func ridesLoadingProgress(_ read: Int, _ total: Int) -> String {
-        TextCatalog.string("ios_rides_loading_progress", String(read), String(total))
+        TextCatalog.string("rides_loading_progress", String(read), String(total))
     }
     static var ridesUnreadable: String { TextCatalog.string("rides_history_unreadable") }
     static var rideStorageUnavailable: String { TextCatalog.string("rides_storage_unavailable") }
@@ -248,6 +249,8 @@ extension L {
         case "wh_per_distance": return TextCatalog.string("readings_chart_energy_distance")
         case "gps_accuracy": return TextCatalog.string("readings_chart_gps_accuracy")
         case "gps_distance": return TextCatalog.string("readings_chart_gps_distance")
+        // T.READINGS_TEMPERATURE_C: the Battery temperature line (#969).
+        case "temperature_c": return TextCatalog.string("readings_temperature_c")
         default: return TextCatalog.string("readings_chart_distance")
         }
     }
