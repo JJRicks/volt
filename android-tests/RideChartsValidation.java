@@ -637,16 +637,13 @@ public final class RideChartsValidation extends ValidationInstrumentation {
         settle();
     }
 
-    /** The shown warning codes section of the ride, or null. */
+    /** The shown warning codes section of the ride, or null. Reads the views directly: await's checks run on the main thread. */
     private View warningSection(String id) {
-        AtomicReference<View> out = new AtomicReference<>();
-        main(() -> {
-            List<View> found = new ArrayList<>();
-            View top = root();
-            collect(top, "ride_warning_codes", found);
-            for (View v : found) if (v.isShown() && id.equals(field(v, "rideId"))) out.set(v);
-        });
-        return out.get();
+        List<View> found = new ArrayList<>();
+        collect(root(), "ride_warning_codes", found);
+        View out = null;
+        for (View v : found) if (v.isShown() && id.equals(field(v, "rideId"))) out = v;
+        return out;
     }
 
     private static void collect(View view, Object tag, List<View> out) {
