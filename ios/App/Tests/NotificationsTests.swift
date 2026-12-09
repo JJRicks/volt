@@ -4,6 +4,7 @@
 // daylight-saving change, after a relaunch), a ride's automatic end (planned while suspended, withdrawn when the ride
 // goes on), forgetting a scooter, and where a tap goes (also after a relaunch). Nothing here reaches iOS's center.
 
+import UIKit
 import XCTest
 import VoltKit
 import UserNotifications
@@ -134,7 +135,7 @@ final class NotificationsTests: XCTestCase {
 
     // MARK: permission
 
-    func testPermissionNotAskedThenAllowedAskedOnceOnly() {
+    @MainActor func testPermissionNotAskedThenAllowedAskedOnceOnly() {
         let n = notices(.notAsked)
         XCTAssertEqual(center.prompts, 0, "never asked at launch")
         n.post(request())
@@ -145,7 +146,14 @@ final class NotificationsTests: XCTestCase {
         XCTAssertEqual(heard, true)
         XCTAssertEqual(n.permission, .allowed)
         n.askFromTap()
+        // Asked already: Allow opens iOS's Settings for Volt instead, through SubPageAway's opener, recorded here. The real
+        // one sent Volt to the background for the rest of the app suite: every later render drew Canvas blank.
+        var opened: [URL] = []
+        let away = SubPageAway.shared, savedOpen = away.open
+        away.open = { opened.append($0) }
+        defer { away.open = savedOpen; away.resetForTests() }
         n.allowTapped()
+        XCTAssertEqual(opened, [URL(string: UIApplication.openNotificationSettingsURLString)!], "Settings, not a second prompt")
         XCTAssertEqual(center.prompts, 1, "iOS's prompt once, ever")
         XCTAssertEqual(center.askedOptions, [[.alert, .sound]], "alerts and sounds (the battery alarm's), no badge")
         n.post(request())
