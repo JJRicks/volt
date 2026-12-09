@@ -18,30 +18,41 @@ package com.jjricks.volt;
  *   or once it has gone ANSWER_TIMEOUT_MS unanswered (a miss).
  * - The speed byte is (speed x 10) mod 256: one byte that wraps every WRAP_KMH (25.6 km/h; the owner's ride to 59.6 km/h,
  *   Dec 8 2026, read 0x2B = 4.3 at a real 29.9 and 0x1C = 2.8 at a real 54.0; byte 1 is not a high byte). Each answer is
- *   unwrapped (answered()), on the phone's clock of landings (on that ride the pushes and the answers lined up best with
- *   no shift at all):
- *   - Between pushes the answers follow on from each other (the chain): the candidate (byte + 25.6 x k) nearest the
- *     previous answer carried forward at the chain's slope, within reach of it (reachKmh(): REACH_KMH plus
- *     RISE_KMH_PER_S up or FALL_KMH_PER_S down per second, from the previous ask to this landing).
- *   - A PUSH CHECKS AND SETS THE BAND. The first answer after a push must sit within PUSH_CHECK_KMH of the push carried
- *     forward at the chain's slope: 10 km/h, under half a wrap whatever the push's age, so a full wrap can never pass.
- *     Further off, the chain is dropped, nothing is shown, and DISAGREES_TO_STOP such pushes in a row stop the reads. With
- *     no sure chain (riding mode just opened, a gap of CONTINUITY_MS, a drop) the push picks the candidate.
- *   - Each push also checks the chain at once (pushed()): an answer asked within PUSH_CHECKS_ANSWER_MS of it, carried to
- *     its time, more than PUSH_CHECK_KMH away drops the chain and clears the shown sample. A wrong band never outlives
- *     the next push.
- *   - Unsure: a pick further from what was expected than WRAP_KMH less surprise() (the most a sudden change in rate, a
- *     cruise turning into FALL_KMH_PER_S braking, can move the speed over that time) could be the neighbouring band. It
- *     is followed but shown only once a push confirms it.
- *   - An answer asked before the latest push landed is no newer than that push: it carries the chain but is never shown
- *     (and so never feeds riding mode's stillness gates) over it.
- *   Failure modes these rules were written against (review of 77667bf6): continuity outranking the push let a wrong band
- *   stick for seconds on a strong launch (18-20 km/h/s on the dual-motor Ultra X) while the cross-check allowed a full
- *   wrap once the push was ~0.45 s old; a push landing between a read's ask and its answer was overridden by the older
- *   answer during hard braking near a band edge.
+ *   unwrapped (answered()) by WINDOWS, never by carrying a speed forward at a slope:
+ *   - A window is where the speed can be when this answer was read, from a reference read at a known speed: REACH_KMH plus
+ *     RISE_KMH_PER_S up and FALL_KMH_PER_S down per second over the longest the two readings can lie apart (window()). The
+ *     scooter reads an answer's speed somewhere between the ask and the landing, and a push's up to PUSH_LAG_MS before it
+ *     lands, so both whole spans count.
+ *   - The references: the latest push (within PUSH_FRESH_MS) and the chain's last SURE answer (within CONTINUITY_MS). Their
+ *     windows are intersected. An answer is SURE only when exactly one candidate (wire + 25.6 x k) lies inside: then it is
+ *     the speed, whatever the rate did in between, as long as the rates stay within the window's. Two or more: unsure,
+ *     never shown, and never a reference (the last sure answer stays the chain's). None: the answers disagree with the
+ *     push or the chain (disagrees()): the chain is dropped and the sample cleared.
+ *   - Each push checks the chain at once (pushed()): a last sure answer whose window misses the push is dropped and its
+ *     sample cleared, so a wrong band never outlives the next push.
+ *   - An answer asked before the latest push landed is no newer than that push: it may be the chain's reference but is
+ *     never shown over it.
+ *   Failure modes these rules were written against: continuity outranking the push let a wrong band stick for seconds on
+ *   a strong launch (review of 77667bf6, F03); a push landing between a read's ask and its answer was overridden by the
+ *   older answer (F04); carrying the push or the chain forward at the chain's slope let the band above pass when a hard
+ *   launch turned into hard braking (review of b7251ffe, F04: 57.4 shown at a real 6.2), and a slope measured from a
+ *   wrong-band answer kept a re-picked band wrong (F05: 1.3 shown at a real 26.9). Windows hold whatever the slope does.
+ * - Riding mode's Max takes a shown speed only once the next push agrees with it (pushed(), top()): never an unsure, a
+ *   dropped or an expired answer, and never one from before the riding session opened (review of b7251ffe, F14, F13).
+ * - Riding mode's stillness gates take moving evidence from every answer whose wire byte isn't 0 (moving(); a nonzero byte
+ *   means the wheel turns, whatever its band), sure or not, kept through a refused, dropped or disagreeing read until it
+ *   ages out (review of b7251ffe, F06, F11).
  * - It stops for the rest of the link, silently, after MISSES_TO_STOP misses in a row, an error status, an answer whose
  *   length doesn't match the model's layout, or DISAGREES_TO_STOP pushes in a row that disagree with the answers (a byte
- *   that isn't the speed, not a wrap).
+ *   that isn't the speed, not a wrap). A push disagrees once however many answers it meets (review of b7251ffe, F07).
+ *
+ * Checked on the review's own ride simulator (three models of when the scooter reads an answer's speed: 10-60 ms before it
+ * lands, anywhere between the ask and the landing, 20-80 ms after the ask; 1000 rides each, Dec 8 2026):
+ * - launches up to 20 km/h/s, braking up to 30, cruises 0-2.5 s: no answer shown a band off or more than 6 km/h off, no
+ *   wrong Max, no DISAGREES stop; 35-45% of the answers shown (the rest wait: two bands fit).
+ * - launches 15-25 km/h/s, braking 20-35: the same zeros; 34-37% shown.
+ * - the owner's ride to 59.6 km/h (Dec 8, 1734 answers): none more than 6 km/h off, 86% shown (62% taking every ask at the
+ *   previous landing), no stop.
  */
 final class FastSpeedReads {
     /** The Lab switch (app_settings; travels in a backup). Off when absent. */
@@ -54,24 +65,18 @@ final class FastSpeedReads {
     static final long SHOWN_HOLD_MS = 1500;
     /** One byte of speed x 10 wraps every 256 tenths. */
     static final double WRAP_KMH = 25.6;
-    /** The previous accepted answer is the next one's reference this long (answers land about 300 ms apart). */
+    /** The chain's last sure answer is a reference this long (answers land about 300 ms apart). */
     static final long CONTINUITY_MS = 1500;
-    /** With no recent answer, a push this recent re-anchors the unwrapping (pushes come about once a second). */
+    /** A push is a reference this long (pushes come about once a second). */
     static final long PUSH_FRESH_MS = 1500;
     /**
-     * What the scooter can have reached since a reference (reachKmh()): REACH_KMH for the byte's steps and the scooter's
-     * own measurement, plus a strong launch (RISE_KMH_PER_S; the dual-motor Ultra X can do 18-20 km/h/s) or hard braking
-     * (FALL_KMH_PER_S, about 1 g) per second.
+     * How far the speed can move between two readings (window(), reachKmh()): REACH_KMH for the byte's steps and the
+     * scooter's own measurement, plus a strong launch (RISE_KMH_PER_S; the dual-motor Ultra X can do 18-20 km/h/s) or hard
+     * braking (FALL_KMH_PER_S, about 1 g) per second.
      */
     static final double REACH_KMH = 4, RISE_KMH_PER_S = 25, FALL_KMH_PER_S = 35;
-    /** How far the band-setting answer may sit from the push carried forward: under half a wrap (12.8), at any age. */
-    static final double PUSH_CHECK_KMH = 10;
     /** A push's speed may be up to this old when it lands (on the owner's ride they lined up with no shift at all). */
     static final long PUSH_LAG_MS = 200;
-    /** The scooter reads an answer's speed up to this long before it lands. */
-    static final long SCOOTER_READ_MS = 60;
-    /** A push checks the chain at once when its last answer was asked at most this long before. */
-    static final long PUSH_CHECKS_ANSWER_MS = 400;
     /** Pushes in a row that disagree with the answers before the faster readings stop for the link (a wrong layout). */
     static final int DISAGREES_TO_STOP = 3;
 
@@ -88,25 +93,35 @@ final class FastSpeedReads {
     /** The latest push's speed and time (elapsed ms), or -1. */
     private double pushKmh = Double.NaN;
     private long pushMs = -1;
-    /** The previous accepted answer, unwrapped (the next one's reference; unwrap()), and when it landed, or -1. */
+    /** The chain's last sure answer, unwrapped (the next one's reference), when it was asked and when it landed, or -1. */
     private double readKmh = Double.NaN;
     private long readMs = -1, readAskMs = -1;
-    /** The chain's slope (km/h per second, NaN when unknown), whether its band is confirmed by a push, and disagreements in a row. */
-    private double slope = Double.NaN;
-    private boolean sure;
+    /** Disagreeing pushes in a row, the latest push counted in it (-1: none), and whether an answer agreed with the latest push. */
     private int disagreeRun;
+    private long disagreePushMs = -1;
+    private boolean pushAgreed;
+    /** The highest speed shown since the latest push (Max takes it once the next push agrees), when it was asked and landed. */
+    private double peakKmh = Double.NaN;
+    private long peakAskMs = -1, peakMs = -1;
+    /** Max's share (top()): the highest agreed peak that landed at or after topSinceMs (-1: nobody asked yet). */
+    private double topKmh = Double.NaN;
+    private long topSinceMs = -1;
+    /** The stillness gates' moving evidence (moving()): the latest answer whose wire byte wasn't 0, at least this fast, and when it landed. */
+    private double movingKmh = Double.NaN;
+    private long movingMs = -1;
 
     /** A new link (or none): everything starts again with this model's layout (ModelRegistry.rideReadSpeed; null: none). */
     void reset(int[] layout) {
         this.layout = layout == null ? null : layout.clone();
         outstanding = false; askedMs = -1; missesInRow = 0; reads = answers = misses = 0; stop = Stop.NONE;
-        sampleKmh = Double.NaN; sampleMs = -1; pushKmh = Double.NaN; pushMs = -1; drop(); disagreeRun = 0;
+        sampleKmh = Double.NaN; sampleMs = -1; pushKmh = Double.NaN; pushMs = -1; drop();
+        disagreeRun = 0; disagreePushMs = -1; pushAgreed = false; peakKmh = Double.NaN; movingKmh = Double.NaN; movingMs = -1;
     }
     /** The model became known (or changed) on this link: its layout, keeping the counts. */
     void layout(int[] layout) {
         if (java.util.Arrays.equals(this.layout, layout)) return;
         this.layout = layout == null ? null : layout.clone();
-        sampleKmh = Double.NaN; sampleMs = -1; drop();
+        sampleKmh = Double.NaN; sampleMs = -1; peakKmh = Double.NaN; drop();
     }
     boolean supported() { return layout != null; }
 
@@ -115,12 +130,17 @@ final class FastSpeedReads {
     /** The scooter pushed its ride report: speed in km/h. */
     void pushed(double kmh, long nowMs) {
         if (!Double.isFinite(kmh) || kmh < 0) return;
+        // The previous push ends: one an answer agreed with, and none disagreed with, ends a run of disagreeing pushes.
+        if (pushMs >= 0 && pushAgreed && disagreePushMs != pushMs) disagreeRun = 0;
+        pushAgreed = false;
         pushKmh = kmh; pushMs = nowMs;
-        // The chain, carried to this push, must be in its band: else it is dropped and its sample no longer shown.
-        if (readMs >= 0 && nowMs >= readMs && nowMs - readAskMs <= PUSH_CHECKS_ANSWER_MS
-                && Math.abs(carried(readKmh, nowMs - readMs) - kmh) > PUSH_CHECK_KMH) {
-            drop(); sampleKmh = Double.NaN; sampleMs = -1;
-        }
+        // The chain's last sure answer must be in this push's window: else it is dropped and its sample no longer shown.
+        if (chain(nowMs) && !inside(kmh, window(readKmh, readAskMs, readMs, nowMs - PUSH_LAG_MS, nowMs))) disagrees();
+        // Max takes the highest shown speed since the previous push once this push agrees with it (top()).
+        if (Double.isFinite(peakKmh) && inside(kmh, window(peakKmh, peakAskMs, peakMs, nowMs - PUSH_LAG_MS, nowMs))
+                && topSinceMs >= 0 && peakMs >= topSinceMs)
+            topKmh = Double.isFinite(topKmh) ? Math.max(topKmh, peakKmh) : peakKmh;
+        peakKmh = Double.NaN;
     }
 
     /** Whether reads should run now (before the write and cadence checks of due()). */
@@ -158,71 +178,65 @@ final class FastSpeedReads {
         Double wire = speed(layout, payload);
         if (wire == null) { stop = Stop.LAYOUT; return null; }
         long askMs = Math.min(askedMs, nowMs);
-        boolean chain = readMs >= 0 && nowMs > readMs && nowMs - readMs <= CONTINUITY_MS;
-        boolean pushNew = pushMs >= 0 && pushMs <= nowMs && nowMs - pushMs <= PUSH_FRESH_MS && (!chain || pushMs > readMs);
-        double rate = chain && Double.isFinite(slope) ? slope : 0;
-        Double follow = null;
-        boolean followSure = false;
-        if (chain) {
-            // The chain's pick: nearest the previous answer carried at the chain's slope, within reach of it.
-            long span = nowMs - readAskMs;
-            double expect = readKmh + rate * (nowMs - readMs) / 1000.0;
-            double c = nearest(wire, expect);
-            if (c >= readKmh - reachKmh(span, true) && c <= readKmh + reachKmh(span, false)) {
-                follow = c;
-                followSure = sure && Math.abs(c - expect) < WRAP_KMH - surprise(nowMs - readMs, 0);
-            }
+        // A byte that isn't 0 means the wheel turns, whatever the band: the stillness gates' evidence, sure or not.
+        if (wire > 0) { movingKmh = wire; movingMs = nowMs; }
+        boolean chain = chain(nowMs) && nowMs > readMs;
+        boolean push = pushMs >= 0 && pushMs <= nowMs && nowMs - pushMs <= PUSH_FRESH_MS;
+        if (!chain && !push) { drop(); return null; }
+        // Where the speed can be when this answer was read: the push's window and the last sure answer's, intersected.
+        double[] in = {0, Double.POSITIVE_INFINITY};
+        if (chain) clip(in, window(readKmh, readAskMs, readMs, askMs, nowMs));
+        if (push) clip(in, window(pushKmh, pushMs - PUSH_LAG_MS, pushMs, askMs, nowMs));
+        int found = 0;
+        double kmh = Double.NaN;
+        for (int k = 0; wire + WRAP_KMH * k <= in[1]; k++) {
+            double c = Math.round((wire + WRAP_KMH * k) * 10) / 10.0;
+            if (c < in[0]) continue;
+            found++; kmh = c;
         }
-        double kmh;
-        boolean confirmed;
-        if (pushNew) {
-            // A push landed since the previous answer: it checks the band (never more than PUSH_CHECK_KMH off), and sets it
-            // when the chain can't.
-            double expect = pushKmh + rate * (nowMs - pushMs) / 1000.0;
-            if (follow != null && followSure) {
-                if (Math.abs(follow - expect) > PUSH_CHECK_KMH) return disagrees();
-                kmh = follow; confirmed = true;
-            } else {
-                double c = nearest(wire, expect);
-                if (Math.abs(c - expect) > PUSH_CHECK_KMH) return disagrees();
-                kmh = c;
-                confirmed = Math.abs(c - expect) < WRAP_KMH - surprise(nowMs - pushMs, PUSH_LAG_MS);
-            }
-            disagreeRun = 0;
-        } else if (follow != null) {
-            kmh = follow; confirmed = followSure;
-        } else {
-            drop();
-            return null;
-        }
-        double step = chain ? (kmh - readKmh) * 1000.0 / Math.max(1, nowMs - readMs) : Double.NaN;
-        slope = Double.isFinite(step) ? Math.max(-FALL_KMH_PER_S, Math.min(RISE_KMH_PER_S, step)) : Double.NaN;
-        readKmh = kmh; readMs = nowMs; readAskMs = askMs; sure = confirmed;
-        // Not shown when its band is unconfirmed, or when it was asked before the latest push landed (no newer than it).
-        if (!confirmed || (pushMs >= 0 && pushMs > askMs)) return null;
+        if (found == 0) return push ? disagrees() : dropped();
+        if (push) pushAgreed = true;
+        // Two bands or more fit: unsure, not shown, and not a reference (the last sure answer stays the chain's).
+        if (found > 1) return null;
+        if (kmh > 0) { movingKmh = Math.max(wire, kmh); movingMs = nowMs; }
+        readKmh = kmh; readMs = nowMs; readAskMs = askMs;
+        // Not shown when it was asked before the latest push landed (no newer than it).
+        if (pushMs >= 0 && pushMs > askMs) return null;
         sampleKmh = kmh; sampleMs = nowMs;
+        if (!(kmh <= peakKmh)) { peakKmh = kmh; peakAskMs = askMs; peakMs = nowMs; }
         return kmh;
     }
 
-    /** The chain (its last answer, at its slope) this many ms on. */
-    private double carried(double kmh, long sinceMs) {
-        return kmh + (Double.isFinite(slope) ? slope : 0) * Math.max(0, sinceMs) / 1000.0;
-    }
+    /** Whether the chain's last sure answer is still a reference. */
+    private boolean chain(long nowMs) { return readMs >= 0 && nowMs >= readMs && nowMs - readMs <= CONTINUITY_MS; }
     /**
-     * How far the speed can stray from a value carried forward this long (plus a push's lag) at the chain's slope: REACH_KMH
-     * plus the largest change in rate (a cruise turning into FALL_KMH_PER_S braking) over that time. A pick further from
-     * what was expected than WRAP_KMH less this could be the neighbouring band: it is followed but not shown (unsure).
+     * Where the speed can be at a reading taken between fromMs and toMs, given kmh read between refFromMs and refToMs:
+     * {low, high}. REACH_KMH plus the most RISE_KMH_PER_S or FALL_KMH_PER_S can move it over the longest time between the
+     * two, either way round. No slope: the rate may turn from a full launch to full braking at any moment.
      */
-    static double surprise(long sinceMs, long lagMs) {
-        return REACH_KMH + FALL_KMH_PER_S * (Math.max(0, sinceMs) + SCOOTER_READ_MS + lagMs) / 1000.0;
+    static double[] window(double kmh, long refFromMs, long refToMs, long fromMs, long toMs) {
+        double after = Math.max(0, toMs - refFromMs) / 1000.0, before = Math.max(0, refToMs - fromMs) / 1000.0;
+        return new double[]{kmh - REACH_KMH - Math.max(FALL_KMH_PER_S * after, RISE_KMH_PER_S * before),
+                kmh + REACH_KMH + Math.max(RISE_KMH_PER_S * after, FALL_KMH_PER_S * before)};
     }
+    private static boolean inside(double kmh, double[] window) { return kmh >= window[0] && kmh <= window[1]; }
+    private static void clip(double[] in, double[] window) { in[0] = Math.max(in[0], window[0]); in[1] = Math.min(in[1], window[1]); }
+    /**
+     * The answers disagree with the latest push: the chain is dropped and the sample cleared. DISAGREES_TO_STOP pushes in a
+     * row that disagree stop the reads; each push counts once, however many answers meet it.
+     */
     private Double disagrees() {
-        drop(); sampleKmh = Double.NaN; sampleMs = -1;
-        if (++disagreeRun >= DISAGREES_TO_STOP) stop = Stop.DISAGREES;
+        dropped();
+        if (pushMs >= 0 && disagreePushMs != pushMs) {
+            disagreePushMs = pushMs;
+            if (++disagreeRun >= DISAGREES_TO_STOP) stop = Stop.DISAGREES;
+        }
         return null;
     }
+    /** The chain disagrees with this answer and no push says which: dropped, its sample no longer shown. */
+    private Double dropped() { drop(); sampleKmh = Double.NaN; sampleMs = -1; peakKmh = Double.NaN; return null; }
     /** The chain ends: the next answer needs a push to start one. */
-    private void drop() { readKmh = Double.NaN; readMs = readAskMs = -1; slope = Double.NaN; sure = false; }
+    private void drop() { readKmh = Double.NaN; readMs = readAskMs = -1; }
     /** The candidate (wire + WRAP_KMH x k, k >= 0) nearest a speed, to 0.1 km/h. */
     static double nearest(double wireKmh, double nearKmh) {
         long k = Math.max(0, Math.round((nearKmh - wireKmh) / WRAP_KMH));
@@ -258,6 +272,21 @@ final class FastSpeedReads {
     /** The latest speed accepted for showing, or null: none, stopped, or nothing on this link. */
     Double sampleKmh() { return stop == Stop.NONE && sampleMs >= 0 ? sampleKmh : null; }
     long sampleMs() { return stop == Stop.NONE ? sampleMs : -1; }
+    /**
+     * The stillness gates' moving evidence: the latest answer whose wire byte wasn't 0, at least this fast (km/h; the byte
+     * itself when its band is unsure), or null. Kept through a refused, dropped or disagreeing read and a stop: its age
+     * (movingMs()) decides.
+     */
+    Double movingKmh() { return movingMs >= 0 ? movingKmh : null; }
+    long movingMs() { return movingMs; }
+    /**
+     * Riding mode's Max share: the highest shown speed a later push agreed with, among those that landed at or after
+     * sinceMs (the riding session's opening), or null. Asking with another sinceMs (a new session) starts it again.
+     */
+    Double top(long sinceMs) {
+        if (sinceMs != topSinceMs) { topSinceMs = sinceMs; topKmh = Double.NaN; }
+        return Double.isFinite(topKmh) ? topKmh : null;
+    }
     Stop stop() { return stop; }
     long reads() { return reads; }
     long answers() { return answers; }
