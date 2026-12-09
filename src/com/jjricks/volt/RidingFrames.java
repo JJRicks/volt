@@ -119,6 +119,19 @@ final class RidingFrames {
         for (RidingValues.TracePoint p : speeds) if (best == null || p.value > best) best = p.value;
         return best;
     }
+    /** The same with the speed on screen (RidingValues.shownSpeed: the faster one while it shows), so the ring's top covers it. */
+    static Double fastest(List<RidingValues.TracePoint> speeds, Double alsoKmh, Double shownKmh) {
+        Double best = fastest(speeds, alsoKmh);
+        if (shownKmh != null && Double.isFinite(shownKmh) && (best == null || shownKmh > best)) best = shownKmh;
+        return best;
+    }
+
+    /** The higher of two speeds, either of which may be null or not finite (ignored). */
+    static Double higher(Double aKmh, Double bKmh) {
+        Double best = aKmh != null && Double.isFinite(aKmh) ? aKmh : null;
+        if (bKmh != null && Double.isFinite(bKmh) && (best == null || bKmh > best)) best = bKmh;
+        return best;
+    }
 
     /** Halo's strip: shown in full at normal text; at large text it leaves the tiles their room. */
     static List<String> haloStrip(boolean largeText) {
@@ -184,6 +197,14 @@ final class RidingFrames {
      */
     static Double menuKmh(boolean connected, Double peakKmh, Double fastKmh, long fastMs, long nowMs) {
         return menuKmh(connected, RidingValues.gateKmh(peakKmh, fastKmh, fastMs, null, -1, nowMs));
+    }
+    /**
+     * A tap that opens a sheet the close rule watches (the still-learning sheet): the higher of the close rule's own look
+     * (menuKmh) and the live speed (RidingValues.gateKmh), or null when both are.
+     */
+    static Double tapKmh(Double lookKmh, Double liveKmh) {
+        if (lookKmh == null) return liveKmh;
+        return liveKmh == null ? lookKmh : Math.max(lookKmh, liveKmh);
     }
 
     /**
