@@ -288,7 +288,7 @@ public final class SetupQuestionsValidation extends ValidationInstrumentation {
             ScooterProfiles.Profile p = all.get(0);
             id[0] = p.id;
             require(KEY.equals(p.identity) && p.role == 0 && "account_id".equals(p.keyRoute) && p.mac.isEmpty(), "The NAVEE app's key, route account_id");
-            require("made".equals(record("setup-key-offers", p.id)), "The account key is recorded never offered, as a typed key is");
+            require("made".equals(record(p.id)), "The account key is recorded never offered, as a typed key is");
             require(setupReport(p.id).equals("{recorded=true, way=account, keeps_navee=not_asked, refusal_shown=none}"),
                     "The connection report's setup record: " + setupReport(p.id));
             require(setupReport("someone-else").equals("{recorded=false}"), "Another scooter has no setup record");
@@ -302,11 +302,11 @@ public final class SetupQuestionsValidation extends ValidationInstrumentation {
         main(() -> require(setupReport(id[0]).equals("{recorded=true, way=account, keeps_navee=not_asked, refusal_shown=account_refused}"),
                 "The refusal line was not recorded: " + setupReport(id[0])));
         // Review F07: a way back to the number page, not only Try again with the same key.
-        await(() -> tag("setup_account_other_way") != null && tag("setup_account_other_way").isShown() && shown("Try again"),
+        await(() -> tag("setup_other_way") != null && tag("setup_other_way").isShown() && shown("Try again"),
                 "The refused number offers no way back to the number page");
         shot("6-account-refused");
         noNumberAnywhere();
-        click("setup_account_other_way");
+        click("setup_other_way");
         await(() -> step() == WAYS && tag("setup_way_account") != null, "Set up another way did not return to the ways");
         main(() -> require("account".equals(onboarding().getString("path", "")) && checked(tag("setup_way_account")),
                 "The account number route is no longer chosen after the refusal"));
@@ -389,16 +389,18 @@ public final class SetupQuestionsValidation extends ValidationInstrumentation {
         } catch (Exception e) { throw new IllegalStateException(e); }
     }
 
-    /** A setup record from its file in no-backup storage (SetupKeyOffers' format: key, a tab, value). */
-    private String record(String file, String profileId) {
+    /**
+     * A setup key's record (SetupKeyOffers, since #989): app_settings' file on disk, under setup_key_offer + profile ID
+     * (never the process's memory); null when there is none.
+     */
+    private String record(String profileId) {
         try {
-            File f = new File(getTargetContext().getNoBackupFilesDir(), file);
+            File f = new File(new File(getTargetContext().getDataDir(), "shared_prefs"), "app_settings.xml");
             if (!f.isFile()) return null;
-            for (String line : new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8).split("\n")) {
-                int tab = line.indexOf('\t');
-                if (tab > 0 && line.substring(0, tab).endsWith(profileId)) return line.substring(tab + 1);
-            }
-            return null;
+            String xml = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("<string name=\"setup_key_offer" + java.util.regex.Pattern.quote(profileId)
+                    + "\">([^<]*)</string>").matcher(xml);
+            return m.find() ? m.group(1) : null;
         } catch (Exception e) { throw new IllegalStateException(e); }
     }
 

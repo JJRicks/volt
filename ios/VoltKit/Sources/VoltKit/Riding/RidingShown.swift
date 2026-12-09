@@ -26,6 +26,8 @@ public struct RidingShown: Equatable, Sendable {
     public var percent = Double.nan
     /// The no-value dash (no reading at all).
     public var missing = false
+    /// Why Range at this pace carries its "?" (RangeLearning); NONE for everything else.
+    public var learning: RangeLearning.Why = .NONE
 
     public init() {}
 
@@ -156,9 +158,13 @@ public enum RidingShownFormat {
             let scooter = v.reading(RidingValues.SCOOTER_RANGE_KEY, now)
             let battery = v.reading(RidingValues.BATTERY_KEY, now)
             let percent = battery?.value
-            let range = RidingFocus.range(content, session.range(), scooterKm: scooter?.value, scooterStale: scooter == nil || scooter!.stale,
+            // Range at this pace never stands in the scooter's range (owner, Dec 7 2026): while Volt is still learning
+            // this scooter it keeps its name over a greyed dash, with a "?" that says what's missing.
+            let range = RidingFocus.shown(content, session.range(), scooterKm: scooter?.value, scooterStale: scooter == nil || scooter!.stale,
                                           learnedKm: session.learnedKm(percent), batteryPercent: percent,
-                                          batteryStale: battery == nil || battery!.stale, paceModel: session.paceModel, units: c.units)
+                                          batteryStale: battery == nil || battery!.stale, units: c.units)
+            s.learning = RangeLearning.why(content, paceModel: session.paceModel, progress: session.learning,
+                                           powerSeen: session.powerSeen, readingsSeen: session.batterySeen)
             if range.kind == .SCOOTER || content == RidingLayout.RANGE_SCOOTER { s.rungs = rangeNames(RidingLayout.RANGE_SCOOTER) }
             else if range.kind == .VOLT || content == RidingLayout.RANGE_VOLT { s.rungs = rangeNames(RidingLayout.RANGE_VOLT) }
             else { s.rungs = rangeNames(RidingLayout.RANGE_AT_PACE) }

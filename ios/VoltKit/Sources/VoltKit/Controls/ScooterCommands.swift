@@ -37,6 +37,11 @@ public enum ScooterCommands {
         /// Label, caption and search-only keywords, for settings search.
         public var searchText: String { label + " " + description + " " + keywords }
 
+        /// The label inside a sentence ("Applying %1$s…"; Android's Feature.inSentence, #981): English keeps its
+        /// lower-cased form; another language shows its own label as it is, since lower-casing is wrong where nouns keep
+        /// a capital (German) or the name opens the sentence ("%1$s: wird übernommen…").
+        public var inSentence: String { TextCatalog.language == AppLanguages.english ? label.lowercased() : label }
+
         /// The setting whose option is Off, or nil where the control has no Off (a choice of levels, a number).
         public var offValue: Int? {
             for i in 0..<Swift.min(options.count, optionValues.count) where options[i] == "Off" { return optionValues[i] }

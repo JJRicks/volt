@@ -454,6 +454,8 @@ struct SetupHexBoxes: View {
 
 /// "Name your scooter" (nameInput): optional; empty keeps the model's name.
 struct SetupNameField: View {
+    /// nameInput's LengthFilter(60), as Android's setup and Edit scooter (a rename from Home allows 48).
+    static let limit = 60
     @Binding var name: String
 
     var body: some View {
@@ -469,6 +471,10 @@ struct SetupNameField: View {
                 .frame(minHeight: 52)
                 .background(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous)
                     .strokeBorder(VoltPalette.outline, lineWidth: 1.5))
+                .onChange(of: name) { old, new in
+                    let kept = WidgetOptions.lengthFiltered(old: old, new: new, limit: SetupNameField.limit)
+                    if kept != new { name = kept }
+                }
         }
         // nameInput: the label 20 dp under what's above.
         .padding(.top, 20)

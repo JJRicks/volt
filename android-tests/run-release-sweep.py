@@ -289,9 +289,10 @@ STEPS += [
     inst('scooter-off-344', T + 'ScooterOffValidation', '-e', 'size_label', '344', size=PHONE[0]),
     inst('scooter-off-fold', T + 'ScooterOffValidation', '-e', 'size_label', 'fold', size='790x820'),
     # 2.0.8's controls touch-ups (no limited banner on an identified model, Power tinted only when signed, a labelled
-    # sentinel on Home's tiles, the unlocked switch's words): phone and the unfolded Fold, dark and light.
+    # sentinel on Home's tiles, the unlocked switch's words): phone and the unfolded Fold, dark and light. 344 dp too, for
+    # the sentinel's short form on a one-row card of four tiles (#965 F05).
     *[inst(f'controls-touchups-{label}-{theme}', T + 'ControlsTouchupsValidation', '-e', 'size_label', label, '-e', 'theme', theme, size=size)
-      for label, size in (('412', '412x915'), ('fold', '790x820')) for theme in ('dark', 'light')],
+      for label, size in (('344', PHONE[0]), ('412', '412x915'), ('fold', '790x820')) for theme in ('dark', 'light')],
     inst('charging-pill-344-large', T + 'ChargingPillValidation', '-e', 'size_label', '344', '-e', 'text', '1.8', '-e', 'styles', 'clean', '-e', 'unit', 'c', size=PHONE[0]),
     # "Estimating time left" first (ChargeEstimateHold, owner Nov 23 2026): the held and shown time on the tile, the live card
     # and Charge done by, Widgets and Clean, dark and light, on a phone and the unfolded Fold.

@@ -75,10 +75,17 @@ enum KeyBackups {
     /// An owner's profile is kept only by an owner's profile with its key (Android's rule); any other is kept by a
     /// configured profile with the same key whatever its role (#724 r3), so restoring a shared scooter's backup again
     /// isn't refused.
+    /// The guard fails closed on what the backup reader can't read (Android's KeyBackups.salvaged, #972): every entry the
+    /// strict reader skipped is read leniently too, and a key in text no reader can parse counts as an owner key with no
+    /// profile ID, which no backup keeps and no saved backup covers. A damaged list with no key in it guards nothing.
     static func dropped(_ live: BackupPrefs, _ incoming: [BackupProfile]) -> [BackupProfile] {
+        let items: BackupValue? = live["profiles"]?["items"]
+        var mine: [BackupProfile] = BackupProfiles.readable(items)
+        mine += salvaged(items, mine)
         var result: [BackupProfile] = []
-        for p in BackupProfiles.readable(live["profiles"]?["items"]) where p.configured {
-            let kept = incoming.contains { q in
+        for p in mine where p.configured {
+            // An unparseable key (no profile ID) is never kept by the backup: which scooter it was for can't be told.
+            let kept = !p.id.isEmpty && incoming.contains { q in
                 (guarded(q.role) || !guarded(p.role)) && q.configured && JavaText.equalsIgnoreCase(q.identity, p.identity)
                     && (q.id == p.id || p.sameScooter(q) || sameAddress(p, q))
             }
@@ -86,6 +93,66 @@ enum KeyBackups {
         }
         return result
     }
+
+    /// Keys in saved scooters the strict reader skipped (KeyBackups.salvaged): each object entry's root-level "id" and
+    /// "identity" (text, or a whole number as text, as optString gives), and its "role" as optInt reads it, where only 1
+    /// is a shared key and anything else an owner's (the iPhone holds and uses the key whatever the role says). An entry
+    /// already read under the same ID and key is left out. Text no reader can parse (the whole list, or one entry that
+    /// isn't an object or has no ID) gives every quoted twelve-hex-digit string in it, as an owner key with no profile
+    /// ID. A list that isn't text, or has no key in it, gives none.
+    static func salvaged(_ items: BackupValue?, _ read: [BackupProfile]) -> [BackupProfile] {
+        guard case let .string(text)? = items else { return [] }
+        var result: [BackupProfile] = []
+        guard let elements = try? BackupJson.elements(text, BackupProfiles.MAX_DEPTH) else { return unreadable(text) }
+        for element in elements {
+            guard let parsed = try? BackupJson.parse(element, BackupProfiles.MAX_DEPTH), case let .object(o) = parsed else {
+                result += unreadable(element); continue
+            }
+            let id: String = lenientText(o["id"]), identity: String = lenientText(o["identity"])
+            if id.isEmpty { result += unreadable(element); continue }
+            if read.contains(where: { $0.id == id && JavaText.equalsIgnoreCase($0.identity, identity) }) { continue }
+            let role: Int = lenientRole(o["role"]) == 1 ? 1 : 0
+            result.append(BackupProfile(id: id, name: "", identity: identity, mac: "", serial: "", raw: element, role: role))
+        }
+        return result
+    }
+
+    /// optString: text as it is, a whole number as its digits; anything else none.
+    private static func lenientText(_ value: BackupJsonValue?) -> String {
+        switch value {
+        case let .string(s)?: return s
+        case let .long(n)?: return String(n)
+        default: return ""
+        }
+    }
+
+    /// optInt: a number cut to a whole one, or text that reads as a number; anything else 0.
+    private static func lenientRole(_ value: BackupJsonValue?) -> Int {
+        switch value {
+        case let .long(n)?: return n == 1 ? 1 : 0
+        case let .double(d)?: return d.isFinite && d >= 1 && d < 2 ? 1 : 0
+        case let .string(s)?:
+            guard let d = JavaText.parseDouble(s), d.isFinite else { return 0 }
+            return d >= 1 && d < 2 ? 1 : 0
+        default: return 0
+        }
+    }
+
+    /// Every quoted twelve-hex-digit string in text no reader can parse, as an owner key with no profile ID.
+    static func unreadable(_ text: String) -> [BackupProfile] {
+        let bytes: [UInt8] = Array(text.utf8)
+        var result: [BackupProfile] = []
+        var i = 0
+        while i + 13 < bytes.count {
+            if bytes[i] == 0x22 && bytes[i + 13] == 0x22 && bytes[(i + 1)...(i + 12)].allSatisfy(isHex) {
+                let key = String(decoding: bytes[(i + 1)...(i + 12)], as: UTF8.self)
+                result.append(BackupProfile(id: "", name: "", identity: key, mac: "", serial: "", raw: "", role: 0))
+                i += 14
+            } else { i += 1 }
+        }
+        return result
+    }
+    private static func isHex(_ b: UInt8) -> Bool { (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x46) || (b >= 0x61 && b <= 0x66) }
     /// The same scooter address with no conflicting serial.
     private static func sameAddress(_ p: BackupProfile, _ q: BackupProfile) -> Bool {
         let serialsAgree = p.serial.isEmpty || q.serial.isEmpty || JavaText.equalsIgnoreCase(p.serial, q.serial)
@@ -473,11 +540,13 @@ extension BackupArchive {
     }
     private static func stringValue(_ v: BackupValue?) -> String? { if case let .string(s)? = v { return s }; return nil }
 
-    /// Dashboards or scooter preferences: each mapped scooter's entries are replaced as a set.
+    /// Dashboards or scooter preferences: each mapped scooter's entries are replaced as a set. A layout file carries only
+    /// Widgets Home's `dashboard_` keys, so it replaces only those: riding mode's layout and power scale stay (#961).
     private static func perScooter(_ category: String, _ prepared: BackupPrepared, _ mapping: OrderedMap<String>, _ uses: [String: Int], _ names: [String: String],
                                    _ result: inout BackupPrefs, _ lines: inout [BackupLine]) {
         var replaced: [String] = [], shared: [String] = []
         var skipped = 0
+        let layoutFile: Bool = prepared.kind == "layout"
         for source in perProfile(prepared.preferences, category) {
             guard let target = mapping[source], target != SKIP else { skipped += 1; continue }
             if (uses[target] ?? 0) > 1 { if !shared.contains(target) { shared.append(target) }; continue }
@@ -486,6 +555,7 @@ extension BackupArchive {
                 var values = result[name]!
                 values.removeAll { key in
                     guard let rule = PrefsRegistry.rule(name, key), rule.perProfile, rule.profile(key) == target else { return false }
+                    if layoutFile && !rule.key.hasPrefix("dashboard_") { return false }
                     return rule.category?.rawValue == category || (category == "dashboards" && rule.category == nil && rule.key.hasPrefix("dashboard_"))
                 }
                 for (key, value) in prepared.preferences[name]?.entries ?? [] {

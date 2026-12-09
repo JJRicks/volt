@@ -105,11 +105,8 @@ public enum TestReviewPage {
         return Banner(text: text, spoken: spoken, opensExperimental: opens)
     }
 
-    /// A control's name inside a sentence (MainActivity.inSentence): English lower-cases it.
-    static func inSentence(_ key: String) -> String {
-        let label = ScooterCommands.find(key).label
-        return TextCatalog.language == AppLanguages.english ? label.lowercased() : label
-    }
+    /// A control's name inside a sentence (MainActivity.inSentence, now Feature.inSentence): English lower-cases it.
+    static func inSentence(_ key: String) -> String { ScooterCommands.find(key).inSentence }
 
     // MARK: the cards
 

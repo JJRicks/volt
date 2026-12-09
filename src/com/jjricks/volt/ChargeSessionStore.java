@@ -849,9 +849,16 @@ public final class ChargeSessionStore {
         if(active==null)return false;
         boolean automatic=labelSource!=null,kept=!automatic||samples>0&&rules.keep(lastWriteMono-startMono,lastSoc-firstSoc);
         File file=active;active=null;profile=null;charger=null;labelSource=null;
-        // Close an open schedule pause at its last fresh reading so its length survives the stop.
-        if(paused)append(file,"p,"+(startWall+(lastFreshMono-startMono))+","+lastFreshMono+",0\n");
-        paused=false;chargerPaused=false;resetElectricalCandidate();
+        boolean wasPaused=paused;paused=false;chargerPaused=false;resetElectricalCandidate();
+        // A sample or pause line a failed write cut short (the service stops with ERROR on any write failure): repaired
+        // first, as startup recovery does, so the lines below never join it. Kept when it reads as a whole line that only
+        // lost its newline, cut off otherwise. A clean journal costs one byte read. With no room even for the newline,
+        // this throws and the journal stays open on disk: the next start repairs and ends it INTERRUPTED.
+        repairTail(file);
+        // Close an open schedule pause at its last fresh reading so its length survives the stop. Only while the journal's
+        // last pause line is still open: a resume whose write failed after its line (only the newline lost) closed it
+        // already, and the repair kept that line; a second closing line would make the recording unreadable.
+        if(wasPaused&&pauseOpen(file))append(file,"p,"+(startWall+(lastFreshMono-startMono))+","+lastFreshMono+",0\n");
         append(file,"end,"+reason.name()+"\n");
         boolean discarded=!kept&&file.delete();
         File saved=new File(directory,file.getName().replace(".active",".csv"));
@@ -1204,6 +1211,14 @@ public final class ChargeSessionStore {
         }
         if(keep){append(file,"\n");return;}
         try(java.io.RandomAccessFile out=new java.io.RandomAccessFile(file,"rw")){out.setLength(last+1);}
+    }
+    /** Whether the journal's last pause line ("p,wall,mono,state") begins a pause, i.e. no line has closed it yet. */
+    private static boolean pauseOpen(File file)throws IOException{
+        boolean open=false;
+        try(BufferedReader in=new BufferedReader(new InputStreamReader(new FileInputStream(file),StandardCharsets.UTF_8))){
+            String line;while((line=in.readLine())!=null)if(line.startsWith("p,"))open=!line.endsWith(",0");
+        }
+        return open;
     }
     /** Whether a journal already has its end line (a stop wrote it before a process death cut the stop short). */
     private static boolean ended(File file)throws IOException{

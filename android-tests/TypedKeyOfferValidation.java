@@ -42,8 +42,8 @@ import com.jjricks.volt.ScooterService;
 /**
  * Disposable emulator only: fresh app data, Bluetooth off, Nearby devices granted. #823 r1 F02's Android half, the
  * lost-reply-then-correct chain, through setup's real typed-key page, the real profile store and the real controller's
- * owner-check gate (mayOffer) and refusal (ownerRefused), with each setup key's record read from its file on disk
- * (no_backup/setup-key-offers, SetupKeyOffers):
+ * owner-check gate (mayOffer) and refusal (ownerRefused), with each setup key's record read from app_settings' file on
+ * disk (setup_key_offer + profile ID, SetupKeyOffers; #972's F01 moved it there so it travels in backups):
  *   - a typed key (the typo) is recorded "made" (never offered) on disk with its profile, and has no made key's record
  *     (no made-key popup);
  *   - the owner check to scooter A ties it to A on disk before anything is queued; the reply is lost (a timeout);
@@ -55,7 +55,10 @@ import com.jjricks.volt.ScooterService;
  *   - a key never offered (the chooser cancelled) is replaced by the next correction, its record gone;
  *   - another profile's owner check (no record) is sent and writes nothing;
  *   - #972 r1 F07: a key whose record can't be written, or whose profile can't be committed, is refused on the typed-key
- *     page: no profile, no record, nothing to send, the page stays.
+ *     page: no profile, no record, nothing to send, the page stays;
+ *   - #972's F06: a typed key tied to a scooter whose reply was lost, typed again and refused at another scooter, gets
+ *     Connect's Set up another way: the tied profile stays whole with its tie, and the same key typed after it is a new
+ *     profile with a record of its own, sent to the other scooter.
  * Not reached here: a live BluetoothGatt (NewOwnerKeyTest checks mayOffer is the only way to the owner check), a failed
  * record write and a damaged store (NewOwnerKeyTest), and a real scooter. Nothing reaches a scooter. Synthetic keys only.
  *   -e theme dark|light   -e text_scale 1|1.4   -e label <screen-size label for screenshot names>
@@ -67,7 +70,9 @@ public final class TypedKeyOfferValidation extends ValidationInstrumentation {
     private static final String ELSEWHERE = "This new key went to another scooter first. Turn that scooter on nearby and try again.";
     /** Synthetic scooter addresses: A takes the typo (its reply lost), B is another scooter. */
     private static final String A = "C0:FF:EE:00:01:0A", B = "C0:FF:EE:00:01:0B";
-    private static final String STORE = "setup-key-offers", MADE_PREFIX = "made_owner_key";
+    private static final String STORE = "setup-key-offers", MADE_PREFIX = "made_owner_key", SETUP_PREFIX = "setup_key_offer";
+    /** F06: the wrong scooter W the key first went to, and the rider's own scooter R. */
+    private static final String W = "C0:FF:EE:00:01:1E", R = "C0:FF:EE:00:01:2E", OTHER_WAY = "Set up another way";
     private MainActivity activity;
     private Instrumentation.ActivityMonitor bluetoothPrompt;
     private int checks, shots;
@@ -102,6 +107,7 @@ public final class TypedKeyOfferValidation extends ValidationInstrumentation {
             String right = typoStaysTied(typo);
             String again = refusedCorrectionGoes(typo, right);
             neverOfferedGoes(typo, again);
+            anotherWayKeepsTie(typo);
             result.putString("result", "PASS");
         } catch (Throwable error) {
             result.putString("result", "FAIL"); result.putString("error", error.toString()); error.printStackTrace();
@@ -168,6 +174,7 @@ public final class TypedKeyOfferValidation extends ValidationInstrumentation {
         inject("Timed out", true, ConnectionEventLog.Reason.CONNECT_TIMEOUT);
         await(() -> shown("Timed out") && shown("Try again"), "Connect did not show the timeout");
         main(() -> require(A.equals(record(typo[0])) && profileById(typo[0]).mac.isEmpty(), "A4: the lost reply changed the tie or saved an address"));
+        await(() -> shown(OTHER_WAY), "F06: Connect offered no way on for a typed key tied to a scooter that may hold it");
         shot("typo-timed-out");
         backToRoutes();
         changeAnswersKeepsKey(typo[0]);
@@ -320,13 +327,61 @@ public final class TypedKeyOfferValidation extends ValidationInstrumentation {
     }
 
     /**
+     * #972's F06: the last key goes to the wrong scooter W and the reply is lost (tied to W). Typed again, it reuses that
+     * profile, and the rider's own scooter R is refused before any owner check ("went to another scooter first"), with
+     * Set up another way under it. That keeps the W profile, key and tie, and the same key typed after it is a new profile
+     * whose own record ties it to R. Nothing is released or deleted.
+     */
+    private void anotherWayKeepsTie(String typo) throws Exception {
+        String[] wrong = new String[1];
+        main(() -> {
+            wrong[0] = profiles().active().id;
+            require(!shown(OTHER_WAY), "F06: the way on showed before any attempt");
+        });
+        drive(s -> require(offer(s, W) && W.equals(record(wrong[0])), "F06: the owner check to W ties the key to it"));
+        inject("Timed out", true, ConnectionEventLog.Reason.CONNECT_TIMEOUT);
+        await(() -> shown("Timed out"), "F06: Connect did not show the lost reply");
+        backToRoutes();
+        saveTypedKey(LAST);
+        main(() -> require(wrong[0].equals(profiles().active().id) && profiles().all().size() == 2, "F06: the same key typed again did not reuse its profile"));
+        drive(s -> require(!offer(s, R), "F06: the key tied to W went to R"));
+        await(() -> shown(ELSEWHERE) && shown(OTHER_WAY), "F06: Connect showed no way on after the tied-elsewhere stop");
+        main(() -> require(W.equals(record(wrong[0])), "F06: the stop at R changed the tie"));
+        shot("tied-elsewhere-other-way");
+        clickText(OTHER_WAY);
+        await(() -> step() == PATH && tag("setup_way_identity") != null, "F06: Set up another way did not reach the routes");
+        main(() -> {
+            ScooterProfiles.Profile kept = profileById(wrong[0]);
+            require(kept != null && LAST.equals(kept.identity) && kept.mac.isEmpty() && W.equals(record(wrong[0])), "F06: the profile W may hold lost its key or tie");
+            require(onboarding().getString("created_profile_id", "").isEmpty() && onboarding().getString("profile_id", "").isEmpty(), "F06: setup still points at the tied profile");
+        });
+        saveTypedKey(LAST);
+        main(() -> {
+            ScooterProfiles.Profile now = profiles().active();
+            require(now != null && LAST.equals(now.identity) && !now.id.equals(wrong[0]) && "made".equals(record(now.id)), "F06: the key typed next is not a new, never-offered profile");
+            require(profiles().all().size() == 3 && profileById(wrong[0]) != null && profileById(typo) != null, "F06: " + profiles().all().size() + " profiles");
+            require(now.id.equals(onboarding().getString("created_profile_id", "")), "F06: setup does not point at the new profile");
+        });
+        drive(s -> require(offer(s, R) && R.equals(record(profiles().active().id)), "F06: the new profile's owner check to R"));
+        main(() -> {
+            require(W.equals(record(wrong[0])) && A.equals(record(typo)), "F06: the other ties moved");
+            require(madeRecords().isEmpty(), "F06: a made key's record appeared");
+            ScooterService s = activity.service();
+            s.ble.disconnect(); set(s.ble, "profile", profileById(wrong[0]));
+            require(!offer(s, R) && W.equals(record(wrong[0])), "F06: the W profile went to R");
+            s.ble.disconnect();
+        });
+    }
+
+    /**
      * F07: Save refuses a key it can't make durable. The record can't be written (a folder where its temporary file
      * goes), then the profile can't be committed (the profiles store's commit() fails): each time the page stays on the
      * typed-key page, no profile and no record are left, and nothing is selected to send.
      */
     private void writesRefused() throws Exception {
-        File blocker = new File(getTargetContext().getNoBackupFilesDir(), STORE + ".tmp");
-        require(blocker.mkdirs() || blocker.isDirectory(), "A folder in the temporary file's place");
+        // app_settings can't be written: its folder is read-only, so SharedPreferences' commit() fails (as a full disk).
+        File folder = appSettingsFile().getParentFile();
+        require(folder.isDirectory() && folder.setWritable(false, false) && !folder.canWrite(), "The preferences folder made read-only");
         try {
             typeKey(TYPO);
             clickText("Save and continue");
@@ -335,7 +390,7 @@ public final class TypedKeyOfferValidation extends ValidationInstrumentation {
                 require(step() == IDENTITY && profiles().all().isEmpty(), "F07: a key whose record couldn't be saved was saved anyway");
                 require(records().isEmpty(), "F07: a record was left");
             });
-        } finally { require(blocker.delete(), "The blocking folder went"); }
+        } finally { require(folder.setWritable(true, true) && folder.canWrite(), "The preferences folder writable again"); }
         Object real = field(profiles(), "prefs");
         main(() -> set(profiles(), "prefs", failingCommits((SharedPreferences) real)));
         try {
@@ -428,15 +483,19 @@ public final class TypedKeyOfferValidation extends ValidationInstrumentation {
 
     private File store() { return new File(getTargetContext().getNoBackupFilesDir(), STORE); }
 
-    /** The setup keys' records as the file on disk holds them (never the process's memory). */
+    private File appSettingsFile() { return new File(new File(getTargetContext().getDataDir(), "shared_prefs"), "app_settings.xml"); }
+
+    /**
+     * The setup keys' records as app_settings' file on disk holds them (never the process's memory), keyed as NewOwnerKey
+     * names them (made_owner_key + profile ID), so every check reads the same names as before the move.
+     */
     private Map<String, String> records() {
         Map<String, String> out = new HashMap<>();
-        if (!store().isFile()) return out;
+        if (!appSettingsFile().isFile()) return out;
         try {
-            for (String line : new String(Files.readAllBytes(store().toPath()), StandardCharsets.UTF_8).split("\n")) {
-                int tab = line.indexOf('\t');
-                if (tab > 0) out.put(line.substring(0, tab), line.substring(tab + 1));
-            }
+            String xml = new String(Files.readAllBytes(appSettingsFile().toPath()), StandardCharsets.UTF_8);
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("<string name=\"" + SETUP_PREFIX + "([^\"]+)\">([^<]*)</string>").matcher(xml);
+            while (m.find()) out.put(MADE_PREFIX + m.group(1), m.group(2));
         } catch (java.io.IOException unreadable) { throw new AssertionError(unreadable); }
         return out;
     }
