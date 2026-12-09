@@ -202,6 +202,38 @@ final class BackupScreensTests: XCTestCase {
         XCTAssertEqual(f.replaceAll, true)
     }
 
+    /// #1004 r2 F11: after Volt is deleted and installed again, iOS keeps the owner keys. A backup holding them (the
+    /// same scooter with the same key) finds the phone new, so Replace everything is the default, and it goes through.
+    func testAReinstalledPhoneWhoseKeysTheBackupHoldsDefaultsToReplaceEverything() throws {
+        let p = try phone("reinstalled")
+        try p.storage.keys.save(Self.keyA, for: UUID(uuidString: Self.A)!)
+        let f = flow(p, .restore)
+        try unlock(f)
+        XCTAssertEqual(f.replaceAll, true)
+        let q = try phone("reinstalled-other-key")
+        try q.storage.keys.save("123456123456", for: UUID(uuidString: Self.A)!)
+        let g = flow(q, .restore)
+        try unlock(g)
+        XCTAssertEqual(g.replaceAll, false, "another key for that scooter is this phone's data")
+    }
+
+    /// #1004 r2 F16 and F03: with only set-aside data (here an owner key no record names), Back up's Scooters row counts
+    /// it and can be ticked, and the note about data Volt can't read shows only while Scooters is ticked.
+    func testSetAsideOnlyDataCanBeBackedUpAndItsNoteFollowsScooters() throws {
+        let p = try phone("aside-only")
+        try p.storage.keys.save("ABCABCABCABC", for: UUID(uuidString: "F0000000-0000-4000-8000-00000000000F")!)
+        let f = backUpFlow(p)
+        let row = try XCTUnwrap(f.categories.first { $0.id == "scooters" })
+        XCTAssertTrue(row.enabled && row.checked, "\(row)")
+        XCTAssertEqual(row.detail, TextCatalog.string("backup_detail_private", Int64(1)))
+        XCTAssertTrue(f.keepsUnreadable)
+        XCTAssertTrue(f.showsUnreadableNote)
+        f.setChecked("scooters", false)
+        XCTAssertFalse(f.showsUnreadableNote, "Scooters unticked: the file keeps none of it")
+        f.setChecked("scooters", true)
+        XCTAssertTrue(f.showsUnreadableNote)
+    }
+
     // MARK: - refusals and ways back
 
     func testEveryRefusalLeavesThePhoneAsItWas() throws {

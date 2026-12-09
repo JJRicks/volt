@@ -91,8 +91,9 @@ struct BackupPage: View {
                 .font(VoltType.backupDetail.font)
                 .foregroundStyle(VoltPalette.muted)
                 .padding(.top, 10)
-            // BackupActivity's note, under the estimate, when the backup keeps saved scooter data Volt can't read.
-            if flow.keepsUnreadable { paragraph(TextCatalog.string("backup_scooters_unreadable_note"), id: "backup-unreadable-note") }
+            // BackupActivity's note, under the estimate, when the backup keeps saved scooter data Volt can't read: only
+            // while Scooters is ticked, since that text travels with Scooters (#1004 r2 F03; Android shows it either way).
+            if flow.showsUnreadableNote { paragraph(TextCatalog.string("backup_scooters_unreadable_note"), id: "backup-unreadable-note") }
             paragraph(L.backupNotIncludedPreferences)
             passwordField(L.backupNewPassword, text: $password, error: flow.passwordError, id: "backup-password")
             passwordField(L.backupRepeatPassword, text: $repeated, error: flow.repeatError, id: "backup-repeat")

@@ -32,8 +32,13 @@ public protocol BackupRestoreStorage: BackupStorage {
     func usableSpace(_ directory: URL) -> Int64
     /// A named boundary of the transaction, for fault injection in tests; the app does nothing.
     func step(_ boundary: String) throws
+    /// The iPhone's stores (AppBackupStorage): a restore joins a backup's set-aside text (profiles.unreadable) into this
+    /// phone's and never drops it, nor the owner keys it names, so Replace everything needn't guard them, and a merge
+    /// of Scooters brings the backup's text in (#1004 r2 F10, F11). Android's rule (false): Replace drops the text.
+    var joinsSetAside: Bool { get }
 }
 public extension BackupRestoreStorage {
+    var joinsSetAside: Bool { false }
     func syncDirectory(_ directory: URL) throws { try Durable.syncDirectory(directory) }
     func usableSpace(_ directory: URL) -> Int64 { BackupSpace.usable(directory) }
     func step(_ boundary: String) throws {}

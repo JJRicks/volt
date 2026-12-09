@@ -38,7 +38,7 @@ extension AppBackupStoresTests {
         XCTAssertEqual(try BackupArchive.profiles(prefs).map(\.id), [c.uuidString])
         XCTAssertEqual(try BackupArchive.profiles(prefs).first?.identity, keyC)
         guard case let .string(view)? = prefs["profiles"]?["unreadable"] else { return XCTFail("no set-aside text") }
-        XCTAssertEqual(SavedScooterList.texts(view), Self.heldEntries + [Self.heldKeyText], "the entries, then the key no readable record names")
+        XCTAssertEqual(SavedScooterList.texts(view), [Self.heldKeyText] + Self.heldEntries, "the key no readable record names, then the entries (#1004 r2 F13)")
         XCTAssertEqual(p.defaults.data(forKey: "savedScooters.v1"), held, "the phone's list, byte for byte")
         XCTAssertTrue(try AppBackup.keepsUnreadable(p.storage), "Back up's note")
         XCTAssertEqual(try BackupArchive.inventory(p.storage)["scooters"]?[0], 1)
@@ -72,22 +72,21 @@ extension AppBackupStoresTests {
         XCTAssertEqual(p.defaults.data(forKey: "savedScooters.v1"), held)
     }
 
-    /// Replace everything over a held list: refused while the text Set aside would move holds an owner key no saved
-    /// backup holds; allowed once a backup holding exactly that text was recorded; then the list is set aside before the
-    /// restore writes, so its text reaches the Keychain byte for byte and no owner key is dropped.
-    func testReplaceEverythingOverAHeldListIsGuardedAndSetsItAside() throws {
+    /// Replace everything over a held list: the list is set aside before the restore writes, so its text reaches the
+    /// Keychain byte for byte and no owner key is dropped. The text and the keys it names are kept whatever is restored
+    /// (joinsSetAside), so Replace isn't refused for them (#1004 r2 F11), with or without a record of the text; the
+    /// readable scooters' keys are guarded as before.
+    func testReplaceEverythingOverAHeldListSetsItAsideAndKeepsItsKeys() throws {
         let p = try phone("held-replace")
         let c = try withScooterC(p)
         _ = try hold(p)
         let settings = UserDefaultsPrefStorage(p.defaults)
         settings.set(.string(KeyBackups.value(KeyBackups.fingerprint(c.uuidString, keyC), 1)), "app_settings", KeyBackups.key(c.uuidString))
         let prepared = try staged(p)
-        XCTAssertThrowsError(try AppBackup.plan(p.storage, prepared, BackupArchive.CATEGORIES, replace: true, chosen: nil),
-                             "the key in the text set aside") { XCTAssertEqual(($0 as? BackupError)?.key, "backup_engine_replace_owner_key_unsaved") }
         guard case let .string(view)? = try p.storage.preferences()["profiles"]?["unreadable"] else { return XCTFail() }
         settings.set(.string(KeyBackups.value(KeyBackups.fingerprint(unreadable: "[\"other\"]"), 1)), "app_settings", KeyBackups.UNREADABLE)
-        XCTAssertThrowsError(try AppBackup.plan(p.storage, prepared, BackupArchive.CATEGORIES, replace: true, chosen: nil), "another text's record")
-        settings.set(.string(KeyBackups.value(KeyBackups.fingerprint(unreadable: view), 1_800_000_000_000)), "app_settings", KeyBackups.UNREADABLE)
+        XCTAssertNoThrow(try AppBackup.plan(p.storage, prepared, BackupArchive.CATEGORIES, replace: true, chosen: nil), "another text's record")
+        settings.set(nil, "app_settings", KeyBackups.UNREADABLE)
         let plan = try AppBackup.plan(p.storage, prepared, BackupArchive.CATEGORIES, replace: true, chosen: nil)
         try AppBackup.apply(p.storage, plan)
         let q = try reopen(p, "held-replace")
@@ -183,8 +182,9 @@ extension AppBackupStoresTests {
     }
 
     /// #1004 r1 F05: an owner key a damaged list already lost (no record, no set-aside text: an earlier build read the
-    /// list as empty and wrote over it) is carried too, and counts as data, for the note and for the Replace guard.
-    func testAKeyNoRecordNamesIsCarriedAndGuarded() throws {
+    /// list as empty and wrote over it) is carried too, and counts as data, for the note. Replace everything never
+    /// deletes it, so it isn't refused for it (#1004 r2 F11), and the key stays.
+    func testAKeyNoRecordNamesIsCarriedAndKept() throws {
         let p = try phone("lost-key")
         let c = try withScooterC(p)
         let lost = UUID(uuidString: "F0000000-0000-4000-8000-00000000000F")!
@@ -199,10 +199,9 @@ extension AppBackupStoresTests {
         let settings = UserDefaultsPrefStorage(p.defaults)
         settings.set(.string(KeyBackups.value(KeyBackups.fingerprint(c.uuidString, keyC), 1)), "app_settings", KeyBackups.key(c.uuidString))
         let prepared = try staged(p)
-        XCTAssertThrowsError(try AppBackup.plan(p.storage, prepared, BackupArchive.CATEGORIES, replace: true, chosen: nil),
-                             "the lost key, in no saved backup") { XCTAssertEqual(($0 as? BackupError)?.key, "backup_engine_replace_owner_key_unsaved") }
-        settings.set(.string(KeyBackups.value(KeyBackups.fingerprint(unreadable: view), 1)), "app_settings", KeyBackups.UNREADABLE)
-        XCTAssertNoThrow(try AppBackup.plan(p.storage, prepared, BackupArchive.CATEGORIES, replace: true, chosen: nil))
+        try AppBackup.apply(p.storage, try AppBackup.plan(p.storage, prepared, BackupArchive.CATEGORIES, replace: true, chosen: nil))
+        XCTAssertEqual(p.storage.keys.keyText(for: lost), "ABCDEF012345", "Replace never deletes it")
+        XCTAssertEqual(try p.storage.preferences()["profiles"]?["unreadable"], .string(view), "and Back up still carries it")
     }
 
     /// #1004 r1 F06: while the list is held a scooter's change lasts this session only, so an owner's model answer an

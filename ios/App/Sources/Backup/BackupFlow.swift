@@ -52,6 +52,9 @@ final class BackupFlow: ObservableObject {
     @Published private(set) var estimate = ""
     /// The backup carries saved scooter data Volt can't read (AppBackup.keepsUnreadable): its note shows.
     @Published private(set) var keepsUnreadable = false
+    /// The note shows while the backup keeps that data: only with Scooters ticked, since the text travels with Scooters
+    /// (#1004 r2 F03; Android shows it whatever is ticked).
+    var showsUnreadableNote: Bool { keepsUnreadable && categories.contains { $0.id == "scooters" && $0.checked } }
     /// Restore: the file's line, and the owner-only or partial note.
     @Published private(set) var fileLine = ""
     @Published private(set) var fileNote: String?
@@ -183,7 +186,7 @@ final class BackupFlow: ObservableObject {
         setBusy(L.backupCounting)
         submit { [self] in
             do {
-                let counted = try BackupArchive.inventory(storage)
+                let counted = try AppBackup.inventory(storage)
                 let kept = try AppBackup.keepsUnreadable(storage)
                 show { self.busy = false; self.inventory = counted; self.keepsUnreadable = kept; self.backupCategories() }
             } catch { show { self.done(L.backupInventoryUnreadable) } }
@@ -431,7 +434,7 @@ final class BackupFlow: ObservableObject {
         submit { [self] in
             do {
                 let checked = try AppBackup.stage(storage, file: file, password: password)
-                let data = BackupArchive.hasData(storage)
+                let data = AppBackup.hasData(storage, checked)
                 show {
                     if self.terminal { self.submit { try? BackupArchive.discard(storage, checked) }; return }
                     if let old = self.staged { self.submit { try? BackupArchive.discard(storage, old) } }
