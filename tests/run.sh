@@ -149,6 +149,8 @@ for name in BackupRegistry BackupJson BackupProfiles BackupArchive BackupTransac
 # Saved scooters Volt can't read (design A, 2.0.8): ScooterProfiles holds them, Back up and the Replace guard read its Set aside.
 sources+=("$APP_DIR/src/com/jjricks/volt/ScooterProfiles.java" "$APP_DIR/src/com/jjricks/volt/SetupException.java" "$TEST_DIR/ScooterProfilesTest.java")
 for name in BackupRegistryTest BackupTestStore BackupArchiveTest BackupPlanTest BackupTransactionTest; do sources+=("$TEST_DIR/$name.java"); done
+# A saved backup counts only once read back and checked (2.0.8): damaged copies and refusing providers record nothing.
+sources+=("$APP_DIR/src/com/jjricks/volt/BackupSaveCheck.java" "$TEST_DIR/BackupSaveCheckTest.java")
 # Charge recordings as a compressed rotating buffer: budget, rotation, compression, recovery and the plain backup round trip.
 sources+=("$TEST_DIR/ChargeRecordingBudgetTest.java")
 # Range at this pace while Volt is still learning (riding mode's "?"): why, the shortfall, rings, the seen flag's backup.
@@ -369,7 +371,7 @@ if [[ -d /dev/shm && -w /dev/shm ]]; then
     # The java function puts its own -Djava.io.tmpdir first, and the later one on a command line wins.
     backup_java+=(-Djava.io.tmpdir="$TEST_SHM_TMP")
 fi
-for name in BackupArchiveTest BackupPlanTest BackupTransactionTest ChargeRecordingBudgetTest; do
+for name in BackupArchiveTest BackupPlanTest BackupTransactionTest BackupSaveCheckTest ChargeRecordingBudgetTest; do
     (cd "$APP_DIR" && "${backup_java[@]}" -cp "$TEST_BUILD_DIR/classes" "com.jjricks.volt.$name")
 done
 (cd "$APP_DIR" && "${backup_java[@]}" -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.RangeLearningTest)

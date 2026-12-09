@@ -143,6 +143,13 @@ final class BackupArchive {
         }
         return result;
     }
+    /**
+     * The plain bytes a backup of these categories holds, as write() packs them: each charge journal at its exact plain
+     * length read through (exact()), a corrupt one at its own size, never its unchecked size field. BackupSaveCheck's room check.
+     */
+    static long unpacked(Storage storage, Collection<String> categories) throws IOException {
+        long total = 0; for (Entry entry : exact(collect(storage, new HashSet<>(categories)))) total += entry.length; return total;
+    }
     private BackupArchive() { }
 
     // ---- Export ------------------------------------------------------------------------------
