@@ -262,3 +262,106 @@ extension AppBackupStoresTests {
         XCTAssertEqual(try storedTexts(s), [record, "not a record"])
     }
 }
+
+// #1029 r3: a set-aside key only for a scooter the chosen backup's own text names (a text the phone already keeps asks for
+// nothing; F03), only when nothing the phone keeps disagrees, the held list included (F02), and never while rolling back
+// (F01). The rule and the whole path table: work/ios-port/208-port-j-STATE.md, r3.
+extension AppBackupStoresTests {
+    static let asideY = "A1000000-0000-4000-8000-0000000000A1"
+
+    /// Runs `plan` on another thread and stops it for good at the `scooters` boundary: Volt killed mid-restore.
+    func dieMidRestore(_ p: Phone, _ plan: BackupPlan) {
+        let died = DispatchSemaphore(value: 0)
+        p.storage.boundary = { b in if b == "scooters" { died.signal(); while true { sleep(3600) } } }
+        Thread { try? AppBackup.apply(p.storage, plan) }.start()
+        died.wait()
+    }
+
+    /// F01: a rollback puts the phone back and installs no set-aside key, even for a scooter only the phone's own old text
+    /// names (an unrelated Replace that fails, or that Volt dies in).
+    func testRecoveringAnInterruptedRestoreInstallsNoSetAsideKey() throws {
+        let other = UUID(uuidString: Self.otherID)!
+        let old = Self.keyText(Self.otherID, Self.keyOld)
+        // A restore that fails: rolled back at once.
+        let f = try phone("rollback-failed")
+        try f.secrets.write(Data(SavedScooterList.text([old]).utf8), account: SavedScooterList.UNREADABLE_ACCOUNT)
+        let failing = try AppBackup.plan(f.storage, try staged(f), BackupArchive.CATEGORIES, replace: true, chosen: nil)
+        struct Died: Error {}
+        f.storage.boundary = { if $0 == "scooters" { throw Died() } }
+        XCTAssertThrowsError(try AppBackup.apply(f.storage, failing))
+        f.storage.boundary = { _ in }
+        XCTAssertNil(f.storage.keys.keyText(for: other), "the rollback installs nothing")
+        XCTAssertEqual(try storedTexts(f), [old])
+        // Volt killed mid-restore: recovery at the next launch.
+        let p = try phone("rollback-crash")
+        try p.secrets.write(Data(SavedScooterList.text([old]).utf8), account: SavedScooterList.UNREADABLE_ACCOUNT)
+        dieMidRestore(p, try AppBackup.plan(p.storage, try staged(p), BackupArchive.CATEGORIES, replace: true, chosen: nil))
+        let q = try reopen(p, "rollback-crash")
+        XCTAssertTrue(try BackupRecovery.atLaunch(q.storage, rides: q.storage.rides))
+        XCTAssertNil(q.storage.keys.keyText(for: other), "recovery installs nothing")
+        XCTAssertEqual(try storedTexts(q), [old], "and keeps the text")
+        XCTAssertNoThrow(try laterRestoreOfTheRecord(q, key: Self.keyNow))
+        XCTAssertEqual(q.storage.keys.keyText(for: other), Self.keyNow)
+        // The rule on its own: recovery whose written-back text the phone no longer keeps (the set-aside item removed
+        // while Volt was dead) writes the text back and still installs nothing.
+        let r = try phone("rollback-new-text")
+        try r.secrets.write(Data(SavedScooterList.text([old]).utf8), account: SavedScooterList.UNREADABLE_ACCOUNT)
+        dieMidRestore(r, try AppBackup.plan(r.storage, try staged(r), BackupArchive.CATEGORIES, replace: true, chosen: nil))
+        try r.secrets.delete(account: SavedScooterList.UNREADABLE_ACCOUNT)
+        let s = try reopen(r, "rollback-new-text")
+        XCTAssertTrue(try BackupRecovery.atLaunch(s.storage, rides: s.storage.rides))
+        XCTAssertNil(s.storage.keys.keyText(for: other))
+        XCTAssertEqual(try storedTexts(s), [old], "the text is written back")
+    }
+
+    /// F03: a merge's settings start from this phone's, so its set-aside text arrives with the phone's own texts; only
+    /// texts the chosen backup brings that the phone doesn't keep may ask for a key. Replace alike: a text identical to
+    /// one the phone keeps asks for nothing.
+    func testAMergeInstallsNoKeyFromThePhonesOwnOldText() throws {
+        let other = UUID(uuidString: Self.otherID)!, y = UUID(uuidString: Self.asideY)!
+        let old = Self.keyText(Self.otherID, Self.keyOld), brought = Self.keyText(Self.asideY, "333333333333")
+        for (name, theirs) in [("merge-no-text", [String]()), ("merge-adds-y", [brought])] {
+            let p = try phone(name)
+            try p.secrets.write(Data(SavedScooterList.text([old]).utf8), account: SavedScooterList.UNREADABLE_ACCOUNT)
+            let prepared = theirs.isEmpty ? try staged(p) : try staged(p, change: Self.withUnreadable(theirs))
+            try AppBackup.apply(p.storage, try AppBackup.plan(p.storage, prepared, BackupArchive.CATEGORIES, replace: false, chosen: try suggested(p, prepared)))
+            XCTAssertNil(p.storage.keys.keyText(for: other), name)
+            XCTAssertEqual(try storedTexts(p), [old] + theirs, name)
+            XCTAssertEqual(p.storage.keys.keyText(for: y), theirs.isEmpty ? nil : "333333333333", "the backup's own new text still brings its key: \(name)")
+            XCTAssertNoThrow(try laterRestoreOfTheRecord(p, key: Self.keyNow), name)
+            XCTAssertEqual(p.storage.keys.keyText(for: other), Self.keyNow, name)
+        }
+        let q = try phone("replace-same-text")
+        try q.secrets.write(Data(SavedScooterList.text([old]).utf8), account: SavedScooterList.UNREADABLE_ACCOUNT)
+        let same = try staged(q, change: Self.withUnreadable([old]))
+        try AppBackup.apply(q.storage, try AppBackup.plan(q.storage, same, BackupArchive.CATEGORIES, replace: true, chosen: nil))
+        XCTAssertNil(q.storage.keys.keyText(for: other), "the phone already kept that text without its key")
+        XCTAssertEqual(try storedTexts(q), [old])
+    }
+
+    /// F02: the held list's records are set aside by the same Replace (writeScooters, after the key is chosen), so they
+    /// count in the agreement: a held X record with K2 against the backup's key-only K1 installs nothing; an agreeing
+    /// held record still lets the key in. P3 F05: an identity of only separators disagrees too.
+    func testAHeldRecordCountsInTheKeyAgreement() throws {
+        let other = UUID(uuidString: Self.otherID)!
+        let heldX = "{\"id\":\"\(Self.otherID)\",\"identity\":\"\(Self.keyNow)\",\"role\":0}"
+        let cases: [(String, String, String?)] = [("held-disagrees", Self.keyText(Self.otherID, Self.keyOld), nil),
+                                                  ("held-agrees", Self.keyText(Self.otherID, Self.keyNow), Self.keyNow)]
+        for (name, theirs, expected) in cases {
+            let p = try phone(name)
+            p.defaults.set(Data(("[" + heldX + "]").utf8), forKey: "savedScooters.v1")
+            p.storage.scooters.reload()
+            XCTAssertTrue(p.storage.scooters.held, name)
+            let prepared = try staged(p, change: Self.withUnreadable([theirs]))
+            try AppBackup.apply(p.storage, try AppBackup.plan(p.storage, prepared, BackupArchive.CATEGORIES, replace: true, chosen: nil))
+            XCTAssertEqual(p.storage.keys.keyText(for: other), expected, name)
+            let kept = try storedTexts(p)
+            XCTAssertEqual(kept.first, theirs, name)
+            XCTAssertEqual(kept.count, 2, "the held record is set aside beside it: \(name)")
+            XCTAssertNoThrow(try laterRestoreOfTheRecord(p, key: Self.keyNow), name)
+            XCTAssertEqual(p.storage.keys.keyText(for: other), Self.keyNow, name)
+        }
+        let dashes = "{\"id\":\"\(Self.otherID)\",\"name\":\"Old\",\"identity\":\"--\",\"role\":0}"
+        XCTAssertNil(try restoreOnNewPhone("separators-only", [dashes, Self.keyText(Self.otherID, Self.keyOld)]).storage.keys.keyText(for: other))
+    }
+}
