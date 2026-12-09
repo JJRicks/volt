@@ -65,7 +65,7 @@ final class BackupSaveCheck {
             throw new BackupException(BackupException.Code.NO_SPACE, M.backupEngineNotEnoughFreeStorage());
         Set<String> selected = new LinkedHashSet<>(categories);
         BackupArchive.Prepared prepared = null;
-        MessageDigest digest = RideArchive.sha();
+        MessageDigest digest = RideArchive.sha256();
         long length;
         try (Counting in = new Counting(new FileInputStream(file), digest)) {
             prepared = BackupArchive.stage(storage, in, password);
@@ -119,7 +119,7 @@ final class BackupSaveCheck {
             try (InputStream in = saved.open()) {
                 synchronized (this) { if (abandoned) return; open = in; progressAt = System.nanoTime(); }
                 if (in != null) {
-                    MessageDigest digest = RideArchive.sha(); byte[] buffer = new byte[BLOCK]; long total = 0; boolean over = false;
+                    MessageDigest digest = RideArchive.sha256(); byte[] buffer = new byte[BLOCK]; long total = 0; boolean over = false;
                     for (int n; (n = in.read(buffer)) != -1; ) {
                         synchronized (this) { if (abandoned) return; progressAt = System.nanoTime(); }
                         if (cancel != null && cancel.cancelled()) { over = true; break; }

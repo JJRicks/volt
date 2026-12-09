@@ -270,7 +270,9 @@ final class RideArchive {
     }
     private static void clock(String value){long parsed=Long.parseLong(value);if(parsed<0||parsed>Long.MAX_VALUE/4)throw new IllegalArgumentException();}
     static byte[] digest(File file)throws IOException{MessageDigest hash=sha();try(InputStream in=new FileInputStream(file)){copy(in,new OutputStream(){public void write(int b){}public void write(byte[] b,int o,int n){}},MAX_FILE_BYTES,hash);}return hash.digest();}
-    static MessageDigest sha(){try{return MessageDigest.getInstance("SHA-256");}catch(NoSuchAlgorithmException e){throw new AssertionError(e);}}
+    /** A fresh SHA-256 digest, for BackupSaveCheck's read-back too. */
+    static MessageDigest sha256(){return sha();}
+    private static MessageDigest sha(){try{return MessageDigest.getInstance("SHA-256");}catch(NoSuchAlgorithmException e){throw new AssertionError(e);}}
     private static long copy(InputStream in,OutputStream out,long max,MessageDigest hash)throws IOException{byte[] buffer=new byte[65536];long total=0;int n;while((n=in.read(buffer))!=-1){total=add(total,n,max);if(hash!=null)hash.update(buffer,0,n);out.write(buffer,0,n);}return total;}
     private static long add(long a,long b,long max)throws IOException{if(b<0||a>max-b)throw new BackupException(M.backupEngineRideBackupExceedsSize());return a+b;}
     private static byte[] read(File file,int max)throws IOException{try(InputStream in=new FileInputStream(file);ByteArrayOutputStream out=new ByteArrayOutputStream()){copy(in,out,max,null);return out.toByteArray();}}
