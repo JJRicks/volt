@@ -253,7 +253,7 @@
     <string name="onboarding_navee_body" volt:src="b0d4e177f50387c74a9a32f1287674427d57c591">Volt kan de sleutel van de NAVEE-app delen, zodat beide apps werken. Of Volt maakt een eigen sleutel, en dan werkt de NAVEE-app niet meer met deze step.</string>
     <string name="onboarding_navee_keep" volt:src="1ee9a12b9b9c18035ce3748052bd98f3e25f7ebe">Ja, blijven gebruiken</string>
     <string name="onboarding_navee_keep_detail" volt:src="151409ef6ea51114bcd159347c169d9c7d939986">Volt kopieert de sleutel van de NAVEE-app</string>
-    <string name="onboarding_navee_volt_only" volt:src="093949683e721cf4279764cca348df7159e35a68">Nee, alleen Volt</string>
+    <string name="onboarding_navee_volt_only" volt:src="093949683e721cf4279764cca348df7159e35a68" volt:attempt="2">Nee, alleen Volt, zonder NAVEE-app</string>
     <string name="onboarding_navee_volt_only_detail" volt:src="2b4d9cf36e8e1f9f902113f66dace77b9577e84d">Nieuwe eigenaarssleutel maken · niets nodig</string>
     <string name="onboarding_navee_not_sure" volt:src="912ce5ea7fcdd117d16a2a6e552369d558985d47">Twijfel je? Blijf hem voorlopig gebruiken</string>
     <string name="onboarding_kit_title" volt:src="46d176f6e58d795a2a983abefe657a3647cdd8fe">Wat heb je?</string>

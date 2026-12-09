@@ -271,7 +271,7 @@
     <string name="onboarding_ways_summary_phone" volt:src="95fc778aa2c0506012ea6d8ae25be273ba4e7574">Manter a app NAVEE · só este telemóvel</string>
     <string name="onboarding_ways_summary_keep" volt:src="8bf3a40776e212304098fe64f9319a6932262aec">Manter a app NAVEE</string>
     <string name="onboarding_ways_needs_kit" volt:src="f3cfeee7fe347278dc96dab0b501a2324207435e">Precisa de um computador e de um cabo USB</string>
-    <string name="onboarding_ways_only_without_navee" volt:src="38452ca5aa9b22389b37b028bee0a1c4659c2105">Só se deixares de usar a app NAVEE</string>
+    <string name="onboarding_ways_only_without_navee" volt:src="38452ca5aa9b22389b37b028bee0a1c4659c2105" volt:attempt="2">Só no caso de parar de usar a app NAVEE</string>
     <string name="onboarding_ways_keeps_navee" volt:src="083d912ba6b2ea1f0c3e5c6c0dc534abfbbcd4bb">A app NAVEE continua a funcionar</string>
     <string name="onboarding_ways_remove_first" volt:src="e85ae5c50596e23ff531ed22422011c9e565ced7">Se esta trotinete estiver na app NAVEE, remove-a primeiro nessa app. Uma trotinete que ainda tenha lá um proprietário recusa uma nova chave.</string>
     <string name="onboarding_ways_account" volt:src="add531a8f339d786cd6202f052b43aaee370dfd0">Usar o número da tua conta NAVEE</string>

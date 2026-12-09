@@ -521,6 +521,6 @@
     <string name="more_security_notice" volt:src="3068c3e0ae9f2abb9ae3ed2527e82538eb6cc207">Park hâlinde test edin. Yakınlıkla kilit açma ayarı etkinleştirildikten sonra scooter’ın bağlantısı kısa süreliğine kesilebilir; Volt yeniden bağlanır ve değişikliği onaylar.</string>
     <string name="more_scooters_unreadable_notice" volt:src="50084e06e435726f12bf0298d990f49e48ed1d63">Bazı kayıtlı scooter verileri okunamıyor. Volt bu verileri olduğu gibi saklar ve siz bunları kenara ayırana kadar scooterlarınızda yaptığınız değişiklikler kaydedilmez.</string>
     <string name="more_scooters_unreadable_set_aside" volt:src="181a32c071eedbf0bf06d9d06ff8a927e74c8600">Kenara ayır</string>
-    <string name="more_scooters_unreadable_confirm_body" volt:src="df6033571207ddf96ea9b2ab5cf0441acbf46fae">Volt’un okuyabildiği scooterlar listenizde kalacak. Kalan veriler bu telefonda olduğu gibi kalacak ve bir sonraki yedeğinize dahil edilecek.</string>
-    <string name="more_scooters_unreadable_first" volt:src="e4a033a8c66af852e56ce85909d909c96cb122f9">Önce “Scooterlarım” ekranında Volt’un okuyamadığı kayıtlı scooter verilerini kenara ayırın.</string>
+    <string name="more_scooters_unreadable_confirm_body" volt:src="df6033571207ddf96ea9b2ab5cf0441acbf46fae" volt:attempt="2">Volt’un okuyabildiği scooterlar listenizde kalır. Geri kalan veriler değiştirilmez, bu telefonda kalır ve bir sonraki yedeğinize eklenir.</string>
+    <string name="more_scooters_unreadable_first" volt:src="e4a033a8c66af852e56ce85909d909c96cb122f9" volt:attempt="2">Volt bazı kayıtlı scooter verilerini okuyamıyor. Önce “Scooterlarım” ekranında bu verileri bir kenara ayırın.</string>
 </resources>

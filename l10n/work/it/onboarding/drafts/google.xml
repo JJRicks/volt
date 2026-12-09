@@ -254,7 +254,7 @@
     <string name="onboarding_navee_body" volt:src="b0d4e177f50387c74a9a32f1287674427d57c591">Volt può condividere la chiave dell\'app NAVEE, così funzionano entrambe le app. Oppure Volt crea una propria chiave, e l\'app NAVEE smette di funzionare con questo monopattino.</string>
     <string name="onboarding_navee_keep" volt:src="1ee9a12b9b9c18035ce3748052bd98f3e25f7ebe">Sì, mantienila</string>
     <string name="onboarding_navee_keep_detail" volt:src="151409ef6ea51114bcd159347c169d9c7d939986">Volt copia la chiave dell\'app NAVEE</string>
-    <string name="onboarding_navee_volt_only" volt:src="093949683e721cf4279764cca348df7159e35a68">No, solo Volt</string>
+    <string name="onboarding_navee_volt_only" volt:src="093949683e721cf4279764cca348df7159e35a68" volt:attempt="2">No, solo Volt</string>
     <string name="onboarding_navee_volt_only_detail" volt:src="2b4d9cf36e8e1f9f902113f66dace77b9577e84d">Crea una nuova chiave del proprietario · non serve nulla</string>
     <string name="onboarding_navee_not_sure" volt:src="912ce5ea7fcdd117d16a2a6e552369d558985d47">Non sei sicuro? Mantienila per ora</string>
     <string name="onboarding_kit_title" volt:src="46d176f6e58d795a2a983abefe657a3647cdd8fe">Cosa hai a disposizione?</string>
@@ -271,7 +271,7 @@
     <string name="onboarding_ways_summary_phone" volt:src="95fc778aa2c0506012ea6d8ae25be273ba4e7574">Mantieni l\'app NAVEE · solo questo telefono</string>
     <string name="onboarding_ways_summary_keep" volt:src="8bf3a40776e212304098fe64f9319a6932262aec">Mantieni l\'app NAVEE</string>
     <string name="onboarding_ways_needs_kit" volt:src="f3cfeee7fe347278dc96dab0b501a2324207435e">Richiede un computer e un cavo USB</string>
-    <string name="onboarding_ways_only_without_navee" volt:src="38452ca5aa9b22389b37b028bee0a1c4659c2105">Solo se smetti di usare l\'app NAVEE</string>
+    <string name="onboarding_ways_only_without_navee" volt:src="38452ca5aa9b22389b37b028bee0a1c4659c2105" volt:attempt="2">Solo se interrompi l\'uso dell\'app NAVEE</string>
     <string name="onboarding_ways_keeps_navee" volt:src="083d912ba6b2ea1f0c3e5c6c0dc534abfbbcd4bb">Mantiene funzionante l\'app NAVEE</string>
     <string name="onboarding_ways_remove_first" volt:src="e85ae5c50596e23ff531ed22422011c9e565ced7">Se questo monopattino è nell\'app NAVEE, rimuovilo prima da lì. Un monopattino che ha ancora un proprietario lì rifiuta una nuova chiave.</string>
     <string name="onboarding_ways_account" volt:src="add531a8f339d786cd6202f052b43aaee370dfd0">Usa il numero del tuo account NAVEE</string>

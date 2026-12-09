@@ -253,7 +253,7 @@
     <string name="onboarding_navee_body" volt:src="b0d4e177f50387c74a9a32f1287674427d57c591">Volt kan dela NAVEE-appens nyckel, så att båda apparna fungerar. Eller så skapar Volt en egen nyckel, och NAVEE-appen slutar fungera med den här elsparkcykeln.</string>
     <string name="onboarding_navee_keep" volt:src="1ee9a12b9b9c18035ce3748052bd98f3e25f7ebe">Ja, behåll den</string>
     <string name="onboarding_navee_keep_detail" volt:src="151409ef6ea51114bcd159347c169d9c7d939986">Volt kopierar NAVEE-appens nyckel</string>
-    <string name="onboarding_navee_volt_only" volt:src="093949683e721cf4279764cca348df7159e35a68">Nej, bara Volt</string>
+    <string name="onboarding_navee_volt_only" volt:src="093949683e721cf4279764cca348df7159e35a68" volt:attempt="2">Nej, bara Volt, utan NAVEE-appen</string>
     <string name="onboarding_navee_volt_only_detail" volt:src="2b4d9cf36e8e1f9f902113f66dace77b9577e84d">Skapa en ny ägarnyckel · kräver inget</string>
     <string name="onboarding_navee_not_sure" volt:src="912ce5ea7fcdd117d16a2a6e552369d558985d47">Osäker? Behåll den tills vidare</string>
     <string name="onboarding_kit_title" volt:src="46d176f6e58d795a2a983abefe657a3647cdd8fe">Vad har du?</string>

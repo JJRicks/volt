@@ -529,6 +529,6 @@
     <string name="more_security_notice" volt:src="3068c3e0ae9f2abb9ae3ed2527e82538eb6cc207">Teste com o patinete estacionado. Depois que o desbloqueio por proximidade for ativado, o patinete pode desconectar por um momento; o Volt reconecta e confirma a alteração.</string>
     <string name="more_scooters_unreadable_notice" volt:src="50084e06e435726f12bf0298d990f49e48ed1d63">Não é possível ler alguns dados salvos de patinetes. O Volt os mantém inalterados, e as alterações nos seus patinetes não serão salvas até que você os separe.</string>
     <string name="more_scooters_unreadable_set_aside" volt:src="181a32c071eedbf0bf06d9d06ff8a927e74c8600">Separar</string>
-    <string name="more_scooters_unreadable_confirm_body" volt:src="df6033571207ddf96ea9b2ab5cf0441acbf46fae">Os patinetes que o Volt consegue ler continuam na sua lista. O restante permanece neste telefone, inalterado, e será incluído no seu próximo backup.</string>
+    <string name="more_scooters_unreadable_confirm_body" volt:src="df6033571207ddf96ea9b2ab5cf0441acbf46fae" volt:attempt="2">Os patinetes que o Volt consegue ler continuam na sua lista. O restante permanece neste telefone, sem alterações, e entra no seu próximo backup.</string>
     <string name="more_scooters_unreadable_first" volt:src="e4a033a8c66af852e56ce85909d909c96cb122f9">Primeiro, separe em “Meus patinetes” os dados salvos de patinetes que o Volt não consegue ler.</string>
 </resources>

@@ -529,6 +529,6 @@
     <string name="more_security_notice" volt:src="3068c3e0ae9f2abb9ae3ed2527e82538eb6cc207">Esegui il test da fermo. Dopo aver attivato lo sblocco di prossimità, il monopattino potrebbe disconnettersi per un momento; Volt si riconnette e conferma la modifica.</string>
     <string name="more_scooters_unreadable_notice" volt:src="50084e06e435726f12bf0298d990f49e48ed1d63">Non è possibile leggere alcuni dati salvati dei monopattini. Volt li mantiene invariati e le modifiche ai tuoi monopattini non vengono salvate finché non li metti da parte.</string>
     <string name="more_scooters_unreadable_set_aside" volt:src="181a32c071eedbf0bf06d9d06ff8a927e74c8600">Metti da parte</string>
-    <string name="more_scooters_unreadable_confirm_body" volt:src="df6033571207ddf96ea9b2ab5cf0441acbf46fae">I monopattini che Volt riesce a leggere rimangono nel tuo elenco. Il resto rimane su questo telefono, invariato, e verrà incluso nel tuo prossimo backup.</string>
+    <string name="more_scooters_unreadable_confirm_body" volt:src="df6033571207ddf96ea9b2ab5cf0441acbf46fae" volt:attempt="2">I monopattini che Volt riesce a leggere restano nel tuo elenco. Il resto rimane su questo telefono, senza modifiche, e andrà nel tuo prossimo backup.</string>
     <string name="more_scooters_unreadable_first" volt:src="e4a033a8c66af852e56ce85909d909c96cb122f9">Prima metti da parte i dati salvati dei monopattini che Volt non riesce a leggere, in «I miei monopattini».</string>
 </resources>

@@ -251,12 +251,12 @@
     <string name="onboarding_have_no" volt:src="5b513535c95c17682f39b37205e13f555ebac28f">Non, c’est ma première fois</string>
     <string name="onboarding_have_no_detail" volt:src="3cc9e5ddcafb0f052f320dc010ced44a1b1eb44b">Volt vous aide à obtenir une clé</string>
     <string name="onboarding_navee_title" volt:src="b00bea6e1e1958c1ea3ca2330b12a683a6b62703">Continuer à utiliser l’application NAVEE avec cette trottinette ?</string>
-    <string name="onboarding_navee_body" volt:src="b0d4e177f50387c74a9a32f1287674427d57c591">Volt peut partager la clé de l’application NAVEE, pour que les deux applications fonctionnent. Sinon, Volt crée sa propre clé et l’application NAVEE ne fonctionne plus avec cette trottinette.</string>
+    <string name="onboarding_navee_body" volt:src="b0d4e177f50387c74a9a32f1287674427d57c591" volt:attempt="2">Volt peut partager la clé de l’application NAVEE : les deux applications fonctionnent alors. Sinon, Volt crée sa propre clé et l’application NAVEE cesse de fonctionner avec cette trottinette.</string>
     <string name="onboarding_navee_keep" volt:src="1ee9a12b9b9c18035ce3748052bd98f3e25f7ebe">Oui, la conserver</string>
     <string name="onboarding_navee_keep_detail" volt:src="151409ef6ea51114bcd159347c169d9c7d939986">Volt copie la clé de l’application NAVEE</string>
     <string name="onboarding_navee_volt_only" volt:src="093949683e721cf4279764cca348df7159e35a68">Non, Volt seulement</string>
     <string name="onboarding_navee_volt_only_detail" volt:src="2b4d9cf36e8e1f9f902113f66dace77b9577e84d">Créer une nouvelle clé de propriétaire · ne nécessite rien</string>
-    <string name="onboarding_navee_not_sure" volt:src="912ce5ea7fcdd117d16a2a6e552369d558985d47">Vous hésitez ? La conserver pour le moment</string>
+    <string name="onboarding_navee_not_sure" volt:src="912ce5ea7fcdd117d16a2a6e552369d558985d47" volt:attempt="2">Vous n’êtes pas sûr ? Gardez-la pour le moment</string>
     <string name="onboarding_kit_title" volt:src="46d176f6e58d795a2a983abefe657a3647cdd8fe">De quoi disposez-vous ?</string>
     <string name="onboarding_kit_body" volt:src="14ff88a899b488e552b66bb5d308cd46946fe5cb">Cochez tout ce que vous pouvez utiliser. Volt choisit la méthode la plus simple.</string>
     <string name="onboarding_kit_phone" volt:src="bc726c146918e684c99e763f956fe4ee27ed2940">Téléphone Android</string>
@@ -271,7 +271,7 @@
     <string name="onboarding_ways_summary_phone" volt:src="95fc778aa2c0506012ea6d8ae25be273ba4e7574">Conservation de l’application NAVEE · ce téléphone seulement</string>
     <string name="onboarding_ways_summary_keep" volt:src="8bf3a40776e212304098fe64f9319a6932262aec">Conservation de l’application NAVEE</string>
     <string name="onboarding_ways_needs_kit" volt:src="f3cfeee7fe347278dc96dab0b501a2324207435e">Nécessite un ordinateur et un câble USB</string>
-    <string name="onboarding_ways_only_without_navee" volt:src="38452ca5aa9b22389b37b028bee0a1c4659c2105">Seulement si vous cessez d’utiliser l’application NAVEE</string>
+    <string name="onboarding_ways_only_without_navee" volt:src="38452ca5aa9b22389b37b028bee0a1c4659c2105" volt:attempt="2">Seulement si vous arrêtez d’utiliser l’application NAVEE</string>
     <string name="onboarding_ways_keeps_navee" volt:src="083d912ba6b2ea1f0c3e5c6c0dc534abfbbcd4bb">L’application NAVEE continuera de fonctionner</string>
     <string name="onboarding_ways_remove_first" volt:src="e85ae5c50596e23ff531ed22422011c9e565ced7">Si cette trottinette figure dans l’application NAVEE, retirez-la d’abord de cette application. Une trottinette qui y a encore un propriétaire refuse une nouvelle clé.</string>
     <string name="onboarding_ways_account" volt:src="add531a8f339d786cd6202f052b43aaee370dfd0">Utiliser votre numéro de compte NAVEE</string>
@@ -280,7 +280,7 @@
     <string name="onboarding_step_navee_app" volt:src="5dc1e3308df6c41545b1681a277980b135100095">Application NAVEE</string>
     <string name="onboarding_step_what_you_have" volt:src="e56161d3077a6262c7dfc93e3bd66b3fafb20189">Ce dont vous disposez</string>
     <string name="onboarding_step_your_way" volt:src="13d667b5096794b7dd43d58bcb2dfab6ff8fe22c">Votre méthode</string>
-    <string name="onboarding_account_body" volt:src="339f006b1c659da6b68edacf0e605e4a7bb48f3d">Volt crée votre clé de propriétaire à partir de votre numéro de compte NAVEE. C’est la clé que l’application NAVEE utilise déjà : elle continue donc de fonctionner.</string>
+    <string name="onboarding_account_body" volt:src="339f006b1c659da6b68edacf0e605e4a7bb48f3d" volt:attempt="2">Volt crée votre clé de propriétaire à partir du numéro de votre compte NAVEE. C’est la clé que l’application NAVEE utilise déjà, donc l’application NAVEE continue de fonctionner.</string>
     <string name="onboarding_account_not_a_number" volt:src="cff1084cca5f1088f3df6a34fe2303cc4fcc3c66">Uniquement les chiffres 0–9.</string>
     <string name="onboarding_account_zero" volt:src="5d1c03b5017fd9ed8bd77b0acae599dd8f99f078">0 n’est pas un numéro de compte.</string>
     <string name="onboarding_account_too_long" volt:src="6add26199a416365c2b5eac8fcc06fcbcad0a126">Ce numéro est trop long pour être un numéro de compte.</string>

@@ -272,7 +272,7 @@
     <string name="onboarding_ways_summary_phone" volt:src="95fc778aa2c0506012ea6d8ae25be273ba4e7574">Dalsze korzystanie z aplikacji NAVEE · tylko ten telefon</string>
     <string name="onboarding_ways_summary_keep" volt:src="8bf3a40776e212304098fe64f9319a6932262aec">Dalsze korzystanie z aplikacji NAVEE</string>
     <string name="onboarding_ways_needs_kit" volt:src="f3cfeee7fe347278dc96dab0b501a2324207435e">Wymaga komputera i kabla USB</string>
-    <string name="onboarding_ways_only_without_navee" volt:src="38452ca5aa9b22389b37b028bee0a1c4659c2105">Tylko jeśli przestaniesz korzystać z aplikacji NAVEE</string>
+    <string name="onboarding_ways_only_without_navee" volt:src="38452ca5aa9b22389b37b028bee0a1c4659c2105" volt:attempt="2">Tylko jeśli przestaniesz korzystać z aplikacji NAVEE</string>
     <string name="onboarding_ways_keeps_navee" volt:src="083d912ba6b2ea1f0c3e5c6c0dc534abfbbcd4bb">Aplikacja NAVEE będzie nadal działać</string>
     <string name="onboarding_ways_remove_first" volt:src="e85ae5c50596e23ff531ed22422011c9e565ced7">Jeśli ta hulajnoga jest w aplikacji NAVEE, najpierw należy ją stamtąd usunąć. Hulajnoga, która nadal ma tam właściciela, odrzuca nowy klucz.</string>
     <string name="onboarding_ways_account" volt:src="add531a8f339d786cd6202f052b43aaee370dfd0">Użyj numeru konta NAVEE</string>
@@ -281,7 +281,7 @@
     <string name="onboarding_step_navee_app" volt:src="5dc1e3308df6c41545b1681a277980b135100095">Aplikacja NAVEE</string>
     <string name="onboarding_step_what_you_have" volt:src="e56161d3077a6262c7dfc93e3bd66b3fafb20189">Co masz</string>
     <string name="onboarding_step_your_way" volt:src="13d667b5096794b7dd43d58bcb2dfab6ff8fe22c">Twój sposób</string>
-    <string name="onboarding_account_body" volt:src="339f006b1c659da6b68edacf0e605e4a7bb48f3d">Volt tworzy Twój klucz właściciela na podstawie numeru Twojego konta NAVEE. To klucz, którego aplikacja NAVEE już używa, więc będzie ona nadal działać.</string>
+    <string name="onboarding_account_body" volt:src="339f006b1c659da6b68edacf0e605e4a7bb48f3d" volt:attempt="2">Aplikacja Volt tworzy Twój klucz właściciela na podstawie numeru Twojego konta NAVEE. To klucz, którego używa już aplikacja NAVEE, więc aplikacja NAVEE nadal działa.</string>
     <string name="onboarding_account_not_a_number" volt:src="cff1084cca5f1088f3df6a34fe2303cc4fcc3c66">Tylko cyfry 0–9.</string>
     <string name="onboarding_account_zero" volt:src="5d1c03b5017fd9ed8bd77b0acae599dd8f99f078">0 nie jest numerem konta.</string>
     <string name="onboarding_account_too_long" volt:src="6add26199a416365c2b5eac8fcc06fcbcad0a126">Ten numer jest za długi jak na numer konta.</string>

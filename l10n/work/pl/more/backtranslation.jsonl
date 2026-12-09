@@ -260,3 +260,4 @@
 {"back":"Show","key":"more_scooters_account_show","model":"gpt-6.2-sol","model_reported":"gpt-6.2-sol","provider":"openai","source_sha1":"155587b9630b340750348adf922b5518805e84b2","target":"Pokaż"}
 {"back":"Hide","key":"more_scooters_account_hide","model":"gpt-6.2-sol","model_reported":"gpt-6.2-sol","provider":"openai","source_sha1":"403079455c996b2e03c488ed53b3897f5d941537","target":"Ukryj"}
 {"back":"The account number was copied.","key":"more_scooters_account_copied","model":"gpt-6.2-sol","model_reported":"gpt-6.2-sol","provider":"openai","source_sha1":"7423870506ce769d548f7e21ba98fefb12663e03","target":"Skopiowano numer konta."}
+{"back":"Set aside","key":"more_scooters_unreadable_set_aside","model":"gpt-6.2-sol","model_reported":"gpt-6.2-sol","provider":"openai","source_sha1":"181a32c071eedbf0bf06d9d06ff8a927e74c8600","target":"Odłóż na bok"}

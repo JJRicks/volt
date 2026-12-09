@@ -141,3 +141,5 @@
 {"chunk":0,"draft":"google","keys":4,"model":"gemini-3.8-flash","provider":"google","stage":"api-call","step":"draft","usage":{"candidatesTokenCount":201,"promptTokenCount":14893,"thoughtsTokenCount":3925,"totalTokenCount":19019},"when":"2026-12-09T01:39:35Z"}
 {"calls":1,"chunk":0,"draft":"google","keys":4,"model":"gemini-3.8-flash","model_reported":"gemini-3.8-flash","provider":"google","received":4,"stage":"draft","top_up":true,"when":"2026-12-09T01:39:35Z"}
 {"chunks":1,"draft":"claude-opus","keys":4,"model":"claude-opus-5-5","problems":0,"provider":"claude","set":"24b92d376645","stage":"import-chunks","when":"2026-12-09T01:43:40Z"}
+{"chunk":0,"draft":"google","keys":1,"model":"gemini-3.8-flash","provider":"google","stage":"api-call","step":"redraft","usage":{"candidatesTokenCount":126,"promptTokenCount":13580,"thoughtsTokenCount":2275,"totalTokenCount":15981},"when":"2026-12-09T01:46:48Z"}
+{"calls":1,"draft":"google","failed":1,"keys":1,"lacking":0,"missing":{},"model":"gemini-3.8-flash","model_reported":"gemini-3.8-flash","provider":"google","received":1,"stage":"redraft","when":"2026-12-09T01:46:48Z"}

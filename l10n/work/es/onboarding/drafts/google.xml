@@ -256,7 +256,7 @@
     <string name="onboarding_navee_keep_detail" volt:src="151409ef6ea51114bcd159347c169d9c7d939986">Volt copia la clave de la app de NAVEE</string>
     <string name="onboarding_navee_volt_only" volt:src="093949683e721cf4279764cca348df7159e35a68">No, solo Volt</string>
     <string name="onboarding_navee_volt_only_detail" volt:src="2b4d9cf36e8e1f9f902113f66dace77b9577e84d">Crear una clave de propietario nueva · no necesita nada</string>
-    <string name="onboarding_navee_not_sure" volt:src="912ce5ea7fcdd117d16a2a6e552369d558985d47">¿Tienes dudas? Consérvala por ahora</string>
+    <string name="onboarding_navee_not_sure" volt:src="912ce5ea7fcdd117d16a2a6e552369d558985d47" volt:attempt="2">¿No estás seguro? Consérvala por ahora</string>
     <string name="onboarding_kit_title" volt:src="46d176f6e58d795a2a983abefe657a3647cdd8fe">¿Qué tienes?</string>
     <string name="onboarding_kit_body" volt:src="14ff88a899b488e552b66bb5d308cd46946fe5cb">Marca todo lo que puedas usar. Volt elige el método más fácil.</string>
     <string name="onboarding_kit_phone" volt:src="bc726c146918e684c99e763f956fe4ee27ed2940">Teléfono Android</string>
@@ -271,7 +271,7 @@
     <string name="onboarding_ways_summary_phone" volt:src="95fc778aa2c0506012ea6d8ae25be273ba4e7574">Conservando la app de NAVEE · solo este teléfono</string>
     <string name="onboarding_ways_summary_keep" volt:src="8bf3a40776e212304098fe64f9319a6932262aec">Conservando la app de NAVEE</string>
     <string name="onboarding_ways_needs_kit" volt:src="f3cfeee7fe347278dc96dab0b501a2324207435e">Necesita una computadora y un cable USB</string>
-    <string name="onboarding_ways_only_without_navee" volt:src="38452ca5aa9b22389b37b028bee0a1c4659c2105">Solo si dejas de usar la app de NAVEE</string>
+    <string name="onboarding_ways_only_without_navee" volt:src="38452ca5aa9b22389b37b028bee0a1c4659c2105" volt:attempt="2">Solo si decides detener el uso de la app de NAVEE</string>
     <string name="onboarding_ways_keeps_navee" volt:src="083d912ba6b2ea1f0c3e5c6c0dc534abfbbcd4bb">Mantiene la app de NAVEE en funcionamiento</string>
     <string name="onboarding_ways_remove_first" volt:src="e85ae5c50596e23ff531ed22422011c9e565ced7">Si este patinete está en la app de NAVEE, elimínalo de allí primero. Un patinete que todavía tiene un propietario allí rechaza una clave nueva.</string>
     <string name="onboarding_ways_account" volt:src="add531a8f339d786cd6202f052b43aaee370dfd0">Usar tu número de cuenta de NAVEE</string>

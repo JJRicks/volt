@@ -254,7 +254,7 @@
     <string name="onboarding_navee_body" volt:src="b0d4e177f50387c74a9a32f1287674427d57c591">Volt può condividere la chiave dell\'app NAVEE, così funzionano entrambe le app. Oppure Volt crea una chiave propria, e l\'app NAVEE smette di funzionare con questo monopattino.</string>
     <string name="onboarding_navee_keep" volt:src="1ee9a12b9b9c18035ce3748052bd98f3e25f7ebe">Sì, continua a usarla</string>
     <string name="onboarding_navee_keep_detail" volt:src="151409ef6ea51114bcd159347c169d9c7d939986">Volt copia la chiave dell\'app NAVEE</string>
-    <string name="onboarding_navee_volt_only" volt:src="093949683e721cf4279764cca348df7159e35a68">No, solo Volt</string>
+    <string name="onboarding_navee_volt_only" volt:src="093949683e721cf4279764cca348df7159e35a68" volt:attempt="2">No, solo Volt, senza l\'app NAVEE</string>
     <string name="onboarding_navee_volt_only_detail" volt:src="2b4d9cf36e8e1f9f902113f66dace77b9577e84d">Crea una nuova chiave del proprietario · non serve altro</string>
     <string name="onboarding_navee_not_sure" volt:src="912ce5ea7fcdd117d16a2a6e552369d558985d47">Non sei sicuro? Per ora continua a usarla</string>
     <string name="onboarding_kit_title" volt:src="46d176f6e58d795a2a983abefe657a3647cdd8fe">Cosa hai a disposizione?</string>

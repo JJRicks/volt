@@ -250,10 +250,10 @@
     <string name="onboarding_have_no" volt:src="5b513535c95c17682f39b37205e13f555ebac28f">Nein, ich bin zum ersten Mal hier</string>
     <string name="onboarding_have_no_detail" volt:src="3cc9e5ddcafb0f052f320dc010ced44a1b1eb44b">Volt hilft dir, einen Besitzerschlüssel zu bekommen</string>
     <string name="onboarding_navee_title" volt:src="b00bea6e1e1958c1ea3ca2330b12a683a6b62703">Die NAVEE-App mit diesem Scooter weiter nutzen?</string>
-    <string name="onboarding_navee_body" volt:src="b0d4e177f50387c74a9a32f1287674427d57c591">Volt kann den Besitzerschlüssel der NAVEE-App mitbenutzen, sodass beide Apps funktionieren. Oder Volt erstellt einen eigenen Besitzerschlüssel und die NAVEE-App funktioniert mit diesem Scooter nicht mehr.</string>
+    <string name="onboarding_navee_body" volt:src="b0d4e177f50387c74a9a32f1287674427d57c591" volt:attempt="2">Volt kann den Besitzerschlüssel der NAVEE-App mitbenutzen, sodass beide Apps funktionieren. Oder Volt erstellt einen eigenen Besitzerschlüssel und die NAVEE-App hört auf, mit diesem Scooter zu funktionieren.</string>
     <string name="onboarding_navee_keep" volt:src="1ee9a12b9b9c18035ce3748052bd98f3e25f7ebe">Ja, weiter nutzen</string>
     <string name="onboarding_navee_keep_detail" volt:src="151409ef6ea51114bcd159347c169d9c7d939986">Volt kopiert den Besitzerschlüssel der NAVEE-App</string>
-    <string name="onboarding_navee_volt_only" volt:src="093949683e721cf4279764cca348df7159e35a68">Nein, nur Volt</string>
+    <string name="onboarding_navee_volt_only" volt:src="093949683e721cf4279764cca348df7159e35a68" volt:attempt="2">Nein, nur Volt</string>
     <string name="onboarding_navee_volt_only_detail" volt:src="2b4d9cf36e8e1f9f902113f66dace77b9577e84d">Neuen Besitzerschlüssel erstellen · benötigt nichts</string>
     <string name="onboarding_navee_not_sure" volt:src="912ce5ea7fcdd117d16a2a6e552369d558985d47">Nicht sicher? Vorläufig weiter nutzen</string>
     <string name="onboarding_kit_title" volt:src="46d176f6e58d795a2a983abefe657a3647cdd8fe">Was hast du?</string>
@@ -270,7 +270,7 @@
     <string name="onboarding_ways_summary_phone" volt:src="95fc778aa2c0506012ea6d8ae25be273ba4e7574">NAVEE-App weiter nutzen · nur dieses Telefon</string>
     <string name="onboarding_ways_summary_keep" volt:src="8bf3a40776e212304098fe64f9319a6932262aec">NAVEE-App weiter nutzen</string>
     <string name="onboarding_ways_needs_kit" volt:src="f3cfeee7fe347278dc96dab0b501a2324207435e">Benötigt einen Computer und ein USB-Kabel</string>
-    <string name="onboarding_ways_only_without_navee" volt:src="38452ca5aa9b22389b37b028bee0a1c4659c2105">Nur wenn du die NAVEE-App nicht mehr nutzt</string>
+    <string name="onboarding_ways_only_without_navee" volt:src="38452ca5aa9b22389b37b028bee0a1c4659c2105" volt:attempt="2">Nur wenn du die Nutzung der NAVEE-App beendest</string>
     <string name="onboarding_ways_keeps_navee" volt:src="083d912ba6b2ea1f0c3e5c6c0dc534abfbbcd4bb">Die NAVEE-App funktioniert weiterhin</string>
     <string name="onboarding_ways_remove_first" volt:src="e85ae5c50596e23ff531ed22422011c9e565ced7">Wenn dieser Scooter in der NAVEE-App ist, entferne ihn dort zuerst. Ein Scooter, der dort noch einen Besitzer hat, lehnt einen neuen Besitzerschlüssel ab.</string>
     <string name="onboarding_ways_account" volt:src="add531a8f339d786cd6202f052b43aaee370dfd0">Deine NAVEE-Kontonummer verwenden</string>
