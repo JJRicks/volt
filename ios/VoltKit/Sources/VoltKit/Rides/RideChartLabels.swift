@@ -1,18 +1,19 @@
 // The full chart's axis and timeline labels (RideChartView.axisNumber, number, time, tickTime): each series' own axis
 // numbers (speed to one place, others by size: none from 100, one from 10, two below; near-zero shown as 0), and the
-// timeline's "m:ss" ticks, "m:ss.t" when ticks are under a second apart. ASCII digits (Fmt.locale(Locale.US)).
+// timeline's "m:ss" ticks, "m:ss.t" when ticks are under a second apart. Axis numbers in the shown language
+// (Fmt.locale(Locale.US): ASCII in English); the timeline keeps Locale.US.
 import Foundation
 
 public enum RideChartLabels {
     /// An axis number for the series (RideChartView.axisNumber).
     public static func axisNumber(unit: String, _ value: Double) -> String {
-        if unit == "mph" || unit == "km/h" { return JavaFormat.fixed(abs(value) < 0.05 ? 0 : value, 1) }
+        if unit == "mph" || unit == "km/h" { return Fmt.decimal(.us, abs(value) < 0.05 ? 0 : value, 1) }
         return number(value)
     }
     /// RideChartView.number.
     public static func number(_ value: Double) -> String {
         let v = abs(value) < 0.005 ? 0 : value
-        return JavaFormat.fixed(v, abs(v) >= 100 ? 0 : abs(v) >= 10 ? 1 : 2)
+        return Fmt.decimal(.us, v, abs(v) >= 100 ? 0 : abs(v) >= 10 ? 1 : 2)
     }
     /// "m:ss" from the ride's start (RideChartView.time): whole seconds, never below 0.
     public static func time(_ ms: Double) -> String {

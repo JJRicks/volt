@@ -348,7 +348,7 @@ struct RideChartPanel: View {
         if s.key == GpsAccuracy.key { return GpsAccuracy.sampleText(v, unit: s.unit) }
         let places = s.unit == "mph" || s.unit == "km/h" ? 1 : 2
         let raw = abs(v) < pow(10, -Double(places)) / 2 ? 0 : v
-        return TextCatalog.string("fmt_quantity", JavaFormat.fixed(raw, places), s.unit)
+        return TextCatalog.string("fmt_quantity", Fmt.decimal(.us, raw, places), s.unit)
     }
 
     /// RideChartView's axis mark: GPS accuracy's whole numbers ("≥40" on top when worse fixes draw at the edge), else

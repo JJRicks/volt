@@ -204,7 +204,7 @@ public enum HubSearch {
     /// HubText.lightFamilyNames: a light family's page title and its on/off control's name; empty for any other page.
     public static func lightFamilyNames(_ page: String) -> [String?] {
         // The on/off control (line_light, star_light) is named by controls_feature_line_lights / _star_lights, read here in
-        // the language shown now (the catalogue's labels are read once).
+        // the language shown now.
         let family = page == HubPages.lightsLine ? "controls_feature_line_lights" : page == HubPages.lightsStar ? "controls_feature_star_lights" : nil
         guard let family else { return [] }
         return [HubPages.title(page), TextCatalog.string(family)]

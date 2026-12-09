@@ -179,6 +179,18 @@ final class ChargeRecordingTests: XCTestCase {
 
     // MARK: a charge from plug-in to full
 
+    /// Before any recording, the status line ("No charge recording yet") is worded when read: made in English at launch,
+    /// then shown in German, it says the German words, and English again after (#1036 r2 sweep).
+    func testTheStatusBeforeAnyRecordingFollowsTheShownLanguage() {
+        XCTAssertEqual(charges.statusLine(), TextCatalog.render("service_charge_none", language: "en"))
+        TextCatalog.chosenLanguage = "de"
+        defer { TextCatalog.chosenLanguage = AppLanguages.english }
+        XCTAssertEqual(charges.statusLine(), TextCatalog.render("service_charge_none", language: "de"))
+        XCTAssertEqual(charges.statusText, TextCatalog.render("service_charge_none", language: "de"))
+        TextCatalog.chosenLanguage = AppLanguages.english
+        XCTAssertEqual(charges.statusLine(), TextCatalog.render("service_charge_none", language: "en"))
+    }
+
     func testChargeWithAPauseAndAGapRecordedToFull() throws {
         let c = try connect()
         XCTAssertNil(charges.unavailable(), charges.unavailable() ?? "")

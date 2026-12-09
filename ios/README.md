@@ -415,8 +415,13 @@ iOS workflow fail when either is out of date.
   language whose text is shown ("other" when that item is missing); numbers as plain ASCII digits. `TextCatalog`
   renders itself rather than through `Bundle.localizedString`, so the text is Java's to the byte and the app never
   follows the phone's language on its own. The plural rules are also checked against Apple's own CLDR data.
-- **Languages:** only English is switched on (`TextCatalog.enabledLanguages`). The other ten are generated and tested,
-  and the language lane switches them on after translating the iPhone-only keys.
+- **Languages:** Android's eleven are switched on (`TextCatalog.enabledLanguages`, the same list as Android's
+  `res/xml/locales_config.xml`), and both Info.plists declare them (`CFBundleLocalizations`, checked by
+  `gen_ios_catalog.py`), so iOS Settings' per-app Language page offers them; System default follows it. The app reads
+  English and the shown language from the catalog, another one when first asked for. Numbers go through `Fmt`
+  (`Text/Fmt.swift`, Java's `Fmt`): Locale.US's ASCII while English is shown, the language's separators otherwise.
+  The permission prompts come from `ios_permission_` keys (`App/Sources/InfoPlist.xcstrings`, generated), the widget
+  gallery's words from `Live/Extension/Widgets.xcstrings` (generated); an iPhone-only key a language lacks shows English.
 - **The iPhone-only keys' translations** live in `ios/Text/values-<qual>/strings_ios.xml`, the same folders as
   Android's `res/values-<qual>/` (`values-pt` is pt-PT, `values-pt-rBR` pt-BR, which falls back to `values-pt` for a key
   it lacks, as on Android). The translation council writes them (`l10n/README.md`, "The iPhone-only area": the area

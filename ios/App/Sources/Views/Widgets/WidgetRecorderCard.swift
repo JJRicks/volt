@@ -58,11 +58,11 @@ enum RecorderCardLook {
     static func parts(distanceKm: Double?, measuredWh: Double?, units: String) -> [String] {
         var out: [String] = []
         if let km = distanceKm {
-            let metric = TextCatalog.string("fmt_quantity", JavaFormat.fixed(km, 1), TextCatalog.string("units_km"))
-            let miles = TextCatalog.string("fmt_quantity", JavaFormat.fixed(km / DisplayUnits.kmPerMile, 1), TextCatalog.string("units_mi"))
+            let metric = TextCatalog.string("fmt_quantity", Fmt.decimal(.us, km, 1), TextCatalog.string("units_km"))
+            let miles = TextCatalog.string("fmt_quantity", Fmt.decimal(.us, km / DisplayUnits.kmPerMile, 1), TextCatalog.string("units_mi"))
             out.append(units == "km" ? metric : units == "dual" ? TextCatalog.string("fmt_dual", miles, metric) : miles)
         }
-        if let wh = measuredWh { out.append(TextCatalog.string("fmt_quantity", JavaFormat.fixed(wh, 0), TextCatalog.string("units_watt_hour"))) }
+        if let wh = measuredWh { out.append(TextCatalog.string("fmt_quantity", Fmt.decimal(.us, wh, 0), TextCatalog.string("units_watt_hour"))) }
         return out
     }
 

@@ -61,11 +61,7 @@ public struct RideFormatted: Equatable, Sendable, CustomStringConvertible {
     static func dual(_ imperial: RideFormatted, _ metric: RideFormatted) -> RideFormatted { compose(RideWords.dual, imperial, metric) }
     /// Fmt.decimalNumber(Locale.US, value, decimals). A value that isn't finite reads as Java's String.format writes it:
     /// "NaN", "Infinity" or "-Infinity" (never a trap: a corrupted ride can carry one).
-    static func decimal(_ value: Double, _ decimals: Int) -> RideFormatted {
-        if value.isNaN { return number("NaN") }
-        if value.isInfinite { return number(value < 0 ? "-Infinity" : "Infinity") }
-        return number(JavaFormat.fixed(value, Swift.max(0, Swift.min(6, decimals))))
-    }
+    static func decimal(_ value: Double, _ decimals: Int) -> RideFormatted { number(Fmt.decimal(.us, value, decimals)) }
 }
 
 /// The Rides screen's measured values (RideText.java). `units` is the preference: "mi", "km" or "dual".

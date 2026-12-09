@@ -233,7 +233,8 @@ public enum AppLanguages {
             let code = locale.language.languageCode?.identifier ?? ""
             let region = locale.region?.identifier ?? ""
             for candidate in [code + "-" + region, code] where finished.contains(candidate) { return candidate }
-            if code == "pt", let pt = finished.first(where: { $0.hasPrefix("pt-") }) { return pt }
+            // Android's values-pt is pt-PT, so every Portuguese but Brazil's (pt-AO, pt-MZ, a bare pt) shows pt-PT.
+            if code == "pt", let pt = ["pt-PT", "pt-BR"].first(where: finished.contains) { return pt }
         }
         return english
     }
