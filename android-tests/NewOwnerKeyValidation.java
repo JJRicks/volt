@@ -78,12 +78,13 @@ import com.jjricks.volt.ScooterService;
  *   -e theme dark|light   -e text_scale 1|1.4   -e label <screen-size label for screenshot names>
  */
 public final class NewOwnerKeyValidation extends ValidationInstrumentation {
-    private static final int PATH = 1, IMPORT = 6, IDENTITY = 7, CONNECT = 9, DONE = 10;
+    /** PATH is setup's route list: since 2.0.8 the ways page (WAYS, 13), after the questions (FIRST_QUESTION 1, KEEP 11). */
+    private static final int PATH = 13, IMPORT = 6, IDENTITY = 7, CONNECT = 9, DONE = 10, FIRST_QUESTION = 1, KEEP = 11;
     private static final int PREPARE = 2;
     private static final String COPY_INSTEAD = "onboarding_new_copy_instead";
     private static final String COPY_FULL = "Already in the NAVEE app? Copy its key instead", COPY_SHORT = "In the NAVEE app? Copy its key";
     private static final String PARKED = "Scooter parked and powered on";
-    private static final String NEW_ROUTE = "onboarding-path-new_key";
+    private static final String NEW_ROUTE = "setup_way_new_key";
     private static final String UNOWNED = "Scooter isn't in the NAVEE app";
     private static final String REFUSED = "This scooter already has an owner, so it refused the new key. Remove it from the NAVEE app and try again, or set up another way.";
     private static final String OTHER_WAY = "Set up another way";
@@ -119,7 +120,7 @@ public final class NewOwnerKeyValidation extends ValidationInstrumentation {
             main(() -> {
                 prefs("app_settings").edit().putBoolean("auto_connect", false).putBoolean("background_connection", false)
                         .putString("theme", theme).putFloat("text_scale", textScale).commit();
-                prefs("onboarding").edit().putInt("step", PATH).commit();
+                prefs("onboarding").edit().putInt("step", FIRST_QUESTION).commit();
             });
             activity = (MainActivity) startActivitySync(new Intent(Intent.ACTION_MAIN)
                     .setClass(getTargetContext(), MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -127,6 +128,7 @@ public final class NewOwnerKeyValidation extends ValidationInstrumentation {
             // After launch: an IntentFilter monitor may also match the explicit launch intent and block it.
             bluetoothPrompt = addMonitor(new IntentFilter(BluetoothAdapter.ACTION_REQUEST_ENABLE), new ActivityResult(Activity.RESULT_CANCELED, null), true);
             routeList();
+            heldRefusesMadeKey();
             String[] made = makeAndReuse();
             neverOfferedMayGo(made[0]);
             String dropped = importDropsNeverOffered();
@@ -174,13 +176,25 @@ public final class NewOwnerKeyValidation extends ValidationInstrumentation {
         require(files != null && files.length == 0, "Existing app data refused");
     }
 
-    /** The route list offers the new route second, and choosing it makes nothing until the new-key page's Continue. */
+    /**
+     * 2.0.8: setup asks first. "No, this is my first time", then "No, Volt only" ranks the new route first, with the warning
+     * to remove the scooter from the NAVEE app; every other route is listed below. Choosing it makes nothing until the
+     * new-key page's Continue.
+     */
     private void routeList() throws Exception {
-        await(() -> step() == PATH && tag(NEW_ROUTE) != null, "Setup did not open on the route list");
+        await(() -> step() == FIRST_QUESTION && tag("setup_have_no") != null, "Setup did not open on its first question");
+        main(() -> require(profiles().all().isEmpty(), "A question made a key"));
+        shot("question-have");
+        click("setup_have_no");
+        await(() -> step() == KEEP && tag("setup_navee_volt_only") != null, "No did not open the NAVEE question");
+        shot("question-navee");
+        click("setup_navee_volt_only");
+        await(() -> step() == PATH && tag(NEW_ROUTE) != null && tag("setup_remove_from_navee") != null, "Volt only did not open the ways");
         main(() -> {
             List<String> order = new ArrayList<>(); routes(root(), order);
-            require(order.size() >= 2 && "onboarding-path-webadb".equals(order.get(0)) && NEW_ROUTE.equals(order.get(1)),
-                    "The new route is not second, after the recommended route: " + order);
+            require(order.size() == 8 && NEW_ROUTE.equals(order.get(0)), "The new route is not first after No, Volt only: " + order);
+            require(checked(tag(NEW_ROUTE)) && profiles().all().isEmpty(), "Volt only: the new route starts chosen, and nothing is made");
+            require(top(tag("setup_remove_from_navee")) < top(tag(NEW_ROUTE)), "The remove-from-NAVEE warning is not above the new route");
             View option = tag(NEW_ROUTE);
             require(text(option, "Make a new owner key") != null && text(option, "Not in the NAVEE app\u00a0· no\u00a0computer") != null,
                     "New route copy");
@@ -264,7 +278,7 @@ public final class NewOwnerKeyValidation extends ValidationInstrumentation {
         main(() -> setup().back());
         await(() -> step() == PATH && tag(NEW_ROUTE) != null, "Back from Before you start did not return to the routes");
         main(() -> {
-            require(checked(tag("onboarding-path-webadb")), "Back from Before you start: Chrome/USB is not selected");
+            require(checked(tag("setup_way_webadb")), "Back from Before you start: Chrome/USB is not selected");
             require(!checked(tag(NEW_ROUTE)), "Back from Before you start: the new route is still selected");
             require(profiles().all().isEmpty(), "The link made a key");
         });
@@ -294,6 +308,31 @@ public final class NewOwnerKeyValidation extends ValidationInstrumentation {
      * Continue makes one key, on disk with setup's pointer to it before Connect; Connect itself sends nothing here
      * (Bluetooth is off), so nothing is recorded as offered. Back and Continue again reuse the key.
      */
+    /**
+     * Saved scooters Volt can't read hold the list (design A, 2.0.8): Continue makes no key, saves no record and no
+     * profile, and setup stays on the page, so nothing can be sent. The list is then emptied for the rest of the run.
+     */
+    private void heldRefusesMadeKey() throws Exception {
+        main(() -> {
+            require(prefs("profiles").edit().putString("items", "[\"x\"]").putBoolean("legacy_migrated", true).commit(), "Damaged list not saved");
+            ScooterProfiles held = new ScooterProfiles(getTargetContext());
+            require(held.held() && held.all().isEmpty(), "The damaged list is not held");
+            set(activity.service(), "profiles", held); set(activity.service().ble, "profiles", held);
+        });
+        clickText("Continue");
+        waitForIdleSync();
+        main(() -> {
+            require(step() == IDENTITY && profiles().all().isEmpty(), "A held list took a made key");
+            require("[\"x\"]".equals(prefs("profiles").getString("items", null)), "The held list changed");
+            for (String key : prefs("app_settings").getAll().keySet()) require(!key.startsWith("made_owner_key"), "A made key's record was saved while held");
+            require(onboarding().getString("generated_profile_id", null) == null, "Setup points at a made key while held");
+            require(prefs("profiles").edit().remove("items").remove("legacy_migrated").commit(), "Reset the list");
+            ScooterProfiles clean = new ScooterProfiles(getTargetContext());
+            require(!clean.held(), "The emptied list is still held");
+            set(activity.service(), "profiles", clean); set(activity.service().ble, "profiles", clean);
+        });
+        shot("held-refused");
+    }
     private String[] makeAndReuse() {
         clickText("Continue");
         await(() -> step() == CONNECT, "The new-key page's Continue did not reach Connect");
@@ -351,7 +390,7 @@ public final class NewOwnerKeyValidation extends ValidationInstrumentation {
             made[0] = all.get(0).id;
         });
         backToRoutes();
-        click("onboarding-path-backup"); clickText("Continue");
+        click("setup_way_backup"); clickText("Continue");
         await(() -> step() == IMPORT && shown("Choose owner file"), "Import did not open after a never-offered made key");
         await(() -> profileById(made[0]) == null, "Import kept a made key no scooter was ever offered");
         // Setup drops the record with apply(), which reaches the disk after memory: wait for the file before the check below.
@@ -479,7 +518,19 @@ public final class NewOwnerKeyValidation extends ValidationInstrumentation {
                     "Set up another way forgot the made key or its offer");
             require(!onboarding().contains("profile_id") && !onboarding().contains("created_profile_id") && !onboarding().contains("connect_tried"),
                     "Set up another way left setup on the refused attempt");
+            // Review F06: the scooter has an owner, so the ways no longer recommend or choose a new key: the copy routes
+            // lead and start chosen; the new key is under Other ways with its own line, and the warning card is gone.
+            List<String> order = new ArrayList<>(); routes(root(), order);
+            require(order.size() == 8 && !NEW_ROUTE.equals(order.get(0)) && order.indexOf(NEW_ROUTE) > order.indexOf("setup_way_capture"),
+                    "After the refusal the new route still leads: " + order);
+            require(!"new_key".equals(onboarding().getString("path", "")) && !checked(tag(NEW_ROUTE)) && checked(tag(order.get(0))),
+                    "After the refusal the new route is still chosen, or the first way isn't");
+            require(text(tag(order.get(0)), "Recommended") != null && text(tag(NEW_ROUTE), "Recommended") == null, "Recommended is not on the first way");
+            require(tag("setup_remove_from_navee") == null && text(tag(NEW_ROUTE), "Not in the NAVEE app\u00a0· no\u00a0computer") != null,
+                    "After the refusal: the warning card, or the new route's line");
+            require(onboarding().getBoolean("tick_new_key_refused", false), "The refusal is not kept for this setup");
         });
+        shot("ways-after-refusal");
     }
 
     /**
@@ -519,7 +570,7 @@ public final class NewOwnerKeyValidation extends ValidationInstrumentation {
         inject("Timed out", true, ConnectionEventLog.Reason.CONNECT_TIMEOUT);
         await(() -> shown("Timed out"), "Connect did not show the timeout");
         backToRoutes();
-        click("onboarding-path-backup"); clickText("Continue");
+        click("setup_way_backup"); clickText("Continue");
         await(() -> step() == IMPORT && shown("Choose owner file"), "Import did not offer the file picker after a made key");
         String[] imported = new String[1];
         main(() -> {
@@ -742,7 +793,7 @@ public final class NewOwnerKeyValidation extends ValidationInstrumentation {
     }
 
     private void saveTypedKey() {
-        click("onboarding-path-identity"); clickText("Continue");
+        click("setup_way_identity"); clickText("Continue");
         await(() -> step() == IDENTITY && shown("Save and continue"), "The typed-key page did not open");
         main(() -> {
             EditText identity = (EditText) field(setup(), "identityField");
@@ -838,7 +889,7 @@ public final class NewOwnerKeyValidation extends ValidationInstrumentation {
     }
     private static void routes(View view, List<String> out) {
         Object t = view.getTag();
-        if (t instanceof String && ((String) t).startsWith("onboarding-path-")) out.add((String) t);
+        if (t instanceof String && ((String) t).startsWith("setup_way_")) out.add((String) t);
         if (view instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) view).getChildCount(); i++) routes(((ViewGroup) view).getChildAt(i), out);
     }
     private static TextView text(View root, String text) {

@@ -242,8 +242,10 @@ final class AppBackupStoresTests: XCTestCase {
             XCTAssertEqual(outcome, 1, "no death at \(point)")
             let q = try reopen(p, "death-\(deaths)")
             try BackupRecovery.atLaunch(q.storage, rides: q.storage.rides)
-            XCTAssertEqual(try snapshot(q).split(separator: "\n").filter { !$0.hasPrefix("key A") }.joined(separator: "\n"),
-                           before.split(separator: "\n").filter { !$0.hasPrefix("key A") }.joined(separator: "\n"), "death at \(point)")
+            // A's key saved before its record (a death between) is carried by Back up as set-aside text (#1004 r1 F05).
+            func notA(_ line: Substring) -> Bool { !line.hasPrefix("key A") && !(line.hasPrefix("profiles/unreadable=") && line.contains(keyA)) }
+            XCTAssertEqual(try snapshot(q).split(separator: "\n").filter(notA).joined(separator: "\n"),
+                           before.split(separator: "\n").filter(notA).joined(separator: "\n"), "death at \(point)")
             XCTAssertEqual(q.storage.keys.keyText(for: c), keyC, "C's key survives a death at \(point)")
             XCTAssertFalse(q.storage.scooters.scooters.contains { !q.storage.keys.hasKey(for: $0.id) && $0.id == c }, "never a record without its key")
             try assertNoKeyOutsideKeychain(q, [keyA, keyC])

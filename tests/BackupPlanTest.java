@@ -233,9 +233,12 @@ public final class BackupPlanTest {
         for (String[] change : hostile) {
             BackupTestStore bad = new BackupTestStore(new File(root, "evidence-bad-" + n++));
             bad.put("profiles", "items", "[" + item.replace(change[0], change[1]) + "]");
-            byte[] bytes = bad.export(set(BackupRegistry.SCOOTERS));
+            // Back up now sets such a list aside (ScooterProfiles.held), so the file holding it in items is made by hand.
+            byte[] bytes = ScooterProfilesTest.forgedScooters(bad.preferences());
             BackupTestStore target = new BackupTestStore(new File(root, "evidence-target-" + n));
             rejects(() -> target.stage(bytes), "a backup profile with " + change[1] + " is refused");
+            check(ScooterProfiles.held((String) bad.preferences().get("profiles").get("items")) && new BackupTestStore(new File(root, "evidence-own-" + n)).stage(bad.export(set(BackupRegistry.SCOOTERS))) != null,
+                    "Back up of that phone sets the profile aside, and its file stages: " + change[1]);
         }
     }
 

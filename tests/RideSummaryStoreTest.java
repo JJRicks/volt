@@ -397,6 +397,8 @@ public final class RideSummaryStoreTest {
         int compared = 0;
         for (Field field : RideStore.Summary.class.getDeclaredFields()) {
             if (Modifier.isStatic(field.getModifiers())) continue;
+            // The saved index keeps no warning codes (null: unknown); RideWarningCodesTest covers withWarningCodes' replay.
+            if (field.getName().startsWith("warningCodes") && (a.warningCodes == null || b.warningCodes == null)) continue;
             field.setAccessible(true);
             check(Objects.equals(field.get(a), field.get(b)), what + ": " + field.getName() + " " + field.get(a) + " vs " + field.get(b));
             compared++;

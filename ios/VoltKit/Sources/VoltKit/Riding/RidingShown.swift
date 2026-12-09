@@ -164,7 +164,7 @@ public enum RidingShownFormat {
                                           learnedKm: session.learnedKm(percent), batteryPercent: percent,
                                           batteryStale: battery == nil || battery!.stale, units: c.units)
             s.learning = RangeLearning.why(content, paceModel: session.paceModel, progress: session.learning,
-                                           powerSeen: session.powerSeen, readingsSeen: session.batterySeen)
+                                           powerSeen: session.powerSeen, powerMissing: session.powerMissing(now))
             if range.kind == .SCOOTER || content == RidingLayout.RANGE_SCOOTER { s.rungs = rangeNames(RidingLayout.RANGE_SCOOTER) }
             else if range.kind == .VOLT || content == RidingLayout.RANGE_VOLT { s.rungs = rangeNames(RidingLayout.RANGE_VOLT) }
             else { s.rungs = rangeNames(RidingLayout.RANGE_AT_PACE) }

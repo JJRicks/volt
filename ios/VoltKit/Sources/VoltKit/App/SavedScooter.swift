@@ -172,38 +172,78 @@ public final class UserDefaultsScooterListStorage: ScooterListStorage {
         self.defaults = defaults
         self.key = key
     }
-    public func load() -> Data? { defaults.data(forKey: key) }
+    /// The stored list's bytes. A value of another type (damage) reads as its text, so the list is held, never read as
+    /// empty and written over (Android's wrong-typed items, #993 r1 P3).
+    public func load() -> Data? {
+        guard let object = defaults.object(forKey: key) else { return nil }
+        if let data = object as? Data { return data }
+        if let text = object as? String { return Data(text.utf8) }
+        return Data(String(describing: object).utf8)
+    }
     public func save(_ data: Data) { defaults.set(data, forKey: key) }
 }
 
+/// The saved scooters. A stored list that isn't clean is held (SavedScooterHold.swift): the scooters it can read work,
+/// changes to them last this session only, nothing is added or removed, and the stored bytes are never written back until
+/// the rider sets the rest aside (setAside). Android's ScooterProfiles, design A.
 public final class SavedScooterStore {
     public private(set) var scooters: [SavedScooter]
+    /// The stored list isn't clean: nothing is written to it (Android's ScooterProfiles.held).
+    public private(set) var held: Bool
     public var onChange: (() -> Void)?
     private let storage: ScooterListStorage
+    /// Where Set aside keeps the text it moves (the Keychain in the app).
+    private let secrets: SecretBackend?
+    /// The stored bytes the hold is over: while they stay the same, this session's changes stay.
+    private var heldBytes: Data?
 
-    public init(storage: ScooterListStorage) {
+    public init(storage: ScooterListStorage, secrets: SecretBackend? = nil) {
         self.storage = storage
-        scooters = storage.load().flatMap { try? JSONDecoder().decode([SavedScooter].self, from: $0) } ?? []
+        self.secrets = secrets
+        let data = storage.load()
+        let stored = SavedScooterList.read(data)
+        scooters = stored.scooters
+        held = stored.held
+        heldBytes = stored.held ? data : nil
     }
 
     public func scooter(_ id: UUID) -> SavedScooter? { scooters.first { $0.id == id } }
 
-    /// The list as stored now (another store on the same list, a restore, may have written it).
+    /// The list's stored bytes, as they are (Back up's view of a held list).
+    public func storedList() -> Data? { storage.load() }
+
+    /// The list as stored now (another store on the same list, a restore, may have written it). A held list that is
+    /// still the same keeps this session's changes.
     public func reload() {
-        scooters = storage.load().flatMap { try? JSONDecoder().decode([SavedScooter].self, from: $0) } ?? []
+        let data = storage.load()
+        if held && data == heldBytes { return }
+        let stored = SavedScooterList.read(data)
+        scooters = stored.scooters
+        held = stored.held
+        heldBytes = stored.held ? data : nil
     }
 
-    /// Adds or replaces (by id), on the list as stored now: a store never writes an old copy of the list back.
-    public func put(_ scooter: SavedScooter) {
+    /// Adds or replaces (by id), on the list as stored now: a store never writes an old copy of the list back. While the
+    /// list is held a saved scooter changes for this session only, and a new one is refused (false): Android's create*
+    /// throws ScooterProfiles.Held.
+    @discardableResult
+    public func put(_ scooter: SavedScooter) -> Bool {
         reload()
-        if let i = scooters.firstIndex(where: { $0.id == scooter.id }) { scooters[i] = scooter } else { scooters.append(scooter) }
+        if let i = scooters.firstIndex(where: { $0.id == scooter.id }) { scooters[i] = scooter }
+        else if held { return false }
+        else { scooters.append(scooter) }
         persist()
+        return true
     }
 
-    public func remove(_ id: UUID) {
+    /// Removes a scooter. Refused (false), nothing changed, while the list is held.
+    @discardableResult
+    public func remove(_ id: UUID) -> Bool {
         reload()
+        if held { return false }
         scooters.removeAll { $0.id == id }
         persist()
+        return true
     }
 
     /// The first saved scooter at this address (either byte order).
@@ -233,8 +273,37 @@ public final class SavedScooterStore {
         put(s)
     }
 
+    /// Set it aside (Android's ScooterProfiles.setAside()): every stored entry this list can't keep moves, byte for byte,
+    /// into the set-aside text in the Keychain, then the list is written with the scooters read (this session's changes
+    /// included) and works normally. The Keychain first: a stop between the two leaves the text in both places, never in
+    /// neither, and doing it again adds nothing twice. False, with nothing changed, when the Keychain refuses (or there is
+    /// none); true at once for a clean list.
+    @discardableResult
+    public func setAside(_ backend: SecretBackend? = nil) -> Bool {
+        let data = storage.load()
+        guard SavedScooterList.read(data).held else { reload(); return true }
+        guard let keychain = backend ?? secrets else { return false }
+        let earlier: [String]
+        do { earlier = SavedScooterList.texts(try SavedScooterList.stored(keychain)) } catch { return false }
+        guard let result = SavedScooterList.setAside(data, earlier: earlier) else { return false }
+        if result.aside != earlier {
+            do { try keychain.write(Data(SavedScooterList.text(result.aside).utf8), account: SavedScooterList.UNREADABLE_ACCOUNT) }
+            catch { return false }
+        }
+        let session = held && data == heldBytes ? scooters : SavedScooterList.read(data).scooters
+        storage.save(result.items)
+        guard !SavedScooterList.read(storage.load()).held else { reload(); return false }
+        held = false
+        heldBytes = nil
+        let kept = Set(SavedScooterList.read(result.items).scooters.map(\.id))
+        scooters = session.filter { kept.contains($0.id) }
+        persist()
+        return true
+    }
+
+    /// Writes the list, only while the stored list is clean; a held list's changes stay in this session.
     private func persist() {
-        if let data = try? JSONEncoder().encode(scooters) { storage.save(data) }
+        if !held, let data = try? JSONEncoder().encode(scooters) { storage.save(data) }
         onChange?()
     }
 }

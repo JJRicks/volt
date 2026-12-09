@@ -626,7 +626,7 @@
         <item quantity="other">Oficjalna aplikacja oferuje tę funkcję dla %1$d innego modelu, ale nie dla Twojego. Tutaj może nie zadziałać lub działać inaczej.</item>
     </plurals>
     <!-- src:028d3ac84d04ce1ececb5d17074dc18148fe0904 -->
-    <string name="more_lab_why_none">Oficjalna aplikacja nie oferuje tej funkcji dla Twojego modelu. Tutaj może nie zadziałać lub działać inaczej.</string>
+    <string name="more_lab_why_none">Oficjalna aplikacja nie oferuje tego dla Twojego modelu. Tutaj może nie zadziałać lub działać inaczej.</string>
     <!-- src:27a5751edf081e457d330947d7cc554116e22499 -->
     <string name="more_lab_why_region_start">Oficjalna aplikacja oferuje 3–5 km/h w regionie Twojej hulajnogi. Niższe prędkości mogą tutaj nie zadziałać lub działać inaczej.</string>
     <!-- src:1a5674cdb893b30ce56b5fb9fe030d5e724bb22c -->
@@ -1034,4 +1034,12 @@
     <string name="more_paired">Sparowany</string>
     <!-- src:3068c3e0ae9f2abb9ae3ed2527e82538eb6cc207 -->
     <string name="more_security_notice">Test należy przeprowadzić na postoju. Po włączeniu odblokowania zbliżeniowego hulajnoga może na chwilę się rozłączyć; aplikacja Volt połączy się ponownie i potwierdzi zmianę.</string>
+    <!-- src:50084e06e435726f12bf0298d990f49e48ed1d63 -->
+    <string name="more_scooters_unreadable_notice">Nie można odczytać części zapisanych danych hulajnóg. Volt zachowuje je bez zmian, a zmiany dotyczące Twoich hulajnóg nie są zapisywane, dopóki nie odłożysz tych danych na bok.</string>
+    <!-- src:181a32c071eedbf0bf06d9d06ff8a927e74c8600 -->
+    <string name="more_scooters_unreadable_set_aside">Odłóż na bok</string>
+    <!-- src:df6033571207ddf96ea9b2ab5cf0441acbf46fae -->
+    <string name="more_scooters_unreadable_confirm_body">Hulajnogi, które aplikacja Volt może odczytać, pozostaną na liście. Reszta pozostanie na tym telefonie bez zmian i trafi do kolejnej kopii zapasowej.</string>
+    <!-- src:e4a033a8c66af852e56ce85909d909c96cb122f9 -->
+    <string name="more_scooters_unreadable_first">Najpierw należy odłożyć na bok zapisane dane hulajnóg, których aplikacja Volt nie może odczytać, w sekcji „Moje hulajnogi”.</string>
 </resources>

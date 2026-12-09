@@ -181,6 +181,7 @@
     {"namespace":"profiles","key":"items","prefix":false,"type":"string","category":"scooters","reason":null,"perProfile":false,"slot":false,"replaceOnly":false,"reads":["\"\"","\"[]\""]},
     {"namespace":"profiles","key":"active","prefix":false,"type":"string","category":"scooters","reason":null,"perProfile":false,"slot":false,"replaceOnly":false,"reads":["\"\""]},
     {"namespace":"profiles","key":"legacy_migrated","prefix":false,"type":"boolean","category":"scooters","reason":null,"perProfile":false,"slot":false,"replaceOnly":false,"reads":["false"]},
+    {"namespace":"profiles","key":"unreadable","prefix":false,"type":"string","category":"scooters","reason":null,"perProfile":false,"slot":false,"replaceOnly":false,"reads":["\"\""]},
     {"namespace":"scooter","key":"identity","prefix":false,"type":"string","category":"scooters","reason":null,"perProfile":false,"slot":false,"replaceOnly":true,"reads":["\"\""]},
     {"namespace":"scooter","key":"mac","prefix":false,"type":"string","category":"scooters","reason":null,"perProfile":false,"slot":false,"replaceOnly":true,"reads":["\"\""]},
     {"namespace":"scooter","key":"serial","prefix":false,"type":"string","category":"scooters","reason":null,"perProfile":false,"slot":false,"replaceOnly":true,"reads":["\"\""]},

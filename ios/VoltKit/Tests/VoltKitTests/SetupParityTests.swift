@@ -172,6 +172,54 @@ final class SetupParityTests: XCTestCase {
         }
     }
 
+    /// NewOwnerKey.offerToAll (#989 F03): a made key's and a typed key's records on one profile, every pair of records,
+    /// saved address and address, with the writes scripted across both stores (none failing, the first failing, the
+    /// second throwing): the result, and each store's memory and disk after, as Java.
+    func testOfferToAllMatchesJava() throws {
+        let cases = list(try group("newKey")["offerToAll"])
+        XCTAssertEqual(cases.count, 750)
+        let key = NewOwnerKey.key("p1")
+        final class Shared { var count = 0 }
+        /// One store whose writes follow the shared script.
+        final class Scripted: NewOwnerKey.Records {
+            let inner = FakeRecords(), shared: Shared, faults: [Int]
+            init(_ shared: Shared, _ faults: [Int]) { self.shared = shared; self.faults = faults }
+            func get(_ key: String) -> String? { inner.get(key) }
+            func write(_ key: String, _ value: String?) throws -> Bool {
+                let mode = shared.count < faults.count ? faults[shared.count] : 0
+                shared.count += 1
+                inner.failures = [mode]; inner.writes = 0
+                return try inner.write(key, value)
+            }
+        }
+        for item in cases {
+            let shared = Shared(), faults = item["faults"] as! [Int]
+            let stores = [Scripted(shared, faults), Scripted(shared, faults)]
+            for (n, first) in [str(item["first"]), str(item["second"])].enumerated() where first != nil {
+                stores[n].inner.memory[key] = first; stores[n].inner.disk[key] = first
+            }
+            let result = NewOwnerKey.offerToAll(stores, profileId: "p1", savedMac: str(item["savedMac"]), address: str(item["address"]))
+            XCTAssertEqual(result.rawValue, str(item["result"]), "\(item)")
+            for n in 0..<2 {
+                XCTAssertEqual(stores[n].inner.memory[key], str(item["memory\(n)"]), "memory \(n): \(item)")
+                XCTAssertEqual(stores[n].inner.disk[key], str(item["disk\(n)"]), "disk \(n): \(item)")
+            }
+            XCTAssertEqual(shared.count, int(item["writes"]), "\(item)")
+        }
+        // With one store, offerToAll is offerTo, for every record, saved address and address.
+        for record in [nil, NewOwnerKey.MADE, NewOwnerKey.OFFERED, "AA:BB:CC:DD:EE:01", "AA:BB:CC:DD:EE:02"] {
+            for saved in ["", "AA:BB:CC:DD:EE:01"] {
+                for address in [nil, "", "AA:BB:CC:DD:EE:01", "aa:bb:cc:dd:ee:01", "AA:BB:CC:DD:EE:02"] {
+                    let x = FakeRecords(), y = FakeRecords()
+                    if let record { x.memory[key] = record; x.disk[key] = record; y.memory[key] = record; y.disk[key] = record }
+                    XCTAssertEqual(NewOwnerKey.offerTo(x, profileId: "p1", savedMac: saved, address: address),
+                                   NewOwnerKey.offerToAll([y], profileId: "p1", savedMac: saved, address: address))
+                    XCTAssertEqual(x.disk, y.disk)
+                }
+            }
+        }
+    }
+
     // MARK: the made-key prompt
 
     func testMadeKeyPromptMatchesJava() throws {

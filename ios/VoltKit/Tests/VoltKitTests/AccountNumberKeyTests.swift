@@ -231,8 +231,11 @@ extension AccountNumberKeyTests {
         XCTAssertTrue(NewOwnerKey.refusedBy(records, profileId: id, address: a))
         XCTAssertEqual(records.get(key), NewOwnerKey.OFFERED)
         XCTAssertTrue(AccountKeyOffers.releasable(records.get(key)), "refused by the scooter it went to")
-        // Its own store: never a made key's record, and no registered preference (so no backup carries it).
+        // Its own prefix: never a made key's record. Since #989 F01 it is app_settings' setup_key_offer<id> (Scooters &
+        // setup keys, so backups carry it); the older device-only dictionary stays unregistered.
         XCTAssertNil(defaults.object(forKey: key))
+        XCTAssertEqual(defaults.string(forKey: AccountKeyOffers.key(id)), NewOwnerKey.OFFERED)
+        XCTAssertEqual(PrefsRegistry.rule(UserDefaultsPrefStorage.appNamespace, AccountKeyOffers.key(id))?.category, .scooters)
         XCTAssertNil(PrefsRegistry.rule(UserDefaultsPrefStorage.appNamespace, AccountKeyOffers.STORE))
         XCTAssertTrue(try records.write(key, nil))
         XCTAssertNil(records.get(key))

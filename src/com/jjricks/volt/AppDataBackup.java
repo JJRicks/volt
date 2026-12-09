@@ -70,10 +70,10 @@ public final class AppDataBackup {
     public static Map<String,String> localScooters(Context context)throws IOException {
         Map<String,String> result=new LinkedHashMap<>();for(BackupProfiles.Profile p:BackupArchive.profiles(new AndroidStorage(context).preferences()))result.put(p.id,p.name);return result;
     }
-    /** This phone's saved scooters, for KeyBackups: what a backup of Scooters & setup keys holds. */
-    static List<BackupProfiles.Profile> localProfiles(Context context)throws IOException {
-        return BackupArchive.profiles(new AndroidStorage(context).preferences());
-    }
+    /** What a backup of Scooters & setup keys made now records once saved: its owner keys and any text set aside (KeyBackups). */
+    static Map<String,String> heldKeys(Context context)throws IOException {return BackupArchive.heldKeys(new AndroidStorage(context).preferences());}
+    /** A backup made now carries saved scooter data Volt can't read (Back up's note). */
+    static boolean keepsUnreadable(Context context)throws IOException {return BackupArchive.keepsUnreadable(new AndroidStorage(context).preferences());}
     /** A complete backup of every category. */
     public static synchronized void write(Context context,OutputStream destination,char[] password)throws IOException {write(context,destination,password,CATEGORIES);}
     public static synchronized void write(Context context,OutputStream destination,char[] password,Collection<String> categories)throws IOException {
@@ -82,6 +82,10 @@ public final class AppDataBackup {
         BackupArchive.write(new AndroidStorage(context),destination,password,categories);
     }
     public static int sniff(byte[] head,int length){return BackupArchive.sniff(head,length);}
+    /** Check a just-written encrypted copy as a restore stages it, before it may count as saved (BackupSaveCheck). */
+    static synchronized BackupSaveCheck.Checked check(Context context,File file,char[] password,Collection<String> categories,Map<String,String> keys)throws IOException {
+        return BackupSaveCheck.written(new AndroidStorage(context),file,password,categories,keys);
+    }
     /** A password is needed only when {@link #sniff} reports an encrypted file. */
     public static synchronized PreparedRestore stage(Context context,InputStream source,char[] password)throws IOException {
         return new PreparedRestore(BackupArchive.stage(new AndroidStorage(context),source,password));

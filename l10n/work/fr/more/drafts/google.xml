@@ -527,4 +527,8 @@
     <string name="more_proximity_description" volt:src="e29978a9db24183f719bcc7565e8038070e03695">%1$s, %2$s</string>
     <string name="more_paired" volt:src="4005c572c487feea107aaf6272fa8f4ce933f282">Associé</string>
     <string name="more_security_notice" volt:src="3068c3e0ae9f2abb9ae3ed2527e82538eb6cc207">Testez avec la trottinette immobile. Une fois le déverrouillage par proximité activé, la trottinette peut se déconnecter un instant ; Volt la reconnecte et confirme la modification.</string>
+    <string name="more_scooters_unreadable_notice" volt:src="50084e06e435726f12bf0298d990f49e48ed1d63">Certaines données enregistrées de trottinettes ne peuvent pas être lues. Volt les conserve inchangées, et les modifications apportées à vos trottinettes ne sont pas enregistrées tant que vous ne les mettez pas de côté.</string>
+    <string name="more_scooters_unreadable_set_aside" volt:src="181a32c071eedbf0bf06d9d06ff8a927e74c8600">Mettre de côté</string>
+    <string name="more_scooters_unreadable_confirm_body" volt:src="df6033571207ddf96ea9b2ab5cf0441acbf46fae" volt:attempt="2">Les trottinettes que Volt peut lire restent dans votre liste. Le reste reste sur ce téléphone, sans modification, et sera inclus dans votre prochaine sauvegarde.</string>
+    <string name="more_scooters_unreadable_first" volt:src="e4a033a8c66af852e56ce85909d909c96cb122f9">Mettez d’abord de côté les données enregistrées de trottinettes que Volt ne peut pas lire, dans « Mes trottinettes ».</string>
 </resources>

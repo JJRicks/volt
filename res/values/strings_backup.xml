@@ -135,6 +135,8 @@
     <string name="backup_saving" volt:screen="Back up" volt:purpose="status">Saving the backup…</string>
     <string name="backup_save_failed" volt:screen="Back up" volt:purpose="status">Save failed. Try another place.</string>
     <string name="backup_saved" volt:screen="Back up" volt:purpose="status">Backup saved.</string>
+    <!-- The saved file couldn't be read back, or wasn't the backup Volt wrote: nothing counts as backed up. -->
+    <string name="backup_save_unchecked" volt:screen="Back up" volt:purpose="status" volt:safety="owner-key">Volt couldn\'t check the saved backup. Save it again or somewhere else.</string>
 
     <!-- ===== Restore: the file ===== -->
 
@@ -232,4 +234,9 @@
     <string name="backup_restoring" volt:screen="Restore review" volt:purpose="status">Restoring your data…</string>
     <string name="backup_restored" volt:screen="Restore review" volt:purpose="status"
         volt:dnt="Volt">Restored. Reopen Volt.</string>
+    <!-- Back up, under the list of what goes in the backup, when this phone has saved scooter data Volt can't read (set
+         aside in My scooters, or not yet): the backup carries it as it is. Full page width, about 300 dp on a 344 dp
+         phone; wraps, no shorter rung. -->
+    <string name="backup_scooters_unreadable_note" volt:screen="Back up" volt:purpose="note" volt:safety="owner-key"
+        volt:dnt="Volt">This backup also keeps saved scooter data Volt can\'t read, unchanged.</string>
 </resources>

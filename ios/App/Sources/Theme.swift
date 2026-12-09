@@ -3,6 +3,7 @@
 
 import SwiftUI
 import UIKit
+import VoltKit
 
 enum DashboardLook: String, CaseIterable, Identifiable {
     case volt, ios
@@ -25,6 +26,10 @@ enum VoltPalette {
     static let muted = dynamic(0x62645E, 0x9A9C95)
     static let accent = dynamic(0xD3252A, 0xE32B2F)
     static let accentText = dynamic(0xD3252A, 0xFF8A8C)
+    /// LockThumbInk.unlockedWord (#965): the words on an unlocked lock switch, 4.5:1 or more on its pink track; the
+    /// light theme's deeper red, the dark theme's accentText.
+    static let unlockedWord = dynamic(LockThumbInk.unlockedWord(dark: false, accentText: 0xD3252A),
+                                      LockThumbInk.unlockedWord(dark: true, accentText: 0xFF8A8C))
     static let ok = dynamic(0x1E8A47, 0x5FCB7E)
     /// Ui.danger: an error line (the connection details' stop reason).
     static let danger = dynamic(0xC21F2E, 0xFF6B6E)

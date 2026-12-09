@@ -800,6 +800,8 @@
     <string name="main_import_imported_owner">Configuração do proprietário importada</string>
     <!-- src:3d7629a8ac12cc759e89147261e9ffff67fdf8e1 -->
     <string name="main_import_paused">Importação em pausa. A Volt volta a tentar.</string>
+    <!-- src:b13fde1d8c691a727f5e90642386a1e90f1bba9a -->
+    <string name="main_import_too_many_scooters">Demasiadas trotinetes guardadas. Esquece uma para concluir a importação.</string>
     <!-- src:2b433aa41ee81ed77194f333fe5c0244b3b8ff3f -->
     <string name="main_import_too_big">Os ficheiros de configuração do proprietário têm de ter menos de 1 MiB.</string>
     <!-- src:945ba4cb3da60388775a84840764f9e06fb787e7 -->

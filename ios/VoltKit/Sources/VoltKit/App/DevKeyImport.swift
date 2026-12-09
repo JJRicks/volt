@@ -127,6 +127,9 @@ public enum DevKeyImport {
               let address = HardwareAddress(text: macText.split(whereSeparator: \.isNewline).first.map(String.init) ?? "") else {
             return .refused("mac.txt missing or not an address")
         }
+        // Nothing is added to a held list, and no key is saved for a scooter it can't keep: the files stay.
+        scooters.reload()
+        if scooters.held { return .refused("saved scooters held: set the unreadable data aside in My scooters first") }
         let scooter = scooters.scooter(at: address) ?? SavedScooter(hardwareAddress: address.text)
         let id = scooter.id
         let key = OwnerKeyText.normalize(trimmed)

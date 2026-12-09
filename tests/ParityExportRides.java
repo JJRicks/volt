@@ -630,6 +630,8 @@ final class ParityExportRides {
                     List<RideChartData.Series> series = new ArrayList<RideChartData.Series>(RideChartData.build(points, null, miles));
                     RideChartData.Series distance = RideChartData.distance(points, null, miles, false, ride.summary, 0, 0);
                     series.add(distance);
+                    // The Battery temperature line (#969): °F with miles, °C (the unset default) without.
+                    series.add(RideChartData.temperature(points, miles ? "f" : null, false, 0));
                     for (RideChartData.Series line : series) {
                         out.open('{').key("key").str(line.key).key("label").str(line.label).key("unit").str(line.unit).key("min").dbl(line.min).key("max").dbl(line.max)
                                 .key("endTime").num(line.endTime).key("typicalIntervalMs").num(line.typicalIntervalMs).key("available").bool(line.available())

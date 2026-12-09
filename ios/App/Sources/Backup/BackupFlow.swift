@@ -50,6 +50,8 @@ final class BackupFlow: ObservableObject {
     @Published private(set) var selectAllFrozen = false
     @Published private(set) var scope = ""
     @Published private(set) var estimate = ""
+    /// The backup carries saved scooter data Volt can't read (AppBackup.keepsUnreadable): its note shows.
+    @Published private(set) var keepsUnreadable = false
     /// Restore: the file's line, and the owner-only or partial note.
     @Published private(set) var fileLine = ""
     @Published private(set) var fileNote: String?
@@ -167,7 +169,8 @@ final class BackupFlow: ObservableObject {
         submit { [self] in
             do {
                 let counted = try BackupArchive.inventory(storage)
-                show { self.busy = false; self.inventory = counted; self.backupCategories() }
+                let kept = try AppBackup.keepsUnreadable(storage)
+                show { self.busy = false; self.inventory = counted; self.keepsUnreadable = kept; self.backupCategories() }
             } catch { show { self.done(L.backupInventoryUnreadable) } }
         }
     }
