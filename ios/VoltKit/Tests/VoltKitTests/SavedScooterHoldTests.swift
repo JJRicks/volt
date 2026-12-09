@@ -202,7 +202,8 @@ final class SavedScooterHoldTests: XCTestCase {
             XCTAssertFalse(store.held)
             XCTAssertTrue(store.scooters.isEmpty)
             XCTAssertTrue(store.put(g1))
-            XCTAssertEqual(storage.data, try? JSONEncoder().encode([g1]))
+            // As read back: JSONEncoder's key order isn't fixed on Linux.
+            XCTAssertEqual(SavedScooterList.read(storage.data).scooters, [g1])
         }
         let written = try! JSONEncoder().encode([g1, g2])
         let storage = InMemoryScooterListStorage(written)
@@ -212,7 +213,7 @@ final class SavedScooterHoldTests: XCTestCase {
         XCTAssertTrue(store.setAside(), "nothing to set aside")
         XCTAssertEqual(storage.data, written)
         XCTAssertTrue(store.remove(g1.id))
-        XCTAssertEqual(storage.data, try? JSONEncoder().encode([g2]))
+        XCTAssertEqual(SavedScooterList.read(storage.data).scooters, [g2])
         // A pretty-printed list (other spacing) is clean too, and an entry with an unknown field.
         let spaced = Data("[\n  \(entry(g1)) ,\n\(entry(g2).dropLast()),\"future\":1}\n]\n".utf8)
         XCTAssertFalse(SavedScooterStore(storage: InMemoryScooterListStorage(spaced)).held)
