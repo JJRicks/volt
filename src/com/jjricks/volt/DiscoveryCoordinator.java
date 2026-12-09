@@ -76,6 +76,15 @@ final class DiscoveryCoordinator {
     }
 
     /**
+     * The reserved read didn't go: another read of its opcode waits for its late answer (BleController.fastSkips), and its
+     * reply could be either's. No attempt: the same read is reserved again after SPACING_MS (review of #1032, 692bf814, F03).
+     */
+    void skipped(int cmd,long nowMs){
+        if(!queued||outstanding==null||outstanding.cmd!=cmd)return;
+        queued=false;outstanding=null;lastRequestMs=nowMs;
+    }
+
+    /**
      * A notification. dataLength is the OEM length after the status byte. Matched by opcode; a
      * reply to a read that was never requested is ignored, a duplicate is counted once, and a reply
      * after the current attempt timed out still proves the read (late = true). A reply within a
