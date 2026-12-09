@@ -49,8 +49,19 @@ enum VoltReveal {
     static var change: Animation { standard(changeMs) }
     /// The departure's fade.
     static var exit: Animation { standard(exitMs) }
-    /// How a revealed view comes (with its container's CHANGE_MS) and goes (over EXIT_MS).
-    static var transition: AnyTransition { .asymmetric(insertion: .opacity, removal: .opacity.animation(exit)) }
+    /// How a revealed view comes (with its container's CHANGE_MS) and goes (over EXIT_MS). As Motion's Veil, a view that
+    /// goes takes no tap and leaves VoiceOver from the moment it starts fading, so a second quick tap can't reach it.
+    static var transition: AnyTransition {
+        .asymmetric(insertion: .opacity,
+                    removal: AnyTransition.opacity.combined(with: .modifier(active: Departing(gone: true), identity: Departing(gone: false)))
+                        .animation(exit))
+    }
+}
+
+/// Motion.Veil: a departing view's picture only, with no touch or accessibility.
+struct Departing: ViewModifier {
+    let gone: Bool
+    func body(content: Content) -> some View { content.allowsHitTesting(!gone).accessibilityHidden(gone) }
 }
 
 private struct VoltRevealed: ViewModifier {
