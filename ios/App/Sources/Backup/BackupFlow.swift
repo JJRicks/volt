@@ -72,6 +72,9 @@ final class BackupFlow: ObservableObject {
     @Published var repeatError: String?
     /// A written backup waiting for the rider to save it (Save backup).
     @Published private(set) var exported: URL?
+    /// The copy of `exported` the save sheet moves (each Save backup makes one), so the prepared backup stays for another
+    /// try until its saved file is checked (#998).
+    @Published private(set) var moving: URL?
     /// Set when the rider asked to close before the end: the confirmation (Close Volt? Nothing has changed.).
     @Published var confirmingClose = false
     /// Set when the page wants the file picker (restore) or the save sheet (back up).
@@ -85,7 +88,19 @@ final class BackupFlow: ObservableObject {
     private var chosenCategories: [String] = []
     private var plan: BackupPlan?
     private var reviewAgain: (() -> Void)?
-    private var held = AppBackup.HeldKeys.empty
+    /// The prepared backup as checked before the save sheet (BackupSaveCheck.written): the saved file must match it.
+    private var checked: BackupSaveCheck.Checked?
+    /// Set when the page goes away: a read-back still running stops and records nothing.
+    private let leaving = Flag()
+    final class Flag: @unchecked Sendable {
+        private let lock = NSLock(); private var value = false
+        func set() { lock.lock(); value = true; lock.unlock() }
+        var isSet: Bool { lock.lock(); defer { lock.unlock() }; return value }
+    }
+    /// Opens the saved file again (the provider's own coordinated read; tests read a plain file).
+    var savedFile: (URL) -> BackupSavedFile = { CoordinatedSavedFile($0) }
+    /// The read-back's clock (tests script it).
+    var readBackClock = BackupSaveCheck.Clock.system
     private var exportedComplete = false
     private var operations = 0
     /// Set by the page when the rider closes it: the app's model is built again then.
@@ -226,8 +241,22 @@ final class BackupFlow: ObservableObject {
             do {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 let keys = try AppBackup.write(storage, to: file, password: password, categories: chosen, now: stamp, record: false)
+                // While the password is still held: the copy stages as a restore would, or the backup failed (#998).
+                show { self.status = L.backupCheckingBackup }
+                let copy: BackupSaveCheck.Checked
+                do { copy = try BackupSaveCheck.written(storage, file: file, password: password, categories: chosen, held: keys) }
+                catch is BackupSaveCheck.NoRoom {
+                    // No room to unpack the check's copy: say so ("Not enough free storage"), not "Backup failed".
+                    try? FileManager.default.removeItem(at: file)
+                    show {
+                        self.selectAllFrozen = false
+                        for i in self.categories.indices { self.categories[i].enabled = self.hasItems(self.categories[i].id) }
+                        self.retry(L.backupNotEnoughStorage)
+                    }
+                    return
+                }
                 show {
-                    self.held = keys; self.exported = file; self.busy = false
+                    self.checked = copy; self.exported = file; self.busy = false
                     self.launchSave()
                 }
             } catch {
@@ -244,23 +273,42 @@ final class BackupFlow: ObservableObject {
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd-HHmm"
         return f.string(from: date)
     }
-    /// launchSave: Save backup, then the iPhone's save sheet (Files). The button stays to try again.
+    /// launchSave: Save backup, then the iPhone's save sheet (Files). The button stays to try again. The sheet moves the
+    /// file it's given, so it gets a copy of the prepared backup (a clone on the iPhone's disk, in a folder of its own so
+    /// the name is the same); the prepared one stays until its save is checked.
     func launchSave() {
         guard !busy, !terminal else { return }
         guard let exported, FileManager.default.fileExists(atPath: exported.path) else { retry(L.backupUnavailable); return }
+        dropMoving()
+        let copy = folder.appendingPathComponent("save-" + UUID().uuidString, isDirectory: true).appendingPathComponent(exported.lastPathComponent)
+        do {
+            try FileManager.default.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: exported, to: copy)
+        } catch { try? FileManager.default.removeItem(at: copy.deletingLastPathComponent()); retry(L.backupUnavailable); return }
+        moving = copy
         status = ""
         saving = true
     }
-    /// The save sheet closed: saved where the rider chose (KeyBackups recorded, the private copy removed), or cancelled
-    /// (nothing recorded; the copy stays for Save backup until the page closes, as Android's).
-    func saveFinished(saved: Bool) {
+    private func dropMoving() {
+        if let moving { try? FileManager.default.removeItem(at: moving.deletingLastPathComponent()) }
+        moving = nil
+    }
+    /// The save sheet closed: saved where the rider chose, or cancelled (nil: nothing recorded; the prepared copy stays
+    /// for Save backup until the page closes, as Android's). A save counts only once the saved file is read back and
+    /// matches the checked copy (BackupSaveCheck, #998): then KeyBackups is recorded and the prepared copy removed. A saved
+    /// file that is short, different, or that can't be read again (or stalls for 20 s) records nothing; the screen says
+    /// so and Save backup stays offered with the prepared copy.
+    func saveFinished(to saved: URL?) {
         saving = false
-        guard saved, let file = exported else { if exported != nil { status = L.backupNoFile }; return }
-        setBusy(L.backupSaving)
-        let keys = held, storage = self.storage, stamp = now()
+        dropMoving()
+        guard let saved, let file = exported else { if exported != nil { status = L.backupNoFile }; return }
+        setBusy(L.backupCheckingBackup)
+        let copy = checked, storage = self.storage, stamp = now(), source = savedFile(saved), clock = readBackClock, leaving = self.leaving
         submit { [self] in
+            let matched = BackupSaveCheck.matches(source, copy, cancelled: { leaving.isSet }, clock: clock)
+            guard matched else { show { self.retry(L.backupSaveUnchecked) }; return }
             try? FileManager.default.removeItem(at: file)
-            AppBackup.recordKeys(storage, keys, now: stamp)
+            AppBackup.recordKeys(storage, BackupSaveCheck.evidence(copy, matched: matched), now: stamp)
             show { self.exported = nil; self.done(L.backupSaved) }
         }
     }
@@ -552,7 +600,7 @@ final class BackupFlow: ObservableObject {
         confirmingClose = false
         busy = true
         let old = staged, storage = self.storage, folder = self.folder
-        staged = nil; exported = nil; picked = nil
+        staged = nil; exported = nil; picked = nil; moving = nil
         submit { [self] in
             if let old { try? BackupArchive.discard(storage, old) }
             try? FileManager.default.removeItem(at: folder)
@@ -561,8 +609,9 @@ final class BackupFlow: ObservableObject {
     }
     /// The page went away without Close (the app ended or the view was dismissed by the system): clean up behind any work.
     func abandon() {
+        leaving.set()
         let old = staged, storage = self.storage, folder = self.folder
-        staged = nil; exported = nil; picked = nil
+        staged = nil; exported = nil; picked = nil; moving = nil
         worker { if let old { try? BackupArchive.discard(storage, old) }; try? FileManager.default.removeItem(at: folder) }
     }
 }
