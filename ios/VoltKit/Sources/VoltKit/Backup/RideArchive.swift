@@ -134,9 +134,7 @@ public enum RideArchive {
     static func inspectJournal(_ file: URL) throws -> RideStore.Summary {
         let name = file.lastPathComponent
         let id = String(decoding: Array(name.utf16).dropLast(4), as: UTF16.self)
-        guard BackupFiles.isFile(file), let replayed = try? RideJournal.replay(file: file, id: id), replayed.stopped else {
-            throw BackupError.io("The backup contains an unfinished or unreadable ride.")
-        }
+        guard BackupFiles.isFile(file), let replayed = try? RideJournal.replay(file: file, id: id), replayed.stopped else { throw unfinishedRide() }
         return RideStore.Summary(replayed)
     }
 
@@ -150,9 +148,11 @@ public enum RideArchive {
             catch RideJournal.StagedRead.notUTF8 { replayed = try? RideJournal.replay(file: file, id: id) }
             catch { replayed = nil }
         }
-        guard let replayed, replayed.stopped else { throw BackupError.io("The backup contains an unfinished or unreadable ride.") }
+        guard let replayed, replayed.stopped else { throw unfinishedRide() }
         return RideStore.Summary(replayed)
     }
+    /// Java's plain IOException for a ride no replay finishes.
+    private static func unfinishedRide() -> BackupError { BackupError.io("The backup contains an unfinished or unreadable ride.") }
 
     static let journalHeader = "schema_version,event,recorded_utc,wall_ms,monotonic_ms,frame,key,numeric,text,unit,source_command,sensor_updated_monotonic_ms,sensor_age_ms,current_direction,details"
     static let motionHeader = "monotonic_ms,raw_x_mps2,raw_y_mps2,raw_z_mps2,linear_x_mps2,linear_y_mps2,linear_z_mps2,earth_east_mps2,earth_north_mps2,earth_up_mps2,rotation_x,rotation_y,rotation_z,rotation_w,accuracy"
