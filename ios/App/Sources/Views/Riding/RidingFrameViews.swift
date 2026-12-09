@@ -122,10 +122,13 @@ struct RidingStoppedOver<Content: View>: View {
         }
     }
 
+    @Environment(\.ridingLockFrame) private var lockFrame
+
     @ViewBuilder private var lock: some View {
         if let connection = model.app?.connection {
             RidingLock(model: model, connection: connection)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { lockWidth?($0) }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { lockFrame?($0) }
                 .modifier(RidingDiscFrame(progress: motion.progress, part: .button))
         }
     }
@@ -148,9 +151,15 @@ struct RidingLock: View {
     var body: some View {
         // A tap the queue holds for a full stop shows on the bar (its side, waiting), and a second tap takes it back.
         LockBarView(bar: connection.controls.lock.holding(model.lockQueue.requestedTarget), connect: nil,
-                    toggle: { model.lockTap($0) }, cancel: nil, compact: true, height: RidingMetrics.touch)
+                    toggle: { model.lockTap($0) }, cancel: nil, compact: true, height: RidingMetrics.touch,
+                    refusalWarning: RidingLock.barWarns)
             .frame(maxWidth: .infinity)
     }
+
+    /// The bar's own warning buzz for a note: off here. Every refused riding-mode tap buzzes once, through the model's
+    /// reject (MainActivity.pumpLockQueue's Haptics.reject); the bar's note for the same refusal would buzz a second time
+    /// (#1046 r1 F06).
+    static let barWarns = false
 }
 
 /// Home's record disc: the ring and dot to start, the rounded square to stop, drawn at Android's sizes (RecordGlyph on a
@@ -291,7 +300,7 @@ struct RidingFocusFrame: View {
     /// jumps as the link drops, and goes only where the big reading isn't the speed (showSpeedLast: INVISIBLE or GONE).
     private var head: some View {
         let speed = s.spots["big"] == RidingLayout.SPEED
-        return RidingFocusHead(model: model, big: shown("big"), unitBelow: !(side && short), belowRoom: speed) {
+        return RidingFocusHead(model: model, big: s.spots["big"], unitBelow: !(side && short), belowRoom: speed) {
             RidingCell(shown: shown("big"), maxSize: 200, unitBelow: !(side && short), below: speed ? s.speedLast : nil, belowRoom: speed)
         }
     }

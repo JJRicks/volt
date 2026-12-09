@@ -164,12 +164,30 @@ final class RidingControlsRenderTests: XCTestCase {
     }
 
 
-    private func pick(_ frame: String, _ chips: [String: String] = [:]) {
+    private func pick(_ frame: String, _ chips: [String: String] = [:], powerBar: Bool = true) {
         let config = RidingConfig(UserDefaultsPrefStorage(settings), profileId: scooter.id.uuidString)
         let layout = config.layout()
         _ = layout.setFrame(frame)
         for (spot, content) in chips { XCTAssertTrue(layout.setContent(frame, spot, content)) }
+        if !powerBar { XCTAssertTrue(layout.setOn(frame, RidingLayout.POWER_BAR, false)) }
         config.save(layout)
+    }
+
+    /// Every lock frame the scooter double received, across reconnects.
+    private func lockFrames() -> [MutationFrame] { transport.all.flatMap { $0.changes }.filter { $0.request.feature == "lock" } }
+
+    /// Lays a view out in a window of this size and lets its geometry callbacks run (no picture taken).
+    private func layOut<V: View>(_ view: V, width: CGFloat, height: CGFloat) {
+        let host = UIHostingController(rootView: view)
+        let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+        let window = UIWindow(frame: bounds)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.frame = bounds
+        host.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        window.isHidden = true
+        window.rootViewController = nil
     }
 
     /// A stop after a short roll: the speed push needs a reading before it (the scooter double's first 0 alone reads as none).
@@ -353,5 +371,132 @@ extension RidingControlsRenderTests {
         host.riderClosed()
         XCTAssertNil(host.fading, "Reduce Motion: no fade")
         XCTAssertEqual(homes, 3)
+    }
+
+    /// #1046 r1 F04: a stopped-only Lock tap still queued behind a read when the rider leaves never goes out, though the
+    /// exit's 220 ms fade keeps riding mode's model drawn. The read ends during the fade with the scooter still standing:
+    /// no lock frame reaches the scooter, the queued change is dropped, and nothing is buzzed after leaving.
+    @MainActor func testALockQueuedBehindAReadNeverGoesOutOnceRidingModeCloses() throws {
+        pick(RidingLayout.FOCUS)
+        connect()
+        let host = RidingHost()
+        host.phone = owner
+        host.makeControls = { nil }
+        host.showHome = {}
+        host.motionOn = { true }
+        var fadeEnds: [() -> Void] = []
+        host.afterFade = { fadeEnds.append($1) }
+        let m = try XCTUnwrap(host.open(app))
+        awaitPrior(m)
+        stop(m)
+        let c = try XCTUnwrap(app.connection)
+        let side = c.controls.lock.state
+        XCTAssertTrue(side == .locked || side == .unlocked, "the lock's side is known: \(String(describing: side))")
+        let scooter = try XCTUnwrap(transport.scooter)
+        // A read in flight for a second: the tap's frame queues behind it, held to the complete stop (holdUnsent).
+        scooter.writeDelayMs = 1_000
+        let before = scooter.written.count
+        for _ in 0..<400 where scooter.written.count == before { clock.advance(10) }
+        XCTAssertGreaterThan(scooter.written.count, before, "a read went out")
+        m.lockTap(side != .locked)
+        XCTAssertEqual(c.session?.pendingChange?.request.feature, "lock", "admitted, queued behind the read")
+        XCTAssertTrue(lockFrames().isEmpty)
+        VoltHaptics.played = []
+        host.riderClosed()
+        XCTAssertTrue(m.closed)
+        XCTAssertTrue(host.fading === m, "still drawn while it fades")
+        // The read ends inside the fade; the scooter still stands still.
+        transport.ride(speedTenths: 0)
+        clock.advance(2_000); settle()
+        XCTAssertTrue(lockFrames().isEmpty, "no lock frame once riding mode has closed")
+        XCTAssertNil(c.session?.pendingChange, "the queued lock was dropped, not kept for later")
+        XCTAssertEqual(VoltHaptics.played, [], "nothing buzzes after leaving")
+        XCTAssertEqual(fadeEnds.count, 1)
+        fadeEnds.forEach { $0() }
+        XCTAssertNil(host.fading)
+    }
+
+    /// #1046 r1 F05, laid out: upright Focus without the power bar, stopped, at both ends of the burn-in drift (-4 and
+    /// +4 pt). The Lock bar starts at the drifted content's edge, and the edge swipe's strip at that drift ends short of it,
+    /// so a Lock slide that starts at the bar's edge is the bar's, never the swipe's.
+    func testTheEdgeStripStaysClearOfTheLockBarAtBothEndsOfTheDrift() throws {
+        pick(RidingLayout.FOCUS, powerBar: false)
+        connect()
+        let m = open()
+        defer { RidingModel.driftOverride = nil }
+        for drift: Float in [-4, 4] {
+            RidingModel.driftOverride = (x: drift, y: 0)
+            stop(m)
+            XCTAssertEqual(m.snapshot.driftX, drift)
+            XCTAssertFalse(m.snapshot.powerBarOn)
+            var lock: CGRect?
+            layOut(RidingView(model: m, leave: {}).environment(\.ridingLockFrame, { lock = $0 }), width: 393, height: 852)
+            let frame = try XCTUnwrap(lock, "the Lock bar laid out (drift \(drift))")
+            let d = CGFloat(drift)
+            XCTAssertEqual(frame.minX, RidingMetrics.margin + d, accuracy: 1, "at the drifted content's edge (drift \(drift))")
+            XCTAssertFalse(RidingEdgeSwipe.starts(at: frame.minX, drift: d), "a slide from the bar's edge (drift \(drift))")
+            XCTAssertLessThanOrEqual(RidingEdgeSwipe.width(drift: d) + RidingEdgeSwipe.clear, frame.minX, "drift \(drift)")
+        }
+        m.close()
+    }
+
+    /// #1046 r1 F06: a Lock tap refused at send time (a warning showing refuses a lock; BleController's gate) buzzes once:
+    /// riding mode's reject, as Android's single Haptics.reject. Home's bar shows the refusal's words under it but plays no
+    /// warning of its own in riding mode. A repeat of the same refusal buzzes once again.
+    @MainActor func testALockRefusedAtSendTimeBuzzesOnce() throws {
+        pick(RidingLayout.FOCUS)
+        connect()
+        let m = open()
+        stop(m)
+        let c = try XCTUnwrap(app.connection)
+        // Unlocked first (the double starts locked), stopped: the tap goes out and the readback confirms it.
+        if c.controls.lock.state == .locked {
+            m.lockTap(false)
+            for _ in 0..<40 where c.controls.lock.state != .unlocked { transport.ride(speedTenths: 0); clock.advance(250); settle() }
+        }
+        XCTAssertEqual(c.controls.lock.state, .unlocked)
+        var warning = [UInt8](repeating: 0, count: 9)
+        warning[1] = 5
+        transport.scooter?.push(0x90, warning)
+        transport.ride(speedTenths: 0)
+        clock.advance(100); settle()
+        XCTAssertEqual(m.lockGate(c.session, target: true).gate, .refuse, "locking with a warning showing")
+        let before = lockFrames().count
+        for round in 1...2 {
+            VoltHaptics.played = []
+            m.lockTap(true)
+            settle()
+            let barNote = c.controls.lock.note
+            XCTAssertNotNil(barNote, "Home's bar shows the refusal (round \(round))")
+            XCTAssertEqual(m.lockNote, barNote, "the same words (round \(round))")
+            let barBuzz: [String] = LockBarView.warns(barNote, refusalWarning: RidingLock.barWarns) ? ["warning"] : []
+            XCTAssertEqual(VoltHaptics.played + barBuzz, ["reject"], "one buzz for one refusal (round \(round))")
+        }
+        XCTAssertEqual(lockFrames().count, before, "a refused lock sends nothing")
+        m.close()
+    }
+
+    /// #1046 r1 F02: Focus's unit-line choice is held per size and units until the tune menu changes the layout, then
+    /// worked out again (Android rebuilds the head after the menu); a save that changes nothing keeps it.
+    func testTheUnitLineChoiceStartsAgainAfterTheTuneMenu() throws {
+        pick(RidingLayout.FOCUS, ["chip_1": RidingLayout.CLOCK])
+        connect()
+        let m = open()
+        stop(m)
+        let latch = m.unitLineLatch
+        XCTAssertTrue(latch.choose(width: 669, height: 400, units: m.riderUnits) { true })
+        XCTAssertTrue(latch.choose(width: 669, height: 400, units: m.riderUnits) { false }, "held while riding")
+        XCTAssertTrue(m.openPicker())
+        m.save(m.config.layout())
+        XCTAssertTrue(m.unitLineLatch === latch, "nothing changed: still held")
+        let working = RidingEditor(m.config.layout())
+        working.showFrame(RidingLayout.FOCUS)
+        working.choose("chip_2", RidingLayout.AVERAGE_SPEED)
+        working.choose("chip_3", RidingLayout.BATTERY_TEMPERATURE)
+        m.save(working.working)
+        XCTAssertEqual(m.config.layout().content("chip_2"), RidingLayout.AVERAGE_SPEED)
+        XCTAssertFalse(m.unitLineLatch === latch, "a chip change starts the choice again")
+        XCTAssertFalse(m.unitLineLatch.choose(width: 669, height: 400, units: m.riderUnits) { false }, "worked out afresh")
+        m.close()
     }
 }

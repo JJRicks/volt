@@ -27,6 +27,9 @@ struct LockBarView: View {
     var wordInside = true
     /// A fixed height for the switch (riding mode's 56 pt slot); nil: its own.
     var height: CGFloat? = nil
+    /// The warning buzz when a note appears under the bar (a refusal or a doubt). Riding mode's bar plays none: riding mode
+    /// buzzes its own reject for every refused tap, so one refusal buzzes once (Android's single Haptics.reject).
+    var refusalWarning = true
     /// Android's knob: the bar's 58 dp less 5 dp each side (MainActivity.java:2410).
     @ScaledMetric(relativeTo: .title3) private var scaledKnob: CGFloat = VoltMetrics.lockBarHeight - 2 * VoltMetrics.lockKnobInset
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -69,8 +72,11 @@ struct LockBarView: View {
         .voltSensoryFeedback(.impact(weight: .medium), trigger: taps)
         .voltSensoryFeedback(.selection, trigger: ticks)
         .voltSensoryFeedback(.success, trigger: bar.confirmations)
-        .voltSensoryFeedback(.warning, trigger: bar.note) { _, note in note != nil }
+        .voltSensoryFeedback(.warning, trigger: bar.note) { [refusalWarning] _, note in LockBarView.warns(note, refusalWarning: refusalWarning) }
     }
+
+    /// Whether a note that appears under the bar plays the warning buzz.
+    static func warns(_ note: String?, refusalWarning: Bool) -> Bool { refusalWarning && note != nil }
 
     /// Android's Home lock: tap anywhere, or slide. The knob follows the finger once it moves sideways; letting go past
     /// the bar's middle on the other side asks for the change (LockSliderGeometry.releaseLocks), anywhere else it snaps

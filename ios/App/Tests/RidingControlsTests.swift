@@ -143,6 +143,59 @@ final class RidingControlsTests: XCTestCase {
         XCTAssertFalse(RidingEdgeSwipe.leaves(translation: CGSize(width: 100, height: 160), predicted: none, rightToLeft: false), "down the edge")
         XCTAssertTrue(RidingEdgeSwipe.leaves(translation: CGSize(width: -100, height: 0), predicted: none, rightToLeft: true))
         XCTAssertFalse(RidingEdgeSwipe.leaves(translation: CGSize(width: 100, height: 0), predicted: none, rightToLeft: true))
-        XCTAssertLessThan(RidingEdgeSwipe.edge, 16, "inside the frame's own margin")
+        XCTAssertEqual(RidingEdgeSwipe.width(drift: 0), 14, "inside the frame's own margin")
+    }
+
+    /// #1046 r1 F05: the edge swipe's strip keeps clear of the frame's content at every point of the burn-in drift. Upright
+    /// Focus without the power bar puts the Lock bar at the content's edge, 16 pt in plus the drift: a slide that starts at
+    /// its edge is never the swipe's, at -4 (12 pt in) or +4, the drift's ends, or anywhere between.
+    func testTheEdgeSwipeNeverTakesALockSlideAtAnyDrift() {
+        let amplitude = CGFloat(RidingBurnIn.AMPLITUDE_DP)
+        XCTAssertEqual(amplitude, 4)
+        for drift in stride(from: -amplitude, through: amplitude, by: 0.5) {
+            let barEdge = RidingMetrics.margin + drift
+            XCTAssertFalse(RidingEdgeSwipe.starts(at: barEdge, drift: drift), "a Lock slide at its edge, drift \(drift)")
+            XCTAssertLessThanOrEqual(RidingEdgeSwipe.width(drift: drift) + RidingEdgeSwipe.clear, RidingMetrics.margin - abs(drift),
+                                     "the strip ends clear of the content, drift \(drift)")
+            XCTAssertTrue(RidingEdgeSwipe.starts(at: 0, drift: drift), "the screen's edge still starts it, drift \(drift)")
+        }
+        XCTAssertEqual(RidingEdgeSwipe.width(drift: -4), 10)
+        XCTAssertEqual(RidingEdgeSwipe.width(drift: 4), 10)
+        XCTAssertGreaterThan(RidingMetrics.sideMargin, RidingMetrics.margin, "sideways has more room still")
+    }
+
+    /// #1046 r1 F01: Focus's unit line comes from what its reading can show (RidingScreen.widest), never the value on show:
+    /// Efficiency has its unit line while it still shows the dash, range's "Almost empty" word never counts, and readings
+    /// shown only in words have none.
+    func testTheUnitLineComesFromTheReadingsWidestValues() {
+        let dash = chip(["Efficiency"], icon: "efficiency", main: RidingShownFormat.noValue)
+        XCTAssertFalse(RidingFocusUnitLine.metrics([dash]).any, "the value on show: no unit yet")
+        let box = CGSize(width: 560, height: 260)
+        let efficiency = RidingFocusUnitLine.samples(RidingLayout.EFFICIENCY, units: "mi", tenths: false, temperatureUnit: nil)
+        XCTAssertEqual(efficiency.map(\.main), ["-888"])
+        XCTAssertEqual(efficiency.first?.suffix.trimmingCharacters(in: .whitespaces), TextCatalog.string("riding_unit_wh_per", RidingShownFormat.distanceUnit("mi")))
+        XCTAssertNotNil(RidingFocusUnitLine.place(RidingFocusUnitLine.metrics(efficiency), maxSize: 200, box: box, chipHeight: 40),
+                        "a unit line from the first look, dash or not")
+        for range in [RidingLayout.RANGE_AT_PACE, RidingLayout.RANGE_VOLT, RidingLayout.RANGE_SCOOTER] {
+            let samples = RidingFocusUnitLine.samples(range, units: "km", tenths: true, temperatureUnit: nil)
+            XCTAssertFalse(samples.isEmpty, range)
+            XCTAssertTrue(samples.allSatisfy { !$0.suffix.isEmpty }, "\(range): every sample has its unit (no Almost empty)")
+        }
+        XCTAssertEqual(RidingFocusUnitLine.samples(RidingLayout.RANGE_SCOOTER, units: "km", tenths: true, temperatureUnit: nil).count, 1)
+        let speed = RidingFocusUnitLine.samples(RidingLayout.SPEED, units: "mi", tenths: true, temperatureUnit: nil)
+        XCTAssertEqual(speed.map { $0.main + $0.fraction }, ["888.8"])
+        XCTAssertEqual(speed.first?.suffix, RidingShownFormat.speedUnit("mi"))
+        for words in [RidingLayout.CLOCK, RidingLayout.DRIVE_MODE, RidingLayout.RIDE_TIME, RidingLayout.RECORDING_TIME, RidingLayout.GPS_ACCURACY] {
+            XCTAssertTrue(RidingFocusUnitLine.samples(words, units: "mi", tenths: true, temperatureUnit: nil).isEmpty, words)
+        }
+        XCTAssertEqual(RidingFocusUnitLine.samples(RidingLayout.BATTERY_TEMPERATURE, units: "mi", tenths: true, temperatureUnit: "f").count, 2)
+    }
+
+    /// #1046 r1 F06: riding mode's Lock bar plays no warning of its own for a note (riding mode buzzes its reject for each
+    /// refused tap); Home's bar still does.
+    func testRidingModesLockBarLeavesTheRefusalBuzzToRidingMode() {
+        XCTAssertTrue(LockBarView.warns("Refused", refusalWarning: true), "Home's bar")
+        XCTAssertFalse(LockBarView.warns(nil, refusalWarning: true))
+        XCTAssertFalse(LockBarView.warns("Refused", refusalWarning: RidingLock.barWarns), "riding mode's bar")
     }
 }

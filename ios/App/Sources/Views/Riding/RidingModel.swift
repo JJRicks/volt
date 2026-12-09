@@ -142,6 +142,17 @@ final class RidingModel: ObservableObject {
     private var chipFits: [String: RidingChipFit] = [:]
     /// Tests: how many fits were worked out (a latched fit is never worked out again).
     private(set) var chipFitsMade = 0
+    /// Focus's choice of the unit line or rows for its chips (RidingChipPlace.Latch), held per size and units until the
+    /// layout changes, as Android rebuilds the head after the menu (#1046 r1 F02), or riding mode is left.
+    private(set) var unitLineLatch = RidingChipPlace.Latch()
+    /// The rider's units ("mi" or "km": RidingScreen.units()).
+    var riderUnits: String { UnitPreferences.units(settings) }
+
+    /// The big number's widest values for Focus's unit line (RidingFocusUnitLine.samples), in the rider's units.
+    func unitLineSamples(_ content: String?) -> [RidingShown] {
+        RidingFocusUnitLine.samples(content, units: riderUnits, tenths: layout.on(RidingLayout.TENTHS),
+                                    temperatureUnit: UnitPreferences.temperature(settings))
+    }
 
     /// A chip's widest values for its content (RidingScreen.samples with chip: true), in the rider's units, temperature
     /// unit, clock and this scooter's drive modes.
@@ -220,8 +231,12 @@ final class RidingModel: ObservableObject {
             // A riding-mode tap stays held to the complete stop until its frame goes out: a read in flight can leave it
             // queued past this point (MainActivity.pumpLockQueue's holdUnsent).
             if lockQueue.stoppedOnly {
-                s?.holdUnsent("lock", condition: { [weak self, weak s] in self?.lockStill(s, now: self?.clock.nowMs ?? 0) ?? false },
-                              closed: { [weak self] in self?.stoppedLockCancelled() })
+                // Only while riding mode is open (#1046 r1 F04): the exit's fade keeps this model drawn for 220 ms, but a tap
+                // the rider left behind by leaving never goes out, as on main, where the left model was already gone.
+                s?.holdUnsent("lock", condition: { [weak self, weak s] in
+                    guard let self, !self.closed else { return false }
+                    return self.lockStill(s, now: self.clock.nowMs)
+                }, closed: { [weak self] in self?.stoppedLockCancelled() })
             }
             lockQueue.sending(false)
         case .revert:
@@ -266,6 +281,8 @@ final class RidingModel: ObservableObject {
     /// A stopped-only tap whose frame hadn't left the phone when the scooter started moving: nothing went out, the bar
     /// goes back with the moving words (MainActivity.stoppedLockCancelled).
     private func stoppedLockCancelled() {
+        // Riding mode already left: nothing went out and nothing is said or buzzed here (main's left model was gone).
+        guard !closed else { return }
         lockQueue.refused()
         refuse(CapabilityResolver.text(.moving))
         objectWillChange.send()
@@ -612,7 +629,11 @@ final class RidingModel: ObservableObject {
         if let held = RidingModel.nightAmountOverride { next.nightAmount = held; next.night = held > 0 }
         #endif
         // OLED care.
+        #if DEBUG
+        let offset = RidingModel.driftOverride ?? RidingBurnIn.offsetDp(now - session.openedMs)
+        #else
         let offset = RidingBurnIn.offsetDp(now - session.openedMs)
+        #endif
         next.driftX = offset.x; next.driftY = offset.y
         next.chromeAlpha = RidingBurnIn.chromeAlpha(now - session.openedMs)
         // The phone: brightness (night dims it), awake while riding mode shows, the rotation setting.
@@ -1085,6 +1106,7 @@ final class RidingModel: ObservableObject {
             config.save(edited)
             layout = edited
             chipFits = [:]
+            unitLineLatch = RidingChipPlace.Latch()
             refresh()
         }
     }
@@ -1096,6 +1118,7 @@ final class RidingModel: ObservableObject {
         config.save(edited)
         layout = config.layout()
         chipFits = [:]
+        unitLineLatch = RidingChipPlace.Latch()
         refresh()
     }
 
@@ -1110,6 +1133,8 @@ final class RidingModel: ObservableObject {
     }
     /// Renders only: night vision held part way through its fade (-VoltRidingNightAmount).
     nonisolated(unsafe) static var nightAmountOverride: Float?
+    /// Tests only: the burn-in drift held at a point of its swing (RidingBurnIn: ±4 pt each way).
+    nonisolated(unsafe) static var driftOverride: (x: Float, y: Float)?
     #endif
     static var reduceMotionOverride: Bool?
     static func reduceMotion() -> Bool {

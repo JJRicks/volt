@@ -32,6 +32,21 @@ enum RidingMetrics {
     /// Android's TOUCH_DP: every control in riding mode.
     static let touch: CGFloat = 56
     static let labelSize: CGFloat = 15
+    /// The frame's margin at each side (upright, and sideways inside the safe area): no control lies nearer the edge,
+    /// less the burn-in drift (RidingBurnIn.AMPLITUDE_DP).
+    static let margin: CGFloat = 16, sideMargin: CGFloat = 20
+}
+
+private struct RidingLockFrameKey: EnvironmentKey {
+    static let defaultValue: ((CGRect) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    /// Tests: the stopped controls' Lock bar in the window, as laid out (the edge swipe's strip keeps clear of it).
+    var ridingLockFrame: ((CGRect) -> Void)? {
+        get { self[RidingLockFrameKey.self] }
+        set { self[RidingLockFrameKey.self] = newValue }
+    }
 }
 
 /// The window riding mode fills, and the shape rules RidingScreen takes from it (Configuration.screenWidthDp and
@@ -153,7 +168,7 @@ struct RidingView: View {
                 }
                 if s.sliderShown { RidingBrightnessSlider(model: model) }
             }
-            .padding(.horizontal, side ? 20 : 16)
+            .padding(.horizontal, side ? RidingMetrics.sideMargin : RidingMetrics.margin)
             .padding(.top, 8)
             .padding(.bottom, 12)
             .offset(x: CGFloat(s.driftX), y: CGFloat(s.driftY))

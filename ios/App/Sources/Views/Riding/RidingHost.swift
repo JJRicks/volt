@@ -366,10 +366,11 @@ struct RidingScreenCover: View {
             .onAppear { fade(to: leaving ? 0 : 1) }
             .onChange(of: leaving) { _, out in fade(to: out ? 0 : 1) }
             // iOS's back swipe from the leading edge leaves riding mode, as Android's system back does (owner, Dec 9). Its
-            // strip lies in the frame's own margin, so it never takes a touch from a control (a Lock slide included).
+            // strip lies in the frame's own margin less the burn-in drift, so it never takes a touch from a control (a Lock
+            // slide included) wherever the drift has moved them (#1046 r1 F05).
             .overlay(alignment: .leading) {
                 Color.clear
-                    .frame(width: RidingEdgeSwipe.edge)
+                    .frame(width: RidingEdgeSwipe.width(drift: CGFloat(model.snapshot.driftX)))
                     .frame(maxHeight: .infinity)
                     .contentShape(Rectangle())
                     .gesture(DragGesture(minimumDistance: 12, coordinateSpace: .global).onEnded { drag in
@@ -442,9 +443,16 @@ enum RidingCrossfade {
 /// iOS's back swipe in riding mode (owner, Dec 9: Android's system back leaves riding mode, so the edge swipe does too): a
 /// drag from the leading edge's strip that goes far enough, or is flung, toward the far side, mostly sideways.
 enum RidingEdgeSwipe {
-    /// The strip at the leading edge the swipe starts in: inside the frame's own margin (16 pt upright, 20 sideways plus
-    /// the safe area), so no control lies under it.
-    static let edge: CGFloat = 14
+    /// The room the strip leaves before the frame's content.
+    static let clear: CGFloat = 2
+    /// The strip at the leading edge the swipe starts in, at this burn-in drift: inside the frame's own margin (16 pt
+    /// upright, 20 sideways plus the safe area) less the drift either way, so no control lies under it at any point of the
+    /// drift (#1046 r1 F05: at -4 pt the Lock bar starts 12 pt from the edge). 14 pt with no drift, 10 at the most.
+    static func width(drift: CGFloat) -> CGFloat {
+        max(0, RidingMetrics.margin - abs(drift) - clear)
+    }
+    /// Whether a touch that lands `x` from the leading edge starts in the strip.
+    static func starts(at x: CGFloat, drift: CGFloat) -> Bool { x < width(drift: drift) }
     /// How far it must go, or be flung (predicted), toward the trailing side.
     static let distance: CGFloat = 80, fling: CGFloat = 160
 

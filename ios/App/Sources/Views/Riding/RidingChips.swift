@@ -311,6 +311,75 @@ enum RidingFocusUnitLine {
                        unit: Float(unit / 100), everyday: Float(everyday / 100), any: any)
     }
 
+    /// The big number's widest values (RidingScreen.widest: its samples without chip, the dash left out), split as
+    /// RidingShownFormat.shown splits the value on show. The unit line is chosen and placed from what the reading can show,
+    /// never from the value on show, so the chips don't move when a reading first gets its unit or turns into a word
+    /// (#1046 r1 F01). Readings shown only in words (the clock, ride and recording time, drive mode) and GPS accuracy (no
+    /// fix on the iPhone yet: always the dash) have none, so no unit line.
+    static func samples(_ content: String?, units: String, tenths: Bool, temperatureUnit: String?) -> [RidingShown] {
+        let f = RidingShownFormat.self
+        let distance = f.distanceUnit(units), speed = f.speedUnit(units)
+        func sample(_ number: String, _ unit: String, approx: Bool = false) -> RidingShown {
+            let figure = approx ? TextCatalog.string("riding_approx", number) : number
+            return split(f.quantity(figure, unit), number: number)
+        }
+        switch content {
+        case RidingLayout.SPEED?:
+            var s = RidingShown()
+            s.main = "888"
+            s.fraction = tenths ? ".8" : ""
+            s.suffix = speed
+            return [s]
+        case RidingLayout.RANGE_AT_PACE?, RidingLayout.RANGE_SCOOTER?, RidingLayout.RANGE_VOLT?:
+            // Only what this content can show (RidingFocus.kinds); "Almost empty" is a word the highlight leaves out.
+            let kinds = RidingFocus.kinds(content)
+            var out: [RidingShown] = []
+            if kinds.contains(.SCOOTER) { out.append(sample("888", distance)) }
+            if kinds.contains(.VOLT) { out.append(sample("888", distance, approx: true)) }
+            if kinds.contains(.AT_PACE) {
+                out.append(sample("888", distance, approx: true))
+                out.append(sample(f.decimal(88.8, 1), distance, approx: true))
+            }
+            return out
+        case RidingLayout.BATTERY?:
+            return [split(TextCatalog.string("fmt_percent", "888"), number: "888")]
+        case RidingLayout.TRIP?:
+            return [sample(f.decimal(888.8, 1), distance)]
+        case RidingLayout.AVERAGE_SPEED?, RidingLayout.MAX_SPEED?:
+            return [sample(f.decimal(RidingHighlightSize.SPEED_SAMPLE, 1), speed)]
+        case RidingLayout.EFFICIENCY?:
+            return [sample("-888", TextCatalog.string("riding_unit_wh_per", distance))]
+        case RidingLayout.RIDE_ENERGY?:
+            return [sample("8888", "Wh")]
+        case RidingLayout.POWER?:
+            return [sample("-8888", "W")]
+        case RidingLayout.VOLTAGE?:
+            return [sample(f.decimal(88.8, 1), "V")]
+        case RidingLayout.CURRENT?:
+            return [sample(f.decimal(-88.8, 1), "A")]
+        case RidingLayout.ODOMETER?:
+            return [sample(f.decimal(88888.8, 1), distance)]
+        case RidingLayout.BATTERY_TEMPERATURE?:
+            let unit = temperatureUnit == "f" ? "f" : "c"
+            return [-88.0, 88.0].compactMap { (celsius: Double) -> RidingShown? in
+                let value = DisplayTemperature.fromCelsius(celsius, unit)
+                return value.isFinite ? sample(f.decimal(value, 0), DisplayTemperature.symbol(unit)) : nil
+            }
+        default:
+            return []
+        }
+    }
+
+    /// RidingShownFormat's split: the last number large, the text before and after it small.
+    private static func split(_ text: String, number: String) -> RidingShown {
+        var s = RidingShown()
+        guard let range = text.range(of: number, options: .backwards) else { s.main = text; return s }
+        s.prefix = String(text[..<range.lowerBound])
+        s.main = number
+        s.suffix = String(text[range.upperBound...])
+        return s
+    }
+
     /// The unit line's row in a number box (its top in the box, and the room right of the unit), or nil where there's none.
     static func place(_ m: Metrics, maxSize: CGFloat, box: CGSize, chipHeight: Int) -> RidingUnitLine.Place? {
         guard m.any else { return nil }
@@ -322,11 +391,12 @@ enum RidingFocusUnitLine {
 }
 
 /// Focus's head: the big number above its chips' rows, or on a wide window the chips on the number's unit line
-/// (RidingScreen.ChipsHead), the choice held for the size and units (RidingChipPlace.Latch).
+/// (RidingScreen.ChipsHead), the choice held for the size and units until the layout changes (the model's
+/// RidingChipPlace.Latch).
 struct RidingFocusHead<Number: View>: View {
     @ObservedObject var model: RidingModel
-    /// The big number's reading, largest size and unit under it: the unit line is worked out from them.
-    var big: RidingShown? = nil
+    /// The big number's content, largest size and unit under it: the unit line is worked out from them.
+    var big: String? = nil
     var maxSize: CGFloat = 200
     var unitBelow = true
     /// What RidingCell puts above and below the number: its label, and the Last line's room.
@@ -334,7 +404,6 @@ struct RidingFocusHead<Number: View>: View {
     @ViewBuilder let number: () -> Number
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.ridingWindow) private var window
-    @State private var latch = RidingChipPlace.Latch()
 
     private var contents: [String] {
         RidingFrames.FOCUS_CHIPS.compactMap { model.snapshot.spots[$0] }.filter { RidingLayout.shows($0) }
@@ -353,11 +422,13 @@ struct RidingFocusHead<Number: View>: View {
         guard RidingChipPlace.wide(Int(min(window.width, window.height))), unitBelow, let big, !picked.isEmpty else { return nil }
         let rowHeight = Int(RidingChipMeasure.height(typeSize))
         let numberBox = box(size)
-        guard let place = RidingFocusUnitLine.place(RidingFocusUnitLine.metrics([big]), maxSize: maxSize, box: numberBox.size,
-                                                    chipHeight: rowHeight) else { return nil }
+        // From the reading's widest values, never the value on show (#1046 r1 F01).
+        let metrics = RidingFocusUnitLine.metrics(model.unitLineSamples(big))
+        guard let place = RidingFocusUnitLine.place(metrics, maxSize: maxSize, box: numberBox.size, chipHeight: rowHeight) else { return nil }
         let oneRow = RidingFocusChips.place(contents: picked, readings: model.snapshot.readings, samples: model.chipSamples, typeSize: typeSize,
                                             width: CGFloat(place.room), height: CGFloat(rowHeight * 2))
-        let chosen = latch.choose(width: Int(size.width), height: Int(size.height), units: big.suffix) {
+        // Held per size and the rider's units (Android's units()), until the tune menu changes the layout (#1046 r1 F02).
+        let chosen = model.unitLineLatch.choose(width: Int(size.width), height: Int(size.height), units: model.riderUnits) {
             RidingChipPlace.onUnitLine(wide: true, unitBelow: true, hasUnit: true, room: place.room, oneRow: oneRow.split)
         }
         return chosen ? (numberBox.top + CGFloat(place.top), oneRow) : nil
