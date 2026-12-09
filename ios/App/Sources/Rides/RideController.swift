@@ -1074,10 +1074,10 @@ final class RideController: ObservableObject {
                                      mode: f.mode.isEmpty ? nil : f.mode)
     }
 
-    /// The locale a new ride's name is dated in (DisplayTime.rideName's Fmt.locale(Locale.getDefault())): the phone's
-    /// while Volt is English, else the shown language's display locale, as RideFormat dates rides. The name is saved, so
-    /// the phone's language would stay in it (#1036 r1 F02).
-    static var nameLocale: Locale { Fmt.legacy ? .current : AppSettingsState.displayLocale }
+    /// The locale a new ride's name is dated in (DisplayTime.rideName's Fmt.locale(Locale.getDefault())), as RideFormat
+    /// dates rides: en_US_POSIX while Volt is English (never the phone's language beside an English list, #1036 r2 F02),
+    /// else the shown language's display locale. The name is saved, so a wrong language would stay in it (r1 F02).
+    static var nameLocale: Locale { Fmt.legacy ? Locale(identifier: "en_US_POSIX") : AppSettingsState.displayLocale }
 
     /// A message for a moment from elsewhere in the app (a refused scooter change).
     func notify(_ text: String) { say(text) }

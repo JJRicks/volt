@@ -166,8 +166,12 @@ final class AppModel: ObservableObject {
     #endif
 
     /// The shown language changed (AppSettingsState.languageChanged): the connection's controls, whose rows keep their
-    /// words, are worded again at once, not at its next report (#1036 r1 F08).
-    func languageChanged() { connection?.publishControls() }
+    /// words, are worded again at once, not at its next report (#1036 r1 F08); the maintenance reminders already handed
+    /// to iOS are planned again in it, so one that comes later says the new words (r2 F01). Nothing goes to the scooter.
+    func languageChanged() {
+        connection?.publishControls()
+        notices.maintenance?.planAll()
+    }
 
     // MARK: scooters
 

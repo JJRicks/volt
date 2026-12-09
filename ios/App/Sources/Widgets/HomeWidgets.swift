@@ -271,7 +271,9 @@ final class HomeWidgets {
 
     /// A kept snapshot (the real scooter's, while a simulation or no link runs) worded again in the language shown now,
     /// from what it holds: the lock's words by its state, the titles, "last seen" from when it was heard (as written
-    /// then) and the level's percent sign. The range line and the spoken sentences wait for the next real snapshot.
+    /// then), the level's percent sign, and the range line with VoiceOver's sentences from their source (#1036 r2 F03;
+    /// an older snapshot without one keeps its line and sentences). The charging view's words wait for the next real
+    /// snapshot.
     static func reworded(_ s: VoltWidgetSnapshot) -> VoltWidgetSnapshot {
         var out = s
         out.words = words()
@@ -284,7 +286,26 @@ final class HomeWidgets {
         } else {
             out.battery.amount = L.noReading
         }
+        if let source = s.battery.source {
+            let range = rangeRungs(source)
+            out.battery.line = line(range, charging: source.charging)
+            out.battery.spoken = spoken(s.battery.percent, range: range, rangeLive: source.rangeLive, charging: source.charging, live: true)
+            out.battery.spokenStale = spoken(s.battery.percent, range: range, rangeLive: source.rangeLive, charging: source.charging,
+                                             live: false)
+        }
         return out
+    }
+
+    /// The range line's rungs as Home's battery card says them, from a battery part's source ([] with no range).
+    static func rangeRungs(_ source: VoltWidgetSnapshot.Source) -> [String] {
+        guard let km = source.rangeKm else { return [] }
+        let range = ReadingValue(number: nil, unit: "", raw: km, live: source.rangeLive)
+        return DashboardReadings.shownRange(range, units: source.units).text.map(BatteryCellLook.rangeRungs) ?? []
+    }
+
+    /// The battery cell's line: Charging while charging, else the range's rungs.
+    static func line(_ range: [String], charging: Bool) -> [String] {
+        charging ? [BatteryCellLook.line(charging: true, detail: "")] : range
     }
 
     /// The battery cell's part (BatteryWidget): the level, its words and colours, charging or `charging: false` (the
@@ -301,12 +322,14 @@ final class HomeWidgets {
         }
         return VoltWidgetSnapshot.Battery(
             percent: level, before: parts.before, amount: parts.amount, unit: parts.unit,
-            line: charging ? [BatteryCellLook.line(charging: true, detail: "")] : range,
+            line: line(range, charging: charging),
             light: paints(true, dark: false), dark: paints(true, dark: true),
             lightStale: paints(false, dark: false), darkStale: paints(false, dark: true),
             spoken: spoken(percent, range: range, rangeLive: r.range.live, charging: charging, live: true),
             spokenStale: spoken(percent, range: range, rangeLive: r.range.live, charging: charging, live: false),
-            live: r.batteryLive)
+            live: r.batteryLive,
+            source: VoltWidgetSnapshot.Source(rangeKm: r.range.text == nil ? nil : r.range.raw, units: state.units,
+                                              rangeLive: r.range.live, charging: charging))
     }
 
     /// The battery as Home's cell says it (BatteryCellView): the range with its own freshness, so a kept range beside a
