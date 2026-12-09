@@ -23,8 +23,9 @@ import android.widget.TextView;
  * no slider.
  *
  * The label follows the narrow-label ladder: "Volume", then "Vol.", then the speaker icon alone, whichever first leaves
- * the track {@link RidingVolumeKeys#MIN_TRACK_DP}; the words are never shrunk or broken. Screen readers hear the − and
- * + by name and the track as "Media volume" with its percent.
+ * the track {@link RidingVolumeKeys#MIN_TRACK_DP}; the words are never shrunk or broken. The brightness row's sun takes
+ * a label slot as wide as this one ({@link #labelSlot}), so the two tracks line up. Screen readers hear the − and + by
+ * name and the track as "Media volume" with its percent.
  */
 final class RidingVolumeSlider {
     private final Activity activity;
@@ -34,6 +35,9 @@ final class RidingVolumeSlider {
     private final boolean shown;
     private final Row row;
     private final RidingSlider.Track track;
+    /** Lays the label's words out off screen, as the label would, for the slot's width. */
+    private final TextView measurer;
+    private int fullPx = -1, shortPx = -1;
     private boolean listening;
 
     /** Android keeps each stream's volume in its system settings: a change there may be the media volume's. */
@@ -51,9 +55,9 @@ final class RidingVolumeSlider {
         min = changeable && Build.VERSION.SDK_INT >= 28 ? Math.min(max, audio.getStreamMinVolume(AudioManager.STREAM_MUSIC)) : 0;
         shown = ignored && changeable && max > min;
 
+        measurer = label(labelSp);
         row = new Row(activity, labelSp);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.slot(this::labelSlot);
         row.setTag("riding_volume_slider");
         track = new RidingSlider.Track(activity, ui, new RidingSlider.Notches() {
             @Override public int count() { return max - min; }
@@ -62,9 +66,12 @@ final class RidingVolumeSlider {
         });
         track.speaks(T.ridingVolumeSlider());
         track.setTag("riding_volume_track");
-        row.addView(row.label, new LinearLayout.LayoutParams(-2, -2));
-        LinearLayout.LayoutParams iconSize = new LinearLayout.LayoutParams(ui.dp(24), ui.dp(24));
-        row.addView(row.icon, iconSize);
+        // The label slot: the words or the speaker at its start; its width is labelSlot's, like the brightness row's.
+        FrameLayout labelSlot = new FrameLayout(activity);
+        labelSlot.addView(row.label, new FrameLayout.LayoutParams(-2, -2, Gravity.START | Gravity.CENTER_VERTICAL));
+        labelSlot.addView(row.icon, new FrameLayout.LayoutParams(ui.dp(RidingVolumeKeys.ICON_DP), ui.dp(RidingVolumeKeys.ICON_DP),
+                Gravity.START | Gravity.CENTER_VERTICAL));
+        row.addView(labelSlot, new LinearLayout.LayoutParams(ui.dp(RidingVolumeKeys.ICON_DP), -1));
         LinearLayout.LayoutParams minusSize = new LinearLayout.LayoutParams(ui.dp(56), ui.dp(56));
         minusSize.setMarginStart(ui.dp(RidingVolumeKeys.LABEL_GAP_DP));
         row.addView(button(false), minusSize);
@@ -78,6 +85,41 @@ final class RidingVolumeSlider {
             @Override public void onViewAttachedToWindow(View v) { listen(true); }
             @Override public void onViewDetachedFromWindow(View v) { listen(false); }
         });
+    }
+
+    /**
+     * The label slot's width (px) for a slider row rowPx wide, for this row and the brightness row alike
+     * (RidingVolumeKeys.slot): the label's words as laid out or the speaker while this row shows, else the icon's.
+     */
+    int labelSlot(int rowPx) {
+        widths();
+        return RidingVolumeKeys.slot(shown, rowPx, fullPx, shortPx, ui.dp(RidingVolumeKeys.ICON_DP), ui.dp(RidingVolumeKeys.BUTTONS_DP),
+                ui.dp(RidingVolumeKeys.MIN_TRACK_DP), ui.dp(RidingVolumeKeys.LABEL_GAP_DP));
+    }
+
+    /**
+     * The label's full and short words as laid out (px), measured once: the screen is built again for a new text size.
+     * Only the widths are kept, never the words (catalog rule R2).
+     */
+    private void widths() {
+        if (fullPx >= 0) return;
+        int full = laidOut(T.ridingVolume()), brief = laidOut(T.ridingVolumeShort());
+        fullPx = full;
+        shortPx = brief;
+    }
+
+    /** How wide the label lays these words out on one line (px), as it would at wrap_content. */
+    private int laidOut(String words) {
+        measurer.setText(words);
+        measurer.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+        return measurer.getMeasuredWidth();
+    }
+
+    private TextView label(float labelSp) {
+        TextView label = ui.text(T.ridingVolume(), labelSp, true);
+        label.setTextColor(ui.muted);
+        label.setMaxLines(1);
+        return label;
     }
 
     /** The row: gone unless the volume buttons are Ignored. */
@@ -135,21 +177,19 @@ final class RidingVolumeSlider {
         return button;
     }
 
-    /** The row, choosing its label's rung from its own width each time it is measured. */
-    private final class Row extends LinearLayout {
+    /** The row, choosing its label's rung from its own width each time it is measured (its slot's width too). */
+    private final class Row extends RidingSlider.Row {
         final TextView label;
         final View icon;
         private int rung = Integer.MIN_VALUE;
 
         Row(Context context, float labelSp) {
             super(context);
-            label = ui.text(T.ridingVolume(), labelSp, true);
-            label.setTextColor(ui.muted);
-            label.setMaxLines(1);
+            label = label(labelSp);
             label.setTag("riding_volume_label");
             // The track says "Media volume"; the label would only say it again.
             label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            icon = ui.icon("sound", 24, ui.muted);
+            icon = ui.icon("sound", RidingVolumeKeys.ICON_DP, ui.muted);
             icon.setTag("riding_volume_icon");
             icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             icon.setVisibility(View.GONE);
@@ -159,7 +199,8 @@ final class RidingVolumeSlider {
             int width = MeasureSpec.getSize(widthSpec) - getPaddingLeft() - getPaddingRight();
             if (MeasureSpec.getMode(widthSpec) != MeasureSpec.UNSPECIFIED) {
                 String full = T.ridingVolume(), brief = T.ridingVolumeShort();
-                int next = RidingVolumeKeys.rung(width, label.getPaint().measureText(full), label.getPaint().measureText(brief),
+                widths();
+                int next = RidingVolumeKeys.rung(width, fullPx, shortPx,
                         ui.dp(RidingVolumeKeys.BUTTONS_DP), ui.dp(RidingVolumeKeys.MIN_TRACK_DP), ui.dp(RidingVolumeKeys.LABEL_GAP_DP));
                 if (next != rung || next >= 0 && !label.getText().toString().equals(next == 0 ? full : brief)) {
                     rung = next;

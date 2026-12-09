@@ -11,9 +11,9 @@ package com.jjricks.volt;
  *     panel never shows. Riding mode shows its own volume slider instead. Outside riding mode, with the screen off or
  *     with another window in front (the notification shade, another app), the buttons work as usual.
  * <li>The one-time offer: in Normal, a volume button held {@link #HOLD_MS} or longer is most likely a mount, so riding
- *     mode offers to ignore the buttons, once a session. While that question waits (for the rider to stop) or shows,
- *     the volume buttons are held too, so a stuck button can't keep raising the volume. "Not now" (or closing the
- *     question) lets them work again and never asks again in that session.
+ *     mode offers to ignore the buttons, once a session, when the rider is stopped. Until the rider answers, the
+ *     buttons keep working as usual (owner, Dec 9): "Ignore volume buttons" saves Ignored and puts the volume back to
+ *     where it was before the first held press; "Not now" (or closing the question) never asks again in that session.
  * </ul>
  * Nothing here talks to the scooter: it is the phone's volume only.
  */
@@ -32,6 +32,8 @@ final class RidingVolumeKeys {
     static final int BUTTONS_DP = 56 * 2 + 10 * 2;
     /** The space after the label or the icon, before the − button (dp). */
     static final int LABEL_GAP_DP = 10;
+    /** The label slot's icon (dp): the volume row's speaker, and the brightness row's sun, its only label. */
+    static final int ICON_DP = 24;
 
     /** Only a stored "ignored" ignores: a missing, old or unknown value keeps the buttons working. */
     static boolean ignored(String stored) { return IGNORED.equals(stored); }
@@ -57,6 +59,20 @@ final class RidingVolumeKeys {
         float room = rowPx - fixedPx - minTrackPx;
         return TileRung.first(new float[]{fullPx + gapPx, shortPx + gapPx}, room);
     }
+
+    /**
+     * The label slot's width (px) in a slider row rowPx wide. The volume row and the brightness row both take it, so
+     * their − buttons and tracks line up, stacked or side by side: while the volume row shows, the volume label's rung
+     * (its full or short word as laid out, else the icon); otherwise the icon (brightness's sun has no words).
+     */
+    static int slot(boolean volumeShown, int rowPx, int fullPx, int shortPx, int iconPx, int fixedPx, int minTrackPx, int gapPx) {
+        if (!volumeShown) return iconPx;
+        int rung = rung(rowPx, fullPx, shortPx, fixedPx, minTrackPx, gapPx);
+        return rung == 0 ? fullPx : rung == 1 ? shortPx : iconPx;
+    }
+
+    /** The track's width (px) in a row rowPx wide whose label slot is slotPx: what the slot, its gap and the buttons leave. */
+    static int track(int rowPx, int slotPx, int fixedPx, int gapPx) { return rowPx - slotPx - gapPx - fixedPx; }
 
     /** One step of the − or + button from the stream's index now, kept between its least and most. */
     static int step(int now, int delta, int min, int max) { return clamp(now + delta, min, max); }
@@ -88,15 +104,16 @@ final class RidingVolumeKeys {
 
         /**
          * A key event riding mode's window got. ignored: the setting is Ignored now. volume: the media stream's index
-         * before Android acts on this event (-1 unknown). True when riding mode keeps the event from Android: always
-         * for a volume key in Ignored, and while the offer is pending; never for any other key.
+         * before Android acts on this event (-1 unknown). True when riding mode keeps the event from Android: a volume
+         * key in Ignored. In Normal every event passes, while the question is owed too (owner, Dec 9); any other key
+         * always passes.
          */
         boolean key(boolean ignored, int action, int keyCode, int repeat, long downMs, long eventMs, int volume) {
             if (!volumeKey(keyCode)) return false;
             if (ignored) { pressOpen = false; return true; }
             // Owed, declined or accepted: no press is watched any more, so a mount letting go and pressing again while
-            // the question waits never replaces the volume from before the hold.
-            if (state != State.WATCHING) return state == State.PENDING;
+            // the question waits never replaces the volume from before the first held press.
+            if (state != State.WATCHING) return false;
             if (action == ACTION_DOWN) {
                 // A new press (or one already held when riding mode opened): the volume before it, as far as Volt saw.
                 if (keyCode != pressKey || downMs != pressDownMs) {
@@ -111,7 +128,7 @@ final class RidingVolumeKeys {
                 // A press whose repeats never came (a phone that sends none) still counts by its length.
                 held(eventMs - downMs);
             }
-            return state == State.PENDING;
+            return false;
         }
 
         /** The look HOLD_MS after a press went down: still down with no release means held (no repeats needed). */

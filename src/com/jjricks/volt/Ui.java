@@ -1255,6 +1255,11 @@ public final class Ui {
             } else if (key.equals("sound")) {
                 p.moveTo(3, 9); p.lineTo(7, 9); p.lineTo(12, 5); p.lineTo(12, 19); p.lineTo(7, 15); p.lineTo(3, 15); p.close(); canvas.drawPath(p, paint);
                 canvas.drawArc(new RectF(8, 6, 20, 18), -60, 120, false, paint); canvas.drawArc(new RectF(7, 2, 25, 22), -45, 90, false, paint);
+            } else if (key.equals("sun")) {
+                // Brightness (riding mode's brightness slider): a round sun and eight short rays.
+                canvas.drawCircle(12, 12, 4.5f, paint);
+                for (int i = 0; i < 8; i++) { double angle = Math.PI * i / 4; float c = (float) Math.cos(angle), s = (float) Math.sin(angle);
+                    canvas.drawLine(12 + 7.5f * c, 12 + 7.5f * s, 12 + 10 * c, 12 + 10 * s, paint); }
             } else if (key.equals("recovery")) {
                 canvas.drawArc(new RectF(4, 4, 20, 20), 20, 285, false, paint); p.moveTo(20, 3); p.lineTo(20, 8); p.lineTo(15, 8);
                 p.moveTo(13, 8); p.lineTo(9, 13); p.lineTo(13, 13); p.lineTo(11, 17); canvas.drawPath(p, paint);

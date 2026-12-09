@@ -41,7 +41,7 @@ final class RidingDisplay {
     private final SensorManager sensors;
     private final Sensor light;
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private final LinearLayout controls;
+    private final RidingSlider.Row controls;
     private final RidingSlider.Track track;
     private final int previousOrientation;
     /** The owner's Hide status bar setting, or night vision (the red layer can't reach the status bar). */
@@ -89,9 +89,7 @@ final class RidingDisplay {
         brightness = new RidingBrightness(store(preferences), this::window, light != null);
 
         Context context = activity;
-        controls = new LinearLayout(context);
-        controls.setOrientation(LinearLayout.HORIZONTAL);
-        controls.setGravity(Gravity.CENTER_VERTICAL);
+        controls = new RidingSlider.Row(context);
         controls.setTag("riding_brightness_slider");
         View minus = button(false), plus = button(true);
         track = new RidingSlider.Track(context, ui, new RidingSlider.Notches() {
@@ -99,7 +97,20 @@ final class RidingDisplay {
             @Override public int notch() { return brightness.notch(); }
             @Override public void choose(int notch) { brightness.choose(notch, SystemClock.uptimeMillis()); }
         });
-        controls.addView(minus, new LinearLayout.LayoutParams(ui.dp(56), ui.dp(56)));
+        track.setTag("riding_brightness_track");
+        // The sun is the row's label at every width (owner, Dec 9), in a slot as wide as the volume row's (labelSlot), so
+        // the two tracks line up; TalkBack reads it as Brightness.
+        FrameLayout labelSlot = new FrameLayout(context);
+        View sun = ui.icon("sun", RidingVolumeKeys.ICON_DP, ui.muted);
+        sun.setTag("riding_brightness_icon");
+        sun.setContentDescription(T.ridingBrightnessLabel());
+        sun.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        labelSlot.addView(sun, new FrameLayout.LayoutParams(ui.dp(RidingVolumeKeys.ICON_DP), ui.dp(RidingVolumeKeys.ICON_DP),
+                Gravity.START | Gravity.CENTER_VERTICAL));
+        controls.addView(labelSlot, new LinearLayout.LayoutParams(ui.dp(RidingVolumeKeys.ICON_DP), -1));
+        LinearLayout.LayoutParams minusSize = new LinearLayout.LayoutParams(ui.dp(56), ui.dp(56));
+        minusSize.setMarginStart(ui.dp(RidingVolumeKeys.LABEL_GAP_DP));
+        controls.addView(minus, minusSize);
         LinearLayout.LayoutParams trackSize = new LinearLayout.LayoutParams(0, ui.dp(56), 1);
         trackSize.setMarginStart(ui.dp(10));
         trackSize.setMarginEnd(ui.dp(10));
@@ -145,6 +156,9 @@ final class RidingDisplay {
 
     /** The slider row along the bottom: −, the notched level, +. Gone in Phone mode. */
     View controls() { return controls; }
+
+    /** The label slot's width for a row this wide (px): the volume slider's (RidingVolumeSlider.labelSlot), so both line up. */
+    void labelSlot(java.util.function.IntUnaryOperator slot) { controls.slot(slot); }
 
     /** The slider row's place under riding mode's readings. */
     static LinearLayout.LayoutParams slot(Ui ui) {

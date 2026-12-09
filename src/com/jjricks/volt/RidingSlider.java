@@ -7,10 +7,13 @@ import android.os.Bundle;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.LinearLayout;
+import java.util.function.IntUnaryOperator;
 
 /**
- * The parts riding mode's sliders share: the notched track and the bold − and + signs. The brightness slider
- * (RidingDisplay) and the volume slider (RidingVolumeSlider) draw with them, so the two look and feel the same.
+ * The parts riding mode's sliders share: the row with its label slot, the notched track and the bold − and + signs.
+ * The brightness slider (RidingDisplay) and the volume slider (RidingVolumeSlider) are built from them, so the two look
+ * and feel the same and their tracks line up.
  */
 final class RidingSlider {
     private RidingSlider() {}
@@ -20,6 +23,27 @@ final class RidingSlider {
         int count();
         int notch();
         void choose(int notch);
+    }
+
+    /**
+     * A slider's row: its label slot (the first child: the volume's words or speaker, brightness's sun), then −, the track
+     * and +. Each time it is measured the slot takes the width {@link #slot} gives for the row's width, the same rule
+     * for both rows (RidingVolumeKeys.slot), so stacked or side by side their − buttons and tracks line up.
+     */
+    static class Row extends LinearLayout {
+        private IntUnaryOperator slot;
+        Row(Context context) {
+            super(context);
+            setOrientation(LinearLayout.HORIZONTAL);
+            setGravity(android.view.Gravity.CENTER_VERTICAL);
+        }
+        /** The label slot's width (px) for a row of the given width (px, padding taken off). */
+        void slot(IntUnaryOperator slot) { this.slot = slot; requestLayout(); }
+        @Override protected void onMeasure(int widthSpec, int heightSpec) {
+            if (slot != null && getChildCount() > 0 && MeasureSpec.getMode(widthSpec) != MeasureSpec.UNSPECIFIED)
+                getChildAt(0).getLayoutParams().width = slot.applyAsInt(MeasureSpec.getSize(widthSpec) - getPaddingLeft() - getPaddingRight());
+            super.onMeasure(widthSpec, heightSpec);
+        }
     }
 
     /** A bold − or +. */

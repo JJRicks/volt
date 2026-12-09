@@ -41,16 +41,18 @@ import com.jjricks.volt.ScooterService;
  * <ul>
  *   <li>Behaviour, with music playing (a silent media AudioTrack): in Normal a press changes the media volume and shows
  *       Android's volume panel (the control); a button held 2 s owes the one-time question, which shows while stopped,
- *       and the volume stops rising once it is owed; the question comes back after a rebuild (a fold); a press while it
- *       shows changes nothing; Ignore volume buttons saves Ignored, puts the volume back to before the hold and brings
- *       the slider; in Ignored, 3 s holds of up and down and short presses leave the volume and show no panel; the
- *       slider's − and +, a drag along it and TalkBack's scroll actions set the volume, and its parts are named; Not now
- *       lets the buttons work and never asks again in that session; while moving the question waits (the buttons held)
- *       and shows once stopped.</li>
+ *       and the buttons keep working all along (owner, Dec 9); the question comes back after a rebuild (a fold), and
+ *       presses while it shows change the volume; Ignore volume buttons saves Ignored, puts the volume back to before
+ *       the first held press and brings the slider; in Ignored, 3 s holds of up and down and short presses leave the
+ *       volume and show no panel; the slider's − and +, a drag along it and TalkBack's scroll actions set the volume,
+ *       and its parts are named; Not now lets the buttons work and never asks again in that session; while moving the
+ *       question waits (the buttons still working) and shows once stopped, and Ignore puts back the volume from
+ *       before the hold.</li>
  *   <li>Renders and room, dark and light at the default and the largest system font (2.0): Focus with the volume slider
- *       alone; Focus, Halo and Trace with the volume and brightness sliders; the question; the tune menu's new choice.
- *       Each checks that the sliders are whole on screen, the label is one unbroken line (or the icon), the track keeps
- *       120 dp and the readings keep their room, and notes the measurements.</li>
+ *       alone; Focus, Halo and Trace with the volume and brightness sliders; Focus with brightness alone; the question;
+ *       the tune menu's new choice. Each checks that the sliders are whole on screen, the label is one unbroken line (or
+ *       the icon), brightness's sun shows and is read as Brightness, both tracks keep 120 dp and line up, and the
+ *       readings keep their room, and notes the measurements.</li>
  * </ul>
  * Font size, theme, media volume and immersive confirmations are read after the refusals and put back in finally.
  * Pictures go to the app's external files (riding-volume-keys).
@@ -139,28 +141,32 @@ public final class RidingVolumeKeysValidation extends ValidationPart {
         await(() -> !panelShown(), "Android's volume panel did not go away", 10000);
         check(label + ": Normal: volume up raised media 5 → 6 and showed Android's volume panel");
 
-        // A 2 s hold: the question is owed at 1.5 s, the volume stops rising there, and it shows (stopped).
+        // A 2 s hold: the question is owed at 1.5 s and shows (stopped); the buttons keep working all along (owner, Dec 9).
         int[] at = hold(KeyEvent.KEYCODE_VOLUME_UP, 2200);
         await(() -> offerShowing(), "A 2 s hold did not bring the question", 5000);
         require(at[1] > 6, "The hold's first 1.5 s should have raised the volume (Normal): " + at[1]);
-        require(at[2] == at[1], "The volume kept rising after the hold was taken for a mount: " + at[1] + " → " + at[2]);
-        check(label + ": Normal: a 2.2 s hold raised media 6 → " + at[1] + " in its first 1.5 s, then held it there to the release; the question showed");
+        // The hold usually reaches the emulator's top before 1.5 s, so the presses below (below the top) are the proof
+        // that the buttons keep working once the question is owed; here it must at least never come down.
+        require(at[2] >= at[1], "The volume fell during the hold: " + at[1] + " → " + at[2]);
+        check(label + ": Normal: a 2.2 s hold raised media 6 → " + at[1] + " by 1.6 s and " + at[2] + " by the release; the question showed");
         fitsSheet("riding_volume_offer");
 
         // A fold (any rebuild) keeps the question owed: the new screen asks it again.
         main(() -> activity.rebuild());
         await(() -> offerShowing(), "The question did not come back after a rebuild", 8000);
-        // From a level a press could raise (the hold left it at the top), once the hold's own panel has gone.
+        // While it shows the buttons still change the volume, with Android's panel, and the question stays.
         await(() -> !panelShown(), "Android's volume panel did not go away", 10000);
         volume(8);
         press(KeyEvent.KEYCODE_VOLUME_UP);
-        press(KeyEvent.KEYCODE_VOLUME_DOWN);
-        SystemClock.sleep(500);
-        require(volume() == 8, "A press while the question shows changed the volume: 8 → " + volume());
-        require(!panelShown(), "A press while the question shows brought Android's volume panel");
-        check(label + ": the question survives a rebuild, and presses of up and down while it shows leave media at 8 with no panel");
+        await(() -> volume() == 9, "Volume up while the question shows should raise media 8 → 9: " + volume(), 3000);
+        await(this::panelShown, "Android's volume panel did not show for a press while the question shows: " + panelWindows(), 3000);
+        press(KeyEvent.KEYCODE_VOLUME_DOWN); press(KeyEvent.KEYCODE_VOLUME_DOWN);
+        await(() -> volume() == 7, "Volume down while the question shows should lower media 9 → 7: " + volume(), 3000);
+        await(() -> !panelShown(), "Android's volume panel did not go away", 10000);
+        require(offerShowing(), "A press closed the question");
+        check(label + ": the question survives a rebuild; while it shows, up and down change media 8 → 9 → 7 with Android's panel, and it stays");
 
-        // Ignore volume buttons: saved, the volume back where it was before the hold (6), the slider shown.
+        // Ignore volume buttons: saved, the volume back where it was before the first held press (6), the slider shown.
         clickOffer(IGNORE);
         await(() -> "ignored".equals(settings().getString(KEY, null)), "Ignore did not save the setting", 3000);
         await(() -> shown("riding_volume_slider"), "The slider did not show after Ignore", 8000);
@@ -219,7 +225,8 @@ public final class RidingVolumeKeysValidation extends ValidationPart {
         await(() -> !panelShown(), "Android's volume panel did not go away", 10000);
         check(label + ": Not now closed it; the next hold raised media " + afterNotNow + " → " + volume() + " and wasn't asked about again");
 
-        // Moving: the question waits for a stop, the buttons held meanwhile; it shows once stopped.
+        // Moving: the question waits for a stop and the buttons keep working meanwhile; it shows once stopped, and Ignore
+        // puts back the volume from before the first held press, not one a later press made.
         closeRiding(); openRiding();
         volume(5);
         script("riding");
@@ -227,17 +234,23 @@ public final class RidingVolumeKeysValidation extends ValidationPart {
         int[] moving = hold(KeyEvent.KEYCODE_VOLUME_UP, 2000);
         SystemClock.sleep(800);
         require(!offerShowing(), "The question showed while moving");
-        int held = volume();
+        require(moving[2] > 5, "The moving hold should have raised the volume: " + moving[2]);
+        await(() -> !panelShown(), "Android's volume panel did not go away", 10000);
+        volume(8);
         press(KeyEvent.KEYCODE_VOLUME_UP);
-        SystemClock.sleep(500);
-        require(volume() == held && held == moving[1], "While the question waits the buttons should be held: " + held + " → " + volume());
+        await(() -> volume() == 9, "While the question waits volume up should raise media 8 → 9: " + volume(), 3000);
+        press(KeyEvent.KEYCODE_VOLUME_DOWN);
+        await(() -> volume() == 8, "While the question waits volume down should lower media 9 → 8: " + volume(), 3000);
+        require(!offerShowing(), "The question showed while moving");
         script("stopped");
         await(() -> offerShowing(), "The question did not show once stopped", 15000);
-        clickOffer(NOT_NOW);
-        await(() -> !offerShowing(), "Not now did not close the question", 3000);
-        check(label + ": moving, the question waited and the buttons were held at " + held + "; it showed once stopped");
+        clickOffer(IGNORE);
+        await(() -> "ignored".equals(settings().getString(KEY, null)), "Ignore did not save the setting", 3000);
+        await(() -> volume() == 5, "Ignore did not put the volume back to 5 (before the first held press): " + volume(), 3000);
+        check(label + ": moving, the question waited while up and down still changed media 8 → 9 → 8; it showed once stopped and Ignore put back 5");
         await(() -> !panelShown(), "Android's volume panel did not go away", 10000);
         closeRiding();
+        setting("normal");
     }
 
     // ---- Renders and room ----
@@ -254,15 +267,22 @@ public final class RidingVolumeKeysValidation extends ValidationPart {
         brightness("phone");
         layout("focus");
         openRiding();
-        roomCheck(tag + " focus, volume alone", false);
+        roomCheck(tag + " focus, volume alone", true, false);
         screenshot("focus-volume");
         brightness("fixed");
         for (String frame : new String[]{"focus", "halo", "trace"}) {
             layout(frame);
             rebuild();
-            roomCheck(tag + " " + frame + ", volume and brightness", true);
+            roomCheck(tag + " " + frame + ", volume and brightness", true, true);
             screenshot(frame + "-both");
         }
+        // Brightness alone (the volume buttons at Normal, the default): the sun is its label.
+        closeRiding();
+        setting("normal");
+        layout("focus");
+        openRiding();
+        roomCheck(tag + " focus, brightness alone", false, true);
+        screenshot("focus-brightness");
         // The question, at this size.
         closeRiding();
         setting("normal");
@@ -296,59 +316,85 @@ public final class RidingVolumeKeysValidation extends ValidationPart {
         screenshot("menu");
         closeMenu();
         closeRiding();
-        check(tag + ": renders taken (focus alone, focus/halo/trace with brightness, question, menu)");
+        check(tag + ": renders taken (focus with volume alone, focus/halo/trace with both, focus with brightness alone, question, menu)");
     }
 
-    /** The sliders whole on screen, the label one unbroken line (or the icon), the track at least 120 dp, readings room. */
-    private void roomCheck(String what, boolean both) {
+    /**
+     * The sliders whole on screen: the volume label one unbroken line at 15 sp (or the speaker), brightness's sun named
+     * for TalkBack, each track at least 120 dp; with both, the two label slots, − buttons and tracks line up (stacked:
+     * the same x and width; side by side: the same widths); the readings keep their room.
+     */
+    private void roomCheck(String what, boolean volumeShown, boolean brightnessShown) {
         main(() -> {
-            View row = view("riding_volume_slider");
-            require(row != null && row.isShown(), what + ": no volume slider");
             View root = activity.getWindow().getDecorView();
             float density = getTargetContext().getResources().getDisplayMetrics().density;
-            int[] r = new int[2], w = new int[2]; row.getLocationOnScreen(r); root.getLocationOnScreen(w);
-            require(r[0] >= w[0] && r[0] + row.getWidth() <= w[0] + root.getWidth() && r[1] + row.getHeight() <= w[1] + root.getHeight(),
-                    what + ": the volume slider runs off the screen");
-            View track = view("riding_volume_track");
-            float trackDp = track.getWidth() / density;
-            require(trackDp >= 119.5f, what + ": the track is " + trackDp + " dp");
-            TextView words = (TextView) view("riding_volume_label");
-            View icon = view("riding_volume_icon");
-            String shownLabel;
-            if (words.getVisibility() == View.VISIBLE) {
-                Layout layout = words.getLayout();
-                require(layout != null && layout.getLineCount() == 1 && layout.getEllipsisCount(0) == 0, what + ": the label wraps or is cut");
-                // Against what Android makes of 15 sp now: from Android 14 large font sizes scale text non-linearly, so
-                // dividing by scaledDensity no longer gives the sp back.
-                float floor = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 14.9f,
-                        getTargetContext().getResources().getDisplayMetrics());
-                require(words.getTextSize() >= floor, what + ": the label shrank to " + words.getTextSize() + " px (15 sp is " + floor + ")");
-                require(icon.getVisibility() != View.VISIBLE, what + ": the label and the icon both show");
-                shownLabel = "\"" + words.getText() + "\"";
-            } else {
-                require(icon.getVisibility() == View.VISIBLE, what + ": neither the label nor the icon shows");
-                shownLabel = "the speaker icon";
-            }
-            View brightness = root.findViewWithTag("riding_brightness_slider");
-            String place = "";
-            if (both) {
+            int[] w = new int[2]; root.getLocationOnScreen(w);
+            View row = view("riding_volume_slider"), brightness = root.findViewWithTag("riding_brightness_slider");
+            String shownLabel = "", place = "", sunLine = "";
+            float trackDp = 0;
+            if (volumeShown) {
+                require(row != null && row.isShown(), what + ": no volume slider");
+                int[] r = new int[2]; row.getLocationOnScreen(r);
+                require(r[0] >= w[0] && r[0] + row.getWidth() <= w[0] + root.getWidth() && r[1] + row.getHeight() <= w[1] + root.getHeight(),
+                        what + ": the volume slider runs off the screen");
+                View track = view("riding_volume_track");
+                trackDp = track.getWidth() / density;
+                require(trackDp >= 119.5f, what + ": the track is " + trackDp + " dp");
+                TextView words = (TextView) view("riding_volume_label");
+                View icon = view("riding_volume_icon");
+                if (words.getVisibility() == View.VISIBLE) {
+                    Layout layout = words.getLayout();
+                    require(layout != null && layout.getLineCount() == 1 && layout.getEllipsisCount(0) == 0, what + ": the label wraps or is cut");
+                    // Against what Android makes of 15 sp now: from Android 14 large font sizes scale text non-linearly, so
+                    // dividing by scaledDensity no longer gives the sp back.
+                    float floor = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 14.9f,
+                            getTargetContext().getResources().getDisplayMetrics());
+                    require(words.getTextSize() >= floor, what + ": the label shrank to " + words.getTextSize() + " px (15 sp is " + floor + ")");
+                    require(words.getWidth() <= ((View) words.getParent()).getWidth(), what + ": the label is wider than its slot");
+                    require(icon.getVisibility() != View.VISIBLE, what + ": the label and the icon both show");
+                    shownLabel = "\"" + words.getText() + "\"";
+                } else {
+                    require(icon.getVisibility() == View.VISIBLE, what + ": neither the label nor the icon shows");
+                    shownLabel = "the speaker icon";
+                }
+            } else require(row == null || !row.isShown(), what + ": a volume slider shows with the buttons at Normal");
+            if (brightnessShown) {
                 require(brightness != null && brightness.isShown(), what + ": no brightness slider");
                 int[] b = new int[2]; brightness.getLocationOnScreen(b);
-                require(b[0] + brightness.getWidth() <= w[0] + root.getWidth() && b[1] + brightness.getHeight() <= w[1] + root.getHeight(),
+                require(b[0] >= w[0] && b[0] + brightness.getWidth() <= w[0] + root.getWidth() && b[1] + brightness.getHeight() <= w[1] + root.getHeight(),
                         what + ": the brightness slider runs off the screen");
-                boolean beside = Math.abs(b[1] - r[1]) < 4;
-                require(beside || b[1] >= r[1] + row.getHeight(), what + ": the sliders overlap");
-                place = beside ? ", beside brightness" : ", above brightness";
-            }
+                View sun = root.findViewWithTag("riding_brightness_icon"), brightnessTrack = root.findViewWithTag("riding_brightness_track");
+                require(sun != null && sun.isShown() && Math.round(sun.getWidth() / density) == 24, what + ": no 24 dp sun at the brightness row's start");
+                require("Brightness".contentEquals(sun.getContentDescription()) && sun.isImportantForAccessibility(),
+                        what + ": TalkBack doesn't read the sun as Brightness: " + sun.getContentDescription());
+                float brightnessDp = brightnessTrack.getWidth() / density;
+                require(brightnessDp >= 119.5f, what + ": the brightness track is " + brightnessDp + " dp");
+                sunLine = ", sun + brightness track " + Math.round(brightnessDp) + " dp";
+                if (volumeShown) {
+                    int[] r = new int[2]; row.getLocationOnScreen(r);
+                    boolean beside = Math.abs(b[1] - r[1]) < 4;
+                    require(beside || b[1] >= r[1] + row.getHeight(), what + ": the sliders overlap");
+                    View volumeTrack = view("riding_volume_track"), volumeSlot = (View) view("riding_volume_label").getParent(),
+                            sunSlot = (View) sun.getParent();
+                    int[] vt = new int[2], bt = new int[2]; volumeTrack.getLocationOnScreen(vt); brightnessTrack.getLocationOnScreen(bt);
+                    require(Math.abs(volumeSlot.getWidth() - sunSlot.getWidth()) <= 1,
+                            what + ": the label slots differ: " + volumeSlot.getWidth() + " / " + sunSlot.getWidth() + " px");
+                    require(Math.abs(volumeTrack.getWidth() - brightnessTrack.getWidth()) <= 1,
+                            what + ": the tracks differ: " + volumeTrack.getWidth() + " / " + brightnessTrack.getWidth() + " px");
+                    if (!beside) require(Math.abs(vt[0] - bt[0]) <= 1 && Math.abs(r[0] - b[0]) <= 1,
+                            what + ": the stacked tracks don't line up: x " + vt[0] + " / " + bt[0]);
+                    place = (beside ? ", beside brightness" : ", above brightness") + ", tracks lined up";
+                }
+            } else if (brightness != null) require(!brightness.isShown(), what + ": a brightness slider shows on Phone");
             Object screen = field(activity, "screen");
             View body = bodyOf((View) field(screen, "frame"));
             float bodyDp = body.getHeight() / density;
             require(bodyDp >= 200, what + ": the readings keep only " + bodyDp + " dp");
-            check(what + ": " + shownLabel + ", track " + Math.round(trackDp) + " dp" + place + ", readings " + Math.round(bodyDp) + " dp tall");
+            check(what + ": " + (volumeShown ? shownLabel + ", track " + Math.round(trackDp) + " dp" + place : "no volume slider")
+                    + sunLine + ", readings " + Math.round(bodyDp) + " dp tall");
         });
     }
 
-    /** The frame's weighted child: the readings between the top bar and the sliders. */
     private static View bodyOf(View frame) {
         ViewGroup group = (ViewGroup) frame;
         for (int i = 0; i < group.getChildCount(); i++) {

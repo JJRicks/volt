@@ -10,7 +10,8 @@ import java.util.Map;
 /**
  * Riding mode and the phone's volume buttons (RidingVolumeKeys; owner, Dec 9 2026): which key events riding mode keeps
  * from Android, the held-button watch behind the one-time offer, the setting and its backup round trip, the volume
- * slider's label ladder, steps and place, and the wiring in MainActivity, RidingScreen, the tune menu and the slider.
+ * slider's label ladder, steps and place, the label slot both sliders share (brightness's sun lines up with the volume
+ * label), and the wiring in MainActivity, RidingScreen, the tune menu and the sliders.
  * Run from the repository root (it reads the sources it checks).
  */
 public final class RidingVolumeKeysTest {
@@ -33,9 +34,11 @@ public final class RidingVolumeKeysTest {
         alreadyHeldWhenOpened();
         declinedNeverAsksAgain();
         acceptedPutsTheVolumeBack();
+        buttonsWorkWhileAsked();
         ignoredNeverOffers();
         twoButtons();
         ladder();
+        labelSlot();
         steps();
         placement();
         backup();
@@ -90,18 +93,15 @@ public final class RidingVolumeKeysTest {
         }
     }
 
-    /** Android's repeats (every 50 ms after 400 ms): 1499 ms owes nothing, 1500 ms owes the question and keeps the rest. */
+    /** Android's repeats (every 50 ms after 400 ms): 1499 ms owes nothing, 1500 ms owes the question; all of it passes. */
     private static void holdByRepeats() {
         RidingVolumeKeys.Offer offer = new RidingVolumeKeys.Offer();
         check(!offer.key(false, PRESS, UP, 0, 10_000, 10_000, 4), "the press passes");
         check(!offer.key(false, PRESS, UP, 1, 10_000, 10_400, 5), "the first repeat passes");
         check(!offer.key(false, PRESS, UP, 22, 10_000, 11_499, 15), "1499 ms held still passes");
         check(!offer.pending(), "1499 ms owes no question");
-        check(offer.key(false, PRESS, UP, 23, 10_000, 11_500, 15), "at 1500 ms the repeat is kept");
+        check(!offer.key(false, PRESS, UP, 23, 10_000, 11_500, 15), "at 1500 ms the repeat still passes");
         check(offer.pending(), "1500 ms owes the question");
-        check(offer.key(false, PRESS, UP, 24, 10_000, 11_550, 15), "later repeats are kept while it is owed");
-        check(offer.key(false, RELEASE, UP, 0, 10_000, 20_000, 15), "the release is kept while it is owed");
-        check(offer.key(false, PRESS, DOWN, 0, 30_000, 30_000, 15), "another press is kept while it is owed");
         check(offer.checkAt() == -1, "nothing to watch once owed");
     }
 
@@ -125,7 +125,7 @@ public final class RidingVolumeKeysTest {
     private static void holdSeenOnlyAtRelease() {
         RidingVolumeKeys.Offer offer = new RidingVolumeKeys.Offer();
         offer.key(false, PRESS, UP, 0, 0, 0, 2);
-        check(offer.key(false, RELEASE, UP, 0, 0, 1_800, 2), "a 1.8 s press's release is kept: the question is owed");
+        check(!offer.key(false, RELEASE, UP, 0, 0, 1_800, 2), "a 1.8 s press's release passes");
         check(offer.pending(), "owed");
     }
 
@@ -143,8 +143,8 @@ public final class RidingVolumeKeysTest {
     /** Held already when riding mode opened: the first event seen is a late repeat; it counts at once. */
     private static void alreadyHeldWhenOpened() {
         RidingVolumeKeys.Offer offer = new RidingVolumeKeys.Offer();
-        check(offer.key(false, PRESS, UP, 80, 1_000, 5_000, 15), "a repeat 4 s into a press is kept at once");
-        check(offer.pending(), "owed");
+        check(!offer.key(false, PRESS, UP, 80, 1_000, 5_000, 15), "a repeat 4 s into a press passes");
+        check(offer.pending(), "and owes the question at once");
         check(offer.accepted() == 15, "the volume put back is the first one Volt saw");
     }
 
@@ -174,10 +174,13 @@ public final class RidingVolumeKeysTest {
         offer.key(false, PRESS, UP, 0, 1_000, 1_000, 5);
         for (int r = 1; r <= 23; r++) offer.key(false, PRESS, UP, r, 1_000, 1_000 + 400 + 50L * (r - 1), Math.min(15, 5 + r));
         check(offer.pending(), "fixture: owed once the repeats reach 1.5 s");
-        // The mount lets go and presses again while the question waits: kept, and the volume to put back stays 5.
-        check(offer.key(false, RELEASE, UP, 0, 1_000, 3_000, 15), "the release while owed is kept");
-        check(offer.key(false, PRESS, UP, 0, 4_000, 4_000, 15) && offer.key(false, PRESS, DOWN, 0, 5_000, 5_000, 15),
-                "new presses while owed are kept");
+        // The mount lets go and presses again while the question waits: those pass (and change the volume), and the
+        // volume to put back stays 5, from before the first held press (3bf24a7).
+        check(!offer.key(false, RELEASE, UP, 0, 1_000, 3_000, 15), "the release while owed passes");
+        check(!offer.key(false, PRESS, UP, 0, 4_000, 4_000, 15) && !offer.key(false, PRESS, DOWN, 0, 5_000, 5_000, 14),
+                "new presses while owed pass");
+        for (int r = 1; r <= 40; r++) offer.key(false, PRESS, UP, r, 6_000, 6_400 + 50L * r, 15);
+        check(offer.pending(), "a second long hold while owed keeps it owed, once");
         check(offer.accepted() == 5, "the volume before the held press, not the first tap's, the loud one or a later press's");
         check(offer.state() == RidingVolumeKeys.Offer.State.ACCEPTED && offer.accepted() == -1, "accepted once");
         check(!offer.key(false, PRESS, UP, 0, 5_000, 5_000, 15), "with the setting back at Normal, presses pass (the setting rules)");
@@ -186,6 +189,41 @@ public final class RidingVolumeKeysTest {
         RidingVolumeKeys.Offer unseen = new RidingVolumeKeys.Offer();
         unseen.key(false, PRESS, DOWN, 0, 0, 0, -1);
         check(unseen.check(1_500) && unseen.accepted() == -1, "a volume Volt couldn't read is not put back");
+    }
+
+    /**
+     * Owner, Dec 9: the buttons still change the volume while the question waits (moving) or shows (stopped). Every
+     * volume event in Normal reaches Android, from the hold that makes it owed to the answer, for both buttons, repeats
+     * and releases; Ignore then puts back the volume from before the first held press, and Not now leaves them working.
+     */
+    private static void buttonsWorkWhileAsked() {
+        for (boolean ignore : new boolean[]{true, false}) {
+            RidingVolumeKeys.Offer offer = new RidingVolumeKeys.Offer();
+            int volume = 6;
+            check(!offer.key(false, PRESS, UP, 0, 1_000, 1_000, volume++), "the held press passes");
+            for (int r = 1; r <= 40; r++) {
+                check(!offer.key(false, PRESS, UP, r, 1_000, 1_000 + 400 + 50L * (r - 1), Math.min(15, volume)),
+                        "repeat " + r + " passes, before and after the question is owed");
+                volume = Math.min(15, volume + 1);
+            }
+            check(offer.pending(), "fixture: owed");
+            check(!offer.key(false, RELEASE, UP, 0, 1_000, 3_500, 15), "its release passes");
+            // The rider turns it down by hand while the question waits for a stop, then the mount holds up again.
+            for (int t = 0; t < 6; t++) {
+                check(!offer.key(false, PRESS, DOWN, 0, 10_000 + 300L * t, 10_000 + 300L * t, 15 - t), "volume down " + t + " passes");
+                check(!offer.key(false, RELEASE, DOWN, 0, 10_000 + 300L * t, 10_080 + 300L * t, 14 - t), "its release passes");
+            }
+            check(!offer.key(false, PRESS, UP, 0, 20_000, 20_000, 9), "a new hold's press passes");
+            for (int r = 1; r <= 30; r++) check(!offer.key(false, PRESS, UP, r, 20_000, 20_400 + 50L * r, 10), "its repeat " + r + " passes");
+            check(!offer.check(25_000) && offer.checkAt() == -1, "no second question is owed");
+            check(offer.pending(), "still owed until the rider answers");
+            if (ignore) check(offer.accepted() == 6, "Ignore puts back 6, the volume before the first held press");
+            else {
+                offer.declined();
+                check(!offer.key(false, PRESS, UP, 0, 30_000, 30_000, 9) && !offer.key(false, RELEASE, UP, 0, 30_000, 30_100, 10),
+                        "after Not now presses pass as before");
+            }
+        }
     }
 
     /** Already Ignored: presses never owe the question. */
@@ -238,6 +276,52 @@ public final class RidingVolumeKeysTest {
         check(RidingVolumeKeys.notch(-0.4f, 15) == 0 && RidingVolumeKeys.notch(1.7f, 15) == 15, "past the ends");
         check(RidingVolumeKeys.notch(0.5f, 15) == 8 && RidingVolumeKeys.notch(0.49f, 10) == 5 && RidingVolumeKeys.notch(0.44f, 10) == 4,
                 "the nearest notch (as the brightness track picks)");
+    }
+
+    /**
+     * The label slot both rows share (owner, Dec 9): brightness's sun sits in a slot as wide as the volume label's rung,
+     * so at every width and text size the two − buttons and tracks line up, and the track keeps 120 dp where the row has
+     * room for it. With the volume row hidden, the sun is brightness's label at every width, in the icon's slot.
+     */
+    private static void labelSlot() {
+        int fixed = RidingVolumeKeys.BUTTONS_DP, track = RidingVolumeKeys.MIN_TRACK_DP, gap = RidingVolumeKeys.LABEL_GAP_DP,
+                icon = RidingVolumeKeys.ICON_DP;
+        check(icon == 24, "the speaker and the sun are 24 dp");
+        // Riding mode's rows as measured (1 px = 1 dp): 344 and 360 dp phones and the folded Fold stack the rows; the
+        // unfolded Fold puts them side by side. "Volume" and "Vol." as laid out at 15 sp, at default text and at 2x.
+        int[][] windows = {{304, 53, 27, -1}, {304, 95, 48, -1}, {320, 53, 27, 0}, {320, 95, 48, 1}, {371, 53, 27, 0},
+                {371, 95, 48, 0}, {363, 53, 27, 0}, {363, 95, 48, 0}};
+        int[] rungs = {1, -1, 0, 1, 0, 0, 0, 0};
+        for (int i = 0; i < windows.length; i++) {
+            int row = windows[i][0], full = windows[i][1], brief = windows[i][2];
+            int volumeSlot = RidingVolumeKeys.slot(true, row, full, brief, icon, fixed, track, gap);
+            int expected = rungs[i] == 0 ? full : rungs[i] == 1 ? brief : icon;
+            check(volumeSlot == expected, "window " + i + ": the volume label's rung " + rungs[i] + " sets the slot: " + volumeSlot);
+            // Both rows ask the same rule for the same row width: the brightness row's sun gets the volume label's slot.
+            int brightnessSlot = RidingVolumeKeys.slot(true, row, full, brief, icon, fixed, track, gap);
+            check(brightnessSlot == volumeSlot, "window " + i + ": the sun's slot is the volume label's");
+            int volumeTrack = RidingVolumeKeys.track(row, volumeSlot, fixed, gap), brightnessTrack = RidingVolumeKeys.track(row, brightnessSlot, fixed, gap);
+            check(volumeTrack == brightnessTrack && volumeTrack >= track, "window " + i + ": both tracks " + volumeTrack + " dp, at least 120");
+            check(RidingVolumeKeys.rung(row, full, brief, fixed, track, gap) == rungs[i], "window " + i + ": the ladder agrees");
+        }
+        // Every row from 200 to 1200 dp and label widths up to 200 dp: the slot is the full word, the short one or the
+        // icon; it never leaves the track under 120 dp where the row has room for the icon's; both rows match.
+        for (int row = 200; row <= 1200; row += 7)
+            for (int full = 20; full <= 200; full += 9)
+                for (int brief = 10; brief <= full; brief += 11) {
+                    int slot = RidingVolumeKeys.slot(true, row, full, brief, icon, fixed, track, gap);
+                    check(slot == full || slot == brief || slot == icon, "the slot is a rung's width");
+                    int left = RidingVolumeKeys.track(row, slot, fixed, gap);
+                    if (slot != icon || row >= fixed + gap + icon + track) check(left >= track, "row " + row + ", label " + full + "/" + brief + ": track " + left);
+                    check(slot == RidingVolumeKeys.slot(true, row, full, brief, icon, fixed, track, gap), "the same width gives the same slot");
+                }
+        // The volume row hidden (the default, Normal): the sun alone, at every width and text size.
+        for (int row = 200; row <= 1200; row += 13)
+            for (int full : new int[]{53, 95, 200})
+                check(RidingVolumeKeys.slot(false, row, full, full / 2, icon, fixed, track, gap) == icon, "brightness alone: the sun's slot at " + row);
+        check(RidingVolumeKeys.track(304, icon, fixed, gap) == 138, "brightness alone on a 344 dp phone keeps a 138 dp track");
+        // A 286 dp row (a 326 dp window less riding mode's padding and drift) is the narrowest with the sun and 120 dp.
+        check(RidingVolumeKeys.track(286, icon, fixed, gap) == 120, "a 286 dp row: the sun and a 120 dp track");
     }
 
     /** Beside brightness only on a wide window with both sliders; otherwise rows (or none). */
@@ -301,10 +385,11 @@ public final class RidingVolumeKeysTest {
         check(screen.contains("RidingVolumeKeys.ignored(preferences.getString(RidingVolumeKeys.KEY, RidingVolumeKeys.NORMAL))"), "read afresh, Normal by default");
         check(screen.contains("clockHandler.postAtTime(volumeHoldCheck, at + 1);") && screen.contains("clockHandler.removeCallbacks(volumeHoldCheck);"),
                 "the no-repeats look is posted and cancelled");
-        check(count(screen, "volumeKeys(shown);") == 3, "the tune menu, the still-learning sheet and the question keep the buttons too");
+        check(count(screen, "volumeKeys(shown);") == 3, "the tune menu, the still-learning sheet and the question follow the setting too");
         check(screen.contains("offerVolume(shownNow);"), "the question waits for the stopped gate");
-        check(screen.contains("if (closed || !stopped || !session.volumeOffer.pending() || volumeSheet != null || sheet != null || learningSheet != null"),
-                "the question shows only while stopped, owed, and with nothing else open");
+        check(screen.contains("if (closed || !stopped || !session.volumeOffer.pending() || volumeSheet != null || sheet != null || learningSheet != null")
+                && screen.contains("|| host.dialogShowing() || host.activity() == null || volumeIgnored()) return;"),
+                "the question shows only while stopped, owed, with nothing else open and the buttons not Ignored already");
         check(screen.contains("if (peakKmh != null && peakKmh >= RidingFrames.MENU_CLOSE_KMH) dismissVolumeOffer();"), "riding off closes it, still owed");
         check(screen.contains("shown.setOnCancelListener(d -> { if (volumeSheet == shown) volumeOfferNotNow(); });"), "Back or a tap outside is Not now");
         check(screen.contains("preferences.edit().putString(RidingVolumeKeys.KEY, RidingVolumeKeys.IGNORED).apply();")
@@ -322,6 +407,25 @@ public final class RidingVolumeKeysTest {
                 "screen readers hear the track and the buttons by name");
         check(display.contains("new RidingSlider.Track(context, ui, new RidingSlider.Notches() {")
                 && slider.contains("new RidingSlider.Track(activity, ui, new RidingSlider.Notches() {"), "both sliders draw with the same parts");
+        // Brightness's sun: Volt's own drawn icon, its label at every width, named for TalkBack, in the shared slot.
+        String ui = read("src/com/jjricks/volt/Ui.java"), parts = read("src/com/jjricks/volt/RidingSlider.java");
+        check(ui.contains("} else if (key.equals(\"sun\")) {"), "Volt's icon set draws a sun");
+        check(display.contains("View sun = ui.icon(\"sun\", RidingVolumeKeys.ICON_DP, ui.muted);")
+                && display.contains("sun.setContentDescription(T.ridingBrightnessLabel());")
+                && display.contains("sun.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);"), "the sun is drawn and read as Brightness");
+        check(display.contains("controls = new RidingSlider.Row(context);") && slider.contains("private final class Row extends RidingSlider.Row {"),
+                "both rows are the shared row");
+        check(display.indexOf("controls.addView(labelSlot,") >= 0 && display.indexOf("controls.addView(labelSlot,") < display.indexOf("controls.addView(minus, minusSize);")
+                && slider.indexOf("row.addView(labelSlot,") >= 0 && slider.indexOf("row.addView(labelSlot,") < slider.indexOf("row.addView(button(false), minusSize);"),
+                "the label slot comes first in both rows");
+        check(count(display, "minusSize.setMarginStart(ui.dp(RidingVolumeKeys.LABEL_GAP_DP));") == 1
+                && count(slider, "minusSize.setMarginStart(ui.dp(RidingVolumeKeys.LABEL_GAP_DP));") == 1, "the same gap before both − buttons");
+        check(parts.contains("getChildAt(0).getLayoutParams().width = slot.applyAsInt(MeasureSpec.getSize(widthSpec) - getPaddingLeft() - getPaddingRight());"),
+                "the shared row sizes its slot from its own width each time it's measured");
+        check(slider.contains("row.slot(this::labelSlot);") && screen.contains("display.labelSlot(volume::labelSlot);"),
+                "both rows take the volume slider's slot rule");
+        check(slider.contains("return RidingVolumeKeys.slot(shown, rowPx, fullPx, shortPx, ui.dp(RidingVolumeKeys.ICON_DP)"),
+                "the slot follows the volume row's ladder, the icon when it's hidden");
         // Phone side only: nothing here reaches the scooter, and no permission is needed.
         for (String source : new String[]{slider, keys})
             for (String scooter : new String[]{"BleController", "ScooterCommands", "WireCommands", "Protocol.", "ScooterService"})

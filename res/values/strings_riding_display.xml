@@ -50,6 +50,8 @@
     <!-- Spoken for the round − and + buttons beside riding mode's brightness slider. -->
     <string name="riding_brightness_dimmer" volt:screen="Riding mode brightness slider" volt:purpose="accessibility description">Dimmer</string>
     <string name="riding_brightness_brighter" volt:screen="Riding mode brightness slider" volt:purpose="accessibility description">Brighter</string>
+    <!-- Spoken for the sun icon at the start of riding mode's brightness slider (the slider's only label). -->
+    <string name="riding_brightness_label" volt:screen="Riding mode brightness slider" volt:purpose="accessibility description">Brightness</string>
     <!-- Caption above the two choices for the phone's volume buttons while riding mode is open. Phone mounts often press and
          hold a volume button by accident, which can turn music up very loud. -->
     <string name="riding_volume_keys" volt:screen="App preferences" volt:purpose="label">Volume buttons</string>

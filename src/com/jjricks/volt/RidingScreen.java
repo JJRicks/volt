@@ -339,6 +339,8 @@ final class RidingScreen implements AppScreen {
         frame.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
         display = new RidingDisplay(host.activity(), ui, preferences, host.resumed());
         volume = new RidingVolumeSlider(host.activity(), ui, labelSp(LABEL_SP), volumeIgnored());
+        // Brightness's sun takes a label slot as wide as the volume row's, so the two tracks line up.
+        display.labelSlot(volume::labelSlot);
         // Ignored volume buttons bring the volume slider: beside brightness's on a wide window, else in its own row above.
         if (RidingVolumeKeys.beside(narrow, volume.shown(), display.controls().getVisibility() == View.VISIBLE)) {
             LinearLayout sliders = row();
@@ -2355,7 +2357,7 @@ final class RidingScreen implements AppScreen {
     /**
      * A key event riding mode's window got (MainActivity.dispatchKeyEvent, or one of this screen's own sheets): true
      * keeps it from Android, so the volume doesn't change and Android's volume panel doesn't show (RidingVolumeKeys).
-     * Only the two volume buttons are ever kept.
+     * Only the two volume buttons are ever kept, and only while Ignored; in Normal riding mode just watches for a hold.
      */
     boolean volumeKey(android.view.KeyEvent event) {
         if (closed || !RidingVolumeKeys.volumeKey(event.getKeyCode())) return false;
@@ -2381,12 +2383,13 @@ final class RidingScreen implements AppScreen {
     }
 
     /**
-     * The one-time question, once a held volume button made it owed: only while stopped (the tune disc's gate) and with
-     * nothing else of Volt's open over riding mode, so it never needs a tap while riding.
+     * The one-time question, once a held volume button made it owed: only while stopped (the tune disc's gate), with
+     * nothing else of Volt's open over riding mode and the buttons not Ignored already (the tune menu may have set it),
+     * so it never needs a tap while riding. The buttons keep working until it's answered (owner, Dec 9).
      */
     private void offerVolume(boolean stopped) {
         if (closed || !stopped || !session.volumeOffer.pending() || volumeSheet != null || sheet != null || learningSheet != null
-                || host.dialogShowing() || host.activity() == null) return;
+                || host.dialogShowing() || host.activity() == null || volumeIgnored()) return;
         LinearLayout body = host.sheetContent(T.ridingVolumeOfferTitle(), null, this::volumeOfferNotNow);
         body.setTag("riding_volume_offer");
         for (String text : new String[]{T.ridingVolumeOfferBody(), T.ridingVolumeOfferIgnoreBody()}) {
@@ -2423,7 +2426,7 @@ final class RidingScreen implements AppScreen {
         host.activity().getWindow().getDecorView().post(() -> { if (!closed) host.rebuild(); });
     }
 
-    /** Not now (or the question closed by the rider): the buttons work again, and this session doesn't ask again. */
+    /** Not now (or the question closed by the rider): the buttons keep working, and this session doesn't ask again. */
     private void volumeOfferNotNow() {
         session.volumeOffer.declined();
         dismissVolumeOffer();
