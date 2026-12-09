@@ -102,8 +102,7 @@ final class RidesParityRenderTests: XCTestCase {
                     .environment(\.scenePhase, .active)
                     .environment(\.dynamicTypeSize, size)
                     .environmentObject(model).environmentObject(Router())
-                let height: CGFloat = size == .large ? 1500 : 4200
-                let image = render(page, CGSize(width: width, height: height), size, settle: 2.0)
+                let image = render(page, width, size, settle: 2.0)
                 try XCTUnwrap(image.pngData()).write(to: URL(fileURLWithPath: dir)
                     .appendingPathComponent("ride-detail-phone-\(Int(width))-\(label).png"))
             }
@@ -117,20 +116,21 @@ final class RidesParityRenderTests: XCTestCase {
                 let sheet = ComparisonSheet(a: a, b: b, units: UnitPreferences.unitsDefault)
                     .environment(\.dynamicTypeSize, size)
                     .environmentObject(model).environmentObject(Router())
-                let height: CGFloat = size == .large ? 1100 : 4000
-                let image = render(sheet, CGSize(width: width, height: height), size, settle: 2.0)
+                let image = render(sheet, width, size, settle: 2.0)
                 try XCTUnwrap(image.pngData()).write(to: URL(fileURLWithPath: dir)
                     .appendingPathComponent("ride-compare-\(Int(width))-\(label).png"))
             }
         }
     }
 
+    /// The whole scrolling page: a window 1,200 pt tall (a taller one exceeds the simulator's snapshot size and draws
+    /// nothing), scrolled a window at a time, the shots stacked into one picture.
     @MainActor
-    private func render<V: View>(_ view: V, _ size: CGSize, _ type: DynamicTypeSize, settle: TimeInterval) -> UIImage {
+    private func render<V: View>(_ view: V, _ width: CGFloat, _ type: DynamicTypeSize, settle: TimeInterval) -> UIImage {
         let host = UIHostingController(rootView: view)
         host.overrideUserInterfaceStyle = .dark
         host.traitOverrides.preferredContentSizeCategory = type == .large ? .large : .accessibilityExtraExtraExtraLarge
-        let window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: width, height: 1200))
         window.overrideUserInterfaceStyle = .dark
         window.rootViewController = host
         window.makeKeyAndVisible()
@@ -139,12 +139,52 @@ final class RidesParityRenderTests: XCTestCase {
         let end = Date().addingTimeInterval(settle)
         while Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
         let format = UIGraphicsImageRendererFormat()
-        format.scale = type == .large ? 2 : 1
-        let image = UIGraphicsImageRenderer(bounds: host.view.bounds, format: format).image { _ in
-            host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+        format.scale = 2
+        let bounds = host.view.bounds
+        func shot() -> UIImage {
+            UIGraphicsImageRenderer(bounds: bounds, format: format).image { _ in host.view.drawHierarchy(in: bounds, afterScreenUpdates: true) }
+        }
+        var shots: [(UIImage, CGFloat)] = [(shot(), 0)]
+        if let scroll = Self.scrollView(in: host.view) {
+            let visible = scroll.bounds.height
+            let last = max(0, scroll.contentSize.height + scroll.adjustedContentInset.bottom - visible)
+            var offset: CGFloat = 0
+            while offset < last && shots.count < 12 {
+                let next = min(last, offset + visible - 40)
+                scroll.setContentOffset(CGPoint(x: 0, y: next - scroll.adjustedContentInset.top), animated: false)
+                let pause = Date().addingTimeInterval(0.3)
+                while Date() < pause { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+                shots.append((shot(), next - offset))
+                offset = next
+            }
+        }
+        // Each later shot adds only what scrolled into view: its bottom `step` points.
+        let total = shots.dropFirst().reduce(bounds.height) { $0 + $1.1 }
+        let image = UIGraphicsImageRenderer(size: CGSize(width: width, height: total), format: format).image { _ in
+            shots[0].0.draw(at: .zero)
+            var y = bounds.height
+            for (picture, step) in shots.dropFirst() {
+                let crop = picture.cgImage!.cropping(to: CGRect(x: 0, y: (bounds.height - step) * format.scale,
+                                                                 width: width * format.scale, height: step * format.scale))!
+                UIImage(cgImage: crop, scale: format.scale, orientation: .up).draw(at: CGPoint(x: 0, y: y))
+                y += step
+            }
         }
         window.isHidden = true
         window.rootViewController = nil
         return image
+    }
+
+    /// The page's own scroll view: the tallest scrolling one in the hierarchy.
+    private static func scrollView(in view: UIView) -> UIScrollView? {
+        var best: UIScrollView?
+        var queue = [view]
+        while !queue.isEmpty {
+            let v = queue.removeFirst()
+            if let s = v as? UIScrollView, s.contentSize.height > s.bounds.height + 1,
+               s.contentSize.height > (best?.contentSize.height ?? 0) { best = s }
+            queue.append(contentsOf: v.subviews)
+        }
+        return best
     }
 }
