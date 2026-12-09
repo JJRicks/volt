@@ -16,6 +16,13 @@ public enum RideStore {
     public static let stopCharging = "automatic_charging"
     public static let minKeepKm = 0.01 * kmPerMile
     public static let minKeepMs: Int64 = 20_000
+    /// The scooter id the iPhone's simulated rides are recorded under (iPhone-only, owner Dec 9 2026: App Review sees
+    /// background location without a scooter). Saved scooters' ids are UUIDs, so it is never one of theirs. Such a ride is
+    /// an isolated, marked record: listed, but never in the totals or any estimate, and never moved onto a real scooter
+    /// by a restore (simulated(_:)).
+    public static let simulationScooterId = "simulation"
+    /// A simulated ride's scooter id (simulationScooterId).
+    public static func simulated(_ scooterId: String?) -> Bool { scooterId == simulationScooterId }
     static let maxStopDetails = 80
     /// The disconnect code a switched-off end saves in place of a native one.
     static let switchedOffCode = -2

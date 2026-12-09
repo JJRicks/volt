@@ -44,7 +44,9 @@ extension RideArchive {
         var additions: [String] = []
         var added = 0, identical = 0, conflicts = 0
         for ride in prepared.rides {
-            guard let mapped = mappings[ride.scooterId], !mapped.isEmpty, mapped.utf16.count <= 160 else { throw BackupError("backup_engine_choose_destination_every_scooter") }
+            // The iPhone's simulated rides never move onto a real scooter (RideStore.simulationScooterId).
+            let choice = RideStore.simulated(ride.scooterId) ? ride.scooterId : mappings[ride.scooterId]
+            guard let mapped = choice, !mapped.isEmpty, mapped.utf16.count <= 160 else { throw BackupError("backup_engine_choose_destination_every_scooter") }
             let journal = try contained(prepared.directory, "rides/" + ride.id + ".csv")
             if try inspectJournal(journal).scooterId != mapped { try reassignJournal(journal, mapped) }
             var exists = false, equal = true

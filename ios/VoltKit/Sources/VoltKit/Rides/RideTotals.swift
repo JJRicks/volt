@@ -100,8 +100,9 @@ public enum RideTotals {
         return result
     }
 
-    /// The saved rides among the summaries, as the Rides list shows them; the ride being recorded is left out.
+    /// The saved rides among the summaries, as the Rides list shows them; the ride being recorded is left out, and so are
+    /// the iPhone's simulated rides (RideStore.simulationScooterId: listed, but no ride of the rider's).
     public static func saved(_ summaries: [RideStore.Summary]) -> [Ride] {
-        summaries.filter { !$0.active }.map { Ride(startWallMs: $0.startWallMs, km: $0.distanceKm, elapsedMs: $0.shownElapsedMs) }
+        summaries.filter { !$0.active && !RideStore.simulated($0.scooterId) }.map { Ride(startWallMs: $0.startWallMs, km: $0.distanceKm, elapsedMs: $0.shownElapsedMs) }
     }
 }
