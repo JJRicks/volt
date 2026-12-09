@@ -105,12 +105,12 @@ public final class BackupSaveCheckTest {
             check(BackupSaveCheck.matches(saved(bytes), checked, null), "the bytes checked still match with the cache copy changed");
             check(written.delete() && BackupSaveCheck.matches(saved(bytes), checked, null), "the bytes checked still match with the cache copy gone");
 
-            // Not enough room to unpack the check's copy: NO_SPACE ("Not enough free storage") before any staging.
+            // Not enough room to unpack the check's copy: NoRoom (the screen says "Not enough free storage") before any staging.
             File roomy = new File(root, "room.voltbackup"); Files.write(roomy.toPath(), bytes);
             long unpacked = 5L * 1024 * 1024;
             phone.usable = BackupSaveCheck.MARGIN + unpacked - 1;
             try { BackupSaveCheck.written(phone, roomy, BackupTestStore.PASSWORD, all, keys, unpacked); check(false, "a phone without room refuses the check"); }
-            catch (BackupException refused) { check(refused.code() == BackupException.Code.NO_SPACE, "a phone without room says not enough free storage: " + refused.code()); }
+            catch (BackupSaveCheck.NoRoom refused) { check(true, "a phone without room is refused for room"); }
             untouched(phone, prefs, files, "a check without room");
             phone.usable = BackupSaveCheck.MARGIN + unpacked;
             check(BackupSaveCheck.written(phone, roomy, BackupTestStore.PASSWORD, all, keys, unpacked).keys.equals(keys), "a phone with just enough room checks");

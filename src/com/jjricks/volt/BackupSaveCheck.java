@@ -41,6 +41,8 @@ final class BackupSaveCheck {
             this.length = length; this.sha256 = sha256.clone(); this.keys = Collections.unmodifiableMap(new LinkedHashMap<>(keys));
         }
     }
+    /** No room in the work folder to stage the check's unpacked copy; the screen says "Not enough free storage". */
+    static final class NoRoom extends IOException { NoRoom() { } }
     /** Opens the saved file again; may return null or throw, as a provider that refuses can. */
     interface Source { InputStream open() throws IOException; }
     /** Stops a read-back between blocks (the Back up screen went away). */
@@ -57,12 +59,12 @@ final class BackupSaveCheck {
     /**
      * Stage the encrypted copy at file as a restore would, compare it with what was written (categories, completeness,
      * and keys: the KeyBackups records the backup would make, empty without Scooters & setup keys), then discard the
-     * staging. Throws if the copy fails any of it; NO_SPACE before staging when the work folder hasn't room for unpacked
-     * bytes (the selected categories' size) and MARGIN.
+     * staging. Throws if the copy fails any of it; {@link NoRoom} before staging when the work folder hasn't room for
+     * unpacked bytes (the selected categories' size) and MARGIN.
      */
     static Checked written(BackupArchive.Storage storage, File file, char[] password, Collection<String> categories, Map<String, String> keys, long unpacked) throws IOException {
         if (storage.usableSpace(storage.work()) < MARGIN + Math.max(0, unpacked))
-            throw new BackupException(BackupException.Code.NO_SPACE, M.backupEngineNotEnoughFreeStorage());
+            throw new NoRoom();
         Set<String> selected = new LinkedHashSet<>(categories);
         BackupArchive.Prepared prepared = null;
         MessageDigest digest = RideArchive.sha256();

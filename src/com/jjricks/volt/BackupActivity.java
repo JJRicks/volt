@@ -266,11 +266,10 @@ public final class BackupActivity extends Activity {
                 show(()->status.setText(M.backupCheckingBackup()));
                 BackupSaveCheck.Checked checked;
                 try{checked=AppDataBackup.check(this,file,secret,categories,keys,unpackedBytes);}
-                catch(BackupException refused){
-                    if(refused.code()!=BackupException.Code.NO_SPACE)throw refused;
+                catch(BackupSaveCheck.NoRoom full){
                     // No room to unpack the check's copy: say so ("Not enough free storage"), not "Backup failed".
-                    file.delete();Msg noRoom=refused.msg();
-                    show(()->{for(Map.Entry<String,CheckBox> e:boxes.entrySet())e.getValue().setEnabled(hasItems(e.getKey()));if(all!=null)all.setEnabled(true);retry(noRoom);});
+                    file.delete();
+                    show(()->{for(Map.Entry<String,CheckBox> e:boxes.entrySet())e.getValue().setEnabled(hasItems(e.getKey()));if(all!=null)all.setEnabled(true);retry(M.backupEngineNotEnoughFreeStorage());});
                     return;
                 }
                 runOnUiThread(()->{exportedKeys=keys;checkedCopy=checked;});
