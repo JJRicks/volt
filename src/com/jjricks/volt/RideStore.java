@@ -1738,47 +1738,51 @@ public final class RideStore {
     private void appendActive(String text, boolean checkTail) throws IOException {
         File journal = file(active.id);
         try {
-            if (journal.isFile() && (tailTorn || checkTail && !endsWithNewline(journal))) text = endTornTail(journal) + text;
+            if (journal.isFile() && (tailTorn || checkTail && !endsWithNewline(journal))) endTornTail(journal);
             append(journal, text);
             tailTorn = false;
         } catch (IOException | RuntimeException failed) { tailTorn = true; throw failed; }
     }
     /**
-     * Repairs a torn tail as the recovery at the next launch would (repairTail) and returns "". The repair copies the
-     * journal, so it can fail where a row alone fits (storage still nearly full): then no copy is left behind, and this
-     * returns what ends the torn row so the next row is read as its own. Inside an open quoted field that is a closing
-     * quote, plus a column when the row would otherwise have the 15 of a whole one, so the reader skips it; after an
-     * unended row, a newline.
+     * Repairs a torn tail as the recovery at the next launch would (repairTail). The repair copies the journal, so it
+     * can fail where a row alone fits (storage still nearly full): then no copy is left behind, and the torn row is cut
+     * off in place instead, at the end of the last whole row as csvRecord reads it ({@link #wholeRowsEnd}). That needs
+     * no room, and drops exactly the unended last row the recovery would drop. Nothing is patched onto it: a closed
+     * quote or a newline would keep half a note (or half a character) as a real row (#958 r2 F02/F03). When even the
+     * cut fails, this throws, the write after it never happens, and the STOP is left to Retry save or to the recovery
+     * at the next launch.
      */
-    private static String endTornTail(File journal) throws IOException {
-        try { repairTail(journal); return ""; }
+    private static void endTornTail(File journal) throws IOException {
+        try { repairTail(journal); }
         catch (IOException | RuntimeException failed) {
             new File(journal.getPath() + ".repair").delete();
-            int open = openQuotedFields(journal);
-            if (open > 0) return open == 15 ? "\",\n" : "\"\n";
-            return endsWithNewline(journal) ? "" : "\n";
+            long end = wholeRowsEnd(journal);
+            try (java.io.RandomAccessFile out = new java.io.RandomAccessFile(journal, "rw")) { if (out.length() > end) out.setLength(end); }
         }
     }
     /**
-     * When the file ends inside a quoted field (as csvRecord reads it), the number of fields its unended row has so far,
-     * that one included; otherwise 0.
+     * The byte offset just past the file's last whole row as csvRecord reads it (its newline outside any quoted field),
+     * or 0 when it has none: what follows is an unended row, which csvRecord discards. Quotes, commas and newlines are
+     * single bytes in UTF-8 and never part of a longer character, so bytes are read as csvRecord reads characters.
      */
-    static int openQuotedFields(File file) throws IOException {
-        Reader reader = new BufferedReader(new InputStreamReader(new FileInputStream(file), "UTF-8"));
-        boolean quoted = false, afterQuote = false, empty = true;
-        int fields = 1, c;
+    static long wholeRowsEnd(File file) throws IOException {
+        java.io.InputStream in = new java.io.BufferedInputStream(new FileInputStream(file));
+        boolean quoted = false, afterQuote = false, fieldEmpty = true;
+        long offset = 0, end = 0;
+        int c;
         try {
-            while ((c = reader.read()) != -1) {
-                if (quoted) { if (c == '"') { quoted = false; afterQuote = true; } else empty = false; }
-                else if (afterQuote && c == '"') { quoted = true; afterQuote = false; empty = false; }
-                else if (c == ',') { fields++; empty = true; afterQuote = false; }
-                else if (c == '\n') { fields = 1; empty = true; afterQuote = false; }
+            while ((c = in.read()) != -1) {
+                offset++;
+                if (quoted) { if (c == '"') { quoted = false; afterQuote = true; } else fieldEmpty = false; }
+                else if (afterQuote && c == '"') { fieldEmpty = false; quoted = true; afterQuote = false; }
+                else if (c == ',') { fieldEmpty = true; afterQuote = false; }
+                else if (c == '\n') { end = offset; fieldEmpty = true; afterQuote = false; }
                 else if (c == '\r') { }
-                else if (c == '"' && empty && !afterQuote) quoted = true;
-                else { empty = false; afterQuote = false; }
+                else if (c == '"' && fieldEmpty && !afterQuote) quoted = true;
+                else { fieldEmpty = false; afterQuote = false; }
             }
-        } finally { reader.close(); }
-        return quoted ? fields : 0;
+        } finally { in.close(); }
+        return end;
     }
     /** Whether the file is empty or its last byte ends a line. */
     static boolean endsWithNewline(File file) throws IOException {
