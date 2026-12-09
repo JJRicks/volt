@@ -81,6 +81,8 @@ struct VoltDashboard: View {
     @State private var parkedPhotoBox: CGRect = .zero
     @State private var parkedDigits: CGRect = .zero
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Widgets Home's dock and the All sheet it grows into (WidgetsDockSheet).
+    @StateObject private var dockSheet = WidgetsDockSheet()
     @Environment(\.scenePhase) private var scenePhase
 
     static let lockBarID = "lock-bar"
@@ -168,7 +170,9 @@ struct VoltDashboard: View {
         #endif
         }
         // HubDock's hidden supplier: the dock goes while the dashboard is being edited (dashboard::editing).
-        .safeAreaInset(edge: .bottom, spacing: 0) { if let widgets, !widgets.editing { WidgetsDock() } }
+        .safeAreaInset(edge: .bottom, spacing: 0) { if let widgets, !widgets.editing { WidgetsDock(sheet: dockSheet) } }
+        // The dock's All sheet, drawn over Home edge to edge while it shows (DragSheet over the window).
+        .overlay { if widgets != nil { WidgetsDockSheetLayer(sheet: dockSheet) } }
         // The window's size, system bars included (Android 15's Configuration.screenWidthDp/screenHeightDp): TopArea.
         .onGeometryChange(for: CGSize.self) { p in
             CGSize(width: p.size.width + p.safeAreaInsets.leading + p.safeAreaInsets.trailing,

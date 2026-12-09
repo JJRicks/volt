@@ -154,6 +154,29 @@ final class SimulatedRideIsolationTests: XCTestCase {
         XCTAssertEqual(try BackupArchive.inventory(store)["rides"]?[0], 1, "Back up counts the real ride only")
     }
 
+    /// #1028 r4: a START row longer than the 4 KB head (only a crafted file has one) isn't complete in the head, so the
+    /// bounded read decides: the simulated ride is still found and never travels; a real ride with as long a START
+    /// still does.
+    func testAStartLongerThanTheHeadIsStillFound() throws {
+        let store = try BackupRestoreStore(root.appendingPathComponent("app"))
+        let lib = try RideLibrary(directory: store.files.appendingPathComponent("rides"), heldDirectory: root.appendingPathComponent("held"))
+        let sim = try ride(lib, "simulation", now - 2 * day)
+        let real = try ride(lib, "A", now - day)
+        // RideLibrary caps a label, so the outsized START is made by hand: its label 5,000 characters long.
+        for id in [sim, real] {
+            let url = try lib.journal(id)
+            let text = try String(contentsOf: url, encoding: .utf8)
+            let range = try XCTUnwrap(text.range(of: ",Ride,"))
+            try Data(text.replacingCharacters(in: range, with: "," + String(repeating: "x", count: 5_000) + ",").utf8).write(to: url)
+        }
+        let head = try XCTUnwrap(RideArchive.journalHead(try lib.journal(sim)))
+        XCTAssertNil(RideJournal.start(String(decoding: head, as: UTF8.self)), "no complete START in the head")
+        XCTAssertEqual(RideArchive.simulatedRides(store.files), [sim])
+        let collected = try BackupArchive.collect(BackupSourceFiles(files: store.files, database: nil), ["rides"]).map(\.name)
+        XCTAssertTrue(collected.contains("files/rides/\(real).csv"), "\(collected)")
+        XCTAssertFalse(collected.contains { $0.contains(sim) }, "\(collected)")
+    }
+
     /// Council #1028 r2 F06: a phone journal left empty (Volt ended while its header was written) gets its header back
     /// when a recovery ends the ride, so a restore reads it; a journal with whole lines keeps them, an absent one stays
     /// absent. Real rides go through the same repair.

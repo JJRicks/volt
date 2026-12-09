@@ -159,13 +159,7 @@ struct RidingView: View {
                         .padding(.bottom, side ? 10 : 14)
                         .transition(.opacity)
                 }
-                HStack(spacing: 16) {
-                    if s.powerBarOn {
-                        RidingPowerBar(watts: s.barWatts, direction: s.barDirection, drawW: s.scaleDrawW, regenW: s.scaleRegenW)
-                            .frame(width: side ? 40 : 44)
-                    }
-                    RidingFrameView(model: model, side: side, short: short)
-                }
+                RidingBody(model: model, side: side, short: short)
                 if s.sliderShown { RidingBrightnessSlider(model: model) }
             }
             .padding(.horizontal, side ? RidingMetrics.sideMargin : RidingMetrics.margin)
@@ -554,47 +548,6 @@ struct RidingNameGroupHolder: ViewModifier {
 
 extension View {
     func ridingNameGroup() -> some View { modifier(RidingNameGroupHolder()) }
-}
-
-// MARK: the power bar
-
-/// The tall power bar: draw rises from the zero line to the top at the draw scale; regen falls below it (RidingFrames.powerY).
-struct RidingPowerBar: View {
-    let watts: Double?
-    let direction: RidingValues.Direction
-    let drawW: Double
-    let regenW: Double
-
-    enum Fill: Equatable { case draw, regen, unknown }
-    /// The bar's colour (PowerBar.onDraw): draw in the accent, muted when the direction is unknown; below zero, green
-    /// only for regen the scooter confirmed, muted for inferred regen (it keeps its side, not the colour).
-    static func fill(watts: Double, direction: RidingValues.Direction) -> Fill {
-        if watts >= 0 || !direction.regen { return direction == .UNKNOWN ? .unknown : .draw }
-        return direction == .REGEN ? .regen : .unknown
-    }
-    private var color: Color {
-        switch RidingPowerBar.fill(watts: watts ?? 0, direction: direction) {
-        case .draw: return VoltPalette.accent
-        case .regen: return VoltPalette.ok
-        case .unknown: return VoltPalette.muted
-        }
-    }
-    var body: some View {
-        GeometryReader { g in
-            let h = g.size.height
-            let zero = CGFloat(RidingFrames.TRACE_ZERO) * h
-            let y = watts.map { CGFloat(RidingFrames.powerY($0, RidingValues.PowerScale(drawW: drawW, regenW: regenW))) * h } ?? zero
-            ZStack(alignment: .top) {
-                RoundedRectangle(cornerRadius: 10).fill(VoltPalette.track)
-                Rectangle().fill(color)
-                    .frame(height: abs(zero - y))
-                    .offset(y: min(zero, y))
-                Rectangle().fill(VoltPalette.text.opacity(0.6)).frame(height: 2).offset(y: zero - 1)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-        }
-        .accessibilityHidden(true)
-    }
 }
 
 // MARK: the brightness slider

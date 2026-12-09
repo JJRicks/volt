@@ -176,13 +176,21 @@ final class RidingHost: ObservableObject {
         return true
     }
 
-    /// Whether anything of Volt's covers its page: a sheet, a dialog or a full-screen flow presented over it, or the
-    /// keyboard up (Android's window focus and sheetShowing, inSetupOrEditor and a text field in focus).
+    /// Whether anything of Volt's covers its page: a sheet, a dialog or a full-screen flow presented over it, the keyboard
+    /// up, or Home's dock sheet showing (Android's window focus and sheetShowing, inSetupOrEditor and a text field in focus).
+    @MainActor
     static func pageCovered() -> Bool {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         guard let window = scenes.flatMap(\.windows).first(where: \.isKeyWindow) else { return true }
-        if window.rootViewController?.presentedViewController != nil { return true }
-        return keyboardUp
+        return pageCovered(window: window.rootViewController?.presentedViewController != nil || keyboardUp)
+    }
+
+    /// The window's own cover (a presented controller or the keyboard), or Home's dock sheet (All), which is drawn in Home's
+    /// page rather than presented: it covers the page whenever it shows (pulled, opening, open, dragged, closing or let
+    /// go: anything but gone), as Android's maybeAutoOpenRiding waits for !sheetShowing() (#1039 r1 F01).
+    @MainActor
+    static func pageCovered(window: Bool) -> Bool {
+        window || HomeSheets.shared.shown != nil
     }
     static var keyboardUp = false
 

@@ -452,6 +452,8 @@ struct SetupConnectView: View {
     private func otherWay() { Self.anotherWay(model: model, session: session, router: router) }
 
     static func anotherWay(model: AppModel, session: SetupSession, router: Router) {
+        // The attempts on the scooters let go of here were made during setup: its report keeps saying so (#1016 r2).
+        session.keepReport()
         if tiedTypedKey(model: model, session: session) { session.createdID = nil }
         model.disconnect()
         session.scooterID = nil

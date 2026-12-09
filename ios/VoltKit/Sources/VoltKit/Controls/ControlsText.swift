@@ -174,6 +174,11 @@ public enum ControlsText {
     public static var confirmingPart: String { TextCatalog.string("main_row_confirming_part") }
     /// main_row_state_note: a row's note in its spoken state.
     public static func stateNote(_ note: String) -> String { TextCatalog.string("main_row_state_note", note) }
+    /// MainActivity.rowStateNote (and the chip's spoken part): the row's note or chip after its value, lower-cased in
+    /// English (MainActivity.lowerInEnglish: ", stale" rather than ", Stale"); other languages keep its case (P4, #1018).
+    public static func rowStateNote(_ note: String) -> String {
+        stateNote(SearchFold.legacy ? note.lowercased(with: SearchFold.root) : note)
+    }
     /// ble_wait_current_change: BleController.refused's words for a change refused while another waits.
     public static var waitCurrentChange: String { TextCatalog.string("ble_wait_current_change") }
     /// main_controls_last_seen, ble_status_connecting: the disconnected banner's words.

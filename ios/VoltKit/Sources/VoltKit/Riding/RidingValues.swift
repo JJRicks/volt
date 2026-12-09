@@ -158,6 +158,7 @@ public final class RidingValues {
     /// Faster live readings (FastSpeedReads): the newest 0x71 speed and its time, for what riding mode shows only; -1 for none.
     private var fastKmh = Double.nan
     private var fastMs: Int64 = -1
+    private var fastIntervalMs = Double(RidingValues.FAST_NOMINAL_MS)
     private var recordingStartMs: Int64?
     private var ranges: [String: RangeSource] = [:]
 
@@ -385,14 +386,20 @@ public final class RidingValues {
 
     /// A faster 0x71 speed newer than this many ms is no longer shown over the push (FastSpeedReads).
     public static let FAST_SPEED_FRESH_MS: Int64 = 1500
+    /// The faster reads' pace (FastSpeedReads.PERIOD_MS) before any gap is measured, and their opcode.
+    public static let FAST_NOMINAL_MS: Int64 = 300
+    public static let FAST_SPEED_CMD = 0x71
 
     /// The newest faster speed (Session.fastSpeedKmh/fastSpeedMs), or nil to drop it. It never enters a track: speed(),
-    /// the range estimate, efficiency, inference and the trace stay on the pushed speed; only shownSpeed() and
-    /// shownMaxKmh() use it. (Android also glides its gauge to it at the faster pace, shownSpeedReading; the iPhone's
-    /// riding mode has no gauge glide, so there is no pace to measure.)
+    /// the range estimate, efficiency, inference and the trace stay on the pushed speed; only shownSpeed(),
+    /// shownSpeedReading() (the pace Halo's ring glides at) and shownMaxKmh() use it.
     public func fastSpeed(_ kmh: Double?, _ updatedMs: Int64) {
         guard let kmh, kmh.isFinite, updatedMs >= 0 else { fastKmh = .nan; fastMs = -1; return }
         if updatedMs <= fastMs { return }
+        if fastMs >= 0 && updatedMs - fastMs <= 3 * RidingValues.FAST_NOMINAL_MS {
+            let ema: Double = fastIntervalMs * (1 - RidingValues.EMA_ALPHA) + Double(updatedMs - fastMs) * RidingValues.EMA_ALPHA
+            fastIntervalMs = RidingValues.clampInterval(ema)
+        }
         fastKmh = kmh; fastMs = updatedMs
     }
     /// True while a faster speed is recent.
@@ -423,6 +430,14 @@ public final class RidingValues {
         if let kmh = shown.kmh { lastShownKmh = kmh }
         else if let last = lastShownKmh { return Speed(kmh: nil, lastKmh: last, tenths: shown.tenths, stale: shown.stale) }
         return shown
+    }
+    /// The reading the speed gauge glides to (GaugeSmoother): reading(SPEED_KEY), or the newer faster one, at the faster pace.
+    public func shownSpeedReading(_ nowMs: Int64) -> Reading? {
+        let interval = RidingValues.round(fastIntervalMs)
+        if fastShown(nowMs) { return Reading(fastKmh, fastMs, interval, Swift.max(0, nowMs - fastMs), RidingValues.FAST_SPEED_CMD) }
+        let pushed = reading(RidingValues.SPEED_KEY, nowMs)
+        guard let p = pushed, fastActive(nowMs) else { return pushed }
+        return Reading(p.value, p.updatedMs, Swift.min(p.intervalMs, interval), p.ageMs, p.sourceCmd)
     }
 
     /// The speed riding mode's stillness gates judge (Lock and the other stopped controls showing, and a lock tap's wait
@@ -485,17 +500,25 @@ public final class RidingValues {
 
     /// A faster 0x72 power newer than this many ms is no longer shown over the push (FastPowerReads).
     public static let FAST_POWER_FRESH_MS: Int64 = 1500
+    /// The faster power's pace (FastPowerReads.PERIOD_MS) before any gap is measured, and its opcode.
+    public static let FAST_POWER_NOMINAL_MS: Int64 = 350
+    public static let FAST_POWER_CMD = 0x72
     /// Faster live power (FastPowerReads): the newest 0x72 power (W, regen negative) and its time, for what riding mode
     /// shows only; -1 for none.
     private var fastW = Double.nan
     private var fastWMs: Int64 = -1
+    private var fastPowerIntervalMs = Double(RidingValues.FAST_POWER_NOMINAL_MS)
 
     /// The newest faster power (Session.fastPowerW/fastPowerMs), or nil to drop it. It never enters a track: power(),
-    /// energy, peaks, the scale, inference and the trace stay on the push; only shownPower() uses it. (Android also glides
-    /// its power bar to it at the faster pace, shownPowerReading; the iPhone's riding mode has no glide.)
+    /// energy, peaks, the scale, inference and the trace stay on the push; only shownPower() and shownPowerReading() (the
+    /// pace the power bar glides at) use it.
     public func fastPower(_ watts: Double?, _ updatedMs: Int64) {
         guard let watts, watts.isFinite, updatedMs >= 0 else { fastW = .nan; fastWMs = -1; return }
         if updatedMs <= fastWMs { return }
+        if fastWMs >= 0 && updatedMs - fastWMs <= 3 * RidingValues.FAST_POWER_NOMINAL_MS {
+            let ema: Double = fastPowerIntervalMs * (1 - RidingValues.EMA_ALPHA) + Double(updatedMs - fastWMs) * RidingValues.EMA_ALPHA
+            fastPowerIntervalMs = RidingValues.clampInterval(ema)
+        }
         fastW = watts; fastWMs = updatedMs
     }
     /// True when the faster power is the one shown: recent, newer than the push's power, and read under a known sign
@@ -511,6 +534,15 @@ public final class RidingValues {
         if !fastPowerShown(nowMs) { return power(nowMs) }
         return Power(watts: fastW, countedWatts: fastW, direction: signDirection(fastW), peakDrawW: peakDrawW, peakRegenW: peakRegenW,
                      peakInferredRegenW: peakInferredRegenW)
+    }
+
+    /// The reading the power bar glides to (GaugeSmoother): reading(POWER_KEY), or the newer faster one, at the faster pace.
+    public func shownPowerReading(_ nowMs: Int64) -> Reading? {
+        let pushed = reading(RidingValues.POWER_KEY, nowMs)
+        if fastPowerShown(nowMs) {
+            return Reading(fastW, fastWMs, RidingValues.round(fastPowerIntervalMs), Swift.max(0, nowMs - fastWMs), RidingValues.FAST_POWER_CMD)
+        }
+        return pushed
     }
 
     private func signDirection(_ watts: Double) -> Direction { !sign.signedNow ? .UNKNOWN : watts < 0 ? .REGEN : .DRAW }

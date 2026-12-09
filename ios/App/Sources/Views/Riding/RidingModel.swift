@@ -55,9 +55,22 @@ struct RidingSnapshot: Equatable {
     /// The bar's direction: green only for regen the scooter confirmed, muted where the direction isn't known.
     var barDirection: RidingValues.Direction = .UNKNOWN
     var scaleDrawW = 1000.0, scaleRegenW = 500.0
+    /// The bar's peak-draw tick (this ride's highest draw), and the reading it glides to: shownPowerReading's time (nil
+    /// for none) and interval (PowerBar.set).
+    var barPeakW = 0.0
+    var barSampleMs: Int64?
+    var barIntervalMs: Int64 = 1000
     /// Halo's ring and Trace's chart.
     var ringTop = 20.0
     var ringShare: Float = 0
+    /// What the ring glides to (Ring.show): whether it has a reading, its sample's time and interval, and power followed
+    /// with its sign (regen as a negative share).
+    var ringPresent = false
+    var ringSampleMs: Int64?
+    var ringIntervalMs: Int64 = 1000
+    var ringFollows = false, ringRegen = false
+    /// This ride's average speed on the ring (its dot); -1 for none.
+    var ringAverageShare: Float = -1
     /// The ring's caption: the last speed when the speed is gone, else this ride's max (Ring.show).
     var ringCaption: String?
     /// The ring's caption as heard (a bare percentage says what it is), and the ring's colour.
@@ -788,6 +801,11 @@ final class RidingModel: ObservableObject {
     func ring(_ n: inout RidingSnapshot, content: String, now: Int64, units: String, context: RidingShownContext) {
         let v = session.values
         n.ringMaxShare = -1
+        n.ringAverageShare = -1
+        n.ringPresent = false
+        n.ringFollows = false
+        n.ringRegen = false
+        n.ringSampleMs = nil
         n.ringCaption = nil
         n.ringCaptionSpoken = nil
         n.ringCaptionDim = false
@@ -796,6 +814,9 @@ final class RidingModel: ObservableObject {
             n.ringShare = 0
             guard let sample = v.reading(RidingValues.BATTERY_KEY, now) else { return }
             n.ringShare = RidingFrames.share(sample.value, 100)
+            n.ringPresent = true
+            n.ringSampleMs = sample.updatedMs
+            n.ringIntervalMs = sample.intervalMs
             n.ringTone = RidingModel.bandTone(RidingValues.band(sample.value), stale: sample.stale)
             let battery = n.readings[RidingLayout.BATTERY] ?? RidingShownFormat.shown(RidingLayout.BATTERY, session: session, context)
             if battery.main != RidingShownFormat.noValue {
@@ -813,6 +834,13 @@ final class RidingModel: ObservableObject {
             let regen = p.direction.regen && watts < 0
             n.ringTone = regen && p.direction == .REGEN ? .ok : p.direction == .UNKNOWN || p.direction == .REGEN_INFERRED ? .muted : .text
             n.ringShare = RidingFrames.share(Swift.abs(watts), regen ? v.scale.regenW : v.scale.drawW)
+            n.ringPresent = true
+            n.ringRegen = regen
+            if let sample = v.shownPowerReading(now) {
+                n.ringFollows = true
+                n.ringSampleMs = sample.updatedMs
+                n.ringIntervalMs = sample.intervalMs
+            }
             return
         }
         let speed = v.shownSpeed(now)
@@ -820,8 +848,16 @@ final class RidingModel: ObservableObject {
         n.ringTone = speed.kmh != nil && speed.stale ? .dim : .text
         n.ringCaptionDim = speed.kmh == nil
         n.ringShare = RidingFrames.share(speed.kmh.map { RidingFocus.distance($0, units) }, n.ringTop)
+        n.ringPresent = speed.kmh != nil
+        if let sample = v.shownSpeedReading(now) {
+            n.ringSampleMs = sample.updatedMs
+            n.ringIntervalMs = sample.intervalMs
+        }
         if let maxKmh = shownMax {
             n.ringMaxShare = RidingFrames.share(RidingFocus.distance(maxKmh, units), n.ringTop)
+        }
+        if let averageKmh = session.averageKmh() {
+            n.ringAverageShare = RidingFrames.share(RidingFocus.distance(averageKmh, units), n.ringTop)
         }
         if let last = n.speedLast {
             n.ringCaption = last
@@ -891,6 +927,11 @@ final class RidingModel: ObservableObject {
         }
         n.barWatts = watts
         n.barDirection = p.direction
+        n.barPeakW = p.peakDrawW
+        // PowerBar.set: the reading it glides to, its interval (1 s with no sample).
+        let sample = session.values.shownPowerReading(now)
+        n.barSampleMs = sample?.updatedMs
+        n.barIntervalMs = sample?.intervalMs ?? 1000
     }
 
     /// The readout at RidingPowerCue's NONE rung: the size alone, drawn and heard unsigned, with the direction said to be

@@ -297,6 +297,20 @@ final class ChargeBarTests: XCTestCase {
         XCTAssertTrue(bar.spokenValue.hasPrefix(ControlsText.lastKnownValue(ChargingText.percent("80"))), bar.spokenValue)
     }
 
+    /// #1037 r1 F01: the limit's note is spoken as the Controls row speaks it (Android's ChargeBar → words.stateNote →
+    /// MainActivity.rowStateNote): "80%, unconfirmed here" in English, as on the row, never "80%, Unconfirmed here".
+    func testTheLimitNoteIsSpokenAsTheControlsRowSaysIt() {
+        charging()
+        let note = TextCatalog.string("main_row_unconfirmed")
+        var noted = facts()
+        noted.note = note
+        bar.update(noted)
+        XCTAssertEqual(bar.spokenValue, ChargingText.percent("80") + ControlsText.rowStateNote(note))
+        XCTAssertTrue(SearchFold.legacy, "the app tests run in English")
+        XCTAssertTrue(bar.spokenValue.hasSuffix(ControlsText.stateNote(note.lowercased(with: SearchFold.root))), bar.spokenValue)
+        XCTAssertFalse(bar.spokenValue.contains(note), "the row's capital U: \(bar.spokenValue)")
+    }
+
     // MARK: #844 round 1
 
     /// F01/F02: a control's failure words wait while they can't be seen (a sheet up, Volt not in front) and then show
