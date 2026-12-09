@@ -354,7 +354,7 @@ public enum BackupArchive {
                 }
             }
             var table = OrderedMap<BackupSource>()
-            for (id, name) in rides.profiles.entries { table.put(id, BackupSource(id: id, name: name, serial: "")) }
+            for (id, name) in rides.profiles.entries where !RideStore.simulated(id) { table.put(id, BackupSource(id: id, name: name, serial: "")) }
             return try finish(storage, "rides", rides.directory, data, rides.createdAtMs, false, ["rides"], BackupPrefs(), table, count, rides.bytes)
         } catch { throw failed(rides.directory, error) }
     }
@@ -523,7 +523,8 @@ public enum BackupArchive {
             try storage.history.validate(database)
             for id in try storage.history.profiles(database) where !history.contains(id) { history.append(id) }
         }
-        for source in referenced(prefs, profiles, rides, charges, history) where !sources.contains(source) {
+        // The iPhone's simulated rides (RideStore.simulationScooterId) belong to no scooter: never a "Saved scooter" source.
+        for source in referenced(prefs, profiles, rides, charges, history) where !sources.contains(source) && !RideStore.simulated(source) {
             sources.put(source, BackupSource(id: source, name: "Saved scooter", serial: ""))
         }
         var categories = OrderedMap<Int>()

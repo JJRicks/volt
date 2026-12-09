@@ -118,7 +118,7 @@ final class SimulatedRideTests: XCTestCase {
         XCTAssertEqual(hardware.started?.location, true, "the phone's GPS, as a real ride on screen")
         let ride = try XCTUnwrap(model.rides.active)
         XCTAssertEqual(ride.scooterId, RideController.simulationScooterId, "kept apart from every saved scooter")
-        XCTAssertTrue(ride.label.hasPrefix(L.simulatedScooter + " · "), "named as the simulated scooter's: \(ride.label)")
+        XCTAssertTrue(ride.label.hasPrefix(L.simulatedScooterAny + " · "), "named as a simulated scooter's: \(ride.label)")
         walk(seconds: 20)
         // Volt leaves the screen (the phone locked or another app): the recording and its GPS go on.
         model.appVisible(false)

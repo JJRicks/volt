@@ -652,7 +652,9 @@ final class AppModel: ObservableObject {
         if simulationEnds {
             // A simulated ride ends with its simulation (Exit, Disconnect, a model switch), as the rider's Stop, while
             // its link is still up: it never goes on into a real scooter's connection.
-            if rides.recordingSimulation { rides.stop() }
+            // A stop that can't be written (.notStopped) leaves the ride for Retry save, but the phone's sensors go off
+            // with the simulation all the same: no GPS records on without it (#1028 r1 F01).
+            if rides.recordingSimulation, rides.stop() == .notStopped { phone.rideStopped(discarded: nil) }
             keepOn.forget(KeepOnHub.simulationScope)
             chargeAlerts.simulationEnded() // the simulation's alert choices end with it, also on a model switch
             rangeFollow.simulationToggled() // and its range-follow tries (ScooterService.setSimulation)

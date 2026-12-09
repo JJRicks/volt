@@ -177,9 +177,11 @@ final class RideController: ObservableObject {
                 var staleFailed = false
                 // A simulated ride never resumes (its simulation, memory only, is gone): it ends as of its last row,
                 // whatever End rides automatically says (iPhone-only, as simulated rides are).
-                if lib.activeScooterId == RideController.simulationScooterId, let last = lib.activeLast {
+                // Its phone GPS distance counts as a real ride's Stop does (#1028 r1 F05: a short walk isn't quiet).
+                if lib.activeScooterId == RideController.simulationScooterId, let id = lib.activeId, let last = lib.activeLast {
+                    repairPhoneTails(id)
                     let reason = RideStore.quietStopReason(disconnectCode: -1, phoneBluetoothOff: false)
-                    do { stale = try made.stop(reason: reason, wallMs: last.wall, monoMs: last.mono, heldAtWallMs: wall) }
+                    do { stale = try made.stop(reason: reason, wallMs: last.wall, monoMs: last.mono, phoneKm: phoneSavedKm(), heldAtWallMs: wall) }
                     catch { made.repairBeforeStop = true; staleFailed = true }
                 } else if autoEnd {
                     do { stale = try made.finishStaleRecovery(nowWallMs: wall) }
@@ -192,6 +194,9 @@ final class RideController: ObservableObject {
                     do { stale = try made.finishAnnouncedEnd(deadlineWallMs: end.deadline, nowWallMs: wall, reason: end.reason) }
                     catch { made.repairBeforeStop = true; staleFailed = true; failedAnnounced = end }
                 }
+                // A ride this recovery ended never restarts its phone recording (whose start would cut a torn last row
+                // back): its phone journals are repaired here instead (#1028 r1 F06).
+                if let stale { repairPhoneTails(stale.rideId) }
                 let summary = lib.activeSummary
                 DispatchQueue.main.async { [self] in
                     storageReady = true; storageFailed = false; opening = false
@@ -377,6 +382,8 @@ final class RideController: ObservableObject {
         /// The selected scooter's id (profiles.active), its saved serial, and whether it is the bound link's.
         var profile: String?
         var serial: String?
+        /// The simulated model's name (SimulatorModels.Entry.label), in the simulation only: a simulated ride's name.
+        var simulatedModel: String?
         /// The link as the ride's automatic end sees it; nil for none (down).
         var link: RideAutoStopPolicy.Link = .down(.RECOVERABLE)
         /// BleController.ready(): authenticated and reading, to the selected scooter.
@@ -593,8 +600,9 @@ final class RideController: ObservableObject {
     /// beginRide + noteRideStart: the ride for the selected scooter, named now.
     private func begin(_ f: Facts, byHand: Bool) -> Bool {
         let now = clock.nowMs, wall = wallClock()
-        // A simulated ride says so in its name, before the usual date and mode.
-        let label = f.simulating ? L.simulatedScooter + " · " + defaultName(f) : defaultName(f)
+        // A simulated ride says so in its name, with the simulated model, before the usual date and mode (#1028 r1 F07).
+        let parts: [String?] = f.simulating ? [L.simulatedScooterAny, f.simulatedModel, defaultName(f)] : [defaultName(f)]
+        let label = parts.compactMap { $0 }.joined(separator: " · ")
         let zone = timeZone()
         var failure: Error?
         let id = queue.sync { () -> String? in
@@ -621,9 +629,14 @@ final class RideController: ObservableObject {
         onRecordingChanged?()
     }
 
-    /// The scooter id a simulated ride is recorded under (iPhone-only: App Review's background location without a
-    /// scooter). Saved scooters' ids are UUIDs, so it is never one of theirs.
-    static let simulationScooterId = "simulation"
+    /// The scooter id a simulated ride is recorded under (RideStore.simulationScooterId; iPhone-only: App Review's
+    /// background location without a scooter). Saved scooters' ids are UUIDs, so it is never one of theirs.
+    static let simulationScooterId = RideStore.simulationScooterId
+
+    /// Queue-only. A recovered ride's phone journals with their torn last rows cut back (PhoneRideJournal.repairTails).
+    private func repairPhoneTails(_ id: String) {
+        try? PhoneRideJournal(directory: phoneDirectory).repairTails(id)
+    }
 
     /// The phone's sensors in the ride (PhoneSensors; nil in tests that don't ask for them).
     var phone: PhoneSensors?

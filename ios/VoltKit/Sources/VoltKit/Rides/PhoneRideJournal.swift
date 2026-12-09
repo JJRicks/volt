@@ -72,6 +72,13 @@ public final class PhoneRideJournal {
         if size(motion) == 0 { try append(motion, Self.motionHeader) }
     }
 
+    /// A ride ended without its phone recording going on (a recovery that finishes it at launch, iPhone-only): each
+    /// journal's torn last row cut back to the last whole line, as start does for one that goes on, so a later backup
+    /// can read it.
+    public func repairTails(_ id: String) throws {
+        for url in [try rawURL(id), try motionURL(id)] where exists(url) { try Self.repairTail(url) }
+    }
+
     public func appendBatch(_ id: String, journal: String, motion: String) throws {
         if !journal.isEmpty { try append(try rawURL(id), journal) }
         if !motion.isEmpty { try append(try motionURL(id), motion) }

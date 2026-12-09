@@ -412,6 +412,9 @@ extension BackupArchive {
         for info in prepared.sources where referenced.contains(info.id) {
             let source = info.id
             if BackupProfiles.find(local, source) != nil { continue }
+            // The iPhone's simulated rides are restored as the simulated rides they are (iPhone-only, council #1028 r1
+            // F10): no real scooter is ever offered for them, so none can take them on.
+            if RideStore.simulated(source) { continue }
             let item = BackupProfiles.find(prepared.profiles, source)
             let match = item ?? BackupProfile(id: source, name: info.name, identity: "", mac: "", serial: info.serial, raw: "", role: 0)
             var matched: String?
@@ -483,6 +486,8 @@ extension BackupArchive {
                 }
                 mapping.put(d.source, target)
             }
+            // Simulated rides stay as they are, whatever a choice names (destinations never asks).
+            if mapping.contains(RideStore.simulationScooterId) { mapping.put(RideStore.simulationScooterId, RideStore.simulationScooterId) }
             var uses: [String: Int] = [:]
             for target in mapping.entries.map(\.value) where target != SKIP { uses[target, default: 0] += 1 }
             result = copy(live)

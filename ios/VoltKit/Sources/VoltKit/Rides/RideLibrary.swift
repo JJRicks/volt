@@ -351,7 +351,7 @@ public final class RideLibrary {
             guard RideFileTime.of(url) != nil, let parsed = try? RideJournal.replay(file: url, id: id, inspector: inspector) else {
                 unreadable += 1; continue
             }
-            if profile != parsed.scooterId { continue }
+            if profile != parsed.scooterId || RideStore.simulated(parsed.scooterId) { continue }
             // Past the 90-day window: not read into the estimate, only counted, so the still-learning sheet can say why
             // these rides no longer count (RangeLearning).
             if parsed.lastWall < now - Int64(LearnedRangeEstimate.windowDays) * 86_400_000 { older += 1; continue }

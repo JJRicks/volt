@@ -54,6 +54,7 @@ extension AppModel {
         var f = base
         f.profile = RideController.simulationScooterId
         f.serial = nil
+        f.simulatedModel = (simulatedModel ?? SimulatorModels.find(nil, nil)).label
         guard let s = c.session, AppModel.linkUp(c.phase) else {
             f.link = .down(AppModel.loss(c.phase))
             return f

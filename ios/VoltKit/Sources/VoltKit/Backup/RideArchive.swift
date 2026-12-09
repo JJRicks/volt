@@ -225,7 +225,9 @@ public enum RideArchive {
             guard rides <= MAX_RIDES else { throw BackupError("backup_engine_too_many_rides_one") }
             let profile = summary.scooterId
             guard !profile.isEmpty, profile.utf16.count <= 160 else { throw BackupError("backup_engine_invalid_scooter_association") }
-            profiles.put(profile, profileNames[profile].map { bounded($0, 200) } ?? "Saved scooter")
+            // The iPhone's simulated rides are named as what they are, never "Saved scooter".
+            let fallback = RideStore.simulated(profile) ? "Simulated scooter" : "Saved scooter"
+            profiles.put(profile, profileNames[profile].map { bounded($0, 200) } ?? fallback)
             for path in paths(summary.id) {
                 let source = try contained(files, path)
                 guard FileManager.default.fileExists(atPath: source.path) else { continue }
