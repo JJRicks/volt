@@ -6,7 +6,6 @@
 // estimate's provenance from ChargeTraceDetail). Every number and word comes from VoltKit's ports and the catalog; the
 // views only lay them out.
 
-import Charts
 import SwiftUI
 import UIKit
 import VoltKit
@@ -802,12 +801,12 @@ struct ChargePanel: View {
             // at least 120 dp and at most a quarter, so the plot keeps its height as the cursor moves.
             if full {
                 ScrollView {
-                    ReadingsAtCursor(series: shown, history: history, time: cursor ?? shown.first?.chart.values.last?.time ?? 0,
+                    ReadingsAtCursor(series: shown, history: history, time: ChargePanel.cursorTime(cursor, shown.map(\.chart)) ?? 0,
                                      tallest: { tallestCell = $0 })
                 }
                 .frame(height: ChargePanel.readingsHeight(tallest: tallestCell, fullHeight: fullHeight))
             } else {
-                ReadingsAtCursor(series: shown, history: history, time: cursor ?? shown.first?.chart.values.last?.time ?? 0)
+                ReadingsAtCursor(series: shown, history: history, time: ChargePanel.cursorTime(cursor, shown.map(\.chart)) ?? 0)
             }
             // The zoom row: 48 dp buttons sharing the width, 3 dp either side of each (Panel: −, Fit, +).
             HStack(spacing: 6) {
@@ -853,7 +852,15 @@ struct ChargePanel: View {
     }
 
     /// The time the readings show: the cursor, else the last sample.
-    private func inspected(_ shown: [ChargeChartData.Series]) -> Int64? { cursor ?? shown.first?.chart.values.last?.time }
+    private func inspected(_ shown: [ChargeChartData.Series]) -> Int64? { ChargePanel.cursorTime(cursor, shown.map(\.chart)) }
+
+    /// Where the cursor is: the rider's, else (RideChartView.set) the latest time every shown line has a reading, so the
+    /// chart draws its cursor and the readings read there before the first touch (C02); nil with no reading at all.
+    static func cursorTime(_ cursor: Int64?, _ charts: [RideChartData.Series]) -> Int64? {
+        if let cursor { return cursor }
+        let last = RideChartData.lastSampleTime(charts)
+        return last.isFinite ? ChargeChartMs.whole(last) : nil
+    }
 
     /// RideChartView.stepSample: the cursor to the previous or next recorded sample; one outside the span re-centres it.
     private func step(_ forward: Bool, _ span: RideChartViewport, _ charts: [RideChartData.Series], _ at: Int64?) {
@@ -940,7 +947,7 @@ private struct SeriesChips: View {
                         .font(VoltType.tag.font)
                         .foregroundStyle(on ? VoltPalette.text : VoltPalette.muted)
                         .padding(.horizontal, 10).padding(.vertical, 8)
-                        .frame(minHeight: 44)
+                        .frame(minHeight: ChartChip.minHeight)
                         .background(RoundedRectangle(cornerRadius: 12).fill(on ? Color(uiColor: UIColor(chargeRGB: series.chart.color)).opacity(50 / 255) : VoltPalette.raised))
                         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(on ? Color(uiColor: UIColor(chargeRGB: series.chart.color)) : VoltPalette.outline))
                 }
@@ -1019,6 +1026,9 @@ private struct ExpandedChargePanel: View {
     }
 }
 
+/// The charge chart (ChargeHistoryDialog's RideChartView): each line's own column of five marks under its unit in its
+/// colour (an estimate and its observed twin sharing one, muted), five horizontal gridlines and no vertical ones, the
+/// lines on their own scales, the cursor with a dot on each line, and the elapsed-time marks under the plot (C02, C05).
 private struct ChargeChart: View {
     let series: [ChargeChartData.Series]
     @Binding var cursor: Int64?
@@ -1032,105 +1042,108 @@ private struct ChargeChart: View {
     /// A double tap: the whole charge.
     var fit: () -> Void = {}
 
-    struct Point: Identifiable { let id: String; let key: String; let segment: Int; let t: Double; let y: Double }
-
-    /// The plot's width (the chart's: its value axis is hidden), for the time marks.
-    @State private var width: CGFloat = 0
-    /// The first and last time labels' spacing from the plot's edges (AxisValueLabel's horizontalSpacing, which
-    /// otherwise adds a few points of its own): the marks are placed with the same, so none touch (Android: 0).
-    static let labelInset: CGFloat = 0
-    @Environment(\.dynamicTypeSize) private var typeSize
-
     var body: some View {
-        let points = makePoints()
-        let domain = xDomain
-        // RideChartView's time marks (ChartTimeline): as many as 60-point steps fit, a label left out where it would
-        // repeat or crowd the one before, so they never overlap as the text grows (G05).
-        let marks = ChartTimeline.marks(from: domain.lowerBound * 60000, to: domain.upperBound * 60000, width: width,
-                                        typeSize: typeSize, inset: Self.labelInset) { ms, _ in ChargeHistoryText.duration(Int64(ms)) }
-        HStack(alignment: .top, spacing: 6) {
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(series, id: \.key) { s in
-                    Text(axisLabel(s, s.chart.scale.max)).font(VoltType.caption.font).foregroundStyle(Color(uiColor: UIColor(chargeRGB: s.chart.color)))
-                }
-                Spacer(minLength: 4)
-                ForEach(series, id: \.key) { s in
-                    Text(axisLabel(s, s.chart.scale.min)).font(VoltType.caption.font).foregroundStyle(Color(uiColor: UIColor(chargeRGB: s.chart.color)))
-                }
-            }
-            .fixedSize(horizontal: true, vertical: false)
-            Chart {
-                ForEach(points) { p in
-                    LineMark(x: .value("t", p.t), y: .value("v", p.y), series: .value("s", p.key + "#\(p.segment)"))
-                        .foregroundStyle(Color(uiColor: UIColor(chargeRGB: colour(p.key))))
-                        .lineStyle(StrokeStyle(lineWidth: 2, dash: dash(p.key)))
-                }
-                if let cursor {
-                    RuleMark(x: .value("t", Double(cursor) / 60000)).foregroundStyle(VoltPalette.muted)
-                }
-            }
-            .chartYScale(domain: 0...1)
-            .chartXScale(domain: domain)
-            .chartPlotStyle { $0.clipped() }
-            .chartYAxis(.hidden)
-            .chartXAxis {
-                AxisMarks(values: marks.map { $0.time / 60000 }) { value in
-                    AxisGridLine()
-                    if value.index < marks.count {
-                        let mark = marks[value.index]
-                        AxisValueLabel(anchor: mark.first ? .topLeading : mark.last ? .topTrailing : .top,
-                                       collisionResolution: .disabled, horizontalSpacing: Self.labelInset) {
-                            Text(mark.text).font(VoltType.caption.font)
+        let charts = series.map(\.chart)
+        let axes = ChargeChartData.axes(charts)
+        let span = Self.domain(series, from: from, to: to)
+        let shownCursor = ChargePanel.cursorTime(cursor, charts).map(Double.init) ?? .nan
+        GeometryReader { geo in
+            let timeline = max(ChartTimeline.height, RideChartAxes.below)
+            let plotHeight = max(1, geo.size.height - RideChartAxes.above - timeline)
+            let columns = ChargeAxisText.columns(axes)
+            let strip = RideChartAxes.strip(columns, chartWidth: geo.size.width)
+            let gap: CGFloat = axes.isEmpty ? 0 : 8
+            let plotWidth = max(1, geo.size.width - strip - gap)
+            HStack(alignment: .top, spacing: gap) {
+                RideChartAxes(selected: axes, columns: columns, strip: strip, height: plotHeight, background: VoltPalette.surface,
+                              labelsFor: ChargeAxisText.labels, shared: ChargeChartData.sharedAxes(axes, among: charts))
+                VStack(alignment: .leading, spacing: 0) {
+                    Canvas { context, size in
+                        RideChartPlot.grid(&context, size: size)
+                        for s in charts {
+                            RideChartPlot.line(s, in: &context, size: size, start: span.lowerBound, end: span.upperBound,
+                                               colour: Self.colour(s), dashes: ([6, 4], [2, 3]))
                         }
+                        RideChartPlot.cursor(charts, at: shownCursor, in: &context, size: size, start: span.lowerBound, end: span.upperBound,
+                                             surface: VoltPalette.surface, colour: Self.colour)
                     }
+                    .frame(width: plotWidth, height: plotHeight)
+                    // RideChartView's time marks (ChartTimeline): as many as 60-point steps fit, a label left out where
+                    // it would repeat or crowd the one before, in the charge's elapsed time (G05).
+                    ChartTimeline(from: span.lowerBound, to: span.upperBound, width: plotWidth) { ms, _ in ChargeHistoryText.duration(Int64(ms)) }
                 }
-            }
-            // The marks' labels grow to a point, as the ride chart's (ChartTimeline.largest).
-            .dynamicTypeSize(...ChartTimeline.largest)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-            .chartOverlay { proxy in
-                GeometryReader { geo in
-                    let plot = proxy.plotFrame.map { geo[$0] } ?? CGRect(origin: .zero, size: geo.size)
-                    // RideChartView.onTouchEvent: a touch on the plot inspects; a drag that starts under it, on the time
-                    // axis, pans; two fingers pan and pinch to zoom; a mostly vertical drag scrolls the page.
-                    ChartTouchSurface(plot: plot, inspect: { x in
-                        if let minutes: Double = proxy.value(atX: x - plot.minX) { cursor = ChargeChartMs.whole(minutes * 60000) }
+                // RideChartView.onTouchEvent: a touch on the plot inspects; a drag that starts under it, on the time axis,
+                // pans; two fingers pan and pinch to zoom; a mostly vertical drag scrolls the page.
+                .overlay {
+                    ChartTouchSurface(plot: CGRect(x: 0, y: 0, width: plotWidth, height: plotHeight), inspect: { x in
+                        let fraction = Double(min(1, max(0, x / plotWidth)))
+                        cursor = ChargeChartMs.whole(span.lowerBound + fraction * (span.upperBound - span.lowerBound))
                     }, pan: pan, pinch: pinch, fit: fit)
+                    .accessibilityHidden(true)
                 }
+                .padding(.top, RideChartAxes.above)
             }
         }
     }
 
-    /// The span in minutes (the chart's x unit); the whole charge until zoomed.
-    private var xDomain: ClosedRange<Double> {
+    /// The span in ms: the whole charge until zoomed, never past its last sample.
+    static func domain(_ series: [ChargeChartData.Series], from: Double, to: Double) -> ClosedRange<Double> {
         let last = series.compactMap { $0.chart.values.last?.time }.max().map { Double($0) } ?? 1
-        let lo = max(0, from) / 60000, hi = min(to, max(last, 1)) / 60000
-        return hi > lo ? lo...hi : lo...(lo + 1.0 / 60)
+        let lo = max(0, from), hi = min(to, max(last, 1))
+        return hi > lo ? lo...hi : lo...(lo + 1000)
     }
 
-    private func makePoints() -> [Point] {
-        var out: [Point] = []
-        for s in series {
-            let low = s.chart.scale.min, high = s.chart.scale.max
-            let range = high - low
-            for (i, v) in s.chart.values.enumerated() {
-                guard let value = v.value, value.isFinite, range > 0 else { continue }
-                out.append(Point(id: "\(s.key)-\(i)", key: s.key, segment: v.segment, t: Double(v.time) / 60000, y: (value - low) / range))
-            }
+    static func colour(_ s: RideChartData.Series) -> Color { Color(uiColor: UIColor(chargeRGB: s.color)) }
+}
+
+/// The charge chart's axis words (ChargeHistoryDialog.Panel's ValueFormatter.axis and setAxisWidthDp): a clock time for
+/// the finish lines (with the date when the scale crosses midnight, with seconds under four minutes), else the number
+/// at the places a quarter of the scale needs; the unit above in its catalog symbol. Columns are 48 pt, a clock's 84,
+/// a dated or seconds clock's 96.
+enum ChargeAxisText {
+    static func labels(_ s: RideChartData.Series) -> [String] {
+        [ChargeStatsUnit.symbol(s.unit)] + (0..<5).map { tick in s.available ? label(s, s.scale.at(1 - Double(tick) / 4)) : "—" }
+    }
+
+    static func label(_ s: RideChartData.Series, _ value: Double, zone: TimeZone = .current) -> String {
+        if s.unit == ChargeChartData.UNIT_TIME {
+            return clock(javaRound(value), date: crossesDay(s, zone: zone), seconds: s.max - s.min < 240_000, zone: zone)
         }
-        return out
-    }
-    private func colour(_ key: String) -> UInt32 { series.first { $0.key == key }?.chart.color ?? 0x888888 }
-    private func dash(_ key: String) -> [CGFloat] {
-        let index = series.first { $0.key == key }?.chart.index ?? 0
-        return index % 3 == 0 ? [] : index % 3 == 1 ? [6, 4] : [2, 3]
-    }
-    private func axisLabel(_ s: ChargeChartData.Series, _ value: Double) -> String {
-        if s.chart.unit == ChargeChartData.UNIT_TIME { return L.clock(ChargeChartMs.whole(value)) }
-        let step = s.chart.max / 4 - s.chart.min / 4
+        let step = s.max / 4 - s.min / 4
         let places = step > 0 ? max(0, min(6, Int(ceil(-log10(step))))) : 0
-        return JavaFormat.fixed(value, places) + " " + ChargeStatsUnit.symbol(s.chart.unit)
+        let number = abs(value) < pow(10, Double(-places)) / 2 ? 0 : value
+        return abs(number) >= 1_000_000 ? String(format: "%.1e", number) : JavaFormat.fixed(number, places)
     }
+
+    static func columns(_ axes: [RideChartData.Series], zone: TimeZone = .current) -> [CGFloat] {
+        axes.map { s in
+            guard s.unit == ChargeChartData.UNIT_TIME else { return 48 }
+            return crossesDay(s, zone: zone) || s.max - s.min < 240_000 ? 96 : 84
+        }
+    }
+
+    /// The scale's ends fall on different days (Java's "yyyy-DDD" in the phone's zone).
+    static func crossesDay(_ s: RideChartData.Series, zone: TimeZone = .current) -> Bool {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let a = Date(timeIntervalSince1970: Double(javaRound(s.min)) / 1000), b = Date(timeIntervalSince1970: Double(javaRound(s.max)) / 1000)
+        return !calendar.isDate(a, inSameDayAs: b)
+    }
+
+    static func clock(_ wall: Int64, date: Bool, seconds: Bool, zone: TimeZone = .current) -> String {
+        let time = seconds
+            ? RidingShownFormat.clockSeconds(wallMs: wall, use24Hour: AppSettingsState.use24Hour, zone: zone, locale: AppSettingsState.displayLocale)
+            : L.clock(wall, zone: zone)
+        guard date else { return time }
+        let day = DateFormatter()
+        day.locale = AppSettingsState.displayLocale
+        day.timeZone = zone
+        day.dateFormat = "MMM d"
+        return day.string(from: Date(timeIntervalSince1970: Double(wall) / 1000)) + " " + time
+    }
+
+    /// Java's Math.round: half up.
+    static func javaRound(_ x: Double) -> Int64 { x.isFinite ? Int64((x + 0.5).rounded(.down)) : 0 }
 }
 
 /// The readings at the cursor (Panel.inspect): each chosen series' value and time, and under an estimate its provenance.

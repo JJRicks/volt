@@ -1,0 +1,102 @@
+// Android's own tooltip (View.setTooltipText, drawn by the framework's TooltipPopup with Theme.Material's tooltip
+// style), for the places the owner asked to match it rather than show an iPhone popover (Dec 9 2026: the charging
+// hero's time tile; also the estimate tip's icon-alone rung). A long press shows the text in a small 2 pt-rounded
+// bubble, 90% grey with white words on a light page and 90% white with black words on a dark one, 14 pt, wrapping at
+// 256 pt with 16 pt sides and 6.5 pt above and below, inside an 8 pt margin. From a touch it sits 16 pt above the view
+// (above the touch point on a view 96 pt or taller), centred on the touch on a view 96 pt or wider, kept on the screen,
+// and below the view only when there's no room above. It takes no touches, and it goes 1.5 s after the finger lifts
+// (ViewConfiguration.getLongPressTooltipHideTimeout).
+
+import SwiftUI
+import UIKit
+
+enum AndroidTooltip {
+    /// tooltip_y_offset_touch, tooltip_margin, tooltip_precise_anchor_threshold, tooltip_precise_anchor_extra_offset.
+    static let offset: CGFloat = 16, margin: CGFloat = 8, precise: CGFloat = 96, extra: CGFloat = 8
+    /// tooltip_horizontal_padding, tooltip_vertical_padding, the message's maxWidth, its corner radius.
+    static let sides: CGFloat = 16, above: CGFloat = 6.5, widest: CGFloat = 256, corner: CGFloat = 2
+    /// How long it stays after the finger lifts.
+    static let hideAfter: TimeInterval = 1.5
+    /// TextAppearance.Tooltip: 14 sp, growing with the text size.
+    static var font: UIFont { .systemFont(ofSize: UIFontMetrics(forTextStyle: .subheadline).scaledValue(for: 14)) }
+
+    /// The words' width: their own on one line, up to the message's widest less its sides (then they wrap).
+    static func textWidth(_ text: String, font: UIFont = font) -> CGFloat {
+        let one = ceil((text as NSString).size(withAttributes: [.font: font]).width)
+        return min(one, widest - 2 * sides)
+    }
+
+    /// The bubble's left edge in the anchor's space (its margin included): centred on the touch on a wide anchor, else
+    /// on the anchor, then kept on the screen (`anchorMinX` and `screen` in the screen's space).
+    static func left(touchX: CGFloat, bubble: CGFloat, anchorWidth: CGFloat, anchorMinX: CGFloat, screen: CGFloat) -> CGFloat {
+        let centre = anchorWidth >= precise ? touchX : anchorWidth / 2
+        let x = anchorMinX + centre - bubble / 2
+        let kept = max(0, min(x, screen - bubble))
+        return kept - anchorMinX
+    }
+
+    /// The bubble's top in the anchor's space (its margin included): above the anchor (above the touch on a tall one),
+    /// else below it when that would leave the screen's top (`anchorMinY` in the screen's space).
+    static func top(touchY: CGFloat, bubble: CGFloat, anchorHeight: CGFloat, anchorMinY: CGFloat) -> CGFloat {
+        let tall = anchorHeight >= precise
+        let aboveEdge = tall ? touchY - extra : 0, belowEdge = tall ? touchY + extra : anchorHeight
+        let above = aboveEdge - offset - bubble
+        return anchorMinY + above >= 0 ? above : belowEdge + offset
+    }
+}
+
+/// The bubble itself, its margin included.
+struct AndroidTooltipBubble: View {
+    let text: String
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let font = AndroidTooltip.font
+        Text(text)
+            .font(Font(font as CTFont))
+            .foregroundStyle(scheme == .dark ? Color.black : Color.white)
+            .frame(width: AndroidTooltip.textWidth(text, font: font), alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, AndroidTooltip.sides).padding(.vertical, AndroidTooltip.above)
+            .background(RoundedRectangle(cornerRadius: AndroidTooltip.corner)
+                .fill(scheme == .dark ? Color.white.opacity(0.9) : Color(red: 0x61 / 255, green: 0x61 / 255, blue: 0x61 / 255).opacity(0.9)))
+            .padding(AndroidTooltip.margin)
+            .accessibilityHidden(true)
+            .accessibilityIdentifier("android-tooltip")
+    }
+}
+
+/// Shows `text` over the view while `touch` (the long press's point in the view's space) is set.
+private struct AndroidTooltipAnchor: ViewModifier {
+    let text: String
+    let touch: CGPoint?
+    @State private var frame: CGRect = .zero
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
+            .overlay(alignment: .topLeading) {
+                if let touch {
+                    AndroidTooltipBubble(text: text)
+                        .fixedSize()
+                        .alignmentGuide(.leading) { d in
+                            -AndroidTooltip.left(touchX: touch.x, bubble: d.width, anchorWidth: frame.width, anchorMinX: frame.minX,
+                                                 screen: UIScreen.main.bounds.width)
+                        }
+                        .alignmentGuide(.top) { d in
+                            -AndroidTooltip.top(touchY: touch.y, bubble: d.height, anchorHeight: frame.height, anchorMinY: frame.minY)
+                        }
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
+            }
+            .voltAnimation(.easeOut(duration: 0.15), value: touch != nil)
+    }
+}
+
+extension View {
+    /// Android's tooltip over this view while `touch` is set (AndroidTooltip).
+    func androidTooltip(_ text: String, at touch: CGPoint?) -> some View {
+        modifier(AndroidTooltipAnchor(text: text, touch: touch))
+    }
+}

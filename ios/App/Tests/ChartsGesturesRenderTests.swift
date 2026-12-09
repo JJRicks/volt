@@ -1,7 +1,8 @@
 // Renders for the charts and charging gestures parity lane (RC1, Dec 9 2026): the charge recording chart inline and
 // expanded with a cursor, a ride's readings chart inline and full (power, wheel speed and energy per distance, with low
-// speed stretches), and the charging hero's tiles, at 375 and 320 pt, dark and light, default text. Written only when
-// RENDER_DIR is set (remote-test.sh --renders). Synthetic rides and charges only.
+// speed stretches), the charging hero's tiles (and, after RC1, the time tile's tooltip and the estimate tip's pills), at 375
+// and 320 pt, dark and light, default text. Written only when RENDER_DIR is set (remote-test.sh --renders). Synthetic rides
+// and charges only.
 
 import SwiftUI
 import UIKit
@@ -98,6 +99,22 @@ final class ChartsGesturesRenderTests: XCTestCase {
                             ChargingHero(display: .layoutStandIn(), preferred: ChargeTimeReadings.LIMIT, switchTime: {}).padding(.horizontal, 16)
                         }.background(VoltPalette.background),
                         width: width, height: 520, style: style, to: out.appendingPathComponent("rc1-charging-hero-\(name).png"))
+                // The time tile's long press: Android's tooltip, held for the picture.
+                ChargingHero.rendersTooltip = true
+                try png(ScrollView {
+                            ChargingHero(display: .layoutStandIn(), preferred: ChargeTimeReadings.LIMIT, switchTime: {})
+                                .padding(.horizontal, 16).padding(.top, 90)
+                        }.background(VoltPalette.background),
+                        width: width, height: 600, style: style, to: out.appendingPathComponent("rc1-charging-hero-tooltip-\(name).png"))
+                ChargingHero.rendersTooltip = false
+                // The estimate tips' pills: each at full width, then in rooms that take the short words and the icon alone.
+                try png(VStack(alignment: .leading, spacing: 0) {
+                            ForEach(ChargeEstimateTip.Tip.allCases, id: \.self) { tip in EstimateTipPill(tip: tip) {} }
+                            EstimateTipPill(tip: .keepOn) {}.frame(width: 170, alignment: .leading)
+                            EstimateTipPill(tip: .keepOn) {}.frame(width: 60, alignment: .leading)
+                        }
+                        .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(VoltPalette.background),
+                        width: width, height: 320, style: style, to: out.appendingPathComponent("rc1-estimate-tip-\(name).png"))
             }
         }
     }

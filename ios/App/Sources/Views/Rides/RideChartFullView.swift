@@ -1,8 +1,10 @@
-// The full chart (RidesScreen's expanded ChartPanel over RideChartView): the preview at once, sharpening into every
-// kept point of the ride ("All samples"), each chosen series on its own coloured axis (RideChartLabels), the timeline
-// below, the series chips (shared with the ride's chart through ride_chart_series); pinch to zoom about the fingers, drag the timeline to pan, touch the plot to inspect the nearest real sample at
-// or before it, double tap to fit; buttons and VoiceOver actions for zoom, fit and the previous and next sample. View
-// state is RideChartViewport, kept through the series' reload.
+// The full chart (RidesScreen's expanded ChartPanel over RideChartView, in its dialog): "Ride readings", the preview at
+// once, crossfading into every kept point of the ride ("All samples"), each chosen series on its own coloured axis
+// (RideChartLabels), the timeline below, the series chips (shared with the ride's chart through ride_chart_series), the
+// readings row, − Fit + and Done at the foot. Touches as RideChartView's (ChartTouchSurface): touch the plot to inspect
+// the nearest real sample at or before it, drag the timeline or two fingers to pan, pinch about the fingers, double
+// tap to fit; VoiceOver's actions zoom, fit and step to the previous and next sample. View state is
+// RideChartViewport, kept through the series' reload.
 
 import SwiftUI
 import VoltKit
@@ -29,8 +31,7 @@ struct RideChartFullView: View {
     @State private var failed = false
     @State private var load: RideController.TrendLoad?
     @State private var viewport = RideChartViewport(duration: 1)
-    @State private var pinchBase: RideChartViewport?
-    @State private var panLast: CGFloat?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(id: String, ride: RideStore.Summary, preview: [RideStore.Point], phone: PhoneTrack? = nil, units: String, settings: UserDefaults,
          rides: RideController, temperaturePoints: [RideStore.Point]? = nil, temperatureUnit: String? = nil) {
@@ -63,16 +64,23 @@ struct RideChartFullView: View {
 
     var body: some View {
         let selected = series
-        NavigationStack {
-            // The page as it is when it fits (the chart takes whatever the rest leaves); else, at any text size or screen,
-            // it scrolls with the chart at a fixed height, so the controls are always reachable.
-            ViewThatFits(in: .vertical) {
-                page(selected, chartHeight: nil)
-                ScrollView(.vertical) { page(selected, chartHeight: typeSize.isAccessibilitySize ? 360 : 320) }
+        VStack(spacing: 0) {
+            ZStack {
+                // The page as it is when it fits (the chart takes whatever the rest leaves); else, at any text size or
+                // screen, it scrolls with the chart at a fixed height, so the controls are always reachable.
+                ViewThatFits(in: .vertical) {
+                    page(selected, chartHeight: nil)
+                    ScrollView(.vertical) { page(selected, chartHeight: typeSize.isAccessibilitySize ? 360 : 320) }
+                }
+                // The preview sharpens into the full ride rather than swapping in one frame (Motion.page's crossfade).
+                .id(full != nil)
+                .transition(.opacity)
             }
-            .background(VoltPalette.background.ignoresSafeArea())
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L.commonDone) { dismiss() } } }
+            .frame(maxHeight: .infinity, alignment: .top)
+            foot
         }
+        .padding(.top, 8)
+        .background(VoltPalette.background.ignoresSafeArea())
         .accessibilityIdentifier("ride-chart-full")
         .onAppear {
             if viewport.duration <= 1 { viewport = RideChartViewport(duration: duration) }
@@ -107,8 +115,25 @@ struct RideChartFullView: View {
         .padding(.horizontal, VoltMetrics.pageSide).padding(.bottom, 12)
     }
 
+    /// The dialog's foot: Done at the end (the positive button: 14 pt semibold in the accent, a 48 pt target).
+    private var foot: some View {
+        HStack {
+            Spacer(minLength: 0)
+            Button(L.commonDone) { dismiss() }
+                .font(VoltTypeSpec(.semibold, 14, .subheadline).font)
+                .foregroundStyle(VoltPalette.accent)
+                .padding(.horizontal, 16)
+                .frame(minHeight: 48)
+                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("ride-chart-full-done")
+        }
+        .padding(.horizontal, VoltMetrics.pageSide - 8).padding(.bottom, 4)
+    }
+
+    /// Android's heading for the panel, inline and full: "Ride readings" (rides_readings_title).
     private var title: some View {
-        Text(L.chartRide).font(VoltType.scooterName.font).foregroundStyle(VoltPalette.text).accessibilityAddTraits(.isHeader)
+        Text(L.readingsTitle).font(VoltType.scooterName.font).foregroundStyle(VoltPalette.text).accessibilityAddTraits(.isHeader)
             .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -151,7 +176,11 @@ struct RideChartFullView: View {
             load = nil
             phoneLeftOut = leftOut
             // The full ride can run past its preview's last point: the timeline takes its whole length (RideChartView.set).
-            if let loaded { full = loaded; viewport.setDuration(duration); anchor() } else { failed = true }
+            if let loaded {
+                VoltMotion.animate(reduce: reduceMotion, .timingCurve(0.2, 0, 0, 1, duration: 0.22)) {
+                    full = loaded; viewport.setDuration(duration); anchor()
+                }
+            } else { failed = true }
         }
     }
 
@@ -170,45 +199,40 @@ struct RideChartFullView: View {
             HStack(alignment: .top, spacing: 8) {
                 // The axes reach above the plot (each unit) and a little below it (the lowest number), never clipped.
                 RideChartAxes(selected: selected, columns: columns, strip: axesWidth, height: plotHeight, background: VoltPalette.background)
-                plot(selected, width: plotWidth, height: plotHeight).padding(.top, Self.axisAbove)
+                VStack(alignment: .leading, spacing: 0) {
+                    plot(selected, width: plotWidth, height: plotHeight)
+                    timeline(width: plotWidth)
+                }
+                // RideChartView.onTouchEvent (ChartTouchSurface): a touch on the plot inspects; a drag under it, on the
+                // time axis, pans; two fingers pan by their middle while they pinch (C19); a double tap fits the ride.
+                .overlay {
+                    ChartTouchSurface(plot: CGRect(x: 0, y: 0, width: plotWidth, height: plotHeight),
+                                      inspect: { x in viewport.inspect(at: Double(x / plotWidth)) },
+                                      pan: { viewport.pan($0) }, pinch: { viewport.zoom($0, focus: $1) }, fit: { viewport.reset() })
+                        .accessibilityHidden(true)
+                }
+                .padding(.top, Self.axisAbove)
             }
-            timeline(width: plotWidth).padding(.leading, axesWidth + 8)
         }
     }
 
     private func plot(_ selected: [RideChartData.Series], width: CGFloat, height: CGFloat) -> some View {
-        let start = viewport.from, end = viewport.to
+        let start = viewport.from, end = viewport.to, t = viewport.inspectedTime
+        // Energy per distance chosen: the floor hatches where the wheel speed is under 3 km/h (C20, RideChartView.set).
+        let hatch = RideChartPlot.hatchSpans(chosen: chosen, all: offered)
         return ZStack {
             Canvas { context, size in
-                for i in 0...4 {
-                    let y = size.height * Double(i) / 4
-                    context.stroke(Path { $0.move(to: CGPoint(x: 0, y: y)); $0.addLine(to: CGPoint(x: size.width, y: y)) },
-                                   with: .color(VoltPalette.outline), lineWidth: 0.5)
+                RideChartPlot.grid(&context, size: size)
+                if !selected.isEmpty { RideChartPlot.hatches(hatch, in: &context, size: size, start: start, end: end) }
+                for s in selected {
+                    RideChartPlot.line(s, in: &context, size: size, start: start, end: end, colour: Color(hex: s.color), dashes: ([7, 4], [2, 4]))
                 }
-                for s in selected { RideChartFullView.draw(s, in: &context, size: size, start: start, end: end) }
-                let t = viewport.inspectedTime
-                if t.isFinite, t >= start, t <= end {
-                    let x = (t - start) / max(1, end - start) * size.width
-                    context.stroke(Path { $0.move(to: CGPoint(x: x, y: 0)); $0.addLine(to: CGPoint(x: x, y: size.height)) },
-                                   with: .color(VoltPalette.muted), lineWidth: 1)
-                }
+                RideChartPlot.cursor(selected, at: t, in: &context, size: size, start: start, end: end,
+                                     surface: VoltPalette.background) { Color(hex: $0.color) }
             }
             if selected.isEmpty { Text(L.chartChooseReadings).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted) }
         }
         .frame(width: width, height: height)
-        .contentShape(Rectangle())
-        .gesture(DragGesture(minimumDistance: 0).onChanged { g in viewport.inspect(at: Double(g.location.x / width)) })
-        .simultaneousGesture(MagnifyGesture()
-            .onChanged { g in
-                let base = pinchBase ?? viewport
-                if pinchBase == nil { pinchBase = base }
-                var next = base
-                next.zoom(Double(g.magnification), focus: Double(g.startLocation.x / width))
-                next.inspectedTime = viewport.inspectedTime
-                viewport = next
-            }
-            .onEnded { _ in pinchBase = nil })
-        .onTapGesture(count: 2) { viewport.reset() }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L.chartRide)
         .accessibilityValue(spoken())
@@ -220,7 +244,7 @@ struct RideChartFullView: View {
         .accessibilityIdentifier("ride-chart-full-plot")
     }
 
-    /// The timeline: its ticks (RideChartLabels.tickTime), and a drag here pans.
+    /// The timeline: its ticks (RideChartLabels.tickTime); a drag here pans (ChartTouchSurface).
     private func timeline(width: CGFloat) -> some View {
         let ticks = max(2, min(7, Int(width / (typeSize > .large ? 80 : 60))))
         let span = viewport.to - viewport.from
@@ -234,65 +258,19 @@ struct RideChartFullView: View {
             }
         }
         .frame(width: width, height: Self.timeStrip)
-        .contentShape(Rectangle())
-        .gesture(DragGesture(minimumDistance: 4)
-            .onChanged { g in
-                let last = panLast ?? g.startLocation.x
-                viewport.pan(Double((g.location.x - last) / width))
-                panLast = g.location.x
-            }
-            .onEnded { _ in panLast = nil })
         .accessibilityHidden(true)
-    }
-
-    static func draw(_ s: RideChartData.Series, in context: inout GraphicsContext, size: CGSize, start: Double, end: Double) {
-        let span = max(1, end - start)
-        func point(_ v: RideChartData.Value) -> CGPoint? {
-            guard let value = v.value, value.isFinite else { return nil }
-            return CGPoint(x: (Double(v.time) - start) / span * size.width, y: (1 - s.scale.fraction(value)) * size.height)
-        }
-        let (first, last) = s.visibleRange(start, end)
-        let (runs, loneIndices) = RideChartPanel.strokes(s, first, last)
-        var path = Path()
-        for run in runs {
-            guard let head = point(s.values[run[0]]) else { continue }
-            path.move(to: head)
-            for i in run.dropFirst() { if let p = point(s.values[i]) { path.addLine(to: p) } }
-        }
-        let color = Color(hex: s.color)
-        let dash: [CGFloat] = s.index % 3 == 0 ? [] : s.index % 3 == 1 ? [7, 4] : [2, 4]
-        context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round, dash: dash))
-        for i in loneIndices {
-            if let q = point(s.values[i]) { context.fill(Path(ellipseIn: CGRect(x: q.x - 2.5, y: q.y - 2.5, width: 5, height: 5)), with: .color(color)) }
-        }
     }
 
     // MARK: readout and controls
 
     private func readout(_ selected: [RideChartData.Series]) -> some View {
         let t = viewport.inspectedTime.isFinite ? viewport.inspectedTime : RideChartData.lastSampleTime(selected)
-        return LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 280 : 140), spacing: 0, alignment: .topLeading)],
-                         alignment: .leading, spacing: 4) {
-            ForEach(selected, id: \.key) { s in
-                let value = t.isFinite ? s.sampleAt(t) : nil
-                let shown = RideChartPanel.sampleValue(s, value)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(RideChartPanel.mark(s.index) + RideChartPanel.notedLabel(s)).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).lineLimit(1)
-                    Text(shown).font(VoltType.readingValue.font).foregroundStyle(VoltPalette.text).lineLimit(1)
-                    Text(value?.value?.isFinite == true ? L.chartCursorAt(RideChartPanel.sampleTime(value!.time)) : "—")
-                        .font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).lineLimit(1)
-                }
-                .padding(.horizontal, 10).padding(.vertical, 6)
-                .accessibilityElement(children: .combine)
-            }
-        }
-        .frame(minHeight: 68)
+        return RideChartReadout(selected: selected, time: t)
     }
 
+    /// − Fit + as Android's (no sample-step buttons: stepping is VoiceOver's, as TalkBack's actions; C13).
     private func controls(_ selected: [RideChartData.Series]) -> some View {
         HStack(spacing: 6) {
-            Button { viewport.step(forward: false, selected) } label: { Image(systemName: "chevron.left") }
-                .buttonStyle(VoltSecondaryButtonStyle()).accessibilityLabel(L.chartPreviousSample)
             Button("−") { viewport.zoomBy(0.5) }.buttonStyle(VoltSecondaryButtonStyle()).accessibilityLabel(L.chartZoomOut)
             // The narrow-label ladder: the word, else an icon (never a word broken mid-way).
             Button { viewport.reset() } label: {
@@ -303,8 +281,6 @@ struct RideChartFullView: View {
             }
             .buttonStyle(VoltSecondaryButtonStyle()).accessibilityLabel(L.chartFitDescription)
             Button("+") { viewport.zoomBy(2) }.buttonStyle(VoltSecondaryButtonStyle()).accessibilityLabel(L.chartZoomIn)
-            Button { viewport.step(forward: true, selected) } label: { Image(systemName: "chevron.right") }
-                .buttonStyle(VoltSecondaryButtonStyle()).accessibilityLabel(L.chartNextSample)
         }
     }
 

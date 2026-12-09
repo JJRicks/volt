@@ -33,9 +33,8 @@ struct RideChartPanel: View {
     @ObservedObject private var cover = RideChartCover.shared
     @Environment(\.scenePhase) private var scenePhase
     @State private var chosen: Set<String> = []
-    @State private var from = 0.0
-    @State private var to = 1.0
-    @State private var inspected = Double.nan
+    /// The span shown and the cursor (RideChartView's state): the whole ride, no cursor, until the rider moves them.
+    @State private var viewport: RideChartViewport?
     @Environment(\.dynamicTypeSize) private var typeSize
 
     static let choiceKey = "ride_chart_series"
@@ -69,6 +68,9 @@ struct RideChartPanel: View {
         // What VoiceOver reads: every chosen line, one without data too ("No reading"), as RideChartView's series.
         let spokenSeries = series.filter { chosen.contains($0.key) }
         let duration = max(1, Double(series.map(\.endTime).max() ?? 1))
+        let span = Self.span(viewport, duration: duration)
+        // Energy per distance chosen: the floor hatches where the wheel speed is under 3 km/h (RideChartView.set).
+        let hatch = RideChartPlot.hatchSpans(chosen: chosen, all: series)
         VStack(alignment: .leading, spacing: 8) {
             // The narrow-label ladder: Expand with its word while the title fits whole beside it, else its icon alone
             // (the title never breaks mid-word to make room).
@@ -95,25 +97,37 @@ struct RideChartPanel: View {
                     let columns = RideChartAxes.columns(selected, typeSize: typeSize)
                     let strip = RideChartAxes.strip(columns, chartWidth: geo.size.width)
                     let gap: CGFloat = selected.isEmpty ? 0 : 8
+                    let plotWidth = max(1, geo.size.width - strip - gap)
                     HStack(alignment: .top, spacing: gap) {
                         RideChartAxes(selected: selected, columns: columns, strip: strip, height: plotHeight, background: VoltPalette.surface)
                         VStack(alignment: .leading, spacing: 0) {
-                            plot(selected, spokenSeries: spokenSeries, duration: duration)
+                            plot(selected, spokenSeries: spokenSeries, hatch: hatch, span: span, duration: duration)
                                 .frame(height: plotHeight)
-                            ChartTimeline(from: from * duration, to: to * duration, width: max(1, geo.size.width - strip - gap))
+                            ChartTimeline(from: span.from, to: span.to, width: plotWidth)
+                        }
+                        // RideChartView.onTouchEvent, as the charge chart's (C08): a finger on the plot inspects there and
+                        // a sideways drag on it follows; a drag that starts under it, on the time axis, pans; two fingers
+                        // pan and pinch to zoom about their middle; a double tap fits the ride; an up or down drag scrolls.
+                        .overlay {
+                            ChartTouchSurface(plot: CGRect(x: 0, y: 0, width: plotWidth, height: plotHeight),
+                                              inspect: { x in update(duration) { $0.inspect(at: Double(x / plotWidth)) } },
+                                              pan: { fraction in update(duration) { $0.pan(fraction) } },
+                                              pinch: { amount, focus in update(duration) { $0.zoom(amount, focus: focus) } },
+                                              fit: { update(duration) { $0.reset() } })
+                                .accessibilityHidden(true)
                         }
                         .padding(.top, RideChartAxes.above)
                     }
                 }
                 .frame(height: 280)
-                readout(selected, at: cursor(selected, duration))
+                readout(selected, at: cursor(selected, span))
                 zoomButtons(duration: duration)
             }
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(VoltPalette.surface))
         .accessibilityIdentifier("ride-chart")
-        .onChange(of: points?.count) { _, _ in from = 0; to = 1; inspected = .nan; askTemperatures() }
+        .onChange(of: points?.count) { _, _ in viewport = nil; askTemperatures() }
         .onAppear { chosen = Self.readChoice(settings); ownDepth = cover.depth; onScreen = true; askTemperatures() }
         .onChange(of: cover.depth) { _, _ in askTemperatures() }
         .onChange(of: scenePhase) { _, _ in askTemperatures() }
@@ -160,67 +174,46 @@ struct RideChartPanel: View {
 
     // MARK: plot
 
-    private func plot(_ selected: [RideChartData.Series], spokenSeries: [RideChartData.Series], duration: Double) -> some View {
-        GeometryReader { geo in
-            let size = geo.size
-            let start = from * duration, end = to * duration
-            ZStack {
-                Canvas { context, size in
-                    // Gridlines, then each series on its own scale.
-                    for i in 0...4 {
-                        let y = size.height * Double(i) / 4
-                        context.stroke(Path { $0.move(to: CGPoint(x: 0, y: y)); $0.addLine(to: CGPoint(x: size.width, y: y)) },
-                                       with: .color(VoltPalette.outline), lineWidth: 0.5)
-                    }
-                    for s in selected { draw(s, in: &context, size: size, start: start, end: end) }
-                    if inspected.isFinite, inspected >= start, inspected <= end {
-                        let x = (inspected - start) / max(1, end - start) * size.width
-                        context.stroke(Path { $0.move(to: CGPoint(x: x, y: 0)); $0.addLine(to: CGPoint(x: x, y: size.height)) },
-                                       with: .color(VoltPalette.muted), lineWidth: 1)
-                    }
+    private func plot(_ selected: [RideChartData.Series], spokenSeries: [RideChartData.Series], hatch: [Double], span: RideChartViewport,
+                      duration: Double) -> some View {
+        let start = span.from, end = span.to, inspected = span.inspectedTime
+        return ZStack {
+            Canvas { context, size in
+                // RideChartView.onDraw: the gridlines, the hatching, each series on its own scale, the cursor and its dots.
+                RideChartPlot.grid(&context, size: size)
+                if !selected.isEmpty { RideChartPlot.hatches(hatch, in: &context, size: size, start: start, end: end) }
+                for s in selected {
+                    RideChartPlot.line(s, in: &context, size: size, start: start, end: end, colour: Color(hex: s.color), dashes: ([7, 4], [2, 4]))
                 }
-                if selected.isEmpty {
-                    Text(L.chartChooseReadings).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
-                }
+                RideChartPlot.cursor(selected, at: inspected, in: &context, size: size, start: start, end: end,
+                                     surface: VoltPalette.surface) { Color(hex: $0.color) }
             }
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0).onChanged { g in
-                let fraction = min(1, max(0, g.location.x / max(1, size.width)))
-                inspected = start + fraction * (end - start)
-            })
+            if selected.isEmpty {
+                Text(L.chartChooseReadings).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+            }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L.chartRide)
         .accessibilityValue(Self.spoken(spokenSeries, at: inspected))
         .accessibilityAdjustableAction { direction in
-            let step = (to - from) * duration / 20
-            let base = inspected.isFinite ? inspected : to * duration
-            inspected = min(to * duration, max(from * duration, base + (direction == .increment ? step : -step)))
+            let step = (end - start) / 20
+            let base = inspected.isFinite ? inspected : end
+            let next = min(end, max(start, base + (direction == .increment ? step : -step)))
+            update(duration) { $0.inspectedTime = next }
         }
     }
 
-    /// One series: its connected runs as lines (solid, dashed or dotted as Android marks them), lone samples as dots.
-    private func draw(_ s: RideChartData.Series, in context: inout GraphicsContext, size: CGSize, start: Double, end: Double) {
-        let span = max(1, end - start)
-        func point(_ v: RideChartData.Value) -> CGPoint? {
-            guard let value = v.value, value.isFinite else { return nil }
-            let x = (Double(v.time) - start) / span * size.width
-            let y = (1 - s.scale.fraction(value)) * size.height
-            return CGPoint(x: x, y: y)
-        }
-        let (first, last) = s.visibleRange(start, end)
-        let (runs, loneIndices) = Self.strokes(s, first, last)
-        var path = Path()
-        for run in runs {
-            guard let head = point(s.values[run[0]]) else { continue }
-            path.move(to: head)
-            for i in run.dropFirst() { if let p = point(s.values[i]) { path.addLine(to: p) } }
-        }
-        let lone = loneIndices.compactMap { point(s.values[$0]) }
-        let color = Color(hex: s.color)
-        let dash: [CGFloat] = s.index % 3 == 0 ? [] : s.index % 3 == 1 ? [7, 4] : [2, 4]
-        context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round, dash: dash))
-        for q in lone { context.fill(Path(ellipseIn: CGRect(x: q.x - 2.5, y: q.y - 2.5, width: 5, height: 5)), with: .color(color)) }
+    /// The chart's span and cursor: the whole ride until the rider moves it, held inside the ride's length.
+    static func span(_ v: RideChartViewport?, duration: Double) -> RideChartViewport {
+        guard var v else { return RideChartViewport(duration: duration) }
+        if v.duration != max(1, duration) { v.setDuration(duration) }
+        return v
+    }
+
+    private func update(_ duration: Double, _ change: (inout RideChartViewport) -> Void) {
+        var v = Self.span(viewport, duration: duration)
+        change(&v)
+        viewport = v
     }
 
     /// Which samples draw as connected lines (runs of two or more) and which as lone dots: a finite sample that
@@ -246,36 +239,14 @@ struct RideChartPanel: View {
 
     /// Where the readout reads: the rider's cursor, else the latest time every chosen series has a real reading
     /// (RideChartView.lastSampleTime), else the ride's end.
-    private func cursor(_ selected: [RideChartData.Series], _ duration: Double) -> Double {
-        if inspected.isFinite { return inspected }
+    private func cursor(_ selected: [RideChartData.Series], _ span: RideChartViewport) -> Double {
+        if span.inspectedTime.isFinite { return span.inspectedTime }
         let start = RideChartData.lastSampleTime(selected)
-        return start.isFinite ? start : duration
+        return start.isFinite ? start : span.duration
     }
 
     private func readout(_ selected: [RideChartData.Series], at time: Double) -> some View {
-        // Wraps rather than scrolls sideways, so no chosen series' reading is ever half off the card.
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 280 : 140), spacing: 0, alignment: .topLeading)], alignment: .leading, spacing: 4) {
-            Group {
-                ForEach(selected, id: \.key) { s in
-                    let value = s.sampleAt(time)
-                    let shown = Self.sampleValue(s, value)
-                    let available = value?.value.map(\.isFinite) ?? false
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(Self.mark(s.index) + Self.notedLabel(s)).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).lineLimit(1)
-                        Text(shown).font(VoltType.readingValue.font).foregroundStyle(VoltPalette.text).lineLimit(1)
-                        Text(available ? L.chartCursorAt(Self.sampleTime(value!.time)) : "—").font(VoltType.caption.font)
-                            .foregroundStyle(VoltPalette.muted).lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(L.chartCellDescription(Self.notedLabel(s),
-                                                               available ? shown + ", " + L.chartCursorAt(Self.sampleTime(value!.time)) : L.chartNoSample))
-                }
-            }
-        }
-        // The same height before and after a touch, so scrubbing never moves the plot.
-        .frame(minHeight: 68)
+        RideChartReadout(selected: selected, time: time)
     }
 
     /// The chart's spoken value, shared with the full chart: RideChartView.updateAccessibilityDescription's sentences
@@ -325,18 +296,11 @@ struct RideChartPanel: View {
 
     private func zoomButtons(duration: Double) -> some View {
         HStack(spacing: 6) {
-            Button("−") { zoom(0.5, duration) }.buttonStyle(VoltSecondaryButtonStyle()).accessibilityLabel(L.chartZoomOut)
-            Button(L.chartFit) { from = 0; to = 1 }.buttonStyle(VoltSecondaryButtonStyle()).accessibilityLabel(L.chartFitDescription)
-            Button("+") { zoom(2, duration) }.buttonStyle(VoltSecondaryButtonStyle()).accessibilityLabel(L.chartZoomIn)
+            // RideChartView.zoomBy: about the plot's middle, down to a second (C18).
+            Button("−") { update(duration) { $0.zoomBy(0.5) } }.buttonStyle(VoltSecondaryButtonStyle()).accessibilityLabel(L.chartZoomOut)
+            Button(L.chartFit) { update(duration) { $0.reset() } }.buttonStyle(VoltSecondaryButtonStyle()).accessibilityLabel(L.chartFitDescription)
+            Button("+") { update(duration) { $0.zoomBy(2) } }.buttonStyle(VoltSecondaryButtonStyle()).accessibilityLabel(L.chartZoomIn)
         }
-    }
-
-    /// RideChartView.zoomBy: about the cursor, else the middle, within the whole ride.
-    private func zoom(_ factor: Double, _ duration: Double) {
-        let width = min(1, max(0.02, (to - from) / factor))
-        let centre = inspected.isFinite ? inspected / duration : (from + to) / 2
-        let start = min(1 - width, max(0, centre - width / 2))
-        from = start; to = start + width
     }
 
     // MARK: words (RideChartView)
@@ -406,7 +370,7 @@ struct RideChartChips: View {
                         .font(VoltType.caption.weight(.semibold).font)
                         .foregroundStyle(on ? VoltPalette.text : VoltPalette.muted)
                         .padding(.horizontal, 10).padding(.vertical, 8)
-                        .frame(minHeight: 44)
+                        .frame(minHeight: ChartChip.minHeight)
                         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(fill))
                         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(edge, lineWidth: 1))
                 }
@@ -417,6 +381,11 @@ struct RideChartChips: View {
             }
         }
     }
+}
+
+/// The charts' series chips (RidesScreen.ChartPanel's and ChargeHistoryDialog's CheckBox: setMinHeight 48 dp).
+enum ChartChip {
+    static let minHeight: CGFloat = 48
 }
 
 /// A wrapping row of chips (Android's Flow).
@@ -469,6 +438,10 @@ struct RideChartAxes: View {
     let height: CGFloat
     /// The surface under the chart, which the fades blend into.
     let background: Color
+    /// A column's unit and five marks (labels(_:) unless the chart formats its own: the charge chart's clock times).
+    var labelsFor: ((RideChartData.Series) -> [String])? = nil
+    /// The columns drawn muted: a scale two chosen lines share belongs to neither's colour (RideChartView.onDraw).
+    var shared: Set<String> = []
     @Environment(\.colorScheme) private var scheme
     @State private var offset: CGFloat = 0
 
@@ -541,7 +514,7 @@ struct RideChartAxes: View {
     /// One axis: its labels right-aligned 6 points short of the column's edge in room of the column less 12 (Android
     /// shrinks them past that), and its line 3 points past them, down the plot's height.
     private func column(_ s: RideChartData.Series, width: CGFloat) -> some View {
-        let labels = Self.labels(s)
+        let labels = labelsFor?(s) ?? Self.labels(s)
         return ZStack(alignment: .topTrailing) {
             Text(labels[0])
             ForEach(0..<5, id: \.self) { tick in
@@ -562,6 +535,7 @@ struct RideChartAxes: View {
 
     /// RideChartView: the series' colour, darkened by a third on a light page so the numbers stay readable.
     private func color(_ s: RideChartData.Series) -> Color {
+        if shared.contains(s.key) { return VoltPalette.muted }
         if scheme == .dark { return Color(hex: s.color) }
         let r = Double((s.color >> 16) & 0xFF) * 0.65, g = Double((s.color >> 8) & 0xFF) * 0.65, b = Double(s.color & 0xFF) * 0.65
         return Color(red: r.rounded(.towardZero) / 255, green: g.rounded(.towardZero) / 255, blue: b.rounded(.towardZero) / 255)
@@ -580,5 +554,41 @@ private struct AxisSnap: ScrollTargetBehavior {
     let strip: Double
     func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
         target.rect.origin.x = CGFloat(ChartAxisLayout.snap(Double(target.rect.origin.x), columns: columns, strip: strip))
+    }
+}
+
+/// The readings under the cursor (RidesScreen.ChartPanel.inspect), shared by the inline and full ride charts: one
+/// sideways-scrolling row of cells at least 124 pt wide, its edges fading over 16 pt where there's more (C17), each the
+/// line's mark and name, its value and its sample's time; the same height before and after a touch, so scrubbing never
+/// moves the plot.
+struct RideChartReadout: View {
+    let selected: [RideChartData.Series]
+    let time: Double
+    /// Android's cell: at least 124 pt wide, its 10 pt sides included.
+    static let cellWidth: CGFloat = 124
+
+    var body: some View {
+        FadingEdgeScroll {
+            HStack(alignment: .top, spacing: 0) {
+                ForEach(selected, id: \.key) { s in cell(s) }
+            }
+        }
+        .frame(minHeight: 68, alignment: .topLeading)
+    }
+
+    private func cell(_ s: RideChartData.Series) -> some View {
+        let value = time.isFinite ? s.sampleAt(time) : nil
+        let shown = RideChartPanel.sampleValue(s, value)
+        let available = value?.value.map(\.isFinite) ?? false
+        let stamp = available ? L.chartCursorAt(RideChartPanel.sampleTime(value!.time)) : "—"
+        return VStack(alignment: .leading, spacing: 2) {
+            Text(RideChartPanel.mark(s.index) + RideChartPanel.notedLabel(s)).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).lineLimit(1)
+            Text(shown).font(VoltType.readingValue.font).foregroundStyle(VoltPalette.text).lineLimit(1)
+            Text(stamp).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).lineLimit(1)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .frame(minWidth: Self.cellWidth, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L.chartCellDescription(RideChartPanel.notedLabel(s), available ? shown + ", " + stamp : L.chartNoSample))
     }
 }
