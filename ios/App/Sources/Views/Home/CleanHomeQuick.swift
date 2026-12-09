@@ -112,6 +112,13 @@ enum CleanHomeQuickLogic {
         return true
     }
 
+    /// QuickAccessGrid's refused (#979 F06): the row shows a labelled sentinel the live decision refuses to change from
+    /// (VALUE_UNKNOWN); the Controls row's words for it (QuickAccessActions.refusedNote), else nil.
+    static func refusedNote(_ row: ControlPanel.Row?, _ decision: CapabilityResolver.Decision?, unknown: Bool = false) -> String? {
+        guard !unknown, let current = row?.current, let decision, QuickAccessActions.sentinelRefused(decision, current) else { return nil }
+        return QuickAccessActions.refusedNote(decision)
+    }
+
     /// `learnedRange`: the active scooter's Range source (true: Learned), nil with no saved scooter.
     /// `units`: the rider's units, for what VoiceOver says of a speed (Row.shown, as the Widgets tile shows it).
     static func item(_ id: String, _ entry: QuickAccessActions.Entry, connection: ScooterConnection, recording: Bool,
@@ -167,8 +174,12 @@ enum CleanHomeQuickLogic {
             let unknown = unreadable(r, variant)
             let state = QuickActionLayout.setting(unknown ? nil : r.current, off: off, live: current)
             // A dimmed circle is a last-known value, and VoiceOver says so, as the Controls row does.
-            let spoken: String? = valueWords(r, variant).map { current ? $0 : ControlsText.lastKnownValue($0) }
-            return CleanQuickItem(id: id, entry: entry, state: state, pending: r.pending, spokenState: spoken, unreadable: unknown)
+            var spoken: String? = valueWords(r, variant).map { current ? $0 : ControlsText.lastKnownValue($0) }
+            // A labelled sentinel the resolver won't change from (#979 F06): at 65%, said with the Controls row's words.
+            let refused = refusedNote(r, connection.session?.decision(r.key), unknown: unknown)
+            if let refused, let words = spoken { spoken = words + TextCatalog.string("dashboard_model_tile_desc_part", refused) }
+            return CleanQuickItem(id: id, entry: entry, state: state, pending: r.pending, spokenState: spoken, dimmed: refused != nil,
+                                  unreadable: unknown)
         }
         if let r = row(connection, entry.featureKey)?.shown(units: units), r.kind == .experimental, let value = r.current {
             // An Experimental try with its model's own value (a UT5 MAX Lab control): QuickAccessGrid draws it as any
@@ -311,6 +322,11 @@ enum CleanHomeQuickLogic {
             // Experimental try (Android's quickAction judges ble.decision on the profile's descriptor offline too).
             let lab = r.map { $0.kind == .experimental }
                 ?? descriptor.map { ControlPanel.experimentalKeys($0).contains(feature.key) } ?? false
+            // A labelled sentinel the resolver won't change from (the charge limit's "Default (80%)"; #979 F06): the tap says
+            // why, in its Controls row's words, instead of opening the page whose choices it would refuse.
+            if !lab, let decision = connection.session?.decision(feature.key), refusedNote(r, decision) != nil {
+                rides.notify(decision.reasonText); return
+            }
             if let page = HubRoutes.forFeature(feature, lab: lab) {
                 // A Lab try opens with its sheet (HubNav.Args.inspect).
                 if page == HubPages.serviceExperimental { MainActor.assumeIsolated { SearchLanding.shared.askInspect(feature.key) } }

@@ -1,7 +1,7 @@
 package com.jjricks.volt;
 
 /**
- * Faster live readings (Lab, off by default; 2.0.8 docket item 3). The scooter pushes its ride report (0x92) about once a
+ * Faster live readings (Lab; on unless switched off, 2.0.8; docket item 3). The scooter pushes its ride report (0x92) about once a
  * second; with this on, BleController also asks for the ride read (0x71) between pushes while riding mode is on screen,
  * and riding mode shows that speed when it is newer than the push. It only ever reads, and only feeds what is shown:
  * recordings, the range estimate and every other reading still take the pushed speed alone.
@@ -45,6 +45,10 @@ package com.jjricks.volt;
  * - It stops for the rest of the link, silently, after MISSES_TO_STOP misses in a row, an error status, an answer whose
  *   length doesn't match the model's layout, or DISAGREES_TO_STOP pushes in a row that disagree with the answers (a byte
  *   that isn't the speed, not a wrap). A push disagrees once however many answers it meets (review of b7251ffe, F07).
+ * - Verifying (FastVerify; a family not verified by hand, while this scooter's check runs): the same reads and stops, at
+ *   FastVerify.VERIFY_PERIOD_MS, and no fast evidence at all: nothing shown, no Max, no moving evidence for the stillness
+ *   gates (showing(false)). The check takes every answer exactly one band fits (checkKmh(), shown or not) and each push
+ *   the answers disagreed with (disagreements()) as one that didn't agree; its verdict rests on those statistics.
  *
  * Checked on the review's own ride simulator (three models of when the scooter reads an answer's speed: 10-60 ms before it
  * lands, anywhere between the ask and the landing, 20-80 ms after the ask; 1000 rides each, Dec 8 2026):
@@ -55,8 +59,10 @@ package com.jjricks.volt;
  *   previous landing), no stop.
  */
 final class FastSpeedReads {
-    /** The Lab switch (app_settings; travels in a backup). Off when absent. */
+    /** The Lab switch (app_settings; travels in a backup). On when absent (the owner, Dec 8 2026); an explicit off stays off. */
     static final String KEY = "faster_live_readings";
+    /** KEY's value when absent: every reader of KEY (BleController, the Lab's switch) uses this one default. */
+    static final boolean DEFAULT_ON = true;
     static final int CMD = 0x71;
     static final long PERIOD_MS = 300;
     static final long ANSWER_TIMEOUT_MS = 1000;
@@ -109,6 +115,15 @@ final class FastSpeedReads {
     /** The stillness gates' moving evidence (moving()): the latest answer whose wire byte wasn't 0, at least this fast, and when it landed. */
     private double movingKmh = Double.NaN;
     private long movingMs = -1;
+    /**
+     * Showing (the Ultra X family, or a scooter FastVerify VERIFIED) at PERIOD_MS, or verifying: at the check's slower pace,
+     * and no fast evidence at all leaves (sampleKmh(), movingKmh(), top() are null; nothing is recorded for them).
+     */
+    private boolean show = true;
+    private long periodMs = PERIOD_MS;
+    /** For FastVerify: the latest answer's speed when exactly one band fits (NaN otherwise), and the pushes that disagreed. */
+    private double checkKmh = Double.NaN;
+    private long disagreements, answerAskedMs = -1;
 
     /** A new link (or none): everything starts again with this model's layout (ModelRegistry.rideReadSpeed; null: none). */
     void reset(int[] layout) {
@@ -116,6 +131,7 @@ final class FastSpeedReads {
         outstanding = false; askedMs = -1; missesInRow = 0; reads = answers = misses = 0; stop = Stop.NONE;
         sampleKmh = Double.NaN; sampleMs = -1; pushKmh = Double.NaN; pushMs = -1; drop();
         disagreeRun = 0; disagreePushMs = -1; pushAgreed = false; peakKmh = Double.NaN; movingKmh = Double.NaN; movingMs = -1;
+        checkKmh = Double.NaN; disagreements = 0;
     }
     /** The model became known (or changed) on this link: its layout, keeping the counts. */
     void layout(int[] layout) {
@@ -124,6 +140,18 @@ final class FastSpeedReads {
         sampleKmh = Double.NaN; sampleMs = -1; peakKmh = Double.NaN; drop();
     }
     boolean supported() { return layout != null; }
+    /**
+     * Showing (PERIOD_MS; the fast evidence offered) or verifying (FastVerify.VERIFY_PERIOD_MS; none offered or kept). A
+     * change either way starts the shown evidence again, so nothing read while verifying is ever shown or held as Max. The
+     * stillness gates' moving evidence is only ever taken while showing, and a change to verifying (a strike) keeps it until
+     * it ages out, as a stop does (review of 90cc5cc, F07).
+     */
+    void showing(boolean show) {
+        if (show != this.show) { sampleKmh = Double.NaN; sampleMs = -1; peakKmh = Double.NaN; topKmh = Double.NaN; }
+        this.show = show; periodMs = show ? PERIOD_MS : FastVerify.VERIFY_PERIOD_MS;
+    }
+    boolean showing() { return show; }
+    long periodMs() { return periodMs; }
 
     /** A screen showing the live speed says so (riding mode's refresh). */
     void shown(long nowMs) { shownMs = nowMs; }
@@ -152,7 +180,7 @@ final class FastSpeedReads {
     /** Whether to ask for a 0x71 now. */
     boolean due(boolean wanted, boolean writeBusy, long nowMs) {
         if (!wanted || writeBusy || outstanding) return false;
-        return askedMs < 0 || nowMs - askedMs >= PERIOD_MS;
+        return askedMs < 0 || nowMs - askedMs >= periodMs;
     }
     /** A read went to the radio (BleController.pump): its answer is due within ANSWER_TIMEOUT_MS. */
     void asked(long nowMs) { outstanding = true; askedMs = nowMs; reads++; }
@@ -172,14 +200,14 @@ final class FastSpeedReads {
      */
     Double answered(int status, byte[] payload, long nowMs) {
         if (!outstanding) return null;
-        outstanding = false; answers++; missesInRow = 0;
+        outstanding = false; answers++; missesInRow = 0; checkKmh = Double.NaN; answerAskedMs = Math.min(askedMs, nowMs);
         if (stop != Stop.NONE || layout == null) return null;
         if (status != 0) { stop = Stop.REFUSED; return null; }
         Double wire = speed(layout, payload);
         if (wire == null) { stop = Stop.LAYOUT; return null; }
         long askMs = Math.min(askedMs, nowMs);
         // A byte that isn't 0 means the wheel turns, whatever the band: the stillness gates' evidence, sure or not.
-        if (wire > 0) { movingKmh = wire; movingMs = nowMs; }
+        if (wire > 0 && show) { movingKmh = wire; movingMs = nowMs; }
         boolean chain = chain(nowMs) && nowMs > readMs;
         boolean push = pushMs >= 0 && pushMs <= nowMs && nowMs - pushMs <= PUSH_FRESH_MS;
         if (!chain && !push) { drop(); return null; }
@@ -198,10 +226,12 @@ final class FastSpeedReads {
         if (push) pushAgreed = true;
         // Two bands or more fit: unsure, not shown, and not a reference (the last sure answer stays the chain's).
         if (found > 1) return null;
-        if (kmh > 0) { movingKmh = Math.max(wire, kmh); movingMs = nowMs; }
+        if (kmh > 0 && show) { movingKmh = Math.max(wire, kmh); movingMs = nowMs; }
         readKmh = kmh; readMs = nowMs; readAskMs = askMs;
+        // The check judges every answer exactly one band fits, shown or not (verifying, or asked before the latest push).
+        checkKmh = kmh;
         // Not shown when it was asked before the latest push landed (no newer than it).
-        if (pushMs >= 0 && pushMs > askMs) return null;
+        if (pushMs >= 0 && pushMs > askMs || !show) return null;
         sampleKmh = kmh; sampleMs = nowMs;
         if (!(kmh <= peakKmh)) { peakKmh = kmh; peakAskMs = askMs; peakMs = nowMs; }
         return kmh;
@@ -228,7 +258,7 @@ final class FastSpeedReads {
     private Double disagrees() {
         dropped();
         if (pushMs >= 0 && disagreePushMs != pushMs) {
-            disagreePushMs = pushMs;
+            disagreePushMs = pushMs; disagreements++;
             if (++disagreeRun >= DISAGREES_TO_STOP) stop = Stop.DISAGREES;
         }
         return null;
@@ -270,8 +300,8 @@ final class FastSpeedReads {
     }
 
     /** The latest speed accepted for showing, or null: none, stopped, or nothing on this link. */
-    Double sampleKmh() { return stop == Stop.NONE && sampleMs >= 0 ? sampleKmh : null; }
-    long sampleMs() { return stop == Stop.NONE ? sampleMs : -1; }
+    Double sampleKmh() { return show && stop == Stop.NONE && sampleMs >= 0 ? sampleKmh : null; }
+    long sampleMs() { return show && stop == Stop.NONE ? sampleMs : -1; }
     /**
      * The stillness gates' moving evidence: the latest answer whose wire byte wasn't 0, at least this fast (km/h; the byte
      * itself when its band is unsure), or null. Kept through a refused, dropped or disagreeing read and a stop: its age
@@ -285,9 +315,18 @@ final class FastSpeedReads {
      */
     Double top(long sinceMs) {
         if (sinceMs != topSinceMs) { topSinceMs = sinceMs; topKmh = Double.NaN; }
-        return Double.isFinite(topKmh) ? topKmh : null;
+        return show && Double.isFinite(topKmh) ? topKmh : null;
     }
     Stop stop() { return stop; }
+    /**
+     * For FastVerify, after answered(): this answer's unwrapped speed when exactly one band fits the push's and the chain's
+     * windows, shown or not, else null (two bands: no single speed to judge).
+     */
+    Double checkKmh() { return Double.isFinite(checkKmh) ? checkKmh : null; }
+    /** When the latest answer (checkKmh()'s, or one the reads disagreed with) was asked, or -1. */
+    long answerAskedMs() { return answerAskedMs; }
+    /** Pushes on this link the answers disagreed with (each counted once; the same count DISAGREES_TO_STOP runs on). */
+    long disagreements() { return disagreements; }
     long reads() { return reads; }
     long answers() { return answers; }
     long misses() { return misses; }
@@ -317,7 +356,11 @@ final class FastSpeedReads {
     }
 
     /** The connection activity's line: numbers only. */
-    String summary() {
+    String summary() { return summary(null); }
+    /** The same with the power reads (FastPowerReads; null: none) counted in; the stop named is the speed reads'. */
+    String summary(FastPowerReads power) {
+        long reads = this.reads + (power == null ? 0 : power.reads()), answers = this.answers + (power == null ? 0 : power.answers()),
+                misses = this.misses + (power == null ? 0 : power.misses());
         return "Faster readings: " + reads + " reads, " + answers + " answers, " + misses + " misses"
                 + (stop == Stop.NONE ? "" : "; stopped (" + stop.name().toLowerCase(java.util.Locale.ROOT) + ")");
     }

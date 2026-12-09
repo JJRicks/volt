@@ -406,7 +406,8 @@ public final class CompatibilityGatingValidation extends ValidationInstrumentati
             // registry version 19 kick-start (3–5 km/h in Scooter settings) also gets the lower try, first by TRY_PRIORITY.
             // Registry version 22: energy recovery (Low–High in Scooter settings) is also tried at Off, ranked by the models offering Off.
             if (pid.equals("24431")) require(listed.equals(Arrays.asList("start_speed", "energy_recovery", "speed_limit", "hill_start_assist", "parking_assist", "hill_descent_control", "prompt_tone")), "Mapped model rows " + listed);
-            // Faster live readings: no 0x71 speed layout is known for these families, so the switch stays hidden.
+            // Faster live readings: no 0x71 speed layout is known for these families, and a simulated scooter is never checked
+            // (ModelRegistry.rideReadSpeedToVerify), so the switch stays hidden.
             View faster = root().findViewWithTag("lab_faster_readings");
             require(faster == null || !faster.isShown(), label + ": Faster live readings shown without a known 0x71 layout");
         });
@@ -981,8 +982,9 @@ public final class CompatibilityGatingValidation extends ValidationInstrumentati
     /** FastSpeedReads.KEY (package-private in the app). */
     private static final String FASTER_KEY = "faster_live_readings";
     /**
-     * Faster live readings (FastSpeedReads; Lab, off by default): offered for a simulated UT5 Ultra X (family 2585, the one
-     * known 0x71 speed layout), off until turned on, and the switch saves the app setting both ways. The dark phone case also
+     * Faster live readings (FastSpeedReads; Lab, on unless switched off: FastSpeedReads.DEFAULT_ON): offered for a simulated
+     * UT5 Ultra X (family 2585, the one known 0x71 speed layout), on before anyone chose, and the switch saves the app setting
+     * both ways. The dark phone case also
      * draws the page at the unfolded Fold's width (790x820 dp, same density so the activity stays), then puts the window back.
      */
     private void verifyFasterReadings() throws Exception {
@@ -994,15 +996,15 @@ public final class CompatibilityGatingValidation extends ValidationInstrumentati
             View group = root().findViewWithTag("lab_faster_readings");
             require(group != null && group.isShown(), "Ultra X: no Faster live readings switch in the Lab");
             for (View v : all(group)) if (v instanceof Switch) toggle[0] = (Switch)v;
-            require(toggle[0] != null && toggle[0].isEnabled() && !toggle[0].isChecked(), "Ultra X: the switch is not an enabled, off switch");
+            require(toggle[0] != null && toggle[0].isEnabled() && toggle[0].isChecked(), "Ultra X: the switch is not an enabled, on switch (on by default)");
             require(!settings().contains(FASTER_KEY), "Faster live readings saved before anyone chose it");
         });
         reveal("lab_faster_readings");
         screenshot("ultrax-more-lab-faster");
         main(() -> toggle[0].performClick()); settle();
-        require(settings().getBoolean(FASTER_KEY, false) && toggle[0].isChecked(), "Turning Faster live readings on did not save");
+        require(settings().contains(FASTER_KEY) && !settings().getBoolean(FASTER_KEY, true) && !toggle[0].isChecked(), "Turning Faster live readings off did not save");
         reveal("lab_faster_readings");
-        screenshot("ultrax-more-lab-faster-on");
+        screenshot("ultrax-more-lab-faster-off");
         if (arguments.getString("variant", "").startsWith("344x882-dark")) {
             String size = shell("wm size");
             java.util.regex.Matcher override = java.util.regex.Pattern.compile("Override size:\\s*(\\d+x\\d+)").matcher(size);
@@ -1017,9 +1019,9 @@ public final class CompatibilityGatingValidation extends ValidationInstrumentati
             HubTestPages.reach(this, activity, "service.experimental"); settle();
         }
         main(() -> { for (View v : all(root().findViewWithTag("lab_faster_readings"))) if (v instanceof Switch) toggle[0] = (Switch)v; toggle[0].performClick(); }); settle();
-        require(!settings().getBoolean(FASTER_KEY, true), "Turning Faster live readings off did not save");
+        require(settings().getBoolean(FASTER_KEY, false), "Turning Faster live readings back on did not save");
         main(() -> activity.service().ble.setSimulationModel("")); settle();
-        checks.add("Faster live readings: hidden in the Lab without a known 0x71 layout, offered off for a simulated UT5 Ultra X, and saved on and off");
+        checks.add("Faster live readings: hidden in the Lab without a known 0x71 layout, offered on by default for a simulated UT5 Ultra X, and saved off and on");
     }
     private List<View> all(View view) {
         ArrayList<View> found = new ArrayList<>(); found.add(view);

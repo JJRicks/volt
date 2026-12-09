@@ -11,18 +11,18 @@ final class PinReadHoldTests: XCTestCase {
         var h = PinReadHold()
         XCTAssertEqual(h.tap("pin", needsRead: false, resumed: false), .now)
         XCTAssertEqual(h.tap("pin", needsRead: true, resumed: false), .hold)
-        let c = h.hold("pin", value: 1, generation: 3, nowMs: 500)
+        let c = h.hold("pin", value: 1, generation: 3, nowMs: 500, readSeq: 1)
         XCTAssertEqual(h.key, "pin")
         XCTAssertEqual(h.sinceMs, 500)
         XCTAssertEqual(h.tap("pin", needsRead: false, resumed: false), .cancel, "the same switch again")
         XCTAssertEqual(h.tap("proximity_key", needsRead: false, resumed: false), .wait, "the other switch")
-        XCTAssertNil(h.release(generation: 4), "a read on another link never releases it")
+        XCTAssertNil(h.release(generation: 4, answered: 1), "a read on another link never releases it")
         XCTAssertEqual(h.key, "pin")
-        XCTAssertEqual(h.release(generation: 3), c)
-        XCTAssertNil(h.release(generation: 3), "once only")
+        XCTAssertEqual(h.release(generation: 3, answered: 1), c)
+        XCTAssertNil(h.release(generation: 3, answered: 1), "once only")
         XCTAssertEqual(h.tap("pin", needsRead: true, resumed: true), .stale, "released, still not fresh: never trusted")
         XCTAssertEqual(h.tap("pin", needsRead: false, resumed: true), .now)
-        let d = h.hold("proximity_key", value: 1, generation: 3, nowMs: 600)
+        let d = h.hold("proximity_key", value: 1, generation: 3, nowMs: 600, readSeq: 2)
         XCTAssertNotEqual(d.token, c.token)
         XCTAssertNil(h.expire(c.token), "an earlier change's backstop drops nothing")
         XCTAssertTrue(h.waiting(d.token))
@@ -42,9 +42,13 @@ final class PinReadHoldTests: XCTestCase {
     final class Recorder: SessionDelegate {
         var outcomes: [ChangeOutcome] = []
         var notices: [String] = []
+        /// The notices and held-change ends in the order the delegate heard them; an end records the session's
+        /// heldChange at that moment ("ended:nil" once it is gone).
+        var heard: [String] = []
         func sessionStateChanged(_ session: Session) {}
         func sessionChangeFinished(_ session: Session, _ outcome: ChangeOutcome) { outcomes.append(outcome) }
-        func sessionNotice(_ session: Session, _ text: String) { notices.append(text) }
+        func sessionNotice(_ session: Session, _ text: String) { notices.append(text); heard.append(text) }
+        func sessionHeldChangeEnded(_ session: Session) { heard.append("ended:" + (session.heldChange ?? "nil")) }
     }
 
     private func t(_ key: String) -> String { TextCatalog.string(key) }
@@ -205,6 +209,55 @@ final class PinReadHoldTests: XCTestCase {
         XCTAssertTrue(lr.notices.isEmpty)
     }
 
+    /// #1013 F01: every end of a held change with nothing sent tells the delegate once the change is gone, after its
+    /// words (Android's order), so the Security page republishes without it in the same turn; a close or a lost link is
+    /// quiet (its terminal state is told), and a change a fresh read released ends no hold.
+    func testEveryEndOfAHoldTellsTheDelegateAfterItsWords() {
+        let ended = "ended:nil"
+        // The read times out.
+        var (session, _, recorder, clock) = open(pin: nil)
+        XCTAssertEqual(session.enablePin(true), .held("pin"))
+        clock.advance(Session.pinReadTimeoutMs + 100)
+        XCTAssertEqual(recorder.heard, [t("ble_pin_status_missing"), ended])
+        clock.advance(PinReadHold.expiryMs * 2)
+        XCTAssertEqual(recorder.heard.count, 2, "the backstop has nothing left to end")
+        // The read fails: an error status, or an answer that doesn't parse.
+        for reply: [UInt8] in [[7], [0, 2, 1, 2, 3, 4]] {
+            (session, _, recorder, clock) = open(pin: reply)
+            XCTAssertEqual(session.enablePin(true), .held("pin"))
+            clock.advance(1_000)
+            XCTAssertEqual(recorder.heard, [t("ble_pin_state_unavailable"), ended], "\(reply)")
+        }
+        // A second tap: told as it ends; its words are the tap's answer.
+        (session, _, recorder, clock) = open()
+        XCTAssertEqual(session.enablePin(true), .held("pin"))
+        XCTAssertEqual(session.enablePin(true), .notice(t("ble_result_cancelled")))
+        XCTAssertEqual(recorder.heard, [ended])
+        // The page left.
+        (session, _, recorder, clock) = open()
+        XCTAssertEqual(session.enablePin(true), .held("pin"))
+        session.securityLeft()
+        XCTAssertEqual(recorder.heard, [ended])
+        clock.advance(1_000)
+        XCTAssertEqual(recorder.heard, [ended])
+        // A close and a lost link: quiet.
+        (session, _, recorder, clock) = open()
+        XCTAssertEqual(session.enablePin(true), .held("pin"))
+        session.close()
+        let (lost, _, lr, lc) = open()
+        XCTAssertEqual(lost.enablePin(true), .held("pin"))
+        lost.linkLost()
+        clock.advance(PinReadHold.expiryMs * 2); lc.advance(PinReadHold.expiryMs * 2)
+        XCTAssertEqual(recorder.heard, [])
+        XCTAssertEqual(lr.heard, [])
+        // Released by its fresh read and sent: no end told.
+        (session, _, recorder, clock) = open()
+        XCTAssertEqual(session.enablePin(true), .held("pin"))
+        clock.advance(1_000)
+        XCTAssertEqual(recorder.outcomes, [.confirmed(feature: "pin", value: 1)])
+        XCTAssertFalse(recorder.heard.contains(ended), "\(recorder.heard)")
+    }
+
     /// Row 10: the same switch again drops it: "Cancelled before sending", no new read, nothing sent.
     func testASecondTapCancels() {
         let (session, scooter, _, clock) = open()
@@ -263,5 +316,161 @@ final class PinReadHoldTests: XCTestCase {
             case .change(let c): XCTFail("written while waiting: \(c.request.feature)")
             }
         }
+    }
+    // MARK: which read an answer belongs to (#991: PinReadHoldTest's lateAnswer…, lostReadCostsOneRetry,
+    // writeReadbackAfterALostRead, heldWaitsForItsOwnRead)
+
+    typealias Reads = PinReadHold.Reads
+
+    func testALateAnswerNeverSettlesARetry() {
+        var h = PinReadHold(), reads = Reads()
+        reads.sent(1, link: 1)
+        let first = h.hold("pin", value: 1, generation: 2, nowMs: 0, readSeq: 1)
+        reads.timedOut(1, nowMs: 4_500)
+        XCTAssertEqual(h.drop(), first, "the first read's timeout drops its change")
+        // The retry: no read on its way, so it waits for the next one sent (2).
+        let retry = h.hold("pin", value: 1, generation: 2, nowMs: 5_000, readSeq: 2)
+        reads.sent(2, link: 1)
+        let late = reads.reply(nowMs: 5_200, link: 1)
+        XCTAssertEqual(late, Reads.late, "the first answer belongs to the read that timed out")
+        XCTAssertNil(h.release(generation: 2, answered: late))
+        XCTAssertFalse(h.answeredBy(generation: 2, answered: late))
+        XCTAssertEqual(h.key, "pin", "a late answer neither releases nor ends the retry")
+        let own = reads.reply(nowMs: 5_300, link: 1)
+        XCTAssertEqual(own, 2)
+        XCTAssertTrue(h.answeredBy(generation: 2, answered: own))
+        XCTAssertEqual(h.release(generation: 2, answered: own), retry, "the retry's own answer releases it, once")
+        for key in ["pin", "proximity_key"] {
+            var k = PinReadHold(), r = Reads()
+            r.sent(5, link: 1); r.timedOut(5, nowMs: 100); _ = k.hold(key, value: 0, generation: 1, nowMs: 200, readSeq: 6); r.sent(6, link: 1)
+            XCTAssertNil(k.release(generation: 1, answered: r.reply(nowMs: 300, link: 1)), key)
+            XCTAssertNotNil(k.key, key + ": a late answer leaves the retry waiting")
+            XCTAssertNotNil(k.release(generation: 1, answered: r.reply(nowMs: 400, link: 1)), key + ": its own answer releases it")
+        }
+        // An answer to an older read that hadn't timed out (the read on its way when tapped) is the change's own.
+        var i = PinReadHold(), ir = Reads()
+        ir.sent(3, link: 1); _ = i.hold("pin", value: 1, generation: 1, nowMs: 0, readSeq: 3)
+        XCTAssertNotNil(i.release(generation: 1, answered: ir.reply(nowMs: 50, link: 1)), "the read on its way when tapped releases it")
+    }
+
+    func testTheLateAnswerWindow() {
+        var reads = Reads()
+        reads.sent(1, link: 1); reads.timedOut(1, nowMs: 4_500)
+        reads.sent(2, link: 1)
+        XCTAssertEqual(reads.reply(nowMs: 4_500 + Reads.lateMs + 1, link: 1), 2, "past the late window, the answer is the newer read's")
+        XCTAssertEqual(reads.reply(nowMs: 20_000, link: 1), Reads.unasked, "no read open: an answer nobody asked for")
+        var h = PinReadHold(); _ = h.hold("pin", value: 1, generation: 1, nowMs: 0, readSeq: 1)
+        XCTAssertNil(h.release(generation: 1, answered: Reads.unasked), "an answer nobody asked for never releases a change")
+        XCTAssertFalse(h.answeredBy(generation: 1, answered: Reads.unasked))
+        var alone = Reads()
+        alone.sent(4, link: 1); alone.timedOut(4, nowMs: 0)
+        XCTAssertEqual(alone.reply(nowMs: 1_000, link: 1), Reads.late, "a late answer alone is ignored")
+        XCTAssertEqual(alone.reply(nowMs: 1_100, link: 1), Reads.unasked, "once")
+        var twice = Reads()
+        twice.sent(7, link: 1); XCTAssertEqual(twice.reply(nowMs: 10, link: 1), 7, "an answer in time is its read's")
+        twice.timedOut(7, nowMs: 4_500)
+        twice.sent(8, link: 1)
+        XCTAssertEqual(twice.reply(nowMs: 4_600, link: 1), 8, "a read answered in time leaves no late window when its timer fires")
+        var gone = Reads()
+        gone.sent(9, link: 1); gone.timedOut(9, nowMs: 0); gone.sent(10, link: 2)
+        XCTAssertEqual(gone.reply(nowMs: 100, link: 2), 10, "an answer on a new link is never an old link's late answer")
+        gone.sent(11, link: 2)
+        XCTAssertEqual(gone.reply(nowMs: 200, link: 3), Reads.unasked, "another link answers none of the old links' reads")
+        var many = Reads()
+        for i in 1...(Reads.maxOpen + 3) { many.sent(Int64(i), link: 1) }
+        XCTAssertEqual(many.reply(nowMs: 0, link: 1), 4, "the oldest open reads go first past maxOpen")
+    }
+
+    func testALostReadCostsOneRetry() {
+        var h = PinReadHold(), reads = Reads()
+        reads.sent(1, link: 1); reads.timedOut(1, nowMs: 4_500)
+        _ = h.hold("pin", value: 1, generation: 1, nowMs: 5_000, readSeq: 2); reads.sent(2, link: 1)
+        let taken = reads.reply(nowMs: 5_100, link: 1)
+        XCTAssertEqual(taken, Reads.late)
+        XCTAssertNil(h.release(generation: 1, answered: taken), "the retry's answer, taken for the lost read, sends nothing")
+        reads.timedOut(2, nowMs: 9_600)
+        XCTAssertNotNil(h.drop(), "the retry's read times out: it ends unsent")
+        let next = h.hold("pin", value: 1, generation: 1, nowMs: 10_000, readSeq: 3); reads.sent(3, link: 1)
+        let own = reads.reply(nowMs: 10_100, link: 1)
+        XCTAssertEqual(own, 3)
+        XCTAssertEqual(h.release(generation: 1, answered: own), next, "one lost read costs one retry")
+    }
+
+    func testAWritesReadbackAfterALostReadIsNotIgnored() {
+        var reads = Reads()
+        reads.sent(1, link: 1); reads.timedOut(1, nowMs: 4_500)
+        reads.sent(2, link: 1)
+        let answered = reads.reply(nowMs: 6_600, link: 1)
+        XCTAssertEqual(answered, Reads.late, "the readback's answer is taken for the lost read's late answer")
+        XCTAssertFalse(Reads.ignored(answered, ownReadback: true), "the write's own readback confirms the write")
+        XCTAssertTrue(Reads.ignored(answered, ownReadback: false), "any other late answer is still ignored")
+        XCTAssertFalse(Reads.ignored(2, ownReadback: false))
+        XCTAssertFalse(Reads.ignored(Reads.unasked, ownReadback: false))
+        var h = PinReadHold(); _ = h.hold("pin", value: 1, generation: 1, nowMs: 6_000, readSeq: 3)
+        XCTAssertNil(h.release(generation: 1, answered: answered), "a late answer, even a write's readback, never releases a waiting change")
+        XCTAssertFalse(h.answeredBy(generation: 1, answered: answered))
+        XCTAssertNotNil(h.key)
+    }
+
+    func testAHeldChangeWaitsForItsOwnRead() {
+        var h = PinReadHold()
+        let c = h.hold("pin", value: 1, generation: 1, nowMs: 0, readSeq: 5)
+        XCTAssertEqual(c.readSeq, 5)
+        XCTAssertFalse(h.answeredBy(generation: 1, answered: 4))
+        XCTAssertNil(h.release(generation: 1, answered: 4), "an answer to an earlier read never releases it")
+        XCTAssertFalse(h.answeredBy(generation: 2, answered: 5))
+        XCTAssertTrue(h.answeredBy(generation: 1, answered: 5))
+        XCTAssertTrue(h.answeredBy(generation: 1, answered: 6))
+        XCTAssertEqual(h.release(generation: 1, answered: 6), c, "a later read releases it too")
+    }
+
+    // MARK: the same on the session (#990 F06: a late reply to a timed-out read; #991 r2: a write's own readback)
+
+    /// The first read is lost; its answer comes late, after the retry's tap. Nothing goes out on it; the retry's own
+    /// answer releases the change, which goes out once.
+    func testOnTheSessionALateAnswerReleasesNothing() {
+        let (session, scooter, recorder, clock) = open(pin: nil)
+        XCTAssertEqual(session.enablePin(true), .held("pin"))
+        clock.advance(Session.pinReadTimeoutMs + 100)
+        XCTAssertNil(session.heldChange)
+        XCTAssertEqual(recorder.notices, [t("ble_pin_status_missing")])
+        parked(scooter, clock)
+        XCTAssertEqual(session.enablePin(true), .held("pin"), "the retry")
+        XCTAssertEqual(scooter.pinReads, 2)
+        // The first read's answer, late: the PIN set and off. Ignored: the retry still waits, nothing is sent.
+        scooter.push(0x7a, [0, 0, 1, 2, 3, 4])
+        clock.advance(200)
+        XCTAssertEqual(session.heldChange, "pin", "a late answer neither releases nor ends the retry")
+        XCTAssertTrue(session.pinReadPending, "the retry's read is still on its way")
+        XCTAssertFalse(session.pinFresh, "a late answer isn't taken as the state")
+        XCTAssertTrue(securityChanges(scooter).isEmpty)
+        // The retry's own answer: released, every check run again, sent once and confirmed.
+        scooter.pinReply = [0, 0, 1, 2, 3, 4]
+        scooter.push(0x7a, [0, 0, 1, 2, 3, 4])
+        clock.advance(1_000)
+        XCTAssertNil(session.heldChange)
+        XCTAssertEqual(securityChanges(scooter).map(\.target), [1], "one write, after its own read")
+        XCTAssertEqual(recorder.outcomes, [.confirmed(feature: "pin", value: 1)])
+    }
+
+    /// A read times out with the state still fresh from the read before; the PIN switch then sends at once, and the
+    /// write's own readback lands in the lost read's late window. It still confirms the write (#991 r2).
+    func testOnTheSessionAWritesLateReadbackStillConfirms() {
+        let (session, scooter, recorder, clock) = open()
+        XCTAssertEqual(session.readPin(), .reading)
+        clock.advance(200)
+        XCTAssertTrue(session.pinFresh)
+        scooter.pinReply = nil
+        XCTAssertEqual(session.readPin(), .reading)
+        clock.advance(Session.pinReadTimeoutMs + 100)
+        XCTAssertFalse(session.pinReadPending, "the second read timed out")
+        XCTAssertTrue(session.pinFresh, "the first read is still fresh")
+        parked(scooter, clock)
+        scooter.pinReply = [0, 0, 1, 2, 3, 4]
+        guard case .sent = session.enablePin(true) else { return XCTFail("a fresh read sends at once") }
+        clock.advance(1_000)
+        XCTAssertEqual(securityChanges(scooter).map(\.target), [1])
+        XCTAssertEqual(recorder.outcomes, [.confirmed(feature: "pin", value: 1)], "its own readback confirms it, late window or not")
+        XCTAssertTrue(recorder.notices.contains(t("ble_pin_confirmed")))
     }
 }

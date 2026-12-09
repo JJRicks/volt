@@ -116,8 +116,9 @@ private struct ControlsCard: View {
     }
 }
 
-/// Connected to a model Volt can't identify yet: one banner, with Identify (MainActivity.ControlsScreen's readOnlyBanner
-/// while limitedBanner(), and identifyAction). An identified model has none (owner, Dec 7 2026). Android's ControlsScreen holds every scooter page's
+/// Connected to a model Volt can't identify yet, or whose advertised Model ID conflicts with its serial (#979): one banner,
+/// always with Identify (MainActivity.ControlsScreen's readOnlyBanner and identifyAction, both while limitedBanner()). An
+/// identified model has none (owner, Dec 7 2026). Android's ControlsScreen holds every scooter page's
 /// rows, so the banner is on each of them: the Controls, Lights and Security pages here, and Battery & charging under its
 /// summary (HubBatterySummary over ControlsScreen). Rows the model doesn't map are left out by ControlPanel's placement.
 struct LimitedModelNotice: View {
@@ -126,19 +127,21 @@ struct LimitedModelNotice: View {
 
     var body: some View {
         if model.limitedModel(connection) {
-            LimitedModelBanner(identify: model.identifyOffered(connection) ? { model.identifyModel() } : nil)
+            // Identify comes with the banner: an unidentified model's scan reads its Model ID, a conflicting one's reads it again.
+            LimitedModelBanner(identify: { model.identifyModel() })
         }
     }
 }
 
-/// "Limited controls on this model" with the lock icon, and the Identify pill when offered (MainActivity's readOnlyBanner:
+/// "Limited controls on this model" with the lock icon, and its Identify pill (MainActivity's readOnlyBanner:
 /// the accent tint and outline, 16 dp corners, 52 dp tall at least, the pill beside the words or under them when narrow).
 struct LimitedModelBanner: View {
     let identify: (() -> Void)?
     @Environment(\.dynamicTypeSize) private var typeSize
     #if DEBUG
-    /// Tests: how many times a banner came on screen.
+    /// Tests: how many times a banner came on screen, and how many of them with the Identify pill.
     nonisolated(unsafe) static var appearances = 0
+    nonisolated(unsafe) static var withIdentify = 0
     #endif
 
     var body: some View {
@@ -171,7 +174,10 @@ struct LimitedModelBanner: View {
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(VoltPalette.accent.opacity(0.10)))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(VoltPalette.accent.opacity(0.35), lineWidth: 1))
         #if DEBUG
-        .onAppear { LimitedModelBanner.appearances += 1 }
+        .onAppear {
+            LimitedModelBanner.appearances += 1
+            if identify != nil { LimitedModelBanner.withIdentify += 1 }
+        }
         #endif
     }
 }
