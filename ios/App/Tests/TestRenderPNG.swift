@@ -14,11 +14,11 @@ enum TestRenderPNG {
         try XCTUnwrap(image(view, width: width, type: type, scheme: scheme, prepare: prepare).pngData()).write(to: url)
     }
 
-    /// The same drawing as an image (2x), for tests that read its pixels as well.
+    /// The same drawing as an image (2x), for tests that read its pixels as well (`height` taller to see more).
     @MainActor
     static func image<V: View>(_ view: V, width: CGFloat, type: DynamicTypeSize, scheme: ColorScheme = .dark,
-                               prepare: (() -> Void)? = nil) -> UIImage {
-        let frame = CGRect(x: 0, y: 0, width: width, height: 667)
+                               height: CGFloat = 667, prepare: (() -> Void)? = nil) -> UIImage {
+        let frame = CGRect(x: 0, y: 0, width: width, height: height)
         let style: UIUserInterfaceStyle = scheme == .dark ? .dark : .light
         let host = UIHostingController(rootView: view.environment(\.dynamicTypeSize, type))
         host.overrideUserInterfaceStyle = style

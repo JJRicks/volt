@@ -62,7 +62,8 @@ final class WidgetCornerHandleTests: XCTestCase {
         let (editor, live) = editing()
         for (name, width, type) in TestRenderPNG.sizes {
             for scheme in [ColorScheme.dark, .light] {
-                let pixels = try Pixels(TestRenderPNG.image(page(editor, live), width: width, type: type, scheme: scheme))
+                let pixels = try Pixels(TestRenderPNG.image(page(editor, live), width: width, type: type, scheme: scheme,
+                                                            height: WidgetCornerHandleTests.tall))
                 let columnWidth: CGFloat = (CGFloat(editor.grid.widthDp) + WidgetsGrid.gap) / CGFloat(editor.grid.columns)
                 let rowHeight: CGFloat = 64 * max(1, CGFloat(editor.grid.textScale))
                 XCTAssertEqual(CGFloat(editor.grid.widthDp), width - 2 * VoltMetrics.pageSide, "\(name): the grid's width")
@@ -70,7 +71,7 @@ final class WidgetCornerHandleTests: XCTestCase {
                 for cell in editor.displayed {
                     let card: CGRect = WidgetsGrid.frame(cell, columnWidth: columnWidth, rowHeight: rowHeight)
                         .offsetBy(dx: VoltMetrics.pageSide, dy: WidgetCornerHandleTests.top)
-                    guard card.maxY < 667 - 2 else { continue }
+                    guard card.maxY < WidgetCornerHandleTests.tall - 2 else { continue }
                     let at = "\(name) \(scheme == .dark ? "dark" : "light") \(cell.id)"
                     let corner = CGPoint(x: card.maxX - 9, y: card.maxY - 9)
                     func ink(_ dx: CGFloat, _ dy: CGFloat) -> Bool {
@@ -117,17 +118,19 @@ final class WidgetCornerHandleTests: XCTestCase {
         return (editor, live)
     }
 
-    /// The grid's top in the drawing.
+    /// The grid's top in the drawing, and the pixel test's drawing's height (a few cards even at the largest text).
     static let top: CGFloat = 12
+    static let tall: CGFloat = 1400
 
     /// Home's grid as the page shows it: the page's sides, 12 pt down, on the page's background, from the drawing's top
-    /// left (safe areas ignored, so the cards are where the test expects them).
+    /// left (safe areas ignored, and the frame never grows to a grid taller than the drawing, which the host would then
+    /// centre: the cards are where the test expects them).
     @MainActor
     private func page(_ editor: WidgetsEditor, _ c: ScooterConnection) -> some View {
         WidgetsGrid(editor: editor, state: DashboardState(c), connection: c, actions: WidgetActions())
             .padding(.horizontal, VoltMetrics.pageSide)
             .padding(.top, WidgetCornerHandleTests.top)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
             .background(VoltPalette.background)
             .ignoresSafeArea()
             .environmentObject(model)
