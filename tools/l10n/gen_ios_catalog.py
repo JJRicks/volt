@@ -6,6 +6,8 @@ One catalog for every word the iPhone app shows, keyed by Android's string names
   res/values/strings*.xml            English, read by gen_catalog.py exactly as T and EnglishText read it
   res/values-*/strings*.xml          the other languages, one per l10n/lang/*.tsv row
   ios/Text/strings_ios.xml           iPhone-only English (keys start with ios_), in the same XML format
+  ios/Text/values-*/strings_ios.xml  its translations, in the same folders as res/ (merge.py writes them from the
+                                     council's decisions of the area "ios", as it writes res/values-*/)
 
 The output is an Apple String Catalog (the .xcstrings JSON schema, stored as .xcstrings.json so Xcode copies it
 rather than compiling it: Xcode's compiler wants each plural's count to be a format argument, and Android's quantity
@@ -23,11 +25,13 @@ ios/README.md, "Text"). Conversion rules:
     format string.
   * A language folder that lacks a key leaves that localization out; TextCatalog then shows English with English
     plural rules, as Android serves res/values. pt-BR (values-pt-rBR) falls back to pt-PT's values-pt first,
-    as Android does. Untranslatable keys (translatable="false") exist in English only.
+    as Android does. Untranslatable keys (translatable="false") exist in English only. An iPhone-only key takes
+    its translations from ios/Text/<folder>/ by the same rules (pt-BR's ios/Text/values-pt-rBR/, then values-pt/),
+    so a key no language folder has yet stays English.
   * Comments carry the Android note and screen, for translators.
 
 Only English is switched on in the app (TextCatalog.enabledLanguages); the other languages are generated and
-tested so the language lane can switch them on after reviewing the iPhone-only strings.
+tested so the language lane can switch them on after translating the iPhone-only strings.
 
   gen_ios_catalog.py --write     rewrite the committed catalog
   gen_ios_catalog.py --check     fail when the committed catalog differs from what Android's strings give
@@ -54,7 +58,8 @@ WIDGET_KEYS = ["dashboard_model_type_battery", "dashboard_model_type_charging", 
 # gallery speaks the app's languages, and switching one on fails here until every widget key has it.
 TEXT_CATALOG_SWIFT = os.path.join("ios", "VoltKit", "Sources", "VoltKit", "Text", "TextCatalog.swift")
 ENABLED = re.compile(r"static let enabledLanguages: \[String\] = \[([^\]]*)\]")
-IOS_SOURCE = os.path.join("ios", "Text", "strings_ios.xml")
+IOS_TEXT = os.path.join("ios", "Text")
+IOS_SOURCE = os.path.join(IOS_TEXT, "strings_ios.xml")
 IOS_PREFIX = "ios_"
 PLACEHOLDER = re.compile(r"%(?:(\d+)\$)?([-#+ 0,(]*)(\d+)?(?:\.(\d+))?([a-zA-Z%])")
 APPLE = {"s": "@", "d": "lld"}
@@ -93,7 +98,7 @@ def convert(text, formatted, where):
 
 
 def read_folder(path):
-    """{name: Entry} for every strings*.xml in one res folder."""
+    """{name: Entry} for every strings*.xml in one res folder (or one ios/Text language folder)."""
     found = {}
     problems = []
     for filename in sorted(os.listdir(path)):
@@ -151,17 +156,37 @@ def localization(english, entry, where):
         (q, unit(convert(item.text, formatted, "%s[%s]" % (where, q)))) for q, item in entry.items.items())}}
 
 
+def read_ios_folders(ios_dir, languages, ios_by_name):
+    """{tag: {name: Entry}} of ios/Text/<folder>/strings_ios.xml per language. Only language folders may hold text
+    there (as in res/), and only iPhone-only keys the English has."""
+    problems = gen_catalog.check_text_folders(ios_dir, languages, ROOT)
+    folders = {}
+    for lang in languages[1:]:
+        directory = os.path.join(ios_dir, lang.folder)
+        folders[lang.tag] = read_folder(directory) if os.path.isdir(directory) else {}
+        for name in sorted(folders[lang.tag]):
+            if name not in ios_by_name:
+                problems.append("%s: %s is not an iPhone-only key of %s" % (
+                    os.path.relpath(directory, ROOT), name, IOS_SOURCE))
+    if problems:
+        raise Problem("\n".join(problems))
+    return folders
+
+
 def build(res_dir=None, lang_dir=None, ios_source=None):
     res_dir = res_dir or os.path.join(ROOT, "res")
     lang_dir = lang_dir or os.path.join(ROOT, "l10n", "lang")
     entries, _ = gen_catalog.load_catalog(os.path.join(res_dir, "values"), ROOT)
     english = collections.OrderedDict((e.name, e) for e in entries)
-    ios_entries = load_ios(ios_source or os.path.join(ROOT, IOS_SOURCE), english)
+    ios_source = ios_source or os.path.join(ROOT, IOS_SOURCE)
+    ios_entries = load_ios(ios_source, english)
     languages = gen_catalog.load_languages(lang_dir)
     folders = {}
     for lang in languages[1:]:
         directory = os.path.join(res_dir, lang.folder)
         folders[lang.tag] = read_folder(directory) if os.path.isdir(directory) else {}
+    ios_by_name = dict((e.name, e) for e in ios_entries)
+    ios_folders = read_ios_folders(os.path.dirname(ios_source), languages, ios_by_name)
     # Android's resolution for a key a regional folder lacks: the language's folder without a region, then English.
     by_folder = dict((lang.folder, lang.tag) for lang in languages)
     chains = {}
@@ -178,7 +203,6 @@ def build(res_dir=None, lang_dir=None, ios_source=None):
     strings = collections.OrderedDict()
     for name in sorted(list(english) + [e.name for e in ios_entries]):
         strings[name] = None
-    ios_by_name = dict((e.name, e) for e in ios_entries)
     for name in strings:
         source = english.get(name) or ios_by_name[name]
         record = collections.OrderedDict()
@@ -188,10 +212,11 @@ def build(res_dir=None, lang_dir=None, ios_source=None):
         record["extractionState"] = "manual"
         locs = collections.OrderedDict()
         locs["en"] = localization(source, source, "%s (en)" % name)
-        if name in english and english[name].translatable:
+        if source.translatable:
+            translations = folders if name in english else ios_folders
             for lang in languages[1:]:
                 for i, tag in enumerate(chains[lang.tag]):
-                    entry = folders[tag].get(name)
+                    entry = translations[tag].get(name)
                     if entry is None:
                         continue
                     if i > 0 and entry.kind == "plural":

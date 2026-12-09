@@ -364,6 +364,11 @@ iOS workflow fail when either is out of date.
   follows the phone's language on its own. The plural rules are also checked against Apple's own CLDR data.
 - **Languages:** only English is switched on (`TextCatalog.enabledLanguages`). The other ten are generated and tested,
   and the language lane switches them on after translating the iPhone-only keys.
+- **The iPhone-only keys' translations** live in `ios/Text/values-<qual>/strings_ios.xml`, the same folders as
+  Android's `res/values-<qual>/` (`values-pt` is pt-PT, `values-pt-rBR` pt-BR, which falls back to `values-pt` for a key
+  it lacks, as on Android). The translation council writes them (`l10n/README.md`, "The iPhone-only area": the area
+  `ios`, `merge.py`), never by hand; a key no folder has stays English. `ParityExportText` reads the same folders, so
+  `Parity/text-v1.json` covers them.
 - **The app's constants** (`App/Sources/Strings.swift`'s `L`, `ControlsText`, `ChargingText`, `UnitWords`, `RideWords`)
   keep their names and read from the catalog, so views don't change. Reading names come from `ScooterReadingLabels`
   (Android's tables).

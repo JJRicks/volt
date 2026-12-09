@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The iPhone app's own English: text Android doesn't show (iPhone-only screens, Keychain, the Simulator banner).
      Same format and rules as res/values/strings_*.xml (l10n/README.md, "Writing strings"); keys start with ios_.
-     tools/l10n/gen_ios_catalog.py adds these to the iPhone's catalog in English only; the language lane translates them
-     before any other language is switched on (work/ios-port/text-catalog-STATE.md lists them). -->
+     tools/l10n/gen_ios_catalog.py adds these to the iPhone's catalog, with their translations from
+     ios/Text/values-<qual>/strings_ios.xml (the council's area "ios", written by merge.py; l10n/README.md, "The
+     iPhone-only area"); a key without one stays English. -->
 <resources xmlns:volt="https://volt.jjricks.com/ns/l10n"
     xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
     <string name="ios_scooters_yours">Your scooters</string>

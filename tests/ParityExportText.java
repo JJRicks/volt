@@ -32,8 +32,9 @@ import org.w3c.dom.NodeList;
  * Cases: every key T formats and every plural, in every language, with distinct arguments (strings "«1»", "«2»" ...,
  * numbers 101, 102 ...; a plural's first number is its quantity), so a translation's own argument order shows; plurals
  * at quantities that reach every category of the eleven languages. Plain keys (shown as written) are covered by one
- * SHA-256 per key ("plainKeys", in key order) over "lang TAB text LF" for each language in order. iPhone-only keys (ios/Text/strings_ios.xml) are
- * English only and render the same way, String.format when the text holds a %.
+ * SHA-256 per key ("plainKeys", in key order) over "lang TAB text LF" for each language in order. iPhone-only keys (ios/Text/strings_ios.xml)
+ * render the same way, String.format when the English holds a %: the language's text from ios/Text/<folder>/strings_ios.xml
+ * (the same folders and fallback as res/, pt-BR's values-pt-rBR then values-pt, and that folder's plural rules), else English.
  */
 final class ParityExportText {
     private ParityExportText() {}
@@ -45,6 +46,8 @@ final class ParityExportText {
     static final class Language {
         final String tag;
         final List<Map<String, Entry>> folders = new ArrayList<Map<String, Entry>>();
+        /** The same folders under ios/Text/: the iPhone-only keys' translations. */
+        final List<Map<String, Entry>> iosFolders = new ArrayList<Map<String, Entry>>();
         final List<String> rules = new ArrayList<String>();
         Language(String tag) { this.tag = tag; }
     }
@@ -66,6 +69,7 @@ final class ParityExportText {
             String folder = row.getValue().get("folder");
             if (!folder.equals("values")) {
                 lang.folders.add(readFolder(repo.resolve("res").resolve(folder)));
+                lang.iosFolders.add(readIosFolder(repo.resolve("ios/Text").resolve(folder)));
                 lang.rules.add(lang.tag);
                 // Android serves a key values-pt-rBR lacks from values-pt (pt-PT's folder), with that folder's rules.
                 if (folder.contains("-r")) {
@@ -73,6 +77,7 @@ final class ParityExportText {
                     for (Map.Entry<String, Map<String, String>> other : table.entrySet())
                         if (other.getValue().get("folder").equals(base)) {
                             lang.folders.add(readFolder(repo.resolve("res").resolve(base)));
+                            lang.iosFolders.add(readIosFolder(repo.resolve("ios/Text").resolve(base)));
                             lang.rules.add(other.getKey());
                         }
                 }
@@ -114,25 +119,25 @@ final class ParityExportText {
                         plain.put(key, T.render(id));
                     }
                 }
-                // iPhone-only keys: English in every language until the language lane translates them.
+                // iPhone-only keys: the language's ios/Text folders, else English (as T falls back).
                 for (Map.Entry<String, Entry> e : ios.entrySet()) {
                     String key = e.getKey(), sig = signatures.get(key);
                     Entry entry = e.getValue();
-                    // As T decides (gen_catalog.flag): formatted unless formatted="false", and only when the text holds a %.
+                    // As T decides (gen_catalog.flag): formatted unless formatted="false", and only when the English holds a %.
                     boolean formatted = false;
                     for (String text : entry.items.values()) formatted |= entry.formatted && text.indexOf('%') >= 0;
                     if (entry.plural) {
                         for (long q : QUANTITIES) {
-                            String text = q == 1 && entry.items.containsKey("one") ? entry.items.get("one") : entry.items.get("other");
+                            String text = iosText(lang, key, entry, q);
                             cases.add(new Object[] {lang.tag, key, q, sig, formatted ? String.format(Locale.ROOT, text, args(sig, q)) : text});
                         }
                     } else if (formatted) {
-                        cases.add(new Object[] {lang.tag, key, null, sig, String.format(Locale.ROOT, entry.items.get("other"), args(sig, null))});
+                        cases.add(new Object[] {lang.tag, key, null, sig, String.format(Locale.ROOT, iosText(lang, key, entry, null), args(sig, null))});
                     } else if (entry.items.get("other").indexOf('%') >= 0) {
                         // A % shown as written (formatted="false"): its own case, so a mistaken format shows by name.
-                        cases.add(new Object[] {lang.tag, key, null, sig, entry.items.get("other")});
+                        cases.add(new Object[] {lang.tag, key, null, sig, iosText(lang, key, entry, null)});
                     } else {
-                        plain.put(key, entry.items.get("other"));
+                        plain.put(key, iosText(lang, key, entry, null));
                     }
                 }
                 for (Map.Entry<String, String> p : plain.entrySet()) {
@@ -214,6 +219,23 @@ final class ParityExportText {
         return items;
     }
 
+    /**
+     * An iPhone-only key's text in one language before formatting: the first of the language's ios/Text folders that has
+     * the key as the same kind (a plural's item by that folder's rules, "other" when the item is missing), else English
+     * by English rules. quantity is null for a string.
+     */
+    static String iosText(Language lang, String key, Entry english, Long quantity) {
+        for (int k = 0; k < lang.iosFolders.size(); k++) {
+            Entry e = lang.iosFolders.get(k).get(key);
+            if (e == null || e.plural != english.plural) continue;
+            if (!e.plural) return e.items.get("other");
+            String item = e.items.get(category(lang.rules.get(k), quantity));
+            return item != null ? item : e.items.get("other");
+        }
+        if (!english.plural) return english.items.get("other");
+        return quantity == 1 && english.items.containsKey("one") ? english.items.get("one") : english.items.get("other");
+    }
+
     /** "s" or "d" per argument number, 1 to the highest used (gen_catalog.py refuses gaps). */
     static String signature(Iterable<String> texts) {
         TreeMap<Integer, Character> found = new TreeMap<Integer, Character>();
@@ -287,6 +309,11 @@ final class ParityExportText {
         out.put("en", sorted.remove("en"));
         out.putAll(sorted);
         return out;
+    }
+
+    /** ios/Text/<folder>/: empty for a language without iPhone-only translations yet. */
+    private static Map<String, Entry> readIosFolder(Path dir) throws Exception {
+        return Files.isDirectory(dir) ? readFolder(dir) : new TreeMap<String, Entry>();
     }
 
     private static Map<String, Entry> readFolder(Path dir) throws Exception {
