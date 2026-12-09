@@ -479,7 +479,7 @@ extension BackupArchive {
             }
             history = true
             lines.append(en("backup_engine_plan_replace_everything"))
-            for (category, items) in prepared.categories.entries { lines.append(.text(label(category) + ": " + count(category, items))) }
+            for (category, items) in prepared.categories.entries { lines.append(count(category, items)) }
         } else {
             let local = try profiles(live)
             for source in referencedOrdered(prepared, Set(categories)) { mapping.put(source, source) }
@@ -502,7 +502,7 @@ extension BackupArchive {
             for s in prepared.sources where names[s.id] == nil { names[s.id] = s.name }
             for d in needed {
                 let target = mapping[d.source]!
-                if target != SKIP && target != d.source && d.source != LAYOUT_SOURCE { lines.append(en("backup_engine_plan_destination", d.name, names[target] ?? "null")) }
+                if target != SKIP && target != d.source && d.source != LAYOUT_SOURCE { lines.append(BackupLine("backup_engine_plan_destination", [.names([d.name]), .names([names[target] ?? "null"])])) }
             }
             if categories.contains("scooters") {
                 scooters(prepared, live, local, mapping, &result, &lines)
@@ -718,10 +718,12 @@ extension BackupArchive {
         if category == "dashboards" && !replaced.isEmpty, let columns = prepared.preferences["app_settings"]?["dashboard_columns"] {
             var app = result["app_settings"]!; app.put("dashboard_columns", columns); result.put("app_settings", app)
         }
-        let labels = replaced.map { names[$0] ?? "Saved scooter" }
-        let what = category == "dashboards" ? "layouts" : "settings"
-        lines.append(.text(label(category) + ": " + (labels.isEmpty ? "nothing to replace" : "replaces " + what + " for " + labels.joined(separator: ", "))))
-        for target in shared { lines.append(BackupLine("backup_engine_plan_kept", [.category(category), .value(.text(names[target] ?? "Saved scooter"))])) }
+        // Java writes these in English (BackupArchive.plan, its l10n baseline); the iPhone words them from ios_backup_plan_*.
+        let labels = replaced.map { names[$0] }
+        let what = category == "dashboards" ? "ios_backup_plan_replaces_layouts" : "ios_backup_plan_replaces_settings"
+        lines.append(labels.isEmpty ? BackupLine("ios_backup_plan_nothing_to_replace", [.category(category)])
+                                    : BackupLine(what, [.category(category), .names(labels)]))
+        for target in shared { lines.append(BackupLine("backup_engine_plan_kept", [.category(category), .names([names[target]])])) }
         if skipped > 0 { lines.append(BackupLine("backup_engine_plan_category_skipped", quantity: skipped, [.category(category), .value(.number(Int64(skipped)))])) }
     }
 
@@ -793,11 +795,13 @@ extension BackupArchive {
             candidates = candidates.filter { fit.contains($0.path) }
         }
         for recording in candidates { additions += recording.group }
-        let noun = charges ? "charge" : "ride"
+        let noun = charges ? "charges" : "rides"
         lines.append(en(charges ? "backup_engine_plan_charges" : "backup_engine_plan_rides", candidates.count, identical, conflicts))
-        if full > 0 { lines.append(.text(plural(full, noun) + " skipped · \(ChargeSessionStore.MAX_RECORDINGS)-charge limit")) }
-        if notRestored > 0 { lines.append(.text(plural(notRestored, noun) + " skipped · scooter not restored")) }
-        if unreadable > 0 { lines.append(.text(plural(unreadable, noun) + " skipped · unreadable")) }
+        // Java writes these three in English (BackupArchive.recordings, its l10n baseline); the iPhone words them from
+        // ios_backup_plan_*_skipped_*. Only the charge store has a limit (full stays 0 for rides).
+        if full > 0 { lines.append(enPlural("ios_backup_plan_charges_skipped_limit", full, full, ChargeSessionStore.MAX_RECORDINGS)) }
+        if notRestored > 0 { lines.append(enPlural("ios_backup_plan_" + noun + "_skipped_not_restored", notRestored, notRestored)) }
+        if unreadable > 0 { lines.append(enPlural("ios_backup_plan_" + noun + "_skipped_unreadable", unreadable, unreadable)) }
         if let orphans, !orphans.isEmpty { lines.append(enPlural("backup_engine_plan_phone_files_skipped", orphans.count, orphans.count)) }
     }
     static func current(_ journal: URL, _ charge: Bool) throws -> String {
@@ -915,12 +919,15 @@ extension BackupArchive {
         }
         return TextCatalog.render(key, language: language)
     }
-    private static func count(_ category: String, _ items: Int) -> String {
-        if ["scooters", "dashboards", "scooter-preferences", "history"].contains(category) { return plural(items, "scooter") }
-        if category == "preferences" { return plural(items, "setting") }
-        return plural(items, category == "rides" ? "ride" : "charge")
+    /// Replace everything's line per category ("Rides: 3 rides"): English in Java (BackupArchive.plan, its l10n baseline),
+    /// ios_backup_plan_count_* on the iPhone.
+    private static func count(_ category: String, _ items: Int) -> BackupLine {
+        let noun: String
+        if ["scooters", "dashboards", "scooter-preferences", "history"].contains(category) { noun = "scooters" }
+        else if category == "preferences" { noun = "settings" }
+        else { noun = category == "rides" ? "rides" : "charges" }
+        return BackupLine("ios_backup_plan_count_" + noun, quantity: items, [.category(category), .value(.number(Int64(items)))])
     }
-    static func plural(_ count: Int, _ noun: String) -> String { "\(count) \(noun)" + (count == 1 ? "" : "s") }
     /// A review line from the catalog (M's Msg), rendered when read.
     static func en(_ key: String, _ args: TextArgument...) -> BackupLine { BackupLine(key, args.map { .value($0.textArg) }) }
     static func enPlural(_ key: String, _ quantity: Int, _ args: TextArgument...) -> BackupLine {
@@ -955,6 +962,10 @@ public struct BackupLine: Equatable, Sendable {
         case value(TextArg)
         /// A category's name (BackupRegistry.labelMsg), in the line's language.
         case category(String)
+        /// Scooter names joined with ", ", as Java joins them. nil is a backup scooter without a saved name, which Java
+        /// calls "Saved scooter" in English (BackupArchive keeps that as the source's name too): the iPhone words both as
+        /// ios_backup_saved_scooter in the line's language.
+        case names([String?])
     }
     let key: String?
     let quantity: Int64?
@@ -976,6 +987,10 @@ public struct BackupLine: Equatable, Sendable {
             switch $0 {
             case .value(let v): return v
             case .category(let c): return .text(BackupArchive.label(c, language: language))
+            case .names(let names):
+                let english = TextCatalog.render("ios_backup_saved_scooter", language: "en")
+                let unnamed = TextCatalog.render("ios_backup_saved_scooter", language: language)
+                return .text(names.map { name in name.map { $0 == english ? unnamed : $0 } ?? unnamed }.joined(separator: ", "))
             }
         }
         return TextCatalog.render(key, language: language, quantity: quantity, args: values)

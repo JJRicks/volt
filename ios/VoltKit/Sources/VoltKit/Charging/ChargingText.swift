@@ -55,11 +55,19 @@ public enum ChargingText {
     public static func alertWatchTitle(_ target: Int) -> String {
         target >= 100 ? TextCatalog.string("charging_alert_watch_full") : TextCatalog.string("charging_alert_watch_title", target)
     }
-    /// The watch notification's line: Java builds it in English in ChargeAlertPolicy.watchText.
+    /// The watch notification's line. Java builds it in English in ChargeAlertPolicy.watchText (Android's l10n baseline);
+    /// the iPhone says the same words through ios_charging_alert_watch_*, one whole line per case.
     public static func alertWatchText(_ percent: Int?, _ fresh: Bool, _ target: Int) -> String {
-        let goal = target >= 100 ? "alert when full" : "alert at \(target)%"
-        guard let percent else { return goal.prefix(1).uppercased() + goal.dropFirst() }
-        return (fresh ? "\(percent)% now \u{00B7} " : "Last seen \(percent)% \u{00B7} ") + goal
+        let full = target >= 100
+        guard let percent else {
+            return full ? TextCatalog.string("ios_charging_alert_watch_full") : TextCatalog.string("ios_charging_alert_watch_at", target)
+        }
+        if fresh {
+            return full ? TextCatalog.string("ios_charging_alert_watch_now_full", percent)
+                : TextCatalog.string("ios_charging_alert_watch_now_at", percent, target)
+        }
+        return full ? TextCatalog.string("ios_charging_alert_watch_seen_full", percent)
+            : TextCatalog.string("ios_charging_alert_watch_seen_at", percent, target)
     }
     /// charging_alert_title_full, _low, _charged, _paused.
     public static func alertTitle(_ event: ChargeAlertPolicy.Event, _ level: Int) -> String {
