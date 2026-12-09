@@ -169,6 +169,8 @@ sources+=("$APP_DIR/src/com/jjricks/volt/ScooterOffWords.java")
 sources+=("$APP_DIR/src/com/jjricks/volt/KeyRoute.java" "$APP_DIR/src/com/jjricks/volt/NewOwnerKey.java" "$TEST_DIR/KeyRouteTest.java")
 # My scooters' NAVEE account number (2.0.8): derived from a key the NAVEE app sent, never for a made key, never logged.
 sources+=("$APP_DIR/src/com/jjricks/volt/AccountNumber.java" "$TEST_DIR/AccountNumberTest.java")
+# Setup's questions and "Best ways for you" (2.0.8): the ranking, and the connection report's setup record.
+sources+=("$APP_DIR/src/com/jjricks/volt/SetupWays.java" "$TEST_DIR/SetupWaysTest.java")
 # The iPhone parity kit's exporter (reads ProtocolTest's and TelemetryTest's fixtures; run after javac, below).
 sources+=("$TEST_DIR/ParityExport.java" "$TEST_DIR/ParityExportCharging.java")
 # Every exporter tests/parity-exports.tsv lists (one line per file, sorted: add a line there, not here). Extra sources an
@@ -391,6 +393,7 @@ java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.ChargeEvidenceTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.KeyRouteTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.ScooterProfilesTest "$APP_DIR/ios/VoltKit/Sources/VoltKit/Controls/ScooterModels.swift"
 (cd "$APP_DIR" && java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.AccountNumberTest)
+java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.SetupWaysTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.Ut5MaxFastChargeReferenceTest "$TEST_DIR/fixtures/ut5-max-fast-charge-calibration.csv"
 
 for name in StockVoltageReferenceTest; do java -cp "$TEST_BUILD_DIR/classes" "com.jjricks.volt.$name"; done

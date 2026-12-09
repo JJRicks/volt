@@ -405,10 +405,10 @@ final class ExperimentalTriesTests: XCTestCase {
     /// The try list is Android's exactly (ModelRegistry.EXPERIMENTAL_KEYS, NEVER_EXPERIMENTAL, TESTABLE for Help verify).
     func testTheTryListIsAndroidsExactly() {
         XCTAssertEqual(ModelRegistry.experimentalKeys, ["cruise_control", "traction_control", "start_speed", "hill_start_assist",
-            "parking_assist", "hill_descent_control", "headlight", "auto_sensor", "turn_sound", "prompt_tone", "speed_limit"])
+            "parking_assist", "hill_descent_control", "headlight", "auto_sensor", "turn_sound", "prompt_tone", "speed_limit", "energy_recovery"])
         XCTAssertEqual(ModelRegistry.neverExperimental, ["lock", "lock_expiry", "pin", "proximity_key", "maximum_speed",
             "drive_speed_limit", "overspeed_control", "acceleration", "dual_drive", "charge_limit", "timed_charging", "charge_start",
-            "low_power", "long_range_mode", "clock_sync", "energy_recovery", "display_units", "range_algorithm", "ambient_light_mode",
+            "low_power", "long_range_mode", "clock_sync", "display_units", "range_algorithm", "ambient_light_mode",
             "logo_light", "daytime_light"])
         // On every simulator model and region: top speed is never offered as a try (Experimental or Help verify), and the
         // drive-mode limit and overspeed control only on the UT5 MAX (CapabilityResolver.refusedOnPhone). Every Experimental try is on Android's group list, or on a UT5 MAX one of
@@ -451,6 +451,26 @@ final class ExperimentalTriesTests: XCTestCase {
     }
 
     /// speed_limit's try offers Android's LIMIT_8_32 Lab copy only: Off or 8–32 km/h, never above, with Android's caution.
+    /// Android's CapabilityResolverTest (council review 6251818003, F01): group S shows the Off a kept energy recovery try left
+    /// without offering it, and its decision's offValue is that 0, so Clean's circle draws it off (on at Low–High).
+    func testAKeptEnergyRecoveryOffDrawsCleansCircleOff() {
+        var payload = CompatibilityReportTests.seededPayload(); payload[5] = 0
+        let d = CapabilityResolver.decide("energy_recovery", CompatibilityReportTests.fixture, CompatibilityReportTests.status(payload),
+                                          CompatibilityReportTests.runtime())
+        XCTAssertTrue(d.available)
+        XCTAssertEqual(d.current, 0)
+        XCTAssertEqual(d.label(0), "Off")
+        XCTAssertEqual(d.values, [30, 60, 90], "Off is never offered in Scooter settings")
+        XCTAssertFalse(d.allows(0))
+        XCTAssertEqual(d.offValue, 0)
+        XCTAssertEqual(QuickActionLayout.setting(d.current, off: d.offValue, live: true).look, .off)
+        for level in [30, 60, 90] { XCTAssertEqual(QuickActionLayout.setting(level, off: d.offValue, live: true).look, .on, "\(level)") }
+        // A shown value not labelled Off (kick-start below 3 km/h) is never an Off.
+        let start = CapabilityResolver.decide("start_speed", CompatibilityReportTests.fixture, CompatibilityReportTests.status(payload),
+                                              CompatibilityReportTests.runtime())
+        XCTAssertNil(start.offValue)
+    }
+
     func testTheSpeedLimitTryOffersOffOrEightToThirtyTwo() {
         var seen = false
         for e in SimulatorModels.entries {

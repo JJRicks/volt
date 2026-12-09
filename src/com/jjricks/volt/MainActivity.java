@@ -5125,7 +5125,8 @@ public final class MainActivity extends Activity implements ScreenHost {
             rememberModel(p.id,picker[0].choice(),false);
             BleController ble=scooterService.ble;String model=ble.advertisedModelId(p);
             String json=ConnectionReport.json(AppVersion.name(this),Build.VERSION.SDK_INT,Build.MANUFACTURER+" "+Build.MODEL,model,ble.advertisedTransport(p),ble.mtu(),
-                    ble.connectionAttempts(p.id),ble.connectionActivity(p.id));
+                    ble.connectionAttempts(p.id),ble.connectionActivity(p.id),KeyRoute.reported(p.keyRoute,OnboardingScreen.madeKeyRecord(this,p.id)),
+                    OnboardingScreen.setupReport(this,p.id));
             if(email(ConnectionReport.subject(model),ConnectionReport.body(json,picker[0].choice(),model))){preferences.edit().putString(key,"sent").apply();self[0].dismiss();toast(T.mainReportThanksDetails());}
             else toast(T.mainReportNoEmailDetails());
         };
