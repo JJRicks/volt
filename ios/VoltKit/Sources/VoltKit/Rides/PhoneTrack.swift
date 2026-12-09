@@ -49,18 +49,37 @@ public final class PhoneTrack {
     public let rejectedLocationCount, rejectedElevationCount: Int
     public let motionSampleCount: Int64
     public let distanceMeters, ascentMeters, descentMeters: Double?
+    /// Track's extremes for ride details' Acceleration group (RidesScreen.phoneRide): the GPS speed change over every
+    /// accepted fix, the scooter's speed change over every telemetry row, and the motion summaries' linear peak.
+    public let minGpsAccelerationMps2, maxGpsAccelerationMps2: Double?
+    public let minScooterAccelerationMps2, maxScooterAccelerationMps2: Double?
+    public let maxLinearAccelerationMps2: Double?
     public var locationCount: Int { points.count }
     /// Every fix's accuracy (Track.fullAccuracy), and the graph preview's bounded list (Track.accuracy: about 3000).
     public let fullAccuracy: [AccuracySample]
     public let accuracy: [AccuracySample]
 
     init(id: String, placement: String?, points: [Point], rejected: Int, rejectedElevation: Int, motionCount: Int64,
-         distance: Double?, ascent: Double?, descent: Double?, accuracy: [AccuracySample] = []) {
+         distance: Double?, ascent: Double?, descent: Double?, accuracy: [AccuracySample] = [], motionPeak: Double? = nil,
+         scooterAccelerations: [Double?] = []) {
         self.id = id; self.placement = placement; self.points = points
         fullAccuracy = accuracy
         self.accuracy = AccuracySample.bounded(accuracy, limit: 3000)
         rejectedLocationCount = rejected; rejectedElevationCount = rejectedElevation; motionSampleCount = motionCount
         distanceMeters = distance; ascentMeters = ascent; descentMeters = descent
+        maxLinearAccelerationMps2 = motionPeak
+        // Track's constructor: Java's Math.max/min over the values present (a null leaves the other side).
+        var maxG: Double?, minG: Double?, maxS: Double?, minS: Double?
+        for p in points {
+            maxG = PhoneTrack.maxOpt(maxG, p.gpsAccelerationMps2)
+            minG = PhoneTrack.minOpt(minG, p.gpsAccelerationMps2)
+        }
+        for a in scooterAccelerations {
+            maxS = PhoneTrack.maxOpt(maxS, a)
+            minS = PhoneTrack.minOpt(minS, a)
+        }
+        maxGpsAccelerationMps2 = maxG; minGpsAccelerationMps2 = minG
+        maxScooterAccelerationMps2 = maxS; minScooterAccelerationMps2 = minS
     }
 
     /// PhoneRideStore's refusal of a journal too large to load.
@@ -193,6 +212,11 @@ public final class PhoneTrack {
         guard let a else { return b }
         return RideJava.max(a, b)
     }
+    private static func minOpt(_ a: Double?, _ b: Double?) -> Double? {
+        guard let b else { return a }
+        guard let a else { return b }
+        return RideJava.min(a, b)
+    }
 
     /// PhoneRideStore.distanceMeters, with Java's StrictMath.
     static func distanceMeters(_ lat1: Double, _ lon1: Double, _ lat2: Double, _ lon2: Double) -> Double {
@@ -277,7 +301,6 @@ public final class PhoneTrack {
                 } catch is Bad { }
             }
         }
-        _ = motionPeak
         // Derivatives use source-clock observations over >= 2 s, never synthetic zero values.
         for i in telemetry.indices {
             if cancelled() { throw CancellationError() }
@@ -296,12 +319,13 @@ public final class PhoneTrack {
             }
         }
         return try build(id: id, placement: placement, start: start, fixes: fixes, pressures: pressures, telemetry: telemetry,
-                         rejected: rejected, motionCount: motionCount, accuracyRows: accuracyRows, cancelled: cancelled)
+                         rejected: rejected, motionCount: motionCount, motionPeak: motionPeak, accuracyRows: accuracyRows,
+                         cancelled: cancelled)
     }
 
     private static func build(id: String, placement: String?, start: Int64, fixes input: [Fix], pressures: [Pressure],
-                              telemetry: [Telemetry], rejected rejectedIn: Int, motionCount: Int64, accuracyRows: [AccuracySample],
-                              cancelled: () -> Bool) throws -> PhoneTrack {
+                              telemetry: [Telemetry], rejected rejectedIn: Int, motionCount: Int64, motionPeak: Double?,
+                              accuracyRows: [AccuracySample], cancelled: () -> Bool) throws -> PhoneTrack {
         var rejected = rejectedIn
         var points: [Point] = []
         var window: [Int] = []          // indices into points
@@ -450,7 +474,8 @@ public final class PhoneTrack {
                           motionCount: motionCount, distance: hasDistance ? distance : nil, ascent: hasElevation ? ascent : nil,
                           descent: hasElevation ? descent : nil,
                           accuracy: accuracyRows.map { AccuracySample(monoMs: $0.monoMs, wallMs: $0.wallMs, elapsedMs: Swift.max(0, $0.monoMs &- start),
-                                                                      metres: $0.metres, segment: $0.segment) })
+                                                                      metres: $0.metres, segment: $0.segment) },
+                          motionPeak: motionPeak, scooterAccelerations: telemetry.map(\.acceleration))
     }
 }
 
