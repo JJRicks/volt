@@ -23,14 +23,15 @@ final class BackupTransaction {
         BackupArchive.Prepared prepared = approved.prepared;
         RestoreProgress progress = storage.progress();
         // The restore's bar: the check that nothing changed since the review, the history merge, the safety copy (this
-        // phone's data, for a rollback) and putting the backup in place.
+        // phone's data, for a rollback) and putting the backup in place: the added files counted, then the last writes
+        // (the folders, readings history, settings and syncs) without a count, so the bar is full only once it commits.
         long copied = 0;
         if (approved.replace) for (String folder : FOLDERS) copied += size(new File(storage.files(), folder));
         if (approved.history && storage.database().isFile()) copied += storage.database().length();
         long merging = approved.history && !approved.replace ? RestoreProgress.cost(RestoreProgress.HISTORY, new File(new File(prepared.data, "database"), AppDataArchive.DATABASE).length() + storage.database().length()) : 0;
-        progress.plan(new int[]{RestoreProgress.MATCHING, RestoreProgress.RIDES, RestoreProgress.CHARGES, RestoreProgress.HISTORY, RestoreProgress.SAFETY_COPY, RestoreProgress.SAVING},
+        progress.plan(new int[]{RestoreProgress.MATCHING, RestoreProgress.RIDES, RestoreProgress.CHARGES, RestoreProgress.HISTORY, RestoreProgress.SAFETY_COPY, RestoreProgress.SAVING, RestoreProgress.SAVING},
                 new long[]{prepared.rides.size() + prepared.charges.size() + 1L, (prepared.rides.size() + 1L) * RestoreProgress.PER_ITEM, (prepared.charges.size() + 1L) * RestoreProgress.PER_ITEM,
-                        merging, RestoreProgress.cost(RestoreProgress.SAFETY_COPY, copied), (approved.additions.size() + 25L) * RestoreProgress.PER_ITEM});
+                        merging, RestoreProgress.cost(RestoreProgress.SAFETY_COPY, copied), (approved.additions.size() + 1L) * RestoreProgress.PER_ITEM, 24L * RestoreProgress.PER_ITEM});
         BackupArchive.Plan current = BackupArchive.plan(storage, prepared, approved.categories, approved.replace, approved.mapping);
         if (!current.same(approved)) throw new BackupException(BackupException.Code.CHANGED, M.backupEngineSavedDataChangedReview());
         AppDataArchive.checkDatabaseClosed(storage);
@@ -71,15 +72,15 @@ final class BackupTransaction {
             progress.step(RestoreProgress.SAFETY_COPY, copied, RestoreProgress.BYTES);
             AppDataArchive.mkdir(previous);
             writeFile(new File(previous, "prefs.bin"), previousBytes);
-            if (history && databaseExisted) AppDataArchive.copyFile(database, new File(previous, "database/" + AppDataArchive.DATABASE), BackupArchive.HISTORY_BYTES);
-            if (history && databaseExisted) progress.add(database.length());
+            // Each copy counts its bytes as it writes them, so one large file moves the count too (#1038 F05).
+            if (history && databaseExisted) AppDataArchive.copyFile(database, new File(previous, "database/" + AppDataArchive.DATABASE), BackupArchive.HISTORY_BYTES, progress);
             // Copied side by side (each copy synced, as before); the snapshot is whole before anything below runs.
             try (RestoreWorkers copies = new RestoreWorkers()) {
             for (String root : roots) {
                 File from = new File(storage.files(), root), to = new File(previous, "files/" + root); AppDataArchive.mkdir(to);
                 File[] children = from.listFiles();
                 if (from.exists() && children == null) throw new BackupException(M.backupEngineRecordingFolderCouldNotRead());
-                if (children != null) for (File child : children) copies.run(() -> { AppDataArchive.copyFile(child, new File(to, child.getName()), AppDataArchive.MAX_FILE_BYTES); progress.add(child.length()); return null; });
+                if (children != null) for (File child : children) copies.run(() -> { AppDataArchive.copyFile(child, new File(to, child.getName()), AppDataArchive.MAX_FILE_BYTES, progress); return null; });
             }
             copies.await();
             }
@@ -109,6 +110,8 @@ final class BackupTransaction {
                 storage.step("move:" + path);
                 progress.add(1);
             }
+            // The rest has no count: Saving's words stay, and the bar moves on its own until the restore commits (#1038 F06).
+            progress.step(RestoreProgress.SAVING, 0, RestoreProgress.UNCOUNTED);
             for (String root : roots) {
                 File target = new File(storage.files(), root), source = new File(data, "files/" + root);
                 AppDataArchive.deleteTree(target);

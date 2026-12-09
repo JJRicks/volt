@@ -331,6 +331,9 @@ final class BackupArchive {
             }
             Prepared result;
             if ("volt-full-app-data".equals(format)) {
+                // An older (v1) backup lists its sizes only inside what it unpacks, and that reports nothing: its unpacking
+                // has no total, so the bar moves on its own after a moment instead of holding at a tenth (#1038 F01).
+                progress.step(RestoreProgress.UNPACKING, 0, RestoreProgress.UNCOUNTED);
                 AppDataArchive.Prepared legacy = AppDataArchive.extract(storage, payload, data);
                 planChecks(progress, 0, legacy.totalBytes, 0, 0);
                 AppDataArchive.deleteTree(new File(data, "preferences.bin"));
@@ -421,6 +424,10 @@ final class BackupArchive {
             public File work() { return work; }
             public void sync(File directory) throws IOException { storage.syncDirectory(directory); }
         };
+        // A ride file unpacks and checks each ride in RideArchive.stage before its sizes are known here: Unpacking's words
+        // and, with no total, a bar that moves on its own; the checks below then count (#1038 F02). A count of the file's
+        // bytes would read full while stage still checks every ride.
+        storage.progress().step(RestoreProgress.UNPACKING, 0, RestoreProgress.UNCOUNTED);
         RideArchive.Prepared rides = RideArchive.stage(view, in);
         planChecks(storage.progress(), 0, rides.bytes, 0, 0);
         try {
@@ -554,7 +561,6 @@ final class BackupArchive {
         File[] saved = new File(files, "charge-recordings").listFiles();
         progress.step(RestoreProgress.CHARGES, saved == null ? 0 : saved.length, RestoreProgress.ITEMS);
         if (saved != null) for (File charge : sorted(saved)) {
-            progress.add(1);
             String id = charge.getName().substring(0, 36);
             if (!chargeIds.add(id.toLowerCase(Locale.ROOT))) throw new BackupException(M.backupEngineBackupRepeatsChargeRecording());
             ChargeSessionStore.Journal journal = null;
@@ -567,6 +573,7 @@ final class BackupArchive {
                 if (journal.startedWall > 0) charge.setLastModified(journal.startedWall);
                 charges.add(new Recording(id, path, journal.profile, journal.startedWall, journal.startedMono, true, Collections.singletonList(path)));
             }
+            progress.add(1); // once checked, as the comparison counts (#1038 F03)
         }
         Set<String> history = new LinkedHashSet<>();
         File database = new File(data, DATABASE);
@@ -888,7 +895,8 @@ final class BackupArchive {
         RestoreProgress progress = storage.progress();
         progress.step(charges ? RestoreProgress.CHARGES : RestoreProgress.RIDES, staged.size(), RestoreProgress.ITEMS);
         for (Recording recording : staged) {
-            progress.add(1);
+            // Counted once compared, however that ends: the last never reads "1 of 1" while still being read (#1038 F03).
+            try {
             if (!recording.readable) { unreadable++; continue; }
             String target = mapping.get(recording.profile);
             if (target == null || target.equals(SKIP)) { notRestored++; continue; }
@@ -919,6 +927,7 @@ final class BackupArchive {
             if (clocks.containsKey(clock)) { conflicts++; continue; }
             clocks.put(clock, recording.id.toLowerCase(Locale.ROOT));
             candidates.add(recording);
+            } finally { progress.add(1); }
         }
         // The charge store rotates above MAX_RECORDINGS: add only the newest that fit, so nothing here is lost to the count.
         // (Over its budget in bytes it rotates the oldest away too, once they are compressed.)
@@ -1034,7 +1043,11 @@ final class BackupArchive {
     }
     private static String current(File journal, boolean charge) throws IOException {
         if (charge) return ChargeSessionStore.inspectJournal(journal).profile;
-        RideStore.Start start = RideStore.start(journal); if (start == null) throw new BackupException(M.backupEngineBackupContainsUnreadableRide()); return start.scooterId;
+        RideStore.Start start = RideStore.start(journal); if (start != null) return start.scooterId;
+        // START past the journal's first records (all RideStore.start reads): read the whole journal, as staging did, so
+        // whatever staging accepted the review accepts, and it is rewritten only if it names another scooter (#1038 F04).
+        try { return RideStore.inspectStaged(journal).scooterId; }
+        catch (IOException unreadable) { throw new BackupException(M.backupEngineBackupContainsUnreadableRide(), unreadable); }
     }
     /** Replace everything: backup values for every assigned and unassigned key, this phone's
      * excluded keys kept; a finished setup drops wizard progress and dashboard undo is dropped. */
