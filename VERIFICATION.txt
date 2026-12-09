@@ -1,3 +1,166 @@
+VOLT 2.0.8 — SETUP ASKS FIRST, SAVED SCOOTERS VOLT CAN'T READ, BACKUPS CHECKED AFTER SAVING, WARNING CODES AFTER THE RIDE, FASTER LIVE READINGS (versionCode 68)
+Built, swept and tagged at commit 55dd5da9, #982's merge into main,
+December 9, 2026. That merge is the release commit (RELEASING.md step
+2): the candidate was built on it, and the tests, ship_check and the
+VOLT_RELEASE=1 build ran again on it before the draft. Main was still
+at the release commit when the final build ran and when 2.0.8 was
+published, so the checked, built and tagged commit is one SHA (step 7).
+The release APK is identical to the swept one outside META-INF. Its
+hash is recorded below, after publishing.
+
+- Cut from main. Every pull request merged into main since v2.0.7
+  (78820a4b) is in it: 342 pull requests, #686 to #1033 apart from
+  #820, #1019 and #1029 (still open), #980 (closed) and #956 and #1001
+  (issues). 224 of them change only ios/ and the iPhone's CI workflow:
+  the iPhone port, which is not part of this Android release. The ones
+  that change the Android app:
+  - setup: setup asks first (#994), the NAVEE account number (#959,
+    #991), a typed key a scooter may hold and its tie in backups (#972,
+    #989);
+  - saved scooters Volt can't read: hold, then set aside (#993);
+  - Back up & restore: a saved backup checked before it counts (#998),
+    Replace everything (#966), layout files and an unreadable stored
+    dashboard (#961, #973, and #765's blank widget id), no screenshot
+    blocking (#974);
+  - rides and recording: scooter warning codes in ride details (#992),
+    the live chart on long rides, the battery temperature line and
+    "Reading rides…" (#969, #987), journal tails and recording safety
+    (#958, #985, #1000);
+  - riding mode: Range at this pace while Volt is learning (#968, #986),
+    faster live readings (#996, #997, #1006, #1008, #1015, #1017, #1022,
+    #1027, #1031, #1032);
+  - controls and Home: the PIN and proximity switches (#964, #991),
+    controls touch-ups and the XT5 Max (#965, #979), each control's own
+    name in "Applying …" (#981), energy recovery Off as an Experimental
+    try (#988), the EU models note (#1010), the alerts sheet while
+    simulating and Maintenance numbers (#967);
+  - the language top-ups for this release's new texts (#999, #1005,
+    #1012, #1014);
+  - this release's own version, changelog and docs (#982), whose merge
+    is the release commit.
+  That makes 42 that change the Android app. The other 76 change the
+  iPhone port together with its tests, CI or tools, or change only
+  tests, the validation runner, CI, the language tools, docs or the
+  store art: among them #686 and #1025 (the validation runner), #687
+  (2.0.7's record in this file), #1011 and #1020 (the language tools),
+  #1021 (the iPhone's store art) and #1026 (the iPhone's strings). None
+  of the 76 changes the Android app.
+- CI on each merged head: android-build, core-tests and web-setup passed
+  on all 342. english-proof passed where CI's path rules ran it and was
+  skipped where they didn't. The iPhone's swift check passed on every
+  head it ran on (all but #686, #687, #1011 and #1025) apart from #701,
+  #702 and #703, where it was cancelled. The iPhone app job builds only
+  the iPhone app; it failed or was cancelled on 104 heads, mostly before
+  #1009 made it run by hand only, and is not counted here. The release
+  commit passed android-build, core-tests, english-proof, web-setup and
+  swift.
+- The independent review: 341 of the 342 have review passes posted on
+  them, 539 in all; #1006 was reviewed with #1008 in the two combined
+  passes posted on #1008. This record does not recount, pull request by
+  pull request, the head each last pass reviewed or its findings, as
+  2.0.7's record did.
+- run-release-sweep.py lists 421 steps on the release commit, the same
+  list the sweep below ran, 36 more than v2.0.7's 385, none removed
+  (both lists from the script itself): controls-touchups-344, -412 and
+  -fold, dark and light (#965); eu-models-note-344, -412 and -fold dark,
+  -344, -412 and -fold light, and -344-large (#1010);
+  my-scooters-344-large and security-held-412, -412-light and -fold
+  (#991); ride-live-chart-phone and -fold and rides-loading-phone and
+  -fold (#969); ride-warning-codes-phone and -fold (#992);
+  riding-range-learning, -light, -fold and -fold-light (#968);
+  setup-questions-344, -412 and -fold, dark and light (#994);
+  typed-key-offer-344 and -725 (#972); widgets-fallback-412 (#973).
+- Languages: ship_check --release --aapt required on the release commit:
+  PASS. All ten beta languages (es, pt-PT, pt-BR, sv, de, fr, it, nl, tr,
+  pl) have 0 of 4315 keys falling back to English, and aapt 36.1.0
+  compiled every language's texts exactly. The new and changed texts were
+  translated by #999, #1005, #1012 and #1014, made and checked as their
+  pull requests describe.
+- Release candidate checks on the release commit (55dd5da9), December 9,
+  2026, 8:14 to 8:19 AM MST:
+  - Pinned Shizuku dependencies verified. tests/run.sh passes (265
+    suites). The owner-capture guard, capture-owner, hardware-sweep and
+    release-sweep summary tests pass.
+  - VOLT_RELEASE=1 bash build.sh with the release key on that commit:
+    versionName 2.0.8 (no -dev), versionCode 68, signed with 2.0.7's
+    certificate. APK SHA-256
+    d7c7eb80a8fd840f7bf22eae7a9277dbd43e3b17988e54c96a3a4866fcd27372.
+    This is the build the sweep below ran. The release gates passed on it:
+    it is zipaligned and reads 2.0.8 (68). The validation runner was
+    built with the same key.
+- run-release-sweep.py on that build, December 9, 2026, 8:20 to 9:51 AM
+  MST (90 minutes, the finale included), under the owner's standing
+  approval for release candidates on the shared test pool (RELEASING.md
+  step 4, from November 20, 2026). A first start at 8:20 AM was refused
+  before any run started, because its evidence folder was inside the
+  release kit's own git checkout, where the pool's upload skips
+  git-ignored files; nothing ran. It was started again 28 seconds later
+  with the evidence folder set outside the kit folder (RSWEEP_OUT).
+  Emulators on one pool Mac of the shared test pool and on the
+  maintainer's Mac (three lanes for the main run, three for the six
+  Mac-only steps alongside it). The pool Mac gave
+  the final verdict of 117 steps and the maintainer's Mac of 304. The 421
+  steps were spread over three runs, merged by the release kit's
+  merge-tally.py, which keeps each step's newest verdict, and
+  cross-checked with report-merge: the main run (414 steps, done at
+  9:41 AM, 80 minutes after the runs started at 8:21 AM), the compat run
+  (6 steps on the Mac: compat-controls, compat-gating,
+  reveal-motion-night, responsive-modes, charge-transition-344 and -725;
+  6 of 6 passed, done at 8:39 AM), and a finale alone on the Mac
+  (rides-timing and the ride auto-save check). Every step has a verdict.
+  Closing numbers, as merge-tally printed them over the three runs:
+  - Gating steps: 329 passed, 0 failed.
+  - Report-only steps (never counted as passes): 83 ran, 0 did not
+    finish, 9 skipped. The 9 skipped are the en-XA and ar-XB
+    pseudo-locale steps: no pseudo-locale APK was supplied.
+  - The ride auto-save check passed (586 checks).
+  422 tries in the 3 runs:
+  - 100 steps were handed from the Mac's main-run lanes to the pool Mac
+    at 9:16 AM, before they started, when it had a free share; that is
+    not a try.
+  - One step failed once and passed on its rerun: security-held-412-light
+    failed on the pool Mac ("412-light: the timeout says 'Connected'"),
+    and the run's own rerun on the Mac passed it (50 assertions). No
+    verdict changed between the merged runs.
+  - rides-timing passed, alone on the Mac. Best of two cold starts per
+    case, slowest case: first frame 110 ms and service start command
+    98 ms (budgets 1.5 s). In any run, Rides showed its first row within
+    34 ms, and the longest main-thread message on Rides was at most 24 ms
+    cold and 33 ms warm (budget 1 s). The longest main-thread message at
+    launch was 153 ms in any single run.
+- No parked hardware sweep was run for this release, so its own changes
+  are checked on emulators and by tests only. Not yet tried on real
+  hardware in this release's evidence: the one-tap PIN and proximity
+  switches, the XT5 Max's control changes, energy recovery Off, and
+  faster live readings' automatic check on scooters other than the
+  UT5 Ultra X; and everything 2.0.7's list below still owes.
+- ModelRegistry.REPORTED adds 25292 (the XT5 Max, #965) to 2.0.7's
+  22131, 23452, 24162, 24182, 25462 and 25852. Whether a compatibility
+  report with another new Model ID reached the report inbox since 2.0.7
+  is not part of this release's evidence; adding any that did is the
+  owner's step.
+- Published December 9, 2026 at 10:24 AM MST (17:24 UTC) from main, on
+  the owner's go, without a hardware sweep: tag v2.0.8 points at
+  55dd5da9517d4aff574e5a7b4eacf2e5386e4d48, #982's merge, the release
+  commit, and main was still there. Its tests (265 suites), ship_check
+  and VOLT_RELEASE=1 build ran again from 9:51 to 9:56 AM, and the
+  draft was made at 9:57 AM. The release APK (SHA-256
+  c47e4998fd037ce7be9d80549a4ae611cb0b1b48913fd773071ed990fb7e17ec) is
+  content-identical outside META-INF to the swept candidate (88 of 88
+  entries), signed with 2.0.7's certificate, zipaligned, and reads 2.0.8
+  (68). The source ZIP's SHA-256 is
+  168baee906472a9f64ea56fac60bdd62cec2deb73a42868ceeaf2774f18c37ee. The
+  drafted and published assets were downloaded again and matched the
+  final build, the release gates passed on the published APK, the tag
+  and the latest release were checked, and the update check offers its
+  Download: the APK is listed at its expected address. The homepage was
+  deployed from the tag at 10:24 AM MST with site/server/deploy-release.sh;
+  the live variant stayed as chosen, and the deploy's checks passed
+  (every served file of its manifest at its URL, byte for byte, 126 of
+  126). The live page shows Volt 2.0.8.
+
+--- Previous verification ---
+
 VOLT 2.0.7 — RIDING TOTALS, MAINTENANCE NUMBERS, MAP STORAGE, THE SLOW FINISH, KEEP THE SCOOTER ON WHILE CHARGING (versionCode 67)
 Built, swept and tagged at commit 78820a4b, #684's merge into main,
 December 1, 2026. That merge is the release commit (RELEASING.md step
