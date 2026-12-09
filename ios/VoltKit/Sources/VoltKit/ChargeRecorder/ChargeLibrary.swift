@@ -190,6 +190,16 @@ public final class ChargeLibrary {
         try out.truncate(atOffset: UInt64(last + 1))
     }
 
+    /// Whether the journal's last pause line ("p,wall,mono,state") begins a pause, i.e. no line has closed it yet
+    /// (Java's pauseOpen). Lines split as BufferedReader.readLine does (\n, \r\n or \r).
+    static func pauseOpen(_ file: URL) throws -> Bool {
+        let text = String(decoding: try Data(contentsOf: file), as: UTF8.self)
+        var open = false
+        for line in text.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r\n" || $0 == "\r" })
+        where line.hasPrefix("p,") { open = !line.hasSuffix(",0") }
+        return open
+    }
+
     static func append(_ file: URL, _ text: String) throws {
         let data = Data(text.utf8)
         if !FileManager.default.fileExists(atPath: file.path) {

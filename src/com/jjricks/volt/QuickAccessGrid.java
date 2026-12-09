@@ -766,8 +766,8 @@ final class QuickAccessGrid extends ViewGroup {
     }
 
     /**
-     * A control's Off value on this model: the mapped variant's setting labelled Off (none where the model has no Off,
-     * as energy recovery's Low, Medium and High), else the catalog's.
+     * A control's Off value on this model: the mapped variant's setting labelled Off, offered or only shown (group S's
+     * energy recovery Off after a kept Experimental try; none where the model can't hold Off at all), else the catalog's.
      */
     private static Integer offValue(ScooterCommands.Feature feature, CapabilityResolver.Decision decision) {
         if (decision != null && decision.variant != null && decision.values().length > 0) return decision.offValue();

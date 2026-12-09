@@ -796,6 +796,8 @@
     <string name="main_import_imported_owner">Besitzer-Einrichtung importiert</string>
     <!-- src:3d7629a8ac12cc759e89147261e9ffff67fdf8e1 -->
     <string name="main_import_paused">Import pausiert. Wird erneut versucht.</string>
+    <!-- src:b13fde1d8c691a727f5e90642386a1e90f1bba9a -->
+    <string name="main_import_too_many_scooters">Zu viele gespeicherte Scooter. Entferne einen, um den Import abzuschließen.</string>
     <!-- src:2b433aa41ee81ed77194f333fe5c0244b3b8ff3f -->
     <string name="main_import_too_big">Dateien für die Besitzer-Einrichtung müssen kleiner als 1 MiB sein.</string>
     <!-- src:945ba4cb3da60388775a84840764f9e06fb787e7 -->

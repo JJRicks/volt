@@ -64,6 +64,36 @@ extension RideController {
         return load
     }
 
+    /// RideStore.trendWithTemperatures: the Battery temperature line's points for the ride's chart (#969). Nil when it
+    /// can't be read. As the full chart (loadFullChart), the journal's place is taken on the rides queue (quick) and a
+    /// replay, for a ride whose saved preview has no temperatures, runs on the chart queue, so a recording's start or stop
+    /// never waits behind it (#990 r1 F02); the replay is kept back on the rides queue (once per launch). Cancelled, it
+    /// stops between the steps and answers nothing.
+    func loadTemperatureTrend(_ id: String, done: @escaping ([RideStore.Point]?) -> Void) -> TrendLoad {
+        let load = TrendLoad()
+        queue.async { [self] in
+            guard !load.cancelled else { return }
+            let source: RideLibrary.TemperatureTrend?
+            do { source = try library?.temperatureTrendSource(id) } catch { source = nil }
+            guard case .replay(let url, let length, let modified, let fallback)? = source else {
+                var points: [RideStore.Point]?
+                if case .ready(let ready)? = source { points = ready }
+                DispatchQueue.main.async { if !load.cancelled { done(points) } }
+                return
+            }
+            RideController.chartQueue.async { [self] in
+                guard !load.cancelled else { return }
+                let parsed = try? RideLibrary.replayTrend(url, id: id)
+                queue.async { [self] in
+                    var points: [RideStore.Point]? = fallback
+                    if let parsed, !load.cancelled { points = library?.keepReplayed(id, length: length, modified: modified, parsed) ?? fallback }
+                    DispatchQueue.main.async { if !load.cancelled { done(points) } }
+                }
+            }
+        }
+        return load
+    }
+
     final class TrendLoad {
         private let lock = NSLock()
         private var stopped = false

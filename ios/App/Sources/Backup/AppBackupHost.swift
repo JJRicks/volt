@@ -27,7 +27,7 @@ enum AppBackupHost {
     /// restore, and a SavedScooterStore writes only onto the list as stored). The version code is Android's
     /// (AppBackup.ANDROID_VERSION_CODE), never the iPhone's build number.
     static func makeStorage(root: URL = root(), defaults: UserDefaults = .standard, secrets: SecretBackend = KeychainSecretBackend()) throws -> AppBackupStorage {
-        try AppBackupStorage(root: root, defaults: defaults, scooters: SavedScooterStore(storage: UserDefaultsScooterListStorage(defaults: defaults)),
+        try AppBackupStorage(root: root, defaults: defaults, scooters: SavedScooterStore(storage: UserDefaultsScooterListStorage(defaults: defaults), secrets: secrets),
                              secrets: secrets, versionCode: AppBackup.ANDROID_VERSION_CODE, history: SQLiteHistoryDatabase(), layouts: DashboardTransferLayoutReader())
     }
 

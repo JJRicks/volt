@@ -95,6 +95,21 @@ try:
         for stem, target in (('backup-categories', name), ('setup-paths', name + '-setup-paths')):
             for suffix in ('.png', '.census.tsv', '.census-error.txt'):
                 run('pull', external + stem + suffix, str(args.out / (target + suffix)), check=False)
+    # A save the provider truncates counts as no backup (BackupSaveCheck, 2.0.8): no key recorded, and Forget still says
+    # Save backup first in a new process. Run at the phone and unfolded Fold sizes, dark, keeping a render of the message.
+    for label, size in (('phone', '1080x2400'), ('fold', '2074x2153')):
+        run('shell', 'wm', 'size', size); run('shell', 'wm', 'density', '420'); run('shell', 'settings', 'put', 'system', 'font_scale', '1')
+        run('shell', 'cmd', 'uimode', 'night', 'yes')
+        clear()
+        for permission in ('BLUETOOTH_SCAN', 'BLUETOOTH_CONNECT', 'POST_NOTIFICATIONS'):
+            run('shell', 'pm', 'grant', PACKAGE, 'android.permission.' + permission, check=False)
+        shot = 'backup-save-unchecked-' + label + '-dark'
+        if instrument('save-check-truncate-' + label, 'PartsValidation', '-e', 'part', 'BackupSaveCheckValidation', '-e', 'mode', 'truncate', '-e', 'theme', 'dark', '-e', 'shot', shot):
+            for suffix in ('.png', '.census.tsv', '.census-error.txt'):
+                run('pull', external + shot + suffix, str(args.out / (shot + suffix)), check=False)
+            instrument('save-check-forget-' + label, 'PartsValidation', '-e', 'part', 'BackupSaveCheckValidation', '-e', 'mode', 'forget')
+    run('shell', 'wm', 'size', original_size.group(1) if original_size else 'reset', check=False)
+    run('shell', 'wm', 'density', original_density.group(1) if original_density else 'reset', check=False)
     clear()
     # The maintenance journey binds the real service; Bluetooth itself stays disabled.
     for permission in ('BLUETOOTH_SCAN', 'BLUETOOTH_CONNECT', 'POST_NOTIFICATIONS'):

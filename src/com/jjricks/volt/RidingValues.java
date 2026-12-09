@@ -508,12 +508,27 @@ final class RidingValues {
     /**
      * The speed riding mode's stillness gates judge (Lock and the other stopped controls showing, and a lock tap's wait for a
      * complete stop): the push's live speed, or a fresh faster speed (FAST_SPEED_FRESH_MS) above it, so either one saying
-     * moving counts as moving. A faster 0 never makes a missing push a stop: null stays null.
+     * moving counts as moving. A faster 0 never makes a missing push a stop: null stays null. The 0x71 answers' moving
+     * evidence (FastSpeedReads.movingKmh: any answer whose byte wasn't 0, shown or not, kept through a refused, dropped or
+     * disagreeing read) raises it too while fresh: it only ever adds moving (review of b7251ffe, F06, F11).
      */
-    static Double gateKmh(Double pushKmh, Double fastKmh, long fastMs, long nowMs) {
-        boolean fresh = fastKmh != null && Double.isFinite(fastKmh) && fastMs >= 0 && nowMs >= fastMs && nowMs - fastMs <= FAST_SPEED_FRESH_MS;
-        if (!fresh || fastKmh <= 0) return pushKmh;
-        return pushKmh == null ? fastKmh : Math.max(pushKmh, fastKmh);
+    static Double gateKmh(Double pushKmh, Double fastKmh, long fastMs, Double movingKmh, long movingMs, long nowMs) {
+        Double kmh = pushKmh;
+        if (fresh(fastKmh, fastMs, nowMs) && fastKmh > 0) kmh = kmh == null ? fastKmh : Math.max(kmh, fastKmh);
+        if (kmh != null && fresh(movingKmh, movingMs, nowMs) && movingKmh > 0) kmh = Math.max(kmh, movingKmh);
+        return kmh;
+    }
+    private static boolean fresh(Double kmh, long ms, long nowMs) {
+        return kmh != null && Double.isFinite(kmh) && ms >= 0 && nowMs >= ms && nowMs - ms <= FAST_SPEED_FRESH_MS;
+    }
+    /**
+     * The Max riding mode shows: the session's (pushes, and faster speeds a later push agreed with: FastSpeedReads.top), or
+     * the faster speed on screen when that is higher, so Max is never below the speed shown. The one on screen is never
+     * kept: a later push may disagree with it (review of b7251ffe, F14).
+     */
+    Double shownMaxKmh(Double sessionMaxKmh, long nowMs) {
+        if (sessionMaxKmh == null || !fastShown(nowMs) || !(fastKmh > sessionMaxKmh)) return sessionMaxKmh;
+        return fastKmh;
     }
     /**
      * Whether riding mode keeps looking for a newer faster speed between its once-a-second refreshes: only with Volt in front

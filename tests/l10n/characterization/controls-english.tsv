@@ -1644,8 +1644,8 @@ variant ModelRegistry.OEM_ENERGY decision oemLabel 255	255
 variant ModelRegistry.OEM_ENERGY_NO_OFF id	energy_recovery.levels_no_off
 variant ModelRegistry.OEM_ENERGY_NO_OFF label -1	-1
 variant ModelRegistry.OEM_ENERGY_NO_OFF decision oemLabel -1	-1
-variant ModelRegistry.OEM_ENERGY_NO_OFF label 0	0
-variant ModelRegistry.OEM_ENERGY_NO_OFF decision oemLabel 0	0
+variant ModelRegistry.OEM_ENERGY_NO_OFF label 0	Off
+variant ModelRegistry.OEM_ENERGY_NO_OFF decision oemLabel 0	Off
 variant ModelRegistry.OEM_ENERGY_NO_OFF label 1	1
 variant ModelRegistry.OEM_ENERGY_NO_OFF decision oemLabel 1	1
 variant ModelRegistry.OEM_ENERGY_NO_OFF label 2	2
@@ -4102,6 +4102,59 @@ variant ModelRegistry.TRY[speed_limit] label 81	81 km/h
 variant ModelRegistry.TRY[speed_limit] label 100	100 km/h
 variant ModelRegistry.TRY[speed_limit] label 101	101 km/h
 variant ModelRegistry.TRY[speed_limit] label 255	255 km/h
+variant ModelRegistry.TRY[energy_recovery] id	energy_recovery.levels.lab
+variant ModelRegistry.TRY[energy_recovery] label -1	-1
+variant ModelRegistry.TRY[energy_recovery] decision oemLabel -1	-1
+variant ModelRegistry.TRY[energy_recovery] label 0	Off
+variant ModelRegistry.TRY[energy_recovery] decision oemLabel 0	Off
+variant ModelRegistry.TRY[energy_recovery] label 1	1
+variant ModelRegistry.TRY[energy_recovery] decision oemLabel 1	1
+variant ModelRegistry.TRY[energy_recovery] label 2	2
+variant ModelRegistry.TRY[energy_recovery] decision oemLabel 2	2
+variant ModelRegistry.TRY[energy_recovery] label 3	3
+variant ModelRegistry.TRY[energy_recovery] decision oemLabel 3	3
+variant ModelRegistry.TRY[energy_recovery] label 4	4
+variant ModelRegistry.TRY[energy_recovery] decision oemLabel 4	4
+variant ModelRegistry.TRY[energy_recovery] label 5	5
+variant ModelRegistry.TRY[energy_recovery] decision oemLabel 5	5
+variant ModelRegistry.TRY[energy_recovery] label 8	8
+variant ModelRegistry.TRY[energy_recovery] decision oemLabel 8	8
+variant ModelRegistry.TRY[energy_recovery] label 20	20
+variant ModelRegistry.TRY[energy_recovery] decision oemLabel 20	20
+variant ModelRegistry.TRY[energy_recovery] label 25	25
+variant ModelRegistry.TRY[energy_recovery] decision oemLabel 25	25
+variant ModelRegistry.TRY[energy_recovery] label 30	Low
+variant ModelRegistry.TRY[energy_recovery] decision oemLabel 30	Low
+variant ModelRegistry.TRY[energy_recovery] label 31	31
+variant ModelRegistry.TRY[energy_recovery] decision oemLabel 31	31
+variant ModelRegistry.TRY[energy_recovery] label 32	32
+variant ModelRegistry.TRY[energy_recovery] decision oemLabel 32	32
+variant ModelRegistry.TRY[energy_recovery] label 33	33
+variant ModelRegistry.TRY[energy_recovery] decision oemLabel 33	33
+variant ModelRegistry.TRY[energy_recovery] label 40	40
+variant ModelRegistry.TRY[energy_recovery] decision oemLabel 40	40
+variant ModelRegistry.TRY[energy_recovery] label 50	50
+variant ModelRegistry.TRY[energy_recovery] decision oemLabel 50	50
+variant ModelRegistry.TRY[energy_recovery] label 60	Medium
+variant ModelRegistry.TRY[energy_recovery] decision oemLabel 60	Medium
+variant ModelRegistry.TRY[energy_recovery] label 61	61
+variant ModelRegistry.TRY[energy_recovery] decision oemLabel 61	61
+variant ModelRegistry.TRY[energy_recovery] label 70	70
+variant ModelRegistry.TRY[energy_recovery] decision oemLabel 70	70
+variant ModelRegistry.TRY[energy_recovery] label 80	80
+variant ModelRegistry.TRY[energy_recovery] decision oemLabel 80	80
+variant ModelRegistry.TRY[energy_recovery] label 81	81
+variant ModelRegistry.TRY[energy_recovery] decision oemLabel 81	81
+variant ModelRegistry.TRY[energy_recovery] label 90	High
+variant ModelRegistry.TRY[energy_recovery] decision oemLabel 90	High
+variant ModelRegistry.TRY[energy_recovery] label 91	91
+variant ModelRegistry.TRY[energy_recovery] decision oemLabel 91	91
+variant ModelRegistry.TRY[energy_recovery] label 100	100
+variant ModelRegistry.TRY[energy_recovery] decision oemLabel 100	100
+variant ModelRegistry.TRY[energy_recovery] label 101	101
+variant ModelRegistry.TRY[energy_recovery] decision oemLabel 101	101
+variant ModelRegistry.TRY[energy_recovery] label 255	255
+variant ModelRegistry.TRY[energy_recovery] decision oemLabel 255	255
 variant ModelRegistry.START_3_5_TRY id	start_speed.3_5.lab
 variant ModelRegistry.START_3_5_TRY label -1	-1
 variant ModelRegistry.START_3_5_TRY label 0	0 km/h
@@ -6157,6 +6210,8 @@ caution ModelRegistry.TRY[prompt_tone] ut5 0	null
 caution ModelRegistry.TRY[prompt_tone] lab 0	null
 caution ModelRegistry.TRY[speed_limit] ut5 0	null
 caution ModelRegistry.TRY[speed_limit] lab 0	null
+caution ModelRegistry.TRY[energy_recovery] ut5 0	null
+caution ModelRegistry.TRY[energy_recovery] lab 0	null
 caution ModelRegistry.START_3_5_TRY note0 -1	Kick-start speed below 3 km/h. The official app shows a caution for this change.
 caution ModelRegistry.START_3_5_TRY note0 0	Kick-start speed below 3 km/h. The official app shows a caution for this change.
 caution ModelRegistry.START_3_5_TRY note0 1	Kick-start speed below 3 km/h. The official app shows a caution for this change.
@@ -8377,6 +8432,11 @@ refusal encode ModelRegistry.TRY[speed_limit] 1	The official app doesn't offer t
 refusal encode ModelRegistry.TRY[speed_limit] 7	The official app doesn't offer this value
 refusal encode ModelRegistry.TRY[speed_limit] 33	The official app doesn't offer this value
 refusal encode ModelRegistry.TRY[speed_limit] 101	The official app doesn't offer this value
+refusal encode ModelRegistry.TRY[energy_recovery] -1	The official app doesn't offer this value
+refusal encode ModelRegistry.TRY[energy_recovery] 1	The official app doesn't offer this value
+refusal encode ModelRegistry.TRY[energy_recovery] 7	The official app doesn't offer this value
+refusal encode ModelRegistry.TRY[energy_recovery] 33	The official app doesn't offer this value
+refusal encode ModelRegistry.TRY[energy_recovery] 101	The official app doesn't offer this value
 refusal encode ModelRegistry.START_3_5_TRY -1	The official app doesn't offer this value
 refusal encode ModelRegistry.START_3_5_TRY 0	The official app doesn't offer this value
 refusal encode ModelRegistry.START_3_5_TRY 1	The official app doesn't offer this value

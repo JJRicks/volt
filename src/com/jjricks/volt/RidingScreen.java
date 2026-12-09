@@ -880,7 +880,7 @@ final class RidingScreen implements AppScreen {
     }
     /** The speed the stillness gates judge: the push's, or a fresh faster speed above it (RidingValues.gateKmh). */
     private static Double gateKmh(BleController ble, long now) {
-        return RidingValues.gateKmh(ble.telemetry.liveSpeedKmh(now), ble.fastSpeedKmh(), ble.fastSpeedMs(), now);
+        return RidingValues.gateKmh(ble.telemetry.liveSpeedKmh(now), ble.fastSpeedKmh(), ble.fastSpeedMs(), ble.fastMovingKmh(), ble.fastMovingMs(), now);
     }
 
     @Override public View view() { return view; }
@@ -1022,8 +1022,10 @@ final class RidingScreen implements AppScreen {
             fastShownMs = ble.fastSpeedMs();
             Double fastKmh = ble.fastSpeedKmh();
             session.values.fastSpeed(fastKmh, fastShownMs);
-            // Max counts the faster speed riding mode shows, so it is never below the speed on screen (review of 77667bf6, F09).
-            if (fastKmh != null) session.speed().top(fastKmh);
+            // Max keeps only the faster speeds a later push agreed with, since this session opened (review of b7251ffe, F14,
+            // F13); the one on screen counts while it shows (shownMaxKmh).
+            Double fastTop = ble.fastSpeedTop(session.openedMs);
+            if (fastTop != null) session.speed().top(fastTop);
             // And the power the extra battery reads bring: only riding mode's power readout and bar show it (shownPower).
             fastPowerShownMs = ble.fastPowerMs();
             session.values.fastPower(ble.fastPowerW(), fastPowerShownMs);
@@ -1543,7 +1545,7 @@ final class RidingScreen implements AppScreen {
                 boolean average = content.equals(RidingLayout.AVERAGE_SPEED);
                 s.rungs = average ? new String[]{T.ridingLabelAverageSpeed(), T.ridingLabelAverageSpeedShort()}
                         : new String[]{T.ridingLabelMaxSpeed(), T.ridingLabelMaxSpeedShort()};
-                Double kmh = average ? session.averageKmh() : session.maxKmh();
+                Double kmh = average ? session.averageKmh() : v.shownMaxKmh(session.maxKmh(), now);
                 if (kmh == null) { none(s); break; }
                 split(s, Fmt.quantity(Fmt.decimalNumber(Locale.US, speedIn(kmh, units), 1), Fmt.unit(speedUnit(units))));
                 break;
@@ -3819,7 +3821,7 @@ final class RidingScreen implements AppScreen {
                 sample = v.shownSpeedReading(now);
                 top = RidingFrames.ringTop(fastestKmh > 0 ? fastestKmh : null, units);
                 if (speed.kmh != null) { value = RidingFocus.distance(speed.kmh, units); if (speed.stale) tint = ui.dim; }
-                Double maxKmh = session.maxKmh(), averageKmh = session.averageKmh();
+                Double maxKmh = v.shownMaxKmh(session.maxKmh(), now), averageKmh = session.averageKmh();
                 if (maxKmh != null) maxShare = RidingFrames.share(RidingFocus.distance(maxKmh, units), top);
                 if (averageKmh != null) averageShare = RidingFrames.share(RidingFocus.distance(averageKmh, units), top);
                 if (speed.kmh == null && speed.lastKmh != null)

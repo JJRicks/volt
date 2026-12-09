@@ -1018,4 +1018,12 @@
     <string name="more_paired">Gekoppeld</string>
     <!-- src:3068c3e0ae9f2abb9ae3ed2527e82538eb6cc207 -->
     <string name="more_security_notice">Test terwijl de step geparkeerd staat. Nadat ontgrendelen bij nabijheid is aangezet, kan de verbinding met de step even worden verbroken; Volt maakt opnieuw verbinding en bevestigt de wijziging.</string>
+    <!-- src:50084e06e435726f12bf0298d990f49e48ed1d63 -->
+    <string name="more_scooters_unreadable_notice">Sommige opgeslagen gegevens van je steps kunnen niet worden gelezen. Volt bewaart ze ongewijzigd. Wijzigingen aan je steps worden pas opgeslagen als je deze gegevens apart zet.</string>
+    <!-- src:181a32c071eedbf0bf06d9d06ff8a927e74c8600 -->
+    <string name="more_scooters_unreadable_set_aside">Apart zetten</string>
+    <!-- src:df6033571207ddf96ea9b2ab5cf0441acbf46fae -->
+    <string name="more_scooters_unreadable_confirm_body">Steps die Volt kan lezen, blijven in je lijst. De rest blijft ongewijzigd op deze telefoon en wordt opgenomen in je volgende back-up.</string>
+    <!-- src:e4a033a8c66af852e56ce85909d909c96cb122f9 -->
+    <string name="more_scooters_unreadable_first">Zet eerst de opgeslagen stepgegevens die Volt niet kan lezen apart, in ‘Mijn steps’.</string>
 </resources>

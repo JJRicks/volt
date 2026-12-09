@@ -119,6 +119,15 @@ public final class RidesScreen implements AppScreen {
     private Ui.ChartView liveChart;
     private final ExecutorService phoneLoader = Executors.newSingleThreadExecutor(r -> { Thread t = new Thread(r, "phone-ride-preview"); t.setDaemon(true); return t; });
     private final ExecutorService chartLoader = Executors.newSingleThreadExecutor(r -> { Thread t = new Thread(r, "full-ride-chart"); t.setDaemon(true); return t; });
+    /**
+     * Ride details' warning code reads (WarningSection): their own low-priority thread, so the full chart load (Expand)
+     * on chartLoader never waits behind them (#992 round 1, F05).
+     */
+    private final ExecutorService warningLoader = Executors.newSingleThreadExecutor(r -> { Thread t = new Thread(r); t.setDaemon(true); t.setPriority(Thread.MIN_PRIORITY); warningThread = t; return t; });
+    /** warningLoader's thread (the emulator validation tells its reads apart by it). */
+    private volatile Thread warningThread;
+    /** The warning codes sections on screen now: a page opening over them or closing again rechecks their reads. */
+    private final Set<WarningSection> attachedWarnings = new LinkedHashSet<WarningSection>();
     private final ExecutorService thumbLoader = Executors.newSingleThreadExecutor(r -> { Thread t = new Thread(r, "ride-thumbnails"); t.setDaemon(true); t.setPriority(Thread.MIN_PRIORITY); return t; });
     /** Reads saved rides when the cache can't answer, so Rides never replays a journal on the UI thread. */
     private final ExecutorService rideListLoader = Executors.newSingleThreadExecutor(r -> { Thread t = new Thread(r, RIDE_LIST_THREAD); t.setDaemon(true); return t; });
@@ -1106,9 +1115,9 @@ public final class RidesScreen implements AppScreen {
             holder[0] = dialog; show(dialog, PAGE, () -> {
                 if (detailsDialog == dialog) { detailsRide = null; detailsDialog = null; detailsScroller = null; detailsClosed = null; }
                 if (arriving != null && id.equals(arriving.ride)) arriving = null;
-                chartsCovered();
+                chartsCovered(); warningsCovered();
             });
-            chartsCovered();
+            chartsCovered(); warningsCovered();
             if (arriving != null && id.equals(arriving.ride)) arrived(scroller, body);
         } catch (IOException e) { host.toast(T.ridesToastRecordingUnreadable()); }
     }
@@ -1166,12 +1175,84 @@ public final class RidesScreen implements AppScreen {
             energy.get(0).setContentDescription((batteryGain ? T.ridesBatteryGainDescriptionCount(Math.round(Math.abs(ride.batteryDropPercent)), Math.round(Math.abs(ride.batteryDropPercent)))
                     : T.ridesBatteryDropDescriptionCount(Math.round(Math.abs(ride.batteryDropPercent)), Math.round(Math.abs(ride.batteryDropPercent)))));
         reasonOnTap(energy.get(1), efficiencyReason(ride));
+        body.addView(new WarningSection(ride));
         LinearLayout phone = vertical(); body.addView(phone);
         detailSections(body, ride.id, ride, measured, afterDelete);
         if (service.phoneRides != null) new PhoneOverview(ride.id, route, phone, graph);
         // No phone readings will come for this ride: the kept view is final now (council round 2).
         if (!phoneComing(ride.id)) graph.keptView = null;
     }
+    /**
+     * Scooter warning codes, under Battery and energy: only on a ride where the scooter sent one (RideStore.WarningCode),
+     * one row per occurrence in time order, worded as riding mode's chip ("Code 36"), and past the first
+     * MAX_WARNING_CODES a line saying how many more were left out. A summary from the saved index keeps none, so its
+     * codes are read on warningLoader (RideStore.withWarningCodes, which may replay the journal; a finished replay is
+     * cached there, so reopening the ride reads none again) and the section fills in then. That read runs only while the
+     * section is on screen: leaving it (another ride shown, the page closed, the app in the background) or a page over it
+     * cancels the read, and generation drops a cancelled read's late result (#992 round 1, F05).
+     */
+    private final class WarningSection extends LinearLayout {
+        final String rideId;
+        /** Shown already (the summary knew its codes, or the read landed); then nothing is read. */
+        boolean known;
+        java.util.concurrent.Future<?> load; int generation;
+        WarningSection(RideStore.Summary ride) {
+            super(host.activity()); setOrientation(VERTICAL); setTag("ride_warning_codes");
+            rideId = ride.id;
+            if (ride.warningCodes != null) rows(ride.warningCodes, ride.warningCodesOmitted);
+        }
+        /** Starts or cancels the read to match: codes not known yet, and the section on screen with no page over it. */
+        void load() {
+            if (rideId == null) return; // still being built
+            boolean onScreen = isAttachedToWindow() && isShown() && getWindowVisibility() == VISIBLE && !coveredByPage(this);
+            if (closed || known || !onScreen) { cancel(); return; }
+            if (load != null) return;
+            final RideStore store = service.rides; final int current = ++generation;
+            try {
+                load = warningLoader.submit(() -> {
+                    RideStore.Summary read;
+                    try { read = store.withWarningCodes(rideId); } catch (IOException | RuntimeException unreadable) { read = null; }
+                    final RideStore.Summary result = read;
+                    host.activity().runOnUiThread(() -> {
+                        if (closed || current != generation) return;
+                        load = null;
+                        // An unreadable journal shows nothing, as a ride without codes does.
+                        if (result != null && result.warningCodes != null) rows(result.warningCodes, result.warningCodesOmitted);
+                        else known = true;
+                    });
+                });
+            } catch (java.util.concurrent.RejectedExecutionException screenClosed) { load = null; }
+        }
+        void cancel() {
+            generation++;
+            if (load != null) { load.cancel(true); load = null; }
+        }
+        private void rows(List<RideStore.WarningCode> codes, long omitted) {
+            known = true; removeAllViews();
+            if (codes.isEmpty()) return;
+            addView(ui.sectionLabel(T.ridesWarningCodes()));
+            LinearLayout card = ui.groupCard();
+            for (RideStore.WarningCode code : codes) {
+                String start = DisplayTime.clockSeconds(service, preferences, code.startWallMs)[0];
+                // Whole seconds, and never "0s": a code seen at a single reading still showed.
+                String lasted = code.toEnd ? T.ridesWarningCodeToEnd() : duration(Math.max(1000, (code.durationMs + 500) / 1000 * 1000L));
+                valueRow(card, T.ridingWarningCodeShort(Fmt.integer(code.code)), T.ridesWarningCodeWhen(start, lasted));
+            }
+            addView(card);
+            if (omitted > 0) {
+                int more = (int) Math.min(Integer.MAX_VALUE, omitted);
+                note(this, T.ridesWarningCodesMore(more, more));
+            }
+            note(this, T.ridesWarningCodesNote());
+        }
+        @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); attachedWarnings.add(this); load(); }
+        @Override protected void onDetachedFromWindow() { attachedWarnings.remove(this); cancel(); super.onDetachedFromWindow(); }
+        /** Hidden (the app in the background, or a parent gone) cancels the read; shown again restarts it. */
+        @Override protected void onWindowVisibilityChanged(int visibility) { super.onWindowVisibilityChanged(visibility); load(); }
+        @Override protected void onVisibilityChanged(View changed, int visibility) { super.onVisibilityChanged(changed, visibility); load(); }
+    }
+    /** A page opened or closed: each warning codes section it covers or uncovers cancels or restarts its read. */
+    private void warningsCovered() { for (WarningSection section : new ArrayList<WarningSection>(attachedWarnings)) section.load(); }
     /** A phone overview for this ride is still loading its readings and map. */
     private boolean phoneComing(String id) {
         for (Runnable refresher : phoneRefreshers) if (refresher instanceof PhoneOverview && ((PhoneOverview) refresher).id.equals(id)) return true;
@@ -2368,8 +2449,8 @@ public final class RidesScreen implements AppScreen {
             });
             AlertDialog comparison = new AlertDialog.Builder(host.activity()).setCustomTitle(titleView(T.ridesCompareSheetRides(), T.ridesCompareSheetTitle())).setView(scroller).setPositiveButton(T.commonDone(), null).create();
             comparisonDialog = comparison; comparisonScroller = scroller; comparisonOrder = ++windowOrder;
-            show(comparison, PAGE, () -> { if (comparisonDialog == comparison) comparisonDialog = null; chartsCovered(); });
-            chartsCovered();
+            show(comparison, PAGE, () -> { if (comparisonDialog == comparison) comparisonDialog = null; chartsCovered(); warningsCovered(); });
+            chartsCovered(); warningsCovered();
         } catch (IOException e) { host.toast(T.ridesToastCompareFailed()); }
     }
     /** A ride's name: the owner's, or the default name (also Hub search's ride results). */
@@ -3262,7 +3343,7 @@ public final class RidesScreen implements AppScreen {
     }
     @Override public void close() {
         if (wide && !closed) wideListScroll = scroll.getScrollY();
-        closed = true; phoneRefreshers.clear(); phoneLoader.shutdownNow(); chartLoader.shutdownNow();
+        closed = true; phoneRefreshers.clear(); phoneLoader.shutdownNow(); chartLoader.shutdownNow(); warningLoader.shutdownNow();
         if (history != null) history.removeCallbacks(loadingTick);
         if (totals != null) totals.close();
         // Not interrupted: a read in progress finishes and fills the ride cache for the next visit.

@@ -82,8 +82,8 @@ final class RidingSpeed {
     }
 
     /**
-     * A faster live reading riding mode shows (FastSpeedReads): it raises Max only, so Max is never below the speed on
-     * screen. Nothing else (the average, the moving time) takes it; before the first pushed reading it is ignored.
+     * A faster live reading a later push agreed with (FastSpeedReads.top): it raises Max only. Nothing else (the average,
+     * the moving time) takes it; before the first pushed reading it is ignored.
      */
     synchronized void top(double kmh) { if (seen && Double.isFinite(kmh) && kmh >= MOVING_KMH) topKmh = Math.max(topKmh, kmh); }
 

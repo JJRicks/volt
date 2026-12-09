@@ -244,4 +244,46 @@
     <string name="onboarding_hero_model_connected" volt:src="30c1bb75b7c5eca26bb01d8ba60f75a349978f6e">Patinete NAVEE %1$s, conectado</string>
     <string name="onboarding_hero_connected" volt:src="e363383fb5ec83c798976b7fd228d7f82d9b5927">Patinete NAVEE UT5 MAX, conectado</string>
     <string name="onboarding_hero" volt:src="ac9d30c02516108c170cc923800e5814ebf9193a">Patinete NAVEE UT5 MAX</string>
+    <string name="onboarding_have_title" volt:src="2f39be44f5a311567851000f7fa00b5264f17321">Você já tem uma chave de proprietário ou um backup?</string>
+    <string name="onboarding_have_body" volt:src="a9f42ae655dff952ae2caaf49a7be056707f8992">Uma chave de proprietário, um arquivo de proprietário, um backup do Volt ou o Volt em outro telefone.</string>
+    <string name="onboarding_have_yes" volt:src="cef3230855473cdcbcae9be70166af47f9aa1bb8">Sim, tenho</string>
+    <string name="onboarding_have_yes_detail" volt:src="5e2ba36abab757dbd557f7f2d91b8c926d2a6f5e">Chave, arquivo, número da conta ou backup do Volt</string>
+    <string name="onboarding_have_no" volt:src="5b513535c95c17682f39b37205e13f555ebac28f">Não, é minha primeira vez</string>
+    <string name="onboarding_have_no_detail" volt:src="3cc9e5ddcafb0f052f320dc010ced44a1b1eb44b">O Volt ajuda você a obter uma chave</string>
+    <string name="onboarding_navee_title" volt:src="b00bea6e1e1958c1ea3ca2330b12a683a6b62703">Continuar usando o app NAVEE com este patinete?</string>
+    <string name="onboarding_navee_body" volt:src="b0d4e177f50387c74a9a32f1287674427d57c591">O Volt pode compartilhar a chave do app NAVEE para que os dois apps funcionem. Ou o Volt cria sua própria chave, e o app NAVEE deixa de funcionar com este patinete.</string>
+    <string name="onboarding_navee_keep" volt:src="1ee9a12b9b9c18035ce3748052bd98f3e25f7ebe">Sim, continuar usando</string>
+    <string name="onboarding_navee_keep_detail" volt:src="151409ef6ea51114bcd159347c169d9c7d939986">O Volt copia a chave do app NAVEE</string>
+    <string name="onboarding_navee_volt_only" volt:src="093949683e721cf4279764cca348df7159e35a68">Não, somente o Volt</string>
+    <string name="onboarding_navee_volt_only_detail" volt:src="2b4d9cf36e8e1f9f902113f66dace77b9577e84d">Criar uma nova chave de proprietário · não precisa de nada</string>
+    <string name="onboarding_navee_not_sure" volt:src="912ce5ea7fcdd117d16a2a6e552369d558985d47">Não tem certeza? Continue usando por enquanto</string>
+    <string name="onboarding_kit_title" volt:src="46d176f6e58d795a2a983abefe657a3647cdd8fe">O que você tem?</string>
+    <string name="onboarding_kit_body" volt:src="14ff88a899b488e552b66bb5d308cd46946fe5cb">Marque tudo o que você pode usar. O Volt escolhe o método mais fácil.</string>
+    <string name="onboarding_kit_phone" volt:src="bc726c146918e684c99e763f956fe4ee27ed2940">Telefone Android</string>
+    <string name="onboarding_kit_phone_detail" volt:src="5e62167e878c443f310de8e39f3e17a7886d0946">Este telefone</string>
+    <string name="onboarding_kit_show" volt:src="a911029b367f795759bf8080e2409f6c39477fa7">Mostrar meus métodos</string>
+    <string name="onboarding_ways_title" volt:src="01af4a790188e6214e541af74d73a84abf856201">Melhores métodos para você</string>
+    <string name="onboarding_ways_other" volt:src="e0b9cfe468ea87f9cf060d8c6736f1cf4222dfe4">Outros métodos</string>
+    <string name="onboarding_ways_change" volt:src="cd8a36e9e1b2c8078958818b0aa23695ec393ac9">Alterar</string>
+    <string name="onboarding_ways_summary_key" volt:src="859a83920eb2e10eb3de52bee9a87f70a8afe7c5">Você tem uma chave ou um backup</string>
+    <string name="onboarding_ways_summary_volt_only" volt:src="7e57e9d46cd5ca054967106ed745bb3f8451ac17">Somente o Volt · sem o app NAVEE</string>
+    <string name="onboarding_ways_summary_kit" volt:src="1a4a53a0ac312f19f55238c829e70b902b6c5c69">Continuar usando o app NAVEE · computador e cabo</string>
+    <string name="onboarding_ways_summary_phone" volt:src="95fc778aa2c0506012ea6d8ae25be273ba4e7574">Continuar usando o app NAVEE · somente este telefone</string>
+    <string name="onboarding_ways_summary_keep" volt:src="8bf3a40776e212304098fe64f9319a6932262aec">Continuar usando o app NAVEE</string>
+    <string name="onboarding_ways_needs_kit" volt:src="f3cfeee7fe347278dc96dab0b501a2324207435e">Precisa de um computador e um cabo USB</string>
+    <string name="onboarding_ways_only_without_navee" volt:src="38452ca5aa9b22389b37b028bee0a1c4659c2105">Somente se você parar de usar o app NAVEE</string>
+    <string name="onboarding_ways_keeps_navee" volt:src="083d912ba6b2ea1f0c3e5c6c0dc534abfbbcd4bb">Mantém o app NAVEE funcionando</string>
+    <string name="onboarding_ways_remove_first" volt:src="e85ae5c50596e23ff531ed22422011c9e565ced7">Se este patinete estiver no app NAVEE, remova-o de lá primeiro. Um patinete que ainda tem um proprietário no app NAVEE rejeita uma nova chave.</string>
+    <string name="onboarding_ways_account" volt:src="add531a8f339d786cd6202f052b43aaee370dfd0">Usar o número da sua conta NAVEE</string>
+    <string name="onboarding_ways_account_detail" volt:src="80749e84f2416aaf9fbe9397697b829427987a93">Exibido em “Meus patinetes” no Volt em outro telefone</string>
+    <string name="onboarding_step_your_key" volt:src="62c0b14df1035a16f4e14214408d0587fb5fc138">Sua chave</string>
+    <string name="onboarding_step_navee_app" volt:src="5dc1e3308df6c41545b1681a277980b135100095">App NAVEE</string>
+    <string name="onboarding_step_what_you_have" volt:src="e56161d3077a6262c7dfc93e3bd66b3fafb20189">O que você tem</string>
+    <string name="onboarding_step_your_way" volt:src="13d667b5096794b7dd43d58bcb2dfab6ff8fe22c">Seu método de acesso</string>
+    <string name="onboarding_account_body" volt:src="339f006b1c659da6b68edacf0e605e4a7bb48f3d">O Volt cria sua chave de proprietário a partir do número da sua conta NAVEE. É a chave que o app NAVEE já usa, então o app NAVEE continua funcionando.</string>
+    <string name="onboarding_account_not_a_number" volt:src="cff1084cca5f1088f3df6a34fe2303cc4fcc3c66">Somente os dígitos 0–9.</string>
+    <string name="onboarding_account_zero" volt:src="5d1c03b5017fd9ed8bd77b0acae599dd8f99f078">0 não é um número de conta.</string>
+    <string name="onboarding_account_too_long" volt:src="6add26199a416365c2b5eac8fcc06fcbcad0a126">Esse número é longo demais para ser um número de conta.</string>
+    <string name="onboarding_account_navee_id" volt:src="d849207b6fad20d4665c4ad18393ba2a1cb34d6d">Isso parece ser o NAVEE ID das configurações do app NAVEE. O Volt precisa do ID de usuário da sua conta, um número mais curto.</string>
+    <string name="onboarding_account_refused" volt:src="fe22d1b1c46b5e617a0cb99f3971d40fa5aa235b">O patinete rejeitou esta chave e nada mudou nele. Verifique o número da conta e tente novamente.</string>
 </resources>

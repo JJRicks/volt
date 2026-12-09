@@ -32,6 +32,7 @@ public final class FastVerifyTest {
             powerFails();
             refusalsAndMisses();
             chainDrops();
+            failsWithoutDisagrees();
             writePause();
             powerCheckMode();
             reconnect();
@@ -141,7 +142,7 @@ public final class FastVerifyTest {
                 Double kmh = r.checkKmh();
                 if (kmh != null) link.speedAnswer(kmh, r.checkSure(), t);
                 if (r.disagreements() != drops) link.speedDisagreed();
-                if (r.stop() != before) link.speedStop(r.stop());
+                if (r.stop() != before && forwardStops) link.speedStop(r.stop());
                 answerAt = -1;
             }
             if (!link.speedShown() && r.sampleKmh() != null && shownEarly != null) shownEarly[0] = true;
@@ -149,6 +150,8 @@ public final class FastVerifyTest {
         }
         return link;
     }
+    /** failsWithoutDisagrees(): whether rideSpeed hands the reads' stops to the check. */
+    static boolean forwardStops = true;
     static FastSpeedReads reads() { FastSpeedReads r = new FastSpeedReads(); r.reset(LAYOUT); return r; }
     static final Wire GOOD = t -> answer(tenths(truth(t)) & 255);
 
@@ -158,10 +161,10 @@ public final class FastVerifyTest {
         boolean[] early = {false};
         r.showing(false);
         check(r.due(true, false, 0) && !r.showing(), "checking: reads go, at the check's pace");
-        rideSpeed(link, r, GOOD, 0, 30_000, early);
-        check(link.record.speed.state == FastVerify.State.VERIFYING, "30 s in: still checking: " + link.record.speed.text());
+        rideSpeed(link, r, GOOD, 0, 10_000, early);
+        check(link.record.speed.state == FastVerify.State.VERIFYING, "10 s in: still checking: " + link.record.speed.text());
         check(link.takeChanged(), "the counts changed: saved");
-        rideSpeed(link, r, GOOD, 30_000, 200_000, early);
+        rideSpeed(link, r, GOOD, 10_000, 200_000, early);
         check(link.record.speed.verified(), "a well-behaved model passes: " + link.record.speed.text());
         check(!early[0], "nothing faster shows before VERIFIED");
         check(link.speedShown(), "VERIFIED: shown on this link");
@@ -300,59 +303,73 @@ public final class FastVerifyTest {
     }
 
     /**
-     * The reads' push check (review round 4 of #996) in check mode: the check gets every unwrapped answer, shown or not; an
-     * unsure band is never wild; a push that drops the chain is one answer that didn't agree, not a failure; only
-     * DISAGREES_TO_STOP of them in a row (a byte that isn't the speed) fail it.
+     * The reads' push check (#996's final round) in check mode: the check gets every answer exactly one band fits, shown or
+     * not; a push the answers disagree with is one answer that didn't agree, counted once, never a failure by itself; and
+     * nothing fast (display, Max, moving evidence) leaves the reads while verifying.
      */
     private static void chainDrops() {
         FastSpeedReads r = reads(); r.showing(false); r.shown(0);
         r.pushed(30.0, 0); r.asked(100);
-        check(r.answered(0, answer(300 & 255), 250) != null && r.checkKmh() == 30.0 && r.checkSure(), "after a push: confirmed, 30.0");
+        check(r.answered(0, answer(300 & 255), 250) == null && r.checkKmh() != null && r.checkKmh() == 30.0,
+                "verifying: one band fits (30.0), the check gets it, nothing is returned for showing");
         r.shown(1100); r.asked(1100); r.pushed(30.5, 1150);
-        check(r.answered(0, answer(305 & 255), 1250) == null && r.checkKmh() != null && r.checkKmh() == 30.5,
-                "asked before the push landed: never shown, but the check still gets the unwrapped 30.5: " + r.checkKmh());
-        r.shown(2150); r.asked(2150);
-        r.answered(0, answer(310 & 255), 2250);
-        check(r.checkKmh() == 31.0 && !r.checkSure(), "a second on the chain alone: unsure (surprise() over a second is past a wrap), still given to the check");
+        r.answered(0, answer(305 & 255), 1250);
+        check(r.checkKmh() != null && r.checkKmh() == 30.5, "asked before the push landed: never shown, but the check still gets 30.5: " + r.checkKmh());
+        r.shown(1400); r.pushed(31.0, 1400);
+        check(r.sampleKmh() == null && r.movingKmh() == null && r.top(0) == null,
+                "verifying: no shown speed, no moving evidence for the stillness gates, no Max, even after a push agreed");
         long d = r.disagreements();
-        r.shown(2400); r.pushed(45.0, 2400);
-        check(r.disagreements() == d + 1 && r.stop() == FastSpeedReads.Stop.NONE, "a push 14 km/h from the chain it just checked: dropped, one disagreement, no stop");
-        r.shown(2500); r.asked(2500);
-        check(r.answered(0, answer(300 & 255), 2650) == null && r.checkKmh() == null && r.disagreements() == d + 1 && r.stop() == FastSpeedReads.Stop.NONE,
-                "an answer 10.6 km/h from that push (30.0 or 55.6): nothing for the check, the same push counted once, no stop yet");
+        r.shown(1500); r.asked(1500); r.answered(0, answer(320 & 255), 1650);
+        r.shown(1800); r.pushed(50.0, 1800);
+        check(r.disagreements() == d + 1 && r.stop() == FastSpeedReads.Stop.NONE, "a push the chain can't reach: one disagreement, no stop");
+        r.shown(1900); r.pushed(50.0, 1900);
+        check(r.disagreements() == d + 1, "the chain already dropped: a second push has nothing to disagree with");
+
+        // Showing again (a VERIFIED verdict mid-link): the evidence starts afresh, then flows; back to verifying clears it.
+        FastSpeedReads v = reads(); v.showing(false); v.shown(0);
+        v.pushed(30.0, 0); v.asked(100); v.answered(0, answer(300 & 255), 250);
+        v.showing(true);
+        check(v.sampleKmh() == null && v.movingKmh() == null, "nothing read while verifying is shown after the switch to showing");
+        v.shown(400); v.asked(400); v.answered(0, answer(302 & 255), 550);
+        check(v.sampleKmh() != null && v.sampleKmh() == 30.2 && v.movingKmh() != null && v.periodMs() == FastSpeedReads.PERIOD_MS,
+                "showing: the next answer is shown and is moving evidence, at the faster pace");
+        v.showing(false);
+        check(v.sampleKmh() == null && v.movingKmh() == null && v.top(0) == null && v.periodMs() == FastVerify.VERIFY_PERIOD_MS,
+                "back to verifying: all fast evidence gone, the check's pace");
 
         FastVerify.Link link = new FastVerify.Link(FastVerify.Record.fresh(68));
         link.speedReport(30.0, 0); link.speedDisagreed(); link.speedDisagreed();
         check(link.record.speed.open() && link.record.speed.samples == 2 && link.record.speed.close == 0 && link.record.speed.high == 2,
-                "two dropped chains at 30 km/h: two answers that didn't agree, still checking: " + link.record.speed.text());
+                "two disagreeing pushes at 30 km/h: two answers that didn't agree, still checking: " + link.record.speed.text());
         link.speedAnswer(30.0 + FastSpeedReads.WRAP_KMH, false, 500); link.speedReport(30.0, 1000);
         check(link.record.speed.open() && link.record.speed.samples == 3 && link.record.speed.close == 0,
-                "an unsure pick a wrap away: not close, never wild: " + link.record.speed.text());
+                "an unsure answer a wrap away: not close, never wild: " + link.record.speed.text());
         link.speedAnswer(30.0 + FastSpeedReads.WRAP_KMH, true, 1500); link.speedReport(30.0, 2000);
-        check(link.record.speed.failed() && link.record.speed.why == FastVerify.Why.DISAGREES, "the same off a confirmed band: wild, FAILED");
+        check(link.record.speed.failed() && link.record.speed.why == FastVerify.Why.DISAGREES, "the same as a single-band pick: wild, FAILED");
 
-        // A byte that isn't the speed: pushes keep disagreeing, and DISAGREES_TO_STOP in a row stop the reads: FAILED (disagrees).
-        FastSpeedReads w = reads(); w.showing(false);
-        FastVerify.Link wrong = new FastVerify.Link(FastVerify.Record.fresh(68));
-        for (int i = 0; i < FastSpeedReads.DISAGREES_TO_STOP; i++) {
-            long t = i * 1000L;
-            w.shown(t); w.pushed(30.0, t); wrong.speedReport(30.0, t); w.asked(t + 100);
-            FastSpeedReads.Stop before = w.stop(); long drops = w.disagreements();
-            w.answered(0, answer(170), t + 250);
-            if (w.disagreements() != drops) wrong.speedDisagreed();
-            if (w.stop() != before) wrong.speedStop(w.stop());
-        }
-        check(w.stop() == FastSpeedReads.Stop.DISAGREES && wrong.record.speed.failed() && wrong.record.speed.why == FastVerify.Why.DISAGREES,
-                "three pushes in a row disagreeing: the reads stop, FAILED (disagrees): " + wrong.record.speed.text());
-
-        // VERIFIED: a dropped chain is one miss in the watch window, not a strike by itself.
-        FastVerify.Record v = FastVerify.Record.fresh(68);
-        v.speed.state = FastVerify.State.VERIFIED; v.speed.samples = 60; v.speed.high = 20; v.speed.close = 60;
-        FastVerify.Link watch = new FastVerify.Link(v);
+        // VERIFIED: a disagreeing push is one miss in the watch window, not a strike by itself.
+        FastVerify.Record ok = FastVerify.Record.fresh(68);
+        ok.speed.state = FastVerify.State.VERIFIED; ok.speed.samples = 60; ok.speed.high = 20; ok.speed.close = 60;
+        FastVerify.Link watch = new FastVerify.Link(ok);
         watch.speedReport(30.0, 0); watch.speedDisagreed();
-        check(watch.speedShown() && v.speed.strikes == 0, "VERIFIED: one dropped chain is no strike");
-        watch.speedAnswer(30.0 + FastSpeedReads.WRAP_KMH, false, 500); watch.speedReport(30.0, 1000);
-        check(watch.speedShown() && v.speed.strikes == 0, "VERIFIED: an unsure pick a wrap away is no strike either");
+        check(watch.speedShown() && ok.speed.strikes == 0, "VERIFIED: one disagreeing push is no strike");
+    }
+
+    /** A wrong layout fails on the check's own push-agreement statistics, never needing the reads' DISAGREES stop. */
+    private static void failsWithoutDisagrees() {
+        forwardStops = false;
+        try {
+            FastVerify.Record battery = runSpeed(t -> answer(87), 200_000);
+            check(battery.speed.failed() && battery.speed.why != FastVerify.Why.NONE, "byte 0 the battery's 87%, no stop forwarded: FAILED: " + battery.speed.text());
+            FastVerify.Record whole = runSpeed(t -> answer((int) Math.round(truth(t)) & 255), 200_000);
+            check(whole.speed.failed(), "whole km/h, no stop forwarded: FAILED: " + whole.speed.text());
+            FastVerify.Record counter = runSpeed(t -> answer((int) ((t / 300) * 37 & 255)), 200_000);
+            check(counter.speed.failed(), "a counter, no stop forwarded: FAILED: " + counter.speed.text());
+            FastVerify.Record late = runSpeed(t -> answer(tenths(truth(Math.max(0, t - 2500))) & 255), 200_000);
+            check(late.speed.failed(), "2.5 s late, no stop forwarded: FAILED: " + late.speed.text());
+            FastVerify.Record good = runSpeed(GOOD, 200_000);
+            check(good.speed.verified(), "and a good model still VERIFIES: " + good.speed.text());
+        } finally { forwardStops = true; }
     }
 
     /** The power reads in check mode: the check's pace, nothing shown, the write pause. */
@@ -364,7 +381,8 @@ public final class FastVerifyTest {
         check(p.due(true, true, false, false, 0), "the write done: the read goes");
         p.asked(0, false);
         check(p.answered(0, battery(60, 10), null, 150) != null && p.sampleW() == null && p.sampleMs() < 0, "checking: an agreeing answer is not shown");
-        check(!p.due(true, true, false, false, 999) && p.due(true, true, false, false, 1000), "one 0x72 a second while checking");
+        check(!p.due(true, true, false, false, FastPowerReads.PERIOD_MS - 1) && p.due(true, true, false, false, FastPowerReads.PERIOD_MS),
+                "0x72 at its own pace while checking (never faster than showing)");
         p.showing(true);
         check(p.due(true, true, false, false, FastPowerReads.PERIOD_MS) && p.sampleW() != null, "VERIFIED: shown, at the faster pace");
     }
@@ -374,17 +392,17 @@ public final class FastVerifyTest {
         check(!r.due(true, true, 0), "checking, a write in flight: no read");
         check(r.due(true, false, 0), "the write done: the read goes");
         r.asked(0); r.answered(0, answer(0), 150);
-        check(!r.due(true, false, 300) && !r.due(true, false, 999) && r.due(true, false, 1000), "checking: one 0x71 a second (FastVerify.VERIFY_PERIOD_MS)");
-        check(!r.due(true, true, 1000), "and a write still pauses it");
+        check(!r.due(true, false, 299) && r.due(true, false, 300), "checking: the showing pace (FastVerify.VERIFY_PERIOD_MS), so the unwrap finds one band as often");
+        check(!r.due(true, true, 300), "and a write still pauses it");
         r.showing(true);
-        check(r.due(true, false, 300 + 150), "showing: the faster pace");
-        check(FastVerify.VERIFY_PERIOD_MS == 1000 && FastSpeedReads.PERIOD_MS == 300, "the paces");
+        check(r.due(true, false, 300), "showing: the same pace");
+        check(FastVerify.VERIFY_PERIOD_MS == FastSpeedReads.PERIOD_MS && FastSpeedReads.PERIOD_MS == 300, "the paces");
     }
 
     /** A reconnect mid-check: the counts carry over (stored), an answer from the old link is never judged on the new one. */
     private static void reconnect() {
         FastVerify.Link first = new FastVerify.Link(FastVerify.Record.fresh(68));
-        rideSpeed(first, reads(), GOOD, 0, 40_000, null);
+        rideSpeed(first, reads(), GOOD, 0, 12_000, null);
         int samples = first.record.speed.samples;
         check(samples > 5 && first.record.speed.open(), "mid-check at the drop: " + first.record.speed.text());
         first.speedAnswer(55.0, 40_100);

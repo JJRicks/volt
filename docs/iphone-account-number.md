@@ -37,6 +37,6 @@ The number takes digits only. Spaces between groups of digits are fine; a sign, 
 
 ## Why the iPhone has this and Android doesn't
 
-On Android, Volt copies the key from your phone with its own capture routes (the browser and computer helpers, or Shizuku). NAVEE's Android app also doesn't trust a certificate you install yourself (Android apps don't by default), so a capture app can't read its traffic there. The iPhone has neither of those routes, and an iPhone capture app can read the NAVEE app's sign-in, so the account number is the iPhone's way to keep the NAVEE app's key.
+On Android, Volt copies the key from your phone with its own capture routes (the browser and computer helpers, or Shizuku). NAVEE's Android app also doesn't trust a certificate you install yourself (Android apps don't by default), so a capture app can't read its traffic there. The iPhone has neither of those routes, and an iPhone capture app can read the NAVEE app's sign-in, so the account number is the iPhone's way to keep the NAVEE app's key. Since 2.0.8, Android setup offers **Use your NAVEE account number** too, with the same rules, for a number you already have (for example from **My scooters** in Volt on another phone).
 
 The other ways to get a key on the iPhone stay: type a key you have, scan a QR code from Volt on Android, or make a new owner key (that one means removing the scooter from the NAVEE app).

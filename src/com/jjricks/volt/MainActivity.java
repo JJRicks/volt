@@ -102,6 +102,8 @@ public final class MainActivity extends Activity implements ScreenHost {
     private final LinkedHashMap<String,Integer> scrollPositions=new LinkedHashMap<>();
     private ScooterService scooterService;
     private SharedPreferences preferences,documents;
+    /** Saved scooters whose EU models note was dismissed while simulating: this session only, never stored (EuModelsNote.stored). */
+    private final java.util.HashSet<String> euNotesHiddenInSimulation=new java.util.HashSet<>();
     private Ui design;
     private FoldMonitor fold;
     private FrameLayout root,pageFrame;
@@ -3009,7 +3011,9 @@ public final class MainActivity extends Activity implements ScreenHost {
         private final java.util.HashMap<View,String[]> shownExtras=new java.util.HashMap<>();
         private final TextView results,bannerText,bannerAction,clockButton,nameValue;
         private final EditText search;
-        private final LinearLayout banner,readOnlyBanner,testBanner;private TextView identifyAction,testBannerText,testReviewAction;private String offeredKeys="";
+        private final LinearLayout banner,readOnlyBanner,testBanner;
+        /** An identified model's "Limited features on EU models" note with its × (ModelRegistry.regionLimitedBanner, EuModelsNote). */
+        private final LinearLayout euBanner;private TextView identifyAction,testBannerText,testReviewAction;private String offeredKeys="";
         /** Battery & charging's invite to record charges and send them to Volt (ChargeInvite); null on other pages. */
         private final LinearLayout invite;
         /** The invite's sheet while it shows (ChargeInviteSheet), closed with the page. */
@@ -3061,6 +3065,23 @@ public final class MainActivity extends Activity implements ScreenHost {
             identifyAction=pill(T.mainControlsIdentify(),()->{if(scooterService!=null){scooterService.ble.identifyModel();toast(scooterService.ble.displayText());redraw();}});identifyAction.setContentDescription(T.mainControlsIdentifyDescription());identifyAction.setTag(TAG_IDENTIFY);readOnlyBanner.addView(new BannerBody(readOnlyText,identifyAction),bannerBodyParams());
             readOnlyBanner.setVisibility(View.GONE);view.addView(readOnlyBanner,new LinearLayout.LayoutParams(-1,-2));
             ((LinearLayout.LayoutParams)readOnlyBanner.getLayoutParams()).bottomMargin=design.dp(10);
+            // An identified model whose serial region makes the official app hide a control (ModelRegistry.regionLimitedBanner;
+            // owner, Dec 8 2026: riders of EU models kept asking why a feature was missing). The same banner in its own words,
+            // with a × that dismisses it for good on this scooter (EuModelsNote); the old banner above wins where both apply.
+            euBanner=row();euBanner.setGravity(Gravity.CENTER_VERTICAL);euBanner.setPadding(design.dp(14),design.dp(2),design.dp(2),design.dp(2));euBanner.setMinimumHeight(design.dp(52));
+            euBanner.setBackground(design.shape(Ui.withAlpha(design.accent,design.dark?36:22),16,Ui.withAlpha(design.accent,design.dark?100:80)));
+            euBanner.addView(design.icon("lock",18,design.text),new LinearLayout.LayoutParams(design.dp(18),design.dp(18)));
+            TextView euText=design.text(T.mainControlsEuModels(),13,false);
+            euBanner.addView(euText,bannerBodyParams());
+            FrameLayout euDismiss=new FrameLayout(MainActivity.this);euDismiss.setTag(EuModelsNote.TAG_DISMISS);
+            android.graphics.drawable.GradientDrawable euDisc=new android.graphics.drawable.GradientDrawable();euDisc.setShape(android.graphics.drawable.GradientDrawable.OVAL);euDisc.setColor(android.graphics.Color.WHITE);
+            euDismiss.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(Ui.withAlpha(design.accent,40)),null,euDisc));
+            euDismiss.addView(design.icon("close",16,design.text),new FrameLayout.LayoutParams(design.dp(16),design.dp(16),Gravity.CENTER));
+            euDismiss.setContentDescription(T.mainControlsEuModelsDismiss());euDismiss.setClickable(true);euDismiss.setFocusable(true);
+            euDismiss.setOnClickListener(v->dismissEuModelsNote());
+            LinearLayout.LayoutParams euDismissParams=new LinearLayout.LayoutParams(design.dp(48),design.dp(48));euDismissParams.leftMargin=design.dp(4);euBanner.addView(euDismiss,euDismissParams);
+            euBanner.setVisibility(View.GONE);view.addView(euBanner,new LinearLayout.LayoutParams(-1,-2));
+            ((LinearLayout.LayoutParams)euBanner.getLayoutParams()).bottomMargin=design.dp(10);
             // An unfinished guided test (restoration outstanding) stays visible until the owner reviews it.
             testBanner=row();testBanner.setGravity(Gravity.CENTER_VERTICAL);testBanner.setPadding(design.dp(14),design.dp(4),design.dp(14),design.dp(4));testBanner.setMinimumHeight(design.dp(52));
             testBanner.setBackground(design.shape(Ui.withAlpha(design.accent,design.dark?36:22),16,Ui.withAlpha(design.accent,design.dark?100:80)));
@@ -3464,12 +3485,28 @@ public final class MainActivity extends Activity implements ScreenHost {
             if(invite==null)return;
             Motion.reveal(glides?Motion.pageOf(invite):null,invite,chargeInviteShows(),steadyRows());
         }
+        /** The EU models note shows for the connected scooter: it applies to its model and this saved scooter hasn't dismissed it. */
+        private boolean euModelsNoteShows(BleController ble){
+            ScooterProfiles.Profile p=ble==null?null:ble.profile();
+            return p!=null&&EuModelsNote.shows(ble.regionLimitedBanner(),p.id,
+                    EuModelsNote.dismissed(ble.simulating(),preferences.getBoolean(EuModelsNote.key(p.id),false),euNotesHiddenInSimulation.contains(p.id)));
+        }
+        /**
+         * The note's ×: remembered for this saved scooter (committed, so a process ending right after the tap can't bring it
+         * back); while simulating, only for this session (EuModelsNote.stored), never in the real scooter's preferences.
+         */
+        private void dismissEuModelsNote(){
+            BleController ble=scooterService==null?null:scooterService.ble;ScooterProfiles.Profile p=ble==null?null:ble.profile();
+            if(p!=null&&EuModelsNote.stored(ble.simulating()))preferences.edit().putBoolean(EuModelsNote.key(p.id),true).commit();
+            else if(p!=null)euNotesHiddenInSimulation.add(p.id);
+            refresh();
+        }
         /** The page's sections other than its banners: they glide as a banner comes or goes, their insides unchanged. */
         private View[] steady=new View[0];
         private View[] steadyRows(){
-            if(steady.length+(invite==null?3:4)==view.getChildCount())return steady;
+            if(steady.length+(invite==null?4:5)==view.getChildCount())return steady;
             java.util.List<View> rows=new java.util.ArrayList<>();
-            for(int i=0;i<view.getChildCount();i++){View child=view.getChildAt(i);if(child!=banner&&child!=readOnlyBanner&&child!=testBanner&&child!=invite)rows.add(child);}
+            for(int i=0;i<view.getChildCount();i++){View child=view.getChildAt(i);if(child!=banner&&child!=readOnlyBanner&&child!=euBanner&&child!=testBanner&&child!=invite)rows.add(child);}
             return steady=rows.toArray(new View[0]);
         }
         @Override public void refresh(){
@@ -3497,6 +3534,7 @@ public final class MainActivity extends Activity implements ScreenHost {
             bannerText.setText(connecting?T.bleStatusConnecting():T.mainControlsLastSeen());
             bannerAction.setVisibility(connecting||ControlsPages.CONNECT_ABOVE.contains(spec.page)?View.GONE:View.VISIBLE);
             Motion.reveal(glide,readOnlyBanner,ble!=null&&ble.limitedBanner(),still);
+            Motion.reveal(glide,euBanner,euModelsNoteShows(ble),still);
             java.util.List<TestJournal.Entry> unfinished=ble==null?java.util.Collections.<TestJournal.Entry>emptyList():ble.unresolvedTests();
             boolean recordsLost=ble!=null&&!ble.testRecordsHealthy();
             int elsewhere=ble==null?0:ble.unresolvedTestsElsewhere(),orphaned=ble==null?0:ble.orphanedTests().size();
@@ -5125,7 +5163,8 @@ public final class MainActivity extends Activity implements ScreenHost {
             rememberModel(p.id,picker[0].choice(),false);
             BleController ble=scooterService.ble;String model=ble.advertisedModelId(p);
             String json=ConnectionReport.json(AppVersion.name(this),Build.VERSION.SDK_INT,Build.MANUFACTURER+" "+Build.MODEL,model,ble.advertisedTransport(p),ble.mtu(),
-                    ble.connectionAttempts(p.id),ble.connectionActivity(p.id));
+                    ble.connectionAttempts(p.id),ble.connectionActivity(p.id),KeyRoute.reported(p.keyRoute,OnboardingScreen.madeKeyRecord(this,p.id)),
+                    OnboardingScreen.setupReport(this,p.id));
             if(email(ConnectionReport.subject(model),ConnectionReport.body(json,picker[0].choice(),model))){preferences.edit().putString(key,"sent").apply();self[0].dismiss();toast(T.mainReportThanksDetails());}
             else toast(T.mainReportNoEmailDetails());
         };
@@ -5959,6 +5998,9 @@ public final class MainActivity extends Activity implements ScreenHost {
         if(scooterService==null){if(hasBluetoothPermission())ensureService();return;}
         String unavailable=scooterService.scooterChangeUnavailable();
         if(unavailable!=null){if(!importWaitNotified){toast(unavailable);importWaitNotified=true;}return;}
+        // A held list (ScooterProfiles.held) takes no new or changed scooter: the import waits with its staged key file,
+        // and no link is ended, until the unreadable data is set aside. Said once per wait.
+        if(scooterService.profiles.held()){if(!importWaitNotified){toast(T.moreScootersUnreadableFirst());importWaitNotified=true;}return;}
         applyingOwnerImport=true;
         try(InputStream in=new FileInputStream(pending)){
             String text=readLimited(in);OwnerIdentityParser.Result parsed=OwnerIdentityParser.parse(text);JSONObject json=new JSONObject(text);String importId=json.getString("import_id");
@@ -5986,6 +6028,8 @@ public final class MainActivity extends Activity implements ScreenHost {
             }
             if(applied&&match==null)throw new SetupException(M.mainImportUnavailable());
             if(applied&&onboarding==null){pending.delete();return;}
+            // At the profile limit a new profile couldn't be saved: the import waits with its staged key file, and says why once.
+            if(!scooterService.profiles.roomFor(match==null?1:0)){if(!importWaitNotified){toast(T.mainImportTooManyScooters());importWaitNotified=true;}return;}
             // Bind an existing target in the private recovery file before changing it. Newly
             // created targets use the request's deterministic ID from their very first save.
             String selectedId=match==null?newProfileId:match.id;
@@ -6000,6 +6044,8 @@ public final class MainActivity extends Activity implements ScreenHost {
             if(match.keyRoute.isEmpty())match.keyRoute=KeyRoute.saved(route);
             if(match.id.equals(newProfileId)&&(match.name.trim().isEmpty()||IMPORTED_NAME.equals(match.name.trim())))match.nameDefault=true;
             if(!mac.isEmpty())match.mac=mac;if(!serial.isEmpty())match.serial=serial;scooterService.profiles.update(match);
+            // The staged key file goes only once the profile is really saved (2.0.8): a save refused or not on disk waits and retries.
+            if(!scooterService.profiles.saveNow())throw new java.io.IOException();
             // Commit the existing profile snapshot before deleting its recovery staging file.
             SharedPreferences profilePrefs=getSharedPreferences("profiles",MODE_PRIVATE);String savedProfiles=profilePrefs.getString("items","[]");if(!profilePrefs.edit().putString("items",savedProfiles).commit())throw new java.io.IOException();
             if(!preferences.edit().putString("owner_import_applied",importId).commit())throw new java.io.IOException();
@@ -6007,6 +6053,10 @@ public final class MainActivity extends Activity implements ScreenHost {
             if(onboarding!=null){onboarding.onOwnerImported(true);pending.delete();importWaitNotified=false;return;}
             pending.delete();importWaitNotified=false;
             showPage(HubPages.HOME);scrollPositions.put(HubPages.HOME,0);scrollPage=PAGE_HOME;if(scroll!=null)scroll.scrollTo(0,0);rebuild();toast(M.mainImportImportedOwner());scooterService.ble.connectLast();if(match.mac.isEmpty())showScanner(false);
+        // A held list (ScooterProfiles.held) takes no new scooter: the import waits, its staged key file kept, until the
+        // unreadable data is set aside.
+        }catch(ScooterProfiles.Held held){if(!importWaitNotified){toast(T.moreScootersUnreadableFirst());importWaitNotified=true;}
+        // A permanent refusal (the scooter removed, no longer matching, unavailable) ends the import as before 2.0.8.
         }catch(IllegalArgumentException e){pending.delete();if(onboarding==null)toast(SetupException.shown(e));else onboarding.onOwnerImported(false);}
         catch(Exception e){if(!importWaitNotified){toast(T.mainImportPaused());importWaitNotified=true;}}
         finally{applyingOwnerImport=false;}

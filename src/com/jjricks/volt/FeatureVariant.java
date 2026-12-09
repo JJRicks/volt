@@ -81,6 +81,8 @@ public final class FeatureVariant {
     }
     /** A setting this field can hold that this variant shows but never offers or sends (see shown). */
     public boolean shows(int value){return contains(shown,value);}
+    /** The settings this variant shows but never offers or sends (see shown). */
+    int[] shownValues(){return shown.clone();}
 
     /** Current value from an accepted status, or null when absent. Never 0-for-absent. */
     public Integer read(StatusFields s){

@@ -88,6 +88,8 @@
     <string name="backup_save_failed">Échec de l’enregistrement. Choisissez un autre emplacement.</string>
     <!-- src:4b3b36c1ba114244543783cb5de4c42690b0ead1 -->
     <string name="backup_saved">Sauvegarde enregistrée.</string>
+    <!-- src:e9573271538a9f4bdf616b055acbdc5e0815db46 -->
+    <string name="backup_save_unchecked">Volt n’a pas pu vérifier la sauvegarde enregistrée. Enregistrez-la de nouveau ou à un autre emplacement.</string>
     <!-- src:fc408ea6948516eb021bacde18ce5b83fa08254e -->
     <string name="backup_restore_title">Restauration</string>
     <!-- src:3edbbca81c00f0869ecd161d0877696640456cf8 -->
@@ -188,4 +190,6 @@
     <string name="backup_restoring">Restauration de vos données…</string>
     <!-- src:7f3417fcaf95f2fbf8052dcad9ad627bb10a60de -->
     <string name="backup_restored">Restauration terminée. Rouvrez Volt.</string>
+    <!-- src:488dce16086048564cc3a73ff05f1805cbc58067 -->
+    <string name="backup_scooters_unreadable_note">Cette sauvegarde conserve aussi, sans les modifier, les données de trottinettes enregistrées que Volt ne peut pas lire.</string>
 </resources>

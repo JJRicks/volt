@@ -88,6 +88,8 @@
     <string name="backup_save_failed">Salvataggio non riuscito. Riprova in un\'altra posizione.</string>
     <!-- src:4b3b36c1ba114244543783cb5de4c42690b0ead1 -->
     <string name="backup_saved">Backup salvato.</string>
+    <!-- src:e9573271538a9f4bdf616b055acbdc5e0815db46 -->
+    <string name="backup_save_unchecked">Volt non è riuscita a controllare il backup salvato. Salvalo di nuovo o in un\'altra posizione.</string>
     <!-- src:fc408ea6948516eb021bacde18ce5b83fa08254e -->
     <string name="backup_restore_title">Ripristino</string>
     <!-- src:3edbbca81c00f0869ecd161d0877696640456cf8 -->
@@ -188,4 +190,6 @@
     <string name="backup_restoring">Ripristino dei dati in corso…</string>
     <!-- src:7f3417fcaf95f2fbf8052dcad9ad627bb10a60de -->
     <string name="backup_restored">Ripristino completato. Riapri Volt.</string>
+    <!-- src:488dce16086048564cc3a73ff05f1805cbc58067 -->
+    <string name="backup_scooters_unreadable_note">Questo backup conserva senza modificarli anche i dati salvati dei monopattini che Volt non riesce a leggere.</string>
 </resources>

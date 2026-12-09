@@ -13,6 +13,11 @@ name: iPhone core (ios/)
 #          with all its tests, the app for the iOS Simulator and its tests, and the replay kit with its backup steps.
 #          Skipped when a pull request changes only files that can't reach it (Java, docs, the parity data and Markdown
 #          outside ios/App), unless one of them can change the backup parity data or the replay kit's backups.
+#          Since Dec 8 2026 it runs ONLY when started by hand (workflow_dispatch). The owner dropped it from pushes and
+#          pull requests: on the hosted macos-15 queue it finished 3 of its last 60 runs (46 cancelled at the 45-minute
+#          limit or by a newer commit), while the iPhone merge train already runs the same app suite on a Mac for the
+#          exact merge it lands (work/ios-port/tools/merge-when-ready.sh, mac-check). Start it from the Actions tab when
+#          a hosted macOS run is wanted.
 on:
   push:
     branches: [main]
@@ -146,6 +151,7 @@ on:
       - 'src/com/jjricks/volt/DisplayUnits.java'
       - 'src/com/jjricks/volt/DriveModeSurvey.java'
       - 'src/com/jjricks/volt/EndlessMotion.java'
+      - 'src/com/jjricks/volt/EuModelsNote.java'
       - 'src/com/jjricks/volt/FastChargeTaper.java'
       - 'src/com/jjricks/volt/FastPowerReads.java'
       - 'src/com/jjricks/volt/FastSpeedReads.java'
@@ -286,6 +292,7 @@ on:
       - 'src/com/jjricks/volt/SettingsRows.java'
       - 'src/com/jjricks/volt/SetupException.java'
       - 'src/com/jjricks/volt/SetupKeyOffers.java'
+      - 'src/com/jjricks/volt/SetupWays.java'
       - 'src/com/jjricks/volt/SimulatedConfirmation.java'
       - 'src/com/jjricks/volt/SimulatorModels.java'
       - 'src/com/jjricks/volt/StatsFavouriteOrder.java'
@@ -418,7 +425,8 @@ jobs:
     # ("Sign to Run Locally"), which the Simulator's Keychain needs. Then the Swift package on macOS, as the swift job
     # ran it before it moved to Linux: the Apple code paths that Linux replaces with stand-ins, and volt-probe.
     needs: plan
-    if: needs.plan.outputs.run != 'false' && needs.plan.outputs.app != 'false'
+    # By hand only (owner, Dec 8 2026; see the header): the merge train's Mac check is the app gate.
+    if: github.event_name == 'workflow_dispatch' && needs.plan.outputs.run != 'false' && needs.plan.outputs.app != 'false'
     concurrency:
       group: ios-app-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
       cancel-in-progress: true

@@ -6,7 +6,7 @@ import java.util.Locale;
 /**
  * Faster live readings' automatic check (2.0.8; the owner, Dec 8 2026: "on by default on verified models, and an automatic
  * check that turns it on automatically on all models"). On a scooter whose family isn't verified by hand
- * (ModelRegistry.rideReadSpeed), Volt asks for the ride read (0x71) and the battery read (0x72) slowly while riding mode is
+ * (ModelRegistry.rideReadSpeed), Volt asks for the ride read (0x71) and the battery read (0x72) while riding mode is
  * on screen (VERIFY_PERIOD_MS each, through FastSpeedReads' loop and its pauses and stops), shows nothing from them, and
  * compares what they say with the scooter's own once-a-second reports: the ride report's speed (0x91/0x92) for 0x71 and the
  * status report's voltage and current (0x90) for 0x72. Each answer is held until the next report lands and judged against
@@ -37,8 +37,12 @@ import java.util.Locale;
 final class FastVerify {
     /** app_settings, + profile id: this phone's verdict for that scooter (Record.encode()). Device-only. */
     static final String PREFIX = "faster_verify_";
-    /** Each read's pace while verifying: 0x71 and 0x72 alternate, one every half second. */
-    static final long VERIFY_PERIOD_MS = 1000;
+    /**
+     * Each read's pace while verifying: the showing pace (FastSpeedReads.PERIOD_MS). At 1 s, #996's final unwrap finds one
+     * band for barely half the answers (two fit a second's window), and the owner's real rides took 8 minutes, or didn't
+     * VERIFY at all in 2, against 44 s and 93 s at this pace (local replay, Dec 8 2026).
+     */
+    static final long VERIFY_PERIOD_MS = FastSpeedReads.PERIOD_MS;
     /** An answer is judged only between two reports at most this far apart (they come about once a second). */
     static final long REPORT_GAP_MS = 2500;
     /** Answers waiting for the next report, at most. */

@@ -88,7 +88,7 @@ final class FastPowerReads {
     }
     boolean supported() { return supported; }
     /** Showing (PERIOD_MS, sampleW() offered) or checking (FastVerify.VERIFY_PERIOD_MS, nothing shown). */
-    void showing(boolean show) { this.show = show; periodMs = show ? PERIOD_MS : FastVerify.VERIFY_PERIOD_MS; }
+    void showing(boolean show) { this.show = show; periodMs = show ? PERIOD_MS : Math.max(PERIOD_MS, FastVerify.VERIFY_PERIOD_MS); }
 
     /** Riding mode shows the live readings (its refresh). */
     void shown(long nowMs) { shownMs = nowMs; }

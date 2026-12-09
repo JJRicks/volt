@@ -21,11 +21,15 @@ struct ScootersView: View {
     @State private var afterEdit: (id: UUID, next: EditScooterNext)?
     /// Edit scooter › Which model is it? / Change model.
     @State private var choosingModel: FindTarget?
+    /// Set it aside's confirm (MoreScreen.setAsideUnreadable) is up.
+    @State private var confirmingSetAside = false
 
     /// MoreScreen.addScooter: refused while the scooter can't change (a recording); a simulation ends and the connection
-    /// closes, then setup's guide opens on its path page over this one (Cancel comes back here).
+    /// closes, then setup's guide opens on its path page over this one (Cancel comes back here). Refused while the list
+    /// is held, before the connection closes (#1004 r1 F03): nothing could be saved.
     private func addScooter() {
         if model.refuseScooterChange() { return }
+        if let why = model.heldRefusal() { model.rides.notify(why); return }
         if model.connection?.isSimulated == true { model.exitSimulation() }
         model.disconnect()
         SetupSession.open(router: router, rerun: true)
@@ -81,6 +85,10 @@ struct ScootersView: View {
             }
             .buttonStyle(.plain)
 
+            // Saved scooter data Volt can't read (SavedScooterStore.held, design A): the notice and Set it aside, between
+            // Add a scooter and the cards, as Android's heldNotice.
+            if model.store.held { HeldNotice { if !model.refuseScooterChange() { confirmingSetAside = true } } }
+
             let rows = model.rows()
             if rows.isEmpty {
                 Text(L.emptyScooters)
@@ -121,7 +129,15 @@ struct ScootersView: View {
             }
         }
         .navigationTitle("")
+        // MoreScreen.setAsideUnreadable's confirm: the title is the button's words, then Cancel and Set it aside.
+        .alert(TextCatalog.string("more_scooters_unreadable_set_aside"), isPresented: $confirmingSetAside) {
+            Button(L.cancel, role: .cancel) {}
+            Button(TextCatalog.string("more_scooters_unreadable_set_aside")) { model.setAsideUnreadable() }
+        } message: {
+            Text(TextCatalog.string("more_scooters_unreadable_confirm_body"))
+        }
         #if DEBUG
+        .renderAsk("scooters-set-aside", after: 2) { confirmingSetAside = true }
         // Renders only (-voltScroll bottom): the Connection & recording rows in sight.
         .defaultScrollAnchor(UserDefaults.standard.string(forKey: "voltScroll") == "bottom" ? .bottom : nil)
         .onAppear {
@@ -606,3 +622,26 @@ struct KeySaveSheet: View {
 
 /// The scooter Find at a new address is open for.
 struct FindTarget: Identifiable { let id: UUID }
+
+/// My scooters' notice for saved scooter data Volt can't read (Android's heldNotice): the 12 sp caption, then a
+/// full-width secondary button, Set it aside.
+private struct HeldNotice: View {
+    let setAside: () -> Void
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(TextCatalog.string("more_scooters_unreadable_notice"))
+                .font(VoltType.caption.font)
+                .foregroundStyle(VoltPalette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 2)
+                .padding(.bottom, 8)
+                .accessibilityIdentifier("scooters-held")
+            Button(TextCatalog.string("more_scooters_unreadable_set_aside"), action: setAside)
+                .buttonStyle(VoltSecondaryButtonStyle())
+                .overlay(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous)
+                    .strokeBorder(VoltPalette.outline, lineWidth: 1))
+                .accessibilityIdentifier("scooters-set-aside")
+                .padding(.bottom, 18 - VoltMetrics.cardGap)
+        }
+    }
+}

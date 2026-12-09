@@ -87,6 +87,8 @@
     <string name="backup_save_failed">Det gick inte att spara. Försök igen på en annan plats.</string>
     <!-- src:4b3b36c1ba114244543783cb5de4c42690b0ead1 -->
     <string name="backup_saved">Säkerhetskopian sparades.</string>
+    <!-- src:e9573271538a9f4bdf616b055acbdc5e0815db46 -->
+    <string name="backup_save_unchecked">Volt kunde inte kontrollera den sparade säkerhetskopian. Spara den igen eller på en annan plats.</string>
     <!-- src:fc408ea6948516eb021bacde18ce5b83fa08254e -->
     <string name="backup_restore_title">Återställning</string>
     <!-- src:3edbbca81c00f0869ecd161d0877696640456cf8 -->
@@ -187,4 +189,6 @@
     <string name="backup_restoring">Återställer din data…</string>
     <!-- src:7f3417fcaf95f2fbf8052dcad9ad627bb10a60de -->
     <string name="backup_restored">Återställt. Öppna Volt igen.</string>
+    <!-- src:488dce16086048564cc3a73ff05f1805cbc58067 -->
+    <string name="backup_scooters_unreadable_note">Den här säkerhetskopian bevarar också sparad data om elsparkcyklar som Volt inte kan läsa, utan att ändra den.</string>
 </resources>

@@ -171,12 +171,13 @@ public enum SetupLayout {
     public struct ConnectFooter: Equatable, Sendable {
         /// The main button, and whether it says Try again (after an attempt) rather than Connect.
         public let connect: Bool, tryAgain: Bool
-        /// Cancel while a connection is trying; Set up another way only after a scooter refused a key Volt made.
+        /// Cancel while a connection is trying; Set up another way only after a scooter refused a key Volt made, or
+        /// once an attempt stopped while setup's typed key is tied to a scooter that may hold it (#989 F06).
         public let cancel: Bool, otherWay: Bool
     }
 
-    public static func connectFooter(busy: Bool, tried: Bool, refusedMadeKey: Bool) -> ConnectFooter {
-        ConnectFooter(connect: !busy, tryAgain: tried, cancel: busy, otherWay: !busy && refusedMadeKey)
+    public static func connectFooter(busy: Bool, tried: Bool, refusedMadeKey: Bool, tiedTypedKey: Bool = false) -> ConnectFooter {
+        ConnectFooter(connect: !busy, tryAgain: tried, cancel: busy, otherWay: !busy && (refusedMadeKey || tiedTypedKey))
     }
 
     /// The checklist card: 20 dp corners, 16 by 4 dp padding, 18 dp under the heading; rows 56 dp at least, 10 dp above

@@ -10,7 +10,9 @@ import java.util.*;
  * get it, the read scheduler (cadence on the answer, the write-in-flight pause, the background pause, the miss, error,
  * layout and disagreement stops), unwrapping the byte that wraps every 25.6 km/h (the push sets the band, answers follow
  * on between pushes) on seeded rides shaped like the owner's Dec 8 capture (launches 10-25 km/h/s, braking 20-35 km/h/s,
- * pushes overtaking answers, a gap, a reconnect), Max counting the faster speed, riding mode showing the faster speed without recording it, its stillness gates
+ * pushes overtaking answers, a gap, a reconnect; three models of when the scooter reads the speed), the review of
+ * b7251ffe's probes, Max taking only faster speeds a later push agreed with, the stillness gates' moving evidence, riding
+ * mode showing the faster speed without recording it, its stillness gates
  * and its watcher, and the switch's backup round trip.
  */
 public final class FastSpeedReadsTest {
@@ -37,6 +39,9 @@ public final class FastSpeedReadsTest {
             rides();
             braking();
             max();
+            probes();
+            maxAgreed();
+            movingEvidence();
             reconnect();
             unasked();
             shown();
@@ -171,7 +176,10 @@ public final class FastSpeedReadsTest {
         check(FastSpeedReads.unwrap(12.8, 0.0, 100) == null, "12.8 within 100 ms of standing still: nothing reachable, so nothing");
         check(FastSpeedReads.reachKmh(300, false) == 11.5 && FastSpeedReads.reachKmh(300, true) == 14.5, "in 300 ms: up 4 + 25 km/h/s, down 4 + 35 km/h/s");
         check(FastSpeedReads.nearest(0.1, 24.0) == 25.7 && FastSpeedReads.nearest(2.8, 50.0) == 54.0 && FastSpeedReads.nearest(5.0, 0.0) == 5.0, "nearest(): the candidate closest to a speed");
-        check(FastSpeedReads.PUSH_CHECK_KMH < FastSpeedReads.WRAP_KMH / 2, "the push check never admits a full wrap, whatever the push's age");
+        double[] w = FastSpeedReads.window(10.0, 0, 100, 400, 500);
+        check(w[0] == 10.0 - 4 - 35 * 0.5 && w[1] == 10.0 + 4 + 25 * 0.5, "window(): from the reference's ask to this landing, down at 35 and up at 25 km/h/s, plus 4: " + Arrays.toString(w));
+        double[] back = FastSpeedReads.window(10.0, 400, 500, 0, 100);
+        check(back[0] == 10.0 - 4 - 25 * 0.5 && back[1] == 10.0 + 4 + 35 * 0.5, "a reading taken before the reference: the same rates the other way round: " + Arrays.toString(back));
     }
 
     /** Faster readings apply at every speed (no cut-over): reads keep coming at 50 km/h. */
@@ -193,30 +201,58 @@ public final class FastSpeedReadsTest {
         check(late.answered(0, answer(31, false), 300) == 3.1, "with no chain, an answer 300 ms after the push and right where it says: shown");
         FastSpeedReads far = running(0);
         far.pushed(3.0, 0); far.asked(200);
-        check(far.answered(0, answer(80, false), 300) == null && far.stop() == FastSpeedReads.Stop.NONE, "but 5 km/h from it, 300 ms on, it could be the next band down from 33.6: followed, not shown");
-        far.pushed(8.5, 1000); far.asked(1010);
-        check(far.answered(0, answer(86, false), 1100) == 8.6, "until the next push confirms it");
+        check(far.answered(0, answer(80, false), 300) == 8.0 && far.stop() == FastSpeedReads.Stop.NONE, "5 km/h from it, 300 ms on: a launch reaches it and nothing reaches 33.6, so it is the one band: shown");
+        FastSpeedReads two = running(0);
+        two.pushed(12.0, 0); two.asked(500);
+        check(two.answered(0, answer(10, false), 900) == null && two.stop() == FastSpeedReads.Stop.NONE, "1.0 against a 12.0 push 0.9 s old: braking reaches 1.0 and a launch reaches 26.6, so neither is shown");
+        two.pushed(2.0, 1000); two.asked(1010);
+        check(two.answered(0, answer(15, false), 1100) == 1.5, "until the next push leaves one band");
         FastSpeedReads none = new FastSpeedReads();
         none.reset(LAYOUT); none.shown(0); none.asked(0);
         check(none.answered(0, answer(30, false), 100) == null, "no push at all yet: not used");
     }
 
-    /** A byte that isn't the speed: pushes in a row that disagree stop the faster readings (DISAGREES). */
+    /**
+     * A byte that isn't the speed: pushes in a row that disagree stop the faster readings (DISAGREES). Each push counts once,
+     * however many answers meet it (review of b7251ffe, F07, F08).
+     */
     private static void disagreement() {
         FastSpeedReads r = running(0);
         long t = 0;
         for (int i = 0; i < 3; i++) {
             t += 1000;
-            r.pushed(13.0, t);
-            r.asked(t + 10);
-            check(r.answered(0, answer(0, false), t + 100) == null, "a byte stuck at 0 while the push says 13: not used (" + i + ")");
+            r.pushed(0.0, t);
+            for (int k = 0; k < 3; k++) {
+                r.asked(t + 10 + 100 * k);
+                check(r.answered(0, answer(200, false), t + 100 + 100 * k) == null, "a byte stuck at 20.0 while the scooter stands: not used (" + i + "." + k + ")");
+                if (i < 2) check(r.stop() == FastSpeedReads.Stop.NONE, "three answers against one push are one disagreeing push, not a stop (" + i + "." + k + ")");
+            }
         }
-        check(r.stop() == FastSpeedReads.Stop.DISAGREES && !r.wanted(true, true, true, t + 200), "three pushes in a row disagree: stopped, no more reads");
+        check(r.stop() == FastSpeedReads.Stop.DISAGREES && !r.wanted(true, true, true, t + 1000), "three pushes in a row disagree: stopped, no more reads");
         FastSpeedReads once = running(0);
-        once.pushed(13.0, 1000); once.asked(1010);
-        once.answered(0, answer(0, false), 1100);
-        once.pushed(13.0, 2000); once.asked(2010);
-        check(once.answered(0, answer(130, false), 2100) == 13.0 && once.stop() == FastSpeedReads.Stop.NONE, "one disagreement then agreement: shown, no stop");
+        once.pushed(0.0, 1000); once.asked(1010);
+        once.answered(0, answer(200, false), 1100);
+        once.pushed(20.0, 2000); once.asked(2010);
+        check(once.answered(0, answer(200, false), 2100) == 20.0 && once.stop() == FastSpeedReads.Stop.NONE, "one disagreement then agreement: shown, no stop");
+        // An agreeing push between two disagreeing ones ends the run.
+        FastSpeedReads run = running(0);
+        long at = 0;
+        for (double push : new double[]{0, 0, 20, 0, 0}) {
+            at += 1000;
+            run.pushed(push, at); run.asked(at + 10);
+            run.answered(0, answer(200, false), at + 100);
+        }
+        check(run.stop() == FastSpeedReads.Stop.NONE, "two disagreeing pushes, an agreeing one, two more: no stop");
+        // Garbage on a stop-and-go ride: a seeded random byte still stops the reads.
+        FastSpeedReads junk = running(0);
+        Random rnd = new Random(7);
+        long time = 0;
+        for (int i = 0; i < 60 && junk.stop() == FastSpeedReads.Stop.NONE; i++) {
+            time += 1000;
+            junk.pushed(i % 20 < 8 ? 0.0 : 20.0, time);
+            for (int k = 0; k < 3; k++) { junk.asked(time + 10 + 300 * k); junk.answered(0, answer(rnd.nextInt(256), false), time + 150 + 300 * k); }
+        }
+        check(junk.stop() == FastSpeedReads.Stop.DISAGREES, "random bytes on a stop-and-go ride: stopped (" + junk.stop() + ", " + time + " ms)");
     }
 
     /** Review of 77667bf6 (F03, F04): the push sets the band; an answer older than the push never overrides it. */
@@ -242,7 +278,7 @@ public final class FastSpeedReadsTest {
         check(b.answered(0, answer(110, false), 700) == 11.0, "the next answer follows on: 11.0");
     }
 
-    /** Max in riding mode counts the shown faster speed too (review F09): Max is never below the current speed. */
+    /** RidingSpeed.top(): a faster speed a later push agreed with (FastSpeedReads.top) raises Max, never lowers it. */
     private static void max() {
         RidingSpeed s = new RidingSpeed(0);
         s.accept(30.0, 1000);
@@ -253,6 +289,155 @@ public final class FastSpeedReadsTest {
         RidingSpeed none = new RidingSpeed(0);
         none.top(12.0);
         check(none.maxKmh() == null, "before any push, Max stays empty");
+    }
+
+    /** Feeds a probe's events: {"ask", t}, {"push", t, kmh}, {"ans", t, wire, real}; returns the most any shown answer was off. */
+    private static double probe(FastSpeedReads r, Object[][] events, String name) {
+        double worst = 0;
+        for (Object[] e : events) {
+            long t = ((Number) e[1]).longValue();
+            switch ((String) e[0]) {
+                case "ask": r.asked(t); break;
+                case "push": r.pushed(((Number) e[2]).doubleValue(), t); break;
+                default:
+                    double wire = ((Number) e[2]).doubleValue(), real = ((Number) e[3]).doubleValue();
+                    Double got = r.answered(0, answer((int) Math.round(wire * 10), false), t);
+                    if (got != null) worst = Math.max(worst, Math.abs(got - real));
+                    check(got == null || Math.abs(got - real) <= 0.15, name + ": at " + t + " wire " + wire + " (real " + real + ") shown as " + got);
+            }
+        }
+        check(r.stop() == FastSpeedReads.Stop.NONE, name + ": no stop (" + r.stop() + ")");
+        return worst;
+    }
+
+    /**
+     * The review of b7251ffe's probes, event for event (its Probe.java, Probe2.java and the seeds 221 and 877 it replayed),
+     * and the other seat's: a wrong band is never shown, and Max never takes one.
+     */
+    private static void probes() {
+        // F04 (R3): a hard launch to 34 km/h turns into hard braking at once; carried at the launch's slope, the push let 57.4
+        // through at a real 6.2. Windows hold whatever the slope does.
+        FastSpeedReads launch = running(0);
+        launch.top(0);
+        probe(launch, new Object[][]{
+                {"ask", 7710}, {"push", 7890, 8.0}, {"ans", 7940, 8.0, 8.0}, {"ask", 8010}, {"ans", 8190, 8.0, 8.0}, {"ask", 8310}, {"ans", 8470, 10.1, 10.1},
+                {"ask", 8610}, {"push", 8810, 14.9}, {"ans", 8970, 20.4, 20.4}, {"ask", 8970}, {"ans", 9400, 4.5, 30.1}, {"ask", 9400}, {"ans", 9690, 8.6, 34.2},
+                {"ask", 9700}, {"push", 9780, 31.7}, {"ans", 10090, 19.1, 19.1}, {"ask", 10090}, {"ans", 10480, 6.2, 6.2}, {"ask", 10480}, {"ans", 10660, 0.0, 0.0},
+                {"push", 10880, 0.0}}, "launch then braking (Probe)");
+        Double top = launch.top(0);
+        check(top == null || top <= 34.2, "and Max's share stays at most the real top, 34.2: " + top);
+        // F05 (R2): braking, then a quick relaunch: the push re-picks the band, and no slope from the wrong-band answer
+        // before it carries the next one (1.3 was shown at a real 26.9).
+        probe(running(0), new Object[][]{
+                {"push", 1000, 30.0}, {"ask", 1700}, {"ans", 1900, 10.7, 10.7}, {"ask", 1900}, {"push", 2120, 16.3}, {"ans", 2200, 17.4, 17.4},
+                {"ask", 2200}, {"ans", 2620, 1.3, 26.9}}, "a re-picked band (Probe2)");
+        // Seed 877's events around the same re-pick, with the answer after it.
+        probe(running(0), new Object[][]{
+                {"push", 7650, 34.9}, {"ask", 7900}, {"ans", 8250, 19.5, 19.5}, {"ask", 8250}, {"push", 8620, 16.3}, {"ans", 8700, 17.4, 17.4},
+                {"ask", 8700}, {"ans", 9120, 1.3, 26.9}, {"ask", 9120}, {"ans", 9450, 9.2, 34.8}, {"push", 9670, 38.5}}, "seed 877");
+        // F07 (R4): steady 57, then braking at 30 km/h/s to 14: three answers against one push (seed 221) are no stop.
+        probe(running(0), new Object[][]{
+                {"push", 47230, 57.0}, {"ask", 47300}, {"ans", 47600, 57.0 - 51.2, 57.0}, {"ask", 47930}, {"ans", 48220, 3.0, 28.6}, {"push", 48230, 29.1},
+                {"ask", 48230}, {"ans", 48560, 18.2, 18.2}, {"ask", 48560}, {"ans", 48890, 14.1, 14.1}, {"ask", 48890}, {"ans", 49090, 14.1, 14.1},
+                {"push", 49150, 14.1}}, "seed 221");
+        // F07 (the other seat): riding mode opens 400 ms after a zero push, a launch at 20 km/h/s: no stop before the next push.
+        probe(running(0), new Object[][]{
+                {"push", 0, 0.0}, {"ask", 400}, {"ans", 550, 11.0, 11.0}, {"ask", 550}, {"ans", 850, 17.0, 17.0}, {"ask", 850}, {"ans", 1150, 23.0, 23.0},
+                {"push", 1200, 22.0}}, "a launch against one zero push");
+        // F03 (the other seat): a launch at 20 km/h/s turns into braking at 35 with no push in between: 11.2 is never 36.8.
+        probe(running(0), new Object[][]{
+                {"push", 300, 15.0}, {"ask", 310}, {"ans", 400, 15.0, 15.0}, {"ask", 400}, {"ans", 700, 21.0, 21.0}, {"ask", 700}, {"ans", 1000, 27.0, 27.0},
+                {"ask", 1000}, {"ans", 1450, 11.2, 11.2}, {"push", 1600, 6.0}}, "a reversal between pushes");
+    }
+
+    /**
+     * Review of b7251ffe, F14 and F13 (R1): Max takes a shown faster speed only once the next push agrees with it, never one
+     * a push drops, and never one from before the riding session opened; the Max shown is never below the speed on screen,
+     * without keeping it.
+     */
+    private static void maxAgreed() {
+        FastSpeedReads r = running(0);
+        check(r.top(0) == null, "nothing agreed yet");
+        r.pushed(30.0, 0);
+        r.asked(10); check(r.answered(0, answer(314 & 255, false), 100) == 31.4, "fixture: 31.4 shown");
+        check(r.top(0) == null, "shown, but no push has agreed yet: not Max's");
+        r.pushed(31.0, 1000);
+        check(r.top(0) == 31.4, "the next push agrees: Max's share is 31.4 (" + r.top(0) + ")");
+        check(r.top(500) == null, "a riding session opened later (another since) starts again: nothing of the old link's");
+        r.asked(1010); r.answered(0, answer(320 & 255, false), 1100);
+        r.pushed(31.5, 2000);
+        check(r.top(500) == 32.0, "and takes what lands after it: 32.0 (" + r.top(500) + ")");
+        // A shown speed the next push disagrees with is dropped, never Max's.
+        FastSpeedReads d = running(0);
+        d.top(0);
+        d.pushed(20.0, 0);
+        d.asked(10); check(d.answered(0, answer(200, false), 100) == 20.0, "fixture: 20.0 shown");
+        d.pushed(60.0, 1000);
+        check(d.top(0) == null && d.sampleKmh() == null, "a push no ride can reach from it: dropped, its sample cleared, not Max's");
+        // An unsure or an older-than-the-push answer is never Max's.
+        FastSpeedReads u = running(0);
+        u.top(0);
+        u.pushed(12.0, 0); u.asked(500);
+        check(u.answered(0, answer(10, false), 900) == null, "fixture: 1.0 or 26.6, unsure");
+        u.pushed(14.0, 1000);
+        check(u.top(0) == null, "an unsure answer never reaches Max");
+        // Riding mode: the Max shown is never below the faster speed on screen, and doesn't keep it.
+        RidingValues v = new RidingValues();
+        v.sample(RidingValues.SPEED_KEY, 30.0, 0x92, 1000);
+        v.fastSpeed(33.0, 1300);
+        check(v.shownMaxKmh(30.0, 1350) == 33.0, "a faster 33.0 on screen over a Max of 30.0: 33.0");
+        check(v.shownMaxKmh(35.0, 1350) == 35.0, "a higher Max stays");
+        v.sample(RidingValues.SPEED_KEY, 29.0, 0x92, 2000);
+        check(v.shownMaxKmh(30.0, 2050) == 30.0, "a newer push on screen: back to the session's Max (never kept)");
+        v.fastSpeed(33.0, 2300);
+        check(v.shownMaxKmh(30.0, 2300 + RidingValues.FAST_SPEED_FRESH_MS + 1) == 30.0, "an expired faster speed: not counted");
+        check(v.shownMaxKmh(null, 2400) == null, "no Max before the first push stays none");
+    }
+
+    /**
+     * Review of b7251ffe, F06 and F11 (R5): every answer whose byte isn't 0 is moving evidence for the stillness gates, sure
+     * or not, kept through a refused, dropped or disagreeing read until it ages out. It only ever adds moving.
+     */
+    private static void movingEvidence() {
+        // A push of 0, a faster 0, then 11.0 before the next push: unsure (0.5 s from 0 reaches 11.0, and maybe not), but moving.
+        FastSpeedReads r = running(0);
+        r.pushed(0.0, 0);
+        r.asked(10); check(r.answered(0, answer(0, false), 100) == 0.0, "fixture: a faster 0");
+        r.asked(300); r.answered(0, answer(110, false), 650);
+        check(r.movingKmh() != null && r.movingKmh() >= 11.0 && r.movingMs() == 650, "11.0 on the wire: moving at 11.0 or more (" + r.movingKmh() + ")");
+        Double gate = RidingValues.gateKmh(0.0, r.sampleKmh(), r.sampleMs(), r.movingKmh(), r.movingMs(), 700);
+        check(gate != null && gate >= 11.0 && !RidingFrames.still(true, gate), "the gate counts it: not still (" + gate + ")");
+        // Unsure: the byte itself is the floor.
+        FastSpeedReads u = running(0);
+        u.pushed(12.0, 0); u.asked(500);
+        check(u.answered(0, answer(10, false), 900) == null && u.movingKmh() == 1.0 && u.movingMs() == 900, "an unsure 1.0 (or 26.6): moving at 1.0 at least");
+        // A refused read after it: stopped, the sample gone, the evidence kept until it ages out.
+        FastSpeedReads x = running(0);
+        x.pushed(0.0, 0);
+        x.asked(10); x.answered(0, answer(32, false), 300);
+        check(x.movingKmh() == 3.2, "fixture: 3.2 moving");
+        x.asked(300); x.answered(1, new byte[0], 400);
+        check(x.stop() == FastSpeedReads.Stop.REFUSED && x.sampleKmh() == null && x.movingKmh() == 3.2 && x.movingMs() == 300, "a refused read: stopped, the evidence kept");
+        check(RidingValues.gateKmh(0.0, x.sampleKmh(), x.sampleMs(), x.movingKmh(), x.movingMs(), 1000) == 3.2, "the gate still says moving");
+        check(RidingValues.gateKmh(0.0, x.sampleKmh(), x.sampleMs(), x.movingKmh(), x.movingMs(), 300 + RidingValues.FAST_SPEED_FRESH_MS + 1) == 0.0, "until it ages out");
+        // A disagreeing read: the chain dropped, the evidence kept; a 0 byte after it doesn't clear it (0 may be 25.6).
+        FastSpeedReads d = running(0);
+        d.pushed(0.0, 0);
+        d.asked(10); d.answered(0, answer(200, false), 100);
+        check(d.sampleKmh() == null && d.movingKmh() == 20.0, "20.0 against a stand: disagrees, but the wheel turns");
+        d.asked(100); d.answered(0, answer(0, false), 1600);
+        check(d.movingKmh() == 20.0 && d.movingMs() == 100, "a 0 byte later keeps the last moving evidence");
+        // Only ever more moving: never below the round-4 gate (the push, or a fresh faster speed above it), null only when it was.
+        Random rnd = new Random(11);
+        for (int i = 0; i < 2000; i++) {
+            Double push = rnd.nextInt(4) == 0 ? null : rnd.nextInt(3) * 1.0;
+            Double fast = rnd.nextInt(3) == 0 ? null : rnd.nextInt(30) / 10.0;
+            Double moving = rnd.nextInt(3) == 0 ? null : rnd.nextInt(30) / 10.0;
+            long fastMs = rnd.nextInt(3000), movingMs = rnd.nextInt(3000), now = 1500 + rnd.nextInt(1500);
+            Double before = RidingValues.gateKmh(push, fast, fastMs, null, -1, now), after = RidingValues.gateKmh(push, fast, fastMs, moving, movingMs, now);
+            check(before == null ? after == null : after != null && after >= before, "the gate only adds moving: " + before + " -> " + after);
+        }
+        check(RidingValues.gateKmh(null, null, -1, 3.0, 1000, 1200) == null, "no push and no faster speed: still unknown (the stationary flag decides; it never says stopped)");
     }
 
     /**
@@ -320,17 +505,26 @@ public final class FastSpeedReadsTest {
      * (nothing for 2 s, then a new link). Returns {answers shown, answers, the longest run of shown speeds more than 6 km/h
      * off, shown speeds a wrap (12.8 km/h) or more off, the top speed shown, wraps crossed while shown}.
      */
-    private static double[] ride(double[][] segments, long seed, long gapFrom, long gapTo, long reconnectAt) {
+    private static double[] ride(double[][] segments, long seed, long gapFrom, long gapTo, long reconnectAt) { return ride(segments, seed, gapFrom, gapTo, reconnectAt, 'A'); }
+    /**
+     * The same, with the review's three models of when the scooter reads an answer's speed (review of b7251ffe): A 10-60 ms
+     * before it lands, B anywhere between the ask and the landing, C 20-80 ms after the ask. Also returns, at [6], how far
+     * Max's share (top()) ends above the ride's real top speed.
+     */
+    private static double[] ride(double[][] segments, long seed, long gapFrom, long gapTo, long reconnectAt, char model) {
         Random rnd = new Random(seed * 7919);
         long endMs = (long) segments[segments.length - 1][0];
         FastSpeedReads r = new FastSpeedReads();
         r.reset(LAYOUT);
+        r.top(0);
+        double realTop = 0;
         long nextPush = 200 + rnd.nextInt(800), nextAsk = 0, land = -1, readAt = -1, askAt = -1, linkFrom = 0;
         int used = 0, answers = 0, run = 0, longest = 0, wraps = 0;
         double top = 0;
         Set<Integer> bands = new HashSet<>();
         for (long t = 0; t <= endMs; t += 10) {
-            if (reconnectAt >= 0 && t == reconnectAt) { r.reset(LAYOUT); land = -1; linkFrom = t + 2000; nextAsk = linkFrom; nextPush = linkFrom + rnd.nextInt(1000); }
+            realTop = Math.max(realTop, truth(segments, t));
+            if (reconnectAt >= 0 && t == reconnectAt) { r.reset(LAYOUT); r.top(0); land = -1; linkFrom = t + 2000; nextAsk = linkFrom; nextPush = linkFrom + rnd.nextInt(1000); }
             r.shown(t);
             if (t >= linkFrom && t >= nextPush) {
                 r.pushed(Math.round(truth(segments, t - rnd.nextInt(201)) * 10) / 10.0, t);
@@ -355,32 +549,39 @@ public final class FastSpeedReadsTest {
             boolean paused = t >= gapFrom && t < gapTo;
             if (t >= linkFrom && land < 0 && t >= nextAsk && !paused && r.due(r.wanted(true, true, true, t), false, t)) {
                 r.asked(t);
-                askAt = t; land = t + 100 + rnd.nextInt(351); readAt = land - 10 - rnd.nextInt(51);
+                askAt = t; land = t + 100 + rnd.nextInt(351);
+                readAt = model == 'A' ? land - 10 - rnd.nextInt(51) : model == 'B' ? t + 20 + rnd.nextInt((int) (land - t - 29)) : t + 20 + rnd.nextInt(61);
             }
         }
         check(r.stop() == FastSpeedReads.Stop.NONE, "seed " + seed + ": the ride ends with the faster readings still running (" + r.stop() + ")");
-        return new double[]{used, answers, longest, wraps, top, bands.size() - 1};
+        Double agreed = r.top(0);
+        return new double[]{used, answers, longest, wraps, top, bands.size() - 1, agreed == null ? 0 : agreed - realTop};
     }
 
     /**
-     * Seeded rides: no shown speed more than 6 km/h off for more than one answer, never a wrap off, and most answers shown
-     * (an answer two bands could explain waits for the next push; the push shows meanwhile).
+     * Seeded rides, in each of the three read-time models: no shown speed more than 6 km/h off, never a wrap off, Max's share
+     * never above the real top speed, never a stop; most rides cross a wrap while shown, and a fair share of the answers is
+     * shown (an answer two bands could explain is never shown; the push shows meanwhile).
      */
     private static void rides() {
-        double shown = 0, all = 0;
-        for (long seed = 1; seed <= 60; seed++) {
-            double[][] segments = segments(new Random(seed));
-            double[] ride = ride(segments, seed, -1, -1, -1);
-            check(ride[2] <= 1, "seed " + seed + ": no shown speed more than 6 km/h off for more than one answer (" + (int) ride[2] + " in a row)");
-            check(ride[3] == 0, "seed " + seed + ": no shown speed a wrap off (" + (int) ride[3] + ")");
-            check(ride[5] >= 1, "seed " + seed + ": the ride crossed a wrap while shown");
-            shown += ride[0]; all += ride[1];
-            double[] gap = ride(segments, seed, 2500, 4500, -1);
-            check(gap[2] <= 1 && gap[3] == 0, "seed " + seed + ": a 2 s gap in the reads, started again on a push (" + (int) gap[2] + ", " + (int) gap[3] + ")");
-            double[] again = ride(segments, seed, -1, -1, 4000);
-            check(again[2] <= 1 && again[3] == 0, "seed " + seed + ": a reconnect mid-ride (" + (int) again[2] + ", " + (int) again[3] + ")");
+        for (char model : new char[]{'A', 'B', 'C'}) {
+            double shown = 0, all = 0;
+            int crossed = 0;
+            for (long seed = 1; seed <= 60; seed++) {
+                double[][] segments = segments(new Random(seed));
+                double[] ride = ride(segments, seed, -1, -1, -1, model);
+                check(ride[2] == 0 && ride[3] == 0, model + " seed " + seed + ": no shown speed more than 6 km/h off (" + (int) ride[2] + ", " + (int) ride[3] + " a wrap off)");
+                check(ride[6] <= 0.2, model + " seed " + seed + ": Max's share at most the real top speed (" + ride[6] + " above)");
+                if (ride[5] >= 1) crossed++;
+                shown += ride[0]; all += ride[1];
+                double[] gap = ride(segments, seed, 2500, 4500, -1, model);
+                check(gap[2] == 0 && gap[3] == 0 && gap[6] <= 0.2, model + " seed " + seed + ": a 2 s gap in the reads, started again on a push (" + (int) gap[2] + ", " + (int) gap[3] + ")");
+                double[] again = ride(segments, seed, -1, -1, 4000, model);
+                check(again[2] == 0 && again[3] == 0 && again[6] <= 0.2, model + " seed " + seed + ": a reconnect mid-ride (" + (int) again[2] + ", " + (int) again[3] + ")");
+            }
+            check(crossed >= 45, model + ": rides that crossed a wrap while shown: " + crossed + " of 60");
+            check(shown >= 0.3 * all, model + ": answers shown " + (int) shown + " of " + (int) all);
         }
-        check(shown >= 0.4 * all, "rides: answers shown " + (int) shown + " of " + (int) all);
     }
 
     /** Hard braking (25-30 km/h per second) from 55 km/h: never a wrong speed shown, never a stop. */
@@ -492,13 +693,13 @@ public final class FastSpeedReadsTest {
 
     /** Riding mode's stillness gates: moving when either the push or a fresh faster speed says so. */
     private static void gates() {
-        check(RidingValues.gateKmh(0.0, 3.2, 1000, 1200) == 3.2, "push 0, a fresh faster 3.2: moving");
-        check(RidingValues.gateKmh(4.0, 3.2, 1000, 1200) == 4.0, "push 4.0, faster 3.2: the higher");
-        check(RidingValues.gateKmh(0.0, 0.0, 1000, 1200) == 0.0, "both 0: still");
-        check(RidingValues.gateKmh(0.0, 3.2, 1000, 1000 + RidingValues.FAST_SPEED_FRESH_MS + 1) == 0.0, "a faster speed gone stale: the push alone");
-        check(RidingValues.gateKmh(0.0, null, -1, 1200) == 0.0, "no faster speed: the push alone");
-        check(RidingValues.gateKmh(null, 0.0, 1000, 1200) == null, "no push and a faster 0: still unknown (the stationary flag decides)");
-        check(RidingValues.gateKmh(null, 2.0, 1000, 1200) == 2.0, "no push and a faster 2.0: moving");
+        check(RidingValues.gateKmh(0.0, 3.2, 1000, null, -1, 1200) == 3.2, "push 0, a fresh faster 3.2: moving");
+        check(RidingValues.gateKmh(4.0, 3.2, 1000, null, -1, 1200) == 4.0, "push 4.0, faster 3.2: the higher");
+        check(RidingValues.gateKmh(0.0, 0.0, 1000, null, -1, 1200) == 0.0, "both 0: still");
+        check(RidingValues.gateKmh(0.0, 3.2, 1000, null, -1, 1000 + RidingValues.FAST_SPEED_FRESH_MS + 1) == 0.0, "a faster speed gone stale: the push alone");
+        check(RidingValues.gateKmh(0.0, null, -1, null, -1, 1200) == 0.0, "no faster speed: the push alone");
+        check(RidingValues.gateKmh(null, 0.0, 1000, null, -1, 1200) == null, "no push and a faster 0: still unknown (the stationary flag decides)");
+        check(RidingValues.gateKmh(null, 2.0, 1000, null, -1, 1200) == 2.0, "no push and a faster 2.0: moving");
     }
 
     /** Riding mode's 100 ms watcher: only with Volt in front, and not forever on a sample that no longer changes. */
