@@ -92,6 +92,8 @@ final class AreaRegistry {
     struct ModelOptions {
         var ridesRoot: URL? = nil
         var prepareModel: ((AppModel) -> Void)? = nil
+        /// The saved list's stored bytes the model starts with (nil: none), such as a held list's.
+        var scooterList: Data? = nil
     }
 
     /// A render scene (RenderSetup): which -voltRender names it takes, whether the model starts with the render's two

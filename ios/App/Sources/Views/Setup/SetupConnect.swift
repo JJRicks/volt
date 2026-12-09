@@ -103,6 +103,9 @@ struct SetupConnectView: View {
         session.error = nil
         session.notice = nil
         if let why = model.scooterChangeUnavailable() { session.error = why; return nil }
+        // Nothing is added to a held list, and nothing is touched first: no record, no key, nothing sent (OnboardingScreen's
+        // held check before saveIdentity and makeNewKey, #993 r1 F13).
+        if let why = model.heldRefusal() { session.error = why; return nil }
         // A scooter already saved: a key Volt made never goes to it (it has an owner); a typed, scanned or file key
         // updates its key through Add a scooter's pending path (keyUpdate).
         session.keyUpdatePick = nil; session.keyUpdateRole = nil
@@ -363,7 +366,8 @@ struct SetupConnectView: View {
     /// lost, so that scooter may hold it), whole, identifiers and all, so Volt can still find it; untied (every scooter
     /// it went to refused it), it keeps the key but no longer claims the scan's scooter.
     static func release(model: AppModel, session: SetupSession) {
-        guard let created = unaccepted(session.createdID, model: model) else { return }
+        // A held list keeps every record: its key stays with it (a key never goes while its record can't).
+        guard !model.store.held, let created = unaccepted(session.createdID, model: model) else { return }
         if model.connection?.scooterID == created.id { model.dropConnection() }
         var p = created
         let records = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(model.settings)))

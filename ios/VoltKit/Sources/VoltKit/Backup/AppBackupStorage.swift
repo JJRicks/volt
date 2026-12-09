@@ -123,6 +123,10 @@ public final class AppBackupStorage: BackupRestoreStorage {
                 let items = try profileItems()
                 if !scooters.scooters.isEmpty || items != "[]" { values.put("items", .string(items)) }
                 if let active = defaults.string(forKey: Self.ACTIVE) { values.put("active", .string(active)) }
+                // The set-aside text from the Keychain, and while the list is held what Set aside would move there
+                // (Android's BackupArchive.backupView): only the backup's copy changes.
+                values.remove("unreadable")
+                if let aside = try unreadableView() { values.put("unreadable", .string(aside)) }
             }
             if name == "scooter", let data = try secrets.read(account: Self.LEGACY_IDENTITY) {
                 values.put("identity", .string(String(decoding: data, as: UTF8.self)))
@@ -172,6 +176,14 @@ public final class AppBackupStorage: BackupRestoreStorage {
         return "[" + elements.joined(separator: ",") + "]"
     }
 
+    /// The set-aside text a backup made now holds (SavedScooterList.backupView), or nil. Throws when the Keychain can't
+    /// be read: a backup never leaves it out unseen.
+    func unreadableView() throws -> String? {
+        let stored: String?
+        do { stored = try SavedScooterList.stored(secrets) } catch { throw BackupError("backup_engine_saved_scooters_phone_cant_read") }
+        return SavedScooterList.backupView(scooters.storedList(), stored: stored)
+    }
+
     // MARK: - writing
 
     /// Replaces the given namespaces, one at a time; each is whole once this returns, even across a process death:
@@ -180,7 +192,7 @@ public final class AppBackupStorage: BackupRestoreStorage {
     /// its scooter record is gone, so the phone never holds a scooter without its key.
     public func setPreferences(_ value: BackupPrefs) throws {
         for (name, values) in value.entries {
-            if name == "profiles" { try writeKeys(values) }
+            if name == "profiles" { try writeKeys(values); try writeUnreadable(values) }
             if name == "scooter" { try writeLegacyIdentity(values) }
             var pending = BackupPrefs(); pending.put(name, Self.stripped(name, values))
             defaults.set(Data(try BackupPreferences.encode(pending, namespaces: [name])), forKey: Self.PENDING)
@@ -238,6 +250,20 @@ public final class AppBackupStorage: BackupRestoreStorage {
             try boundary("key:" + p.id)
         }
     }
+    /// A backup's set-aside text (Android's profiles.unreadable) joins this phone's in the Keychain, before anything else
+    /// in the namespace: texts already here stay (a restore never drops set-aside text, which may name owner keys), and
+    /// one already held isn't added again. Never in UserDefaults (#993 r1 F02).
+    private func writeUnreadable(_ values: OrderedMap<BackupValue>) throws {
+        guard case let .string(text)? = values["unreadable"] else { return }
+        let incoming = SavedScooterList.texts(text)
+        guard !incoming.isEmpty else { return }
+        do {
+            let here = SavedScooterList.texts(try SavedScooterList.stored(secrets))
+            let joined = here + incoming.filter { !here.contains($0) }
+            if joined != here { try secrets.write(Data(SavedScooterList.text(joined).utf8), account: SavedScooterList.UNREADABLE_ACCOUNT) }
+        } catch { throw BackupError("backup_engine_app_preferences_could_not_written") }
+        try boundary("unreadable")
+    }
     private func writeLegacyIdentity(_ values: OrderedMap<BackupValue>) throws {
         if case let .string(identity)? = values["identity"] {
             do { try secrets.write(Data(identity.utf8), account: Self.LEGACY_IDENTITY) } catch { throw BackupError("backup_engine_app_preferences_could_not_written") }
@@ -247,6 +273,9 @@ public final class AppBackupStorage: BackupRestoreStorage {
     /// already had; Android's other fields kept aside for the next backup.
     private func writeScooters(_ items: BackupValue?) throws -> [UUID] {
         scooters.reload()
+        // A held list is set aside first (its unreadable entries, byte for byte, to the Keychain), so the restore's write
+        // never drops them: the Replace guard has already checked their keys.
+        if scooters.held && !scooters.setAside(secrets) { throw BackupError("backup_engine_app_preferences_could_not_written") }
         let parsed = try Self.parseItems(items)
         var extras = profileExtras()
         var list: [SavedScooter] = []
@@ -302,8 +331,8 @@ public final class AppBackupStorage: BackupRestoreStorage {
     static func stripped(_ name: String, _ values: OrderedMap<BackupValue>) -> OrderedMap<BackupValue> {
         var v = values
         if name == "scooter" { v.remove("identity") }
-        // Android's set-aside text (profiles.unreadable, design A) may hold owner keys: never stored here until the
-        // iPhone's own A6 port. The backup keeps it.
+        // Android's set-aside text (profiles.unreadable, design A) may hold owner keys: it lives in the Keychain
+        // (writeUnreadable), never in UserDefaults.
         if name == "profiles" { v.remove("unreadable") }
         if name == "profiles", case let .string(text)? = values["items"], let elements = try? BackupJson.elements(text, BackupProfiles.MAX_DEPTH) {
             let clean = elements.compactMap { e -> String? in

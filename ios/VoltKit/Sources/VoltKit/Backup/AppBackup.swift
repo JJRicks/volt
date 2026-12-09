@@ -65,13 +65,27 @@ public enum AppBackup {
     }
 
     public static func destinations(_ storage: AppBackupStorage, _ prepared: BackupPrepared, _ categories: [String]) throws -> [BackupDestination] {
-        try BackupArchive.destinations(storage, prepared, categories)
+        try refuseHeld(storage)
+        return try BackupArchive.destinations(storage, prepared, categories)
+    }
+    /// A merge restore into a held list (SavedScooterStore.held) is refused, nothing written, with the engine's message
+    /// (Android: BackupArchive.profiles refuses the held list). Back up's view sets the rest aside, so the planner alone
+    /// wouldn't see it. Replace everything goes on: its write sets the list aside first (AppBackupStorage.writeScooters).
+    static func refuseHeld(_ storage: AppBackupStorage) throws {
+        storage.scooters.reload()
+        if storage.scooters.held { throw BackupError("backup_engine_saved_scooters_phone_cant_read") }
+    }
+    /// Back up holds saved scooter data Volt can't read (its note, Android's BackupArchive.keepsUnreadable): the one rule
+    /// the file and the note share.
+    public static func keepsUnreadable(_ storage: AppBackupStorage) throws -> Bool {
+        storage.scooters.reload()
+        return !SavedScooterList.texts(try storage.unreadableView()).isEmpty
     }
     /// Planning an Add re-associates the staged journals in place (onto the chosen scooters). Replace everything installs
     /// the staged files as they are, so before a Replace is planned every staged ride and charge journal is put back to
     /// the scooter the backup holds it under (#716's gate for the screens: Add previewed, then Replace on one file).
     public static func plan(_ storage: AppBackupStorage, _ prepared: BackupPrepared, _ categories: [String], replace: Bool, chosen: OrderedMap<String>?) throws -> BackupPlan {
-        if replace { try refusePendingUnsaved(storage, prepared); try putJournalsBack(prepared) }
+        if replace { try refusePendingUnsaved(storage, prepared); try putJournalsBack(prepared) } else { try refuseHeld(storage) }
         return try BackupArchive.plan(storage, prepared, categories, replace: replace, chosen: chosen)
     }
     static func putJournalsBack(_ prepared: BackupPrepared) throws {
@@ -98,7 +112,7 @@ public enum AppBackup {
     /// The approved plan, applied with every writer paused (refused, with Android's words, while a ride or a charge is
     /// being recorded). The transaction itself refuses to start unless the writers are paused.
     public static func apply(_ storage: AppBackupStorage, _ plan: BackupPlan) throws {
-        if plan.replace { try refusePendingUnsaved(storage, plan.prepared) }
+        if plan.replace { try refusePendingUnsaved(storage, plan.prepared) } else { try refuseHeld(storage) }
         try storage.writers.whilePaused { try BackupTransaction.apply(storage, plan, planner: VoltBackupPlanner()) }
     }
 
@@ -112,7 +126,12 @@ public enum AppBackup {
                              record: Bool = true) throws -> HeldKeys {
         try storage.writers.whilePaused {
             let live = try storage.preferences()
-            let held = HeldKeys(keys: categories.contains("scooters") ? KeyBackups.held(try BackupArchive.profiles(live)) : [:])
+            var keys: [String: String] = categories.contains("scooters") ? KeyBackups.held(try BackupArchive.profiles(live)) : [:]
+            // The text set aside, by its fingerprint: a backup holding exactly that text was saved (Android's heldKeys).
+            if categories.contains("scooters"), case let .string(aside)? = live["profiles"]?["unreadable"], !SavedScooterList.texts(aside).isEmpty {
+                keys[KeyBackups.UNREADABLE] = KeyBackups.fingerprint(unreadable: aside)
+            }
+            let held = HeldKeys(keys: keys)
             let temporary = destination.deletingLastPathComponent().appendingPathComponent("." + destination.lastPathComponent + ".partial")
             let sink = try FileSink(creating: temporary)
             do {
