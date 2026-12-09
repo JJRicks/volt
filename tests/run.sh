@@ -219,6 +219,8 @@ sources+=("$APP_DIR/src/com/jjricks/volt/MaintenanceDefaults.java" "$TEST_DIR/Ma
 sources+=("$APP_DIR/src/com/jjricks/volt/HomeReadings.java" "$TEST_DIR/HomeReadingsTest.java")
 # Keep the scooter on while charging (2.0.7): raise, restore, the rider's change, the write gate, the suggestion, backup.
 sources+=("$APP_DIR/src/com/jjricks/volt/KeepOnCharging.java" "$TEST_DIR/KeepOnChargingTest.java")
+# The scooter pages' "Limited features on EU models" note: when it applies, its per-scooter dismissal and that dismissal's backup.
+sources+=("$APP_DIR/src/com/jjricks/volt/EuModelsNote.java" "$TEST_DIR/EuModelsNoteTest.java")
 # The Ride page's riding totals (2.0.7): today, 3 days, this week and this month over the saved rides.
 sources+=("$APP_DIR/src/com/jjricks/volt/RideTotals.java" "$APP_DIR/src/com/jjricks/volt/RideTotalsLadder.java" "$TEST_DIR/RideTotalsTest.java")
 # One tap for the PIN and proximity switches (2.0.8): the wait for Volt's own PIN read, and where BleController applies it.
@@ -381,6 +383,7 @@ for name in MaintenanceDistanceTest MaintenancePolicyTest MaintenanceStoreTest; 
 (cd "$APP_DIR" && "${backup_java[@]}" -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.MaintenanceBackupTest)
 (cd "$APP_DIR" && "${backup_java[@]}" -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.HomeReadingsTest)
 (cd "$APP_DIR" && "${backup_java[@]}" -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.KeepOnChargingTest)
+(cd "$APP_DIR" && "${backup_java[@]}" -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.EuModelsNoteTest)
 # From the repo root: it checks BleController's and More's wiring in their source.
 (cd "$APP_DIR" && java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.PinReadHoldTest)
 (cd "$APP_DIR" && "${backup_java[@]}" -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.DashboardConfigKeepTest)

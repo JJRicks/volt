@@ -219,6 +219,9 @@
     <string name="main_controls_last_seen" volt:screen="Scooter tab" volt:purpose="banner">Last seen (disconnected)</string>
     <string name="main_controls_identify" volt:screen="Scooter tab" volt:purpose="button">Identify</string>
     <string name="main_controls_identify_description" volt:screen="Scooter tab" volt:purpose="screen reader">Identify scooter model</string>
+    <!-- Banner on the scooter pages of a model sold for Europe, where the official app hides some controls (such as Top speed) by region; the rider can dismiss it. -->
+    <string name="main_controls_eu_models" volt:screen="Scooter tab" volt:purpose="banner">Limited features on EU models</string>
+    <string name="main_controls_eu_models_dismiss" volt:screen="Scooter tab" volt:purpose="screen reader">Dismiss the EU models note</string>
     <string name="main_controls_unfinished_test" volt:screen="Scooter tab" volt:purpose="banner">Unfinished test</string>
     <string name="main_controls_review" volt:screen="Scooter tab" volt:purpose="button">Review</string>
     <string name="main_controls_review_unfinished" volt:screen="Scooter tab" volt:purpose="screen reader">Review unfinished test</string>

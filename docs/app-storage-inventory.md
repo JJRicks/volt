@@ -87,6 +87,7 @@ The main settings file. It mixes global options, per-scooter entries (key ends i
 | `dashboard_*_unconfigured` | as above | none | Durable | Home's layout while no scooter exists (after **Skip setup**; `<pid>` = `unconfigured`). Not a scooter: backup counts and merges ignore it; only Replace everything restores it. |
 | `range_source_<pid>` | String | per scooter | Durable | `scooter`/`learned` range estimate. ScooterService. |
 | `range_follow_mode_<pid>` | Boolean | per scooter | Durable | Range follows drive mode. |
+| `eu_models_note_hidden<pid>` | Boolean | per scooter | Durable | The scooter pages' "Limited features on EU models" note was dismissed (its ×) for this scooter: `true`; absent while it can still show. Never written while simulating (that × lasts the session only). Backed up with Scooter preferences and moved with its scooter on a merge. EuModelsNote. |
 | `charge_time_reading_<pid>` | String | per scooter | Durable | Charging view time tile left on `limit` or `full` (ChargeTimeReadings). |
 | `charge_charger_<pid>` | String | per scooter | Durable | Manual charger choice (`STOCK`/`HIGH_SPEED`). |
 | `charge_auto_record` | Boolean | global | Durable | Record charges automatically. Default off (absent means off); backed up with App preferences. ScooterService / ChargeAutoRecordPolicy. |
