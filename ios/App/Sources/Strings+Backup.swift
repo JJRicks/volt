@@ -56,6 +56,10 @@ extension L {
     static var backupChooseVoltFile: String { TextCatalog.string("backup_choose_volt_file") }
     static var backupOpen: String { TextCatalog.string("backup_open") }
     static var backupCheckingBackup: String { TextCatalog.string("backup_checking_backup") }
+    /// The saved file couldn't be read back, or wasn't the backup Volt wrote (#998): nothing counts as backed up.
+    static var backupSaveUnchecked: String { TextCatalog.string("backup_save_unchecked") }
+    /// The restore's own "Not enough free storage", which Back up's check also says when it has no room (#998).
+    static var backupNotEnoughStorage: String { TextCatalog.string("backup_engine_not_enough_free_storage") }
     static var backupWrongPassword: String { TextCatalog.string("backup_wrong_password") }
     static var backupFileOwner: String { TextCatalog.string("backup_file_owner") }
     static var backupFileLayout: String { TextCatalog.string("backup_file_layout") }

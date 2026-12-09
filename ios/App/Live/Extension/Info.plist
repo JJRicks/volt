@@ -21,7 +21,9 @@
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>VoltAppGroup</key>
-	<string>group.$(VOLT_BUNDLE_ID)</string>
+	<string>$(VOLT_APP_GROUP)</string>
+	<key>VoltURLScheme</key>
+	<string>$(VOLT_URL_SCHEME)</string>
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionPointIdentifier</key>

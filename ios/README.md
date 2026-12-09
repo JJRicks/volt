@@ -250,8 +250,10 @@ xcodebuild -project Volt.xcodeproj -scheme Volt -destination 'platform=iOS Simul
 ```
 
 - **Bundle ID and signing:** `App/Config/Volt.xcconfig` sets the development bundle ID `com.jjricks.volt.personaldev`
-  (`VOLT_BUNDLE_ID`; the store ID is chosen later). The signing team comes from `VOLT_DEV_TEAM`, empty unless
-  `App/Config/Local.xcconfig` (not committed), the xcodebuild command line or the environment sets it.
+  (`VOLT_BUNDLE_ID`; the store ID is chosen later, `VOLT_STORE_BUNDLE_ID`). The signing team comes from `VOLT_DEV_TEAM`,
+  empty unless `App/Config/Local.xcconfig` (not committed), the xcodebuild command line or the environment sets it.
+  The identifiers that are hard to change once the app is public are each set once in that file:
+  [RELEASE-IDENTIFIERS.md](RELEASE-IDENTIFIERS.md).
 - **Screens:** My scooters (model, name, connection state; the pencil's Edit scooter: the name, the owner's answer to
   "Which model is it?" (`owner_model`, as Android's profile), Release on an owner's profile, Forget, Find at a new
   address); Add a scooter (a foreground scan, then the owner key,
@@ -303,6 +305,44 @@ xcodebuild -project Volt.xcodeproj -scheme Volt -destination 'platform=iOS Simul
   - **Reading a quiet run:** with no `quiet end` line, nothing woke the app during the window. iOS runs no timers in a suspended app, and the tool takes no background time on purpose, so the app runs again only when the scooter sends something. That absence is the result.
 
   Not in a Release build.
+
+### Releasing
+
+- **Version:** `MARKETING_VERSION` (`App/project.yml`) is Android's `versionName`, moved by Android's release bump
+  (RELEASING.md, step 1). A release build (`VOLT_RELEASE=1`) shows it exactly; any other build shows
+  `<version>-dev+<commit>` (`App/Config/version-name.sh`).
+- **Build number** (`CFBundleVersion`): Android's `versionCode` × 100000 + the commits since the commit that set that
+  `versionCode` (`git rev-list --count <bump>..HEAD`), e.g. `6702023` is the 2023rd commit after `versionCode` 67.
+  Every build writes it into the app's and the widget extension's built Info.plist (`App/Config/build-number.sh`;
+  `CURRENT_PROJECT_VERSION` is only a placeholder). It needs no Apple account and no counter to keep, and it always
+  rises, which App Store Connect requires of every upload:
+  - a later commit reaches every commit an earlier one does, plus itself, so its count is higher (merged branches'
+    commits count too);
+  - a `versionCode` bump starts the count again under the next multiple of 100000, above every number before it
+    (Android's `versionCode` only rises);
+  - the same commit always gets the same number, so an upload can be traced back to it.
+
+  A release build refuses a tree it can't count: a shallow clone, a tree outside git, or no `versionCode` in
+  AndroidManifest.xml. A development build falls back instead (`versionCode` × 100000 outside git; the placeholder
+  with no manifest, as `git archive` of `ios/` alone). Diagnostics' `version_code` is this number. Tests:
+  `BuildNumberScriptTests` (VoltKit) and `ReleasePlumbingTests` (the app).
+- **Archive and export:** `Tools/archive.sh` (needs a full clone with no changes) builds a Release archive with
+  `VOLT_RELEASE=1`, checks the build number, version name and bundle ID that went in, keeps both dSYMs (in the archive
+  and zipped beside it), and exports an .ipa with `App/Config/ExportOptions.plist` (`app-store-connect`, written to
+  disk). It never uploads. The bundle ID and team come from `VOLT_STORE_BUNDLE_ID` and `VOLT_STORE_TEAM`; while those
+  are empty it archives with the development ones and doesn't export. `--unsigned` makes a dry run with no team;
+  `--allow-provisioning` lets Xcode create or renew certificates and profiles on the Apple account signed into Xcode
+  (the owner's call; off by default).
+  ```sh
+  ios/Tools/archive.sh --unsigned             # a dry run: ios/App/build/release/<version>-<build>/Volt.xcarchive
+  ios/Tools/archive.sh                        # with VOLT_STORE_BUNDLE_ID and VOLT_STORE_TEAM set: archive and .ipa
+  ```
+- **Launch screen:** Android's launch window colour, `volt_bg` #111211, in light and dark appearance alike (Android's
+  launch theme is always dark), from the asset `LaunchBackground` (`UILaunchScreen`).
+- **Time Sensitive notifications:** the battery alarm asks for `.timeSensitive`, which needs the
+  `com.apple.developer.usernotifications.time-sensitive` entitlement, and only a paid team's profile carries it.
+  `VOLT_TIME_SENSITIVE_ALERTS = YES` in `App/Config/Volt.xcconfig` signs with `Sources/Volt-TimeSensitive.entitlements`
+  (the plain entitlements plus that key) once the App ID has the capability; it's `NO` until then.
 
 ## Parity kit
 
