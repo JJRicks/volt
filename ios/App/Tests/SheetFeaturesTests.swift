@@ -123,6 +123,23 @@ final class SheetFeaturesTests: XCTestCase {
 
     // MARK: G15 (CleanHomeScreen.showEdit / HomeStyleScreen.showSlots)
 
+    /// #953 F01: at xxLarge with Volt's 120% (combined about 1.48, under pickerSideBySide's 1.5) on a 375 pt phone,
+    /// Italian's "Essenziale" can't fit whole beside its radio in a half card, so the cards stack (the narrow-label
+    /// ladder) instead of breaking the word; English's names fit there, and at the default size Italian's do too.
+    func testTheStyleCardsStackWhenANameCantFitWhole() {
+        let saved = VoltTextScale.factor
+        defer { VoltTextScale.factor = saved }
+        let italian = ["Essenziale", "Widget"]
+        let english = [TextCatalog.string("home_style_clean"), TextCatalog.string("home_style_widgets")]
+        VoltTextScale.factor = 1
+        XCTAssertTrue(HomeStylePicker.namesFitBeside(width: 375, names: italian, typeSize: .large))
+        VoltTextScale.factor = 1.2
+        XCTAssertTrue(HomeStyleChoice.pickerSideBySide(width: 375, textScale: Double(WidgetsGrid.textScale(.xxLarge))),
+                      "Android's rule alone keeps them side by side")
+        XCTAssertFalse(HomeStylePicker.namesFitBeside(width: 375, names: italian, typeSize: .xxLarge), "Essenziale would break")
+        XCTAssertTrue(HomeStylePicker.namesFitBeside(width: 375, names: english, typeSize: .xxLarge))
+    }
+
     /// #943 F02: a tap on the style already shown is still the owner's choice (HomeStylePicker.java: picked.accept on
     /// every tap), so a later pre-Hub restore keeps it; only a new style closes the sheet.
     func testTappingTheShownStyleRecordsTheChoice() {
