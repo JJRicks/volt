@@ -165,7 +165,7 @@ final class RidesParityRenderTests: XCTestCase {
             RunLoop.main.run(until: Date().addingTimeInterval(0.25))
         }
         NSLog("RidesParityRenderTests: %ld pt wide, %.1f pt of content", Int(width), filled)
-        // Without a scroll view taller than the window, one shot is the page.
+        // When the content fits under the navigation bar, one shot is the page.
         guard let scroll = Self.scrollView(in: host.view) else {
             let image = shot()
             window.isHidden = true
@@ -208,14 +208,14 @@ final class RidesParityRenderTests: XCTestCase {
         return image
     }
 
-    /// The page's own scroll view: the tallest scrolling one in the hierarchy (with `scrolling` false, the tallest one
-    /// even if its content still fits).
+    /// The page's own scroll view: the tallest one whose content doesn't fit under the navigation bar (with `scrolling`
+    /// false, the tallest one even if its content fits).
     private static func scrollView(in view: UIView, scrolling: Bool = true) -> UIScrollView? {
         var best: UIScrollView?
         var queue = [view]
         while !queue.isEmpty {
             let v = queue.removeFirst()
-            if let s = v as? UIScrollView, !scrolling || s.contentSize.height > s.bounds.height + 1,
+            if let s = v as? UIScrollView, !scrolling || s.contentSize.height + s.adjustedContentInset.top > s.bounds.height + 1,
                s.contentSize.height > (best?.contentSize.height ?? 0) { best = s }
             queue.append(contentsOf: v.subviews)
         }
