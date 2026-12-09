@@ -743,6 +743,53 @@ final class RidingScreenTests: XCTestCase {
         host.drop()
     }
 
+    /// #1039 r1 F01: Home's dock sheet (All) is drawn in Home's page, not presented, yet it covers the page while it shows
+    /// (pulled, opening, open, closing, let go: anything but gone), so auto ride mode waits under it as Android's
+    /// maybeAutoOpenRiding waits for !sheetShowing(); once it has gone, the next look may open riding mode.
+    @MainActor
+    func testAutoRideModeWaitsWhileHomesDockSheetShows() {
+        app.rides.autoStartPolicy = AutoStartPolicy()
+        settings.set(true, forKey: AutoStartPolicy.autoRideModeKey)
+        let host = hostOnThisApp()
+        connect()
+        transport.ride(speedTenths: 150); clock.advance(500); settle()
+        var now = 0.0
+        let sheet = WidgetsDockSheet()
+        sheet.drivesFrames = false
+        sheet.clock = { now }
+        sheet.reduceMotion = { false }
+        sheet.layerMoved(CGRect(x: 0, y: 0, width: 375, height: 812), safe: EdgeInsets(top: 50, leading: 0, bottom: 34, trailing: 0))
+        sheet.dockMoved(CGRect(x: 0, y: 812 - 34 - 96, width: 375, height: 96))
+        sheet.bodyMeasured(560)
+        func runSettle() { for _ in 0..<120 where sheet.motion?.settling == true { now += 1.0 / 60; sheet.tick() } }
+        func look() -> Bool { host.maybeAutoOpen(app, active: true, covered: RidingHost.pageCovered(window: false)) }
+        XCTAssertFalse(RidingHost.pageCovered(window: false), "no sheet yet: the page is clear")
+        // The dock's pull.
+        let t0 = Date(), start = CGPoint(x: 100, y: 740)
+        sheet.dockChanged(DockTouch(start: start, at: start, time: t0))
+        sheet.dockChanged(DockTouch(start: start, at: CGPoint(x: 100, y: 700), time: t0.addingTimeInterval(0.1)))
+        XCTAssertEqual(sheet.motion?.state, .pulled)
+        XCTAssertFalse(look(), "pulled: covered")
+        sheet.dockEnded(DockTouch(start: start, at: CGPoint(x: 100, y: 500), time: t0.addingTimeInterval(0.5)))
+        XCTAssertEqual(sheet.motion?.state, .opening)
+        XCTAssertFalse(look(), "opening: covered")
+        runSettle()
+        XCTAssertEqual(sheet.motion?.state, .open)
+        XCTAssertFalse(look(), "open: covered")
+        sheet.tapDim()
+        XCTAssertEqual(sheet.motion?.state, .closing)
+        XCTAssertFalse(look(), "closing: covered")
+        sheet.leave()
+        XCTAssertEqual(sheet.motion?.letGo, true)
+        XCTAssertFalse(look(), "let go, still closing: covered")
+        XCTAssertTrue(RidingHost.pageCovered(window: true), "the window's own cover still counts")
+        runSettle()
+        XCTAssertFalse(sheet.handed)
+        XCTAssertFalse(RidingHost.pageCovered(window: false), "gone: the page is clear again")
+        XCTAssertTrue(look(), "the next look opens riding mode")
+        host.drop()
+    }
+
     // MARK: Lock on the stopped controls (Home's lock path, riding mode's stopped-only queue)
 
     private func lockFrames() -> [MutationFrame] { transport.all.flatMap { $0.changes } }

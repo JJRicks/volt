@@ -31,9 +31,10 @@ refuse() {
 }
 
 # The versionCode attribute: android:versionCode="N" starting its own line, as the manifest has always written it, so
-# text quoting it elsewhere (a comment) is neither read as the code nor taken for its bump (#1023 F02).
-attr_sed='s/^[[:space:]]*android:versionCode[[:space:]]*=[[:space:]]*"\([0-9]\{1,5\}\)".*/\1/p'
-attr_ere='^[[:space:]]*android:versionCode[[:space:]]*=[[:space:]]*"'
+# text quoting it elsewhere (a comment) is neither read as the code nor taken for its bump (#1023 F02). Only that exact
+# form, with no space around '=': a commented-out `android:versionCode = "66"` line isn't the attribute (#1033 r1 F01).
+attr_sed='s/^[[:space:]]*android:versionCode="\([0-9]\{1,5\}\)".*/\1/p'
+attr_ere='^[[:space:]]*android:versionCode="'
 # The versionCode at a commit ("" when it has none, or no manifest).
 code_at() { git -C "$root" show "$1:AndroidManifest.xml" 2>/dev/null | sed -n "$attr_sed" | head -n 1; }
 

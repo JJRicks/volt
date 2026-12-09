@@ -18,6 +18,11 @@ extension VoltType {
 }
 
 struct BackupPage: View {
+    /// The bottom button and its confirmation's title. Android's say "Close Volt" because its process ends so the next
+    /// start reads the new data; on the iPhone Volt stays open: the page closes and the app's model is built again
+    /// (BackupFlow.close, AppSession.restart), so the button says what it does, Close, and the title names the page.
+    static var closeButton: String { L.close }
+    static var closeConfirmTitle: String { L.backupCloseTitle }
     @ObservedObject var flow: BackupFlow
     @State private var password = ""
     @State private var repeated = ""
@@ -51,7 +56,7 @@ struct BackupPage: View {
         .fileMover(isPresented: $flow.saving, file: flow.moving) { result in
             flow.saveFinished(to: try? result.get())
         }
-        .alert(L.backupCloseTitle, isPresented: $flow.confirmingClose) {
+        .alert(Self.closeConfirmTitle, isPresented: $flow.confirmingClose) {
             Button(L.backupStayHere, role: .cancel) {}
             Button(L.close) { flow.close() }
         } message: { Text(L.backupCloseNothingChanged) }
@@ -194,7 +199,7 @@ struct BackupPage: View {
             .accessibilityIdentifier("restore-preview")
             ForEach(flow.reviewNotes, id: \.self) { note in paragraph(note, color: VoltPalette.text, id: "restore-cant-connect") }
             if flow.ownerOnly { paragraph(L.backupOwnerOnlyReview, id: "restore-owner-only") }
-            paragraph(L.backupClosesWhenDone)
+            paragraph(L.backupReloadsWhenDone)
         }
     }
 
@@ -321,8 +326,8 @@ struct BackupPage: View {
                     .accessibilityIdentifier("restore-choose-again")
             }
             if flow.page != .counting || flow.terminal {
-                // Android's Close Volt is a full button like the step's (BackupActivity.footer).
-                Button(L.backupCloseVolt) { flow.requestClose() }
+                // Android's Close Volt is a full button like the step's (BackupActivity.footer); here it says Close.
+                Button(Self.closeButton) { flow.requestClose() }
                     .buttonStyle(VoltPrimaryButtonStyle())
                     .disabled(flow.running)
                     .accessibilityIdentifier("backup-close")

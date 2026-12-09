@@ -2,6 +2,7 @@
 // showComparison phoneLoader): read off the main thread, a ride without a journal as no track (its lines say Not measured
 // and "—"), and a journal that can't be read leaves the GPS lines out. Synthetic data only (open ocean near 0.5 N, 160 W).
 
+import SwiftUI
 import XCTest
 import VoltKit
 @testable import Volt
@@ -70,6 +71,53 @@ final class RidesParityAppTests: XCTestCase {
         XCTAssertEqual(lines.map(\.title), ["GPS distance", "Estimated ascent", "Estimated descent"])
         XCTAssertEqual(lines.map(\.second), ["Not measured", "—", "—"])
         XCTAssertTrue(lines[1].first.hasPrefix("≈"), lines[1].first)
+    }
+
+    /// #1024 r1: the phone journals are read on their own queue, after the recorder drains on the rides queue, so a Stop
+    /// (the rides queue's queue.sync) never waits behind a long replay; held here, the rides queue still runs work.
+    func testPhoneReadsNeverHoldTheRidesQueue() throws {
+        try seedPhone("ride-a")
+        try seedPhone("ride-b")
+        for comparison in [false, true] {
+            let hold = DispatchSemaphore(value: 0)
+            var holding = false, answered = false, queueRan = false
+            rides.beforePhoneRead = { holding = true; hold.wait() }
+            if comparison { rides.loadComparisonTracks("ride-a", "ride-b") { _ in answered = true } }
+            else { rides.loadPhoneTrack("ride-a") { _ in answered = true } }
+            spin({ holding }, timeout: 5)
+            rides.queue.async { queueRan = true }
+            spin({ queueRan }, timeout: 3)
+            hold.signal()
+            XCTAssertTrue(queueRan, "the rides queue ran while the phone read was held (comparison: \(comparison))")
+            spin { answered }
+            XCTAssertTrue(answered)
+            rides.beforePhoneRead = nil
+        }
+    }
+
+    /// #1024 r1: a ride value row stacks by measured width, not by the Dynamic Type category alone: at 320 pt with Volt's
+    /// 140% and the largest standard size "Acceleration" can't fit whole in its half, so the value goes under it (before,
+    /// side by side, the word broke inside); at the default sizes the row stays side by side; the accessibility sizes
+    /// always stack.
+    @MainActor
+    func testARideValueRowStacksWhenAWordCantFitItsHalf() {
+        let saved = VoltTextScale.factor
+        defer { VoltTextScale.factor = saved }
+        let row: CGFloat = 320 - 2 * 16
+        let label = TextCatalog.string("rides_acceleration")
+        XCTAssertFalse(label.isEmpty)
+        VoltTextScale.factor = 1
+        XCTAssertFalse(RideValueRowFit.stacked(label: label, value: "3.2 s", partial: false, quiet: false, width: row, typeSize: .large))
+        XCTAssertFalse(RideValueRowFit.stacked(label: label, value: "3.2 s", partial: false, quiet: false, width: 0, typeSize: .xxxLarge),
+                       "not measured yet: side by side below the accessibility sizes")
+        XCTAssertTrue(RideValueRowFit.stacked(label: label, value: "3.2 s", partial: false, quiet: false, width: row, typeSize: .accessibility1))
+        VoltTextScale.factor = 1.4
+        let half = (row - 2 * VoltMetrics.groupCardPaddingHorizontal - RideValueRowFit.gap) / 2
+        let need = RideValueRowFit.longest(label, VoltType.rowValue.uiFont(.xxxLarge))
+        XCTAssertGreaterThan(need, half, "\(label) needs \(need) pt of a \(half) pt half")
+        XCTAssertTrue(RideValueRowFit.stacked(label: label, value: "3.2 s", partial: false, quiet: false, width: row, typeSize: .xxxLarge))
+        XCTAssertFalse(RideValueRowFit.stacked(label: label, value: "3.2 s", partial: false, quiet: false, width: 2 * need + 60, typeSize: .xxxLarge),
+                       "a row wide enough keeps them side by side")
     }
 
     func testAnUnreadableRecordingLeavesTheLinesOut() throws {
