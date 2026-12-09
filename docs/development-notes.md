@@ -333,6 +333,16 @@ simulation running. Preserve the real last-seen data and require an inactive rid
 before entry. Native validation should compare storage and transport state, not
 merely report a hard-coded mutation count.
 
+iPhone exception (owner, Dec 9 2026, so App Review can see background location
+without a scooter): the rider's Start in the iPhone's simulation records a ride
+with the phone's real GPS, barometer and motion, under the reserved scooter id
+`simulation` (RideStore.simulationScooterId) and named "Simulated scooter ·
+<model>". It is an isolated, marked record: listed in All rides, but excluded
+from the ride totals, the learned range and usable-energy estimates, and the
+no-motion auto-end; a restore keeps it as `simulation` and never offers to move
+it onto a real scooter; nothing of it is sent to a scooter. Android keeps the
+original rule.
+
 The removal effect is decorative and must not delay deletion or neighbor reflow.
 It uses a bounded snapshot (at most 2 megapixels and 2048 px per side) for a 200 ms
 shrink/fade and soft puffs. Cancel it on another action or dashboard close, remove

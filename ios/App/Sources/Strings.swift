@@ -38,6 +38,8 @@ enum L {
     static var genericScooter: String { TextCatalog.string("main_name_navee") }
     static var unknownModel: String { TextCatalog.string("more_scooters_model_unknown") }
     static var simulatedScooter: String { TextCatalog.string("ios_simulation_scooter_name") }
+    /// "Simulated scooter", whichever model the simulator runs (a simulated ride's name: its model follows).
+    static var simulatedScooterAny: String { TextCatalog.string("ios_sweep_simulated_scooter") }
 
     // MARK: Connection states
     static var notConnected: String { TextCatalog.string("more_scooters_offline") }

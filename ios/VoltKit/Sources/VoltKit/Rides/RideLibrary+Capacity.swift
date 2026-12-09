@@ -18,6 +18,8 @@ extension RideLibrary {
     public static func capacityRides(directory: URL, active: BatteryCapacityEstimate.Ride?, profile: String,
                                      sinceWallMs: Int64) throws -> [BatteryCapacityEstimate.Ride] {
         var result: [BatteryCapacityEstimate.Ride] = []
+        // The iPhone's simulated rides are never read into an estimate.
+        if RideStore.simulated(profile) { return result }
         if let active, active.summary.scooterId == profile, active.summary.endWallMs >= sinceWallMs { result.append(active) }
         let entries: [URL]
         do { entries = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) }

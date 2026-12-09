@@ -135,6 +135,10 @@ Review staged changes before pushing. Keep captures, credentials, recordings, pr
 - Missing telemetry stays unavailable, with gaps excluded from energy integration.
 - Recording lifecycle and the idle background timeout remain separate.
 - Simulation cannot send real commands or contaminate recorded history.
+  iPhone exception (owner, Dec 9 2026, for App Review): a ride started in the iPhone's simulation is recorded with the
+  phone's own sensors as an isolated record under the scooter id `simulation`, named "Simulated scooter · <model>".
+  It is listed with the rides but never counted in totals or estimates (learned range, usable energy), never moved onto
+  a real scooter by a restore, and nothing of it is sent to a scooter.
 - Layout changes preserve saved configurations and accessible controls.
 
 More detailed constraints are in [development notes](docs/development-notes.md), including [Working on the UI](docs/development-notes.md#working-on-the-ui). [RELEASING.md](RELEASING.md) is the maintainers' release process; contributors don't need it.
