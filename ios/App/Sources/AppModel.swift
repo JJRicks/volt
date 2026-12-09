@@ -165,6 +165,10 @@ final class AppModel: ObservableObject {
     }
     #endif
 
+    /// The shown language changed (AppSettingsState.languageChanged): the connection's controls, whose rows keep their
+    /// words, are worded again at once, not at its next report (#1036 r1 F08).
+    func languageChanged() { connection?.publishControls() }
+
     // MARK: scooters
 
     func displayName(_ s: SavedScooter) -> String { AppModel.displayName(s) }

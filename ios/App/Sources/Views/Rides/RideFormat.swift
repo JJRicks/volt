@@ -92,9 +92,10 @@ enum RideFormat {
         return f.string(from: Date(timeIntervalSince1970: Double(wallMs) / 1000))
     }
 
-    /// RideText.numberAndRest: "12.34 mi" as ("12.34", "mi").
+    /// RideText.numberAndRest: "12.34 mi" as ("12.34", "mi"), split at a space or the no-break space a language's
+    /// fmt_quantity puts there ("12,34 km" in German; ShownValue.unitSpaces, #1036 r1 F10).
     static func numberAndRest(_ text: String) -> (String, String) {
-        guard let space = text.firstIndex(of: " ") else { return (text, "") }
+        guard let space = text.firstIndex(where: { ShownValue.unitSpaces.contains($0) }) else { return (text, "") }
         return (String(text[..<space]), String(text[text.index(after: space)...]))
     }
 

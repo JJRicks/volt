@@ -116,11 +116,15 @@ public struct ShownValue: Equatable, Sendable {
         return secondary.isEmpty ? first : UnitWords.dual(first, secondary)
     }
 
-    /// ReadingUnits.gaugeParts (English: its Formatted and plain paths agree): split at the first space after a digit;
-    /// the unit, then a " / " starts the secondary reading. "15.5 mph / 25.0 km/h" is {"15.5", "mph", "25.0 km/h"},
-    /// "25.0 km/h" is {"25.0", "km/h", ""}; a value with no such space is its own amount.
+    /// The spaces a language's fmt_quantity may put between a number and its unit: a space, a no-break space (U+00A0:
+    /// de, es, fr, it, nl, pt, sv, tr) or a narrow one (U+202F), as ReadingUnits.firstSpace and lastSpace take.
+    public static let unitSpaces: Set<Character> = [" ", "\u{00A0}", "\u{202F}"]
+
+    /// ReadingUnits.gaugeParts (English: its Formatted and plain paths agree): split at the first space after a digit
+    /// (any of unitSpaces, #1036 r1 F10); the unit, then a " / " starts the secondary reading. "15.5 mph / 25.0 km/h" is
+    /// {"15.5", "mph", "25.0 km/h"}, "25.0 km/h" is {"25.0", "km/h", ""}; a value with no such space is its own amount.
     public static func gauge(_ text: String) -> ShownValue {
-        guard let space = text.firstIndex(of: " "), space > text.startIndex,
+        guard let space = text.firstIndex(where: { unitSpaces.contains($0) }), space > text.startIndex,
               text[text.index(before: space)].isASCII, text[text.index(before: space)].isNumber else {
             return ShownValue(number: text, unit: "")
         }
@@ -134,10 +138,13 @@ public struct ShownValue: Equatable, Sendable {
         return ShownValue(number: amount, unit: unit, secondary: secondary)
     }
 
-    /// Splits "number unit" text at its last space, as ReadingUnits.smallPart: no slash, a unit of at most five
-    /// characters starting with a letter, % or °, and a digit before the space; otherwise the whole text is one size.
+    /// Splits "number unit" text at its last space (any of unitSpaces: ReadingUnits.lastSpace), as ReadingUnits.smallPart:
+    /// no slash, a unit of at most five characters starting with a letter, % or °, and a digit before the space;
+    /// otherwise the whole text is one size.
     public static func split(_ text: String) -> ShownValue {
-        guard !text.contains("/"), let space = text.lastIndex(of: " "), space > text.startIndex else { return ShownValue(number: text, unit: "") }
+        guard !text.contains("/"), let space = text.lastIndex(where: { unitSpaces.contains($0) }), space > text.startIndex else {
+            return ShownValue(number: text, unit: "")
+        }
         let unit = String(text[text.index(after: space)...]), number = String(text[..<space])
         guard let first = unit.first, !unit.isEmpty, unit.utf16.count <= 5, first.isLetter || first == "%" || first == "°",
               number.last?.isNumber == true else { return ShownValue(number: text, unit: "") }
@@ -319,17 +326,21 @@ public enum ReadingText {
     /// the stored text worded as Live Stats words it (Telemetry.displayValue: "Locked", "36,5 V" in German); a speed or
     /// distance reading in mi as its miles at two decimals, with both units as "value  /  miles"; the stored trips' text
     /// through metricText. `value` is the reading's text, `number` its metric number. `worded` false keeps the stored
-    /// text as Home's reading cards show it (DashboardScreen.format has no displayValue: "Locked (1)", "36.5 V").
+    /// text as Home's reading cards show it (DashboardScreen.format has no displayValue: "Locked (1)", "36.5 V"), its
+    /// metric speeds and distances written in the shown language's separators as DashboardScreen.format's metricText
+    /// and DisplayUnits.speed write them ("25,0 km/h" in German; the same text in English, #1036 r1 F06).
     public static func liveStats(key: String, value stored: String?, number: Double?, units: String, temperature: String,
                                  worded: Bool = true) -> String? {
         guard let stored else { return nil }
         if DisplayTemperature.isTemperature(key), let number { return DisplayTemperature.format(number, temperature, decimals: 0) }
         let value: String = worded ? Telemetry.displayValue(key, stored, number) ?? stored : stored
         if key == "stored_trips" { return DisplayUnits.metricText(value, units: units) }
-        guard let number, units != "km" else { return value }
+        // Home's stored text, its km and km/h quantities in the shown language (DisplayUnits.metricOnly).
+        let metric = worded ? value : DisplayUnits.metricText(value, units: "km") ?? value
+        guard let number, units != "km" else { return metric }
         let speed = key.hasSuffix("_kmh"), distance = key.hasSuffix("_km")
         if !speed && !distance { return value }
         let converted = UnitWords.quantity(DisplayUnits.fixed(number / DisplayUnits.kmPerMile, 2), speed ? UnitWords.mph : UnitWords.mi)
-        return units == "dual" ? UnitWords.statsDual(value, converted) : converted
+        return units == "dual" ? UnitWords.statsDual(metric, converted) : converted
     }
 }

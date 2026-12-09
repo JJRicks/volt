@@ -626,7 +626,10 @@ struct VoltDashboard: View {
         let hero = VoltDashboard.grown(VoltType.heroPercent, by: fit.growth, rounded: true)
         let sign = VoltTypeSpec(VoltType.heroPercentSign.weight, (hero.size * 0.42).rounded(), VoltType.heroPercentSign.style)
         let range = VoltDashboard.grown(VoltType.rangeLine, by: fit.small)
+        // The language's percent template says where the smaller sign sits: "74%", "%74" in Turkish (#1036 r1 F03).
+        let parts = state.r.batteryPercent.map(BatteryCellLook.percentParts)
         HStack(alignment: .firstTextBaseline, spacing: 2) {
+            if let before = parts?.before, !before.isEmpty { Text(before).font(sign.font) }
             Text(state.batteryText)
                 .font(hero.font)
                 .monospacedDigit()
@@ -634,8 +637,8 @@ struct VoltDashboard: View {
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(PlugIn.space)) } action: { parkedDigits = $0 }
                 // Saira's line box is tall: pull the hero's empty space in a little.
                 .padding(.vertical, -6 * hero.size / VoltType.heroPercent.size)
-            if state.r.batteryPercent != nil {
-                Text("%").font(sign.font)
+            if let unit = parts?.unit, !unit.isEmpty {
+                Text(unit).font(sign.font)
             }
         }
         // While Plug in's number travels, the card's own is hidden.
@@ -740,14 +743,13 @@ struct VoltDashboard: View {
             : ScooterReadingLabels.full(key, fallback: m.label)
     }
 
-    /// A reading's value as Data's readings show it (MoreReadingsView's ReadingsList.value): a direction-less current or
+    /// A reading's value as Data's readings show it (MoreReadingsView's ReadingsSection.value): a direction-less current or
     /// power shows its magnitude; units from the unit settings. The stored text as Home shows it, not Live Stats'
     /// wording (Android's DashboardScreen.format has no Telemetry.displayValue).
     static func readingValue(_ m: Metric, signed: Bool) -> String {
-        var raw: String? = m.value
-        if !signed, m.key == "current_a" || m.key == "power_w", let v = m.value, v.hasPrefix("-") { raw = String(v.dropFirst()) }
-        return ReadingText.liveStats(key: m.key, value: raw ?? L.noReading, number: m.numericValue, units: UnitPreferences.units(),
-                                     temperature: UnitPreferences.temperature(), worded: false) ?? L.noReading
+        ReadingText.liveStats(key: m.key, value: ReadingsSection.value(m, signed: signed),
+                              number: ReadingsSection.number(m, signed: signed), units: UnitPreferences.units(),
+                              temperature: UnitPreferences.temperature(), worded: false) ?? L.noReading
     }
 
     private var modeValue: ValueText { ValueText(text: state.r.driveMode ?? L.noReading, live: state.r.driveModeLive) }

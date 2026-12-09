@@ -1070,9 +1070,14 @@ final class RideController: ObservableObject {
     private func defaultName(_ f: Facts) -> String {
         let phone24 = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current)?.contains("H") ?? false
         let use24 = RideNames.is24Hour(timeFormat: settings.string(forKey: RideNames.timeFormatKey), phone24Hour: phone24)
-        return RideNames.defaultName(wallMs: wallClock(), zone: timeZone(), locale: .current, use24Hour: use24,
+        return RideNames.defaultName(wallMs: wallClock(), zone: timeZone(), locale: RideController.nameLocale, use24Hour: use24,
                                      mode: f.mode.isEmpty ? nil : f.mode)
     }
+
+    /// The locale a new ride's name is dated in (DisplayTime.rideName's Fmt.locale(Locale.getDefault())): the phone's
+    /// while Volt is English, else the shown language's display locale, as RideFormat dates rides. The name is saved, so
+    /// the phone's language would stay in it (#1036 r1 F02).
+    static var nameLocale: Locale { Fmt.legacy ? .current : AppSettingsState.displayLocale }
 
     /// A message for a moment from elsewhere in the app (a refused scooter change).
     func notify(_ text: String) { say(text) }

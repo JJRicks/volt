@@ -4,6 +4,7 @@
 
 import SwiftUI
 import UIKit
+import UserNotifications
 import XCTest
 import VoltKit
 @testable import Volt
@@ -335,6 +336,46 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(built.count, 2)
         XCTAssertEqual(built.last?.language, "fr")
         XCTAssertEqual(built.last?.stop, TextCatalog.render("service_action_stop", language: "fr"))
+    }
+
+    /// A change of the shown language registers the sounding alarm's Stop again in it (iOS keeps an action's title as
+    /// registered) and words the published controls again; applying the same language again does neither (#1036 r1 F05).
+    func testALanguageChangeRegistersTheAlarmsStopAgain() throws {
+        var changes = 0
+        let saved = AppSettingsState.languageChanged
+        AppSettingsState.languageChanged = { changes += 1 }
+        defer { AppSettingsState.languageChanged = saved }
+        UserDefaults.standard.set("de", forKey: "app_language")
+        AppSettingsState.applyScaleAndLanguage()
+        XCTAssertEqual(changes, 1)
+        AppSettingsState.applyScaleAndLanguage()
+        XCTAssertEqual(changes, 1, "the same language: nothing again")
+        func stop() -> String? { SystemNoticeCenter.categories().first { $0.identifier == SystemNoticeCenter.alarmCategory }?.actions.first?.title }
+        XCTAssertEqual(stop(), TextCatalog.render("service_action_stop", language: "de"))
+        UserDefaults.standard.set("tr", forKey: "app_language")
+        AppSettingsState.applyScaleAndLanguage()
+        XCTAssertEqual(changes, 2)
+        XCTAssertEqual(stop(), TextCatalog.render("service_action_stop", language: "tr"))
+        // iOS's own center holds the new title after the change.
+        AppSettingsState.languageChanged = saved
+        let center = SystemNoticeCenter()
+        UserDefaults.standard.set("fr", forKey: "app_language")
+        AppSettingsState.applyScaleAndLanguage()
+        let french = TextCatalog.render("service_action_stop", language: "fr")
+        XCTAssertNotEqual(french, TextCatalog.render("service_action_stop", language: "tr"))
+        final class Box: @unchecked Sendable { var title: String? }
+        let box = Box()
+        for _ in 0..<40 where box.title != french {
+            let read = expectation(description: "categories")
+            UNUserNotificationCenter.current().getNotificationCategories { categories in
+                box.title = categories.first { $0.identifier == SystemNoticeCenter.alarmCategory }?.actions.first?.title
+                read.fulfill()
+            }
+            wait(for: [read], timeout: 10)
+            if box.title != french { RunLoop.main.run(until: Date().addingTimeInterval(0.25)) }
+        }
+        XCTAssertEqual(box.title, french)
+        withExtendedLifetime(center) {}
     }
 
     /// A ride's number and unit split at the no-break space nine languages' fmt_quantity puts between them, as Android's
