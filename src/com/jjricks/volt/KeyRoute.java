@@ -17,6 +17,11 @@ final class KeyRoute {
     static final String MADE = "made";
     /** Twelve characters typed (or pasted on their own) on setup's identity step. */
     static final String TYPED = "typed";
+    /**
+     * The key made from the NAVEE account's number on setup's account number route (AccountNumber.key), the iPhone's word
+     * (ios KeyRoute.ACCOUNT_ID). The number itself is never saved.
+     */
+    static final String ACCOUNT_ID = "account_id";
     /** Phone-only capture through Shizuku. */
     static final String SHIZUKU = "shizuku";
     /** A helper's capture file picked on setup's Chrome and USB route (the browser helper). */
@@ -30,7 +35,7 @@ final class KeyRoute {
     /** No route saved: a profile from before routes were saved, the first version's migration, or a word Volt doesn't know. */
     static final String UNKNOWN = "unknown";
     static final List<String> ROUTES = Collections.unmodifiableList(Arrays.asList(
-            MADE, TYPED, SHIZUKU, CHROME_USB, DESKTOP_HELPER, HELPER_FILE, SETUP_FILE, UNKNOWN));
+            MADE, TYPED, SHIZUKU, CHROME_USB, DESKTOP_HELPER, HELPER_FILE, SETUP_FILE, UNKNOWN, ACCOUNT_ID));
 
     /** A made key's state, from its record (NewOwnerKey) and whether the profile has a saved scooter address. */
     static final String MADE_NONE = "none", MADE_NOT_OFFERED = "not_offered", MADE_TIED = "offered_tied",

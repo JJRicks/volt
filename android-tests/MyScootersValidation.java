@@ -599,14 +599,9 @@ public final class MyScootersValidation extends ValidationInstrumentation {
         click("scooters-add");
         await(() -> field(activity, "onboarding") != null, "Add did not enter onboarding");
         main(() -> {
-            require(prefs("onboarding").getInt("step", -1) == 1, "Add did not open the path chooser");
-            // Locate by route identity so copy edits do not break navigation coverage.
-            View recommended = tag("onboarding-path-webadb");
-            require(recommended != null && text(recommended, "Use Chrome and a USB cable") != null
-                    && text(recommended, "Recommended") != null, "Add does not recommend Chrome/USB");
-            android.view.accessibility.AccessibilityNodeInfo choice = recommended.createAccessibilityNodeInfo();
-            try { require(choice.isCheckable() && choice.isChecked(), "Add does not default to the recommended browser route"); }
-            finally { choice.recycle(); }
+            // 2.0.8: Add opens setup's first question (step 1 still), which asks before any route is chosen.
+            require(prefs("onboarding").getInt("step", -1) == 1, "Add did not open setup's first question");
+            require(tag("setup_have_yes") != null && tag("setup_have_no") != null, "Add does not ask whether the rider has a key");
             require(!activity.service().simulating() && !activity.service().ble.ready()
                     && !activity.service().ble.connected(), "Add carried a simulated connection into real setup");
             View banner = tag("simulation-banner");
@@ -653,7 +648,14 @@ public final class MyScootersValidation extends ValidationInstrumentation {
         identity.setAccessible(true);
         openMenu(); click("scooters-add");
         await(() -> field(activity, "onboarding") != null, "Add did not enter onboarding for Shizuku setup");
-        click("onboarding-path-shizuku");
+        // 2.0.8: first time, keeping the NAVEE app, just this phone: Shizuku ranks first and starts chosen.
+        click("setup_have_no");
+        await(() -> tag("setup_navee_keep") != null, "No did not open the NAVEE question");
+        click("setup_navee_keep");
+        await(() -> tag("setup_show_ways") != null, "Keep did not open the checklist");
+        click("setup_show_ways");
+        await(() -> tag("setup_way_shizuku") != null, "Show my ways did not list Shizuku");
+        click("setup_way_shizuku");
         // The Bluetooth prompt monitor also matches setup's explicit, action-less intent and would block it.
         removeMonitor(bluetoothPrompt);
         ActivityMonitor opened = addMonitor(com.jjricks.volt.ShizukuSetupActivity.class.getName(), null, false);
@@ -754,10 +756,15 @@ public final class MyScootersValidation extends ValidationInstrumentation {
             }
             if (setup != null && !setup.isDestroyed()) { Activity open = setup; main(open::finish); }
         }
-        main(() -> {
-            require(field(activity, "onboarding") != null, "Leaving Shizuku setup also left the setup choices");
-            ((OnboardingScreen) field(activity, "onboarding")).back();
-        });
+        main(() -> require(field(activity, "onboarding") != null, "Leaving Shizuku setup also left the setup choices"));
+        // 2.0.8: Back walks the ways page and setup's questions, then leaves the adding flow from the first question.
+        for (int i = 0; i < 5; i++) {
+            AtomicReference<Boolean> open = new AtomicReference<>();
+            main(() -> open.set(field(activity, "onboarding") != null));
+            if (!open.get()) break;
+            main(() -> ((OnboardingScreen) field(activity, "onboarding")).back());
+            SystemClock.sleep(450); waitForIdleSync();
+        }
         await(() -> field(activity, "onboarding") == null, "Back did not leave adding flow after Shizuku setup");
         main(() -> require(activity.service().profiles.all().size() == 1 && activity.service().profiles.active().id.equals(a.id),
                 "Shizuku setup altered existing scooters"));
