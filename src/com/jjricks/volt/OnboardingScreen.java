@@ -114,6 +114,11 @@ public final class OnboardingScreen implements AppScreen {
             HAVE_YES = "have_yes", HAVE_NO = "have_no", NAVEE_KEEP = "navee_keep", NAVEE_VOLT_ONLY = "navee_volt_only",
             NAVEE_NOT_SURE = "navee_not_sure", SHOWN_NEW_KEY = "shown_new_key_refused", SHOWN_ACCOUNT = "shown_account_refused",
             SHOWN_REJECTED = "shown_owner_rejected";
+    /**
+     * A scooter refused a key this setup made (it has an owner): set with the refusal line, kept until setup finishes (a
+     * tick, as the answers are), so the ways page stops recommending a new key (SetupWays.rank).
+     */
+    private static final String NEW_KEY_REFUSED = "new_key_refused";
     /** The account number route (AccountNumber.key): the key the NAVEE app sends, made from its account's number. */
     private static final String ACCOUNT_ROUTE = SetupWays.ACCOUNT;
     private static final String CAPTURE = "capture", WEBADB = "webadb", BACKUP = "backup", RESTORE = "restore", TYPED = "identity", SHIZUKU = "shizuku";
@@ -1052,7 +1057,17 @@ public final class OnboardingScreen implements AppScreen {
                 SetupWays.NAVEE_KEEP.equals(navee), () -> answerNavee(SetupWays.NAVEE_KEEP)));
         group.addView(answer("setup_navee_volt_only", "plus", T.onboardingNaveeVoltOnly(), T.onboardingNaveeVoltOnlyDetail(),
                 SetupWays.NAVEE_VOLT_ONLY.equals(navee), () -> answerNavee(SetupWays.NAVEE_VOLT_ONLY)));
-        footerLink(T.onboardingNaveeNotSure(), () -> answerNavee(SetupWays.NAVEE_NOT_SURE)).setTag("setup_navee_not_sure");
+        TextView notSure = footerLink(T.onboardingNaveeNotSure(), () -> answerNavee(SetupWays.NAVEE_NOT_SURE));
+        notSure.setTag("setup_navee_not_sure");
+        // The answer given before is outlined, as the cards are (review F04).
+        boolean unsure = SetupWays.NAVEE_NOT_SURE.equals(navee);
+        if (unsure) {
+            GradientDrawable fill = new GradientDrawable();
+            fill.setCornerRadius(ui.dp(12)); fill.setColor(blend(ui.surface, ui.accent, ui.dark ? 0.09f : 0.06f));
+            fill.setStroke(ui.dp(1.5f), ui.accent);
+            notSure.setBackground(new RippleDrawable(ColorStateList.valueOf(Ui.withAlpha(ui.accent, 30)), fill, null));
+        }
+        givenState(notSure, unsure);
     }
 
     private void answerNavee(String navee) {
@@ -1100,13 +1115,14 @@ public final class OnboardingScreen implements AppScreen {
     /** The ways for the answers given so far (SetupWays). Android has one build, the GitHub one. */
     private SetupWays.Ranking ranking() {
         return SetupWays.rank(SetupWays.Build.GITHUB, have(), navee(),
-                prefs.getBoolean(KEY_TICK + KIT_COMPUTER, false), prefs.getBoolean(KEY_TICK + KIT_CABLE, false), Build.VERSION.SDK_INT >= 30);
+                prefs.getBoolean(KEY_TICK + KIT_COMPUTER, false), prefs.getBoolean(KEY_TICK + KIT_CABLE, false), Build.VERSION.SDK_INT >= 30,
+                prefs.getBoolean(KEY_TICK + NEW_KEY_REFUSED, false));
     }
 
-    /** Back from the ways page: the last question this rider was asked. */
+    /** Back from the ways page: the last question this rider was asked; the first one if none was answered (an import from Welcome). */
     private int waysBack() {
         String have = have(), navee = navee();
-        if (!SetupWays.asksNavee(have)) return PATH;
+        if (have == null || !SetupWays.asksNavee(have)) return PATH;
         return SetupWays.asksKit(have, navee) ? KIT : KEEP;
     }
 
@@ -1243,18 +1259,27 @@ public final class OnboardingScreen implements AppScreen {
         card.addView(ui.icon("chevron", 20, ui.dim), new LinearLayout.LayoutParams(ui.dp(20), ui.dp(20)));
         card.setFocusable(true); card.setClickable(true);
         card.setContentDescription(T.onboardingOptionSpokenDetail(heading, detail));
-        card.setAccessibilityDelegate(new View.AccessibilityDelegate() {
-            @Override public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
-                super.onInitializeAccessibilityNodeInfo(host, info);
-                info.setClassName(android.widget.Button.class.getName());
-                if (Build.VERSION.SDK_INT >= 30 && given) info.setStateDescription(T.onboardingTickChecked());
-            }
-        });
+        givenState(card, given);
         card.setOnClickListener(v -> action.run());
         card.setTag(tag);
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-1, -2); cp.bottomMargin = ui.dp(10);
         card.setLayoutParams(cp);
         return card;
+    }
+
+    /**
+     * An answer's spoken state: a button, and the answer given before reads as checked (Android 11 on) or, on older
+     * Android, which has no state description, as selected (review F05).
+     */
+    private static void givenState(View view, boolean given) {
+        view.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                info.setClassName(android.widget.Button.class.getName());
+                if (Build.VERSION.SDK_INT >= 30) { if (given) info.setStateDescription(T.onboardingTickChecked()); }
+                else info.setSelected(given);
+            }
+        });
     }
 
     /** The ways page's warning card: an orange triangle and the line, on a light orange fill. */
@@ -1465,6 +1490,7 @@ public final class OnboardingScreen implements AppScreen {
                 : refusedSetupKey(service, ACCOUNT_ROUTE) ? SetupWays.SHOWN_ACCOUNT_REFUSED : SetupWays.SHOWN_OWNER_REJECTED;
         if (active.id.equals(refusalRecordedFor) && word.equals(refusalRecorded)) return;
         refusalRecordedFor = active.id; refusalRecorded = word;
+        if (SetupWays.SHOWN_NEW_KEY_REFUSED.equals(word)) prefs.edit().putBoolean(KEY_TICK + NEW_KEY_REFUSED, true).apply();
         prefs.edit().putBoolean(KEY_TICK + SHOWN_NEW_KEY, SetupWays.SHOWN_NEW_KEY_REFUSED.equals(word))
                 .putBoolean(KEY_TICK + SHOWN_ACCOUNT, SetupWays.SHOWN_ACCOUNT_REFUSED.equals(word))
                 .putBoolean(KEY_TICK + SHOWN_REJECTED, SetupWays.SHOWN_OWNER_REJECTED.equals(word)).apply();
@@ -2085,6 +2111,17 @@ public final class OnboardingScreen implements AppScreen {
      */
     private void setUpAnotherWay() {
         prefs.edit().remove(KEY_PROFILE).remove(KEY_CREATED).remove(KEY_TRIED).remove(KEY_CONNECT).apply();
+        // Re-ranked after the refusal: the copy routes lead and start chosen, the new key under Other ways (review F06).
+        showWays();
+    }
+
+    /**
+     * "Set up another way" after a refused account number: back to the ways, the account number route still chosen, so
+     * Continue opens the number page again (review F07). Setup keeps pointing at the refused key, as Back does, so a
+     * corrected number replaces it (saveIdentity) instead of leaving it in My scooters.
+     */
+    private void accountAnotherWay() {
+        stopConnecting();
         go(WAYS);
     }
 
@@ -2161,6 +2198,9 @@ public final class OnboardingScreen implements AppScreen {
         TextView cancel = footerLink(T.commonCancel(), this::stopConnecting);
         // Only after a scooter refused a key Volt made (it already has an owner).
         TextView otherWay = NEW_KEY.equals(path()) ? footerLink(T.onboardingNewOtherWay(), this::setUpAnotherWay) : null;
+        // After a refused account number: back to the ways, where Continue opens the number page (review F07).
+        TextView numberWay = ACCOUNT_ROUTE.equals(path()) ? footerLink(T.onboardingNewOtherWay(), this::accountAnotherWay) : null;
+        if (numberWay != null) numberWay.setTag("setup_account_other_way");
         // The problem last brought into view: a new one scrolls the page to it once (a short window or large text
         // would otherwise leave it under the footer), without pinning the page there on every refresh.
         String[] problemShown = new String[1];
@@ -2221,6 +2261,7 @@ public final class OnboardingScreen implements AppScreen {
             Motion.reveal(page, connect, !(busy || waitingToStart));
             Motion.reveal(page, cancel, busy || waitingToStart);
             if (otherWay != null) Motion.reveal(page, otherWay, !busy && !waitingToStart && refusedNewKey(service));
+            if (numberWay != null) Motion.reveal(page, numberWay, !busy && !waitingToStart && refusedSetupKey(service, ACCOUNT_ROUTE));
         });
     }
 

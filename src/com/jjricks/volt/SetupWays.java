@@ -12,9 +12,10 @@ import java.util.List;
  * listed, the ones that don't fit under "Other ways" with a short line saying what they need, so no rider is filtered into
  * a dead end.
  *
- * <p>Owner-key safety, the reason for the order: "Make a new owner key" ranks first only after a clear "No, Volt only". A
- * scooter still in the NAVEE app has an owner and refuses a new key (the Dec 7 report), so "Not sure", "Yes" and no answer
- * all rank the routes that copy the NAVEE app's key, which never change the scooter. Ranking changes no key, profile or
+ * <p>Owner-key safety, the reason for the order: "Make a new owner key" ranks first only after both "No, this is my first
+ * time" and a clear "No, Volt only". A scooter still in the NAVEE app has an owner and refuses a new key (the Dec 7
+ * report), so "Not sure", "Yes", no answer to either question, and a new key this setup already saw refused all rank the
+ * routes that copy the NAVEE app's key, which never change the scooter. Ranking changes no key, profile or
  * record: it only says which route is chosen when the ways page opens.
  *
  * <p>Route words are setup's own (OnboardingScreen's KEY_PATH values). Pure Java.
@@ -96,12 +97,14 @@ final class SetupWays {
     /**
      * The ways for these answers. {@code have} is HAVE_YES, HAVE_NO or null (not answered); {@code navee} NAVEE_KEEP,
      * NAVEE_VOLT_ONLY, NAVEE_NOT_SURE or null; {@code computer} and {@code cable} the checklist's ticks; {@code android11}
-     * whether this phone can run Shizuku. Any other text reads as no answer. No answer never ranks a new key first.
+     * whether this phone can run Shizuku; {@code newKeyRefused} whether a scooter refused a key this setup made (it has an
+     * owner). Any other text reads as no answer. A new key ranks first only after HAVE_NO and NAVEE_VOLT_ONLY, and never
+     * after a refusal: then it's listed under Other ways, its own line saying what it needs, and the copy routes lead.
      */
-    static Ranking rank(Build build, String have, String navee, boolean computer, boolean cable, boolean android11) {
+    static Ranking rank(Build build, String have, String navee, boolean computer, boolean cable, boolean android11, boolean newKeyRefused) {
         List<String> offered = offered(build);
         boolean hasKey = HAVE_YES.equals(have);
-        boolean voltOnly = !hasKey && NAVEE_VOLT_ONLY.equals(navee);
+        boolean voltOnly = HAVE_NO.equals(have) && NAVEE_VOLT_ONLY.equals(navee) && !newKeyRefused;
         boolean kit = computer && cable;
         List<Way> best = new ArrayList<>();
         if (hasKey) {
@@ -123,19 +126,25 @@ final class SetupWays {
             boolean listed = false;
             for (Way w : best) listed |= w.route.equals(r);
             if (listed) continue;
-            other.add(new Way(r, otherDetail(r, hasKey, voltOnly, kit, android11)));
+            other.add(new Way(r, otherDetail(r, hasKey, voltOnly, kit, android11, newKeyRefused)));
         }
         return new Ranking(best, other, voltOnly);
     }
 
-    private static Detail otherDetail(String route, boolean hasKey, boolean voltOnly, boolean kit, boolean android11) {
+    /** The ways before any refusal: {@link #rank(Build, String, String, boolean, boolean, boolean, boolean)}. */
+    static Ranking rank(Build build, String have, String navee, boolean computer, boolean cable, boolean android11) {
+        return rank(build, have, navee, computer, cable, android11, false);
+    }
+
+    private static Detail otherDetail(String route, boolean hasKey, boolean voltOnly, boolean kit, boolean android11, boolean newKeyRefused) {
         if (route.equals(SHIZUKU) && !android11) return Detail.NEEDS_ANDROID_11;
         if (COPIES.contains(route)) {
             if (voltOnly) return Detail.KEEPS_NAVEE;
             if (!hasKey && !route.equals(SHIZUKU) && !kit) return Detail.NEEDS_COMPUTER_CABLE;
             return Detail.USUAL;
         }
-        if (route.equals(NEW_KEY) && !hasKey) return Detail.ONLY_WITHOUT_NAVEE;
+        // After a refusal its own line, "Not in the NAVEE app · no computer", says what it needs.
+        if (route.equals(NEW_KEY) && !hasKey && !newKeyRefused) return Detail.ONLY_WITHOUT_NAVEE;
         return Detail.USUAL;
     }
 

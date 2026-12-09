@@ -492,7 +492,19 @@ public final class NewOwnerKeyValidation extends ValidationInstrumentation {
                     "Set up another way forgot the made key or its offer");
             require(!onboarding().contains("profile_id") && !onboarding().contains("created_profile_id") && !onboarding().contains("connect_tried"),
                     "Set up another way left setup on the refused attempt");
+            // Review F06: the scooter has an owner, so the ways no longer recommend or choose a new key: the copy routes
+            // lead and start chosen; the new key is under Other ways with its own line, and the warning card is gone.
+            List<String> order = new ArrayList<>(); routes(root(), order);
+            require(order.size() == 8 && !NEW_ROUTE.equals(order.get(0)) && order.indexOf(NEW_ROUTE) > order.indexOf("setup_way_capture"),
+                    "After the refusal the new route still leads: " + order);
+            require(!"new_key".equals(onboarding().getString("path", "")) && !checked(tag(NEW_ROUTE)) && checked(tag(order.get(0))),
+                    "After the refusal the new route is still chosen, or the first way isn't");
+            require(text(tag(order.get(0)), "Recommended") != null && text(tag(NEW_ROUTE), "Recommended") == null, "Recommended is not on the first way");
+            require(tag("setup_remove_from_navee") == null && text(tag(NEW_ROUTE), "Not in the NAVEE app\u00a0· no\u00a0computer") != null,
+                    "After the refusal: the warning card, or the new route's line");
+            require(onboarding().getBoolean("tick_new_key_refused", false), "The refusal is not kept for this setup");
         });
+        shot("ways-after-refusal");
     }
 
     /**

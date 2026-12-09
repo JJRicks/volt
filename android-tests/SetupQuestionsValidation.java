@@ -55,8 +55,9 @@ import com.jjricks.volt.ScooterService;
  *   -e theme dark|light   -e text_scale 1|1.4   -e label <screen-size label for screenshot names>
  */
 public final class SetupQuestionsValidation extends ValidationInstrumentation {
-    private static final int FIRST_QUESTION = 1, KEEP = 11, KIT = 12, WAYS = 13, ACCOUNT = 14, CONNECT = 9;
-    private static final String NUMBER = "12345678", KEY = "880000BC614E";
+    private static final int FIRST_QUESTION = 1, KEEP = 11, KIT = 12, WAYS = 13, ACCOUNT = 14, CONNECT = 9, IMPORT = 6;
+    private static final String WELCOME_FILE = "I already have an owner file";
+    private static final String NUMBER = "12345678", KEY = "880000BC614E", KEY2 = "880005397FB1";
     private static final List<String> ALL = Arrays.asList("setup_way_webadb", "setup_way_shizuku", "setup_way_capture", "setup_way_new_key",
             "setup_way_restore", "setup_way_backup", "setup_way_identity", "setup_way_account");
     private MainActivity activity;
@@ -87,6 +88,7 @@ public final class SetupQuestionsValidation extends ValidationInstrumentation {
                     .setClass(getTargetContext(), MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             await(() -> activity.service() != null && root().hasWindowFocus() && setup() != null, "Setup not ready");
             bluetoothPrompt = addMonitor(new IntentFilter(BluetoothAdapter.ACTION_REQUEST_ENABLE), new ActivityResult(Activity.RESULT_CANCELED, null), true);
+            welcomeImportBack();
             keepsNaveeWithKit();
             justThisPhone();
             voltOnly();
@@ -126,6 +128,29 @@ public final class SetupQuestionsValidation extends ValidationInstrumentation {
             require(prefs(name).getAll().isEmpty(), "Existing preferences refused");
         File[] files = getTargetContext().getFilesDir().listFiles();
         require(files != null && files.length == 0, "Existing app data refused");
+    }
+
+    /**
+     * Review F09: Welcome's owner-file link opens Import with no question answered; Back reaches the ways, which rank the
+     * copy routes (never a new key, the warning card hidden), and Back from there is the first question, so "No, Volt
+     * only" can't be given without "No, this is my first time".
+     */
+    private void welcomeImportBack() throws Exception {
+        await(() -> step() == FIRST_QUESTION, "Setup did not open on its first question");
+        main(() -> setup().back());
+        await(() -> step() == 0 && text(root(), WELCOME_FILE) != null, "Back from the first question did not reach Welcome");
+        clickText(WELCOME_FILE);
+        await(() -> step() == IMPORT, "Welcome's owner-file link did not open Import");
+        main(() -> setup().back());
+        await(() -> step() == WAYS && tag("setup_way_new_key") != null, "Back from Import did not reach the ways");
+        main(() -> {
+            List<String> order = new ArrayList<>(); routes(root(), order);
+            require(!"setup_way_new_key".equals(order.get(0)) && tag("setup_remove_from_navee") == null, "No answer ranked a new key first: " + order);
+            require(profiles().all().isEmpty(), "Import or the ways made a key");
+        });
+        main(() -> setup().back());
+        await(() -> step() == FIRST_QUESTION && tag("setup_have_no") != null, "Back from unanswered ways skipped the first question");
+        main(() -> require(!given(tag("setup_have_no")) && !given(tag("setup_have_yes")), "An answer is outlined before any was given"));
     }
 
     /** First time, keeps the NAVEE app, a computer and a cable: Chrome and USB first, then Shizuku and the computer helper. */
@@ -195,12 +220,16 @@ public final class SetupQuestionsValidation extends ValidationInstrumentation {
         main(() -> require(given(tag("setup_have_no")), "The first answer is not outlined"));
         click("setup_have_no");
         await(() -> step() == KEEP, "No did not open the NAVEE question");
+        // Review F04: Not sure, given before, is outlined and read as given.
+        main(() -> require(given(tag("setup_navee_not_sure")) && !given(tag("setup_navee_keep")) && !given(tag("setup_navee_volt_only")),
+                "Not sure, given before, is not outlined"));
+        shot("2-navee-not-sure");
         click("setup_navee_volt_only");
         await(() -> step() == WAYS && tag("setup_remove_from_navee") != null, "Volt only did not open the ways with the warning");
         main(() -> {
             expectOrder("setup_way_new_key");
             require("new_key".equals(onboarding().getString("path", "")) && checked(tag("setup_way_new_key")), "A new key starts chosen");
-            require(shown("First, remove this scooter in the NAVEE app. A scooter that still has an owner there refuses a new key.")
+            require(shown("If this scooter is in the NAVEE app, remove it there first. A scooter that still has an owner there refuses a new key.")
                     && shown("Volt only · no NAVEE app"), "The warning and the summary");
             require(top(tag("setup_remove_from_navee")) < top(tag("setup_way_new_key")), "The warning is not above the new key");
             require(text(tag("setup_way_webadb"), "Keeps the NAVEE app working") != null, "The copy routes keep the NAVEE app working");
@@ -272,8 +301,28 @@ public final class SetupQuestionsValidation extends ValidationInstrumentation {
         await(() -> shown(refused), "Connect did not show the account refusal");
         main(() -> require(setupReport(id[0]).equals("{recorded=true, way=account, keeps_navee=not_asked, refusal_shown=account_refused}"),
                 "The refusal line was not recorded: " + setupReport(id[0])));
+        // Review F07: a way back to the number page, not only Try again with the same key.
+        await(() -> tag("setup_account_other_way") != null && tag("setup_account_other_way").isShown() && shown("Try again"),
+                "The refused number offers no way back to the number page");
         shot("6-account-refused");
         noNumberAnywhere();
+        click("setup_account_other_way");
+        await(() -> step() == WAYS && tag("setup_way_account") != null, "Set up another way did not return to the ways");
+        main(() -> require("account".equals(onboarding().getString("path", "")) && checked(tag("setup_way_account")),
+                "The account number route is no longer chosen after the refusal"));
+        clickText("Continue");
+        await(() -> step() == ACCOUNT && tag("setup_account_number") != null, "Continue did not reopen the number page");
+        main(() -> require(((EditText) tag("setup_account_number")).getText().length() == 0, "The refused number was kept in its field"));
+        type("87654321");
+        clickText("Save and continue");
+        await(() -> step() == CONNECT, "Save did not reach Connect with the corrected number");
+        main(() -> {
+            List<ScooterProfiles.Profile> all = profiles().all();
+            require(all.size() == 1 && !all.get(0).id.equals(id[0]), "The corrected number did not replace the refused key: " + all.size());
+            ScooterProfiles.Profile p = all.get(0);
+            require(KEY2.equals(p.identity) && "account_id".equals(p.keyRoute) && p.id.equals(onboarding().getString("created_profile_id", "")),
+                    "The corrected number's key");
+        });
     }
 
     /** The typed number (in any spacing) is in no preference file and no other app file; only the key it made is saved. */

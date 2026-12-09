@@ -778,9 +778,10 @@
     <string name="onboarding_ways_keeps_navee" volt:screen="Best ways for you" volt:purpose="option detail"
         volt:safety="owner-key" volt:dnt="NAVEE">Keeps the NAVEE app working</string>
     <!-- Warning card above "Make a new owner key": a scooter still in the NAVEE app has an owner and refuses a new key.
-         Never soften it. -->
+         A scooter never added there has nothing to remove, so the first sentence is conditional ("if it's there"), but it
+         is still an instruction to act before going on, not a tip. Never soften it. -->
     <string name="onboarding_ways_remove_first" volt:screen="Best ways for you" volt:purpose="warning"
-        volt:safety="owner-key" volt:dnt="NAVEE">First, remove this scooter in the NAVEE app. A scooter that still has an owner there refuses a new key.</string>
+        volt:safety="owner-key" volt:dnt="NAVEE">If this scooter is in the NAVEE app, remove it there first. A scooter that still has an owner there refuses a new key.</string>
     <!-- Setup method: type the NAVEE account's number, and Volt makes the key the NAVEE app sends from it. Also the heading of its page. -->
     <string name="onboarding_ways_account" volt:screen="Best ways for you, Account number" volt:purpose="option"
         volt:safety="owner-key" volt:dnt="NAVEE">Use your NAVEE account number</string>

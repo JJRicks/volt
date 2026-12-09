@@ -18,6 +18,8 @@ public final class SetupWaysTest {
         playBuild();
         olderAndroid();
         notSureIsKeep();
+        firstAnswerNeeded();
+        afterRefusal();
         changingAnswers();
         questionsAsked();
         records();
@@ -27,24 +29,26 @@ public final class SetupWaysTest {
 
     /**
      * Every answer, tick, Android version and build: every route the build offers is listed exactly once; the best list is
-     * never empty; a new key is first only after have=no and "No, Volt only", and then it's the only best way with the
-     * warning card; and no other answer (not sure, keep, unanswered, garbage) ranks it among the best.
+     * never empty; a new key is first only after BOTH have=no and "No, Volt only", and never after a refusal, and then it's
+     * the only best way with the warning card; no other answer (not sure, keep, unanswered, garbage, a first question left
+     * unanswered) ranks it among the best.
      */
     private static void everyCombination() {
         int combos = 0;
         for (SetupWays.Build build : SetupWays.Build.values())
             for (String have : HAVES) for (String navee : NAVEES)
-                for (int kit = 0; kit < 4; kit++) for (boolean a11 : new boolean[]{true, false}) {
+                for (int kit = 0; kit < 4; kit++) for (boolean a11 : new boolean[]{true, false}) for (boolean refused : new boolean[]{false, true}) {
                     combos++;
                     boolean computer = (kit & 1) != 0, cable = (kit & 2) != 0;
-                    SetupWays.Ranking r = SetupWays.rank(build, have, navee, computer, cable, a11);
-                    String at = build + " have=" + have + " navee=" + navee + " computer=" + computer + " cable=" + cable + " a11=" + a11 + ": " + describe(r);
+                    SetupWays.Ranking r = SetupWays.rank(build, have, navee, computer, cable, a11, refused);
+                    String at = build + " have=" + have + " navee=" + navee + " computer=" + computer + " cable=" + cable + " a11=" + a11
+                            + " refused=" + refused + ": " + describe(r);
                     List<String> routes = r.routes();
                     require(new HashSet<>(routes).size() == routes.size(), "no route listed twice: " + at);
                     require(new HashSet<>(routes).equals(new HashSet<>(SetupWays.offered(build))), "every route the build offers is listed: " + at);
                     require(!r.best.isEmpty(), "there is always a best way: " + at);
-                    boolean voltOnly = SetupWays.HAVE_NO.equals(have) || have == null || !SetupWays.HAVE_YES.equals(have);
-                    voltOnly = voltOnly && SetupWays.NAVEE_VOLT_ONLY.equals(navee);
+                    // Literal words on purpose (not SetupWays' constants): the rule as the review states it.
+                    boolean voltOnly = "no".equals(have) && "volt_only".equals(navee) && !refused;
                     boolean newKeyBest = false;
                     for (SetupWays.Way w : r.best) newKeyBest |= w.route.equals(SetupWays.NEW_KEY);
                     require(newKeyBest == voltOnly, "a new key is among the best only after No, Volt only: " + at);
@@ -57,9 +61,12 @@ public final class SetupWaysTest {
                     for (SetupWays.Way w : r.best) require(w.detail != SetupWays.Detail.ONLY_WITHOUT_NAVEE && w.detail != SetupWays.Detail.NEEDS_ANDROID_11,
                             "a best way never says it's for someone else: " + at);
                     for (SetupWays.Way w : r.other) if (w.route.equals(SetupWays.NEW_KEY) && !SetupWays.HAVE_YES.equals(have))
-                        require(w.detail == SetupWays.Detail.ONLY_WITHOUT_NAVEE, "a new key under Other ways says it's only without the NAVEE app: " + at);
+                        require(w.detail == (refused ? SetupWays.Detail.USUAL : SetupWays.Detail.ONLY_WITHOUT_NAVEE),
+                                "a new key under Other ways says it's only without the NAVEE app (after a refusal, its own line): " + at);
+                    if (!refused) require(describe(r).equals(describe(SetupWays.rank(build, have, navee, computer, cable, a11))),
+                            "the six-answer rank is the one before any refusal: " + at);
                 }
-        require(combos == 2 * HAVES.length * NAVEES.length * 4 * 2, "every combination ran: " + combos);
+        require(combos == 2 * HAVES.length * NAVEES.length * 4 * 2 * 2, "every combination ran: " + combos);
     }
 
     /** The mockup's table for GitHub Android (owner-pages/setup-redesign-2026-12-08.html), plus the account number route. */
@@ -113,6 +120,48 @@ public final class SetupWaysTest {
             for (String navee : new String[]{"not_sure", null, "", "VOLT_ONLY", "no"})
                 expect(SetupWays.rank(build, "no", navee, (kit & 1) != 0, (kit & 2) != 0, a11), keep);
             for (String have : new String[]{null, "", "maybe"}) expect(SetupWays.rank(build, have, "keep", (kit & 1) != 0, (kit & 2) != 0, a11), keep);
+        }
+    }
+
+    /**
+     * Review F09: "No, Volt only" without "No, this is my first time" (the first question never answered: setup opened an
+     * import from the welcome link, then Back to the ways, then Volt only) ranks exactly as no answer: the copy routes.
+     */
+    private static void firstAnswerNeeded() {
+        for (SetupWays.Build build : SetupWays.Build.values()) for (int kit = 0; kit < 4; kit++) for (boolean a11 : new boolean[]{true, false}) {
+            boolean computer = (kit & 1) != 0, cable = (kit & 2) != 0;
+            String none = describe(SetupWays.rank(build, null, null, computer, cable, a11));
+            for (String have : new String[]{null, "", "maybe", "NO", " no"}) {
+                SetupWays.Ranking r = SetupWays.rank(build, have, "volt_only", computer, cable, a11);
+                require(!r.first().equals(SetupWays.NEW_KEY) && !r.removeFromNaveeFirst, "Volt only alone never ranks a new key first: " + have + " " + describe(r));
+                expect(r, none);
+            }
+        }
+        expect(SetupWays.rank(SetupWays.Build.GITHUB, null, "volt_only", false, false, true),
+                "best [shizuku] other [webadb(NEEDS_COMPUTER_CABLE), capture(NEEDS_COMPUTER_CABLE), new_key(ONLY_WITHOUT_NAVEE), restore, backup, identity, account]");
+    }
+
+    /**
+     * Review F06: after a scooter refused the key this setup made (it has an owner), "Set up another way" never recommends
+     * or preselects a new key again: the copy routes lead, the new key is under Other ways with its own line, and no
+     * warning card. Other answers rank as before.
+     */
+    private static void afterRefusal() {
+        SetupWays.Build g = SetupWays.Build.GITHUB;
+        expect(SetupWays.rank(g, "no", "volt_only", false, false, true, true),
+                "best [shizuku] other [webadb(NEEDS_COMPUTER_CABLE), capture(NEEDS_COMPUTER_CABLE), new_key, restore, backup, identity, account]");
+        expect(SetupWays.rank(g, "no", "volt_only", true, true, true, true),
+                "best [webadb, shizuku, capture] other [new_key, restore, backup, identity, account]");
+        expect(SetupWays.rank(g, "no", "volt_only", false, false, false, true),
+                "best [webadb(NEEDS_COMPUTER_CABLE), capture(NEEDS_COMPUTER_CABLE)] other [shizuku(NEEDS_ANDROID_11), new_key, restore, backup, identity, account]");
+        expect(SetupWays.rank(SetupWays.Build.PLAY, "no", "volt_only", false, false, true, true),
+                "best [identity] other [webadb(NEEDS_COMPUTER_CABLE), new_key, restore, backup, account]");
+        for (SetupWays.Build build : SetupWays.Build.values()) for (String have : HAVES) for (String navee : NAVEES) {
+            SetupWays.Ranking r = SetupWays.rank(build, have, navee, true, true, true, true);
+            require(!r.first().equals(SetupWays.NEW_KEY) && !r.removeFromNaveeFirst && r.routes().contains(SetupWays.NEW_KEY),
+                    "after a refusal a new key is listed, never first: " + describe(r));
+            if (!("no".equals(have) && "volt_only".equals(navee)))
+                require(r.best.equals(SetupWays.rank(build, have, navee, true, true, true).best), "a refusal re-ranks only Volt only's ways: " + describe(r));
         }
     }
 
