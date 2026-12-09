@@ -333,8 +333,9 @@ public enum PrefsRegistry {
             about: "The active scooter's profile ID.")
         public static let legacyMigrated = Pref<Bool>("profiles", "legacy_migrated", .scooters, fallback: .boolean(false), reads: ["false"],
             about: "Pre-profile setup was migrated.")
-        // Android's saved scooter text that Volt couldn't read, set aside byte for byte (design A, 2.0.8; Android's
-        // ScooterProfiles.UNREADABLE): carried by every Scooters backup, never read as scooters.
+        // The saved scooter text Volt couldn't read, set aside byte for byte (design A, 2.0.8; Android's
+        // ScooterProfiles.UNREADABLE): carried by every Scooters backup, never read as scooters. It may hold owner keys,
+        // so the iPhone keeps it in the Keychain (SavedScooterList.UNREADABLE_ACCOUNT), never in UserDefaults.
         public static let unreadable = Pref<String>("profiles", "unreadable", .scooters, fallback: .string(""), reads: ["\"\""])
     }
 
@@ -661,6 +662,7 @@ public enum PrefsRegistry {
     public static let secret: [String: String] = [
         "profiles/items": "ScooterProfiles' list: each scooter's owner identity (its key) with its name, MAC and serial",
         "scooter/identity": "The pre-profile setup's owner identity (its key)",
+        "profiles/unreadable": "Saved scooter text set aside, byte for byte: Android's may hold owner keys",
     ]
 
     /// Android read sites the exporter can't tie to a key (a variable, an array element, a helper's parameter, or a

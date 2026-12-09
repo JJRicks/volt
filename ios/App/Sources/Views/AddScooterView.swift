@@ -289,6 +289,8 @@ struct OwnerKeyForm: View {
         guard let s = sighting, entry.canSave else { return }
         // Refused first while a ride records (or the ride library is still opening), with the words on the form.
         if let why = model.scooterChangeUnavailable() { entry.error = why; return }
+        // Nothing is added to a held list (design A): set the data Volt can't read aside first, in My scooters.
+        if let why = model.heldRefusal() { entry.error = why; return }
         // A key still waiting for its owner check is never replaced unseen: show it and wait for "I've saved it".
         if let pending = model.pendingKeyAtRisk(s, keyText: entry.keyText) { pendingAtRisk = pending; return }
         finish(s, pendingKeySaved: false)

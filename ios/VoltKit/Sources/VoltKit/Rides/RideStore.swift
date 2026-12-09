@@ -19,6 +19,32 @@ public enum RideStore {
     static let maxStopDetails = 80
     /// The disconnect code a switched-off end saves in place of a native one.
     static let switchedOffCode = -2
+    /// The journal's warning code reading (Telemetry's warning_code, the home report's byte 0); 0 is no warning.
+    static let warningKey = "warning_code"
+    /// A code that clears and comes back sooner than this is one occurrence (a flicker), not two.
+    static let warningMergeMs: Int64 = 1000
+    /// At most this many occurrences are kept per ride; the rest are only counted (Summary.warningCodesOmitted).
+    public static let maxWarningCodes = 100
+
+    /// One stretch of a warning code the scooter reported during a ride (RideStore.WarningCode, Android #992): riding
+    /// mode's "Code N" chip, derived from the journal's own warning_code readings, so every ride recorded since that
+    /// reading existed has them and no new rows are written. Volt doesn't know what the numbers mean.
+    public struct WarningCode: Equatable, Sendable {
+        /// The number the scooter sent, 1 to 255.
+        public let code: Int
+        /// When the first reading of it was taken (wall clock).
+        public let startWallMs: Int64
+        /// Until the first reading of another value (0 or another code); after a link gap, a reboot or a recovered
+        /// recording, until Volt last saw it (at most maxSensorAgeMs past its last reading); when its readings go stale
+        /// (older than maxSensorAgeMs) while the link stays, until its last fresh reading. With `toEnd`, from the first to
+        /// the last reading of it.
+        public let durationMs: Int64
+        /// It was still showing when the recording stopped (or, for a recording in progress, it is showing now).
+        public let toEnd: Bool
+        public init(code: Int, startWallMs: Int64, durationMs: Int64, toEnd: Bool) {
+            self.code = code; self.startWallMs = startWallMs; self.durationMs = Swift.max(0, durationMs); self.toEnd = toEnd
+        }
+    }
 
     public enum CurrentDirection: String, Sendable { case UNCONFIRMED, POSITIVE_IS_DRAW, NEGATIVE_IS_DRAW
         /// RideStore.direction: anything unknown is UNCONFIRMED.
@@ -256,6 +282,15 @@ public enum RideStore {
         public internal(set) var points: [Point] = []
         var keepAllPoints = false
         var rangeInspector: LearnedRangeEstimate.Inspector?
+        /// Warning codes (WarningCode): false for a state from the saved index, which keeps none (RideSummaryCodec).
+        var warningsKnown = true
+        var warnings: [WarningCode] = []
+        var warningsOmitted: Int64 = 0
+        /// The code showing now (0 for none), its first and last reading, and the last reading taken (its sensor clock).
+        var warningCode = 0
+        var warningStart: Int64 = 0, warningSeen: Int64 = 0, warningReading = Int64.min
+        /// The newest listed occurrence ended at a reading of another value (so a flicker may join it again).
+        var warningClosedByReading = false
 
         init(id: String, scooterId: String, label: String, wall: Int64, mono: Int64) {
             self.id = id; self.scooterId = scooterId; self.label = label
@@ -304,17 +339,65 @@ public enum RideStore {
         func breakAnchor() { previousPower = nil; previousSpeed = nil }
         /// A recovery or a new gap is never the switch-off verdict's own drop: it clears that mark (#690 review r2), and a
         /// switch-off gap sets it again right after (markGapSwitchedOff).
-        func recover() { recovered = true; gaps += 1; breakAnchor(); openGapSwitchedOff = false; gapBegins() }
+        func recover() { recovered = true; gaps += 1; breakAnchor(); openGapSwitchedOff = false; gapBegins(); warningLost(warningSeen) }
         @discardableResult func advance(_ wall: Int64, _ mono: Int64) -> Int64 {
             // Java's long arithmetic wraps; so does this (&-, &+), so a damaged journal's extreme clocks never trap.
             var dt = mono >= lastMono ? mono &- lastMono : 0
-            if mono < lastMono { clockDiscontinuities &+= 1; gaps &+= 1; breakAnchor(); gapBegins() }
+            if mono < lastMono { clockDiscontinuities &+= 1; gaps &+= 1; breakAnchor(); gapBegins(); warningLost(warningSeen) }
             // On a reboot use wall time only for the missing coverage, never for energy.
             if mono < lastMono && lastWallKnown && wall > lastWall { dt = wall &- lastWall }
             if mono < lastMono && !lastWallKnown { unknownInterval = true }
             elapsed &+= dt; lastWall = wall; lastWallKnown = true; lastMono = mono; return dt
         }
-        func gap(_ wall: Int64, _ mono: Int64) { advance(wall, mono); gaps += 1; breakAnchor(); openGapSwitchedOff = false; gapBegins() }
+        func gap(_ wall: Int64, _ mono: Int64) {
+            advance(wall, mono); gaps += 1; breakAnchor(); openGapSwitchedOff = false; gapBegins()
+            // Volt can't see past a link gap: a code showing then lasted until the gap, at most a reading's age past its last one.
+            let seenLimit: Int64 = warningSeen &+ RideStore.maxSensorAgeMs
+            warningLost(Swift.max(warningSeen, Swift.min(wall, seenLimit)))
+        }
+        /// A reading of the warning code taken at wall time `taken`: opens, extends or ends an occurrence.
+        func warning(_ value: Double, _ taken: Int64) {
+            guard value >= 0, value <= 255, value == value.rounded(.toNearestOrEven) else { return }
+            let code = Int(value)
+            var at = taken
+            if warningCode != 0 { at = Swift.max(at, warningSeen) }
+            if code == warningCode { if code != 0 { warningSeen = at }; return }
+            if warningCode != 0 {
+                // Only a listed occurrence may take a flicker back (past maxWarningCodes it was only counted).
+                let ended = WarningCode(code: warningCode, startWallMs: warningStart, durationMs: at &- warningStart, toEnd: false)
+                warningClosedByReading = listWarning(ended)
+                warningCode = 0
+            }
+            if code == 0 { return }
+            if warningClosedByReading, let last = warnings.last, last.code == code,
+               at &- (last.startWallMs &+ last.durationMs) < RideStore.warningMergeMs {
+                // A flicker: the same code back within a second of clearing continues its occurrence.
+                warnings.removeLast(); warningStart = last.startWallMs
+            } else { warningStart = at }
+            warningCode = code; warningSeen = at
+        }
+        /// The link, clock or recording broke, or the code's readings went stale, while a code showed: its occurrence
+        /// ends at `end`.
+        func warningLost(_ end: Int64) {
+            guard warningCode != 0 else { return }
+            listWarning(WarningCode(code: warningCode, startWallMs: warningStart, durationMs: end &- warningStart, toEnd: false))
+            warningCode = 0; warningClosedByReading = false
+        }
+        /// Lists an ended occurrence, or past maxWarningCodes counts it; true when it was listed.
+        @discardableResult private func listWarning(_ code: WarningCode) -> Bool {
+            warningClosedByReading = false
+            if warnings.count < RideStore.maxWarningCodes { warnings.append(code); return true }
+            warningsOmitted &+= 1
+            return false
+        }
+        /// The listed occurrences, and the one still showing (to the end).
+        func warningCodes() -> [WarningCode] {
+            var all = warnings
+            if warningCode != 0 && all.count < RideStore.maxWarningCodes {
+                all.append(WarningCode(code: warningCode, startWallMs: warningStart, durationMs: warningSeen &- warningStart, toEnd: true))
+            }
+            return all
+        }
         func heartbeat(_ wall: Int64, _ mono: Int64) { advance(wall, mono); breakAnchor() }
         func stop(_ wall: Int64, _ mono: Int64) { advance(wall, mono); stopped = true; breakAnchor() }
 
@@ -323,6 +406,18 @@ public enum RideStore {
             let dt = advance(wall, mono)
             if gapOpen { gapReconnected = true; gapOpen = false; openGapSwitchedOff = false }
             let sameClock = mono >= previousMono
+            // Each new warning code reading once, at the time it was taken (its sample's age taken off).
+            if let reading = RideStore.number(m, RideStore.warningKey, mono), let taken = m[RideStore.warningKey]?.updatedMonoMs {
+                if taken != warningReading {
+                    warningReading = taken
+                    let age: Int64 = mono &- taken
+                    warning(reading, Swift.max(startWall, wall &- age))
+                }
+            } else {
+                // No fresh reading (the home reports stopped while the link stays): Volt can't see the code any more, so
+                // its occurrence ends at its last fresh reading, not at a later value or the stop (#992 round 1, F02).
+                warningLost(warningSeen)
+            }
             var voltage = RideStore.number(m, "voltage_v", mono), current = RideStore.number(m, "current_a", mono)
             if let v = voltage, v <= 0 || v > 200 { voltage = nil }
             if let c = current, abs(c) > 500 { current = nil }
@@ -561,9 +656,17 @@ public enum RideStore {
         public let stopLastReadingMonotonicMs: Int64
         public let stopDisconnectCode: Int
         public let stopPhoneBluetoothOff: Bool
+        /// The warning codes the scooter reported, in time order (WarningCode); empty for a ride without any. Nil when
+        /// this summary came from the saved index, which keeps none: RideLibrary.withWarningCodes replays it.
+        public let warningCodes: [WarningCode]?
+        /// Occurrences past maxWarningCodes, counted but not listed (0 when warningCodes is nil).
+        public let warningCodesOmitted: Int64
 
         public init(_ a: Accumulator) {
             id = a.id; scooterId = a.scooterId; label = a.label; notes = a.notes
+            warningCodes = a.warningsKnown ? a.warningCodes() : nil
+            let openPastCap: Int64 = a.warningCode != 0 && a.warnings.count >= RideStore.maxWarningCodes ? 1 : 0
+            warningCodesOmitted = a.warningsKnown ? a.warningsOmitted &+ openPastCap : 0
             currentDirection = a.direction.rawValue; startWallMs = a.startWall; startMonotonicMs = a.startMono
             endWallMs = a.lastWall; elapsedMs = a.elapsed
             electricalCoverageMs = a.electricalMs

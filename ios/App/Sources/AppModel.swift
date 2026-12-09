@@ -126,7 +126,7 @@ final class AppModel: ObservableObject {
         // Android's no-backup files/compat-tests: the tries' journal, this phone only (TestJournal.file: synced, renamed
         // into place, kept out of device backups).
         testJournal = TestJournal(TestJournal.file(AppModel.testJournalURL(ridesRoot)))
-        store = SavedScooterStore(storage: storage)
+        store = SavedScooterStore(storage: storage, secrets: secrets)
         // An owner's model answer an earlier restore left among the profile's other fields moves onto its scooter.
         AppBackupStorage.liftOwnerModels(defaults: settings, scooters: store)
         keys = OwnerKeyStore(backend: secrets)
@@ -237,6 +237,8 @@ final class AppModel: ObservableObject {
              role: Int? = nil) throws -> SavedScooter {
         // MoreScreen.canChangeScooter first: nothing is saved and the active scooter stays while a ride records.
         if let why = scooterChangeUnavailable() { throw AddError.changeUnavailable(why) }
+        // Nothing is added to a held list, and no key is saved first (OnboardingScreen's held check, design A).
+        if let why = heldRefusal() { throw AddError.changeUnavailable(why) }
         finishPromotions() // a promotion left open finishes before keys or roles change
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let added = try addScooter(sighting, keyText: keyText, trimmedName: trimmedName, pendingKeySaved: pendingKeySaved, id: id,
@@ -299,7 +301,7 @@ final class AppModel: ObservableObject {
             store.record(existing.id, peripheralID: sighting.id, address: sighting.address, advertisedPid: sighting.advertisedPid)
             if !trimmedName.isEmpty, var s = store.scooter(existing.id) {
                 s.name = trimmedName; store.put(s)
-                AppBackupStorage.nameTyped(defaults: settings, existing.id)
+                AppBackupStorage.nameTyped(defaults: settings, existing.id, scooters: store)
             }
             return store.scooter(existing.id) ?? existing
         }
@@ -311,6 +313,28 @@ final class AppModel: ObservableObject {
         AppBackupStorage.setNewProfileRole(defaults: settings, scooter.id, role: given ?? 0)
         store.put(scooter)
         return scooter
+    }
+
+    /// Saved scooter data Volt can't read (SavedScooterStore.held, design A): Add a scooter, a new key, setup's key,
+    /// Forget and Release are refused with these words until the rider sets it aside in My scooters; nil otherwise.
+    func heldRefusal() -> String? {
+        store.reload()
+        return store.held ? TextCatalog.string("more_scooters_unreadable_first") : nil
+    }
+
+    /// My scooters' Set it aside (MoreScreen.setAsideUnreadable), after its confirm: the data Volt can't read moves, byte
+    /// for byte, to the Keychain, and the list works normally. A scooter whose entry went aside ends its link. False
+    /// (nothing changed) when it couldn't be written.
+    @discardableResult
+    func setAsideUnreadable() -> Bool {
+        if refuseScooterChange() { return false }
+        guard store.setAside() else { rides.notify(SetupText.newSaveFailed); return false }
+        if let id = connection?.scooterID, store.scooter(id) == nil {
+            if connection?.isSimulated == true { exitSimulation() }
+            dropConnection()
+        }
+        objectWillChange.send()
+        return true
     }
 
     /// Every key Forget would delete (the saved one, and a pending new one if any), shown on Forget's sheet to copy
@@ -334,6 +358,8 @@ final class AppModel: ObservableObject {
     /// it (pendingKeySaved): no path drops an owner key without a saved copy.
     @discardableResult
     func forget(_ id: UUID, pendingKeySaved: Bool = false) -> Bool {
+        // Nothing leaves a held list (MoreScreen.forgetScooter): the key stays with its record; set the rest aside first.
+        if let why = heldRefusal() { rides.notify(why); return false }
         finishPromotions() // a promotion left open finishes before keys or roles change
         guard AppBackup.mayForget(hasKey: keys.hasKey(for: id), backedUp: backupHoldsKeys(id)) else { return false }
         guard !pendingKeyAtRisk(id) || pendingKeySaved else { return false }

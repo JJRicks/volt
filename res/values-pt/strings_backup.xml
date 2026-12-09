@@ -88,6 +88,8 @@
     <string name="backup_save_failed">Falha ao guardar. Tenta noutro local.</string>
     <!-- src:4b3b36c1ba114244543783cb5de4c42690b0ead1 -->
     <string name="backup_saved">Cópia de segurança guardada.</string>
+    <!-- src:e9573271538a9f4bdf616b055acbdc5e0815db46 -->
+    <string name="backup_save_unchecked">A Volt não conseguiu verificar a cópia de segurança guardada. Guarda-a novamente ou noutro local.</string>
     <!-- src:fc408ea6948516eb021bacde18ce5b83fa08254e -->
     <string name="backup_restore_title">Restauro</string>
     <!-- src:3edbbca81c00f0869ecd161d0877696640456cf8 -->
@@ -188,4 +190,6 @@
     <string name="backup_restoring">A restaurar os teus dados…</string>
     <!-- src:7f3417fcaf95f2fbf8052dcad9ad627bb10a60de -->
     <string name="backup_restored">Restauro concluído. Volta a abrir a Volt.</string>
+    <!-- src:488dce16086048564cc3a73ff05f1805cbc58067 -->
+    <string name="backup_scooters_unreadable_note">Esta cópia de segurança também mantém, sem alterações, os dados guardados das trotinetes que a Volt não consegue ler.</string>
 </resources>

@@ -472,6 +472,46 @@ public final class RideLibrary {
         return RideLibrary.trendPoints(parsed, RideStore.maxTrendPoints)
     }
 
+    /// RideStore.withWarningCodes (Android #992): get(id) with its Summary.warningCodes known, in one call (it may replay
+    /// a journal on the caller's queue). A summary from the saved index, which keeps no warning codes, is replaced by a
+    /// replay of the journal, cached like any other, so the next call is served from memory. The app runs the same
+    /// three steps apart (warningCodesSource, replayTrend, keepReplayedSummary) so the replay never holds the rides queue.
+    public func withWarningCodes(_ id: String) throws -> RideStore.Summary? {
+        switch try warningCodesSource(id) {
+        case .ready(let summary): return summary
+        case .replay(let url, let length, let modified, let fallback):
+            replays += 1
+            guard let parsed = try RideLibrary.replayTrend(url, id: id) else { return fallback }
+            return keepReplayedSummary(id, length: length, modified: modified, parsed)
+        }
+    }
+
+    /// withWarningCodes in three steps, as TemperatureTrend.
+    public enum WarningCodesSource {
+        /// The summary to show now: the recording's, or one whose codes are known; nil with no such ride.
+        case ready(RideStore.Summary?)
+        /// A summary from the saved index (codes unknown): replay its journal. `fallback` is that summary.
+        case replay(url: URL, length: Int64, modified: Int64, fallback: RideStore.Summary)
+    }
+
+    /// The first step, on the library's queue: withWarningCodes' answer when it needs no replay.
+    public func warningCodesSource(_ id: String) throws -> WarningCodesSource {
+        guard let summary = try get(id) else { return .ready(nil) }
+        if summary.warningCodes != nil { return .ready(summary) }
+        let url = file(id)
+        guard let (length, modified) = RideFileTime.of(url) else { return .ready(summary) }
+        return .replay(url: url, length: length, modified: modified, fallback: summary)
+    }
+
+    /// The last step, on the library's queue: a finished journal's replay, unchanged since its source was taken, is kept
+    /// in memory and the saved index (its preview with temperatures too, as keepReplayed); its summary, codes known.
+    public func keepReplayedSummary(_ id: String, length: Int64, modified: Int64, _ parsed: RideStore.Accumulator) -> RideStore.Summary {
+        if parsed.stopped, active?.id != id, let after = RideFileTime.of(file(id)), after == (length, modified) {
+            return cacheFinished(id, length, modified, parsed).summary
+        }
+        return RideStore.Summary(parsed)
+    }
+
     private func trend(_ id: String, maxPoints: Int, temperatures: Bool) throws -> [RideStore.Point] {
         if let active, active.id == id { return RideLibrary.trendPoints(active, maxPoints) }
         let url = try file(checked: id)
