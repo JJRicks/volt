@@ -185,6 +185,31 @@ final class FastSpeedReads {
     long reads() { return reads; }
     long answers() { return answers; }
     long misses() { return misses; }
+    /**
+     * BleController's read loop (one handler tick every 50 ms while it runs). Riding mode's refresh starts it; a tick that
+     * finds nothing wanted, outstanding or queued ends it; and every end of a link or pause that cancels the handler's
+     * pending work (close(), suspend()) must stop() it, or the loop stays marked running with no tick left and riding
+     * mode's refreshes never start it again on the next link (review of cfdd7953, F01; seen on a ride Dec 8).
+     */
+    static final class Loop {
+        private boolean running;
+        boolean running() { return running; }
+        /** A refresh of a screen showing the live speed: true when the loop must start (post its first tick). */
+        boolean start(boolean enabled) {
+            if (running || !enabled) return false;
+            running = true;
+            return true;
+        }
+        /** A tick: true to go on (post the next one); false ends the loop. */
+        boolean keep(boolean wanted, boolean outstanding, boolean queued) {
+            if (wanted || outstanding || queued) return true;
+            running = false;
+            return false;
+        }
+        /** The link ended, or the handler's pending work was cancelled with the posted tick in it. */
+        void stop() { running = false; }
+    }
+
     /** The connection activity's line: numbers only. */
     String summary() {
         return "Faster readings: " + reads + " reads, " + answers + " answers, " + misses + " misses"
