@@ -106,6 +106,9 @@ final class ChartsGesturesHostedTests: XCTestCase {
         model.rides.open()
         spin(until: { model.rides.storageReady && model.rides.history == .loaded })
         let ride = try XCTUnwrap(model.rides.rides.first { $0.id == id })
+        // The status pill says when all samples are drawn (read as VoiceOver would).
+        let was = TestAccessibility.turnOn()
+        defer { TestAccessibility.restore(was) }
         // The full load waits on the chart queue while the page is scrolled.
         RideController.chartQueue.suspend()
         var held = true
@@ -113,6 +116,11 @@ final class ChartsGesturesHostedTests: XCTestCase {
         // 320 by 480: the page doesn't fit, so it scrolls with the chart at its fixed height.
         let page = show(RideChartFullView(id: id, ride: ride, preview: points, units: "km", settings: settings, rides: model.rides),
                         width: 320, height: 480)
+        func status() -> String? {
+            TestAccessibility.elements(in: page).first { TestAccessibility.identifier($0) == "ride-chart-full-status" }?.accessibilityLabel
+        }
+        XCTAssertEqual(status(), L.ridesFullLoading, "the preview while the full load waits")
+        let scrolls = views(under: page).compactMap { $0 as? UIScrollView }
         let scroll = try XCTUnwrap(views(under: page).compactMap { $0 as? UIScrollView }.first { $0.contentSize.height > $0.bounds.height + 40 },
                                    "the page scrolls")
         let surface = try XCTUnwrap(views(under: page).first { $0.gestureRecognizers?.contains { $0 is UIPinchGestureRecognizer } ?? false },
@@ -124,6 +132,7 @@ final class ChartsGesturesHostedTests: XCTestCase {
         var read = false
         model.rides.queue.async { DispatchQueue.main.async { read = true } }
         spin(until: { read }, timeout: 5)
+        XCTAssertTrue(read)
         RideController.chartQueue.resume()
         held = false
         var answered = false
@@ -132,8 +141,12 @@ final class ChartsGesturesHostedTests: XCTestCase {
         XCTAssertTrue(answered)
         // The crossfade's 0.22 s run ends.
         spin(0.8)
+        XCTAssertEqual(status(), L.ridesAllSamplesDescription, "all samples drawn")
         let now = views(under: page)
-        XCTAssertTrue(now.contains { $0 === scroll }, "the same scroll view")
+        let scrollsNow = now.compactMap { $0 as? UIScrollView }
+        XCTAssertTrue(now.contains { $0 === scroll },
+                      "the same scroll view (\(scrolls.count) before: \(scrolls.map { "\(type(of: $0)) \(Int($0.contentSize.height))" }); "
+                      + "\(scrollsNow.count) now: \(scrollsNow.map { "\(type(of: $0)) \(Int($0.contentSize.height))" }))")
         XCTAssertEqual(scroll.contentOffset.y, 40, accuracy: 0.5, "the page stays where it was scrolled")
         XCTAssertTrue(now.contains { $0 === surface }, "the same touch surface: a pinch in progress goes on")
     }
