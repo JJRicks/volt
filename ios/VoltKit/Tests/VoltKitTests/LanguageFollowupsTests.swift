@@ -1,7 +1,8 @@
 // #1036 r1: text that must follow the language shown now. A control's name and caption are worded when read, never
 // kept in the language that first read the catalogue (F08); a number and its unit split at the no-break space nine
 // languages put between them (F10); Home's reading cards write their metric speeds and distances in the shown
-// language's separators (F06). English stays byte for byte as it was.
+// language's separators (F06). Round 2: Settings › Units' choices are worded when read too (r2 F04). English stays byte
+// for byte as it was.
 
 import Foundation
 import XCTest
@@ -95,5 +96,29 @@ final class LanguageFollowupsTests: XCTestCase {
         XCTAssertEqual(TextCatalog.withLanguage("de") { home("lock_status", "Locked (1)", 1, "km") }, "Locked (1)")
         // Miles: converted as before.
         XCTAssertEqual(TextCatalog.withLanguage("de") { home("speed_kmh", "25.0 km/h", 25, "mi") }, q("15,53", "units_mph", "de"))
+    }
+
+    // MARK: r2 F04
+
+    /// Settings › Units' choices are worded when read: opened in English, then in Turkish or German, the choices are that
+    /// language's, never the first one's; the stored values never change (#1036 r2 F04).
+    func testTheUnitsSettingsChoicesFollowTheShownLanguage() {
+        func distance(_ language: String) -> [String] { TextCatalog.withLanguage(language) { UnitPreferences.unitsOptions.map(\.label) } }
+        func temperature(_ language: String) -> [String] { TextCatalog.withLanguage(language) { UnitPreferences.temperatureOptions.map(\.label) } }
+        let englishDistance = ["more_units_miles", "more_units_km", "more_units_both"].map { text($0, "en") }
+        let englishTemperature = ["more_units_celsius", "more_units_fahrenheit"].map { text($0, "en") }
+        XCTAssertEqual(distance("en"), englishDistance)
+        XCTAssertEqual(temperature("en"), englishTemperature)
+        for language in ["tr", "de"] {
+            XCTAssertEqual(distance(language), ["more_units_miles", "more_units_km", "more_units_both"].map { text($0, language) }, language)
+            XCTAssertEqual(temperature(language), ["more_units_celsius", "more_units_fahrenheit"].map { text($0, language) }, language)
+            XCTAssertNotEqual(distance(language), englishDistance, language)
+        }
+        XCTAssertNotEqual(temperature("tr"), englishTemperature)
+        // Back in English: English again, byte for byte.
+        XCTAssertEqual(distance("en"), englishDistance)
+        XCTAssertEqual(temperature("en"), englishTemperature)
+        XCTAssertEqual(TextCatalog.withLanguage("de") { UnitPreferences.unitsOptions.map(\.value) }, ["mi", "km", "dual"])
+        XCTAssertEqual(TextCatalog.withLanguage("de") { UnitPreferences.temperatureOptions.map(\.value) }, ["c", "f"])
     }
 }

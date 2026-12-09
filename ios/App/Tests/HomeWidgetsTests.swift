@@ -181,8 +181,9 @@ final class HomeWidgetsTests: XCTestCase {
     }
 
     /// A language switch during a simulation reaches the real scooter's kept snapshot when Volt leaves (the forced
-    /// refresh): the lock's words, the titles and "last seen" in the new language; the scooter, its level and its lock
-    /// state as they were. Nothing more is written while the language stays (#1036 r1 F07).
+    /// refresh): the lock's words, the titles, "last seen", the range line and VoiceOver's sentences in the new language
+    /// (r2 F03); the scooter, its level and its lock state as they were. Nothing more is written while the language
+    /// stays (#1036 r1 F07).
     func testAForcedRefreshDuringASimulationRewordsTheKeptSnapshot() throws {
         let widgets = try connected()
         var reloads = 0
@@ -214,8 +215,20 @@ final class HomeWidgetsTests: XCTestCase {
         XCTAssertEqual(german.battery.amount, english.battery.amount)
         XCTAssertEqual(german.battery.percent, english.battery.percent)
         XCTAssertNil(german.freshUntil)
+        // The range line and VoiceOver's sentences too, from what the snapshot was made from (#1036 r2 F03).
+        XCTAssertFalse(english.battery.line.isEmpty, "the kept snapshot has a range line")
+        XCTAssertNotEqual(german.battery.line, english.battery.line)
+        XCTAssertNotEqual(german.battery.spoken, english.battery.spoken)
+        XCTAssertNotEqual(german.battery.spokenStale, english.battery.spokenStale)
         widgets.refresh(force: true)
         XCTAssertEqual(reloads, written + 1, "written once")
+        // Back in English: exactly the words first written.
+        TextCatalog.chosenLanguage = AppLanguages.english
+        let back = HomeWidgets.reworded(german)
+        XCTAssertEqual(back.battery.line, english.battery.line)
+        XCTAssertEqual(back.battery.spoken, english.battery.spoken)
+        XCTAssertEqual(back.battery.spokenStale, english.battery.spokenStale)
+        XCTAssertEqual(back.battery, english.battery)
     }
 
     func testForgettingTheActiveScooterClearsBothFiles() throws {
