@@ -16,14 +16,16 @@ package com.jjricks.volt;
  *   saying so within SHOWN_HOLD_MS (shown()). Never while a write is in flight (due()'s writeBusy).
  * - One read at a time: the next is asked when the previous answer lands, no sooner than PERIOD_MS after the previous ask,
  *   or once it has gone ANSWER_TIMEOUT_MS unanswered (a miss).
+ * - The speed byte is (speed x 10) mod 256: one byte that wraps every WRAP_KMH (25.6 km/h; the owner's ride to 59.6 km/h,
+ *   Dec 8 2026, read 0x2B = 4.3 at a real 29.9 and 0x1C = 2.8 at a real 54.0; byte 1 is not a high byte). So each answer is
+ *   unwrapped: of the speeds it can stand for (byte + 25.6 x k), the one the scooter can have reached from a reference
+ *   (unwrap()): the previous accepted answer if it is at most CONTINUITY_MS old, else the latest push if it is at most
+ *   PUSH_FRESH_MS old (a re-anchor). "Reached" is reachKmh(): REACH_KMH plus RISE_KMH_PER_S up or FALL_KMH_PER_S down per
+ *   second since the reference. Exactly one candidate in reach is the speed; none, or two, and the answer isn't used and
+ *   the next one starts again from the push. No reference at all (no recent answer, no fresh push): not used.
  * - It stops for the rest of the link, silently, after MISSES_TO_STOP misses in a row, an error status, an answer whose
- *   length doesn't match the model's layout, or a speed that disagrees with a fresh push by more than disagreeKmh(), or
- *   falls below the previous read by more than a real brake can (fallKmh()).
- * - The 0x71 speed is one byte (up to 25.5 km/h; what comes above is unknown), so it is used only while the latest push
- *   reads below PUSH_ONLY_FROM_KMH and it reads below that too; above, the pushes alone, and no read is asked at all.
- * - A byte that wrapped past 25.5 km/h reads low (26 km/h as 0.4), which a hard launch can make look like a fresh push's
- *   allowance. So a read must follow on from the previous read (CONTINUITY_MS, fallKmh()); with none that recent, one
- *   lower than a push at or above WRAP_GUARD_PUSH_KMH is not used (wrapped or braking, it can't tell; the push shows).
+ *   length doesn't match the model's layout, or an unwrapped speed further from the latest push than disagreeKmh() allows
+ *   (a wrong layout, not a wrap).
  */
 final class FastSpeedReads {
     /** The Lab switch (app_settings; travels in a backup). Off when absent. */
@@ -34,36 +36,30 @@ final class FastSpeedReads {
     static final int MISSES_TO_STOP = 3;
     /** A screen's "the live speed is showing" (shown()) counts this long. */
     static final long SHOWN_HOLD_MS = 1500;
-    /** The 0x71 speed is used only while the latest push, and the answer itself, read below this. */
-    static final double PUSH_ONLY_FROM_KMH = 20;
-    /**
-     * A push older than this is no reference: the 0x71 speed waits for a fresh one. Pushes come about once a second; kept
-     * short so that a byte wrapped past 25.5 km/h can't hide inside disagreeKmh()'s allowance for a push's age.
-     */
+    /** One byte of speed x 10 wraps every 256 tenths. */
+    static final double WRAP_KMH = 25.6;
+    /** The previous accepted answer is the next one's reference this long (answers land about 300 ms apart). */
+    static final long CONTINUITY_MS = 1500;
+    /** With no recent answer, a push this recent re-anchors the unwrapping (pushes come about once a second). */
     static final long PUSH_FRESH_MS = 1500;
     /**
-     * How far a 0x71 speed may differ from the latest push before the layout counts as wrong (disagreeKmh()): DISAGREE_KMH,
-     * plus what the scooter can gain (RISE_KMH_PER_S) or lose (FALL_KMH_PER_S) over the push's age.
+     * A push's speed may be this much older than its landing. On the owner's ride the pushes lined up with the answers
+     * (which land about 150 ms after the scooter reads them) best with no shift at all; this allows a little more.
      */
-    static final double DISAGREE_KMH = 5, RISE_KMH_PER_S = 10;
+    static final long PUSH_LAG_MS = 200;
     /**
-     * Strong braking on a scooter is about 25-30 km/h per second (0.7-0.85 g); FALL_KMH_PER_S takes the top of that, and
-     * FALL_KMH covers the byte's 0.1 km/h steps and the answers' own timing (each lands 60-450 ms after the scooter read
-     * it, so two answers 300 ms apart can be up to about 130 ms further apart on the wheel than on the phone at 30 km/h/s).
+     * What the scooter can have reached since a reference (reachKmh()): REACH_KMH for the byte's steps and the scooter's
+     * own measurement, plus a hard launch (RISE_KMH_PER_S; between pushes the owner's ride peaked at 11.7 km/h/s) or strong
+     * braking (FALL_KMH_PER_S, about 0.85 g) per second. The time is the most the wheel's clock can have moved: from the
+     * reference's ask (or a push's landing less PUSH_LAG_MS) to this answer's landing. Answers land about 300 ms apart,
+     * which keeps the window narrower than two candidates (WRAP_KMH apart) at a steady speed or a launch.
      */
-    static final double FALL_KMH = 4, FALL_KMH_PER_S = 30;
+    static final double REACH_KMH = 4, RISE_KMH_PER_S = 12, FALL_KMH_PER_S = 30;
     /**
-     * A read this recent is the next one's reference (fallKmh()). Reads land every 300-450 ms. Within it a wrapped byte
-     * always shows as a fall no brake explains: reaching 25.6 km/h from a read r takes (25.6 - r) / 10 s at a hard launch
-     * (10 km/h/s), and the wrapped value then sits 25.6 km/h below the real speed: a fall of at least
-     * 25.6 - 10 x 0.63 = 19.3 km/h over 500 ms on the phone (up to 630 ms on the wheel), against fallKmh(500) = 19 km/h.
+     * How far an unwrapped speed may sit from the latest push before the layout counts as wrong (disagreeKmh()):
+     * DISAGREE_KMH, plus what the scooter can gain or lose (RISE_KMH_PER_S, FALL_KMH_PER_S) over the push's age.
      */
-    static final long CONTINUITY_MS = 500;
-    /**
-     * With no recent read to follow on from, a read below a push at or above this isn't used. Below it, the push's 1.5 s
-     * freshness can't reach 25.6 km/h short of 11.7 km/h/s (a third of a g, sustained), beyond a scooter's launch.
-     */
-    static final double WRAP_GUARD_PUSH_KMH = 8;
+    static final double DISAGREE_KMH = 12;
 
     enum Stop { NONE, MISSES, REFUSED, LAYOUT, DISAGREES }
 
@@ -78,21 +74,21 @@ final class FastSpeedReads {
     /** The latest push's speed and time (elapsed ms), or -1. */
     private double pushKmh = Double.NaN;
     private long pushMs = -1;
-    /** The previous read that followed on (the next one's reference; fallKmh()) and when it landed, or -1. */
+    /** The previous accepted answer, unwrapped (the next one's reference; unwrap()), and when it landed, or -1. */
     private double readKmh = Double.NaN;
-    private long readMs = -1;
+    private long readMs = -1, readAskMs = -1;
 
     /** A new link (or none): everything starts again with this model's layout (ModelRegistry.rideReadSpeed; null: none). */
     void reset(int[] layout) {
         this.layout = layout == null ? null : layout.clone();
         outstanding = false; askedMs = -1; missesInRow = 0; reads = answers = misses = 0; stop = Stop.NONE;
-        sampleKmh = Double.NaN; sampleMs = -1; pushKmh = Double.NaN; pushMs = -1; readKmh = Double.NaN; readMs = -1;
+        sampleKmh = Double.NaN; sampleMs = -1; pushKmh = Double.NaN; pushMs = -1; readKmh = Double.NaN; readMs = readAskMs = -1;
     }
     /** The model became known (or changed) on this link: its layout, keeping the counts. */
     void layout(int[] layout) {
         if (java.util.Arrays.equals(this.layout, layout)) return;
         this.layout = layout == null ? null : layout.clone();
-        sampleKmh = Double.NaN; sampleMs = -1; readKmh = Double.NaN; readMs = -1;
+        sampleKmh = Double.NaN; sampleMs = -1; readKmh = Double.NaN; readMs = readAskMs = -1;
     }
     boolean supported() { return layout != null; }
 
@@ -110,12 +106,7 @@ final class FastSpeedReads {
     /** Whether to ask for a 0x71 now. */
     boolean due(boolean wanted, boolean writeBusy, long nowMs) {
         if (!wanted || writeBusy || outstanding) return false;
-        if (askedMs >= 0 && nowMs - askedMs < PERIOD_MS) return false;
-        return !pushOnly(nowMs);
-    }
-    /** True while the pushes alone show the speed: the latest fresh push is at or above PUSH_ONLY_FROM_KMH. */
-    boolean pushOnly(long nowMs) {
-        return pushMs >= 0 && nowMs - pushMs <= PUSH_FRESH_MS && pushKmh >= PUSH_ONLY_FROM_KMH;
+        return askedMs < 0 || nowMs - askedMs >= PERIOD_MS;
     }
     /** A read went to the radio (BleController.pump): its answer is due within ANSWER_TIMEOUT_MS. */
     void asked(long nowMs) { outstanding = true; askedMs = nowMs; reads++; }
@@ -131,48 +122,67 @@ final class FastSpeedReads {
 
     /**
      * A 0x71 answer: status and the payload after it. Only an answer to a read this asked for counts (the connection's own
-     * probe gets its answer too). Returns the speed it accepted for showing, or null.
+     * probe gets its answer too). Returns the speed it accepted for showing (unwrapped), or null.
      */
     Double answered(int status, byte[] payload, long nowMs) {
         if (!outstanding) return null;
         outstanding = false; answers++; missesInRow = 0;
         if (stop != Stop.NONE || layout == null) return null;
         if (status != 0) { stop = Stop.REFUSED; return null; }
-        Double kmh = speed(layout, payload);
-        if (kmh == null) { stop = Stop.LAYOUT; return null; }
-        boolean fresh = pushMs >= 0 && nowMs >= pushMs && nowMs - pushMs <= PUSH_FRESH_MS;
-        boolean follows = readMs >= 0 && nowMs >= readMs && nowMs - readMs <= CONTINUITY_MS;
-        if (follows) {
-            // Lower than the previous read by more than a brake can: a wrapped byte (or a wrong layout).
-            if (kmh < readKmh - fallKmh(nowMs - readMs)) return disagrees();
-        } else if (!fresh || pushKmh >= WRAP_GUARD_PUSH_KMH && kmh < pushKmh) {
-            // Nothing recent to follow on from: below a push this fast it may be a wrapped byte. Not used, and no reference.
+        Double wire = speed(layout, payload);
+        if (wire == null) { stop = Stop.LAYOUT; return null; }
+        // On the wheel's clock the scooter read this answer between its ask and now, the previous one between its own ask
+        // and landing, and a push up to PUSH_LAG_MS before it landed: the spans below cover the most time between them.
+        long askMs = Math.min(askedMs, nowMs);
+        Double kmh = null;
+        // Follow on from the previous answer; failing that (none recent, or it can't tell), re-anchor on a fresh push.
+        if (readMs >= 0 && nowMs >= readMs && nowMs - readMs <= CONTINUITY_MS) kmh = unwrap(wire, readKmh, nowMs - readAskMs);
+        boolean pushKnown = pushMs >= 0 && nowMs >= pushMs;
+        long pushSpan = pushKnown ? Math.max(nowMs - pushMs + PUSH_LAG_MS, pushMs - askMs) : -1;
+        if (kmh == null && pushKnown && nowMs - pushMs <= PUSH_FRESH_MS) kmh = unwrap(wire, pushKmh, pushSpan);
+        if (kmh == null) { readKmh = Double.NaN; readMs = readAskMs = -1; return null; }
+        if (pushKnown && !agrees(kmh, pushKmh, pushSpan)) {
+            stop = Stop.DISAGREES; sampleKmh = Double.NaN; sampleMs = -1; readKmh = Double.NaN; readMs = readAskMs = -1;
             return null;
         }
-        if (fresh && (kmh - pushKmh > disagreeKmh(nowMs - pushMs, false) || pushKmh - kmh > disagreeKmh(nowMs - pushMs, true))) return disagrees();
-        readKmh = kmh; readMs = nowMs;
-        if (!fresh || pushKmh >= PUSH_ONLY_FROM_KMH || kmh >= PUSH_ONLY_FROM_KMH) return null;
+        readKmh = kmh; readMs = nowMs; readAskMs = askMs;
         sampleKmh = kmh; sampleMs = nowMs;
         return kmh;
     }
-    private Double disagrees() {
-        stop = Stop.DISAGREES; sampleKmh = Double.NaN; sampleMs = -1;
-        return null;
-    }
 
     /**
-     * The most a real speed change can explain against a push this old: DISAGREE_KMH plus RISE_KMH_PER_S (the 0x71 speed
-     * above the push) or FALL_KMH_PER_S (below it) of its age.
+     * The one speed the wire byte's value can stand for (wire + WRAP_KMH x k) that the scooter can have reached from refKmh
+     * sinceMs earlier (reachKmh()), or null when none or more than one can.
+     */
+    static Double unwrap(double wireKmh, double refKmh, long sinceMs) {
+        if (!Double.isFinite(wireKmh) || !Double.isFinite(refKmh)) return null;
+        double low = refKmh - reachKmh(sinceMs, true), high = refKmh + reachKmh(sinceMs, false);
+        Double found = null;
+        for (int k = 0; wireKmh + WRAP_KMH * k <= high; k++) {
+            double kmh = Math.round((wireKmh + WRAP_KMH * k) * 10) / 10.0;
+            if (kmh < low) continue;
+            if (found != null) return null;
+            found = kmh;
+        }
+        return found;
+    }
+    /** How far the speed can have moved, down (falling) or up, in this many ms: REACH_KMH plus the rate's share. */
+    static double reachKmh(long sinceMs, boolean falling) {
+        return REACH_KMH + (falling ? FALL_KMH_PER_S : RISE_KMH_PER_S) * Math.max(0, sinceMs) / 1000.0;
+    }
+    /** Whether an unwrapped speed sits where a push this old allows (disagreeKmh()). */
+    static boolean agrees(double kmh, double pushKmh, long pushAgeMs) {
+        return kmh - pushKmh <= disagreeKmh(pushAgeMs, false) && pushKmh - kmh <= disagreeKmh(pushAgeMs, true);
+    }
+    /**
+     * The most an unwrapped speed may differ from a push this old: DISAGREE_KMH plus RISE_KMH_PER_S (above the push) or
+     * FALL_KMH_PER_S (below it) of its age.
      */
     static double disagreeKmh(long pushAgeMs, boolean falling) {
-        return DISAGREE_KMH + (falling ? FALL_KMH_PER_S : RISE_KMH_PER_S) * Math.max(0, Math.min(PUSH_FRESH_MS, pushAgeMs)) / 1000.0;
-    }
-    /** The most a read may fall below the previous one this many ms earlier: FALL_KMH plus FALL_KMH_PER_S of the time. */
-    static double fallKmh(long sinceMs) {
-        return FALL_KMH + FALL_KMH_PER_S * Math.max(0, Math.min(CONTINUITY_MS, sinceMs)) / 1000.0;
+        return DISAGREE_KMH + (falling ? FALL_KMH_PER_S : RISE_KMH_PER_S) * Math.max(0, pushAgeMs) / 1000.0;
     }
 
-    /** The speed (km/h) at the layout's byte, or null when the payload isn't the layout's length. */
+    /** The wire's speed (km/h, before unwrapping: 0-25.5) at the layout's byte, or null when the payload isn't the layout's length. */
     static Double speed(int[] layout, byte[] payload) {
         if (layout == null || payload == null || layout.length < 2 || payload.length != layout[0] || layout[1] >= payload.length) return null;
         return (payload[layout[1]] & 255) / 10.0;
