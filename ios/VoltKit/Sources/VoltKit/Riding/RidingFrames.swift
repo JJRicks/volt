@@ -69,6 +69,12 @@ public enum RidingFrames {
     /// Completely stopped, the only state a riding-mode lock tap goes out in.
     public static func still(stationary: Bool, liveKmh: Double?) -> Bool { stationary && liveKmh != nil && liveKmh! == 0 }
 
+    /// With Faster live readings (Android #1022): the pushes' peak, or the faster speed riding mode shows while it is fresh
+    /// when that is higher, as the stillness gates take it (RidingValues.gateKmh, no moving evidence): only ever the peak
+    /// or higher, so the close rule and the change gate see what the rider sees (review of 3fda8f06, F01).
+    public static func menuKmh(connected: Bool, peakKmh: Double?, fastKmh: Double?, fastMs: Int64, nowMs: Int64) -> Double? {
+        menuKmh(connected: connected, peakKmh: RidingValues.gateKmh(peakKmh, fastKmh, fastMs, nil, -1, nowMs))
+    }
     public static func menuKmh(connected: Bool, peakKmh: Double?) -> Double? { connected ? peakKmh : nil }
 
     /// A switch whose turn-on may ask something first (see the Java).

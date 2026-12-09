@@ -1946,6 +1946,9 @@ public final class Session {
             let before = fastReads.stop()
             fastReads.answered(f.error, Array(f.data.dropFirst()), scheduler.nowMs)
             if before != fastReads.stop() { fastSummary(ending: true) }
+            // Its moving evidence reaches a held change at once, as a motion report does (lookAtHeldChange), so a queued
+            // Lock is latched closed before that evidence ages out (review of 3fda8f06, F07).
+            lookAtHeldChange()
         }
     }
 }

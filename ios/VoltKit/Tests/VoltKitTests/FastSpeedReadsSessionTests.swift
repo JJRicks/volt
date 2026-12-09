@@ -14,7 +14,8 @@ final class FastSpeedReadsSessionTests: XCTestCase {
         func sessionEvent(_ session: Session, _ text: String) { events.append(text) }
         func sessionActivity(_ session: Session, _ text: String) { activity.append(text) }
         var onChangeFinished: (() -> Void)?
-        func sessionChangeFinished(_ session: Session, _ outcome: ChangeOutcome) { onChangeFinished?() }
+        var onOutcome: ((ChangeOutcome) -> Void)?
+        func sessionChangeFinished(_ session: Session, _ outcome: ChangeOutcome) { onChangeFinished?(); onOutcome?(outcome) }
     }
 
     struct Rig {
@@ -175,6 +176,40 @@ final class FastSpeedReadsSessionTests: XCTestCase {
         XCTAssertEqual(r.session.fastSpeedTop(0), nil, "asked first: a session's share starts from its opening")
         r.ride(2_000, from: 8.0)
         XCTAssertEqual(r.session.fastSpeedTop(0), 8.0, "agreed by the next push")
+    }
+
+    /// Review of 3fda8f06, F07: a 0x71 answer that shows movement looks at a held Lock at once (as a motion report does), so
+    /// its moving evidence latches the Lock closed even when it ages out before the Lock's frame could go out.
+    func testAMovingAnswerLatchesAHeldLock() {
+        let r = rig()
+        r.scooter.replies[.vehicle]![3] = 0   // unlocked, so riding mode's Lock is a change
+        r.ride(2_000, from: 0)
+        // A zero push, then the next 0x71 read: its write waits 1.8 s for its callback (the push still fresh when it ends),
+        // and its answer (moving, 5.0 km/h) lands at once; no push follows.
+        r.scooter.replies[.drive] = [0] + FastSpeedReadsTests.answer(50, false)
+        r.scooter.readWriteDelayMs[.drive] = 1_800
+        r.scooter.push(0x92, [0, 0, 0, 0, 0])
+        r.session.liveSpeedShown()
+        let before = r.driveReads
+        var steps = 0
+        while r.driveReads == before && steps < 1_000 { r.clock.advance(1); steps += 1 }
+        XCTAssertGreaterThan(r.driveReads, before, "fixture: a 0x71 read is out")
+        var outcomes: [ChangeOutcome] = []
+        r.events.onOutcome = { outcomes.append($0) }
+        let sent = r.session.lock(true)
+        guard case .sent = sent else { return XCTFail("lock refused: \(sent)") }
+        let s = r.session, clock = r.clock
+        var closed = 0
+        // Riding mode's still gate (RidingModel.lockStill): the zero push, raised by the 0x71 answers' moving evidence.
+        s.holdUnsent("lock", condition: {
+            (RidingValues.gateKmh(0.0, s.fastSpeedKmh(), s.fastSpeedMs(), s.fastMovingKmh(), s.fastMovingMs(), clock.nowMs) ?? 0) < 1
+        }, closed: { closed += 1 })
+        r.clock.advance(100)
+        XCTAssertEqual(r.session.fastMovingKmh(), 5.0, "fixture: the answer says moving")
+        r.clock.advance(2_000)
+        XCTAssertFalse(r.scooter.changes.contains { $0.request.feature == "lock" }, "the Lock never went out on the old zero push")
+        XCTAssertEqual(closed, 1)
+        XCTAssertEqual(outcomes, [.cancelled(feature: "lock", reason: .moving)])
     }
 
     func testClosedTheSessionSendsNothing() {

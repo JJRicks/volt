@@ -611,9 +611,11 @@ final class RidingModel: ObservableObject {
     }
 
     /// The speed the tune menu's and the still-learning sheet's close rule looks at (RidingScreen.liveKmh): the fastest
-    /// reading from this connection since the last look (Telemetry.takeSpeedPeak), or nil while not connected.
+    /// reading from this connection since the last look (Telemetry.takeSpeedPeak), or the faster speed on screen when it is
+    /// fresh and higher (review of 3fda8f06, F01); nil while not connected.
     private func menuKmh(_ s: Session?, ready: Bool, now: Int64) -> Double? {
-        RidingFrames.menuKmh(connected: ready, peakKmh: s?.telemetry.takeSpeedPeak(now))
+        RidingFrames.menuKmh(connected: ready, peakKmh: s?.telemetry.takeSpeedPeak(now), fastKmh: s?.fastSpeedKmh(), fastMs: s?.fastSpeedMs() ?? -1,
+                             nowMs: now)
     }
 
     /// Asks for the learned result again for this open riding mode (RidingSession.relearned: this scooter's answer

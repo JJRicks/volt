@@ -652,6 +652,17 @@ final class FastSpeedReadsTests: XCTestCase {
     }
 
     /// Riding mode's watcher: only with Volt in front, and not forever on a sample that no longer changes.
+    /// Review of 3fda8f06, F01: the tune menu's close rule and change gate take the faster speed on screen while fresh.
+    func testMenuSpeedTakesAFreshFasterSpeed() {
+        let F = RidingValues.FAST_SPEED_FRESH_MS
+        check(RidingFrames.menuKmh(connected: true, peakKmh: 0.0, fastKmh: 7.0, fastMs: 1000, nowMs: 1100) == 7.0, "pushes 0, faster 7: 7")
+        check(RidingFrames.menuKmh(connected: true, peakKmh: nil, fastKmh: 7.0, fastMs: 1000, nowMs: 1100) == 7.0, "no push since the last look: 7")
+        check(RidingFrames.menuKmh(connected: true, peakKmh: 9.0, fastKmh: 7.0, fastMs: 1000, nowMs: 1100) == 9.0, "the higher of the two")
+        check(RidingFrames.menuKmh(connected: true, peakKmh: 0.0, fastKmh: 7.0, fastMs: 1000, nowMs: 1001 + F) == 0.0, "an old faster speed: the pushes")
+        check(RidingFrames.menuKmh(connected: true, peakKmh: 0.0, fastKmh: nil, fastMs: -1, nowMs: 1100) == 0.0, "none: the pushes")
+        check(RidingFrames.menuKmh(connected: false, peakKmh: 0.0, fastKmh: 7.0, fastMs: 1000, nowMs: 1100) == nil, "not connected: none")
+    }
+
     func testWatcher() {
         check(RidingValues.watchFastSpeed(true, 1000, 1100), "in front, a fresh sample: keep looking")
         check(!RidingValues.watchFastSpeed(false, 1000, 1100), "paused (Home, screen off): stop")

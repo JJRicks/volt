@@ -222,6 +222,23 @@ final class FasterReadingsAppTests: XCTestCase {
         m.close()
     }
 
+    /// Review of 3fda8f06, F01: the tune menu's close rule and its change gate take the shown speed (the faster one while
+    /// fresh), not the pushes alone: pulling away at 7 km/h on the 0x71 answers closes it while the pushes still say 0.
+    func testTheTuneMenuClosesOnTheFasterSpeed() throws {
+        settings.set(true, forKey: PrefsRegistry.App.fasterLiveReadings.name)
+        connect()
+        let m = open()
+        ride(push: 0, read: 0, seconds: 3)
+        XCTAssertTrue(m.openPicker(), "fixture: the tune menu opens while stopped")
+        XCTAssertTrue(m.settingsMayChange(), "fixture: stopped, a change may save")
+        ride(push: 0, read: 7, seconds: 1)
+        let s = try XCTUnwrap(app.connection?.session)
+        XCTAssertEqual(s.fastSpeedKmh(), 7.0, "fixture: the faster speed shows 7 km/h over the zero pushes")
+        XCTAssertFalse(m.settingsMayChange(), "no change saves past the close speed")
+        XCTAssertFalse(m.picker.isOpen, "the menu closed on the faster speed")
+        m.close()
+    }
+
     // MARK: renders
 
     func testRenders() throws {
