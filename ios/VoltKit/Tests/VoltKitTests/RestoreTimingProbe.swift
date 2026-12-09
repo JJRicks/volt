@@ -107,12 +107,12 @@ final class RestoreTimingProbe: XCTestCase {
             try AppBackup.stage(p, file: backup, password: Self.password, progress: $0)
         }
     }
+    final class WatchBox: @unchecked Sendable { let lock = NSLock(); var done = false; var report = "" }
     static let names = ["idle", "unpacking", "rides", "charges", "history", "matching", "safety copy", "saving"]
     /// Times one wait and watches its bar every 10 ms: each step's time, and the longest the bar held one value.
     func watched<T>(_ label: String, _ body: (RestoreProgress) throws -> T) throws -> T {
         let progress = RestoreProgress()
-        final class Box: @unchecked Sendable { let lock = NSLock(); var done = false; var report = "" }
-        let box = Box()
+        let box = WatchBox()
         let watcher = Thread {
             var serial = -1, step = RestoreProgress.Step.idle, fraction = -1.0
             let start = DispatchTime.now().uptimeNanoseconds
