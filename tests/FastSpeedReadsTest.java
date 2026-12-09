@@ -56,6 +56,7 @@ public final class FastSpeedReadsTest {
             ownersCertain();
             anyReplyResets();
             otherReads();
+            modelLater();
             menu();
             watcher();
             backup();
@@ -1225,6 +1226,37 @@ public final class FastSpeedReadsTest {
                 "our queued read that doesn't go as ours goes only as another sender's that may (shared)");
         check(p.contains("else if(frame.length==7&&cmd==FastSpeedReads.CMD){fastLink();if(fastReads.other(now())!=FastSpeedReads.Other.SEND){pump();return;}}"),
                 "another sender's 0x71 joins ours or waits out our late window, on this link's state");
+    }
+
+    /**
+     * Review of 692bf814, F01 (rule 1): fastLink() runs at the radio too (pump), so on a profile with no saved model the speed
+     * layout can be set before the scooter is identified; with faster readings off nothing set it again, and a moving 0x71
+     * reply (a compatibility check's, in riding mode while a Lock waits) was no evidence. The layout is set again when the
+     * model becomes known (remember(), READY) and whenever a 0x71 reply finds none (fastSpeedModel()).
+     */
+    private static void modelLater() throws Exception {
+        DeviceDescriptor unknown = DeviceDescriptor.of("", "", 0, null, false, DeviceDescriptor.Transport.STANDARD, 0);
+        DeviceDescriptor ultraX = DeviceDescriptor.of("Q2585ZZ9US7777777", "25852", 1000, null, false, DeviceDescriptor.Transport.STANDARD, 0);
+        FastSpeedReads r = new FastSpeedReads();
+        r.reset(ModelRegistry.rideReadSpeed(unknown));
+        check(!r.supported(), "fixture: the connection's first 0x71 went before the scooter was identified: no layout");
+        r.answered(0, answer(60, false), 1_000);
+        check(r.movingKmh() == null, "fixture: no layout, no moving evidence");
+        r.layout(ModelRegistry.rideReadSpeed(ultraX));
+        r.answered(0, answer(60, false), 5_000);
+        check(r.movingKmh() != null && r.movingKmh() == 6.0 && r.movingMs() == 5_000, "the model known: a moving 0x71 reply is moving evidence");
+        // The wiring: faster readings off, nothing else sets the layout on this link.
+        String ble = new String(Files.readAllBytes(new File("src/com/jjricks/volt/BleController.java").toPath()), java.nio.charset.StandardCharsets.UTF_8);
+        check(ble.contains("private void fastSpeedModel(){if(fastGeneration==generation)fastReads.layout(fastSpeedLayout());}"), "the layout again from the model known now, on this link's reads");
+        check(ble.contains("state=State.READY;fastSpeedModel();"), "when the model becomes known (remember(), READY)");
+        int frame = ble.indexOf("private boolean fastFrame(Protocol.Frame f){");
+        String fast = ble.substring(frame, ble.indexOf("private void event(", frame));
+        int speed = fast.indexOf("if(cmd==FastSpeedReads.CMD){");
+        int model = fast.indexOf("if(!fastReads.supported())fastSpeedModel();", speed);
+        check(speed > 0 && model > speed && model < fast.indexOf("fastReads.answered(", speed), "and at every 0x71 reply that finds no layout, before answered()");
+        int early = ble.indexOf("private void fastEarly(Protocol.Frame f){");
+        String e = early < 0 ? "" : ble.substring(early, ble.indexOf("\n    private ", early));
+        check(e.contains("if(!fastReads.supported())fastSpeedModel();"), "before READY too");
     }
 
     /**

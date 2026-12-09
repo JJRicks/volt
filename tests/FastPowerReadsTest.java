@@ -41,6 +41,9 @@ public final class FastPowerReadsTest {
         pollInFasterWindow();
         sharedLostThenRefused();
         anyReplyResets();
+        lostPollReply();
+        checkInFasterWindow();
+        earlyReplies();
         sources();
         System.out.println("FastPowerReadsTest: " + checks + " checks passed");
     }
@@ -606,6 +609,103 @@ public final class FastPowerReadsTest {
         bad.asked(0, false); bad.expire(1000);
         bad.answered(0, Arrays.copyOf(answer(63, 10), 35), null, 1200);
         check(bad.stop() == FastSpeedReads.Stop.LAYOUT, "a late answer of 35 bytes: stopped");
+    }
+
+    /**
+     * Review of 692bf814, F04/F05: the battery poll's 0x72 every 2 s, one reply lost, the rest answered. The poll's reads were
+     * one count and one last-send time, so the lost one never let go while the polls kept coming, and the faster power never
+     * asked again on that link. Each poll's read closes on its own: an answer frees its own read, and the lost one's window
+     * closes ANSWER_TIMEOUT_MS + LATE_MS (7 s) after it went.
+     */
+    private static void lostPollReply() {
+        ReadPolicy policy = ReadPolicy.forLayer(ModelRegistry.Layer.SHARED);
+        FastPowerReads r = running(0);
+        Bus bus = new Bus(policy, r);
+        long first = -1, pollReply = -1, fasterReply = -1;
+        int faster = 0;
+        for (long t = 0; t <= 30_000; t += 50) {
+            if (t == pollReply) { bus.reply(0, answer(63, 10), t); pollReply = -1; }
+            if (t == fasterReply) { bus.reply(0, answer(63, 10), t); fasterReply = -1; }
+            // The poll every 2 s; the first one's reply is lost, every later one's lands 200 ms after it went.
+            if (t % 2_000 == 0 && bus.poll(t) && t > 0) pollReply = t + 200;
+            r.expire(t);
+            if (fasterReply < 0 && r.due(true, true, false, false, t)) { r.asked(t, false); faster++; fasterReply = t + 100; if (first < 0) first = t; }
+        }
+        long window = FastPowerReads.ANSWER_TIMEOUT_MS + FastSpeedReads.Late.LATE_MS;
+        check(first > window && first <= window + 100, "one lost poll reply holds the faster power for its own window only: the first faster read at " + first);
+        check(faster > 40, "and the faster power goes on while the polls keep coming: " + faster + " reads");
+        check(r.stop() == FastSpeedReads.Stop.NONE && policy.allowed(FastPowerReads.CMD), "nothing stopped");
+    }
+
+    /**
+     * Review of 692bf814, F03: a faster 0x72 lost, and the compatibility check started inside its late window. The check's
+     * 0x72 was counted as an attempt (DiscoveryCoordinator.transmitted) before other() skipped it, twice: the check ended
+     * with 0x72 silent, and the read policy stopped the battery poll for the link. A read that would be skipped is no
+     * attempt: it doesn't go, and the check asks again once the window closes.
+     */
+    private static void checkInFasterWindow() throws Exception {
+        ReadPolicy policy = ReadPolicy.forLayer(ModelRegistry.Layer.SHARED);
+        FastPowerReads r = running(0);
+        r.asked(0, false); r.expire(1_000);
+        DiscoveryCoordinator check = new DiscoveryCoordinator(1_500);
+        Map<Integer, Long> replies = new HashMap<>();
+        boolean skipped = false;
+        long sent = -1;
+        for (long t = 1_500; t <= 40_000 && !check.finished(t); t += 100) {
+            for (Iterator<Map.Entry<Integer, Long>> i = replies.entrySet().iterator(); i.hasNext(); ) {
+                Map.Entry<Integer, Long> e = i.next();
+                if (e.getValue() > t) continue;
+                boolean power = e.getKey() == FastPowerReads.CMD;
+                if (power) route(policy, r, 0, answer(63, 10), t);
+                check.onFrame(e.getKey(), 0, power ? FastPowerReads.LENGTH : 40, t);
+                i.remove();
+            }
+            // discoveryTick, then BleController.pump for the check's queued read.
+            Integer cmd = check.nextRead(t);
+            if (cmd == null) continue;
+            if (cmd == FastPowerReads.CMD && r.skips(t)) { check.skipped(cmd, t); skipped = true; continue; }
+            if (!check.transmitted(cmd, t)) continue;
+            if (cmd == FastPowerReads.CMD) {
+                FastSpeedReads.Other o = r.other(t);
+                if (o != FastSpeedReads.Other.SKIP) policy.requested(cmd, t);
+                if (o != FastSpeedReads.Other.SEND) continue;
+                sent = t;
+            }
+            replies.put(cmd, t + 100);
+        }
+        // finishDiscovery: normal polling stops asking for what the check found silent on every attempt.
+        DiscoveryCoordinator.Read power = null;
+        for (DiscoveryCoordinator.Read read : check.reads()) {
+            if (read.outcome == DiscoveryCoordinator.Outcome.NO_RESPONSE && read.attempts >= DiscoveryCoordinator.maxAttempts(read.cls)) policy.unanswered(read.cmd);
+            if (read.cmd == FastPowerReads.CMD) power = read;
+        }
+        check(policy.allowed(FastPowerReads.CMD) && Arrays.equals(policy.periodicBattery(), new int[]{0x72}), "the battery poll still asks for 0x72");
+        check(power != null && power.outcome == DiscoveryCoordinator.Outcome.READ_SUPPORTED && power.attempts == 1, "the check's 0x72: one attempt, answered (" + power + ")");
+        check(skipped && sent > 1_000 + FastSpeedReads.Late.LATE_MS, "it went once the faster read's late window closed: " + sent);
+        // The wiring: pump asks before the check counts an attempt.
+        String ble = new String(Files.readAllBytes(new File("src/com/jjricks/volt/BleController.java").toPath()), java.nio.charset.StandardCharsets.UTF_8);
+        int pump = ble.indexOf("private void pump(){");
+        String p = ble.substring(pump, ble.indexOf("private boolean admitQueuedMutation(){", pump));
+        int skip = p.indexOf("if(owner!=null&&discovering&&owner==discovery&&fastSkips(cmd)){owner.skipped(cmd,awake());pump();return;}");
+        check(skip > 0 && skip < p.indexOf("!owner.transmitted(cmd,awake())"), "pump: the check's read that would be skipped is no attempt");
+        check(ble.contains("private boolean fastSkips(int cmd){") && ble.contains("fastReads.skips(") && ble.contains("fastPower.skips("), "for 0x71 and 0x72 alike");
+    }
+
+    /**
+     * Review of 692bf814, F02: the connection's own 0x72 and 0x71 go before the link is READY and are tracked (other()), but
+     * replies before READY never reached the trackers, so an answered read stayed counted and held the faster reads. Every
+     * 0x71 and 0x72 reply reaches them, READY or not (BleController.fastEarly).
+     */
+    private static void earlyReplies() throws Exception {
+        FastPowerReads r = running(0);
+        check(r.other(0) == FastSpeedReads.Other.SEND, "fixture: the connection's 0x72 goes");
+        r.answered(0, answer(63, 10), null, 150);
+        check(r.free(200) && r.due(true, true, false, false, 200), "answered before READY: nothing outstanding, the faster reads go");
+        String ble = new String(Files.readAllBytes(new File("src/com/jjricks/volt/BleController.java").toPath()), java.nio.charset.StandardCharsets.UTF_8);
+        check(ble.contains("if(state!=State.READY){fastEarly(f);changed();continue;}"), "a 0x71 or 0x72 reply before READY reaches the trackers");
+        int early = ble.indexOf("private void fastEarly(Protocol.Frame f){");
+        String e = early < 0 ? "" : ble.substring(early, ble.indexOf("\n    private ", early));
+        check(e.contains("fastLink();") && e.contains("fastReads.answered(") && e.contains("fastPower.answered("), "both opcodes, on this link's trackers");
     }
 
     /** BleController wiring the pure rules can't show. */

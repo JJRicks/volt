@@ -75,6 +75,9 @@ final class DiscoveryCoordinator {
         return true;
     }
 
+    /** Stub (#1032 r2 tests first): the reserved read didn't go. */
+    void skipped(int cmd,long nowMs){}
+
     /**
      * A notification. dataLength is the OEM length after the status byte. Matched by opcode; a
      * reply to a read that was never requested is ignored, a duplicate is counted once, and a reply
