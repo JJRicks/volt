@@ -1,0 +1,343 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1760 1760" width="1760" height="1760">
+<!-- UT5 Ultra X (also shown for the UT5 Ultra), style A ("close"), hand-drawn for Volt. Every shape written by hand
+     from points measured on the bundled photo (tools/measure.py and gridded crops); wheel sweeps, tread and disc
+     slots come from gen.py / wheelgeom.py with the numbers in each GEN marker. No photo pixels, no tracing, no
+     wordmark, no model text (the stem and deck-side lettering areas are plain gold).
+     Measured (1760 canvas): bbox x 223-1524, y 28-1717; contacts front (396,1717), rear (1345,1616); stem lean 13.1 deg,
+     tube 64 px, left edge x = 635 - 0.25*(y-303); gold stem 298-960, dark column 890-1090, latch 425-492 x 895-1030;
+     head 640-785 x 28-105, far grip 760-930 x 48-87, near grip 507-585, lever tip (480,145), headlight 602-690 x 115-228;
+     gold handle 300-392 x 1055-1190; shield crown 370-445 x 1065; pivot ring (390,1440) r33, axle ring (470,1553) r20;
+     front red rim ring (430,1560) 112x110; rear ring (1377,1452) 95x117; tail tip (1506,1168); pad top edge
+     (1098,1328)-(1421,1178); rear fender 1450-1525 x 1190-1340; kickstand 860-1050 x 1490-1540.
+     Line widths are the 2048 values x 0.86. -->
+<style>
+.gold{fill:url(#gGoldP)} .goldN{fill:url(#gGoldN)} .goldS{fill:url(#gGoldS)} .goldT{fill:url(#gGoldT)} .goldD{fill:url(#gGoldD)}
+.goldR{stroke:url(#gGoldRing)} .goldL{stroke:#d6bb82}
+.dk{fill:url(#gDark)} .dk2{fill:url(#gDeckTop)} .fork{fill:url(#gFork)} .rec{fill:#232528}
+.blk{fill:url(#gBlk)} .blk2{fill:#1e2023} .grip{fill:url(#gGrip)} .head{fill:url(#gHead)}
+.tyreF{fill:url(#gTread)} .tyreR{fill:url(#gTreadR)} .side{fill:url(#gSide)} .rim{fill:#1a1c1e} .disc{fill:url(#gDisc)} .discD{fill:#5d6166} .hub{fill:#232528}
+.red{fill:url(#gRed)} .redL{fill:#ef5a50} .redS{stroke:#d63a32} .cable{stroke:#2b2d30} .lamp{fill:url(#gLamp)}
+.sh{fill:#000} .treadG{fill:#141517} .holeG{fill:#2a2c30} .slotS{stroke:#26282b} .spoke{fill:#1c1e21} .mesh{fill:url(#pMeshG)}
+</style>
+<defs>
+  <linearGradient id="gStem" gradientUnits="userSpaceOnUse" x1="560" y1="610" x2="624" y2="625">
+    <stop offset="0" stop-color="#9c7f4a"/><stop offset=".12" stop-color="#c8ab72"/>
+    <stop offset=".3" stop-color="#eedcaa"/><stop offset=".45" stop-color="#dcc08a"/>
+    <stop offset=".75" stop-color="#b8975c"/><stop offset="1" stop-color="#94764a"/>
+  </linearGradient>
+  <linearGradient id="gGoldN" gradientUnits="userSpaceOnUse" x1="480" y1="1100" x2="760" y2="1520">
+    <stop offset="0" stop-color="#ebd39c"/><stop offset=".5" stop-color="#d9b97c"/><stop offset="1" stop-color="#b8945a"/>
+  </linearGradient>
+  <linearGradient id="gGoldS" gradientUnits="userSpaceOnUse" x1="720" y1="1400" x2="1220" y2="1480">
+    <stop offset="0" stop-color="#d4b476"/><stop offset=".55" stop-color="#b99558"/><stop offset="1" stop-color="#9c7b45"/>
+  </linearGradient>
+  <linearGradient id="gGoldT" gradientUnits="userSpaceOnUse" x1="1240" y1="1370" x2="1500" y2="1170">
+    <stop offset="0" stop-color="#b8985f"/><stop offset=".6" stop-color="#cfb27a"/><stop offset="1" stop-color="#ead7a8"/>
+  </linearGradient>
+  <linearGradient id="gGoldP" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#ecd9a8"/><stop offset=".5" stop-color="#cfae6e"/><stop offset="1" stop-color="#94733c"/>
+  </linearGradient>
+  <linearGradient id="gGoldD" x1="0" y1="0" x2="1" y2="0">
+    <stop offset="0" stop-color="#a8894f"/><stop offset="1" stop-color="#cdb07a"/>
+  </linearGradient>
+  <linearGradient id="gGoldRing" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#f1dfae"/><stop offset=".5" stop-color="#cba864"/><stop offset="1" stop-color="#8a6a34"/>
+  </linearGradient>
+  <linearGradient id="gDark" gradientUnits="userSpaceOnUse" x1="0" y1="1100" x2="0" y2="1600">
+    <stop offset="0" stop-color="#43474c"/><stop offset="1" stop-color="#2a2d31"/>
+  </linearGradient>
+  <linearGradient id="gFork" gradientUnits="userSpaceOnUse" x1="300" y1="0" x2="470" y2="0">
+    <stop offset="0" stop-color="#2d3034"/><stop offset=".55" stop-color="#474b50"/><stop offset="1" stop-color="#33363a"/>
+  </linearGradient>
+  <linearGradient id="gBlk" gradientUnits="userSpaceOnUse" x1="0" y1="30" x2="0" y2="320">
+    <stop offset="0" stop-color="#55595e"/><stop offset="1" stop-color="#2e3135"/>
+  </linearGradient>
+  <linearGradient id="gHead" gradientUnits="userSpaceOnUse" x1="620" y1="40" x2="760" y2="300">
+    <stop offset="0" stop-color="#5d6166"/><stop offset=".5" stop-color="#4a4e53"/><stop offset="1" stop-color="#34373b"/>
+  </linearGradient>
+  <linearGradient id="gGrip" gradientUnits="userSpaceOnUse" x1="0" y1="48" x2="0" y2="88">
+    <stop offset="0" stop-color="#5d6166"/><stop offset=".5" stop-color="#3a3d41"/><stop offset="1" stop-color="#222427"/>
+  </linearGradient>
+  <linearGradient id="gGripL" gradientUnits="userSpaceOnUse" x1="0" y1="92" x2="0" y2="125">
+    <stop offset="0" stop-color="#6a6e73"/><stop offset=".5" stop-color="#46494d"/><stop offset="1" stop-color="#2a2c2f"/>
+  </linearGradient>
+  <linearGradient id="gDeckTop" gradientUnits="userSpaceOnUse" x1="740" y1="1390" x2="1400" y2="1190">
+    <stop offset="0" stop-color="#3b3e42"/><stop offset="1" stop-color="#55595e"/>
+  </linearGradient>
+  <radialGradient id="gSide" cx=".52" cy=".5" r=".5">
+    <stop offset=".72" stop-color="#2a2c2f"/><stop offset=".9" stop-color="#3c3f43"/><stop offset="1" stop-color="#2c2e31"/>
+  </radialGradient>
+  <linearGradient id="gTread" gradientUnits="userSpaceOnUse" x1="230" y1="0" x2="420" y2="0">
+    <stop offset="0" stop-color="#1f2123"/><stop offset=".6" stop-color="#34373a"/><stop offset="1" stop-color="#26282b"/>
+  </linearGradient>
+  <linearGradient id="gTreadR" gradientUnits="userSpaceOnUse" x1="1205" y1="0" x2="1380" y2="0">
+    <stop offset="0" stop-color="#1f2123"/><stop offset=".6" stop-color="#34373a"/><stop offset="1" stop-color="#26282b"/>
+  </linearGradient>
+  <linearGradient id="gRed" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#e8473e"/><stop offset="1" stop-color="#a8241e"/>
+  </linearGradient>
+  <linearGradient id="gRefl" gradientUnits="userSpaceOnUse" x1="270" y1="1230" x2="330" y2="1360">
+    <stop offset="0" stop-color="#7e1f1b"/><stop offset=".6" stop-color="#c2352e"/><stop offset="1" stop-color="#df5048"/>
+  </linearGradient>
+  <linearGradient id="gLamp" gradientUnits="userSpaceOnUse" x1="602" y1="128" x2="628" y2="186">
+    <stop offset="0" stop-color="#e3e6e9"/><stop offset="1" stop-color="#9ba0a6"/>
+  </linearGradient>
+  <linearGradient id="gDisc" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#a7abb0"/><stop offset="1" stop-color="#6e7277"/>
+  </linearGradient>
+  <linearGradient id="gCol" gradientUnits="userSpaceOnUse" x1="486" y1="0" x2="534" y2="0">
+    <stop offset="0" stop-color="#26292c"/><stop offset=".3" stop-color="#5a5e63"/><stop offset=".6" stop-color="#3a3d41"/><stop offset="1" stop-color="#222427"/>
+  </linearGradient>
+  <linearGradient id="gColW" x1="0" y1="0" x2="1" y2="0">
+    <stop offset="0" stop-color="#2a2d30"/><stop offset=".3" stop-color="#565a5f"/><stop offset=".6" stop-color="#3a3d41"/><stop offset="1" stop-color="#232528"/>
+  </linearGradient>
+  <pattern id="pRib" patternUnits="userSpaceOnUse" width="9" height="26" patternTransform="rotate(-4)">
+    <rect x="0" y="0" width="3" height="26" fill="#2a2d31"/>
+  </pattern>
+  <pattern id="pRibP" patternUnits="userSpaceOnUse" width="26" height="9" patternTransform="rotate(-28)">
+    <rect x="0" y="0" width="26" height="3" fill="#2a2d31"/>
+  </pattern>
+  <pattern id="pDots" patternUnits="userSpaceOnUse" width="6" height="6">
+    <circle cx="3" cy="3" r="1.5" fill="#1b1d20"/>
+  </pattern>
+  <pattern id="pMeshD" patternUnits="userSpaceOnUse" width="6" height="6" patternTransform="rotate(-10)">
+    <rect x="1" y="1" width="3.4" height="3.4" fill="#2b2e32"/>
+  </pattern>
+  <pattern id="pMeshG" patternUnits="userSpaceOnUse" width="6" height="6" patternTransform="rotate(8)">
+    <rect width="6" height="6" fill="#b8954f"/><rect x="1" y="1" width="3.4" height="3.4" fill="#5a4522"/>
+  </pattern>
+  <!--GEN clip cFrontTread 374,1546,136,170,0 426,1548,140,166,14--><clipPath id="cFrontTread"><ellipse cx="374.0" cy="1546.0" rx="136.0" ry="170.0" transform="rotate(0.0 374.0 1546.0)"/><ellipse cx="384.4" cy="1546.4" rx="136.8" ry="169.2" transform="rotate(2.8 384.4 1546.4)"/><ellipse cx="394.8" cy="1546.8" rx="137.6" ry="168.4" transform="rotate(5.6 394.8 1546.8)"/><ellipse cx="405.2" cy="1547.2" rx="138.4" ry="167.6" transform="rotate(8.4 405.2 1547.2)"/><ellipse cx="415.6" cy="1547.6" rx="139.2" ry="166.8" transform="rotate(11.2 415.6 1547.6)"/><ellipse cx="426.0" cy="1548.0" rx="140.0" ry="166.0" transform="rotate(14.0 426.0 1548.0)"/></clipPath><!--/GEN-->
+  <!--GEN clip cRearTread 1335,1470,122,146,0 1382,1455,113,145,-2--><clipPath id="cRearTread"><ellipse cx="1335.0" cy="1470.0" rx="122.0" ry="146.0" transform="rotate(0.0 1335.0 1470.0)"/><ellipse cx="1344.4" cy="1467.0" rx="120.2" ry="145.8" transform="rotate(-0.4 1344.4 1467.0)"/><ellipse cx="1353.8" cy="1464.0" rx="118.4" ry="145.6" transform="rotate(-0.8 1353.8 1464.0)"/><ellipse cx="1363.2" cy="1461.0" rx="116.6" ry="145.4" transform="rotate(-1.2 1363.2 1461.0)"/><ellipse cx="1372.6" cy="1458.0" rx="114.8" ry="145.2" transform="rotate(-1.6 1372.6 1458.0)"/><ellipse cx="1382.0" cy="1455.0" rx="113.0" ry="145.0" transform="rotate(-2.0 1382.0 1455.0)"/></clipPath><!--/GEN-->
+  <clipPath id="cPad"><path d="M1080,1338 L1098,1328 L1136,1303 L1179,1278 L1224,1253 L1269,1228 L1329,1203 L1372,1194 L1400,1200 L1398,1222 L1350,1270 L1300,1315 L1250,1350 L1222,1370 L1084,1372 Z"/></clipPath>
+  <linearGradient id="gFade" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/></linearGradient>
+</defs>
+
+<!-- ============ REAR ============ -->
+<g id="rear">
+  <!-- rear mudguard: a dark plate hanging behind the tail, slanted tip -->
+  <path class="dk" d="M1432,1204 L1490,1186 C1500,1220 1506,1262 1510,1288 C1514,1302 1520,1316 1523,1332 L1516,1341 L1482,1340 C1470,1324 1458,1310 1446,1290 C1440,1266 1436,1236 1432,1204 Z"/>
+  <path class="sh" d="M1490,1186 C1500,1220 1506,1262 1510,1288 C1514,1302 1520,1316 1523,1332 L1508,1336 C1500,1300 1492,1250 1480,1192 Z" opacity=".35"/>
+  <path d="M1438,1220 C1442,1256 1448,1290 1462,1310 C1470,1320 1478,1330 1484,1338" fill="none" stroke="#61656a" stroke-width="3"/>
+  <circle class="blk2" cx="1470" cy="1222" r="14"/><circle cx="1470" cy="1222" r="6" fill="#3a3d41"/>
+  <path class="blk" d="M1390,1290 L1446,1266 L1454,1284 L1400,1312 Z"/>
+
+  <!-- rear wheel: tyre swept far edge -> near sidewall, diamond tread, red rim ring, slotted disc -->
+  <!--GEN sweep tyreR 1335,1470,122,146,0 1382,1455,113,145,-2--><g class="tyreR"><ellipse cx="1335.0" cy="1470.0" rx="122.0" ry="146.0" transform="rotate(0.0 1335.0 1470.0)"/><ellipse cx="1344.4" cy="1467.0" rx="120.2" ry="145.8" transform="rotate(-0.4 1344.4 1467.0)"/><ellipse cx="1353.8" cy="1464.0" rx="118.4" ry="145.6" transform="rotate(-0.8 1353.8 1464.0)"/><ellipse cx="1363.2" cy="1461.0" rx="116.6" ry="145.4" transform="rotate(-1.2 1363.2 1461.0)"/><ellipse cx="1372.6" cy="1458.0" rx="114.8" ry="145.2" transform="rotate(-1.6 1372.6 1458.0)"/><ellipse cx="1382.0" cy="1455.0" rx="113.0" ry="145.0" transform="rotate(-2.0 1382.0 1455.0)"/></g><!--/GEN-->
+  <!--GEN lattice cRearTread 1335,1470,122,146,0 1382,1455,113,145,-2 0 40 1.4 0.16--><g class="treadG" clip-path="url(#cRearTread)"><path d="M1392.3,1599.4 L1394.8,1599.1 L1397.3,1598.8 L1399.8,1598.4 L1402.4,1597.9 L1405.0,1597.3 L1407.6,1596.6 L1410.3,1595.9 L1413.0,1595.1 L1410.3,1596.0 L1407.5,1596.9 L1404.9,1597.8 L1402.2,1598.5 L1399.6,1599.2 L1397.1,1599.7 L1394.5,1600.2 L1392.0,1600.7 L1389.5,1601.0 Z M1367.3,1610.7 L1376.2,1607.7 L1385.0,1604.6 L1393.8,1601.3 L1402.4,1597.9 L1410.9,1594.3 L1419.3,1590.7 L1427.7,1586.9 L1435.9,1583.0 L1433.4,1584.7 L1425.1,1588.5 L1416.7,1592.2 L1408.2,1595.7 L1399.6,1599.2 L1391.0,1602.5 L1382.2,1605.6 L1373.3,1608.7 L1364.4,1611.6 Z M1374.7,1608.2 L1377.1,1607.4 L1379.7,1606.5 L1382.2,1605.6 L1384.8,1604.5 L1387.4,1603.4 L1390.1,1602.2 L1392.8,1600.9 L1395.6,1599.6 L1392.8,1599.9 L1390.0,1601.4 L1387.3,1602.8 L1384.6,1604.1 L1381.9,1605.3 L1379.3,1606.4 L1376.7,1607.4 L1374.2,1608.4 L1371.7,1609.3 Z M1348.5,1614.7 L1357.7,1612.4 L1366.8,1609.9 L1375.8,1607.3 L1384.8,1604.5 L1393.7,1601.7 L1402.5,1598.7 L1411.1,1595.5 L1419.7,1592.3 L1417.1,1593.5 L1408.4,1596.6 L1399.7,1599.6 L1390.8,1602.5 L1381.9,1605.3 L1372.9,1607.9 L1363.8,1610.4 L1354.7,1612.8 L1345.5,1615.0 Z M1356.1,1613.5 L1358.6,1612.2 L1361.2,1610.8 L1363.9,1609.3 L1366.6,1607.7 L1369.3,1606.0 L1372.1,1604.3 L1374.9,1602.4 L1377.9,1600.5 L1375.0,1600.3 L1372.1,1602.3 L1369.2,1604.3 L1366.4,1606.1 L1363.6,1607.9 L1360.9,1609.6 L1358.2,1611.1 L1355.6,1612.6 L1353.1,1614.1 Z M1329.4,1615.1 L1338.8,1613.4 L1348.1,1611.7 L1357.4,1609.7 L1366.6,1607.7 L1375.7,1605.5 L1384.7,1603.2 L1393.7,1600.8 L1402.6,1598.2 L1399.8,1598.8 L1390.9,1601.3 L1381.9,1603.6 L1372.8,1605.8 L1363.6,1607.9 L1354.4,1609.8 L1345.1,1611.6 L1335.8,1613.3 L1326.4,1614.8 Z M1337.1,1615.4 L1339.8,1613.5 L1342.5,1611.5 L1345.3,1609.4 L1348.1,1607.3 L1351.0,1605.1 L1354.0,1602.8 L1357.0,1600.4 L1360.1,1597.9 L1357.3,1597.1 L1354.2,1599.7 L1351.1,1602.2 L1348.1,1604.6 L1345.2,1606.9 L1342.3,1609.1 L1339.5,1611.3 L1336.7,1613.3 L1334.0,1615.3 Z M1310.5,1611.9 L1320.0,1610.9 L1329.4,1609.9 L1338.8,1608.6 L1348.1,1607.3 L1357.4,1605.8 L1366.7,1604.2 L1375.8,1602.4 L1385.0,1600.6 L1382.1,1600.6 L1373.0,1602.4 L1363.8,1604.0 L1354.5,1605.5 L1345.2,1606.9 L1335.8,1608.1 L1326.4,1609.2 L1317.0,1610.2 L1307.6,1611.0 Z M1318.1,1613.6 L1320.9,1611.1 L1323.9,1608.6 L1326.9,1606.0 L1329.9,1603.3 L1333.1,1600.6 L1336.3,1597.7 L1339.6,1594.8 L1342.9,1591.8 L1340.3,1590.5 L1336.9,1593.6 L1333.5,1596.6 L1330.3,1599.5 L1327.1,1602.4 L1324.0,1605.1 L1320.9,1607.8 L1317.9,1610.4 L1315.0,1613.0 Z M1292.3,1605.2 L1301.7,1604.9 L1311.2,1604.5 L1320.6,1604.0 L1329.9,1603.3 L1339.3,1602.5 L1348.6,1601.6 L1357.9,1600.6 L1367.2,1599.4 L1364.4,1598.8 L1355.1,1599.9 L1345.8,1600.9 L1336.5,1601.7 L1327.1,1602.4 L1317.7,1602.9 L1308.3,1603.3 L1298.9,1603.6 L1289.5,1603.8 Z M1299.5,1608.3 L1302.6,1605.3 L1305.8,1602.2 L1309.1,1599.1 L1312.5,1595.9 L1315.9,1592.6 L1319.4,1589.2 L1323.0,1585.8 L1326.6,1582.3 L1324.1,1580.5 L1320.4,1584.1 L1316.8,1587.6 L1313.2,1591.0 L1309.8,1594.4 L1306.4,1597.7 L1303.0,1600.9 L1299.8,1604.0 L1296.6,1607.1 Z M1275.1,1595.1 L1284.5,1595.5 L1293.8,1595.7 L1303.1,1595.9 L1312.5,1595.9 L1321.8,1595.8 L1331.1,1595.5 L1340.4,1595.1 L1349.7,1594.6 L1347.0,1593.6 L1337.7,1594.0 L1328.4,1594.2 L1319.1,1594.4 L1309.8,1594.4 L1300.4,1594.3 L1291.1,1594.0 L1281.8,1593.7 L1272.5,1593.2 Z M1281.8,1599.5 L1285.3,1596.0 L1288.8,1592.5 L1292.4,1588.9 L1296.1,1585.2 L1299.9,1581.4 L1303.7,1577.6 L1307.7,1573.7 L1311.6,1569.7 L1309.4,1567.4 L1305.3,1571.4 L1301.4,1575.4 L1297.5,1579.3 L1293.6,1583.2 L1289.9,1586.9 L1286.2,1590.6 L1282.6,1594.3 L1279.1,1597.8 Z M1259.5,1582.0 L1268.6,1582.9 L1277.8,1583.8 L1286.9,1584.5 L1296.1,1585.2 L1305.3,1585.7 L1314.6,1586.1 L1323.8,1586.3 L1333.0,1586.5 L1330.4,1584.9 L1321.2,1584.6 L1312.0,1584.2 L1302.8,1583.8 L1293.6,1583.2 L1284.5,1582.4 L1275.3,1581.6 L1266.2,1580.6 L1257.2,1579.6 Z M1265.5,1587.6 L1269.4,1583.6 L1273.3,1579.6 L1277.3,1575.5 L1281.3,1571.4 L1285.5,1567.2 L1289.7,1563.0 L1294.0,1558.7 L1298.3,1554.3 L1296.4,1551.6 L1292.0,1556.0 L1287.6,1560.4 L1283.3,1564.7 L1279.1,1569.0 L1275.0,1573.2 L1270.9,1577.3 L1267.0,1581.4 L1263.1,1585.4 Z M1245.8,1566.0 L1254.6,1567.5 L1263.5,1568.9 L1272.4,1570.2 L1281.3,1571.4 L1290.3,1572.5 L1299.3,1573.5 L1308.4,1574.3 L1317.5,1575.1 L1315.1,1573.0 L1306.1,1572.1 L1297.0,1571.2 L1288.1,1570.1 L1279.1,1569.0 L1270.2,1567.7 L1261.3,1566.3 L1252.5,1564.8 L1243.8,1563.3 Z M1251.0,1572.7 L1255.2,1568.4 L1259.5,1564.0 L1263.9,1559.5 L1268.4,1555.0 L1273.0,1550.4 L1277.6,1545.8 L1282.3,1541.2 L1287.1,1536.5 L1285.5,1533.4 L1280.6,1538.2 L1275.9,1542.9 L1271.2,1547.5 L1266.5,1552.1 L1262.0,1556.7 L1257.5,1561.2 L1253.2,1565.7 L1248.9,1570.1 Z M1234.3,1547.7 L1242.7,1549.7 L1251.2,1551.5 L1259.8,1553.3 L1268.4,1555.0 L1277.1,1556.6 L1285.8,1558.1 L1294.6,1559.5 L1303.4,1560.8 L1301.4,1558.2 L1292.6,1556.9 L1283.9,1555.4 L1275.2,1553.8 L1266.5,1552.1 L1258.0,1550.4 L1249.5,1548.5 L1241.0,1546.6 L1232.7,1544.6 Z M1238.6,1555.3 L1243.3,1550.6 L1248.0,1545.9 L1252.8,1541.1 L1257.7,1536.3 L1262.7,1531.4 L1267.7,1526.5 L1272.9,1521.6 L1278.1,1516.6 L1276.9,1513.3 L1271.6,1518.3 L1266.4,1523.3 L1261.3,1528.2 L1256.2,1533.1 L1251.3,1538.0 L1246.4,1542.8 L1241.6,1547.6 L1236.8,1552.3 Z M1225.3,1527.5 L1233.3,1529.8 L1241.4,1532.0 L1249.5,1534.2 L1257.7,1536.3 L1266.0,1538.3 L1274.4,1540.2 L1282.8,1542.1 L1291.3,1543.9 L1289.6,1540.9 L1281.1,1539.1 L1272.8,1537.2 L1264.5,1535.2 L1256.2,1533.1 L1248.1,1531.0 L1240.0,1528.7 L1232.0,1526.5 L1224.1,1524.1 Z M1228.6,1535.8 L1233.7,1530.8 L1238.9,1525.8 L1244.2,1520.8 L1249.5,1515.8 L1254.9,1510.7 L1260.4,1505.6 L1266.0,1500.5 L1271.6,1495.3 L1270.8,1491.8 L1265.1,1497.0 L1259.5,1502.1 L1253.9,1507.2 L1248.4,1512.3 L1243.0,1517.4 L1237.7,1522.5 L1232.4,1527.5 L1227.2,1532.5 Z M1219.1,1505.9 L1226.6,1508.4 L1234.1,1510.9 L1241.8,1513.4 L1249.5,1515.8 L1257.4,1518.1 L1265.3,1520.4 L1273.3,1522.6 L1281.4,1524.8 L1280.0,1521.6 L1272.0,1519.3 L1264.1,1517.1 L1256.2,1514.7 L1248.4,1512.3 L1240.8,1509.9 L1233.2,1507.4 L1225.7,1504.9 L1218.4,1502.3 Z M1221.3,1514.7 L1226.8,1509.5 L1232.5,1504.3 L1238.2,1499.1 L1244.0,1493.9 L1249.8,1488.7 L1255.8,1483.5 L1261.7,1478.3 L1267.8,1473.0 L1267.4,1469.4 L1261.3,1474.6 L1255.3,1479.9 L1249.3,1485.1 L1243.4,1490.3 L1237.5,1495.6 L1231.7,1500.8 L1226.0,1506.0 L1220.3,1511.2 Z M1215.8,1483.3 L1222.7,1486.0 L1229.7,1488.7 L1236.8,1491.3 L1244.0,1493.9 L1251.3,1496.5 L1258.7,1499.0 L1266.3,1501.5 L1273.9,1504.0 L1272.9,1500.5 L1265.4,1498.1 L1257.9,1495.5 L1250.6,1493.0 L1243.4,1490.3 L1236.2,1487.7 L1229.2,1485.0 L1222.3,1482.3 L1215.5,1479.6 Z M1216.8,1492.4 L1222.8,1487.1 L1228.9,1481.9 L1235.1,1476.6 L1241.3,1471.3 L1247.6,1466.1 L1253.9,1460.8 L1260.3,1455.5 L1266.7,1450.3 L1266.8,1446.6 L1260.3,1451.9 L1253.9,1457.1 L1247.5,1462.4 L1241.1,1467.7 L1234.8,1472.9 L1228.6,1478.2 L1222.4,1483.5 L1216.3,1488.8 Z M1215.5,1460.4 L1221.7,1463.1 L1228.1,1465.9 L1234.6,1468.6 L1241.3,1471.3 L1248.0,1474.0 L1254.9,1476.7 L1261.9,1479.4 L1269.0,1482.0 L1268.5,1478.4 L1261.4,1475.8 L1254.6,1473.1 L1247.8,1470.4 L1241.1,1467.7 L1234.6,1464.9 L1228.2,1462.2 L1221.9,1459.5 L1215.7,1456.7 Z M1215.2,1469.6 L1221.7,1464.3 L1228.2,1459.0 L1234.8,1453.7 L1241.5,1448.5 L1248.2,1443.3 L1254.9,1438.0 L1261.7,1432.9 L1268.5,1427.7 L1269.0,1424.1 L1262.2,1429.3 L1255.3,1434.4 L1248.5,1439.6 L1241.8,1444.9 L1235.1,1450.1 L1228.4,1455.4 L1221.8,1460.6 L1215.3,1465.9 Z M1218.1,1437.7 L1223.8,1440.4 L1229.5,1443.1 L1235.4,1445.8 L1241.5,1448.5 L1247.6,1451.2 L1253.9,1453.9 L1260.3,1456.7 L1266.8,1459.4 L1266.7,1455.7 L1260.3,1453.0 L1254.0,1450.3 L1247.8,1447.6 L1241.8,1444.9 L1235.8,1442.2 L1230.0,1439.5 L1224.4,1436.8 L1218.8,1434.1 Z M1216.7,1446.7 L1223.6,1441.5 L1230.5,1436.3 L1237.5,1431.2 L1244.5,1426.0 L1251.6,1420.9 L1258.7,1415.8 L1265.8,1410.8 L1273.0,1405.8 L1274.0,1402.4 L1266.7,1407.3 L1259.6,1412.4 L1252.4,1417.4 L1245.3,1422.5 L1238.2,1427.6 L1231.2,1432.7 L1224.2,1437.9 L1217.2,1443.1 Z M1223.7,1415.8 L1228.7,1418.3 L1233.9,1420.8 L1239.1,1423.4 L1244.5,1426.0 L1250.1,1428.6 L1255.7,1431.3 L1261.5,1434.0 L1267.5,1436.7 L1267.8,1433.1 L1262.0,1430.4 L1256.3,1427.7 L1250.7,1425.1 L1245.3,1422.5 L1240.0,1419.9 L1234.8,1417.4 L1229.8,1414.9 L1224.9,1412.4 Z M1221.1,1424.4 L1228.4,1419.4 L1235.7,1414.4 L1243.0,1409.4 L1250.4,1404.4 L1257.8,1399.5 L1265.2,1394.7 L1272.7,1389.8 L1280.1,1385.1 L1281.5,1381.9 L1274.0,1386.6 L1266.5,1391.4 L1259.0,1396.2 L1251.6,1401.1 L1244.2,1406.0 L1236.8,1411.0 L1229.4,1415.9 L1222.1,1421.0 Z M1232.1,1395.2 L1236.5,1397.5 L1241.0,1399.7 L1245.6,1402.1 L1250.4,1404.4 L1255.3,1406.9 L1260.4,1409.3 L1265.6,1411.9 L1270.9,1414.4 L1271.7,1410.9 L1266.4,1408.4 L1261.4,1405.9 L1256.4,1403.5 L1251.6,1401.1 L1246.9,1398.8 L1242.4,1396.5 L1237.9,1394.3 L1233.7,1392.1 Z M1228.4,1403.3 L1236.0,1398.5 L1243.6,1393.7 L1251.3,1389.0 L1258.9,1384.3 L1266.6,1379.7 L1274.3,1375.1 L1282.0,1370.6 L1289.7,1366.1 L1291.5,1363.3 L1283.7,1367.7 L1276.0,1372.1 L1268.3,1376.7 L1260.5,1381.2 L1252.8,1385.9 L1245.1,1390.5 L1237.5,1395.3 L1229.8,1400.0 Z M1243.0,1376.5 L1246.8,1378.3 L1250.7,1380.2 L1254.8,1382.2 L1258.9,1384.3 L1263.2,1386.4 L1267.7,1388.6 L1272.3,1390.9 L1277.0,1393.2 L1278.2,1389.9 L1273.6,1387.6 L1269.1,1385.4 L1264.7,1383.3 L1260.5,1381.2 L1256.5,1379.2 L1252.5,1377.3 L1248.7,1375.5 L1245.0,1373.7 Z M1238.4,1383.7 L1246.2,1379.2 L1254.1,1374.8 L1262.0,1370.4 L1269.9,1366.1 L1277.8,1361.8 L1285.7,1357.6 L1293.6,1353.4 L1301.6,1349.4 L1303.6,1346.9 L1295.7,1350.9 L1287.8,1355.0 L1279.8,1359.2 L1271.9,1363.4 L1263.9,1367.6 L1256.0,1372.0 L1248.1,1376.3 L1240.2,1380.8 Z M1256.3,1360.0 L1259.5,1361.4 L1262.8,1362.9 L1266.3,1364.4 L1269.9,1366.1 L1273.6,1367.8 L1277.5,1369.6 L1281.5,1371.5 L1285.6,1373.5 L1287.2,1370.5 L1283.2,1368.6 L1279.3,1366.8 L1275.5,1365.0 L1271.9,1363.4 L1268.4,1361.8 L1265.0,1360.3 L1261.7,1358.9 L1258.6,1357.6 Z M1250.7,1366.3 L1258.8,1362.2 L1266.9,1358.1 L1275.0,1354.1 L1283.1,1350.2 L1291.2,1346.4 L1299.2,1342.6 L1307.3,1338.9 L1315.3,1335.2 L1317.7,1333.2 L1309.6,1336.8 L1301.5,1340.4 L1293.5,1344.1 L1285.4,1347.9 L1277.3,1351.8 L1269.2,1355.7 L1261.0,1359.7 L1252.9,1363.7 Z M1271.5,1346.2 L1274.2,1347.1 L1277.1,1348.0 L1280.0,1349.1 L1283.1,1350.2 L1286.3,1351.5 L1289.6,1352.8 L1293.0,1354.2 L1296.6,1355.8 L1298.5,1353.2 L1295.1,1351.7 L1291.7,1350.4 L1288.5,1349.1 L1285.4,1347.9 L1282.4,1346.9 L1279.5,1345.9 L1276.8,1345.1 L1274.1,1344.3 Z M1265.2,1351.4 L1273.5,1347.7 L1281.7,1344.1 L1289.9,1340.6 L1298.1,1337.1 L1306.3,1333.7 L1314.4,1330.4 L1322.6,1327.2 L1330.7,1324.1 L1333.2,1322.6 L1325.1,1325.6 L1317.0,1328.8 L1308.8,1332.0 L1300.7,1335.3 L1292.4,1338.7 L1284.2,1342.2 L1276.0,1345.7 L1267.7,1349.3 Z M1288.4,1335.5 L1290.7,1335.7 L1293.0,1336.1 L1295.5,1336.5 L1298.1,1337.1 L1300.8,1337.8 L1303.6,1338.6 L1306.6,1339.5 L1309.6,1340.6 L1311.9,1338.4 L1308.9,1337.4 L1306.0,1336.6 L1303.3,1335.9 L1300.7,1335.3 L1298.1,1334.8 L1295.7,1334.5 L1293.4,1334.2 L1291.2,1334.1 Z M1281.5,1339.4 L1289.8,1336.2 L1298.1,1333.1 L1306.4,1330.1 L1314.6,1327.1 L1322.8,1324.3 L1331.0,1321.5 L1339.1,1318.8 L1347.2,1316.1 L1350.0,1315.2 L1341.9,1317.7 L1333.7,1320.3 L1325.6,1323.0 L1317.4,1325.8 L1309.1,1328.7 L1300.9,1331.7 L1292.5,1334.7 L1284.2,1337.8 Z M1306.4,1328.1 L1308.3,1327.6 L1310.3,1327.3 L1312.4,1327.2 L1314.6,1327.1 L1316.9,1327.2 L1319.3,1327.4 L1321.8,1327.7 L1324.4,1328.2 L1326.9,1326.5 L1324.3,1326.1 L1321.9,1325.9 L1319.6,1325.8 L1317.4,1325.8 L1315.2,1326.0 L1313.2,1326.3 L1311.3,1326.7 L1309.4,1327.2 Z"/></g><!--/GEN-->
+  <ellipse class="side" cx="1382" cy="1455" rx="113" ry="145" transform="rotate(-2 1382 1455)"/>
+  <ellipse cx="1382" cy="1455" rx="106" ry="137" transform="rotate(-2 1382 1455)" fill="none" stroke="#55595e" stroke-width="3" stroke-dasharray="160 900" stroke-dashoffset="-30"/>
+  <ellipse class="rim" cx="1378" cy="1453" rx="96" ry="118"/>
+  <ellipse cx="1378" cy="1453" rx="95" ry="117" fill="none" class="redS" stroke-width="5"/>
+  <!--GEN slots 1378,1453,96,118 0 44 .84 .93 4--><path class="slotS" d="M1458.6,1453.0 L1467.3,1453.0 M1457.8,1467.1 L1466.4,1468.6 M1455.4,1480.9 L1463.7,1483.9 M1451.4,1494.2 L1459.2,1498.6 M1445.8,1506.6 L1453.1,1512.3 M1438.9,1517.9 L1445.5,1524.9 M1430.8,1527.9 L1436.5,1535.9 M1421.6,1536.4 L1426.3,1545.3 M1411.5,1543.2 L1415.1,1552.8 M1400.7,1548.1 L1403.2,1558.3 M1389.5,1551.1 L1390.7,1561.6 M1378.0,1552.1 L1378.0,1562.7 M1366.5,1551.1 L1365.3,1561.6 M1355.3,1548.1 L1352.8,1558.3 M1344.5,1543.2 L1340.9,1552.8 M1334.4,1536.4 L1329.7,1545.3 M1325.2,1527.9 L1319.5,1535.9 M1317.1,1517.9 L1310.5,1524.9 M1310.2,1506.6 L1302.9,1512.3 M1304.6,1494.2 L1296.8,1498.6 M1300.6,1480.9 L1292.3,1483.9 M1298.2,1467.1 L1289.6,1468.6 M1297.4,1453.0 L1288.7,1453.0 M1298.2,1438.9 L1289.6,1437.4 M1300.6,1425.1 L1292.3,1422.1 M1304.6,1411.8 L1296.8,1407.4 M1310.2,1399.4 L1302.9,1393.7 M1317.1,1388.1 L1310.5,1381.1 M1325.2,1378.1 L1319.5,1370.1 M1334.4,1369.6 L1329.7,1360.7 M1344.5,1362.8 L1340.9,1353.2 M1355.3,1357.9 L1352.8,1347.7 M1366.5,1354.9 L1365.3,1344.4 M1378.0,1353.9 L1378.0,1343.3 M1389.5,1354.9 L1390.7,1344.4 M1400.7,1357.9 L1403.2,1347.7 M1411.5,1362.8 L1415.1,1353.2 M1421.6,1369.6 L1426.3,1360.7 M1430.8,1378.1 L1436.5,1370.1 M1438.9,1388.1 L1445.5,1381.1 M1445.8,1399.4 L1453.1,1393.7 M1451.4,1411.8 L1459.2,1407.4 M1455.4,1425.1 L1463.7,1422.1 M1457.8,1438.9 L1466.4,1437.4" fill="none" stroke-width="4.0" stroke-linecap="round"/><!--/GEN-->
+  <ellipse class="discD" cx="1400" cy="1478" rx="62" ry="75"/>
+  <!--GEN slots 1400,1478,62,75 0 30 .74 .9 4.5--><path class="slotS" d="M1445.9,1478.0 L1455.8,1478.0 M1444.9,1489.5 L1454.6,1492.0 M1441.9,1500.6 L1451.0,1505.5 M1437.1,1510.6 L1445.1,1517.7 M1430.7,1519.2 L1437.3,1528.2 M1422.9,1526.1 L1427.9,1536.5 M1414.2,1530.8 L1417.2,1542.2 M1404.8,1533.2 L1405.8,1545.1 M1395.2,1533.2 L1394.2,1545.1 M1385.8,1530.8 L1382.8,1542.2 M1377.1,1526.1 L1372.1,1536.5 M1369.3,1519.2 L1362.7,1528.2 M1362.9,1510.6 L1354.9,1517.7 M1358.1,1500.6 L1349.0,1505.5 M1355.1,1489.5 L1345.4,1492.0 M1354.1,1478.0 L1344.2,1478.0 M1355.1,1466.5 L1345.4,1464.0 M1358.1,1455.4 L1349.0,1450.5 M1362.9,1445.4 L1354.9,1438.3 M1369.3,1436.8 L1362.7,1427.8 M1377.1,1429.9 L1372.1,1419.5 M1385.8,1425.2 L1382.8,1413.8 M1395.2,1422.8 L1394.2,1410.9 M1404.8,1422.8 L1405.8,1410.9 M1414.2,1425.2 L1417.2,1413.8 M1422.9,1429.9 L1427.9,1419.5 M1430.7,1436.8 L1437.3,1427.8 M1437.1,1445.4 L1445.1,1438.3 M1441.9,1455.4 L1451.0,1450.5 M1444.9,1466.5 L1454.6,1464.0" fill="none" stroke-width="4.5" stroke-linecap="round"/><!--/GEN-->
+  <ellipse class="hub" cx="1402" cy="1480" rx="40" ry="49"/>
+  <ellipse cx="1402" cy="1480" rx="40" ry="49" fill="none" stroke="#45484d" stroke-width="3"/>
+
+  <!-- swing arm: dark beam from under the deck to the hub, gold perforated cover, ribbed end box -->
+  <path class="dk" d="M1176,1444 C1200,1428 1230,1420 1262,1420 L1420,1436 C1440,1440 1446,1462 1442,1484 L1434,1504 L1400,1508 L1262,1494 C1230,1490 1200,1478 1180,1466 Z"/>
+  <path d="M1190,1440 C1215,1428 1240,1424 1262,1424 L1418,1440" fill="none" stroke="#62666b" stroke-width="3"/>
+  <rect class="mesh" x="1270" y="1441" width="94" height="34" rx="17" transform="rotate(8 1317 1458)"/>
+  <rect x="1270" y="1441" width="94" height="34" rx="17" transform="rotate(8 1317 1458)" fill="none" stroke="#d8bd84" stroke-width="2.5"/>
+  <path class="blk" d="M1374,1432 L1428,1438 C1436,1440 1440,1448 1438,1458 L1432,1494 C1430,1500 1424,1504 1416,1503 L1370,1498 Z"/>
+  <g stroke="#202225" stroke-width="3.5"><path d="M1382,1440 L1374,1490 M1393,1441 L1385,1494 M1404,1442 L1396,1496 M1415,1443 L1407,1498 M1426,1445 L1418,1500"/></g>
+  <!-- rear shock: black body, red spring -->
+  <path class="blk" d="M1300,1404 L1336,1372 L1366,1408 L1332,1436 Z"/>
+  <g class="redS" stroke-width="4" fill="none" stroke-linecap="round"><path d="M1306,1396 L1336,1422 M1314,1389 L1344,1415 M1322,1382 L1352,1408 M1330,1376 L1358,1400"/></g>
+  <circle class="blk2" cx="1312" cy="1426" r="9"/>
+  <!-- rear caliper (red) and bracket -->
+  <path class="blk" d="M1360,1392 L1392,1384 L1400,1420 L1368,1428 Z"/>
+  <path class="red" d="M1360,1366 L1404,1356 C1418,1354 1428,1366 1426,1380 L1424,1394 C1422,1404 1412,1410 1402,1410 L1368,1412 C1360,1404 1356,1380 1360,1366 Z"/>
+  <ellipse class="redL" cx="1404" cy="1380" rx="11" ry="12"/><ellipse class="red" cx="1404" cy="1380" rx="6" ry="7"/>
+  <circle class="blk2" cx="1372" cy="1372" r="3"/><circle class="blk2" cx="1416" cy="1398" r="3"/>
+  <path class="cable" d="M1290,1360 C1320,1352 1350,1356 1366,1366" fill="none" stroke-width="5" stroke-linecap="round"/>
+</g>
+
+<!-- ============ DECK ============ -->
+<g id="deck">
+  <!-- under-deck dark skirt and frame toward the arm -->
+  <path class="dk" d="M700,1530 L730,1522 L790,1504 L850,1498 L1000,1486 L1120,1477 L1200,1468 L1250,1430 L1256,1372 L1220,1372 L736,1400 Z"/>
+  <path class="sh" d="M790,1504 L850,1498 L1000,1486 L1120,1477 L1200,1468 L1204,1456 L1120,1466 L1000,1475 L850,1487 L792,1494 Z" opacity=".35"/>
+  <!-- gold tail sweeping up to the rear tip -->
+  <path class="goldT" d="M1222,1372 L1340,1198 C1390,1184 1430,1172 1488,1166 C1500,1166 1504,1172 1498,1178 C1472,1194 1452,1206 1444,1224 C1438,1244 1434,1262 1420,1280 C1400,1304 1370,1326 1340,1342 C1300,1360 1270,1370 1230,1378 Z"/>
+  <path d="M1352,1196 C1400,1184 1440,1174 1490,1168" fill="none" stroke="#fbf1d4" stroke-width="3.5" stroke-linecap="round" opacity=".9"/>
+  <path d="M1492,1178 C1468,1194 1450,1208 1442,1226 C1436,1248 1430,1266 1416,1284 C1396,1306 1366,1328 1336,1344" fill="none" stroke="#8d6e3a" stroke-width="2.5" opacity=".7"/>
+  <!-- raised rear foot pad: ribbed rubber with a recessed oval inset -->
+  <path class="dk2" d="M1080,1338 L1098,1328 L1136,1303 L1179,1278 L1224,1253 L1269,1228 L1329,1203 L1372,1194 L1400,1200 L1398,1222 L1350,1270 L1300,1315 L1250,1350 L1222,1370 L1084,1372 Z"/>
+  <g clip-path="url(#cPad)">
+    <path d="M1070,1180 L1410,1180 L1410,1380 L1070,1380 Z" fill="url(#pRibP)"/>
+    <path d="M1172,1290 C1184,1268 1220,1254 1262,1252 C1284,1252 1292,1262 1284,1278 C1272,1302 1240,1318 1200,1322 C1176,1324 1164,1308 1172,1290 Z" fill="#45494e"/>
+    <path d="M1180,1290 C1192,1272 1222,1260 1258,1258" fill="none" stroke="#2a2d31" stroke-width="3"/>
+  </g>
+  <path d="M1100,1330 L1224,1255 L1329,1205 L1372,1196 L1398,1201" fill="none" stroke="#6d7177" stroke-width="3" stroke-linecap="round"/>
+  <!-- flat deck top, ribbed, seen nearly edge-on -->
+  <path class="dk2" d="M724,1359 L1100,1336 L1090,1372 L736,1400 Z"/>
+  <path d="M726,1361 L1098,1338 L1088,1368 L736,1394 Z" fill="url(#pRib)"/>
+  <!-- gold deck side (lettering area left plain) -->
+  <path class="goldS" d="M732,1396 L1222,1368 C1170,1400 1120,1426 1080,1436 L1000,1466 L850,1494 L760,1512 L706,1530 Z"/>
+  <!-- red stripe on the deck's near lip -->
+  <path d="M736,1395 L1100,1374 L1222,1367" fill="none" stroke="#6d7177" stroke-width="2"/>
+  <path d="M738,1399 L1100,1378 L1220,1371" fill="none" stroke="#d63a32" stroke-width="4"/>
+  <path d="M738,1403 L1212,1376" fill="none" stroke="#f3e5bd" stroke-width="2" opacity=".7"/>
+  <path d="M760,1512 L850,1494 L1000,1466 L1080,1436 C1120,1426 1170,1400 1222,1368" fill="none" stroke="#8d6e3a" stroke-width="2.5" opacity=".7"/>
+  <!-- kickstand -->
+  <path class="blk" d="M886,1496 L918,1494 L920,1532 C914,1540 896,1541 890,1534 Z"/>
+  <path class="blk" d="M900,1512 L1030,1498 C1040,1498 1042,1510 1036,1512 L904,1528 Z"/>
+  <path class="blk2" d="M1016,1497 L1042,1495 C1048,1495 1048,1512 1042,1514 L1018,1516 Z"/>
+  <circle cx="902" cy="1508" r="5" fill="none" stroke="#9a9ea4" stroke-width="2.5"/>
+</g>
+
+<!-- ============ STEM, HEAD, BARS ============ -->
+<g id="stem">
+  <!-- far (right) handlebar, grip and lever, behind the head -->
+  <path class="blk" d="M740,58 L790,52 L792,80 L742,86 Z"/>
+  <rect class="grip" x="770" y="49" width="160" height="38" rx="17" transform="rotate(-1 850 68)"/>
+  <g stroke="#2a2c2f" stroke-width="2.5"><path d="M862,52 L868,84 M872,52 L878,84 M882,52 L888,84 M892,52 L898,84"/></g>
+  <rect x="903" y="55" width="16" height="24" rx="4" fill="#1e2023"/><rect x="906" y="59" width="10" height="5" fill="#3e4247"/>
+  <path class="blk" d="M770,84 L784,90 L700,104 C692,105 690,98 698,96 Z"/>
+  <path class="blk" d="M800,82 L830,80 L838,98 L806,100 Z"/>
+
+  <!-- stem: gold tube with a dark strip down its back edge -->
+  <path class="blk" d="M690,108 L770,100 C760,140 742,170 724,214 L699,300 L683,370 L662,452 L650,446 L666,380 L636,298 L650,240 Z"/>
+  <path class="silv" d="M636,298 L666,380 L650,446 L662,452 L539,960 L488,890 Z" fill="url(#gStem)"/>
+  <path d="M630,330 L566,600" stroke="#fbf3dc" stroke-width="4" stroke-linecap="round" opacity=".6"/>
+  <path d="M636,298 L666,380" stroke="#7d6232" stroke-width="2"/>
+  <!-- small catch high on the stem's back -->
+  <rect class="blk2" x="666" y="310" width="16" height="32" rx="6" transform="rotate(13 674 326)"/>
+  <!-- luggage hook -->
+  <path class="blk" d="M604,652 L634,644 C640,664 640,690 632,708 L612,734 L596,730 L620,702 C626,688 626,670 622,662 L604,668 Z"/>
+
+  <!-- head unit -->
+  <path class="blk" d="M780,38 L836,42 C842,46 842,58 836,62 L784,68 Z"/>
+  <path class="head" d="M632,52 L700,56 L794,48 L788,72 L772,100 L774,112 L700,116 C680,112 664,104 652,92 C642,82 634,68 632,52 Z"/>
+  <path d="M640,50 L688,30 L772,27 L804,38 L794,48 L700,56 Z" fill="#53575c"/>
+  <path d="M690,32 L772,29 L800,38" fill="none" stroke="#757980" stroke-width="3" stroke-linecap="round"/>
+  <path d="M700,56 L794,48" fill="none" stroke="#7a7e84" stroke-width="2.5"/>
+  <path d="M700,58 L716,112" fill="none" stroke="#2e3135" stroke-width="2.5"/>
+  <path d="M760,64 L790,60 L776,92 L752,96 Z" fill="#2c2f33"/>
+  <!-- speaker box with dot grille -->
+  <rect class="blk2" x="600" y="62" width="38" height="42" rx="5"/>
+  <rect x="604" y="66" width="30" height="34" fill="url(#pDots)"/>
+  <rect x="603" y="64" width="32" height="3" fill="#5a5e63"/>
+  <!-- headlight block: lens on its front face, housing behind, foot below -->
+  <path class="blk" d="M612,112 L672,106 C682,106 690,114 690,124 L690,196 C690,206 684,214 674,216 L640,220 C632,220 626,212 624,200 L614,192 Z"/>
+  <path class="blk2" d="M632,196 L682,192 L684,222 C684,228 678,230 672,230 L644,232 C636,232 632,228 632,222 Z"/>
+  <rect x="598" y="124" width="34" height="66" rx="6" fill="#2a2d31"/>
+  <rect class="lamp" x="602" y="128" width="26" height="56" rx="5"/>
+  <path d="M606,132 L606,178" stroke="#ffffff" stroke-width="3" stroke-linecap="round" opacity=".8"/>
+  <circle class="blk2" cx="668" cy="128" r="4"/><circle class="blk2" cx="676" cy="200" r="4"/>
+
+  <!-- near (left) handlebar, grip, lever -->
+  <path class="blk" d="M570,96 L640,78 L648,104 L578,122 Z"/>
+  <rect x="502" y="99" width="86" height="32" rx="15" fill="url(#gGripL)" transform="rotate(-16 545 115)"/>
+  <g stroke="#2a2c2f" stroke-width="2"><path d="M518,111 L525,134 M528,108 L535,131 M538,105 L545,128"/></g>
+  <path class="blk" d="M596,114 L604,126 L494,150 C482,154 476,146 486,140 Z"/>
+  <rect class="blk2" x="582" y="104" width="26" height="22" rx="5" transform="rotate(-16 595 115)"/>
+
+  <!-- black brake cables -->
+  <g class="cable" fill="none" stroke-width="5" stroke-linecap="round">
+    <path d="M598,108 C578,140 574,186 594,222 C610,250 628,272 640,294"/>
+    <path d="M674,140 C694,170 708,214 708,252 C708,276 700,298 684,318"/>
+  </g>
+  <circle class="blk2" cx="641" cy="295" r="5"/><circle class="blk2" cx="684" cy="318" r="5"/>
+
+  <!-- folding joint: dark column, collar, latch with lever -->
+  <path d="M488,880 L534,880 L532,1060 L486,1060 Z" fill="url(#gCol)"/>
+  <path d="M480,994 C480,988 540,988 542,994 L544,1016 C544,1022 480,1022 478,1016 Z" fill="url(#gColW)"/>
+  <path d="M482,996 C504,991 524,991 540,996" fill="none" stroke="#72767b" stroke-width="2.5"/>
+  <circle class="blk2" cx="540" cy="1030" r="9"/><circle cx="540" cy="1030" r="4" fill="#6d7177"/>
+  <path class="blk" d="M462,900 L482,904 C488,906 490,912 490,920 L490,1004 L470,1032 L440,1032 L426,1010 L456,912 Z"/>
+  <path d="M462,902 L482,906" stroke="#72767b" stroke-width="2.5"/>
+  <path class="blk2" d="M464,906 L480,909 L478,930 L462,927 Z"/>
+  <rect x="448" y="940" width="12" height="26" rx="3" fill="#1a1c1e" transform="rotate(14 454 953)"/>
+  <circle class="blk2" cx="460" cy="1018" r="9"/><circle cx="460" cy="1018" r="4" fill="#6d7177"/>
+  <!-- crown collar -->
+  <path d="M442,1046 C442,1038 526,1036 530,1044 L516,1082 C510,1090 446,1090 440,1084 Z" fill="url(#gColW)"/>
+  <path d="M444,1046 C470,1040 506,1040 528,1045" fill="none" stroke="#6d7177" stroke-width="2.5"/>
+</g>
+
+<!-- ============ NECK / FRONT BODY ============ -->
+<g id="neck">
+  <path class="goldN" d="M445,1078 L512,1080 C513,1100 515,1118 518,1130 C521,1146 528,1160 540,1170 C556,1186 572,1198 588,1208 C604,1220 618,1236 630,1250 C644,1266 656,1280 664,1290 C676,1306 688,1320 696,1330 C704,1340 712,1350 726,1360 L736,1400 L732,1522 L706,1532 L612,1532 L566,1510 L470,1460 Z"/>
+  <path d="M516,1094 C517,1114 519,1132 524,1148 C530,1164 544,1176 560,1188 C576,1200 592,1210 606,1222 C622,1238 636,1254 650,1272 C664,1290 678,1308 692,1326 C704,1340 714,1350 726,1360" fill="none" stroke="#fbf3dc" stroke-width="4" stroke-linecap="round" opacity=".85"/>
+  <!-- recessed dark side panel with its bevel and the vent low down -->
+  <!-- bevelled gold rim round the recess (face turned away, a little darker) -->
+  <path class="goldD" d="M470,1166 L530,1192 C554,1210 576,1230 594,1252 C614,1280 632,1312 644,1348 C654,1380 660,1420 664,1452 L690,1508 L672,1514 L650,1452 C646,1420 640,1380 630,1350 C618,1316 602,1286 582,1260 C566,1240 546,1222 524,1206 L470,1180 Z"/>
+  <path class="rec" d="M470,1180 L524,1206 C546,1222 566,1240 582,1260 C602,1286 618,1316 630,1350 C640,1380 646,1420 650,1452 L672,1500 L656,1508 L470,1500 Z"/>
+  <path d="M524,1206 C546,1222 566,1240 582,1260 C602,1286 618,1316 630,1350 C640,1380 646,1420 650,1452 L672,1500" fill="none" stroke="#5c5f64" stroke-width="3"/>
+  <g fill="#2e3135"><circle cx="516" cy="1262" r="5"/><circle cx="556" cy="1302" r="5"/><circle cx="594" cy="1352" r="5"/><circle cx="516" cy="1362" r="5"/><circle cx="612" cy="1420" r="5"/></g>
+  <g stroke="#3a3d42" stroke-width="4"><path d="M580,1458 L656,1456 M581,1468 L660,1466 M582,1478 L664,1476 M583,1488 L668,1486"/></g>
+  <path class="sh" d="M470,1180 L524,1206 L518,1224 L470,1204 Z" opacity=".5"/>
+</g>
+
+<!-- ============ FRONT WHEEL ============ -->
+<g id="front-wheel">
+  <!--GEN sweep tyreF 374,1546,136,170,0 426,1548,140,166,14--><g class="tyreF"><ellipse cx="374.0" cy="1546.0" rx="136.0" ry="170.0" transform="rotate(0.0 374.0 1546.0)"/><ellipse cx="384.4" cy="1546.4" rx="136.8" ry="169.2" transform="rotate(2.8 384.4 1546.4)"/><ellipse cx="394.8" cy="1546.8" rx="137.6" ry="168.4" transform="rotate(5.6 394.8 1546.8)"/><ellipse cx="405.2" cy="1547.2" rx="138.4" ry="167.6" transform="rotate(8.4 405.2 1547.2)"/><ellipse cx="415.6" cy="1547.6" rx="139.2" ry="166.8" transform="rotate(11.2 415.6 1547.6)"/><ellipse cx="426.0" cy="1548.0" rx="140.0" ry="166.0" transform="rotate(14.0 426.0 1548.0)"/></g><!--/GEN-->
+  <!--GEN lattice cFrontTread 374,1546,136,170,0 426,1548,140,166,14 8 36 1.2 0.2--><g class="treadG" clip-path="url(#cFrontTread)"><path d="M421.1,1706.0 L419.3,1707.9 L417.4,1709.5 L415.4,1710.8 L413.4,1711.7 L411.3,1712.3 L409.1,1712.7 L406.9,1712.6 L404.6,1712.3 L399.8,1711.9 L402.0,1712.5 L404.3,1712.8 L406.5,1712.8 L408.6,1712.4 L410.7,1711.8 L412.8,1710.8 L414.7,1709.5 L416.6,1707.8 Z M393.4,1714.3 L398.4,1713.5 L403.3,1712.8 L408.3,1712.2 L413.4,1711.7 L418.5,1711.3 L423.7,1711.0 L428.9,1710.8 L434.2,1710.7 L429.2,1711.5 L424.0,1711.6 L418.8,1711.8 L413.7,1712.1 L408.6,1712.4 L403.6,1712.9 L398.6,1713.5 L393.6,1714.2 L388.7,1714.9 Z M398.1,1713.4 L396.0,1713.8 L393.8,1714.0 L391.7,1713.8 L389.5,1713.3 L387.2,1712.5 L385.0,1711.3 L382.8,1709.9 L380.6,1708.1 L376.0,1706.7 L378.1,1708.7 L380.3,1710.5 L382.5,1711.9 L384.7,1713.0 L386.9,1713.8 L389.1,1714.3 L391.3,1714.4 L393.4,1714.3 Z M369.7,1715.6 L374.6,1714.9 L379.6,1714.3 L384.5,1713.7 L389.5,1713.3 L394.4,1713.0 L399.4,1712.7 L404.5,1712.6 L409.5,1712.5 L404.6,1712.3 L399.6,1712.3 L394.6,1712.5 L389.6,1712.7 L384.7,1713.0 L379.7,1713.4 L374.8,1713.9 L369.9,1714.5 L365.0,1715.2 Z M374.5,1715.7 L372.3,1714.7 L370.1,1713.4 L367.9,1711.8 L365.8,1709.9 L363.8,1707.6 L361.7,1705.1 L359.8,1702.2 L358.0,1699.1 L353.6,1696.7 L355.4,1700.1 L357.3,1703.2 L359.2,1706.0 L361.2,1708.6 L363.3,1710.8 L365.4,1712.7 L367.5,1714.3 L369.7,1715.6 Z M346.2,1711.7 L351.2,1711.1 L356.1,1710.6 L360.9,1710.2 L365.8,1709.9 L370.7,1709.6 L375.6,1709.4 L380.5,1709.3 L385.4,1709.3 L380.6,1708.1 L375.8,1708.1 L370.9,1708.2 L366.1,1708.3 L361.2,1708.6 L356.3,1708.9 L351.5,1709.3 L346.6,1709.8 L341.6,1710.4 Z M350.9,1712.9 L348.9,1710.5 L346.9,1707.8 L345.0,1704.8 L343.2,1701.5 L341.6,1697.9 L340.0,1694.0 L338.6,1689.8 L337.3,1685.4 L333.4,1682.2 L334.6,1686.8 L335.9,1691.2 L337.3,1695.3 L338.9,1699.2 L340.6,1702.8 L342.4,1706.1 L344.3,1709.0 L346.2,1711.7 Z M323.6,1702.9 L328.6,1702.4 L333.5,1702.0 L338.4,1701.7 L343.2,1701.5 L348.0,1701.3 L352.8,1701.2 L357.6,1701.2 L362.4,1701.2 L358.0,1699.1 L353.2,1699.0 L348.5,1699.0 L343.7,1699.0 L338.9,1699.2 L334.1,1699.4 L329.2,1699.7 L324.3,1700.1 L319.3,1700.5 Z M328.1,1705.0 L326.4,1701.3 L324.9,1697.2 L323.6,1692.9 L322.4,1688.4 L321.3,1683.5 L320.4,1678.5 L319.7,1673.1 L319.2,1667.6 L316.0,1663.6 L316.3,1669.3 L316.8,1674.9 L317.6,1680.2 L318.5,1685.2 L319.5,1690.0 L320.8,1694.6 L322.1,1698.8 L323.6,1702.9 Z M302.7,1689.2 L307.7,1688.9 L312.6,1688.7 L317.5,1688.5 L322.4,1688.4 L327.1,1688.3 L331.9,1688.3 L336.6,1688.4 L341.2,1688.5 L337.3,1685.4 L332.6,1685.3 L328.0,1685.2 L323.2,1685.2 L318.5,1685.2 L313.6,1685.3 L308.7,1685.5 L303.8,1685.7 L298.7,1686.0 Z M306.7,1692.3 L305.7,1687.3 L304.9,1682.1 L304.3,1676.7 L303.9,1671.0 L303.7,1665.1 L303.7,1658.9 L303.9,1652.6 L304.4,1646.1 L301.8,1641.5 L301.1,1648.1 L300.7,1654.6 L300.5,1660.9 L300.5,1667.0 L300.7,1672.9 L301.2,1678.6 L301.8,1684.0 L302.7,1689.2 Z M283.9,1671.2 L289.0,1671.1 L294.1,1671.0 L299.0,1671.0 L303.9,1671.0 L308.6,1671.0 L313.4,1671.1 L318.0,1671.3 L322.6,1671.5 L319.2,1667.6 L314.7,1667.4 L310.0,1667.2 L305.3,1667.1 L300.5,1667.0 L295.6,1667.0 L290.7,1667.0 L285.6,1667.1 L280.5,1667.2 Z M287.4,1675.2 L287.3,1669.1 L287.4,1662.9 L287.7,1656.4 L288.3,1649.8 L289.1,1643.0 L290.2,1636.1 L291.5,1628.9 L293.1,1621.7 L291.4,1616.5 L289.5,1623.9 L287.9,1631.1 L286.6,1638.2 L285.6,1645.2 L284.8,1652.0 L284.2,1658.6 L283.9,1665.0 L283.9,1671.2 Z M267.9,1649.5 L273.2,1649.5 L278.3,1649.6 L283.3,1649.7 L288.3,1649.8 L293.1,1650.0 L297.8,1650.2 L302.5,1650.4 L307.1,1650.7 L304.4,1646.1 L299.8,1645.8 L295.1,1645.6 L290.4,1645.4 L285.6,1645.2 L280.6,1645.0 L275.6,1644.9 L270.4,1644.8 L265.1,1644.7 Z M270.9,1654.1 L271.8,1647.2 L272.9,1640.1 L274.4,1632.9 L276.1,1625.5 L278.1,1618.1 L280.4,1610.5 L283.0,1602.8 L285.9,1595.0 L284.9,1589.5 L281.8,1597.3 L278.9,1605.1 L276.3,1612.8 L274.1,1620.4 L272.1,1627.8 L270.5,1635.2 L269.1,1642.4 L267.9,1649.5 Z M255.3,1624.5 L260.6,1624.8 L265.9,1625.0 L271.1,1625.3 L276.1,1625.5 L281.0,1625.8 L285.8,1626.1 L290.5,1626.4 L295.1,1626.8 L293.1,1621.7 L288.5,1621.3 L283.8,1621.0 L279.0,1620.7 L274.1,1620.4 L269.0,1620.1 L263.9,1619.8 L258.6,1619.5 L253.1,1619.2 Z M257.5,1629.7 L259.6,1622.2 L262.0,1614.5 L264.7,1606.7 L267.7,1598.9 L271.0,1590.9 L274.6,1583.0 L278.5,1574.9 L282.8,1566.9 L282.7,1561.2 L278.2,1569.2 L273.9,1577.3 L270.0,1585.3 L266.5,1593.3 L263.2,1601.2 L260.2,1609.1 L257.6,1616.8 L255.3,1624.5 Z M246.2,1597.2 L251.8,1597.6 L257.2,1598.1 L262.5,1598.5 L267.7,1598.9 L272.7,1599.3 L277.6,1599.6 L282.3,1600.1 L287.0,1600.5 L285.9,1595.0 L281.2,1594.6 L276.4,1594.1 L271.5,1593.7 L266.5,1593.3 L261.3,1592.9 L256.0,1592.5 L250.5,1592.0 L244.9,1591.5 Z M247.7,1602.8 L251.1,1594.8 L254.9,1586.8 L258.9,1578.7 L263.3,1570.6 L268.0,1562.5 L273.0,1554.4 L278.3,1546.3 L284.0,1538.2 L284.8,1532.5 L278.8,1540.5 L273.2,1548.6 L267.9,1556.7 L262.9,1564.9 L258.2,1573.0 L253.9,1581.1 L249.9,1589.2 L246.2,1597.2 Z M241.2,1568.3 L246.9,1569.0 L252.5,1569.5 L258.0,1570.1 L263.3,1570.6 L268.4,1571.1 L273.4,1571.6 L278.3,1572.1 L283.1,1572.6 L282.8,1566.9 L278.0,1566.4 L273.1,1565.9 L268.1,1565.4 L262.9,1564.9 L257.5,1564.3 L252.1,1563.7 L246.4,1563.1 L240.7,1562.5 Z M241.9,1574.2 L246.7,1566.0 L251.8,1557.9 L257.2,1549.8 L263.0,1541.7 L269.1,1533.6 L275.6,1525.6 L282.4,1517.7 L289.5,1509.8 L291.1,1504.2 L283.7,1512.0 L276.6,1519.9 L269.9,1527.8 L263.5,1535.9 L257.4,1543.9 L251.7,1552.0 L246.3,1560.2 L241.2,1568.3 Z M240.2,1538.8 L246.1,1539.6 L251.9,1540.3 L257.5,1541.0 L263.0,1541.7 L268.3,1542.3 L273.5,1542.8 L278.6,1543.4 L283.4,1543.9 L284.0,1538.2 L279.1,1537.6 L274.0,1537.1 L268.8,1536.5 L263.5,1535.9 L258.0,1535.2 L252.3,1534.5 L246.5,1533.7 L240.5,1532.9 Z M240.1,1544.7 L246.3,1536.6 L252.8,1528.6 L259.7,1520.7 L266.9,1512.9 L274.5,1505.1 L282.3,1497.5 L290.5,1489.9 L299.1,1482.6 L301.4,1477.3 L292.6,1484.6 L284.2,1492.0 L276.0,1499.5 L268.2,1507.2 L260.7,1515.0 L253.5,1522.8 L246.7,1530.8 L240.2,1538.8 Z M243.4,1509.5 L249.5,1510.4 L255.5,1511.3 L261.3,1512.1 L266.9,1512.9 L272.4,1513.6 L277.8,1514.2 L283.0,1514.8 L288.1,1515.4 L289.5,1509.8 L284.4,1509.2 L279.1,1508.6 L273.7,1507.9 L268.2,1507.2 L262.5,1506.4 L256.6,1505.6 L250.7,1504.7 L244.5,1503.7 Z M242.4,1515.3 L250.1,1507.5 L258.0,1499.9 L266.3,1492.4 L274.9,1485.1 L283.8,1477.9 L293.0,1470.9 L302.6,1464.0 L312.4,1457.3 L315.5,1452.6 L305.4,1459.1 L295.6,1465.8 L286.1,1472.7 L276.9,1479.7 L268.1,1487.0 L259.5,1494.3 L251.3,1501.8 L243.4,1509.5 Z M250.6,1481.3 L256.9,1482.3 L263.0,1483.3 L269.0,1484.2 L274.9,1485.1 L280.6,1485.9 L286.2,1486.6 L291.6,1487.3 L296.8,1487.9 L299.1,1482.6 L293.7,1481.9 L288.3,1481.3 L282.7,1480.5 L276.9,1479.7 L271.0,1478.9 L265.0,1477.9 L258.8,1476.9 L252.5,1475.8 Z M248.8,1486.8 L257.8,1479.6 L267.1,1472.6 L276.7,1465.8 L286.6,1459.2 L296.8,1452.8 L307.3,1446.6 L318.1,1440.6 L329.1,1434.8 L332.9,1430.7 L321.6,1436.3 L310.6,1442.1 L299.9,1448.1 L289.4,1454.3 L279.3,1460.8 L269.4,1467.4 L259.8,1474.3 L250.6,1481.3 Z M261.6,1455.0 L268.1,1456.2 L274.4,1457.3 L280.6,1458.3 L286.6,1459.2 L292.6,1460.1 L298.3,1460.8 L304.0,1461.5 L309.5,1462.2 L312.4,1457.3 L306.9,1456.7 L301.2,1456.0 L295.4,1455.2 L289.4,1454.3 L283.3,1453.4 L277.1,1452.4 L270.7,1451.3 L264.2,1450.1 Z M259.1,1460.1 L269.4,1453.7 L279.9,1447.6 L290.7,1441.7 L301.8,1436.0 L313.2,1430.6 L324.8,1425.4 L336.7,1420.4 L348.8,1415.7 L353.0,1412.4 L340.7,1416.8 L328.6,1421.5 L316.8,1426.5 L305.3,1431.7 L293.9,1437.2 L282.9,1442.9 L272.1,1448.9 L261.6,1455.0 Z M276.1,1431.6 L282.7,1432.8 L289.2,1434.0 L295.6,1435.0 L301.8,1436.0 L308.0,1436.9 L314.0,1437.7 L319.8,1438.4 L325.5,1439.0 L329.1,1434.8 L323.4,1434.2 L317.5,1433.4 L311.4,1432.6 L305.3,1431.7 L299.0,1430.8 L292.5,1429.7 L286.0,1428.5 L279.4,1427.3 Z M272.9,1436.0 L284.3,1430.7 L296.0,1425.6 L307.9,1420.7 L320.0,1416.2 L332.4,1411.9 L344.9,1407.9 L357.7,1404.1 L370.7,1400.7 L375.3,1398.2 L362.2,1401.4 L349.2,1404.9 L336.5,1408.6 L324.0,1412.7 L311.7,1417.0 L299.6,1421.6 L287.7,1426.4 L276.1,1431.6 Z M293.6,1411.6 L300.4,1412.9 L307.0,1414.1 L313.6,1415.2 L320.0,1416.2 L326.4,1417.1 L332.6,1417.9 L338.7,1418.6 L344.6,1419.2 L348.8,1415.7 L342.7,1415.1 L336.6,1414.4 L330.3,1413.6 L324.0,1412.7 L317.5,1411.6 L310.9,1410.5 L304.2,1409.3 L297.4,1408.0 Z M289.9,1415.3 L302.3,1411.1 L314.9,1407.2 L327.7,1403.6 L340.6,1400.3 L353.8,1397.3 L367.1,1394.6 L380.6,1392.2 L394.2,1390.1 L399.0,1388.6 L385.3,1390.4 L371.7,1392.5 L358.3,1394.9 L345.0,1397.6 L331.9,1400.7 L318.9,1404.0 L306.2,1407.6 L293.6,1411.6 Z M313.7,1395.7 L320.5,1397.0 L327.3,1398.2 L334.0,1399.3 L340.6,1400.3 L347.2,1401.2 L353.6,1402.0 L359.9,1402.7 L366.1,1403.4 L370.7,1400.7 L364.4,1400.1 L358.0,1399.4 L351.6,1398.6 L345.0,1397.6 L338.3,1396.6 L331.6,1395.5 L324.8,1394.3 L317.9,1393.0 Z M309.5,1398.5 L322.6,1395.6 L336.0,1393.1 L349.5,1390.8 L363.1,1388.9 L376.8,1387.3 L390.6,1386.0 L404.6,1385.0 L418.6,1384.3 L423.5,1383.8 L409.4,1384.1 L395.4,1384.8 L381.5,1385.8 L367.7,1387.2 L354.0,1388.8 L340.4,1390.8 L327.0,1393.1 L313.7,1395.7 Z M335.6,1384.3 L342.5,1385.6 L349.4,1386.8 L356.3,1387.9 L363.1,1388.9 L369.8,1389.8 L376.4,1390.6 L382.9,1391.3 L389.4,1391.9 L394.2,1390.1 L387.7,1389.5 L381.1,1388.8 L374.4,1388.1 L367.7,1387.2 L360.9,1386.2 L354.0,1385.1 L347.1,1383.9 L340.1,1382.6 Z M331.1,1386.2 L344.8,1384.7 L358.7,1383.6 L372.6,1382.8 L386.6,1382.3 L400.7,1382.1 L414.8,1382.3 L429.0,1382.7 L443.2,1383.5 L448.1,1384.0 L433.9,1382.9 L419.7,1382.1 L405.5,1381.7 L391.4,1381.6 L377.3,1381.8 L363.3,1382.3 L349.4,1383.1 L335.6,1384.3 Z M358.7,1377.9 L365.8,1379.1 L372.7,1380.3 L379.7,1381.3 L386.6,1382.3 L393.5,1383.1 L400.3,1383.9 L407.0,1384.6 L413.7,1385.1 L418.6,1384.3 L411.9,1383.8 L405.1,1383.2 L398.3,1382.4 L391.4,1381.6 L384.4,1380.6 L377.5,1379.6 L370.5,1378.5 L363.5,1377.2 Z"/></g><!--/GEN-->
+  <ellipse class="side" cx="426" cy="1548" rx="140" ry="166" transform="rotate(14 426 1548)"/>
+  <ellipse cx="426" cy="1548" rx="131" ry="157" transform="rotate(14 426 1548)" fill="none" stroke="#55595e" stroke-width="3" stroke-dasharray="170 1000" stroke-dashoffset="-40"/>
+  <ellipse class="rim" cx="430" cy="1562" rx="113" ry="111" transform="rotate(8 430 1562)"/>
+  <ellipse cx="430" cy="1562" rx="112" ry="110" transform="rotate(8 430 1562)" fill="none" class="redS" stroke-width="5"/>
+  <!--GEN slots 430,1562,113,111 8 48 .82 .93 4--><path class="slotS" d="M521.8,1574.9 L534.1,1576.6 M519.3,1586.6 L531.3,1589.8 M515.4,1597.8 L526.8,1602.6 M509.9,1608.4 L520.6,1614.6 M503.1,1618.2 L512.9,1625.8 M495.1,1627.1 L503.8,1635.8 M485.9,1634.9 L493.4,1644.6 M475.8,1641.4 L482.0,1652.0 M464.9,1646.5 L469.6,1657.8 M453.4,1650.2 L456.6,1662.0 M441.5,1652.4 L443.1,1664.5 M429.4,1653.0 L429.3,1665.3 M417.3,1652.1 L415.6,1664.2 M405.5,1649.7 L402.2,1661.4 M394.0,1645.7 L389.2,1657.0 M383.2,1640.3 L376.9,1650.8 M373.2,1633.6 L365.5,1643.2 M364.1,1625.7 L355.2,1634.2 M356.2,1616.6 L346.3,1623.9 M349.5,1606.6 L338.7,1612.6 M344.2,1595.9 L332.7,1600.4 M340.4,1584.6 L328.4,1587.6 M338.1,1572.9 L325.8,1574.3 M337.4,1561.0 L324.9,1560.8 M338.2,1549.1 L325.9,1547.4 M340.7,1537.4 L328.7,1534.2 M344.6,1526.2 L333.2,1521.4 M350.1,1515.6 L339.4,1509.4 M356.9,1505.8 L347.1,1498.2 M364.9,1496.9 L356.2,1488.2 M374.1,1489.1 L366.6,1479.4 M384.2,1482.6 L378.0,1472.0 M395.1,1477.5 L390.4,1466.2 M406.6,1473.8 L403.4,1462.0 M418.5,1471.6 L416.9,1459.5 M430.6,1471.0 L430.7,1458.7 M442.7,1471.9 L444.4,1459.8 M454.5,1474.3 L457.8,1462.6 M466.0,1478.3 L470.8,1467.0 M476.8,1483.7 L483.1,1473.2 M486.8,1490.4 L494.5,1480.8 M495.9,1498.3 L504.8,1489.8 M503.8,1507.4 L513.7,1500.1 M510.5,1517.4 L521.3,1511.4 M515.8,1528.1 L527.3,1523.6 M519.6,1539.4 L531.6,1536.4 M521.9,1551.1 L534.2,1549.7 M522.6,1563.0 L535.1,1563.2" fill="none" stroke-width="4.0" stroke-linecap="round"/><!--/GEN-->
+  <ellipse class="discD" cx="438" cy="1585" rx="70" ry="66" transform="rotate(8 438 1585)"/>
+  <!--GEN slots 438,1585,70,66 8 30 .72 .9 4.5--><path class="slotS" d="M487.9,1592.0 L500.4,1593.8 M485.4,1601.6 L497.3,1605.8 M480.9,1610.5 L491.6,1616.9 M474.5,1618.3 L483.6,1626.7 M466.5,1624.7 L473.6,1634.6 M457.2,1629.3 L462.0,1640.3 M447.1,1631.9 L449.4,1643.7 M436.6,1632.5 L436.3,1644.4 M426.2,1631.1 L423.3,1642.6 M416.3,1627.6 L410.9,1638.2 M407.3,1622.2 L399.6,1631.6 M399.7,1615.3 L390.1,1622.8 M393.7,1607.0 L382.7,1612.5 M389.7,1597.7 L377.6,1600.9 M387.8,1587.9 L375.3,1588.7 M388.1,1578.0 L375.6,1576.2 M390.6,1568.4 L378.7,1564.2 M395.1,1559.5 L384.4,1553.1 M401.5,1551.7 L392.4,1543.3 M409.5,1545.3 L402.4,1535.4 M418.8,1540.7 L414.0,1529.7 M428.9,1538.1 L426.6,1526.3 M439.4,1537.5 L439.7,1525.6 M449.8,1538.9 L452.7,1527.4 M459.7,1542.4 L465.1,1531.8 M468.7,1547.8 L476.4,1538.4 M476.3,1554.7 L485.9,1547.2 M482.3,1563.0 L493.3,1557.5 M486.3,1572.3 L498.4,1569.1 M488.2,1582.1 L500.7,1581.3" fill="none" stroke-width="4.5" stroke-linecap="round"/><!--/GEN-->
+  <ellipse class="hub" cx="440" cy="1585" rx="42" ry="40" transform="rotate(8 440 1585)"/>
+</g>
+
+<!-- ============ FRONT FORK, SHIELD, HANDLE ============ -->
+<g id="fork">
+  <!-- front mudguard over the tyre's top front -->
+  <path class="dk" d="M330,1378 C296,1384 262,1394 236,1404 C222,1412 220,1440 232,1462 C260,1450 296,1444 330,1444 Z"/>
+  <path d="M326,1384 C292,1390 262,1398 240,1408" fill="none" stroke="#62666b" stroke-width="3" stroke-linecap="round"/>
+  <!-- lower fork body behind the pivot -->
+  <path class="fork" d="M300,1380 L420,1372 L436,1418 L380,1470 L300,1452 Z"/>
+  <!-- right shield leg (thin, straight down), then the window with the gold stanchion inside -->
+  <path class="fork" d="M440,1096 L458,1100 C466,1150 470,1200 470,1240 L472,1402 L442,1410 L440,1260 Z"/>
+  <path d="M462,1110 C468,1160 470,1210 470,1250 L471,1398" fill="none" stroke="#5a5e64" stroke-width="3" stroke-linecap="round"/>
+  <path class="rec" d="M420,1244 L446,1248 L446,1410 L396,1412 Z"/>
+  <rect class="gold" x="408" y="1258" width="20" height="150" rx="9" transform="rotate(3 418 1333)"/>
+  <path d="M413,1266 L410,1400" stroke="#f4e4b6" stroke-width="3" stroke-linecap="round" opacity=".8"/>
+  <!-- shield: one dark moulding from the crown; its left part opens as a C round the light module and red reflector,
+       its blade runs diagonally down to the pivot with the gold trim on its right edge -->
+  <path class="fork" d="M376,1080 C394,1074 430,1074 446,1084 C452,1120 452,1170 448,1210 C444,1240 438,1262 428,1290 L414,1340 L402,1404 L362,1420 L320,1416 C296,1410 270,1400 250,1386 L254,1348 L263,1308 L273,1268 L283,1228 L292,1196 L300,1150 C308,1132 318,1116 328,1106 C340,1094 356,1084 376,1080 Z"/>
+  <path d="M380,1082 C398,1077 428,1077 444,1086" fill="none" stroke="#6d7177" stroke-width="3" stroke-linecap="round"/>
+  <!-- C opening: dark frame lined with a lighter bevel, red reflector low in it -->
+  <path class="rec" d="M310,1140 C326,1118 346,1104 362,1100 L376,1112 L356,1260 L338,1368 C334,1378 326,1380 316,1378 L278,1372 C270,1370 266,1362 268,1352 L284,1250 C288,1210 296,1170 310,1140 Z"/>
+  <path d="M308,1146 C298,1176 290,1220 286,1250 L270,1352" fill="none" stroke="#666a70" stroke-width="3.5" stroke-linecap="round"/>
+  <path d="M280,1236 C292,1228 306,1222 322,1218 L322,1352 C322,1362 316,1368 306,1368 L286,1366 C280,1366 274,1360 274,1352 Z" fill="url(#gRefl)"/>
+  <path d="M280,1246 L278,1352" stroke="#f5958c" stroke-width="3" stroke-linecap="round" opacity=".7"/>
+  <path d="M280,1362 L318,1364" stroke="#f08078" stroke-width="3" stroke-linecap="round" opacity=".7"/>
+  <!-- light module: slanted dark box, mesh face high up, solid foot -->
+  <path class="dk" d="M342,1104 L376,1112 L362,1240 C360,1250 352,1256 342,1256 L316,1254 C308,1254 304,1248 306,1240 L320,1124 C322,1112 330,1104 342,1104 Z"/>
+  <path d="M332,1118 L364,1124 L350,1222 L318,1218 Z" fill="url(#pMeshD)"/>
+  <path d="M314,1222 L350,1226 L346,1250 L310,1248 Z" fill="#45494e"/>
+  <path d="M344,1108 L372,1114" stroke="#72767b" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M376,1118 L364,1250 L346,1352" fill="none" stroke="#56595f" stroke-width="3" stroke-linecap="round"/>
+  <!-- gold trim line down the blade's right edge -->
+  <path d="M440,1090 C443,1140 442,1180 438,1214 C433,1246 424,1278 414,1316 L398,1400" fill="none" class="goldL" stroke-width="5" stroke-linecap="round"/>
+
+  <!-- gold handle: a squared loop, its back leg running down the shield -->
+  <path d="M308,1176 L308,1090 C308,1072 318,1066 334,1066 C350,1066 358,1072 362,1084 L390,1192" fill="none" stroke="url(#gGoldRing)" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M302,1166 L302,1092 C302,1076 310,1070 326,1069" fill="none" stroke="#f6e6bb" stroke-width="4" stroke-linecap="round"/>
+  <path class="sh" d="M371,1094 L394,1188" stroke="#000" stroke-width="6" stroke-linecap="round" opacity=".25"/>
+
+  <!-- pivot housing and leading arm down to the axle, gold rings -->
+  <path class="fork" d="M346,1440 C346,1410 366,1398 392,1398 C420,1398 438,1414 440,1440 L498,1530 C506,1556 494,1580 470,1582 C454,1584 444,1578 436,1568 L366,1484 C354,1472 346,1458 346,1440 Z"/>
+  <path d="M436,1438 L496,1528" stroke="#62666b" stroke-width="3.5" stroke-linecap="round"/>
+  <path class="sh" d="M366,1484 L436,1568 C444,1578 454,1584 470,1582 C458,1574 446,1562 438,1550 L380,1478 Z" opacity=".4"/>
+  <ellipse class="blk2" cx="389" cy="1442" rx="36" ry="38" transform="rotate(8 389 1442)"/>
+  <ellipse class="goldR" cx="391" cy="1441" rx="29" ry="31" transform="rotate(8 391 1441)" fill="none" stroke-width="11"/>
+  <ellipse cx="391" cy="1441" rx="29" ry="31" transform="rotate(8 391 1441)" fill="none" stroke="#fff6dc" stroke-width="2.5" stroke-dasharray="40 200" stroke-dashoffset="150"/>
+  <ellipse cx="392" cy="1441" rx="19" ry="21" transform="rotate(8 392 1441)" fill="#2b2e32"/>
+  <ellipse class="blk2" cx="469" cy="1554" rx="22" ry="23" transform="rotate(8 469 1554)"/>
+  <ellipse class="goldR" cx="471" cy="1553" rx="17" ry="18" transform="rotate(8 471 1553)" fill="none" stroke-width="8"/>
+  <ellipse cx="472" cy="1553" rx="10" ry="11" transform="rotate(8 472 1553)" fill="#2b2e32"/>
+
+  <!-- front brake: black cable down out of the body into the red caliper -->
+  <path class="cable" d="M486,1320 C506,1372 522,1402 522,1432 C522,1452 514,1466 504,1474" fill="none" stroke-width="4.5" stroke-linecap="round"/>
+  <path class="blk" d="M464,1486 L488,1472 L496,1508 L472,1518 Z"/>
+  <path class="red" d="M478,1454 C488,1446 512,1446 520,1454 C526,1462 526,1500 520,1510 C512,1518 490,1518 482,1510 C476,1500 474,1464 478,1454 Z"/>
+  <ellipse class="redL" cx="499" cy="1482" rx="12" ry="14"/><ellipse class="red" cx="499" cy="1482" rx="6" ry="7"/>
+  <circle class="blk2" cx="486" cy="1460" r="3"/><circle class="blk2" cx="514" cy="1504" r="3"/>
+</g>
+</svg>

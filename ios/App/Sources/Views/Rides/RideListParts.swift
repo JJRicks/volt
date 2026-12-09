@@ -56,15 +56,14 @@ struct RouteThumbView: View {
     }
 }
 
-/// RidesScreen's record card on All rides (refresh, ALL mode): the red Start recording button with the record glyph
-/// (Simulating · Exit while simulating: it looks disabled, but a tap leaves the simulation), then Connect to record while
-/// the scooter isn't ready. The whole card goes while a ride records (the live card above takes its place). The iPhone
+/// RidesScreen's record card on All rides (refresh, ALL mode): the red Start recording button with the record glyph,
+/// then Connect to record while the scooter isn't ready. In the simulation it starts a simulated ride (iPhone-only:
+/// Android's says Simulating · Exit and leaves the simulation). The whole card goes while a ride records (the live card above takes its place). The iPhone
 /// shows "Saving phone sensors…", disabled, while the last ride's phone files are still being written (#866 r1).
 struct AllRidesRecordCard: View {
     @ObservedObject var rides: RideController
     let model: AppModel
     let ready: Bool
-    let simulating: Bool
     /// The last ride's phone files are still being written (PhoneSensors.isSaving, read by the parent: #885 r1 F03).
     let saving: Bool
     @ObservedObject var bluetooth: BluetoothHub
@@ -74,8 +73,8 @@ struct AllRidesRecordCard: View {
     nonisolated(unsafe) static var drawn: ((Bool) -> Void)?
     #endif
 
-    init(rides: RideController, model: AppModel, ready: Bool, simulating: Bool, saving: Bool) {
-        self.rides = rides; self.model = model; self.ready = ready; self.simulating = simulating; self.saving = saving
+    init(rides: RideController, model: AppModel, ready: Bool, saving: Bool) {
+        self.rides = rides; self.model = model; self.ready = ready; self.saving = saving
         bluetooth = model.bluetooth
     }
 
@@ -101,20 +100,19 @@ struct AllRidesRecordCard: View {
 
     var body: some View {
         #if DEBUG
-        let _ = AllRidesRecordCard.drawn?(AllRidesRecordCard.enabled(simulating: simulating, storage: rides.storageReady, ready: ready,
-                                                                     saving: saving))
+        let _ = AllRidesRecordCard.drawn?(AllRidesRecordCard.enabled(storage: rides.storageReady, ready: ready, saving: saving))
         #endif
         if !rides.recording {
             VStack(spacing: 0) {
                 Button(action: { RidePageContent.recordTapped(model) }) {
                     HStack(spacing: 8) {
                         VoltLineIcon(key: "record", size: 17)
-                        Text(simulating ? L.rideSimulatingExit : saving ? L.ridesSavingSensors : L.ridesStartRecording)
+                        Text(saving ? L.ridesSavingSensors : L.ridesStartRecording)
                     }
                 }
-                .buttonStyle(AllRidesRecordButtonStyle(simulating: simulating))
-                .disabled(!AllRidesRecordCard.enabled(simulating: simulating, storage: rides.storageReady, ready: ready, saving: saving))
-                .accessibilityLabel(simulating ? L.rideSimulatingExitSpoken : saving ? L.ridesSavingSensors : L.ridesStartRecording)
+                .buttonStyle(AllRidesRecordButtonStyle())
+                .disabled(!AllRidesRecordCard.enabled(storage: rides.storageReady, ready: ready, saving: saving))
+                .accessibilityLabel(saving ? L.ridesSavingSensors : L.ridesStartRecording)
                 .accessibilityIdentifier("rides-start-recording")
                 .padding(.bottom, 4)
                 if !ready {
@@ -135,21 +133,20 @@ struct AllRidesRecordCard: View {
         }
     }
 
-    /// RidesScreen.refresh: recordButton.setEnabled(simulating || (rides != null && !saving && ready)).
-    static func enabled(simulating: Bool, storage: Bool, ready: Bool, saving: Bool = false) -> Bool {
-        simulating || (storage && !saving && ready)
+    /// RidesScreen.refresh: recordButton.setEnabled(rides != null && !saving && ready); the simulation is ready once its
+    /// simulated scooter is (Android's `simulating ||` leaves the simulation instead).
+    static func enabled(storage: Bool, ready: Bool, saving: Bool = false) -> Bool {
+        storage && !saving && ready
     }
 
 }
 
-/// Ui.button for Start recording: the accent fill and white words; raised and muted while disabled, and while simulating
-/// (when a tap still leaves the simulation).
+/// Ui.button for Start recording: the accent fill and white words; raised and muted while disabled.
 private struct AllRidesRecordButtonStyle: ButtonStyle {
-    let simulating: Bool
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
-        let live = enabled && !simulating
+        let live = enabled
         configuration.label
             .font(VoltType.button.font)
             .multilineTextAlignment(.center)

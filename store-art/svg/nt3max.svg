@@ -1,0 +1,261 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 674 674" width="674" height="674">
+<!-- NT3 Max, hand-drawn illustration for Volt (style A, "close"). This file also shows for the S2 (26142) and the S60.
+     Every shape written by hand from points measured on the bundled photo (674x674). No wordmark, no model text, no
+     badges or labels: those areas are plain body colour.
+     Measured: bbox x 104-524, y 23-657; contacts front (154,657) rear (468,642); stem centre c(y) = 227.5 - 0.19*(y-143),
+     tube 20 px (143: 217-238, 263: 195-214, 343: 180-199); bar from (113,65) to (328,41); head plate 196-243 x 26-45;
+     light fin 224-250 x 63-125; clamp 157-177 x 363-420; head tube 150-194 x 403-500; beam upper edge 448:194 498:231
+     553:272; mudguard tip (133,493); deck side 250-447 x 550-596; rear kick-up from (391,548) to (418,523);
+     front tyre 104-207 x 530-657; rear tyre 415-518 x 523-643; rear fender to x 524.
+     Line widths scaled by 674/2048 = 0.329 (never under 1.5). -->
+<style>
+.stem{fill:url(#gStem)} .htube{fill:url(#gHTube)} .silv{fill:url(#gSilv)} .silvL{fill:url(#gSilvL)} .silvD{fill:url(#gSilvD)}
+.blk{fill:url(#gBlk)} .blk2{fill:#1e2023} .grip{fill:url(#gGrip)} .dk{fill:url(#gDark)}
+.side{fill:url(#gSide)} .tyreF{fill:url(#gTreadF)} .tyreR{fill:url(#gTreadR)} .treadG{fill:#2a2c2f}
+.rimD{fill:#2a2c2f} .hubS{fill:url(#gHub)} .ringS{stroke:url(#gRing)} .boltG{fill:#3a3d41}
+.fin{fill:url(#gFin)} .refl{fill:url(#gRefl)} .amber{fill:url(#gAmber)} .screen{fill:url(#gScreen)}
+.cable{stroke:#1e2023} .sh{fill:#000} .hi{fill:none}
+</style>
+<defs>
+  <linearGradient id="gStem" gradientUnits="userSpaceOnUse" x1="197" y1="248" x2="217" y2="252">
+    <stop offset="0" stop-color="#6a6e72"/><stop offset=".12" stop-color="#96999d"/>
+    <stop offset=".3" stop-color="#cfd1d4"/><stop offset=".45" stop-color="#b3b6b9"/>
+    <stop offset=".75" stop-color="#8a8d91"/><stop offset="1" stop-color="#686c70"/>
+  </linearGradient>
+  <linearGradient id="gStemU" gradientUnits="userSpaceOnUse" x1="207" y1="86" x2="227" y2="81">
+    <stop offset="0" stop-color="#6a6e72"/><stop offset=".12" stop-color="#96999d"/>
+    <stop offset=".3" stop-color="#cfd1d4"/><stop offset=".45" stop-color="#b3b6b9"/>
+    <stop offset=".75" stop-color="#8a8d91"/><stop offset="1" stop-color="#686c70"/>
+  </linearGradient>
+  <linearGradient id="gHTube" gradientUnits="userSpaceOnUse" x1="150" y1="452" x2="194" y2="456">
+    <stop offset="0" stop-color="#6a6e72"/><stop offset=".15" stop-color="#9c9fa3"/>
+    <stop offset=".35" stop-color="#d6d8db"/><stop offset=".55" stop-color="#b3b6b9"/>
+    <stop offset=".8" stop-color="#85888c"/><stop offset="1" stop-color="#65696d"/>
+  </linearGradient>
+  <linearGradient id="gSilv" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#d4d6d9"/><stop offset=".5" stop-color="#c3c6c9"/><stop offset="1" stop-color="#a9acb0"/>
+  </linearGradient>
+  <linearGradient id="gSilvL" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#e2e3e5"/><stop offset=".6" stop-color="#d0d2d5"/><stop offset="1" stop-color="#b8bbbe"/>
+  </linearGradient>
+  <linearGradient id="gSilvD" x1="0" y1="0" x2="1" y2="0">
+    <stop offset="0" stop-color="#85898e"/><stop offset="1" stop-color="#a8acb0"/>
+  </linearGradient>
+  <linearGradient id="gBlk" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#4a4e53"/><stop offset="1" stop-color="#26292c"/>
+  </linearGradient>
+  <linearGradient id="gGrip" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#a6a9ad"/><stop offset=".5" stop-color="#85888c"/><stop offset="1" stop-color="#606367"/>
+  </linearGradient>
+  <linearGradient id="gDark" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#3e4247"/><stop offset="1" stop-color="#232629"/>
+  </linearGradient>
+  <linearGradient id="gHub" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#d6d8db"/><stop offset=".55" stop-color="#a7aaae"/><stop offset="1" stop-color="#6f7378"/>
+  </linearGradient>
+  <linearGradient id="gRing" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#e8e9eb"/><stop offset=".5" stop-color="#b9bcc0"/><stop offset="1" stop-color="#85898e"/>
+  </linearGradient>
+  <linearGradient id="gFin" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#e3e4e6"/><stop offset="1" stop-color="#c2c4c7"/>
+  </linearGradient>
+  <linearGradient id="gScreen" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#4a4e53"/><stop offset="1" stop-color="#26292c"/>
+  </linearGradient>
+  <linearGradient id="gRefl" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#f07a74"/><stop offset="1" stop-color="#c63c37"/>
+  </linearGradient>
+  <linearGradient id="gAmber" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#f28a4a"/><stop offset="1" stop-color="#d4561f"/>
+  </linearGradient>
+  <radialGradient id="gSide" cx=".52" cy=".5" r=".5">
+    <stop offset=".8" stop-color="#36383b"/><stop offset=".92" stop-color="#505357"/><stop offset="1" stop-color="#3a3c3f"/>
+  </radialGradient>
+  <linearGradient id="gTreadF" gradientUnits="userSpaceOnUse" x1="104" y1="0" x2="125" y2="0">
+    <stop offset="0" stop-color="#38393c"/><stop offset=".6" stop-color="#525457"/><stop offset="1" stop-color="#424447"/>
+  </linearGradient>
+  <linearGradient id="gTreadR" gradientUnits="userSpaceOnUse" x1="418" y1="0" x2="440" y2="0">
+    <stop offset="0" stop-color="#38393c"/><stop offset=".6" stop-color="#525457"/><stop offset="1" stop-color="#424447"/>
+  </linearGradient>
+  <pattern id="pGrip" patternUnits="userSpaceOnUse" width="3" height="3" patternTransform="rotate(-6)">
+    <rect x="0" y="0" width="1.5" height="3" fill="#6d7074"/>
+  </pattern>
+  <clipPath id="cTreadF"><ellipse cx="150.0" cy="593.0" rx="46.0" ry="62.0" transform="rotate(5.0 150.0 593.0)"/><ellipse cx="151.6" cy="593.2" rx="46.6" ry="62.3" transform="rotate(6.0 151.6 593.2)"/><ellipse cx="153.2" cy="593.4" rx="47.2" ry="62.6" transform="rotate(7.0 153.2 593.4)"/><ellipse cx="154.8" cy="593.6" rx="47.8" ry="62.9" transform="rotate(8.0 154.8 593.6)"/><ellipse cx="156.4" cy="593.8" rx="48.4" ry="63.2" transform="rotate(9.0 156.4 593.8)"/><ellipse cx="158.0" cy="594.0" rx="49.0" ry="63.5" transform="rotate(10.0 158.0 594.0)"/></clipPath>
+  <clipPath id="cTreadR"><ellipse cx="467.0" cy="583.0" rx="44.0" ry="59.0" transform="rotate(6.0 467.0 583.0)"/><ellipse cx="467.8" cy="583.0" rx="44.2" ry="59.2" transform="rotate(6.8 467.8 583.0)"/><ellipse cx="468.6" cy="583.0" rx="44.4" ry="59.4" transform="rotate(7.6 468.6 583.0)"/><ellipse cx="469.4" cy="583.0" rx="44.6" ry="59.6" transform="rotate(8.4 469.4 583.0)"/><ellipse cx="470.2" cy="583.0" rx="44.8" ry="59.8" transform="rotate(9.2 470.2 583.0)"/><ellipse cx="471.0" cy="583.0" rx="45.0" ry="60.0" transform="rotate(10.0 471.0 583.0)"/></clipPath>
+</defs>
+<!-- placement nudge (SECOND-PASS.md item 3, Dec 9 2026): the whole body moved 0 px right, 1 px down -->
+<g transform="translate(0 1)">
+
+<!-- ============ REAR ============ -->
+<g id="rear">
+  <!-- rear fender: dark inside, a silver band over the top, and the round tail-light end -->
+  <path class="dk" d="M440,527 C462,519 492,518 508,528 C518,536 523,550 523,575 L523,591 L515,592 L514,574 C513,555 507,543 495,535 C481,528 462,528 447,535 Z"/>
+  <path class="silv" d="M443,526 C462,518 491,517 507,527 C516,533 521,543 522,555 L516,555 C514,546 510,539 503,534 C489,526 465,526 448,533 Z"/>
+  <path class="hi" d="M446,525 C464,519 490,518 505,526" stroke="#f1f2f3" stroke-width="1.5" stroke-linecap="round"/>
+  <path class="silvD" d="M494,522 L510,521 C515,521 517,525 517,530 C517,535 515,539 510,539 L496,539 Z"/>
+  <ellipse fill="#c9cccf" cx="511" cy="530" rx="5" ry="8"/>
+
+  <!-- rear wheel: tyre sweep, tread, sidewall, silver rim ring, big silver hub motor -->
+  <g class="tyreR"><ellipse cx="467.0" cy="583.0" rx="44.0" ry="59.0" transform="rotate(6.0 467.0 583.0)"/><ellipse cx="467.8" cy="583.0" rx="44.2" ry="59.2" transform="rotate(6.8 467.8 583.0)"/><ellipse cx="468.6" cy="583.0" rx="44.4" ry="59.4" transform="rotate(7.6 468.6 583.0)"/><ellipse cx="469.4" cy="583.0" rx="44.6" ry="59.6" transform="rotate(8.4 469.4 583.0)"/><ellipse cx="470.2" cy="583.0" rx="44.8" ry="59.8" transform="rotate(9.2 470.2 583.0)"/><ellipse cx="471.0" cy="583.0" rx="45.0" ry="60.0" transform="rotate(10.0 471.0 583.0)"/></g>
+  <g class="treadG" clip-path="url(#cTreadR)"><path d="M465.5,641.9 L461.7,642.0 L458.8,641.6 L462.6,641.8 Z M461.7,642.0 L467.3,642.7 L464.2,642.6 L458.8,641.6 Z M456.4,640.9 L452.7,639.6 L450.0,638.3 L453.5,640.0 Z M452.7,639.6 L458.0,641.4 L455.1,640.4 L450.0,638.3 Z M447.7,637.4 L444.4,634.7 L442.0,632.7 L445.1,635.8 Z M444.4,634.7 L449.2,637.6 L446.6,635.8 L442.0,632.7 Z M439.9,631.5 L437.2,627.6 L435.1,624.9 L437.6,629.2 Z M437.2,627.6 L441.4,631.3 L439.2,628.9 L435.1,624.9 Z M433.2,623.5 L431.3,618.5 L429.8,615.2 L431.4,620.5 Z M431.3,618.5 L434.9,623.0 L433.1,619.9 L429.8,615.2 Z M428.1,613.7 L427.1,607.8 L426.2,604.2 L426.8,610.3 Z M427.1,607.8 L429.9,612.9 L428.7,609.4 L426.2,604.2 Z M424.6,602.6 L424.8,596.1 L424.4,592.2 L423.9,598.8 Z M424.8,596.1 L426.8,601.5 L426.2,597.7 L424.4,592.2 Z M423.1,590.6 L424.3,583.8 L424.6,579.8 L423.0,586.7 Z M424.3,583.8 L425.5,589.3 L425.6,585.3 L424.6,579.8 Z M423.4,578.3 L425.8,571.4 L426.7,567.6 L423.9,574.4 Z M425.8,571.4 L426.3,576.8 L426.9,572.9 L426.7,567.6 Z M425.7,566.2 L429.2,559.6 L430.7,556.0 L426.8,562.5 Z M429.2,559.6 L429.0,564.6 L430.2,560.8 L430.7,556.0 Z M429.7,554.8 L434.4,548.8 L436.4,545.6 L431.4,551.4 Z M434.4,548.8 L433.5,553.2 L435.3,549.8 L436.4,545.6 Z M435.5,544.7 L441.0,539.5 L443.4,536.9 L437.6,541.8 Z M441.0,539.5 L439.6,543.1 L441.9,540.2 L443.4,536.9 Z M442.6,536.2 L448.9,532.0 L451.6,530.1 L445.1,533.9 Z M448.9,532.0 L447.1,534.7 L449.8,532.5 L451.6,530.1 Z M450.7,529.8 L457.7,526.8 L460.6,525.7 L453.5,528.2 Z M457.7,526.8 L455.7,528.5 L458.6,527.0 L460.6,525.7 Z M459.6,525.7 L466.9,524.1 L469.9,523.8 L462.6,524.9 Z M466.9,524.1 L464.9,524.6 L467.9,523.9 L469.9,523.8 Z"/></g>
+  <ellipse class="side" cx="471" cy="583" rx="45" ry="60" transform="rotate(8 471 583)" />
+  <ellipse class="rimD" cx="475" cy="584" rx="38" ry="51" transform="rotate(8 475 584)"/>
+  <ellipse class="ringS" cx="475" cy="584" rx="36" ry="49" transform="rotate(8 475 584)" fill="none" stroke-width="3.2"/>
+  <ellipse class="hubS" cx="478" cy="586" rx="25" ry="34" transform="rotate(8 478 586)"/>
+  <ellipse class="hi" cx="478" cy="586" rx="25" ry="34" transform="rotate(8 478 586)" stroke="#5d6166" stroke-width="1.5"/>
+  <g class="boltG"><ellipse cx="493.7" cy="596.4" rx="1.6" ry="2.2" transform="rotate(8 493.7 596.4)"/><ellipse cx="478.6" cy="609.8" rx="1.6" ry="2.2" transform="rotate(8 478.6 609.8)"/><ellipse cx="464.0" cy="599.5" rx="1.6" ry="2.2" transform="rotate(8 464.0 599.5)"/><ellipse cx="464.3" cy="575.6" rx="1.6" ry="2.2" transform="rotate(8 464.3 575.6)"/><ellipse cx="479.4" cy="562.2" rx="1.6" ry="2.2" transform="rotate(8 479.4 562.2)"/><ellipse cx="494.0" cy="572.5" rx="1.6" ry="2.2" transform="rotate(8 494.0 572.5)"/></g>
+  <ellipse fill="#8a8e93" cx="480" cy="587" rx="7" ry="9" transform="rotate(8 480 587)"/>
+
+  <!-- rear swing arm: a silver blade from the deck's end down to the axle -->
+  <path class="silv" d="M424,551 L447,550 L518,597 L513,610 L501,609 L430,567 Z"/>
+  <path class="silvL" d="M424,551 L447,550 L518,597 L511,600 L442,556 L426,556 Z"/>
+  <path class="hi" d="M426,551 L446,550 L516,597" stroke="#f4f5f6" stroke-width="1.5"/>
+  <ellipse class="blk2" cx="508" cy="604" rx="4" ry="5" transform="rotate(8 508 604)"/>
+  <ellipse fill="#a6a9ad" cx="508.5" cy="604" rx="2" ry="2.5"/>
+</g>
+
+<!-- ============ DECK ============ -->
+<g id="deck">
+  <!-- under-deck: dark battery tray and the kickstand -->
+  <path class="dk" d="M258,586 L418,586 L412,594 L367,597 L254,598 Z"/>
+  <path class="blk" d="M306,592 L316,592 L316,601 L306,601 Z"/>
+  <path class="hi" d="M307,593 L315,593" stroke="#7a7e84" stroke-width="1"/>
+  <!-- deck side: a light silver slab with a lower lip; dark chevron inset at the front; amber reflector -->
+  <path class="silvL" d="M250,555 L416,552 L447,559 L447,583 L423,594 L253,596 Z"/>
+  <path class="silvD" d="M253,588 L425,587 L423,594 L253,596 Z"/>
+  <path class="hi" d="M251,555.5 L416,552.5 L446,559" stroke="#f4f5f6" stroke-width="1.5"/>
+  <path class="sh" d="M416,552 L447,559 L447,583 L423,594 L425,560 Z" opacity=".12"/>
+  <path class="blk2" d="M255,561 L292,561 L303,575 L292,589 L256,589 L266,575 Z"/>
+  <path class="hi" d="M256,561.5 L292,561.5 L302,575" stroke="#5d6166" stroke-width="1.2"/>
+  <rect class="amber" x="397" y="563" width="24" height="11" rx="5.5"/>
+  <path class="hi" d="M401,565.5 L416,565.5" stroke="#f9b183" stroke-width="1" stroke-linecap="round"/>
+  <!-- deck top: thin light strip seen nearly edge-on -->
+  <path fill="#b9bcc0" d="M272,552 L391,549 L391,553 L272,555 Z"/>
+  <!-- rear kick-up: an angular silver plate rising to the fender, with a small latch -->
+  <path class="silv" d="M391,550 L418,523 L447,520 L447,552 Z"/>
+  <path class="silvL" d="M391,550 L418,523 L447,520 L438,529 L420,531 L398,549 Z"/>
+  <path class="hi" d="M392,549 L418,524 L446,521" stroke="#f4f5f6" stroke-width="1.5"/>
+  <path class="blk2" d="M426,520 L440,519 L441,527 L427,528 Z"/>
+  <path fill="#9a9ea3" d="M429,521 L438,520.5 L438,524 L429,524.5 Z"/>
+</g>
+
+<!-- ============ STEM, HEAD, BARS ============ -->
+<g id="stem">
+  <!-- handlebar from (113,65) to (328,41): dark bar, grey rubber grips -->
+  <path d="M165,60 L285,46" stroke="#45484c" stroke-width="10" stroke-linecap="round"/>
+  <path d="M165,56 L285,42" stroke="#6d7175" stroke-width="1.5" stroke-linecap="round"/>
+  <rect class="grip" x="276" y="34.5" width="52" height="16" rx="7.5" transform="rotate(-6.2 302 42.5)"/>
+  <rect x="281" y="38" width="42" height="9" fill="url(#pGrip)" opacity=".5" transform="rotate(-6.2 302 42.5)"/>
+  <rect fill="#6d7074" x="324" y="35" width="5" height="15" rx="2" transform="rotate(-6.2 326.5 42.5)"/>
+  <!-- right controls: throttle housing, bell, lever -->
+  <path class="blk" d="M252,40 L268,38 L270,52 L254,54 Z"/>
+  <path class="blk" d="M253,34 L259,34 L259,42 L253,42 Z"/>
+  <ellipse fill="#9fa3a7" cx="256" cy="31" rx="11" ry="6.5"/>
+  <ellipse fill="#d4d6d9" cx="255" cy="29.5" rx="7" ry="3.5"/>
+  <path class="blk" d="M240,52 L262,49 L290,55 L290,61 L262,61 L244,64 Z"/>
+  <path class="hi" d="M242,52.5 L262,50 L289,55.5" stroke="#6c7076" stroke-width="1"/>
+
+  <!-- stem tube -->
+  <path class="stem" d="M222,118 L243,118 L187,412 L166,412 Z"/>
+  <!-- upper stem: it bends forward above the fin into the head (45:212 -> 120:231) -->
+  <path class="stem" d="M202,44 L222,44 L243,122 L222,122 Z" style="fill:url(#gStemU)"/>
+  <path class="hi" d="M222,150 L203,250" stroke="#f1f2f3" stroke-width="1.5" stroke-linecap="round" opacity=".7"/>
+
+  <!-- head: a silver T-plate with the display tilted on top -->
+  <path class="silv" d="M195,26 L240,24 C243,26 244,28 243,31 L240,44 L232,48 L206,48 L199,42 Z"/>
+  <path class="hi" d="M196,26.5 L240,24.5" stroke="#eef0f2" stroke-width="1.5"/>
+  <path class="screen" d="M218,25 L238,22 C241,22 243,24 242,27 L240,38 L220,41 Z"/>
+  <path class="hi" d="M220,26 L238,23.5" stroke="#9aa3ad" stroke-width="1" opacity=".7"/>
+  <path class="silvD" d="M200,44 L226,44 L228,54 L204,56 Z"/>
+
+  <!-- light fin in front of the upper stem -->
+  <path class="fin" d="M220,62 L250,61 L244,94 L236,122 L230,100 Z"/>
+  <path class="hi" d="M221,62 L249,61.5" stroke="#ffffff" stroke-width="1.2"/>
+  <!-- small headlamp on the stem -->
+  <path class="silvD" d="M205,102 L216,102 L216,116 L206,116 Z"/>
+  <path class="silvD" d="M213,90 L226,90 L226,118 L213,118 Z"/>
+  <circle class="blk2" cx="210" cy="95" r="7.5"/>
+  <circle fill="#c9ccd0" cx="210" cy="95" r="5"/>
+  <circle fill="#f1f2f3" cx="209" cy="94" r="2.2"/>
+
+  <!-- left half of the bar in front: grip, switch block, lever -->
+  <rect class="grip" x="112" y="54" width="60" height="19" rx="9" transform="rotate(-6.2 142 63.5)"/>
+  <rect x="118" y="58" width="48" height="10" fill="url(#pGrip)" opacity=".5" transform="rotate(-6.2 142 63.5)"/>
+  <rect fill="#6d7074" x="111" y="57" width="5" height="15" rx="2" transform="rotate(-6.2 113.5 64.5)"/>
+  <path class="blk" d="M160,50 L185,47 L190,56 L191,69 L177,73 L160,66 Z"/>
+  <path class="hi" d="M161,50.5 L184,47.5" stroke="#6c7076" stroke-width="1"/>
+  <path class="blk" d="M150,62 L160,61 L162,72 L152,73 Z"/>
+  <path class="blk" d="M160,69 L163,72 L118,79 C115,79 114,76 117,75 Z"/>
+
+  <!-- black brake cables: two loops from the levers into the stem, then down its front to the frame -->
+  <g class="cable" fill="none" stroke-width="1.6" stroke-linecap="round">
+    <path d="M200,72 C190,95 186,125 193,150 C198,168 206,180 216,188"/>
+    <path d="M230,64 C240,90 242,118 238,145 C235,163 230,176 224,186"/>
+    <path d="M199,340 C204,390 212,450 220,500"/>
+    <path d="M203,340 C208,390 216,450 224,500"/>
+  </g>
+  <path class="blk2" d="M214,183 L226,182 L227,194 L215,195 Z"/>
+  <path class="blk2" d="M218,494 L227,492 L230,504 L221,506 Z"/>
+
+  <!-- folding clamp with its lever and a collar ring -->
+  <path class="silvD" d="M166,362 L176,360 L178,410 L160,412 L159,395 L163,380 Z"/>
+  <path class="blk" d="M161,382 L166,380 L167,400 L160,401 Z"/>
+  <circle class="blk2" cx="163" cy="410" r="2.2"/>
+  <path class="silv" d="M159,397 L197,397 L196,407 L158,407 Z"/>
+  <path class="hi" d="M160,397.5 L196,397.5" stroke="#f1f2f3" stroke-width="1.2"/>
+</g>
+
+<!-- ============ FRONT FRAME ============ -->
+<g id="neck">
+  <!-- fat head tube with a collar ring at the top and a lighter ring low down -->
+  <path class="htube" d="M158,405 L196,405 L189,415 L186,500 L150,500 L157,440 Z"/>
+  <path class="silv" d="M156,403 L197,403 L196,414 L157,414 Z"/>
+  <path class="sh" d="M155,427 L189,427 L189,432 L155,432 Z" opacity=".22"/>
+  <path class="silvL" d="M151,473 L188,473 L187,487 L150,487 Z"/>
+  <path class="sh" d="M150,486 L187,486 L187,489 L150,489 Z" opacity=".3"/>
+  <!-- the front frame: outline from the measured edge (443:190 463:205 483:221 503:234 523:249 543:264 553:273) -->
+  <path fill="#4f5256" d="M186,438 L190,443 L205,463 L221,483 L234,503 L249,523 L264,543 L273,553 L272,596 L251,594 L230,596 L205,610 L178,612 L170,560 L168,528 L157,513 L149,508 L139,503 L133,493 L150,488 L152,480 Z"/>
+  <!-- silver upper face of the beam -->
+  <path class="silv" d="M186,438 L190,443 L205,463 L221,483 L234,503 L249,523 L264,543 L273,553 L254,553 L191,466 L184,468 Z"/>
+  <path class="hi" d="M190,443 L205,463 L221,483 L234,503 L249,523 L264,543 L272,552" stroke="#f4f5f6" stroke-width="1.5"/>
+  <!-- narrow black inset band and the red reflector beside it -->
+  <path class="blk2" d="M180,472 L191,466 L254,551 L245,557 Z"/>
+  <rect class="refl" x="232" y="512" width="10" height="17" rx="5" transform="rotate(-36 237 520.5)"/>
+  <rect class="hi" x="232" y="512" width="10" height="17" rx="5" transform="rotate(-36 237 520.5)" stroke="#2a2c2f" stroke-width="1.2"/>
+  <!-- lower silver leg of the frame -->
+  <path class="silvL" d="M136,491 L178,486 L249,559 L241,566 L172,501 L146,505 Z"/>
+  <path class="hi" d="M138,491 L178,487 L248,559" stroke="#f4f5f6" stroke-width="1.3"/>
+  <path class="sh" d="M146,505 L172,501 L241,566 L236,570 L170,508 Z" opacity=".2"/>
+  <!-- deck front end with its dark chevron -->
+  <path class="silvD" d="M250,553 L273,553 L272,596 L251,594 Z"/>
+</g>
+
+<!-- ============ FRONT WHEEL ============ -->
+<g id="front-wheel">
+  <g class="tyreF"><ellipse cx="150.0" cy="593.0" rx="46.0" ry="62.0" transform="rotate(5.0 150.0 593.0)"/><ellipse cx="151.6" cy="593.2" rx="46.6" ry="62.3" transform="rotate(6.0 151.6 593.2)"/><ellipse cx="153.2" cy="593.4" rx="47.2" ry="62.6" transform="rotate(7.0 153.2 593.4)"/><ellipse cx="154.8" cy="593.6" rx="47.8" ry="62.9" transform="rotate(8.0 154.8 593.6)"/><ellipse cx="156.4" cy="593.8" rx="48.4" ry="63.2" transform="rotate(9.0 156.4 593.8)"/><ellipse cx="158.0" cy="594.0" rx="49.0" ry="63.5" transform="rotate(10.0 158.0 594.0)"/></g>
+  <g class="treadG" clip-path="url(#cTreadF)"><path d="M144.8,654.9 L142.0,654.9 L139.1,654.0 L141.9,654.5 Z M142.0,654.9 L148.9,656.8 L145.9,656.2 L139.1,654.0 Z M136.0,652.9 L133.2,651.4 L130.6,649.8 L133.2,651.7 Z M133.2,651.4 L139.7,654.3 L136.8,653.0 L130.6,649.8 Z M127.7,648.6 L125.2,645.7 L122.9,643.4 L125.2,646.7 Z M125.2,645.7 L131.1,649.4 L128.5,647.4 L122.9,643.4 Z M120.2,642.1 L118.4,638.0 L116.4,635.1 L118.1,639.7 Z M118.4,638.0 L123.5,642.5 L121.4,639.8 L116.4,635.1 Z M114.0,633.8 L112.9,628.5 L111.4,625.2 L112.2,630.8 Z M112.9,628.5 L117.3,633.7 L115.6,630.5 L111.4,625.2 Z M109.1,623.9 L108.9,617.7 L108.0,614.1 L107.9,620.5 Z M108.9,617.7 L112.6,623.3 L111.4,619.7 L108.0,614.1 Z M105.8,612.9 L106.7,606.0 L106.4,602.1 L105.1,609.1 Z M106.7,606.0 L109.6,611.8 L109.0,608.0 L106.4,602.1 Z M104.2,601.0 L106.4,593.8 L106.6,589.9 L104.1,597.2 Z M106.4,593.8 L108.5,599.7 L108.5,595.7 L106.6,589.9 Z M104.4,588.9 L107.8,581.6 L108.7,577.8 L104.9,585.0 Z M107.8,581.6 L109.2,587.3 L109.9,583.3 L108.7,577.8 Z M106.4,576.9 L111.1,569.8 L112.4,566.3 L107.4,573.2 Z M111.1,569.8 L111.8,575.1 L113.0,571.4 L112.4,566.3 Z M110.1,565.6 L115.9,559.0 L117.8,555.8 L111.6,562.1 Z M115.9,559.0 L116.2,563.7 L118.0,560.3 L117.8,555.8 Z M115.3,555.3 L122.3,549.5 L124.6,546.8 L117.2,552.2 Z M122.3,549.5 L122.2,553.5 L124.4,550.5 L124.6,546.8 Z M121.8,546.4 L129.8,541.7 L132.5,539.6 L124.2,543.9 Z M129.8,541.7 L129.5,544.8 L132.1,542.4 L132.5,539.6 Z M129.5,539.3 L138.3,535.8 L141.2,534.4 L132.1,537.5 Z M138.3,535.8 L137.9,538.0 L140.8,536.3 L141.2,534.4 Z M138.0,534.3 L147.4,532.2 L150.4,531.5 L140.8,533.2 Z M147.4,532.2 L147.1,533.4 L150.1,532.3 L150.4,531.5 Z M146.9,531.6 L156.8,530.9 L159.8,531.0 L149.8,531.2 Z M156.8,530.9 L156.7,531.0 L159.7,530.8 L159.8,531.0 Z"/></g>
+  <ellipse class="side" cx="158" cy="594" rx="49" ry="63.5" transform="rotate(8 158 594)" />
+  <ellipse class="rimD" cx="161" cy="595" rx="41" ry="54" transform="rotate(8 161 595)"/>
+  <ellipse class="ringS" cx="161" cy="595" rx="39" ry="52" transform="rotate(8 161 595)" fill="none" stroke-width="3.4"/>
+  <ellipse class="hubS" cx="165" cy="597" rx="23" ry="30" transform="rotate(8 165 597)"/>
+  <ellipse class="hi" cx="165" cy="597" rx="23" ry="30" transform="rotate(8 165 597)" stroke="#5d6166" stroke-width="1.5"/>
+  <g class="boltG"><ellipse cx="178.2" cy="609.8" rx="1.6" ry="2.2" transform="rotate(8 178.2 609.8)"/><ellipse cx="162.9" cy="618.8" rx="1.6" ry="2.2" transform="rotate(8 162.9 618.8)"/><ellipse cx="150.7" cy="606.0" rx="1.6" ry="2.2" transform="rotate(8 150.7 606.0)"/><ellipse cx="153.8" cy="584.2" rx="1.6" ry="2.2" transform="rotate(8 153.8 584.2)"/><ellipse cx="169.1" cy="575.2" rx="1.6" ry="2.2" transform="rotate(8 169.1 575.2)"/><ellipse cx="181.3" cy="588.0" rx="1.6" ry="2.2" transform="rotate(8 181.3 588.0)"/></g>
+  <ellipse fill="#8a8e93" cx="167" cy="598" rx="7" ry="9" transform="rotate(8 167 598)"/>
+  <!-- strut from the mudguard down to the axle side -->
+  <path d="M151,500 L149,536" stroke="#1e2023" stroke-width="2" stroke-linecap="round"/>
+</g>
+
+<!-- ============ FRONT ARM, MUDGUARD ============ -->
+<g id="fork">
+  <!-- front mudguard: a flat black plate pointing forward -->
+  <path class="blk" d="M132,492 L150,488 L182,486 L184,494 L150,500 L136,501 Z"/>
+  <path class="hi" d="M133,492 L150,488.5 L181,486.5" stroke="#6d7177" stroke-width="1.2"/>
+  <!-- front swing arm: a silver blade from the deck's front down to the axle -->
+  <path class="silv" d="M256,557 L263,566 L188,613 L177,611 L174,600 Z"/>
+  <path class="silvL" d="M256,557 L261,562 L181,605 L174,600 Z"/>
+  <path class="hi" d="M255,557.5 L175,600" stroke="#f4f5f6" stroke-width="1.5"/>
+  <ellipse class="blk2" cx="180" cy="605" rx="5" ry="6" transform="rotate(8 180 605)"/>
+  <ellipse fill="#a6a9ad" cx="180.5" cy="605" rx="2.4" ry="3"/>
+</g>
+</g>
+</svg>

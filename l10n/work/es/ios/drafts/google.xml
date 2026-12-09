@@ -1,0 +1,155 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Draft google: written by tools/l10n/council.py; staging only, never compiled. -->
+<resources xmlns:volt="https://volt.jjricks.com/ns/l10n" volt:provider="google" volt:model="gemini-3.8-flash" volt:prompt="standard">
+    <string name="ios_scooters_yours" volt:src="faafee08b24dc8387581a9d28ab5f614aaeff96d">Tus patinetes</string>
+    <string name="ios_scooters_none" volt:src="52f33f5e835ed8a7332ce28f92cb6192b876e5f9">Todavía no hay patinetes.</string>
+    <string name="ios_scooters_none_hint" volt:src="06d40e169849e14cbea7913140676c01ce20de39">Agrega tu patinete con su clave de propietario o prueba Volt sin ninguna.</string>
+    <string name="ios_simulation_try" volt:src="0c55d0b174d6ec68454ff4ffb5681ab3bc7e28db">Probar sin patinete</string>
+    <string name="ios_simulation_try_hint" volt:src="1778c6c8eaa322c670fec16c98d842edfed62bea">Un UT5 MAX simulado en su cargador. No se conecta nada.</string>
+    <string name="ios_maps_source_apple" volt:src="5eba20476eb36ef74251b702393012701e400dbf">Apple Maps</string>
+    <string name="ios_maps_consent_message" volt:src="f0d97c7d0506e691eeea4f6df94481b8bcfe91b8">Apple ve tu IP y el área del mapa. Los viajes permanecen en el teléfono.</string>
+    <string name="ios_scooters_forget_message" volt:src="b1c10d7348cfdce0b34da54670df16ba7791357f">Se eliminará su configuración de conexión y la clave de propietario de este iPhone.</string>
+    <string name="ios_scooters_forget_save_key_title" volt:src="b8a4988f4ab77c6c7c8dc3845bee08212e185d92">Guardar la clave de propietario primero</string>
+    <string name="ios_scooters_forget_save_key_body" volt:src="2c5daf6f262074bac50de14af18bb99801b4d03a">Este iPhone contiene la única copia que Volt tiene de la clave de propietario de este patinete, y el patinete sigue vinculado a ella. Anótala o cópiala en un lugar seguro antes de olvidar el patinete.</string>
+    <string name="ios_key_copy" volt:src="67541f2191dd538ea6a6bce7009fa1ddcc58b2db">Copiar clave</string>
+    <string name="ios_key_copied" volt:src="5907763974aa885970ba10ec245e1260ebffab2c">Copiada</string>
+    <string name="ios_key_saved_confirm" volt:src="3b866e1b5509b0e12e10527cbc1d4e478d8e2101">He guardado esta clave en un lugar seguro</string>
+    <string name="ios_keys_saved_confirm" volt:src="dc7bcd72f3061b1e256bed6549ab8641e329a63e">He guardado estas claves en un lugar seguro</string>
+    <string name="ios_key_saved_label" volt:src="59094ccdc37d9021ad47aa77ec377caa1d65e61b">Clave guardada</string>
+    <string name="ios_key_pending_label" volt:src="43c0c53d62cd1c41cd661c6653d4fe91536a2b26">Clave nueva, no confirmada aún</string>
+    <string name="ios_key_replace_pending_title" volt:src="beb432d2fba061e2f67f2bb362c61bc1c241b0b4">¿Reemplazar la clave pendiente?</string>
+    <string name="ios_key_replace_pending_message" volt:src="c897aab691bf7296eae30dc811d66eb7c218a87b">Una clave nueva para este patinete todavía está esperando la comprobación de propietario. Si agregas otra clave, se reemplazará.</string>
+    <string name="ios_key_replace_pending_save_body" volt:src="14943162daf8d0134738988ba6640382573baf35">Es posible que el patinete ya esté vinculado a la clave pendiente. Anótala o cópiala en un lugar seguro antes de reemplazarla.</string>
+    <string name="ios_simulation_scooter_name" volt:src="0468e688256b544b9d6ac3fc1490dfcec2d64952">UT5 MAX simulado</string>
+    <string name="ios_ble_waiting" volt:src="d66f729c279804b311bc8046951d9e210b362ed6">Esperando Bluetooth</string>
+    <string name="ios_ble_off" volt:src="3fefbaf8e5b765479d5aac3eaf07a92560a84c20">El Bluetooth está desactivado</string>
+    <string name="ios_ble_denied" volt:src="e329b3e3d8b3add110b6fbb01b93011a9b276e6e">El acceso a Bluetooth está desactivado para Volt en Ajustes</string>
+    <string name="ios_ble_unsupported" volt:src="84113c66b3975cf34cd68d7ab19c0ff57c35c6e3">Bluetooth no está disponible en este dispositivo</string>
+    <string name="ios_connection_searching" volt:src="3b79080775a902cfb80b17aa2576f16033c7a2de">Buscando el patinete</string>
+    <string name="ios_connection_reconnecting" volt:src="77d61ad7e115e3eb96d39f2a623882d57bce6396">Reconectando</string>
+    <string name="ios_connection_checking_owner" volt:src="746d708f8d7598d4761ee41a2361ee5e4996b969">Comprobando la clave de propietario</string>
+    <string name="ios_connection_opening" volt:src="497316f418eb0f67f44698666b01d95939f7e747">Leyendo el patinete</string>
+    <string name="ios_key_none" volt:src="5b7e00198589b8b1a7dc3ca8fd1786246c5b64d6">No hay ninguna clave de propietario guardada para este patinete</string>
+    <string name="ios_key_kept_previous" volt:src="e3ce6354103313d205549e841af3a4cec71517cc">El patinete rechazó la nueva clave de propietario. Volt conservó la clave que funcionaba antes.</string>
+    <string name="ios_key_not_this_scooter" volt:src="7da72ca944a3f1c003a6e754850592f550ea259a">Este no es el patinete guardado, por lo que Volt no ofreció su clave</string>
+    <string name="ios_scan_nearby" volt:src="08ebf8ae6cc6a5a533a89fe38362fe83187ec819">Patinetes cercanos</string>
+    <string name="ios_scan_name_changes" volt:src="1ad5efdaf4b7458ad1c9fa9e8668b447124e61f5">El nombre anunciado de un patinete puede cambiar. Volt reconoce el tuyo por su dirección Bluetooth y número de serie.</string>
+    <string name="ios_qr_title" volt:src="489fae6fc143712db28bbf26926a6d53620e4356">Escanear un código QR</string>
+    <string name="ios_key_placeholder" volt:src="a38f90d1be29abf6f0b117b999f2c2fb6f8413a2">12 caracteres</string>
+    <string name="ios_key_hint" volt:src="6062c07344659c275722689a4cd5c0c3b1fc1a22">12 caracteres, 0–9 y A–F. Se permiten espacios, dos puntos y guiones.</string>
+    <string name="ios_key_invalid" volt:src="c111e6d1c32fc59b19150fb75a6668a64ee7eff8">Esa no es una clave de propietario: debe tener exactamente 12 caracteres, 0–9 y A–F.</string>
+    <string name="ios_key_stored" volt:src="bc7e36ff1ce2fdbc753c116883740c5122e635c4">Volt guarda la clave en el Llavero de este iPhone y solo la envía a tu patinete.</string>
+    <string name="ios_key_show" volt:src="6e157938f1b5f30aa7a64eb2e86934a2002086e7">Mostrar clave</string>
+    <string name="ios_key_hide" volt:src="f7c67afbf7ffae4d0a950f3f07b1813671aa9fa3">Ocultar clave</string>
+    <string name="ios_name_optional" volt:src="61e0c7d0ed8498fba107d5b79a1c9ea708d49be6">Nombre (opcional)</string>
+    <string name="ios_key_save_failed" volt:src="59ca7975a20c2f65fe9e302b093a7e172965a579">Volt no pudo guardar la clave en el Llavero.</string>
+    <string name="ios_charging_unknown" volt:src="d5d87f7b6e2039169b421456a57fa9e1ac361b29">Estado de carga desconocido</string>
+    <string name="ios_more_readings" volt:src="866cda1c5e66c9f13482a9d73166d2aa8e731335">Más lecturas</string>
+    <string name="ios_last_known" volt:src="979171cf97229ab74ba3a938fd8e6cd7592a63c4">último conocido</string>
+    <string name="ios_direction_unknown" volt:src="2c88ade171eee11ca11664ec6291c69030e82941">sentido desconocido</string>
+    <string name="ios_look" volt:src="3030d4cea1d087d1ce988e8c14ed8edbc102d491">Aspecto</string>
+    <string name="ios_look_ios" volt:src="c0a2ebd1607d71a94926e85c92eed15a6154fb59">iOS</string>
+    <string name="ios_readings_none" volt:src="1fe9fdab4c1a676134f2020e61b42d7701ea4317">Aún no hay lecturas.</string>
+    <string name="ios_key_box_accessibility" volt:src="b2b5abe0b3f343150eb69eb58ee0207a7dc9e98a">Clave de propietario, %1$d de 12 caracteres escritos</string>
+    <string name="ios_key_count" volt:src="cbe9e471c34802f55df3f250de269925b0b8821b">%1$d de 12</string>
+    <string name="ios_signal_dbm" volt:src="ec75ce218156098a67a310e5f9f0384b871f74f8">%1$d dBm</string>
+    <string name="ios_signal_dbm_accessibility" volt:src="63b3eb9fea0312ba8c59bf91a4c254a9e6ae60d2">Señal %1$d dBm</string>
+    <string name="ios_owner_check_challenge" volt:src="6eefca1a21312344f45378702dd09e31eea07103">Comprobación de propietario superada (desafío)</string>
+    <string name="ios_owner_check_simple" volt:src="b9b3797f1ed5fa43973447681db93d1e07827fba">Comprobación de propietario superada (desafío simple)</string>
+    <string name="ios_owner_check_free" volt:src="47fb8b252b9545094cae80919f323074bcea3820">Comprobación de propietario superada (sin desafío)</string>
+    <string name="ios_connection_bluetooth_off_hint" volt:src="9003700996cd25b710aec4c474eb7bb31da38d23">Activa Bluetooth en el Centro de control o en Ajustes › Bluetooth.</string>
+    <string name="ios_owner_check_pending" volt:src="a4d85f84c2683c09a28da45b7f0923657a59b6a3">Comprobación de propietario aún no realizada</string>
+    <string name="ios_lock_switch_locked" volt:src="d7e89a687297b1c72072b9662dc6b50131b2ec8d">Bloqueo electrónico, bloqueado</string>
+    <string name="ios_lock_switch_unlocked" volt:src="d97f0b68b802d96cfb25f44bcbabb801ace3df2a">Bloqueo electrónico, desbloqueado</string>
+    <string name="ios_updating_accessibility" volt:src="8c4d5d6ec0efcfec7f5dc41e6924fd1e5e0ab27c">Actualizando</string>
+    <string name="ios_controls_experimental_not_on_phone" volt:src="6ee4bf96e93dc4e8fa041dcb01cc3fcd209d5127">Probado desde los controles experimentales, que aún no están en el iPhone.</string>
+    <string name="ios_controls_unknown_model" volt:src="ca73fd7eb11f90a7c46ffce79cd2f9f30a172180">Volt aún no reconoce los controles de este modelo. Las lecturas y el bloqueo funcionan.</string>
+    <string name="ios_controls_not_connected" volt:src="dc70aa8748fc00eb45972ab3a4846e85b0c560e8">Conecta el patinete para cambiar estos controles.</string>
+    <string name="ios_ble_permission_needed" volt:src="c79c6db3b4de53e4ba7de1f196378b0eb526b579">Permiso de Bluetooth necesario</string>
+    <string name="ios_ble_allow" volt:src="190a307ec62e4e154dfd206f235b4940aade1e51">Permitir Bluetooth</string>
+    <string name="ios_sweep_saved_choices" volt:src="ed222cc4647fdbc96a2351117b3678ee5a96998c">Patinetes guardados: %1$s.</string>
+    <string name="ios_sweep_pick_none" volt:src="8f4e00bb3aa5a5e78d2757ed4713d2be80aed7ff">Ningún patinete guardado aparece como «%1$s».</string>
+    <string name="ios_sweep_pick_several_named" volt:src="82cf62cc87f34143325dbfafd52b27d91f571412">Más de un patinete guardado aparece como «%1$s».</string>
+    <string name="ios_sweep_pick_empty" volt:src="ca92ad30ba6eb683b56ce49d0bd8ebb0998abb60">No hay ningún patinete guardado. Agrega uno primero.</string>
+    <string name="ios_sweep_pick_several" volt:src="708f3019d3ed50238e398fb871031d06b1f66c4b">Varios patinetes guardados: indica uno con -VoltSweepScooter &lt;name&gt;.</string>
+    <string name="ios_sweep_simulated_scooter" volt:src="78fcc0abfc67eab0d7214bfe073d6a24afb2bb84">Patinete simulado</string>
+    <string name="ios_sweep_using_simulation" volt:src="ff76a31c49975ed0cc7572195d3922e27774fb9c">Usando el patinete simulado</string>
+    <string name="ios_sweep_nothing_run" volt:src="bbae658819b95ae072cee43f42a0b81c2b492321">No se ejecutó nada.</string>
+    <string name="ios_sweep_connecting" volt:src="3b178abc1bf308531bda58ad8d0ab6bcb601a039">Conectando a %1$s</string>
+    <string name="ios_sweep_no_documents" volt:src="bf9f2f3b107cda9af3068677b6e8c18072d909d3">No hay carpeta Documents para el rastro del barrido.</string>
+    <string name="ios_sweep_report_files" volt:src="d16fd4e9dc867da0355b67e4341c9c29bc47545e">Informe: Documents/%1$s.json y .txt</string>
+    <string name="ios_sweep_report_failed" volt:src="4cffb616fafa9cd502d88c02610b50284f16a4b6">No se pudo escribir el informe: %1$s</string>
+    <string name="ios_sweep_verdict" volt:src="85100c7369937fed9015d32f4b84a96ac0d441d8">Veredicto</string>
+    <string name="ios_sweep_plan" volt:src="52399d71bc990fbc50062a6f491ce6044f60265b">Plan (solo lecturas)</string>
+    <string name="ios_sweep_progress" volt:src="39a1e0c38026bba179a38445687a200a48418fa3">Progreso</string>
+    <string name="ios_sweep_title_list" volt:src="d1aab0166a5618fa0cbc7ee7527b9b98f8627ced">Barrido de hardware: lista</string>
+    <string name="ios_sweep_title" volt:src="c269ce65a28880a7de31831b33db64f10f4bf641">Barrido de hardware</string>
+    <string name="ios_percent_literal" volt:src="a87d12a06fa3b6b278767f78ac2d0e635633aa53">100 % cargado</string>
+    <string name="ios_about_bluetooth" volt:src="127b3fac856680b26dcfe4e81a23a2d725d9e3a7">Bluetooth</string>
+    <string name="ios_about_license_saira" volt:src="f26ab2b23e0d0f05e6a1c35bcea37328f523b073">Tipografía Saira\nCopyright 2020 The Saira Project Authors. SIL Open Font License 1.1; no cubierta por la licencia MIT de la app.</string>
+    <string name="ios_about_license_protocol" volt:src="990d30af7d5bf201594b365e97fa3870a651fc6d">Referencia de investigación del protocolo\npepperonas/navee-st3-pro, MIT License.</string>
+    <string name="ios_about_notifications_sub" volt:src="63b3e77f42332181091ffc88b0375a1e4bfed6e4">Alertas de viaje, carga y mantenimiento</string>
+    <string name="ios_about_privacy_policy" volt:src="81062f739bbc00b2c9bc3c37fe2c4ab67a35a01e">Política de privacidad</string>
+    <string name="ios_about_license_photos" volt:src="733225686e2276d36cdf7a513c9c5a321613b662">Fotos de UT5 MAX, N65i y ST3 Pro\n© NAVEE; no cubiertas por la licencia de la app.</string>
+    <string name="ios_ride_ended_auto_notice" volt:src="edb2b831d4264a0d40620bcac10d672259b515c1">El viaje finalizó automáticamente</string>
+    <string name="ios_alert_alarm_detail" volt:src="b1b45432d1e216e80e5f87424c7115820ac9ec71">Una notificación a volumen alto con tu sonido, que se repite hasta un minuto. El modo silencio y Concentración aún pueden mantenerla en silencio.</string>
+    <string name="ios_alert_sounds_off" volt:src="424994fe781411087ee64f6b71bc57274a140356">Los sonidos están desactivados para Volt en Ajustes</string>
+    <string name="ios_alert_background" volt:src="ed9c3f3a358402817f1c5bf69bcc2dec963e7419">Mientras espera una alerta de carga, Volt permanece conectada en segundo plano hasta 12 horas. La alerta de batería baja necesita que Volt ya esté conectada.</string>
+    <string name="ios_backup_owner_only_review" volt:src="dd88c696172cda259071a59a07e85eef96ca1757">Solo acceso al patinete. Este archivo no contiene viajes ni otros datos de la app.</string>
+    <string name="ios_backup_no_address" volt:src="04bc85e706b6a6c98c40cad752f2554c0c0f8fd4">%1$s no tiene una dirección Bluetooth en este archivo, por lo que este iPhone no puede encontrarlo todavía. Se podrá conectar una vez que «Buscar cerca» llegue al iPhone.</string>
+    <string name="ios_rides_export_hint_one" volt:src="813e8f7ab4a37d24a2500d376ae499849967ab90">Se abrirá la hoja para compartir de tu iPhone para el archivo.</string>
+    <string name="ios_rides_export_hint_several" volt:src="c3fe745b6b7f2682bcbd0a73ac81d93766fad5a0">Tu iPhone pedirá una carpeta y Volt guardará cada archivo allí.</string>
+    <string name="ios_setup_qr_detail" volt:src="6f48c2f931d6869320086edd5c65c65b23f749af">Una clave mostrada como código QR · cámara</string>
+    <string name="ios_setup_qr_body" volt:src="b8f23bef73d67b0b818f52c332ff972ac1475bc1">Mantén dentro del recuadro el código QR que muestra tu clave de propietario.</string>
+    <string name="ios_setup_qr_ask" volt:src="9db7994ac1362839565e677aceac291ab3d0ab06">Volt usa la cámara solo para leer el código QR. No se graba ni se envía nada.</string>
+    <string name="ios_setup_qr_allow" volt:src="70aa88b05b90bfc744d2ffcd47fe3a0b5051c8b4">Permitir cámara</string>
+    <string name="ios_setup_qr_denied" volt:src="7db2795b0e58675e0d5cec6bc3e7ba7209605b80">El acceso a la cámara está desactivado para Volt. Actívalo en Ajustes o escribe la clave en su lugar.</string>
+    <string name="ios_setup_qr_no_camera" volt:src="301381adcb8b0fc2007c67d2143a7869d07cbcd9">Este iPhone no tiene una cámara que Volt pueda usar. Escribe la clave en su lugar.</string>
+    <string name="ios_setup_qr_not_key" volt:src="919d791e275deccb4f13efd8a71c8f2bbf4449fd">Ese código QR no contiene una clave de propietario.</string>
+    <string name="ios_setup_pick_saved" volt:src="de480d37b03c89359834c9a4a81b2ea9d069b8bf">Ya está guardado. Úsalo desde «Mis patinetes».</string>
+    <string name="ios_setup_way_account_detail" volt:src="27fda002674176607cba81addf4928aaaa2439bf">Este iPhone · una app de captura · aprox. 10 min</string>
+    <string name="ios_setup_account_how" volt:src="c8886dcb982c3712a4e2fe2b87604bb0e1568611">Lee tu propio número de cuenta con una app de captura HTTPS, como muestra la guía.</string>
+    <string name="ios_setup_account_guide" volt:src="85530674dfa8adb3d61be8090d5555c81b456987">Leer la guía</string>
+    <string name="ios_setup_account_privacy" volt:src="e60318610455cc70a574445d8abd0751586382c6">Una app de captura ve el tráfico web de tu teléfono mientras se ejecuta, así que elimina su certificado cuando termines. Volt nunca ve tu contraseña de NAVEE y nunca se conecta a internet para esto.</string>
+    <string name="ios_setup_account_label" volt:src="f93e9b19e21d9c6c2925ee4bc2aa26fd7bf23fac">Número de cuenta</string>
+    <string name="ios_setup_account_empty" volt:src="7e53b77d7a9ee9673943cd2e0ec36d2692694f2e">Escribe tu número de cuenta.</string>
+    <string name="ios_setup_account_not_a_number" volt:src="cff1084cca5f1088f3df6a34fe2303cc4fcc3c66">Solo los dígitos 0–9.</string>
+    <string name="ios_setup_account_zero" volt:src="5d1c03b5017fd9ed8bd77b0acae599dd8f99f078">0 no es un número de cuenta.</string>
+    <string name="ios_setup_account_too_long" volt:src="6add26199a416365c2b5eac8fcc06fcbcad0a126">Ese número es demasiado largo para ser un número de cuenta.</string>
+    <string name="ios_setup_account_navee_id" volt:src="e56885921c6da599ed656bc684785a912a7643dd">Parece el NAVEE ID de los ajustes de la app de NAVEE. Volt necesita el ID de usuario de tu cuenta, un número más corto. Consulta la guía.</string>
+    <string name="ios_setup_account_already" volt:src="107ec983de2b3f4f3528e127e703901329c0325d">Volt ya tiene esta clave para %1$s.</string>
+    <string name="ios_setup_account_other_key" volt:src="55f460f1fe15a2f5cefcd925aab3da673834cee1">Volt tiene una clave diferente para %1$s. Comprueba el número. No se guardó nada.</string>
+    <string name="ios_security_pin_read_simulation" volt:src="47817b8de5e64518914cafaa519c9843d297aade">El acceso al PIN del patinete no está disponible en la simulación. No se envió ningún comando al patinete.</string>
+    <string name="ios_security_pin_change_simulation" volt:src="dbf5ca10387490793f40b50807b1b85841c6e7a9">Los cambios del PIN del patinete no están disponibles en la simulación. No se envió ningún comando al patinete.</string>
+    <string name="ios_security_pair_simulation" volt:src="96fdf8ddd7d4c416f00447f6fb71004855e84958">El emparejamiento Bluetooth no está disponible en la simulación. No se envió ninguna orden al patinete.</string>
+    <string name="ios_security_proximity_simulation" volt:src="a077194b2c865f6a4256878bb4278b3a1b684e9f">El desbloqueo por proximidad no está disponible en la simulación. No se envió ninguna orden al patinete.</string>
+    <string name="ios_security_release_simulation" volt:src="9041e6b478a21d66a842d70a63f0782674fb9a78">Liberar un patinete no está disponible en la simulación. No se envió ninguna orden al patinete.</string>
+    <string name="ios_security_proximity_reconnecting" volt:src="ce06d8bb86e1aefb80ecc1e3aef54aa094d34736">Se perdió la conexión después de enviar el cambio; algunos patinetes reinician el Bluetooth en este punto. Reconectando para confirmar…</string>
+    <string name="ios_security_proximity_unknown_pairing" volt:src="15b88f453a422b0b600cb88e92a9706fbb14fb8c">El desbloqueo por proximidad está activado. iOS no le indica a Volt si este iPhone está emparejado con el patinete. Desactiva aquí el desbloqueo por proximidad si no lo usas.</string>
+    <string name="ios_security_pair_title" volt:src="a6476efb07452d2af4d0d26f29a4d0eec655b5b5">Emparejamiento en iPhone</string>
+    <string name="ios_security_pair_body" volt:src="aaea6f68e9147ea771c6bc74247cd9899cae5cba">iOS solo empareja un iPhone con un dispositivo Bluetooth mediante su propio aviso, cuando el dispositivo lo solicita. Volt no puede iniciar un emparejamiento ni ver si existe uno, por lo que no puede activar el desbloqueo por proximidad desde este iPhone. Desactivarlo sí funciona.</string>
+    <string name="ios_security_pair_value" volt:src="f369696004a246cdd83bd41d9dfa96cf74b76431">No disponible</string>
+    <string name="ios_security_proximity_unknown_chip" volt:src="697d42a9dac2ec5973902547b9a83d322accc5d3">Emparejamiento desconocido</string>
+    <string name="ios_security_release_backup_needed" volt:src="de296a10b5efc6384bb0387708f9969e1651c871">Una liberación correcta eliminará este patinete y su clave de propietario de este iPhone. Guarda primero una copia de seguridad con esta clave para que no se pierda nunca si el patinete no se liberó.</string>
+    <string name="ios_security_proximity_confirmed_on" volt:src="ee08129a596fe2fe7bb1998980bc17065a0d1975">Desbloqueo por proximidad activado, confirmado.</string>
+    <string name="ios_security_proximity_confirmed_off" volt:src="ca0b350c10d91afca4ae57a9851c12007e5b3544">Desbloqueo por proximidad desactivado, confirmado.</string>
+    <string name="ios_security_proximity_not_confirmed" volt:src="866517c011be2e94f61c25abb03ba566f9b11850">Cambio de desbloqueo por proximidad no confirmado</string>
+    <string name="ios_security_chip_pin_unread" volt:src="8828e38ac1f313c49e5d3736cfbba19249f892dd">PIN del patinete aún no leído</string>
+    <string name="ios_add_shared_over_owner" volt:src="8e493aae77d58bf17b000524d7e4abaa44002a71">%1$s está guardado con la clave de propietario. La clave de un usuario autorizado no puede reemplazarla. Usa la clave de propietario o haz una copia de seguridad de Volt y olvida %1$s primero.</string>
+    <string name="ios_charge_live_off" volt:src="4a32581200579f3dfe32027087970c839d3f6ef0">Las actividades en vivo están desactivadas</string>
+    <string name="ios_charge_live_perm" volt:src="113027d3c0225b3c2524b71c2032ee1f9218e126">Las actividades en vivo están desactivadas para Volt en Ajustes, por lo que la tarjeta de carga en vivo no se puede mostrar.</string>
+    <string name="ios_charge_auto_record_sub" volt:src="e9ad27260e3cfda0fbea5139d5bbefc71f6bf3d8">Se inicia cuando el patinete conectado empieza a cargar. No registrará una carga que comience mientras Volt no esté conectada.</string>
+    <string name="ios_report_diagnostics_note" volt:src="d04fe6ed8dcd2a49d984726d83c877bf52ba4f49">Agrega un archivo de diagnóstico: detalles de la app, del teléfono y del patinete, ajustes de Volt y último fallo, recuento de grabaciones, eventos recientes de conexión y control, y la programación de carga del patinete seleccionado con sus horas. Nunca tu clave de propietario, PIN, número de serie, ubicación ni nombres.</string>
+    <string name="ios_recording_auto_background_note" volt:src="851f3d24d29e7a9a49929f512069167db3645926">Un viaje que comience mientras Volt está en segundo plano o con la pantalla bloqueada no tendrá ruta GPS hasta que abras Volt.</string>
+    <string name="ios_whats_new_background" volt:src="2b12265f8c144bc3bfab03fe03460004dcc9a581">Volt ahora solo empieza a grabar en segundo plano si lo activas. Un viaje que comience mientras Volt está en segundo plano o con la pantalla bloqueada no tendrá ruta GPS hasta que abras Volt, y solo si Volt tiene permiso para usar tu ubicación.</string>
+    <string name="ios_report_failure_privacy" volt:src="b9cb8fb47612843a4648c7dfb65ec29c048dd85c">Enumera cada paso de conexión y código de error, el Model ID del patinete, y tu versión de iOS y modelo de iPhone. Sin número de serie, MAC, clave de propietario, PIN ni nombres.</string>
+    <string name="ios_chart_scale_clipped_spoken" volt:src="aa57aaa35625ebe54bd5541850739f783d080b68">la escala termina en %1$s; las lecturas más altas se dibujan en la parte superior</string>
+    <plurals name="ios_dashboard_charging_check_value" volt:src="2226d9b04e5777d02b19f35fcd080a14bcad8d90">
+        <item quantity="one">%1$s · %2$s carga</item>
+        <item quantity="many">%1$s · %2$s cargas</item>
+        <item quantity="other">%1$s · %2$s cargas</item>
+    </plurals>
+    <string name="ios_widget_battery_description" volt:src="90b081b5770890195a687cfdf042fb261aa415e8">El nivel de batería y la autonomía de tu patinete según la última lectura de Volt.</string>
+    <string name="ios_widget_charging_description" volt:src="bdd6dcdeb33fdceab6f4f224a32d09b5506fd505">La carga y el tiempo hasta la carga completa de tu patinete según la última lectura de Volt.</string>
+    <string name="ios_widget_lock_description" volt:src="d8c4b17b1f433eb49a228d691748cc4134f4c322">Muestra si tu patinete estaba bloqueado según la última lectura de Volt. Toca para abrir la barra de bloqueo.</string>
+</resources>

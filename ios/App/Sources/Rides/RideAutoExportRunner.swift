@@ -358,7 +358,8 @@ extension RideController {
                 self.phone?.drain()
                 do { return (try library.get(id), try? library.journal(id)) } catch RideJournal.Failure.invalidRideId { return (nil, nil) }
             }
-            guard let summary else { return nil }
+            // A simulated ride never leaves the phone (#1028 r2): finished as a deleted ride is, with no file.
+            guard let summary, !RideStore.simulated(summary.scooterId) else { return nil }
             let raw = phoneDir.appendingPathComponent(id + "-phone.csv"), motion = phoneDir.appendingPathComponent(id + "-motion.csv")
             let hasRaw = FileManager.default.fileExists(atPath: raw.path), hasMotion = FileManager.default.fileExists(atPath: motion.path)
             var track: PhoneTrack?

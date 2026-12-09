@@ -16,7 +16,9 @@ extension Route {
 
 final class SetupArea: VoltArea {
     override class func register(_ r: AreaRegistry) {
-        for step in [SetupStep.path, .qr, .identity, .newKey, .ownerFile, .connect, .done, .accountNumber] {
+        // Every setup page but Find it nearby's (its own below): a step left out here opens an empty page
+        // (SetupPagesReachTests, #1016 r1).
+        for step in SetupStep.pages {
             r.page(Route.setup(step).page) { _ in SetupScreen(step: step) }
         }
         // Add a scooter's account number page for the picked scooter (Route.addAccount).

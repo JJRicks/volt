@@ -67,8 +67,7 @@ final class SetupLayoutTests: XCTestCase {
         XCTAssertEqual(SetupLayout.blend(0xFFFFFF, 0xD3252A, 0.06), 0xFCF2F2)
         XCTAssertEqual(SetupLayout.blend(0x1F201E, 0xE32B2F, 0.09), 0x312120)
         XCTAssertEqual(SetupLayout.blend(0x000000, 0xFFFFFF, 0.5), 0x808080, "127.5 rounds up")
-        // Only the first route carries "Recommended" (WEBADB's chip; the iPhone's QR code holds its slot).
-        XCTAssertEqual(SetupFlow.paths().filter(SetupLayout.recommended), [.qr])
+        // "Recommended" sits on the ways page's first best way (#994; SetupWaysView).
         XCTAssertEqual(TextCatalog.string("onboarding_path_recommended"), "Recommended")
     }
 

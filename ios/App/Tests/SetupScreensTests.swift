@@ -127,11 +127,12 @@ final class SetupScreensTests: XCTestCase {
         SetupBack.leave(router: router, session: SetupSession.shared)
         XCTAssertEqual(router.path, [.settings, .scooters], "Cancel returns to My scooters")
         XCTAssertFalse(SetupSession.shared.rerun)
-        XCTAssertEqual(SetupSession.shared.path, .qr, "setup's progress is dropped")
+        XCTAssertEqual(SetupSession.shared.path, .account, "setup's progress is dropped")
 
-        // Welcome's "I already have an owner file": the owner-file page over the path page.
+        // Welcome's "I already have an owner file": the owner-file page over the ways (no answers yet) and the first
+        // question, as Android's import sits behind WAYS, whose Back goes to the first question (#994 F09).
         SetupSession.open(router: router, rerun: false, then: .ownerFile, path: .ownerFile)
-        XCTAssertEqual(router.path, [.setup(.path), .setup(.ownerFile)])
+        XCTAssertEqual(router.path, [.setup(.path), .setup(.ways), .setup(.ownerFile)])
         XCTAssertEqual(SetupSession.shared.path, .ownerFile)
         SetupSession.shared.reset()
     }
@@ -1456,7 +1457,8 @@ final class SetupScreensTests: XCTestCase {
         // W4: Set up another way: back to the routes; W's scooter kept whole, no longer setup's own.
         let router = Router()
         SetupConnectView.anotherWay(model: m, session: session, router: router)
-        XCTAssertEqual(router.path.last, .setup(.path))
+        XCTAssertEqual(router.path.last, .setup(.ways), "back to the ways (#994), its first question behind it")
+        XCTAssertEqual(router.path.first, .setup(.path))
         XCTAssertNil(session.createdID); XCTAssertNil(session.scooterID); XCTAssertNil(session.error)
         XCTAssertNotNil(m.store.scooter(w.id), "kept in My scooters")
         XCTAssertEqual(m.keys.keyText(for: w.id), key, "with the key W may hold")
