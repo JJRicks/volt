@@ -301,7 +301,7 @@ final class AppModel: ObservableObject {
             store.record(existing.id, peripheralID: sighting.id, address: sighting.address, advertisedPid: sighting.advertisedPid)
             if !trimmedName.isEmpty, var s = store.scooter(existing.id) {
                 s.name = trimmedName; store.put(s)
-                AppBackupStorage.nameTyped(defaults: settings, existing.id)
+                AppBackupStorage.nameTyped(defaults: settings, existing.id, scooters: store)
             }
             return store.scooter(existing.id) ?? existing
         }

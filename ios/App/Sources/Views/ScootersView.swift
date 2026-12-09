@@ -25,9 +25,11 @@ struct ScootersView: View {
     @State private var confirmingSetAside = false
 
     /// MoreScreen.addScooter: refused while the scooter can't change (a recording); a simulation ends and the connection
-    /// closes, then setup's guide opens on its path page over this one (Cancel comes back here).
+    /// closes, then setup's guide opens on its path page over this one (Cancel comes back here). Refused while the list
+    /// is held, before the connection closes (#1004 r1 F03): nothing could be saved.
     private func addScooter() {
         if model.refuseScooterChange() { return }
+        if let why = model.heldRefusal() { model.rides.notify(why); return }
         if model.connection?.isSimulated == true { model.exitSimulation() }
         model.disconnect()
         SetupSession.open(router: router, rerun: true)

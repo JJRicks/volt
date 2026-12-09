@@ -178,10 +178,33 @@ public final class AppBackupStorage: BackupRestoreStorage {
 
     /// The set-aside text a backup made now holds (SavedScooterList.backupView), or nil. Throws when the Keychain can't
     /// be read: a backup never leaves it out unseen.
+    /// Every owner key in the Keychain that no readable record names (a held or set-aside record's, or one a damaged
+    /// list lost) joins it as its own text, `{"id":…,"identity":…}`: the iPhone keeps a record's key outside the record,
+    /// and the Keychain item never leaves this phone, so this is the only copy a backup can carry (#1004 r1 F05). The
+    /// Replace guard, its fingerprint, the note and hasData all read this view, so they count these keys too.
     func unreadableView() throws -> String? {
         let stored: String?
-        do { stored = try SavedScooterList.stored(secrets) } catch { throw BackupError("backup_engine_saved_scooters_phone_cant_read") }
-        return SavedScooterList.backupView(scooters.storedList(), stored: stored)
+        let orphans: [String]
+        do { stored = try SavedScooterList.stored(secrets); orphans = try orphanKeyTexts() }
+        catch { throw BackupError("backup_engine_saved_scooters_phone_cant_read") }
+        let view = SavedScooterList.backupView(scooters.storedList(), stored: stored)
+        guard !orphans.isEmpty else { return view }
+        let texts = SavedScooterList.texts(view)
+        return SavedScooterList.text(texts + orphans.filter { !texts.contains($0) })
+    }
+
+    /// The owner keys no readable saved scooter names, one text each, by account (pending keys excluded: never in a
+    /// backup). Throws when the Keychain can't be listed or read.
+    func orphanKeyTexts() throws -> [String] {
+        scooters.reload()
+        let named = Set(scooters.scooters.map(\.id.uuidString))
+        var result: [String] = []
+        for account in try secrets.allAccounts() where !named.contains(account) {
+            guard let id = UUID(uuidString: account), id.uuidString == account, let data = try secrets.read(account: account),
+                  let key = OwnerKeyText.normalize(String(decoding: data, as: UTF8.self)) else { continue }
+            result.append("{\"id\":" + BackupJson.quote(account) + ",\"identity\":" + BackupJson.quote(key) + "}")
+        }
+        return result
     }
 
     // MARK: - writing
@@ -269,8 +292,26 @@ public final class AppBackupStorage: BackupRestoreStorage {
             let here = SavedScooterList.texts(try SavedScooterList.stored(secrets))
             let joined = here + incoming.filter { !here.contains($0) }
             if joined != here { try secrets.write(Data(SavedScooterList.text(joined).utf8), account: SavedScooterList.UNREADABLE_ACCOUNT) }
-        } catch { throw BackupError("backup_engine_app_preferences_could_not_written") }
+            try writeAsideKeys(incoming, values)
+        } catch let e as BackupError { throw e } catch { throw BackupError("backup_engine_app_preferences_could_not_written") }
         try boundary("unreadable")
+    }
+    /// A set-aside text's owner key (an entry with a scooter ID and a key: Back up's own key texts, or an Android record
+    /// set aside) goes back into the Keychain under that ID, so a set-aside scooter's key survives a move to a new phone
+    /// (#1004 r1 F05). Only where the Keychain holds no key for that ID and neither this phone's readable list nor the
+    /// backup's items name it: a restore never writes over a key.
+    private func writeAsideKeys(_ texts: [String], _ values: OrderedMap<BackupValue>) throws {
+        scooters.reload()
+        var named = Set(scooters.scooters.map(\.id))
+        for p in BackupProfiles.readable(values["items"]) { if let id = UUID(uuidString: p.id) { named.insert(id) } }
+        for text in texts {
+            guard let parsed = try? BackupJson.parse(text, BackupProfiles.MAX_DEPTH), case let .object(o) = parsed,
+                  case let .string(rawID)? = o["id"], let id = UUID(uuidString: rawID), !named.contains(id),
+                  case let .string(identity)? = o["identity"], OwnerKeyText.normalize(identity) != nil,
+                  try secrets.read(account: id.uuidString) == nil else { continue }
+            try keys.save(identity, for: id)
+            named.insert(id)
+        }
     }
     private func writeLegacyIdentity(_ values: OrderedMap<BackupValue>) throws {
         if case let .string(identity)? = values["identity"] {
@@ -521,7 +562,11 @@ public final class AppBackupStorage: BackupRestoreStorage {
     /// backup writes it once and a cleared answer never comes back. A name Android chose itself (name_default) then goes
     /// as a restore drops it (setProfiles): the empty name follows the answer, and later Volt's own identification
     /// (#977 r1 F06).
+    /// Not while the list is held: the scooter's change would last this session only, so the answer stays in the extras
+    /// (#1004 r1 F06).
     public static func liftOwnerModels(defaults: UserDefaults, scooters: SavedScooterStore) {
+        scooters.reload()
+        if scooters.held { return }
         var extras = (defaults.dictionary(forKey: EXTRAS) as? [String: String]) ?? [:]
         var changed = false
         for (key, raw) in extras {
@@ -547,8 +592,10 @@ public final class AppBackupStorage: BackupRestoreStorage {
         return flag(more["name_default"])
     }
 
-    /// The rider typed a name for this scooter: a name_default flag kept from a restore no longer applies.
-    public static func nameTyped(defaults: UserDefaults, _ id: UUID) {
+    /// The rider typed a name for this scooter: a name_default flag kept from a restore no longer applies. Not while the
+    /// list is held (the typed name lasts this session only, so the flag stays with the stored name; #1004 r1 F06).
+    public static func nameTyped(defaults: UserDefaults, _ id: UUID, scooters: SavedScooterStore? = nil) {
+        if let scooters { scooters.reload(); if scooters.held { return } }
         var extras = (defaults.dictionary(forKey: EXTRAS) as? [String: String]) ?? [:]
         guard let raw = extras[id.uuidString], let parsed = try? BackupJson.parse(raw, 8), case var .object(more) = parsed,
               flag(more["name_default"]) else { return }
