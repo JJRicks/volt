@@ -43,6 +43,7 @@ public final class FastVerifyTest {
             slowScooter();
             slowConstantBytes();
             slowLevelEdges();
+            slowTripMax();
             strikeKeepsMoving();
             disagreesStop();
             powerLoaded();
@@ -712,8 +713,8 @@ public final class FastVerifyTest {
             t += 1000;
         }
         check(!jitter.record.speed.verified() && jitter.record.speed.samples >= FastVerify.SAMPLES, "a jittery byte at one steady speed: not VERIFIED: " + jitter.record.encode());
-        // Levels 10, 11, 12 and 13.9 (fine levels 10-13: a span of 3): not yet; 14.0 makes it 4.
-        FastVerify.Link edge = cruises(new FastVerify.Link(FastVerify.Record.fresh(68)), new double[]{10.0, 11.0, 12.0, 13.9}, 0, 20);
+        // Levels 13.9, 12, 11 and 10 (fine levels 10-13: a span of 3; 11 is the descent): not yet; 14.0 makes it 4.
+        FastVerify.Link edge = cruises(new FastVerify.Link(FastVerify.Record.fresh(68)), new double[]{13.9, 12.0, 11.0, 10.0}, 0, 20);
         check(edge.fineLevels() == 0b1111 << 10 && edge.record.speed.state == FastVerify.State.VERIFYING && edge.record.speed.samples >= FastVerify.SAMPLES,
                 "fine levels 10-13 (13.9 is level 13): a span of 3, not VERIFIED: " + edge.record.encode() + " " + edge.fineLevels());
         cruises(edge, new double[]{14.0}, 0, 20);
@@ -742,6 +743,90 @@ public final class FastVerifyTest {
                 && !FastVerify.Channel.slowLevels(0b111 << 22 | 1 << 26), "4 levels spanning 4 km/h or more pass; bits past 25 km/h never count");
         check(FastVerify.FINE_BINS * FastVerify.FINE_KMH < FastSpeedReads.WRAP_KMH && FastVerify.SLOW_SPAN_KMH > 2 * FastVerify.FINE_CLOSE_KMH + 1,
                 "the fine range is under one wrap; one steady speed can't span SLOW_SPAN_KMH");
+    }
+    /**
+     * The review's ride (r1 of #1017): a new trip, cruise 10, then steady at 11, 12, 13 and 14, then on at 11.5-14 km/h, under
+     * the top and within CLOSE_KMH of it. Never 20.
+     */
+    static double stepsUp(long t) {
+        double s = t / 1000.0;
+        if (s < 5) return s * 2;
+        if (s < 25) return 10;
+        if (s < 85) return 11 + Math.floor((s - 25) / 15);
+        return 12.75 + 1.25 * Math.sin((s - 85) / 4);
+    }
+    /**
+     * Steps up 10 to 24 km/h (2 km/h, 10 s each), 2 s at 36 (too short to judge: main's levels stay 3), then 10.4 km/h:
+     * (36 x 10) mod 256 reads 10.4.
+     */
+    static double wrapRide(long t) {
+        double s = t / 1000.0;
+        if (s < 5) return s * 2;
+        if (s < 85) return 10 + 2 * Math.floor((s - 5) / 10);
+        if (s < 87) return 36;
+        return 10.4;
+    }
+    /** A byte that holds the trip's highest speed so far (sampled every 50 ms up to t), x10 mod 256. */
+    static Wire tripMax(java.util.function.LongToDoubleFunction road) {
+        double[] max = {0};
+        long[] upTo = {-50};
+        return t -> {
+            for (long u = upTo[0] + 50; u <= t; u += 50) max[0] = Math.max(max[0], road.applyAsDouble(u));
+            upTo[0] = Math.max(upTo[0], t);
+            return answer(tenths(max[0]) & 255);
+        };
+    }
+
+    /**
+     * A trip-maximum byte (review of 20304192, P2): it climbs through the fine levels while the rider speeds up, then holds,
+     * and riding up to 3 km/h under it agrees. It must never VERIFY the slow way: the slow way also needs the byte to
+     * follow the speed down. A good byte on the same roads does.
+     */
+    private static void slowTripMax() {
+        double[] top = {0};
+        FastVerify.Link max = rideRoad(new FastVerify.Link(FastVerify.Record.fresh(68)), FastVerifyTest::stepsUp,
+                tripMax(FastVerifyTest::stepsUp), 600_000, top);
+        check(top[0] < 15, "fixture: never a report at 15 km/h: " + top[0]);
+        check(!max.record.speed.verified() && !max.speedShown(),
+                "a trip-max byte up 10-14 km/h, then riding under it: never VERIFIED: " + max.record.speed.text() + " " + max.record.encode());
+        check(Integer.bitCount(max.fineLevels()) >= FastVerify.SLOW_LEVELS && max.record.speed.close >= FastVerify.SPEED_SHARE * max.record.speed.samples
+                && max.record.speed.samples >= FastVerify.SAMPLES, "only the descent keeps it out (levels and share pass): " + max.record.encode() + " " + max.fineLevels());
+        FastVerify.Link good = rideRoad(new FastVerify.Link(FastVerify.Record.fresh(68)), FastVerifyTest::stepsUp,
+                t -> answer(tenths(stepsUp(t)) & 255), 600_000, new double[1]);
+        check(good.record.speed.verified() && good.record.speed.levelCount() < FastVerify.LEVELS,
+                "a good byte on the same road (it follows the speed down): VERIFIED (slow way): " + good.record.encode());
+        for (FastVerify.Link l : new FastVerify.Link[]{
+                rideRoad(new FastVerify.Link(FastVerify.Record.fresh(68)), FastVerifyTest::limited, tripMax(FastVerifyTest::limited), 600_000, new double[1]),
+                rideRoad(new FastVerify.Link(FastVerify.Record.fresh(68)), FastVerifyTest::eco, tripMax(FastVerifyTest::eco), 600_000, new double[1]),
+                rideRoad(new FastVerify.Link(FastVerify.Record.fresh(68)), FastVerifyTest::stopGo, tripMax(FastVerifyTest::stopGo), 600_000, new double[1])}) {
+            check(!l.record.speed.verified(), "a trip-max byte on the slow roads: never VERIFIED: " + l.record.encode());
+        }
+        // Past 25.6 km/h a trip max wraps: 36 reads 10.4, a lower fine level than the 24 it climbed to. The reports at 36 start
+        // the descent's peak over, so the held 10.4 (one value: one fine level) is no descent.
+        top[0] = 0;
+        FastVerify.Link wrap = rideRoad(new FastVerify.Link(FastVerify.Record.fresh(68)), FastVerifyTest::wrapRide,
+                tripMax(FastVerifyTest::wrapRide), 400_000, top);
+        check(top[0] == 36 && !wrap.record.speed.verified() && wrap.record.speed.levelCount() < FastVerify.LEVELS
+                        && wrap.record.speed.close >= FastVerify.SPEED_SHARE * wrap.record.speed.samples,
+                "a trip max wrapped past 25.6, held at 10.4 while riding 10.4: never VERIFIED: " + wrap.record.encode() + " " + wrap.fineLevels());
+        FastVerify.Link wrapGood = rideRoad(new FastVerify.Link(FastVerify.Record.fresh(68)), FastVerifyTest::wrapRide,
+                t -> answer(tenths(wrapRide(t)) & 255), 400_000, new double[1]);
+        check(wrapGood.record.speed.state != FastVerify.State.FAILED, "a good byte on the wrap ride: never FAILED: " + wrapGood.record.encode());
+        // The descent edge: levels 10-14 reached; answers at 13 (1 km/h under) aren't one; at 12 (2 under) are.
+        FastVerify.Link edge = cruises(new FastVerify.Link(FastVerify.Record.fresh(68)), new double[]{10, 11, 12, 13, 14, 13.9, 13.0}, 0, 20);
+        check(edge.record.speed.state == FastVerify.State.VERIFYING && Integer.bitCount(edge.fineLevels()) == 5,
+                "levels 10-14, then 13: 1 km/h under the top, no descent yet: " + edge.record.encode());
+        int judged = edge.record.speed.samples;
+        cruises(edge, new double[]{12.9}, 0, 2);   // the first answer has no steady report before it: one is judged
+        check(edge.record.speed.verified() && edge.record.speed.samples == judged + 1,
+                "one tight agreeing answer at 12.9 (level 12, 2 under 14): VERIFIED: " + edge.record.encode());
+        // A descent before the levels are there counts once they are; a descent on the last link doesn't.
+        FastVerify.Link early = cruises(new FastVerify.Link(FastVerify.Record.fresh(68)), new double[]{12, 10, 11, 13, 14}, 0, 20);
+        check(early.record.speed.verified(), "12 then 10 (a descent), then 11, 13, 14: VERIFIED: " + early.record.encode());
+        FastVerify.Link first = cruises(new FastVerify.Link(FastVerify.Record.fresh(68)), new double[]{14, 12}, 0, 20);
+        check(!first.record.speed.verified(), "first link: 14 then 12, two levels: " + first.record.encode());
+        FastVerify.Link second = cruises(new FastVerify.Link(first.record), new double[]{10, 11, 12, 13, 14}, 0, 20);
+        check(!second.record.speed.verified(), "a new link only climbing 10-14: not VERIFIED (its descent was on the last link): " + second.record.encode());
     }
     /** cruises()' clock: only ever forward, past any link's own times. */
     static long cruiseMs = 1_000_000;

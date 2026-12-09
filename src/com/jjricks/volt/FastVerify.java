@@ -31,6 +31,12 @@ import java.util.Locale;
  * more. Any byte at one steady speed (reports within +-0.5 km/h) keeps its tight answers inside 3 km/h, under
  * SLOW_SPAN_KMH: the answers must follow a real change of speed here too. Fine levels aren't stored (the record and its
  * diagnostics shape stay as they were): one ride has to show them.
+ * The slow way also needs the byte to follow the speed DOWN on that link (review of #1017 at 20304192, P2): one tight
+ * agreeing answer at a fine level SLOW_DROP_KMH or more under a fine level reached earlier on the link. A byte that only
+ * ever rises (a trip maximum) climbs through the fine levels as the rider speeds up and then agrees with any speed up to
+ * CLOSE_KMH under it, so the watch would never strike it; it never comes down. Its decoded value falls only when it wraps,
+ * past WRAP_KMH, and a report or an answer at FINE_BINS x FINE_KMH or more starts the descent's peak over, so a wrapped
+ * maximum (one held value: one fine level) is no descent either.
  * Power: 0x72 is fresher than the reports between them (its current led the next report by up to 25 A on throttle
  * changes), so its answer is judged against the band the two reports span: voltage within VOLT_MARGIN_V, current within
  * AMP_MARGIN_A of it. Only loaded answers count (either report at HIGH_AMPS or more): parked time adds nothing. On the
@@ -73,6 +79,8 @@ final class FastVerify {
      * and SLOW_SPAN_KMH over 2 x FINE_CLOSE_KMH + 1 (one steady speed can't span it).
      */
     static final double FINE_KMH = 1, FINE_CLOSE_KMH = 1, SLOW_SPAN_KMH = 4;
+    /** And one tight agreeing answer this far or more under a fine level reached earlier on the link (a descent). */
+    static final double SLOW_DROP_KMH = 2;
     static final int FINE_BINS = 25, SLOW_LEVELS = 4;
     static final double HIGH_AMPS = 5, VOLT_MARGIN_V = 0.5, AMP_MARGIN_A = 3, POWER_SHARE = 0.90;
     static final int WATCH_WINDOW = 20, STRIKES_TO_DEMOTE = 2;
@@ -102,7 +110,7 @@ final class FastVerify {
         int levelCount() { return Integer.bitCount(levels & ((1 << LEVEL_BINS) - 1)); }
         /**
          * One judged answer: high (at speed or load), close (agreed). needLevels: VERIFIED also needs LEVELS levels, or the
-         * link's fine levels (fine: bit i, i x FINE_KMH km/h) passing slowLevels (speed).
+         * link's fine levels (fine: bit i, i x FINE_KMH km/h) passing slowLevels (speed; 0 until the link saw a descent).
          * Never a verdict from one answer: SPREAD only once SAMPLES are judged and fewer than the share agreed.
          */
         void judged(boolean high, boolean close, double share, boolean needLevels, int fine) {
@@ -263,6 +271,10 @@ final class FastVerify {
         /** Tight agreeing answers per fine level on this link, and the fine levels reached (bit i: LEVEL_SAMPLES at level i). */
         private final int[] fineHits = new int[FINE_BINS];
         private int fine;
+        /** The highest fine level reached since the reports or answers were last at the fine range's top (-1: none). */
+        private int finePeak = -1;
+        /** Whether a tight agreeing answer came SLOW_DROP_KMH or more under finePeak on this link. */
+        private boolean descended;
         private int speedSeen, powerSeen, speedChecked, powerChecked;
         private boolean speedStopped, powerStopped, changed;
 
@@ -278,7 +290,11 @@ final class FastVerify {
          * An unwrapped 0x71 answer (FastSpeedReads.checkKmh()), asked at askedMs and landed at atMs: held until the next
          * report, then judged if two steady reports bracket it.
          */
-        void speedAnswer(double kmh, long askedMs, long atMs) { if (Double.isFinite(kmh)) speedPending.answer(new double[]{kmh}, askedMs, atMs); }
+        void speedAnswer(double kmh, long askedMs, long atMs) {
+            if (!Double.isFinite(kmh)) return;
+            if (kmh >= FINE_BINS * FINE_KMH) finePeak = -1;
+            speedPending.answer(new double[]{kmh}, askedMs, atMs);
+        }
         void speedReport(double kmh, long atMs) {
             if (!Double.isFinite(kmh) || kmh < 0) return;
             speedPending.report(new double[]{kmh}, atMs, (a, before, from, to) -> {
@@ -287,6 +303,7 @@ final class FastVerify {
                 if (v.close && Double.isFinite(a[0])) level(a[0], outside(a[0], from[0], to[0]) <= FINE_CLOSE_KMH);
                 judge(true, v);
             });
+            if (kmh >= FINE_BINS * FINE_KMH) finePeak = -1;
         }
         /**
          * The reads found no band for an answer asked at askedMs (or a report against their chain: askedMs = atMs = that
@@ -294,7 +311,10 @@ final class FastVerify {
          * agree, and only where two steady reports bracket it.
          */
         void speedDisagreed(long askedMs, long atMs) { speedPending.answer(new double[]{Double.NaN}, askedMs, atMs); }
-        /** An agreeing answer: its level, and its fine level when also tight (within FINE_CLOSE_KMH of the band). */
+        /**
+         * An agreeing answer: its level, and its fine level when also tight (within FINE_CLOSE_KMH of the band); a tight one
+         * SLOW_DROP_KMH or more under finePeak is the slow way's descent.
+         */
         private void level(double kmh, boolean tight) {
             int bin = (int) Math.min(LEVEL_BINS - 1, Math.max(0, Math.floor(kmh / LEVEL_KMH)));
             if (++levelHits[bin] >= LEVEL_SAMPLES && (record.speed.levels & 1 << bin) == 0 && record.speed.open()) {
@@ -302,10 +322,13 @@ final class FastVerify {
             }
             if (!tight || kmh < 0 || kmh >= FINE_BINS * FINE_KMH) return;
             int fineBin = (int) Math.floor(kmh / FINE_KMH);
-            if (++fineHits[fineBin] >= LEVEL_SAMPLES) fine |= 1 << fineBin;
+            if (finePeak >= 0 && (finePeak - fineBin) * FINE_KMH >= SLOW_DROP_KMH) descended = true;
+            if (++fineHits[fineBin] >= LEVEL_SAMPLES) { fine |= 1 << fineBin; finePeak = Math.max(finePeak, fineBin); }
         }
         /** This link's fine levels (bit i: LEVEL_SAMPLES tight agreeing answers at i x FINE_KMH km/h). */
         int fineLevels() { return fine; }
+        /** Whether this link saw the slow way's descent (a tight agreeing answer SLOW_DROP_KMH under a fine level reached). */
+        boolean descended() { return descended; }
         /** A 0x72 answer (FastPowerReads.decode), asked at askedMs; none is judged before a report carrying power. */
         void powerAnswer(double volts, double amps, long askedMs, long atMs) {
             if (!Double.isFinite(volts) || !Double.isFinite(amps)) return;
@@ -351,7 +374,7 @@ final class FastVerify {
         private void judge(boolean isSpeed, Verdict v) {
             Channel c = isSpeed ? record.speed : record.power;
             if (c.open()) {
-                c.judged(v.high, v.close, isSpeed ? SPEED_SHARE : POWER_SHARE, isSpeed, isSpeed ? fine : 0);
+                c.judged(v.high, v.close, isSpeed ? SPEED_SHARE : POWER_SHARE, isSpeed, isSpeed && descended ? fine : 0);
                 changed = true;
                 return;
             }
