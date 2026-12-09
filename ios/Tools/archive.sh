@@ -37,13 +37,18 @@ command -v xcodegen >/dev/null || die "xcodegen is missing (brew install xcodege
 [ "$(git -C "$ROOT" rev-parse --is-shallow-repository 2>/dev/null)" = false ] || die "needs a full clone of Volt's repository (not shallow, not an archive)"
 cd "$APP"
 xcodegen generate --quiet
-setting() { awk -v k="$1" '$1 == k && $2 == "=" { sub(/^[^=]*= ?/, ""); print; exit }' <<< "$settings"; }
+# A resolved build setting. -showBuildSettings leaves out empty settings and the environment's own variables, so a
+# variable set in the environment is taken from there first.
+setting() {
+    if [ -n "${!1:-}" ]; then echo "${!1}"; return; fi
+    awk -v k="$1" '$1 == k && $2 == "=" { sub(/^[^=]*= ?/, ""); print; exit }' <<< "$settings"
+}
 settings=$(xcodebuild -project Volt.xcodeproj -target Volt -configuration Release -showBuildSettings 2>/dev/null)
 version=$(setting MARKETING_VERSION)
 bundle=$(setting VOLT_STORE_BUNDLE_ID) team=$(setting VOLT_STORE_TEAM) store=1
 if [ -z "$bundle" ] || [ -z "$team" ]; then
     store=""
-    bundle=$(setting VOLT_BUNDLE_ID) team=$(setting VOLT_DEV_TEAM)
+    bundle=$(setting PRODUCT_BUNDLE_IDENTIFIER) team=$(setting DEVELOPMENT_TEAM)
     say "VOLT_STORE_BUNDLE_ID and VOLT_STORE_TEAM aren't both set: archiving with the development identifiers ($bundle)."
     say "App Store Connect won't take this archive; it isn't exported (ios/RELEASE-IDENTIFIERS.md)."
     export=""
