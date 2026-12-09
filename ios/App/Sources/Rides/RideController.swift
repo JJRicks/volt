@@ -33,6 +33,8 @@ final class RideController: ObservableObject {
         didSet { if (oldValue == nil) != (active == nil) { onRecordingFlag?() } }
     }
     var recording: Bool { active != nil }
+    /// The recording ride is a simulated one (simulationScooterId).
+    var recordingSimulation: Bool { active?.scooterId == RideController.simulationScooterId }
     /// A recording began or ended (any path); see active.
     var onRecordingFlag: (() -> Void)?
     /// The latest preview point's power, for the live card (RidesScreen.refreshActive's trend's last point).
@@ -173,7 +175,13 @@ final class RideController: ObservableObject {
                 // only while End rides automatically is on (with it off Android resumes and leaves the end to the rider).
                 var stale: RideRecorder.StopOutcome?
                 var staleFailed = false
-                if autoEnd {
+                // A simulated ride never resumes (its simulation, memory only, is gone): it ends as of its last row,
+                // whatever End rides automatically says (iPhone-only, as simulated rides are).
+                if lib.activeScooterId == RideController.simulationScooterId, let last = lib.activeLast {
+                    let reason = RideStore.quietStopReason(disconnectCode: -1, phoneBluetoothOff: false)
+                    do { stale = try made.stop(reason: reason, wallMs: last.wall, monoMs: last.mono, heldAtWallMs: wall) }
+                    catch { made.repairBeforeStop = true; staleFailed = true }
+                } else if autoEnd {
                     do { stale = try made.finishStaleRecovery(nowWallMs: wall) }
                     catch { made.repairBeforeStop = true; staleFailed = true }
                 }
@@ -235,10 +243,13 @@ final class RideController: ObservableObject {
     // MARK: Start and Stop (RideRecordingControl)
 
     /// What a start or stop did (RideRecordingControl's outcomes).
-    enum Outcome: Equatable { case started, notStarted, alreadyRecording, simulating, finishing, noStorage, notConnected, stopped, notStopped, notRecording }
+    enum Outcome: Equatable { case started, notStarted, alreadyRecording, finishing, noStorage, notConnected, stopped, notStopped, notRecording }
 
-    /// Start: the checks in Android's order (already recording, simulating, storage, the connection), then the ride,
-    /// named as it starts. A refusal says why in Android's words (recordingMessage), except "already recording".
+    /// Start: the checks in Android's order (already recording, storage, the connection), then the ride, named as it
+    /// starts. A refusal says why in Android's words (recordingMessage), except "already recording".
+    /// In the simulation (iPhone-only; Android refuses with "Exit simulation first"): a simulated ride, recorded under
+    /// simulationScooterId with the simulated scooter's readings and the phone's own sensors, so App Review can see the
+    /// background location work without a scooter. Only the rider's Start makes one: auto-record stays off there.
     @discardableResult
     func start() -> Outcome {
         // ScooterService.startRide's first step: an automatic charge recording ends (held, as a Stop) when the ride can
@@ -247,7 +258,6 @@ final class RideController: ObservableObject {
         let f = facts()
         let outcome: Outcome
         if recording { outcome = .alreadyRecording }
-        else if f.simulating { outcome = .simulating }
         // startRide's next refusal: the last ride's phone files are still being written ("Finishing the previous ride").
         else if phone?.isSaving == true { outcome = .finishing }
         else if !storageReady { outcome = .noStorage }
@@ -280,7 +290,10 @@ final class RideController: ObservableObject {
                     return try recorder.finishAnnouncedEnd(deadlineWallMs: announced.deadline, nowWallMs: Swift.max(wall, announced.deadline),
                                                            reason: announced.reason)
                 }
-                return asStale ? try recorder.finishRecoveredAsStale(nowWallMs: wall) : try recorder.stop(reason: "", wallMs: wall, monoMs: now, phoneKm: phoneSavedKm())
+                // A simulated ride's Stop holds no auto-record: that hold would carry over to the real scooter after it.
+                let riderHold = recorder.library.activeScooterId != RideController.simulationScooterId
+                return asStale ? try recorder.finishRecoveredAsStale(nowWallMs: wall)
+                    : try recorder.stop(reason: "", wallMs: wall, monoMs: now, phoneKm: phoneSavedKm(), riderHold: riderHold)
             }
             catch { recorder.repairBeforeStop = true; failed = true; return nil }
         }
@@ -313,7 +326,6 @@ final class RideController: ObservableObject {
     /// Android's toasts for a refused start or stop (RidesScreen.recordingMessage).
     static func words(_ outcome: Outcome) -> String? {
         switch outcome {
-        case .simulating: return L.rideExitSimulation
         case .finishing: return L.rideFinishing
         case .noStorage: return L.rideStorageUnavailableToast
         case .notConnected: return L.rideConnectFirst
@@ -580,7 +592,9 @@ final class RideController: ObservableObject {
 
     /// beginRide + noteRideStart: the ride for the selected scooter, named now.
     private func begin(_ f: Facts, byHand: Bool) -> Bool {
-        let now = clock.nowMs, wall = wallClock(), label = defaultName(f)
+        let now = clock.nowMs, wall = wallClock()
+        // A simulated ride says so in its name, before the usual date and mode.
+        let label = f.simulating ? L.simulatedScooter + " · " + defaultName(f) : defaultName(f)
         let zone = timeZone()
         var failure: Error?
         let id = queue.sync { () -> String? in
@@ -622,7 +636,7 @@ final class RideController: ObservableObject {
     private func phoneStart() {
         guard let phone, let id = active?.id else { return }
         let f = facts()
-        phone.rideStarted(id, visible: f.visible && inForeground(), simulating: f.simulating)
+        phone.rideStarted(id, visible: f.visible && inForeground())
     }
 
     /// Queue-only. ScooterService.phoneSavedKm: the recording ride's phone GPS distance in km as its saved journal reads
@@ -640,9 +654,10 @@ final class RideController: ObservableObject {
 
     /// The rider's own Start (the Ride page's, Home's Record): with GPS route on and location never asked, this tap asks
     /// first (When In Use, MoreScreen.offerRideLocation), so the ride starts with its route; `then` gets the outcome.
-    /// Auto-record has no tap: Recording settings shows the route as needing location instead.
+    /// Auto-record has no tap: Recording settings shows the route as needing location instead. A simulated ride's tap asks
+    /// the same.
     func startFromTap(_ then: @escaping (Outcome) -> Void = { _ in }) {
-        guard !recording, !facts().simulating, let phone else { then(start()); return }
+        guard !recording, let phone else { then(start()); return }
         phone.askLocationIfNeeded { [weak self] in
             guard let self else { return }
             then(self.start())

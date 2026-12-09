@@ -209,8 +209,10 @@ public final class RideRecorder {
     /// for Undo and offered (undoOffer); older held rides past the day go.
     /// `heldAtWallMs`: the wall time now when the stop is dated earlier (a stale recovery): a ride held for Undo is
     /// stamped with it and older held rides are judged against it (#867 r2).
+    /// `riderHold` false: the rider's stop holds no auto-record (the iPhone's simulated ride, whose hold would otherwise
+    /// carry over to the real scooter connected after it).
     public func stop(reason: String = "", wallMs: Int64, monoMs: Int64, phoneKm: (() -> Double?)? = nil,
-                     heldAtWallMs: Int64? = nil) throws -> StopOutcome? {
+                     heldAtWallMs: Int64? = nil, riderHold: Bool = true) throws -> StopOutcome? {
         guard let id = library.activeId else { return nil }
         // After a failed write, a torn last record is removed first (RideStore.repairTail), so STOP never follows half a
         // row, whichever stop this is (the rider's, an automatic end, a charge). iPhone-only: Android's stop appends after it.
@@ -218,7 +220,7 @@ public final class RideRecorder {
         let ended = autoStop
         autoStop = nil
         // The rider's own stop is the only one that holds auto-record, set before anything could start a new recording.
-        if reason.isEmpty { autoStart.riderStoppedRecording() }
+        if reason.isEmpty && riderHold { autoStart.riderStoppedRecording() }
         let heldAt = heldAtWallMs ?? wallMs
         let summary = try library.stop(wallMs: wallMs, monoMs: monoMs, reason: reason, discardShort: discardsShort, phoneKm: phoneKm,
                                        heldAtWallMs: heldAt)

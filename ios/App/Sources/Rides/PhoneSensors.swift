@@ -8,7 +8,8 @@
 // hand every sample to the queue. The ride controller calls rideStarted and rideStopped on the main thread.
 //
 // When it records (Android's rules): from a ride's start (Start, auto-record, or a ride recovered at launch, as a
-// restarted Android service starts it again) to its stop; never while simulating. GPS only when the GPS route switch is
+// restarted Android service starts it again) to its stop, a simulated ride's too (iPhone-only: App Review sees the
+// background location without a scooter; Android never records while simulating). GPS only when the GPS route switch is
 // on, Volt is on screen at the start and location is allowed (When In Use; Volt never asks for Always): a ride that
 // starts out of sight records the barometer and motion without a route, as Android's does. Once started, GPS goes on
 // with the phone locked (the location background mode and iOS's blue indicator, Android's foreground-service notice).
@@ -107,9 +108,10 @@ final class PhoneSensors: ObservableObject, PhoneSensorSink {
 
     // MARK: start and stop (ScooterService.startPhoneRecording, stopPhoneRecording)
 
-    /// A ride started or was recovered. `visible`: Volt on screen (GPS starts only then); `simulating`: nothing records.
-    func rideStarted(_ id: String, visible: Bool, simulating: Bool) {
-        guard !simulating, !running else { return }
+    /// A ride started or was recovered, a simulated one too (the phone's own sensors are real either way). `visible`: Volt
+    /// on screen (GPS starts only then).
+    func rideStarted(_ id: String, visible: Bool) {
+        guard !running else { return }
         running = true
         mainRideId = id
         let permitted = hardware.locationPermitted

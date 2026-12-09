@@ -11,8 +11,6 @@ extension L {
     static var recordRide: String { TextCatalog.string("home_qa_record") }
     static var recordRideShort: String { TextCatalog.string("home_qa_record_short") }
     static var rideRecordingState: String { TextCatalog.string("home_qa_recording") }
-    static var rideSimulatingExit: String { TextCatalog.string("rides_simulating_exit") }
-    static var rideSimulatingExitSpoken: String { TextCatalog.string("rides_simulating_exit_description") }
     static var rideConnectToRecord: String { TextCatalog.string("rides_connect_to_record") }
 
     // MARK: the live card
@@ -42,7 +40,6 @@ extension L {
     static func rideStarted(_ clock: String) -> String { TextCatalog.string("hub_recording_started", clock) }
 
     // MARK: messages (Android's toasts)
-    static var rideExitSimulation: String { TextCatalog.string("rides_toast_exit_simulation") }
     static var rideFinishing: String { TextCatalog.string("service_ride_finishing") }
     static var rideStorageUnavailableToast: String { TextCatalog.string("rides_toast_storage_unavailable") }
     static var rideConnectFirst: String { TextCatalog.string("rides_toast_connect_first") }

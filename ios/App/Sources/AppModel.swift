@@ -650,6 +650,9 @@ final class AppModel: ObservableObject {
         // The simulator's keep-on note never outlives its session (ScooterService.setSimulation).
         let simulationEnds = connection?.isSimulated == true
         if simulationEnds {
+            // A simulated ride ends with its simulation (Exit, Disconnect, a model switch), as the rider's Stop, while
+            // its link is still up: it never goes on into a real scooter's connection.
+            if rides.recordingSimulation { rides.stop() }
             keepOn.forget(KeepOnHub.simulationScope)
             chargeAlerts.simulationEnded() // the simulation's alert choices end with it, also on a model switch
             rangeFollow.simulationToggled() // and its range-follow tries (ScooterService.setSimulation)

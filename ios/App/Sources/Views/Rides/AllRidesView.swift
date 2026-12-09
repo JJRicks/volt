@@ -50,7 +50,7 @@ private struct AllRidesContent: View {
                              disconnected: !linkUp, end: { rides.stop() },
                              reconnect: { if let id = model.activeScooter?.id { model.connect(id) } })
             }
-            AllRidesRecordCard(rides: rides, model: model, ready: ready, simulating: simulating, saving: saving)
+            AllRidesRecordCard(rides: rides, model: model, ready: ready, saving: saving)
             SettingsGroup { compareRow(stopped) }
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .lastTextBaseline) {

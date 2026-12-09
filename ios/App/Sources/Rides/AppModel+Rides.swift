@@ -16,7 +16,7 @@ extension AppModel {
         guard let c = connection else { return f }
         let now = rides.clock.nowMs
         f.simulating = c.isSimulated && c.phase != .closed
-        if f.simulating { return f }
+        if f.simulating { return simulatedRideFacts(f, c, now: now) }
         let bound = c.scooterID?.uuidString
         if let s = c.session, AppModel.linkUp(c.phase) {
             let number = rides.connectionNumber(s)
@@ -44,6 +44,33 @@ extension AppModel {
             f.link = .down(AppModel.loss(c.phase))
             f.ownPause = c.pausedInBackground
         }
+        return f
+    }
+
+    /// The simulation as a simulated ride sees it (iPhone-only): the simulated scooter is the ride's scooter, under
+    /// RideController.simulationScooterId, with its readings, mode and counters; no charge facts (the charge rules
+    /// never run in a simulation). Auto-record still skips the simulation (`simulating` stays set).
+    private func simulatedRideFacts(_ base: RideController.Facts, _ c: ScooterConnection, now: Int64) -> RideController.Facts {
+        var f = base
+        f.profile = RideController.simulationScooterId
+        f.serial = nil
+        guard let s = c.session, AppModel.linkUp(c.phase) else {
+            f.link = .down(AppModel.loss(c.phase))
+            return f
+        }
+        let number = rides.connectionNumber(s)
+        f.link = s.rideLink(profile: RideController.simulationScooterId, transport: number)
+        f.generation = number
+        f.transport = s
+        let speed = s.speedSample
+        f.speedRaw = speed.raw; f.speedMs = speed.ms
+        f.ready = c.phase == .ready
+        guard f.ready else { return f }
+        f.metrics = s.telemetry.metrics
+        f.mode = RideNames.modeLabel(s.telemetry.metric("driving_mode"),
+                                     driveModeProduct: ModelRegistry.driveModeLabelProduct(s.descriptor), nowMs: now)
+        f.odometerKm = AppModel.fresh(s.telemetry.metric("odometer_km"), now)
+        f.tripKm = AppModel.fresh(s.telemetry.metric("trip_km"), now)
         return f
     }
 
