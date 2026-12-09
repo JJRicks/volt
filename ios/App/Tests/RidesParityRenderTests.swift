@@ -175,12 +175,13 @@ final class RidesParityRenderTests: XCTestCase {
         // Content y c shows at host y frameY + c - offset (offset counted from the content's top). The shots step one
         // visible height at a time from the top; the bars above and below come from the first and last shots.
         let frameY = scroll.convert(scroll.bounds, to: host.view).minY
-        // Covered at the bottom: the safe area only. The adjusted bottom inset can't be used: a bottom-anchored page keeps
-        // a filler inset there (1,099 pt while it showed its skeleton), which would leave no visible height.
-        let insetTop = scroll.adjustedContentInset.top, insetBottom = min(scroll.safeAreaInsets.bottom, scroll.adjustedContentInset.bottom)
+        // Covered: the navigation bar at the top; nothing at the bottom (no bottom button, and a bare window has no home
+        // indicator). The bottom insets can't be used: the bottom-anchored page reports a filler safe area and inset there
+        // (1,153 pt), which would leave no visible height.
+        let insetTop = scroll.adjustedContentInset.top, insetBottom: CGFloat = 0
         let visible = scroll.bounds.height - insetTop - insetBottom, total = scroll.contentSize.height
-        NSLog("RidesParityRenderTests: insets %.1f / %.1f (adjusted bottom %.1f), visible %.1f", insetTop, insetBottom,
-              scroll.adjustedContentInset.bottom, visible)
+        NSLog("RidesParityRenderTests: top inset %.1f, visible %.1f (reported bottom inset %.1f)", insetTop, visible,
+              scroll.adjustedContentInset.bottom)
         var strips: [UIImage] = []
         var shown: CGFloat = 0, top: UIImage?, last: UIImage?
         while shown < total && visible > 0 && strips.count < 40 {
