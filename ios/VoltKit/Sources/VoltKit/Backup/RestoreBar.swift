@@ -19,6 +19,7 @@ public struct RestoreBar: Equatable, Sendable {
     public struct Count: Equatable, Sendable {
         public let done: Int64, total: Int64
         public let bytes: Bool
+        public init(done: Int64, total: Int64, bytes: Bool) { self.done = done; self.total = total; self.bytes = bytes }
     }
 
     /// The bar's value, 0...1 (held while `moving`).
