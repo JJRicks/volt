@@ -107,14 +107,14 @@ final class FastSpeedReads {
     /** For FastVerify: the latest answer's unwrapped speed (NaN when none), whether its band was confirmed, and the chain drops a push caused. */
     private double checkKmh = Double.NaN;
     private boolean checkSure;
-    private long disagreements;
+    private long disagreements, disagreedPushMs = -1;
 
     /** A new link (or none): everything starts again with this model's layout (ModelRegistry.rideReadSpeed; null: none). */
     void reset(int[] layout) {
         this.layout = layout == null ? null : layout.clone();
         outstanding = false; askedMs = -1; missesInRow = 0; reads = answers = misses = 0; stop = Stop.NONE;
         sampleKmh = Double.NaN; sampleMs = -1; pushKmh = Double.NaN; pushMs = -1; drop(); disagreeRun = 0;
-        checkKmh = Double.NaN; disagreements = 0;
+        checkKmh = Double.NaN; disagreements = 0; disagreedPushMs = -1;
     }
     /** The model became known (or changed) on this link: its layout, keeping the counts. */
     void layout(int[] layout) {
@@ -136,7 +136,7 @@ final class FastSpeedReads {
         // The chain, carried to this push, must be in its band: else it is dropped and its sample no longer shown.
         if (readMs >= 0 && nowMs >= readMs && nowMs - readAskMs <= PUSH_CHECKS_ANSWER_MS
                 && Math.abs(carried(readKmh, nowMs - readMs) - kmh) > PUSH_CHECK_KMH) {
-            drop(); sampleKmh = Double.NaN; sampleMs = -1; disagreements++;
+            drop(); sampleKmh = Double.NaN; sampleMs = -1; disagreed();
         }
     }
 
@@ -235,7 +235,7 @@ final class FastSpeedReads {
         return REACH_KMH + FALL_KMH_PER_S * (Math.max(0, sinceMs) + SCOOTER_READ_MS + lagMs) / 1000.0;
     }
     private Double disagrees() {
-        drop(); sampleKmh = Double.NaN; sampleMs = -1; disagreements++;
+        drop(); sampleKmh = Double.NaN; sampleMs = -1; disagreed();
         if (++disagreeRun >= DISAGREES_TO_STOP) stop = Stop.DISAGREES;
         return null;
     }
@@ -285,8 +285,13 @@ final class FastSpeedReads {
      */
     Double checkKmh() { return Double.isFinite(checkKmh) ? checkKmh : null; }
     boolean checkSure() { return Double.isFinite(checkKmh) && checkSure; }
-    /** Pushes on this link that disagreed with the answers and dropped the chain (pushed()'s check, or answered()'s). */
+    /**
+     * Pushes on this link that disagreed with the answers and dropped the chain (pushed()'s check, or answered()'s), each
+     * push counted once. Only the check's "didn't agree" samples use it; a failure comes only from the DISAGREES stop.
+     */
     long disagreements() { return disagreements; }
+    /** One count per push, however many answers disagree with it (several can, against one aging push). */
+    private void disagreed() { if (pushMs != disagreedPushMs) { disagreements++; disagreedPushMs = pushMs; } }
     long reads() { return reads; }
     long answers() { return answers; }
     long misses() { return misses; }

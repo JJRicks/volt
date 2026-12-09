@@ -318,8 +318,8 @@ public final class FastVerifyTest {
         r.shown(2400); r.pushed(45.0, 2400);
         check(r.disagreements() == d + 1 && r.stop() == FastSpeedReads.Stop.NONE, "a push 14 km/h from the chain it just checked: dropped, one disagreement, no stop");
         r.shown(2500); r.asked(2500);
-        check(r.answered(0, answer(300 & 255), 2650) == null && r.checkKmh() == null && r.disagreements() == d + 2 && r.stop() == FastSpeedReads.Stop.NONE,
-                "an answer 10.6 km/h from that push (30.0 or 55.6): dropped again, nothing for the check, no stop yet");
+        check(r.answered(0, answer(300 & 255), 2650) == null && r.checkKmh() == null && r.disagreements() == d + 1 && r.stop() == FastSpeedReads.Stop.NONE,
+                "an answer 10.6 km/h from that push (30.0 or 55.6): nothing for the check, the same push counted once, no stop yet");
 
         FastVerify.Link link = new FastVerify.Link(FastVerify.Record.fresh(68));
         link.speedReport(30.0, 0); link.speedDisagreed(); link.speedDisagreed();
