@@ -306,7 +306,8 @@ public enum ExperimentalPage {
         // review (restore, keep or dismiss: MoreScreen.java:2241).
         let usable = review || (d.available || d.blockedByRide) && !inputs.pending
         let action: Action = review ? .review : back ? .setBack : .tryIt
-        let lower = f.label.lowercased()
+        // The name inside the spoken sentence: lower-cased in English only (Feature.inSentence, #981).
+        let lower = f.inSentence
         let actionSpoken = review ? s("more_lab_review_row", lower)
             : back ? s("more_lab_set_back_row", lower, value(key, d, before!, units: inputs.units)) : s("more_lab_try_row", lower)
         let spoken = text.isEmpty ? s("more_lab_row", f.label, status.spoken) : s("more_lab_row_value", f.label, status.spoken, text)

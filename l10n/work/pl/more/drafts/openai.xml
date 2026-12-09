@@ -505,6 +505,10 @@
     <string name="more_scooters_disconnect" volt:src="de7dcea40755fb26d3681afc559283f26d6ca078">Rozłącz</string>
     <string name="more_scooters_action_named" volt:src="2d3dacf52b2e03498713ce8ccea2f6833184ac4e">%1$s %2$s</string>
     <string name="more_scooters_use_named" volt:src="e0c555963cb7c36a33b69480be2226d587632a3f">Użyj hulajnogi: %1$s. Wyświetl zapisane dane bez łączenia</string>
+    <string name="more_scooters_account_number" volt:src="6e4c53758cb510c394fc5f676c0fc30948374f8e">Numer konta NAVEE</string>
+    <string name="more_scooters_account_show" volt:src="155587b9630b340750348adf922b5518805e84b2">Pokaż</string>
+    <string name="more_scooters_account_hide" volt:src="403079455c996b2e03c488ed53b3897f5d941537">Ukryj</string>
+    <string name="more_scooters_account_copied" volt:src="7423870506ce769d548f7e21ba98fefb12663e03">Skopiowano numer konta.</string>
     <string name="more_permission_allowed" volt:src="ae8b411f528d25a893bf701e8797c5430da27a8e">Dozwolone</string>
     <string name="more_permission_not_allowed" volt:src="5d9e1e5a17373c3c4ab45e14a5c7f4585e022446">Niedozwolone</string>
     <string name="more_permission_approximate" volt:src="56e4a378af5c8974821105ae5d24de20fd9ef934">Przybliżona</string>

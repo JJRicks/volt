@@ -130,6 +130,24 @@ public enum MaintenanceView {
         return JavaFormat.fixed(value, whole ? 0 : 1)
     }
 
+    /// editNumber with the decimal mark of the locale the field is parsed in (Android's editNumber in fieldLocale, #967):
+    /// "310,7" where Save reads a comma, so a prefilled distance is never read back as 3107.
+    public static func editNumber(_ value: Double, decimalSeparator: String) -> String {
+        let plain: String = editNumber(value)
+        return decimalSeparator == "." ? plain : plain.replacingOccurrences(of: ".", with: decimalSeparator)
+    }
+
+    /// The distance Save writes, in km (NaN when the field isn't a number): the reminder's own distance while the field
+    /// still shows the text it was filled with, so an edit that leaves it alone never rounds it to one decimal (#715
+    /// review, Android's distanceKm, #967); otherwise the typed number in the rider's units. `filled` is nil when the field
+    /// started empty or a shortcut chip has set it since: a shortcut is a change, even when its label equals the rounded
+    /// prefill. `parse` reads the field in its locale (NaN when it isn't a number).
+    public static func distanceKm(_ typed: String, filled: String?, filledKm: Double?, units: String, parse: (String) -> Double) -> Double {
+        if let filled, let filledKm, filled == typed { return filledKm }
+        let value: Double = parse(typed)
+        return value.isNaN ? .nan : toKm(value, units)
+    }
+
     /// String.format(Locale.US, "%,.Nf"): Java's rounding, then commas every three digits.
     public static func grouped(_ value: Double, _ decimals: Int) -> String {
         let plain = JavaFormat.fixed(value, max(0, min(6, decimals)))

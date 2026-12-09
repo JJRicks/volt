@@ -77,6 +77,8 @@ public final class AppDataBackup {
     /** A complete backup of every category. */
     public static synchronized void write(Context context,OutputStream destination,char[] password)throws IOException {write(context,destination,password,CATEGORIES);}
     public static synchronized void write(Context context,OutputStream destination,char[] password,Collection<String> categories)throws IOException {
+        // A 2.0.8 development build's setup-key ties move into app_settings first, so this backup carries them (#989, F06).
+        OnboardingScreen.foldSetupKeys(context);
         BackupArchive.write(new AndroidStorage(context),destination,password,categories);
     }
     public static int sniff(byte[] head,int length){return BackupArchive.sniff(head,length);}

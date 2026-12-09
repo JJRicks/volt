@@ -85,6 +85,16 @@ final class ExperimentalPageTests: XCTestCase {
         XCTAssertEqual(r.actionSpoken, TextCatalog.string("more_lab_try_row", r.label.lowercased()))
     }
 
+    /// #981: the spoken action names the control as a sentence holds it (Feature.inSentence): lower-cased in English only.
+    func testTheSpokenActionKeepsTheLabelsCaseOutsideEnglish() throws {
+        let rig = open()
+        try TextCatalog.withLanguage("de") {
+            let r = try XCTUnwrap(row(ExperimentalPage.page(rig.inputs()), "start_speed"))
+            XCTAssertEqual(r.actionSpoken, TextCatalog.string("more_lab_try_row", r.label))
+            XCTAssertNotEqual(r.label, r.label.lowercased(), "fixture: a label with a capital")
+        }
+    }
+
     func testOneNoticeHoldsEveryRowAndRowsDontRepeatIt() throws {
         let rig = open()
         var status = rig.scooter.replies[.vehicle]!

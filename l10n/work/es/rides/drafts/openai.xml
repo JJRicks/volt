@@ -49,6 +49,7 @@
     <string name="rides_no_rides_yet" volt:src="baddce1cfb732fa0b4903ce739fcbe19a136cbfc">Aún no hay viajes</string>
     <string name="rides_history_unreadable" volt:src="bcf3000514915f3e10197d95080678471ab36ada">No se pudieron leer los viajes guardados</string>
     <string name="rides_history_loading" volt:src="bada6acd13bc715a28fc41af65a143559cf9bb7b">Cargando viajes…</string>
+    <string name="rides_loading_progress" volt:src="8af010d1de9c6554cfb5f0dc5433db515bc8c350">Leyendo viajes… %1$s de %2$s</string>
     <string name="rides_compare_two_selected" volt:src="98613115f1c523bc7cede0c0bf60d3145806bf34">Comparar 2 viajes, 2 viajes seleccionados</string>
     <string name="rides_compare_two_selected_value" volt:src="8bd0903eb8267c637eb1809a01c474510dd90783">2 ✓</string>
     <string name="rides_toast_compare_needs_two" volt:src="037abcb59e7daef3ab37b93571ed3312d127037f">Guarda 2 viajes para compararlos.</string>

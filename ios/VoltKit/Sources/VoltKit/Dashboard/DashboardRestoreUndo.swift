@@ -44,8 +44,10 @@ public enum DashboardRestoreUndo {
     }
 
     /// Saves the dashboard and moves a pending Undo along with it (reconcileModelTiles: adapted Setting tiles after a
-    /// restore keep its offer; #813 r3).
+    /// restore keep its offer; #813 r3). Defaults standing in for an unreadable stored dashboard follow the model on
+    /// screen only: the stored form stays (DashboardScreen.reconcileModelTiles).
     public static func saveMovingAlong(_ config: DashboardConfig) {
+        if config.keepingUnreadable { return }
         let before = config.storedWidgetsJson()
         config.save()
         moveAlong(config, before: before)

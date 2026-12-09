@@ -3051,7 +3051,8 @@ public final class MainActivity extends Activity implements ScreenHost {
             bannerAction=pill(T.mainActionConnect(),MainActivity.this::connect);bannerAction.setContentDescription(T.mainActionConnectDescription());
             banner.addView(new BannerBody(bannerText,bannerAction),bannerBodyParams());
             LinearLayout.LayoutParams bannerParams=new LinearLayout.LayoutParams(-1,-2);bannerParams.bottomMargin=design.dp(10);view.addView(banner,bannerParams);
-            // Connected to a model Volt can't identify yet: one banner with Identify; unmapped controls are hidden. An identified
+            // Connected to a model Volt can't identify yet, or whose Model ID conflicts with its serial (ModelRegistry.limitedBanner):
+            // one banner with Identify; unmapped controls are hidden. An identified
             // model has none (owner, Dec 7 2026: "we pretty much know what supports what"), so Identify keeps its only home here.
             readOnlyBanner=row();readOnlyBanner.setGravity(Gravity.CENTER_VERTICAL);readOnlyBanner.setPadding(design.dp(14),design.dp(4),design.dp(14),design.dp(4));readOnlyBanner.setMinimumHeight(design.dp(52));
             readOnlyBanner.setBackground(design.shape(Ui.withAlpha(design.accent,design.dark?36:22),16,Ui.withAlpha(design.accent,design.dark?100:80)));
@@ -3513,7 +3514,8 @@ public final class MainActivity extends Activity implements ScreenHost {
                 if(!text.contentEquals(testBannerText.getText()))testBannerText.setText(text);
                 testReviewAction.setContentDescription(recordsLost?T.mainTestReviewRecords():testing?T.mainTestReviewSetting():!unfinished.isEmpty()&&unfinished.get(0).isTry()?T.mainTestReviewTry():T.mainControlsReviewUnfinished());
             }
-            Motion.reveal(glide,identifyAction,ble!=null&&ble.modelUnidentified(),still);
+            // Identify comes with the banner: an unidentified model's scan reads its Model ID, a conflicting one's reads it again.
+            Motion.reveal(glide,identifyAction,ble!=null&&ble.limitedBanner(),still);
             if(invite!=null)Motion.reveal(glide,invite,chargeInviteShows(),still);
             if(refilter){offeredKeys=offered.toString();applyFilter();}
             boolean clockPending=ble!=null&&"clock_sync".equals(ble.pending());
@@ -3645,6 +3647,10 @@ public final class MainActivity extends Activity implements ScreenHost {
                 || decision.reason == CapabilityResolver.Reason.FIRMWARE_OLD || decision.reason == CapabilityResolver.Reason.FULL_PID_NEEDED) {
             toast(decision.reasonMessage()); return;
         }
+        // A labelled sentinel the resolver won't change from (the charge limit's "Default (80%)"): the tap says why, in its
+        // Controls row's words, instead of opening choices it would refuse.
+        Integer shownValue = scooterService.ble.featureValue(feature.key);
+        if (shownValue != null && QuickAccessActions.sentinelRefused(decision, shownValue)) { toast(decision.reasonMessage()); return; }
         String securityPage = HubRoutes.forFeature(feature, false);
         if (securityPage != null) { openRoute(securityPage, null); return; }
         BleController ble = scooterService.ble;
@@ -5790,7 +5796,8 @@ public final class MainActivity extends Activity implements ScreenHost {
         if(scooterService==null||scooterService.profiles.active()==null){toast(T.mainImportChooseScooter());return;}
         // Flush edits before creating a separate dashboard reader.
         if(screen instanceof DashboardScreen){screen.close();screen=null;rebuild();}
-        try{DashboardConfig config=new DashboardConfig(preferences,scooterService.profiles.active().id);
+        // The model's Setting tiles, as Home builds them: a fallback for an unreadable dashboard exports what Home shows.
+        try{ScooterProfiles.Profile active=scooterService.profiles.active();DashboardConfig config=new DashboardConfig(preferences,active.id,false,ModelTiles.settingTiles(active.savedDescriptor()));
             saveText("volt-dashboards.json","application/json",config.exportLayouts());
         }catch(Exception error){toast(T.mainImportExportFailed());}
     }

@@ -467,10 +467,11 @@ public final class BleController {
     public ModelRegistry.Resolution resolution(){return ModelRegistry.resolve(descriptor());}
     /**
      * The scooter pages' "Limited controls on this model" banner, with its Identify pill: a ready link to a model Volt can't
-     * identify yet (modelUnidentified). An identified model never shows it (owner, Dec 7 2026), whatever Volt maps for it;
-     * it once showed for every model outside the UT5 MAX layer.
+     * identify yet (modelUnidentified) or whose advertised Model ID conflicts with its serial (ModelRegistry.limitedBanner).
+     * An identified model never shows it (owner, Dec 7 2026), whatever Volt maps for it; it once showed for every model
+     * outside the UT5 MAX layer.
      */
-    public boolean limitedBanner(){return ready()&&modelUnidentified();}
+    public boolean limitedBanner(){return ready()&&ModelRegistry.limitedBanner(descriptor());}
     /** No advertised model ID yet (and no conflict): Identify can capture it. */
     public boolean modelUnidentified(){DeviceDescriptor d=descriptor();ModelRegistry.Resolution r=ModelRegistry.resolve(d);return r.layer==ModelRegistry.Layer.SHARED&&!r.conflict&&d.pidSource()!=DeviceDescriptor.PidSource.ADVERTISED;}
     /**

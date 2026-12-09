@@ -214,6 +214,8 @@ public final class DashboardConfig {
     /// The stored dashboard couldn't be read: the defaults are shown, and the stored form is kept until the rider changes
     /// something (a restore's one malformed field must not cost a later backup the recoverable widgets).
     public internal(set) var keepingUnreadable = false
+    /// The fallback widgets' ids: this prefix and their position.
+    static let fallbackId = "unreadable-fallback-"
     /// New widgets' random ids (UUID.randomUUID) and the example's (DashboardExampleIds.create).
     let newId: () -> String
     let newExampleId: () -> String
@@ -267,7 +269,10 @@ public final class DashboardConfig {
     public func reset() { loadDefaults(true, true) }
 
     private func loadDefaults(_ resetColumns: Bool, _ persist: Bool) {
-        widgets = DefaultDashboard.create(newId)
+        // Unsaved defaults standing in for an unreadable dashboard get the same ids on every rebuild.
+        var next = 0
+        widgets = persist ? DefaultDashboard.create(newId)
+            : DefaultDashboard.create({ defer { next += 1 }; return DashboardConfig.fallbackId + String(next) })
         _ = adaptSettingTiles(modelTiles)
         if persist { save(resetColumns) }
     }

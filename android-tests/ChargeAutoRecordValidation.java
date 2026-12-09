@@ -605,6 +605,9 @@ public final class ChargeAutoRecordValidation extends ValidationInstrumentation 
         int before = tried();
         try {
             require(journal.exists() && journal.setWritable(false, false) && !journal.canWrite(), "Could not make the ride's journal read-only");
+            // The folder too, as a full disk is: since #958 the write after a failed one repairs the journal through a copy
+            // renamed over it, which a read-only journal alone doesn't stop (a writable copy would replace it).
+            require(journal.getParentFile().setWritable(false, false) && !journal.getParentFile().canWrite(), "Could not make the rides folder read-only");
             for (int i = 0; i < 3; i++) { main(() -> link.motion(0)); SystemClock.sleep(S); }
             plugIn();
             // Fifteen seconds of charging readings, each a change the rule looks at.
@@ -617,6 +620,7 @@ public final class ChargeAutoRecordValidation extends ValidationInstrumentation 
             log("storage full, plugged in: the stop was tried " + tries + " time over 15 s of charging readings; the ride still records; error: " + error);
             screenshot("riderules-storage-full");
         } finally {
+            journal.getParentFile().setWritable(true, true);
             journal.setWritable(true, true);
         }
         // The rider frees space and taps Stop: that is Retry save.

@@ -214,9 +214,7 @@ struct WidgetOptionsSheet: View {
     private var saveButton: some View {
         Button {
             applyTitle()
-            if adding {
-                if editor.add(widget), WidgetOptionsSheet.forgetsHome(armed: forgetHomeAtSave, widget) { model.forgetHomeReadings() }
-            } else { editor.optionsChanged() }
+            if editor.optionsSave(widget, adding: adding), WidgetOptionsSheet.forgetsHome(armed: forgetHomeAtSave, widget) { model.forgetHomeReadings() }
             dismiss()
         } label: {
             Text(TextCatalog.string("dashboard_save_checked"))

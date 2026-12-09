@@ -34,6 +34,9 @@ public final class BackupPlanTest {
             estimateTip(root);
             replaceAfterAddPreview(root, source, complete);
             keptCopyFails(root, complete);
+            keyTiesOntoOneProfile(root);
+            replaceInstallFailsPartway(root, source, complete);
+            copyCutShortIsRemoved(root);
             System.out.println("BackupPlanTest: " + checks + " checks passed (profile resolution, merge rules, UUID and clock duplicates, shared destinations, fresh install, charge limit, no-scooter layout, model evidence fields, Home style, estimate tip, Replace after an Add preview)");
         } finally { AppDataArchive.deleteTree(root); }
     }
@@ -118,6 +121,63 @@ public final class BackupPlanTest {
         BackupArchive.plan(phone, prepared, BackupTestStore.all(), true, Collections.<String, String>emptyMap());
         check(stagedHashes(prepared).equals(pristine), "Replace everything after the retry plans on the backup's own files");
         BackupArchive.discard(phone, prepared);
+    }
+
+    /**
+     * Replace everything puts the backup's own journals back in the stage (restoreOriginals) and one of those moves fails
+     * part way (recordings follow-up, 2.0.8): the plan refuses; every journal not yet moved back stays kept beside the stage,
+     * none is lost or left half written (each is a rename, never a copy); the retry finishes the job and installs exactly
+     * the backup's recordings. The failure here is a folder in one staged journal's place, which no rename can replace.
+     */
+    private static void replaceInstallFailsPartway(File root, BackupTestStore source, byte[] complete) throws Exception {
+        Map<String, String> backup = recordingHashes(source);
+        BackupTestStore phone = BackupArchiveTest.phone(new File(root, "replace-fails-partway"));
+        BackupArchive.Prepared prepared = phone.stage(complete);
+        Map<String, String> pristine = stagedHashes(prepared);
+        Map<String, String> chosen = new LinkedHashMap<>(); chosen.put(A, C); chosen.put(B, C);
+        BackupArchive.plan(phone, prepared, BackupTestStore.all(), false, chosen);
+        File originals = new File(prepared.directory, "originals");
+        List<String> kept = new ArrayList<>();
+        for (String folder : new String[]{"rides", "phone-rides", "charge-recordings"}) {
+            File[] list = new File(originals, folder).listFiles();
+            if (list != null) for (File f : list) kept.add(folder + "/" + f.getName());
+        }
+        check(kept.size() >= 2, "fixture: the Add preview kept several journals: " + kept);
+        String blocked = kept.get(kept.size() - 1);
+        File staged = new File(prepared.data, "files/" + blocked);
+        check(staged.delete(), "fixture: the staged journal goes");
+        BackupTestStore.file(new File(staged, "blocker"), "a rename can't replace a folder that has files");
+        rejects(() -> BackupArchive.plan(phone, prepared, BackupTestStore.all(), true, Collections.<String, String>emptyMap()),
+                "a move that fails part way refuses the plan");
+        check(new File(originals, blocked).isFile(), "the journal whose move failed is still kept beside the stage");
+        for (String path : kept) {
+            File original = new File(originals, path);
+            String digest = Base64.getEncoder().encodeToString(RideArchive.digest(original.isFile() ? original : new File(prepared.data, "files/" + path)));
+            check(digest.equals(pristine.get(path)), "every journal is whole, as the backup held it, either back in the stage or still kept: " + path);
+        }
+        AppDataArchive.deleteTree(staged);
+        BackupArchive.Plan retry = BackupArchive.plan(phone, prepared, BackupTestStore.all(), true, Collections.<String, String>emptyMap());
+        check(stagedHashes(prepared).equals(pristine) && !originals.exists(), "the retry puts every journal back as the backup held it");
+        BackupTransaction.apply(phone, retry);
+        check(recordingHashes(phone).equals(backup), "and installs exactly the backup's recordings: " + recordingHashes(phone).keySet());
+    }
+
+    /**
+     * A copy cut short (no space, or over its limit) leaves no half file at its destination (recordings follow-up, 2.0.8):
+     * the restore's rollback snapshot, its rollback onto live folders and a history merge all copy with copyFile, and a
+     * retry or the next start's recovery must never find half a journal there. A destination the copy never opened stays.
+     */
+    private static void copyCutShortIsRemoved(File root) throws Exception {
+        File folder = new File(root, "copy-cut-short");
+        File big = new File(folder, "big.csv"); byte[] bytes = new byte[3 * AppDataArchive.BLOCK]; Arrays.fill(bytes, (byte) 'x');
+        BackupTestStore.file(big, ""); Files.write(big.toPath(), bytes);
+        File to = new File(folder, "out/big.csv");
+        rejects(() -> AppDataArchive.copyFile(big, to, AppDataArchive.BLOCK + 1), "a copy over its limit fails after its first block");
+        check(!to.exists(), "the copy cut short is removed");
+        AppDataArchive.copyFile(big, to, bytes.length);
+        check(Arrays.equals(Files.readAllBytes(to.toPath()), bytes), "a whole copy is kept");
+        rejects(() -> AppDataArchive.copyFile(new File(folder, "missing.csv"), to, bytes.length), "a missing source fails");
+        check(Arrays.equals(Files.readAllBytes(to.toPath()), bytes), "a destination the copy never opened is untouched");
     }
 
     /**
@@ -323,6 +383,40 @@ public final class BackupPlanTest {
         check(A.equals(empty.preferences().get("profiles").get("active")) && BackupArchive.profiles(empty.preferences()).size() == 2 && empty.preferences().get("onboarding").equals(Collections.singletonMap("onboarding_done", true)), "merging into an empty phone selects the backup's scooter and finishes setup");
     }
 
+    /**
+     * Two backup profiles holding one owner key, both merged onto this phone's profile with that key (#989 round 1, F02):
+     * each record merges against the running result, so the one tied to a scooter keeps its tie whichever comes first,
+     * for a typed key's record (SetupKeyOffers) and a made key's (NewOwnerKey) alike. Through the real plan and transaction.
+     */
+    private static void keyTiesOntoOneProfile(File root) throws Exception {
+        String local = "a1000000-0000-4000-8000-0000000000a1", first = "b1000000-0000-4000-8000-0000000000b1", second = "b2000000-0000-4000-8000-0000000000b2";
+        String tie = "C0:FF:EE:00:00:0A", other = "C0:FF:EE:00:00:0B";
+        String[][] orders = {{NewOwnerKey.MADE, tie}, {tie, NewOwnerKey.MADE}, {NewOwnerKey.OFFERED, tie}, {tie, null}};
+        int n = 0;
+        for (String prefix : new String[]{SetupKeyOffers.PREFIX, NewOwnerKey.PREFIX}) for (String[] order : orders) {
+            n++;
+            BackupTestStore backup = new BackupTestStore(new File(root, "ties-backup-" + n));
+            backup.put("profiles", "items", "[" + keyItem(first) + "," + keyItem(second) + "]"); backup.put("profiles", "active", first);
+            backup.put("onboarding", "onboarding_done", true);
+            if (order[0] != null) backup.put("app_settings", prefix + first, order[0]);
+            if (order[1] != null) backup.put("app_settings", prefix + second, order[1]);
+            for (String here : new String[]{null, NewOwnerKey.MADE}) {
+                BackupTestStore phone = new BackupTestStore(new File(root, "ties-phone-" + n + "-" + (here == null ? "none" : here)));
+                phone.put("profiles", "items", "[" + keyItem(local) + "]"); phone.put("profiles", "active", local); phone.put("onboarding", "onboarding_done", true);
+                if (here != null) phone.put("app_settings", prefix + local, here);
+                Map<String, String> chosen = new LinkedHashMap<>(); chosen.put(first, local); chosen.put(second, local);
+                Set<String> scooters = set(BackupRegistry.SCOOTERS);
+                BackupTransaction.apply(phone, BackupArchive.plan(phone, phone.stage(backup.export(scooters)), scooters, false, chosen));
+                Map<String, Object> app = phone.preferences().get("app_settings");
+                check(tie.equals(app.get(prefix + local)), "F02: two same-key backup profiles onto one (" + prefix + ", " + Arrays.toString(order) + ", here " + here + "): the tie stays, got " + app.get(prefix + local));
+                check(!app.containsKey(prefix + first) && !app.containsKey(prefix + second), "F02: no record under the backup's own IDs (no profile of theirs added)");
+                check(NewOwnerKey.offer((String) app.get(prefix + local), "", other) == NewOwnerKey.Offer.ELSEWHERE, "F02: the merged profile refuses another scooter");
+            }
+        }
+    }
+    private static String keyItem(String id) {
+        return "{\"id\":\"" + id + "\",\"name\":\"Typed key\",\"identity\":\"0000000000A1\",\"role\":0,\"mac\":\"\",\"serial\":\"\",\"lastConnected\":0}";
+    }
     private static void duplicates(File root, BackupTestStore source) throws Exception {
         BackupTestStore phone = BackupArchiveTest.phone(new File(root, "duplicates"));
         String[] ids = new File(source.files(), "rides").list(); Arrays.sort(ids);
