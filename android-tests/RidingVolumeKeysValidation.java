@@ -318,8 +318,11 @@ public final class RidingVolumeKeysValidation extends ValidationPart {
             if (words.getVisibility() == View.VISIBLE) {
                 Layout layout = words.getLayout();
                 require(layout != null && layout.getLineCount() == 1 && layout.getEllipsisCount(0) == 0, what + ": the label wraps or is cut");
-                float sp = words.getTextSize() / getTargetContext().getResources().getDisplayMetrics().scaledDensity;
-                require(sp >= 14.9f, what + ": the label shrank to " + sp + " sp");
+                // Against what Android makes of 15 sp now: from Android 14 large font sizes scale text non-linearly, so
+                // dividing by scaledDensity no longer gives the sp back.
+                float floor = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 14.9f,
+                        getTargetContext().getResources().getDisplayMetrics());
+                require(words.getTextSize() >= floor, what + ": the label shrank to " + words.getTextSize() + " px (15 sp is " + floor + ")");
                 require(icon.getVisibility() != View.VISIBLE, what + ": the label and the icon both show");
                 shownLabel = "\"" + words.getText() + "\"";
             } else {
