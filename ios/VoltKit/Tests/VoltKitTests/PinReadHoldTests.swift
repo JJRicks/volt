@@ -42,9 +42,13 @@ final class PinReadHoldTests: XCTestCase {
     final class Recorder: SessionDelegate {
         var outcomes: [ChangeOutcome] = []
         var notices: [String] = []
+        /// The notices and held-change ends in the order the delegate heard them; an end records the session's
+        /// heldChange at that moment ("ended:nil" once it is gone).
+        var heard: [String] = []
         func sessionStateChanged(_ session: Session) {}
         func sessionChangeFinished(_ session: Session, _ outcome: ChangeOutcome) { outcomes.append(outcome) }
-        func sessionNotice(_ session: Session, _ text: String) { notices.append(text) }
+        func sessionNotice(_ session: Session, _ text: String) { notices.append(text); heard.append(text) }
+        func sessionHeldChangeEnded(_ session: Session) { heard.append("ended:" + (session.heldChange ?? "nil")) }
     }
 
     private func t(_ key: String) -> String { TextCatalog.string(key) }
@@ -203,6 +207,55 @@ final class PinReadHoldTests: XCTestCase {
         XCTAssertNil(lost.heldChange)
         XCTAssertTrue(securityChanges(ls).isEmpty)
         XCTAssertTrue(lr.notices.isEmpty)
+    }
+
+    /// #1013 F01: every end of a held change with nothing sent tells the delegate once the change is gone, after its
+    /// words (Android's order), so the Security page republishes without it in the same turn; a close or a lost link is
+    /// quiet (its terminal state is told), and a change a fresh read released ends no hold.
+    func testEveryEndOfAHoldTellsTheDelegateAfterItsWords() {
+        let ended = "ended:nil"
+        // The read times out.
+        var (session, _, recorder, clock) = open(pin: nil)
+        XCTAssertEqual(session.enablePin(true), .held("pin"))
+        clock.advance(Session.pinReadTimeoutMs + 100)
+        XCTAssertEqual(recorder.heard, [t("ble_pin_status_missing"), ended])
+        clock.advance(PinReadHold.expiryMs * 2)
+        XCTAssertEqual(recorder.heard.count, 2, "the backstop has nothing left to end")
+        // The read fails: an error status, or an answer that doesn't parse.
+        for reply: [UInt8] in [[7], [0, 2, 1, 2, 3, 4]] {
+            (session, _, recorder, clock) = open(pin: reply)
+            XCTAssertEqual(session.enablePin(true), .held("pin"))
+            clock.advance(1_000)
+            XCTAssertEqual(recorder.heard, [t("ble_pin_state_unavailable"), ended], "\(reply)")
+        }
+        // A second tap: told as it ends; its words are the tap's answer.
+        (session, _, recorder, clock) = open()
+        XCTAssertEqual(session.enablePin(true), .held("pin"))
+        XCTAssertEqual(session.enablePin(true), .notice(t("ble_result_cancelled")))
+        XCTAssertEqual(recorder.heard, [ended])
+        // The page left.
+        (session, _, recorder, clock) = open()
+        XCTAssertEqual(session.enablePin(true), .held("pin"))
+        session.securityLeft()
+        XCTAssertEqual(recorder.heard, [ended])
+        clock.advance(1_000)
+        XCTAssertEqual(recorder.heard, [ended])
+        // A close and a lost link: quiet.
+        (session, _, recorder, clock) = open()
+        XCTAssertEqual(session.enablePin(true), .held("pin"))
+        session.close()
+        let (lost, _, lr, lc) = open()
+        XCTAssertEqual(lost.enablePin(true), .held("pin"))
+        lost.linkLost()
+        clock.advance(PinReadHold.expiryMs * 2); lc.advance(PinReadHold.expiryMs * 2)
+        XCTAssertEqual(recorder.heard, [])
+        XCTAssertEqual(lr.heard, [])
+        // Released by its fresh read and sent: no end told.
+        (session, _, recorder, clock) = open()
+        XCTAssertEqual(session.enablePin(true), .held("pin"))
+        clock.advance(1_000)
+        XCTAssertEqual(recorder.outcomes, [.confirmed(feature: "pin", value: 1)])
+        XCTAssertFalse(recorder.heard.contains(ended), "\(recorder.heard)")
     }
 
     /// Row 10: the same switch again drops it: "Cancelled before sending", no new read, nothing sent.
