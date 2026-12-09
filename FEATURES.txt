@@ -31,6 +31,25 @@ See VERIFICATION.txt for executed checks and physical validation limits.
 
 NEW IN 2.0.8
 ------------
+- Setup asks first: one question a page (key or backup, keeping the
+  NAVEE app, what you have to hand), then the best ways in, first one
+  chosen. New way in: your NAVEE account number (never stored or sent).
+- Saved scooters Volt can't read: the readable ones stay and connect,
+  owner keys included; Set it aside keeps the rest on the phone and in
+  the next backup.
+- Back up: a saved file is read back and checked (and the backup test-
+  restored first) before owner keys count as backed up.
+- Rides: scooter warning codes in ride details (code, when, how long).
+- Experimental controls: energy recovery Off as a try where NAVEE's app
+  offers only Low-High.
+- Faster live readings (riding mode, read-only 0x71 speed and 0x72 power
+  between the scooter's own updates): on by default on the UT5 Ultra X;
+  other identified scooters turn it on after their own per-scooter check
+  (verdict kept on this phone only); off in Experimental controls. Max
+  never dips between updates; a moving faster reading holds a waiting
+  Lock; the tune menu closes on the speed shown.
+- Scooter pages: a dismissable "Limited features on EU models" note where
+  the region keeps a control (today, Top speed).
 - Riding mode: Range at this pace no longer falls back to the scooter's
   own range while the energy model is still learning; it stays greyed
   with a "?" (pulsing rings until the first tap, none while moving or with
