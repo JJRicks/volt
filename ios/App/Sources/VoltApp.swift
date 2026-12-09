@@ -164,8 +164,9 @@ struct RootView: View {
     var body: some View {
         AreaRegistry.shared.wrapRoot(AnyView(
             VStack(spacing: 0) {
-                // The simulation's band above every page (MainActivity's shell), outside the pages' scroll.
-                if model.connection?.isSimulated == true { SimulationBand(exit: { model.exitSimulation() }) }
+                // The simulation's band above every page (MainActivity's shell), outside the pages' scroll; covered with the
+                // page while Home's dock sheet shows (UnderHomeSheet).
+                if model.connection?.isSimulated == true { SimulationBand(exit: { model.exitSimulation() }).underHomeSheet() }
                 NavigationStack(path: $router.path) {
                     HomeScreen()
                         .navigationDestination(for: Route.self) { AreaRegistry.shared.view(for: $0) }

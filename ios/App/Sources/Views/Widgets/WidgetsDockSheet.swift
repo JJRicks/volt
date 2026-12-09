@@ -66,11 +66,14 @@ final class WidgetsDockSheet: ObservableObject {
     /// VoiceOver was told of the sheet opening (its sheetID), and of it going.
     private var announcedOpen = 0, announcedGone = 0
     private(set) var catching = false
+    /// Whether the sheet showed at the last change (HomeSheets is told when that flips).
+    private var wasHanded = false
     let listPan: DockSheetListPan
 
     init() {
         listPan = DockSheetListPan()
         listPan.sheet = self
+        HomeSheets.shared.add(self)
     }
 
     #if DEBUG
@@ -85,6 +88,9 @@ final class WidgetsDockSheet: ObservableObject {
 
     /// The sheet shows (the dock is handed over to it).
     var handed: Bool { motion?.showing ?? false }
+
+    /// How far the sheet shows now (0 at the dock, 1 open): the dim's strength, over Home and above its stack.
+    var dimShown: Double { frame(dockFill: 0, sheetFill: 0, sheetStroke: 0)?.showing ?? 0 }
 
     /// The dock's surface (its items' frame, run on to the screen's bottom), in the overlay's coordinates.
     func dockBox(fill: UInt32) -> SheetMorph.Box {
@@ -343,6 +349,10 @@ final class WidgetsDockSheet: ObservableObject {
 
     func changed() {
         objectWillChange.send()
+        if handed != wasHanded {
+            wasHanded = handed
+            HomeSheets.shared.shownChanged()
+        }
         announce()
     }
 
@@ -357,6 +367,43 @@ final class WidgetsDockSheet: ObservableObject {
             UIAccessibility.post(notification: .screenChanged, argument: nil)
         }
     }
+}
+
+/// Home's dock sheets (weakly), for what lies outside Home's page while one shows, as Android's sheetShowing() is asked
+/// over the whole window: auto ride mode's covered look (RidingHost.pageCovered) and the simulation band above Home's
+/// stack, which the sheet's own dim doesn't reach (UnderHomeSheet).
+@MainActor
+final class HomeSheets: ObservableObject {
+    static let shared = HomeSheets()
+
+    private final class Entry {
+        weak var sheet: WidgetsDockSheet?
+        init(_ sheet: WidgetsDockSheet) { self.sheet = sheet }
+    }
+    private var live: [Entry] = []
+
+    /// The sheet that shows now (pulled, opening, open, dragged, closing or let go: anything but gone), the newest if more
+    /// than one does.
+    var shown: WidgetsDockSheet? { live.reversed().lazy.compactMap(\.sheet).first { $0.handed } }
+
+    func add(_ sheet: WidgetsDockSheet) {
+        live.removeAll { $0.sheet == nil }
+        live.append(Entry(sheet))
+    }
+
+    /// A sheet showed or went: what reads `shown` looks again.
+    func shownChanged() { objectWillChange.send() }
+}
+
+/// The simulation band (RootView: above Home's stack, outside the page the sheet is drawn in) under Home's dock sheet.
+struct UnderHomeSheet: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+    }
+}
+
+extension View {
+    func underHomeSheet() -> some View { modifier(UnderHomeSheet()) }
 }
 
 /// A touch's moment as the dock and the catcher read it (a DragGesture's value, or a test's).
@@ -413,23 +460,30 @@ final class DockSheetListPan: NSObject {
     }
 
     @objc private func pan(_ g: UIPanGestureRecognizer) {
+        guard let s = scroll else { return }
+        let p = g.location(in: nil), t = g.translation(in: nil)
+        panned(g.state, at: p, from: CGPoint(x: p.x - t.x, y: p.y - t.y), listY: g.location(in: s).y - g.translation(in: s).y,
+               velocity: g.velocity(in: nil).y)
+    }
+
+    /// The pan's moment (the list's recognizer's, or a test's): where the finger is and where it went down, in the
+    /// window's points, where it went down in the list's content (the header's test), and its speed down.
+    func panned(_ state: UIGestureRecognizer.State, at p: CGPoint, from start: CGPoint, listY: CGFloat, velocity: CGFloat) {
         guard let sheet, let s = scroll, let m = sheet.motion else { return }
-        let p = g.location(in: nil)
-        switch g.state {
+        switch state {
         case .began:
-            let t = g.translation(in: nil)
-            down = CGPoint(x: p.x - t.x, y: p.y - t.y)
+            down = start
             lastY = down.y
-            head = g.location(in: s).y - g.translation(in: s).y < sheet.headerBottom
+            head = listY < sheet.headerBottom
             mode = .none
-            moved(g, p, m)
+            moved(p, m)
         case .changed:
-            moved(g, p, m)
+            moved(p, m)
         case .ended:
             if mode == .drag && m.holds(drag) {
                 pin()
                 m.motion = !sheet.reduceMotion()
-                m.drop(drag, y: Double(p.y), velocity: Double(g.velocity(in: nil).y), gestureMs: stamp.millis(), now: sheet.clock())
+                m.drop(drag, y: Double(p.y), velocity: Double(velocity), gestureMs: stamp.millis(), now: sheet.clock())
                 sheet.settled()
             }
             if mode == .drag || mode == .ignore { s.setContentOffset(CGPoint(x: s.contentOffset.x, y: pinned), animated: false) }
@@ -445,7 +499,7 @@ final class DockSheetListPan: NSObject {
         }
     }
 
-    private func moved(_ g: UIPanGestureRecognizer, _ p: CGPoint, _ m: DockSheetMotion) {
+    private func moved(_ p: CGPoint, _ m: DockSheetMotion) {
         let live = (m.state == .open || m.state == .opening) && !m.letGo
         switch mode {
         case .drag:

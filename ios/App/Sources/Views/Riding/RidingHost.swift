@@ -169,11 +169,16 @@ final class RidingHost: ObservableObject {
 
     /// Whether anything of Volt's covers its page: a sheet, a dialog or a full-screen flow presented over it, or the
     /// keyboard up (Android's window focus and sheetShowing, inSetupOrEditor and a text field in focus).
+    @MainActor
     static func pageCovered() -> Bool {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         guard let window = scenes.flatMap(\.windows).first(where: \.isKeyWindow) else { return true }
-        if window.rootViewController?.presentedViewController != nil { return true }
-        return keyboardUp
+        return pageCovered(window: window.rootViewController?.presentedViewController != nil || keyboardUp)
+    }
+
+    @MainActor
+    static func pageCovered(window: Bool) -> Bool {
+        window
     }
     static var keyboardUp = false
 

@@ -184,6 +184,114 @@ final class WidgetsDockSheetTests: XCTestCase {
         XCTAssertFalse(sheet.handed)
     }
 
+    /// #1039 r1 F05: a finger held on the dim through the end of a close (the catcher went with the sheet, so the touch's
+    /// end never came) leaves nothing behind: the next sheet's rows take their first tap, and its own close catches anew.
+    @MainActor
+    func testAFingerHeldThroughACloseLeavesNothingForTheNextSheet() {
+        let sheet = scripted()
+        sheet.openAll()
+        runSettle(sheet)
+        sheet.tapDim()
+        let t0 = Date(), onDim = CGPoint(x: 180, y: 100)
+        sheet.catcherChanged(DockTouch(start: onDim, at: onDim, time: t0))
+        XCTAssertTrue(sheet.catching)
+        runSettle(sheet)
+        XCTAssertFalse(sheet.handed, "gone, the finger still down")
+        XCTAssertFalse(sheet.catching, "its catch went with the sheet")
+        sheet.openAll()
+        runSettle(sheet)
+        XCTAssertEqual(sheet.motion?.state, .open)
+        XCTAssertFalse(sheet.catcherShown, "no catcher over the next sheet: its rows take the first tap")
+        XCTAssertTrue(sheet.motion?.rowsTake ?? false)
+        sheet.close()
+        now += 0.05
+        sheet.tick()
+        let onSheet = CGPoint(x: 180, y: 700)
+        sheet.catcherChanged(DockTouch(start: onSheet, at: onSheet, time: t0.addingTimeInterval(1)))
+        XCTAssertEqual(sheet.motion?.state, .dragged, "a new finger on the closing sheet catches it")
+        sheet.catcherEnded(DockTouch(start: onSheet, at: onSheet, time: t0.addingTimeInterval(1.08)))
+        runSettle(sheet)
+        XCTAssertFalse(sheet.handed)
+    }
+
+    /// The list the sheet's pan reads: 526 pt under the open sheet's top (812 - 34 - 560 + 8), its content 1400 pt.
+    @MainActor
+    private func attachList(_ sheet: WidgetsDockSheet) -> UIScrollView {
+        let list = UIScrollView(frame: CGRect(x: 0, y: 226, width: 375, height: 552))
+        list.contentSize = CGSize(width: 375, height: 1400)
+        sheet.headerBottom = 70
+        sheet.listPan.attach(list)
+        return list
+    }
+
+    /// #1039 r1 F04: at the list's top, a mostly sideways flick with a little downward motion stays the list's: the sheet
+    /// takes a drag only while it is mostly vertical (as the dock's swipe and Android's Frame ask), so it doesn't close.
+    /// A drag down that brings the list back to its top still hands the rest of the way down to the sheet.
+    @MainActor
+    func testASidewaysFlickAtTheListsTopLeavesTheSheetOpen() {
+        let sheet = scripted()
+        sheet.openAll()
+        runSettle(sheet)
+        let list = attachList(sheet)
+        let pan = sheet.listPan
+        let start = CGPoint(x: 100, y: 500)
+        // Past the slop sideways, a point down: the list's.
+        pan.panned(.began, at: CGPoint(x: 112, y: 501), from: start, listY: 274, velocity: 0)
+        pan.panned(.changed, at: CGPoint(x: 170, y: 506), from: start, listY: 274, velocity: 0)
+        XCTAssertEqual(sheet.motion?.state, .open, "mostly sideways at the list's top: the sheet doesn't take it")
+        pan.panned(.changed, at: CGPoint(x: 230, y: 512), from: start, listY: 274, velocity: 0)
+        pan.panned(.ended, at: CGPoint(x: 260, y: 515), from: start, listY: 274, velocity: 900)
+        XCTAssertEqual(sheet.motion?.state, .open, "and its downward speed closes nothing")
+        // Down from further along the list: the list scrolls back to its top, then the rest of the way down is the sheet's.
+        list.contentOffset.y = 300
+        let from = CGPoint(x: 100, y: 400)
+        pan.panned(.began, at: CGPoint(x: 101, y: 412), from: from, listY: 474, velocity: 0)
+        XCTAssertEqual(sheet.motion?.state, .open, "the list scrolls first")
+        list.contentOffset.y = 0
+        pan.panned(.changed, at: CGPoint(x: 102, y: 700), from: from, listY: 474, velocity: 0)
+        XCTAssertEqual(sheet.motion?.state, .dragged, "back at its top, mostly down: the sheet's")
+        pan.panned(.ended, at: CGPoint(x: 102, y: 720), from: from, listY: 474, velocity: 900)
+        XCTAssertEqual(sheet.motion?.state, .closing, "a fling down closes it")
+        runSettle(sheet)
+    }
+
+    /// #1039 r1 F03: the simulation band sits above Home's stack, outside the page the sheet's dim covers. While a sheet
+    /// shows the dim carries on over it at the sheet's strength (a touch there is the dim's, and VoiceOver leaves it out),
+    /// as main's system sheet covered it; once the sheet has gone the band is as it was.
+    @MainActor
+    func testTheSimulationBandIsCoveredWhileTheSheetShows() throws {
+        let band = SimulationBand(exit: {}).underHomeSheet().frame(width: 375)
+        func edge() throws -> [Int] {
+            let renderer = ImageRenderer(content: band)
+            renderer.scale = 1
+            let image = try XCTUnwrap(renderer.cgImage)
+            let w = image.width, h = image.height
+            var data = [UInt8](repeating: 0, count: w * h * 4)
+            let ctx = try XCTUnwrap(CGContext(data: &data, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                              space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            // The band's own colour by its left edge, clear of its text.
+            let o = ((h / 2) * w + 3) * 4
+            return [Int(data[o]), Int(data[o + 1]), Int(data[o + 2])]
+        }
+        let sheet = scripted()
+        let plain = try edge()
+        XCTAssertGreaterThan(plain.max() ?? 0, 60, "the band's accent: \(plain)")
+        sheet.openAll()
+        XCTAssertTrue(HomeSheets.shared.shown === sheet, "a showing sheet is Home's sheet")
+        runSettle(sheet)
+        XCTAssertEqual(sheet.dimShown, 1, accuracy: 1e-9)
+        let covered = try edge()
+        for (c, p) in zip(covered, plain) {
+            XCTAssertEqual(Double(c), Double(p) * (1 - WidgetsDockSheet.dim), accuracy: max(3, Double(p) / 10), "dimmed as the page is: \(covered) from \(plain)")
+        }
+        sheet.close()
+        runSettle(sheet)
+        XCTAssertNil(HomeSheets.shared.shown)
+        XCTAssertEqual(try edge(), plain, "gone: the band as it was")
+    }
+
     @MainActor
     func testTheMorphsColoursAreTheDocksAndTheSheets() {
         for scheme in [ColorScheme.dark, .light] {
