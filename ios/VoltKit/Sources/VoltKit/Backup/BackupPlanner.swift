@@ -396,7 +396,10 @@ extension BackupArchive {
         guard let live = try? storage.preferences() else { return true }
         if case let .string(aside)? = live["profiles"]?["unreadable"], !SavedScooterList.texts(aside).isEmpty { return true }
         guard let counts = try? inventory(storage) else { return true }
-        return ["scooters", "rides", "charges", "history"].contains { counts[$0]![0] > 0 }
+        if ["scooters", "rides", "charges", "history"].contains(where: { counts[$0]![0] > 0 }) { return true }
+        // The iPhone's simulated rides are never backed up (inventory leaves them out), but they are this phone's data:
+        // Replace everything would remove them, so it is never preselected over them (council #1028 r3).
+        return !RideArchive.simulatedRides(storage.files).isEmpty
     }
 
     // MARK: - Plan

@@ -109,17 +109,26 @@ public enum RideArchive {
     /// RideStore.simulationScooterId). No backup or ride file ever holds one or its phone files (council #1028 r2:
     /// App Review's simulated ride records the phone's real GPS, and must never reach a real scooter's history,
     /// Android's included). A journal whose START can't be read isn't one (it travels, and its restore judges it).
+    /// Only each journal's head is read (journalHead: the header and the START RideLibrary.start writes with it), never
+    /// the journal: collect runs this for Back up's counts and every restore pick (council #1028 r3 F05).
     static func simulatedRides(_ files: URL) -> Set<String> {
         let folder = files.appendingPathComponent("rides")
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return [] }
         var ids = Set<String>()
         for name in names where name.hasSuffix(".csv") {
             let file = folder.appendingPathComponent(name)
-            guard BackupFiles.isFile(file), let start = BackupArchive.rideStart(file), RideStore.simulated(start.scooterId) else { continue }
+            guard BackupFiles.isFile(file), let head = journalHead(file),
+                  let start = RideJournal.start(String(decoding: head, as: UTF8.self)), RideStore.simulated(start.scooterId) else { continue }
             ids.insert(String(name.dropLast(4)))
         }
         return ids
     }
+    /// How much of a journal simulatedRides reads: the header (228 bytes) and a START row (a simulated ride's is about
+    /// 200 bytes: its key, clocks, label and time zone). A START cut off by this limit reads as no START (a record needs
+    /// its line feed), so a real ride with an outsized label still travels.
+    static let journalHeadBytes = 4096
+    /// The first journalHeadBytes of a journal, or nil when it can't be read.
+    static func journalHead(_ file: URL) -> [UInt8]? { try? ByteSource(file: file).readUpTo(journalHeadBytes) }
 
     /// RideStore.inspectJournal: a stopped ride's summary, else Java's plain IOException.
     static func inspectJournal(_ file: URL) throws -> RideStore.Summary {

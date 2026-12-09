@@ -145,6 +145,9 @@ final class SimulatedRideIsolationTests: XCTestCase {
             try journal.write(to: try lib.journal(id))
         }
         XCTAssertEqual(RideArchive.simulatedRides(store.files), [sim], "found from its head alone")
+        XCTAssertLessThanOrEqual(RideArchive.journalHeadBytes, 4096)
+        XCTAssertEqual(RideArchive.journalHead(try lib.journal(sim))?.count, RideArchive.journalHeadBytes, "of a journal over 1 MB")
+        XCTAssertGreaterThan(try Data(contentsOf: try lib.journal(sim)).count, 1_000_000)
         let collected = try BackupArchive.collect(BackupSourceFiles(files: store.files, database: nil), ["rides"]).map(\.name)
         XCTAssertTrue(collected.contains("files/rides/\(real).csv"), "\(collected)")
         XCTAssertFalse(collected.contains { $0.contains(sim) }, "\(collected)")
