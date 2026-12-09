@@ -87,6 +87,36 @@ public enum QuickAccessActions {
 
     public static let defaultIds = ["lights", "controls", "stats", "rides"]
 
+    /// Java's labelledSentinel: the variant's out-of-domain readback with a label of its own (the charge limit's unset 0,
+    /// "Default (80%)").
+    public static func labelledSentinel(_ v: FeatureVariant?, _ value: Int) -> Bool {
+        guard let v else { return false }
+        return v.sentinel >= 0 && value == v.sentinel && !v.sentinelLabel.isEmpty
+    }
+
+    /// Java's sentinelShort (#979 F05): a labelled sentinel's short form for a narrow Setting tile ("80%" for the charge
+    /// limit's "Default (80%)"), the rung after the full label (QuickAccessGrid.measureTile: full, then short, never cut),
+    /// in the shown language (ScooterCommands.shown); nil for any other value or a sentinel with no short form. Java takes
+    /// the decision; its variant is all it reads, and the tiles have the variant offline too.
+    public static func sentinelShort(_ variant: FeatureVariant?, _ value: Int) -> String? {
+        guard let variant, labelledSentinel(variant, value), !variant.sentinelShort.isEmpty else { return nil }
+        return OptionText.shown(variant.sentinelShort)
+    }
+
+    /// Java's sentinelRefused (#979 F06): a tile showing a labelled sentinel that the resolver refuses to change from
+    /// (VALUE_UNKNOWN, as the Controls row says: "Unknown value · can't change safely"). The tile is muted and says so, and
+    /// its tap says so instead of opening choices the resolver would refuse. Not connected or a stale status is never it.
+    public static func sentinelRefused(_ decision: CapabilityResolver.Decision?, _ value: Int) -> Bool {
+        guard let decision else { return false }
+        return labelledSentinel(decision.variant, value) && decision.reason == .valueUnknown
+    }
+
+    /// QuickAccessGrid's refusedNote: what a refused tile or circle says after its value, the Controls row's words
+    /// (MainActivity.controlNote, rowStateNote), lower-cased in English as there ("unknown value · can't change safely").
+    public static func refusedNote(_ decision: CapabilityResolver.Decision) -> String {
+        SearchFold.legacy ? decision.reasonText.lowercased(with: SearchFold.root) : decision.reasonText
+    }
+
     /// Mirrors the named UI icon family.
     static func icon(_ key: String) -> String {
         if key == "hill_start_assist" { return "walk" }
