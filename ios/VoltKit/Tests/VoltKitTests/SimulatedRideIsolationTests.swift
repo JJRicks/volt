@@ -160,11 +160,15 @@ final class SimulatedRideIsolationTests: XCTestCase {
     func testAStartLongerThanTheHeadIsStillFound() throws {
         let store = try BackupRestoreStore(root.appendingPathComponent("app"))
         let lib = try RideLibrary(directory: store.files.appendingPathComponent("rides"), heldDirectory: root.appendingPathComponent("held"))
-        let label = String(repeating: "x", count: 5_000)
-        let sim = try lib.start(scooterId: "simulation", label: label, wallMs: now - 2 * day, monoMs: 0)
-        _ = try lib.stop(wallMs: now - 2 * day + 60_000, monoMs: 60_000)
-        let real = try lib.start(scooterId: "A", label: label, wallMs: now - day, monoMs: 0)
-        _ = try lib.stop(wallMs: now - day + 60_000, monoMs: 60_000)
+        let sim = try ride(lib, "simulation", now - 2 * day)
+        let real = try ride(lib, "A", now - day)
+        // RideLibrary caps a label, so the outsized START is made by hand: its label 5,000 characters long.
+        for id in [sim, real] {
+            let url = try lib.journal(id)
+            let text = try String(contentsOf: url, encoding: .utf8)
+            let range = try XCTUnwrap(text.range(of: ",Ride,"))
+            try Data(text.replacingCharacters(in: range, with: "," + String(repeating: "x", count: 5_000) + ",").utf8).write(to: url)
+        }
         let head = try XCTUnwrap(RideArchive.journalHead(try lib.journal(sim)))
         XCTAssertNil(RideJournal.start(String(decoding: head, as: UTF8.self)), "no complete START in the head")
         XCTAssertEqual(RideArchive.simulatedRides(store.files), [sim])
