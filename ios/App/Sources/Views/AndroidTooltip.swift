@@ -66,11 +66,14 @@ struct AndroidTooltipBubble: View {
     }
 }
 
-/// Shows `text` over the view while `touch` (the long press's point in the view's space) is set.
+/// Shows `text` over the view while `touch` (the long press's point in the view's space) is set. The bubble is measured,
+/// then placed by offset from the view's top-left corner (TooltipPopup.computePosition); it shows once measured.
 private struct AndroidTooltipAnchor: ViewModifier {
     let text: String
     let touch: CGPoint?
     @State private var frame: CGRect = .zero
+    /// The bubble's size, its margin included.
+    @State private var bubble: CGSize = .zero
     /// The window (on the iPhone Duo open, the inner display's: never UIScreen.main), to keep the bubble on it.
     @Environment(\.voltWindow) private var window
 
@@ -81,13 +84,12 @@ private struct AndroidTooltipAnchor: ViewModifier {
                 if let touch {
                     AndroidTooltipBubble(text: text)
                         .fixedSize()
-                        .alignmentGuide(.leading) { d in
-                            -AndroidTooltip.left(touchX: touch.x, bubble: d.width, anchorWidth: frame.width, anchorMinX: frame.minX,
-                                                 screen: VoltScene.window(window).width)
-                        }
-                        .alignmentGuide(.top) { d in
-                            -AndroidTooltip.top(touchY: touch.y, bubble: d.height, anchorHeight: frame.height, anchorMinY: frame.minY)
-                        }
+                        .onGeometryChange(for: CGSize.self) { $0.size } action: { bubble = $0 }
+                        .offset(x: AndroidTooltip.left(touchX: touch.x, bubble: bubble.width, anchorWidth: frame.width,
+                                                       anchorMinX: frame.minX, screen: VoltScene.window(window).width),
+                                y: AndroidTooltip.top(touchY: touch.y, bubble: bubble.height, anchorHeight: frame.height,
+                                                      anchorMinY: frame.minY))
+                        .opacity(bubble == .zero ? 0 : 1)
                         .allowsHitTesting(false)
                         .transition(.opacity)
                 }
