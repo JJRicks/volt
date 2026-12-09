@@ -44,6 +44,7 @@ public final class FastVerifyTest {
             slowConstantBytes();
             slowLevelEdges();
             slowTripMax();
+            mainTripMax();
             strikeKeepsMoving();
             disagreesStop();
             powerLoaded();
@@ -554,10 +555,10 @@ public final class FastVerifyTest {
             for (int i = 0; i < 100; i++) { m.speedReport(kmh, t); m.speedAnswer(FastSpeedReads.nearest(8.7, kmh), t + 100, t + 300); t += 1000; }
         }
         check(!m.record.speed.verified() && m.record.speed.levelCount() <= 3, "cruises at each speed 87 matches: never 4 levels: " + m.record.speed.text());
-        // A good byte over the same kind of cruises at 4 speeds VERIFIES.
+        // A good byte over the same kind of cruises at 4 speeds VERIFIES (38 then 30: it follows the speed down too).
         FastVerify.Link g = new FastVerify.Link(FastVerify.Record.fresh(68));
         t = 0;
-        for (double kmh : new double[]{15, 22, 30, 38}) {
+        for (double kmh : new double[]{38, 30, 22, 15}) {
             for (int i = 0; i < 20; i++) { g.speedReport(kmh, t); g.speedAnswer(kmh + 0.4, t + 100, t + 300); t += 1000; }
         }
         check(g.record.speed.verified(), "a byte that follows 4 cruises: VERIFIED: " + g.record.speed.text());
@@ -827,6 +828,51 @@ public final class FastVerifyTest {
         check(!first.record.speed.verified(), "first link: 14 then 12, two levels: " + first.record.encode());
         FastVerify.Link second = cruises(new FastVerify.Link(first.record), new double[]{10, 11, 12, 13, 14}, 0, 20);
         check(!second.record.speed.verified(), "a new link only climbing 10-14: not VERIFIED (its descent was on the last link): " + second.record.encode());
+    }
+    /** Up through 5 km/h levels (12, 17, 22, 27, 32 km/h, 15 s each), then on at 29.5-32 km/h, under the top. */
+    static double fastSteps(long t) {
+        double s = t / 1000.0;
+        if (s < 6) return s * 2;
+        if (s < 81) return 12 + 5 * Math.floor((s - 6) / 15);
+        return 30.75 + 1.25 * Math.sin((s - 81) / 4);
+    }
+    /** Up through 12, 17, 22, 30, 38, 45 and 50 km/h (10 s each), then 24.4: (50 x 10) mod 256 reads 24.4. */
+    static double aliasRide(long t) {
+        double s = t / 1000.0;
+        double[] steps = {12, 17, 22, 30, 38, 45, 50};
+        if (s < 6) return s * 2;
+        if (s < 76) return steps[(int) ((s - 6) / 10)];
+        return 24.4;
+    }
+
+    /**
+     * Main's 4-level path needs the descent too: a trip-maximum byte climbing through 4 levels while the rider speeds up, then
+     * riding under it, VERIFIED there before. And past a wrap its value aliases into the band below (50 reads 24.4).
+     */
+    private static void mainTripMax() {
+        FastVerify.Link max = rideRoad(new FastVerify.Link(FastVerify.Record.fresh(68)), FastVerifyTest::fastSteps,
+                tripMax(FastVerifyTest::fastSteps), 600_000, new double[1]);
+        check(!max.record.speed.verified() && max.record.speed.levelCount() >= FastVerify.LEVELS
+                        && max.record.speed.close >= FastVerify.SPEED_SHARE * max.record.speed.samples && !max.descended(),
+                "a trip-max byte up 12-32 km/h, then riding under it: 5 levels, every answer agreeing, never VERIFIED: " + max.record.encode());
+        FastVerify.Link good = rideRoad(new FastVerify.Link(FastVerify.Record.fresh(68)), FastVerifyTest::fastSteps,
+                t -> answer(tenths(fastSteps(t)) & 255), 600_000, new double[1]);
+        check(good.record.speed.verified() && good.descended(), "a good byte on the same road: VERIFIED: " + good.record.encode());
+        FastVerify.Link alias = rideRoad(new FastVerify.Link(FastVerify.Record.fresh(68)), FastVerifyTest::aliasRide,
+                tripMax(FastVerifyTest::aliasRide), 400_000, new double[1]);
+        check(!alias.record.speed.verified() && alias.record.speed.levelCount() >= FastVerify.LEVELS && !alias.descended()
+                        && alias.record.speed.close >= FastVerify.SPEED_SHARE * alias.record.speed.samples,
+                "a trip max of 50 read as 24.4 while riding 24.4: not a descent from 50 (another band) nor from 22 (25.6 passed since): "
+                        + alias.record.encode());
+        // A descent counts within one band only while nothing reached its top: 22 then 30 (passing 25.6), then 19.
+        FastVerify.Link band = cruises(new FastVerify.Link(FastVerify.Record.fresh(68)), new double[]{22, 30, 19}, 0, 20);
+        check(!band.descended(), "22, then 30 (band 0's top passed), then 19: no descent yet: " + band.record.encode());
+        cruises(band, new double[]{16.5}, 0, 20);
+        check(band.descended(), "and 16.5 (2 km/h under 19, same band): a descent: " + band.record.encode());
+        FastVerify.Link high = cruises(new FastVerify.Link(FastVerify.Record.fresh(68)), new double[]{45, 42.9}, 0, 20);
+        check(high.descended(), "45 then 42.9 (band 1): a descent above 25.6 km/h: " + high.record.encode());
+        FastVerify.Link across = cruises(new FastVerify.Link(FastVerify.Record.fresh(68)), new double[]{27, 24}, 0, 20);
+        check(!across.descended(), "27 then 24 (a band apart): no descent: " + across.record.encode());
     }
     /** cruises()' clock: only ever forward, past any link's own times. */
     static long cruiseMs = 1_000_000;
