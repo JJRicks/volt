@@ -81,6 +81,60 @@ class BuildTest(unittest.TestCase):
         with self.assertRaises(gen_ios_catalog.Problem):
             gen_ios_catalog.build(self.res, self.lang, self.ios)
 
+    def write_ios(self, folder, body):
+        os.makedirs(os.path.join(self.dir, folder), exist_ok=True)
+        with open(os.path.join(self.dir, folder, "strings_ios.xml"), "w") as f:
+            f.write(RESOURCES % body)
+
+    def add_portuguese(self):
+        with open(os.path.join(self.lang, "pt-PT.tsv"), "w") as f:
+            f.write(LANG % ("pt-PT", "values-pt", "1", "beta", "one,many,other"))
+        with open(os.path.join(self.lang, "pt-BR.tsv"), "w") as f:
+            f.write(LANG % ("pt-BR", "values-pt-rBR", "1", "beta", "one,many,other"))
+
+    def test_iphone_only_keys_take_their_translations_from_the_ios_language_folders(self):
+        with open(self.ios, "w") as f:
+            f.write(RESOURCES % '<string name="ios_only">iPhone %1$d</string>\n<string name="ios_plain">Plain</string>\n'
+                                '<plurals name="ios_count"><item quantity="one">%1$d key</item>'
+                                '<item quantity="other">%1$d keys</item></plurals>')
+        self.write_ios("values-pl", '<!-- src:x -->\n<string name="ios_only">iPhone pl %1$d</string>\n'
+                                    '<plurals name="ios_count"><item quantity="one">%1$d klucz</item>'
+                                    '<item quantity="few">%1$d klucze</item><item quantity="many">%1$d kluczy</item>'
+                                    '<item quantity="other">%1$d klucza</item></plurals>')
+        catalog, _, _ = gen_ios_catalog.build(self.res, self.lang, self.ios)
+        strings = json.loads(gen_ios_catalog.render(catalog))["strings"]
+        self.assertEqual(strings["ios_only"]["localizations"]["pl"]["stringUnit"]["value"], "iPhone pl %1$lld")
+        self.assertEqual(sorted(strings["ios_count"]["localizations"]["pl"]["variations"]["plural"]),
+                         ["few", "many", "one", "other"])
+        self.assertEqual(list(strings["ios_plain"]["localizations"]), ["en"])  # not translated yet: English
+
+    def test_no_ios_language_folder_changes_nothing(self):
+        before = gen_ios_catalog.render(gen_ios_catalog.build(self.res, self.lang, self.ios)[0])
+        os.makedirs(os.path.join(self.dir, "values-pl"))  # an empty folder holds no text
+        self.assertEqual(gen_ios_catalog.render(gen_ios_catalog.build(self.res, self.lang, self.ios)[0]), before)
+
+    def test_brazilian_portuguese_falls_back_to_the_portuguese_ios_folder(self):
+        self.add_portuguese()
+        with open(self.ios, "w") as f:
+            f.write(RESOURCES % '<string name="ios_a">A</string>\n<string name="ios_b">B</string>')
+        self.write_ios("values-pt", '<string name="ios_a">A pt</string>\n<string name="ios_b">B pt</string>')
+        self.write_ios("values-pt-rBR", '<string name="ios_a">A br</string>')
+        strings = gen_ios_catalog.build(self.res, self.lang, self.ios)[0]["strings"]
+        self.assertEqual(strings["ios_a"]["localizations"]["pt-BR"]["stringUnit"]["value"], "A br")
+        self.assertEqual(strings["ios_a"]["localizations"]["pt-PT"]["stringUnit"]["value"], "A pt")
+        self.assertEqual(strings["ios_b"]["localizations"]["pt-BR"]["stringUnit"]["value"], "B pt")
+
+    def test_ios_language_folders_hold_only_iphone_only_keys_of_listed_languages(self):
+        self.write_ios("values-pl", '<string name="ios_gone">Old</string>')
+        with self.assertRaises(gen_ios_catalog.Problem) as caught:
+            gen_ios_catalog.build(self.res, self.lang, self.ios)
+        self.assertIn("ios_gone", str(caught.exception))
+        os.remove(os.path.join(self.dir, "values-pl", "strings_ios.xml"))
+        self.write_ios("values-de", '<string name="ios_only">iPhone de %1$d</string>')
+        with self.assertRaises(gen_ios_catalog.Problem) as caught:
+            gen_ios_catalog.build(self.res, self.lang, self.ios)
+        self.assertIn("values-de", str(caught.exception))
+
 
 class WidgetTableTest(unittest.TestCase):
     CATALOG = {"strings": dict((k, {"comment": "c", "localizations": {"en": {"stringUnit": {"value": k}},
