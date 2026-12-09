@@ -28,7 +28,7 @@ final class RestoreTimingProbe: XCTestCase {
 
         var t = now()
         let source = root.appendingPathComponent("source")
-        let journalBytes = try fill(source, rides: rides, mb: mb)
+        let journalBytes = try Self.fill(source, rides: rides, mb: mb)
         let backup = root.appendingPathComponent("big.voltbackup")
         let sink = try FileSink(creating: backup)
         try BackupArchive.write(sink, password: Self.password, categories: BackupArchive.CATEGORIES, preferences: Self.prefs(),
@@ -203,7 +203,7 @@ final class RestoreTimingProbe: XCTestCase {
 
     /// Big synthetic rides on scooter A (a phone and a motion file for all but 6), 20 charges and a small history
     /// database, as the Java probe's fill. Returns the journals' bytes.
-    func fill(_ root: URL, rides: Int, mb: Double) throws -> Int {
+    static func fill(_ root: URL, rides: Int, mb: Double) throws -> Int {
         let files = root.appendingPathComponent("files")
         for folder in ["rides", "phone-rides", "charge-recordings"] { try FileManager.default.createDirectory(at: files.appendingPathComponent(folder), withIntermediateDirectories: true) }
         var random = Random(seed: 209)

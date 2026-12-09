@@ -252,6 +252,51 @@ final class RestoreProgressTests: XCTestCase {
         XCTAssertEqual(try RideArchive.inspectStaged(scratch.appendingPathComponent("c0000000-0000-4000-8000-000000000000.csv")).scooterId, "a0000000-0000-4000-8000-00000000000a")
     }
 
+    /// A ride this phone has is compared by the digest its journal would have once written for another scooter (#1042 r1
+    /// F03): for every kind of journal staging accepts, that digest is the written journal's (one with no START is
+    /// refused by both). A rewrite says it can be undone only when writing it back for the journal's own scooter gives
+    /// its bytes again. Journals staging refuses (unfinished, cut, not a journal) never reach either.
+    func testTheRewritesDigestIsTheWrittenJournals() throws {
+        let own = "a0000000-0000-4000-8000-00000000000a", other = "C0000000-0000-4000-8000-00000000000C"
+        let header = RideArchive.journalHeader + "\n"
+        let start = "1,START,2026-02-02T12:00:00.000Z,1770000000000,100,,\(own),,\"Ride, \"\"one\"\" é😀\",,,,,POSITIVE_IS_DRAW,time_zone=GMT\n"
+        let frame = "1,BEGIN,x,1770000001000,1100,1,,90,,,,,,,\n1,SENSOR,x,1770000001000,1100,1,speed_kmh,12.5,12.5 km/h,,114,600,500,,\n1,COMMIT,x,1770000001000,1100,1,,90,,,,,,,\n"
+        let stop = "1,STOP,2026-02-02T12:30:00.000Z,1770000002000,2100,,,,,,,,,,\n"
+        let whole = header + start + frame + stop
+        let cases: [(String, [UInt8], Bool)] = [
+            ("as Volt writes it", Array(whole.utf8), true),
+            ("crlf", Array(whole.replacingOccurrences(of: "\n", with: "\r\n").utf8), false),
+            ("a field quoted that needn't be", Array(whole.replacingOccurrences(of: ",speed_kmh,", with: ",\"speed_kmh\",").utf8), false),
+            ("no line feed at the end", Array(whole.dropLast().utf8), false),
+            ("unfinished", Array((header + start + frame).utf8), false),
+            ("late start", Array((header + "2,NOTE,,0,0,,,,,,,,,,\n" + start + frame + stop).utf8), true),
+            ("not UTF-8", Array((header + start).utf8) + Array("1,SENSOR,x,1,2,1,k,".utf8) + [0xff] + Array(",1,,,,,,\n".utf8) + Array(stop.utf8), false),
+            ("no start", Array((header + frame + stop).utf8), false),
+            ("not a journal", Array("not a journal\n".utf8), false),
+        ]
+        for (index, (label, bytes, reversible)) in cases.enumerated() {
+            let file = scratch.appendingPathComponent(String(format: "d0000000-0000-4000-8000-0000000000%02x.csv", index))
+            let copy = scratch.appendingPathComponent(String(format: "e0000000-0000-4000-8000-0000000000%02x.csv", index))
+            try Data(bytes).write(to: file)
+            if label == "no line feed at the end" || label == "unfinished" || label == "not a journal" {
+                XCTAssertThrowsError(try RideArchive.inspectStaged(file), "\(label): staging lists it as unreadable")
+                continue
+            }
+            var said = false
+            let written = outcome { said = try RideArchive.reassignJournal(from: file, into: copy, other, reversibleTo: own) }
+            var digest: (Int64, [UInt8])?
+            let worked = outcome { digest = try RideArchive.reassignedDigest(file, other) }
+            XCTAssertEqual(worked, written, label)
+            guard written == "ok", let digest else { continue }
+            let (size, hash) = try RideArchive.digest(copy)
+            XCTAssertEqual(digest.0, size, label); XCTAssertEqual(digest.1, hash, label)
+            XCTAssertEqual(said, reversible, label)
+            XCTAssertFalse(try RideArchive.reassignJournal(from: file, into: scratch.appendingPathComponent("spare.csv"), other, reversibleTo: other), "\(label): its START names another scooter")
+            try RideArchive.reassignJournal(copy, own)
+            if said { XCTAssertEqual(try Data(contentsOf: copy), Data(bytes), "\(label): written back, its own bytes") }
+        }
+    }
+
     /// Checked side by side, staged rides are listed exactly as one at a time listed them: a cut journal, a phone file
     /// that isn't UTF-8 and an unfinished ride among them, three rounds.
     func testSideBySideChecksListWhatOneAtATimeDid() throws {
@@ -354,6 +399,59 @@ final class RestoreProgressTests: XCTestCase {
         XCTAssertEqual(Array(saving[0][1...2]), [Int64(plan.additions.count), Int64(plan.additions.count)], "each added file counted once")
         XCTAssertEqual(saving[1][2], 0, "the last writes have no count")
         XCTAssertEqual(try store.state(), map(request["after"]), "the restore ends as Java's")
+    }
+
+    /// A merge that moves nothing: the Rides step (its words and count) starts before this phone's own rides are read, so
+    /// that read never runs under no words (#1042 r1 F02). Shown where the read stops: this phone's rides can't be listed.
+    func testThisPhonesRidesAreReadUnderTheRidesStep() throws {
+        let variant = (BackupPlannerParityTests.golden["variants"] as! [[String: Any]])[0]
+        let (store, prepared) = try BackupPlannerParityTests.phone(variant, "read-under-rides", scratch: scratch)
+        var chosen = OrderedMap<String>()
+        chosen.put(RestoreSpeedRulesTests.A, BackupArchive.SKIP); chosen.put(RestoreSpeedRulesTests.B, RestoreSpeedRulesTests.B)
+        let rides = store.files.appendingPathComponent("rides")
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: rides.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: rides.path) }
+        guard (try? FileManager.default.contentsOfDirectory(atPath: rides.path)) == nil else { throw XCTSkip("this user reads any folder (root): no way to stop the read") }
+        let review = following()
+        store.progress = review
+        defer { store.progress = .none }
+        XCTAssertThrowsError(try BackupArchive.plan(store, prepared, BackupArchive.CATEGORIES, replace: false, chosen: chosen)) {
+            XCTAssertEqual(($0 as? BackupError)?.key, "backup_engine_saved_recordings_cannot_read")
+        }
+        let now = review.now()
+        XCTAssertEqual(now.step, .rides, "the read runs under the Rides step's words")
+        XCTAssertEqual(now.total, Int64(prepared.rides.count), "with its count")
+        XCTAssertEqual(now.done, 0)
+    }
+
+    /// A file whose scooter table names no scooter (each one forgotten on Android, its rides kept) whose rides name one in
+    /// Android's spelling: opening it writes them for the iPhone's under Matching, and the bar has room for that, so it
+    /// isn't full while they're written (#1042 r1 F01).
+    func testRidesOfAForgottenScooterGiveMatchingItsShare() throws {
+        try skipWithoutBackupCrypto()
+        let source = scratch.appendingPathComponent("source")
+        _ = try RestoreTimingProbe.fill(source, rides: 3, mb: 0.7)
+        var prefs = RestoreTimingProbe.prefs()
+        prefs.put("profiles", OrderedMap())
+        let file = scratch.appendingPathComponent("forgotten.voltbackup"), password = "forgotten scooter"
+        let sink = try FileSink(creating: file)
+        try BackupArchive.write(sink, password: password, categories: BackupArchive.CATEGORIES, preferences: prefs,
+                                sources: BackupSourceFiles(files: source.appendingPathComponent("files"), database: source.appendingPathComponent("history.db")), versionCode: 36)
+        try sink.close()
+        let suite = "volt-restore-progress-" + UUID().uuidString
+        defer { UserDefaults().removePersistentDomain(forName: suite) }
+        let defaults = UserDefaults(suiteName: suite)!
+        let storage = try AppBackupStorage(root: scratch.appendingPathComponent("phone"), defaults: defaults,
+                                           scooters: SavedScooterStore(storage: UserDefaultsScooterListStorage(defaults: defaults)),
+                                           secrets: InMemorySecretBackend(), versionCode: 36, history: FixtureHistoryDatabase(), layouts: FixtureLayoutReader())
+        let p = following()
+        p.starts = []
+        let prepared = try AppBackup.stage(storage, file: file, password: password, progress: p)
+        XCTAssertTrue(prepared.sources.isEmpty || prepared.sources.allSatisfy { $0.name == "Saved scooter" }, "no scooter in the file's table")
+        XCTAssertTrue(prepared.rides.allSatisfy { UUID(uuidString: $0.profile)?.uuidString == $0.profile }, "every ride under the iPhone's spelling")
+        let matching = try XCTUnwrap(p.starts?.first { $0.0 == .matching }, "the rides written under Matching")
+        XCTAssertLessThan(matching.1, 0.9, "the bar has room for Matching when it starts")
+        try BackupArchive.discard(storage, prepared)
     }
 
     /// Replace everything over this phone's own recordings: the safety copy counts every byte it copies, side by side.
