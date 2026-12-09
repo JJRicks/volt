@@ -149,6 +149,8 @@ for name in BackupRegistry BackupJson BackupProfiles BackupArchive BackupTransac
 # Saved scooters Volt can't read (design A, 2.0.8): ScooterProfiles holds them, Back up and the Replace guard read its Set aside.
 sources+=("$APP_DIR/src/com/jjricks/volt/ScooterProfiles.java" "$APP_DIR/src/com/jjricks/volt/SetupException.java" "$TEST_DIR/ScooterProfilesTest.java")
 for name in BackupRegistryTest BackupTestStore BackupArchiveTest BackupPlanTest BackupTransactionTest; do sources+=("$TEST_DIR/$name.java"); done
+# Times each restore pass over a big synthetic backup (run by hand; the 2.0.9 restore progress PR's numbers).
+sources+=("$TEST_DIR/RestoreTimingProbe.java")
 # A saved backup counts only once read back and checked (2.0.8): damaged copies and refusing providers record nothing.
 sources+=("$APP_DIR/src/com/jjricks/volt/BackupSaveCheck.java" "$TEST_DIR/BackupSaveCheckTest.java")
 # Charge recordings as a compressed rotating buffer: budget, rotation, compression, recovery and the plain backup round trip.

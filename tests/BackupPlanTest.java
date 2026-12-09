@@ -34,6 +34,7 @@ public final class BackupPlanTest {
             estimateTip(root);
             replaceAfterAddPreview(root, source, complete);
             keptCopyFails(root, complete);
+            matchedOnce(root, complete);
             keyTiesOntoOneProfile(root);
             replaceInstallFailsPartway(root, source, complete);
             copyCutShortIsRemoved(root);
@@ -121,6 +122,39 @@ public final class BackupPlanTest {
         BackupArchive.plan(phone, prepared, BackupTestStore.all(), true, Collections.<String, String>emptyMap());
         check(stagedHashes(prepared).equals(pristine), "Replace everything after the retry plans on the backup's own files");
         BackupArchive.discard(phone, prepared);
+    }
+
+    /**
+     * Each journal a merge sends to another scooter is rewritten once (2.0.9): the restore's own check that nothing changed
+     * since the review (BackupTransaction plans again) found the journals already named for their scooter and rewrote
+     * every one again, as long as the first time. A rewrite writes a new file, so a journal not rewritten keeps its
+     * identity. A review mapped elsewhere, and one mapped back, still give the backup's bytes for that scooter.
+     */
+    private static void matchedOnce(File root, byte[] complete) throws Exception {
+        BackupTestStore phone = BackupArchiveTest.phone(new File(root, "matched-once"));
+        BackupArchive.Prepared prepared = phone.stage(complete);
+        Map<String, String> pristine = stagedHashes(prepared);
+        Map<String, String> chosen = new LinkedHashMap<>(); chosen.put(A, C); chosen.put(B, C);
+        BackupArchive.Plan first = BackupArchive.plan(phone, prepared, BackupTestStore.all(), false, chosen);
+        Map<String, String> identities = new TreeMap<>(), rewritten = stagedHashes(prepared);
+        for (BackupArchive.Recording r : prepared.rides) identities.put(r.path, RideArchive.identity(new File(prepared.data, "files/" + r.path)));
+        for (BackupArchive.Recording r : prepared.charges) identities.put(r.path, RideArchive.identity(new File(prepared.data, "files/" + r.path)));
+        BackupArchive.Plan again = BackupArchive.plan(phone, prepared, BackupTestStore.all(), false, chosen);
+        check(again.same(first) && stagedHashes(prepared).equals(rewritten), "planning again changes nothing");
+        for (Map.Entry<String, String> e : identities.entrySet())
+            check(RideArchive.identity(new File(prepared.data, "files/" + e.getKey())).equals(e.getValue()), "planning again rewrites no journal: " + e.getKey());
+        // Applying plans once more first; nothing is rewritten there either, and every ride lands on C.
+        BackupArchive.Prepared copy = phone.copyStage(prepared);
+        BackupArchive.Plan copied = BackupArchive.plan(phone, copy, BackupTestStore.all(), false, chosen);
+        BackupTransaction.apply(phone, copied);
+        int onC = 0; for (RideStore.Summary ride : new RideStore(new File(phone.files(), "rides")).list()) if (ride.scooterId.equals(C)) onC++;
+        check(onC == 4, "every restored ride lands on the chosen scooter: " + onC);
+        // Replace everything planned on a copy of this mapped stage: the backup's own bytes come back.
+        BackupTestStore fresh = new BackupTestStore(new File(root, "matched-once-fresh"));
+        BackupArchive.Prepared moved = fresh.copyStage(prepared);
+        BackupArchive.plan(fresh, moved, BackupTestStore.all(), true, Collections.<String, String>emptyMap());
+        check(stagedHashes(moved).equals(pristine), "Replace everything plans on the backup's own bytes after a mapped review");
+        BackupArchive.discard(fresh, moved); BackupArchive.discard(phone, prepared);
     }
 
     /**
