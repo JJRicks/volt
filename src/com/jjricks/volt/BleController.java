@@ -943,13 +943,19 @@ public final class BleController {
         FastVerify.Link check=fastCheck();String verdicts=check==null?null:verdicts(check.record);
         if((cmd==0x91||cmd==0x92)&&f.error()==0&&f.data.length>=(cmd==0x91?4:5)){
             double kmh=cmd==0x91?(f.data[3]&255):((f.data[3]&255)|(f.data[4]&255)<<8)/10.0;
+            long drops=fastReads.disagreements();
             fastReads.pushed(kmh,now());if(check!=null)check.speedReport(kmh,now());
+            // A push that drops the chain (it disagreed with the answers) is one answer that didn't agree.
+            if(check!=null&&fastReads.disagreements()!=drops)check.speedDisagreed();
         }
         if(cmd==FastSpeedReads.CMD&&fastReads.outstanding()){
-            FastSpeedReads.Stop before=fastReads.stop();
-            Double kmh=fastReads.answered(f.error(),f.data.length>0?Arrays.copyOfRange(f.data,1,f.data.length):new byte[0],now());
-            // The check judges each unwrapped answer against the reports either side of it; a stop is its evidence too.
-            if(check!=null&&kmh!=null)check.speedAnswer(kmh,now());
+            FastSpeedReads.Stop before=fastReads.stop();long drops=fastReads.disagreements();
+            fastReads.answered(f.error(),f.data.length>0?Arrays.copyOfRange(f.data,1,f.data.length):new byte[0],now());
+            // The check judges each unwrapped answer (shown or not) against the reports either side of it, an unsure band never
+            // as wild; a dropped chain is one that didn't agree, and a stop is its evidence too.
+            Double kmh=fastReads.checkKmh();
+            if(check!=null&&kmh!=null)check.speedAnswer(kmh,fastReads.checkSure(),now());
+            if(check!=null&&fastReads.disagreements()!=drops)check.speedDisagreed();
             if(before!=fastReads.stop()){if(check!=null)check.speedStop(fastReads.stop());fastSummary(true);}
         }
         if(cmd==0x90&&f.error()==0&&f.data.length>1){

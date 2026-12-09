@@ -1020,7 +1020,10 @@ final class RidingScreen implements AppScreen {
             // it is; their speed is only ever shown (shownSpeed), never recorded or estimated from.
             if (!service.simulating()) ble.liveSpeedShown();
             fastShownMs = ble.fastSpeedMs();
-            session.values.fastSpeed(ble.fastSpeedKmh(), fastShownMs);
+            Double fastKmh = ble.fastSpeedKmh();
+            session.values.fastSpeed(fastKmh, fastShownMs);
+            // Max counts the faster speed riding mode shows, so it is never below the speed on screen (review of 77667bf6, F09).
+            if (fastKmh != null) session.speed().top(fastKmh);
             // And the power the extra battery reads bring: only riding mode's power readout and bar show it (shownPower).
             fastPowerShownMs = ble.fastPowerMs();
             session.values.fastPower(ble.fastPowerW(), fastPowerShownMs);
