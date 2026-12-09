@@ -581,9 +581,20 @@ struct ShortcutsWidget: View {
         return !CleanHomeQuickLogic.controlLive(connection, key)
     }
 
+    /// QuickAccessGrid's refused (#979 F06): a square showing a labelled sentinel the live decision won't change from
+    /// (the charge limit's "Default (80%)") is at 65% and VoiceOver hears its value and the Controls row's words
+    /// ("Default (80%), unknown value · can't change safely"); nil for any other.
+    static func refusedWords(_ entry: QuickAccessActions.Entry, _ connection: ScooterConnection) -> String? {
+        guard let key = entry.featureKey, let row = CleanHomeQuickLogic.row(connection, key),
+              let note = CleanHomeQuickLogic.refusedNote(row, connection.session?.decision(key)),
+              let words = CleanHomeQuickLogic.valueWords(row, connection.controlVariant(key)) else { return nil }
+        return words + TextCatalog.string("dashboard_model_tile_desc_part", note)
+    }
+
     private func cell(_ entry: QuickAccessActions.Entry, iconsOnly: Bool, stacked: Bool) -> some View {
         let on = ShortcutsWidget.switchedOn(entry, connection)
         let stale = ShortcutsWidget.stale(entry, connection)
+        let refused = ShortcutsWidget.refusedWords(entry, connection)
         return Button { actions.quick(entry.id) } label: {
             Group {
                 if iconsOnly {
@@ -608,9 +619,9 @@ struct ShortcutsWidget: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .opacity(stale ? 0.65 : 1)
+        .opacity(stale || refused != nil ? 0.65 : 1)
         .accessibilityLabel(entry.label + (stale ? TextCatalog.string("dashboard_model_tile_desc_last_seen") : ""))
-        .accessibilityValue(on.map { $0 ? L.on : L.off } ?? "")
+        .accessibilityValue(refused ?? on.map { $0 ? L.on : L.off } ?? "")
     }
 
     /// The name's ladder: the full name, the short one, the short one on two lines (between words).

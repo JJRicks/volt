@@ -128,6 +128,8 @@ final class ControlsFollowupAppTests: XCTestCase {
         XCTAssertTrue(item.dimmed, "at 65%")
         XCTAssertEqual(item.spokenState, Self.spokenRefused)
         XCTAssertFalse(item.unreadable)
+        // The Widgets Shortcuts square: at 65%, said the same way.
+        XCTAssertEqual(ShortcutsWidget.refusedWords(entry, c), Self.spokenRefused)
     }
 
     @MainActor
@@ -170,5 +172,6 @@ final class ControlsFollowupAppTests: XCTestCase {
         XCTAssertFalse(SettingTile.spokenValue(offline).contains("can't change"))
         let entry = try XCTUnwrap(QuickAccessActions.find("feature:charge_limit"))
         XCTAssertFalse(CleanHomeQuickLogic.item(entry.id, entry, connection: c, recording: false).spokenState?.contains("can't change") ?? false)
+        XCTAssertNil(ShortcutsWidget.refusedWords(entry, c))
     }
 }
