@@ -396,6 +396,9 @@ public final class FastVerifyTest {
         check(r.wanted(true, true, true, 0), "on: reads");
         check(ble.contains("FastVerify.Link check=fastCheck();") && ble.contains("if(check!=null&&kmh!=null)check.speedAnswer(kmh,now());"), "the check sees every unwrapped answer");
         check(ble.contains("boolean shown=c.speedShown();fastReads.showing(shown);"), "a scooter being checked shows nothing faster");
+        check(ble.contains("c.end();fastCheckSave(before,true);") && ble.contains("private void fastStop(){handler.removeCallbacks(fastTickRun);fastLoop.stop();fastCheckEnd();"),
+                "every end of a link (close(), suspend()) saves what the check learned");
+        check(ble.contains("if(!verdict&&!force&&fastCheckSavedMs>=0&&now()-fastCheckSavedMs<FAST_CHECK_SAVE_MS)return;"), "climbing counts are saved at most every 10 s; a verdict at once");
         File root = Files.createTempDirectory("volt-faster-verify-backup-").toFile(); directories.add(root);
         BackupTestStore phone = BackupArchiveTest.phone(new File(root, "phone"));
         phone.put("app_settings", FastSpeedReads.KEY, false);

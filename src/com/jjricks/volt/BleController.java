@@ -836,7 +836,9 @@ public final class BleController {
     public boolean fasterReadingsOffered(){DeviceDescriptor d=descriptor();return ModelRegistry.rideReadSpeedKnown(d)!=null||ModelRegistry.rideReadSpeedToVerify(d)!=null;}
     // ---- Faster live readings' automatic check (FastVerify): a family not verified by hand, per scooter ----
     /** This link's check, or null (a family verified by hand, no profile, the simulator, or not yet needed); its profile. */
-    private FastVerify.Link fastCheck;private String fastCheckProfile;private long appVersionCode=-1;
+    private FastVerify.Link fastCheck;private String fastCheckProfile;private long appVersionCode=-1,fastCheckSavedMs=-1;
+    /** The check's counts are saved at most this often while they climb; a changed verdict and the end of a link save at once. */
+    private static final long FAST_CHECK_SAVE_MS=10_000;
     private long appVersionCode(){if(appVersionCode<0){try{appVersionCode=context.getPackageManager().getPackageInfo(context.getPackageName(),0).versionCode;}catch(Exception e){appVersionCode=0;}}return appVersionCode;}
     /** The active scooter's check on this link, loaded from this phone's record (FastVerify.PREFIX), or null where none runs. */
     private FastVerify.Link fastCheck(){
@@ -846,15 +848,22 @@ public final class BleController {
         fastCheck=new FastVerify.Link(FastVerify.Record.decode(stored,appVersionCode()));fastCheckProfile=profile.id;
         return fastCheck;
     }
-    /** Saves the record when it changed, and notes a changed verdict in the connection activity. */
-    private void fastCheckSave(String before){
-        FastVerify.Link c=fastCheck;if(c==null||!c.takeChanged())return;
+    /**
+     * Saves the record when it changed: at once for a changed verdict (noted in the connection activity) or when forced (the
+     * end of a link), else at most every FAST_CHECK_SAVE_MS.
+     */
+    private void fastCheckSave(String before,boolean force){
+        FastVerify.Link c=fastCheck;if(c==null)return;
+        boolean verdict=before!=null&&!before.equals(verdicts(c.record));
+        if(!verdict&&!force&&fastCheckSavedMs>=0&&now()-fastCheckSavedMs<FAST_CHECK_SAVE_MS)return;
+        if(!c.takeChanged())return;
+        fastCheckSavedMs=now();
         context.getSharedPreferences("app_settings",Context.MODE_PRIVATE).edit().putString(FastVerify.PREFIX+fastCheckProfile,c.record.encode()).apply();
-        if(before==null||!before.equals(verdicts(c.record)))event(c.record.summary());
+        if(verdict)event(c.record.summary());
     }
     private static String verdicts(FastVerify.Record r){return r.speed.state+"/"+r.speed.why+"/"+r.power.state+"/"+r.power.why;}
     /** The link ended: the check keeps what it learned and lets go of this link. */
-    private void fastCheckEnd(){FastVerify.Link c=fastCheck;if(c==null)return;String before=verdicts(c.record);c.end();fastCheckSave(before);fastCheck=null;fastCheckProfile=null;}
+    private void fastCheckEnd(){FastVerify.Link c=fastCheck;if(c==null)return;String before=verdicts(c.record);c.end();fastCheckSave(before,true);fastCheck=null;fastCheckProfile=null;}
     /**
      * The speed reads' layout and mode for this link: a family verified by hand reads and shows; a scooter being checked
      * reads at the check's pace and shows nothing; a scooter the check VERIFIED reads and shows (until a disagreement on
@@ -958,10 +967,10 @@ public final class BleController {
                 if(s!=null)check.powerAnswer(s.volts,s.amps,now());
             }
             if(before!=fastPower.stop()){if(check!=null)check.powerStop(FastVerify.Link.why(fastPower.stop()));fastSummary(true);}
-            if(check!=null)fastCheckSave(verdicts);
+            if(check!=null)fastCheckSave(verdicts,false);
             return feed;
         }
-        if(check!=null)fastCheckSave(verdicts);
+        if(check!=null)fastCheckSave(verdicts,false);
         return true;
     }
     private void event(String text){SimpleDateFormat f=new SimpleDateFormat("HH:mm:ss",Locale.ROOT);String line=f.format(new Date())+"  "+text;events.add(line);while(events.size()>180)events.remove(0);if(profile!=null)journal.line(profile.id,line);}
