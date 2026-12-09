@@ -237,7 +237,8 @@ final class FasterReadingsAppTests: XCTestCase {
         for width in [CGFloat(320), 375] {
             for (label, type) in [("default", DynamicTypeSize.large), ("largest", .accessibility5)] {
                 let page = NavigationStack { ExperimentalView() }.environmentObject(model).environmentObject(Router())
-                let image = render(AnyView(page), width: width, height: 1400, type: type, scheme: .dark, scroll: true)
+                // Tall enough for the whole page at each size, so the switch is in the picture without scrolling.
+                let image = render(AnyView(page), width: width, height: type == .large ? 1500 : 4400, type: type, scheme: .dark, scroll: false)
                 try XCTUnwrap(image.pngData()).write(to: out.appendingPathComponent("faster-readings-lab-w\(Int(width))-\(label).png"))
             }
         }
