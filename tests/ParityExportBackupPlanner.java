@@ -180,8 +180,10 @@ final class ParityExportBackupPlanner {
     }
 
     /** What staging found, for Swift's finish (BackupArchive.finish) over the same folder, and to compare with it. */
-    private static void prepared(ParityExport.Json out, BackupArchive.Prepared p) throws IOException {
-        out.open('{').key("kind").str(p.kind).key("created").num(p.createdAtMs).key("complete").bool(p.complete).key("appVersionCode").num(p.appVersionCode);
+    private static void prepared(ParityExport.Json out, BackupArchive.Prepared p) throws IOException { prepared(out, p, p.createdAtMs); }
+    /** `created` in place of the backup's own time: a backup written by this run is dated now, and the cases must not move. */
+    private static void prepared(ParityExport.Json out, BackupArchive.Prepared p, long created) throws IOException {
+        out.open('{').key("kind").str(p.kind).key("created").num(created).key("complete").bool(p.complete).key("appVersionCode").num(p.appVersionCode);
         out.key("categories").open('{'); for (Map.Entry<String, Integer> e : p.categories.entrySet()) out.key(e.getKey()).num(e.getValue()); out.close('}');
         out.key("sources").open('[');
         for (BackupArchive.Source s : p.sources.values()) out.open('[').str(s.id).str(s.name).str(s.serial).close(']');
@@ -262,7 +264,8 @@ final class ParityExportBackupPlanner {
         // Every category, so Replace everything can be planned (Add plans Scooters & setup keys only).
         BackupArchive.Prepared p = phone.stage(backup.export(BackupTestStore.all()));
         out.open('{');
-        out.key("prepared"); prepared(out, p);
+        // Written now, so dated now: the time is pinned (planning never reads it).
+        out.key("prepared"); prepared(out, p, 1_765_000_000_000L);
         out.key("cases").open('[');
         // A fresh phone: each backup profile added under its own ID.
         for (int i = 0; i < values.length; i++) tieCase(out, phone, p, scooters, new Object[0][], only(ids, tieId(1, i), tieId(1, i)), false);
