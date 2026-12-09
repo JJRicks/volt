@@ -33,6 +33,8 @@ struct RidingSnapshot: Equatable {
     var connectedTone = true
     var pulses = false
     var warning: String?
+    /// The warning code's reading is stale: its chip dims to 60 % (RidingScreen.showStatus).
+    var warningStale = false
     /// The readings by content id.
     var readings: [String: RidingShown] = [:]
     /// Focus's spots and the other frames' spots, as the layout gives them.
@@ -169,6 +171,12 @@ final class RidingModel: ObservableObject {
         pumpLock()
     }
 
+    /// A stopped Lock tap refused or put back: its words, and Android's reject buzz (Haptics.reject).
+    private func refuse(_ words: String?) {
+        lockNote = words
+        VoltHaptics.reject()
+    }
+
     /// One look at a waiting tap: each refresh, and at once after a tap.
     private func pumpLock() {
         guard !closed, lockQueue.waiting, let app, let c = app.connection else { return }
@@ -179,10 +187,10 @@ final class RidingModel: ObservableObject {
         let s = c.session
         let still = lockStill(s, now: now)
         if ready {
-            if lockQueue.stoppedGateClosed(stopped: snapshot.stoppedShown, moving) == .revert { lockNote = lockQueue.takeFailure(); return }
+            if lockQueue.stoppedGateClosed(stopped: snapshot.stoppedShown, moving) == .revert { refuse(lockQueue.takeFailure()); return }
             switch lockQueue.untilStill(now: now, still: still, moving) {
             case .hold: return
-            case .revert: lockNote = lockQueue.takeFailure(); return
+            case .revert: refuse(lockQueue.takeFailure()); return
             default: break
             }
         }
@@ -190,7 +198,7 @@ final class RidingModel: ObservableObject {
         // The gate every write passes, judged as if the scooter were idle (BleController.decisionOnceIdle): behind another
         // setting's write the tap waits for it; a real refusal behind it is given at once (MainActivity.pumpLockQueue).
         let gate = lockGate(s)
-        if gate.gate == .refuse && gate.otherWrite && lockQueue.reject(gate.why) == .revert { lockNote = lockQueue.takeFailure(); return }
+        if gate.gate == .refuse && gate.otherWrite && lockQueue.reject(gate.why) == .revert { refuse(lockQueue.takeFailure()); return }
         // Behind range following's write (iPhone only, #878 r1): the tap waits for that write's end, its change timeout at
         // the latest, on this clock.
         let holdUntil = s?.automaticWriteEndsMs.map { $0 - c.nowMs + now }
@@ -201,7 +209,7 @@ final class RidingModel: ObservableObject {
             lockQueue.sent()
             let request = c.lock(target)
             switch request {
-            case .refused(_, let words), .invalid(let words): lockQueue.sending(false); lockQueue.refused(); lockNote = words; return
+            case .refused(_, let words), .invalid(let words): lockQueue.sending(false); lockQueue.refused(); refuse(words); return
             default: break
             }
             // A riding-mode tap stays held to the complete stop until its frame goes out: a read in flight can leave it
@@ -212,7 +220,7 @@ final class RidingModel: ObservableObject {
             }
             lockQueue.sending(false)
         case .revert:
-            lockNote = lockQueue.takeFailure()
+            refuse(lockQueue.takeFailure())
         default:
             break
         }
@@ -254,7 +262,7 @@ final class RidingModel: ObservableObject {
     /// goes back with the moving words (MainActivity.stoppedLockCancelled).
     private func stoppedLockCancelled() {
         lockQueue.refused()
-        lockNote = CapabilityResolver.text(.moving)
+        refuse(CapabilityResolver.text(.moving))
         objectWillChange.send()
     }
 
@@ -529,6 +537,8 @@ final class RidingModel: ObservableObject {
         session.values.followSimulation(simulating) { [config] in config.powerScale() }
         session.feed(metrics, nowMs: now, charging: charging, units: units, tenths: layout.on(RidingLayout.TENTHS))
         if session.values.takeScaleChanged() { config.save(session.values.scale) }
+        // The battery dropped into amber or red: a tick (RidingScreen.refresh's takeBandDrop).
+        if session.takeBandDrop() { VoltHaptics.tick() }
 
         var next = RidingSnapshot()
         next.nowMs = now
@@ -742,6 +752,7 @@ final class RidingModel: ObservableObject {
         }
         if let code = session.values.reading("warning_code", now), RidingValues.round(code.value) > 0 {
             n.warning = String(RidingValues.round(code.value))
+            n.warningStale = code.stale
         }
     }
 
@@ -969,6 +980,7 @@ final class RidingModel: ObservableObject {
     func toggleNight() {
         guard !closed else { return }
         override = NightSchedule.tap(nightState, shown: snapshot.night)
+        VoltHaptics.tick()
         refresh()
     }
 
@@ -983,6 +995,7 @@ final class RidingModel: ObservableObject {
                                                showingStop: snapshot.recording)
         switch action {
         case RidingFrames.START:
+            VoltHaptics.tick()
             // Home's Record (RidePageContent.recordTapped): GPS route's location ask first when never asked, then the
             // notifications prompt from this tap and the Live Activity once the ride is recording.
             let rides = app.rides
@@ -1001,6 +1014,8 @@ final class RidingModel: ObservableObject {
     /// The brightness slider's − and + (this screen's look only).
     func brightnessStep(_ delta: Int) {
         brightness.step(delta, clock.nowMs)
+        // Each step ticks (RidingDisplay.changed).
+        VoltHaptics.tick()
         refresh()
     }
 

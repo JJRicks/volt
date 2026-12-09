@@ -268,3 +268,60 @@ final class RidingControlsRenderTests: XCTestCase {
         m.close()
     }
 }
+
+extension RidingControlsRenderTests {
+    /// Row 26: Android's riding haptics: the moon, each brightness step and Record's start tick; a refused stopped Lock
+    /// buzzes (Haptics.reject). Nothing else changes: the refused tap sends nothing.
+    func testRidingHaptics() {
+        pick(RidingLayout.FOCUS)
+        connect()
+        let m = open()
+        standStill(m)
+        VoltHaptics.played = []
+        m.toggleNight()
+        XCTAssertEqual(VoltHaptics.played, ["tick"], "the moon")
+        m.brightnessStep(1)
+        XCTAssertEqual(VoltHaptics.played, ["tick", "tick"], "a brightness step")
+        m.recordTap()
+        settle()
+        XCTAssertEqual(VoltHaptics.played.first(where: { $0 != "tick" }), nil)
+        XCTAssertEqual(VoltHaptics.played.count, 3, "Record's start")
+        ride(m, tenths: 184)
+        VoltHaptics.played = []
+        m.lockTap(true)
+        settle()
+        XCTAssertEqual(VoltHaptics.played, ["reject"], "a stopped-only Lock tap while moving is refused with a buzz")
+        XCTAssertNotNil(m.lockNote)
+        m.close()
+    }
+
+    /// Rows 7 and 13: every way out lands on Home, riding mode fading out over it for 220 ms (none with Reduce Motion); a
+    /// reopen mid-fade takes the cover back at once.
+    func testLeavingLandsOnHomeAndFadesOut() {
+        connect()
+        let host = RidingHost()
+        host.phone = owner
+        host.makeControls = { nil }
+        var homes = 0
+        host.showHome = { homes += 1 }
+        host.motionOn = { true }
+        let first = host.open(app)
+        XCTAssertNotNil(first)
+        host.riderClosed()
+        XCTAssertEqual(homes, 1)
+        XCTAssertNil(host.model)
+        XCTAssertTrue(host.fading === first, "drawn while it fades")
+        let again = host.open(app)
+        XCTAssertNil(host.fading, "a reopen takes the cover back")
+        host.drop()
+        XCTAssertEqual(homes, 2, "an automatic end lands on Home too")
+        XCTAssertTrue(host.fading === again)
+        RunLoop.main.run(until: Date().addingTimeInterval(RidingCrossfade.seconds + 0.2))
+        XCTAssertNil(host.fading, "gone after the crossfade")
+        host.motionOn = { false }
+        host.open(app)
+        host.riderClosed()
+        XCTAssertNil(host.fading, "Reduce Motion: no fade")
+        XCTAssertEqual(homes, 3)
+    }
+}

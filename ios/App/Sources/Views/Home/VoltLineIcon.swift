@@ -19,8 +19,13 @@ struct VoltLineIcon: View {
                                      "shield", "bars", "wrench", "gear", "search", "walk", "scooter", "check", "close", "plus", "home",
                                      "dashboard", "power", "bluetooth", "scan", "sound", "map", "copy", "hill"]
 
+    /// Riding mode's reading icons (RidingLayout.icon's keys that the shared set above doesn't draw): the chips, the
+    /// labels' icon rung and Trace's key.
+    static let drawnForRiding: Set<String> = ["trip", "stopwatch", "efficiency", "voltage", "current", "mode", "distance", "recording",
+                                              "gps_accuracy", "temperature"]
+
     var body: some View {
-        if VoltLineIcon.drawn.contains(key) || VoltLineIcon.drawnForSetup.contains(key) {
+        if VoltLineIcon.drawn.contains(key) || VoltLineIcon.drawnForSetup.contains(key) || VoltLineIcon.drawnForRiding.contains(key) {
             Canvas { context, canvas in
                 VoltLineIcon.draw(key, in: &context, side: min(canvas.width, canvas.height))
             }
@@ -204,6 +209,60 @@ struct VoltLineIcon: View {
                               CGPoint(x: 15, y: 20), CGPoint(x: 9, y: 17.5), CGPoint(x: 3, y: 20)])
             strokes.closeSubpath()
             line(&strokes, 9, 4, 9, 17.5); line(&strokes, 15, 6.5, 15, 20)
+        case "trip":
+            // The distance ridden: from a start point along the way to a flag where the rider is now.
+            strokes.addEllipse(in: circle(5, 19, 2.5))
+            strokes.move(to: CGPoint(x: 7.5, y: 19))
+            strokes.addCurve(to: CGPoint(x: 16, y: 15), control1: CGPoint(x: 12, y: 19), control2: CGPoint(x: 11, y: 15))
+            strokes.addLines([CGPoint(x: 16, y: 15), CGPoint(x: 16, y: 3), CGPoint(x: 21, y: 5.5), CGPoint(x: 16, y: 8)])
+        case "stopwatch":
+            // Ride time: a stopwatch, its crown on top and its side button, so it isn't taken for the clock.
+            strokes.addEllipse(in: circle(12, 13.5, 7.5))
+            line(&strokes, 12, 6, 12, 3.5); line(&strokes, 9.5, 2.5, 14.5, 2.5)
+            line(&strokes, 17.6, 7.9, 19.2, 6.3); line(&strokes, 12, 13.5, 15, 10.5)
+        case "efficiency":
+            // Energy per distance: a leaf, its midrib running from the stem to the tip.
+            strokes.move(to: CGPoint(x: 5, y: 19))
+            strokes.addCurve(to: CGPoint(x: 20, y: 4), control1: CGPoint(x: 3, y: 9), control2: CGPoint(x: 10, y: 3))
+            strokes.addCurve(to: CGPoint(x: 5, y: 19), control1: CGPoint(x: 21, y: 14), control2: CGPoint(x: 15, y: 21))
+            strokes.closeSubpath()
+            line(&strokes, 5, 19, 14, 10); line(&strokes, 3, 21, 5, 19)
+        case "voltage", "current":
+            // A circuit diagram's meters: a circle around a V (voltmeter) or an A (ammeter).
+            strokes.addEllipse(in: circle(12, 12, 9))
+            if key == "voltage" {
+                strokes.addLines([CGPoint(x: 8.5, y: 7.5), CGPoint(x: 12, y: 16.5), CGPoint(x: 15.5, y: 7.5)])
+            } else {
+                strokes.addLines([CGPoint(x: 8.3, y: 16.5), CGPoint(x: 12, y: 7.5), CGPoint(x: 15.7, y: 16.5)])
+                line(&strokes, 9.6, 13.4, 14.4, 13.4)
+            }
+        case "mode":
+            // Drive mode: a gear-shift pattern, the gates of a gearbox with a knob at each end.
+            for x in [CGFloat(6), 12, 18] { strokes.addEllipse(in: circle(x, 5, 2)) }
+            strokes.addEllipse(in: circle(6, 19, 2)); strokes.addEllipse(in: circle(12, 19, 2))
+            line(&strokes, 6, 7, 6, 17); line(&strokes, 12, 7, 12, 17); line(&strokes, 18, 7, 18, 12); line(&strokes, 6, 12, 18, 12)
+        case "distance":
+            // The odometer's distance: an arrow spanning two end marks.
+            line(&strokes, 3, 7, 3, 17); line(&strokes, 21, 7, 21, 17); line(&strokes, 6, 12, 18, 12)
+            strokes.addLines([CGPoint(x: 9, y: 9), CGPoint(x: 6, y: 12), CGPoint(x: 9, y: 15)])
+            strokes.addLines([CGPoint(x: 15, y: 9), CGPoint(x: 18, y: 12), CGPoint(x: 15, y: 15)])
+        case "recording":
+            // Recording time: the record mark, a ring around a solid dot.
+            strokes.addEllipse(in: circle(12, 12, 8.5)); fills.addEllipse(in: circle(12, 12, 4.5))
+        case "gps_accuracy":
+            // GPS accuracy: a location crosshair, the fix as a dot inside the ring of how far off it may be.
+            strokes.addEllipse(in: circle(12, 12, 6.5))
+            line(&strokes, 12, 2, 12, 5.5); line(&strokes, 12, 18.5, 12, 22); line(&strokes, 2, 12, 5.5, 12); line(&strokes, 18.5, 12, 22, 12)
+            fills.addEllipse(in: circle(12, 12, 2.2))
+        case "temperature":
+            // A thermometer: the stem, the bulb's open arc and the mercury line.
+            strokes.move(to: CGPoint(x: 9, y: 15)); strokes.addLine(to: CGPoint(x: 9, y: 5))
+            strokes.addCurve(to: CGPoint(x: 15, y: 5), control1: CGPoint(x: 9, y: 1), control2: CGPoint(x: 15, y: 1))
+            strokes.addLine(to: CGPoint(x: 15, y: 15))
+            var bulb = Path()
+            arc(&bulb, CGRect(x: 7, y: 12, width: 10, height: 10), -45, 270)
+            strokes.addPath(bulb)
+            line(&strokes, 12, 8, 12, 18)
         case "copy":
             // Two sheets: the front one whole, the back one's corner behind it (About's Licenses & attribution).
             strokes.addRoundedRect(in: CGRect(x: 8, y: 8, width: 13, height: 13), cornerSize: CGSize(width: 2, height: 2))

@@ -63,9 +63,8 @@ struct RidingAlertBannerView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            Image(systemName: "battery.25percent")
-                .font(.system(size: 20, weight: .semibold))
-                .frame(width: RidingAlertMetrics.icon, height: RidingAlertMetrics.icon)
+            // Android's line battery (ui.icon("battery"), on-accent).
+            VoltLineIcon(key: "battery", size: RidingAlertMetrics.icon).foregroundStyle(.white)
                 .accessibilityHidden(true)
             // The empty last rung leaves the icon alone when no title fits.
             RidingLadder(rungs: look.titles + [""], size: RidingMetrics.labelSize, weight: .semibold, color: .white, autoSize: true)
@@ -88,7 +87,7 @@ struct RidingAlertBannerView: View {
                 .accessibilityIdentifier("riding_alert_stop")
             } else {
                 Button(action: close) {
-                    Image(systemName: "xmark").font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
+                    VoltLineIcon(key: "close", size: 22).foregroundStyle(.white)
                         .frame(width: RidingAlertMetrics.height, height: RidingAlertMetrics.height)
                         .contentShape(Rectangle())
                 }

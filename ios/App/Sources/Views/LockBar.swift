@@ -25,6 +25,8 @@ struct LockBarView: View {
     var compact = false
     /// The state word inside the full switch; Widgets' lock card (DashboardScreen "lock") shows it as its heading instead.
     var wordInside = true
+    /// A fixed height for the switch (riding mode's 56 pt slot); nil: its own.
+    var height: CGFloat? = nil
     /// Android's knob: the bar's 58 dp less 5 dp each side (MainActivity.java:2410).
     @ScaledMetric(relativeTo: .title3) private var scaledKnob: CGFloat = VoltMetrics.lockBarHeight - 2 * VoltMetrics.lockKnobInset
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -126,7 +128,7 @@ struct LockBarView: View {
         .onChange(of: touching) { _, now in
             if !now { DispatchQueue.main.async { touch.gone() } }
         }
-        .frame(height: compact ? compactHeight : knob + 2 * VoltMetrics.lockKnobInset)
+        .frame(height: height ?? (compact ? compactHeight : knob + 2 * VoltMetrics.lockKnobInset))
         // VoiceOver: a button whose label is the state and whose hint is the action (Lock / Unlock), as TalkBack's
         // double-tap does performClick; the custom actions stay. While a change waits: the state and Updating only.
         .accessibilityElement(children: .ignore)

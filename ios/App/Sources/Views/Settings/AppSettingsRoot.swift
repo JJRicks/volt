@@ -164,6 +164,13 @@ enum VoltHaptics {
         played.append(on ? "toggle-on" : "toggle-off")
         UIImpactFeedbackGenerator(style: on ? .rigid : .light).impactOccurred(intensity: on ? 0.7 : 0.5)
     }
+
+    /// Haptics.reject: a requested change didn't happen (riding mode's stopped Lock refused or put back).
+    @MainActor static func reject() {
+        guard enabled else { return }
+        played.append("reject")
+        UINotificationFeedbackGenerator().notificationOccurred(.error)
+    }
 }
 
 /// Every switch in the app (Haptics.FeedbackSwitch): the rider's flip plays the toggle haptic for the side asked for,

@@ -104,6 +104,12 @@ final class UIKitRidingPhone: RidingPhoneControls, RidingPhoneMemory {
 final class RidingHost: ObservableObject {
     static let shared = RidingHost()
     @Published private(set) var model: RidingModel?
+    /// Riding mode just left, drawn while it fades out over Home (Motion.crossfade's old window); nil once it's gone.
+    @Published private(set) var fading: RidingModel?
+    /// Leaving lands on Home (MainActivity.closeRiding: showPage(HubPages.HOME)); RootView's page stack sets it.
+    var showHome: () -> Void = {}
+    /// Tests and Reduce Motion: whether the crossfade runs (Android: animations on).
+    var motionOn: () -> Bool = { !UIAccessibility.isReduceMotionEnabled }
     /// What riding mode needs to come back after a scene rebuild (Android's Resume in the saved state).
     private(set) var resume: RidingSession.Resume?
     private var attached = false
@@ -134,7 +140,8 @@ final class RidingHost: ObservableObject {
         m.onLeave = { [weak self] in self?.drop() }
         // An alert that fires while riding mode is open goes to its banner (ChargeAlertHub.showInRiding).
         app.chargeAlerts.ridingOpen = { [weak self] in self?.model != nil }
-        model = m
+        // In place, no slide: riding mode crossfades in over the page (RidingCrossfade).
+        RidingCrossfade.instantly { fading = nil; model = m }
         // The scene's phase goes in before the phone's changes start (#764 r2).
         m.start(inFront: active)
         m.setForeground(active)
@@ -242,7 +249,15 @@ final class RidingHost: ObservableObject {
     private func close() {
         guard let m = model else { return }
         m.close()
-        model = nil
+        // Every way out lands on Home, under riding mode as it fades out (220 ms, Motion.CROSSFADE_MS).
+        let fades = motionOn()
+        RidingCrossfade.instantly { showHome(); model = nil; fading = fades ? m : nil }
+        if fades {
+            DispatchQueue.main.asyncAfter(deadline: .now() + RidingCrossfade.seconds) { [weak self, weak m] in
+                guard let self, let m, self.fading === m else { return }
+                RidingCrossfade.instantly { self.fading = nil }
+            }
+        }
         RidingOrientation.allowed = RidingOrientation.app
         RidingOrientation.apply(UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first)
     }
@@ -251,6 +266,7 @@ final class RidingHost: ObservableObject {
     /// its own (no hold left behind), and the session is kept for the next scene, which opens riding mode again with it (Android keeps riding
     /// mode across a recreation).
     func sceneTornDown() {
+        fading = nil
         guard let m = model else { return }
         resume = m.session.resume()
         m.close(rebuild: true)
@@ -288,9 +304,14 @@ struct RidingModeHost: ViewModifier {
     func body(content: Content) -> some View {
         content
             .environmentObject(host)
-            .fullScreenCover(isPresented: Binding(get: { host.model != nil }, set: { if !$0 { host.riderClosed() } })) {
-                if let model = host.model { RidingScreenCover(model: model, leave: { host.riderClosed() }).environmentObject(app) }
+            .fullScreenCover(isPresented: Binding(get: { host.model != nil || host.fading != nil }, set: { if !$0 { host.riderClosed() } })) {
+                if let model = host.model ?? host.fading {
+                    RidingScreenCover(model: model, leave: { host.riderClosed() }, leaving: host.model == nil).environmentObject(app)
+                        // Over the page, so the crossfade shows it (the cover's own backdrop would hide it).
+                        .presentationBackground(.clear)
+                }
             }
+            .onAppear { host.showHome = { [weak router] in router?.path = [] } }
             .onChange(of: scenePhase) { _, phase in
                 host.model?.setForeground(phase == .active)
                 host.keepAwakeForRecording(app, active: phase == .active)
@@ -326,11 +347,37 @@ extension View {
 struct RidingScreenCover: View {
     @ObservedObject var model: RidingModel
     let leave: () -> Void
+    /// Riding mode has been left: it fades out over Home and takes no touches.
+    var leaving = false
     @AppStorage(RidingBars.HIDE_STATUS_BAR_KEY) private var hideStatusBar = false
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.layoutDirection) private var direction
+    /// The crossfade's share shown (0 to 1).
+    @State private var shown = 0.0
 
     var body: some View {
         RidingView(model: model, leave: leave)
+            .background(VoltPalette.background.ignoresSafeArea())
+            .opacity(shown)
+            .allowsHitTesting(!leaving)
+            .onAppear { fade(to: leaving ? 0 : 1) }
+            .onChange(of: leaving) { _, out in fade(to: out ? 0 : 1) }
+            // iOS's back swipe from the leading edge leaves riding mode, as Android's system back does (owner, Dec 9). Its
+            // strip lies in the frame's own margin, so it never takes a touch from a control (a Lock slide included).
+            .overlay(alignment: .leading) {
+                Color.clear
+                    .frame(width: RidingEdgeSwipe.edge)
+                    .frame(maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 12, coordinateSpace: .global).onEnded { drag in
+                        guard !leaving else { return }
+                        if RidingEdgeSwipe.leaves(translation: drag.translation, predicted: drag.predictedEndTranslation,
+                                                  rightToLeft: direction == .rightToLeft) { leave() }
+                    })
+                    .ignoresSafeArea()
+                    .accessibilityHidden(true)
+            }
             // The ride messages and the too-short ride's Undo bar over riding mode, as Android's maybeShowUndoBar puts
             // them over it (the cover would otherwise hide RootView's own): the messages at the foot, the Undo bar at the
             // top under the status bar (ShortRideUndoBar's atTop in riding mode).
@@ -338,6 +385,11 @@ struct RidingScreenCover: View {
             .overlay(alignment: .top) { asRidingMode(RideOverlay(parts: .undoAtTop)) }
             .statusBarHidden(RidingBars.hidesStatusBar(hideStatusBar))
             .persistentSystemOverlays(.hidden)
+    }
+
+    private func fade(to target: Double) {
+        guard !(RidingModel.reduceMotionOverride ?? reduceMotion) else { shown = target; return }
+        withAnimation(.timingCurve(0.4, 0, 0.6, 1, duration: RidingCrossfade.seconds)) { shown = target }
     }
 
     /// RidingView's night look for what sits over it: the same night-vision filter, and dark whenever night vision
@@ -367,5 +419,36 @@ struct RidingModeTile: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier("ride-open-riding")
         .accessibilityLabel(TextCatalog.string("hub_ride_open_riding"))
+    }
+}
+
+/// Riding mode's way in and out (MainActivity.openRiding and closeRiding's transitionRebuild): a 220 ms crossfade in
+/// place (Motion.CROSSFADE_MS) rather than iOS's full-screen cover sliding up and down.
+enum RidingCrossfade {
+    static let seconds = Double(MotionTiming.CROSSFADE_MS) / 1000
+
+    /// A change of the cover's presence with no presentation animation (the crossfade is drawn instead).
+    static func instantly(_ change: () -> Void) {
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t, change)
+    }
+}
+
+/// iOS's back swipe in riding mode (owner, Dec 9: Android's system back leaves riding mode, so the edge swipe does too): a
+/// drag from the leading edge's strip that goes far enough, or is flung, toward the far side, mostly sideways.
+enum RidingEdgeSwipe {
+    /// The strip at the leading edge the swipe starts in: inside the frame's own margin (16 pt upright, 20 sideways plus
+    /// the safe area), so no control lies under it.
+    static let edge: CGFloat = 14
+    /// How far it must go, or be flung (predicted), toward the trailing side.
+    static let distance: CGFloat = 80, fling: CGFloat = 160
+
+    static func leaves(translation: CGSize, predicted: CGSize, rightToLeft: Bool) -> Bool {
+        let along: CGFloat = rightToLeft ? -translation.width : translation.width
+        let flung: CGFloat = rightToLeft ? -predicted.width : predicted.width
+        // Mostly sideways: a slide down the edge isn't a back swipe.
+        guard abs(translation.width) > abs(translation.height) else { return false }
+        return along >= distance || flung >= fling
     }
 }
