@@ -123,9 +123,10 @@ final class SheetFeaturesTests: XCTestCase {
 
     // MARK: G15 (CleanHomeScreen.showEdit / HomeStyleScreen.showSlots)
 
-    /// #953 F01: at xxLarge with Volt's 120% (combined about 1.48, under pickerSideBySide's 1.5) on a 375 pt phone,
-    /// Italian's "Essenziale" can't fit whole beside its radio in a half card, so the cards stack (the narrow-label
-    /// ladder) instead of breaking the word; English's names fit there, and at the default size Italian's do too.
+    /// #953 F01: the style cards stack whenever a name's longest word can't fit whole beside its radio in a half card
+    /// (the narrow-label ladder), even where Android's rule alone (pickerSideBySide: 1.5 text scale) keeps them side by
+    /// side. Italian's "Essenziale" at xxLarge with Volt's 120% fits at 375 pt by the iPhone's own metrics (the review's
+    /// 114 pt in 112.5 is within a point, so that exact case wants a render) and doesn't at 320 pt; English's names fit.
     func testTheStyleCardsStackWhenANameCantFitWhole() {
         let saved = VoltTextScale.factor
         defer { VoltTextScale.factor = saved }
@@ -133,10 +134,12 @@ final class SheetFeaturesTests: XCTestCase {
         let english = [TextCatalog.string("home_style_clean"), TextCatalog.string("home_style_widgets")]
         VoltTextScale.factor = 1
         XCTAssertTrue(HomeStylePicker.namesFitBeside(width: 375, names: italian, typeSize: .large))
+        XCTAssertFalse(HomeStylePicker.namesFitBeside(width: 375, names: [String(repeating: "W", count: 14)], typeSize: .large),
+                       "a word wider than its room stacks the cards")
         VoltTextScale.factor = 1.2
-        XCTAssertTrue(HomeStyleChoice.pickerSideBySide(width: 375, textScale: Double(WidgetsGrid.textScale(.xxLarge))),
-                      "Android's rule alone keeps them side by side")
-        XCTAssertFalse(HomeStylePicker.namesFitBeside(width: 375, names: italian, typeSize: .xxLarge), "Essenziale would break")
+        XCTAssertTrue(HomeStyleChoice.pickerSideBySide(width: 320, textScale: Double(WidgetsGrid.textScale(.xxLarge))),
+                      "Android's rule alone keeps them side by side at 320 pt")
+        XCTAssertFalse(HomeStylePicker.namesFitBeside(width: 320, names: italian, typeSize: .xxLarge), "Essenziale would break")
         XCTAssertTrue(HomeStylePicker.namesFitBeside(width: 375, names: english, typeSize: .xxLarge))
     }
 
