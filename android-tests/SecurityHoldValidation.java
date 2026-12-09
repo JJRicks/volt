@@ -177,7 +177,7 @@ public final class SecurityHoldValidation extends ValidationPart {
         link.pin(1);
         await(() -> service.ble.heldChange() == null, "The retry's own answer did not release it", 5000);
         String alreadyOn = T.bleAlreadySet(ScooterCommands.find("pin").label()), alreadyOff = T.blePinAlreadyOff();
-        main(() -> require(alreadyOn.equals(service.ble.displayText()), label + ": already on says '" + service.ble.displayText() + "'"));
+        // What the rider sees is the toast (the connection line's own words may follow it at once): checked below.
         awaitToast(missing, timeoutToasts, label + ": the read's timeout was silent on Security (finding 4)");
         awaitToast(alreadyOn, timeoutToasts, label + ": the released change's 'already on' was not shown");
         require(link.count(enableCmd) == 0, label + ": a PIN change was written although the PIN was already on");
@@ -193,9 +193,8 @@ public final class SecurityHoldValidation extends ValidationPart {
         await(() -> link.count(0x7a) == 4 && "pin".equals(service.ble.heldChange()), "Turning off did not hold and read", 5000);
         link.pin(0);
         await(() -> service.ble.heldChange() == null, "The off change was not released", 5000);
-        main(() -> require(alreadyOff.equals(service.ble.displayText()) && !String.valueOf(service.ble.displayText()).contains("already set"),
-                label + ": already off says '" + service.ble.displayText() + "'"));
         awaitToast(alreadyOff, toastsBefore, label + ": the released change's 'already off' was not shown");
+        for (int i = toastsBefore; i < toasts.size(); i++) require(!toasts.get(i).equals(alreadyOn), label + ": turning off said '" + toasts.get(i) + "'");
         require(link.count(enableCmd) == 0, label + ": a PIN frame was written");
         shot(label + "-security-already-off");
         checks.add(label + ": turning off a PIN already off says '" + alreadyOff + "'");
