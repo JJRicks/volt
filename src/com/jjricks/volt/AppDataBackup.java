@@ -58,6 +58,8 @@ public final class AppDataBackup {
         /** The review lines to show, rendered when shown (a Msg each, or English not moved yet); `lines` is their English. */
         public final List<CharSequence> messages;
         private Review(BackupArchive.Plan plan){this.plan=plan;lines=plan.lines;replace=plan.replace;messages=plan.messages;}
+        /** Where applying this review reports how far it has got: the Restore screen sets it as the rider taps Restore. */
+        volatile RestoreProgress progress=RestoreProgress.NONE;
     }
 
     /** {items, bytes} per category, for the Back up list. Lists files; parses nothing large. */
@@ -90,14 +92,23 @@ public final class AppDataBackup {
     public static synchronized PreparedRestore stage(Context context,InputStream source,char[] password)throws IOException {
         return new PreparedRestore(BackupArchive.stage(new AndroidStorage(context),source,password));
     }
+    /** stage, reporting into `progress` (the Restore screen's bar, 2.0.9). */
+    public static synchronized PreparedRestore stage(Context context,InputStream source,char[] password,RestoreProgress progress)throws IOException {
+        return new PreparedRestore(BackupArchive.stage(new AndroidStorage(context,progress),source,password));
+    }
     public static synchronized List<Destination> destinations(Context context,PreparedRestore restore,Collection<String> categories)throws IOException {
         List<Destination> result=new ArrayList<>();for(BackupArchive.Destination d:BackupArchive.destinations(new AndroidStorage(context),prepared(restore),categories))result.add(new Destination(d));return result;
     }
     public static synchronized Review review(Context context,PreparedRestore restore,Collection<String> categories,boolean replace,Map<String,String> destinations)throws IOException {
         return new Review(BackupArchive.plan(new AndroidStorage(context),prepared(restore),categories,replace,destinations));
     }
+    /** review, reporting into `progress` (the Restore screen's bar, 2.0.9). */
+    public static synchronized Review review(Context context,PreparedRestore restore,Collection<String> categories,boolean replace,Map<String,String> destinations,RestoreProgress progress)throws IOException {
+        return new Review(BackupArchive.plan(new AndroidStorage(context,progress),prepared(restore),categories,replace,destinations));
+    }
+    /** Applies an approved review, reporting into its {@link Review#progress} (none unless the screen set one). */
     public static synchronized void apply(Context context,Review review)throws IOException {
-        BackupTransaction.apply(new AndroidStorage(context),review==null?null:review.plan);
+        BackupTransaction.apply(new AndroidStorage(context,review==null?RestoreProgress.NONE:review.progress),review==null?null:review.plan);
     }
     /** Replace everything from a complete backup, as the earlier full restore did. */
     public static synchronized void apply(Context context,PreparedRestore restore)throws IOException {
@@ -149,8 +160,10 @@ public final class AppDataBackup {
     }
 
     private static final class AndroidStorage implements BackupArchive.Storage {
-        final Context context;
-        AndroidStorage(Context context){this.context=context.getApplicationContext();}
+        final Context context;final RestoreProgress progress;
+        AndroidStorage(Context context){this(context,RestoreProgress.NONE);}
+        AndroidStorage(Context context,RestoreProgress progress){this.context=context.getApplicationContext();this.progress=progress==null?RestoreProgress.NONE:progress;}
+        @Override public RestoreProgress progress(){return progress;}
         public File files(){return context.getFilesDir();}
         public File database(){return context.getDatabasePath(AppDataArchive.DATABASE);}
         public File work(){return new File(context.getNoBackupFilesDir(),"app-data-transfer");}
