@@ -23,7 +23,7 @@ final class RestoreProgressScreenTests: XCTestCase {
     }
 
     /// A phone with its own scooter C, and the page restoring Android's complete synthetic backup, every step's work
-    /// held until `release()`.
+    /// held until `runHeld()`.
     func page(_ name: String) throws -> BackupFlow {
         let suite = "volt-restore-bar-" + UUID().uuidString
         suites.append(suite)
@@ -41,7 +41,9 @@ final class RestoreProgressScreenTests: XCTestCase {
         f.ticker = { _ in {} }
         return f
     }
-    func release() { while !held.isEmpty { held.removeFirst()() } }
+    /// Not `release()`: in an XCTestCase (an NSObject) that name replaces `-release`, and the suite overflows its stack
+    /// while XCTest builds it ("Test crashed with signal segv while preparing to run tests").
+    func runHeld() { while !held.isEmpty { held.removeFirst()() } }
     func pick(_ f: BackupFlow) throws {
         let url = root.appendingPathComponent("picked/complete.voltbackup")
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -49,7 +51,7 @@ final class RestoreProgressScreenTests: XCTestCase {
         f.choose()
         f.picked(url)
         XCTAssertNil(f.bar, "copying the picked file in keeps the spinner")
-        release()
+        runHeld()
         XCTAssertTrue(f.askingPassword)
     }
 
@@ -69,20 +71,20 @@ final class RestoreProgressScreenTests: XCTestCase {
         XCTAssertEqual(f.bar?.fraction ?? 0, 0.5 + 0.5 * 42 / 156, accuracy: 1e-9)
         f.requestClose()
         XCTAssertFalse(f.confirmingClose, "Close does nothing while a wait runs")
-        release()
+        runHeld()
         XCTAssertEqual(f.page, .categories, f.status)
         XCTAssertNil(f.bar, "gone once the file is open")
         XCTAssertNil(f.following)
         // The review of a merge.
         f.setReplaceAll(false)
         f.next()
-        release()
+        runHeld()
         XCTAssertEqual(f.page, .scooters)
         f.reviewChoices()
         let comparing = try XCTUnwrap(f.following)
         XCTAssertTrue(f.busy)
         XCTAssertEqual(f.status, L.backupComparing, "the status line stays as it was")
-        release()
+        runHeld()
         XCTAssertEqual(f.page, .review)
         XCTAssertNil(f.bar)
         XCTAssertTrue(comparing.planned, "the review reported into its bar")
@@ -92,7 +94,7 @@ final class RestoreProgressScreenTests: XCTestCase {
         XCTAssertTrue(restoring !== comparing, "each wait's bar starts afresh")
         XCTAssertEqual(f.status, L.backupRestoring)
         clock = 5000; f.tick()
-        release()
+        runHeld()
         XCTAssertEqual(f.status, L.backupRestored)
         XCTAssertNil(f.bar)
         XCTAssertTrue(restoring.now().fraction > 0.9, "the restore's own reports filled its bar: \(restoring.now())")
@@ -104,7 +106,7 @@ final class RestoreProgressScreenTests: XCTestCase {
         try pick(f)
         f.open(password: "not the password at all")
         XCTAssertNotNil(f.bar)
-        release()
+        runHeld()
         XCTAssertEqual(f.status, L.backupWrongPassword)
         XCTAssertNil(f.bar)
         XCTAssertFalse(f.busy)
@@ -122,19 +124,19 @@ final class RestoreProgressScreenTests: XCTestCase {
         drive(try XCTUnwrap(f.following), plan: [.unpacking, .rides, .charges, .history], [1300, 1200, 20, 5], step: .rides, 156, 42, .items)
         clock = 100; f.tick()
         try render(f, "opening", dir)
-        release()
-        f.setReplaceAll(false); f.next(); release()
+        runHeld()
+        f.setReplaceAll(false); f.next(); runHeld()
         f.reviewChoices()
         drive(try XCTUnwrap(f.following), plan: [.matching, .rides, .charges], [2400, 314, 42], step: .matching, 156, 42, .items)
         clock = 10_000; f.tick()
         try render(f, "comparing", dir)
-        release()
+        runHeld()
         f.apply()
         drive(try XCTUnwrap(f.following), plan: [.matching, .rides, .charges, .history, .safetyCopy, .saving, .saving], [177, 314, 42, 10, 1300, 10, 48],
               step: .safetyCopy, 651_000_000, 240_000_000, .bytes)
         clock = 20_000; f.tick()
         try render(f, "restoring", dir)
-        release()
+        runHeld()
     }
     private func drive(_ p: RestoreProgress, plan steps: [RestoreProgress.Step], _ weights: [Int64], step: RestoreProgress.Step, _ total: Int64, _ done: Int64,
                        _ unit: RestoreProgress.Unit) {
