@@ -186,8 +186,12 @@ final class RidingControlsRenderTests: XCTestCase {
     /// The three phones' windows (iPhone SE/mini class, 16, 16 Pro Max), each in dark and light.
     private static let windows: [(CGFloat, CGFloat)] = [(375, 667), (393, 852), (440, 956)]
 
-    private func shoot<V: View>(_ name: String, _ dir: String, _ view: @escaping () -> V) throws {
-        for (width, height) in Self.windows {
+    /// The iPhone Duo's inner display open, upright and sideways (smallest side 669: Focus's chips go on the unit line).
+    private static let duo: [(CGFloat, CGFloat)] = [(669, 951), (951, 669)]
+
+    private func shoot<V: View>(_ name: String, _ dir: String, windows: [(CGFloat, CGFloat)] = RidingControlsRenderTests.windows,
+                                _ view: @escaping () -> V) throws {
+        for (width, height) in windows {
             for style in [UIUserInterfaceStyle.dark, .light] {
                 let host = UIHostingController(rootView: view())
                 host.overrideUserInterfaceStyle = style
@@ -227,6 +231,17 @@ final class RidingControlsRenderTests: XCTestCase {
         let m = open()
         ride(m, tenths: 184)
         try shoot("focus-moving-chips", dir) { RidingView(model: m, leave: {}) }
+        m.close()
+    }
+
+    /// Row 23 on the iPhone Duo open: Focus's chips on the unit line beside the unit (RidingChipPlace.wide), not in rows.
+    func testFocusChipsOnTheUnitLineDuoRender() throws {
+        let dir = try renderDir
+        pick(RidingLayout.FOCUS, ["chip_1": RidingLayout.BATTERY_TEMPERATURE, "chip_2": RidingLayout.CLOCK, "chip_3": RidingLayout.AVERAGE_SPEED])
+        connect()
+        let m = open()
+        ride(m, tenths: 184)
+        try shoot("focus-duo-chips", dir, windows: Self.duo) { RidingView(model: m, leave: {}) }
         m.close()
     }
 
