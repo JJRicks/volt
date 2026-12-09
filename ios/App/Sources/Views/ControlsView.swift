@@ -48,6 +48,8 @@ private struct ControlsList: View {
             LastSeenBannerHost(page: page)
             // After the Last seen banner, as Android's ControlsScreen: the limited-controls banner (LimitedModelNotice).
             LimitedModelNotice(connection: connection)
+            // Then an identified EU model's note with its × (MainActivity's euBanner, after readOnlyBanner; #1010).
+            EuModelsNotice(connection: connection)
             // Then the unfinished or running try's banner (MainActivity's testBanner, after readOnlyBanner).
             TestReviewBannerHost()
             if page == HubPages.security { SecurityLockBar(connection: connection).searchAnchor("lock") }
@@ -130,6 +132,51 @@ struct LimitedModelNotice: View {
             // Identify comes with the banner: an unidentified model's scan reads its Model ID, a conflicting one's reads it again.
             LimitedModelBanner(identify: { model.identifyModel() })
         }
+    }
+}
+
+/// An identified model whose serial region makes the official app hide a control (#1010; MainActivity's euBanner): the same
+/// banner in its own words, "Limited features on EU models", with a × that dismisses it for good on this scooter
+/// (EuModelsNote). The "Limited controls on this model" banner wins where both apply (regionLimitedBanner never does then).
+struct EuModelsNotice: View {
+    @ObservedObject var connection: ScooterConnection
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        if model.euModelsNoteShows(connection) {
+            EuModelsBanner(dismiss: { model.dismissEuModelsNote() })
+        }
+    }
+}
+
+/// "Limited features on EU models" with the lock icon and its 48 pt × (MainActivity's euBanner: the limited banner's tint,
+/// outline, 16 dp corners and 52 dp height).
+struct EuModelsBanner: View {
+    let dismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "lock").voltSymbol(16).foregroundStyle(VoltPalette.text).accessibilityHidden(true)
+            Text(TextCatalog.string("main_controls_eu_models"))
+                .font(VoltType.caption.font)
+                .foregroundStyle(VoltPalette.text)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(action: dismiss) {
+                Image(systemName: "xmark").voltSymbol(14).foregroundStyle(VoltPalette.text)
+                    .frame(width: 48, height: 48)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(TextCatalog.string("main_controls_eu_models_dismiss"))
+            .accessibilityIdentifier(EuModelsNote.TAG_DISMISS)
+        }
+        .padding(.leading, 14).padding(.trailing, 2).padding(.vertical, 2)
+        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(VoltPalette.accent.opacity(0.10)))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(VoltPalette.accent.opacity(0.35), lineWidth: 1))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("scooter_eu_models")
     }
 }
 

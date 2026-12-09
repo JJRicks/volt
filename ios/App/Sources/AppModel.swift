@@ -52,6 +52,9 @@ final class AppModel: ObservableObject {
     /// Find it nearby's tally (BleController's FindNearby.Timeouts, in memory only): failed attempts at the saved address,
     /// and those in this stay on Home. Connection/AppModel+FindNearby.swift feeds it.
     @Published var findTimeouts = FindNearby.Timeouts()
+    /// Saved scooters whose EU models note was dismissed while simulating: this session only, never stored
+    /// (EuModelsNote.stored; MainActivity's euNotesHiddenInSimulation).
+    @Published var euNotesHiddenInSimulation: Set<String> = []
     /// What feeds it from the connection (ScooterService.observeTelemetry and persistHistory); "history_enabled" (Data &
     /// history's switch, default on) decides the timelines, never the latest snapshot.
     private(set) lazy var historyObserver: HistoryObserver = { [settings, history] in

@@ -569,6 +569,15 @@ extension ModelRegistry {
         let r = resolve(d)
         return r.layer == .shared && (r.conflict || d.pidSource != .advertised)
     }
+    /// Java's regionLimitedBanner (#1010): the scooter pages' "Limited features on EU models" note. An identified model (never
+    /// where limitedBanner applies, which wins) whose serial region is known and makes at least one control region-ruled
+    /// (today Top speed outside the official app's USA bucket: US, CN, RU never see it). A serial without a region never
+    /// shows it, even though sku() counts no region as EUR.
+    public static func regionLimitedBanner(_ d: DeviceDescriptor?) -> Bool {
+        guard let d, d.region != nil, !limitedBanner(d) else { return false }
+        let r = resolve(d)
+        return ScooterCommands.catalog().contains { rule($0.key, d, r, StatusFields.empty).reason == .regionRule }
+    }
     private static func offered(_ rule: Rule) -> Bool { rule.support == .knownEncoding && rule.reason == .none }
 
     /// Whether this model's kick-start try sits beside an offered settings row held to 3-5 km/h by region (version 19).
