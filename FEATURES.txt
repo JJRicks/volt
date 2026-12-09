@@ -33,7 +33,8 @@ NEW IN 2.0.8
 ------------
 - Setup asks first: one question a page (key or backup, keeping the
   NAVEE app, what you have to hand), then the best ways in, first one
-  chosen. New way in: your NAVEE account number (never stored or sent).
+  chosen. New way in: your NAVEE account number (it becomes the owner
+  key; sent only to the scooter).
 - Saved scooters Volt can't read: the readable ones stay and connect,
   owner keys included; Set it aside keeps the rest on the phone and in
   the next backup.
@@ -59,7 +60,8 @@ NEW IN 2.0.8
   past rides replayed once); the live chart stays a line past 20 minutes;
   "Reading rides... N of M" under the loading rows.
 - My scooters: NAVEE account number row for owner keys from NAVEE's app
-  (hidden until Show; Copy; never stored or logged; no screenshot block).
+  (hidden until Show; Copy; read back from the owner key, not stored
+  separately or logged; no screenshot block).
 - PIN and proximity unlock: one tap; a stale PIN read is refreshed and the
   change re-checked on the fresh state before anything is sent.
 - Controls: the Limited controls banner only for unidentified models;
