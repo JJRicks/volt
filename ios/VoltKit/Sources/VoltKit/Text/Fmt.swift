@@ -157,7 +157,8 @@ public struct NumberSymbols: Equatable, Sendable {
     /// Java's Formatter.localizedMagnitude over an ASCII number ("-1234.5", "NaN", "Infinity"): its digits from the
     /// zero digit, its point as the decimal separator, its whole part grouped by three when asked. A sign stays ASCII.
     func localize(_ ascii: String, grouping: Bool) -> String {
-        guard ascii.first.map({ $0 == "-" || $0.isNumber }) == true, !ascii.hasSuffix("Infinity") else { return ascii }
+        // Java writes NaN and Infinity as words, whatever the locale: only a text ending in a digit is a number.
+        guard let last = ascii.unicodeScalars.last, ("0"..."9").contains(last) else { return ascii }
         if self == .ascii && !grouping { return ascii }
         let negative = ascii.hasPrefix("-")
         let body = negative ? ascii.dropFirst() : Substring(ascii)
