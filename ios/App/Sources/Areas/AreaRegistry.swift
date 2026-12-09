@@ -39,14 +39,24 @@ final class AreaRegistry {
     }
 
     private var pages: [String: (Route) -> AnyView] = [:]
+    /// Pages that draw their own header and back (setup's steps, Search): no PageHeaderChrome.
+    private var ownHeaders: Set<String> = []
     private(set) var subjects: [String: Subject] = [:]
     private var roots: [(AnyView) -> AnyView] = []
 
-    /// A page: the view a Route with this page id opens.
-    func page<V: View>(_ id: String, @ViewBuilder _ view: @escaping (Route) -> V) {
+    /// A page: the view a Route with this page id opens. Every page gets Android's fixed header (PageHeaderChrome: the
+    /// back link above it, no navigation bar) unless it draws its own (`ownHeader`: setup's steps, Search).
+    func page<V: View>(_ id: String, ownHeader: Bool = false, @ViewBuilder _ view: @escaping (Route) -> V) {
         precondition(pages[id] == nil, "Two areas register the page " + id)
         pages[id] = { AnyView(view($0)) }
+        if ownHeader { ownHeaders.insert(id) }
     }
+
+    /// Whether a page gets the fixed header and back link (PageHeaderChrome).
+    func hasPageHeader(_ id: String) -> Bool { hasPage(id) && !ownHeaders.contains(id) }
+
+    /// Every registered page id (tests: each one's back link has words).
+    var pageIDs: [String] { pages.keys.sorted() }
 
     /// A Home subject (a HubPages subject id): where its row leads, its one-line summary (nil: none) and its dot.
     func subject(_ id: String, opens route: Route, summary: @escaping (AppModel) -> String? = { _ in nil },
@@ -62,8 +72,9 @@ final class AreaRegistry {
 
     func view(for route: Route) -> AnyView {
         guard let make = pages[route.page] else { return AnyView(EmptyView()) }
+        let page = ownHeaders.contains(route.page) ? make(route) : AnyView(make(route).modifier(PageHeaderChrome(route: route)))
         // The page's id, for the rows a search result lands on (SearchLanding).
-        return AnyView(make(route).environment(\.searchPage, route.page))
+        return AnyView(page.environment(\.searchPage, route.page))
     }
 
     func hasPage(_ id: String) -> Bool { pages[id] != nil }

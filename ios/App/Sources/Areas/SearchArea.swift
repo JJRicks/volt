@@ -11,7 +11,8 @@ extension Route {
 
 final class SearchArea: VoltArea {
     override class func register(_ r: AreaRegistry) {
-        r.page(Route.search.page) { _ in SearchPage() }
+        // Search has its own field and Cancel at the top (HubSearch), no page header.
+        r.page(Route.search.page, ownHeader: true) { _ in SearchPage() }
         #if DEBUG
         let ridesRoot = FileManager.default.temporaryDirectory.appendingPathComponent("volt-render-search-rides", isDirectory: true)
         r.scene(where: { $0 == "search" || $0.hasPrefix("search@") }, savedScooters: true, options: { _ in
