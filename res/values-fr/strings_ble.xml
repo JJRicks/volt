@@ -136,6 +136,8 @@
     <string name="ble_outside_domain">L’application officielle ne propose pas cette valeur</string>
     <!-- src:f5e2a6f5ccef9f99c3322f7b0b6b41d9aadb2e47 -->
     <string name="ble_already_set">%1$s : valeur déjà définie.</string>
+    <!-- src:6c2aa03c857ebab79e24136eacc71913f936829a -->
+    <string name="ble_pin_already_off">Le code PIN du guidon est déjà désactivé.</string>
     <!-- src:846533dc59ea93596e772fdd621747da6b417ab7 -->
     <string name="ble_change_rejected">Modification rejetée</string>
     <!-- src:219b87beceb4366c3dda3aab6688ab2a08a59e76 -->

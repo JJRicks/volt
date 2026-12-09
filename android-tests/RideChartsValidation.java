@@ -63,6 +63,17 @@ import com.jjricks.volt.ScooterService;
  * of M"; the count never goes back and changes at most about four times a second on average; its room never changes height; the
  * rows still say "Loading rides…" to TalkBack, with the line as their value; and the list arrives once read.
  *
+ * -e part warnings (2.0.8): Scooter warning codes in ride details. Three rides: one where the scooter sent code 36 for
+ * 4 s, one with the mockup's four (14 for 2 s, 36 for 1 s, 36 again for 4 s, 22 still showing at the end) and one with
+ * none. Checks the section sits right under Battery &amp; energy (before Electrical energy), one row per occurrence worded
+ * "Code N" with the start time to the second in the rider's time format and the duration or "to the end", the footnote,
+ * and nothing at all on the ride without a code; 12-hour in dark and light with a screenshot of each, then the 24-hour clock.
+ * A fourth ride flaps code 36 130 times: 100 rows, then "30 more codes not listed" (#992 round 1, F04). Last, from the
+ * saved index (which keeps no codes, so details reads them off the UI thread, each read held 8 s here): opening three
+ * rides in turn (on a phone the second over the first, so a page covers it; unfolded, each replaces the pane) cancels
+ * the reads of the rides left, and Expand on the last loads the full graph while that ride's own read still runs, so
+ * it never waits behind a codes read; then its codes arrive, and reopening it reads nothing again (#992 round 1, F05).
+ *
  * -e part charge: a charge recording whose saved estimates name the estimator's real (long) version, from a personal
  * curve learned from four charges with an 80% limit. Checks that the cursor's estimate detail, inline and expanded,
  * stays inside its row: no line wider than the row, none clipped, no word broken, and the full detail still its spoken
@@ -77,7 +88,7 @@ public final class RideChartsValidation extends ValidationInstrumentation {
     private MainActivity activity;
     private ScooterService service;
     private String profileId, size, rideId, chargeId, fontWas;
-    private File evidence, indexDir;
+    private File evidence, indexDir, warningIndex;
     private RideStore store;
     private final List<String> notes = new ArrayList<>();
     private int assertions;
@@ -92,7 +103,8 @@ public final class RideChartsValidation extends ValidationInstrumentation {
         boolean admitted = false;
         Map<String, Map<String, ?>> before = snapshot();
         try {
-            require(part.equals("ride") || part.equals("charge") || part.equals("live") || part.equals("loading"), "Use -e part ride, live, loading or charge");
+            require(part.equals("ride") || part.equals("charge") || part.equals("live") || part.equals("loading") || part.equals("warnings"),
+                    "Use -e part ride, live, loading, warnings or charge");
             require(size.equals("phone") || size.equals("fold"), "Use -e size phone or fold");
             guard();
             admitted = true;
@@ -115,7 +127,8 @@ public final class RideChartsValidation extends ValidationInstrumentation {
             await(() -> activity.service() != null && activity.getWindow().getDecorView().getWidth() > 0, "launch", 10000);
             service = activity.service();
             settle();
-            if (part.equals("ride")) ride(); else if (part.equals("live")) live(); else if (part.equals("loading")) loading(); else charge();
+            if (part.equals("ride")) ride(); else if (part.equals("live")) live(); else if (part.equals("loading")) loading();
+            else if (part.equals("warnings")) warnings(); else charge();
             result.putString("result", "PASS");
         } catch (Throwable error) {
             result.putString("result", "FAIL");
@@ -213,6 +226,12 @@ public final class RideChartsValidation extends ValidationInstrumentation {
         call(cold, "flushIndex", new Class<?>[0]);
         store = cold;
         Object kept = service.settings.getStringSet("ride_chart_series", null);
+        // Ride details' warning codes read (#992) replays this ride's journal, which would cache its temperatures too, so
+        // the graph would need no read: here those reads fail at once, leaving the index's preview as this step needs.
+        replayHook(() -> {
+            for (StackTraceElement frame : Thread.currentThread().getStackTrace())
+                if (frame.getClassName().contains("$WarningSection")) throw new IllegalStateException("no warning codes read in this step");
+        });
         main(() -> { setField(service, "rides", cold); service.settings.edit().putStringSet("ride_chart_series", new LinkedHashSet<>(Arrays.asList("power_w"))).commit(); });
         openRide(theme);
         View inline = panel();
@@ -247,6 +266,13 @@ public final class RideChartsValidation extends ValidationInstrumentation {
         note(theme + " uncovered: the read ran again, Battery temperature " + line.min + "–" + line.max + " " + line.unit);
         java.util.Set<String> back = (java.util.Set<String>) kept;
         main(() -> service.settings.edit().putStringSet("ride_chart_series", new LinkedHashSet<>(back)).commit());
+        replayHook(null);
+    }
+    /** Sets RideStore's test hook, run at the start of each journal replay (null: none). */
+    private static void replayHook(Runnable hook) throws Exception {
+        Field field = RideStore.class.getDeclaredField("replayHook");
+        field.setAccessible(true);
+        field.set(null, hook);
     }
     /** The series chip in panel whose text starts with label. */
     private static View choice(View panel, String label) {
@@ -466,6 +492,248 @@ public final class RideChartsValidation extends ValidationInstrumentation {
         if (Build.VERSION.SDK_INT >= 30) require(value != null && value.startsWith("Reading rides… "), "with the line as its value: " + value);
         if (page.equals(ALL_RIDES) && size.equals("fold")) require(wide, "All rides on the unfolded Fold shows two panes");
         await(() -> (Boolean) field(HubTestPages.part(activity, "RidesScreen"), "historyLoaded"), "the list never arrived", 60_000);
+    }
+
+    // ---- Scooter warning codes (2.0.8) -------------------------------------------------------------------------------
+
+    private void warnings() throws Exception {
+        store = new RideStore(new File(getTargetContext().getFilesDir(), "rides"));
+        // {code, first second, seconds}; seconds -1: still showing when the recording stopped.
+        String one = seedWarnings("One code", WALL, new int[][]{{36, 300, 4}});
+        String four = seedWarnings("Four codes", WALL + 86_400_000L, new int[][]{{14, 5, 2}, {36, 200, 1}, {36, 400, 4}, {22, 404, -1}});
+        String none = seedWarnings("No codes", WALL + 2 * 86_400_000L, new int[0][]);
+        main(() -> setField(service, "rides", store));
+        require(prefs("app_settings").edit().putString("time_format", "12h").commit(), "12-hour clock");
+        for (String theme : new String[]{"dark", "light"}) {
+            checkWarnings(theme, one, new String[][]{{"Code 36", clock(WALL + 300_000) + " · 4s"}}, "one-code-" + theme);
+            checkWarnings(theme, four, new String[][]{{"Code 14", clock(WALL + 86_400_000L + 5_000) + " · 2s"},
+                    {"Code 36", clock(WALL + 86_400_000L + 200_000) + " · 1s"}, {"Code 36", clock(WALL + 86_400_000L + 400_000) + " · 4s"},
+                    {"Code 22", clock(WALL + 86_400_000L + 404_000) + " · to the end"}}, "four-codes-" + theme);
+            checkWarnings(theme, none, null, "no-codes-" + theme);
+        }
+        require(prefs("app_settings").edit().putString("time_format", "24h").commit(), "24-hour clock");
+        String c24 = clock(WALL + 300_000);
+        require(!c24.contains("M"), "a 24-hour time: " + c24);
+        checkWarnings("dark", one, new String[][]{{"Code 36", c24 + " · 4s"}}, null);
+        require(prefs("app_settings").edit().putString("time_format", "12h").commit(), "12-hour clock");
+        // F04: 130 occurrences (1 s on, 2 s off); details lists the first 100 and says how many more.
+        int[][] flaps = new int[130][];
+        for (int k = 0; k < flaps.length; k++) flaps[k] = new int[]{36, 3 * k, 1};
+        String flapping = seedWarnings("Flapping", WALL + 3 * 86_400_000L, flaps);
+        omitted(flapping);
+        fromIndex(one, none, four, new String[][]{{"Code 14", clock(WALL + 86_400_000L + 5_000) + " · 2s"},
+                {"Code 36", clock(WALL + 86_400_000L + 200_000) + " · 1s"}, {"Code 36", clock(WALL + 86_400_000L + 400_000) + " · 4s"},
+                {"Code 22", clock(WALL + 86_400_000L + 404_000) + " · to the end"}});
+    }
+
+    /** F04: the flapping ride's section ends its 100 rows with the count left out, before the footnote. */
+    private void omitted(String id) throws Exception {
+        showRides("dark");
+        main(() -> call(field(activity, "screen"), "openRide", new Class<?>[]{String.class}, id));
+        await(() -> warningSection(id) != null && ((ViewGroup) warningSection(id)).getChildCount() > 0, "the flapping ride's codes never showed", 15000);
+        settle();
+        View section = warningSection(id);
+        String shown = texts(section);
+        int rows = shown.split("Code 36", -1).length - 1;
+        note("omitted: " + rows + " rows, ends " + shown.substring(Math.max(0, shown.length() - 140)));
+        require(rows == 100, "100 rows listed: " + rows);
+        require(shown.endsWith(" | 30 more codes not listed | The number the scooter sent, when it showed and for how long. Volt doesn't know what each number means. | "),
+                "the line saying 30 more were left out, before the footnote: " + shown.substring(Math.max(0, shown.length() - 200)));
+        main(() -> {
+            View last = ((ViewGroup) section).getChildAt(((ViewGroup) section).getChildCount() - 1);
+            last.requestRectangleOnScreen(new Rect(0, -dp(240), last.getWidth(), last.getHeight() + dp(40)), true);
+        });
+        settle();
+        shot("omitted-dark");
+        closePages();
+    }
+
+    /**
+     * F05: rides from the saved index. Each codes read (on its own thread) is held 8 s; three rides opened in turn leave
+     * the first two reads cancelled, Expand on the third loads while its read still runs, the read then lands, and
+     * reopening the ride reads nothing again.
+     */
+    private void fromIndex(String first, String second, String third, String[][] thirdRows) throws Exception {
+        File folder = new File(getTargetContext().getFilesDir(), "rides");
+        File index = new File(getTargetContext().getFilesDir(), "ride-warnings-index");
+        require(!index.exists(), "Refusing an existing " + index.getName());
+        warningIndex = index; // made by this run from here on: cleanup removes it
+        call(new RideStore(folder, false, index), "flushIndex", new Class<?>[0]);
+        RideStore cold = new RideStore(folder, true, index);
+        call(cold, "flushIndex", new Class<?>[0]);
+        store = cold;
+        main(() -> setField(service, "rides", cold));
+        showRides("dark");
+        Object screen = field(activity, "screen");
+        // Unfolded, the pane shows a ride already: its codes read (not held) finishes before the count starts.
+        await(() -> { for (Object section : (java.util.Set<?>) field(screen, "attachedWarnings")) if (field(section, "load") != null) return false; return true; },
+                "a codes read already running never finished", 20000);
+        java.util.concurrent.atomic.AtomicInteger started = new java.util.concurrent.atomic.AtomicInteger(), interrupted = new java.util.concurrent.atomic.AtomicInteger();
+        replayHook(() -> {
+            if (Thread.currentThread() != field(screen, "warningThread")) return;
+            started.incrementAndGet();
+            try { Thread.sleep(8000); } catch (InterruptedException cancelled) { interrupted.incrementAndGet(); Thread.currentThread().interrupt(); }
+        });
+        try {
+            boolean wide = (Boolean) field(screen, "wide");
+            open(first);
+            await(() -> started.get() == 1, "the first ride's codes read never started", 15000);
+            require(((ViewGroup) warningSection(first)).getChildCount() == 0, "from the index, the codes aren't known yet");
+            // A phone opens the second over the first (a page covering it); unfolded, it replaces the pane.
+            open(second);
+            await(() -> started.get() == 2, "the second ride's codes read never started", 15000);
+            await(() -> interrupted.get() == 1, "leaving the first ride never cancelled its read", 5000);
+            if (!wide) closePages();
+            open(third);
+            await(() -> started.get() == 3, "the third ride's codes read never started", 15000);
+            await(() -> interrupted.get() == 2, "leaving the second ride never cancelled its read", 5000);
+            View inlinePanel = panel();
+            View section = warningSection(third);
+            require(field(section, "load") != null, "the third ride's read runs");
+            long tapped = SystemClock.uptimeMillis();
+            main(() -> call(inlinePanel, "expand", new Class<?>[0]));
+            await(() -> expandedDialog(inlinePanel) != null && Boolean.TRUE.equals(field(expandedPanel(inlinePanel), "fullDataLoaded")), "the expanded graph never loaded", 20000);
+            long loadedIn = SystemClock.uptimeMillis() - tapped;
+            AtomicReference<Boolean> stillReading = new AtomicReference<>();
+            main(() -> stillReading.set(field(section, "load") != null));
+            note((wide ? "unfolded" : "phone") + " from the index: reads started " + started.get() + ", cancelled " + interrupted.get()
+                    + "; Expand loaded in " + loadedIn + " ms, the ride's own codes read still running " + stillReading.get());
+            require(stillReading.get() && interrupted.get() == 2, "Expand loaded without waiting for a codes read: " + loadedIn + " ms, read running " + stillReading.get());
+            main(() -> expandedDialog(inlinePanel).dismiss());
+            settle();
+            await(() -> ((ViewGroup) section).getChildCount() > 0, "the third ride's codes never arrived", 20000);
+            settle();
+            require(texts(section).equalsIgnoreCase(expectedWarnings(thirdRows)), "from the index, the codes read: " + texts(section));
+            require(started.get() == 3 && interrupted.get() == 2, "nothing else read: " + started.get() + " started, " + interrupted.get() + " cancelled");
+            // Reopened: the replay is cached, so the codes show with no read held 8 s.
+            if (wide) { open(first); await(() -> started.get() == 4, "the first ride's read never started again", 15000); }
+            else closePages();
+            long reopened = SystemClock.uptimeMillis();
+            open(third);
+            await(() -> warningSection(third) != null && ((ViewGroup) warningSection(third)).getChildCount() > 0, "reopened, the codes never showed", 5000);
+            long shownIn = SystemClock.uptimeMillis() - reopened;
+            note("reopened: codes shown in " + shownIn + " ms, reads started " + started.get());
+            require(started.get() == (wide ? 4 : 3) && shownIn < 5000, "reopened, no codes read again: " + started.get() + " reads, " + shownIn + " ms");
+            closePages();
+        } finally {
+            replayHook(null);
+        }
+    }
+
+    private void showRides(String theme) throws Exception {
+        require(prefs("app_settings").edit().putString("theme", theme).commit(), "theme");
+        SystemClock.sleep(500);
+        main(() -> activity.rebuild());
+        settle();
+        main(() -> call(activity, "select", new Class<?>[]{String.class}, "rides"));
+        settle();
+        SystemClock.sleep(2500); // the Rides list loads off the main thread
+    }
+
+    /** Opens a ride (its details page on a phone, the pane unfolded) and waits for its graph and codes section. */
+    private void open(String id) throws Exception {
+        main(() -> call(field(activity, "screen"), "openRide", new Class<?>[]{String.class}, id));
+        await(() -> warningSection(id) != null && panel() != null && field(panel(), "data") != null, "ride " + id.substring(0, 8) + " never opened", 20000);
+        settle();
+    }
+
+    /** The shown warning codes section of the ride, or null. Reads the views directly: await's checks run on the main thread. */
+    private View warningSection(String id) {
+        List<View> found = new ArrayList<>();
+        collect(root(), "ride_warning_codes", found);
+        View out = null;
+        for (View v : found) if (v.isShown() && id.equals(field(v, "rideId"))) out = v;
+        return out;
+    }
+
+    private static void collect(View view, Object tag, List<View> out) {
+        if (tag.equals(view.getTag())) out.add(view);
+        if (view instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) view).getChildCount(); i++) collect(((ViewGroup) view).getChildAt(i), tag, out);
+    }
+
+    private void closePages() {
+        main(() -> { Object screen = field(activity, "screen"); List<?> dialogs = (List<?>) field(screen, "dialogs");
+            for (Object d : new ArrayList<>(dialogs)) ((Dialog) d).dismiss(); });
+        settle();
+    }
+
+    private static String expectedWarnings(String[][] rows) {
+        StringBuilder expected = new StringBuilder("SCOOTER WARNING CODES | ");
+        for (String[] row : rows) expected.append(row[0]).append(" | ").append(row[1]).append(" | ");
+        expected.append("The number the scooter sent, when it showed and for how long. Volt doesn't know what each number means. | ");
+        return expected.toString();
+    }
+
+    /** The clock to the second, as the rider's time format shows it (DisplayTime, read in the app). */
+    private String clock(long wall) {
+        return com.jjricks.volt.DisplayTime.clockSeconds(getTargetContext(), prefs("app_settings"), wall)[0];
+    }
+
+    /** A ten-minute scooter ride whose warning code reads each {code, first second, seconds} (seconds -1: to the end). */
+    private String seedWarnings(String name, long wall, int[][] codes) throws Exception {
+        String id = store.start(profileId, name, wall, 1000);
+        for (int t = 0; t < SECONDS; t++) {
+            long mono = 1000 + t * 1000L;
+            int code = 0;
+            for (int[] c : codes) if (t >= c[1] && (c[2] < 0 || t < c[1] + c[2])) code = c[0];
+            Map<String, RideStore.Sample> row = new java.util.LinkedHashMap<>();
+            double kmh = t < 10 ? t * 2 : 20;
+            row.put("voltage_v", new RideStore.Sample(52 - t * 0.004, "", "V", 0x72, mono));
+            row.put("current_a", new RideStore.Sample(3 + kmh * 0.5, "", "A", 0x72, mono));
+            row.put("speed_kmh", new RideStore.Sample(kmh, mono));
+            row.put("battery_percent", new RideStore.Sample(Math.floor(84 - t / 45.0), mono));
+            row.put("odometer_km", new RideStore.Sample(812.3 + Math.floor(t * 20 / 360.0) / 10, mono));
+            row.put("warning_code", new RideStore.Sample((double) code, code == 0 ? "None (0)" : "Code " + code, "", 0x51, mono));
+            store.sample(wall + t * 1000L, mono, row);
+        }
+        store.stop(wall + SECONDS * 1000L, 1000 + SECONDS * 1000L);
+        return id;
+    }
+
+    /** Opens a ride's details and checks its warning codes section: rows {label, value}, or null for none. */
+    private void checkWarnings(String theme, String id, String[][] rows, String shotName) throws Exception {
+        require(prefs("app_settings").edit().putString("theme", theme).commit(), "theme");
+        SystemClock.sleep(500);
+        main(() -> activity.rebuild());
+        settle();
+        main(() -> call(activity, "select", new Class<?>[]{String.class}, "rides"));
+        settle();
+        SystemClock.sleep(2500); // the Rides list loads off the main thread
+        main(() -> call(field(activity, "screen"), "openRide", new Class<?>[]{String.class}, id));
+        settle();
+        await(() -> root().findViewWithTag("ride_warning_codes") != null && panel() != null && field(panel(), "data") != null, "the details never loaded", 15000);
+        settle();
+        View section = root().findViewWithTag("ride_warning_codes");
+        String shown = texts(section);
+        note(theme + " " + id.substring(0, 8) + ": " + (shown.isEmpty() ? "(no section)" : shown));
+        if (rows == null) {
+            AtomicReference<Integer> children = new AtomicReference<>();
+            main(() -> children.set(((ViewGroup) section).getChildCount()));
+            require(children.get() == 0 && shown.isEmpty(), "a ride without codes shows nothing new: " + shown);
+            require(!texts(root()).toUpperCase(Locale.ROOT).contains("SCOOTER WARNING CODES"), "no heading on a ride without codes");
+        } else {
+            StringBuilder expected = new StringBuilder("SCOOTER WARNING CODES | ");
+            for (String[] row : rows) expected.append(row[0]).append(" | ").append(row[1]).append(" | ");
+            expected.append("The number the scooter sent, when it showed and for how long. Volt doesn't know what each number means. | ");
+            require(shown.equalsIgnoreCase(expected.toString()), "the section reads " + shown + "\n expected " + expected);
+            // Right under Battery & energy: after its tiles, before Electrical energy.
+            String all = texts(root()).toUpperCase(Locale.ROOT);
+            int battery = all.indexOf("BATTERY & ENERGY"), codes = all.indexOf("SCOOTER WARNING CODES"), electrical = all.indexOf("ELECTRICAL ENERGY");
+            require(battery >= 0 && battery < codes && codes < electrical, "order: Battery & energy " + battery + ", codes " + codes + ", Electrical energy " + electrical);
+            require(all.indexOf("POWER COVERAGE") < codes, "after the Battery & energy tiles");
+        }
+        if (shotName != null) {
+            main(() -> {
+                View target = section;
+                // The tiles above and the section, as the mockup frames it.
+                target.requestRectangleOnScreen(new Rect(0, -dp(360), target.getWidth(), Math.max(target.getHeight(), 1) + dp(200)), true);
+            });
+            settle();
+            shot(shotName);
+        }
+        main(() -> { Object screen = field(activity, "screen"); List<?> dialogs = (List<?>) field(screen, "dialogs");
+            for (Object d : new ArrayList<>(dialogs)) ((Dialog) d).dismiss(); });
+        settle();
     }
 
     /** A ten-minute ride: rolling hills, an odometer in tenths of a km, and a phone journal with GPS and a barometer. */
@@ -738,6 +1006,7 @@ public final class RideChartsValidation extends ValidationInstrumentation {
     /** Undoes this run: its ride and charge, the window size and font scale, and the preference files as they were. */
     @SuppressWarnings("unchecked")
     private void cleanup(Map<String, Map<String, ?>> before) {
+        try { replayHook(null); } catch (Throwable ignored) { }
         try {
             if (activity != null) {
                 if (rideId != null) {
@@ -746,6 +1015,7 @@ public final class RideChartsValidation extends ValidationInstrumentation {
                 }
                 for (String name : loadingIds) try { new File(getTargetContext().getFilesDir(), "rides/" + name).delete(); } catch (Throwable ignored) { }
                 if (indexDir != null) try { java.nio.file.Files.walk(indexDir.toPath()).sorted(java.util.Comparator.reverseOrder()).forEach(path -> path.toFile().delete()); } catch (Throwable ignored) { }
+                if (warningIndex != null) try { java.nio.file.Files.walk(warningIndex.toPath()).sorted(java.util.Comparator.reverseOrder()).forEach(path -> path.toFile().delete()); } catch (Throwable ignored) { }
                 if (chargeId != null) try { new File(getTargetContext().getFilesDir(), "charge-recordings/" + chargeId + ".csv").delete(); } catch (Throwable ignored) { }
                 main(() -> { activity.finish(); ScooterService.setUiVisible(false); getTargetContext().stopService(new Intent(getTargetContext(), ScooterService.class)); });
                 await(activity::isDestroyed, "the Activity did not finish", 8000);

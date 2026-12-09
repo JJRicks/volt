@@ -37,6 +37,12 @@ final class KeyBackups {
 
     private KeyBackups() { }
 
+    /**
+     * The record of saved scooter text set aside (profiles.unreadable, ScooterProfiles.setAside): a backup holding exactly
+     * that text was saved here. Under the same prefix, so it is excluded from backups like the per-profile records.
+     */
+    static final String UNREADABLE = "key_backup_unreadable";
+
     /** Owner keys only: forgetting a shared profile leaves the owner's own access untouched. */
     static boolean guarded(int role) { return role == 0; }
 
@@ -51,6 +57,37 @@ final class KeyBackups {
         long bits = UUID.nameUUIDFromBytes((key(profileId) + identity.toUpperCase(Locale.ROOT)).getBytes(StandardCharsets.UTF_8))
                 .getMostSignificantBits();
         return Long.toHexString((bits >>> 4) | (0xaL << 60));
+    }
+
+    /** 16 lower-case hex digits for text set aside: a changed text no longer matches. */
+    static String fingerprint(String unreadable) {
+        long bits = UUID.nameUUIDFromBytes((UNREADABLE + unreadable).getBytes(StandardCharsets.UTF_8)).getMostSignificantBits();
+        return Long.toHexString((bits >>> 4) | (0xaL << 60));
+    }
+
+    /**
+     * A backup holding this key was saved here. A key with no profile ID (in text no reader can parse, or set aside) is
+     * covered only by a saved backup holding exactly the text set aside, as Back up would set it aside now.
+     */
+    static boolean saved(Map<String, Map<String, Object>> live, BackupProfiles.Profile key) {
+        Map<String, Object> settings = live == null ? null : live.get("app_settings");
+        if (!key.id.isEmpty()) return savedAt(settings, key.id, key.identity) > 0;
+        String aside = aside(live);
+        Object stored = settings == null ? null : settings.get(UNREADABLE);
+        if (aside == null || !(stored instanceof String)) return false;
+        String text = (String) stored;
+        if (text.length() <= FINGERPRINT_DIGITS || !text.startsWith(fingerprint(aside))) return false;
+        try { return Long.parseLong(text.substring(FINGERPRINT_DIGITS)) > 0; } catch (NumberFormatException damaged) { return false; }
+    }
+
+    /** The text set aside as a backup made now would hold it: Set aside's result on a held list, else profiles.unreadable. */
+    private static String aside(Map<String, Map<String, Object>> live) {
+        Map<String, Object> profiles = live == null ? null : live.get("profiles");
+        if (profiles == null) return null;
+        Object items = profiles.get("items"), unreadable = profiles.get(ScooterProfiles.UNREADABLE);
+        String set = unreadable instanceof String ? (String) unreadable : null;
+        if (items instanceof String) set = ScooterProfiles.setAside((String) items, set)[1];
+        return ScooterProfiles.unreadableTexts(set).isEmpty() ? null : set;
     }
 
     /** What a backup holding these profiles records once its file is saved: key → fingerprint, configured profiles only. */
@@ -89,6 +126,10 @@ final class KeyBackups {
         Object items = profiles == null ? null : profiles.get("items");
         List<BackupProfiles.Profile> mine = new ArrayList<>(BackupProfiles.readable(items));
         mine.addAll(salvaged(items, mine));
+        // Text set aside (design A), and while the list is held what Set aside would move there: every key in it, with no ID.
+        String aside = aside(live);
+        // A key already read from the list (with its ID and role) is guarded as that entry; only keys found nowhere else are added.
+        if (aside != null) for (String text : ScooterProfiles.unreadableTexts(aside)) mine.addAll(unlisted(text, mine));
         List<BackupProfiles.Profile> result = new ArrayList<>();
         for (BackupProfiles.Profile p : mine) {
             if (!guarded(p.role) || !p.configured()) continue;
@@ -104,6 +145,24 @@ final class KeyBackups {
 
     /** A quoted string of twelve hex digits: the shape of an owner key, wherever it sits in text no reader can parse. */
     private static final Pattern KEY_TEXT = Pattern.compile("\"([0-9a-fA-F]{12})\"");
+    /** "-" and a double quote, by character code: a profile ID's last group (after "-") is twelve hex digits too, and isn't a key. */
+    private static final char DASH = 45, QUOTE = 34;
+    /**
+     * Wider (2.0.8): every run of exactly twelve ASCII hex digits, however quoted (single, escaped or none), not after or
+     * before a "-", each in double quotes, for KEY_TEXT to find too. Matching more only refuses more.
+     */
+    private static String anyKeys(String text) {
+        StringBuilder found = new StringBuilder();
+        int run = 0;
+        for (int i = 0; i <= text.length(); i++) {
+            char c = i < text.length() ? text.charAt(i) : 0;
+            if (c < 128 && Character.digit(c, 16) >= 0) { run++; continue; }
+            int start = i - run;
+            if (run == 12 && c != DASH && (start == 0 || text.charAt(start - 1) != DASH)) found.append(QUOTE).append(text, start, i).append(QUOTE);
+            run = 0;
+        }
+        return found.toString();
+    }
 
     /**
      * Owner keys in saved scooters the backup reader skipped, read as ScooterProfiles reads them: org.json, leniently,
@@ -117,16 +176,19 @@ final class KeyBackups {
         List<BackupProfiles.Profile> result = new ArrayList<>();
         if (!(items instanceof String)) return result;
         String text = (String) items;
+        // Too deep for org.json's recursion (ScooterProfiles.MAX_READ_DEPTH): read as text, never a crash.
+        if (ScooterProfiles.depth(text) > ScooterProfiles.MAX_READ_DEPTH) { unreadable(text, result); return result; }
         org.json.JSONArray list;
         try { list = new org.json.JSONArray(text); }
         catch (org.json.JSONException | RuntimeException unparseable) { unreadable(text, result); return result; }
         for (int i = 0; i < list.length(); i++) {
             Object entry = list.opt(i);
-            if (!(entry instanceof org.json.JSONObject)) { unreadable(String.valueOf(entry), result); continue; }
+            // An entry org.json can't write back as text (a non-finite number inside) is read from the whole list's text.
+            if (!(entry instanceof org.json.JSONObject)) { String shown = entry == null ? null : entry.toString(); unreadable(shown == null ? text : shown, result); continue; }
             org.json.JSONObject o = (org.json.JSONObject) entry;
             // As ScooterProfiles reads them: optString turns a number into text, and an entry without an ID is one it can't load.
             String id = o.optString("id", ""), identity = o.optString("identity", "");
-            if (id.isEmpty()) { unreadable(o.toString(), result); continue; }
+            if (id.isEmpty()) { String shown = o.toString(); unreadable(shown == null ? text : shown, result); continue; }
             boolean known = false;
             for (BackupProfiles.Profile p : read) known |= p.id.equals(id) && p.identity.equalsIgnoreCase(identity);
             if (!known) result.add(new BackupProfiles.Profile(id, "", identity, o.optInt("role", 0), "", "", ""));
@@ -136,8 +198,31 @@ final class KeyBackups {
 
     /** Every quoted twelve-hex-digit string in text no reader can parse, as an owner key with no profile ID. */
     private static void unreadable(String text, List<BackupProfiles.Profile> out) {
+        text = text + anyKeys(text);
         Matcher key = KEY_TEXT.matcher(text);
         while (key.find()) out.add(new BackupProfiles.Profile("", "", key.group(1), 0, "", "", ""));
+        once(out);
+    }
+    /** The keys in text set aside that no entry in mine already holds, each with no profile ID. */
+    private static List<BackupProfiles.Profile> unlisted(String text, List<BackupProfiles.Profile> mine) {
+        List<BackupProfiles.Profile> found = new ArrayList<>(), result = new ArrayList<>();
+        unreadable(text, found);
+        for (BackupProfiles.Profile key : found) {
+            boolean listed = false;
+            for (BackupProfiles.Profile p : mine) listed |= p.identity.equalsIgnoreCase(key.identity);
+            if (!listed) result.add(key);
+        }
+        return result;
+    }
+    /** Each key with no profile ID once (the wider scan and the text set aside find the same key again), first place kept. */
+    private static void once(List<BackupProfiles.Profile> keys) {
+        List<String> seen = new ArrayList<>();
+        for (java.util.Iterator<BackupProfiles.Profile> it = keys.iterator(); it.hasNext(); ) {
+            BackupProfiles.Profile p = it.next();
+            if (!p.id.isEmpty()) continue;
+            String key = p.identity.toUpperCase(Locale.ROOT);
+            if (seen.contains(key)) it.remove(); else seen.add(key);
+        }
     }
     /**
      * The same scooter address with no conflicting serial: sameScooter() needs both serials once either is known, but a

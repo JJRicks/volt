@@ -49,6 +49,8 @@ extension RideStore {
         let a = Accumulator(id: id, scooterId: scooterId, label: label, wall: l[0], mono: l[1])
         a.notes = notes; a.stopReason = stopReason; a.direction = direction; a.currentSign = PowerSign(state: currentSignState)
         a.stopped = true; a.recovered = recovered; a.odometerReset = odometerReset
+        // The saved state keeps no warning codes (its layout is shared with Android): RideLibrary.withWarningCodes replays.
+        a.warningsKnown = false
         a.lastWall = l[2]; a.lastMono = l[3]; a.elapsed = l[4]; a.electricalMs = l[5]; a.speedMs = l[6]; a.movingMs = l[7]
         a.stationaryMs = l[8]; a.samples = l[9]; a.gaps = l[10]; a.clockDiscontinuities = l[11]; a.directionChanges = l[12]
         a.confirmedMs = l[13]; a.unconfirmedMs = l[14]; a.pointStride = l[15]; a.movingElectricalMs = l[16]

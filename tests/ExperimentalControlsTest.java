@@ -17,7 +17,7 @@ public final class ExperimentalControlsTest {
     private static int assertions;
     private static final long SEEN=100000,NOW=SEEN+1000;
     public static void main(String[] args) {
-        split(); lowStart(); sweep(); ranking(); gates(); writeGate(); helpVerify(); variants(); unchanged(); simulation();
+        split(); lowStart(); energyOff(); sweep(); ranking(); gates(); writeGate(); helpVerify(); variants(); unchanged(); simulation();
                 // Experimental tries carry the ordinary rows' cautions for the same changes.
         check(ModelRegistry.experimentalCaution("start_speed",0)!=null&&ModelRegistry.experimentalCaution("start_speed",2)!=null&&ModelRegistry.experimentalCaution("start_speed",3)==null,"Kick-start below 3 km/h is cautioned");
         check(ModelRegistry.experimentalCaution("traction_control",0)!=null&&ModelRegistry.experimentalCaution("traction_control",1)==null,"Traction control off is cautioned");
@@ -42,16 +42,16 @@ System.out.println("ExperimentalControls tests passed: "+assertions+" assertions
     private static void split() {
         String[] ut5Lab={"acceleration","speed_limit","dual_drive","drive_speed_limit","long_range_mode","overspeed_control","prompt_tone"};
         expect("UT5 MAX",ut5(),ut5Lab);
-        expect("N65i 22131",model("22131"),"start_speed","traction_control","hill_start_assist","parking_assist","hill_descent_control","turn_sound","prompt_tone","speed_limit");
+        expect("N65i 22131",model("22131"),"energy_recovery","start_speed","traction_control","hill_start_assist","parking_assist","hill_descent_control","turn_sound","prompt_tone","speed_limit");
         // Traction control is OEM-mapped on the ST3 Pro (version 18) and its owners verified it, so it is an ordinary, verified control there.
         expect("ST3 Pro 23452",model("23452"),"hill_start_assist","parking_assist","hill_descent_control","prompt_tone","speed_limit");
-        expect("Group S 24431",model("24431"),"hill_start_assist","parking_assist","hill_descent_control","prompt_tone","speed_limit");
+        expect("Group S 24431",model("24431"),"energy_recovery","hill_start_assist","parking_assist","hill_descent_control","prompt_tone","speed_limit");
         // The XT5 Max (2529, group S; version 21): its firmware acknowledged the speed cap and the three assists and kept its
         // setting (a tester's diagnostics, December 2026), so Experimental controls stops offering them there. Group S's other
         // prefixes keep them (24431 above), and every ordinary decision on 2529 is unchanged.
         for(String pid:new String[]{"25292","25291"}){
             DeviceDescriptor xt5=model(pid);
-            expect("XT5 Max "+pid,xt5,"prompt_tone");
+            expect("XT5 Max "+pid,xt5,"energy_recovery","prompt_tone");
             for(String key:new String[]{"speed_limit","hill_descent_control","hill_start_assist","parking_assist"}){
                 ModelRegistry.Rule ignored=ModelRegistry.experimentalRule(key,xt5,null,StatusFields.NONE);
                 check(ModelRegistry.triedIgnored(key,xt5)&&ignored.oemNote.equals(ModelRegistry.IGNORED_NOTE)&&(ignored.variant==null||!ignored.variant.lab)
@@ -69,7 +69,7 @@ System.out.println("ExperimentalControls tests passed: "+assertions+" assertions
         check(gt3Tcs.available()&&gt3Tcs.evidence==CapabilityResolver.Evidence.OEM_MAPPED&&!gt3Tcs.variant.lab&&!tryNow("traction_control",OemControlsTest.model("24182","ES"),data(),parked()).experimental(),
             "GT3 Max traction control is an ordinary OEM-mapped row, never a try: "+gt3Tcs);
         // GT5 Max (25462, group 2545): the official app offers kick-start speed there, so Standing start stays an ordinary Scooter row.
-        expect("GT5 Max 25462",model("25462"),"hill_start_assist","parking_assist","hill_descent_control","prompt_tone","speed_limit");
+        expect("GT5 Max 25462",model("25462"),"energy_recovery","hill_start_assist","parking_assist","hill_descent_control","prompt_tone","speed_limit");
         CapabilityResolver.Decision gt5Start=ordinary("start_speed",model("25462"));
         check(gt5Start.available()&&gt5Start.allows(0)&&!gt5Start.variant.lab&&ModelRegistry.modelName(model("25462")).equals("GT5 Max"),"A US GT5 Max keeps Standing start in Scooter settings: "+gt5Start);
         // The owner's EU GT5 Max: kick-start 3–5 km/h as its official app, still in Scooter settings; no Top speed. Version 19: Experimental
@@ -79,7 +79,7 @@ System.out.println("ExperimentalControls tests passed: "+assertions+" assertions
         check(euStart.available()&&!euStart.allows(0)&&!euStart.allows(2)&&euStart.allows(3)&&!euStart.variant.lab,"EU GT5 Max kick-start is 3–5 km/h in Scooter settings: "+euStart);
         check(ordinary("maximum_speed",gt5Eu).reason==CapabilityResolver.Reason.REGION_RULE&&!tryNow("maximum_speed",gt5Eu,data(),parked()).experimental(),"EU GT5 Max: no Top speed, never an experiment");
         check(ordinary("cruise_control",gt5Eu).available()&&ordinary("cruise_control",gt5Eu).evidence==CapabilityResolver.Evidence.VOLT_VERIFIED,"EU GT5 Max keeps its owner-verified cruise control");
-        expect("GT5 Max 25462 EU",gt5Eu,"start_speed","hill_start_assist","parking_assist","hill_descent_control","prompt_tone","speed_limit");
+        expect("GT5 Max 25462 EU",gt5Eu,"energy_recovery","start_speed","hill_start_assist","parking_assist","hill_descent_control","prompt_tone","speed_limit");
         expect("2573",model("25731"),"cruise_control","traction_control","hill_start_assist","parking_assist","hill_descent_control","turn_sound","prompt_tone");
         expect("Group M 25041",model("25041"),"start_speed","cruise_control","traction_control","headlight","auto_sensor","turn_sound","hill_start_assist","parking_assist",
             "hill_descent_control","prompt_tone");
@@ -122,16 +122,22 @@ System.out.println("ExperimentalControls tests passed: "+assertions+" assertions
             // Listed controls are exactly those not in Scooter settings; everything offered keeps its ordinary row.
             CapabilityResolver.Decision usual=CapabilityResolver.decide(f.key,d,status(data()),parked());
             // The one exception (version 19): kick-start held to 3–5 km/h by region is also tried lower here.
-            boolean low=regionStart(f.key,d,usual);
+            boolean energy=energyBeside(f.key,d,usual),low=regionStart(f.key,d,usual)||energy;
             if(got.contains(f.key)&&!ModelRegistry.ut5Max(d))check(usual.support==CapabilityResolver.Support.INCOMPATIBLE&&usual.reason==CapabilityResolver.Reason.MODEL_EXCLUDED
                 ||usual.support==CapabilityResolver.Support.UNKNOWN_MAPPING&&usual.reason==CapabilityResolver.Reason.MODEL_NOT_MAPPED||low,label+": "+f.key+" is hidden by the official app or not mapped");
             if(usual.support==CapabilityResolver.Support.KNOWN_ENCODING&&!usual.variant.lab)check(!got.contains(f.key)||low,label+": offered "+f.key+" stays in Scooter settings");
-            if(low)check(got.contains(f.key)&&!usual.variant.lab&&usual.allows(3)&&usual.allows(5)&&!usual.allows(2),label+": kick-start keeps 3–5 km/h in Scooter settings and is also tried lower");
+            if(energy)check(got.contains(f.key)&&!usual.variant.lab&&!usual.allows(0)&&usual.variant.shows(0)&&usual.allows(30)&&usual.allows(90),label+": energy recovery keeps Low–High in Scooter settings and is also tried at Off");
+            if(low&&!energy)check(got.contains(f.key)&&!usual.variant.lab&&usual.allows(3)&&usual.allows(5)&&!usual.allows(2),label+": kick-start keeps 3–5 km/h in Scooter settings and is also tried lower");
         }
         for(ScooterCommands.Feature f:ScooterCommands.oemOnly())check(!CapabilityResolver.decideExperimental(f.key,d,status(data()),parked()).experimental(),label+": no other model's light "+f.key);
         check(!CapabilityResolver.decideExperimental("clock_sync",d,status(data()),parked()).experimental(),label+": clock never experimental");
     }
 
+    /** Energy recovery offered as Low, Medium and High only (version 22): the try offers Off beside it. */
+    private static boolean energyBeside(String key,DeviceDescriptor d,CapabilityResolver.Decision usual){
+        return key.equals("energy_recovery")&&usual.support==CapabilityResolver.Support.KNOWN_ENCODING&&usual.reason==CapabilityResolver.Reason.NONE
+            &&usual.variant!=null&&usual.variant.id.equals(ModelRegistry.OEM_ENERGY_NO_OFF.id)&&!ModelRegistry.ut5Max(d);
+    }
     /** Kick-start offered at 3–5 km/h only, because of the scooter's region (version 19): the try offers 0–3 km/h beside it. */
     private static boolean regionStart(String key,DeviceDescriptor d,CapabilityResolver.Decision usual){
         return key.equals("start_speed")&&usual.support==CapabilityResolver.Support.KNOWN_ENCODING&&usual.reason==CapabilityResolver.Reason.NONE
@@ -183,11 +189,70 @@ System.out.println("ExperimentalControls tests passed: "+assertions+" assertions
         // The never-added list is unchanged.
         Set<String> never=set(ModelRegistry.NEVER_EXPERIMENTAL);
         for(String key:new String[]{"maximum_speed","drive_speed_limit","overspeed_control"})check(never.contains(key),"Still never experimental: "+key);
-        check(ModelRegistry.VERSION==21,"Registry version 21");
+        check(ModelRegistry.VERSION==22,"Registry version 22");
         // The hint is catalog text, and only outside the low-start region.
         check(T.controlsExperimentalStartSpeedRegion().equals(ModelRegistry.experimentalCaution("start_speed",1,OemControlsTest.model("22131","ES")))
             &&T.controlsExperimentalStartSpeedRegion().equals(ModelRegistry.experimentalCaution("start_speed",0,null))
             &&T.controlsExperimentalStartSpeed().equals(ModelRegistry.experimentalCaution("start_speed",1,model("22131"))),"Region hint outside the bucket, the usual caution inside it");
+    }
+
+    /**
+     * Version 22 (owner decision, December 4 2026): where the official app offers energy recovery as Low, Medium and High
+     * only, Experimental controls tries Off (the official app's Off/Low/Medium/High, as a Lab copy) beside the ordinary
+     * row, under the usual try conditions. Scooter settings keep Low–High and never send Off; a scooter left at Off shows
+     * it there. Models whose official app offers Off keep their ordinary control and get no try.
+     */
+    private static void energyOff() {
+        for(String pid:new String[]{"24431","25292","25291","22131","25462"}){
+            DeviceDescriptor d=model(pid);String name=ModelRegistry.modelLine(d)+" "+pid;
+            CapabilityResolver.Decision usual=ordinary("energy_recovery",d),t=tryNow("energy_recovery",d,data(),parked());
+            check(usual.available()&&!usual.variant.lab&&usual.variant.id.equals(ModelRegistry.OEM_ENERGY_NO_OFF.id)&&Arrays.equals(usual.values(),new int[]{30,60,90}),name+": Scooter settings keep Low–High "+usual);
+            check(ModelRegistry.experimental(d).contains("energy_recovery")&&ModelRegistry.energyOffBesideOrdinary(d),name+": energy recovery is listed in Experimental controls");
+            check(t.experimental()&&t.available()&&t.evidence==CapabilityResolver.Evidence.VOLT_LAB&&Arrays.equals(t.values(),new int[]{0,30,60,90}),name+": the try offers Off, Low, Medium and High "+t+" "+t.reasonText());
+            check(t.variant.lab&&t.variant.id.equals("energy_recovery.levels.lab")&&t.variant.cmd==0x53&&t.variant.offset==5,name+": a Lab copy of the official app's levels "+t.variant.id);
+            check("Off".equals(t.label(0))&&"Low".equals(t.label(30))&&"Medium".equals(t.label(60))&&"High".equals(t.label(90)),name+": Off, Low, Medium, High");
+            for(int v:new int[]{0,30,60,90})check(Arrays.equals(t.variant.encode(v),ModelRegistry.OEM_ENERGY.encode(v)),name+": the official app's bytes for "+v);
+            for(int v:new int[]{0,30,60,90})check(CapabilityResolver.admitExperimental("energy_recovery",v,d,status(data()),parked()).available(),name+": "+v+" may be tried");
+            for(int v:new int[]{1,29,100,255,-1})check(CapabilityResolver.admitExperimental("energy_recovery",v,d,status(data()),parked()).reason==CapabilityResolver.Reason.MODEL_EXCLUDED,name+": "+v+" is not a try");
+            // Only the try changes: Scooter settings never send Off.
+            check(!CapabilityResolver.admit("energy_recovery",0,d,status(data()),parked()).available(),name+": Scooter settings never send Off");
+            // The existing caution: motor braking only.
+            check(T.controlsExperimentalEnergyRecovery().equals(ModelRegistry.experimentalCaution("energy_recovery",0,d))&&ModelRegistry.experimentalCaution("energy_recovery",30,d)==null
+                &&ModelRegistry.caution(usual,0)==null,name+": Off carries the motor-braking caution, the levels none");
+            // The usual try gate: parked with a motion report, the owner, unlocked, no warning.
+            check(t.preconditions.containsAll(Arrays.asList(CapabilityResolver.Precondition.STATIONARY,CapabilityResolver.Precondition.MOTION_REPORT,
+                CapabilityResolver.Precondition.OWNER,CapabilityResolver.Precondition.UNLOCKED,CapabilityResolver.Precondition.NO_WARNING)),name+": try conditions");
+            CapabilityResolver.Runtime rt=parked();rt.stationary=false;check(tryNow("energy_recovery",d,data(),rt).reason==CapabilityResolver.Reason.MOVING,name+": moving refuses");
+            rt=parked();rt.stationary=false;rt.motionSeen=false;rt.parkedConfirmed=true;check(tryNow("energy_recovery",d,data(),rt).reason==CapabilityResolver.Reason.NO_MOTION_REPORT,name+": the parked tick alone refuses");
+            rt=parked();rt.owner=false;check(tryNow("energy_recovery",d,data(),rt).reason==CapabilityResolver.Reason.OWNER_ONLY,name+": owner only");
+            byte[] locked=data();locked[2]=1;check(tryNow("energy_recovery",d,locked,parked()).reason==CapabilityResolver.Reason.LOCKED,name+": locked refuses");
+            rt=parked();rt.warningActive=true;check(tryNow("energy_recovery",d,data(),rt).reason==CapabilityResolver.Reason.WARNING_ACTIVE,name+": a scooter warning refuses");
+            rt=parked();rt.recording=true;check(tryNow("energy_recovery",d,data(),rt).reason==CapabilityResolver.Reason.RECORDING,name+": recording refuses");
+            // Left at Off: the try shows it and sets back to a level; Scooter settings show Off and offer the levels.
+            byte[] off=data();off[5]=0;
+            CapabilityResolver.Decision fromOff=tryNow("energy_recovery",d,off,parked()),rowAtOff=CapabilityResolver.decide("energy_recovery",d,status(off),parked());
+            check(fromOff.available()&&fromOff.current()==0&&CapabilityResolver.admitTry("energy_recovery",60,d,status(off),parked()).available(),name+": from Off the try sets back to Medium");
+            check(rowAtOff.available()&&rowAtOff.current()==0&&"Off".equals(rowAtOff.label(0))&&!rowAtOff.allows(0)&&rowAtOff.allows(30),name+": Scooter settings show Off and offer Low–High "+rowAtOff.reasonText());
+            byte[] odd=data();odd[5]=45;check(tryNow("energy_recovery",d,odd,parked()).reason==CapabilityResolver.Reason.VALUE_UNKNOWN,name+": an unexplained level can't change safely");
+        }
+        // Models whose official app offers Off keep their ordinary control and get no try: 2585 (Off/Low/Medium/High),
+        // group M (on/off), the UT5 MAX (catalogue row with Off) and the ST3 Pro.
+        for(DeviceDescriptor d:new DeviceDescriptor[]{model("25851"),model("25041"),ut5(),model("23452")}){
+            String name=ModelRegistry.modelLine(d);
+            CapabilityResolver.Decision usual=ordinary("energy_recovery",d);
+            check(usual.variant!=null&&!usual.variant.lab&&usual.variant.allows(0),name+": Scooter settings offer Off");
+            check(!ModelRegistry.experimental(d).contains("energy_recovery")&&!ModelRegistry.energyOffBesideOrdinary(d)
+                &&!CapabilityResolver.decideExperimental("energy_recovery",d,status(data()),parked()).experimental(),name+": no energy recovery try");
+        }
+        // An identity conflict or an unidentified scooter: no try.
+        DeviceDescriptor conflict=ModelRegistryTest.both("Q2401ZZ9US7777777","24431"),unknown=DeviceDescriptor.of("","",0,null,false,DeviceDescriptor.Transport.STANDARD,0);
+        for(DeviceDescriptor d:new DeviceDescriptor[]{conflict,unknown,null})
+            check(!ModelRegistry.experimental(d).contains("energy_recovery")&&!ModelRegistry.energyOffBesideOrdinary(d)
+                &&!CapabilityResolver.decideExperimental("energy_recovery",d,status(data()),parked()).experimental(),"No energy recovery try for "+d);
+        // Not on the never list any more, and nothing that can raise speed joined it.
+        check(set(ModelRegistry.EXPERIMENTAL).contains("energy_recovery")&&!set(ModelRegistry.NEVER_EXPERIMENTAL).contains("energy_recovery"),"Energy recovery moved to the experimental table");
+        for(String key:new String[]{"maximum_speed","drive_speed_limit","overspeed_control","acceleration","dual_drive"})
+            check(set(ModelRegistry.NEVER_EXPERIMENTAL).contains(key)&&!set(ModelRegistry.EXPERIMENTAL).contains(key),"Still never experimental: "+key);
     }
 
     /** Every model ID the official app lists: experimental exactly where it hides (or Volt hasn't mapped) an allowed control; never the excluded set. */
@@ -205,7 +270,7 @@ System.out.println("ExperimentalControls tests passed: "+assertions+" assertions
                 for(ScooterCommands.Feature f:ScooterCommands.catalog()){
                     CapabilityResolver.Decision usual=CapabilityResolver.decide(f.key,d,status(data()),parked());
                     boolean expected=r.layer==ModelRegistry.Layer.UT5_MAX?f.experimental
-                        :r.layer==ModelRegistry.Layer.OEM_GROUP&&allowed.contains(f.key)&&!ModelRegistry.triedIgnored(f.key,d)&&(usual.reason==CapabilityResolver.Reason.MODEL_EXCLUDED||usual.reason==CapabilityResolver.Reason.MODEL_NOT_MAPPED||regionStart(f.key,d,usual));
+                        :r.layer==ModelRegistry.Layer.OEM_GROUP&&allowed.contains(f.key)&&!ModelRegistry.triedIgnored(f.key,d)&&(usual.reason==CapabilityResolver.Reason.MODEL_EXCLUDED||usual.reason==CapabilityResolver.Reason.MODEL_NOT_MAPPED||regionStart(f.key,d,usual)||energyBeside(f.key,d,usual));
                     check(got.contains(f.key)==expected,pid+": "+f.key+" experimental="+got.contains(f.key));
                     if(r.layer!=ModelRegistry.Layer.UT5_MAX)check(!got.contains(f.key)||!never.contains(f.key),pid+": never-added "+f.key);
                 }
@@ -223,7 +288,7 @@ System.out.println("ExperimentalControls tests passed: "+assertions+" assertions
                 if(ModelRegistry.resolve(d).layer!=ModelRegistry.Layer.OEM_GROUP)continue; // the UT5 MAX lists its catalogue Lab rows
                 for(ScooterCommands.Feature f:ScooterCommands.catalog()){
                     CapabilityResolver.Decision usual=CapabilityResolver.decide(f.key,d,status(data()),parked());
-                    if(got.contains(f.key))check(usual.reason==CapabilityResolver.Reason.MODEL_EXCLUDED||usual.reason==CapabilityResolver.Reason.MODEL_NOT_MAPPED||regionStart(f.key,d,usual),pid+" "+area+": "+f.key+" listed but not hidden");
+                    if(got.contains(f.key))check(usual.reason==CapabilityResolver.Reason.MODEL_EXCLUDED||usual.reason==CapabilityResolver.Reason.MODEL_NOT_MAPPED||regionStart(f.key,d,usual)||energyBeside(f.key,d,usual),pid+" "+area+": "+f.key+" listed but not hidden");
                 }
                 if(!got.contains("start_speed"))continue;
                 CapabilityResolver.Decision t=tryNow("start_speed",d,data(),parked());
@@ -254,10 +319,14 @@ System.out.println("ExperimentalControls tests passed: "+assertions+" assertions
         // follow the owner list. The exact order is pinned because the emulator's GuidedTestValidation (experimental mode)
         // compares the Experimental controls rows in order; change both together.
         List<String> n65i=ModelRegistry.experimental(model("22131"));
-        check(n65i.equals(Arrays.asList("traction_control","start_speed","turn_sound","speed_limit","hill_start_assist","parking_assist","hill_descent_control","prompt_tone")),
+        check(n65i.equals(Arrays.asList("traction_control","start_speed","turn_sound","energy_recovery","speed_limit","hill_start_assist","parking_assist","hill_descent_control","prompt_tone")),
             "N65i Experimental controls order matches GuidedTestValidation "+n65i);
         check(n65i.indexOf("hill_start_assist")<n65i.indexOf("parking_assist")&&n65i.indexOf("parking_assist")<n65i.indexOf("hill_descent_control"),"Ties follow TRY_PRIORITY "+n65i);
         check(n65i.indexOf("prompt_tone")==n65i.size()-1,"The rarest control comes last "+n65i);
+        // Version 22: energy recovery ranks by the models whose official app offers Off (the value its try adds), not every
+        // model with Low–High, so it doesn't lead every list.
+        int[] off=ModelRegistry.offeredElsewhere("energy_recovery",model("22131"));
+        check(off[2]>0&&off[2]<off[3]&&off[0]==0,"N65i: energy recovery Off is offered on some other models, none related "+Arrays.toString(off));
         int[] none=ModelRegistry.offeredElsewhere("drive_speed_limit",ut5());check(none[2]==0,"Drive-mode cap is mapped on no other model");
         int[] q=ModelRegistry.offeredElsewhere("prompt_tone",ut5());check(q[0]==2&&q[1]==2,"UT5 MAX: both related Q models offer prompt sound "+Arrays.toString(q));
         int[] legacy=ModelRegistry.offeredElsewhere("auto_sensor",model("23321"));check(legacy[0]>0,"2332: related legacy models offer automatic lights "+Arrays.toString(legacy));
@@ -314,7 +383,8 @@ System.out.println("ExperimentalControls tests passed: "+assertions+" assertions
         }
         check(CapabilityResolver.admitExperimental("prompt_tone",5,n65i,status(data()),parked()).reason==CapabilityResolver.Reason.MODEL_EXCLUDED,"Outside the five sounds refused");
         // An offered control is never tried this way (it lives in Scooter settings), nor is anything the experimental rule leaves out.
-        for(String key:new String[]{"display_units","cruise_control","energy_recovery","maximum_speed","charge_limit","lock","pin","proximity_key","lock_expiry","low_power","acceleration","dual_drive","overspeed_control"}){
+        // (Energy recovery's Off is the one try beside an offered row besides kick-start, version 22: energyOff above.)
+        for(String key:new String[]{"display_units","cruise_control","maximum_speed","charge_limit","lock","pin","proximity_key","lock_expiry","low_power","acceleration","dual_drive","overspeed_control"}){
             CapabilityResolver.Decision d=tryNow(key,n65i,data(),parked());
             check(!d.experimental()&&!d.available(),"N65i "+key+" not tried experimentally: "+d);
         }
@@ -439,7 +509,8 @@ System.out.println("ExperimentalControls tests passed: "+assertions+" assertions
         check(CapabilityResolver.decideTest("turn_sound",n65i,status(data()),parked()).reason==CapabilityResolver.Reason.MODEL_EXCLUDED,"Guided test of a hidden control stays refused");
         for(CapabilityResolver.Decision d:CapabilityResolver.all(n65i,status(data()),parked()))
             check(d.variant==null||!d.variant.lab,"Ordinary decisions carry no Lab variant off the UT5 MAX: "+d);
-        for(String key:ModelRegistry.EXPERIMENTAL)check(ordinary(key,n65i).support!=CapabilityResolver.Support.KNOWN_ENCODING||!listed(n65i).contains(key),"N65i "+key+" is ordinary or experimental, never both");
+        // Except energy recovery (version 22): Low–High in Scooter settings, Off tried beside it.
+        for(String key:ModelRegistry.EXPERIMENTAL)check(ordinary(key,n65i).support!=CapabilityResolver.Support.KNOWN_ENCODING||!listed(n65i).contains(key)||energyBeside(key,n65i,ordinary(key,n65i)),"N65i "+key+" is ordinary or experimental, never both");
     }
 
     private static void simulation() {

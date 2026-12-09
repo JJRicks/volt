@@ -261,6 +261,35 @@ public final class Telemetry {
         voltageMs = -1; currentMs = -1; temperatureMs = -1
         electricalBatch = 0; voltageBatch = -1; currentBatch = -1
         currentSignState = nil; temperatureSignState = nil
+        speedPeaks.removeAll()
+    }
+
+    /// Speeds that may still be the fastest fresh one when takeSpeedPeak next runs, oldest and fastest first; clear()
+    /// empties it for a new connection.
+    private var speedPeaks: [(kmh: Double, arrivedMs: Int64)] = []
+
+    /// The fastest fresh speed reported since the last call, or nil if there is none, and starts over (Telemetry.
+    /// takeSpeedPeak). Unlike a metric it doesn't lose a brief peak to the next sample; a reading older than
+    /// AutoStartPolicy.speedFreshMs counts as no speed, so readings that piled up while away don't reach it. A new
+    /// connection starts empty. Riding mode's tune menu and Range at this pace's sheet are its only readers.
+    public func takeSpeedPeak(_ nowMs: Int64) -> Double? {
+        dropExpiredSpeedPeaks(nowMs)
+        let peak = speedPeaks.first
+        speedPeaks.removeAll()
+        return peak?.kmh
+    }
+
+    private func noteSpeedPeak(_ kmh: Double, _ time: Int64) {
+        // A faster or equal reading that's also newer outlasts every slower one before it.
+        while let last = speedPeaks.last, last.kmh <= kmh { speedPeaks.removeLast() }
+        speedPeaks.append((kmh, time))
+        dropExpiredSpeedPeaks(time)
+    }
+
+    private func dropExpiredSpeedPeaks(_ nowMs: Int64) {
+        while let first = speedPeaks.first, nowMs < first.arrivedMs || nowMs - first.arrivedMs > AutoStartPolicy.speedFreshMs {
+            speedPeaks.removeFirst()
+        }
     }
 
     /// Display-only names observed per model. The parser keeps the original mode code: other models give these bytes
@@ -523,6 +552,7 @@ public final class Telemetry {
 
     private func put(_ key: String, _ value: String, _ numeric: Double?, _ cmd: Int, _ time: Int64) {
         guard let previous = readings[key], previous.updatedMs <= time else { return }
+        if let numeric, key == "speed_kmh" { noteSpeedPeak(numeric, time) }
         readings[key] = Metric(group: previous.group, key: key, label: previous.label, value: value, numericValue: numeric,
                                sourceCmd: cmd, updatedMs: time)
         tally.note(key, numeric, cmd: cmd, time: time)

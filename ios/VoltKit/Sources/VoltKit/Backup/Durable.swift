@@ -64,10 +64,23 @@ enum Durable {
         let sink = try FileSink(creating: url)
         do { try sink.write(bytes); try sink.close() } catch { try? sink.close(sync: false); throw error }
     }
-    /// AppDataArchive.copyFile: a regular file copied in blocks within its limit, synced.
+    /// AppDataArchive.copyFile: a regular file copied in blocks within its limit, synced. Once opened, the destination is
+    /// this copy's: a copy cut short (no space, over the limit, a failed sync) is removed, so no half file is left where a
+    /// retry or the next start's recovery would find it, or hold its space (Android #985 item 3). A destination it never
+    /// opened (a missing source, a folder it can't make) is untouched.
     static func copyFile(_ from: URL, _ to: URL, limit: Int64) throws {
         guard BackupFiles.isFile(from) else { throw BackupError("backup_engine_restore_file_unavailable") }
-        _ = try BackupFiles.extract(try ByteSource(file: from), to: to, limit: limit)
+        let source = try ByteSource(file: from)
+        try BackupFiles.mkdir(to.deletingLastPathComponent())
+        let sink = try FileSink(creating: to)
+        do {
+            _ = try BackupFiles.copy(source, sink, limit: limit)
+            try sink.close()
+        } catch {
+            try? sink.close(sync: false)
+            try? FileManager.default.removeItem(at: to)
+            throw error
+        }
     }
     /// Renames without replacing an existing name (Java's Files.move without REPLACE_EXISTING). On a file system that
     /// ignores case, a name differing only in case counts as existing.

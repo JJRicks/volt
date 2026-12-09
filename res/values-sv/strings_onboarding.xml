@@ -483,4 +483,88 @@
     <string name="onboarding_hero_connected">Elsparkcykel NAVEE UT5 MAX, ansluten</string>
     <!-- src:ac9d30c02516108c170cc923800e5814ebf9193a -->
     <string name="onboarding_hero">Elsparkcykel NAVEE UT5 MAX</string>
+    <!-- src:2f39be44f5a311567851000f7fa00b5264f17321 -->
+    <string name="onboarding_have_title">Har du redan en ägarnyckel eller en säkerhetskopia?</string>
+    <!-- src:a9f42ae655dff952ae2caaf49a7be056707f8992 -->
+    <string name="onboarding_have_body">En ägarnyckel, en ägarfil, en Volt-säkerhetskopia eller Volt på en annan telefon.</string>
+    <!-- src:cef3230855473cdcbcae9be70166af47f9aa1bb8 -->
+    <string name="onboarding_have_yes">Ja, jag har en</string>
+    <!-- src:5e2ba36abab757dbd557f7f2d91b8c926d2a6f5e -->
+    <string name="onboarding_have_yes_detail">Ägarnyckel, ägarfil, kontonummer eller Volt-säkerhetskopia</string>
+    <!-- src:5b513535c95c17682f39b37205e13f555ebac28f -->
+    <string name="onboarding_have_no">Nej, det är första gången</string>
+    <!-- src:3cc9e5ddcafb0f052f320dc010ced44a1b1eb44b -->
+    <string name="onboarding_have_no_detail">Volt hjälper dig att skaffa en ägarnyckel</string>
+    <!-- src:b00bea6e1e1958c1ea3ca2330b12a683a6b62703 -->
+    <string name="onboarding_navee_title">Vill du fortsätta använda NAVEE-appen med den här elsparkcykeln?</string>
+    <!-- src:b0d4e177f50387c74a9a32f1287674427d57c591 -->
+    <string name="onboarding_navee_body">Volt kan dela NAVEE-appens ägarnyckel så att båda apparna fungerar. Eller så skapar Volt en egen ägarnyckel och NAVEE-appen slutar fungera med den här elsparkcykeln.</string>
+    <!-- src:1ee9a12b9b9c18035ce3748052bd98f3e25f7ebe -->
+    <string name="onboarding_navee_keep">Ja, behåll den</string>
+    <!-- src:151409ef6ea51114bcd159347c169d9c7d939986 -->
+    <string name="onboarding_navee_keep_detail">Volt kopierar NAVEE-appens ägarnyckel</string>
+    <!-- src:093949683e721cf4279764cca348df7159e35a68 -->
+    <string name="onboarding_navee_volt_only">Nej, bara Volt, utan NAVEE-appen</string>
+    <!-- src:2b4d9cf36e8e1f9f902113f66dace77b9577e84d -->
+    <string name="onboarding_navee_volt_only_detail">Skapa en ny ägarnyckel · inget behövs</string>
+    <!-- src:912ce5ea7fcdd117d16a2a6e552369d558985d47 -->
+    <string name="onboarding_navee_not_sure">Är du inte säker? Behåll den tills vidare</string>
+    <!-- src:46d176f6e58d795a2a983abefe657a3647cdd8fe -->
+    <string name="onboarding_kit_title">Vad har du?</string>
+    <!-- src:14ff88a899b488e552b66bb5d308cd46946fe5cb -->
+    <string name="onboarding_kit_body">Markera allt du kan använda. Volt väljer det enklaste sättet.</string>
+    <!-- src:bc726c146918e684c99e763f956fe4ee27ed2940 -->
+    <string name="onboarding_kit_phone">Android-telefon</string>
+    <!-- src:5e62167e878c443f310de8e39f3e17a7886d0946 -->
+    <string name="onboarding_kit_phone_detail">Den här telefonen</string>
+    <!-- src:a911029b367f795759bf8080e2409f6c39477fa7 -->
+    <string name="onboarding_kit_show">Visa mina alternativ</string>
+    <!-- src:01af4a790188e6214e541af74d73a84abf856201 -->
+    <string name="onboarding_ways_title">Bästa alternativen för dig</string>
+    <!-- src:e0b9cfe468ea87f9cf060d8c6736f1cf4222dfe4 -->
+    <string name="onboarding_ways_other">Andra alternativ</string>
+    <!-- src:cd8a36e9e1b2c8078958818b0aa23695ec393ac9 -->
+    <string name="onboarding_ways_change">Ändra</string>
+    <!-- src:859a83920eb2e10eb3de52bee9a87f70a8afe7c5 -->
+    <string name="onboarding_ways_summary_key">Du har en ägarnyckel eller en säkerhetskopia</string>
+    <!-- src:7e57e9d46cd5ca054967106ed745bb3f8451ac17 -->
+    <string name="onboarding_ways_summary_volt_only">Bara Volt · ingen NAVEE-app</string>
+    <!-- src:1a4a53a0ac312f19f55238c829e70b902b6c5c69 -->
+    <string name="onboarding_ways_summary_kit">Behåller NAVEE-appen · dator och kabel</string>
+    <!-- src:95fc778aa2c0506012ea6d8ae25be273ba4e7574 -->
+    <string name="onboarding_ways_summary_phone">Behåller NAVEE-appen · bara den här telefonen</string>
+    <!-- src:8bf3a40776e212304098fe64f9319a6932262aec -->
+    <string name="onboarding_ways_summary_keep">Behåller NAVEE-appen</string>
+    <!-- src:f3cfeee7fe347278dc96dab0b501a2324207435e -->
+    <string name="onboarding_ways_needs_kit">En dator och en USB-kabel behövs</string>
+    <!-- src:38452ca5aa9b22389b37b028bee0a1c4659c2105 -->
+    <string name="onboarding_ways_only_without_navee">Bara om du stoppar användningen av NAVEE-appen</string>
+    <!-- src:083d912ba6b2ea1f0c3e5c6c0dc534abfbbcd4bb -->
+    <string name="onboarding_ways_keeps_navee">NAVEE-appen fortsätter fungera</string>
+    <!-- src:e85ae5c50596e23ff531ed22422011c9e565ced7 -->
+    <string name="onboarding_ways_remove_first">Om den här elsparkcykeln finns i NAVEE-appen, ta först bort den där. En elsparkcykel som fortfarande har en ägare där avvisar en ny ägarnyckel.</string>
+    <!-- src:add531a8f339d786cd6202f052b43aaee370dfd0 -->
+    <string name="onboarding_ways_account">Använd ditt NAVEE-kontonummer</string>
+    <!-- src:80749e84f2416aaf9fbe9397697b829427987a93 -->
+    <string name="onboarding_ways_account_detail">Visas i Mina elsparkcyklar i Volt på en annan telefon</string>
+    <!-- src:62c0b14df1035a16f4e14214408d0587fb5fc138 -->
+    <string name="onboarding_step_your_key">Din ägarnyckel</string>
+    <!-- src:5dc1e3308df6c41545b1681a277980b135100095 -->
+    <string name="onboarding_step_navee_app">NAVEE-appen</string>
+    <!-- src:e56161d3077a6262c7dfc93e3bd66b3fafb20189 -->
+    <string name="onboarding_step_what_you_have">Vad du har</string>
+    <!-- src:13d667b5096794b7dd43d58bcb2dfab6ff8fe22c -->
+    <string name="onboarding_step_your_way">Ditt sätt att komma igång</string>
+    <!-- src:339f006b1c659da6b68edacf0e605e4a7bb48f3d -->
+    <string name="onboarding_account_body">Volt skapar din ägarnyckel från numret till ditt NAVEE-konto. Det är ägarnyckeln som NAVEE-appen redan använder, så NAVEE-appen fortsätter fungera.</string>
+    <!-- src:cff1084cca5f1088f3df6a34fe2303cc4fcc3c66 -->
+    <string name="onboarding_account_not_a_number">Bara siffrorna 0–9.</string>
+    <!-- src:5d1c03b5017fd9ed8bd77b0acae599dd8f99f078 -->
+    <string name="onboarding_account_zero">0 är inte ett kontonummer.</string>
+    <!-- src:6add26199a416365c2b5eac8fcc06fcbcad0a126 -->
+    <string name="onboarding_account_too_long">Det numret är för långt för att vara ett kontonummer.</string>
+    <!-- src:d849207b6fad20d4665c4ad18393ba2a1cb34d6d -->
+    <string name="onboarding_account_navee_id">Det ser ut som NAVEE ID från NAVEE-appens inställningar. Volt behöver ditt kontos användar-ID, ett kortare nummer.</string>
+    <!-- src:fe22d1b1c46b5e617a0cb99f3971d40fa5aa235b -->
+    <string name="onboarding_account_refused">Elsparkcykeln avvisade den här ägarnyckeln och inget ändrades på den. Kontrollera kontonumret och försök igen.</string>
 </resources>

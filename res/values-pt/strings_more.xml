@@ -1026,4 +1026,12 @@
     <string name="more_paired">Emparelhado</string>
     <!-- src:3068c3e0ae9f2abb9ae3ed2527e82538eb6cc207 -->
     <string name="more_security_notice">Faz o teste com a trotinete parada. Depois de ativares o desbloqueio por proximidade, a trotinete pode desconectar-se por momentos; a Volt volta a conectar a trotinete e confirma a alteração.</string>
+    <!-- src:50084e06e435726f12bf0298d990f49e48ed1d63 -->
+    <string name="more_scooters_unreadable_notice">Não é possível ler alguns dados guardados das trotinetes. A Volt mantém-nos inalterados e as alterações às tuas trotinetes não são guardadas até os pores de parte.</string>
+    <!-- src:181a32c071eedbf0bf06d9d06ff8a927e74c8600 -->
+    <string name="more_scooters_unreadable_set_aside">Pôr de parte</string>
+    <!-- src:df6033571207ddf96ea9b2ab5cf0441acbf46fae -->
+    <string name="more_scooters_unreadable_confirm_body">As trotinetes que a Volt consegue ler permanecem na tua lista. Os restantes dados ficam neste telemóvel, sem alterações, e são incluídos na tua próxima cópia de segurança.</string>
+    <!-- src:e4a033a8c66af852e56ce85909d909c96cb122f9 -->
+    <string name="more_scooters_unreadable_first">Primeiro, põe de parte os dados guardados das trotinetes que a Volt não consegue ler, em «As minhas trotinetes».</string>
 </resources>

@@ -62,6 +62,12 @@ final class SettingsArea: VoltArea {
             router.path = [.settings, .scooters]
         }
         ScooterCardsRenders.register(r)
+        // Saved scooter data Volt can't read (design A): "scooters-held" shows the notice over two readable scooters and
+        // one entry it can't read; "scooters-set-aside" opens Set it aside's confirm.
+        r.scene(["scooters-held", "scooters-set-aside"], options: { _ in AreaRegistry.ModelOptions(scooterList: ScootersHeldRender.list) }) { _, model, router in
+            if let first = model.store.scooters.first { try? model.keys.save(RenderSetup.demoKey, for: first.id) }
+            router.path = [.settings, .scooters]
+        }
         r.scene(["telemetry-refresh"], savedScooters: true) { _, _, router in
             router.path = [.settings, .scooters]
             router.settingsSheet = .telemetryRefresh
@@ -116,3 +122,18 @@ private struct SettingsRootSheet: View {
     @EnvironmentObject private var router: Router
     var body: some View { content.sheet(item: $router.settingsSheet) { SettingsSheetView(which: $0) } }
 }
+
+#if DEBUG
+/// The held list the "scooters-held" renders start with: the render's two scooters, then an entry with no name.
+enum ScootersHeldRender {
+    static let list: Data = {
+        let first = SavedScooter(id: UUID(uuidString: "C0000000-0000-4000-8000-000000000001")!, name: "Commuter",
+                                 hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382", serial: "N2538000US0000001")
+        let second = SavedScooter(id: UUID(uuidString: "C0000000-0000-4000-8000-000000000002")!, hardwareAddress: "02:00:00:00:00:02",
+                                  advertisedPid: "23452")
+        let readable = (try? JSONEncoder().encode([first, second])) ?? Data("[]".utf8)
+        let text = String(decoding: readable, as: UTF8.self).dropLast()
+        return Data((text + ",{\"id\":\"C0000000-0000-4000-8000-000000000003\",\"advertisedPid\":\"\"}]").utf8)
+    }()
+}
+#endif

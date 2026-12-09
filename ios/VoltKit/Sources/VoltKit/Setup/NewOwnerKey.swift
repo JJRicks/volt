@@ -125,6 +125,46 @@ public enum NewOwnerKey {
         return save(records, key: k, before: record, value: address) ? .SEND : .UNSAVED
     }
 
+    /// NewOwnerKey.offerToAll: `offerTo` for one profile with a record in each of several stores (a made key's and a
+    /// typed key's, which a restore can merge onto one profile, #989 F03): every record is read before any is written,
+    /// and a tie in any of them decides. With no saved scooter address and at least one record: no address, or one no
+    /// tie names while a tie stands, sends nothing (ELSEWHERE); otherwise each record not yet tied is tied to this
+    /// address, all on disk or none (a write that fails puts back the ones already written: UNSAVED), then SEND. A
+    /// scooter a tie already names may hold the key, so sending to it again adds no scooter that may; a record tied to
+    /// another address stays tied (never loosened). With one store this is `offerTo`.
+    public static func offerToAll(_ stores: [Records], profileId: String, savedMac: String?, address: String?) -> Offer {
+        offerToAll(stores.map { (records: $0, address: address) }, profileId: profileId, savedMac: savedMac)
+    }
+
+    /// offerToAll with each store's own form of the scooter's address (iPhone: KeyTie.offerAddress gives the tie itself
+    /// when it is this scooter by either form, so each store's tie is compared with, and an untied record tied to, the
+    /// form that store's rules see). With one address for every store this is Android's offerToAll exactly.
+    public static func offerToAll(_ stores: [(records: Records, address: String?)], profileId: String, savedMac: String?) -> Offer {
+        let k = key(profileId)
+        let records = stores.map { $0.records.get(k) }
+        var any = false, named = false, tied = false, addressed = true
+        for (i, record) in records.enumerated() {
+            guard let record else { continue }
+            any = true
+            let address = stores[i].address ?? ""
+            if address.isEmpty { addressed = false }
+            let t = tie(record)
+            if !t.isEmpty { tied = true; if !address.isEmpty && FindNearby.sameAddress(t, address) { named = true } }
+        }
+        if !any || !(savedMac ?? "").isEmpty { return .SEND }
+        if !addressed || (tied && !named) { return .ELSEWHERE }
+        for i in records.indices {
+            guard let record = records[i], tie(record).isEmpty, let address = stores[i].address else { continue }
+            if save(stores[i].records, key: k, before: record, value: address) { continue }
+            for j in 0..<i {
+                guard let earlier = records[j], tie(earlier).isEmpty, let written = stores[j].address else { continue }
+                save(stores[j].records, key: k, before: written, value: earlier)
+            }
+            return .UNSAVED
+        }
+        return .SEND
+    }
+
     /// The scooter at `address` refused the profile's owner check; false if that write failed.
     public static func refusedBy(_ records: Records, profileId: String, address: String?) -> Bool {
         let k = key(profileId), record = records.get(k), after = afterRefusal(record, address: address)

@@ -93,8 +93,12 @@ public enum CapabilityResolver {
         public var values: [Int] { choices }
         public var labels: [String] { choices.map { label($0) } }
         public func label(_ v: Int) -> String { variant?.label(v) ?? String(v) }
-        /// The model's setting labelled Off, or nil where its mapped choices have none.
-        public var offValue: Int? { choices.first { label($0) == "Off" } }
+        /// Java's offValue: an offered choice labelled Off, else one the variant shows without offering (group S's energy
+        /// recovery Off after a kept try, version 22), so Clean's circle reads it as off; nil where neither has one.
+        public var offValue: Int? {
+            let isOff = { (v: Int) in self.label(v) == "Off" }
+            return choices.first(where: isOff) ?? variant?.shown.first(where: isOff)
+        }
         /// Another model's variant label (never the UT5 MAX catalogue's), else nil; speeds keep the rider's units.
         public func oemLabel(_ v: Int) -> String? {
             guard let variant, variant.decode != .ut5Feature else { return nil }

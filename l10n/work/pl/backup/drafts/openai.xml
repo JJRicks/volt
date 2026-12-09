@@ -47,6 +47,7 @@
     <string name="backup_saving" volt:src="60febe597604a2959f387165bcb44392beea8405">Zapisywanie kopii zapasowej…</string>
     <string name="backup_save_failed" volt:src="d4baa2ae4b9958766f6644b44d0201fcb480e7ef">Nie udało się zapisać. Należy spróbować zapisać w innym miejscu.</string>
     <string name="backup_saved" volt:src="4b3b36c1ba114244543783cb5de4c42690b0ead1">Zapisano kopię zapasową.</string>
+    <string name="backup_save_unchecked" volt:src="e9573271538a9f4bdf616b055acbdc5e0815db46">Aplikacja Volt nie mogła sprawdzić zapisanej kopii zapasowej. Należy zapisać ją ponownie lub w innym miejscu.</string>
     <string name="backup_restore_title" volt:src="fc408ea6948516eb021bacde18ce5b83fa08254e">Przywracanie</string>
     <string name="backup_restore_intro" volt:src="3edbbca81c00f0869ecd161d0877696640456cf8">Aby odzyskać zapisane dane aplikacji, należy wybrać kopię zapasową aplikacji Volt. Starsze pliki konfiguracji właściciela, przejazdów i układów również działają; przed przywróceniem zobaczysz dokładnie, co zawierają.</string>
     <string name="backup_not_included" volt:src="8c9d4d0b988fb099efc22ba73dff5d3e84ffbe48">Kopia nie obejmuje uprawnień ani parowania Bluetooth.</string>
@@ -97,4 +98,5 @@
     <string name="backup_restore_button" volt:src="fc408ea6948516eb021bacde18ce5b83fa08254e">Przywróć</string>
     <string name="backup_restoring" volt:src="85942b331a9789eb9474e531a6eebafda8315d87">Przywracanie Twoich danych…</string>
     <string name="backup_restored" volt:src="7f3417fcaf95f2fbf8052dcad9ad627bb10a60de">Przywrócono. Należy ponownie otworzyć aplikację Volt.</string>
+    <string name="backup_scooters_unreadable_note" volt:src="488dce16086048564cc3a73ff05f1805cbc58067">Ta kopia zapasowa zachowuje też bez zmian zapisane dane hulajnóg, których aplikacja Volt nie może odczytać.</string>
 </resources>

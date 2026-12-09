@@ -125,6 +125,8 @@ final class BackupRegistry {
         prefix(app, "report_invite_", String.class, PREFERENCES, false);
         // Per scooter, so a merge onto another scooter carries the owner's answer with it.
         prefix(app, "connect_report_", String.class, SCOOTER_PREFERENCES, true);
+        // The scooter pages' EU models note, dismissed for one scooter (EuModelsNote): follows that scooter, as its answer above does.
+        prefix(app, EuModelsNote.PREFIX, Boolean.class, SCOOTER_PREFERENCES, true);
         prefix(app, "dashboard_v1_", String.class, DASHBOARDS, true);
         RULES.add(new Rule(app, "dashboard_slot_v1_", true, String.class, DASHBOARDS, null, true, true, false));
         prefix(app, "dashboard_empty_example_v1_", Boolean.class, DASHBOARDS, true);
@@ -217,6 +219,8 @@ final class BackupRegistry {
         // The language choice belongs to this phone; on Android 13 and later the system owns it (AppLanguage).
         exclude(app, "app_language", String.class, DEVICE);exclude(app, "app_language_migrated", Boolean.class, DEVICE);
         add("profiles", "items", String.class, SCOOTERS);add("profiles", "active", String.class, SCOOTERS);add("profiles", "legacy_migrated", Boolean.class, SCOOTERS);
+        // Saved scooter text Volt couldn't read, set aside byte for byte (ScooterProfiles.UNREADABLE): every Scooters backup carries it.
+        add("profiles", "unreadable", String.class, SCOOTERS);
         // The pre-profile setup is read only by a one-time migration: exact restores keep it, merges never do.
         for (String key : "identity mac serial last_connected_mac".split(" ")) RULES.add(new Rule("scooter", key, false, String.class, SCOOTERS, null, false, false, true));
         RULES.add(new Rule("scooter", "role", false, Integer.class, SCOOTERS, null, false, false, true));

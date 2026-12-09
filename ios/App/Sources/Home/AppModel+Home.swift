@@ -215,7 +215,7 @@ extension AppModel {
         guard connection?.isSimulated != true, var s = activeScooter else { return false }
         s.name = name
         store.put(s)
-        AppBackupStorage.nameTyped(defaults: settings, s.id)
+        AppBackupStorage.nameTyped(defaults: settings, s.id, scooters: store)
         if let c = connection, c.scooterID == s.id { c.renamed(displayName(s)) }
         objectWillChange.send()
         return true

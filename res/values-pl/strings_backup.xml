@@ -89,6 +89,8 @@
     <string name="backup_save_failed">Nie udało się zapisać. Spróbuj w innym miejscu.</string>
     <!-- src:4b3b36c1ba114244543783cb5de4c42690b0ead1 -->
     <string name="backup_saved">Zapisano kopię zapasową.</string>
+    <!-- src:e9573271538a9f4bdf616b055acbdc5e0815db46 -->
+    <string name="backup_save_unchecked">Aplikacja Volt nie mogła sprawdzić zapisanej kopii zapasowej. Należy zapisać ją ponownie lub w innym miejscu.</string>
     <!-- src:fc408ea6948516eb021bacde18ce5b83fa08254e -->
     <string name="backup_restore_title">Przywracanie</string>
     <!-- src:3edbbca81c00f0869ecd161d0877696640456cf8 -->
@@ -189,4 +191,6 @@
     <string name="backup_restoring">Przywracanie danych…</string>
     <!-- src:7f3417fcaf95f2fbf8052dcad9ad627bb10a60de -->
     <string name="backup_restored">Przywrócono. Należy ponownie otworzyć aplikację Volt.</string>
+    <!-- src:488dce16086048564cc3a73ff05f1805cbc58067 -->
+    <string name="backup_scooters_unreadable_note">Ta kopia zapasowa zachowuje również bez zmian zapisane dane hulajnóg, których aplikacja Volt nie może odczytać.</string>
 </resources>

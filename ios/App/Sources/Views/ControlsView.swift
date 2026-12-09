@@ -5,8 +5,8 @@
 // starts with Android's "Last seen (disconnected)" banner and Connect (LastSeenBanner). Each row answers as Android's
 // ControlRow does (ControlRowView); a row offers only the values its decision allows (ControlPanel), and every change
 // goes through ScooterConnection.change, so the gate decides again and the readback confirms.
-// A model outside the UT5 MAX layer shows the "Limited controls on this model" banner (with Identify while its model
-// can't be told) and only the rows its model maps; an unknown one has no rows: readings and the lock only.
+// A model Volt can't identify yet shows the "Limited controls on this model" banner with Identify (an identified model
+// has none, #965); every model shows only the rows it maps, and an unknown one has none: readings and the lock only.
 
 import SwiftUI
 import VoltKit
@@ -116,8 +116,8 @@ private struct ControlsCard: View {
     }
 }
 
-/// Connected to a model outside the UT5 MAX layer: one banner, with Identify while the model can't be told
-/// (MainActivity.ControlsScreen's readOnlyBanner and identifyAction). Android's ControlsScreen holds every scooter page's
+/// Connected to a model Volt can't identify yet: one banner, with Identify (MainActivity.ControlsScreen's readOnlyBanner
+/// while limitedBanner(), and identifyAction). An identified model has none (owner, Dec 7 2026). Android's ControlsScreen holds every scooter page's
 /// rows, so the banner is on each of them: the Controls, Lights and Security pages here, and Battery & charging under its
 /// summary (HubBatterySummary over ControlsScreen). Rows the model doesn't map are left out by ControlPanel's placement.
 struct LimitedModelNotice: View {

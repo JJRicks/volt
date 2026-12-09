@@ -207,7 +207,7 @@ public final class ProximityFollowUpTest {
         String body = ble.substring(receiver, receiverEnd);
         for (String write : new String[]{"set(", "send(", "begin(", "setProximity", "writeCharacteristic"})
             check(!body.contains(write), "The bond receiver never writes to the scooter: " + write);
-        check(more.contains("ProximityFollowUp.switchEnabled(owner, busy, proximity, paired, pinOn)")
+        check(more.contains("ProximityFollowUp.switchEnabled(owner, busy && !ProximityFollowUp.KEY.equals(held), proximity, paired, pinOn)")
                 && more.contains("ProximityFollowUp.pairEnabled(owner, busy, paired, pinOn, proximity)")
                 && more.contains("ProximityFollowUp.sectionNote(owner, s.ble.ready(), proximity, paired, confirming, s.ble.pairingEndedWithoutBond())"),
                 "More applies the switch, pair and note rules");

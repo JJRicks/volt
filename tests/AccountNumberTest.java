@@ -21,7 +21,37 @@ public final class AccountNumberTest {
         sharedScooters();
         hiddenInText();
         noLogging();
+        typedNumbers();
+        typedRoundTrip();
+        setupNeverKeepsTheNumber();
+        lineLayout();
         System.out.println("AccountNumber tests passed: " + checks + " assertions");
+    }
+
+    /**
+     * The account line (#959 review): the digits never break; Show/Hide and Copy sit beside them only while all of it
+     * fits, else they go below. Widths in pixels, synthetic: the case the review found is 344 dp at 1.4x Volt text and
+     * a large system font, where the digits plus Hide and Copy are wider than the card.
+     */
+    private static void lineLayout() throws Exception {
+        int gap = 8;
+        require(!AccountNumber.buttonsBelow(280, 100, new int[]{60, 60}, gap), "Fits beside at 1x: 100 + 8 + 60 + 8 + 60 = 236 <= 280");
+        require(AccountNumber.buttonsBelow(280, 135, new int[]{80, 85}, gap), "344 dp at large text: 135 + 8 + 80 + 8 + 85 = 316 > 280, so below");
+        require(!AccountNumber.buttonsBelow(236, 100, new int[]{60, 60}, gap), "Exactly the width fits beside");
+        require(AccountNumber.buttonsBelow(235, 100, new int[]{60, 60}, gap), "One pixel short goes below");
+        require(!AccountNumber.buttonsBelow(280, 200, new int[]{72}, gap), "Hidden: dots and Show only");
+        require(!AccountNumber.buttonsBelow(280, 280, new int[0], gap), "No buttons: never below");
+        require(AccountNumber.buttonsBelow(100, 300, new int[]{10}, gap), "Digits wider than the line alone: the buttons go below (the digits still never break)");
+        require(AccountNumber.buttonsBelow(Integer.MAX_VALUE - 10, Integer.MAX_VALUE - 10, new int[]{Integer.MAX_VALUE}, gap), "Sums never overflow into fitting");
+        // MoreScreen lays the line out by this rule, the digits on one line and out of content capture.
+        String more = new String(Files.readAllBytes(Paths.get("src/com/jjricks/volt/MoreScreen.java")), StandardCharsets.UTF_8);
+        require(more.contains("below = n > 0 && AccountNumber.buttonsBelow(width, natural, widths, gap);"), "The account line uses the rule");
+        require(more.contains("accountValue.setSingleLine(true);"), "The digits are one line");
+        require(more.contains("accountValue.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS)"), "Content capture never gets the number");
+        require(more.contains("private final android.view.ViewTreeObserver.OnWindowFocusChangeListener accountFocus = focused -> { if (!focused) hideAccounts(); };")
+                && more.contains("accountFocusObserver.addOnWindowFocusChangeListener(accountFocus);") && more.contains("removeOnWindowFocusChangeListener(accountFocus)"),
+                "Losing the window's focus hides the number (a gesture swipe to Recents), and the listener goes in close()");
+        require(!more.contains("FLAG_SECURE"), "Never screenshot blocking (owner's rule)");
     }
 
     /** Keys starting 88: the other ten hex digits read as decimal, any case. */
@@ -135,7 +165,9 @@ public final class AccountNumberTest {
                 if (text.contains("AccountNumber")) users.add(name);
             }
         }
-        require(users.equals(Collections.singletonList("MoreScreen.java")), "only My scooters asks for the account number: " + users);
+        Collections.sort(users);
+        // 2.0.8: setup's account number route makes a key from a typed number (setupNeverKeepsTheNumber checks it).
+        require(users.equals(Arrays.asList("MoreScreen.java", "OnboardingScreen.java")), "only My scooters and setup ask for the account number: " + users);
         String more = read(src.resolve("MoreScreen.java"));
         int start = more.indexOf("private AccountNumber.Shown accountNumber("), end = more.indexOf("private ScooterProfiles.Profile findScooter(");
         require(start > 0 && end > start, "My scooters' account row methods are where this test reads them");
@@ -150,6 +182,101 @@ public final class AccountNumberTest {
         }
         require(digitsCalls == 2, "the digits are read in two places: shown and copied (" + digitsCalls + ")");
         require(!more.contains("FLAG_SECURE") && !more.contains("setSecure"), "no screenshot blocking (owner's rule)");
+    }
+
+    /**
+     * Setup's account number route, number to key, the iPhone's rules exactly (ios AccountNumberKeyTests, #773): outer
+     * whitespace trimmed, ASCII digits with spaces between them, leading zeros allowed; refused when empty, not a number,
+     * zero, too long for six bytes, or 13 digits and more (the NAVEE ID).
+     */
+    private static void typedNumbers() {
+        require(typedKey("12345678").equals("880000BC614E"), "docs/iphone-account-number.md's example");
+        require(typedKey("1000000000").equals("88003B9ACA00"), "the docket's example");
+        require(typedKey("1").equals("880000000001"), "the smallest number");
+        require(typedKey("999999999999").equals("88E8D4A50FFF"), "the largest number before the NAVEE ID's 13 digits");
+        require(typedKey("  12345678\n").equals("880000BC614E") && typedKey("\u00A012345678\u2003").equals("880000BC614E")
+                && typedKey("\t12 345 678\u3000").equals("880000BC614E") && typedKey("\u008512345678\u202F").equals("880000BC614E"),
+                "outer whitespace, the iPhone's set, is trimmed; spaces between digits are read");
+        require(typedKey("00012345678").equals("880000BC614E"), "leading zeros: the value counts");
+        require(typedKey("1 2 3 4 5 6 7 8").equals("880000BC614E"), "spaces between every digit");
+        for (String empty : new String[]{"", " ", "\t\n", "\u00A0\u3000"}) refused(empty, AccountNumber.Refusal.EMPTY);
+        refused(null, AccountNumber.Refusal.EMPTY);
+        for (String bad : new String[]{"+12345678", "-1", "1234.5678", "1,234", "12345678a", "0x1234", "\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668", "\uFF11\uFF12\uFF13\uFF14", "12\u00A034",
+                "12\t34", "12_34", "e5", "99999999999999999999x"})
+            refused(bad, AccountNumber.Refusal.NOT_A_NUMBER);
+        for (String zero : new String[]{"0", "000", " 0 0 "}) refused(zero, AccountNumber.Refusal.ZERO);
+        // 10^12 up to 2^48 - 1: the NAVEE ID's 13 digits (and more); 2^48 and beyond: too long for six bytes.
+        for (String id : new String[]{"1000000000000", "1234567890123", "281474976710655", "0001000000000000"}) refused(id, AccountNumber.Refusal.NAVEE_ID);
+        for (String big : new String[]{"281474976710656", "99999999999999999999999999", "18446744073709551616"}) refused(big, AccountNumber.Refusal.TOO_LONG);
+        // As on the iPhone: a character that isn't a digit wins over a number already too long.
+        refused("281474976710656x", AccountNumber.Refusal.NOT_A_NUMBER);
+        require(AccountNumber.MAX_NUMBER == 0xFFFF_FFFF_FFFFL, "six bytes");
+        require(AccountNumber.keyOf(AccountNumber.MAX_NUMBER).equals("FFFFFFFFFFFF") && AccountNumber.keyOf(1L << 40).equals("010000000000"),
+                "NAVEE's rule keeps a top byte the number fills");
+        for (long bad : new long[]{0, -1, AccountNumber.MAX_NUMBER + 1}) {
+            boolean threw = false;
+            try { AccountNumber.keyOf(bad); } catch (IllegalArgumentException expected) { threw = true; }
+            require(threw, "no key for " + bad);
+        }
+        // The refusal words are the iPhone's (ios AccountNumberKey.Refusal raw values).
+        StringBuilder words = new StringBuilder();
+        for (AccountNumber.Refusal r : AccountNumber.Refusal.values()) words.append(r.word).append(' ');
+        require(words.toString().equals("empty not_a_number zero too_long navee_id "), "the iPhone's refusal words: " + words);
+        // Its text form never carries the key.
+        String text = String.valueOf(AccountNumber.key("12345678"));
+        require(text.equals("hidden") && !text.contains("BC614E"), "a typed number's key prints as hidden: " + text);
+        require(String.valueOf(AccountNumber.key("0")).equals("zero"), "a refusal prints its word");
+    }
+
+    /**
+     * Number to key to number: every number setup accepts makes a key My scooters shows the same number for, and the key is
+     * the one the NAVEE app sends (naveeKey). Every key My scooters shows a number for comes back from that number.
+     */
+    private static void typedRoundTrip() {
+        Random random = new Random(7731208L);
+        long[] edges = {1, 9, 10, 255, 256, 12345678, 99999999, 4294967296L, 999999999999L};
+        for (long n : edges) roundTrip(n);
+        for (int i = 0; i < 20000; i++) roundTrip(1 + Math.floorMod(random.nextLong(), AccountNumber.NAVEE_ID_FLOOR - 1));
+        for (int i = 0; i < 2000; i++) {
+            String key = String.format(Locale.ROOT, "88%010X", 1 + Math.floorMod(random.nextLong(), AccountNumber.NAVEE_ID_FLOOR - 1));
+            require(typedKey(AccountNumber.of(key).digits()).equals(key), "key to number to key: " + key);
+        }
+    }
+
+    private static void roundTrip(long n) {
+        String key = typedKey(Long.toString(n));
+        require(key.equals(naveeKey(n)), "the NAVEE app's key for " + n);
+        require(digits(key).equals(Long.toString(n)), "number to key and back: " + n);
+        require(AccountNumber.of(key, 0, KeyRoute.ACCOUNT_ID, null).digits().equals(Long.toString(n)), "My scooters shows the typed number: " + n);
+    }
+
+    /**
+     * Setup asks AccountNumber only for a key (AccountNumber.key(...).key()) and its refusal: it never reads digits back,
+     * never stores the typed text, and saves the key through the typed key's own save (saveIdentity), then the account_id word.
+     */
+    private static void setupNeverKeepsTheNumber() throws Exception {
+        String setup = code(read(Paths.get("src/com/jjricks/volt/OnboardingScreen.java")));
+        require(!setup.contains(".digits()") && !setup.contains("AccountNumber.of("), "setup never turns a key back into a number");
+        int start = setup.indexOf("private void enterAccountNumber("), end = setup.indexOf("private boolean refusedSetupKey(");
+        require(start > 0 && end > start, "the account number page's methods are where this test reads them");
+        String page = setup.substring(start, end);
+        for (String banned : new String[]{"Log.", "System.out", "putString", "edit()", "report", "Report", "toast(", "ClipData"})
+            require(!page.contains(banned), "the account number page has no " + banned);
+        require(page.contains("saveIdentity();") && page.contains("saved.keyRoute = KeyRoute.ACCOUNT_ID;"),
+                "the key goes through the typed key's own save, then takes the account_id word");
+        require(page.contains("identityField = key;") && page.contains("accountField = field;"), "both fields are cleared with the typed key's when the page goes");
+        require(!setup.contains("FLAG_SECURE") && !setup.contains("setSecure"), "no screenshot blocking (owner's rule)");
+    }
+
+    private static String typedKey(String text) {
+        AccountNumber.Typed typed = AccountNumber.key(text);
+        require(typed.key() != null && typed.refusal == null, "a key for " + text.replace("\n", "\\n"));
+        return typed.key();
+    }
+
+    private static void refused(String text, AccountNumber.Refusal why) {
+        AccountNumber.Typed typed = AccountNumber.key(text);
+        require(typed.key() == null && typed.refusal == why, "refused as " + why + ": " + text + " (" + typed + ")");
     }
 
     /** The key the NAVEE app sends for an account number: six big-endian bytes, 0x88 on top when the number leaves it zero. */

@@ -405,6 +405,43 @@ final class ParityExportSetup {
             out.close(']').close('}');
         }
         out.close(']');
+        // offerToAll (#989 F03): a made key's and a typed key's records on one profile, every pair of records, saved
+        // address and address, with no write failing, the first failing (false), or the second throwing; the result and
+        // what each store's memory and disk hold after.
+        out.key("offerToAll").open('[');
+        String[] pair = {null, NewOwnerKey.MADE, NewOwnerKey.OFFERED, MAC, OTHER_MAC};
+        String[] addresses = {null, "", MAC, MAC_LOWER, OTHER_MAC};
+        int[][] faults = {{}, {1}, {0, 2}};
+        for (String first : pair) for (String second : pair) for (String saved : new String[]{"", MAC}) for (String address : addresses)
+            for (int[] fault : faults) {
+                Records one = new Records(), two = new Records();
+                if (first != null) { one.memory.put(NewOwnerKey.key("p1"), first); one.disk.put(NewOwnerKey.key("p1"), first); }
+                if (second != null) { two.memory.put(NewOwnerKey.key("p1"), second); two.disk.put(NewOwnerKey.key("p1"), second); }
+                // The faults script every write in order, across both stores.
+                Records[] stores = {one, two};
+                int[] count = {0};
+                List<NewOwnerKey.Records> list = new ArrayList<NewOwnerKey.Records>();
+                for (Records r : stores) list.add(new NewOwnerKey.Records() {
+                    @Override public String get(String key) { return r.get(key); }
+                    @Override public boolean write(String key, String value) {
+                        int mode = count[0] < fault.length ? fault[count[0]] : 0;
+                        count[0]++;
+                        r.failures.clear(); r.failures.add(mode); r.writes = 0;
+                        return r.write(key, value);
+                    }
+                });
+                String result = NewOwnerKey.offerToAll(list, "p1", saved, address).name();
+                out.open('{').key("first"); opt(out, first); out.key("second"); opt(out, second); out.key("savedMac").str(saved);
+                out.key("address"); opt(out, address);
+                out.key("faults").open('['); for (int f : fault) out.num(f); out.close(']');
+                out.key("result").str(result);
+                for (int n = 0; n < 2; n++) {
+                    out.key("memory" + n); opt(out, stores[n].memory.get(NewOwnerKey.key("p1")));
+                    out.key("disk" + n); opt(out, stores[n].disk.get(NewOwnerKey.key("p1")));
+                }
+                out.key("writes").num(count[0]).close('}');
+            }
+        out.close(']');
         out.key("gate").open('[');
         for (boolean ready : new boolean[]{false, true}) for (boolean ticked : new boolean[]{false, true})
             out.open('{').key("storeReady").bool(ready).key("ticked").bool(ticked).key("enabled").bool(NewKeyGate.continueEnabled(ready, ticked)).close('}');
