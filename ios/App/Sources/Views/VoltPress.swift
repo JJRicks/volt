@@ -70,20 +70,37 @@ private struct VoltPressLook: ViewModifier {
     let scales: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var enabled
+    #if DEBUG
+    @Environment(\.voltPressHeld) private var held
+    #else
+    private let held = false
+    #endif
 
     func body(content: Content) -> some View {
-        let on = pressed && enabled
-        let motion = reduceMotion ? nil : VoltPress.animation(pressed: on)
+        let on = (pressed || held) && enabled
         content
             .overlay {
                 shape.shape.fill(tint)
-                    .animation(motion) { $0.opacity(on ? 1 : 0) }
+                    .animation(VoltMotion.animation(VoltPress.animation(pressed: on), reduce: reduceMotion)) { $0.opacity(on ? 1 : 0) }
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
-            .animation(motion) { $0.scaleEffect(VoltPress.scale(pressed: on, scales: scales, reduceMotion: reduceMotion)) }
+            .animation(VoltMotion.animation(VoltPress.animation(pressed: on), reduce: reduceMotion)) {
+                $0.scaleEffect(VoltPress.scale(pressed: on, scales: scales, reduceMotion: reduceMotion))
+            }
     }
 }
+
+#if DEBUG
+/// Renders only (VoltFeelRenderTests): every Volt press in the subtree draws as held, since a still can't hold a finger.
+private struct VoltPressHeldKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    var voltPressHeld: Bool {
+        get { self[VoltPressHeldKey.self] }
+        set { self[VoltPressHeldKey.self] = newValue }
+    }
+}
+#endif
 
 extension View {
     /// Android's press look for a control drawn by its own ButtonStyle: the tint over `shape` and the 98% shrink.
