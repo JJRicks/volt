@@ -166,6 +166,19 @@ private struct AllRidesContent: View {
     private var shownIDs: [String] { rides.history == .loaded ? rides.rides.prefix(visible).map(\.id) : [] }
 }
 
+/// The pages that open over a Ride readings panel (the comparison sheet), in order (RidesScreen.coveredByPage, #987): a
+/// panel that appeared under one is covered while it's open, so it cancels its temperature read and drops a late result;
+/// one that appeared inside it (a ride's details from View first) isn't. Main thread only.
+final class RideChartCover: ObservableObject {
+    static let shared = RideChartCover()
+    /// How many such pages are open now.
+    @Published private(set) var depth = 0
+    func opened() { depth += 1 }
+    func closed() { depth = max(0, depth - 1) }
+    /// A panel that appeared at `own` depth is covered at `depth`.
+    static func covered(depth: Int, own: Int) -> Bool { depth > own }
+}
+
 struct ComparisonPair: Identifiable {
     let a, b: RideStore.Summary
     var id: String { a.id + "|" + b.id }
@@ -337,6 +350,9 @@ struct ComparisonSheet: View {
         // On the stack, not its root page, so a ride's details pushed from View first or View second show the messages
         // and the Undo bar too (#889 r1 F03).
         .overlay(alignment: .bottom) { RideOverlay() }
+        // A Ride readings panel it covers cancels its temperature read (#987: RidesScreen.chartsCovered).
+        .onAppear { RideChartCover.shared.opened() }
+        .onDisappear { RideChartCover.shared.closed() }
         .accessibilityIdentifier("ride-compare")
     }
 

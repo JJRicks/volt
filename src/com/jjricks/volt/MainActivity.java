@@ -5125,7 +5125,8 @@ public final class MainActivity extends Activity implements ScreenHost {
             rememberModel(p.id,picker[0].choice(),false);
             BleController ble=scooterService.ble;String model=ble.advertisedModelId(p);
             String json=ConnectionReport.json(AppVersion.name(this),Build.VERSION.SDK_INT,Build.MANUFACTURER+" "+Build.MODEL,model,ble.advertisedTransport(p),ble.mtu(),
-                    ble.connectionAttempts(p.id),ble.connectionActivity(p.id));
+                    ble.connectionAttempts(p.id),ble.connectionActivity(p.id),KeyRoute.reported(p.keyRoute,OnboardingScreen.madeKeyRecord(this,p.id)),
+                    OnboardingScreen.setupReport(this,p.id));
             if(email(ConnectionReport.subject(model),ConnectionReport.body(json,picker[0].choice(),model))){preferences.edit().putString(key,"sent").apply();self[0].dismiss();toast(T.mainReportThanksDetails());}
             else toast(T.mainReportNoEmailDetails());
         };
@@ -5959,6 +5960,9 @@ public final class MainActivity extends Activity implements ScreenHost {
         if(scooterService==null){if(hasBluetoothPermission())ensureService();return;}
         String unavailable=scooterService.scooterChangeUnavailable();
         if(unavailable!=null){if(!importWaitNotified){toast(unavailable);importWaitNotified=true;}return;}
+        // A held list (ScooterProfiles.held) takes no new or changed scooter: the import waits with its staged key file,
+        // and no link is ended, until the unreadable data is set aside. Said once per wait.
+        if(scooterService.profiles.held()){if(!importWaitNotified){toast(T.moreScootersUnreadableFirst());importWaitNotified=true;}return;}
         applyingOwnerImport=true;
         try(InputStream in=new FileInputStream(pending)){
             String text=readLimited(in);OwnerIdentityParser.Result parsed=OwnerIdentityParser.parse(text);JSONObject json=new JSONObject(text);String importId=json.getString("import_id");
@@ -5986,6 +5990,8 @@ public final class MainActivity extends Activity implements ScreenHost {
             }
             if(applied&&match==null)throw new SetupException(M.mainImportUnavailable());
             if(applied&&onboarding==null){pending.delete();return;}
+            // At the profile limit a new profile couldn't be saved: the import waits with its staged key file, and says why once.
+            if(!scooterService.profiles.roomFor(match==null?1:0)){if(!importWaitNotified){toast(T.mainImportTooManyScooters());importWaitNotified=true;}return;}
             // Bind an existing target in the private recovery file before changing it. Newly
             // created targets use the request's deterministic ID from their very first save.
             String selectedId=match==null?newProfileId:match.id;
@@ -6000,6 +6006,8 @@ public final class MainActivity extends Activity implements ScreenHost {
             if(match.keyRoute.isEmpty())match.keyRoute=KeyRoute.saved(route);
             if(match.id.equals(newProfileId)&&(match.name.trim().isEmpty()||IMPORTED_NAME.equals(match.name.trim())))match.nameDefault=true;
             if(!mac.isEmpty())match.mac=mac;if(!serial.isEmpty())match.serial=serial;scooterService.profiles.update(match);
+            // The staged key file goes only once the profile is really saved (2.0.8): a save refused or not on disk waits and retries.
+            if(!scooterService.profiles.saveNow())throw new java.io.IOException();
             // Commit the existing profile snapshot before deleting its recovery staging file.
             SharedPreferences profilePrefs=getSharedPreferences("profiles",MODE_PRIVATE);String savedProfiles=profilePrefs.getString("items","[]");if(!profilePrefs.edit().putString("items",savedProfiles).commit())throw new java.io.IOException();
             if(!preferences.edit().putString("owner_import_applied",importId).commit())throw new java.io.IOException();
@@ -6007,6 +6015,10 @@ public final class MainActivity extends Activity implements ScreenHost {
             if(onboarding!=null){onboarding.onOwnerImported(true);pending.delete();importWaitNotified=false;return;}
             pending.delete();importWaitNotified=false;
             showPage(HubPages.HOME);scrollPositions.put(HubPages.HOME,0);scrollPage=PAGE_HOME;if(scroll!=null)scroll.scrollTo(0,0);rebuild();toast(M.mainImportImportedOwner());scooterService.ble.connectLast();if(match.mac.isEmpty())showScanner(false);
+        // A held list (ScooterProfiles.held) takes no new scooter: the import waits, its staged key file kept, until the
+        // unreadable data is set aside.
+        }catch(ScooterProfiles.Held held){if(!importWaitNotified){toast(T.moreScootersUnreadableFirst());importWaitNotified=true;}
+        // A permanent refusal (the scooter removed, no longer matching, unavailable) ends the import as before 2.0.8.
         }catch(IllegalArgumentException e){pending.delete();if(onboarding==null)toast(SetupException.shown(e));else onboarding.onOwnerImported(false);}
         catch(Exception e){if(!importWaitNotified){toast(T.mainImportPaused());importWaitNotified=true;}}
         finally{applyingOwnerImport=false;}

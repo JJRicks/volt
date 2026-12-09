@@ -31,6 +31,9 @@ extension AppModel {
     func releaseRefusal(_ id: UUID) -> String? {
         // MoreScreen.canChangeScooter: while a ride records (or the library starts), its own words.
         if let why = scooterChangeUnavailable() { return why }
+        // Nothing is released from a held list, as nothing is forgotten: its record couldn't be removed after and would
+        // stay with a key the scooter no longer knows (#993 r1 F22). Refused before anything is sent.
+        if let why = heldRefusal() { return why }
         // An automatic ride start under way (its library read): Release waits for it, so the two never cross (#761 r2 F04).
         if rides.autoStartUnderWay { return TextCatalog.string("ble_wait_current_change") }
         guard let c = connection, c.scooterID == id, !c.isSimulated, c.phase == .ready, let s = c.session else {
@@ -60,7 +63,9 @@ extension AppModel {
                 HeldSecurityNotice.shared.withdraw(SecurityText.releasing)
                 AppModel.live(self)?.rides.withdrawMessage(SecurityText.releasing)
             }
-            done(outcome)
+            // A release the scooter confirmed whose record a held list kept (forgetReleased) is held from reconnects
+            // and reported as not confirmed, so the held sheet asks (Android's releaseHeld, #993 r1 F22).
+            done(outcome == .RELEASED && AppModel.live(self)?.store.scooter(id) != nil ? .NOT_CONFIRMED : outcome)
         }
     }
 
@@ -104,6 +109,13 @@ extension AppModel {
     /// The key's backup was saved before the release was sent (releaseKeySafe).
     private func forgetReleased(_ id: UUID) {
         if connection?.scooterID == id { dropConnection() }
+        // A held list keeps the record (and so the key): held from every reconnect until the owner answers the sheet.
+        store.reload()
+        if store.held {
+            releaseHolds.ended(id.uuidString, releaseSent: true)
+            objectWillChange.send()
+            return
+        }
         try? keys.remove(for: id)
         LastKnownStore(defaults: settings).remove(id)
         KeyTie.forget(defaults: settings, id.uuidString) // the identifier and address kept beside its key's tie (#869 r1)

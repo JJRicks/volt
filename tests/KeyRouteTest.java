@@ -37,8 +37,9 @@ public final class KeyRouteTest {
         require(KeyRoute.saved(KeyRoute.TYPED).equals(KeyRoute.TYPED) && KeyRoute.saved(KeyRoute.MADE).equals(KeyRoute.MADE), "a known route is saved as it is");
         // Read back, a newer Volt's word stays (so saving the profile again keeps it); free text never does.
         require(KeyRoute.kept("a_newer_route").equals("a_newer_route") && KeyRoute.kept(KeyRoute.SHIZUKU).equals(KeyRoute.SHIZUKU), "route-shaped words are kept");
-        require(KeyRoute.kept("account_id").equals("account_id") && KeyRoute.known("account_id").equals(KeyRoute.UNKNOWN),
-                "the iPhone's account number route is kept through a profile, reported as unknown");
+        // 2.0.8: setup's account number route came to Android with the iPhone's word, so it reports as itself.
+        require(KeyRoute.kept("account_id").equals("account_id") && KeyRoute.known("account_id").equals(KeyRoute.ACCOUNT_ID)
+                && KeyRoute.ACCOUNT_ID.equals("account_id"), "the account number route is the iPhone's word, kept and reported");
         for (String other : new String[]{null, "", "Typed", PROFILE_NAME, MAC, OWNER_KEY, SERIAL.toLowerCase(Locale.ROOT) + "x_long_enough_to_pass_32_chars"})
             require(KeyRoute.kept(other).isEmpty(), "free text is not kept: " + other);
     }

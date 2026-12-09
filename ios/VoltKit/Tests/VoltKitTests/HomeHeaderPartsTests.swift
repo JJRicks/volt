@@ -176,6 +176,50 @@ final class HomeLockAndPhotoTests: XCTestCase {
         }
     }
 
+    /// LockThumbInkTest's Unlocked word (#965): at least 4.5:1 on the unlocked track (the accent at alpha 82, 51 and 20
+    /// over the card, page and raised colours) in both themes, and still a red. Ui.java's colours, as VoltPalette's.
+    func testUnlockedWordContrastAsLockThumbInkTest() {
+        typealias Theme = (dark: Bool, accent: UInt32, accentText: UInt32, unders: [UInt32])
+        let themes: [Theme] = [(false, 0xD3252A, 0xD3252A, [0xFFFFFF, 0xF3F3F0, 0xECECE8]),
+                               (true, 0xE32B2F, 0xFF8A8C, [0x1F201E, 0x111211, 0x2A2B28])]
+        XCTAssertEqual(LockThumbInk.unlockedWordLight, 0x941216)
+        for t in themes {
+            let word = LockThumbInk.unlockedWord(dark: t.dark, accentText: t.accentText)
+            XCTAssertEqual(word, t.dark ? 0xFF8A8C : 0x941216)
+            for under in t.unders {
+                for alpha in [82, 51, 20] {
+                    let track = Self.over(t.accent, alpha, under)
+                    let ratio = Self.contrast(word, track)
+                    XCTAssertGreaterThanOrEqual(ratio, 4.5, "dark \(t.dark): alpha \(alpha) over \(String(under, radix: 16)): \(ratio)")
+                }
+            }
+            let r = Int((word >> 16) & 255), g = Int((word >> 8) & 255)
+            XCTAssertTrue(r > 2 * g || (t.dark && r == 255), "still a red")
+        }
+    }
+
+    /// A colour at this alpha (0–255) over an opaque one (LockThumbInkTest.over: rounded per channel).
+    private static func over(_ top: UInt32, _ alpha: Int, _ under: UInt32) -> UInt32 {
+        var out: UInt32 = 0
+        for shift: UInt32 in [16, 8, 0] {
+            let t = Double((top >> shift) & 255), u = Double((under >> shift) & 255)
+            let mixed: Double = (t * Double(alpha) + u * Double(255 - alpha)) / 255
+            out |= UInt32(Float(mixed).rounded()) << shift
+        }
+        return out
+    }
+
+    /// WCAG 2 contrast (LockThumbInkTest.contrast).
+    private static func contrast(_ a: UInt32, _ b: UInt32) -> Double {
+        func linear(_ v: UInt32) -> Double {
+            let c = Double(v & 255) / 255
+            return c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+        }
+        func lum(_ h: UInt32) -> Double { 0.2126 * linear(h >> 16) + 0.7152 * linear(h >> 8) + 0.0722 * linear(h) }
+        let x = lum(a), y = lum(b)
+        return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+    }
+
     func testLockBarHeight() {
         XCTAssertEqual(HomeLockBarFit.heightDp(scale: 1), 54, "64 dp less its 10 dp gap")
         XCTAssertEqual(HomeLockBarFit.heightDp(scale: 0.8), 54, "never shrunk")

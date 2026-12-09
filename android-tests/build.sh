@@ -24,6 +24,7 @@ javac --release 8 -encoding UTF-8 \
     "$SCRIPT_DIR/MyScootersValidation.java" \
     "$SCRIPT_DIR/NewOwnerKeyValidation.java" \
     "$SCRIPT_DIR/TypedKeyOfferValidation.java" \
+    "$SCRIPT_DIR/SetupQuestionsValidation.java" \
     "$SCRIPT_DIR/ParkedValidation.java" \
     "$SCRIPT_DIR/LiveChargingHoldCheck.java" \
     "$SCRIPT_DIR/LiveChargingHoldProbe.java" \
@@ -109,8 +110,10 @@ javac --release 8 -encoding UTF-8 \
     "$SCRIPT_DIR/ChargeAlertValidation.java" \
     "$SCRIPT_DIR/ChargeTimeTileValidation.java" \
     "$SCRIPT_DIR/ChargeTimeSizeValidation.java" \
+    "$SCRIPT_DIR/BackupSaveCheckValidation.java" \
     "$SCRIPT_DIR/ScooterOffValidation.java" \
     "$SCRIPT_DIR/ControlsTouchupsValidation.java" \
+    "$SCRIPT_DIR/SecurityHoldValidation.java" \
     "$SCRIPT_DIR/ChargingPillValidation.java" \
     "$SCRIPT_DIR/ChargeEstimatingFirstValidation.java" \
     "$SCRIPT_DIR/ChargeTimeSteadyValidation.java" \

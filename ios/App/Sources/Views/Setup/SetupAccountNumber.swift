@@ -232,6 +232,7 @@ enum AccountKeyPick {
     /// same key Volt has is no change; a different accepted key is refused, nothing saved.
     static func add(_ s: ScanSighting, key: String, name: String, model: AppModel, excluding: UUID? = nil) -> Result<SavedScooter, Refusal> {
         if let why = model.scooterChangeUnavailable() { return .failure(Refusal(text: why)) }
+        if let why = model.heldRefusal() { return .failure(Refusal(text: why)) }
         let pick = of(s, key: key, model: model, excluding: excluding)
         switch pick {
         case .same(let saved)?:

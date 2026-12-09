@@ -123,8 +123,11 @@ public enum SecurityRequest: Equatable, Sendable {
     case sent(MutationFrame)
     /// A PIN read went out.
     case reading
-    /// A PIN read went out first instead, with these words (read first, then try again).
+    /// A PIN read went out first instead, with these words (read first, then try again). Pairing only, since 2.0.8.
     case readingFirst(String)
+    /// The PIN or proximity switch's change waits for Volt's own PIN read (PinReadHold, one tap): a fresh read sends it
+    /// after every check again; meanwhile it shows as pending (Session.heldChange). Nothing was sent yet.
+    case held(String)
     /// Nothing was sent: Android's words for why.
     case notice(String)
     /// Nothing was sent, and Android says nothing (a read or change already out).
@@ -377,6 +380,7 @@ public final class Session {
         mutation = nil
         failedChange = Session.inFlight(pending)
         power.reset()
+        endHeld(.disconnected)
         clearPin()
         interruptTest()
         setState(.closed)
@@ -1064,6 +1068,14 @@ public final class Session {
     public static let pinReadTimeoutMs: Int64 = 4500
     /// A PIN read is fresh for this long (BleController.pinFresh: 10 s).
     public static let pinFreshMs: Int64 = 10_000
+    /// A PIN or proximity switch change waiting for Volt's own PIN read (one tap, PinReadHold). Never sent from here.
+    private var pinHold = PinReadHold()
+    /// The PIN or proximity switch change waiting for its PIN read: "pin", "proximity_key" or nil. The Security page
+    /// shows it as pending (BleController.heldChange).
+    public var heldChange: String? { pinHold.key }
+    /// The Security page closed, or Volt left the screen: a change waiting for its PIN read is dropped, never sent
+    /// (BleController.securityLeft).
+    public func securityLeft() { endHeld(.pageLeft) }
 
     /// BleController.pinFresh: a PIN read in the last ten seconds.
     public var pinFresh: Bool { pinStateMs != 0 && scheduler.nowMs - pinStateMs <= Session.pinFreshMs }
@@ -1081,6 +1093,12 @@ public final class Session {
     /// Reads the handlebar PIN's state (0x7A). Owner only; riding doesn't block it. Nothing while a read or a change is out.
     @discardableResult
     public func readPin() -> SecurityRequest {
+        requestPinRead()
+    }
+
+    /// BleController.requestPinRead: asks the scooter for its PIN state; anything but `.reading` asked for none (refused,
+    /// one already on its way, a change in flight).
+    private func requestPinRead() -> SecurityRequest {
         let d = MutationGate.check(MutationGate.Request(.pinRead, "pin", 0, .user), descriptor, status, runtime)
         if !d.available {
             if d.reason == .notConnected || d.reason == .ownerOnly { return .notice(TextCatalog.string("ble_pin_connect_owner")) }
@@ -1105,16 +1123,29 @@ public final class Session {
         }
     }
 
-    /// Turns the PIN on or off (0x63 [e, 0, …]). Off waits for proximity unlock to be off; either needs a fresh PIN read,
-    /// which goes out first when there isn't one.
+    /// Turns the PIN on or off (0x63 [e, 0, …]). Off waits for proximity unlock to be off; either needs a PIN read from
+    /// the last 10 s. With an older one (or a read on its way) the change waits for Volt's own read (PinReadHold, #964)
+    /// and, once that read is back fresh, comes here again with `resumed` and runs every check below on the fresh state.
+    /// A stale read is never trusted and never sent on.
     @discardableResult
-    public func enablePin(_ enabled: Bool) -> SecurityRequest {
-        let request = MutationGate.Request(.pinEnable, "pin", enabled ? 1 : 0, .user)
+    public func enablePin(_ enabled: Bool) -> SecurityRequest { enablePin(enabled, resumed: false) }
+
+    private func enablePin(_ enabled: Bool, resumed: Bool) -> SecurityRequest {
+        let value = enabled ? 1 : 0
+        let request = MutationGate.Request(.pinEnable, "pin", value, .user)
+        if !resumed, let ended = whileHeld(request) { return ended }
         let d = MutationGate.check(request, descriptor, status, runtime)
         if !d.available { return refusedSecurity(request, d) }
-        if pinReadPending { return .nothing }
         if !enabled && proximityValue == 1 { return .notice(TextCatalog.string("ble_pin_proximity_first")) }
-        if !pinFresh { readPin(); return .readingFirst(TextCatalog.string("ble_pin_read_first")) }
+        switch pinHold.tap(request.feature, needsRead: !pinFresh || pinReadPending, resumed: resumed) {
+        case .hold: return holdForRead(request)
+        case .now: break
+        case .stale, .cancel, .wait: return .notice(TextCatalog.string("ble_pin_status_missing"))
+        }
+        // The fresh read already shows it as asked: nothing to send.
+        if PinReadHold.pinAlreadyInPlace(pinState, value: value) {
+            return .notice(TextCatalog.string("ble_already_set", ScooterCommands.find("pin").label))
+        }
         let known = pinState?.status == 0 && pinState?.configured == true
         switch ControlWriter.admitPinEnable(enabled, existingPinKnown: known, descriptor: descriptor, status: status, runtime: runtime) {
         case .refused(let reason, _): return refusedSecurity(request, CapabilityResolver.withReason(d, reason))
@@ -1126,8 +1157,12 @@ public final class Session {
     /// Proximity unlock on or off (0x61 [v]): BleController.set for "proximity_key". Turning it on needs this phone paired
     /// and a fresh PIN read saying set and on; a stale read is refreshed first.
     @discardableResult
-    public func setProximity(_ value: Int) -> SecurityRequest {
+    public func setProximity(_ value: Int) -> SecurityRequest { setProximity(value, resumed: false) }
+
+    /// `resumed`: the change a fresh PIN read released (PinReadHold), run through every check again.
+    private func setProximity(_ value: Int, resumed: Bool) -> SecurityRequest {
         let request = MutationGate.Request(.proximity, "proximity_key", value, .user)
+        if !resumed, let ended = whileHeld(request) { return ended }
         let d = MutationGate.check(request, descriptor, status, runtime)
         // A stale PIN state is refreshed first (below); every other refusal stops here.
         let pinWait = value == 1 && (d.reason == .needsPin || d.reason == .needsBond)
@@ -1135,9 +1170,11 @@ public final class Session {
         if let current = proximityValue, current == value {
             return .notice(TextCatalog.string("ble_already_set", ScooterCommands.find("proximity_key").label))
         }
-        if ProximityFollowUp.pinReadFirst(value: value, pinFresh: pinFresh) {
-            readPin()
-            return .readingFirst(TextCatalog.string("ble_proximity_read_pin"))
+        switch pinHold.tap(request.feature, needsRead: ProximityFollowUp.pinReadFirst(value: value, pinFresh: pinFresh && !pinReadPending),
+                           resumed: resumed) {
+        case .hold: return holdForRead(request)
+        case .now: break
+        case .stale, .cancel, .wait: return .notice(TextCatalog.string("ble_pin_status_missing"))
         }
         if !d.available { return refusedSecurity(request, d) }
         switch ControlWriter.admitProximity(value, bonded: bonded, pin: pinState, descriptor: descriptor, status: status, runtime: runtime) {
@@ -1145,6 +1182,71 @@ public final class Session {
         case .invalid(let words): return .notice(words)
         case .admitted(let frame): return beginSecurity(frame, desiredPin: nil)
         }
+    }
+
+    /// BleController.whileHeld: a tap on the PIN or proximity switch while a change waits for its PIN read. The same
+    /// switch again drops it (nothing is sent; it says so); the other switch waits as for any change in flight. Nil when
+    /// nothing waits.
+    private func whileHeld(_ request: MutationGate.Request) -> SecurityRequest? {
+        guard pinHold.key != nil else { return nil }
+        switch pinHold.tap(request.feature, needsRead: true, resumed: false) {
+        case .cancel:
+            endHeld(.secondTap)
+            return .notice(TextCatalog.string("ble_result_cancelled"))
+        case .wait:
+            let d = MutationGate.check(request, descriptor, status, runtime)
+            return refusedSecurity(request, CapabilityResolver.withReason(d, .busy))
+        case .now, .hold, .stale:
+            return nil
+        }
+    }
+
+    /// BleController.holdForRead: remembers the change and reads the PIN state (a read on its way counts); it shows as
+    /// pending meanwhile, with "Applying …". A read that can't be asked for drops it at once, with the read's words.
+    private func holdForRead(_ request: MutationGate.Request) -> SecurityRequest {
+        let reading = pinReadPending
+        let held = pinHold.hold(request.feature, value: request.value, generation: generation, nowMs: scheduler.nowMs)
+        if !reading {
+            let asked = requestPinRead()
+            if asked != .reading {
+                _ = pinHold.drop()
+                return asked
+            }
+        }
+        // A send that failed on the spot closed the link, and the close dropped the change.
+        guard pinHold.waiting(held.token) else { return .nothing }
+        event("Reading the PIN state before the change")
+        heldBackstop(held.token)
+        return .held(request.feature)
+    }
+
+    /// Ends a wait whose read never went out or never ended; a read on its way has its own 4.5 s answer window first.
+    private func heldBackstop(_ token: Int64) {
+        scheduler.after(PinReadHold.expiryMs) { [weak self] in
+            guard let self, self.pinHold.waiting(token) else { return }
+            if self.pinReadPending { self.heldBackstop(token); return }
+            if self.pinHold.expire(token) != nil {
+                self.event("PIN-read wait ended, nothing sent: " + PinReadHold.End.expired.rawValue)
+                self.notice(TextCatalog.string("ble_pin_status_missing"))
+            }
+        }
+    }
+
+    /// The change a fresh read released: the same entry point as the tap, with every check run again. Its words, if
+    /// any, reach the Security page as a notice; a change sent is followed as any other.
+    private func resumeHeld(_ held: PinReadHold.Change) {
+        let result = held.key == PinReadHold.pin ? enablePin(held.value == 1, resumed: true) : setProximity(held.value, resumed: true)
+        switch result {
+        case .notice(let words), .readingFirst(let words): notice(words)
+        case .sent, .reading, .held, .nothing: break
+        }
+    }
+
+    /// A wait ends with nothing sent. A second tap says so (its caller); a failed or missing read has already said so; a
+    /// closed link or page is quiet.
+    private func endHeld(_ why: PinReadHold.End) {
+        guard pinHold.drop() != nil else { return }
+        event("PIN-read wait ended, nothing sent: " + why.rawValue)
     }
 
     /// Pair this phone (BleController.bond) up to the pairing itself, which is the phone's: BOND through the gate, then a
@@ -1218,6 +1320,7 @@ public final class Session {
             guard let self, self.generation == session, self.pinReadSequence == request, self.pinReadPending else { return }
             self.pinReadPending = false
             self.notice(TextCatalog.string("ble_pin_status_missing"))
+            self.endHeld(.readTimedOut)
         }
     }
 
@@ -1232,11 +1335,20 @@ public final class Session {
             pinStateMs = 0
             notice(TextCatalog.string("ble_pin_state_unavailable"))
         }
-        guard let pending = mutation, pending.frame.request.feature == "pin", pending.sent, pending.ack, pinReadToken == pending.token,
-              (try? PinRules.readbackMatches(f, expectedEnabled: pending.frame.target == 1, expectedPin: pending.desiredPin,
-                                             ownerAuthenticated: true)) == true else { return }
-        finishChange(.confirmed(feature: "pin", value: pending.frame.target))
-        notice(TextCatalog.string("ble_pin_confirmed"))
+        if let pending = mutation, pending.frame.request.feature == "pin", pending.sent, pending.ack, pinReadToken == pending.token,
+           (try? PinRules.readbackMatches(f, expectedEnabled: pending.frame.target == 1, expectedPin: pending.desiredPin,
+                                          ownerAuthenticated: true)) == true {
+            finishChange(.confirmed(feature: "pin", value: pending.frame.target))
+            notice(TextCatalog.string("ble_pin_confirmed"))
+        }
+        // One tap: the change that waited for this read runs every usual check again, now on the fresh state. A read the
+        // scooter refused (an error status) is a failed read: the change ends there, unsent.
+        if pinStateMs != 0, pinState?.status == 0 {
+            if let held = pinHold.release(generation: generation) { resumeHeld(held) }
+        } else if pinHold.key != nil {
+            if pinStateMs != 0 { notice(TextCatalog.string("ble_pin_state_unavailable")) }
+            endHeld(.readFailed)
+        }
     }
 
     /// The scooter's 0x50 reply (BleController.releaseReply). Released: the session ends itself and the link first, so
@@ -1372,6 +1484,7 @@ public final class Session {
         // before this (changeTimedOut), as BleController.mutationTimeout clears it before failed: no drop form.
         failedChange = Session.inFlight(pending)
         power.reset()
+        endHeld(.disconnected)
         clearPin()
         interruptTest()
         setState(.failed(failure))

@@ -46,6 +46,7 @@
     <string name="backup_saving" volt:src="60febe597604a2959f387165bcb44392beea8405">Enregistrement de la sauvegarde…</string>
     <string name="backup_save_failed" volt:src="d4baa2ae4b9958766f6644b44d0201fcb480e7ef">Échec de l’enregistrement. Réessayez dans un autre emplacement.</string>
     <string name="backup_saved" volt:src="4b3b36c1ba114244543783cb5de4c42690b0ead1">Sauvegarde enregistrée.</string>
+    <string name="backup_save_unchecked" volt:src="e9573271538a9f4bdf616b055acbdc5e0815db46">Volt n’a pas pu vérifier la sauvegarde enregistrée. Enregistrez-la à nouveau ou ailleurs.</string>
     <string name="backup_restore_title" volt:src="fc408ea6948516eb021bacde18ce5b83fa08254e">Restaurer</string>
     <string name="backup_restore_intro" volt:src="3edbbca81c00f0869ecd161d0877696640456cf8">Choisissez une sauvegarde Volt pour récupérer les données enregistrées de votre application. Les anciens fichiers de configuration de propriétaire, de trajets et de disposition fonctionnent aussi ; vous verrez exactement ce qu’ils contiennent avant de les restaurer.</string>
     <string name="backup_not_included" volt:src="8c9d4d0b988fb099efc22ba73dff5d3e84ffbe48">Les autorisations et l’association Bluetooth ne sont pas incluses.</string>
@@ -96,4 +97,5 @@
     <string name="backup_restore_button" volt:src="fc408ea6948516eb021bacde18ce5b83fa08254e">Restaurer</string>
     <string name="backup_restoring" volt:src="85942b331a9789eb9474e531a6eebafda8315d87">Restauration de vos données…</string>
     <string name="backup_restored" volt:src="7f3417fcaf95f2fbf8052dcad9ad627bb10a60de">Restauration terminée. Rouvrez Volt.</string>
+    <string name="backup_scooters_unreadable_note" volt:src="488dce16086048564cc3a73ff05f1805cbc58067">Cette sauvegarde conserve aussi, sans les modifier, les données de trottinettes enregistrées que Volt ne peut pas lire.</string>
 </resources>

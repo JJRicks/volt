@@ -804,6 +804,8 @@
     <string name="main_import_imported_owner">Zaimportowano konfigurację właściciela</string>
     <!-- src:3d7629a8ac12cc759e89147261e9ffff67fdf8e1 -->
     <string name="main_import_paused">Import wstrzymany. Zostanie ponowiony.</string>
+    <!-- src:b13fde1d8c691a727f5e90642386a1e90f1bba9a -->
+    <string name="main_import_too_many_scooters">Zbyt wiele zapisanych hulajnóg. Aby dokończyć import, należy zapomnieć jedną z nich.</string>
     <!-- src:2b433aa41ee81ed77194f333fe5c0244b3b8ff3f -->
     <string name="main_import_too_big">Pliki konfiguracji właściciela muszą być mniejsze niż 1 MiB.</string>
     <!-- src:945ba4cb3da60388775a84840764f9e06fb787e7 -->

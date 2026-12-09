@@ -200,6 +200,14 @@ public enum LockThumbInk {
         if !locked { return .onAccent }
         return dark ? .background : .surface
     }
+
+    /// LockThumbInk.UNLOCKED_WORD_LIGHT: the light theme's Unlocked word (and its arrow), a deeper red than the danger
+    /// colour, which on the pink unlocked track read about 3.4:1. This one keeps 4.5:1 or more anywhere on it (#965).
+    public static let unlockedWordLight: UInt32 = 0x941216
+
+    /// LockThumbInk.unlockedWord: the words on an unlocked switch (the Unlock action, the compact bar's Unlocked, its
+    /// arrow): red, at 4.5:1 or more against the unlocked track's tint. Dark: the accent's small-text colour.
+    public static func unlockedWord(dark: Bool, accentText: UInt32) -> UInt32 { dark ? accentText : unlockedWordLight }
 }
 
 /// The Home lock bar's measures (CleanHomeScreen.lockHeight, MainActivity.LockControl).

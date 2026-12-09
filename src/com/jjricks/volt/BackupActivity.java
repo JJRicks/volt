@@ -41,8 +41,14 @@ public final class BackupActivity extends Activity {
     private String preselect;
     /** KeyBackups records of the backup being saved (key → fingerprint), written once its file is saved. */
     private volatile Map<String,String> exportedKeys=Collections.emptyMap();
+    /** The prepared copy as checked before the picker (BackupSaveCheck): the saved file must match it to count. */
+    private volatile BackupSaveCheck.Checked checkedCopy;
+    /** Where the prepared copy was last saved, read back by saveExport. */
+    private volatile Uri savedTo;
     private final LinkedHashMap<String,CheckBox> boxes=new LinkedHashMap<>();
     private Map<String,long[]> inventory;
+    /** The backup carries saved scooter data Volt can't read (BackupArchive.keepsUnreadable): its note shows. */
+    private boolean keepsUnreadable;
     private Uri picked;
     private AppDataBackup.PreparedRestore staged;
     private Switch replaceAll;
@@ -193,7 +199,7 @@ public final class BackupActivity extends Activity {
 
     private void backupForm(){
         reset(M.backupBackUpTitle());status=paragraph(M.backupCounting());progress=new ProgressBar(this);content.addView(progress);busy=true;
-        submit(()->{try{Map<String,long[]> counted=AppDataBackup.inventory(this);show(()->{busy=false;inventory=counted;backupCategories();});}
+        submit(()->{try{Map<String,long[]> counted=AppDataBackup.inventory(this);boolean kept=AppDataBackup.keepsUnreadable(this);show(()->{busy=false;inventory=counted;keepsUnreadable=kept;backupCategories();});}
             catch(Exception failure){show(()->done(M.backupInventoryUnreadable()));}});
     }
     /** A destination's name in its spoken labels: the layout file's display name, else the scooter's name as the backup has it.
@@ -225,6 +231,7 @@ public final class BackupActivity extends Activity {
                     :M.backupScopeSelected(missing,missing));
             estimate.setText(M.backupEstimate(size(total)));});
         list.addView(categories);content.addView(estimate);
+        if(keepsUnreadable)paragraph(M.backupScootersUnreadableNote()).setTag("backup_unreadable_note");
         paragraph(M.backupNotIncludedPreferences());
         password=passwordField(M.backupNewPassword());repeat=passwordField(M.backupRepeatPassword());paragraph(M.backupPasswordUnrecoverable());
         footer(M.backupCreate(),"backup-create",this::createBackup);
@@ -255,7 +262,17 @@ public final class BackupActivity extends Activity {
             try{file=File.createTempFile("volt-encrypted-",".voltbackup",getCacheDir());
                 try(OutputStream out=new FileOutputStream(file)){AppDataBackup.write(this,out,secret,categories);}
                 Map<String,String> keys=categories.contains(BackupRegistry.SCOOTERS)?heldKeys():Collections.emptyMap();
-                runOnUiThread(()->exportedKeys=keys);
+                // While the password is still held: the copy stages as a restore would, or the backup failed.
+                show(()->status.setText(M.backupCheckingBackup()));
+                BackupSaveCheck.Checked checked;
+                try{checked=AppDataBackup.check(this,file,secret,categories,keys);}
+                catch(BackupSaveCheck.NoRoom full){
+                    // No room to unpack the check's copy: say so ("Not enough free storage"), not "Backup failed".
+                    file.delete();
+                    show(()->{for(Map.Entry<String,CheckBox> e:boxes.entrySet())e.getValue().setEnabled(hasItems(e.getKey()));if(all!=null)all.setEnabled(true);retry(M.backupEngineNotEnoughFreeStorage());});
+                    return;
+                }
+                runOnUiThread(()->{exportedKeys=keys;checkedCopy=checked;});
                 File ready=file;runOnUiThread(()->{if(isDestroyed()||isFinishing()){ready.delete();return;}exported=ready;busy=false;progress.setVisibility(View.GONE);getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);launchSave();});
             }catch(Exception failure){if(file!=null)file.delete();show(()->{for(Map.Entry<String,CheckBox> e:boxes.entrySet())e.getValue().setEnabled(hasItems(e.getKey()));if(all!=null)all.setEnabled(true);retry(M.backupFailed());});}
             finally{Arrays.fill(secret,'\0');}
@@ -295,7 +312,7 @@ public final class BackupActivity extends Activity {
                 else if(kind==AppDataBackup.ENCRYPTED)show(this::askPassword);
                 else stageFile(null);});
         }else if(request==SAVE_BACKUP){setBusy(M.backupSaving());
-            File ready=exported;
+            File ready=exported;savedTo=uri;
             submit(()->{try{saveExport(ready,getContentResolver().openOutputStream(uri,"wt"));}catch(Exception failure){show(()->retry(M.backupSaveFailed()));}});
         }
     }
@@ -304,11 +321,16 @@ public final class BackupActivity extends Activity {
         try(OutputStream out=destination;InputStream in=new FileInputStream(ready)){
             if(out==null)throw new IOException();byte[] buffer=new byte[65536];int count;while((count=in.read(buffer))!=-1)out.write(buffer,0,count);out.flush();
         }catch(Exception failure){show(()->retry(M.backupSaveFailed()));return;}
+        // Read the saved file back (BackupSaveCheck): a provider that kept a short or damaged file, or won't open it
+        // again, records no key as backed up, and the prepared copy and Save stay for another try.
+        show(()->status.setText(M.backupCheckingBackup()));
+        Uri uri=savedTo;
+        if(!BackupSaveCheck.matches(uri==null?null:()->getContentResolver().openInputStream(uri),checkedCopy,()->isDestroyed()||isFinishing())){show(()->retry(M.backupSaveUnchecked()));return;}
         ready.delete();recordKeys();show(()->{exported=null;done(M.backupSaved());});
     }
     /** The owner keys the backup being written holds; none if the saved scooters can't be read (the backup failed then too). */
     private Map<String,String> heldKeys(){
-        try{return KeyBackups.held(AppDataBackup.localProfiles(this));}catch(IOException unreadable){return Collections.emptyMap();}
+        try{return AppDataBackup.heldKeys(this);}catch(IOException unreadable){return Collections.emptyMap();}
     }
     /** On the worker, once the backup's file is saved: Forget and Replace everything may now let these keys go (KeyBackups). */
     private void recordKeys(){

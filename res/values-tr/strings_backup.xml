@@ -87,6 +87,8 @@
     <string name="backup_save_failed">Kaydetme başarısız oldu. Başka bir konumda yeniden deneyin.</string>
     <!-- src:4b3b36c1ba114244543783cb5de4c42690b0ead1 -->
     <string name="backup_saved">Yedek kaydedildi.</string>
+    <!-- src:e9573271538a9f4bdf616b055acbdc5e0815db46 -->
+    <string name="backup_save_unchecked">Volt kaydedilen yedeği kontrol edemedi. Yeniden veya başka bir yere kaydedin.</string>
     <!-- src:fc408ea6948516eb021bacde18ce5b83fa08254e -->
     <string name="backup_restore_title">Geri yükleme</string>
     <!-- src:3edbbca81c00f0869ecd161d0877696640456cf8 -->
@@ -187,4 +189,6 @@
     <string name="backup_restoring">Verileriniz geri yükleniyor…</string>
     <!-- src:7f3417fcaf95f2fbf8052dcad9ad627bb10a60de -->
     <string name="backup_restored">Geri yüklendi. Volt’u yeniden açın.</string>
+    <!-- src:488dce16086048564cc3a73ff05f1805cbc58067 -->
+    <string name="backup_scooters_unreadable_note">Bu yedek, Volt’un okuyamadığı kayıtlı scooter verilerini de hiçbir değişiklik olmadan saklar.</string>
 </resources>

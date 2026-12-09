@@ -927,6 +927,22 @@ final class KeychainBackendTests: XCTestCase {
         try backend.delete(account: account)
         XCTAssertNil(try backend.read(account: account))
     }
+
+    /// Every account under the service, sorted (Back up's owner keys no readable record names, #1004 r1 F05); none for
+    /// an empty service; another service's items aren't listed.
+    func testListsItsAccounts() throws {
+        let backend = KeychainSecretBackend(service: "com.jjricks.volt.tests.\(UUID().uuidString)")
+        let other = KeychainSecretBackend(service: "com.jjricks.volt.tests.\(UUID().uuidString)")
+        XCTAssertEqual(try backend.allAccounts(), [])
+        let a = UUID().uuidString, b = UUID().uuidString
+        try backend.write(Data("860012345678".utf8), account: a)
+        try backend.write(Data("ABCDEF012345".utf8), account: b)
+        try other.write(Data("0123456789AB".utf8), account: UUID().uuidString)
+        XCTAssertEqual(try backend.allAccounts(), [a, b].sorted())
+        for (store, account) in [(backend, a), (backend, b)] { try store.delete(account: account) }
+        for account in try other.allAccounts() { try other.delete(account: account) }
+        XCTAssertEqual(try backend.allAccounts(), [])
+    }
 }
 
 /// Made-key records that report each write before it lands (#881 r1: the order of the record and KeyTie's stores).

@@ -700,4 +700,18 @@
     <string name="rides_totals_description_unmeasured">%1$s : distance non mesurée, %2$s, %3$s</string>
     <!-- src:30587e64f60a3e0d885ae08a20caac85bdccd92f -->
     <string name="rides_totals_description_partial">%1$s : au moins %2$s, %3$s, %4$s</string>
+    <!-- src:3d7ed15f425af78e1cfed2b265da80bcb570d977 -->
+    <string name="rides_warning_codes">Codes d’avertissement de la trottinette</string>
+    <!-- src:67bd926cb6c9d0ec7c4153685f41d07a36cee715 -->
+    <string name="rides_warning_code_when">%1$s · %2$s</string>
+    <!-- src:8e62451aff729f98ecb9892f673f1bce784a13d7 -->
+    <string name="rides_warning_code_to_end">jusqu’à la fin</string>
+    <!-- src:e2eb0083c575dad2c17330b4f3518b7db7d84d86 -->
+    <plurals name="rides_warning_codes_more">
+        <item quantity="one">%1$d code supplémentaire non affiché</item>
+        <item quantity="many">%1$d de codes supplémentaires non affichés</item>
+        <item quantity="other">%1$d codes supplémentaires non affichés</item>
+    </plurals>
+    <!-- src:c1b6c0fd6d9b42d0a917f698294486542405b87f -->
+    <string name="rides_warning_codes_note">Le numéro envoyé par la trottinette, quand il est apparu et pendant combien de temps. Volt ne sait pas ce que signifie chaque numéro.</string>
 </resources>
