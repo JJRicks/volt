@@ -40,6 +40,32 @@ final class WidgetsHomeSpacingTests: XCTestCase {
     /// The page's sides (MainActivity: the page scroll's 18 dp padding on a phone; VoltMetrics.pageSide).
     static let side: CGFloat = VoltMetrics.pageSide
 
+    /// The measures behind the gaps, as Android's: the grid's 10 pt between cards and the page's 18 pt sides; a one-row
+    /// card is 54 pt at the default text (64 less the gap), the lock bar exactly that; a setting tile in it can't keep
+    /// 8 pt above and below its name and value, so it takes 3 and its value steps down to the room left
+    /// (QuickAccessGrid.measureTile: 12.5 sp name, 18 sp value, 3 dp in 54 dp), and so stays inside its card.
+    func testTheGridsMeasuresAsAndroids() throws {
+        XCTAssertEqual(WidgetsGrid.gap, 10)
+        XCTAssertEqual(VoltMetrics.pageSide, 18)
+        let row = (64 * max(1, WidgetsGrid.textScale(.large))).rounded() - WidgetsGrid.gap
+        XCTAssertEqual(row, 54)
+        XCTAssertEqual(CGFloat(HomeLockBarFit.heightDp(scale: 1)), row)
+        XCTAssertEqual(SettingTile.verticalPadding, 8)
+        XCTAssertEqual(SettingTile.compactVerticalPadding, 3)
+        let label = VoltType.readingLabel.uiFont(.large).lineHeight
+        XCTAssertEqual(VoltType.readingLabel.size, 12.5)
+        func value(_ size: CGFloat) -> CGFloat { VoltTypeSpec(.bold, size, .title3).uiFont(.large).lineHeight }
+        let largest = try XCTUnwrap(SettingTile.valueSizes.first)
+        XCTAssertGreaterThan(2 * SettingTile.verticalPadding + label + value(largest), row, "8 pt doesn't fit a one-row card")
+        XCTAssertGreaterThan(2 * SettingTile.compactVerticalPadding + label + value(largest), row, "nor 3 at the largest value")
+        let fitted = SettingTile.valueSizes.first { 2 * SettingTile.compactVerticalPadding + label + value($0) <= row }
+        XCTAssertEqual(fitted, 17.5, "the largest rung under Android's 18 sp")
+        // The largest text: a one-row card is tall enough for 8 pt and the largest value.
+        let tall = (64 * max(1, WidgetsGrid.textScale(.accessibility5))).rounded() - WidgetsGrid.gap
+        let big = VoltType.readingLabel.uiFont(.accessibility5).lineHeight + VoltTypeSpec(.bold, largest, .title3).uiFont(.accessibility5).lineHeight
+        XCTAssertLessThanOrEqual(2 * SettingTile.verticalPadding + big, tall)
+    }
+
     @MainActor
     func testTheStackedCardsKeepTheGridsGap() throws {
         let c = parked()
