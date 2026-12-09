@@ -173,7 +173,9 @@ final class FasterReadingsAppTests: XCTestCase {
                              ridesRoot: root.appendingPathComponent("sim", isDirectory: true))
         let ut5 = model.startSimulation()
         sim.advance(4_000)
-        XCTAssertFalse(Session.fasterReadingsOffered(experimentalInputs(ut5, model: model, units: "km").descriptor), "the simulated UT5 MAX: hidden")
+        // As the Lab's row asks (ExperimentalView): the simulator is never checked, so only a family verified by hand shows there.
+        XCTAssertFalse(Session.fasterReadingsOffered(experimentalInputs(ut5, model: model, units: "km").descriptor, simulated: ut5?.isSimulated == true),
+                       "the simulated UT5 MAX: hidden")
         model.chooseSimulatedModel(SimulatorModels.find("25852", nil))
         sim.advance(4_000)
         let ultraX = model.connection
