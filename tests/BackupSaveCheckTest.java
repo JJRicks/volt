@@ -146,6 +146,8 @@ public final class BackupSaveCheckTest {
             check((System.nanoTime() - t0) / 1_000_000 < 10_000, "a cancelled stalled read-back returns without waiting out the stall limit");
             never.countDown(); held.countDown();
 
+            setAsideText(root);
+
             String timing = System.getenv("VOLT_BACKUP_CHECK_TIMING");
             if (timing != null && !timing.isEmpty()) timed(new File(root, "big"), Integer.parseInt(timing));
             System.out.println("BackupSaveCheckTest: " + checks + " checks passed (truncated, flipped, missing terminal, trailing, wrong password, refusing providers, cancel, changed cache copy, no room, stalled providers)");
@@ -154,6 +156,42 @@ public final class BackupSaveCheckTest {
 
     /** Blocks as a stalled provider does, until the latch opens (a close, or the end of the test). */
     private static void await(CountDownLatch latch) throws IOException { try { latch.await(); } catch (InterruptedException e) { throw new InterruptedIOException(); } }
+    /**
+     * A phone holding saved scooter text Volt can't read (#993): Back up writes it set aside (profiles.unreadable), and
+     * records the readable owner keys and that text's fingerprint (BackupArchive.heldKeys). The check reads the staged
+     * backup by the same rule, so such a backup checks, records exactly those keys, and nothing else passes.
+     */
+    private static void setAsideText(File root) throws Exception {
+        for (boolean setAside : new boolean[]{false, true}) {
+            String when = setAside ? "after Set aside" : "while held";
+            BackupTestStore held = ScooterProfilesTest.heldPhone(new File(root, "held-" + setAside), ScooterProfilesTest.K_ENTRY);
+            if (setAside) {
+                Map<String, Map<String, Object>> prefs = held.preferences();
+                String[] result = ScooterProfiles.setAside((String) prefs.get("profiles").get("items"), null);
+                prefs.get("profiles").put("items", result[0]); prefs.get("profiles").put(ScooterProfiles.UNREADABLE, result[1]); held.preferences(prefs);
+            }
+            Map<String, Map<String, Object>> prefs = held.preferences(); Map<String, String> files = held.fileHashes();
+            Set<String> all = BackupTestStore.all();
+            Map<String, String> keys = BackupArchive.heldKeys(prefs);
+            check(keys.containsKey(KeyBackups.UNREADABLE) && keys.size() == 3, "the fixture " + when + " records two owner keys and the text: " + keys.keySet());
+            File copy = new File(root, "held-" + setAside + ".voltbackup"); byte[] bytes = held.export(all); Files.write(copy.toPath(), bytes);
+            BackupSaveCheck.Checked checked = BackupSaveCheck.written(held, copy, BackupTestStore.PASSWORD, all, keys, 0);
+            check(checked.keys.equals(keys), "a backup carrying set-aside text " + when + " checks with its keys and the text's fingerprint");
+            check(BackupSaveCheck.evidence(checked, BackupSaveCheck.matches(saved(bytes), checked, null)).equals(keys), "its saved file records exactly those " + when);
+            untouched(held, prefs, files, "checking a backup carrying set-aside text " + when);
+            // Only the right keys pass: without the text's record (the list-only rule), or with another fingerprint for it.
+            Map<String, String> listOnly = new LinkedHashMap<>(keys); listOnly.remove(KeyBackups.UNREADABLE);
+            rejects(() -> BackupSaveCheck.written(held, copy, BackupTestStore.PASSWORD, all, listOnly, 0), "keys without the text's record fail the check " + when);
+            Map<String, String> otherText = new LinkedHashMap<>(keys); otherText.put(KeyBackups.UNREADABLE, KeyBackups.fingerprint("[\"something else\"]"));
+            rejects(() -> BackupSaveCheck.written(held, copy, BackupTestStore.PASSWORD, all, otherText, 0), "another text's fingerprint fails the check " + when);
+            // Without Scooters & setup keys the backup carries no text and records nothing.
+            Set<String> rides = Collections.singleton(BackupRegistry.RIDES);
+            File ridesCopy = new File(root, "held-rides-" + setAside + ".voltbackup"); Files.write(ridesCopy.toPath(), held.export(rides));
+            check(BackupSaveCheck.written(held, ridesCopy, BackupTestStore.PASSWORD, rides, Collections.<String, String>emptyMap(), 0).keys.isEmpty(), "a rides-only backup " + when + " records nothing");
+            untouched(held, prefs, files, "the refused checks " + when);
+        }
+    }
+
     private static BackupSaveCheck.Source saved(byte[] bytes) { return () -> new ByteArrayInputStream(bytes); }
     private static byte[] flip(byte[] bytes, int at) { byte[] copy = bytes.clone(); copy[at] ^= 0x40; return copy; }
     /** Live data is the same, and no staging is left behind. */

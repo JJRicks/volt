@@ -81,9 +81,12 @@ final class BackupSaveCheck {
         return new Checked(length, digest.digest(), keys);
     }
 
-    /** The KeyBackups records the staged backup gives: its owner keys, only when it holds Scooters & setup keys. */
-    static Map<String, String> held(BackupArchive.Prepared prepared, Set<String> selected) {
-        return selected.contains(BackupRegistry.SCOOTERS) ? KeyBackups.held(prepared.profiles) : Collections.<String, String>emptyMap();
+    /**
+     * The KeyBackups records the staged backup gives, only when it holds Scooters & setup keys: read by the rule Back up
+     * records with (BackupArchive.heldKeys), so its owner keys and the fingerprint of any text set aside both count.
+     */
+    static Map<String, String> held(BackupArchive.Prepared prepared, Set<String> selected) throws IOException {
+        return selected.contains(BackupRegistry.SCOOTERS) ? BackupArchive.heldKeys(prepared.preferences) : Collections.<String, String>emptyMap();
     }
 
     /**
