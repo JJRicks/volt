@@ -276,6 +276,7 @@ final class WidgetsDockSheetTests: XCTestCase {
             return [Int(data[o]), Int(data[o + 1]), Int(data[o + 2])]
         }
         let sheet = scripted()
+        XCTAssertNil(HomeSheets.shared.shown, "no other sheet shows")
         let plain = try edge()
         XCTAssertGreaterThan(plain.max() ?? 0, 60, "the band's accent: \(plain)")
         sheet.openAll()
@@ -381,7 +382,13 @@ final class WidgetsDockSheetTests: XCTestCase {
         sheet.tick()
         XCTAssertEqual(m.state, .open)
         try shot("03-open")
-        guard full else { window.isHidden = true; return }
+        guard full else {
+            // The open sheet goes with its window, so no later test finds it showing (HomeSheets).
+            sheet.leave()
+            window.isHidden = true
+            window.rootViewController = nil
+            return
+        }
         // A drag down on the header by 15%: back open (the snap-back up).
         var drag = m.take(y: 300)
         m.drag(drag, y: 300 + 0.15 * travel)

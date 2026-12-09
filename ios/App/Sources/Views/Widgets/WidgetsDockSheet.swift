@@ -147,6 +147,7 @@ final class WidgetsDockSheet: ObservableObject {
 
     private func freshSheet() -> DockSheetMotion {
         if let m = motion, m.showing { return m }
+        forgetCatch()
         motion?.dismissNow()
         let m = DockSheetMotion()
         motion = m
@@ -256,7 +257,8 @@ final class WidgetsDockSheet: ObservableObject {
 
     /// A touch on the catcher: the first move is its touch down.
     func catcherChanged(_ v: DockTouch) {
-        guard let m = motion else { return }
+        // A gone sheet's catcher is gone with it: a move that still arrives starts nothing.
+        guard let m = motion, m.showing else { return }
         catchLastY = v.location.y
         if catchDown == nil {
             catchDown = v.time
@@ -305,6 +307,14 @@ final class WidgetsDockSheet: ObservableObject {
         }
     }
 
+    /// The catcher's touch is forgotten: its sheet went (the catcher's views went with it, so that touch's end never
+    /// comes), or a new sheet starts. Otherwise the next sheet's catcher would cover it and swallow its first tap.
+    private func forgetCatch() {
+        catchDown = nil
+        catching = false
+        catchDrag = -1
+    }
+
     /// The surface's rectangle now (the catcher's "on the sheet"), in the overlay's coordinates.
     private func currentBox() -> CGRect? {
         guard let f = frame(dockFill: 0, sheetFill: 0, sheetStroke: 0) else { return nil }
@@ -348,6 +358,7 @@ final class WidgetsDockSheet: ObservableObject {
     }
 
     func changed() {
+        if !handed { forgetCatch() }
         objectWillChange.send()
         if handed != wasHanded {
             wasHanded = handed
@@ -396,9 +407,30 @@ final class HomeSheets: ObservableObject {
 }
 
 /// The simulation band (RootView: above Home's stack, outside the page the sheet is drawn in) under Home's dock sheet.
+/// The sheet is modal over the whole window, as main's system sheet was and Android's DragSheet (on the window's decor
+/// view) is: while one shows, its dim carries on over the band and the status bar's strip above it at the sheet's
+/// strength, a touch there is the dim's (it closes an open sheet and never ends the simulation), and VoiceOver leaves the
+/// band out (#1039 r1 F03).
 struct UnderHomeSheet: ViewModifier {
+    @ObservedObject private var sheets = HomeSheets.shared
+
     func body(content: Content) -> some View {
+        let sheet = sheets.shown
         content
+            .accessibilityHidden(sheet != nil)
+            .overlay { if let sheet { HomeSheetDim(sheet: sheet).ignoresSafeArea(edges: .top) } }
+    }
+}
+
+/// Home's dock sheet's dim beyond Home's page, following the sheet frame by frame.
+private struct HomeSheetDim: View {
+    @ObservedObject var sheet: WidgetsDockSheet
+
+    var body: some View {
+        Color.black.opacity(WidgetsDockSheet.dim * sheet.dimShown)
+            .contentShape(Rectangle())
+            .onTapGesture { sheet.tapDim() }
+            .accessibilityHidden(true)
     }
 }
 
@@ -522,8 +554,10 @@ final class DockSheetListPan: NSObject {
             }
         case .views:
             if !live { take(false, p, m) }
-            // The list came back to its top under the finger: the rest of the way down moves the sheet.
-            else if p.y > lastY && atTop { take(true, p, m) }
+            // The list came back to its top under the finger: the rest of the way down moves the sheet, while the touch is
+            // mostly vertical since it went down (a sideways flick with a little downward speed stays the list's: #1039
+            // r1 F04; the first take above and the dock's swipe ask the same).
+            else if p.y > lastY && atTop && abs(p.y - down.y) > abs(p.x - down.x) { take(true, p, m) }
         }
         lastY = p.y
     }
