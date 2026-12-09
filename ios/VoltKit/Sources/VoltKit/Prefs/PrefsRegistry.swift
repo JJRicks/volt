@@ -269,8 +269,8 @@ public enum PrefsRegistry {
             about: "Which owner keys a backup on this phone holds (this phone only).")
         public static let madeOwnerKey = PrefFamily<String>("app_settings", "made_owner_key", .scooters, perProfile: true, reads: ["null"],
             about: "Per scooter: a key Volt made, offered or tied.")
-        // Android's typed-key record (SetupKeyOffers, #972's F01): registered so the table matches Android's rule for rule
-        // and an Android backup's record restores as Scooters & setup keys. The iPhone keeps its own in AccountKeyOffers.
+        // A typed key's record (Android's SetupKeyOffers, #972's F01; the iPhone's AccountKeyOffers since the 2.0.8 port):
+        // it travels and restores with its profile as a made key's does, so a restored phone keeps the tie too.
         public static let setupKeyOffer = PrefFamily<String>("app_settings", "setup_key_offer", .scooters, perProfile: true, reads: [],
             about: "Per scooter: a key typed in setup, offered or tied (Android's record).")
         public static let madeKeyOwed = Pref<String>("app_settings", "made_key_owed", nil, reason: "Device, window or boot-session state", reads: ["null"],

@@ -228,6 +228,51 @@ final class BackupPlannerParityTests: XCTestCase {
         XCTAssertTrue(BackupSelectAll.checked(shown: false, frozen: false, enabled: [], checked: []))
     }
 
+    /// A made key's and a typed key's records through a restore, case for case as Java (#989 F01, F02): one staged backup
+    /// of ten same-key profiles with every record, planned onto a fresh phone, the same ID with the same or another key, a
+    /// chosen profile, two backup profiles onto one (both orders: the tie survives), and Replace everything. The records
+    /// app_settings holds once the plan is applied under either prefix (setup_key_offer, made_owner_key), or the refusal.
+    func testKeyTiesThroughARestoreMatchJava() throws {
+        let ties = json["keyTies"] as! [String: Any]
+        let p = ties["prepared"] as! [String: Any]
+        let store = try BackupRestoreStore(scratch.appendingPathComponent("key-ties"))
+        let directory = store.work.appendingPathComponent("stage-" + BackupRestoreStore.stageId)
+        try FileManager.default.createDirectory(at: directory.appendingPathComponent("data"), withIntermediateDirectories: true)
+        var table = OrderedMap<BackupSource>()
+        for s in p["sources"] as! [[String]] { table.put(s[0], BackupSource(id: s[0], name: s[1], serial: s[2])) }
+        let prefs = try BackupPreferences.decode([UInt8](Data(base64Encoded: p["preferences"] as! String)!))
+        let present = BackupArchive.CATEGORIES.filter { (p["categories"] as! [String: Int])[$0] != nil }
+        let prepared = try BackupArchive.finish(store, p["kind"] as! String, directory, directory.appendingPathComponent("data"),
+                                                (p["created"] as! NSNumber).int64Value, p["complete"] as! Bool, present, prefs, table,
+                                                p["fileCount"] as! Int, (p["totalBytes"] as! NSNumber).int64Value)
+        prepared.appVersionCode = Int32(p["appVersionCode"] as! Int)
+        let cases = ties["cases"] as! [[String: Any]]
+        XCTAssertEqual(cases.count, 91)
+        var survived = 0
+        for item in cases {
+            let phone = try BackupPreferences.decode([UInt8](Data(base64Encoded: item["phone"] as! String)!))
+            try store.write(phone)
+            let categories = item["categories"] as! [String]
+            let label = "\(item["chosen"] ?? "replace")"
+            do {
+                let plan = try BackupArchive.plan(store, prepared, categories, replace: item["replace"] as! Bool, chosen: ordered(item["chosen"]))
+                XCTAssertNil(item["refusal"], "Java refused: \(label)")
+                // A plan holds only the namespaces it changes: an unchanged app_settings is this phone's.
+                let app = plan.preferences["app_settings"] ?? phone["app_settings"] ?? OrderedMap()
+                var records: [String: String] = [:]
+                for (k, v) in app.entries where k.hasPrefix(NewOwnerKey.PREFIX) || k.hasPrefix(AccountKeyOffers.PREFIX) {
+                    guard case let .string(text) = v else { XCTFail("a record that isn't text: \(k)"); continue }
+                    records[k] = text
+                }
+                XCTAssertEqual(records, item["records"] as? [String: String], label)
+                if records.values.contains("C0:FF:EE:00:00:0A") { survived += 1 }
+            } catch {
+                XCTAssertEqual((error as? BackupError)?.english, item["refusal"] as? String, label)
+            }
+        }
+        XCTAssertGreaterThan(survived, 20, "the cases tie keys")
+    }
+
     /// The record merges a plan applies, case for case as Java: a made key's record, the odometer record, and a
     /// maintenance document moved onto another scooter.
     func testRecordMergesMatchJava() {

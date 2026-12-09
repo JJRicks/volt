@@ -111,6 +111,8 @@ public enum AppBackup {
     public static func write(_ storage: AppBackupStorage, to destination: URL, password: String, categories: [String], now: Date = Date(),
                              record: Bool = true) throws -> HeldKeys {
         try storage.writers.whilePaused {
+            // An earlier build's setup-key ties move into app_settings first, so this backup carries them (Android #989 F06).
+            AccountKeyOffers.fold(storage.defaults)
             let live = try storage.preferences()
             let held = HeldKeys(keys: categories.contains("scooters") ? KeyBackups.held(try BackupArchive.profiles(live)) : [:])
             let temporary = destination.deletingLastPathComponent().appendingPathComponent("." + destination.lastPathComponent + ".partial")

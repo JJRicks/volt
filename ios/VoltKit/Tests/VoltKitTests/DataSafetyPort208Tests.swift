@@ -1,5 +1,5 @@
 // The iPhone half of Android 2.0.8's data-safety fixes, each case as Android's own test states it:
-// #958 (NightScheduleTest.rideFixFiniteAndJournalOrder, ChargeSessionStoreTest.recoveryEndsATornTailOnItsOwnLine),
+// #958 and #985/#1000 (NightScheduleTest.rideFixFiniteAndJournalOrder, ChargeSessionStoreTest.recoveryEndsATornTailOnItsOwnLine),
 // #961 (BackupArchiveTest.layoutKeepsRiding), #973 F01 (saveMovingAlong while an unreadable dashboard is kept),
 // #972 item 2 (KeyBackupsTest: the guard fails closed on saved scooters the backup reader can't read),
 // #967 (MaintenanceFieldsTest: the distance Save writes) and #981 (Feature.inSentence).
@@ -52,9 +52,30 @@ final class NightLastRideOrderTests: XCTestCase {
         XCTAssertEqual(NightPlaces.startWall(try write("w-phone.csv", "event\r\nSTART,1700000000000,1\r\n", 1)), 1_700_000_000_000, "CRLF lines")
         XCTAssertNil(NightPlaces.startWall(try write("v-phone.csv", "event\nSTART,0,1\n", 1)), "a START at 0 is none")
         XCTAssertNil(NightPlaces.startWall(try write("u-phone.csv", "a\nb\nc\nSTART,1700000000000,1\n", 1)), "START past the first three lines")
-        // A journal whose first write tore START (the next start repaired it and wrote a GAP) is placed by its file date.
-        try write("ride-torn-phone.csv", "event,wall_ms,monotonic_ms\nGAP,2000000000000,5\nGPS,1,1,48.86,2.35,8\n", 2_000_000_000_000)
-        XCTAssertEqual(NightPlaces.lastRide(dir)?.latitude, 48.9, "a journal without START, newer by its file date than every START, wins")
+        // A journal whose first write tore START (the next start repaired it and wrote a GAP) is placed by its first fix's
+        // time (#958 r2 F01, #985 2b): a restore resets its file date, so an old torn ride restored last doesn't win.
+        let torn = try write("ride-torn-phone.csv", "event,wall_ms,monotonic_ms\nGAP,1600000000000,5\nGPS,1600000000500,1,48.86,2.35,8\n", 2_000_000_000_000)
+        XCTAssertEqual(NightPlaces.lastRide(dir)?.latitude, 51.5, "an old journal without START, restored last, is placed by its first fix, not its file date")
+        XCTAssertEqual(NightPlaces.firstFixWall(torn), 1_600_000_000_500, "the first fix's wall time")
+        try write("ride-torn-phone.csv", "event,wall_ms,monotonic_ms\nGAP,2000000000000,5\nGPS,2000000000500,1,48.86,2.35,8\n", 1)
+        XCTAssertEqual(NightPlaces.lastRide(dir)?.latitude, 48.9, "a journal without START, newer by its first fix than every START, wins whatever its file date")
+        // No readable fix time: the file date, as before.
+        try write("ride-torn-phone.csv", "event,wall_ms,monotonic_ms\nGAP,2000000000000,5\nGPS,x,1,48.86,2.35,8\n", 2_000_000_000_000)
+        XCTAssertEqual(NightPlaces.lastRide(dir)?.latitude, 48.9, "a journal without START or a fix time, newer by its file date than every START, wins")
+        XCTAssertNil(NightPlaces.firstFixWall(try write("f1-phone.csv", "event\nGAP,5,5\n", 1)), "no GPS row")
+        XCTAssertNil(NightPlaces.firstFixWall(try write("f2-phone.csv", "event\nGPS,0,1,1,1,1\nGPS,-5,1,1,1,1\nGPS,abc,1\nGPS,17", 1)),
+                     "zero, negative, malformed and a torn last row")
+        XCTAssertEqual(NightPlaces.firstFixWall(try write("f3-phone.csv", "event\nGPS,,1\nGPS,1700000000000,1,1,1,1\n", 1)), 1_700_000_000_000,
+                       "then the first readable one")
+        // #985 r1 F03 (#1000): one huge line (a corrupt restored journal) is read only up to READ_BYTES, never whole.
+        let huge = String(repeating: "x", count: NightPlaces.READ_BYTES + 10)
+        XCTAssertNil(NightPlaces.firstFixWall(try write("f4-phone.csv", "event\n" + huge + "\nGPS,1700000000000,1,1,1,1\n", 1)),
+                     "a fix past READ_BYTES behind one huge line is not read")
+        XCTAssertEqual(NightPlaces.firstFixWall(try write("f5-phone.csv", "event\n" + String(huge.prefix(NightPlaces.READ_BYTES / 2)) + "\nGPS,1700000000000,1,1,1,1\r\n", 1)),
+                       1_700_000_000_000, "a fix after a long line within the budget, with CRLF")
+        XCTAssertNil(NightPlaces.firstFixWall(try write("f6-phone.csv", "event\nGPS,1700000000000", 1)), "an unended wall time doesn't count")
+        XCTAssertEqual(NightPlaces.firstFixWall(try write("f7-phone.csv", "event\nGPS,1700000000000,", 1)), 1_700_000_000_000,
+                       "an unended last row counts once a comma ends its wall time")
     }
 
     func testEqualStartsFallBackToTheFileDateThenTheName() throws {
