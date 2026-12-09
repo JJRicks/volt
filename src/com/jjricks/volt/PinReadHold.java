@@ -155,6 +155,15 @@ final class PinReadHold {
         }
         private final ArrayDeque<Read> open = new ArrayDeque<>();
 
+        /**
+         * Whether an answer is ignored: a late one (LATE), unless it is the acknowledged PIN write's own readback showing the
+         * scooter as asked (#991 review). After a read that timed out, the write's readback answer is taken for that read's
+         * late answer; ignoring it would report a change the scooter applied as not confirmed. Whichever read it answers,
+         * it shows the PIN as asked, so it confirms the write; it still releases no waiting change (answeredBy: LATE never
+         * does).
+         */
+        static boolean ignored(long answered, boolean ownReadback) { return answered == LATE && !ownReadback; }
+
         /** A PIN read went out on this link with this sequence number (increasing). */
         void sent(long seq, int link) {
             while (open.size() >= MAX_OPEN) open.removeFirst();

@@ -15,9 +15,10 @@ charging runs end to end. Speed caps, maximum speed and dual motor drive are nev
 recorded as excluded), nor is Scheduled charging toggled on its own: the schedule test owns it and
 always ends with it off. A charging plan the owner already has (Scheduled charging or Charge done by)
 is left alone: the charge ceiling isn't written and the start-time and schedule-test steps are
-skipped, since Volt would read either change as the plan being replaced. Lock and the PIN state read
-run only when named with --include. After any write step fails, or its evidence can't be collected,
-later write steps are skipped: a setting that wasn't put back stops the plan.
+skipped, since Volt would read either change as the plan being replaced. Lock and the PIN state step
+run only when named with --include, though the navigation step still reads the PIN state once
+(read-only): Security reads it by itself when it opens. After any write step fails, or its evidence
+can't be collected, later write steps are skipped: a setting that wasn't put back stops the plan.
 
 Every step restarts Volt (am instrument replaces its process), and a restarted Volt ends a running charge
 recording as interrupted, deleting a short automatic one, and cuts short a scheduled-charging test. So the

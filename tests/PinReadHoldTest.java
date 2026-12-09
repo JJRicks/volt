@@ -32,6 +32,7 @@ public final class PinReadHoldTest {
         lateAnswerNeverSettlesARetry();
         lateAnswerWindow();
         lostReadCostsOneRetry();
+        writeReadbackAfterALostRead();
         heldWaitsForItsOwnRead();
         pinAlreadyInPlaceSaysWhichWay();
         heldOutcomeAndSecondTapWiring();
@@ -195,7 +196,7 @@ public final class PinReadHoldTest {
         check(reply.contains("else if(pinHold.answeredBy(generation,answered)){if(pinStateMs!=0)pinStateUnavailable();endHeld(PinReadHold.End.READ_FAILED);}"), "A refused read drops it and says so");
         // #964 review, finding 1: every answer is matched to its read first; a late one touches nothing (no state, no release).
         int match = ble.indexOf("long answered=f.cmd==0x7a&&profile.role==0?pinReads.reply(now(),generation):PinReadHold.Reads.UNASKED;"),
-                skip = ble.indexOf("if(answered==PinReadHold.Reads.LATE)continue;");
+                skip = ble.indexOf("if(PinReadHold.Reads.ignored(answered,ownPinReadback(f)))continue;");
         check(match >= 0 && skip > match && read > skip && ble.indexOf("\n", skip) < read && ble.indexOf("\n", ble.indexOf("\n", skip) + 1) > read,
                 "A late answer is told apart first, and then touches nothing: no state, no pending flag, no release");
         int counted = ble.indexOf("if(cmd==0x7a){int link=generation;long read=pinReadSequence+1;pinReads.sent(read,link);handler.postDelayed(()->{if(link==generation)pinReads.timedOut(read,now());},4500);}");
@@ -302,6 +303,35 @@ public final class PinReadHoldTest {
         PinReadHold.Change next = h.hold(PIN, 1, USER, 1, 10_000, 3, null); reads.sent(3, 1);
         long own = reads.reply(10_100, 1);
         check(own == 3 && h.release(1, own) == next, "The next tap's read is answered and released: one lost read costs one retry");
+    }
+
+    /**
+     * #991 review, finding 1: a PIN read times out, then (its state still fresh from the read before) the rider turns the
+     * PIN on. The write is acknowledged and its own readback goes out within the lost read's late window, so its answer is
+     * taken for the lost read's: LATE. Before the fix every LATE answer was skipped, so the change the scooter applied
+     * ended "Change not confirmed" and the link was retried. Now the write's own readback, showing the PIN as asked,
+     * confirms it; it still releases no waiting change, and any other late answer is still ignored.
+     */
+    private static void writeReadbackAfterALostRead() {
+        PinReadHold.Reads reads = new PinReadHold.Reads();
+        reads.sent(1, 1); reads.timedOut(1, 4_500);
+        reads.sent(2, 1);
+        long answered = reads.reply(6_600, 1);
+        check(answered == PinReadHold.Reads.LATE, "The readback's answer is taken for the lost read's late answer");
+        check(!PinReadHold.Reads.ignored(answered, true), "The write's own readback, showing the PIN as asked, is not ignored: it confirms the write");
+        check(PinReadHold.Reads.ignored(answered, false), "Any other late answer is still ignored");
+        check(!PinReadHold.Reads.ignored(2, false) && !PinReadHold.Reads.ignored(PinReadHold.Reads.UNASKED, false), "An answer in time, or one nobody asked for, is never ignored");
+        PinReadHold h = new PinReadHold(); h.hold(PIN, 1, USER, 1, 6_000, 3, null);
+        check(h.release(1, answered) == null && !h.answeredBy(1, answered) && h.key() != null, "A late answer, even a write's readback, never releases a waiting change");
+        // In the controller: only the acknowledged PIN write's own readback (the read sent for it) that matches the asked state.
+        String ble = source("src/com/jjricks/volt/BleController.java");
+        String own = body(ble, "private boolean ownPinReadback(Protocol.Frame f){");
+        check(own.contains("f.cmd==0x7a&&profile.role==0&&mutation!=null&&mutation.key.equals(PinReadHold.PIN)&&mutation.sent&&mutation.ack&&pinReadToken==mutation.token&&ScooterCommands.pinReadbackMatches(f,mutation.target==1,mutation.desiredPin,true)"),
+                "Only the acknowledged PIN write's own readback, matching what it asked, counts");
+        int skip = ble.indexOf("if(PinReadHold.Reads.ignored(answered,ownPinReadback(f)))continue;"),
+                confirm = ble.indexOf("logMutation(mutation,CommandLog.Outcome.READBACK_SAME,-1,null);finishMutation(M.blePinConfirmed());");
+        check(skip >= 0 && confirm > skip && ble.indexOf("pinHold.release(generation,answered)", confirm) > confirm,
+                "The readback is let through to the usual confirmation, and the release still checks which read it answers");
     }
 
     /** The read a change waits for: never an earlier one, even one answered in time on this link. */

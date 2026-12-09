@@ -949,6 +949,8 @@ public final class BleController {
         if(guided(pending))stepTest();
         return false;
     }
+    /** A 0x7a answer that shows the scooter as the acknowledged PIN write asked, while that write waits for its readback. */
+    private boolean ownPinReadback(Protocol.Frame f){return f.cmd==0x7a&&profile.role==0&&mutation!=null&&mutation.key.equals(PinReadHold.PIN)&&mutation.sent&&mutation.ack&&pinReadToken==mutation.token&&ScooterCommands.pinReadbackMatches(f,mutation.target==1,mutation.desiredPin,true);}
     private void lookAtHeldChange(){if(mutation!=null&&!mutation.sent&&mutation.sendCondition!=null)mutation.sendCondition.holds();}
     private void incoming(byte[] bytes){
         if(simulating())return;
@@ -988,7 +990,9 @@ public final class BleController {
                 if(f.error()==0&&power.frame(f.cmd,awake()))pushed();
                 // The answer to a read that already timed out comes late: it is that read's, never a newer read's, so it is ignored (#964 review).
                 long answered=f.cmd==0x7a&&profile.role==0?pinReads.reply(now(),generation):PinReadHold.Reads.UNASKED;
-                if(answered==PinReadHold.Reads.LATE)continue;
+                // Except the PIN write's own readback (#991 review): after a read that timed out, the write's readback can be taken for that
+                // read's late answer, so a change the scooter applied would end not confirmed. One showing the scooter as asked confirms it.
+                if(PinReadHold.Reads.ignored(answered,ownPinReadback(f)))continue;
                 if(f.cmd==0x7a&&profile.role==0){pinReadPending=false;try{pinState=ScooterCommands.parsePin(f,true);pinStateMs=now();logCommand(CommandLog.Kind.READ,null,"pin",-1,CommandLog.Outcome.ACK,-1,null,null,-1);}
                     catch(Exception e){pinState=null;pinStateMs=0;logCommand(CommandLog.Kind.READ,null,"pin",-1,CommandLog.Outcome.REJECTED,f.error()&255,null,null,-1);pinStateUnavailable();endHeld(PinReadHold.End.READ_FAILED);}
                     if(mutation!=null&&mutation.key.equals("pin")&&mutation.sent&&mutation.ack&&pinReadToken==mutation.token&&ScooterCommands.pinReadbackMatches(f,mutation.target==1,mutation.desiredPin,true)){
