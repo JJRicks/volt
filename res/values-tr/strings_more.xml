@@ -1028,6 +1028,4 @@
     <string name="more_scooters_unreadable_first">Önce “Scooterlarım” ekranında Volt tarafından okunamayan kayıtlı scooter verilerini kenara ayırın.</string>
     <!-- src:7b7f35368c90212059114251c64accea07367b43 -->
     <string name="more_lab_faster_readings">Daha hızlı canlı okumalar</string>
-    <!-- src:67641e2b4a359dffdb4d0cad89266b81809796c9 -->
-    <string name="more_lab_faster_readings_sub">Sürüş ekranı, scooter’ın kendi güncellemeleri arasında scooter’dan canlı okumalar ister. Biraz daha fazla Bluetooth kullanır.</string>
 </resources>
