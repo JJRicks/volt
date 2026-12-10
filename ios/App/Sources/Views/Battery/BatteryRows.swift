@@ -298,38 +298,37 @@ struct ChargerRow: View {
     }
 }
 
-/// showChargerEstimateChoice: Auto, Stock or High-speed, with Android's intro and note.
-private struct ChargerSheet: View {
+/// showChargerEstimateChoice: Android's sheet (sheetContent: the title, its intro and the round close), Auto, Stock or
+/// High-speed on Volt's selector, and the note; as tall as what it holds. A pick saves and closes the sheet.
+struct ChargerSheet: View {
     @ObservedObject var connection: ScooterConnection
     @Environment(\.dismiss) private var dismiss
+    /// Set by the first pick: a second tap while the sheet goes saves nothing more.
+    @State private var picked = false
+
+    /// The selector's order (Auto, Stock, High-speed): nil is Auto.
+    static let choices: [ChargeSessionStore.Charger?] = [nil, .stock, .highSpeed]
 
     var body: some View {
         let chosen = connection.chosenCharger
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(L.chargerIntro).font(VoltType.body.font).foregroundStyle(VoltPalette.text)
-                    .fixedSize(horizontal: false, vertical: true)
-                Picker(L.chargerRow, selection: Binding(get: { chosen?.rawValue ?? "" }, set: { raw in
-                    connection.setChosenCharger(ChargeSessionStore.Charger(rawValue: raw))
-                    dismiss()
-                }).ticking()) {
-                    Text(L.chargerAuto).tag("")
-                    Text(L.chargerStock).tag(ChargeSessionStore.Charger.stock.rawValue)
-                    Text(L.chargerHighSpeed).tag(ChargeSessionStore.Charger.highSpeed.rawValue)
-                }
-                .pickerStyle(.segmented)
-                Text(L.chargerNote).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
+        VoltSheet(title: L.chargerRow) {
+            VoltSheetNote(text: L.chargerIntro)
+            VoltSegmentedChoices(title: L.chargerRow, labels: [L.chargerAuto, L.chargerStock, L.chargerHighSpeed],
+                                 selected: Self.choices.firstIndex(of: chosen)) { i in
+                // SegmentedSelector: the chosen choice again does nothing; a new one ticks, saves and closes.
+                let charger = Self.choices[i]
+                guard !picked, charger != chosen else { return }
+                VoltHaptics.tick()
+                picked = true
+                connection.setChosenCharger(charger)
+                dismiss()
             }
-            .padding(.horizontal, VoltMetrics.pageSide)
-            .padding(.top, 8)
-            .background(VoltPalette.background.ignoresSafeArea())
-            .navigationTitle(L.chargerRow)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L.done) { dismiss() } } }
+            .accessibilityIdentifier("estimate-charger-selector")
+            // mainChargerNote: a caption 12 dp under the selector.
+            Text(L.chargerNote).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 2)
         }
-        .presentationDetents([.medium, .large])
     }
 }
 

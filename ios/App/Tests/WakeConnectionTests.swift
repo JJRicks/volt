@@ -738,8 +738,8 @@ final class WakeFollowupTests: XCTestCase {
     }
     #endif
 
-    /// F06: the refresh choices are drawn in Volt's type, and stack when Volt's own text size alone won't fit them side
-    /// by side (the iPhone's text size unchanged).
+    /// F06: the refresh choices are drawn in Volt's type (Volt's selector since RX1), and wrap into rows when Volt's own
+    /// text size alone won't fit them side by side (the iPhone's text size unchanged).
     func testTheRefreshChoicesFollowVoltsTextSize() {
         let saved = VoltTextScale.factor
         defer { VoltTextScale.factor = saved }
@@ -750,6 +750,6 @@ final class WakeFollowupTests: XCTestCase {
         }
         let normal = height(1), large = height(2)
         XCTAssertLessThan(normal, 70, "side by side at 100%")
-        XCTAssertGreaterThan(large, normal * 2.5, "stacked at Volt's 200% with the iPhone at its default size")
+        XCTAssertGreaterThan(large, normal * 1.8, "wrapped into rows at Volt's 200% with the iPhone at its default size")
     }
 }

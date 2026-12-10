@@ -18,6 +18,34 @@ final class BackupTransaction {
     private static final String[] FOLDERS = {"rides", "phone-rides", "charge-recordings"};
     private BackupTransaction() { }
 
+    /** Refuses in the restore's own words (NO_SPACE) unless `need` bytes are free where a restore works: the restore's
+     * own writes, and a merge review's (BackupArchive.checkRoom, #1042 r1 F03). */
+    static void requireSpace(BackupArchive.Storage storage, long need) throws BackupException {
+        if (storage.usableSpace(storage.work()) < need) throw new BackupException(BackupException.Code.NO_SPACE, M.backupEngineNotEnoughFreeStorage());
+    }
+    /**
+     * A write that ran out of space partway (ENOSPC, or a quota) refused as requireSpace refuses, for any space free now
+     * (#1054 r1 F04's backstop: a merge review's own writes, which its check sized before any of them). Any other failure
+     * comes back as it is.
+     */
+    static IOException spaceRefusal(BackupArchive.Storage storage, IOException failure) {
+        if (failure instanceof BackupException || !outOfSpace(failure)) return failure;
+        try { requireSpace(storage, Long.MAX_VALUE); }
+        catch (BackupException refused) { refused.addSuppressed(failure); return refused; }
+        return failure;
+    }
+    /** Whether a failure, or one it was caused by, says the storage ran out of space: the errno's name (Android's
+     * libcore), or its system text (ENOSPC's "No space left on device", EDQUOT's "Disk quota exceeded"). */
+    static boolean outOfSpace(Throwable failure) {
+        for (Throwable t = failure; t != null; t = t.getCause()) {
+            String text = t instanceof java.nio.file.FileSystemException ? ((java.nio.file.FileSystemException) t).getReason() + " " + t.getMessage() : t.getMessage();
+            String said = text == null ? "" : text.toLowerCase(Locale.ROOT);
+            if (said.contains("enospc") || said.contains("edquot") || (said.contains("space") && said.contains("left")) || said.contains("quota")) return true;
+            if (t.getCause() == t) break;
+        }
+        return false;
+    }
+
     static void apply(BackupArchive.Storage storage, BackupArchive.Plan approved) throws IOException {
         if (approved == null) throw new BackupException(M.backupEngineReviewBackupFirst());
         BackupArchive.Prepared prepared = approved.prepared;
@@ -46,7 +74,7 @@ final class BackupTransaction {
         if (history && databaseExisted) need += database.length() * (approved.replace ? 1 : 2);
         if (history && !approved.replace && incomingDatabase.isFile()) need += incomingDatabase.length();
         for (String root : roots) need += size(new File(storage.files(), root));
-        if (storage.usableSpace(storage.work()) < need) throw new BackupException(BackupException.Code.NO_SPACE, M.backupEngineNotEnoughFreeStorage());
+        requireSpace(storage, need);
         File merged = new File(prepared.directory, "merged.db");
         try {
             if (history && !approved.replace) progress.step(RestoreProgress.HISTORY, 0, RestoreProgress.UNCOUNTED);

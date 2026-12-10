@@ -252,6 +252,10 @@ public final class RideWarningCodesTest {
         first.flushIndex();
         // A new process reads summaries from the saved index, which keeps no warning codes: they are unknown, not none.
         RideStore cold = new RideStore(rides, true, index);
+        // Its index thread seeds the cache from the saved entries; let that finish first, as it does long before Rides
+        // opens. A seed still running could put a ride's saved entry (codes unknown) over the replay below, so the second
+        // withWarningCodes replayed again (english-proof on Dec 9 2026: "then served from memory").
+        cold.flushIndex();
         RideStore.Summary saved = cold.get(recorded.id);
         check(saved != null && saved.warningCodes == null, "from the index: unknown");
         long before = RideStore.replays.get();

@@ -6,11 +6,14 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.Reader;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -1798,27 +1801,139 @@ public final class RideStore {
     /** Only used on private staging after the rider explicitly chooses a destination scooter. */
     static void reassignJournal(File source, String profile) throws IOException { reassignJournal(source, source, profile); }
     /** The journal at `source` (the stage's kept original, 2.0.9), rewritten for `profile` into `destination`'s place. */
-    static void reassignJournal(File source, File destination, String profile) throws IOException {
-        if (profile == null || profile.isEmpty() || profile.length() > 160)
-            throw new IOException("Choose a destination scooter.");
+    static void reassignJournal(File source, File destination, String profile) throws IOException { reassignJournal(source, destination, profile, null); }
+    /**
+     * reassignJournal, and with `own`: true when writing the result back for `own` gives `source` byte for byte (its first
+     * accepted START named `own`, and its bytes are its records as csvRow writes them, which a journal Volt wrote always
+     * is), so a restore's stage needn't keep the source to get it back (#1042 r1 F03, Android's port). Checked by digest
+     * in the same read, before the rename; false whenever it can't tell.
+     */
+    static boolean reassignJournal(File source, File destination, String profile, String own) throws IOException { return reassignJournal(source, destination, profile, own, null); }
+    /**
+     * reassignJournal with `own`, and a `mark` created (new and empty) before the result is installed when it says true, so
+     * a journal written that way never stands without its mark (#1054 r1 F06). A mark that can't be created refuses the
+     * write before the install; an install that fails removes the mark again.
+     */
+    static boolean reassignJournal(File source, File destination, String profile, String own, File mark) throws IOException {
+        destination(profile);
         File temporary = new File(source.getPath() + ".mapping");
-        boolean mapped = false;
-        try (Reader in = new BufferedReader(new InputStreamReader(new FileInputStream(source), "UTF-8"));
-                FileOutputStream bytes = new FileOutputStream(temporary);
-                Writer out = new BufferedWriter(new OutputStreamWriter(bytes, "UTF-8"))) {
-            List<String> record;
-            while ((record = csvRecord(in)) != null) {
-                if (!mapped && acceptedStartRecord(record)) {
-                    record.set(6, profile); mapped = true;
-                }
-                out.write(csvRow(record));
-            }
+        Mapped mapped;
+        try (FileOutputStream bytes = new FileOutputStream(temporary)) {
+            OutputStream out = new java.io.BufferedOutputStream(bytes, 1 << 16);
+            mapped = mapRecords(source, profile, own != null, out);
             out.flush(); bytes.getFD().sync();
         } catch (IOException failure) { temporary.delete(); throw failure; }
+        boolean reversible = own != null && own.equals(mapped.scooter) && mapped.canonical != null && mapped.raw != null
+                && mapped.canonicalSize == mapped.rawSize && MessageDigest.isEqual(mapped.canonical, mapped.raw);
+        boolean marked = false;
         try {
-            if (!mapped || !profile.equals(inspectStaged(temporary).scooterId) || !temporary.renameTo(destination))
-                throw new IOException("Could not associate the restored ride.");
-        } catch (IOException failure) { temporary.delete(); throw failure; }
+            if (mapped.scooter == null || !profile.equals(inspectStaged(temporary).scooterId)) throw notAssociated();
+            if (reversible && mark != null) { if (!mark.createNewFile()) throw notAssociated(); marked = true; }
+            if (!temporary.renameTo(destination)) throw notAssociated();
+        } catch (IOException failure) { temporary.delete(); if (marked) mark.delete(); throw failure; }
+        return reversible;
+    }
+    /**
+     * Whether a journal's bytes are its records as csvRow writes them (as every journal Volt wrote is), from its bytes
+     * alone, without parsing them (#1054 r1 F04): before a review writes, it reserves the space of each copy it will keep
+     * (rewrite() keeps the journal of a ride whose bytes writing back can't give). An estimate only: the rewrite's own
+     * digest decides what is kept, and a review that runs out of space anyway is refused for space. False for a quoted
+     * field csvRow wouldn't quote, a CR outside quotes (CRLF), a partial last row, or bytes that aren't UTF-8.
+     */
+    static boolean canonical(File journal) throws IOException {
+        // 0: a field's start; 1: in a plain field; 2: in quotes; 3: a quote in quotes (the end, or the first of two).
+        int state = 0, more = 0, last = -1; boolean needs = false;
+        byte[] buffer = new byte[1 << 16];
+        try (InputStream in = new FileInputStream(journal)) {
+            for (int n; (n = in.read(buffer)) > 0; ) for (int i = 0; i < n; i++) {
+                int b = buffer[i] & 0xff; last = b;
+                if (more > 0) { if ((b & 0xc0) != 0x80) return false; more--; continue; }
+                if (b >= 0x80) {
+                    if (b >= 0xc2 && b <= 0xdf) more = 1; else if (b >= 0xe0 && b <= 0xef) more = 2; else if (b >= 0xf0 && b <= 0xf4) more = 3; else return false;
+                    if (state == 3) return false;
+                    if (state == 0) state = 1;
+                    continue;
+                }
+                if (state == 2) { if (b == '"') state = 3; else if (b == ',' || b == '\n' || b == '\r') needs = true; }
+                else if (state == 3) {
+                    if (b == '"') { state = 2; needs = true; }
+                    else if ((b == ',' || b == '\n') && needs) state = 0;
+                    else return false;
+                }
+                else if (b == ',' || b == '\n') state = 0;
+                else if (b == '\r') return false;
+                else if (b == '"') { if (state == 1) return false; state = 2; needs = false; }
+                else state = 1;
+            }
+        }
+        return state == 0 && more == 0 && last == '\n';
+    }
+    /**
+     * The size and SHA-256 (RideArchive.digest's) of the journal reassignJournal would write for `profile`, written nowhere:
+     * a ride this phone has already is compared as it would be restored, without a second copy in the stage (#1042 r1
+     * F03). Refused as reassignJournal refuses a journal with no START to name. reassignJournal's last check (the written
+     * file replays to its STOP) has no file to read here: staging lists only journals that replay to their STOP, and the
+     * ride is never added (this phone has it), so a review compares it rather than refusing.
+     */
+    static Digest reassignedDigest(File source, String profile) throws IOException {
+        destination(profile);
+        MessageDigest hash = sha256(); long[] size = {0};
+        OutputStream sink = new OutputStream() {
+            @Override public void write(int b) { hash.update((byte) b); size[0]++; }
+            @Override public void write(byte[] b, int off, int len) { hash.update(b, off, len); size[0] += len; }
+        };
+        Mapped mapped = mapRecords(source, profile, false, sink);
+        if (mapped.scooter == null) throw notAssociated();
+        return new Digest(size[0], hash.digest());
+    }
+    /** A scooter a journal can be written for: refused as the rider's choice otherwise. */
+    private static void destination(String profile) throws IOException {
+        if (profile == null || profile.isEmpty() || profile.length() > 160)
+            throw new IOException("Choose a destination scooter.");
+    }
+    private static IOException notAssociated() { return new IOException("Could not associate the restored ride."); }
+    /** A journal's size and SHA-256. */
+    static final class Digest {
+        final long size; final byte[] sha256;
+        Digest(long size, byte[] sha256) { this.size = size; this.sha256 = sha256; }
+        boolean matches(long size, byte[] sha256) { return this.size == size && MessageDigest.isEqual(this.sha256, sha256); }
+    }
+    /** What mapRecords met: the replaced START's own scooter (null: none was replaced) and, when asked, the size and
+     * SHA-256 of the source as read and of its records written back as they were. */
+    private static final class Mapped { String scooter; byte[] canonical, raw; long canonicalSize, rawSize; }
+    /**
+     * The records of `source`, read as reassignJournal always read them (UTF-8, RFC 4180), with the first accepted START's
+     * scooter replaced by `profile`, written as csvRow writes them into `out`. `canonical`: also the digest of the source's
+     * bytes as read and of each record as csvRow writes it unchanged.
+     */
+    private static Mapped mapRecords(File source, String profile, boolean canonical, OutputStream out) throws IOException {
+        Mapped result = new Mapped();
+        MessageDigest raw = canonical ? sha256() : null, rows = canonical ? sha256() : null;
+        long[] rawSize = {0};
+        InputStream file = new FileInputStream(source);
+        InputStream counted = !canonical ? file : new java.io.FilterInputStream(file) {
+            @Override public int read() throws IOException { int b = super.read(); if (b >= 0) { raw.update((byte) b); rawSize[0]++; } return b; }
+            @Override public int read(byte[] b, int off, int len) throws IOException { int n = super.read(b, off, len); if (n > 0) { raw.update(b, off, n); rawSize[0] += n; } return n; }
+            @Override public long skip(long n) throws IOException { throw new IOException("skip"); }
+        };
+        try (Reader in = new BufferedReader(new InputStreamReader(counted, "UTF-8"))) {
+            List<String> record;
+            while ((record = csvRecord(in)) != null) {
+                byte[] row = csvRow(record).getBytes(StandardCharsets.UTF_8);
+                if (rows != null) { rows.update(row); result.canonicalSize += row.length; }
+                if (result.scooter == null && acceptedStartRecord(record)) {
+                    result.scooter = record.get(6);
+                    record.set(6, profile);
+                    row = csvRow(record).getBytes(StandardCharsets.UTF_8);
+                }
+                out.write(row);
+            }
+        }
+        if (canonical) { result.canonical = rows.digest(); result.raw = raw.digest(); result.rawSize = rawSize[0]; }
+        return result;
+    }
+    private static MessageDigest sha256() {
+        try { return MessageDigest.getInstance("SHA-256"); } catch (java.security.NoSuchAlgorithmException missing) { throw new AssertionError(missing); }
     }
 
     private static CurrentDirection direction(String value) {
