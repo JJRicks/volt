@@ -2603,6 +2603,8 @@ public final class MoreScreen implements AppScreen {
     private final class LabSheet {
         final ScooterCommands.Feature feature; final AlertDialog dialog; final boolean verify;
         final TextView now, warn, reason, go, back, progress, question, unfinishedText, refusedNote; final LadderPill status;
+        /** Under Worked here for a control whose effect only shows while riding: accepted, not proven (CompatibilityReport.acceptedOnly). */
+        final TextView rideNote;
         final LinearLayout controls, observe, unfinished;
         final List<Ui.RadioDot> dots = new ArrayList<>(); final List<Integer> values = new ArrayList<>(); final List<View> nowTags = new ArrayList<>();
         SeekBar slider; TextView sliderValue; final List<Integer> range = new ArrayList<>();
@@ -2631,6 +2633,11 @@ public final class MoreScreen implements AppScreen {
             // A refusal is the scooter's own answer: say so plainly, so the same try isn't repeated in hope.
             refusedNote = ui.caption(T.moreLabRefusedNote());
             refusedNote.setPadding(ui.dp(4), ui.dp(10), ui.dp(4), 0); refusedNote.setTag("lab-refused"); refusedNote.setVisibility(View.GONE); body.addView(refusedNote);
+            // The scooter read energy recovery back as set, but some models ride the same: say it was accepted, no more.
+            rideNote = ui.caption(T.moreLabAcceptedRideNote());
+            rideNote.setPadding(ui.dp(4), ui.dp(10), ui.dp(4), 0);
+            rideNote.setVisibility(View.GONE);
+            body.addView(rideNote);
             // While a try runs: what Volt is doing, then the owner's answer.
             progress = ui.text("", 14, false); progress.setTextColor(ui.muted); progress.setPadding(ui.dp(4), ui.dp(12), ui.dp(4), ui.dp(4));
             progress.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); progress.setTag("lab-progress"); body.addView(progress);
@@ -2765,6 +2772,8 @@ public final class MoreScreen implements AppScreen {
             TestJournal.Entry last = ble.simulating() || live != null ? null : ble.latestTry(feature.key);
             boolean refused = last != null && last.resolved && "refused".equals(CompatibilityReport.tryResult(last));
             refusedNote.setVisibility(refused && !held ? View.VISIBLE : View.GONE);
+            boolean acceptedOnly = last != null && last.resolved && !held && CompatibilityReport.acceptedOnly(feature.key, CompatibilityReport.tryResult(last));
+            rideNote.setVisibility(acceptedOnly ? View.VISIBLE : View.GONE);
             go.setText(selected == null ? (refused ? T.commonTryAgain() : T.moreLabTry()) : current != null && selected.equals(current) ? T.moreLabAlready(labValue(feature, d, selected))
                     : (refused ? T.moreLabTryAgainValue(labValue(feature, d, selected)) : T.moreLabTryValue(labValue(feature, d, selected))));
             go.setContentDescription(go.getText()); go.setEnabled(d.available() && !busy && change);

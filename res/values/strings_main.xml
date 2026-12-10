@@ -89,6 +89,14 @@
     <string name="main_lock_switch_unavailable" volt:screen="Home lock row" volt:purpose="screen reader" volt:safety="lock">Electronic lock state unavailable</string>
     <string name="main_lock_switch_locked" volt:screen="Home lock row" volt:purpose="screen reader" volt:safety="lock">Electronic lock, locked. Double-tap or slide to unlock</string>
     <string name="main_lock_switch_unlocked" volt:screen="Home lock row" volt:purpose="screen reader" volt:safety="lock">Electronic lock, unlocked. Double-tap or slide to lock</string>
+    <!-- Said while a tap to unlock waits to go out to the scooter: the switch is still locked, and a double-tap takes the tap back. -->
+    <string name="main_lock_switch_locked_cancel" volt:screen="Home lock row" volt:purpose="screen reader" volt:safety="lock">Electronic lock, locked. Double-tap to cancel unlocking</string>
+    <!-- Said while a tap to lock waits to go out to the scooter: the switch is still unlocked, and a double-tap takes the tap back. -->
+    <string name="main_lock_switch_unlocked_cancel" volt:screen="Home lock row" volt:purpose="screen reader" volt:safety="lock">Electronic lock, unlocked. Double-tap to cancel locking</string>
+    <!-- Said once the unlock has gone out and Volt waits for the scooter to confirm it: it can't be taken back then. -->
+    <string name="main_lock_switch_locked_sent" volt:screen="Home lock row" volt:purpose="screen reader" volt:safety="lock">Electronic lock, locked. Waiting for the scooter to unlock</string>
+    <!-- Said once the lock has gone out and Volt waits for the scooter to confirm it: it can't be taken back then. -->
+    <string name="main_lock_switch_unlocked_sent" volt:screen="Home lock row" volt:purpose="screen reader" volt:safety="lock">Electronic lock, unlocked. Waiting for the scooter to lock</string>
     <string name="main_lock_unavailable" volt:screen="Home lock row" volt:purpose="state" volt:ladder="full" volt:safety="lock">Unavailable</string>
     <!-- Drawn on the slide switch when Unavailable does not fit it; narrower still, the switch shows a cross icon. -->
     <string name="main_lock_unavailable_short" volt:screen="Narrow lock switch" volt:purpose="switch word" volt:ladder="short" volt:safety="lock">Unavailable</string>
