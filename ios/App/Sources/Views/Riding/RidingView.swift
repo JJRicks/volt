@@ -581,8 +581,9 @@ struct RidingBrightnessSlider: View {
 /// each new one. Hidden from VoiceOver, as Android's (IMPORTANT_FOR_ACCESSIBILITY_NO): − and + are its accessible way.
 struct RidingBrightnessTrack: View {
     @ObservedObject var model: RidingModel
-    /// The notch this touch last picked; -1 between touches (Track.dragged).
-    @State private var dragged = -1
+    /// The notch this touch last picked; -1 between touches (Track.dragged). Gesture state, so a touch the system cancels
+    /// (a call) lets it go too, never only a touch that ends (#1056 r1 F05).
+    @GestureState private var dragged = -1
 
     var body: some View {
         GeometryReader { g in
@@ -590,15 +591,18 @@ struct RidingBrightnessTrack: View {
             Canvas { ctx, size in RidingBrightnessTrack.draw(&ctx, size: size, notch: notch) }
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .local)
-                    .onChanged { value in
+                    .updating($dragged) { value, dragged, _ in
                         let picked = RidingBrightnessTrack.notch(at: value.location.x, width: g.size.width)
-                        if picked != dragged { model.brightnessTouch(picked) }
+                        if RidingBrightnessTrack.picks(picked, dragged: dragged, shown: model.snapshot.notch) { model.brightnessTouch(picked) }
                         dragged = picked
-                    }
-                    .onEnded { _ in dragged = -1 })
+                    })
         }
         .accessibilityHidden(true)
     }
+
+    /// Whether a touch at `picked` chooses it: a notch new to this touch, or one − or + moved the level off since the touch
+    /// last picked it (#1056 r1 F05). The model then ticks only for a notch other than the one shown.
+    static func picks(_ picked: Int, dragged: Int, shown: Int) -> Bool { picked != dragged || picked != shown }
 
     /// The rail's ends, 14 pt in from each side.
     static let inset: CGFloat = 14

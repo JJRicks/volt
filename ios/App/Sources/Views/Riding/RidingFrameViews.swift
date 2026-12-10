@@ -104,10 +104,12 @@ struct RidingStoppedOver<Content: View>: View {
         ZStack {
             content().modifier(RidingDiscFrame(progress: motion.progress, part: .readout))
             if motion.present {
-                // A refused tap's words float at the foot (RidingModel.refuse: Android's toast), so the row never moves.
+                // A refused tap's words float above these controls (RidingModel.refuse: Android's toast), so the row never
+                // moves and the message never covers the switch (#1056 r1 F04: RidingMessageFloor).
                 VStack(alignment: stacked ? .leading : .center, spacing: 6) {
                     if stacked { column } else { row }
                 }
+                .anchorPreference(key: RidingMessageFloor.Key.self, value: .bounds) { [$0] }
                 .frame(maxWidth: stacked ? CGFloat(RidingFrames.STOPPED_CONTROLS_STACKED_MAX_DP) : nil)
                 .frame(maxWidth: stacked ? .infinity : nil, maxHeight: stacked ? .infinity : nil, alignment: .bottomLeading)
                 .opacity(Double(s.chromeAlpha))
@@ -338,7 +340,7 @@ struct RidingFocusFrame: View {
     /// jumps as the link drops, and goes only where the big reading isn't the speed (showSpeedLast: INVISIBLE or GONE).
     private var head: some View {
         let speed = s.spots["big"] == RidingLayout.SPEED
-        return RidingFocusHead(model: model, big: s.spots["big"], unitBelow: !(side && short), belowRoom: speed) {
+        return RidingFocusHead(model: model, big: s.spots["big"], unitBelow: !(side && short), belowRoom: speed, gauge: gauge("big")) {
             RidingCell(shown: shown("big"), maxSize: 200, unitBelow: !(side && short), below: speed ? s.speedLast : nil, belowRoom: speed,
                        gauge: gauge("big"))
         }

@@ -195,6 +195,114 @@ final class RidingLeftoversRenderTests: XCTestCase {
         XCTAssertTrue(frames.contains("noteBelow: false"), "riding mode's lock bar shows no note line")
     }
 
+    // MARK: #1056 r1 F02: a refusal under a riding sheet waits for it
+
+    /// The review's order: Lock tapped while still rolling, the tune menu's editor opened at once, the refusal comes under
+    /// it. It buzzes then, waits while the sheet is up, and shows for its full long toast once the sheet closes.
+    @MainActor func testARefusalUnderTheEditorWaitsForItToClose() throws {
+        pick(RidingLayout.FOCUS)
+        connect()
+        let m = open()
+        stop(m)
+        let wasLocked = app.connection?.controls.lock.state == .locked
+        transport.ride(speedTenths: 8); clock.advance(500); settle()
+        m.lockTap(!wasLocked); settle()
+        XCTAssertTrue(m.lockQueue.waiting)
+        XCTAssertTrue(m.openPicker(), "the tune menu opens while the stopped controls show")
+        VoltHaptics.played = []
+        for _ in 0..<7 { transport.ride(speedTenths: 8); clock.advance(1_000); settle() }
+        let moving = CapabilityResolver.text(.moving)
+        XCTAssertEqual(m.lockNote, moving)
+        XCTAssertEqual(VoltHaptics.played, ["reject"], "the buzz comes with the refusal")
+        XCTAssertNotEqual(app.rides.message?.text, moving, "nothing floats under the sheet")
+        XCTAssertEqual(m.heldWords, moving)
+        m.pickerDismissed()
+        let shown = try XCTUnwrap(app.rides.message, "the sheet closed: the words show")
+        XCTAssertEqual(shown.text, moving)
+        XCTAssertTrue(shown.long, "the whole 3.5 s from now")
+        XCTAssertNil(m.heldWords)
+        XCTAssertEqual(VoltHaptics.played, ["reject"], "no second buzz")
+        m.close()
+    }
+
+    /// The other order: the words showing, then a sheet opens (the editor, or Range at this pace's): they come down at once
+    /// and show again for a full long toast when it closes. Held words go with riding mode, and a message that isn't
+    /// riding mode's own stays put.
+    @MainActor func testARefusalShowingWhenASheetOpensShowsAgainAfter() throws {
+        pick(RidingLayout.FOCUS)
+        connect()
+        let m = open()
+        stop(m)
+        let moving = CapabilityResolver.text(.moving)
+        m.lockBarNote(moving)
+        let first = try XCTUnwrap(app.rides.message)
+        XCTAssertTrue(m.openPicker())
+        XCTAssertNil(app.rides.message, "taken down under the sheet")
+        XCTAssertEqual(m.heldWords, moving)
+        m.pickerDismissed()
+        let again = try XCTUnwrap(app.rides.message)
+        XCTAssertEqual(again.text, moving)
+        XCTAssertNotEqual(again.serial, first.serial, "shown afresh, for its full time")
+        // Range at this pace's sheet holds the same way.
+        m.learningSheet = RidingModel.LearningSheet(why: .LEARNING, title: "Range", lines: [])
+        XCTAssertNil(app.rides.message)
+        m.learningSheet = nil
+        XCTAssertEqual(app.rides.message?.text, moving)
+        // Another part of Volt's message is never taken down by a riding sheet.
+        app.rides.notify("Elsewhere")
+        XCTAssertTrue(m.openPicker())
+        XCTAssertEqual(app.rides.message?.text, "Elsewhere")
+        XCTAssertNil(m.heldWords)
+        // Held when riding mode closes: dropped.
+        m.lockBarNote("Lock not confirmed.")
+        XCTAssertEqual(m.heldWords, "Lock not confirmed.")
+        m.close()
+        XCTAssertNil(m.heldWords)
+        XCTAssertEqual(app.rides.message?.text, "Elsewhere", "nothing shows after closing")
+    }
+
+    // MARK: #1056 r1 F05: a cancelled drag never latches its notch
+
+    /// Track.dragged as gesture state (cleared when the system cancels a touch), and a touch on a notch − or + has moved
+    /// the level off picks it again even if the touch had picked it before.
+    @MainActor func testTheTrackPicksANotchTheButtonsMovedOff() throws {
+        XCTAssertTrue(RidingBrightnessTrack.picks(5, dragged: -1, shown: 6), "a new touch")
+        XCTAssertFalse(RidingBrightnessTrack.picks(5, dragged: 5, shown: 5), "the same notch in one drag: once")
+        XCTAssertTrue(RidingBrightnessTrack.picks(5, dragged: 5, shown: 6), "a latch left by a cancelled drag, then +: picks")
+        pick(RidingLayout.FOCUS)
+        connect()
+        let m = open()
+        m.brightnessTouch(5)
+        let latched = m.snapshot.notch
+        XCTAssertEqual(latched, 5)
+        m.brightnessStep(1)
+        XCTAssertEqual(m.snapshot.notch, 6)
+        VoltHaptics.played = []
+        if RidingBrightnessTrack.picks(5, dragged: latched, shown: m.snapshot.notch) { m.brightnessTouch(5) }
+        XCTAssertEqual(m.snapshot.notch, 5, "the tap on the latched notch lands")
+        XCTAssertEqual(VoltHaptics.played, ["tick"])
+        m.close()
+        let views = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../Sources/Views").standardized
+        let source = try String(contentsOf: views.appendingPathComponent("Riding/RidingView.swift"), encoding: .utf8)
+        XCTAssertTrue(source.contains("@GestureState private var dragged"), "cleared on a cancelled touch")
+    }
+
+    // MARK: #1056 r1 F01: unit-line chips clear a moved battery's strip
+
+    /// ChipsHead.unitLinePlace measures the number view alone: the unit line's box is the number's box less the strip
+    /// under it while the strip fits, else the whole box.
+    func testTheUnitLineBoxLeavesTheStripOut() {
+        let box = CGSize(width: 669, height: 400)
+        let less = RidingFocusHead<EmptyView>.numberBox(box, gauge: .STRIP_BELOW, maxSize: 200, unitBelow: true)
+        XCTAssertEqual(less.height, box.height - CGFloat(RidingFocus.belowDp(.STRIP_BELOW)))
+        XCTAssertEqual(less.width, box.width)
+        XCTAssertEqual(RidingFocusHead<EmptyView>.numberBox(box, gauge: nil, maxSize: 200, unitBelow: true), box)
+        XCTAssertEqual(RidingFocusHead<EmptyView>.numberBox(box, gauge: .BESIDE, maxSize: 200, unitBelow: true), box)
+        let tiny = CGSize(width: 669, height: 30)
+        XCTAssertEqual(RidingFocusHead<EmptyView>.numberBox(tiny, gauge: .STRIP_BELOW, maxSize: 200, unitBelow: true), tiny,
+                       "no strip where it doesn't fit")
+    }
+
     // MARK: B21 the track's touches
 
     /// RidingDisplay.Track: a touch on another notch chooses it and ticks; the notch already shown does nothing; nothing
@@ -332,23 +440,95 @@ final class RidingLeftoversRenderTests: XCTestCase {
         m.close()
     }
 
-    /// B28: a refused stopped-only Lock tap while moving: its words float at the foot (riding mode's message overlay).
-    func testLockRefusalFloatsRender() throws {
-        let dir = try renderDir
+    /// B28 and #1056 r1 F04: a Lock refusal floats over riding mode's own cover, above the stopped controls (never over
+    /// Lock: its foot at least 8 pt over the switch's top), in Focus, Halo and Trace, with the slider (Fixed) and without
+    /// it (the phone's brightness), at 375, 393 and 440 pt and the default and largest text; and at the foot while moving.
+    /// The layout is checked every run; the pictures are written with RENDER_DIR set (dark and light).
+    func testLockRefusalClearsTheStoppedControlsRender() throws {
+        let dir = ProcessInfo.processInfo.environment["RENDER_DIR"]
+        let moving = CapabilityResolver.text(.moving)
+        connect()
+        for frame in [RidingLayout.FOCUS, RidingLayout.HALO, RidingLayout.TRACE] {
+            for slider in [true, false] {
+                settings.set(slider ? RidingBrightness.FIXED : RidingBrightness.PHONE, forKey: RidingBrightness.MODE_KEY)
+                pick(frame)
+                let m = open()
+                XCTAssertEqual(m.snapshot.sliderShown, slider)
+                stop(m)
+                let name = "lock-refused-\(frame)-\(slider ? "slider" : "phone")"
+                try placeRefusal(name, dir, model: m, styles: dir == nil ? [.dark] : [.dark, .light]) { lock, message in
+                    let lock = try XCTUnwrap(lock, "\(name): the Lock switch shows")
+                    let message = try XCTUnwrap(message, "\(name): the message shows")
+                    let capsuleFoot = message.maxY - CGFloat(ShortRideUndoLayout.margin)
+                    XCTAssertGreaterThan(message.height, CGFloat(ShortRideUndoLayout.margin) + 20, "\(name): words laid out")
+                    XCTAssertLessThanOrEqual(capsuleFoot, lock.minY - RidingMessageFloor.clear + 0.5, "\(name): clear of Lock")
+                } refuse: { m.lockBarNote(moving) }
+                m.close()
+            }
+        }
+        // Moving: no stopped controls, the words at the foot.
+        settings.set(RidingBrightness.PHONE, forKey: RidingBrightness.MODE_KEY)
         pick(RidingLayout.FOCUS)
+        let m = open()
+        ride(m, tenths: 184)
+        try placeRefusal("lock-refused-moving", dir, model: m, styles: dir == nil ? [.dark] : [.dark, .light]) { lock, message in
+            XCTAssertNil(lock, "moving: no Lock")
+            let message = try XCTUnwrap(message)
+            XCTAssertGreaterThan(message.maxY, 600, "at the foot")
+        } refuse: { m.lockBarNote(moving) }
+        m.close()
+    }
+
+    /// Riding mode's cover with a freshly floated message (each shot floats it again: it lasts 3.5 s), the Lock switch's
+    /// and the message's frames read back, and the picture written when `dir` is given.
+    private func placeRefusal(_ name: String, _ dir: String?, model: RidingModel, styles: [UIUserInterfaceStyle],
+                              check: (CGRect?, CGRect?) throws -> Void, refuse: () -> Void) throws {
+        let app = self.app!
+        for (width, height) in Self.windows {
+            for style in styles {
+                for (size, label) in [(DynamicTypeSize.large, "default"), (.accessibility5, "largest")] {
+                    var lock: CGRect?, message: CGRect?
+                    refuse()
+                    let view = RidingScreenCover(model: model, leave: {})
+                        .environment(\.ridingLockFrame) { lock = $0 }
+                        .environment(\.ridingMessageFrame) { if $0.height > CGFloat(ShortRideUndoLayout.margin) + 1 { message = $0 } }
+                        .environmentObject(app)
+                        .environment(\.dynamicTypeSize, size)
+                    let host = UIHostingController(rootView: view)
+                    host.overrideUserInterfaceStyle = style
+                    let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+                    let window = UIWindow(frame: bounds)
+                    window.overrideUserInterfaceStyle = style
+                    window.rootViewController = host
+                    window.makeKeyAndVisible()
+                    host.view.frame = bounds
+                    host.view.layoutIfNeeded()
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+                    if let dir {
+                        let format = UIGraphicsImageRendererFormat()
+                        format.scale = 2
+                        let image = UIGraphicsImageRenderer(bounds: bounds, format: format).image { _ in
+                            host.view.drawHierarchy(in: bounds, afterScreenUpdates: true)
+                        }
+                        let file = "rb3-\(name)-w\(Int(width))-\(style == .dark ? "dark" : "light")-\(label).png"
+                        try XCTUnwrap(image.pngData()).write(to: URL(fileURLWithPath: dir).appendingPathComponent(file))
+                    }
+                    window.isHidden = true
+                    window.rootViewController = nil
+                    try check(lock, message)
+                }
+            }
+        }
+    }
+
+    /// #1056 r1 F01: the iPhone Duo open, Battery as Focus's big reading with its strip, chips on the unit line clear of it.
+    func testFocusDuoBatteryChipsRender() throws {
+        let dir = try renderDir
+        pick(RidingLayout.FOCUS, ["big": RidingLayout.BATTERY, "chip_1": RidingLayout.BATTERY_TEMPERATURE, "chip_2": RidingLayout.CLOCK])
         connect()
         let m = open()
-        stop(m)
         ride(m, tenths: 184)
-        m.lockTap(app.connection?.controls.lock.state != .locked)
-        settle()
-        XCTAssertNotNil(app.rides.message)
-        let app = self.app!
-        try shoot("lock-refused", dir) {
-            RidingView(model: m, leave: {})
-                .overlay(alignment: .bottom) { RideOverlay(parts: .messages).padding(.bottom, 8) }
-                .environmentObject(app)
-        }
+        try shoot("focus-duo-battery-chips", dir, windows: [(669, 951), (951, 669)]) { RidingView(model: m, leave: {}) }
         m.close()
     }
 

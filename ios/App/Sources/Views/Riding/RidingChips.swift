@@ -411,6 +411,8 @@ struct RidingFocusHead<Number: View>: View {
     var unitBelow = true
     /// What RidingCell puts above and below the number: its label, and the Last line's room.
     var belowRoom = false
+    /// The big number's gauge under it (a moved battery's strip), as its RidingCell is given it: nil for none.
+    var gauge: RidingFocus.Gauge? = nil
     @ViewBuilder let number: () -> Number
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.ridingLabelCap) private var labelCap
@@ -420,12 +422,21 @@ struct RidingFocusHead<Number: View>: View {
         RidingFrames.FOCUS_CHIPS.compactMap { model.snapshot.spots[$0] }.filter { RidingLayout.shows($0) }
     }
 
-    /// The number's box in the head: under the cell's label (and its 2 pt), over the Last line's room.
+    /// The number's box in the head: under the cell's label (and its 2 pt), over the Last line's room, and over a moved
+    /// battery's strip while it fits (RidingGaugedNumber): ChipsHead.unitLinePlace measures the number view alone, the
+    /// Cell's gauge under it, so unit-line chips never run over the strip (#1056 r1 F01).
     private func box(_ size: CGSize) -> (top: CGFloat, size: CGSize) {
         let line = RidingType.uiFont(.regular, RidingMetrics.labelSize, typeSize, cap: labelCap).lineHeight
         let top = ceil(line) + 2
         let below = belowRoom ? ceil(line) + 2 : 0
-        return (top, CGSize(width: size.width, height: max(0, size.height - top - below)))
+        return (top, RidingFocusHead.numberBox(CGSize(width: size.width, height: max(0, size.height - top - below)), gauge: gauge,
+                                               maxSize: maxSize, unitBelow: unitBelow))
+    }
+
+    /// The number's own box in the cell's number box: less a gauge under it while the gauge fits there.
+    static func numberBox(_ box: CGSize, gauge: RidingFocus.Gauge?, maxSize: CGFloat, unitBelow: Bool) -> CGSize {
+        guard let gauge, gauge != .BESIDE, RidingGaugedNumber.fits(gauge, maxSize: maxSize, unitBelow: unitBelow, box: box) else { return box }
+        return CGSize(width: box.width, height: Swift.max(0, box.height - CGFloat(RidingFocus.belowDp(gauge))))
     }
 
     /// The chips' place on the unit line (their row's top in the head and the room), or nil for rows under the number.
