@@ -159,6 +159,38 @@ final class RideFastParityTests: XCTestCase {
         XCTAssertGreaterThan(cuts, 400)
     }
 
+    /// Spec cases 10 and 11 (Android's tornTailsAgreeEverywhere (4)): an iPhone build before this one reads these journals
+    /// as if their FAST rows weren't there (its RowReader's `default: return nil` touches no frame). At every cut, that
+    /// view equals this build's in every Summary field but Max speed, peak power and max current, with the same frames; a
+    /// journal without FAST rows reads exactly the same.
+    func testAnOlderReaderDiffersOnlyInMaxAndPeaks() throws {
+        let q2: Set<String> = ["maximumSpeedKmh", "peakAbsolutePowerW", "maximumAbsoluteCurrentA"]
+        func view(_ text: String) throws -> [String]? {
+            guard let a = try RideJournal.replay(text, id: "00000000-0000-4000-8000-0000000000a5") else { return nil }
+            return ReplayDigest.rideFields(RideStore.Summary(a), stopped: a.stopped, keep: "").filter { !q2.contains($0.0) && $0.0 != "id" }.map { $0.0 + "=" + $0.1 }
+        }
+        func older(_ text: String) -> String {
+            // FAST rows go; the rest stay with their own line ends (an unended last row is discarded by both readers).
+            let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+            var out = ""
+            for (i, line) in lines.enumerated() where !line.hasPrefix("1,FAST,") { out += line + (i < lines.count - 1 ? "\n" : "") }
+            return out
+        }
+        var cuts = 0
+        for j in try json()["journals"] as! [[String: Any]] {
+            let name = j["name"] as! String, text = j["text"] as! String, utf8 = Array(text.utf8)
+            XCTAssertEqual(try view(text), try view(older(text)), "\(name): whole journal")
+            if !text.contains("1,FAST,") { XCTAssertEqual(try RideJournal.replay(text, id: "x").map { RideFastParityTests.digest(RideStore.Summary($0), stopped: $0.stopped) },
+                                                          (j["replay"] as? [String: Any])?["digest"] as? String, "\(name): no FAST rows, read exactly as before") }
+            for c in j["cuts"] as! [[String: Any]] {
+                let part = String(decoding: utf8.prefix((c["at"] as! NSNumber).intValue), as: UTF8.self)
+                XCTAssertEqual(try view(part), try view(older(part)), "\(name) cut at \(c["at"]!)")
+                cuts += 1
+            }
+        }
+        XCTAssertGreaterThan(cuts, 400)
+    }
+
     // ---------------------------------------------------------------- the writer
 
     func testWriterMatchesJavaByteForByte() throws {

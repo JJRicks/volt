@@ -412,7 +412,8 @@ final class ParityExportRideFast {
             long mono = 0;
             int frames = 12 + random.nextInt(8);
             for (int k = 1; k <= frames; k++) {
-                mono += random.nextInt(10) == 0 ? 4000 + random.nextInt(3000) : 900 + random.nextInt(250);
+                // Now and then a long interval (a new segment), never in scenario 3 (its frame 6 tests the per-frame cap).
+                mono += scenario != 3 && random.nextInt(10) == 0 ? 4000 + random.nextInt(3000) : 900 + random.nextInt(250);
                 // Failures in the FAST write (scenarios 4 and up): storage fills partway through this frame's FAST rows.
                 Map<String, RideStore.Sample> m = frame(mono, 150 + random.nextInt(600), Math.round(random.nextDouble() * 400) / 10.0,
                         Math.round((48 + random.nextDouble() * 4) * 100) / 100.0, Math.round((random.nextDouble() * 40 - 8) * 10) / 10.0, 10 + k * 0.007);
