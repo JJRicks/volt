@@ -40,6 +40,8 @@ struct LockBarView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
+    /// Off in Widgets' edit mode (the card's .disabled): no Cancel or Waiting words then, as Android's disabled switch.
+    @Environment(\.isEnabled) private var isEnabled
     @State private var taps = 0
     @State private var ticks = 0
     /// The knob while a finger drags it (0 unlocked … 1 locked); nil at rest.
@@ -58,7 +60,7 @@ struct LockBarView: View {
     /// The knob's place while a finger slides it; nil at rest and once a turn has voided the touch (the knob goes back).
     private var dragPosition: Float? { touch.voided ? nil : drag.position }
     @State private var settleWindow = LockSettle()
-    /// Clean Home's speed trail behind the thumb (LockSliderTrail): its samples, and whether the bar redraws every frame
+    /// The speed trail behind the thumb (every switch, as Android's) (LockSliderTrail): its samples, and whether the bar redraws every frame
     /// for it (from a move until a little after the last one; never with Reduce Motion).
     @State private var trailBox = LockTrailBox()
     @State private var trailing = false
@@ -113,9 +115,12 @@ struct LockBarView: View {
                     Capsule().strokeBorder(LockWaitLook.looksUnlocked(bar) ? VoltPalette.accent.opacity(0.45) : VoltPalette.outline,
                                            lineWidth: 1)
                     if wordInside { stateWord(geometry: geometry, width: CGFloat(width)) }
-                    knobView(radius: CGFloat(geometry.radius))
-                        .frame(width: CGFloat(geometry.radius * 2), height: CGFloat(geometry.radius * 2))
-                        .position(x: CGFloat(geometry.centerFor(position)), y: proxy.size.height / 2)
+                    // The same speed trail behind the knob as Clean's bar (Android draws it on every switch; parity A13).
+                    TimelineView(.animation(paused: !trailing || reduceMotion)) { _ in
+                        FullLockThumb(geometry: geometry, position: position, size: proxy.size, available: bar.target != nil || bar.pending,
+                                      ink: knobFill, trail: trailBox, motion: !reduceMotion,
+                                      knob: knobView(radius: CGFloat(geometry.radius)))
+                    }
                 }
             }
             // Reduce Motion: the knob is where it goes at once, the drag's settle back included (its resetTransaction).
@@ -152,9 +157,10 @@ struct LockBarView: View {
         }
         .frame(height: height ?? (compact ? compactHeight : knob + 2 * VoltMetrics.lockKnobInset))
         // VoiceOver: a button whose label is the state and whose hint is the action (Lock / Unlock), as TalkBack's
-        // double-tap does performClick; the custom actions stay. While a change waits: the state and Updating only.
+        // double-tap does performClick; the custom actions stay. While a change waits: the state with what a double-tap
+        // does then (take an unsent tap back, or wait for the scooter: LockBar.spokenLabel), and Updating as its value.
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(bar.accessibilityLabel)
+        .accessibilityLabel(bar.spokenLabel(enabled: isEnabled))
         .accessibilityValue(bar.pending ? ControlsText.updatingAccessibility : "")
         .accessibilityHint(bar.accessibilityHint ?? "")
         .accessibilityAddTraits(bar.target != nil ? .isButton : [])
@@ -166,7 +172,7 @@ struct LockBarView: View {
 
     /// The trail's frames from now until 0.4 s after the thumb's last move (its 180 ms settle and 56 ms window inside).
     private func wakeTrail() {
-        guard compact, !reduceMotion else { return }
+        guard !reduceMotion else { return }
         trailing = true
         trailToken += 1
         let token = trailToken
@@ -269,9 +275,14 @@ struct LockBarView: View {
     /// Android's LockThumbInk: locked, a white knob with a dark padlock (the text colour's knob with a light padlock on
     /// the light theme); unlocked, a red knob with a white open padlock; waiting, a spinner where the padlock was, the
     /// knob on the asked side in the confirmed state's colours (LockWaitLook).
+    /// The full switch's knob fill, which its trail's discs fade from.
+    private var knobFill: Color {
+        LockWaitLook.looksLocked(knobLocked: restingPosition == 1, bar: bar) ? (scheme == .dark ? .white : VoltPalette.text) : VoltPalette.accent
+    }
+
     private func knobView(radius: CGFloat) -> some View {
         let locked = LockWaitLook.looksLocked(knobLocked: restingPosition == 1, bar: bar)
-        let fill: Color = locked ? (scheme == .dark ? .white : VoltPalette.text) : VoltPalette.accent
+        let fill = knobFill
         let ink: Color = locked ? (scheme == .dark ? Color(white: 0.12) : VoltPalette.background) : .white
         return ZStack {
             Circle().fill(fill).shadow(color: .black.opacity(0.18), radius: 2, y: 1)
@@ -479,12 +490,7 @@ private struct HomeLockDrawing: View, Animatable {
     /// Samples the thumb now and reads the trail's discs behind it; none (and the trail cleared) without motion or while
     /// the switch can't be used.
     private func trailDiscs(available: Bool, cx: CGFloat) -> [LockSliderTrail.Disc] {
-        guard motion, available else { trail.trail.clear(); return [] }
-        let now = Int64((CACurrentMediaTime() * 1000).rounded(.down))
-        trail.trail.record(position, now)
-        let tail = trail.trail.tail(now, current: position)
-        let lag = cx - CGFloat(geometry.centerFor(tail))
-        return LockSliderTrail.discs(lag: lag, knob: CGFloat(geometry.radius), diameter: CGFloat(geometry.diameter), cx: cx)
+        trail.discs(position: position, geometry: geometry, cx: cx, show: motion && available)
     }
 
     /// The thumb's fill (LockThumbInk.thumb), which the trail's discs fade from.
@@ -613,6 +619,64 @@ struct LockSliderTrail: Equatable {
 /// The trail's samples, kept across the drawing's frames (the drawing samples the thumb as it draws).
 final class LockTrailBox {
     var trail = LockSliderTrail()
+    /// The monotonic clock the samples take (ms); renders fix it so a still shows the trail.
+    var nowMs: () -> Int64 = { Int64((CACurrentMediaTime() * 1000).rounded(.down)) }
+
+    /// Samples the thumb now and reads the trail's discs behind it; none (and the trail cleared) when not shown (Reduce
+    /// Motion, or a switch that can't be used).
+    func discs(position: Float, geometry: LockSliderGeometry, cx: CGFloat, show: Bool) -> [LockSliderTrail.Disc] {
+        guard show else { trail.clear(); return [] }
+        let now = nowMs()
+        trail.record(position, now)
+        let tail = trail.tail(now, current: position)
+        let lag = cx - CGFloat(geometry.centerFor(tail))
+        return LockSliderTrail.discs(lag: lag, knob: CGFloat(geometry.radius), diameter: CGFloat(geometry.diameter), cx: cx)
+    }
+}
+
+/// The full-size switch's knob (Widgets' lock card, Security) with the speed trail behind it: faint, shrinking discs back
+/// to where the knob was 56 ms ago, inside the track and under the knob, drawn frame by frame as it settles (Animatable),
+/// as MainActivity.LockControl.onDraw draws it on every switch (MainActivity.java:2506-2518; parity A13).
+struct FullLockThumb<Knob: View>: View, Animatable {
+    let geometry: LockSliderGeometry
+    var position: Float
+    let size: CGSize
+    let available: Bool
+    /// The knob's fill (the confirmed state's while a change waits, LockWaitLook), which the discs fade from.
+    let ink: Color
+    let trail: LockTrailBox
+    let motion: Bool
+    let knob: Knob
+
+    var animatableData: Double {
+        get { Double(position) }
+        set { position = Float(newValue) }
+    }
+
+    var body: some View {
+        let cx = CGFloat(geometry.centerFor(position))
+        let radius = CGFloat(geometry.radius)
+        let h = size.height
+        let discs = trail.discs(position: position, geometry: geometry, cx: cx, show: motion && available)
+        return ZStack(alignment: .topLeading) {
+            if !discs.isEmpty {
+                Canvas { g, _ in
+                    for disc in discs {
+                        let r = disc.radius
+                        g.fill(Path(ellipseIn: CGRect(x: disc.x - r, y: h / 2 - r, width: 2 * r, height: 2 * r)), with: .color(ink.opacity(disc.alpha)))
+                    }
+                }
+                .frame(width: size.width, height: h)
+                .clipped()
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+            knob
+                .frame(width: radius * 2, height: radius * 2)
+                .position(x: cx, y: h / 2)
+        }
+        .frame(width: size.width, height: h)
+    }
 }
 
 /// Android's settle window (LockControl): a change moves the knob to its side over 180 ms, and a touch that starts

@@ -31,6 +31,8 @@ private final class HonestyTransport: ConnectionTransport {
     }
 
     func attach(_ session: Session) { scooter?.session = session }
+    /// The link lost (Bluetooth's disconnect).
+    func drop() { events?.transportLost() }
     func shutdown() { scooter?.close() }
 
     /// A 0x92 ride report: speed (0.1 km/h).
@@ -229,6 +231,7 @@ final class RidingHonestyTests: XCTestCase {
         let unknown = ControlPanel.Snapshot.empty.lock.holding(true)
         XCTAssertEqual(word(unknown), ControlsText.lockUpdating)
         XCTAssertTrue(looksLocked(unknown))
+        XCTAssertNil(LockBarGesture.tap(unknown), "#1068: no confirmed state, so no take-back drawn (the queue refuses it)")
         // Disconnected: the last-known words, never a bare Locked or Unlocked.
         let offline = ControlPanel.Snapshot.empty.lock
         XCTAssertFalse(offline.live)
@@ -275,10 +278,61 @@ final class RidingHonestyTests: XCTestCase {
         router.path = []
         NoticeTaps.route(tap, model: app, router: router, riding: host)
         XCTAssertEqual(router.path, [.service, .maintenance])
-        XCTAssertFalse(host.noticeRouted)
+        XCTAssertNil(host.noticeRoute)
         XCTAssertNotNil(host.open(app))
         host.riderClosed()
         XCTAssertEqual(homes, 2)
+    }
+
+    /// #1063 P3 (2): the notice's page is kept as a route, not a flag, so a scene rebuilt while riding mode is open (a new
+    /// page stack) still lands there: when riding mode comes back and the rider closes it, and when it doesn't come back
+    /// (the link lost while away). A later close lands on Home.
+    func testANoticesPageSurvivesASceneRebuild() throws {
+        connect()
+        app.select(scooter.id)
+        let host = RidingHost()
+        host.phone = owner
+        host.makeControls = { nil }
+        host.motionOn = { false }
+        var homes = 0
+        func scene(_ router: Router) {
+            host.showHome = { [weak router] in homes += 1; router?.path = [] }
+            host.showPage = { [weak router] in router?.path = $0 }
+        }
+        let tap = Notices.Opened(kind: .maintenance, scope: scooter.id.uuidString)
+
+        // Riding mode comes back in the new scene, then the rider closes it.
+        let first = Router()
+        scene(first)
+        XCTAssertNotNil(host.open(app))
+        NoticeTaps.route(tap, model: app, router: first, riding: host)
+        XCTAssertEqual(host.noticeRoute, [.service, .maintenance])
+        host.sceneTornDown()
+        let second = Router()
+        scene(second)
+        XCTAssertNotNil(host.sceneAttached(app, active: true), "riding mode again")
+        XCTAssertEqual(second.path, [], "under riding mode until it closes")
+        host.riderClosed()
+        XCTAssertEqual(homes, 0)
+        XCTAssertEqual(second.path, [.service, .maintenance], "the new stack gets the notice's page")
+        XCTAssertNil(host.noticeRoute)
+        XCTAssertNotNil(host.open(app))
+        host.riderClosed()
+        XCTAssertEqual(homes, 1, "a later close lands on Home")
+
+        // Riding mode doesn't come back (the link lost while away): the new scene shows the page.
+        let m = try XCTUnwrap(host.open(app))
+        NoticeTaps.route(tap, model: app, router: second, riding: host)
+        m.setForeground(false)
+        transport.drop()
+        settle()
+        host.sceneTornDown()
+        let third = Router()
+        scene(third)
+        XCTAssertNil(host.sceneAttached(app, active: true), "Home's scene, not riding mode")
+        XCTAssertEqual(third.path, [.service, .maintenance], "the page, not Home")
+        XCTAssertNil(host.noticeRoute)
+        XCTAssertEqual(homes, 1)
     }
 
     // MARK: (d) held words never replace a newer message; (e) a note from before riding mode floats
@@ -459,6 +513,41 @@ final class RidingHonestyTests: XCTestCase {
         XCTAssertEqual(lockFrames().count, 0, "a take-back sends nothing")
         XCTAssertEqual(c.controls.lock.state, was)
         XCTAssertFalse(RidingLock.bar(m, c).pending)
+    }
+
+    /// #1068 P3: once Home's held tap has gone out, riding mode's bar offers no tap (Home's queue refuses one until the
+    /// readback) and VoiceOver hears why: "Electronic lock, locked. Waiting for the scooter to unlock". Before it went out
+    /// it offered the take-back ("… Double-tap to cancel unlocking"). Nothing more is sent.
+    func testARidingTapAfterHomesHoldWentOutSaysItWaits() throws {
+        pick(RidingLayout.FOCUS)
+        connect()
+        let m = open()
+        defer { m.close() }
+        stop(m)
+        let c = try XCTUnwrap(app.connection)
+        let was = c.controls.lock.state
+        XCTAssertTrue(was == .locked || was == .unlocked)
+        let locked = was == .locked
+        try XCTUnwrap(transport.scooter).writeDelayMs = 2_000
+        try otherWriteInFlight(c)
+        c.homeLockTap(!locked)
+        XCTAssertTrue(c.homeLockQueue.waiting)
+        var bar = RidingLock.bar(m, c)
+        XCTAssertEqual(bar.waitHint, .cancel)
+        XCTAssertEqual(bar.spokenLabel(enabled: true), ControlsText.lockSwitchCancel(confirmedLocked: locked))
+        for _ in 0..<40 where lockFrames().isEmpty { clock.advance(250); settle() }
+        XCTAssertEqual(lockFrames().count, 1, "Home's tap went out")
+        XCTAssertTrue(c.controls.lock.pending, "waiting for its readback")
+        bar = RidingLock.bar(m, c)
+        XCTAssertTrue(bar.pending)
+        XCTAssertEqual(word(bar), ControlsText.lockUpdating)
+        XCTAssertEqual(bar.waitHint, .sent)
+        XCTAssertEqual(bar.spokenLabel(enabled: true), ControlsText.lockSwitchSent(confirmedLocked: locked))
+        XCTAssertNil(LockBarGesture.tap(bar), "no tap offered while it's out")
+        for _ in 0..<40 where c.controls.lock.pending { clock.advance(250); settle() }
+        XCTAssertEqual(c.controls.lock.state, locked ? .unlocked : .locked, "confirmed")
+        XCTAssertEqual(RidingLock.bar(m, c).waitHint, .none)
+        XCTAssertEqual(lockFrames().count, 1, "nothing more sent")
     }
 
     /// #1066 F05's other row: with nothing held on Home, a riding tap is riding mode's own as on main: one lock frame, Home's

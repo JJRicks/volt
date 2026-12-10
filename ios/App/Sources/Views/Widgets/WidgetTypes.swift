@@ -291,10 +291,13 @@ enum SettingTileWords {
 
     /// What VoiceOver says for a lock shortcut (the Setting tile, Clean's quick action) while a change waits: the
     /// confirmed state, then Updating ("Locked, Updating"), as the lock switch says it (its label, then its value; #1066
-    /// F02). nil when nothing waits.
+    /// F02). With no live link the state is the last known one, said so (#1068: never a stale state as current). nil when
+    /// nothing waits.
     static func lockWaitingSpoken(_ bar: ControlPanel.LockBar) -> String? {
         guard bar.pending else { return nil }
-        return confirmedLock(bar) + TextCatalog.string("dashboard_model_tile_desc_part", ControlsText.updatingAccessibility)
+        let state = confirmedLock(bar)
+        let said = bar.live || bar.state == .unknown ? state : ControlsText.lastKnownValue(state)
+        return said + TextCatalog.string("dashboard_model_tile_desc_part", ControlsText.updatingAccessibility)
     }
 }
 
