@@ -404,14 +404,11 @@ public final class FastRideRecordingValidation extends ValidationPart {
         settle();
     }
 
+    /** The top window's root (the newest page or dialog). Read directly: await's checks already run on the main thread. */
     private View root() {
-        AtomicReference<View> out = new AtomicReference<>();
-        runOnMainSync(() -> {
-            Object screen = field(activity, "screen");
-            List<?> dialogs = (List<?>) field(screen, "dialogs");
-            out.set(dialogs.isEmpty() ? activity.getWindow().getDecorView() : ((Dialog) dialogs.get(dialogs.size() - 1)).getWindow().getDecorView());
-        });
-        return out.get();
+        Object screen = field(activity, "screen");
+        List<?> dialogs = (List<?>) field(screen, "dialogs");
+        return dialogs.isEmpty() ? activity.getWindow().getDecorView() : ((Dialog) dialogs.get(dialogs.size() - 1)).getWindow().getDecorView();
     }
     private View panel() { return panelOf(find(root(), RideChartView.class)); }
     private static View panelOf(View chart) {
