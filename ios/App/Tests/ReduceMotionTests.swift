@@ -75,7 +75,7 @@ final class ReduceMotionTests: XCTestCase {
     func testTheChangedPlacesUseVoltMotion() throws {
         let views = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../Sources/Views").standardized
         let expected: [(String, String)] = [
-            ("Rides/RideHomeViews.swift", ".voltAnimation(.easeOut(duration: 0.2), value: rides.undoOffer)"),
+            ("Rides/RideHomeViews.swift", ".voltAnimation(ShortRideUndoMotion.enter, value: rides.undoOffer)"),
             ("Rides/RideHomeViews.swift", ".voltAnimation(.easeOut(duration: 0.2), value: rides.message)"),
             ("LockBar.swift", "VoltMotion.animate(reduce: reduceMotion, .timingCurve(0.2, 0, 0, 1, duration: 0.18))"),
             ("LockBar.swift", ".transaction { if reduceMotion { $0.animation = nil } }"),

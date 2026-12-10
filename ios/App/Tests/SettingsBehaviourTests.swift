@@ -78,7 +78,8 @@ final class SettingsBehaviourTests: XCTestCase {
         XCTAssertTrue(SetPinKey.enabled("1234"))
     }
 
-    /// Hosted: the number pad gets a bar with the action key (SwiftUI's keyboard toolbar is the field's accessory view).
+    /// Hosted: the number pad gets a bar with the action key (PinKeyBar: UIKit's input accessory on the field), off
+    /// until four digits are typed.
     func testThePinPadHasAnActionKey() throws {
         let c = model.startSimulation()
         let window = host(SetPinSheet(connection: c))
@@ -91,7 +92,12 @@ final class SettingsBehaviourTests: XCTestCase {
         }
         let f = try XCTUnwrap(field)
         XCTAssertEqual(f.keyboardType, .numberPad)
-        XCTAssertNotNil(f.inputAccessoryView, "the keypad's bar with Next")
+        XCTAssertTrue(f.isFirstResponder)
+        let bar = try XCTUnwrap(f.inputAccessoryView as? UIToolbar, "the keypad's bar with Next")
+        let key = try XCTUnwrap(bar.items?.last)
+        XCTAssertEqual(key.title, SecurityText.next)
+        XCTAssertEqual(key.accessibilityIdentifier, "pin-key-next")
+        XCTAssertFalse(key.isEnabled, "off before four digits")
     }
 
     // MARK: D24 the connect step's problem line

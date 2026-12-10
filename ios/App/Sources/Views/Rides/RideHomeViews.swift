@@ -255,12 +255,14 @@ enum ShortRideUndoMotion {
     }
     static var enter: Animation { curve(standardCurve, enterMs) }
 
-    static func transition(top: Bool) -> AnyTransition {
+    static func transition(top: Bool, reduce: Bool) -> AnyTransition {
+        if reduce { return .identity }
         let dy = CGFloat(top ? -ShortRideUndoLayout.travel : ShortRideUndoLayout.travel)
         return .asymmetric(
-            insertion: AnyTransition.offset(y: dy).animation(curve(standardCurve, enterMs))
-                .combined(with: AnyTransition.opacity.animation(curve(fadeInCurve, enterMs))),
-            removal: AnyTransition.offset(y: dy).combined(with: .opacity).animation(curve(fadeOutCurve, exitMs)))
+            insertion: AnyTransition.offset(y: dy).animation(VoltMotion.animation(curve(standardCurve, enterMs), reduce: reduce))
+                .combined(with: AnyTransition.opacity.animation(VoltMotion.animation(curve(fadeInCurve, enterMs), reduce: reduce))),
+            removal: AnyTransition.offset(y: dy).combined(with: .opacity)
+                .animation(VoltMotion.animation(curve(fadeOutCurve, exitMs), reduce: reduce)))
     }
 }
 
@@ -289,7 +291,7 @@ private struct UndoBar: View {
         .frame(minHeight: 56)
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(VoltPalette.raised).shadow(radius: 6, y: 2))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(VoltPalette.outline, lineWidth: 1))
-        .transition(reduceMotion ? .identity : ShortRideUndoMotion.transition(top: top))
+        .transition(ShortRideUndoMotion.transition(top: top, reduce: reduceMotion))
         .accessibilityIdentifier("short_ride_undo")
         .task(id: offer) {
             UIAccessibility.post(notification: .announcement, argument: L.rideNotSavedShort)
