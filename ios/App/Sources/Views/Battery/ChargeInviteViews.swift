@@ -83,7 +83,7 @@ struct ChargeInviteBanner: View {
                     .frame(width: Self.hide, height: Self.hide)
                     .contentShape(Circle())
             }
-            .buttonStyle(.voltRow)
+            .buttonStyle(.voltDisc)
             .accessibilityLabel(L.chargeInviteHide)
             .accessibilityIdentifier("battery-charge-invite-hide")
             .padding(.trailing, 4)

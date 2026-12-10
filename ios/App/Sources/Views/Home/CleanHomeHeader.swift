@@ -121,7 +121,7 @@ struct CleanHeaderButton: View {
                 .frame(width: CGFloat(CleanHeaderFit.targetDp), height: CGFloat(CleanHeaderFit.targetDp))
                 .contentShape(Circle())
         }
-        .buttonStyle(.voltRow)
+        .buttonStyle(.voltDisc)
         .accessibilityLabel(spoken)
     }
 }

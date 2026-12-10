@@ -125,7 +125,7 @@ struct DriveModeStepView: View {
                 .background(Capsule().fill(used ? VoltPalette.accent : VoltPalette.raised))
                 .contentShape(Capsule())
         }
-        .buttonStyle(.voltRow)
+        .buttonStyle(.voltPill(onAccent: used))
         .disabled(!live || used)
         .opacity(live || used ? 1 : 0.5)
         .accessibilityAddTraits(used ? .isSelected : [])

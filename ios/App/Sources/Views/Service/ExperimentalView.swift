@@ -337,7 +337,7 @@ struct ExperimentalRowView: View {
                 .frame(minHeight: 48)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.voltRow)
+        .buttonStyle(.voltPill(onAccent: row.actionEnabled))
         .disabled(!row.actionEnabled)
         .accessibilityLabel(row.actionSpoken)
         .accessibilityIdentifier("lab-action-" + row.key)

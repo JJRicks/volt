@@ -476,7 +476,7 @@ struct VoltDashboard: View {
                         .frame(width: 48, height: 48)
                         .contentShape(Circle())
                 }
-                .buttonStyle(.voltRow)
+                .buttonStyle(.voltDisc)
                 .accessibilityLabel(L.settings)
             }
         }
@@ -556,7 +556,7 @@ struct VoltDashboard: View {
                             .overlay(Capsule().strokeBorder(VoltPalette.outline, lineWidth: 1))
                             .foregroundStyle(VoltPalette.text)
                     }
-                    .buttonStyle(.voltRow)
+                    .buttonStyle(.voltPill)
                 }
             }
         }

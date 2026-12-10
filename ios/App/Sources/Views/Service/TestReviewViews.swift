@@ -117,7 +117,7 @@ struct TestReviewBannerView: View {
                         .padding(.horizontal, 14).padding(.vertical, 8)
                         .background(Capsule().fill(VoltPalette.accent.opacity(0.14)))
                 }
-                .buttonStyle(.voltRow)
+                .buttonStyle(.voltPill)
                 .accessibilityLabel(banner.spoken)
                 .accessibilityIdentifier("scooter-review-test")
             }

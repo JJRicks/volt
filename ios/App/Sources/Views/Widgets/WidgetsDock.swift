@@ -218,7 +218,7 @@ struct WidgetsRideButton: View {
             .background(Capsule().fill(VoltPalette.accent))
             .contentShape(Capsule())
         }
-        .buttonStyle(.voltRow)
+        .buttonStyle(.voltPill(onAccent: true))
         .accessibilityIdentifier("widgets-ride")
     }
 }

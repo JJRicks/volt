@@ -38,6 +38,7 @@ enum VoltPress {
     static let cardAlpha = 30.0 / 255     // ChargeHistoryCard, RidesScreen.rideTile on the surface
     static let discAlpha = 40.0 / 255     // Ui.chip, RidesScreen's round close
     static let segmentAlpha = 28.0 / 255  // SegmentedSelector's choices
+    static let pillAlpha = 45.0 / 255     // Ui.editToggle's done pill (Ui.java:727): white over an accent fill
     /// MoreScreen.clickable's mask corners.
     static let rowRadius: CGFloat = 10
 
@@ -48,6 +49,7 @@ enum VoltPress {
     static var cardTint: Color { VoltPalette.accent.opacity(cardAlpha) }
     static var discTint: Color { VoltPalette.accent.opacity(discAlpha) }
     static var segmentTint: Color { VoltPalette.accent.opacity(segmentAlpha) }
+    static var pillTint: Color { Color.white.opacity(pillAlpha) }
 
     /// The scale a control draws at: 0.98 while held, if it is one that shrinks and Reduce Motion is off.
     static func scale(pressed: Bool, scales: Bool, reduceMotion: Bool) -> CGFloat {
@@ -127,7 +129,27 @@ extension ButtonStyle where Self == VoltPressStyle {
     /// A row drawn as its own card (a setup choice, a found scooter): the row's tint in the card's corners.
     static func voltRow(radius: CGFloat) -> VoltPressStyle { VoltPressStyle(shape: .rounded(radius)) }
     /// A round button (a sheet's close disc, setup's back disc): the accent at 40/255 in a circle, no shrink.
-    static var voltDisc: VoltPressStyle { VoltPressStyle(tint: VoltPress.discTint, shape: .circle) }
+    static var voltDisc: VoltPressStyle { voltDisc(onAccent: false) }
+    /// A round button whose disc may be filled with the accent (Just back's map toggle when on, riding's Record):
+    /// there the accent tint wouldn't show, so it takes the pill's white at 45/255.
+    static func voltDisc(onAccent: Bool) -> VoltPressStyle {
+        VoltPressStyle(tint: onAccent ? VoltPress.pillTint : VoltPress.discTint, shape: .circle)
+    }
+    /// A pill on the surface or raised colour (Dismiss, Identify, a maintenance choice): the row's tint in a capsule.
+    static var voltPill: VoltPressStyle { voltPill(onAccent: false) }
+    /// A pill that may be filled with the accent (Home's RIDE, the editor's Done): Android's pill ripple, white at
+    /// 45/255 in the target's capsule (Ui.editToggle, Ui.java:727); the row's tint otherwise. No shrink.
+    static func voltPill(onAccent: Bool) -> VoltPressStyle {
+        VoltPressStyle(tint: onAccent ? VoltPress.pillTint : VoltPress.rowTint, shape: .capsule)
+    }
+    /// A filter chip (the charts' series chips): Ui.chip's accent at 40/255 in the chip's corners.
+    static func voltChip(radius: CGFloat) -> VoltPressStyle { VoltPressStyle(tint: VoltPress.discTint, shape: .rounded(radius)) }
+    /// One of Ui's buttons drawn by hand (the lock card's Connect and Cancel): the accent fill takes Ui.button's white
+    /// at 45/255, the raised one Ui.secondaryButton's accent at 30/255, in the button's 14 pt corners, and both shrink.
+    static func voltButton(filled: Bool) -> VoltPressStyle {
+        VoltPressStyle(tint: filled ? VoltPress.primaryTint : VoltPress.secondaryTint,
+                       shape: .rounded(VoltMetrics.buttonRadius), scales: true)
+    }
     /// A choice in a segmented selector (SegmentedSelector :145): the accent at 28/255 in the chip's 14 pt corners.
     static var voltSegment: VoltPressStyle { VoltPressStyle(tint: VoltPress.segmentTint, shape: .rounded(14)) }
     /// A tile or card that is one button (the Record ride tile, the HISTORY card): the accent at 30/255 in the card's
@@ -148,8 +170,10 @@ enum SwitchRow {
     @MainActor @discardableResult
     static func tap(on: Bool, enabled: Bool, set: (Bool) -> Void) -> Bool {
         guard enabled else { return false }
-        VoltHaptics.toggle(!on)
+        // Saved first, then the buzz (FeedbackSwitch: performClick saves, then Haptics.toggle), so the Haptic
+        // feedback row's own flip buzzes when it turns haptics on and stays silent when it turns them off.
         set(!on)
+        VoltHaptics.toggle(!on)
         return true
     }
 }

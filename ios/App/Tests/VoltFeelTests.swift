@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import VoltKit
 import XCTest
 @testable import Volt
 
@@ -31,6 +32,7 @@ final class VoltFeelTests: XCTestCase {
         XCTAssertEqual(VoltPress.cardAlpha * 255, 30, accuracy: 1e-9)     // ChargeHistoryCard, rideTile
         XCTAssertEqual(VoltPress.discAlpha * 255, 40, accuracy: 1e-9)     // Ui.chip, the round close
         XCTAssertEqual(VoltPress.segmentAlpha * 255, 28, accuracy: 1e-9)  // SegmentedSelector
+        XCTAssertEqual(VoltPress.pillAlpha * 255, 45, accuracy: 1e-9)     // Ui.editToggle's done pill (Ui.java:727)
         XCTAssertEqual(VoltPress.rowRadius, 10)
     }
 
@@ -52,25 +54,81 @@ final class VoltFeelTests: XCTestCase {
         XCTAssertEqual(VoltPressStyle.voltTile(radius: 18).shape, .rounded(18))
     }
 
-    /// One shared style app-wide: no button keeps iOS's plain press or the old 80% fade. The files still on `.plain`
-    /// belong to open PRs this lane stays out of (#1046 riding mode, #1043 charts); they follow once those merge.
+    /// Round and pill buttons press in their own outline (#1052 r1 F03): a disc in a circle, a pill in a capsule, and
+    /// an accent-filled one in Android's white pill ripple, since the accent tint can't show on the accent.
+    func testDiscAndPillPresets() {
+        XCTAssertEqual(VoltPressStyle.voltDisc.tint, VoltPress.discTint)
+        XCTAssertEqual(VoltPressStyle.voltDisc(onAccent: true).shape, .circle)
+        XCTAssertEqual(VoltPressStyle.voltDisc(onAccent: true).tint, VoltPress.pillTint)
+        XCTAssertEqual(VoltPressStyle.voltPill.shape, .capsule)
+        XCTAssertEqual(VoltPressStyle.voltPill.tint, VoltPress.rowTint)
+        XCTAssertEqual(VoltPressStyle.voltPill(onAccent: true).shape, .capsule)
+        XCTAssertEqual(VoltPressStyle.voltPill(onAccent: true).tint, VoltPress.pillTint)
+        XCTAssertFalse(VoltPressStyle.voltPill(onAccent: true).scales)
+        XCTAssertEqual(VoltPressStyle.voltChip(radius: 12).shape, .rounded(12))
+        XCTAssertEqual(VoltPressStyle.voltButton(filled: true).tint, VoltPress.primaryTint)
+        XCTAssertEqual(VoltPressStyle.voltButton(filled: false).tint, VoltPress.secondaryTint)
+        XCTAssertTrue(VoltPressStyle.voltButton(filled: true).scales)
+    }
+
+    /// No plain `.voltRow` (a 10 pt rounded tint) on a label drawn round or as a pill: the tint's corners would show
+    /// outside a disc, and on an accent pill it wouldn't show at all. The scan reads the label's own modifier chain
+    /// (the lines just above the Button's closing brace) for a Circle or Capsule fill, outline or hit shape.
+    func testRoundAndPillButtonsDontUseTheRowsPress() throws {
+        var offenders: [String] = [], checked = 0
+        try forEachSource { path, text in
+            let lines = text.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+            for (i, line) in lines.enumerated() where line.hasPrefix(".buttonStyle(.voltRow)") {
+                guard i >= 2, lines[i - 1] == "}" else { continue }
+                checked += 1
+                var j = i - 2
+                while j >= 0 {
+                    let link = lines[j]
+                    if link.contains("Circle()") || link.contains("Capsule()") { offenders.append("\(path):\(i + 1)"); break }
+                    if !link.hasPrefix(".") { break }
+                    j -= 1
+                }
+            }
+        }
+        XCTAssertGreaterThan(checked, 50, "the scan found the app's row buttons")
+        XCTAssertEqual(offenders, [], "use .voltDisc / .voltPill (or .voltPill(onAccent:)) for round and pill buttons")
+    }
+
+    /// One shared style app-wide: no button keeps iOS's plain press or the old 80% fade (riding mode's and the charts'
+    /// files included, now that #1046 and #1043 are on main).
     func testEveryPlainButtonUsesVoltsPress() throws {
-        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources")
-        let waiting: Set<String> = ["Views/LockBar.swift", "Views/Battery/ChargeHistoryViews.swift", "Views/Battery/KeepOnViews.swift",
-                                    "Views/Rides/RideChartFullView.swift", "Views/Rides/RideGraphView.swift"]
         var plain: [String] = [], faded: [String] = [], seen: Set<String> = []
-        let files = try XCTUnwrap(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
-        for case let url as URL in files where url.pathExtension == "swift" {
-            let path = url.path.components(separatedBy: "/App/Sources/").last ?? url.path
-            let text = try String(contentsOf: url, encoding: .utf8)
+        try forEachSource { path, text in
             seen.insert(path)
-            if text.contains(".buttonStyle(.plain)"), !path.hasPrefix("Views/Riding/"), !waiting.contains(path) { plain.append(path) }
+            if text.contains(".buttonStyle(.plain)") { plain.append(path) }
             if text.contains("configuration.isPressed ? 0.8") { faded.append(path) }
         }
         XCTAssertTrue(seen.contains("Views/VoltPress.swift"), "the scan reads the app's sources")
+        XCTAssertTrue(seen.contains("Views/Riding/RidingHost.swift"), "riding mode's files are scanned too")
         XCTAssertEqual(plain, [], "use .voltRow (or another VoltPressStyle) rather than .plain")
         XCTAssertEqual(faded, [], "button styles press through .voltPress, not an 80% fade")
+    }
+
+    /// The press looks #1043 and #1046 brought to main: the HISTORY card shrinks with the card tint, and the Ride
+    /// page's Riding mode tile presses like Record ride beside it, in rideTile's white on the accent.
+    func testTheHistoryCardAndRidingModeTilePressAsTiles() throws {
+        var texts: [String: String] = [:]
+        try forEachSource { path, text in texts[path] = text }
+        let history = try XCTUnwrap(texts["Views/Battery/ChargeHistoryViews.swift"])
+        XCTAssertTrue(history.contains(".buttonStyle(.voltTile())"), "the HISTORY card is a tile")
+        let riding = try XCTUnwrap(texts["Views/Riding/RidingHost.swift"])
+        XCTAssertTrue(riding.contains(".buttonStyle(VoltPressStyle(tint: VoltPress.primaryTint, shape: .rounded(18), scales: true))"),
+                      "the Riding mode tile presses as a tile on the accent")
+    }
+
+    private func forEachSource(_ body: (String, String) throws -> Void) throws {
+        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources")
+        let files = try XCTUnwrap(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
+        for case let url as URL in files where url.pathExtension == "swift" {
+            let path = url.path.components(separatedBy: "/App/Sources/").last ?? url.path
+            try body(path, try String(contentsOf: url, encoding: .utf8))
+        }
     }
 
     // MARK: Switch rows (D3)
@@ -82,6 +140,21 @@ final class VoltFeelTests: XCTestCase {
         XCTAssertTrue(SwitchRow.tap(on: on, enabled: true) { on = $0 })
         XCTAssertFalse(on)
         XCTAssertEqual(VoltHaptics.played, VoltHaptics.enabled ? ["toggle-on", "toggle-off"] : [])
+    }
+
+    /// The Haptic feedback row itself (#1052 r1 F02): the row saves first and then buzzes, as FeedbackSwitch does, so
+    /// turning haptics on buzzes and turning them off is silent. The switch's own tap (VoltSwitchStyle) does the same.
+    func testTheHapticFeedbackRowBuzzesWhenItTurnsHapticsOn() {
+        let key = PrefsRegistry.App.hapticsEnabled.name
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        UserDefaults.standard.set(false, forKey: key)
+        let set: (Bool) -> Void = { UserDefaults.standard.set($0, forKey: key) }
+        XCTAssertTrue(SwitchRow.tap(on: false, enabled: true, set: set))
+        XCTAssertTrue(VoltHaptics.enabled)
+        XCTAssertEqual(VoltHaptics.played, ["toggle-on"], "turned on: the buzz plays")
+        XCTAssertTrue(SwitchRow.tap(on: true, enabled: true, set: set))
+        XCTAssertFalse(VoltHaptics.enabled)
+        XCTAssertEqual(VoltHaptics.played, ["toggle-on"], "turned off: silent")
     }
 
     func testRowTapLeavesADisabledSwitch() {

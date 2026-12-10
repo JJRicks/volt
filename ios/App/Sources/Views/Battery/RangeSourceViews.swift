@@ -238,7 +238,7 @@ private struct RangeExplanationSheet: View {
                             .background(Capsule().fill(VoltPalette.accent))
                             .foregroundStyle(.white)
                     }
-                    .buttonStyle(.voltRow)
+                    .buttonStyle(.voltPill(onAccent: true))
                     .accessibilityIdentifier("range-intro-done")
                 }
                 .padding(.horizontal, VoltMetrics.pageSide)

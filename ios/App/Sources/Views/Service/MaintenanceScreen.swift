@@ -251,7 +251,7 @@ struct MaintenancePill: View {
                 .overlay(Capsule().strokeBorder(VoltPalette.outline, lineWidth: 1))
                 .contentShape(Capsule())
         }
-        .buttonStyle(.voltRow)
+        .buttonStyle(.voltPill)
         .fixedSize()
     }
 }

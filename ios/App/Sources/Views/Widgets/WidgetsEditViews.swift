@@ -35,7 +35,7 @@ struct WidgetsRenamePencil: View {
                 .frame(width: 24, height: 24).background(Circle().fill(WidgetsRenamePencil.disc))
                 .frame(width: 48, height: 48).contentShape(Circle())
         }
-        .buttonStyle(.voltRow)
+        .buttonStyle(.voltDisc)
         .accessibilityLabel(TextCatalog.string("dashboard_rename_scooter"))
         .accessibilityIdentifier("widgets-rename")
     }
@@ -64,7 +64,7 @@ struct WidgetsHeaderActions: View {
                         .foregroundStyle(.white).padding(.horizontal, 18).frame(minHeight: 44)
                         .background(Capsule().fill(VoltPalette.accent))
                 }
-                .buttonStyle(.voltRow)
+                .buttonStyle(.voltPill(onAccent: true))
                 .accessibilityLabel(TextCatalog.string("dashboard_finish_editing"))
                 .accessibilityIdentifier("widgets-done")
             } else {
@@ -74,7 +74,7 @@ struct WidgetsHeaderActions: View {
                         .frame(width: 44, height: 44).background(Circle().fill(VoltPalette.surface))
                         .frame(width: 48, height: 48).contentShape(Circle())
                 }
-                .buttonStyle(.voltRow)
+                .buttonStyle(.voltDisc)
                 .accessibilityLabel(TextCatalog.string("dashboard_edit_dashboard"))
                 .accessibilityIdentifier("widgets-edit")
             }

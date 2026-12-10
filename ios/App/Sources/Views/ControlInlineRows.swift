@@ -360,7 +360,7 @@ private struct SyncPill: View {
                 .padding(.vertical, 7)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.voltRow)
+        .buttonStyle(.voltPill(onAccent: enabled))
         .disabled(!enabled)
         .accessibilityLabel(TextCatalog.string("main_row_sync_description"))
         .accessibilityIdentifier("scooter-clock-sync")

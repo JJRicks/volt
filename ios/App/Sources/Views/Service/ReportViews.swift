@@ -124,7 +124,7 @@ struct ReportSheet: View {
                     Text(L.reportOpenEmail).font(VoltType.button.font).frame(maxWidth: .infinity, minHeight: 48)
                         .background(Capsule().fill(VoltPalette.accent)).foregroundStyle(.white)
                 }
-                .buttonStyle(.voltRow)
+                .buttonStyle(.voltPill(onAccent: true))
                 .accessibilityIdentifier("email-open")
             }
             .padding(20)

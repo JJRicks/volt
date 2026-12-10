@@ -121,7 +121,7 @@ struct RideChartFullView: View {
                 .padding(.horizontal, 16)
                 .frame(minHeight: 48)
                 .contentShape(Rectangle())
-                .buttonStyle(.plain)
+                .buttonStyle(.voltRow)
                 .accessibilityIdentifier("ride-chart-full-done")
         }
         .padding(.horizontal, VoltMetrics.pageSide - 8).padding(.bottom, 4)
@@ -156,7 +156,7 @@ struct RideChartFullView: View {
                 .padding(.horizontal, 10).padding(.vertical, 6)
                 .background(Capsule().fill(VoltPalette.raised))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltPill)
         .disabled(!failed)
         .accessibilityLabel(spoken)
         .accessibilityIdentifier("ride-chart-full-status")

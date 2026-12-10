@@ -429,7 +429,7 @@ struct RidingModeTile: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(VoltPressStyle(tint: VoltPress.primaryTint, shape: .rounded(18), scales: true))
         .accessibilityIdentifier("ride-open-riding")
         .accessibilityLabel(TextCatalog.string("hub_ride_open_riding"))
     }

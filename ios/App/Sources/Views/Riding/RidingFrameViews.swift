@@ -182,7 +182,7 @@ struct RidingRecordDisc: View {
             }
             .frame(width: RidingMetrics.touch, height: RidingMetrics.touch)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltDisc(onAccent: s.recordEnabled))
         .disabled(!s.recordEnabled)
         .accessibilityLabel(s.recordSpoken)
     }

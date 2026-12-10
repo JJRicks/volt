@@ -242,7 +242,7 @@ private struct RefreshSegments: View {
                         .background(Capsule().fill(index == selection ? VoltPalette.raised : Color.clear))
                         .contentShape(Capsule())
                 }
-                .buttonStyle(.voltRow)
+                .buttonStyle(.voltPill)
                 .accessibilityAddTraits(index == selection ? .isSelected : [])
             }
         }
@@ -511,7 +511,7 @@ struct ScooterAccountRow: View {
                 .frame(minHeight: 48)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.voltRow)
+        .buttonStyle(.voltPill)
     }
 }
 

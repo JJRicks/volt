@@ -67,6 +67,49 @@ final class VoltFeelRenderTests: XCTestCase {
         }
     }
 
+    /// #1052 r1 F03: Home's round and pill buttons at rest and held: the RIDE pill and the editor's Done in Android's
+    /// white pill tint, the pencil, Search and Settings discs in a circle. feel-round-375-<scheme>-<rest|held>.png
+    private struct RoundSites: View {
+        let viewing: WidgetsEditor
+        let editing: WidgetsEditor
+        var body: some View {
+            VStack(alignment: .trailing, spacing: 24) {
+                WidgetsHeaderActions(editor: viewing, openRide: {}, rideInline: true)
+                WidgetsHeaderActions(editor: editing, openRide: {}, rideInline: true)
+                HStack(spacing: 8) {
+                    WidgetsRenamePencil {}
+                    CleanHeaderButton(icon: "search", spoken: "Search") {}
+                    CleanHeaderButton(icon: "gear", spoken: "Settings") {}
+                }
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+            .background(VoltPalette.background)
+        }
+    }
+
+    @MainActor
+    func testRoundAndPillRenders() throws {
+        guard let dir = ProcessInfo.processInfo.environment["RENDER_DIR"] else { throw XCTSkip("RENDER_DIR not set") }
+        for scheme in [UIUserInterfaceStyle.dark, .light] {
+            for held in [false, true] {
+                let viewing = WidgetsEditor(config: DashboardConfig(store: MemoryDashboardStore(), profileId: "a"))
+                let editing = WidgetsEditor(config: DashboardConfig(store: MemoryDashboardStore(), profileId: "b"), editing: true)
+                let host = UIHostingController(rootView: RoundSites(viewing: viewing, editing: editing).environment(\.voltPressHeld, held))
+                host.overrideUserInterfaceStyle = scheme
+                let window = PageHeaderRenderTests.sceneWindow(width: 375, height: 300)
+                window.overrideUserInterfaceStyle = scheme
+                window.rootViewController = host
+                window.makeKeyAndVisible()
+                settle(0.4)
+                let file = "feel-round-375-\(scheme == .dark ? "dark" : "light")-\(held ? "held" : "rest").png"
+                try draw(host, to: URL(fileURLWithPath: dir).appendingPathComponent(file))
+                window.isHidden = true
+                window.rootViewController = nil
+            }
+        }
+    }
+
     @MainActor
     private func draw(_ host: UIViewController, to url: URL) throws {
         let format = UIGraphicsImageRendererFormat()

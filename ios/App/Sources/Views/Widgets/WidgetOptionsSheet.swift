@@ -187,7 +187,7 @@ struct WidgetOptionsSheet: View {
                         .frame(width: 48, height: 48)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.voltRow)
+                    .buttonStyle(.voltDisc)
                     .accessibilityLabel(TextCatalog.string(WidgetOptionsSheet.swatches[i].name))
                     .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
                     .accessibilityIdentifier("widget-options-color:" + String(i))
@@ -899,7 +899,7 @@ struct WidgetShortcutsPage: View {
                 .frame(width: 30, height: 30).background(Circle().fill(VoltPalette.surface))
                 .frame(width: 48, height: 48).contentShape(Rectangle())
         }
-        .buttonStyle(.voltRow)
+        .buttonStyle(.voltDisc)
         .disabled(!enabled).opacity(enabled ? 1 : 0.3)
         .accessibilityLabel(label)
     }
