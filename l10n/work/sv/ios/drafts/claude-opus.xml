@@ -96,6 +96,11 @@
     <string name="ios_alert_sounds_off" volt:src="424994fe781411087ee64f6b71bc57274a140356">Ljud är avstängda för Volt i Inställningar</string>
     <string name="ios_alert_background" volt:src="ed9c3f3a358402817f1c5bf69bcc2dec963e7419">Medan en laddningsavisering väntar förblir Volt ansluten i bakgrunden i upp till 12 timmar. Varningen för låg batterinivå kräver att Volt redan är ansluten.</string>
     <string name="ios_backup_owner_only_review" volt:src="dd88c696172cda259071a59a07e85eef96ca1757">Bara åtkomst till elsparkcykeln. Den här filen innehåller inga turer eller annan appdata.</string>
+    <string name="ios_backup_close_title" volt:src="cbff2b9634eed2f6733b683e2685489f4843e8a3">Vill du stänga ”Säkerhetskopiering och återställning”?</string>
+    <string name="ios_backup_reloads_when_done" volt:src="f06e19def9113518bd71211e24d47cd613c00910">”Stäng” läser in Volt igen när återställningen är klar.</string>
+    <string name="ios_backup_restored" volt:src="66ae2def07929080790ad10bbb76e9ff17eaec05">Återställt. Tryck på ”Stäng” för att läsa in Volt igen.</string>
+    <string name="ios_import_pause_body" volt:src="f9d39de28d8005d70a95f5d574e582e0c5971362">Volt pausas tills du stänger ”Säkerhetskopiering och återställning”.</string>
+    <string name="ios_import_restore_body" volt:src="580f226d09616c1e50d5e3f24cf3744dcf655230">Välj en säkerhetskopia, granska innehållet och bekräfta sedan. Inget ändras förrän du godkänner. Volt pausas tills du stänger ”Säkerhetskopiering och återställning”.</string>
     <string name="ios_backup_no_address" volt:src="04bc85e706b6a6c98c40cad752f2554c0c0f8fd4">%1$s har ingen Bluetooth-adress i den här filen, så den här iPhonen kan inte hitta den ännu. Den kan ansluta när Hitta i närheten kommer till iPhone.</string>
     <string name="ios_rides_export_hint_one" volt:src="813e8f7ab4a37d24a2500d376ae499849967ab90">Din iPhones delningsblad öppnas för filen.</string>
     <string name="ios_rides_export_hint_several" volt:src="c3fe745b6b7f2682bcbd0a73ac81d93766fad5a0">Din iPhone frågar efter en mapp och Volt sparar varje fil där.</string>
@@ -105,6 +110,10 @@
     <string name="ios_setup_qr_allow" volt:src="70aa88b05b90bfc744d2ffcd47fe3a0b5051c8b4">Tillåt kameran</string>
     <string name="ios_setup_qr_denied" volt:src="7db2795b0e58675e0d5cec6bc3e7ba7209605b80">Kameraåtkomst är avstängd för Volt. Slå på den i Inställningar, eller ange nyckeln i stället.</string>
     <string name="ios_setup_qr_no_camera" volt:src="301381adcb8b0fc2007c67d2143a7869d07cbcd9">Den här iPhonen har ingen kamera som Volt kan använda. Ange nyckeln i stället.</string>
+    <string name="ios_permission_bluetooth" volt:src="52d20b954f7ed55c0500887f747ddf6a4e1da700">Volt ansluter till din elsparkcykel via Bluetooth för att läsa och ändra dess inställningar.</string>
+    <string name="ios_permission_camera" volt:src="3e6bcf007cf0df8c28ea95852a52d418fbb5cd0d">Volt använder kameran bara för att läsa en ägarnyckel från en QR-kod.</string>
+    <string name="ios_permission_location" volt:src="b7c58b8a8126af92bd015ace65b9710eba0e86cc">Volt registrerar turens rutt med telefonens GPS, bara medan en tur spelas in.</string>
+    <string name="ios_permission_motion" volt:src="7650b7a9d1d40a4f8af647403844e32a6fb3d60c">Volt registrerar höjd med telefonens barometer, bara medan en tur spelas in.</string>
     <string name="ios_setup_qr_not_key" volt:src="919d791e275deccb4f13efd8a71c8f2bbf4449fd">Den QR-koden innehåller ingen ägarnyckel.</string>
     <string name="ios_setup_pick_saved" volt:src="de480d37b03c89359834c9a4a81b2ea9d069b8bf">Redan sparad. Använd den från Mina elsparkcyklar.</string>
     <string name="ios_setup_way_account_detail" volt:src="27fda002674176607cba81addf4928aaaa2439bf">Den här iPhonen · en avlyssningsapp · cirka 10 min</string>
@@ -151,4 +160,69 @@
     <string name="ios_widget_battery_description" volt:src="90b081b5770890195a687cfdf042fb261aa415e8">Elsparkcykelns batterinivå och räckvidd, som Volt senast såg dem.</string>
     <string name="ios_widget_charging_description" volt:src="bdd6dcdeb33fdceab6f4f224a32d09b5506fd505">Elsparkcykelns laddning och tid till full, som Volt senast såg dem.</string>
     <string name="ios_widget_lock_description" volt:src="d8c4b17b1f433eb49a228d691748cc4134f4c322">Om elsparkcykeln var låst när Volt senast såg den. Tryck för att öppna låsraden.</string>
+    <string name="ios_charging_alert_watch_full" volt:src="85c54ee90cd43fc422bdb2950697fd7c78deae98">Avisering vid fullt</string>
+    <string name="ios_charging_alert_watch_at" volt:src="51340dea5a0d9bbc23093338563defdfbf2c8a3e">Avisering vid %1$s %%</string>
+    <string name="ios_charging_alert_watch_now_full" volt:src="7fa5ad846ba2faa084566f1fe6006a778d9f9f44">Nu %1$s %% · avisering vid fullt</string>
+    <string name="ios_charging_alert_watch_now_at" volt:src="a21018e3729b719c5656138d174397136149eb2f">Nu %1$s %% · avisering vid %2$s %%</string>
+    <string name="ios_charging_alert_watch_seen_full" volt:src="c982f0ebe2fdb759dc2c9ed1b348d3e6fbac9f8d">Senast avläst: %1$s %% · avisering vid fullt</string>
+    <string name="ios_charging_alert_watch_seen_at" volt:src="d0fe6c4d63034e8d93963afd8f63199c1ef730ec">Senast avläst: %1$s %% · avisering vid %2$s %%</string>
+    <string name="ios_lab_command_source" volt:src="130b9f0f5ccf837010c43c1e06c1b571f5041543">Kommando %1$s · statusbyte %2$d</string>
+    <string name="ios_lab_command_source_selector" volt:src="26124d36128c67ac8d00339ec59093f647cdae06">Kommando %1$s, väljare %2$d · statusbyte %3$d</string>
+    <string name="ios_ride_mode_raw" volt:src="eb2d94874ad90526767cd1b41cfae5ed59c48448">Körläge %1$s (rå)</string>
+    <string name="ios_dashboard_capacity_label_estimate" volt:src="b3f7fac2d2e6f2407edb1a9720fed5f2bbe793b7">Experimentell beräkning</string>
+    <string name="ios_dashboard_capacity_label_proxy" volt:src="4deb218a56e969243fb2bc5f10e72b2816a0bd95">Indirekt mått · inte batterihälsa</string>
+    <string name="ios_dashboard_capacity_label_rides" volt:src="8298601a3a314754b36ca83d8bd2f401e80507f8">%1$d/%2$d turer</string>
+    <string name="ios_dashboard_capacity_label_points" volt:src="84c12aa6354cdb50cf1515d9f77fcf621f824067">%1$s/%2$s procentenheter</string>
+    <string name="ios_dashboard_capacity_label_no_usable" volt:src="669c849f7b36a4c199a233e703fdcffcf01dfb7d">Inga användbara turer än</string>
+    <string name="ios_dashboard_capacity_label_longer_ride" volt:src="7db336580e59d84ecaed25d769f4c8fd16f765c7">Spela in en längre tur</string>
+    <string name="ios_dashboard_capacity_sample_data" volt:src="7388a61524627f31cca11e0265310661f587ffc2">Exempeldata</string>
+    <string name="ios_dashboard_capacity_rides_unreadable" volt:src="2ffc54b4a798702d998dbc6a7ede789f783ad709">Inspelade turer kunde inte analyseras</string>
+    <string name="ios_backup_saved_scooter" volt:src="a2b61840db3c8eaaaa1810d5f27de9fc35fee0f8">Sparad elsparkcykel</string>
+    <string name="ios_backup_plan_nothing_to_replace" volt:src="25b3e7e79cc27e90087335796e5adab1ce94f6d3">%1$s: inget att ersätta</string>
+    <string name="ios_backup_plan_replaces_settings" volt:src="7626505ed1fa4d3c5904dd1a56c9c3b4bb0ab815">%1$s: inställningarna för %2$s ersätts</string>
+    <string name="ios_backup_plan_replaces_layouts" volt:src="abb1c8447610a25bbb1f25935ffb8da506355e42">%1$s: layouterna för %2$s ersätts</string>
+    <plurals name="ios_backup_plan_count_scooters" volt:src="6b52214a1579f637778d412dbc59a00eb77c354a">
+        <item quantity="one">%1$s: %2$d elsparkcykel</item>
+        <item quantity="other">%1$s: %2$d elsparkcyklar</item>
+    </plurals>
+    <plurals name="ios_backup_plan_count_settings" volt:src="5610a28cd0ee04153067e20f699ca76d58edae4b">
+        <item quantity="one">%1$s: %2$d inställning</item>
+        <item quantity="other">%1$s: %2$d inställningar</item>
+    </plurals>
+    <plurals name="ios_backup_plan_count_rides" volt:src="90838813152b23dcebd959914fcf298cd1a72c3b">
+        <item quantity="one">%1$s: %2$d tur</item>
+        <item quantity="other">%1$s: %2$d turer</item>
+    </plurals>
+    <plurals name="ios_backup_plan_count_charges" volt:src="5492444efede4f4ae7fe50504ae8ae48b3f059df">
+        <item quantity="one">%1$s: %2$d laddning</item>
+        <item quantity="other">%1$s: %2$d laddningar</item>
+    </plurals>
+    <plurals name="ios_backup_plan_charges_skipped_limit" volt:src="aa1fe5aba54a88bd0d1f2fb4f1444864330b587b">
+        <item quantity="one">%1$d laddning hoppas över · högst %2$d laddningar sparas</item>
+        <item quantity="other">%1$d laddningar hoppas över · högst %2$d laddningar sparas</item>
+    </plurals>
+    <plurals name="ios_backup_plan_rides_skipped_not_restored" volt:src="441861d6564135d37911cdd4d4fe6a68dccee88e">
+        <item quantity="one">%1$d tur hoppas över · elsparkcykeln återställs inte</item>
+        <item quantity="other">%1$d turer hoppas över · elsparkcykeln återställs inte</item>
+    </plurals>
+    <plurals name="ios_backup_plan_charges_skipped_not_restored" volt:src="5fdea2dd7dcf4920789cf63fd2a788a11a839d3a">
+        <item quantity="one">%1$d laddning hoppas över · elsparkcykeln återställs inte</item>
+        <item quantity="other">%1$d laddningar hoppas över · elsparkcykeln återställs inte</item>
+    </plurals>
+    <plurals name="ios_backup_plan_rides_skipped_unreadable" volt:src="34520729b80f7575308115fe87bc89746529ed47">
+        <item quantity="one">%1$d tur hoppas över · oläslig</item>
+        <item quantity="other">%1$d turer hoppas över · oläsliga</item>
+    </plurals>
+    <plurals name="ios_backup_plan_charges_skipped_unreadable" volt:src="931dc45d8720ca0fb337657bd85bb4356acc9097">
+        <item quantity="one">%1$d laddning hoppas över · oläslig</item>
+        <item quantity="other">%1$d laddningar hoppas över · oläsliga</item>
+    </plurals>
+    <plurals name="ios_backup_count_charges" volt:src="894cedce542c2657597534e83f3b4609383953c1">
+        <item quantity="one">%1$d laddning</item>
+        <item quantity="other">%1$d laddningar</item>
+    </plurals>
+    <plurals name="ios_backup_count_scooters" volt:src="12ebafb3d47cb630f1714283c6a3b3edf1d4656e">
+        <item quantity="one">%1$d elsparkcykel</item>
+        <item quantity="other">%1$d elsparkcyklar</item>
+    </plurals>
 </resources>
