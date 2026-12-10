@@ -194,8 +194,11 @@ recorded below, after publishing.
   drafted and published assets were downloaded again and matched the
   final build, the release gates passed on the published APK, the tag
   and the latest release were checked, and the update check offers its
-  Download: the APK is listed at its expected address. The homepage
-  deploy had not run when this record was written and is not part of it.
+  Download: the APK is listed at its expected address. The homepage was
+  deployed from the tag at 11:41 AM MST, on the owner's go, with
+  site/server/deploy-release.sh; the live variant stayed as chosen, and
+  the deploy's checks passed (every served file of its manifest at its
+  URL, byte for byte, 126 of 126, and the sites answered).
 
 --- Previous verification ---
 
