@@ -797,6 +797,17 @@ public final class RidingVolumeKeysTest {
                 && pairBody.contains("RidingVolumeKeys.beside(contentDp, volume.getVisibility() != View.GONE, brightness.getVisibility() != View.GONE)")
                 && pairBody.indexOf("RidingVolumeKeys.beside(") < pairBody.indexOf("super.onMeasure(widthSpec, heightSpec);")
                 && !pairBody.contains("screenWidthDp"), "Pair judges its measured width, not the window's");
+        // Council round 3, F03: setMarginStart alone is never resolved during measure (LinearLayout reads leftMargin and
+        // rightMargin), so the side-by-side rows touched. The gap is set on the resolved side for the layout direction,
+        // and only when it changes.
+        check(pairBody.contains("boolean rtl = getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;")
+                && pairBody.contains("int gap = beside && row == brightness ? ui.dp(RidingVolumeKeys.BESIDE_GAP_DP) : 0;")
+                && pairBody.contains("int left = rtl ? 0 : gap, right = rtl ? gap : 0;")
+                && pairBody.contains("if (size.getMarginStart() != gap || size.leftMargin != left || size.rightMargin != right) {")
+                && pairBody.contains("size.leftMargin = left;") && pairBody.contains("size.rightMargin = right;")
+                && count(pairBody, "setMarginStart(") == 1 && pairBody.contains("size.setMarginStart(gap);")
+                && !pairBody.contains("setLayoutParams(") && !pairBody.contains("requestLayout()"),
+                "the side-by-side gap is really applied (resolved left/right for the direction), changed only when it changes");
         check(slider.contains("row.slot(this::labelSlot);") && screen.contains("display.labelSlot(volume::labelSlot);"),
                 "both rows take the volume slider's slot rule");
         check(slider.contains("return RidingVolumeKeys.slot(shown, rowPx, fullPx, shortPx, ui.dp(RidingVolumeKeys.ICON_DP)"),

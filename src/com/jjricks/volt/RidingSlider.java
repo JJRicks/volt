@@ -71,11 +71,22 @@ final class RidingSlider {
                 setOrientation(beside ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
                 // Beside: two equal halves, BESIDE_GAP_DP apart; stacked: each the full width. Always 56 dp tall, 8 dp below
                 // what's above (RidingDisplay.slot).
+                boolean rtl = getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
                 for (View row : new View[]{volume, brightness}) {
                     LinearLayout.LayoutParams size = (LinearLayout.LayoutParams) row.getLayoutParams();
                     size.width = beside ? 0 : -1;
                     size.weight = beside ? 1 : 0;
-                    size.setMarginStart(beside && row == brightness ? ui.dp(RidingVolumeKeys.BESIDE_GAP_DP) : 0);
+                    // The gap goes on the brightness row's start side. LinearLayout lays out with leftMargin/rightMargin;
+                    // setMarginStart alone only stores the start margin for a later resolution that a measure pass never
+                    // triggers, so the rows touched (council round 3, F03). Set the start margin and its resolved side,
+                    // only when they change.
+                    int gap = beside && row == brightness ? ui.dp(RidingVolumeKeys.BESIDE_GAP_DP) : 0;
+                    int left = rtl ? 0 : gap, right = rtl ? gap : 0;
+                    if (size.getMarginStart() != gap || size.leftMargin != left || size.rightMargin != right) {
+                        size.setMarginStart(gap);
+                        size.leftMargin = left;
+                        size.rightMargin = right;
+                    }
                 }
             }
             super.onMeasure(widthSpec, heightSpec);
