@@ -665,7 +665,7 @@ struct WidgetsDockSheetLayer: View {
                     .accessibilityHidden(true)
                 WidgetsDockSurface(box: f.box, shadow: WidgetsDockRule.shadow(dark: scheme == .dark))
                 // The dock's buttons, fading out where they are (drawn as the dock draws them, without its surface).
-                WidgetsDockFace(sheet: sheet, ghost: true)
+                WidgetsDockFace(sheet: sheet, ghost: true, room: sheet.dockFrame.width)
                     .frame(width: sheet.dockFrame.width, height: sheet.dockFrame.height)
                     .offset(x: sheet.dockFrame.minX - sheet.layerFrame.minX, y: sheet.dockFrame.minY - sheet.layerFrame.minY)
                     .opacity(f.buttons)

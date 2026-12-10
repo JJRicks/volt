@@ -268,9 +268,11 @@ final class HomeEditMotionTests: XCTestCase {
         XCTAssertEqual(WidgetsDockRule.sidePadding(wide: true), 4)
         XCTAssertEqual(WidgetsDockRule.paddingPt + WidgetsDockRule.liftPt, 14)
         XCTAssertEqual(WidgetsDockRule.itemMinPt, 64)
-        XCTAssertEqual(WidgetsDockRule.width(windowWidth: 393, wide: false, items: 6), 393)
-        XCTAssertEqual(WidgetsDockRule.width(windowWidth: 951, wide: true, items: 8), 8 * 96 + 8)
-        XCTAssertEqual(WidgetsDockRule.width(windowWidth: 700, wide: true, items: 8), 700 - 48)
+        XCTAssertEqual(WidgetsDockRule.width(windowWidth: 393, room: 393, wide: false, items: 6), 393)
+        XCTAssertEqual(WidgetsDockRule.width(windowWidth: 951, room: 951, wide: true, items: 8), 8 * 96 + 8)
+        XCTAssertEqual(WidgetsDockRule.width(windowWidth: 700, room: 700, wide: true, items: 8), 700 - 48)
+        XCTAssertEqual(WidgetsDockRule.width(windowWidth: 852, room: 734, wide: true, items: 8), 734, "a sideways iPhone's safe area")
+        XCTAssertEqual(WidgetsDockRule.width(windowWidth: 852, room: 734, wide: false, items: 5), 734, "a phone dock fills its room")
         XCTAssertEqual(WidgetsDockRule.caption.size, 10)
         XCTAssertEqual(WidgetsDockRule.captionGap, 5)
         XCTAssertEqual(WidgetsDockRule.captionLines, 2)
@@ -283,8 +285,8 @@ final class HomeEditMotionTests: XCTestCase {
         XCTAssertFalse(WidgetsDockRule.wide(windowWidth: 951, textScale: 1.5))
         XCTAssertFalse(WidgetsDockRule.wide(windowWidth: 0, textScale: 1))
         let all = Set(HubPages.subjects)
-        XCTAssertEqual(WidgetsDockRule.shown(windowWidth: 951, wide: true, textScale: 1, available: all), HubPages.subjects, "all seven")
-        XCTAssertEqual(WidgetsDockRule.shown(windowWidth: 393, wide: false, textScale: 1, available: all),
+        XCTAssertEqual(WidgetsDockRule.shown(room: 951, wide: true, textScale: 1, available: all), HubPages.subjects, "all seven")
+        XCTAssertEqual(WidgetsDockRule.shown(room: 393, wide: false, textScale: 1, available: all),
                        WidgetsDockRule.subjects(width: 393 - 36, textScale: 1, available: all))
     }
 
