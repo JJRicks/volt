@@ -507,8 +507,9 @@ struct RecordChargeSheet: View {
     /// Where a refused or failed start is said when the page's status line isn't on screen (Home's question).
     var refused: ((String) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
-    /// Only an explicit preference is pre-selected: an Automatic guess never becomes a label in one tap.
-    @State private var selected: ChargeSessionStore.Charger?
+    /// Only an explicit preference is pre-selected: an Automatic guess never becomes a label in one tap. (Settable for
+    /// renders; the connection's preference, when there is one, replaces it as the sheet opens.)
+    @State var selected: ChargeSessionStore.Charger? = nil
     @State private var profileAtOpen: String?
 
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -527,7 +528,7 @@ struct RecordChargeSheet: View {
             }
         }
         .onAppear {
-            selected = model.connection?.chosenCharger
+            selected = model.connection?.chosenCharger ?? selected
             profileAtOpen = model.activeScooter?.id.uuidString
         }
     }

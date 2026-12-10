@@ -290,6 +290,22 @@ final class BackupScreensTests: XCTestCase {
         XCTAssertEqual(try snapshot(p), before)
     }
 
+    /// P54 C1b renders: the newer-Volt refusal on the restore page (375 and 393 pt; default, xxxLarge and AX5; dark and light).
+    func testRenderABackupFromANewerVolt() throws {
+        guard let dir = ProcessInfo.processInfo.environment["RENDER_DIR"] else { throw XCTSkip("RENDER_DIR not set") }
+        let p = try phone("newer-render", versionCode: 35)
+        let f = flow(p, .restore)
+        f.picked(try file("complete.voltbackup")); f.open(password: Self.password)
+        XCTAssertEqual(f.status, TextCatalog.string("backup_engine_backup_needs_newer_app"))
+        for width in [CGFloat(375), 393] { for (tag, type) in [("default", DynamicTypeSize.large), ("xxxl", .xxxLarge), ("ax5", .accessibility5)] {
+            for scheme in [ColorScheme.dark, .light] {
+                try TestRenderPNG.png(BackupPage(flow: f), width: width, type: type, to: URL(fileURLWithPath: dir)
+                    .appendingPathComponent("c1b-backup-newer-\(Int(width))-\(tag)-\(scheme == .dark ? "dark" : "light").png"), scheme: scheme)
+            }
+        } }
+        f.close()
+    }
+
     func testNoSpaceKeepsTheReviewAndThePhone() throws {
         let p = try phone("space")
         _ = try withScooterC(p)
