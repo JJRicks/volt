@@ -16,7 +16,7 @@
     <string name="ios_key_saved_confirm" volt:src="3b866e1b5509b0e12e10527cbc1d4e478d8e2101">J’ai enregistré cette clé dans un endroit sûr</string>
     <string name="ios_keys_saved_confirm" volt:src="dc7bcd72f3061b1e256bed6549ab8641e329a63e">J’ai enregistré ces clés dans un endroit sûr</string>
     <string name="ios_key_saved_label" volt:src="59094ccdc37d9021ad47aa77ec377caa1d65e61b">Clé enregistrée</string>
-    <string name="ios_key_pending_label" volt:src="43c0c53d62cd1c41cd661c6653d4fe91536a2b26">Nouvelle clé, pas encore confirmée</string>
+    <string name="ios_key_pending_label" volt:src="43c0c53d62cd1c41cd661c6653d4fe91536a2b26" volt:attempt="2">Nouvelle clé, non confirmée pour le moment</string>
     <string name="ios_key_replace_pending_title" volt:src="beb432d2fba061e2f67f2bb362c61bc1c241b0b4">Remplacer la clé en attente ?</string>
     <string name="ios_key_replace_pending_message" volt:src="c897aab691bf7296eae30dc811d66eb7c218a87b">Une nouvelle clé pour cette trottinette est encore en attente de vérification du propriétaire. L’ajout d’une autre clé la remplacera.</string>
     <string name="ios_key_replace_pending_save_body" volt:src="14943162daf8d0134738988ba6640382573baf35">La trottinette est peut-être déjà liée à la clé en attente. Notez-la ou copiez-la dans un endroit sûr avant de la remplacer.</string>
@@ -137,7 +137,7 @@
     <string name="ios_security_proximity_unknown_pairing" volt:src="15b88f453a422b0b600cb88e92a9706fbb14fb8c">Le déverrouillage par proximité est activé. iOS n’indique pas à Volt si cet iPhone est associé à la trottinette. Désactivez ici le déverrouillage par proximité si vous ne l’utilisez pas.</string>
     <string name="ios_security_pair_title" volt:src="a6476efb07452d2af4d0d26f29a4d0eec655b5b5">Association sur iPhone</string>
     <string name="ios_security_pair_body" volt:src="aaea6f68e9147ea771c6bc74247cd9899cae5cba">iOS associe un iPhone à un appareil Bluetooth uniquement par sa propre invite, lorsque l’appareil le demande. Volt ne peut pas lancer une association ni savoir si elle existe ; elle ne peut donc pas activer le déverrouillage par proximité depuis cet iPhone. La désactivation fonctionne.</string>
-    <string name="ios_security_pair_value" volt:src="f369696004a246cdd83bd41d9dfa96cf74b76431">Indisponible</string>
+    <string name="ios_security_pair_value" volt:src="f369696004a246cdd83bd41d9dfa96cf74b76431" volt:attempt="2">Non disponible</string>
     <string name="ios_security_proximity_unknown_chip" volt:src="697d42a9dac2ec5973902547b9a83d322accc5d3">Association inconnue</string>
     <string name="ios_security_release_backup_needed" volt:src="de296a10b5efc6384bb0387708f9969e1651c871">Si la libération réussit, cette trottinette et sa clé de propriétaire seront supprimées de cet iPhone. Enregistrez d’abord une sauvegarde contenant cette clé, pour qu’elle ne soit jamais perdue si la trottinette n’a pas été libérée.</string>
     <string name="ios_security_proximity_confirmed_on" volt:src="ee08129a596fe2fe7bb1998980bc17065a0d1975">Déverrouillage par proximité activé, confirmé.</string>
@@ -177,7 +177,7 @@
     <string name="ios_dashboard_capacity_label_no_usable" volt:src="669c849f7b36a4c199a233e703fdcffcf01dfb7d">Aucun trajet exploitable pour le moment</string>
     <string name="ios_dashboard_capacity_label_longer_ride" volt:src="7db336580e59d84ecaed25d769f4c8fd16f765c7">Enregistrez un trajet plus long</string>
     <string name="ios_dashboard_capacity_sample_data" volt:src="7388a61524627f31cca11e0265310661f587ffc2">Données d’exemple</string>
-    <string name="ios_dashboard_capacity_rides_unreadable" volt:src="2ffc54b4a798702d998dbc6a7ede789f783ad709">Impossible d’analyser les trajets enregistrés</string>
+    <string name="ios_dashboard_capacity_rides_unreadable" volt:src="2ffc54b4a798702d998dbc6a7ede789f783ad709" volt:attempt="2">Les trajets enregistrés n’ont pas pu être analysés</string>
     <string name="ios_backup_saved_scooter" volt:src="a2b61840db3c8eaaaa1810d5f27de9fc35fee0f8">Trottinette sauvegardée</string>
     <string name="ios_backup_plan_nothing_to_replace" volt:src="25b3e7e79cc27e90087335796e5adab1ce94f6d3">%1$s : rien à remplacer</string>
     <string name="ios_backup_plan_replaces_settings" volt:src="7626505ed1fa4d3c5904dd1a56c9c3b4bb0ab815">%1$s : les réglages seront remplacés pour les trottinettes suivantes : %2$s</string>

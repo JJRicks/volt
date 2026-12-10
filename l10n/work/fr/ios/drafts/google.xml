@@ -38,7 +38,7 @@
     <string name="ios_key_placeholder" volt:src="a38f90d1be29abf6f0b117b999f2c2fb6f8413a2">12 caractères</string>
     <string name="ios_key_hint" volt:src="6062c07344659c275722689a4cd5c0c3b1fc1a22">12 caractères, 0–9 et A–F. Les espaces, deux-points et tirets sont acceptés.</string>
     <string name="ios_key_invalid" volt:src="c111e6d1c32fc59b19150fb75a6668a64ee7eff8">Ce n’est pas une clé de propriétaire : elle doit comporter exactement 12 caractères, 0–9 et A–F.</string>
-    <string name="ios_key_stored" volt:src="bc7e36ff1ce2fdbc753c116883740c5122e635c4">Volt conserve la clé dans le trousseau de cet iPhone et ne la transmet qu’à votre trottinette.</string>
+    <string name="ios_key_stored" volt:src="bc7e36ff1ce2fdbc753c116883740c5122e635c4" volt:attempt="2">Volt conserve la clé dans le trousseau de cet iPhone et l’envoie uniquement à votre trottinette.</string>
     <string name="ios_key_show" volt:src="6e157938f1b5f30aa7a64eb2e86934a2002086e7">Afficher la clé</string>
     <string name="ios_key_hide" volt:src="f7c67afbf7ffae4d0a950f3f07b1813671aa9fa3">Masquer la clé</string>
     <string name="ios_name_optional" volt:src="61e0c7d0ed8498fba107d5b79a1c9ea708d49be6">Nom (facultatif)</string>
@@ -137,7 +137,7 @@
     <string name="ios_security_proximity_unknown_pairing" volt:src="15b88f453a422b0b600cb88e92a9706fbb14fb8c">Le déverrouillage par proximité est activé. iOS n’indique pas à Volt si cet iPhone est associé à la trottinette. Désactivez le déverrouillage par proximité ici si vous ne l’utilisez pas.</string>
     <string name="ios_security_pair_title" volt:src="a6476efb07452d2af4d0d26f29a4d0eec655b5b5">Association sur iPhone</string>
     <string name="ios_security_pair_body" volt:src="aaea6f68e9147ea771c6bc74247cd9899cae5cba">iOS n’associe un iPhone à un appareil Bluetooth que par sa propre invite, lorsque l’appareil le demande. Volt ne peut pas lancer d’association ni voir s’il en existe une, et ne peut donc pas activer le déverrouillage par proximité depuis cet iPhone. La désactivation fonctionne.</string>
-    <string name="ios_security_pair_value" volt:src="f369696004a246cdd83bd41d9dfa96cf74b76431">Indisponible</string>
+    <string name="ios_security_pair_value" volt:src="f369696004a246cdd83bd41d9dfa96cf74b76431" volt:attempt="2">Non disponible</string>
     <string name="ios_security_proximity_unknown_chip" volt:src="697d42a9dac2ec5973902547b9a83d322accc5d3">Association inconnue</string>
     <string name="ios_security_release_backup_needed" volt:src="de296a10b5efc6384bb0387708f9969e1651c871">Une libération réussie supprime cette trottinette et sa clé de propriétaire de cet iPhone. Enregistrez d’abord une sauvegarde avec cette clé, afin de ne jamais la perdre si la trottinette n’a pas été libérée.</string>
     <string name="ios_security_proximity_confirmed_on" volt:src="ee08129a596fe2fe7bb1998980bc17065a0d1975">Déverrouillage par proximité activé, confirmé.</string>
@@ -177,7 +177,7 @@
     <string name="ios_dashboard_capacity_label_no_usable" volt:src="669c849f7b36a4c199a233e703fdcffcf01dfb7d">Pas encore de trajet exploitable</string>
     <string name="ios_dashboard_capacity_label_longer_ride" volt:src="7db336580e59d84ecaed25d769f4c8fd16f765c7">Enregistrez un trajet plus long</string>
     <string name="ios_dashboard_capacity_sample_data" volt:src="7388a61524627f31cca11e0265310661f587ffc2">Données d’exemple</string>
-    <string name="ios_dashboard_capacity_rides_unreadable" volt:src="2ffc54b4a798702d998dbc6a7ede789f783ad709">Impossible d’analyser les trajets enregistrés</string>
+    <string name="ios_dashboard_capacity_rides_unreadable" volt:src="2ffc54b4a798702d998dbc6a7ede789f783ad709" volt:attempt="2">Les trajets enregistrés n’ont pas pu être analysés</string>
     <string name="ios_backup_saved_scooter" volt:src="a2b61840db3c8eaaaa1810d5f27de9fc35fee0f8">Trottinette enregistrée</string>
     <string name="ios_backup_plan_nothing_to_replace" volt:src="25b3e7e79cc27e90087335796e5adab1ce94f6d3">%1$s : rien à remplacer</string>
     <string name="ios_backup_plan_replaces_settings" volt:src="7626505ed1fa4d3c5904dd1a56c9c3b4bb0ab815">%1$s : remplacera les réglages pour %2$s</string>

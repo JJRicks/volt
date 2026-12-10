@@ -144,7 +144,7 @@
     <string name="ios_security_proximity_confirmed_off" volt:src="ca0b350c10d91afca4ae57a9851c12007e5b3544">Ontgrendelen bij nabijheid uit, bevestigd.</string>
     <string name="ios_security_proximity_not_confirmed" volt:src="866517c011be2e94f61c25abb03ba566f9b11850">Wijziging van ontgrendelen bij nabijheid niet bevestigd</string>
     <string name="ios_security_chip_pin_unread" volt:src="8828e38ac1f313c49e5d3736cfbba19249f892dd">Stuur-PIN nog niet uitgelezen</string>
-    <string name="ios_add_shared_over_owner" volt:src="8e493aae77d58bf17b000524d7e4abaa44002a71">%1$s is opgeslagen met de eigenaarssleutel. De sleutel van een medegebruiker kan die niet vervangen. Gebruik de eigenaarssleutel of maak eerst een back-up van Volt en vergeet %1$s.</string>
+    <string name="ios_add_shared_over_owner" volt:src="8e493aae77d58bf17b000524d7e4abaa44002a71" volt:attempt="2">%1$s is opgeslagen met de eigenaarssleutel. De sleutel van een medegebruiker kan die niet vervangen. Gebruik de sleutel van de eigenaar of maak eerst een back-up van Volt en vergeet %1$s.</string>
     <string name="ios_charge_live_off" volt:src="4a32581200579f3dfe32027087970c839d3f6ef0">Live activiteiten staan uit</string>
     <string name="ios_charge_live_perm" volt:src="113027d3c0225b3c2524b71c2032ee1f9218e126">Live activiteiten staan voor Volt uit in Instellingen, waardoor de live laadkaart niet kan worden getoond.</string>
     <string name="ios_charge_auto_record_sub" volt:src="e9ad27260e3cfda0fbea5139d5bbefc71f6bf3d8">Dit start wanneer de verbonden step begint met opladen. Een laadsessie die begint terwijl Volt niet verbonden is, wordt gemist.</string>
