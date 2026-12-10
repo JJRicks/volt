@@ -215,18 +215,29 @@ final class HomeEditMotionTests: XCTestCase {
         e.noticeUndo()
         XCTAssertNil(e.notice)
         XCTAssertEqual(e.config.widgets.map(\.id), custom, "Undo puts the old cards back")
-        // Restored, then nothing more to restore.
+        // A restore that joins no Undo step shows the words alone, for 2.5 s (showNotice without an action).
+        XCTAssertEqual(WidgetsEditor.noticeSeconds(WidgetsEditor.Notice(undo: false, serial: 0)), 2.5)
         XCTAssertTrue(e.restoreDefaults())
-        XCTAssertFalse(e.restoreDefaults())
-        XCTAssertEqual(e.notice?.undo, false)
-        XCTAssertEqual(WidgetsEditor.noticeSeconds(try XCTUnwrap(e.notice)), 2.5)
         let serial = try XCTUnwrap(e.notice?.serial)
         e.noticeEnded(serial - 1)
         XCTAssertNotNil(e.notice, "an older notice's timer leaves it")
         e.noticeEnded(serial)
         XCTAssertNil(e.notice)
-        // A later change ends it.
+        // A later change ends it; a move under way doesn't until it records a step (recordEdit), and one put back
+        // without a step leaves it.
         e.remove(try XCTUnwrap(e.config.widgets.last))
+        XCTAssertTrue(e.restoreDefaults())
+        e.displayed = e.config.layout(2, nil)
+        let moved = try XCTUnwrap(e.config.widgets.last)
+        e.begin(moved, resize: false)
+        e.drag(column: 0, row: 0)
+        XCTAssertNotNil(e.notice, "not while a card moves")
+        e.finishGesture(commit: false)
+        XCTAssertNotNil(e.notice, "a move put back records nothing")
+        e.begin(moved, resize: false)
+        e.drag(column: 0, row: 0)
+        e.finishGesture(commit: true)
+        XCTAssertNil(e.notice, "a move that lands ends it")
         XCTAssertTrue(e.restoreDefaults())
         e.chooseColumns(1)
         XCTAssertNil(e.notice)
@@ -290,8 +301,9 @@ final class HomeEditMotionTests: XCTestCase {
     /// Ui.nav's ladder: the first rung that keeps to two lines of whole words, else the icon alone.
     func testTheCaptionLadder() {
         let measure: (String) -> CGFloat = { CGFloat($0.count) * 6 }
-        XCTAssertTrue(WidgetsDockRule.wholeLines("Lights & sound", room: 40, lines: 2, measure: measure), "Lights & / sound")
-        XCTAssertFalse(WidgetsDockRule.wholeLines("Battery & charging", room: 40, lines: 2, measure: measure), "three lines")
+        XCTAssertTrue(WidgetsDockRule.wholeLines("Lights & sound", room: 48, lines: 2, measure: measure), "Lights & / sound")
+        XCTAssertFalse(WidgetsDockRule.wholeLines("Lights & sound", room: 40, lines: 2, measure: measure), "Lights / & / sound")
+        XCTAssertFalse(WidgetsDockRule.wholeLines("Battery & charging", room: 48, lines: 2, measure: measure), "three lines")
         XCTAssertFalse(WidgetsDockRule.wholeLines("Sicherheit", room: 40, lines: 2, measure: measure), "a word too wide is never cut")
         XCTAssertEqual(WidgetsDockRule.captionRung(["Battery & charging", "Battery"], room: 48, measure: measure), "Battery")
         XCTAssertNil(WidgetsDockRule.captionRung(["Sicherheit"], room: 40, measure: measure), "the icon alone")

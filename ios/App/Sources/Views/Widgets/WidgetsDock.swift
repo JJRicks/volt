@@ -51,7 +51,9 @@ enum WidgetsDockRule {
     /// Whether the dock takes the wide layout: the window (not the dock) at Volt's text scale (MainActivity: expanded =
     /// Ui.wideLayout(), WideLayout.wide).
     static func wide(windowWidth: CGFloat, textScale: CGFloat) -> Bool {
-        windowWidth > 0 && WideLayout.wide(widthDp: Int(windowWidth), textScale: Float(textScale))
+        // Whole points, saturated (a window is never near Int's range, but a bad measure must not trap).
+        windowWidth.isFinite && windowWidth > 0
+            && WideLayout.wide(widthDp: Int(min(windowWidth, 100_000).rounded(.down)), textScale: Float(textScale))
     }
 
     /// The subjects a dock shows: every one the iPhone has when wide (HubDock: shown = SUBJECTS), else as many as fit the

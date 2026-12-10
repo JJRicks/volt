@@ -569,6 +569,8 @@ struct WidgetsGrid: View {
     }
 
     private func press(_ widget: DashboardConfig.Widget) {
+        // A touch on the grid ends a reveal under way (Grid.dispatchTouchEvent: cancelWidgetReveal).
+        revealRun.cancel()
         hold?.cancel()
         hold = nil
         pressed = widget.id

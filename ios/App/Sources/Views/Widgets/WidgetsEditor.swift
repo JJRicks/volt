@@ -67,16 +67,21 @@ final class WidgetsEditor: ObservableObject {
     /// The history's recorded steps as last seen: a newer one ends a pending Restore defaults Undo (recordEdit).
     private var seenSteps = 0
 
-    private func changed() {
-        if history.recordedSteps != seenSteps {
+    /// moments: whether this change ends the notice, the reveal and the last ghost. Every render does (render: hideNotice,
+    /// cancelWidgetReveal); a move or resize under way doesn't render, so it ends them only once it records a step
+    /// (recordEdit: hideNotice).
+    private func changed(moments: Bool = true) {
+        let recorded = history.recordedSteps != seenSteps
+        if recorded {
             seenSteps = history.recordedSteps
             DashboardRestoreUndo.clear(config)
         }
-        // A later change ends the notice and the reveal (render: hideNotice, cancelWidgetReveal) and the last ghost.
-        notice = nil
-        reveal = nil
-        pendingReveal = nil
-        removal = nil
+        if moments || recorded {
+            notice = nil
+            reveal = nil
+            pendingReveal = nil
+            removal = nil
+        }
         revision += 1
     }
 
@@ -112,14 +117,14 @@ final class WidgetsEditor: ObservableObject {
         cancelGesture()
         gesture = DashboardEdits.begin(config, widget, columns: grid.columns, displayed: displayed, resize: resize)
         contentCause = .lifted(widget.id)
-        changed()
+        changed(moments: false)
     }
 
     func drag(column: Int, row: Int) {
         guard var g = gesture else { return }
         if DashboardEdits.update(config, &g, DashboardEdits.moveTarget(g, column: column, row: row)) {
             gesture = g
-            changed()
+            changed(moments: false)
         }
     }
 
@@ -128,7 +133,7 @@ final class WidgetsEditor: ObservableObject {
         let target = DashboardEdits.resizeTarget(g, dw: dw, dh: dh, minimumWidth: minimumWidth, minimumHeight: minimumHeight)
         if DashboardEdits.update(config, &g, target) {
             gesture = g
-            changed()
+            changed(moments: false)
         }
     }
 
@@ -137,7 +142,7 @@ final class WidgetsEditor: ObservableObject {
         DashboardEdits.finish(config, g, commit: commit, history: history)
         gesture = nil
         contentCause = .dropped(g.id)
-        changed()
+        changed(moments: false)
     }
 
     func cancelGesture() { finishGesture(commit: false) }
