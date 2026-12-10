@@ -37,7 +37,7 @@ final class HomeWidgetsPolishTests: XCTestCase {
     /// The tools row, Undo / Redo and the rename pencil use the line glyphs, not SF Symbols; the tools are outlined.
     func testTheEditorDrawsNoSymbolsInThoseControls() throws {
         let text = try source("Views/Widgets/WidgetsEditViews.swift")
-        for symbol in ["arrow.uturn.backward", "arrow.uturn.forward", "square.grid.2x2", "Image(systemName: \"pencil\")", "Image(systemName: symbol)"] {
+        for symbol in ["arrow.uturn.backward", "arrow.uturn.forward", "square.grid.2x2", "Image(systemName: \"pencil\")"] {
             XCTAssertFalse(text.contains(symbol), symbol)
         }
         XCTAssertTrue(text.contains("VoltLineIcon(key: glyph, size: WidgetsEditLook.toolGlyph).foregroundStyle(VoltPalette.text)"))

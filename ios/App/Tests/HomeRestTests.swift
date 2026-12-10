@@ -143,13 +143,14 @@ final class HomeRestTests: XCTestCase {
     /// Every control the row names carries its Android tooltip.
     func testTheTooltipsAreWhereAndroidsAre() throws {
         let sites: [(String, String)] = [
-            ("Home/CleanHomeHeader.swift", "TooltipButton(tooltip: spoken, action: action)"),
+            ("Home/CleanHomeHeader.swift", "TooltipButton(tooltip: spoken, name: spoken, action: action)"),
             ("VoltDashboard.swift", "TooltipButton(tooltip: TextCatalog.string(\"dashboard_connection_details\")"),
-            ("Widgets/WidgetsDock.swift", "TooltipButton(tooltip: name, action:"),
+            ("Home/CleanHomeHeader.swift", "TooltipButton(tooltip: TextCatalog.string(\"dashboard_connection_details\")"),
+            ("Widgets/WidgetsDock.swift", "TooltipButton(tooltip: name, name: SubjectRow.spokenName(name, due: due), action:"),
             ("Widgets/WidgetsDock.swift", "TooltipButton(tooltip: TextCatalog.string(\"hub_dock_all\")"),
-            ("Home/JustBackView.swift", "TooltipButton(tooltip: L.justBackClose, action: close)"),
-            ("Home/JustBackRoutePanel.swift", "TooltipButton(tooltip: L.mapsBasemap, action: flip)"),
-            ("Rides/RecordingMomentView.swift", "TooltipButton(tooltip: words, action: openRiding)"),
+            ("Home/JustBackView.swift", "TooltipButton(tooltip: L.justBackClose, name: L.justBackClose, action: close)"),
+            ("Home/JustBackRoutePanel.swift", "TooltipButton(tooltip: L.mapsBasemap, name: L.mapsBasemap, action: flip)"),
+            ("Rides/RecordingMomentView.swift", "TooltipButton(tooltip: words, name: words, action: openRiding)"),
         ]
         for (file, snippet) in sites { XCTAssertTrue(try source(file).contains(snippet), file + ": " + snippet) }
     }
