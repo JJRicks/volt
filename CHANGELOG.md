@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.0.9 — YYYY-MM-DD
+## 2.0.9 — 2026-12-10
 
 Volt 2.0.9 puts the faster live readings into your ride recordings, so a ride's speed and power graphs are more accurate. Riding mode can ignore the phone's volume buttons when a phone mount presses one, with an on-screen volume slider instead. A lock switch now says **Updating…** until the scooter confirms a change, and restoring a backup shows a progress bar that says what it's doing, and finishes sooner.
 
