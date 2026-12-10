@@ -75,6 +75,7 @@ Order: full → `_short` → `_compact` → icon. Never a break in the middle of
 | timme, timmar | **tim** or the symbol **h** | | |
 | information | **info** | | No period |
 | till exempel, och så vidare, med mera, på grund av, bland annat, respektive, fortsättning | **t.ex., o.s.v., m.m., p.g.a., bl.a., resp., forts.** | | Microsoft's accepted list. Never *etc.* |
+| Volym | **Vol.** | 15sp: 44.2 → 25.8 | Only the riding-mode volume slider's short rung (`riding_volume_short`, 2.0.9; budget 40dp at 15sp; approved after #1072's review, Dec 10) |
 
 Measured words that fit as they are: *Lås* 20, *Batteri* 40, *Turer* 31 (under the 62dp tab budget); *Linjeljus* 48, *Stjärnljus* 55, *Ljus* 24 (under 64dp at 12sp too); *Mina elsparkar* 86.4 (under the 90dp tile, or wrapped in two lines at 64dp; *Mina elsparkcyklar* is 108.8 and fits neither); *Maxhastighet* 80 and *Laddschema* 73 (under the 90dp tile); *Display & ljud* 80 and *Data & historik* 86 (under 90dp, where *och* doesn't fit: *Display och ljud* is 91.1).
 

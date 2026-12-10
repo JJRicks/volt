@@ -195,7 +195,7 @@
     <!-- src:dbeef19b96191e9165e50f37a5a3ec7a5b63a87b -->
     <string name="backup_step_unpacking">Estrazione</string>
     <!-- src:4811330065017df5fbc48b8b9abe50d9efafb27e -->
-    <string name="backup_step_matching">Abbinamento ai monopattini</string>
+    <string name="backup_step_matching">Assegnazione ai monopattini</string>
     <!-- src:b8465f1fdaf9c35e6fd1bc9a207eab023fd26a84 -->
     <string name="backup_step_safety_copy">Creazione copia di sicurezza</string>
     <!-- src:1944f5492bbbf20e03a2fa77d1258e03af0f7631 -->

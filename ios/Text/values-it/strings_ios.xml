@@ -192,6 +192,16 @@
     <string name="ios_alert_background">Mentre un avviso di carica è in attesa, Volt resta connessa in background fino a 12 ore. L\'avviso di batteria scarica richiede che Volt sia già connessa.</string>
     <!-- src:dd88c696172cda259071a59a07e85eef96ca1757 -->
     <string name="ios_backup_owner_only_review">Solo accesso al monopattino. Questo file non contiene corse né altri dati dell\'app.</string>
+    <!-- src:cbff2b9634eed2f6733b683e2685489f4843e8a3 -->
+    <string name="ios_backup_close_title">Vuoi chiudere «Backup e ripristino»?</string>
+    <!-- src:f06e19def9113518bd71211e24d47cd613c00910 -->
+    <string name="ios_backup_reloads_when_done">Al termine del ripristino, «Chiudi» ricaricherà i dati di Volt.</string>
+    <!-- src:66ae2def07929080790ad10bbb76e9ff17eaec05 -->
+    <string name="ios_backup_restored">Ripristino completato. Tocca «Chiudi» per ricaricare i dati di Volt.</string>
+    <!-- src:f9d39de28d8005d70a95f5d574e582e0c5971362 -->
+    <string name="ios_import_pause_body">Volt resta in pausa finché non chiudi «Backup e ripristino».</string>
+    <!-- src:580f226d09616c1e50d5e3f24cf3744dcf655230 -->
+    <string name="ios_import_restore_body">Scegli un backup, controlla il contenuto e conferma. Nulla cambia prima della tua approvazione. Volt resta in pausa finché non chiudi «Backup e ripristino».</string>
     <!-- src:04bc85e706b6a6c98c40cad752f2554c0c0f8fd4 -->
     <string name="ios_backup_no_address">%1$s non ha un indirizzo Bluetooth in questo file, quindi questo iPhone non può ancora trovarlo. Potrà connettersi non appena «Trova nelle vicinanze» arriverà su iPhone.</string>
     <!-- src:813e8f7ab4a37d24a2500d376ae499849967ab90 -->
@@ -210,6 +220,14 @@
     <string name="ios_setup_qr_denied">L\'accesso alla fotocamera è disattivato per Volt. Attivalo in Impostazioni oppure inserisci la chiave.</string>
     <!-- src:301381adcb8b0fc2007c67d2143a7869d07cbcd9 -->
     <string name="ios_setup_qr_no_camera">Questo iPhone non ha una fotocamera che Volt possa usare. Inserisci invece la chiave.</string>
+    <!-- src:52d20b954f7ed55c0500887f747ddf6a4e1da700 -->
+    <string name="ios_permission_bluetooth">Volt si connette al tuo monopattino tramite Bluetooth per leggerne e modificarne le impostazioni.</string>
+    <!-- src:3e6bcf007cf0df8c28ea95852a52d418fbb5cd0d -->
+    <string name="ios_permission_camera">Volt usa la fotocamera solo per leggere una chiave del proprietario da un codice QR.</string>
+    <!-- src:b7c58b8a8126af92bd015ace65b9710eba0e86cc -->
+    <string name="ios_permission_location">Volt registra il percorso della tua corsa con il GPS del telefono, solo mentre una corsa è in registrazione.</string>
+    <!-- src:7650b7a9d1d40a4f8af647403844e32a6fb3d60c -->
+    <string name="ios_permission_motion">Volt registra l\'altitudine con il barometro del telefono, solo mentre una corsa è in registrazione.</string>
     <!-- src:919d791e275deccb4f13efd8a71c8f2bbf4449fd -->
     <string name="ios_setup_qr_not_key">Quel codice QR non contiene una chiave del proprietario.</string>
     <!-- src:de480d37b03c89359834c9a4a81b2ea9d069b8bf -->
@@ -300,4 +318,112 @@
     <string name="ios_widget_charging_description">Carica e tempo per la carica completa del tuo monopattino, in base all\'ultima lettura di Volt.</string>
     <!-- src:d8c4b17b1f433eb49a228d691748cc4134f4c322 -->
     <string name="ios_widget_lock_description">Mostra se il tuo monopattino era bloccato all\'ultima lettura di Volt. Tocca per aprire la barra del blocco.</string>
+    <!-- src:85c54ee90cd43fc422bdb2950697fd7c78deae98 -->
+    <string name="ios_charging_alert_watch_full">Avviso a carica completa</string>
+    <!-- src:51340dea5a0d9bbc23093338563defdfbf2c8a3e -->
+    <string name="ios_charging_alert_watch_at">Avviso a %1$s%%</string>
+    <!-- src:7fa5ad846ba2faa084566f1fe6006a778d9f9f44 -->
+    <string name="ios_charging_alert_watch_now_full">%1$s%% adesso · avviso a carica completa</string>
+    <!-- src:a21018e3729b719c5656138d174397136149eb2f -->
+    <string name="ios_charging_alert_watch_now_at">%1$s%% adesso · avviso a %2$s%%</string>
+    <!-- src:c982f0ebe2fdb759dc2c9ed1b348d3e6fbac9f8d -->
+    <string name="ios_charging_alert_watch_seen_full">Ultima lettura: %1$s%% · avviso a carica completa</string>
+    <!-- src:d0fe6c4d63034e8d93963afd8f63199c1ef730ec -->
+    <string name="ios_charging_alert_watch_seen_at">Ultima lettura: %1$s%% · avviso a %2$s%%</string>
+    <!-- src:130b9f0f5ccf837010c43c1e06c1b571f5041543 -->
+    <string name="ios_lab_command_source">Comando %1$s · byte di stato %2$d</string>
+    <!-- src:26124d36128c67ac8d00339ec59093f647cdae06 -->
+    <string name="ios_lab_command_source_selector">Comando %1$s, selettore %2$d · byte di stato %3$d</string>
+    <!-- src:eb2d94874ad90526767cd1b41cfae5ed59c48448 -->
+    <string name="ios_ride_mode_raw">Modalità %1$s (valore grezzo)</string>
+    <!-- src:b3f7fac2d2e6f2407edb1a9720fed5f2bbe793b7 -->
+    <string name="ios_dashboard_capacity_label_estimate">Stima sperimentale</string>
+    <!-- src:4deb218a56e969243fb2bc5f10e72b2816a0bd95 -->
+    <string name="ios_dashboard_capacity_label_proxy">Stima indiretta · non indica la salute</string>
+    <!-- src:8298601a3a314754b36ca83d8bd2f401e80507f8 -->
+    <string name="ios_dashboard_capacity_label_rides">Corse: %1$d / %2$d</string>
+    <!-- src:84c12aa6354cdb50cf1515d9f77fcf621f824067 -->
+    <string name="ios_dashboard_capacity_label_points">Punti: %1$s / %2$s</string>
+    <!-- src:669c849f7b36a4c199a233e703fdcffcf01dfb7d -->
+    <string name="ios_dashboard_capacity_label_no_usable">Ancora nessuna corsa utilizzabile</string>
+    <!-- src:7db336580e59d84ecaed25d769f4c8fd16f765c7 -->
+    <string name="ios_dashboard_capacity_label_longer_ride">Registra una corsa più lunga</string>
+    <!-- src:7388a61524627f31cca11e0265310661f587ffc2 -->
+    <string name="ios_dashboard_capacity_sample_data">Dati di esempio</string>
+    <!-- src:2ffc54b4a798702d998dbc6a7ede789f783ad709 -->
+    <string name="ios_dashboard_capacity_rides_unreadable">Non è stato possibile analizzare le corse registrate</string>
+    <!-- src:a2b61840db3c8eaaaa1810d5f27de9fc35fee0f8 -->
+    <string name="ios_backup_saved_scooter">Monopattino salvato</string>
+    <!-- src:25b3e7e79cc27e90087335796e5adab1ce94f6d3 -->
+    <string name="ios_backup_plan_nothing_to_replace">%1$s: nulla da sostituire</string>
+    <!-- src:7626505ed1fa4d3c5904dd1a56c9c3b4bb0ab815 -->
+    <string name="ios_backup_plan_replaces_settings">%1$s: verranno sostituite le impostazioni per %2$s</string>
+    <!-- src:abb1c8447610a25bbb1f25935ffb8da506355e42 -->
+    <string name="ios_backup_plan_replaces_layouts">%1$s: verranno sostituiti i layout per %2$s</string>
+    <!-- src:6b52214a1579f637778d412dbc59a00eb77c354a -->
+    <plurals name="ios_backup_plan_count_scooters">
+        <item quantity="one">%1$s: %2$d monopattino</item>
+        <item quantity="many">%1$s: %2$d di monopattini</item>
+        <item quantity="other">%1$s: %2$d monopattini</item>
+    </plurals>
+    <!-- src:5610a28cd0ee04153067e20f699ca76d58edae4b -->
+    <plurals name="ios_backup_plan_count_settings">
+        <item quantity="one">%1$s: %2$d impostazione</item>
+        <item quantity="many">%1$s: %2$d di impostazioni</item>
+        <item quantity="other">%1$s: %2$d impostazioni</item>
+    </plurals>
+    <!-- src:90838813152b23dcebd959914fcf298cd1a72c3b -->
+    <plurals name="ios_backup_plan_count_rides">
+        <item quantity="one">%1$s: %2$d corsa</item>
+        <item quantity="many">%1$s: %2$d di corse</item>
+        <item quantity="other">%1$s: %2$d corse</item>
+    </plurals>
+    <!-- src:5492444efede4f4ae7fe50504ae8ae48b3f059df -->
+    <plurals name="ios_backup_plan_count_charges">
+        <item quantity="one">%1$s: %2$d ricarica</item>
+        <item quantity="many">%1$s: %2$d di ricariche</item>
+        <item quantity="other">%1$s: %2$d ricariche</item>
+    </plurals>
+    <!-- src:aa1fe5aba54a88bd0d1f2fb4f1444864330b587b -->
+    <plurals name="ios_backup_plan_charges_skipped_limit">
+        <item quantity="one">%1$d ricarica saltata · limite di %2$d ricariche</item>
+        <item quantity="many">%1$d di ricariche saltate · limite di %2$d ricariche</item>
+        <item quantity="other">%1$d ricariche saltate · limite di %2$d ricariche</item>
+    </plurals>
+    <!-- src:441861d6564135d37911cdd4d4fe6a68dccee88e -->
+    <plurals name="ios_backup_plan_rides_skipped_not_restored">
+        <item quantity="one">%1$d corsa saltata · monopattino non ripristinato</item>
+        <item quantity="many">%1$d di corse saltate · monopattino non ripristinato</item>
+        <item quantity="other">%1$d corse saltate · monopattino non ripristinato</item>
+    </plurals>
+    <!-- src:5fdea2dd7dcf4920789cf63fd2a788a11a839d3a -->
+    <plurals name="ios_backup_plan_charges_skipped_not_restored">
+        <item quantity="one">%1$d ricarica saltata · monopattino non ripristinato</item>
+        <item quantity="many">%1$d di ricariche saltate · monopattino non ripristinato</item>
+        <item quantity="other">%1$d ricariche saltate · monopattino non ripristinato</item>
+    </plurals>
+    <!-- src:34520729b80f7575308115fe87bc89746529ed47 -->
+    <plurals name="ios_backup_plan_rides_skipped_unreadable">
+        <item quantity="one">%1$d corsa saltata · illeggibile</item>
+        <item quantity="many">%1$d di corse saltate · illeggibili</item>
+        <item quantity="other">%1$d corse saltate · illeggibili</item>
+    </plurals>
+    <!-- src:931dc45d8720ca0fb337657bd85bb4356acc9097 -->
+    <plurals name="ios_backup_plan_charges_skipped_unreadable">
+        <item quantity="one">%1$d ricarica saltata · illeggibile</item>
+        <item quantity="many">%1$d di ricariche saltate · illeggibili</item>
+        <item quantity="other">%1$d ricariche saltate · illeggibili</item>
+    </plurals>
+    <!-- src:894cedce542c2657597534e83f3b4609383953c1 -->
+    <plurals name="ios_backup_count_charges">
+        <item quantity="one">%1$d ricarica</item>
+        <item quantity="many">%1$d di ricariche</item>
+        <item quantity="other">%1$d ricariche</item>
+    </plurals>
+    <!-- src:12ebafb3d47cb630f1714283c6a3b3edf1d4656e -->
+    <plurals name="ios_backup_count_scooters">
+        <item quantity="one">%1$d monopattino</item>
+        <item quantity="many">%1$d di monopattini</item>
+        <item quantity="other">%1$d monopattini</item>
+    </plurals>
 </resources>

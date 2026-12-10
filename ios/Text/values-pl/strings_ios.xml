@@ -192,6 +192,16 @@
     <string name="ios_alert_background">Gdy alert ładowania oczekuje, aplikacja Volt pozostaje połączona w tle przez maksymalnie 12 godzin. Alert niskiego poziomu baterii wymaga, aby aplikacja Volt była już połączona.</string>
     <!-- src:dd88c696172cda259071a59a07e85eef96ca1757 -->
     <string name="ios_backup_owner_only_review">Tylko dostęp do hulajnogi. Ten plik nie zawiera przejazdów ani innych danych aplikacji.</string>
+    <!-- src:cbff2b9634eed2f6733b683e2685489f4843e8a3 -->
+    <string name="ios_backup_close_title">Zamknąć ekran „Kopia zapasowa i przywracanie”?</string>
+    <!-- src:f06e19def9113518bd71211e24d47cd613c00910 -->
+    <string name="ios_backup_reloads_when_done">Po przywróceniu przycisk „Zamknij” wczyta ponownie dane aplikacji Volt.</string>
+    <!-- src:66ae2def07929080790ad10bbb76e9ff17eaec05 -->
+    <string name="ios_backup_restored">Przywrócono. Należy dotknąć „Zamknij”, aby ponownie wczytać aplikację Volt.</string>
+    <!-- src:f9d39de28d8005d70a95f5d574e582e0c5971362 -->
+    <string name="ios_import_pause_body">Aplikacja Volt zostanie wstrzymana do czasu zamknięcia ekranu „Kopia zapasowa i przywracanie”.</string>
+    <!-- src:580f226d09616c1e50d5e3f24cf3744dcf655230 -->
+    <string name="ios_import_restore_body">Należy wybrać kopię zapasową, przejrzeć jej zawartość, a następnie potwierdzić. Przed zatwierdzeniem nic się nie zmieni. Aplikacja Volt zostanie wstrzymana do czasu zamknięcia ekranu „Kopia zapasowa i przywracanie”.</string>
     <!-- src:04bc85e706b6a6c98c40cad752f2554c0c0f8fd4 -->
     <string name="ios_backup_no_address">Hulajnoga %1$s nie ma adresu Bluetooth w tym pliku, więc ten iPhone nie może jej jeszcze znaleźć. Połączenie będzie możliwe, gdy funkcja „Znajdź w pobliżu” pojawi się na iPhonie.</string>
     <!-- src:813e8f7ab4a37d24a2500d376ae499849967ab90 -->
@@ -210,6 +220,14 @@
     <string name="ios_setup_qr_denied">Dostęp do aparatu dla aplikacji Volt jest wyłączony. Należy go włączyć w Ustawieniach albo zamiast tego wpisać klucz.</string>
     <!-- src:301381adcb8b0fc2007c67d2143a7869d07cbcd9 -->
     <string name="ios_setup_qr_no_camera">Ten iPhone nie ma aparatu, z którego może korzystać aplikacja Volt. Zamiast tego należy wpisać klucz.</string>
+    <!-- src:52d20b954f7ed55c0500887f747ddf6a4e1da700 -->
+    <string name="ios_permission_bluetooth">Aplikacja Volt łączy się z hulajnogą przez Bluetooth, aby odczytywać i zmieniać jej ustawienia.</string>
+    <!-- src:3e6bcf007cf0df8c28ea95852a52d418fbb5cd0d -->
+    <string name="ios_permission_camera">Aplikacja Volt używa aparatu tylko do odczytania klucza właściciela z kodu QR.</string>
+    <!-- src:b7c58b8a8126af92bd015ace65b9710eba0e86cc -->
+    <string name="ios_permission_location">Aplikacja Volt rejestruje ślad przejazdu za pomocą GPS w telefonie, tylko podczas nagrywania przejazdu.</string>
+    <!-- src:7650b7a9d1d40a4f8af647403844e32a6fb3d60c -->
+    <string name="ios_permission_motion">Aplikacja Volt rejestruje wysokość n.p.m. za pomocą barometru w telefonie, tylko podczas nagrywania przejazdu.</string>
     <!-- src:919d791e275deccb4f13efd8a71c8f2bbf4449fd -->
     <string name="ios_setup_qr_not_key">Ten kod QR nie zawiera klucza właściciela.</string>
     <!-- src:de480d37b03c89359834c9a4a81b2ea9d069b8bf -->
@@ -301,4 +319,123 @@
     <string name="ios_widget_charging_description">Poziom naładowania i czas do pełnego naładowania hulajnogi według ostatniego odczytu w aplikacji Volt.</string>
     <!-- src:d8c4b17b1f433eb49a228d691748cc4134f4c322 -->
     <string name="ios_widget_lock_description">Czy hulajnoga była zablokowana podczas ostatniego odczytu w aplikacji Volt. Dotknij, aby otworzyć pasek blokady.</string>
+    <!-- src:85c54ee90cd43fc422bdb2950697fd7c78deae98 -->
+    <string name="ios_charging_alert_watch_full">Alert przy pełnej baterii</string>
+    <!-- src:51340dea5a0d9bbc23093338563defdfbf2c8a3e -->
+    <string name="ios_charging_alert_watch_at">Alert przy %1$s%%</string>
+    <!-- src:7fa5ad846ba2faa084566f1fe6006a778d9f9f44 -->
+    <string name="ios_charging_alert_watch_now_full">Teraz %1$s%% · alert przy pełnej baterii</string>
+    <!-- src:a21018e3729b719c5656138d174397136149eb2f -->
+    <string name="ios_charging_alert_watch_now_at">Teraz %1$s%% · alert przy %2$s%%</string>
+    <!-- src:c982f0ebe2fdb759dc2c9ed1b348d3e6fbac9f8d -->
+    <string name="ios_charging_alert_watch_seen_full">Ostatni odczyt: %1$s%% · alert przy pełnej baterii</string>
+    <!-- src:d0fe6c4d63034e8d93963afd8f63199c1ef730ec -->
+    <string name="ios_charging_alert_watch_seen_at">Ostatni odczyt: %1$s%% · alert przy %2$s%%</string>
+    <!-- src:130b9f0f5ccf837010c43c1e06c1b571f5041543 -->
+    <string name="ios_lab_command_source">Polecenie %1$s · bajt stanu %2$d</string>
+    <!-- src:26124d36128c67ac8d00339ec59093f647cdae06 -->
+    <string name="ios_lab_command_source_selector">Polecenie %1$s, selektor %2$d · bajt stanu %3$d</string>
+    <!-- src:eb2d94874ad90526767cd1b41cfae5ed59c48448 -->
+    <string name="ios_ride_mode_raw">Tryb %1$s (surowa wartość)</string>
+    <!-- src:b3f7fac2d2e6f2407edb1a9720fed5f2bbe793b7 -->
+    <string name="ios_dashboard_capacity_label_estimate">Eksperymentalne oszacowanie</string>
+    <!-- src:4deb218a56e969243fb2bc5f10e72b2816a0bd95 -->
+    <string name="ios_dashboard_capacity_label_proxy">Wskaźnik pośredni · to nie jest kondycja baterii</string>
+    <!-- src:8298601a3a314754b36ca83d8bd2f401e80507f8 -->
+    <string name="ios_dashboard_capacity_label_rides">Przejazdy: %1$d / %2$d</string>
+    <!-- src:84c12aa6354cdb50cf1515d9f77fcf621f824067 -->
+    <string name="ios_dashboard_capacity_label_points">Punkty: %1$s / %2$s</string>
+    <!-- src:669c849f7b36a4c199a233e703fdcffcf01dfb7d -->
+    <string name="ios_dashboard_capacity_label_no_usable">Nie ma jeszcze przydatnych przejazdów</string>
+    <!-- src:7db336580e59d84ecaed25d769f4c8fd16f765c7 -->
+    <string name="ios_dashboard_capacity_label_longer_ride">Należy nagrać dłuższy przejazd</string>
+    <!-- src:7388a61524627f31cca11e0265310661f587ffc2 -->
+    <string name="ios_dashboard_capacity_sample_data">Przykładowe dane</string>
+    <!-- src:2ffc54b4a798702d998dbc6a7ede789f783ad709 -->
+    <string name="ios_dashboard_capacity_rides_unreadable">Nie udało się przeanalizować nagranych przejazdów</string>
+    <!-- src:a2b61840db3c8eaaaa1810d5f27de9fc35fee0f8 -->
+    <string name="ios_backup_saved_scooter">Zapisana hulajnoga</string>
+    <!-- src:25b3e7e79cc27e90087335796e5adab1ce94f6d3 -->
+    <string name="ios_backup_plan_nothing_to_replace">%1$s: nic do zastąpienia</string>
+    <!-- src:7626505ed1fa4d3c5904dd1a56c9c3b4bb0ab815 -->
+    <string name="ios_backup_plan_replaces_settings">%1$s: zastąpienie ustawień dla hulajnóg: %2$s</string>
+    <!-- src:abb1c8447610a25bbb1f25935ffb8da506355e42 -->
+    <string name="ios_backup_plan_replaces_layouts">%1$s: zastąpienie układów dla hulajnóg: %2$s</string>
+    <!-- src:6b52214a1579f637778d412dbc59a00eb77c354a -->
+    <plurals name="ios_backup_plan_count_scooters">
+        <item quantity="one">%1$s: %2$d hulajnoga</item>
+        <item quantity="few">%1$s: %2$d hulajnogi</item>
+        <item quantity="many">%1$s: %2$d hulajnóg</item>
+        <item quantity="other">%1$s: %2$d hulajnogi</item>
+    </plurals>
+    <!-- src:5610a28cd0ee04153067e20f699ca76d58edae4b -->
+    <plurals name="ios_backup_plan_count_settings">
+        <item quantity="one">%1$s: %2$d ustawienie</item>
+        <item quantity="few">%1$s: %2$d ustawienia</item>
+        <item quantity="many">%1$s: %2$d ustawień</item>
+        <item quantity="other">%1$s: %2$d ustawienia</item>
+    </plurals>
+    <!-- src:90838813152b23dcebd959914fcf298cd1a72c3b -->
+    <plurals name="ios_backup_plan_count_rides">
+        <item quantity="one">%1$s: %2$d przejazd</item>
+        <item quantity="few">%1$s: %2$d przejazdy</item>
+        <item quantity="many">%1$s: %2$d przejazdów</item>
+        <item quantity="other">%1$s: %2$d przejazdu</item>
+    </plurals>
+    <!-- src:5492444efede4f4ae7fe50504ae8ae48b3f059df -->
+    <plurals name="ios_backup_plan_count_charges">
+        <item quantity="one">%1$s: %2$d ładowanie</item>
+        <item quantity="few">%1$s: %2$d ładowania</item>
+        <item quantity="many">%1$s: %2$d ładowań</item>
+        <item quantity="other">%1$s: %2$d ładowania</item>
+    </plurals>
+    <!-- src:aa1fe5aba54a88bd0d1f2fb4f1444864330b587b -->
+    <plurals name="ios_backup_plan_charges_skipped_limit">
+        <item quantity="one">Pominięto %1$d ładowanie · maksymalna liczba ładowań: %2$d</item>
+        <item quantity="few">Pominięto %1$d ładowania · maksymalna liczba ładowań: %2$d</item>
+        <item quantity="many">Pominięto %1$d ładowań · maksymalna liczba ładowań: %2$d</item>
+        <item quantity="other">Pominięto %1$d ładowania · maksymalna liczba ładowań: %2$d</item>
+    </plurals>
+    <!-- src:441861d6564135d37911cdd4d4fe6a68dccee88e -->
+    <plurals name="ios_backup_plan_rides_skipped_not_restored">
+        <item quantity="one">Pominięto %1$d przejazd · hulajnoga nie jest przywracana</item>
+        <item quantity="few">Pominięto %1$d przejazdy · hulajnoga nie jest przywracana</item>
+        <item quantity="many">Pominięto %1$d przejazdów · hulajnoga nie jest przywracana</item>
+        <item quantity="other">Pominięto %1$d przejazdu · hulajnoga nie jest przywracana</item>
+    </plurals>
+    <!-- src:5fdea2dd7dcf4920789cf63fd2a788a11a839d3a -->
+    <plurals name="ios_backup_plan_charges_skipped_not_restored">
+        <item quantity="one">Pominięto %1$d ładowanie · hulajnoga nie jest przywracana</item>
+        <item quantity="few">Pominięto %1$d ładowania · hulajnoga nie jest przywracana</item>
+        <item quantity="many">Pominięto %1$d ładowań · hulajnoga nie jest przywracana</item>
+        <item quantity="other">Pominięto %1$d ładowania · hulajnoga nie jest przywracana</item>
+    </plurals>
+    <!-- src:34520729b80f7575308115fe87bc89746529ed47 -->
+    <plurals name="ios_backup_plan_rides_skipped_unreadable">
+        <item quantity="one">Pominięto %1$d przejazd · nie do odczytania</item>
+        <item quantity="few">Pominięto %1$d przejazdy · nie do odczytania</item>
+        <item quantity="many">Pominięto %1$d przejazdów · nie do odczytania</item>
+        <item quantity="other">Pominięto %1$d przejazdu · nie do odczytania</item>
+    </plurals>
+    <!-- src:931dc45d8720ca0fb337657bd85bb4356acc9097 -->
+    <plurals name="ios_backup_plan_charges_skipped_unreadable">
+        <item quantity="one">Pominięto %1$d ładowanie · nie do odczytania</item>
+        <item quantity="few">Pominięto %1$d ładowania · nie do odczytania</item>
+        <item quantity="many">Pominięto %1$d ładowań · nie do odczytania</item>
+        <item quantity="other">Pominięto %1$d ładowania · nie do odczytania</item>
+    </plurals>
+    <!-- src:894cedce542c2657597534e83f3b4609383953c1 -->
+    <plurals name="ios_backup_count_charges">
+        <item quantity="one">%1$d ładowanie</item>
+        <item quantity="few">%1$d ładowania</item>
+        <item quantity="many">%1$d ładowań</item>
+        <item quantity="other">%1$d ładowania</item>
+    </plurals>
+    <!-- src:12ebafb3d47cb630f1714283c6a3b3edf1d4656e -->
+    <plurals name="ios_backup_count_scooters">
+        <item quantity="one">%1$d hulajnoga</item>
+        <item quantity="few">%1$d hulajnogi</item>
+        <item quantity="many">%1$d hulajnóg</item>
+        <item quantity="other">%1$d hulajnogi</item>
+    </plurals>
 </resources>
