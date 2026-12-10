@@ -359,10 +359,12 @@ final class RidingLeftoversRenderTests: XCTestCase {
     private static let sideways: [(CGFloat, CGFloat)] = [(667, 375), (852, 393), (956, 440)]
 
     private func shoot<V: View>(_ name: String, _ dir: String, windows: [(CGFloat, CGFloat)] = RidingLeftoversRenderTests.windows,
+                                prefix: String = "rb3",
+                                sizes: [(DynamicTypeSize, String)] = [(.large, "default"), (.accessibility5, "largest")],
                                 _ view: @escaping () -> V) throws {
         for (width, height) in windows {
             for style in [UIUserInterfaceStyle.dark, .light] {
-                for (size, label) in [(DynamicTypeSize.large, "default"), (.accessibility5, "largest")] {
+                for (size, label) in sizes {
                     let host = UIHostingController(rootView: view().environment(\.dynamicTypeSize, size))
                     host.overrideUserInterfaceStyle = style
                     let bounds = CGRect(x: 0, y: 0, width: width, height: height)
@@ -380,7 +382,7 @@ final class RidingLeftoversRenderTests: XCTestCase {
                     }
                     window.isHidden = true
                     window.rootViewController = nil
-                    let file = "rb3-\(name)-w\(Int(width))-\(style == .dark ? "dark" : "light")-\(label).png"
+                    let file = "\(prefix)-\(name)-w\(Int(width))-\(style == .dark ? "dark" : "light")-\(label).png"
                     try XCTUnwrap(image.pngData()).write(to: URL(fileURLWithPath: dir).appendingPathComponent(file))
                 }
             }
@@ -403,6 +405,55 @@ final class RidingLeftoversRenderTests: XCTestCase {
         let m = open()
         ride(m, tenths: 184)
         try shoot("focus-moved-battery", dir) { RidingView(model: m, leave: {}) }
+        m.close()
+    }
+
+    // MARK: P54 R1b
+
+    private static let r1bWindows: [(CGFloat, CGFloat)] = [(375, 667), (393, 852)]
+    private static let r1bSizes: [(DynamicTypeSize, String)] = [(.large, "default"), (.xxxLarge, "xxxl"), (.accessibility5, "ax5")]
+
+    /// B N2: Trace with the speed big. Riding (the "Last …" line's room kept, empty), then 8 s with no reading (the line
+    /// shows and the number keeps its size).
+    func testR1bTraceLastLineRender() throws {
+        let dir = try renderDir
+        pick(RidingLayout.TRACE)
+        connect()
+        let m = open()
+        ride(m, tenths: 184)
+        XCTAssertNil(m.snapshot.speedLast)
+        try shoot("trace-riding", dir, windows: Self.r1bWindows, prefix: "r1b", sizes: Self.r1bSizes) { RidingView(model: m, leave: {}) }
+        for _ in 0..<8 { clock.advance(1_000); settle() }
+        XCTAssertNotNil(m.snapshot.speedLast, "fixture: no reading for 8 s, the last speed shows")
+        try shoot("trace-last", dir, windows: Self.r1bWindows, prefix: "r1b", sizes: Self.r1bSizes) { RidingView(model: m, leave: {}) }
+        m.close()
+    }
+
+    /// B N2: Trace with the battery moved to the big number: no "Last …" line at all, even with the speed gone.
+    func testR1bTraceBatteryBigRender() throws {
+        let dir = try renderDir
+        pick(RidingLayout.TRACE, ["big": RidingLayout.BATTERY])
+        connect()
+        let m = open()
+        ride(m, tenths: 184)
+        for _ in 0..<8 { clock.advance(1_000); settle() }
+        try shoot("trace-battery-big", dir, windows: Self.r1bWindows, prefix: "r1b", sizes: Self.r1bSizes) { RidingView(model: m, leave: {}) }
+        m.close()
+    }
+
+    /// Ranks 4 and 12: Focus with the brightness row (Fixed) and its sun label, night vision off and on.
+    func testR1bBrightnessSunAndNightVisionRender() throws {
+        let dir = try renderDir
+        pick(RidingLayout.FOCUS)
+        connect()
+        let m = open()
+        ride(m, tenths: 184)
+        try shoot("focus-sun-night-off", dir, windows: Self.r1bWindows, prefix: "r1b", sizes: Self.r1bSizes) { RidingView(model: m, leave: {}) }
+        RidingModel.nightAmountOverride = 1
+        defer { RidingModel.nightAmountOverride = nil }
+        clock.advance(1_000); settle()
+        XCTAssertTrue(m.snapshot.night)
+        try shoot("focus-sun-night-on", dir, windows: Self.r1bWindows, prefix: "r1b", sizes: [(.large, "default")]) { RidingView(model: m, leave: {}) }
         m.close()
     }
 
