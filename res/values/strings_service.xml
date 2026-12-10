@@ -313,6 +313,9 @@
          beside an Undo button: in a bar at the foot of Volt's screen, or as a notification's title while Volt isn't on
          screen. Undo brings the ride back. -->
     <string name="service_ride_not_saved_short" volt:screen="Short-ride bar and notification" volt:purpose="message" volt:safety="ride">Ride not saved, too short</string>
+    <!-- Shown for a moment after the rider tapped Undo on the "Ride not saved, too short" bar: the short ride is back in
+         the ride list, as if it had been saved. Keep it short; it appears briefly at the foot of the screen. -->
+    <string name="service_ride_kept" volt:screen="Short-ride bar" volt:purpose="toast" volt:safety="ride">Ride kept</string>
     <!-- Notification title: an automatic copy of a finished ride to the rider's folder failed. The ride itself is saved in Volt. -->
     <string name="service_auto_save_failed" volt:screen="Auto-save notification" volt:purpose="title">Ride copy not saved</string>
     <!-- Notification text: the auto-save folder was deleted or Volt lost access to it. -->

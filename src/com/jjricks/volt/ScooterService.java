@@ -377,7 +377,7 @@ public final class ScooterService extends Service {
         startForegroundNotice(true);applyVisibility(uiVisible,!stopAction);
         if("STOP_RECORDING".equals(action))stopRide();
         // The notice's Undo: the notice goes whatever this service's offer says (a restarted one has none; #651 F06).
-        else if(UNDO_SHORT_RIDE.equals(action)){cancelNotice(UNDO_NOTICE);undoShortRide(intent.getStringExtra(UNDO_RIDE_ID));}
+        else if(UNDO_SHORT_RIDE.equals(action)){cancelNotice(UNDO_NOTICE);traceUndo(-1,undoShortRide(intent.getStringExtra(UNDO_RIDE_ID))?ShortRideUndoGuard.Outcome.RESTORED:ShortRideUndoGuard.Outcome.MISSING);}
         else if("STOP_CHARGE_RECORDING".equals(action))stopChargeRecording();
         else if("SCHEDULE_CHARGE_NOW".equals(action))scheduleChargeNow();
         else if("CANCEL_SCHEDULE_TEST".equals(action))cancelScheduleTest();
@@ -3378,6 +3378,26 @@ public final class ScooterService extends Service {
         if(destroyed||rideHold==null||!rideHold.holds(id))return false;
         if(!id.equals(undoOffer)||!undoOfferOnScreen){undoOffer=id;undoOfferedAt=SystemClock.elapsedRealtime();undoOfferOnScreen=true;}
         cancelNotice(UNDO_NOTICE);return true;
+    }
+    /**
+     * The bar's Undo, tapped sinceShownMs after the bar appeared (owner, Dec 10 2026): inside ShortRideUndoGuard's guard it
+     * is ignored, after it the ride comes back (undoShortRide). Either way it is noted in the hold trace. True when the
+     * ride is back.
+     */
+    public boolean undoFromBar(String id,long sinceShownMs){
+        if(!ShortRideUndoGuard.accepts(sinceShownMs)){traceUndo(sinceShownMs,ShortRideUndoGuard.Outcome.IGNORED);return false;}
+        boolean back=undoShortRide(id);
+        traceUndo(sinceShownMs,back?ShortRideUndoGuard.Outcome.RESTORED:ShortRideUndoGuard.Outcome.MISSING);
+        return back;
+    }
+    /** The hold trace: the last ShortRideUndoGuard.TRACE_SIZE Undo notes, oldest first (diagnostics; also in logcat). */
+    private final java.util.ArrayDeque<String> undoTrace=new java.util.ArrayDeque<>();
+    public java.util.List<String> undoTrace(){synchronized(undoTrace){return new java.util.ArrayList<>(undoTrace);}}
+    /** Notes an Undo in the hold trace: from the bar sinceShownMs after it appeared, or from the notice (-1). */
+    private void traceUndo(long sinceShownMs,ShortRideUndoGuard.Outcome outcome){
+        String note=ShortRideUndoGuard.note(System.currentTimeMillis(),sinceShownMs,outcome);
+        synchronized(undoTrace){undoTrace.addLast(note);while(undoTrace.size()>ShortRideUndoGuard.TRACE_SIZE)undoTrace.removeFirst();}
+        android.util.Log.i("Volt",note);
     }
     /**
      * Undo (the bar's button or the notice's action): brings a held ride back as if it had been kept, its phone files with it,

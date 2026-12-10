@@ -22,7 +22,9 @@ import android.widget.TextView;
  * {@link #MAX_WIDTH_DP}, so a fold or a rotation while it shows never pushes Undo off screen (#651 F08). The words wrap
  * at spaces only, never inside a word, and the button never shrinks or wraps: the words give way first (narrow label
  * ladder). It rises a little and fades in, and sinks and fades out on its timeout, Undo or a dismissal (owner, #651);
- * with Android's animations off it simply appears and goes (Motion).
+ * with Android's animations off it simply appears and goes (Motion). Its Undo ignores taps for ShortRideUndoGuard.GUARD_MS
+ * after each appearance (owner, Dec 10 2026: it slides in under a finger that may already be tapping), and a bar on its
+ * way out takes none.
  */
 final class ShortRideUndoBar {
     /** How long the bar shows. */
@@ -37,7 +39,12 @@ final class ShortRideUndoBar {
     private String rideId;
     private boolean top;
     private Animator motion;
+    /** When the bar appeared (SystemClock.elapsedRealtime): the tap guard counts from here. */
+    private long shownAt;
     private final Runnable hide = this::dismiss;
+
+    /** The bar's Undo was tapped sinceShownMs after it appeared; accepted is ShortRideUndoGuard.accepts(sinceShownMs). */
+    interface Undo { void tapped(long sinceShownMs, boolean accepted); }
 
     ShortRideUndoBar(Activity activity, Ui ui) { this.activity = activity; this.ui = ui; }
 
@@ -59,7 +66,7 @@ final class ShortRideUndoBar {
      * Shows the bar for rideId for showMs, replacing any bar already up. bottomPx keeps it clear of the dock (its height, the
      * navigation bar's included); atTop puts it under the status bar instead (riding mode).
      */
-    void show(String rideId, String words, String undoLabel, long showMs, int bottomPx, boolean atTop, Runnable undo) {
+    void show(String rideId, String words, String undoLabel, long showMs, int bottomPx, boolean atTop, Undo undo) {
         dismiss();
         if (showMs <= 0 || activity.isFinishing()) return;
         this.rideId = rideId; this.top = atTop;
@@ -85,7 +92,7 @@ final class ShortRideUndoBar {
         text.setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE);
         text.setPadding(0, ui.dp(8), ui.dp(8), ui.dp(8));
         row.addView(text, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        TextView button = ui.secondaryButton(undoLabel, () -> { dismiss(); if (undo != null) undo.run(); });
+        TextView button = ui.secondaryButton(undoLabel, () -> tapped(row, undo));
         button.setTag(BUTTON_TAG);
         button.setSingleLine(true);
         button.setPadding(ui.dp(16), ui.dp(10), ui.dp(16), ui.dp(10));
@@ -98,8 +105,21 @@ final class ShortRideUndoBar {
         else params.bottomMargin = Math.max(bottomPx, inset(false)) + ui.dp(12);
         ((ViewGroup) activity.getWindow().getDecorView()).addView(row, params);
         bar = row;
+        shownAt = SystemClock.elapsedRealtime();
         motion = Motion.floatIn(row, travel());
         row.postDelayed(hide, showMs);
+    }
+
+    /**
+     * A tap on row's Undo (touch, TalkBack's double-tap and keys all arrive as this click): none while the row is leaving
+     * or replaced; inside the guard it is ignored and the bar stays; after it the bar goes and the Undo runs.
+     */
+    private void tapped(View row, Undo undo) {
+        if (bar != row) return;
+        long since = SystemClock.elapsedRealtime() - shownAt;
+        boolean accepted = ShortRideUndoGuard.accepts(since);
+        if (accepted) dismiss();
+        if (undo != null) undo.tapped(since, accepted);
     }
 
     /** Takes the bar away: it sinks and fades out (at once with animations off). */

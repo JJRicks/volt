@@ -61,6 +61,8 @@ sources+=("$APP_DIR/src/com/jjricks/volt/LockThumbInk.java" "$TEST_DIR/LockThumb
 sources+=("$APP_DIR/src/com/jjricks/volt/EndlessMotion.java" "$TEST_DIR/EndlessMotionTest.java")
 # Lock taps held from the connection haptic until the scooter takes writes.
 sources+=("$APP_DIR/src/com/jjricks/volt/LockTapQueue.java" "$TEST_DIR/LockTapQueueTest.java")
+# The short-ride bar's Undo ignores taps for 500 ms after it appears (owner, Dec 10 2026), and notes each Undo.
+sources+=("$APP_DIR/src/com/jjricks/volt/ShortRideUndoGuard.java" "$TEST_DIR/ShortRideUndoGuardTest.java")
 # The lock is honest (owner, Dec 10 2026): a waiting lock change says Updating… in the confirmed colours until the readback.
 sources+=("$APP_DIR/src/com/jjricks/volt/LockWaitLook.java" "$TEST_DIR/LockWaitLookTest.java")
 # A control waiting on the scooter: its spinner after 1 s, until confirmed, timed out or dropped (PendingControl).
@@ -334,6 +336,7 @@ java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.LockSliderTrailTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.LockThumbInkTest "$APP_DIR/src/com/jjricks/volt/Ui.java" "$APP_DIR/src/com/jjricks/volt/MainActivity.java"
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.EndlessMotionTest "$APP_DIR/src" "$APP_DIR/android-tests"
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.LockTapQueueTest
+java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.ShortRideUndoGuardTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.LockWaitLookTest "$APP_DIR/src/com/jjricks/volt/MainActivity.java" "$APP_DIR/src/com/jjricks/volt/LockWaitLook.java"
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.PendingControlTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.WideLayoutTest

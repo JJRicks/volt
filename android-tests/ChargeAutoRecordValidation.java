@@ -61,7 +61,8 @@ import com.jjricks.volt.tests.TextCensus;
  *
  * Only "undoshort" (owner, Nov 24 2026): a short ride's message with Undo. On screen, a 6 s ride stopped by hand is held,
  * not deleted; the bar shows the words and a whole Undo button (no cut text, no mid-word break) and Undo brings the ride back,
- * journal and phone files byte for byte, in the ride list again. Out of sight, two short rides ended by plug-ins: one silent
+ * journal and phone files byte for byte, in the ride list again; a tap as the bar appears is ignored (the 500 ms tap guard,
+ * Dec 10 2026), a leaving bar takes none, and each Undo is noted in the hold trace. Out of sight, two short rides ended by plug-ins: one silent
  * notice with Undo on the quiet channel, the newer replacing the older; its action restores the newer ride and takes the
  * notice away, and the older one is still restorable. Screenshots of the bar and the shade, named by size, theme and text
  * scale (-e size_label, -e theme, -e text_scale).
@@ -672,9 +673,23 @@ public final class ChargeAutoRecordValidation extends ValidationInstrumentation 
         });
         require(onMain(() -> service.undoOffer() != null) && noticeOf(81) == null, "On screen there should be the bar only, no notice");
         screenshot("undo-bar-" + label);
+        // The tap guard (owner, Dec 10 2026): a tap as the bar appears is ignored, the bar and its offer stay; a tap after
+        // the guard brings the ride back. Each is noted in the hold trace.
+        List<String> traceBefore = new ArrayList<>(); main(() -> traceBefore.addAll(service.undoTrace()));
+        main(() -> { set(field(activity, "undoBar"), "shownAt", SystemClock.elapsedRealtime()); button.performClick(); });
+        settle();
+        require(undoBar() == bar && rideSummary(id) == null && onMainText(() -> service.undoOffer()).equals(id), "A tap inside the guard was not ignored");
+        List<String> traceInside = new ArrayList<>(); main(() -> traceInside.addAll(service.undoTrace()));
+        require(!traceInside.equals(traceBefore) && traceInside.get(traceInside.size() - 1).matches("undo wall=\\d+ bar\\+\\d+ms inside guard: ignored"),
+                "The ignored tap was not traced: " + traceInside);
+        SystemClock.sleep(ShortRideUndoGuard.GUARD_MS + 100);
         main(() -> button.performClick());
         await(() -> rideSummary(id) != null, 5 * S, "Undo did not bring the ride back");
         require(undoBar() == null && onMain(() -> service.undoOffer() == null), "The bar stayed after Undo");
+        List<String> traceAfter = new ArrayList<>(); main(() -> traceAfter.addAll(service.undoTrace()));
+        require(traceAfter.get(traceAfter.size() - 1).matches("undo wall=\\d+ bar\\+\\d+ms outside guard: restored"), "The Undo was not traced: " + traceAfter);
+        screenshot("undo-kept-" + label);
+        log("tap guard: a tap as the bar appeared was ignored (" + traceInside.get(traceInside.size() - 1) + "); after the guard Undo restored (" + traceAfter.get(traceAfter.size() - 1) + ")");
         require(ridesSaved() == before + 1 && !held.exists(), "After Undo: not listed, or still held");
         for (Map.Entry<String, byte[]> f : heldFiles.entrySet()) {
             File back = f.getKey().endsWith(".csv") && f.getKey().startsWith(id + "-") ? new File(phoneDir, f.getKey()) : new File(new File(getTargetContext().getFilesDir(), "rides"), f.getKey());
@@ -699,9 +714,13 @@ public final class ChargeAutoRecordValidation extends ValidationInstrumentation 
             screenshot("undo-bar-entering-" + label);
             SystemClock.sleep(2500);
             main(() -> require(entering.getAlpha() == 1 && entering.getTranslationY() == 0, "The bar did not settle in its place"));
-            main(() -> entering.findViewWithTag(ShortRideUndoBar.BUTTON_TAG).performClick());
+            View enteringButton = onMainView(() -> entering.findViewWithTag(ShortRideUndoBar.BUTTON_TAG));
+            main(() -> enteringButton.performClick());
             SystemClock.sleep(400);
             main(() -> require(entering.isAttachedToWindow() && entering.getAlpha() < 1 && entering.getTranslationY() > 0, "At 10x the bar did not sink and fade out"));
+            // A bar on its way out takes no tap (nothing is traced for it).
+            List<String> leavingTrace = new ArrayList<>(); main(() -> { leavingTrace.addAll(service.undoTrace()); enteringButton.performClick(); });
+            require(onMain(() -> service.undoTrace().equals(leavingTrace)), "The leaving bar's Undo took a tap");
             await(() -> onMain(() -> !entering.isAttachedToWindow()), 5 * S, "The leaving bar was never removed");
             await(() -> rideSummary(slow) != null, 5 * S, "Undo at 10x did not bring the ride back");
             log("motion: at 10x the bar rose and faded in (alpha " + mid[0] + ", " + Math.round(mid[1]) + " px to go), then sank and faded out");
@@ -711,6 +730,7 @@ public final class ChargeAutoRecordValidation extends ValidationInstrumentation 
             String still = discardOnScreen();
             await(() -> undoBar() != null, 5 * S, "No Undo bar with animations removed");
             View instant = undoBar();
+            SystemClock.sleep(ShortRideUndoGuard.GUARD_MS + 100);
             main(() -> {
                 require(instant.getAlpha() == 1 && instant.getTranslationY() == 0, "With animations removed the bar moved: alpha " + instant.getAlpha() + ", " + instant.getTranslationY());
                 instant.findViewWithTag(ShortRideUndoBar.BUTTON_TAG).performClick();
@@ -761,6 +781,7 @@ public final class ChargeAutoRecordValidation extends ValidationInstrumentation 
         await(() -> rideSummary(second) != null && noticeOf(81) == null, 10 * S, "The notice's Undo did not restore the newer ride and take the notice away");
         require(rideSummary(first) == null && new File(heldRoot, first).isDirectory(), "The older ride left the hold");
         require(onMain(() -> service.undoShortRide(first)) && rideSummary(first) != null, "The older ride, its notice replaced, could not be restored");
+        require(onMain(() -> service.undoTrace().stream().anyMatch(note -> note.matches("undo wall=\\d+ notice: restored"))), "The notice's Undo was not traced: " + onMainString(() -> String.valueOf(service.undoTrace())));
         log("the notice's Undo restored the newer ride and went; the older one restored too");
         unplugAndSettle();
 
@@ -779,6 +800,7 @@ public final class ChargeAutoRecordValidation extends ValidationInstrumentation 
         await(() -> onMain(() -> service.isVisible()) && undoBar() != null && noticeOf(81) == null, 10 * S, "Tapping the notice did not open Volt on the bar for its ride");
         require(onMainText(() -> service.undoOffer()).equals(third), "The bar is not for the tapped notice's ride");
         View tappedBar = undoBar();
+        SystemClock.sleep(ShortRideUndoGuard.GUARD_MS + 100);
         main(() -> tappedBar.findViewWithTag(ShortRideUndoBar.BUTTON_TAG).performClick());
         await(() -> rideSummary(third) != null, 5 * S, "The bar's Undo after the notice tap did not bring the ride back");
         require(!onMain(() -> service.undoShortRide(third)), "A second Undo restored it again");
