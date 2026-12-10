@@ -168,7 +168,11 @@ public final class FastRideRecordingValidation extends ValidationPart {
         for (String theme : new String[]{"dark", "light"}) {
             showRides(theme);
             String list = texts(root());
-            require(list.contains("Faster readings ride") && list.contains("Faster readings ride (2.0.8)"), "Rides lists both rides: " + list);
+            // The list shows each ride by its date and figures (not its label): both, the 2.0.8 copy's figures the same.
+            require(list.contains("RECENT RIDES | 2 rides"), "Rides lists both rides: " + list);
+            List<String> listed = new ArrayList<>();
+            for (RideStore.Summary r : service.rides.list()) listed.add(r.id);
+            require(listed.contains(id) && listed.contains(old), "the store lists both: " + listed);
             int fastValues = openExpanded(id, theme, "2-0-9");
             require(fastValues > frames, "the expanded graph has more speed values than frames: " + fastValues + " for " + frames);
             int oldValues = openExpanded(old, theme, "2-0-8");
