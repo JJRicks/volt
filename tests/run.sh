@@ -422,6 +422,8 @@ for name in StockVoltageReferenceTest; do java -cp "$TEST_BUILD_DIR/classes" "co
 bash "$TEST_DIR/build-version-test.sh"
 # The validation runner's manifest stays under Android 16's cap of 100 instrumentation elements (ValidationPart).
 python3 -I "$TEST_DIR/validation-manifest-test.py"
+# The owner-ride checker for faster readings in ride recordings (tools/fast_recording_check.py) on synthetic journals.
+python3 -I "$TEST_DIR/fast-recording-check-test.py"
 # Which CI jobs run for which changed paths and events, duplicate runs, stale commits (tools/ci/ci_plan.py).
 python3 -I "$TEST_DIR/ci-plan-test.py"
 # The iPhone workflow's trigger paths cover every file its tests depend on (tools/ci/ios_paths_check.py).
