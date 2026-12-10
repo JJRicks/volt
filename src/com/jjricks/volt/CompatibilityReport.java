@@ -182,6 +182,12 @@ final class CompatibilityReport {
         for(String token:e.outcomes){GuidedTest.Outcome o=GuidedTest.Outcome.parse(token);if(o!=null&&o!=GuidedTest.Outcome.EFFECT_OBSERVED)outcomes.add(o.reportToken());}
         return tryResult(outcomes);
     }
+    /**
+     * A try the scooter read back as set, of a control whose effect only shows while riding: its result says the scooter
+     * accepted the setting, not that it rides differently. A rider's energy recovery Off was read back as Off (the scooter
+     * beeped) yet rode the same (Dec 2026), so the Try sheet adds that note under Worked here.
+     */
+    static boolean acceptedOnly(String feature,String result){return "energy_recovery".equals(feature)&&"worked_here".equals(result);}
     /** A try's result from its report outcome tokens: its first wire outcome decides. */
     static String tryResult(List<Object> outcomes){
         if(outcomes.isEmpty())return "interrupted";

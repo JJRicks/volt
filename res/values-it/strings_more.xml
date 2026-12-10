@@ -1036,6 +1036,4 @@
     <string name="more_scooters_unreadable_first">Prima metti da parte i dati salvati dei monopattini che Volt non riesce a leggere, in «I miei monopattini».</string>
     <!-- src:7b7f35368c90212059114251c64accea07367b43 -->
     <string name="more_lab_faster_readings">Letture in tempo reale più rapide</string>
-    <!-- src:67641e2b4a359dffdb4d0cad89266b81809796c9 -->
-    <string name="more_lab_faster_readings_sub">La vista di guida chiede al monopattino letture in tempo reale tra un suo aggiornamento e l\'altro. Usa un po\' più di Bluetooth.</string>
 </resources>

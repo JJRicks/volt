@@ -1044,6 +1044,4 @@
     <string name="more_scooters_unreadable_first">Najpierw należy odłożyć na bok zapisane dane hulajnóg, których aplikacja Volt nie może odczytać, w sekcji „Moje hulajnogi”.</string>
     <!-- src:7b7f35368c90212059114251c64accea07367b43 -->
     <string name="more_lab_faster_readings">Szybsze odczyty na żywo</string>
-    <!-- src:67641e2b4a359dffdb4d0cad89266b81809796c9 -->
-    <string name="more_lab_faster_readings_sub">Widok jazdy prosi hulajnogę o odczyty na żywo między jej własnymi aktualizacjami. Nieco bardziej obciąża Bluetooth.</string>
 </resources>

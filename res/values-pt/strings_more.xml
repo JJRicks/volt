@@ -1036,6 +1036,4 @@
     <string name="more_scooters_unreadable_first">Primeiro, põe de parte os dados guardados das trotinetes que a Volt não consegue ler, em «As minhas trotinetes».</string>
     <!-- src:7b7f35368c90212059114251c64accea07367b43 -->
     <string name="more_lab_faster_readings">Leituras em direto mais rápidas</string>
-    <!-- src:67641e2b4a359dffdb4d0cad89266b81809796c9 -->
-    <string name="more_lab_faster_readings_sub">A vista de condução pede à trotinete leituras em direto entre as atualizações que esta envia. Usa um pouco mais de Bluetooth.</string>
 </resources>

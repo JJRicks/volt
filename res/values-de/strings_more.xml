@@ -1028,6 +1028,4 @@
     <string name="more_scooters_unreadable_first">Lege zuerst unter „Meine Scooter“ die gespeicherten Scooter-Daten beiseite, die Volt nicht lesen kann.</string>
     <!-- src:7b7f35368c90212059114251c64accea07367b43 -->
     <string name="more_lab_faster_readings">Schnellere Live-Messwerte</string>
-    <!-- src:67641e2b4a359dffdb4d0cad89266b81809796c9 -->
-    <string name="more_lab_faster_readings_sub">Die Fahransicht fragt den Scooter zwischen seinen eigenen Meldungen nach Live-Messwerten. Braucht etwas mehr Bluetooth.</string>
 </resources>

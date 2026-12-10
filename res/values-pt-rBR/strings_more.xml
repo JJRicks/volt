@@ -1036,6 +1036,4 @@
     <string name="more_scooters_unreadable_first">Em “Meus patinetes”, primeiro separe os dados salvos dos patinetes que o Volt não consegue ler.</string>
     <!-- src:7b7f35368c90212059114251c64accea07367b43 -->
     <string name="more_lab_faster_readings">Leituras em tempo real mais rápidas</string>
-    <!-- src:67641e2b4a359dffdb4d0cad89266b81809796c9 -->
-    <string name="more_lab_faster_readings_sub">A tela de condução pede ao patinete leituras em tempo real entre as atualizações dele. Usa um pouco mais de Bluetooth.</string>
 </resources>

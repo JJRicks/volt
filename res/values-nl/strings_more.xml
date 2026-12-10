@@ -1028,6 +1028,4 @@
     <string name="more_scooters_unreadable_first">Zet eerst de opgeslagen stepgegevens die Volt niet kan lezen apart, in ‘Mijn steps’.</string>
     <!-- src:7b7f35368c90212059114251c64accea07367b43 -->
     <string name="more_lab_faster_readings">Snellere live metingen</string>
-    <!-- src:67641e2b4a359dffdb4d0cad89266b81809796c9 -->
-    <string name="more_lab_faster_readings_sub">Het rijscherm vraagt de step tussen zijn eigen updates door om live metingen. Gebruikt iets meer Bluetooth.</string>
 </resources>
