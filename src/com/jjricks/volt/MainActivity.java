@@ -716,14 +716,15 @@ public final class MainActivity extends Activity implements ScreenHost {
         if(undoBar==null)undoBar=new ShortRideUndoBar(this,design);
         View dockView=dock==null?null:dock.view();
         undoBar.show(id,T.serviceRideNotSavedShort(),T.dashboardUndo(),ShortRideUndoBar.showFor(this,scooterService.undoOfferedAt()),
-                dockView!=null&&dockView.isShown()?dockView.getHeight():0,riding!=null,(since,accepted)->undoFromBar(id,since));
+                dockView!=null&&dockView.isShown()?dockView.getHeight():0,riding!=null,(since,assistive)->undoFromBar(id,since,assistive));
     }
     /**
-     * The bar's Undo, tapped sinceShownMs after the bar appeared: the service ignores it inside the guard, or brings the
-     * ride back, and notes it in the hold trace. A ride back says so with the ride messages' toast (owner, Dec 10 2026).
+     * The bar's Undo, tapped sinceShownMs after the bar appeared (assistive: by an accessibility service): the service
+     * ignores a touch or key inside the guard, or brings the ride back, and notes it in the hold trace. A ride back says so
+     * with the ride messages' toast (owner, Dec 10 2026).
      */
-    private void undoFromBar(String id,long sinceShownMs){
-        if(scooterService!=null&&scooterService.undoFromBar(id,sinceShownMs))toast(T.serviceRideKept());
+    private void undoFromBar(String id,long sinceShownMs,boolean assistive){
+        if(scooterService!=null&&scooterService.undoFromBar(id,sinceShownMs,assistive))toast(T.serviceRideKept());
     }
     private void automaticRefresh(){
         if(destroyed||design==null)return;

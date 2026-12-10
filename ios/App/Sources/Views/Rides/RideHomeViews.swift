@@ -208,8 +208,8 @@ private struct OverlayContent: View {
             }
             // An offer made out of sight waits (ten minutes) for Volt to come back; its ~8 s start then.
             if parts != .messages, let offer = rides.undoOffer, offer.onScreen {
-                UndoBar(offer: offer, remainingMs: rides.undoBarRemainingMs(), top: top, now: { rides.clock.nowMs },
-                        undo: { shownMs in rides.undoTapped(offer.rideId, shownMs: shownMs) },
+                UndoBar(offer: offer, remainingMs: { rides.undoBarRemainingMs() }, top: top, appeared: { rides.undoBarAppeared(offer.rideId) },
+                        undo: { shownMs, assistive in rides.undoTapped(offer.rideId, shownMs: shownMs, assistive: assistive) },
                         expired: { rides.undoExpired(offer.rideId) })
             }
         }
@@ -268,17 +268,23 @@ enum ShortRideUndoMotion {
 }
 
 /// ShortRideUndoBar: the words (14) and Undo in a raised, outlined 16-corner bar at least 56 high, sliding up from the
-/// foot, or down from the top in riding mode. Its Undo ignores taps for ShortRideUndoGuard's 500 ms after the bar
-/// appears (touch, VoiceOver and keys all arrive as the button's action; RideController.undoTapped).
+/// foot, or down from the top in riding mode. Its Undo ignores touches and keys for ShortRideUndoGuard's 500 ms after the
+/// bar appears, but not VoiceOver's or Switch Control's activation (#1080 F01; RideController.undoTapped). A bar shown
+/// again late in its time stays until a moment after its fresh guard (RideController.undoBarAppeared, #1080 F02).
 private struct UndoBar: View {
     let offer: RideController.UndoOffer
-    let remainingMs: Int64
+    /// How long the bar still shows (RideController.undoBarRemainingMs): read again when its wait ends, since a bar
+    /// shown again late may have moved it.
+    let remainingMs: () -> Int64
     let top: Bool
-    /// The rides' clock (ms): when this bar appeared.
-    let now: () -> Int64
-    /// Undo tapped, with when this bar appeared.
-    let undo: (Int64) -> Void
+    /// This bar appeared: the rides' clock (ms) at that moment (RideController.undoBarAppeared).
+    let appeared: () -> Int64
+    /// Undo tapped, with when this bar appeared and whether by VoiceOver or Switch Control.
+    let undo: (Int64, Bool) -> Void
     let expired: () -> Void
+    /// Whether an accessibility activation comes from VoiceOver or Switch Control, which skip the guard (#1080 F01). Full
+    /// Keyboard Access and Voice Control keep it, as Android's keys do.
+    static func assistive() -> Bool { UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning }
     /// When this bar appeared (the rides' clock): the tap guard counts from here, or from its offer's start if later.
     /// Until it is stamped every tap counts as one on the arriving bar.
     @State private var appearedMs: Int64 = .max
@@ -289,11 +295,13 @@ private struct UndoBar: View {
             Text(L.rideNotSavedShort).font(VoltTypeSpec(.regular, 14, .body).font).foregroundStyle(VoltPalette.text)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
-            Button(L.undo) { undo(appearedMs) }
+            Button(L.undo) { undo(appearedMs, false) }
                 .font(VoltType.button.font).foregroundStyle(VoltPalette.text)
                 .padding(.horizontal, 16).padding(.vertical, 10)
                 .background(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous).fill(VoltPalette.raised))
                 .accessibilityIdentifier("short_ride_undo_button")
+                // VoiceOver's double-tap and Switch Control arrive here (TalkBack's ACTION_CLICK on Android).
+                .accessibilityAction { undo(appearedMs, UndoBar.assistive()) }
         }
         .padding(.leading, 16).padding(.trailing, 6).padding(.vertical, 6)
         .frame(minHeight: 56)
@@ -301,11 +309,15 @@ private struct UndoBar: View {
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(VoltPalette.outline, lineWidth: 1))
         .transition(ShortRideUndoMotion.transition(top: top, reduce: reduceMotion))
         .accessibilityIdentifier("short_ride_undo")
-        .onAppear { appearedMs = now() }
+        .onAppear { appearedMs = appeared() }
         .task(id: offer) {
             UIAccessibility.post(notification: .announcement, argument: L.rideNotSavedShort)
-            try? await Task.sleep(nanoseconds: UInt64(max(0, remainingMs)) * 1_000_000)
-            if !Task.isCancelled { expired() }
+            // Waits out the bar's time, read again on waking: a bar shown again late may have moved it (#1080 F02).
+            while !Task.isCancelled {
+                let left = remainingMs()
+                if left <= 0 { expired(); return }
+                try? await Task.sleep(nanoseconds: UInt64(left) * 1_000_000)
+            }
         }
     }
 }

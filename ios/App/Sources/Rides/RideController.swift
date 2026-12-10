@@ -379,10 +379,31 @@ final class RideController: ObservableObject {
         undoOffer = UndoOffer(rideId: offer.rideId, offeredMs: now, onScreen: true)
     }
 
-    /// How long the bar still shows (ShortRideUndoBar.showFor), 0 when it doesn't.
+    /// How long the bar still shows (ShortRideUndoBar.showFor), 0 when it doesn't: its 8 s, or longer when a bar shown
+    /// again late in them was given a moment after its fresh guard (undoBarAppeared, #1080 F02).
     func undoBarRemainingMs() -> Int64 {
         guard let offer = undoOffer, offer.onScreen else { return 0 }
-        return max(0, RideController.undoBarMs - (clock.nowMs - offer.offeredMs))
+        return max(0, undoBarEndMs(offer) - clock.nowMs)
+    }
+
+    /// When the bar for offer goes (clock ms): its 8 s from the offer, moved later by bars shown again late in them.
+    private func undoBarEndMs(_ offer: UndoOffer) -> Int64 {
+        if let undoBarEnd, undoBarEnd.offer == offer { return undoBarEnd.ms }
+        return offer.offeredMs + RideController.undoBarMs
+    }
+    /// The bar's end as moved by undoBarAppeared, for the offer it was moved for.
+    private var undoBarEnd: (offer: UndoOffer, ms: Int64)?
+
+    /// A bar for this ride's offer appeared (riding mode opened over Home, the overlay drawn again): its guard counts from
+    /// now, and if that leaves less than 1.5 s after it, the bar stays until then (ShortRideUndoGuard.expiry, as Android's
+    /// ShortRideUndoBar.show; #1080 F02). Returns now, the bar's appearance for undoTapped.
+    @discardableResult
+    func undoBarAppeared(_ id: String) -> Int64 {
+        let now = clock.nowMs
+        guard let offer = undoOffer, offer.rideId == id, offer.onScreen else { return now }
+        let end = undoBarEndMs(offer)
+        if now < end { undoBarEnd = (offer, ShortRideUndoGuard.expiry(endMs: end, shownMs: now)) }
+        return now
     }
 
     /// Undo: the held ride comes back as a kept one (ScooterService.undoShortRide). True when it is back.
@@ -400,29 +421,34 @@ final class RideController: ObservableObject {
 
     /// The bar's Undo (MainActivity.undoFromBar, ScooterService.undoFromBar), tapped now by the clock, the bar having
     /// appeared at shownMs: only the bar showing this ride's offer takes it (a replaced or leaving bar takes none);
-    /// inside ShortRideUndoGuard's guard, counted from the later of the bar's appearance and its offer's start, it is
-    /// ignored and the bar stays; after it the ride comes back and "Ride kept" shows as Android's long toast. Each one
-    /// taken is noted in the hold trace. True when the ride is back.
+    /// a touch or key inside ShortRideUndoGuard's guard, counted from the later of the bar's appearance and its offer's
+    /// start, is ignored and the bar stays; after it, or from VoiceOver or Switch Control (assistive, #1080 F01), the
+    /// ride comes back and "Ride kept" shows as Android's long toast. Each one taken is noted in the hold trace. True
+    /// when the ride is back.
     @discardableResult
-    func undoTapped(_ id: String, shownMs: Int64) -> Bool {
+    func undoTapped(_ id: String, shownMs: Int64, assistive: Bool = false) -> Bool {
         guard let offer = undoOffer, offer.rideId == id, offer.onScreen else { return false }
         let since = clock.nowMs - max(shownMs, offer.offeredMs)
-        guard ShortRideUndoGuard.accepts(since) else { traceUndo(since, .ignored); return false }
+        guard ShortRideUndoGuard.accepts(since, assistive: assistive) else { traceUndo(since, false, .ignored); return false }
         let back = undo(id)
-        traceUndo(since, back ? .restored : .missing)
+        traceUndo(since, assistive, back ? .restored : .missing)
         if back { notifyLong(L.rideKept) }
         return back
     }
 
-    private func traceUndo(_ sinceShownMs: Int64, _ outcome: ShortRideUndoGuard.Outcome) {
-        let note = ShortRideUndoGuard.note(wallMs: RideController.wallMs(), sinceShownMs: sinceShownMs, outcome: outcome)
+    private func traceUndo(_ sinceShownMs: Int64, _ assistive: Bool, _ outcome: ShortRideUndoGuard.Outcome) {
+        let note = ShortRideUndoGuard.note(wallMs: RideController.wallMs(), sinceShownMs: sinceShownMs, assistive: assistive, outcome: outcome)
         noteHold(note)
         RideController.undoLog.info("\(note, privacy: .public)")
     }
     private static let undoLog = Logger(subsystem: "com.jjricks.volt", category: "rides")
 
-    /// The bar was shown for its time and went.
-    func undoExpired(_ id: String) { if undoOffer?.rideId == id { undoOffer = nil } }
+    /// The bar was shown for its time and went: only once that time is up, so an earlier bar's timer can't take away a
+    /// bar shown again late and given longer (#1080 F02).
+    func undoExpired(_ id: String) {
+        guard let offer = undoOffer, offer.rideId == id, offer.onScreen, undoBarRemainingMs() <= 0 else { return }
+        undoOffer = nil
+    }
 
     // MARK: the link (main thread)
 
@@ -1148,13 +1174,23 @@ final class RideController: ObservableObject {
 /// and outcome only. ShortRideUndoGuardTest pins the same notes.
 enum ShortRideUndoGuard {
     static let guardMs: Int64 = 500
+    /// A bar shown again late in its time still shows this long after its fresh guard (#1080 F02).
+    static let afterGuardMs: Int64 = 1_500
     /// Whether a tap sinceShownMs after the bar appeared counts: from guardMs on.
     static func accepts(_ sinceShownMs: Int64) -> Bool { sinceShownMs >= guardMs }
+    /// An assistive Undo (VoiceOver, Switch Control; TalkBack on Android) always counts: it needs the button focused
+    /// first, so it is never the stray tap (#1080 F01). Touch and keys keep the guard.
+    static func accepts(_ sinceShownMs: Int64, assistive: Bool) -> Bool { assistive || accepts(sinceShownMs) }
+    /// When a bar appearing at shownMs goes, the bar's time ending at endMs: endMs, or afterGuardMs after a late bar's
+    /// fresh guard; a bar appearing at or after endMs gets nothing more (#1080 F02).
+    static func expiry(endMs: Int64, shownMs: Int64) -> Int64 {
+        shownMs >= endMs ? endMs : max(endMs, shownMs + guardMs + afterGuardMs)
+    }
     enum Outcome: String { case ignored, restored, missing }
-    /// "undo.bar.inside|outside <wall ms> <ms since the bar appeared> <outcome>" (the bar's Undo only, as Android).
-    static func note(wallMs: Int64, sinceShownMs: Int64, outcome: Outcome) -> String {
-        [accepts(sinceShownMs) ? "undo.bar.outside" : "undo.bar.inside", String(wallMs), String(sinceShownMs), outcome.rawValue]
-            .joined(separator: " ")
+    /// "undo.bar.inside|outside|assist <wall ms> <ms since the bar appeared> <outcome>" (the bar's Undo only, as Android).
+    static func note(wallMs: Int64, sinceShownMs: Int64, assistive: Bool = false, outcome: Outcome) -> String {
+        [assistive ? "undo.bar.assist" : accepts(sinceShownMs) ? "undo.bar.outside" : "undo.bar.inside", String(wallMs), String(sinceShownMs),
+         outcome.rawValue].joined(separator: " ")
     }
 }
 
