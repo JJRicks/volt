@@ -26,7 +26,7 @@ import java.util.function.BooleanSupplier;
  * The lock is honest (owner, Dec 10 2026), on a disposable emulator with the developer simulator (memory only; no
  * scooter command). Riding mode's compact lock, Clean Home's lock bar and Widgets Home's lock card, each through the
  * waits a rider can cause: Lock tapped while rolling (riding mode holds it for a complete stop), sent and waiting for a
- * slow readback, refused (a scooter warning), no readback (timed out), and a rolling tap that never sees a stop.
+ * slow readback, refused (the scooter switched off but answering), no readback (timed out), and a rolling tap that never sees a stop.
  *
  * <p>At every waiting moment the switch must say Updating… (TalkBack's state), keep the confirmed state's thumb and track
  * colours (sampled from the switch's own drawing against the same switch at rest in that state) with its knob on the
@@ -41,7 +41,7 @@ public final class LockHonestyValidation extends ValidationPart {
     private static final long NEVER = -1;
     private MainActivity activity;
     private File evidence;
-    private String theme = "dark", label = "phone", immersiveBefore;
+    private String theme = "dark", label = "phone", immersiveBefore, profileId;
     private boolean immersiveSet, after;
     private int assertions;
     private String updating;
@@ -71,7 +71,7 @@ public final class LockHonestyValidation extends ValidationPart {
             immersiveSet = true;
             shell("settings put secure immersive_mode_confirmations confirmed");
             launch();
-            for (String surface : new String[]{"riding", "clean", "widgets"}) surface(surface);
+            for (String surface : new String[]{"riding", "clean", "widgets", "card"}) surface(surface);
             main(() -> require(field(activity.service().ble, "gatt") == null, "Fixture opened Bluetooth"));
             result.putString("result", "PASS");
         } catch (Throwable error) {
@@ -80,6 +80,7 @@ public final class LockHonestyValidation extends ValidationPart {
             if (activity != null) try { shot("failure"); } catch (Throwable ignored) { }
         } finally {
             try { delay(0); } catch (Throwable ignored) { }
+            try { if (activity != null) off(false); } catch (Throwable ignored) { }
             if (activity != null) try {
                 main(() -> { if (field(activity, "riding") != null) invoke(activity, "closeRiding"); activity.service().setSimulation(false); activity.finish();
                     ScooterService.setUiVisible(false); getTargetContext().stopService(new Intent(getTargetContext(), ScooterService.class)); });
@@ -105,6 +106,7 @@ public final class LockHonestyValidation extends ValidationPart {
             ScooterProfiles profiles = new ScooterProfiles(getTargetContext());
             ScooterProfiles.Profile p = profiles.create("Synthetic lock scooter", "0F1E2D3C4B5A", 0);
             p.mac = "C0:FF:EE:00:00:0B"; p.lastConnected = System.currentTimeMillis() - 60000; profiles.update(p);
+            profileId = p.id;
         });
         activity = (MainActivity) startActivitySync(new Intent(getTargetContext(), MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         await(() -> activity.service() != null && activity.getWindow().getDecorView().getWidth() > 0, "launch", 15000);
@@ -158,9 +160,10 @@ public final class LockHonestyValidation extends ValidationPart {
         settled(surface, "6-confirmed", false);
         commands(surface + " stopped unlock", before, 1, "READBACK_SAME");
 
-        // (c) Refused: a scooter warning. The confirmed word at once; nothing sent.
+        // (c) Refused: the scooter switched off but answering (ScooterPowerState.heldOff, the validation-only hook
+        // ScooterOffValidation uses), which refuses locking. The confirmed word at once; nothing sent.
         delay(0);
-        main(() -> script("warning"));
+        off(true);
         settle();
         before = lockCommands();
         tap();
@@ -168,9 +171,11 @@ public final class LockHonestyValidation extends ValidationPart {
         shot(surface + "-7-refused");
         await(() -> !waitingNow(), surface + ": the refusal settles", 8000);
         boolean refusedLocked = Boolean.TRUE.equals(locked());
-        note(surface + ": with a warning the tap " + (refusedLocked ? "LOCKED (not refused on this model)" : "was refused") + "; commands " + outcomes(before));
-        if (after) settled(surface, "7b-refused-settled", refusedLocked);
-        main(() -> script("stopped"));
+        note(surface + ": switched off, the tap " + (refusedLocked ? "LOCKED (not refused)" : "was refused") + "; commands " + outcomes(before));
+        require(!refusedLocked, surface + ": a switched-off scooter's lock is refused");
+        settled(surface, "7b-refused-settled", false);
+        commands(surface + " refused", before, 1, "REFUSED");
+        off(false);
         settle();
         settleTo(false);
 
@@ -261,15 +266,28 @@ public final class LockHonestyValidation extends ValidationPart {
             main(() -> activity.openRiding());
             await(() -> { Object[] s = new Object[1]; main(() -> s[0] = field(activity, "screen")); return s[0] != null && "RidingScreen".equals(s[0].getClass().getSimpleName()); }, "riding mode", 10000);
         } else {
+            if ("card".equals(surface)) {
+                // Widgets Home's full lock card (an older or chosen dashboard; the default has the lock bar): Clean first,
+                // so switching back to Widgets builds the saved dashboard afresh.
+                require(prefs().edit().putString("home_style", "clean").commit(), "home style");
+                main(() -> activity.open(HubPages.HOME));
+                settle(); SystemClock.sleep(800);
+                main(() -> { com.jjricks.volt.DashboardConfig config = new com.jjricks.volt.DashboardConfig(prefs(), profileId);
+                    config.widgets.clear(); config.widgets.add(new com.jjricks.volt.DashboardConfig.Widget("lock")); config.save(); });
+            }
+            String style = "card".equals(surface) ? "widgets" : surface;
             // Home follows the stored style as it changes (as ChargeTransitionValidation switches it).
-            require(prefs().edit().putString("home_style", surface).putBoolean("home_style_chosen", true).commit(), "home style");
+            require(prefs().edit().putString("home_style", style).putBoolean("home_style_chosen", true).commit(), "home style");
             main(() -> activity.open(HubPages.HOME));
-            String want = "clean".equals(surface) ? "CleanHomeScreen" : "DashboardScreen";
-            await(() -> { Object[] s = new Object[1]; main(() -> s[0] = field(activity, "screen")); return s[0] != null && want.equals(s[0].getClass().getSimpleName()); }, surface + " Home", 10000);
+            String want = "clean".equals(style) ? "CleanHomeScreen" : "DashboardScreen";
+            // On two panes (the unfolded Fold) Clean Home is the scooter pane (homeScreen) beside the page pane.
+            await(() -> { Object[] s = new Object[2]; main(() -> { s[0] = field(activity, "screen"); s[1] = field(activity, "homeScreen"); });
+                for (Object o : s) if (o != null && want.equals(o.getClass().getSimpleName())) return true; return false; }, surface + " Home", 10000);
         }
         settle();
         await(() -> { Object[] c = new Object[1]; main(() -> c[0] = lockOrNull()); return c[0] != null && ((View) c[0]).isShown() && ((View) c[0]).getWidth() > 0; }, surface + "'s lock switch", 10000);
         settle();
+        if ("card".equals(surface)) main(() -> require(!Boolean.TRUE.equals(field(lock(), "compact")), "card: the full lock card's switch"));
         main(() -> note(surface + ": the lock switch is " + (Boolean.TRUE.equals(field(lock(), "compact")) ? "compact" : "the full card's") + ", " + ((View) lock()).getWidth() + "x" + ((View) lock()).getHeight() + " px"));
     }
 
@@ -336,6 +354,13 @@ public final class LockHonestyValidation extends ValidationPart {
         activity.service().ble.setSimulationScript(id);
         activity.service().ble.tickSimulation();
         activity.redraw();
+    }
+
+    /** The validation-only switched-off hook (ScooterPowerState.heldOff), by reflection. */
+    private void off(boolean off) throws Exception {
+        Field field = Class.forName("com.jjricks.volt.ScooterPowerState").getDeclaredField("heldOff");
+        field.setAccessible(true); field.setBoolean(null, off);
+        main(() -> { activity.service().ble.refresh(false); activity.redraw(); });
     }
 
     /** SimulatedConfirmation.delayMs, test-only: 0 at once, -1 never. */
