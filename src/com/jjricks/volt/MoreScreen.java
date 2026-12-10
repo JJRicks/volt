@@ -3739,6 +3739,8 @@ public final class MoreScreen implements AppScreen {
         private Runnable refreshNight = () -> { };
         /** Whether fill() shows Record rides automatically; withoutAutoRecord() turns it off for Ride › Riding mode. */
         private boolean autoRecord = true;
+        /** Riding mode's key rule for the dialogs this menu opens (keys); null in Ride › Riding mode. */
+        private Dialog.OnKeyListener keys;
 
         /** @param mayChange asked before each change saves: false at riding speed, or once the menu has gone. */
         RidingSettingsMenu(ScreenHost host, Ui ui, SharedPreferences preferences, Runnable changed, BooleanSupplier mayChange) {
@@ -3755,6 +3757,12 @@ public final class MoreScreen implements AppScreen {
          * Recording settings (one home per setting). Riding mode's tune menu keeps it.
          */
         RidingSettingsMenu withoutAutoRecord() { autoRecord = false; return this; }
+
+        /**
+         * Riding mode's tune menu: every dialog this menu opens (track) takes riding mode's volume-button rule, so Ignored
+         * holds while one is open (council round 1 of #1047, F05).
+         */
+        RidingSettingsMenu keys(Dialog.OnKeyListener keys) { this.keys = keys; return this; }
 
         /** Builds the settings into the menu's body. */
         void fill(LinearLayout body) {
@@ -3973,6 +3981,7 @@ public final class MoreScreen implements AppScreen {
         }
 
         private void track(Dialog dialog) {
+            if (keys != null) dialog.setOnKeyListener(keys);
             dialogs.add(dialog);
             dialog.setOnDismissListener(x -> dialogs.remove(dialog));
         }

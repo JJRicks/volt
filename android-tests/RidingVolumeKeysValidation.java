@@ -183,6 +183,7 @@ public final class RidingVolumeKeysValidation extends ValidationPart {
         require(!offerShowing(), "Ignored: the question showed");
         require(audio.isMusicActive(), "The music stopped");
         check(label + ": Ignored: 3 s holds of up and down and three presses, with music playing, left media at 7 and no panel");
+        menuDialogsKeepTheButtons();
 
         // The slider: − and +, TalkBack's steps, a drag, its names.
         click("riding_volume_up");
@@ -225,6 +226,27 @@ public final class RidingVolumeKeysValidation extends ValidationPart {
         await(() -> !panelShown(), "Android's volume panel did not go away", 10000);
         check(label + ": Not now closed it; the next hold raised media " + afterNotNow + " → " + volume() + " and wasn't asked about again");
 
+        // Council round 1, F06: the question showing at a stop closes when the rider rides off, never comes back while
+        // moving (the stopped gate's 2 s hold included), and shows again at the next real stop.
+        closeRiding(); openRiding();
+        volume(5);
+        hold(KeyEvent.KEYCODE_VOLUME_UP, 2000);
+        await(() -> offerShowing(), "The question did not show at a stop", 5000);
+        script("riding");
+        await(() -> !offerShowing(), "Riding off did not close the question", 8000);
+        long closedAt = SystemClock.uptimeMillis();
+        while (SystemClock.uptimeMillis() - closedAt < 4000) {
+            require(!offerShowing(), "The question came back while moving");
+            SystemClock.sleep(200);
+        }
+        require(!takesTaps(), "The tune button still shows while riding");
+        script("stopped");
+        await(() -> offerShowing(), "The question did not come back at the next stop", 15000);
+        clickOffer(NOT_NOW);
+        await(() -> !offerShowing(), "Not now did not close the question", 3000);
+        await(() -> !panelShown(), "Android's volume panel did not go away", 10000);
+        check(label + ": the question closed as the rider rode off, stayed away for 4 s of riding and came back at the next stop");
+
         // Moving: the question waits for a stop and the buttons keep working meanwhile; it shows once stopped, and Ignore
         // puts back the volume from before the first held press, not one a later press made.
         closeRiding(); openRiding();
@@ -251,6 +273,41 @@ public final class RidingVolumeKeysValidation extends ValidationPart {
         await(() -> !panelShown(), "Android's volume panel did not go away", 10000);
         closeRiding();
         setting("normal");
+    }
+
+    /**
+     * Council round 1, F05: Ignored holds while one of the tune menu's own dialogs is open (a schedule time's picker,
+     * night vision's consent sheet), as it does on the menu itself. Back closes each without saving.
+     */
+    private void menuDialogsKeepTheButtons() {
+        main(() -> require(settings().edit().putString("riding_night_vision", "scheduled").putString("riding_night_schedule", "custom")
+                .remove("riding_night_ride_area").commit(), "night fixture"));
+        openMenu();
+        volume(7);
+        for (String[] row : new String[][]{{"preference_riding_night_starts", "a schedule time's picker"},
+                {"preference_riding_night_from", "night vision's consent sheet"}}) {
+            main(() -> { View v = menuView(row[0]); require(v != null, "No " + row[0]); require(v.performClick(), row[0] + " did not take the tap"); });
+            await(() -> !menuFocused(), row[1] + " did not open over the tune menu", 5000);
+            settle();
+            int[] held = hold(KeyEvent.KEYCODE_VOLUME_UP, 2000);
+            press(KeyEvent.KEYCODE_VOLUME_DOWN);
+            SystemClock.sleep(600);
+            require(held[1] == 7 && held[2] == 7 && volume() == 7, "Ignored: the volume moved with " + row[1] + " open: " + volume());
+            require(!panelShown(), "Ignored: Android's volume panel showed over " + row[1] + ": " + panelWindows());
+            require(!menuFocused(), row[1] + " closed on a volume button");
+            press(KeyEvent.KEYCODE_BACK);
+            await(this::menuFocused, row[1] + " did not close on Back", 5000);
+            check(label + ": Ignored: with " + row[1] + " open over the tune menu, a 2 s hold of up and a down press left media at 7 and no panel");
+        }
+        require(!settings().contains("riding_night_ride_area"), "Back on the consent sheet saved an answer");
+        closeMenu();
+        main(() -> require(settings().edit().remove("riding_night_vision").remove("riding_night_schedule").commit(), "night fixture back"));
+        rebuild();
+    }
+    private boolean menuFocused() {
+        AtomicReference<Boolean> out = new AtomicReference<>(false);
+        main(() -> { android.app.AlertDialog d = menu(); out.set(d != null && d.isShowing() && d.getWindow().getDecorView().hasWindowFocus()); });
+        return out.get();
     }
 
     // ---- Renders and room ----

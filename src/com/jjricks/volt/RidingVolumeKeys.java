@@ -41,12 +41,20 @@ final class RidingVolumeKeys {
     /** The two volume buttons; mute, media and every other key are never touched. */
     static boolean volumeKey(int keyCode) { return keyCode == KEYCODE_VOLUME_UP || keyCode == KEYCODE_VOLUME_DOWN; }
 
+    /** The space between the volume row and the brightness row when they share a row (dp). */
+    static final int BESIDE_GAP_DP = 24;
+
     /**
-     * Where the volume row goes: beside the brightness row when the window is wide (riding mode's own narrow rule, under
-     * 600 dp) and both show; otherwise each in its own row, the volume row above, so brightness keeps the bottom edge.
+     * Where the volume row goes: beside the brightness row when both show and the window is wide enough that each half
+     * keeps a track of MIN_TRACK_DP with its label at the narrowest rung (the icon); otherwise each in its own row, the
+     * volume row above, so brightness keeps the bottom edge. windowDp is the window's width, paddingDp riding mode's
+     * padding on both sides together (its drift included). At 600 dp, riding mode's wide rule, two halves would leave
+     * each track about 100 dp (council round 1, F03), so they stack until the halves have room.
      */
-    static boolean beside(boolean narrow, boolean volumeShown, boolean brightnessShown) {
-        return !narrow && volumeShown && brightnessShown;
+    static boolean beside(int windowDp, int paddingDp, boolean volumeShown, boolean brightnessShown) {
+        if (!volumeShown || !brightnessShown) return false;
+        int halfDp = (windowDp - paddingDp - BESIDE_GAP_DP) / 2;
+        return track(halfDp, ICON_DP, BUTTONS_DP, LABEL_GAP_DP) >= MIN_TRACK_DP;
     }
 
     /**
@@ -85,18 +93,38 @@ final class RidingVolumeKeys {
     }
 
     /**
+     * Whether the question, open now, closes: the tune menu's close speed reached by the peak since the last look or by
+     * the live speed (either may be null: no reading since, or none fresh).
+     */
+    static boolean closes(Double peakKmh, Double liveKmh) { return atSpeed(peakKmh) || atSpeed(liveKmh); }
+
+    /** At or above the tune menu's close speed (RidingFrames.MENU_CLOSE_KMH, 4 mph); null (no reading) is not. */
+    static boolean atSpeed(Double kmh) { return kmh != null && kmh >= RidingFrames.MENU_CLOSE_KMH; }
+
+    /**
      * One riding session's hold watch and its one-time offer (kept in RidingSession, so a fold, a rotation or a theme
      * change keeps it; leaving riding mode starts the next session afresh).
      */
     static final class Offer {
         enum State { WATCHING, PENDING, DECLINED, ACCEPTED }
 
+        /** A press of a volume button that starts within this long of the last release continues the same burst. */
+        static final long BURST_GAP_MS = 500;
+
         private State state = State.WATCHING;
-        /** The press being watched: its key, its down time, whether its release has come, and the volume first seen. */
-        private int pressKey = -1;
-        private long pressDownMs = Long.MIN_VALUE;
-        private boolean pressOpen;
+        /**
+         * Each button's press (index 0 up, 1 down): its down time and whether its release is still to come. Android
+         * repeats only the newest held key, so a mount's held up comes back with its own down time after the rider's tap
+         * of down; tracking each button keeps that press known (council round 1, F09).
+         */
+        private final long[] downMs = {Long.MIN_VALUE, Long.MIN_VALUE};
+        private final boolean[] open = new boolean[2];
+        /** When the last watched press was released (event ms), so a press right after it continues its burst. */
+        private long releasedMs = Long.MIN_VALUE;
+        /** The volume before the burst that held: its first press's, lowered by any lower one seen during it, never raised. */
         private int volumeBefore = -1;
+        /** The question closed at riding speed: it waits for a real stop (stationary at 0) before it shows again. */
+        private boolean waitStop;
 
         State state() { return state; }
         /** The question is owed: waiting for the rider to stop, or showing. */
@@ -110,42 +138,74 @@ final class RidingVolumeKeys {
          */
         boolean key(boolean ignored, int action, int keyCode, int repeat, long downMs, long eventMs, int volume) {
             if (!volumeKey(keyCode)) return false;
-            if (ignored) { pressOpen = false; return true; }
+            if (ignored) { open[0] = open[1] = false; return true; }
             // Owed, declined or accepted: no press is watched any more, so a mount letting go and pressing again while
             // the question waits never replaces the volume from before the first held press.
             if (state != State.WATCHING) return false;
+            int i = keyCode == KEYCODE_VOLUME_UP ? 0 : 1;
             if (action == ACTION_DOWN) {
-                // A new press (or one already held when riding mode opened): the volume before it, as far as Volt saw.
-                if (keyCode != pressKey || downMs != pressDownMs) {
-                    pressKey = keyCode;
-                    pressDownMs = downMs;
-                    volumeBefore = volume;
+                // A press not seen yet (or one already held when riding mode opened). A fresh first press, with no other
+                // press down and none just let go, starts a burst: the volume before it is the one to put back. A press
+                // during a burst (the rider tapping down while a mount holds up, a mount bouncing on a bump) or a late
+                // repeat only ever lowers it, so a later, louder level never replaces it.
+                if (downMs != this.downMs[i]) {
+                    boolean fresh = repeat == 0 && !open[1 - i] && (releasedMs == Long.MIN_VALUE || downMs - releasedMs >= BURST_GAP_MS);
+                    if (fresh || volumeBefore < 0) volumeBefore = volume;
+                    else if (volume >= 0) volumeBefore = Math.min(volumeBefore, volume);
+                    this.downMs[i] = downMs;
                 }
-                pressOpen = true;
+                open[i] = true;
                 held(eventMs - downMs);
             } else if (action == ACTION_UP) {
-                if (keyCode == pressKey && downMs == pressDownMs) pressOpen = false;
-                // A press whose repeats never came (a phone that sends none) still counts by its length.
-                held(eventMs - downMs);
+                // Only the release of a press being watched counts: one from a press Volt never saw down is not a hold.
+                if (open[i] && downMs == this.downMs[i]) {
+                    open[i] = false;
+                    releasedMs = eventMs;
+                    // A press whose repeats never came (a phone that sends none) still counts by its length.
+                    held(eventMs - downMs);
+                }
             }
             return false;
         }
 
         /** The look HOLD_MS after a press went down: still down with no release means held (no repeats needed). */
         boolean check(long nowMs) {
-            if (state != State.WATCHING || !pressOpen || nowMs - pressDownMs < HOLD_MS) return false;
-            state = State.PENDING;
-            return true;
+            if (state != State.WATCHING) return false;
+            for (int i = 0; i < 2; i++) {
+                if (open[i] && nowMs - downMs[i] >= HOLD_MS) { state = State.PENDING; return true; }
+            }
+            return false;
         }
 
-        /** When the look for the press now held is due (uptime ms), or -1 with none to watch. */
-        long checkAt() { return state == State.WATCHING && pressOpen ? pressDownMs + HOLD_MS : -1; }
+        /** When the next look is due (uptime ms): the earliest open press's down time plus HOLD_MS, or -1 with none. */
+        long checkAt() {
+            if (state != State.WATCHING) return -1;
+            long at = -1;
+            for (int i = 0; i < 2; i++) {
+                if (open[i] && (at < 0 || downMs[i] + HOLD_MS < at)) at = downMs[i] + HOLD_MS;
+            }
+            return at;
+        }
+
+        /**
+         * Whether the owed question may show now (council round 1, F06): stopped (the tune disc's gate), the live speed
+         * under the tune menu's close speed (null: no fresh reading, as the tune menu's own reopening reads it), and, after
+         * the question closed at riding speed, a real stop since (still: stationary at 0), so the gate's 2 s hold while
+         * pulling away never brings it back.
+         */
+        boolean shows(boolean stopped, Double liveKmh, boolean still) {
+            if (still) waitStop = false;
+            return state == State.PENDING && stopped && !waitStop && !atSpeed(liveKmh);
+        }
+
+        /** The question closed at riding speed: still owed, it waits for the next real stop. */
+        void closedBySpeed() { if (state == State.PENDING) waitStop = true; }
 
         /** "Not now", or the question closed without an answer: the buttons work, and this session never asks again. */
         void declined() { if (state == State.PENDING) state = State.DECLINED; }
 
         /**
-         * "Ignore volume buttons": the stream index to put back (the volume first seen for the held press), or -1 when
+         * "Ignore volume buttons": the stream index to put back (the volume before the burst that held), or -1 when
          * Volt never saw one. The setting itself is the caller's to save.
          */
         int accepted() {

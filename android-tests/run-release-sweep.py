@@ -319,9 +319,10 @@ STEPS += [
     # its panel with music playing, the volume slider's −, +, drag and TalkBack steps, Not now. Then renders and room checks
     # at each window, dark and light, default and largest (2x) system font: the slider alone, beside or above brightness
     # (tracks lined up, brightness's sun read as Brightness) in Focus, Halo and Trace, brightness alone with its sun, the
-    # question and the tune menu's choice. 344 and 360 dp phones, the Fold folded (411x900) and unfolded (790x820).
+    # question and the tune menu's choice. 344 and 360 dp phones, the Fold folded (411x900), a 600 dp window (riding mode's
+    # wide rule, where the two sliders still stack: council round 1 of #1047, F03) and the Fold unfolded (790x820).
     *[inst(f'riding-volume-keys-{label}', T + 'RidingVolumeKeysValidation', '-e', 'size_label', label, size=size)
-      for label, size in (('344', PHONE[0]), ('360', '360x800'), ('fold-folded', '411x900'), ('fold-open', '790x820'))],
+      for label, size in (('344', PHONE[0]), ('360', '360x800'), ('fold-folded', '411x900'), ('600', '600x900'), ('fold-open', '790x820'))],
     inst('charging-pill-344-large', T + 'ChargingPillValidation', '-e', 'size_label', '344', '-e', 'text', '1.8', '-e', 'styles', 'clean', '-e', 'unit', 'c', size=PHONE[0]),
     # "Estimating time left" first (ChargeEstimateHold, owner Nov 23 2026): the held and shown time on the tile, the live card
     # and Charge done by, Widgets and Clean, dark and light, on a phone and the unfolded Fold.

@@ -37,6 +37,11 @@ public final class RidingVolumeKeysTest {
         buttonsWorkWhileAsked();
         ignoredNeverOffers();
         twoButtons();
+        tapDuringHoldKeepsTheVolume();
+        burstNeverRaisesTheVolume();
+        unwatchedReleasesDontCount();
+        questionOnlyBelowSpeed();
+        rebuiltScreenLooksAgain();
         ladder();
         labelSlot();
         steps();
@@ -234,16 +239,175 @@ public final class RidingVolumeKeysTest {
         check(!offer.check(5_000) && !offer.pending() && offer.checkAt() == -1, "Ignored owes nothing");
     }
 
-    /** The newest press is the one watched; a press of the other button starts its own watch. */
+    /** Each button's press is watched on its own: the look is due for the earliest one still down. */
     private static void twoButtons() {
         RidingVolumeKeys.Offer offer = new RidingVolumeKeys.Offer();
         offer.key(false, PRESS, UP, 0, 0, 0, 3);
         offer.key(false, PRESS, DOWN, 0, 1_000, 1_000, 4);
-        check(offer.checkAt() == 2_500, "the newest press is watched");
+        check(offer.checkAt() == 1_500, "the earliest press still down is looked at first: " + offer.checkAt());
         offer.key(false, RELEASE, UP, 0, 0, 1_200, 4);
-        check(offer.checkAt() == 2_500, "the other button's release doesn't end the watch");
+        check(offer.checkAt() == 2_500, "once it's released, the other button's press: " + offer.checkAt());
         offer.key(false, RELEASE, DOWN, 0, 1_000, 1_300, 4);
         check(offer.checkAt() == -1 && !offer.check(2_500), "its own release ends it");
+
+        // Both down with no repeats (a phone that sends none): the earlier one's look finds it held.
+        RidingVolumeKeys.Offer both = new RidingVolumeKeys.Offer();
+        both.key(false, PRESS, UP, 0, 0, 0, 3);
+        both.key(false, PRESS, DOWN, 0, 1_000, 1_000, 4);
+        both.key(false, RELEASE, DOWN, 0, 1_000, 1_100, 3);
+        check(!both.check(1_499) && both.check(1_500), "the up press, still down 1.5 s on, is a hold");
+    }
+
+    /**
+     * Council round 1, F09: a mount holds volume up from 5; the rider taps volume down to fight it; Android then repeats
+     * the up press again (its own down time); the hold is seen; Ignore puts back 5, not a level the blast reached. With
+     * repeats and without (the look finds the up press still down).
+     */
+    private static void tapDuringHoldKeepsTheVolume() {
+        for (boolean repeats : new boolean[]{true, false}) {
+            RidingVolumeKeys.Offer offer = new RidingVolumeKeys.Offer();
+            check(!offer.key(false, PRESS, UP, 0, 1_000, 1_000, 5), "the mount's press passes");
+            int volume = 6;
+            if (repeats) for (int r = 1; r <= 6; r++) offer.key(false, PRESS, UP, r, 1_000, 1_000 + 400 + 50L * (r - 1), volume++);
+            // The rider's brief volume down, 0.7 s in, at the loud level.
+            check(!offer.key(false, PRESS, DOWN, 0, 1_700, 1_700, 11) && !offer.key(false, RELEASE, DOWN, 0, 1_700, 1_780, 10),
+                    "the rider's tap passes");
+            check(!offer.pending(), "fixture: not owed yet");
+            if (repeats) {
+                // Android repeats the up key again (it is still held): its down time is the mount's, 1 000.
+                for (int r = 1; r <= 20 && !offer.pending(); r++) offer.key(false, PRESS, UP, r, 1_000, 1_800 + 50L * r, Math.min(15, 10 + r));
+            } else {
+                check(offer.checkAt() == 2_500, "the up press is still watched after the tap's release: " + offer.checkAt());
+                check(offer.check(2_500), "and the look finds it held");
+            }
+            check(offer.pending(), "owed (repeats " + repeats + ")");
+            check(offer.accepted() == 5, "Ignore puts back 5, from before the mount's press (repeats " + repeats + ")");
+        }
+        // The other way round: the rider's down tap comes first, the mount's up press lands while it's down.
+        RidingVolumeKeys.Offer offer = new RidingVolumeKeys.Offer();
+        offer.key(false, PRESS, DOWN, 0, 0, 0, 7);
+        offer.key(false, PRESS, UP, 0, 100, 100, 6);
+        offer.key(false, RELEASE, DOWN, 0, 0, 150, 7);
+        for (int r = 1; r <= 30 && !offer.pending(); r++) offer.key(false, PRESS, UP, r, 100, 500 + 50L * r, Math.min(15, 7 + r));
+        check(offer.pending() && offer.accepted() == 6, "the lower volume seen in the burst goes back");
+    }
+
+    /**
+     * A burst (presses overlapping, or one within BURST_GAP_MS of the last release: a mount bouncing on a bump) only
+     * ever lowers the volume to put back; a press after a pause starts afresh, so a level the rider chose sticks.
+     */
+    private static void burstNeverRaisesTheVolume() {
+        long gap = RidingVolumeKeys.Offer.BURST_GAP_MS;
+        check(gap == 500, "a 0.5 s burst gap");
+        // A bouncing mount: 1.2 s up from 5, let go for 0.3 s, then held again from 10.
+        RidingVolumeKeys.Offer bounce = new RidingVolumeKeys.Offer();
+        bounce.key(false, PRESS, UP, 0, 0, 0, 5);
+        for (int r = 1; r <= 16; r++) bounce.key(false, PRESS, UP, r, 0, 400 + 50L * (r - 1), Math.min(15, 5 + r / 3));
+        bounce.key(false, RELEASE, UP, 0, 0, 1_200, 10);
+        check(!bounce.pending(), "fixture: 1.2 s is no hold");
+        bounce.key(false, PRESS, UP, 0, 1_200 + gap - 1, 1_200 + gap - 1, 10);
+        for (int r = 1; r <= 40 && !bounce.pending(); r++) bounce.key(false, PRESS, UP, r, 1_200 + gap - 1, 1_600 + gap + 50L * r, Math.min(15, 10 + r));
+        check(bounce.pending() && bounce.accepted() == 5, "a press 0.499 s after the release continues the burst: 5 goes back");
+
+        // The rider sets 10 by hand, pauses, then a mount holds: 10 goes back, not an older, quieter level.
+        RidingVolumeKeys.Offer chosen = new RidingVolumeKeys.Offer();
+        for (int t = 0; t < 5; t++) {
+            chosen.key(false, PRESS, UP, 0, 300L * t, 300L * t, 5 + t);
+            chosen.key(false, RELEASE, UP, 0, 300L * t, 300L * t + 100, 6 + t);
+        }
+        long last = 300L * 4 + 100;
+        chosen.key(false, PRESS, UP, 0, last + gap, last + gap, 10);
+        for (int r = 1; r <= 40 && !chosen.pending(); r++) chosen.key(false, PRESS, UP, r, last + gap, last + gap + 400 + 50L * r, Math.min(15, 10 + r));
+        check(chosen.pending() && chosen.accepted() == 10, "a press 0.5 s after the last release starts afresh: 10 goes back");
+        // During a burst a lower volume replaces it, a higher never does; an unknown one (-1) never does either.
+        RidingVolumeKeys.Offer lows = new RidingVolumeKeys.Offer();
+        lows.key(false, PRESS, UP, 0, 0, 0, 8);
+        lows.key(false, PRESS, DOWN, 0, 100, 100, 12);
+        lows.key(false, RELEASE, DOWN, 0, 100, 150, 11);
+        lows.key(false, PRESS, DOWN, 0, 200, 200, -1);
+        lows.key(false, RELEASE, DOWN, 0, 200, 250, 10);
+        lows.key(false, PRESS, DOWN, 0, 300, 300, 3);
+        lows.key(false, RELEASE, DOWN, 0, 300, 350, 2);
+        check(lows.check(1_500) && lows.accepted() == 3, "the lowest seen in the burst, 3, goes back");
+    }
+
+    /** A release only counts toward a hold when it ends a press being watched. */
+    private static void unwatchedReleasesDontCount() {
+        RidingVolumeKeys.Offer offer = new RidingVolumeKeys.Offer();
+        // A release from a press Volt never saw go down (pressed before riding mode opened, its repeats unseen).
+        check(!offer.key(false, RELEASE, UP, 0, 0, 5_000, 4), "it passes");
+        check(!offer.pending() && offer.checkAt() == -1, "a 5 s release with no press seen is no hold");
+        // A release that doesn't match the press down now (another down time).
+        offer.key(false, PRESS, UP, 0, 10_000, 10_000, 4);
+        offer.key(false, RELEASE, UP, 0, 6_000, 10_200, 4);
+        check(!offer.pending(), "a release of an older press is no hold");
+        check(offer.checkAt() == 11_500, "and doesn't end the press down now: " + offer.checkAt());
+        offer.key(false, RELEASE, DOWN, 0, 10_000, 12_000, 4);
+        check(!offer.pending() && offer.checkAt() == 11_500, "nor does the other button's release with the same down time");
+        offer.key(false, RELEASE, UP, 0, 10_000, 10_300, 4);
+        check(!offer.pending() && offer.checkAt() == -1, "its own short release ends it");
+    }
+
+    /**
+     * Council round 1, F06 (F07): the question opens only under the tune menu's close speed by the live speed, whichever
+     * way it became owed (repeats, seen by the refresh that follows, or the hold's look with no repeats); after it closes
+     * at speed it waits for a real stop, however the stopped gate's 2 s hold reads; a peak of null (no push since the last
+     * look) doesn't keep it open while the live speed is past the close speed.
+     */
+    private static void questionOnlyBelowSpeed() {
+        double close = RidingFrames.MENU_CLOSE_KMH;
+        check(close > 6.4 && close < 6.5, "4 mph");
+        for (boolean byLook : new boolean[]{false, true}) {
+            String how = byLook ? " (hold look)" : " (refresh)";
+            RidingVolumeKeys.Offer offer = new RidingVolumeKeys.Offer();
+            check(!offer.shows(true, null, true), "nothing owed: nothing shows" + how);
+            offer.key(false, PRESS, UP, 0, 0, 0, 5);
+            if (byLook) check(offer.check(1_500), "fixture: the look finds it held");
+            else for (int r = 1; r <= 23; r++) offer.key(false, PRESS, UP, r, 0, 400 + 50L * (r - 1), 6);
+            check(offer.pending(), "fixture: owed" + how);
+            // Pulling away inside the stopped gate's 2 s hold: the gate says stopped, the live speed says otherwise.
+            check(!offer.shows(true, close, false), "at 4 mph live, never" + how);
+            check(!offer.shows(true, 25.0, false), "at 25 km/h live, never" + how);
+            check(!offer.shows(false, null, false) && !offer.shows(false, 0.0, true), "the gate closed: never" + how);
+            check(offer.shows(true, close - 0.01, false), "under 4 mph, gate open: it shows" + how);
+            check(offer.shows(true, null, false), "no fresh reading (disconnected, or none yet), gate open: it shows" + how);
+            // It showed, and the refresh's look saw a peak (or, with no push since, the live speed) past 4 mph: it closes.
+            check(RidingVolumeKeys.closes(close, null) && RidingVolumeKeys.closes(null, close) && RidingVolumeKeys.closes(3.0, 9.0),
+                    "the peak or the live speed past 4 mph closes it" + how);
+            check(!RidingVolumeKeys.closes(null, null) && !RidingVolumeKeys.closes(close - 0.01, 2.0), "under 4 mph or no reading: it stays" + how);
+            offer.closedBySpeed();
+            check(offer.pending(), "closed at speed, still owed" + how);
+            // Back under 4 mph inside the gate's hold, or rolling slowly with the gate open: not yet.
+            check(!offer.shows(true, 3.0, false) && !offer.shows(true, null, false) && !offer.shows(true, 0.5, false),
+                    "after a close at speed it waits for a real stop, not just the gate" + how);
+            // A real stop (stationary at 0): it may show again, and stays allowed until another close.
+            check(offer.shows(true, 0.0, true), "a real stop brings it back" + how);
+            check(offer.shows(true, 2.0, false), "and it stays allowed under 4 mph" + how);
+            offer.closedBySpeed();
+            check(!offer.shows(true, 2.0, false), "a second close waits again" + how);
+            check(!offer.shows(false, 0.0, true), "a real stop clears the wait, but the gate must be open too" + how);
+            check(offer.shows(true, 0.0, false), "the wait is over once a real stop was seen" + how);
+            offer.declined();
+            check(!offer.shows(true, 0.0, true), "answered: never again" + how);
+        }
+        RidingVolumeKeys.Offer watching = new RidingVolumeKeys.Offer();
+        watching.closedBySpeed();
+        watching.key(false, PRESS, UP, 0, 0, 0, 5);
+        check(watching.check(1_500) && watching.shows(true, null, false), "a close before it was owed changes nothing");
+    }
+
+    /**
+     * Council round 1, F04: a fold or rotation mid-hold closes the screen (its look cancelled); the offer lives in the
+     * session, so the screen built next asks it when the look is due and posts it again (RidingScreen.armVolumeHold).
+     */
+    private static void rebuiltScreenLooksAgain() {
+        RidingVolumeKeys.Offer offer = new RidingVolumeKeys.Offer();
+        offer.key(false, PRESS, UP, 0, 2_000, 2_000, 5);
+        long due = offer.checkAt();
+        check(due == 3_500, "the look is due 1.5 s after the press");
+        // The old screen closes at 2.6 s; the new one asks the session's offer.
+        check(offer.checkAt() == due && !offer.check(2_600), "still due at the same time on the new screen");
+        check(offer.check(due), "the new screen's look finds it held");
     }
 
     /** The label ladder: Volume, then Vol., then the icon; the track keeps 120 dp; never a shrunk or broken word. */
@@ -324,12 +488,32 @@ public final class RidingVolumeKeysTest {
         check(RidingVolumeKeys.track(286, icon, fixed, gap) == 120, "a 286 dp row: the sun and a 120 dp track");
     }
 
-    /** Beside brightness only on a wide window with both sliders; otherwise rows (or none). */
+    /**
+     * Beside brightness only with both sliders and room for both tracks at 120 dp (the label at its icon); otherwise
+     * rows (or none). Council round 1, F03: at exactly 600 dp the halves would leave about 102 dp each, so they stack.
+     */
     private static void placement() {
-        check(RidingVolumeKeys.beside(false, true, true), "wide, both: beside");
-        check(!RidingVolumeKeys.beside(true, true, true), "narrow, both: stacked");
-        check(!RidingVolumeKeys.beside(false, true, false) && !RidingVolumeKeys.beside(false, false, true)
-                && !RidingVolumeKeys.beside(true, false, false), "one or none: no shared row");
+        int pad = 2 * (16 + 4), sidePad = 2 * (20 + 4);
+        check(RidingVolumeKeys.BESIDE_GAP_DP == 24, "24 dp between the two rows");
+        check(RidingVolumeKeys.beside(790, sidePad, true, true), "the unfolded Fold, both: beside");
+        check(!RidingVolumeKeys.beside(600, pad, true, true) && !RidingVolumeKeys.beside(600, sidePad, true, true), "600 dp, both: stacked");
+        check(!RidingVolumeKeys.beside(411, pad, true, true) && !RidingVolumeKeys.beside(344, pad, true, true), "phones, both: stacked");
+        check(!RidingVolumeKeys.beside(790, sidePad, true, false) && !RidingVolumeKeys.beside(790, sidePad, false, true)
+                && !RidingVolumeKeys.beside(790, sidePad, false, false), "one or none: no shared row");
+        // The first width with room: each half 286 dp (the icon, its gap, the buttons and a 120 dp track).
+        int need = 2 * (RidingVolumeKeys.ICON_DP + RidingVolumeKeys.LABEL_GAP_DP + RidingVolumeKeys.BUTTONS_DP + RidingVolumeKeys.MIN_TRACK_DP)
+                + RidingVolumeKeys.BESIDE_GAP_DP;
+        check(need == 596, "two 286 dp halves and the gap: " + need);
+        check(RidingVolumeKeys.beside(need + pad, pad, true, true) && !RidingVolumeKeys.beside(need + pad - 1, pad, true, true),
+                "beside from " + (need + pad) + " dp, stacked below");
+        for (int w = 300; w <= 1400; w++) {
+            for (int p : new int[]{pad, sidePad}) {
+                if (!RidingVolumeKeys.beside(w, p, true, true)) continue;
+                int half = (w - p - RidingVolumeKeys.BESIDE_GAP_DP) / 2;
+                check(RidingVolumeKeys.track(half, RidingVolumeKeys.ICON_DP, RidingVolumeKeys.BUTTONS_DP, RidingVolumeKeys.LABEL_GAP_DP)
+                        >= RidingVolumeKeys.MIN_TRACK_DP, "beside at " + w + " dp keeps both tracks at 120 dp");
+            }
+        }
     }
 
     /** Backed up with the other riding preferences; Replace everything and Add both bring it back. */
@@ -385,12 +569,39 @@ public final class RidingVolumeKeysTest {
         check(screen.contains("RidingVolumeKeys.ignored(preferences.getString(RidingVolumeKeys.KEY, RidingVolumeKeys.NORMAL))"), "read afresh, Normal by default");
         check(screen.contains("clockHandler.postAtTime(volumeHoldCheck, at + 1);") && screen.contains("clockHandler.removeCallbacks(volumeHoldCheck);"),
                 "the no-repeats look is posted and cancelled");
+        // F04: the screen built after a fold or rotation posts the look again, before its first refresh.
+        int arm = screen.indexOf("        armVolumeHold();\n        refresh();\n    }");
+        check(arm > 0 && arm < screen.indexOf("private android.app.Application.ActivityLifecycleCallbacks cueLifecycle()"),
+                "the constructor re-arms the hold's look from the session's offer");
+        check(count(screen, "armVolumeHold();") == 2 && screen.contains("long at = session.volumeOffer.checkAt();"), "a press and a new screen both arm it");
+        // F05: every dialog riding mode's tune menu opens takes the same key rule.
+        check(screen.contains(".keys(volumeKeyListener());") && screen.contains("return (d, code, event) -> volumeKey(event); }"),
+                "the tune menu hands its dialogs riding mode's key rule");
+        int track = more.indexOf("private void track(Dialog dialog) {");
+        check(track > 0 && more.indexOf("if (keys != null) dialog.setOnKeyListener(keys);", track) == track + "private void track(Dialog dialog) {".length() + 13,
+                "the menu's track() installs it on every dialog it opens");
+        int menu = more.indexOf("static final class RidingSettingsMenu {"), menuEnd = more.indexOf("\n    }\n", menu);
+        String menuBody = more.substring(menu, menuEnd);
+        int showSheets = count(menuBody, "host.showSheet("), dialogs = count(menuBody, "Dialog("),
+                tracked = count(menuBody, "track(dialog);") + count(menuBody, "track(picker);"), shows = count(menuBody, ".show();");
+        check(showSheets == 1 && dialogs == 1 && shows == 1 && tracked == 2,
+                "the menu opens two dialogs, the consent sheet and the time picker, and tracks both: " + showSheets + "/" + dialogs + "/" + shows + "/" + tracked);
         check(count(screen, "volumeKeys(shown);") == 3, "the tune menu, the still-learning sheet and the question follow the setting too");
         check(screen.contains("offerVolume(shownNow);"), "the question waits for the stopped gate");
-        check(screen.contains("if (closed || !stopped || !session.volumeOffer.pending() || volumeSheet != null || sheet != null || learningSheet != null")
+        // F06: every way in (a refresh, a press, the hold's look) goes through offerVolume, which asks the offer's speed rule.
+        check(screen.contains("if (closed || !session.volumeOffer.shows(stopped, liveGateKmh(SystemClock.elapsedRealtime()), still())) return;")
+                && screen.contains("if (volumeSheet != null || sheet != null || learningSheet != null")
                 && screen.contains("|| host.dialogShowing() || host.activity() == null || volumeIgnored()) return;"),
-                "the question shows only while stopped, owed, with nothing else open and the buttons not Ignored already");
-        check(screen.contains("if (peakKmh != null && peakKmh >= RidingFrames.MENU_CLOSE_KMH) dismissVolumeOffer();"), "riding off closes it, still owed");
+                "the question shows only while stopped under 4 mph live, owed, with nothing else open and the buttons not Ignored already");
+        check(screen.contains("if (!closed && session.volumeOffer.check(SystemClock.uptimeMillis())) offerVolume(controlsShown(SystemClock.elapsedRealtime()));"),
+                "the hold's look opens it only through offerVolume");
+        check(count(screen, "session.volumeOffer.shows(") == 1 && count(screen, "offerVolume(") == 4,
+                "offerVolume is the one way the question opens (its definition and three callers)");
+        int gate = screen.indexOf("private Double liveGateKmh(long now) {");
+        check(gate > 0 && screen.indexOf("RidingValues.gateKmh(ble.telemetry.liveSpeedKmh(now)", gate) > gate
+                && !screen.substring(gate, screen.indexOf("\n    }", gate)).contains("takeSpeedPeak"), "the live speed takes no peak");
+        check(screen.contains("if (RidingVolumeKeys.closes(liveKmh(), liveGateKmh(now))) { session.volumeOffer.closedBySpeed(); dismissVolumeOffer(); }"),
+                "riding off closes it, still owed, and it waits for a real stop");
         check(screen.contains("shown.setOnCancelListener(d -> { if (volumeSheet == shown) volumeOfferNotNow(); });"), "Back or a tap outside is Not now");
         check(screen.contains("preferences.edit().putString(RidingVolumeKeys.KEY, RidingVolumeKeys.IGNORED).apply();")
                 && screen.contains("if (before >= 0) volume.set(before);"), "Ignore saves the setting and puts the volume back");

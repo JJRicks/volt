@@ -341,8 +341,10 @@ final class RidingScreen implements AppScreen {
         volume = new RidingVolumeSlider(host.activity(), ui, labelSp(LABEL_SP), volumeIgnored());
         // Brightness's sun takes a label slot as wide as the volume row's, so the two tracks line up.
         display.labelSlot(volume::labelSlot);
-        // Ignored volume buttons bring the volume slider: beside brightness's on a wide window, else in its own row above.
-        if (RidingVolumeKeys.beside(narrow, volume.shown(), display.controls().getVisibility() == View.VISIBLE)) {
+        // Ignored volume buttons bring the volume slider: beside brightness's on a window wide enough for both tracks,
+        // else in its own row above.
+        int paddingDp = 2 * ((side ? 20 : 16) + Math.round(RidingBurnIn.AMPLITUDE_DP));
+        if (RidingVolumeKeys.beside(configuration.screenWidthDp, paddingDp, volume.shown(), display.controls().getVisibility() == View.VISIBLE)) {
             LinearLayout sliders = row();
             sliders.addView(volume.view(), new LinearLayout.LayoutParams(0, -1, 1));
             LinearLayout.LayoutParams brightnessSize = new LinearLayout.LayoutParams(0, -1, 1);
@@ -366,6 +368,8 @@ final class RidingScreen implements AppScreen {
         // Always registered: a "?" can appear on any refresh (the learned answer lands after the screen is built).
         cueLifecycle = cueLifecycle();
         host.activity().getApplication().registerActivityLifecycleCallbacks(cueLifecycle);
+        // A press still held through a fold or rotation: the look the closed screen cancelled is due here now (F04).
+        armVolumeHold();
         refresh();
     }
 
@@ -898,6 +902,14 @@ final class RidingScreen implements AppScreen {
         long now = SystemClock.elapsedRealtime();
         return ble != null && RidingFrames.still(ble.stationary(), gateKmh(ble, now));
     }
+    /**
+     * The live speed, as the tune menu's reopening reads it (restorePlace): the newest fresh push, or a fresh faster speed
+     * above it; null disconnected or with no fresh reading. Unlike liveKmh it takes no peak.
+     */
+    private Double liveGateKmh(long now) {
+        BleController ble = service == null ? null : service.ble;
+        return ble == null || !ble.connected() ? null : RidingValues.gateKmh(ble.telemetry.liveSpeedKmh(now), ble.fastSpeedKmh(), ble.fastSpeedMs(), null, -1, now);
+    }
     /** The speed the stillness gates judge: the push's, or a fresh faster speed above it (RidingValues.gateKmh). */
     private static Double gateKmh(BleController ble, long now) {
         return RidingValues.gateKmh(ble.telemetry.liveSpeedKmh(now), ble.fastSpeedKmh(), ble.fastSpeedMs(), ble.fastMovingKmh(), ble.fastMovingMs(), now);
@@ -985,7 +997,9 @@ final class RidingScreen implements AppScreen {
         LinearLayout body = host.sheetContent(T.ridingLayoutTitle(), null, this::dismissSheet);
         body.setTag("riding_layout_editor");
         new RidingLayoutSheet(host.activity(), ui, config.layout(), this::saveLayout).fill(body);
-        MoreScreen.RidingSettingsMenu settings = new MoreScreen.RidingSettingsMenu(host, ui, preferences, () -> applyAfterMenu = true, this::menuChangeAllowed);
+        // Its own dialogs (night vision's consent, a schedule time's picker) keep the volume buttons as the menu does (F05).
+        MoreScreen.RidingSettingsMenu settings = new MoreScreen.RidingSettingsMenu(host, ui, preferences, () -> applyAfterMenu = true, this::menuChangeAllowed)
+                .keys(volumeKeyListener());
         settings.fill(body);
         AlertDialog shown = host.showSheet(body);
         if (shown == null) { sheetState.dismissed(); settings.close(); return; }
@@ -1094,10 +1108,10 @@ final class RidingScreen implements AppScreen {
             Double peakKmh = liveKmh();
             if (peakKmh != null && peakKmh >= RidingFrames.MENU_CLOSE_KMH) dismissLearning();
         }
-        // The volume question closes at the same speed, still owed: it comes back at the next stop.
+        // The volume question closes at the same speed (the peak, or the live speed when no push came since), still
+        // owed: it comes back at the next real stop (RidingVolumeKeys.Offer.shows).
         else if (volumeSheet != null && sheet == null) {
-            Double peakKmh = liveKmh();
-            if (peakKmh != null && peakKmh >= RidingFrames.MENU_CLOSE_KMH) dismissVolumeOffer();
+            if (RidingVolumeKeys.closes(liveKmh(), liveGateKmh(now))) { session.volumeOffer.closedBySpeed(); dismissVolumeOffer(); }
         }
         // Only real speed closes the tune menu, at 4 mph or more; losing the readings doesn't.
         else if (sheetState.update(liveKmh())) dismissSheet();
@@ -2365,11 +2379,16 @@ final class RidingScreen implements AppScreen {
         boolean before = session.volumeOffer.pending();
         boolean keep = session.volumeOffer.key(ignored, event.getAction(), event.getKeyCode(), event.getRepeatCount(),
                 event.getDownTime(), event.getEventTime(), volume.level());
+        armVolumeHold();
+        if (!before && session.volumeOffer.pending()) offerVolume(controlsShown(SystemClock.elapsedRealtime()));
+        return keep;
+    }
+
+    /** The no-repeats look, due HOLD_MS after the earliest press still down (none: nothing posted). */
+    private void armVolumeHold() {
         long at = session.volumeOffer.checkAt();
         clockHandler.removeCallbacks(volumeHoldCheck);
         if (at >= 0) clockHandler.postAtTime(volumeHoldCheck, at + 1);
-        if (!before && session.volumeOffer.pending()) offerVolume(controlsShown(SystemClock.elapsedRealtime()));
-        return keep;
     }
 
     /** A press still down HOLD_MS after it went down, with no repeats seen: a hold all the same. */
@@ -2377,18 +2396,25 @@ final class RidingScreen implements AppScreen {
         if (!closed && session.volumeOffer.check(SystemClock.uptimeMillis())) offerVolume(controlsShown(SystemClock.elapsedRealtime()));
     }
 
-    /** This screen's own sheets keep the volume buttons as the screen does, so the setting holds while one is open. */
-    private void volumeKeys(AlertDialog dialog) {
-        dialog.setOnKeyListener((d, code, event) -> volumeKey(event));
+    /**
+     * This screen's own sheets, and the dialogs the tune menu opens from them (MoreScreen.RidingSettingsMenu.keys), keep
+     * the volume buttons as the screen does, so the setting holds while one is open.
+     */
+    private void volumeKeys(android.app.Dialog dialog) {
+        dialog.setOnKeyListener(volumeKeyListener());
     }
+    private android.content.DialogInterface.OnKeyListener volumeKeyListener() { return (d, code, event) -> volumeKey(event); }
 
     /**
-     * The one-time question, once a held volume button made it owed: only while stopped (the tune disc's gate), with
-     * nothing else of Volt's open over riding mode and the buttons not Ignored already (the tune menu may have set it),
-     * so it never needs a tap while riding. The buttons keep working until it's answered (owner, Dec 9).
+     * The one-time question, once a held volume button made it owed: only while stopped (the tune disc's gate) and under
+     * the tune menu's close speed by the live speed, after a close at speed only once the rider has really stopped
+     * (RidingVolumeKeys.Offer.shows; council round 1, F06), with nothing else of Volt's open over riding mode and the
+     * buttons not Ignored already (the tune menu may have set it), so it never needs a tap while riding. Every way in
+     * (a refresh, a press, the hold's look) comes through here. The buttons keep working until it's answered (owner, Dec 9).
      */
     private void offerVolume(boolean stopped) {
-        if (closed || !stopped || !session.volumeOffer.pending() || volumeSheet != null || sheet != null || learningSheet != null
+        if (closed || !session.volumeOffer.shows(stopped, liveGateKmh(SystemClock.elapsedRealtime()), still())) return;
+        if (volumeSheet != null || sheet != null || learningSheet != null
                 || host.dialogShowing() || host.activity() == null || volumeIgnored()) return;
         LinearLayout body = host.sheetContent(T.ridingVolumeOfferTitle(), null, this::volumeOfferNotNow);
         body.setTag("riding_volume_offer");
