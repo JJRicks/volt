@@ -7,6 +7,8 @@
 // - The schedule test's result: the Battery & charging page of the scooter it is about, where its result shows (Android
 //   shows that dialog over whatever page; the iPhone's is on the Battery page).
 // - The rest open Volt as it was (Android's openVolt); a missed start's alert shows at the root by itself.
+// - A page opened while riding mode is up opens under it, and leaving riding mode lands there, not on Home (Android
+//   defers the maintenance tap until riding mode closes: pendMaintenance).
 
 import SwiftUI
 import VoltKit
@@ -24,7 +26,8 @@ struct NoticeTaps: ViewModifier {
         }
     }
 
-    static func route(_ opened: Notices.Opened, model: AppModel, router: Router) {
+    /// `riding`: riding mode's host, told when a page opens under it (tests: their own host).
+    static func route(_ opened: Notices.Opened, model: AppModel, router: Router, riding: RidingHost = .shared) {
         switch opened.kind {
         case .maintenance:
             let saved = model.saved.map(\.id.uuidString)
@@ -36,6 +39,8 @@ struct NoticeTaps: ViewModifier {
                 router.settingsSheet = nil
                 router.chargeRecordAsking = false
                 router.path = [.service, .maintenance]
+                // Opened under riding mode: closing it lands here, not on Home (Android's deferred maintenance tap).
+                riding.noticeOpenedPage()
             case .other:
                 let profile = MaintenanceKeeper.profileOf(opened.scope)
                 let name = model.saved.first { $0.id.uuidString == profile }.map(model.displayName) ?? ""
@@ -54,6 +59,7 @@ struct NoticeTaps: ViewModifier {
                 router.chargeRecordAsking = false
                 model.chargeSchedule.testNoticeTapped(opened)
                 router.path = [.battery]
+                riding.noticeOpenedPage()
             }
         case .autoStop, .chargeDone, .missedStart, .chargeAlert, .alertPaused, .chargeLive, .autoExport:
             break

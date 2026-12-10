@@ -126,7 +126,8 @@ PARTS = ('ChargeTimeSizeValidation', 'ChargeTimeSteadyValidation', 'ChargingWord
          'ModelHomeValidation', 'ModelPhotosValidation', 'OwnerModelValidation', 'ReportShortcutsValidation',
          'RidingBatteryGaugeValidation', 'RidingChipRowValidation', 'RidingFromZeroValidation', 'RidingRangeLearningValidation', 'RidingRangeStartValidation',
          'ScooterOffValidation', 'UnlockGuideValidation', 'WidgetsEditValidation', 'ControlsTouchupsValidation',
-         'SecurityHoldValidation', 'BackupSaveCheckValidation', 'EuModelsNoteValidation')
+         'SecurityHoldValidation', 'BackupSaveCheckValidation', 'EuModelsNoteValidation', 'FastRideRecordingValidation',
+         'RidingVolumeKeysValidation')
 
 
 def inst(name, cls, *extra, grant=ALL, size=None, hidden_api=False, pseudo=False, report_only=False):
@@ -312,6 +313,16 @@ STEPS += [
     *[inst(f'eu-models-note-{label}-{theme}', T + 'EuModelsNoteValidation', '-e', 'size_label', label, '-e', 'theme', theme, size=size)
       for label, size in (('344', PHONE[0]), ('412', '412x915'), ('fold', '790x820')) for theme in ('dark', 'light')],
     inst('eu-models-note-344-large', T + 'EuModelsNoteValidation', '-e', 'size_label', '344', '-e', 'theme', 'light', '-e', 'font_scale', '1.3', size=PHONE[0]),
+    # Riding mode and the phone's volume buttons (2.0.9; owner, Dec 9 2026): Normal changes the volume, a 2 s hold brings the
+    # one-time question (kept through a rebuild, waiting while moving, the buttons still working meanwhile), Ignore saves
+    # Ignored and puts back the volume from before the first held press, Ignored keeps holds and presses from the volume and
+    # its panel with music playing, the volume slider's −, +, drag and TalkBack steps, Not now. Then renders and room checks
+    # at each window, dark and light, default and largest (2x) system font: the slider alone, beside or above brightness
+    # (tracks lined up, brightness's sun read as Brightness) in Focus, Halo and Trace, brightness alone with its sun, the
+    # question and the tune menu's choice. 344 and 360 dp phones, the Fold folded (411x900), a 600 dp window (riding mode's
+    # wide rule, where the two sliders still stack: council round 1 of #1047, F03) and the Fold unfolded (790x820).
+    *[inst(f'riding-volume-keys-{label}', T + 'RidingVolumeKeysValidation', '-e', 'size_label', label, size=size)
+      for label, size in (('344', PHONE[0]), ('360', '360x800'), ('fold-folded', '411x900'), ('600', '600x900'), ('fold-open', '790x820'))],
     inst('charging-pill-344-large', T + 'ChargingPillValidation', '-e', 'size_label', '344', '-e', 'text', '1.8', '-e', 'styles', 'clean', '-e', 'unit', 'c', size=PHONE[0]),
     # "Estimating time left" first (ChargeEstimateHold, owner Nov 23 2026): the held and shown time on the tile, the live card
     # and Charge done by, Widgets and Clean, dark and light, on a phone and the unfolded Fold.
@@ -555,6 +566,8 @@ STEPS += [inst('gps-accuracy-graph' + ('-' + tag if tag else ''), T + 'GpsAccura
 # RideChartsValidation sets its own window (1080x2400 or 2074x2153 at 420 dpi) and puts it back.
 STEPS += [inst(f'ride-charts-{size}', T + 'RideChartsValidation', '-e', 'part', 'ride', '-e', 'size', size) for size in ('phone', 'fold')]
 STEPS += [inst('charge-trace-detail', T + 'RideChartsValidation', '-e', 'part', 'charge', '-e', 'size', 'phone')]
+# Faster readings in ride recordings (2.0.9): FAST rows written, read, shown, exported, backed up and undone; sets its own window.
+STEPS += [inst(f'fast-ride-recording-{size}', T + 'FastRideRecordingValidation', '-e', 'size', size) for size in ('phone', 'fold')]
 # Scooter warning codes in ride details (2.0.8): seeded rides with one code, four codes and none; phone and unfolded Fold.
 STEPS += [inst(f'ride-warning-codes-{size}', T + 'RideChartsValidation', '-e', 'part', 'warnings', '-e', 'size', size) for size in ('phone', 'fold')]
 # 2.0.8: the Ride page's live chart on a 40-minute ride, and the rides list's "Reading rides… N of M" (same window rule).

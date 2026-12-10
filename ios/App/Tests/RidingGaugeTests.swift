@@ -133,7 +133,8 @@ final class RidingGaugeTests: XCTestCase {
         XCTAssertEqual(RidingBesideCell.numberWidth(300), (300 - 14) / (1 + CGFloat(RidingFocus.SEGMENTS_WEIGHT)), accuracy: 1e-9, "the number weight 1, the segments 1.15, 14 apart")
         var battery = RidingShown()
         battery.main = "64"; battery.suffix = "%"; battery.percent = 64
-        let ems = RidingBesideCell.referenceEms(battery)
+        // Measured on "88%" (NumberView.referenceEms), never on the value on show (RB3).
+        let ems = RidingBesideCell.referenceEms()
         XCTAssertGreaterThan(ems.width, 0.5); XCTAssertGreaterThan(ems.height, 0.4)
         // The narrowest line that keeps the number at 60 pt, by Android's rule, and either side of it.
         let edge = CGFloat(60 * ems.width * 2.15 + 14)

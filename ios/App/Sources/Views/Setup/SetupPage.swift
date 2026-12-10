@@ -83,14 +83,21 @@ struct SetupPage<Content: View, Bottom: View>: View {
 /// Back also ends the attempt: SetupBack.back) nor the last page (Android's Back there is Go to Home).
 struct SetupSwipeBack: UIViewControllerRepresentable {
     let enabled: Bool
+    /// A step the page's Back takes first (Search clears its query: HubSearchScreen.back): when it returns true, this
+    /// swipe has done it and the page stays.
+    var before: (() -> Bool)? = nil
 
     static func allowed(_ page: SetupLayout.Page) -> Bool { page != .connect && page != .done }
 
     func makeUIViewController(context: Context) -> Controller { Controller() }
-    func updateUIViewController(_ controller: Controller, context: Context) { controller.enabled = enabled }
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        controller.enabled = enabled
+        controller.before = before
+    }
 
     final class Controller: UIViewController, UIGestureRecognizerDelegate {
         var enabled = true
+        var before: (() -> Bool)?
         private weak var stackDelegate: UIGestureRecognizerDelegate?
         private weak var installedOn: UIGestureRecognizer?
 
@@ -116,7 +123,9 @@ struct SetupSwipeBack: UIViewControllerRepresentable {
         }
 
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            enabled && (navigationController?.viewControllers.count ?? 0) > 1
+            guard enabled, (navigationController?.viewControllers.count ?? 0) > 1 else { return false }
+            if let before, before() { return false }
+            return true
         }
     }
 }

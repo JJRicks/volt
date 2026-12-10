@@ -212,7 +212,8 @@ struct JustBackBasemapSwitch: View {
     let flip: () -> Void
 
     var body: some View {
-        Button(action: flip) {
+        // Its name on a long press (BasemapSwitch's setTooltipText; parity A19).
+        TooltipButton(tooltip: L.mapsBasemap, action: flip) {
             ZStack {
                 Circle().fill(on ? VoltPalette.accent : dark ? VoltPalette.raised : VoltPalette.surface)
                     .overlay(Circle().strokeBorder(VoltPalette.outline, lineWidth: on ? 0 : 1))

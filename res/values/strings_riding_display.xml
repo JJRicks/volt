@@ -50,4 +50,32 @@
     <!-- Spoken for the round − and + buttons beside riding mode's brightness slider. -->
     <string name="riding_brightness_dimmer" volt:screen="Riding mode brightness slider" volt:purpose="accessibility description">Dimmer</string>
     <string name="riding_brightness_brighter" volt:screen="Riding mode brightness slider" volt:purpose="accessibility description">Brighter</string>
+    <!-- Spoken for the sun icon at the start of riding mode's brightness slider (the slider's only label). -->
+    <string name="riding_brightness_label" volt:screen="Riding mode brightness slider" volt:purpose="accessibility description">Brightness</string>
+    <!-- Caption above the two choices for the phone's volume buttons while riding mode is open. Phone mounts often press and
+         hold a volume button by accident, which can turn music up very loud. -->
+    <string name="riding_volume_keys" volt:screen="App preferences" volt:purpose="label">Volume buttons</string>
+    <!-- Volume buttons choice: they work as usual (the default). -->
+    <string name="riding_volume_keys_normal" volt:screen="App preferences" volt:purpose="option" volt:max="148dp@14sp">Normal</string>
+    <!-- Volume buttons choice: riding mode ignores them, so a mount pressing one can't change the volume. -->
+    <string name="riding_volume_keys_ignored" volt:screen="App preferences" volt:purpose="option" volt:max="148dp@14sp">Ignored</string>
+    <!-- Note under those choices. "Volume slider" is the − / + slider riding mode shows at the bottom of the screen instead. -->
+    <string name="riding_volume_keys_note" volt:screen="App preferences" volt:purpose="caption">Some phone mounts press a volume button by accident. Ignored stops the buttons changing the volume while riding mode is open, and riding mode shows a volume slider instead. The buttons work as usual everywhere else, and while the screen is off.</string>
+    <!-- Label at the start of riding mode's volume slider (shown while the volume buttons are Ignored). Too narrow for it, the short form shows, then a speaker icon alone. -->
+    <string name="riding_volume" volt:screen="Riding mode volume slider" volt:purpose="label" volt:ladder="full" volt:max="64dp@15sp">Volume</string>
+    <string name="riding_volume_short" volt:screen="Riding mode volume slider" volt:purpose="label" volt:ladder="short" volt:max="40dp@15sp">Vol.</string>
+    <!-- Spoken for the round − and + buttons beside riding mode's volume slider. -->
+    <string name="riding_volume_down" volt:screen="Riding mode volume slider" volt:purpose="accessibility description">Volume down</string>
+    <string name="riding_volume_up" volt:screen="Riding mode volume slider" volt:purpose="accessibility description">Volume up</string>
+    <!-- Spoken for the slider's track, followed by its level as a percent. Media is music, podcasts and navigation voices. -->
+    <string name="riding_volume_slider" volt:screen="Riding mode volume slider" volt:purpose="accessibility description">Media volume</string>
+    <!-- One-time question in riding mode, after a volume button was held down for a second and a half or more (usually a
+         phone mount pressing it). Shown only while the scooter is stopped. -->
+    <string name="riding_volume_offer_title" volt:screen="Riding mode volume question" volt:purpose="title">Is your phone mount pressing a volume button?</string>
+    <string name="riding_volume_offer_body" volt:screen="Riding mode volume question" volt:purpose="message">A volume button was held down for a while. Phone mounts often press one by accident, and that can make music very loud.</string>
+    <string name="riding_volume_offer_ignore_body" volt:screen="Riding mode volume question" volt:purpose="message">Volt can ignore the volume buttons while riding mode is open and put the volume back where it was. A volume slider shows at the bottom of the screen instead. You can change this in riding mode\'s settings.</string>
+    <!-- The question's main button: turns on Ignored (the volume buttons setting above). -->
+    <string name="riding_volume_offer_ignore" volt:screen="Riding mode volume question" volt:purpose="button">Ignore volume buttons</string>
+    <!-- Closes the question; the buttons keep working, and it isn't asked again until riding mode opens next time. -->
+    <string name="riding_volume_offer_not_now" volt:screen="Riding mode volume question" volt:purpose="button">Not now</string>
 </resources>

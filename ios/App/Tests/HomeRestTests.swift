@@ -1,0 +1,199 @@
+// RA1b (parity A4, A13-A16, A19, A21, A23): the rest of Home as Android draws it. Rules here, renders in
+// HomeRestRenderTests (RENDER_DIR only).
+
+import SwiftUI
+import UIKit
+import XCTest
+import VoltKit
+@testable import Volt
+
+final class HomeRestTests: XCTestCase {
+    private func source(_ path: String) throws -> String {
+        try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../Sources/Views/" + path).standardized, encoding: .utf8)
+    }
+
+    // MARK: A4 Widgets header
+
+    /// Android's Widgets header has no Settings gear: Search and Settings are the dock's All sheet's first rows.
+    func testWidgetsHeaderHasNoGear() throws {
+        let text = try source("VoltDashboard.swift")
+        XCTAssertFalse(text.contains("Image(systemName: \"gearshape\")"))
+        XCTAssertEqual(WidgetsDockRule.allPages, [HubPages.search, HubPages.settings])
+    }
+
+    // MARK: A13 the lock's speed trail (LockSliderTrailTest, line for line)
+
+    func testTheLockTrailIsAndroids() {
+        var trail = LockSliderTrail()
+        let w = LockSliderTrail.windowMs
+        XCTAssertEqual(trail.tail(1000, current: 0.3), 0.3)
+        XCTAssertTrue(trail.isEmpty, "an empty trail has no length")
+        // Steady motion: one unit per window, sampled every 8 ms.
+        for t in stride(from: Int64(0), through: 400, by: 8) { trail.record(Float(t) / Float(w), t) }
+        XCTAssertEqual(trail.tail(400, current: 400 / Float(w)), 344 / Float(w), accuracy: 1e-4, "a window behind steady motion")
+        XCTAssertEqual(trail.tail(404, current: 400 / Float(w)), 348 / Float(w), accuracy: 1e-4, "interpolated between samples")
+        // Motion stops: the tail catches up within one window and stays on the thumb.
+        let rest: Float = 400 / Float(w)
+        XCTAssertLessThan(trail.tail(400 + w / 2, current: rest), rest, "still visible just after stopping")
+        XCTAssertEqual(trail.tail(400 + w, current: rest), rest)
+        XCTAssertEqual(trail.tail(400 + 3 * w, current: rest), rest, "collapsed after a window")
+        // Faster motion, a longer trail.
+        var slow = LockSliderTrail(), fast = LockSliderTrail()
+        for t in stride(from: Int64(0), through: 200, by: 8) { slow.record(Float(t) * 0.001, t); fast.record(Float(t) * 0.004, t) }
+        XCTAssertLessThan(0.2 - slow.tail(200, current: 0.2), 0.8 - fast.tail(200, current: 0.8))
+        // A reversal trails back along the path.
+        var reverse = LockSliderTrail()
+        for t in stride(from: Int64(0), through: 80, by: 8) { reverse.record(Float(t) * 0.01, t) }
+        for t in stride(from: Int64(88), through: 160, by: 8) { reverse.record(0.8 - Float(t - 80) * 0.01, t) }
+        XCTAssertGreaterThan(reverse.tail(160, current: 0), 0)
+        // A short history is bounded by its oldest sample.
+        var sparse = LockSliderTrail()
+        sparse.record(0.5, 1000)
+        XCTAssertEqual(sparse.tail(1010, current: 0.6), 0.5)
+        // The capacity keeps only recent samples.
+        var bounded = LockSliderTrail()
+        for t in Int64(0)..<100 { bounded.record(Float(t), t) }
+        XCTAssertEqual(bounded.tail(99, current: 99), Float(99 - LockSliderTrail.capacity + 1))
+        // A repeated time replaces its sample.
+        var same = LockSliderTrail()
+        same.record(0.1, 50)
+        same.record(0.4, 50)
+        XCTAssertEqual(same.tail(50 + w, current: 0.4), 0.4)
+        // A clock going back, and clear, leave no ghost.
+        var rollback = LockSliderTrail()
+        rollback.record(0, 500)
+        rollback.record(1, 520)
+        XCTAssertEqual(rollback.tail(100, current: 1), 1)
+        XCTAssertTrue(rollback.isEmpty)
+        rollback.record(0, 600)
+        rollback.record(1, 610)
+        rollback.clear()
+        XCTAssertEqual(rollback.tail(612, current: 1), 1)
+        rollback.record(0, 600)
+        rollback.record(1, 610)
+        rollback.record(0.5, 400)
+        XCTAssertEqual(rollback.tail(400, current: 0.5), 0.5, "a sample from the past starts a fresh trail")
+    }
+
+    /// MainActivity's trail discs: none under half a point of lag; the lag held within 1.5 thumbs; 5 to 12 discs a third
+    /// of a radius apart, smaller and fainter toward the tail.
+    func testTheLockTrailsDiscs() {
+        XCTAssertEqual(LockSliderTrail.discs(lag: 0.4, knob: 20, diameter: 40, cx: 100), [])
+        let short = LockSliderTrail.discs(lag: 10, knob: 20, diameter: 40, cx: 100)
+        XCTAssertEqual(short.count, 5, "at least five")
+        XCTAssertEqual(short.first?.x ?? 0, 100 - 10 * 5 / 6, accuracy: 1e-9, "the farthest first, drawn under the rest")
+        XCTAssertEqual(short.first?.radius ?? 0, 20 * (1 - 0.15 * 5 / 6), accuracy: 1e-9)
+        XCTAssertEqual(short.last?.alpha ?? 0, (56 * 0.25 * (1 - 1.0 / 6) * 5 / 5).rounded() / 255, accuracy: 1e-9)
+        let long = LockSliderTrail.discs(lag: 500, knob: 20, diameter: 40, cx: 100)
+        XCTAssertEqual(long.count, 9, "60 pt held lag / 7 pt apart")
+        XCTAssertEqual(long.last?.x ?? 0, 100 - 60 / 10, accuracy: 1e-9, "held to 1.5 thumbs")
+        XCTAssertEqual(LockSliderTrail.discs(lag: -500, knob: 20, diameter: 40, cx: 100).last?.x ?? 0, 106, accuracy: 1e-9)
+        XCTAssertEqual(LockSliderTrail.discs(lag: 30, knob: 2, diameter: 4, cx: 0).count, 6, "held to 6, a radius of 2 => 6 steps")
+    }
+
+    // MARK: A14 the status line's spinner
+
+    /// DashboardScreen.connectingLabel: one turn a second; still at the top with Reduce Motion; no system spinner.
+    func testTheSpinnerIsVolts() throws {
+        XCTAssertEqual(VoltSpinner.start(ms: 0, moving: true), 0)
+        XCTAssertEqual(VoltSpinner.start(ms: 250, moving: true), 90, accuracy: 1e-9)
+        XCTAssertEqual(VoltSpinner.start(ms: 1_250, moving: true), 90, accuracy: 1e-9)
+        XCTAssertEqual(VoltSpinner.start(ms: 250, moving: false), -90)
+        XCTAssertFalse(try source("Home/HomeStatusText.swift").contains("ProgressView()"))
+    }
+
+    // MARK: A15 no scroll bar
+
+    func testHomeShowsNoScrollBar() throws {
+        XCTAssertTrue(try source("VoltDashboard.swift").contains(".scrollIndicators(.hidden)"))
+    }
+
+    // MARK: A16 the quick actions' press
+
+    /// QuickAccessGrid.updateBackground (Clean): the accent at 40/255 over the whole item, 12 pt corners.
+    func testTheQuickActionsPress() throws {
+        XCTAssertEqual(CleanQuickActions.pressShape, .rounded(12))
+        let traits = UITraitCollection(userInterfaceStyle: .light)
+        var a: CGFloat = 0
+        UIColor(CleanQuickActions.pressTint).resolvedColor(with: traits).getRed(nil, green: nil, blue: nil, alpha: &a)
+        XCTAssertEqual(a, 40.0 / 255, accuracy: 0.002)
+        XCTAssertTrue(try source("Home/CleanQuickActions.swift").contains("onPressingChanged: { pressed = $0 }"))
+    }
+
+    // MARK: A19 long-press names
+
+    /// A long press shows the tooltip and its lift acts on nothing; a tap acts; the next touch starts fresh.
+    func testATooltipsLongPressDoesntAct() {
+        var tap = TooltipTap()
+        tap.began()
+        XCTAssertTrue(tap.tap(), "a tap acts")
+        tap.began()
+        tap.longPressed()
+        XCTAssertFalse(tap.tap(), "the lift after a long press doesn't")
+        XCTAssertTrue(tap.tap(), "only that once")
+        tap.longPressed()
+        tap.began()
+        XCTAssertTrue(tap.tap(), "a new touch starts fresh")
+    }
+
+    /// Every control the row names carries its Android tooltip.
+    func testTheTooltipsAreWhereAndroidsAre() throws {
+        let sites: [(String, String)] = [
+            ("Home/CleanHomeHeader.swift", "TooltipButton(tooltip: spoken, action: action)"),
+            ("VoltDashboard.swift", "TooltipButton(tooltip: TextCatalog.string(\"dashboard_connection_details\")"),
+            ("Widgets/WidgetsDock.swift", "TooltipButton(tooltip: name, action:"),
+            ("Widgets/WidgetsDock.swift", "TooltipButton(tooltip: TextCatalog.string(\"hub_dock_all\")"),
+            ("Home/JustBackView.swift", "TooltipButton(tooltip: L.justBackClose, action: close)"),
+            ("Home/JustBackRoutePanel.swift", "TooltipButton(tooltip: L.mapsBasemap, action: flip)"),
+            ("Rides/RecordingMomentView.swift", "TooltipButton(tooltip: words, action: openRiding)"),
+        ]
+        for (file, snippet) in sites { XCTAssertTrue(try source(file).contains(snippet), file + ": " + snippet) }
+    }
+
+    // MARK: A21 Search's back
+
+    /// HubSearchScreen.back: a query clears first; an empty field leaves.
+    func testSearchsBackClearsFirst() {
+        XCTAssertTrue(HubSearchScreen.backClears("bat"))
+        XCTAssertTrue(HubSearchScreen.backClears(" "))
+        XCTAssertFalse(HubSearchScreen.backClears(""))
+    }
+
+    /// The edge swipe: refused while its page's own Back step runs instead (the query cleared), allowed from an empty
+    /// field, never on the stack's root or while turned off.
+    @MainActor
+    func testTheEdgeSwipeClearsBeforeItLeaves() {
+        let swipe = SetupSwipeBack.Controller()
+        let nav = UINavigationController(rootViewController: UIViewController())
+        nav.pushViewController(swipe, animated: false)
+        let pan = UIScreenEdgePanGestureRecognizer()
+        var query = "bat"
+        swipe.before = {
+            guard HubSearchScreen.backClears(query) else { return false }
+            query = ""
+            return true
+        }
+        XCTAssertFalse(swipe.gestureRecognizerShouldBegin(pan), "the first swipe clears")
+        XCTAssertEqual(query, "")
+        XCTAssertTrue(swipe.gestureRecognizerShouldBegin(pan), "the next one goes back")
+        swipe.enabled = false
+        query = "x"
+        XCTAssertFalse(swipe.gestureRecognizerShouldBegin(pan))
+        XCTAssertEqual(query, "x", "off: nothing cleared")
+        let root = SetupSwipeBack.Controller()
+        _ = UINavigationController(rootViewController: root)
+        root.before = { XCTFail("the root never clears"); return true }
+        XCTAssertFalse(root.gestureRecognizerShouldBegin(pan))
+    }
+
+    // MARK: A23 page sides
+
+    /// MainActivity: the page's sides are 24 on a wide window (the Duo open), 18 on a phone and with large text.
+    func testHomesSidesOnAWideWindow() {
+        XCTAssertEqual(VoltDashboard.pageSide(windowWidth: 951, textScale: 1), 24)
+        XCTAssertEqual(VoltDashboard.pageSide(windowWidth: 440, textScale: 1), 18)
+        XCTAssertEqual(VoltDashboard.pageSide(windowWidth: 951, textScale: 1.5), 18)
+        XCTAssertEqual(VoltDashboard.pageSide(windowWidth: 0, textScale: 1), 18)
+    }
+}

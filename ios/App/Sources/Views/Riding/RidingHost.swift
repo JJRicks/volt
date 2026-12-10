@@ -108,6 +108,15 @@ final class RidingHost: ObservableObject {
     @Published private(set) var fading: RidingModel?
     /// Leaving lands on Home (MainActivity.closeRiding: showPage(HubPages.HOME)); RootView's page stack sets it.
     var showHome: () -> Void = {}
+    /// A tapped notice opened its page (NoticeTaps) while riding mode was up or waiting to be restored: leaving lands on
+    /// that page instead of Home, as Android's deferred maintenance tap opens once riding mode closes (pendMaintenance,
+    /// then showMaintenanceFromNotice in the rebuild that follows closeRiding or dropRiding).
+    private(set) var noticeRouted = false
+
+    /// NoticeTaps opened a page: kept for riding mode's close when riding mode is up (or a rebuilt scene will bring it back).
+    func noticeOpenedPage() {
+        if model != nil || resume != nil { noticeRouted = true }
+    }
     /// Tests and Reduce Motion: whether the crossfade runs (Android: animations on).
     var motionOn: () -> Bool = { !UIAccessibility.isReduceMotionEnabled }
     /// Runs the fade's end after its seconds on the main queue; tests take it and run it themselves (no real-time waits).
@@ -259,9 +268,12 @@ final class RidingHost: ObservableObject {
     private func close() {
         guard let m = model else { return }
         m.close()
-        // Every way out lands on Home, under riding mode as it fades out (220 ms, Motion.CROSSFADE_MS).
+        // Every way out lands on Home, under riding mode as it fades out (220 ms, Motion.CROSSFADE_MS), or on the page a
+        // notice tapped while riding opened (noticeRouted), which is already under it.
         let fades = motionOn()
-        RidingCrossfade.instantly { showHome(); model = nil; fading = fades ? m : nil }
+        let keepPage = noticeRouted
+        noticeRouted = false
+        RidingCrossfade.instantly { if !keepPage { showHome() }; model = nil; fading = fades ? m : nil }
         if fades {
             afterFade(RidingCrossfade.seconds) { [weak self, weak m] in
                 guard let self, let m, self.fading === m else { return }
@@ -296,6 +308,8 @@ final class RidingHost: ObservableObject {
         if RidingSession.Resume.restoresHome(kept, autoEndsNow: app.rides.autoEnds, now: linkLog.now(), recording: app.rides.recording,
                                              elapsedMs: app.rides.clock.nowMs) {
             resume = nil
+            // Home, or the page a notice opened while it waited (already shown: nothing to undo).
+            noticeRouted = false
             app.chargeAlerts.ridingModeClosed()
             return nil
         }
@@ -363,6 +377,7 @@ struct RidingScreenCover: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var direction
+    @Environment(\.ridingMessageFrame) private var messageFrame
     /// The crossfade's share shown (0 to 1).
     @State private var shown = 0.0
 
@@ -390,9 +405,19 @@ struct RidingScreenCover: View {
                     .accessibilityHidden(true)
             }
             // The ride messages and the too-short ride's Undo bar over riding mode, as Android's maybeShowUndoBar puts
-            // them over it (the cover would otherwise hide RootView's own): the messages at the foot, the Undo bar at the
-            // top under the status bar (ShortRideUndoBar's atTop in riding mode).
-            .overlay(alignment: .bottom) { asRidingMode(RideOverlay(parts: .messages).padding(.bottom, 8)) }
+            // them over it (the cover would otherwise hide RootView's own): the messages at the foot, or just above the
+            // stopped controls while they show, never over Lock and never taking a touch (#1056 r1 F04), and the Undo bar
+            // at the top under the status bar (ShortRideUndoBar's atTop in riding mode).
+            .overlayPreferenceValue(RidingMessageFloor.Key.self, alignment: .bottom) { controls in
+                GeometryReader { g in
+                    let lift = RidingMessageFloor.lift(tops: controls.map { g[$0].minY }, height: g.size.height)
+                    asRidingMode(RideOverlay(parts: .messages))
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { messageFrame?($0) }
+                        .padding(.bottom, lift)
+                        .frame(width: g.size.width, height: g.size.height, alignment: .bottom)
+                }
+                .allowsHitTesting(false)
+            }
             .overlay(alignment: .top) { asRidingMode(RideOverlay(parts: .undoAtTop)) }
             .statusBarHidden(RidingBars.hidesStatusBar(hideStatusBar))
             .persistentSystemOverlays(.hidden)
@@ -411,6 +436,39 @@ struct RidingScreenCover: View {
         content
             .nightVision(amount: model.snapshot.nightAmount)
             .environment(\.colorScheme, model.snapshot.night ? .dark : colorScheme)
+    }
+}
+
+/// Where riding mode's floating message sits (#1056 r1 F04): at the foot, or, while the stopped controls show, its foot
+/// 8 pt above their top, so a Lock refusal never hides the switch's state. It takes no touches either, so a retap on the
+/// switch always lands. Android's toast floats over the window the same way, apart from its views.
+enum RidingMessageFloor {
+    /// The stopped controls' bounds (Lock and Record, each RidingStoppedOver showing them).
+    struct Key: PreferenceKey {
+        static let defaultValue: [Anchor<CGRect>] = []
+        static func reduce(value: inout [Anchor<CGRect>], nextValue: () -> [Anchor<CGRect>]) { value += nextValue() }
+    }
+
+    /// The foot's padding under the overlay (which keeps its own 12 under the message), and the clearance over the controls.
+    static let foot: CGFloat = 8, clear: CGFloat = 8
+
+    /// The padding under the message overlay in a riding screen `height` tall: the foot, or enough that the message's foot
+    /// is `clear` above the highest stopped control's top.
+    static func lift(tops: [CGFloat], height: CGFloat) -> CGFloat {
+        guard let top = tops.min(), top.isFinite else { return foot }
+        return Swift.max(foot, height - top + clear - CGFloat(ShortRideUndoLayout.margin))
+    }
+}
+
+private struct RidingMessageFrameKey: EnvironmentKey {
+    static let defaultValue: ((CGRect) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    /// Tests: riding mode's floating message in the window, as laid out.
+    var ridingMessageFrame: ((CGRect) -> Void)? {
+        get { self[RidingMessageFrameKey.self] }
+        set { self[RidingMessageFrameKey.self] = newValue }
     }
 }
 

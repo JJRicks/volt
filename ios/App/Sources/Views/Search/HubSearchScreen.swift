@@ -68,6 +68,10 @@ struct HubSearchScreen: View {
         .background(VoltPalette.background.ignoresSafeArea())
         .navigationBarBackButtonHidden(true)
         .toolbar(.hidden, for: .navigationBar)
+        // The edge swipe back, which iOS turns off with the bar hidden: as Android's Back, it first clears a search being
+        // typed and leaves only from an empty field (HubSearchScreen.back; parity A21). VoiceOver's escape does the same.
+        .background(SetupSwipeBack(enabled: true, before: { clearsFirst() }).frame(width: 0, height: 0))
+        .accessibilityAction(.escape) { if !clearsFirst(), !router.path.isEmpty { router.path.removeLast() } }
         .onReceive(model.connection?.objectWillChange.eraseToAnyPublisher() ?? Empty().eraseToAnyPublisher()) { _ in changes &+= 1 }
         .onAppear {
             rides.open()
@@ -79,6 +83,15 @@ struct HubSearchScreen: View {
             if query.isEmpty && focusOnOpen { DispatchQueue.main.async { focused = true } }
         }
         .onChange(of: query) { _, now in SearchLanding.shared.query = now }
+    }
+
+    /// HubSearchScreen.back: a query clears first (true); an empty one lets Back leave (false).
+    static func backClears(_ query: String) -> Bool { !query.isEmpty }
+
+    private func clearsFirst() -> Bool {
+        guard HubSearchScreen.backClears(query) else { return false }
+        query = ""
+        return true
     }
 
     /// Everything that matches now (re-run as the model, its connection or the rides change).

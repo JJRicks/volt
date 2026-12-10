@@ -9,7 +9,9 @@ import java.util.*;
  * Times each pass of a restore over a big synthetic backup (synthetic data only): the numbers in the 2.0.9 restore
  * progress PR. Not a test: run it by hand,
  *   java -cp <test classes> com.jjricks.volt.RestoreTimingProbe <empty folder> [rides] [journal MB]
- * (156 rides of about 3.65 MB, 300 phone files and 20 charges by default: the size of a real full backup).
+ * (156 rides of about 3.65 MB, 300 phone files and 20 charges by default: the size of a real full backup). Each review
+ * also prints its stage's size before, at most during (looked at every 50 ms) and after (#1042 r1 F03's port: a merge
+ * review no longer needs the moved rides' size a second time).
  */
 public final class RestoreTimingProbe {
     static final String A = BackupTestStore.A, C = "c0000000-0000-4000-8000-00000000000c";
@@ -47,16 +49,27 @@ public final class RestoreTimingProbe {
         Map<String, String> chosen = new LinkedHashMap<>();
         for (BackupArchive.Destination d : BackupArchive.destinations(other, staged.prepared, BackupTestStore.all())) chosen.put(d.source, d.suggested != null ? d.suggested : BackupArchive.SKIP);
         print("merge/destinations: %s", chosen.values());
-        try (Watch w = new Watch(other, "review", -1)) { t = System.nanoTime(); plan = BackupArchive.plan(other, staged.prepared, BackupTestStore.all(), false, chosen); }
+        try (Watch w = new Watch(other, "review", -1, staged.prepared.directory)) { t = System.nanoTime(); plan = BackupArchive.plan(other, staged.prepared, BackupTestStore.all(), false, chosen); }
         print("merge/review (plan): %s", ms(t));
         try (Watch w = new Watch(other, "apply", -1)) { t = System.nanoTime(); BackupTransaction.apply(other, plan); } print("merge/apply: %s", ms(t));
         print("merge: %d rides here after", Objects.requireNonNull(new File(other.files(), "rides").list()).length);
 
         // The same file again onto that phone: every ride is already here (each compared by digest).
         staged = stage(other, backup);
-        try (Watch w = new Watch(other, "review", -1)) { t = System.nanoTime(); plan = BackupArchive.plan(other, staged.prepared, BackupTestStore.all(), false, chosen); }
+        try (Watch w = new Watch(other, "review", -1, staged.prepared.directory)) { t = System.nanoTime(); plan = BackupArchive.plan(other, staged.prepared, BackupTestStore.all(), false, chosen); }
         print("again/review (plan): %s; %s", ms(t), plan.lines);
         BackupArchive.discard(other, staged.prepared);
+        // A first merge review on a phone that has none of these rides yet, then Replace everything chosen instead (what
+        // Replace does with the rides the review wrote).
+        BackupTestStore first = new BackupTestStore(new File(root, "first"));
+        first.write(p);
+        staged = stage(first, backup);
+        try (Watch w = new Watch(first, "review", -1, staged.prepared.directory)) { t = System.nanoTime(); plan = BackupArchive.plan(first, staged.prepared, BackupTestStore.all(), false, chosen); }
+        print("first/review (plan): %s", ms(t));
+        try (Watch w = new Watch(first, "review", -1, staged.prepared.directory)) { t = System.nanoTime(); plan = BackupArchive.plan(first, staged.prepared, BackupTestStore.all(), true, Collections.<String, String>emptyMap()); }
+        print("first/review, Replace everything after the merge review (plan): %s", ms(t));
+        BackupArchive.discard(first, staged.prepared);
+        AppDataArchive.deleteTree(first.root);
         AppDataArchive.deleteTree(other.root);
 
         // The passes inside stage, one at a time, on the backup's own files.
@@ -102,11 +115,14 @@ public final class RestoreTimingProbe {
      */
     static final class Watch implements AutoCloseable {
         final Thread thread; volatile boolean done; final String label; final BackupTestStore store;
-        Watch(BackupTestStore store, String label, long size) {
-            this.store = store; this.label = label;
+        final File stage; final long before; volatile long most;
+        Watch(BackupTestStore store, String label, long size) { this(store, label, size, null); }
+        /** With `stage`: that folder's size (every file below it) before, at most during (every 50 ms) and after. */
+        Watch(BackupTestStore store, String label, long size, File stage) {
+            this.store = store; this.label = label; this.stage = stage; before = stage == null ? 0 : bytes(stage); most = before;
             RestoreProgress progress = new RestoreProgress(); progress.source(size); store.progress = progress;
             thread = new Thread(() -> {
-                long start = System.nanoTime(), stepStart = start, held = start, longest = 0; int serial = -1, step = 0; double fraction = -1; StringBuilder out = new StringBuilder();
+                long start = System.nanoTime(), stepStart = start, held = start, longest = 0; int serial = -1, step = 0, looks = 0; double fraction = -1; StringBuilder out = new StringBuilder();
                 while (!done) {
                     RestoreProgress.Now now = progress.now(); long at = System.nanoTime();
                     if (now.serial != serial) {
@@ -114,6 +130,7 @@ public final class RestoreTimingProbe {
                         serial = now.serial; step = now.step; stepStart = at;
                     }
                     if (now.fraction != fraction) { longest = Math.max(longest, at - held); held = at; fraction = now.fraction; }
+                    if (stage != null && ++looks % 5 == 0) most = Math.max(most, bytes(stage));
                     try { Thread.sleep(10); } catch (InterruptedException e) { break; }
                 }
                 long end = System.nanoTime(); longest = Math.max(longest, end - held);
@@ -122,7 +139,15 @@ public final class RestoreTimingProbe {
             });
             thread.setDaemon(true); thread.start();
         }
-        @Override public void close() { done = true; try { thread.join(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); } store.progress = RestoreProgress.NONE; }
+        @Override public void close() {
+            done = true; try { thread.join(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); } store.progress = RestoreProgress.NONE;
+            if (stage != null) {
+                long after = bytes(stage); most = Math.max(most, after);
+                System.out.println(String.format(Locale.ROOT, "  stage: %.1f MB before, %.1f MB at most during, %.1f MB after (%s%.1f MB)", before / 1e6, most / 1e6, after / 1e6, after >= before ? "+" : "", (after - before) / 1e6));
+            }
+        }
+        /** Every file's bytes below a folder (0 once it's gone). */
+        static long bytes(File folder) { long n = 0; File[] list = folder.listFiles(); if (list != null) for (File f : list) n += f.isDirectory() ? bytes(f) : f.length(); return n; }
     }
     static void check(BackupTestStore store, int rides) throws IOException {
         int here = Objects.requireNonNull(new File(store.files(), "rides").list()).length;
@@ -142,7 +167,9 @@ public final class RestoreTimingProbe {
             File journal = new File(store.files(), "rides/" + id + ".csv"); journal.getParentFile().mkdirs();
             try (Writer out = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(journal), StandardCharsets.UTF_8), 1 << 16)) {
                 out.write("schema_version,event,recorded_utc,wall_ms,monotonic_ms,frame,key,numeric,text,unit,source_command,sensor_updated_monotonic_ms,sensor_age_ms,current_direction,details\n");
-                out.write("1,START,2026-02-02T12:00:00.000Z," + wall + "," + mono + ",," + A + ",,\"Probe ride " + i + "\",,,,,POSITIVE_IS_DRAW,time_zone=GMT\n");
+                // Every row as Volt writes it (RideStore.csvRow quotes only a field holding a comma, a quote or a line break):
+                // a merge review then keeps no copy of these journals, as of the owner's (#1042 r1 F03).
+                out.write("1,START,2026-02-02T12:00:00.000Z," + wall + "," + mono + ",," + A + ",,Probe ride " + i + ",,,,,POSITIVE_IS_DRAW,time_zone=GMT\n");
                 for (int f = 1; f <= frames; f++) {
                     long w = wall + f * 1000L, m = mono + f * 1000L; String head = ",2026-02-02T12:00:00.000Z," + w + "," + m + "," + f + ",";
                     out.write("1,BEGIN" + head + ",90,,,,,,,\n");

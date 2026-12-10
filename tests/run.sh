@@ -68,6 +68,9 @@ for name in RidingLayout RidingValues GaugeSmoother RidingConfig PowerSign Ridin
 sources+=("$APP_DIR/src/com/jjricks/volt/RidingBurnIn.java")
 # Riding mode's chip row: which chips fit, and at which compact rung.
 sources+=("$APP_DIR/src/com/jjricks/volt/RidingChipFit.java" "$TEST_DIR/RidingChipFitTest.java")
+# Riding mode and the phone's volume buttons: which key events it keeps, the held-button offer, the setting's backup and the
+# volume slider's label ladder (RidingVolumeKeys; the session holds its offer, so every RidingSession list needs it).
+sources+=("$APP_DIR/src/com/jjricks/volt/RidingVolumeKeys.java" "$APP_DIR/src/com/jjricks/volt/TileRung.java" "$TEST_DIR/RidingVolumeKeysTest.java")
 # GPS accuracy (owner, Nov 12): the ride graph's line and riding mode's reading.
 sources+=("$APP_DIR/src/com/jjricks/volt/GpsAccuracy.java" "$TEST_DIR/GpsAccuracyTest.java")
 # Riding mode's reading names in a group: icons for all or names for all, by one rule (Halo's strip and readings).
@@ -261,6 +264,9 @@ if navee_l10n_active; then
         done < "$list"
     done
 fi
+# Faster readings in ride recordings (2.0.9: RideStore's FAST rows, the expanded chart's merge). RideStoreFastTest reads the
+# Everything export with RideExportEverythingTest's reader (tests/l10n/ride-export-everything.sources).
+if navee_l10n_active; then sources+=("$TEST_DIR/RideStoreFastTest.java" "$TEST_DIR/FastRideFixture.java" "$TEST_DIR/RideChartDataFastTest.java" "$APP_DIR/src/com/jjricks/volt/FastRecording.java" "$TEST_DIR/FastRecordingTest.java" "$TEST_DIR/FastRecordingReplayTest.java"); fi
 # A list may name a source the lines above already compile; javac rejects a file given twice.
 unique_sources=(); seen_sources=$'\n'
 for source in "${sources[@]}"; do
@@ -398,6 +404,8 @@ for name in MaintenanceDistanceTest MaintenancePolicyTest MaintenanceStoreTest; 
 (cd "$APP_DIR" && "${backup_java[@]}" -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.HomeReadingsTest)
 (cd "$APP_DIR" && "${backup_java[@]}" -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.KeepOnChargingTest)
 (cd "$APP_DIR" && "${backup_java[@]}" -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.EuModelsNoteTest)
+# From the repo root: it checks the riding wiring in the source; its backup round trip uses the backup stores.
+(cd "$APP_DIR" && "${backup_java[@]}" -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.RidingVolumeKeysTest)
 # From the repo root: it checks BleController's and More's wiring in their source.
 (cd "$APP_DIR" && java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.PinReadHoldTest)
 (cd "$APP_DIR" && "${backup_java[@]}" -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.DashboardConfigKeepTest)
@@ -419,6 +427,8 @@ for name in StockVoltageReferenceTest; do java -cp "$TEST_BUILD_DIR/classes" "co
 bash "$TEST_DIR/build-version-test.sh"
 # The validation runner's manifest stays under Android 16's cap of 100 instrumentation elements (ValidationPart).
 python3 -I "$TEST_DIR/validation-manifest-test.py"
+# The owner-ride checker for faster readings in ride recordings (tools/fast_recording_check.py) on synthetic journals.
+python3 -I "$TEST_DIR/fast-recording-check-test.py"
 # Which CI jobs run for which changed paths and events, duplicate runs, stale commits (tools/ci/ci_plan.py).
 python3 -I "$TEST_DIR/ci-plan-test.py"
 # The iPhone workflow's trigger paths cover every file its tests depend on (tools/ci/ios_paths_check.py).
@@ -431,3 +441,4 @@ cat "$SITE_TEST_LOG"
 if (( site_status != 0 )); then echo "site-homepage-test.py failed (exit $site_status)" >&2; exit "$site_status"; fi
 # Localization suites from tests/l10n/*.sources (see above), from the repository root.
 for name in ${l10n_tests[@]+"${l10n_tests[@]}"}; do (cd "$APP_DIR" && java -cp "$TEST_BUILD_DIR/classes" "com.jjricks.volt.$name"); done
+if navee_l10n_active; then for name in RideStoreFastTest RideChartDataFastTest FastRecordingTest FastRecordingReplayTest; do (cd "$APP_DIR" && java -cp "$TEST_BUILD_DIR/classes" "com.jjricks.volt.$name"); done; fi

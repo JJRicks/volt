@@ -90,6 +90,12 @@ struct VoltDashboard: View {
     static let cleanMaxWidth: CGFloat = 560
     private var columns: Int { typeSize.isAccessibilitySize ? 1 : typeSize >= .xxLarge ? 2 : 3 }
 
+    /// The page's sides: 24 on a wide window (the iPhone Duo open), 18 on a phone (MainActivity: the page scroll's
+    /// expanded ? 24 : 18; parity A23).
+    static func pageSide(windowWidth: CGFloat, textScale: CGFloat) -> CGFloat {
+        WidgetsDockRule.wide(windowWidth: windowWidth, textScale: textScale) ? 24 : VoltMetrics.pageSide
+    }
+
     var body: some View {
         ScrollViewReader { proxy in
         ScrollView {
@@ -98,7 +104,10 @@ struct VoltDashboard: View {
                     // Widgets Home keeps its own header (status line, name, RIDE, Settings: DashboardScreen's toolbar).
                     widgetsHeader
                     // Add widget and Layout under the header while editing (DashboardScreen's tools row).
-                    if widgets.editing { WidgetsEditTools(editor: widgets, openHomeStyle: openHomeStyle) }
+                    if widgets.editing {
+                        WidgetsEditTools(editor: widgets, openHomeStyle: openHomeStyle)
+                            .transition(WidgetsEditMotion.handleTransition(delayMs: 0, reduce: reduceMotion))
+                    }
                     if let note = state.homeNote { noteTile(note.text, dismissable: note.dismissable) }
                     // Not while editing (DashboardScreen.refresh: find = !editing && ...).
                     if let findNearby, !editing { FindNearbyCard(text: findNearby.text, find: findNearby.find) }
@@ -131,7 +140,7 @@ struct VoltDashboard: View {
             // window, as Android's. The scroll view and its background keep the window either way; on a phone (narrower
             // than 560) nothing moves.
             .frame(maxWidth: widgets == nil ? VoltDashboard.cleanMaxWidth : .infinity)
-            .padding(.horizontal, VoltMetrics.pageSide)
+            .padding(.horizontal, VoltDashboard.pageSide(windowWidth: window.width, textScale: WidgetsGrid.textScale(typeSize)))
             .frame(maxWidth: .infinity)
             .padding(.bottom, 24)
             #if DEBUG
@@ -161,6 +170,8 @@ struct VoltDashboard: View {
             }
             #endif
         }
+        // Home shows no scroll bar, in either style (owner, 17 Nov: HubPages.pageScrollBar; parity A15).
+        .scrollIndicators(.hidden)
         #if DEBUG
         // Renders only (-voltScroll charging | charging-tiles): scroll the charging view into sight at large text.
         .onChange(of: state.charging != nil, initial: true) { _, charging in
@@ -170,9 +181,16 @@ struct VoltDashboard: View {
         #endif
         }
         // HubDock's hidden supplier: the dock goes while the dashboard is being edited (dashboard::editing).
-        .safeAreaInset(edge: .bottom, spacing: 0) { if let widgets, !widgets.editing { WidgetsDock(sheet: dockSheet) } }
+        // It goes and comes at once (HubDock.applyHidden before the frame), never with the edit transition's glide.
+        .safeAreaInset(edge: .bottom, spacing: 0) { if let widgets, !widgets.editing { WidgetsDock(sheet: dockSheet).transition(.identity) } }
+        // Restore default widgets' notice, at the foot of the page (DashboardScreen.showNotice).
+        .overlay(alignment: .bottom) {
+            if let widgets { WidgetsNoticeLayer(editor: widgets) }
+        }
         // The dock's All sheet, drawn over Home edge to edge while it shows (DragSheet over the window).
         .overlay { if widgets != nil { WidgetsDockSheetLayer(sheet: dockSheet) } }
+        // The dock's wide rule reads the window, not its own width (HubDock: expanded = Ui.wideLayout()).
+        .environment(\.widgetsWindowWidth, window.width)
         // The window's size, system bars included (Android 15's Configuration.screenWidthDp/screenHeightDp): TopArea.
         .onGeometryChange(for: CGSize.self) { p in
             CGSize(width: p.size.width + p.safeAreaInsets.leading + p.safeAreaInsets.trailing,
@@ -425,7 +443,8 @@ struct VoltDashboard: View {
     private var widgetsHeader: some View {
         VStack(alignment: .leading, spacing: 2) {
             // A tap opens the connection's details (Android's status line is a button); hidden while editing, as Android's.
-            Button { showingDetails = connection != nil } label: {
+            // Its tooltip: "Connection details" (DashboardScreen.statusLine; parity A19).
+            TooltipButton(tooltip: TextCatalog.string("dashboard_connection_details"), action: { showingDetails = connection != nil }) {
                 HomeStatusText(state: state).frame(maxWidth: .infinity, minHeight: 32, alignment: .leading).contentShape(Rectangle())
             }
             .buttonStyle(.voltRow)
@@ -440,14 +459,13 @@ struct VoltDashboard: View {
                 // the text size): the name and its pencil take the whole width, Undo, Redo and Done go under them at the end.
                 nameRow(stacked: true)
                 if let widgets {
-                    WidgetsHeaderActions(editor: widgets, openRide: openRide, rideInline: !typeSize.isAccessibilitySize)
+                    WidgetsHeaderActions(editor: widgets, openRide: openRide, rideInline: true)
                         .frame(maxWidth: .infinity, alignment: .trailing)
                         .padding(.top, 6)
                 }
             } else {
                 headerRow
             }
-            if widgets != nil, !editing, let openRide, typeSize.isAccessibilitySize { WidgetsRideButton(action: openRide).padding(.top, 6) }
         }
         .padding(.top, 4)
         .padding(.bottom, 4)
@@ -459,26 +477,13 @@ struct VoltDashboard: View {
     private var headerRow: some View {
         HStack(alignment: .center, spacing: 8) {
             nameRow(stacked: false)
-            // Widgets Home's header has the Ride button (DashboardScreen's header ride pill); at the largest text sizes
-            // it takes its own line under the name, so a long name never breaks inside a word.
+            // Widgets Home's header has the Ride button (DashboardScreen's header ride pill), which steps down to its icon
+            // alone on a tight header (RidingScreen.entry), as Android's: it never takes a line of its own.
             // Widgets Home's pencil, or Undo, Redo and Done while editing (DashboardScreen's header actions).
-            if let widgets { WidgetsHeaderActions(editor: widgets, openRide: openRide, rideInline: !typeSize.isAccessibilitySize) }
-            // Android's Widgets header is the name, RIDE and the gear: Search is the first row of the dock's All sheet
-            // (HubDock.allSheet, WidgetsDock here), so the name keeps its room.
-            if let openSettings, !editing {
-                Button(action: openSettings) {
-                    // A fixed-size icon in its 48 pt target, as Android's header buttons (they don't grow with text).
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 20, weight: .regular))
-                        .foregroundStyle(VoltPalette.text)
-                        .frame(width: 44, height: 44)
-                        .background(Circle().fill(VoltPalette.surface))
-                        .frame(width: 48, height: 48)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.voltDisc)
-                .accessibilityLabel(L.settings)
-            }
+            if let widgets { WidgetsHeaderActions(editor: widgets, openRide: openRide, rideInline: true) }
+            // No Settings or Search here: Android's Widgets header is the status line, the name, RIDE and the pencil
+            // (DashboardScreen's toolbar); Search and Settings are the first rows of the dock's All sheet (HubDock.allSheet,
+            // WidgetsAllPages here), so the name keeps its room.
         }
     }
 
@@ -491,6 +496,7 @@ struct VoltDashboard: View {
                     // First call on the row: its lines already fit the room, so the Spacer gets only what they leave.
                     headerName(fill: false).layoutPriority(1)
                     WidgetsRenamePencil { renaming = true }
+                        .transition(WidgetsEditMotion.handleTransition(delayMs: 0, reduce: reduceMotion))
                     Spacer(minLength: 0)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

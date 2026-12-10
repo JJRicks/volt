@@ -37,7 +37,7 @@ final class WidgetsDockSheet: ObservableObject {
     /// sheet's surface reaches below the screen (the cap and 6 more), all as DragSheet.
     static let cornerPt: CGFloat = 24, dim = 0.6, extensionPt: CGFloat = CGFloat(SheetSpring.CAP_PT) + 6
     /// The dock's own shadow (WidgetsDock), which the surface carries at the dock and lets go of on the way.
-    static let dockCorner: CGFloat = 26, dockShadow = 0.12
+    static let dockCorner: CGFloat = 26
 
     /// The sheet now, nil before the first; a new one each time it shows (a gone sheet is never shown again).
     private(set) var motion: DockSheetMotion?
@@ -92,12 +92,16 @@ final class WidgetsDockSheet: ObservableObject {
     /// How far the sheet shows now (0 at the dock, 1 open): the dim's strength, over Home and above its stack.
     var dimShown: Double { frame(dockFill: 0, sheetFill: 0, sheetStroke: 0)?.showing ?? 0 }
 
-    /// The dock's surface (its items' frame, run on to the screen's bottom), in the overlay's coordinates.
-    func dockBox(fill: UInt32) -> SheetMorph.Box {
-        let left = Double(dockFrame.minX - layerFrame.minX), top = Double(dockFrame.minY - layerFrame.minY)
+    /// The dock's surface (its items' frame, run on to the screen's bottom), in the overlay's coordinates, with its 1 pt
+    /// hairline (HubDock's Source.stroke and strokeWidth). Its bottom edge lies 1 pt past the screen, and so do its sides
+    /// where the dock spans the window (a phone), as the dock draws itself (WidgetsDockEdge).
+    func dockBox(fill: UInt32, stroke: UInt32 = 0) -> SheetMorph.Box {
+        let spans = dockFrame.width >= layerFrame.width - 0.5
+        let left = Double(dockFrame.minX - layerFrame.minX) - (spans ? 1 : 0), top = Double(dockFrame.minY - layerFrame.minY)
         let r = Double(WidgetsDockSheet.dockCorner)
-        return SheetMorph.Box(left: left, top: top, right: left + Double(dockFrame.width), bottom: Double(layerFrame.height),
-                              radii: [r, r, 0, 0], fill: fill, stroke: fill & 0x00ffffff, strokeWidth: 0, elevation: 1)
+        return SheetMorph.Box(left: left, top: top, right: left + Double(dockFrame.width) + (spans ? 2 : 0),
+                              bottom: Double(layerFrame.height) + 1, radii: [r, r, 0, 0], fill: fill, stroke: stroke,
+                              strokeWidth: 1, elevation: 1)
     }
 
     /// The open sheet's top: its content's height above the home indicator, below the status bar at most.
@@ -113,9 +117,9 @@ final class WidgetsDockSheet: ObservableObject {
     }
 
     /// The frame the overlay draws now.
-    func frame(dockFill: UInt32, sheetFill: UInt32, sheetStroke: UInt32) -> SheetMorph.Frame? {
+    func frame(dockFill: UInt32, dockStroke: UInt32 = 0, sheetFill: UInt32, sheetStroke: UInt32) -> SheetMorph.Frame? {
         guard let motion, motion.showing, dockFrame != .zero else { return nil }
-        return SheetMorph.frame(dock: dockBox(fill: dockFill), open: openBox(fill: sheetFill, stroke: sheetStroke),
+        return SheetMorph.frame(dock: dockBox(fill: dockFill, stroke: dockStroke), open: openBox(fill: sheetFill, stroke: sheetStroke),
                                 offset: motion.offset, travel: motion.travel, lift: motion.lift)
     }
 
@@ -653,15 +657,15 @@ struct WidgetsDockSheetLayer: View {
 
     @ViewBuilder private var layers: some View {
         let colours = WidgetsDockColours(scheme: scheme)
-        if let f = sheet.frame(dockFill: colours.dock, sheetFill: colours.sheet, sheetStroke: colours.stroke), let m = sheet.motion {
+        if let f = sheet.frame(dockFill: colours.dock, dockStroke: colours.hair, sheetFill: colours.sheet, sheetStroke: colours.stroke), let m = sheet.motion {
             ZStack(alignment: .topLeading) {
                 Color.black.opacity(WidgetsDockSheet.dim * f.showing)
                     .contentShape(Rectangle())
                     .onTapGesture { sheet.tapDim() }
                     .accessibilityHidden(true)
-                WidgetsDockSurface(box: f.box, shadow: WidgetsDockSheet.dockShadow)
+                WidgetsDockSurface(box: f.box, shadow: WidgetsDockRule.shadow(dark: scheme == .dark))
                 // The dock's buttons, fading out where they are (drawn as the dock draws them, without its surface).
-                WidgetsDockFace(sheet: sheet, ghost: true)
+                WidgetsDockFace(sheet: sheet, ghost: true, room: sheet.dockFrame.width)
                     .frame(width: sheet.dockFrame.width, height: sheet.dockFrame.height)
                     .offset(x: sheet.dockFrame.minX - sheet.layerFrame.minX, y: sheet.dockFrame.minY - sheet.layerFrame.minY)
                     .opacity(f.buttons)
@@ -705,12 +709,15 @@ struct WidgetsDockSheetLayer: View {
 /// The dock's and the sheet's colours as ARGB for the morph's blend (SheetMorph.mix, Android's channel by channel).
 struct WidgetsDockColours {
     let dock: UInt32, sheet: UInt32, stroke: UInt32
+    /// The dock's hairline: the text colour over its surface (HubDock: SheetMorph.mix(fill, text, HAIR_LIGHT/HAIR_DARK)).
+    let hair: UInt32
 
     init(scheme: ColorScheme) {
         let traits = UITraitCollection(userInterfaceStyle: scheme == .dark ? .dark : .light)
         dock = WidgetsDockColours.argb(VoltPalette.surface, traits)
         sheet = WidgetsDockColours.argb(VoltPalette.background, traits)
         stroke = WidgetsDockColours.argb(VoltPalette.raised, traits)
+        hair = SheetMorph.mix(dock, WidgetsDockColours.argb(VoltPalette.text, traits), WidgetsDockRule.hairStrength(dark: scheme == .dark))
     }
 
     static func argb(_ colour: Color, _ traits: UITraitCollection) -> UInt32 {
@@ -729,7 +736,7 @@ struct WidgetsDockColours {
 /// The one surface: the dock's shape, fill and shadow at the dock, the open sheet's at open.
 private struct WidgetsDockSurface: View {
     let box: SheetMorph.Box
-    let shadow: Double
+    let shadow: (ambient: Double, spot: Double)
 
     var body: some View {
         let shape = UnevenRoundedRectangle(topLeadingRadius: CGFloat(box.radii[0]), bottomLeadingRadius: CGFloat(box.radii[3]),
@@ -738,7 +745,8 @@ private struct WidgetsDockSurface: View {
         shape
             .fill(WidgetsDockColours.colour(box.fill))
             .overlay(shape.strokeBorder(WidgetsDockColours.colour(box.stroke), lineWidth: CGFloat(box.strokeWidth)))
-            .shadow(color: .black.opacity(shadow * box.elevation), radius: 8, y: -2)
+            .shadow(color: .black.opacity(shadow.ambient * box.elevation), radius: 8, y: 0)
+            .shadow(color: .black.opacity(shadow.spot * box.elevation), radius: 8, y: 4)
             .frame(width: max(0, CGFloat(box.width)), height: max(0, CGFloat(box.height)))
             // The sheet's own ground (under its list, by the home indicator): a tap there is the sheet's, not the dim's.
             .contentShape(shape)

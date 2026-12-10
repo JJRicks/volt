@@ -73,25 +73,91 @@ final class VoltFeelTests: XCTestCase {
 
     /// No plain `.voltRow` (a 10 pt rounded tint) on a label drawn round or as a pill: the tint's corners would show
     /// outside a disc, and on an accent pill it wouldn't show at all. The scan reads the label's own modifier chain
-    /// (the lines just above the Button's closing brace) for a Circle or Capsule fill, outline or hit shape.
+    /// (the lines just above the Button's closing brace) for a Circle or Capsule fill, outline or hit shape, and the
+    /// nearest parent's chain (the stack or row the Button sits in, through any if/else) for a Circle or Capsule
+    /// background: a row tint on the riding alert's accent capsule wouldn't show either (#1052 r2, RB4 (c)).
     func testRoundAndPillButtonsDontUseTheRowsPress() throws {
         var offenders: [String] = [], checked = 0
         try forEachSource { path, text in
-            let lines = text.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
-            for (i, line) in lines.enumerated() where line.hasPrefix(".buttonStyle(.voltRow)") {
-                guard i >= 2, lines[i - 1] == "}" else { continue }
-                checked += 1
-                var j = i - 2
-                while j >= 0 {
-                    let link = lines[j]
-                    if link.contains("Circle()") || link.contains("Capsule()") { offenders.append("\(path):\(i + 1)"); break }
-                    if !link.hasPrefix(".") { break }
-                    j -= 1
-                }
-            }
+            let raw = text.components(separatedBy: "\n")
+            for i in VoltFeelTests.roundRowPresses(raw, checked: &checked) { offenders.append("\(path):\(i + 1)") }
         }
         XCTAssertGreaterThan(checked, 50, "the scan found the app's row buttons")
-        XCTAssertEqual(offenders, [], "use .voltDisc / .voltPill (or .voltPill(onAccent:)) for round and pill buttons")
+        XCTAssertEqual(offenders, [], "use .voltDisc / .voltPill (or their onAccent:) for round and pill buttons")
+    }
+
+    /// The scan itself catches a row press inside a capsule parent through an if/else (the riding alert's close before
+    /// RB4), and passes a row press in a plain row or a disc press on the capsule.
+    func testTheRoundPressScanReadsTheParentsBackground() {
+        let alert = """
+                HStack(spacing: 0) {
+                    Text("Title")
+                    if sounding {
+                        Button(action: close) {
+                            Text("Stop")
+                        }
+                        .buttonStyle(.voltPill)
+                    } else {
+                        Button(action: close) {
+                            Image("close")
+                                .frame(width: 56, height: 56)
+                        }
+                        .buttonStyle(.voltRow)
+                    }
+                }
+                .padding(.leading, 12)
+                .background(Capsule().fill(VoltPalette.accent))
+        """.components(separatedBy: "\n")
+        var checked = 0
+        XCTAssertEqual(VoltFeelTests.roundRowPresses(alert, checked: &checked), [12], "the close's row press on the capsule")
+        XCTAssertEqual(checked, 1)
+        let fixed = alert.map { $0.replacingOccurrences(of: ".buttonStyle(.voltRow)", with: ".buttonStyle(.voltDisc(onAccent: true))") }
+        XCTAssertEqual(VoltFeelTests.roundRowPresses(fixed, checked: &checked), [])
+        let plain = alert.map { $0.replacingOccurrences(of: ".background(Capsule().fill(VoltPalette.accent))", with: ".background(VoltPalette.surface)") }
+        XCTAssertEqual(VoltFeelTests.roundRowPresses(plain, checked: &checked), [], "a row press in a plain row is right")
+    }
+
+    /// The `.buttonStyle(.voltRow)` lines (0-based) whose label, or nearest parent with modifiers, is drawn round.
+    nonisolated static func roundRowPresses(_ raw: [String], checked: inout Int) -> [Int] {
+        let lines = raw.map { $0.trimmingCharacters(in: .whitespaces) }
+        func indent(_ s: String) -> Int { s.prefix { $0 == " " }.count }
+        func round(_ link: String) -> Bool { link.contains("Circle()") || link.contains("Capsule()") }
+        var found: [Int] = []
+        for (i, line) in lines.enumerated() where line.hasPrefix(".buttonStyle(.voltRow)") {
+            guard i >= 2, lines[i - 1] == "}" else { continue }
+            checked += 1
+            // The label's own chain, upward from the Button's closing brace.
+            var j = i - 2, hit = false
+            while j >= 0 {
+                let link = lines[j]
+                if round(link) { hit = true; break }
+                if !link.hasPrefix(".") { break }
+                j -= 1
+            }
+            // The nearest parent with a modifier chain, downward: the first closing brace less indented than the Button,
+            // past an if's else branches and through bare braces (an if, a ViewBuilder) up to three levels.
+            var level = indent(raw[i - 1]), k = i + 1, climbs = 0
+            while !hit, k < lines.count, climbs < 3 {
+                let t = lines[k], ind = indent(raw[k])
+                if t.hasPrefix("}"), ind < level {
+                    if t.hasPrefix("} else") {
+                        level = ind + 1
+                    } else {
+                        var m = k + 1, chain: [String] = []
+                        while m < lines.count, lines[m].hasPrefix(".") { chain.append(lines[m]); m += 1 }
+                        if !chain.isEmpty {
+                            hit = chain.contains { $0.hasPrefix(".background") && round($0) }
+                            break
+                        }
+                        level = ind
+                        climbs += 1
+                    }
+                }
+                k += 1
+            }
+            if hit { found.append(i) }
+        }
+        return found
     }
 
     /// One shared style app-wide: no button keeps iOS's plain press or the old 80% fade (riding mode's and the charts'
