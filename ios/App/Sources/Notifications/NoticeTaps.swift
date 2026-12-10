@@ -40,7 +40,7 @@ struct NoticeTaps: ViewModifier {
                 router.chargeRecordAsking = false
                 router.path = [.service, .maintenance]
                 // Opened under riding mode: closing it lands here, not on Home (Android's deferred maintenance tap).
-                riding.noticeOpenedPage()
+                riding.noticeOpenedPage(router.path)
             case .other:
                 let profile = MaintenanceKeeper.profileOf(opened.scope)
                 let name = model.saved.first { $0.id.uuidString == profile }.map(model.displayName) ?? ""
@@ -59,7 +59,7 @@ struct NoticeTaps: ViewModifier {
                 router.chargeRecordAsking = false
                 model.chargeSchedule.testNoticeTapped(opened)
                 router.path = [.battery]
-                riding.noticeOpenedPage()
+                riding.noticeOpenedPage(router.path)
             }
         case .autoStop, .chargeDone, .missedStart, .chargeAlert, .alertPaused, .chargeLive, .autoExport:
             break

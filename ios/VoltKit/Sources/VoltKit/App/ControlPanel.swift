@@ -52,10 +52,37 @@ public final class ControlPanel {
                            confirmations: confirmations)
         }
 
-        public func holding(_ queued: Bool?) -> LockBar {
+        /// `sent`: the queue's tap has gone out (LockTapQueue.isSent), so a tap does nothing until the readback settles it
+        /// (the queue refuses it), and none is offered. Nor is one with no confirmed state (#1068): the take-back is the
+        /// confirmed side, which an unknown state doesn't have (LockTapQueue.request refuses it too).
+        public func holding(_ queued: Bool?, sent: Bool = false) -> LockBar {
             guard let queued, !pending else { return self }
-            return LockBar(state: state, live: live, pending: true, pendingLocks: queued, target: !queued, note: nil,
+            let takeBack: Bool? = sent || state == .unknown ? nil : !queued
+            return LockBar(state: state, live: live, pending: true, pendingLocks: queued, target: takeBack, note: nil,
                            confirmations: confirmations)
+        }
+
+        /// What VoiceOver adds while a change waits (Android's LockWaitLook.Hint): a double-tap takes an unsent tap back
+        /// (cancel), and does nothing once it has gone out (sent). Only for a live, known state and a change toward the side
+        /// not confirmed (one the readback already matches is settling; a saved state is said as the last known one).
+        public enum WaitHint: Equatable, Sendable { case none, cancel, sent }
+        public var waitHint: WaitHint {
+            guard live, pending, state != .unknown, let asked = pendingLocks, asked != (state == .locked) else { return .none }
+            return target != nil ? .cancel : .sent
+        }
+
+        /// VoiceOver's label as the switch says it (MainActivity.LockControl.update's description): while a change waits,
+        /// the confirmed state with what a double-tap does then ("Electronic lock, locked. Double-tap to cancel unlocking",
+        /// or "… Waiting for the scooter to unlock"), else accessibilityLabel. A disabled switch (Widgets edit mode) takes
+        /// no tap, so it never offers the cancel or the wait: its usual label (LockWaitLook.hint's enabled).
+        public func spokenLabel(enabled: Bool) -> String {
+            guard enabled else { return accessibilityLabel }
+            let locked = state == .locked
+            switch waitHint {
+            case .none: return accessibilityLabel
+            case .cancel: return ControlsText.lockSwitchCancel(confirmedLocked: locked)
+            case .sent: return ControlsText.lockSwitchSent(confirmedLocked: locked)
+            }
         }
 
         /// The bar's state word: Locked, Unlocked, Updating…, a last-known word, or Lock state unknown.
@@ -74,8 +101,9 @@ public final class ControlPanel {
         /// VoiceOver's label: the last confirmed state, never an instruction (while a change waits too: its value says
         /// Updating and it offers nothing).
         public var accessibilityLabel: String {
-            // A saved state (no live link) is said as the last known one (MainActivity.LockControl.update's lastKnown).
-            guard live || pending else { return state == .unknown ? ControlsText.lockSwitchUnavailable : offlineDescription(compact: false) }
+            // A saved state (no live link) is said as the last known one (MainActivity.LockControl.update's lastKnown),
+            // while a change waits too (#1068: a stale state is never said as current).
+            guard live else { return state == .unknown ? ControlsText.lockSwitchUnavailable : offlineDescription(compact: false) }
             switch state {
             case .locked: return ControlsText.lockSwitchLocked
             case .unlocked: return ControlsText.lockSwitchUnlocked
