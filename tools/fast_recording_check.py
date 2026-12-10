@@ -5,7 +5,8 @@ Reads one ride's sensor CSV (the journal, or the Sensor CSV export, a byte copy 
 
 - every FAST speed lies inside the window of the push that confirmed it (the next speed push after it landed), the test
   Volt's recording and riding mode's Max use (FastSpeedReads.window), and inside the previous push's window when that push
-  was fresh (1.5 s) when the read was asked;
+  was fresh (1.5 s) when the read was asked; pushes are matched only on the same clock (a RECOVER, or a frame clock that
+  goes back, starts a new one: after a phone reboot the clock starts again and can repeat earlier values);
 - every FAST row sits where the writer puts it: right after a COMMIT, numbered with that frame, no newer than the frame and
   at most 5 s older, never before its segment's first frame (no row across a gap), never after STOP;
 - voltage and current come in pairs (same clock);
@@ -66,7 +67,10 @@ def check(text, max_growth=0.15):
     if not rows or rows[0] != HEADER:
         raise ValueError("not a Volt ride journal (header)")
     failures = []
-    pushes = []  # (landed mono, km/h), one per push
+    pushes = []  # (clock, landed mono, km/h), one per push; clock counts RECOVERs (and clocks going back)
+    clock = 0
+    clock_base = {}  # each clock's first frame mono (clock 0: START's)
+    recovered = False  # a RECOVER since the last frame (its new clock already counted)
     seen_push = set()
     fast_speed, fast_power = [], {}
     start_mono = None
@@ -103,9 +107,9 @@ def check(text, max_growth=0.15):
                 failures.append("%s: FAST row from before its segment's first frame (across a gap)" % where)
             key, value = r[6], _float(r[7])
             if key == "speed_kmh":
-                fast_speed.append((mono, value, _asked(r[14]), line_no))
+                fast_speed.append((mono, value, _asked(r[14]), line_no, clock))
             elif key in ("voltage_v", "current_a"):
-                fast_power.setdefault(mono, {})[key] = value
+                fast_power.setdefault((clock, mono), {})[key] = value
             else:
                 failures.append("%s: FAST row with key %r" % (where, key))
             continue
@@ -115,12 +119,20 @@ def check(text, max_growth=0.15):
             start_mono = mono
         if event == "STOP":
             stopped = True
+        if event == "RECOVER":
+            clock += 1
+            recovered = True
         if event in SEGMENT_EVENTS:
             new_segment = True
         elif event == "BEGIN":
             in_frame = _int(r[5])
+            if last_frame_mono is not None and mono is not None and mono < last_frame_mono and not recovered:
+                clock += 1
+            recovered = False
             if last_frame_mono is not None and mono is not None and (mono < last_frame_mono or mono - last_frame_mono > SEGMENT_BREAK_MS):
                 new_segment = True
+            if mono is not None:
+                clock_base.setdefault(clock, mono)
             if new_segment:
                 segment_start, new_segment = mono, False
             last_frame_mono = mono
@@ -133,22 +145,25 @@ def check(text, max_growth=0.15):
             in_frame = None
         elif event == "SENSOR" and r[6] == "speed_kmh":
             cmd, updated, kmh = _int(r[10]), _int(r[11]), _float(r[7])
-            if cmd in SPEED_PUSH_COMMANDS and updated is not None and kmh is not None and updated not in seen_push:
-                seen_push.add(updated)
-                pushes.append((updated, kmh))
-    pushes.sort()
+            if cmd in SPEED_PUSH_COMMANDS and updated is not None and kmh is not None and (clock, updated) not in seen_push:
+                seen_push.add((clock, updated))
+                pushes.append((clock, updated, kmh))
+    by_clock = {}
+    for c, updated, kmh in sorted(pushes):
+        by_clock.setdefault(c, []).append((updated, kmh))
     outside = 0
-    for mono, kmh, asked, line_no in fast_speed:
+    for mono, kmh, asked, line_no, c in fast_speed:
+        same = by_clock.get(c, [])
         if asked is None or mono is None or kmh is None:
             failures.append("line %d: FAST speed without its clocks" % line_no)
             continue
-        after = next((p for p in pushes if p[0] >= mono), None)
+        after = next((p for p in same if p[0] >= mono), None)
         if after is None:
             failures.append("line %d: FAST speed with no push after it" % line_no)
             continue
         low, high = window(kmh, asked, mono, after[0] - PUSH_LAG_MS, after[0])
         bad = not (low <= after[1] <= high)
-        before = [p for p in pushes if p[0] <= asked]
+        before = [p for p in same if p[0] <= asked]
         if before and asked - before[-1][0] <= PUSH_FRESH_MS:
             low, high = window(before[-1][1], before[-1][0] - PUSH_LAG_MS, before[-1][0], asked, mono)
             bad = bad or not (low <= kmh <= high)
@@ -161,14 +176,16 @@ def check(text, max_growth=0.15):
     growth = fast_bytes / other_bytes if other_bytes else 0.0
     if growth > max_growth:
         failures.append("journal grew %.1f%% with FAST rows (limit %.0f%%)" % (growth * 100, max_growth * 100))
-    base = start_mono if start_mono is not None else (pushes[0][0] if pushes else 0)
+    base = start_mono if start_mono is not None else (min(p[1] for p in pushes if p[0] == 0) if any(p[0] == 0 for p in pushes) else 0)
     per_minute = {}
-    for mono, _, _, _ in fast_speed:
+    for mono, _, _, _, c in fast_speed:
         if mono is not None:
-            minute = max(0, (mono - base) // 60000)
-            per_minute[minute] = per_minute.get(minute, 0) + 1
-    push_max = max((k for _, k in pushes), default=None)
-    fast_max = max((k for _, k, _, _ in fast_speed if k is not None), default=None)
+            # Minutes from START; after a RECOVER on a new clock, "r<n>:<minute>" from that clock's first frame.
+            minute = max(0, (mono - (base if c == 0 else clock_base.get(c, mono))) // 60000)
+            key = minute if c == 0 else "r%d:%d" % (c, minute)
+            per_minute[key] = per_minute.get(key, 0) + 1
+    push_max = max((k for _, _, k in pushes), default=None)
+    fast_max = max((k for _, k, _, _, _ in fast_speed if k is not None), default=None)
     return {
         "ok": not failures,
         "failures": failures,
@@ -180,7 +197,7 @@ def check(text, max_growth=0.15):
         "push_max_kmh": push_max,
         "fast_max_kmh": fast_max,
         "max_kmh": max([k for k in (push_max, fast_max) if k is not None], default=None),
-        "fast_speed_per_minute": {str(k): v for k, v in sorted(per_minute.items())},
+        "fast_speed_per_minute": {str(k): v for k, v in sorted(per_minute.items(), key=lambda kv: (isinstance(kv[0], str), str(kv[0]).zfill(8)))},
         "stopped": stopped,
     }
 

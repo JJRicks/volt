@@ -25,6 +25,13 @@ public final class FastRecordingTest {
         everyWayOutClosesItsKind();                       // case 2, each way in
         readsWhileARideRecords();                         // case 15
         writesPauseTheReadsAndNoSampleCrossesOne();       // case 16
+        verdictMidRideStartsRecording();                  // #1057 r1 F05: not showing yet stays open
+        strikeMidRideCloses();                            // #1057 r1 F05, F01: a strike closes, the striking push's samples never leave
+        reconnectTakesAgain();                            // #1057 r1 F05
+        capKeepsTheExtreme();                             // #1057 r1 F03
+        capNeverBelowRidingModesMax();                    // #1057 r1 F03, on random sequences
+        latePushNeverConfirms();                          // #1057 r1 F04
+        sharedReadSentDuringAWriteIsCrossed();            // #1057 r1 F02 (case 16)
         wiring();
         System.out.println("FastRecordingTest: " + checks + " checks passed");
     }
@@ -87,9 +94,10 @@ public final class FastRecordingTest {
 
     private static void rateCapAndPendingBound() {
         FastRecording r = new FastRecording();
-        int taken = 0;
-        for (long t = 0; t < 1000; t += 50) if (r.offerSpeed(20, t, 1000 + t)) taken++;
-        check(taken == 5, "At most 5 a second (one per 200 ms): " + taken);
+        for (long t = 0; t < 1000; t += 50) r.offerSpeed(20, t, 1000 + t);
+        r.speedPush(20, 1990);
+        int kept = r.drain(3000).size();
+        check(kept == 4 && r.thinned() == 12, "At most one per 200 ms interval (5 a second; the 4 oldest of 20 left the 16 waiting): " + kept + " kept, " + r.thinned() + " thinned");
         FastRecording many = new FastRecording();
         for (int i = 0; i < 30; i++) many.offerSpeed(20, 0, 1000 + i * 200L);
         check(many.waiting(true) == FastRecording.PENDING_MAX, "At most 16 waiting");
@@ -141,27 +149,30 @@ public final class FastRecordingTest {
                 List<RideStore.Fast> written = r.drain(2000);
                 check(written.size() == 2, "Both kinds confirmed and written first");
                 offerEach(r, 3000);
-                r.keep(isSpeed, true, stop, true);
+                r.keep(isSpeed, true, stop, false, true);
                 boolean closes = stop != FastSpeedReads.Stop.NONE;
                 check(r.closed(isSpeed) == closes && !r.closed(!isSpeed), kind + " " + stop + ": closes only on a stop");
                 check(r.waiting(isSpeed) == (closes ? 0 : 1) && r.waiting(!isSpeed) == 1, kind + " " + stop + ": its waiting samples dropped");
                 check(written.size() == 2, "Rows already written stay");
             }
-            // A watch strike, or a demotion to FAILED on a later link: the reading stops showing.
+            // A watch strike (or the second one, a demotion): the check stopped the reading on this link.
             FastRecording strike = confirmedOfEach();
             offerEach(strike, 3000);
-            strike.keep(isSpeed, true, FastSpeedReads.Stop.NONE, false);
+            strike.keep(isSpeed, true, FastSpeedReads.Stop.NONE, true, false);
             check(strike.closed(isSpeed) && strike.waiting(isSpeed) == 0 && strike.drain(5000).size() == 1, kind + ": a strike drops its kind's confirmed and waiting samples, not the other's");
             check(!(isSpeed ? strike.offerSpeed(20, 6000, 6100) : strike.offerPower(50, 5, 6000, 6100)), kind + ": nothing more for the rest of the link");
-            strike.open(); strike.keep(isSpeed, true, FastSpeedReads.Stop.NONE, false);
-            check(strike.closed(isSpeed), kind + ": a demoted scooter (never showing) records nothing on the next link either");
+            // A demoted scooter on the next link never shows: it holds nothing (and BleController offers nothing, its
+            // sampleKmh()/sampleW() being null), so nothing is recorded, though the kind stays open.
+            strike.open(); offerEach(strike, 7000); confirm(strike, 7400);
+            strike.keep(isSpeed, true, FastSpeedReads.Stop.NONE, false, false);
+            check(!strike.closed(isSpeed) && strike.waiting(isSpeed) == 0 && strike.drain(9000).size() == 1, kind + ": a scooter not showing records nothing of that kind on the next link either");
             // The switch turned off.
             FastRecording off = confirmedOfEach();
-            off.keep(isSpeed, false, FastSpeedReads.Stop.NONE, true);
+            off.keep(isSpeed, false, FastSpeedReads.Stop.NONE, false, true);
             check(off.closed(isSpeed) && !off.closed(!isSpeed), kind + ": the switch off closes it");
         }
         FastRecording off = new FastRecording();
-        off.keep(true, false, FastSpeedReads.Stop.NONE, true); off.keep(false, false, FastSpeedReads.Stop.NONE, true);
+        off.keep(true, false, FastSpeedReads.Stop.NONE, false, true); off.keep(false, false, FastSpeedReads.Stop.NONE, false, true);
         check(off.closed(true) && off.closed(false), "The switch off closes both (BleController keeps both each tick)");
     }
     private static FastRecording confirmedOfEach() {
@@ -171,6 +182,7 @@ public final class FastRecordingTest {
         return r;
     }
     private static void offerEach(FastRecording r, long t) { r.offerSpeed(20, t, t + 100); r.offerPower(50, 5, t, t + 100); }
+    private static void confirm(FastRecording r, long t) { r.speedPush(20, t); r.powerPush(50, 5, t); }
 
     /**
      * Case 15: the reads run with riding mode closed only while a ride records and only for a reading already showing; none
@@ -206,8 +218,12 @@ public final class FastRecordingTest {
         FastPowerReads checkingPower = new FastPowerReads(); checkingPower.reset(true); checkingPower.showing(false); checkingPower.shown(tick);
         check(!checking.wanted(true, true, FastRecording.foreground(false, rec, checking.showing()), tick + 50)
                 && !checkingPower.wanted(true, true, FastRecording.foreground(false, rec, checkingPower.showing()), tick + 50), "Being checked: no reads with riding mode closed");
-        FastRecording checked = new FastRecording(); checked.keep(true, true, FastSpeedReads.Stop.NONE, checking.showing());
-        check(!checked.offerSpeed(20, tick, tick + 80), "Being checked: nothing recorded even with riding mode open");
+        // With riding mode open it reads for the check but shows nothing (no sampleKmh(), so BleController offers nothing),
+        // and the recording holds nothing of it until a verdict shows it (verdictMidRideStartsRecording).
+        check(checking.wanted(true, true, FastRecording.foreground(true, rec, checking.showing()), tick + 50) && checking.sampleKmh() == null, "Being checked: reads with riding mode open, shows nothing");
+        FastRecording checked = new FastRecording(); checked.offerSpeed(20, tick, tick + 80); checked.speedPush(20, tick + 400);
+        checked.keep(true, true, FastSpeedReads.Stop.NONE, false, checking.showing());
+        check(checked.drain(tick + 1000).isEmpty() && !checked.closed(true), "Being checked: nothing recorded, still open");
         // The switch off.
         check(!speed.wanted(false, true, FastRecording.foreground(false, rec, true), tick + 50) && !power.wanted(false, true, FastRecording.foreground(false, rec, true), tick + 50), "Switch off: no reads");
         // The recording ends (fastRecordingEnded: no tick): the reads riding mode doesn't hold stop at once.
@@ -236,6 +252,185 @@ public final class FastRecordingTest {
         check(r.offerSpeed(21, 1400, 1500), "An older write time never moves the mark back");
     }
 
+    /**
+     * F05: a scooter still being checked (not showing) holds nothing but stays open; when the check's verdict comes mid-ride
+     * and the reading shows, recording starts with the next confirmed samples, for each kind.
+     */
+    private static void verdictMidRideStartsRecording() {
+        for (boolean isSpeed : new boolean[] {true, false}) {
+            String kind = isSpeed ? "speed" : "power";
+            FastRecording r = new FastRecording();
+            for (long tick = 1000; tick <= 5000; tick += 1000) {
+                r.keep(isSpeed, true, FastSpeedReads.Stop.NONE, false, false);
+                check(!r.closed(isSpeed) && r.drain(tick).isEmpty(), kind + ": being checked, open and empty at " + tick);
+            }
+            // The verdict (VERIFIED) at 5.3 s: the layout refresh shows the reading; the next samples are offered.
+            if (isSpeed) r.offerSpeed(30, 5500, 5580); else r.offerPower(50, 10, 5500, 5580);
+            if (isSpeed) r.speedPush(30.5, 5900); else r.powerPush(50, 10, 5900);
+            r.keep(isSpeed, true, FastSpeedReads.Stop.NONE, false, true);
+            List<RideStore.Fast> out = r.drain(6000);
+            check(out.size() == 1 && out.get(0).isSpeed() == isSpeed && out.get(0).landedMonoMs == 5580, kind + ": recorded from the verdict on: " + out.size());
+            if (isSpeed) r.offerSpeed(31, 6500, 6580); else r.offerPower(50, 11, 6500, 6580);
+            if (isSpeed) r.speedPush(31, 6900); else r.powerPush(50, 11, 6900);
+            r.keep(isSpeed, true, FastSpeedReads.Stop.NONE, false, true);
+            check(r.drain(7000).size() == 1, kind + ": and on");
+        }
+    }
+
+    /** F05/F01: a strike mid-ride closes its kind, including the samples the striking push itself confirmed. */
+    private static void strikeMidRideCloses() {
+        for (boolean isSpeed : new boolean[] {true, false}) {
+            String kind = isSpeed ? "speed" : "power";
+            FastRecording r = new FastRecording();
+            offerEach(r, 1000); confirm(r, 1400);
+            r.keep(isSpeed, true, FastSpeedReads.Stop.NONE, false, true); r.keep(!isSpeed, true, FastSpeedReads.Stop.NONE, false, true);
+            List<RideStore.Fast> written = r.drain(2000);
+            check(written.size() == 2, kind + ": rows before the strike");
+            // The next push confirms the samples, then strikes the watch in the same frame (BleController judges the recording
+            // before the check). showing() still says true until the next fast tick: the strike itself closes it.
+            offerEach(r, 2200); confirm(r, 2600);
+            r.keep(isSpeed, true, FastSpeedReads.Stop.NONE, true, true); r.keep(!isSpeed, true, FastSpeedReads.Stop.NONE, false, true);
+            List<RideStore.Fast> after = r.drain(3000);
+            check(after.size() == 1 && after.get(0).isSpeed() != isSpeed, kind + ": the striking push's samples never leave; the other kind's do");
+            check(r.closed(isSpeed) && !(isSpeed ? r.offerSpeed(20, 3200, 3300) : r.offerPower(50, 5, 3200, 3300)), kind + ": closed for the rest of the link");
+            r.keep(isSpeed, true, FastSpeedReads.Stop.NONE, true, false);
+            check(r.closed(isSpeed) && written.size() == 2, kind + ": stays closed; rows written stay");
+        }
+    }
+
+    /** F05: a reconnect (a new link) takes both kinds again, whatever closed them; a reading not showing on it waits open. */
+    private static void reconnectTakesAgain() {
+        FastRecording r = new FastRecording();
+        r.keep(true, true, FastSpeedReads.Stop.NONE, true, false); r.keep(false, true, FastSpeedReads.Stop.DISAGREES, false, true);
+        check(r.closed(true) && r.closed(false), "Struck and stopped");
+        r.clear();   // the gap tick
+        check(r.closed(true) && r.closed(false), "A gap's clear keeps them closed on that link");
+        r.open();    // the new link (fastLink)
+        check(!r.closed(true) && !r.closed(false), "Open again");
+        r.keep(true, true, FastSpeedReads.Stop.NONE, false, false); r.keep(false, true, FastSpeedReads.Stop.NONE, false, false);
+        check(!r.closed(true) && !r.closed(false), "Being checked on the new link: still open");
+        offerEach(r, 10_000); confirm(r, 10_400);
+        r.keep(true, true, FastSpeedReads.Stop.NONE, false, true); r.keep(false, true, FastSpeedReads.Stop.NONE, false, true);
+        check(r.drain(11_000).size() == 2, "Its verdict shows them: both recorded");
+    }
+
+    /** F03: within a cap interval the extreme sample is kept, so the ride's Max is riding mode's (40 -> 45 km/h 150 ms apart, and back). */
+    private static void capKeepsTheExtreme() {
+        FastRecording up = new FastRecording();
+        check(up.offerSpeed(40, 1000, 1080) && up.offerSpeed(45, 1150, 1230), "Both taken");
+        up.speedPush(45, 1500);
+        List<RideStore.Fast> out = up.drain(2000);
+        check(out.size() == 1 && out.get(0).speedKmh() == 45 && out.get(0).landedMonoMs == 1230 && out.get(0).askedMonoMs == 1150, "40 then 45: 45 kept, with its own clocks");
+        FastRecording down = new FastRecording();
+        down.offerSpeed(45, 1000, 1080); down.offerSpeed(40, 1150, 1230); down.speedPush(43, 1500);
+        out = down.drain(2000);
+        check(out.size() == 1 && out.get(0).speedKmh() == 45 && out.get(0).landedMonoMs == 1080 && down.thinned() == 1, "45 then 40: 45 kept");
+        // The higher one contradicted, the lower one confirmed: the lower one is kept (never a dropped value).
+        FastRecording split = new FastRecording();
+        split.offerSpeed(40, 1000, 1080); split.offerSpeed(60, 1150, 1230); split.speedPush(41, 1300);
+        out = split.drain(2000);
+        check(out.size() == 1 && out.get(0).speedKmh() == 40 && split.dropped() == 1, "A contradicted higher one never replaces a confirmed lower one");
+        // Judged by different pushes; the held one already written at a tick in between: the higher one follows it.
+        FastRecording late = new FastRecording();
+        late.offerSpeed(40, 1800, 1880); late.speedPush(40, 1950);
+        check(late.drain(2000).size() == 1, "40 written at the tick");
+        late.offerSpeed(45, 1950, 2030); late.speedPush(45, 2900);
+        out = late.drain(3000);
+        check(out.size() == 1 && out.get(0).speedKmh() == 45, "A higher one in the same interval after it was written still is (the ride's Max)");
+        late.offerSpeed(44, 2950, 3060); late.speedPush(44, 3400);
+        check(late.drain(4000).size() == 1, "A new interval 200 ms on takes its own");
+        // The next interval starts 200 ms after the interval's first, not after the replacement.
+        FastRecording span = new FastRecording();
+        span.offerSpeed(40, 900, 1000); span.offerSpeed(45, 1050, 1150); span.offerSpeed(46, 1130, 1210); span.speedPush(46, 1500);
+        out = span.drain(2000);
+        check(out.size() == 2 && out.get(0).speedKmh() == 45 && out.get(1).speedKmh() == 46, "Interval [1000, 1200) keeps 45, the next starts at 1210: " + out.size());
+        // Power: the larger |V x A|, regen included.
+        FastRecording power = new FastRecording();
+        power.offerPower(50, 10, 1000, 1080); power.offerPower(50, -30, 1150, 1230); power.offerPower(50, 20, 1180, 1260);
+        power.powerPush(50, -25, 1500);
+        out = power.drain(2000);
+        check(out.size() == 1 && out.get(0).currentA() == -30, "Power: the largest |V x A| (a hard brake's regen) is kept: " + (out.isEmpty() ? null : out.get(0).currentA()));
+    }
+
+    /**
+     * F03 on random sequences: every speed a push confirmed under riding mode's test (FastSpeedReads.window, by the next
+     * push within the age limit) counts to riding mode's Max; the recording's Max over the same samples is never below it,
+     * and the cap still holds (about 5 a second).
+     */
+    private static void capNeverBelowRidingModesMax() {
+        java.util.Random rnd = new java.util.Random(209);
+        for (int run = 0; run < 400; run++) {
+            FastRecording r = new FastRecording();
+            List<double[]> offers = new java.util.ArrayList<>();   // {kmh, ask, land}
+            double ridingMax = Double.NEGATIVE_INFINITY, recordedMax = Double.NEGATIVE_INFINITY;
+            long t = 1000, nextPush = 1000 + rnd.nextInt(1000), nextTick = 1000;
+            double kmh = 20;
+            List<RideStore.Fast> rows = new java.util.ArrayList<>();
+            while (t < 30_000) {
+                t += 40 + rnd.nextInt(260);
+                kmh = Math.max(0, kmh + rnd.nextGaussian() * 3);
+                if (t >= nextTick) { r.expire(t); rows.addAll(r.drain(t)); nextTick += 1000; }
+                if (t >= nextPush) {
+                    double push = Math.round(Math.max(0, kmh + rnd.nextGaussian() * 2) * 10) / 10.0;
+                    for (java.util.Iterator<double[]> it = offers.iterator(); it.hasNext(); ) {
+                        double[] o = it.next();
+                        if (o[2] > t) continue;
+                        it.remove();
+                        double[] w = FastSpeedReads.window(o[0], (long) o[1], (long) o[2], t - FastSpeedReads.PUSH_LAG_MS, t);
+                        if (t - o[2] <= FastRecording.SPEED_EXPIRE_MS && push >= w[0] && push <= w[1]) ridingMax = Math.max(ridingMax, o[0]);
+                    }
+                    r.speedPush(push, t);
+                    nextPush = t + 700 + rnd.nextInt(700);
+                    continue;
+                }
+                double shown = Math.round(Math.max(0, kmh + rnd.nextGaussian() * 2) * 10) / 10.0;
+                long ask = t - 60 - rnd.nextInt(200);
+                r.offerSpeed(shown, ask, t);   // riding mode shows (and may count) every one, whatever the recording takes
+                offers.add(new double[] {shown, ask, t});
+                if (offers.size() > FastRecording.PENDING_MAX) offers.remove(0);
+            }
+            rows.addAll(r.drain(t + 1000));
+            for (RideStore.Fast f : rows) recordedMax = Math.max(recordedMax, f.speedKmh());
+            check(recordedMax >= ridingMax, "run " + run + ": recorded Max " + recordedMax + " below riding mode's " + ridingMax);
+            // The cap: intervals start at least 200 ms apart, so any second holds at most 5 starts plus one interval begun just
+            // before it; a row after an already-written one of its interval is the only extra, and only when higher.
+            for (int i = 0; i < rows.size(); i++) {
+                int n = 0;
+                for (int j = i; j < rows.size() && rows.get(j).landedMonoMs - rows.get(i).landedMonoMs < 1000; j++)
+                    if (j == i || rows.get(j).landedMonoMs - rows.get(j - 1).landedMonoMs >= FastRecording.MIN_SPACING_MS || rows.get(j).speedKmh() <= rows.get(j - 1).speedKmh()) n++;
+                check(n <= 6, "run " + run + ": " + n + " rows in a second");
+            }
+        }
+    }
+
+    /** F04: a push that comes after a sample's age limit drops it even when it agrees (2.5 s speed, 3.5 s power). */
+    private static void latePushNeverConfirms() {
+        FastRecording r = new FastRecording();
+        r.offerSpeed(20, 100, 200); r.offerPower(50, 5, 100, 200);
+        r.expire(1000); r.expire(2000);   // the ticks before the push: not yet expired
+        r.speedPush(20, 200 + FastRecording.SPEED_EXPIRE_MS + 1); r.powerPush(50, 5, 200 + FastRecording.POWER_EXPIRE_MS + 1);
+        check(r.drain(10_000).isEmpty() && r.expired() == 2 && r.confirmed() == 0, "A late agreeing push confirms nothing");
+        FastRecording edge = new FastRecording();
+        edge.offerSpeed(20, 100, 200); edge.offerPower(50, 5, 100, 200);
+        edge.speedPush(20, 200 + FastRecording.SPEED_EXPIRE_MS); edge.powerPush(50, 5, 200 + FastRecording.POWER_EXPIRE_MS);
+        check(edge.drain(5000).size() == 2, "At the limit itself it still does");
+        // The review's case: a speed at 0.2 s, ticks at 1 s and 2 s, the next push at 2.7 s.
+        FastRecording review = new FastRecording();
+        review.offerSpeed(20, 150, 200); review.expire(1000); review.expire(2000); review.speedPush(20, 2701);
+        check(review.drain(3000).isEmpty(), "0.2 s sample, push at 2.701 s: dropped");
+    }
+
+    /** F02 (case 16): a 0x72 read shared with the battery poll still goes during a write; its answer is never recorded. */
+    private static void sharedReadSentDuringAWriteIsCrossed() {
+        FastRecording r = new FastRecording();
+        r.asked(true, 1000);   // pump(): the shared read sent with a write in flight
+        check(!r.offerPower(50, 5, 1000, 1150) && r.crossed() == 1, "Its answer is crossed");
+        r.asked(false, 2000);  // sent with no write in flight
+        check(r.offerPower(50, 5, 2000, 2150), "One sent with no write is taken");
+        r.write(2500);
+        check(!r.offerPower(50, 5, 2000, 2600), "A write starting while it's out crosses it too (as before)");
+    }
+
     /** The wiring the pure rules rely on (BleController and ScooterService can't run here). */
     private static void wiring() throws Exception {
         String ble = new String(Files.readAllBytes(new File("src/com/jjricks/volt/BleController.java").toPath()), StandardCharsets.UTF_8);
@@ -252,7 +447,15 @@ public final class FastRecordingTest {
                 && ble.contains("if(fastRideRecording()&&!fastWriteBusy()&&fastPower.sampleMs()>=0&&fastPower.sampleMs()!=powerShownBefore)fastRecording.offerPower("),
                 "case 16: offers only while a ride records and no write is in flight");
         check(ble.contains("fastRecording.write(now());\n        mutation=new Mutation(") && ble.contains("if(cmd==0x7a){pinReadPending=true;fastRecording.write(now());"), "case 16: every write's start");
-        check(ble.contains("fastRecording.keep(true,on,fastReads.stop(),fastReads.showing());fastRecording.keep(false,on,fastPower.stop(),fastPower.showing());"), "case 2: each tick keeps or closes each kind");
+        check(ble.contains("FastVerify.Link c=fastCheck;\n        fastRecording.keep(true,on,fastReads.stop(),c!=null&&c.stopped(true),fastReads.showing());fastRecording.keep(false,on,fastPower.stop(),c!=null&&c.stopped(false),fastPower.showing());\n        fastRecording.expire(now());\n        return fastRecording.drain(mono);"),
+                "case 2, F01, F05: each tick keeps or closes each kind, reading the check's strike directly, before expire and drain");
+        String verify = new String(Files.readAllBytes(new File("src/com/jjricks/volt/FastVerify.java").toPath()), StandardCharsets.UTF_8);
+        check(verify.contains("boolean stopped(boolean isSpeed) { return isSpeed ? speedStopped : powerStopped; }")
+                && verify.contains("boolean speedShown() { return record.speed.verified() && !speedStopped; }"), "F01: the strike keep() reads is the one that hides the reading");
+        check(ble.contains("long asked=now();fastRecording.asked(fastWriteBusy(),asked);fastPower.asked(asked,fastPowerShared);"), "F02: a shared 0x72 sent during a write is crossed");
+        check(ble.contains("if(fastReads.supported()&&fastReads.showing()&&fastReads.stop()==FastSpeedReads.Stop.NONE){fastReads.shown(t);any=true;}")
+                && ble.contains("if(fastPower.supported()&&fastPower.showing()&&fastPower.stop()==FastSpeedReads.Stop.NONE){fastPower.shown(t);any=true;}"),
+                "Q1: background reads only for a reading showing; the check stays riding-mode-only");
         check(ble.contains("public List<RideStore.Fast> fastRecordingDrain(long mono){\n        if(simulating())return Collections.emptyList();")
                 && ble.contains("public void fastRecordingTick(){\n        if(simulating())return;"), "case 17: nothing while simulating");
         check(ble.contains("fastReads.pushed(kmh,now());fastRecording.speedPush(kmh,now());") && ble.contains("fastSummary(true);}\n                // The push judges the power samples a recording holds (FastRecording).\n                fastRecording.powerPush(p.volts,p.amps,now());"), "every push judges");

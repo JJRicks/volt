@@ -112,7 +112,7 @@ public final class FastRecordingReplayTest {
                     else readAt = t + 20 + rnd.nextInt(61);
                 }
                 if (t >= nextTick) {   // ScooterService's 1 s ride tick
-                    rec.keep(true, true, reads.stop(), reads.showing());
+                    rec.keep(true, true, reads.stop(), false, reads.showing());
                     rec.expire(t);
                     List<RideStore.Fast> out = rec.drain(t);
                     for (RideStore.Fast f : out) {

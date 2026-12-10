@@ -952,14 +952,18 @@ public final class BleController {
         if(any&&fastLoop.start(true))handler.post(fastTickRun);
     }
     /**
-     * The confirmed fast samples for the frame at mono (RideStore.sample). A reading whose use stopped on this link, that
-     * isn't showing (a scooter being checked, or a watch strike), or the switch off, drops what it held and records nothing
-     * more until the next link. Empty in a simulation (the simulator never runs the fast loop).
+     * The confirmed fast samples for the frame at mono (RideStore.sample). A reading whose use stopped on this link, that the
+     * check struck, or the switch off, drops what it held and records nothing more until the next link; one not showing yet
+     * (being checked) holds nothing and starts once its verdict shows it (FastRecording.keep). Empty in a simulation (the
+     * simulator never runs the fast loop).
      */
     public List<RideStore.Fast> fastRecordingDrain(long mono){
         if(simulating())return Collections.emptyList();
         boolean on=fastEnabled();
-        fastRecording.keep(true,on,fastReads.stop(),fastReads.showing());fastRecording.keep(false,on,fastPower.stop(),fastPower.showing());
+        // The check's strike is read here, not from showing() (refreshed only on the next fast tick), so the samples the
+        // striking push confirmed never leave; a reading not showing yet stays open for a verdict mid-ride (#1057 r1, F01/F05).
+        FastVerify.Link c=fastCheck;
+        fastRecording.keep(true,on,fastReads.stop(),c!=null&&c.stopped(true),fastReads.showing());fastRecording.keep(false,on,fastPower.stop(),c!=null&&c.stopped(false),fastPower.showing());
         fastRecording.expire(now());
         return fastRecording.drain(mono);
     }
@@ -1199,7 +1203,7 @@ public final class BleController {
         // The same for the extra 0x72 read, a write, no longer wanted or another 0x72 out or waiting, unless the battery poll's
         // own joined it (then it goes as the poll's would).
         boolean fastPowerOwn=false;
-        if(frame==fastPowerQueued){fastPowerQueued=null;fastPowerOwn=!fastPowerShared;if((fastWriteBusy()||!fastPower.wanted(fastEnabled(),fastReady(),fastPowerForeground(),now())||!fastPower.free(now()))&&fastPowerOwn){pump();return;}fastPower.asked(now(),fastPowerShared);fastPowerShared=false;}
+        if(frame==fastPowerQueued){fastPowerQueued=null;fastPowerOwn=!fastPowerShared;if((fastWriteBusy()||!fastPower.wanted(fastEnabled(),fastReady(),fastPowerForeground(),now())||!fastPower.free(now()))&&fastPowerOwn){pump();return;}long asked=now();fastRecording.asked(fastWriteBusy(),asked);fastPower.asked(asked,fastPowerShared);fastPowerShared=false;}
         // The battery poll's own 0x72 never crosses a faster one (FastPowerReads.other; #1032 rule 3). While the extra one is
         // out it joins that one (its reply goes on to the readings as the poll's would; review of 90cc5cc, F05), and the joined
         // poll's read counts for the read policy from here. While a faster one waits for its late answer it doesn't go, and

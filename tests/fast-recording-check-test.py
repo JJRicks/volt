@@ -126,6 +126,38 @@ class FastRecordingCheckTest(unittest.TestCase):
         self.assertGreater(report["growth"], 0.15)
         self.assertIn("journal grew", " ".join(report["failures"]))
 
+    def test_pushes_matched_within_their_clock_after_a_reboot(self):
+        # #1057 round 1, F07: a phone reboot mid-ride (RECOVER), and the new clock happens to start inside the old one's
+        # range. Before the reboot the rider cruises at 40; after it, the rider waits at 0. A FAST row on the new clock
+        # must be judged against that clock's pushes, never against an older push with the same clock values.
+        lines = [HEADER, row("START", BASE_MONO, details="time_zone=UTC")]
+
+        def frame(k, mono, kmh, fast_kmh):
+            push = mono - 100
+            lines.append(row("BEGIN", mono, k, numeric="94"))
+            lines.append(row("SENSOR", mono, k, "speed_kmh", "%.1f" % kmh, "km/h", 146, push))
+            for i in range(93):
+                lines.append(row("SENSOR", mono, k, "reading_%d" % i, "1", "", 0x90, mono - 200))
+            lines.append(row("COMMIT", mono, k))
+            if fast_kmh is not None:
+                land = mono - 600
+                lines.append(row("FAST", land, k, "speed_kmh", "%.1f" % fast_kmh, "km/h", 113, land, "asked=%d" % (land - 200)))
+                lines.append(row("FAST", land + 10, k, "voltage_v", "50.1", "V", 114, land + 10, "asked=%d" % (land - 190)))
+                lines.append(row("FAST", land + 10, k, "current_a", "12.0", "A", 114, land + 10, "asked=%d" % (land - 190)))
+        for k in range(1, 31):
+            frame(k, BASE_MONO + k * 1000, 40.0, 40.0 if k > 1 else None)
+        lines.append(row("RECOVER", BASE_MONO + 30000, details="Recorder process restarted"))
+        reboot = BASE_MONO + 10_250  # the new clock repeats the old one's values, 250 ms off the old frames
+        for k in range(31, 61):
+            frame(k, reboot + (k - 30) * 1000, 0.0, 0.0 if k > 31 else None)
+        lines.append(row("STOP", reboot + 31000, details="reason=Stopped"))
+        report = frc.check("\n".join(lines) + "\n")
+        self.assertTrue(report["ok"], report["failures"][:5])
+        self.assertEqual(report["outside_window"], 0)
+        self.assertEqual(report["fast_speed_rows"], 29 + 29)
+        self.assertEqual(report["fast_power_pairs"], 29 + 29)
+        self.assertIn("r1:0", report["fast_speed_per_minute"])
+
     def test_not_a_journal(self):
         with self.assertRaises(ValueError):
             frc.check("a,b,c\n1,2,3\n")
