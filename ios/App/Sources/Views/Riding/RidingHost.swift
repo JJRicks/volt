@@ -108,14 +108,17 @@ final class RidingHost: ObservableObject {
     @Published private(set) var fading: RidingModel?
     /// Leaving lands on Home (MainActivity.closeRiding: showPage(HubPages.HOME)); RootView's page stack sets it.
     var showHome: () -> Void = {}
-    /// A tapped notice opened its page (NoticeTaps) while riding mode was up or waiting to be restored: leaving lands on
-    /// that page instead of Home, as Android's deferred maintenance tap opens once riding mode closes (pendMaintenance,
-    /// then showMaintenanceFromNotice in the rebuild that follows closeRiding or dropRiding).
-    private(set) var noticeRouted = false
+    /// Leaving lands on a notice's page (below); RootView's page stack sets it, a rebuilt scene's stack included.
+    var showPage: ([Route]) -> Void = { _ in }
+    /// The page a tapped notice opened (NoticeTaps) while riding mode was up or waiting to be restored: leaving lands on
+    /// it instead of Home, as Android's deferred maintenance tap opens once riding mode closes (pendMaintenance, then
+    /// showMaintenanceFromNotice in the rebuild that follows closeRiding or dropRiding). The route itself is kept, not a
+    /// flag (#1063 P3): a scene rebuilt while riding mode is open has a new page stack, which gets it again.
+    private(set) var noticeRoute: [Route]?
 
     /// NoticeTaps opened a page: kept for riding mode's close when riding mode is up (or a rebuilt scene will bring it back).
-    func noticeOpenedPage() {
-        if model != nil || resume != nil { noticeRouted = true }
+    func noticeOpenedPage(_ route: [Route]) {
+        if model != nil || resume != nil { noticeRoute = route }
     }
     /// Tests and Reduce Motion: whether the crossfade runs (Android: animations on).
     var motionOn: () -> Bool = { !UIAccessibility.isReduceMotionEnabled }
@@ -269,11 +272,14 @@ final class RidingHost: ObservableObject {
         guard let m = model else { return }
         m.close()
         // Every way out lands on Home, under riding mode as it fades out (220 ms, Motion.CROSSFADE_MS), or on the page a
-        // notice tapped while riding opened (noticeRouted), which is already under it.
+        // notice tapped while riding opened (noticeRoute): already under it, or put back under it in a rebuilt scene.
         let fades = motionOn()
-        let keepPage = noticeRouted
-        noticeRouted = false
-        RidingCrossfade.instantly { if !keepPage { showHome() }; model = nil; fading = fades ? m : nil }
+        let route = noticeRoute
+        noticeRoute = nil
+        RidingCrossfade.instantly {
+            if let route { showPage(route) } else { showHome() }
+            model = nil; fading = fades ? m : nil
+        }
         if fades {
             afterFade(RidingCrossfade.seconds) { [weak self, weak m] in
                 guard let self, let m, self.fading === m else { return }
@@ -308,8 +314,9 @@ final class RidingHost: ObservableObject {
         if RidingSession.Resume.restoresHome(kept, autoEndsNow: app.rides.autoEnds, now: linkLog.now(), recording: app.rides.recording,
                                              elapsedMs: app.rides.clock.nowMs) {
             resume = nil
-            // Home, or the page a notice opened while it waited (already shown: nothing to undo).
-            noticeRouted = false
+            // Home, or the page a notice opened while riding mode was up or waited (a rebuilt scene's new stack gets it).
+            if let route = noticeRoute { showPage(route) }
+            noticeRoute = nil
             app.chargeAlerts.ridingModeClosed()
             return nil
         }
@@ -335,7 +342,6 @@ struct RidingModeHost: ViewModifier {
                         .presentationBackground(.clear)
                 }
             }
-            .onAppear { host.showHome = { [weak router] in router?.path = [] } }
             .onChange(of: scenePhase) { _, phase in
                 host.model?.setForeground(phase == .active)
                 host.keepAwakeForRecording(app, active: phase == .active)
@@ -351,6 +357,9 @@ struct RidingModeHost: ViewModifier {
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in RidingHost.keyboardUp = true }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in RidingHost.keyboardUp = false }
             .onAppear {
+                // This scene's page stack, set before sceneAttached, which may put a notice's page on it.
+                host.showHome = { [weak router] in router?.path = [] }
+                host.showPage = { [weak router] in router?.path = $0 }
                 host.attachPhone()
                 host.sceneAttached(app, active: scenePhase == .active)
                 host.keepAwakeForRecording(app, active: scenePhase == .active)

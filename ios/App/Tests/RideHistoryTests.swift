@@ -149,6 +149,25 @@ final class RideHistoryTests: XCTestCase {
         XCTAssertEqual(buttons.map(\.identifier), ["ride-compare-view-first", "ride-compare-view-second"])
     }
 
+    /// p54 C1a (C.md N6): compareLine's weights, the label at 1.2 and each value at 1 (RidesScreen.java:2420, :2477), so a
+    /// label gets 37.5% of the row rather than a third; Android's lines stay in columns at 393 pt with the default text.
+    func testTheComparisonColumnsShareTheRowByWeight() throws {
+        XCTAssertEqual(CompareColumns.weights, [1.2, 1, 1])
+        let widths = CompareColumns.widths(320)
+        XCTAssertEqual(widths[0], 120, accuracy: 1e-9)
+        XCTAssertEqual(widths[1], 100, accuracy: 1e-9)
+        XCTAssertEqual(widths[2], 100, accuracy: 1e-9)
+        XCTAssertEqual(CompareColumns.widths(0), [0, 0, 0])
+        XCTAssertEqual(CompareColumns.valueLead, 6)
+        let ids = try seed(2)
+        open()
+        let a = try XCTUnwrap(rides.rides.first { $0.id == ids[0] }), b = try XCTUnwrap(rides.rides.first { $0.id == ids[1] })
+        let lines = RideHistoryText.comparison(a, b, units: "km")
+        let names = [RideHistoryText.name(a), RideHistoryText.name(b)]
+        XCTAssertFalse(ComparisonSheet.stacks(lines, names: names, width: 393 - 2 * VoltMetrics.pageSide, .large), "columns at 393 pt")
+        XCTAssertTrue(ComparisonSheet.stacks(lines, names: names, width: 393 - 2 * VoltMetrics.pageSide, .accessibility1), "stacked at AX sizes")
+    }
+
     /// The open comparison reads its pair by id from the saved list: a rename shows in it, and deleting either ride
     /// closes it (#889 r1 F01).
     func testTheComparisonFollowsARenameAndClosesOnADelete() throws {

@@ -178,8 +178,12 @@ struct RidingLock: View {
     /// The bar riding mode draws: the scooter's, with a tap riding mode's queue still holds shown as waiting
     /// (LockBar.holding), else one Home's queue still holds (a Home tap from just before riding mode opened, #1063 F1),
     /// drawn as Home draws it: one queue as on Android, so a tap here takes Home's held tap back (#1066 F05).
+    /// A held tap that has gone out offers no tap, and VoiceOver hears "Waiting for the scooter to …" (#1068: a riding tap
+    /// after Home's hold was sent did nothing and said nothing).
     static func bar(_ model: RidingModel, _ connection: ScooterConnection) -> ControlPanel.LockBar {
-        connection.controls.lock.holding(model.lockQueue.requestedTarget ?? connection.homeLockQueue.requestedTarget)
+        let own = model.lockQueue.waiting
+        let queue = own ? model.lockQueue : connection.homeLockQueue
+        return connection.controls.lock.holding(queue.requestedTarget, sent: queue.isSent)
     }
 
     /// The bar's own warning buzz for a note: off here. Every refused riding-mode tap buzzes once, through the model's

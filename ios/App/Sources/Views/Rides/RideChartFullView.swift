@@ -24,7 +24,6 @@ struct RideChartFullView: View {
     /// The Units setting's temperature_unit (DisplayTemperature).
     var temperatureUnit: String? = nil
     @State private var chosen: Set<String>
-    @State private var phoneLeftOut = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var full: [RideChartData.Series]?
@@ -143,20 +142,20 @@ struct RideChartFullView: View {
         if t.isFinite { viewport.inspectedTime = t }
     }
 
-    /// "All samples" once every kept point is drawn; nothing then when the ride's phone journal (GPS lines) is left out.
-    @ViewBuilder private var status: some View {
-        if full == nil || !phoneLeftOut { statusPill }
-    }
-
-    private var statusPill: some View {
+    /// ChartPanel's loadStatus (RidesScreen.java:1379): plain 12 pt text in the text colour, 6 pt at its sides, centred in
+    /// a 48 pt target, no background. Loading…, then All samples once every kept point is drawn, or Preview · Retry
+    /// (tappable: it loads again) when the ride or its phone journal couldn't be read.
+    private var status: some View {
         let text = full != nil ? L.ridesAllSamples : failed ? L.ridesPreviewRetry : L.ridesFullLoading
         let spoken = full != nil ? L.ridesAllSamplesDescription : failed ? L.ridesPreviewRetryDescription : L.ridesFullLoading
         return Button(action: loadFull) {
-            Text(text).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
-                .padding(.horizontal, 10).padding(.vertical, 6)
-                .background(Capsule().fill(VoltPalette.raised))
+            Text(text).font(VoltType.caption.font).foregroundStyle(VoltPalette.text)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 6)
+                .frame(minHeight: 48)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.voltPill)
+        .buttonStyle(.voltRow)
         .disabled(!failed)
         .accessibilityLabel(spoken)
         .accessibilityIdentifier("ride-chart-full-status")
@@ -168,9 +167,8 @@ struct RideChartFullView: View {
         guard full == nil else { return }
         failed = false
         load?.cancel()
-        load = rides.loadFullChart(id, miles: miles, inferRegen: ride.unsignedCurrent, ride: ride, temperatureUnit: temperatureUnit) { loaded, leftOut in
+        load = rides.loadFullChart(id, miles: miles, inferRegen: ride.unsignedCurrent, ride: ride, temperatureUnit: temperatureUnit) { loaded in
             load = nil
-            phoneLeftOut = leftOut
             // The full ride can run past its preview's last point: the timeline takes its whole length (RideChartView.set).
             if let loaded {
                 VoltMotion.animate(reduce: reduceMotion, .timingCurve(0.2, 0, 0, 1, duration: 0.22)) {

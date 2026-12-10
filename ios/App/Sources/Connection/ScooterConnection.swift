@@ -1353,8 +1353,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         scheduler.after(LockTapQueue.holdMs + 100) { [weak self] in self?.pumpHomeLock() }
     }
 
-    /// The bar as Home shows it: a waiting tap's side, Updating, until the readback settles it.
-    var homeLockBar: ControlPanel.LockBar { controls.lock.holding(homeLockQueue.requestedTarget) }
+    /// The bar as Home shows it: a waiting tap's side, Updating, until the readback settles it; once that tap has gone
+    /// out, no tap is offered (the queue refuses it) and VoiceOver hears the wait (LockBar.waitHint).
+    var homeLockBar: ControlPanel.LockBar { controls.lock.holding(homeLockQueue.requestedTarget, sent: homeLockQueue.isSent) }
 
     private var lockConfirmed: Bool? {
         switch controls.lock.state {

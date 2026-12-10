@@ -44,6 +44,8 @@ public final class LockTapQueue {
     public var requestedAt: Int64 { target == nil ? 0 : requested }
 
     public func sent() { sentFlag = true }
+    /// The waiting tap has gone out (Android's isSent()): a tap does nothing until the readback settles it.
+    public var isSent: Bool { sentFlag }
     public func sending(_ inside: Bool) { sendingFlag = inside }
     public func refused() { clear() }
 

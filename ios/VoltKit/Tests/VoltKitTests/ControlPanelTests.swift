@@ -690,4 +690,60 @@ final class ControlPanelTests: XCTestCase {
         XCTAssertEqual(panel.lock(true), .refused(.notConnected, ControlsText.reasonNotConnected))
         XCTAssertEqual(panel.snapshot().lock.note, ControlsText.reasonNotConnected)
     }
+
+    /// P54 R1a (Android's LockWaitLook.hint): what the lock switch says while a change waits. An unsent hold offers the
+    /// cancel, a sent one (or a direct send in flight) the wait; a change the readback already matches, a stale state, an
+    /// unknown state and a disabled switch offer neither. A sent hold, and a hold with no confirmed state, offer no tap.
+    func testTheLockSwitchSaysWhatADoubleTapDoesWhileAChangeWaits() {
+        func bar(_ state: ControlPanel.LockBar.State, live: Bool = true, pending: Bool = false, asks: Bool? = nil) -> ControlPanel.LockBar {
+            let target: Bool? = live && !pending && state != .unknown ? state == .unlocked : nil
+            return ControlPanel.LockBar(state: state, live: live, pending: pending, pendingLocks: asks, target: target, note: nil, confirmations: 0)
+        }
+        let locked = bar(.locked), unlocked = bar(.unlocked)
+        XCTAssertEqual(locked.waitHint, .none)
+        XCTAssertEqual(locked.spokenLabel(enabled: true), "Electronic lock, locked")
+
+        let held = locked.holding(false)
+        XCTAssertEqual(held.target, true, "the take-back")
+        XCTAssertEqual(held.waitHint, .cancel)
+        XCTAssertEqual(held.spokenLabel(enabled: true), "Electronic lock, locked. Double-tap to cancel unlocking")
+        XCTAssertEqual(held.spokenLabel(enabled: false), "Electronic lock, locked", "disabled: never the cancel")
+        XCTAssertNil(held.accessibilityHint)
+        XCTAssertEqual(unlocked.holding(true).spokenLabel(enabled: true), "Electronic lock, unlocked. Double-tap to cancel locking")
+
+        let out = locked.holding(false, sent: true)
+        XCTAssertTrue(out.pending)
+        XCTAssertNil(out.target, "gone out: no tap offered")
+        XCTAssertEqual(out.waitHint, .sent)
+        XCTAssertEqual(out.spokenLabel(enabled: true), "Electronic lock, locked. Waiting for the scooter to unlock")
+        XCTAssertEqual(unlocked.holding(true, sent: true).spokenLabel(enabled: true), "Electronic lock, unlocked. Waiting for the scooter to lock")
+        let direct = bar(.unlocked, pending: true, asks: true)
+        XCTAssertEqual(direct.waitHint, .sent, "a direct send in flight (Security's bar)")
+        XCTAssertEqual(direct.holding(false), direct, "a change in flight wins over a queue's")
+
+        XCTAssertEqual(bar(.locked, pending: true, asks: true).waitHint, .none, "settling: the readback already matches")
+        XCTAssertEqual(bar(.locked, pending: true, asks: true).spokenLabel(enabled: true), "Electronic lock, locked")
+
+        let stale = bar(.locked, live: false).holding(false)
+        XCTAssertEqual(stale.waitHint, .none)
+        XCTAssertEqual(stale.spokenLabel(enabled: true), ControlsText.lockLastKnownFullLocked, "a stale state is the last known one")
+
+        let unknown = bar(.unknown, live: false).holding(true)
+        XCTAssertNil(unknown.target, "no confirmed state: no take-back")
+        XCTAssertEqual(unknown.waitHint, .none)
+        XCTAssertEqual(unknown.spokenLabel(enabled: true), ControlsText.lockSwitchUnavailable)
+        XCTAssertEqual(bar(.unknown).holding(true).target, nil)
+    }
+
+    func testTheQueueSaysWhenItsTapHasGoneOut() {
+        let q = LockTapQueue()
+        XCTAssertFalse(q.isSent)
+        XCTAssertTrue(q.request(confirmed: true, target: false, now: 0))
+        XCTAssertFalse(q.isSent)
+        q.sent()
+        XCTAssertTrue(q.isSent)
+        XCTAssertFalse(q.request(confirmed: true, target: true, now: 10), "a tap once it's out is refused")
+        q.refused()
+        XCTAssertFalse(q.isSent)
+    }
 }
