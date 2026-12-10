@@ -82,6 +82,9 @@ private struct RoundAction: View {
     let nameSize: CGFloat
     let tap: () -> Void
     let edit: (() -> Void)?
+    /// The finger is down on it: Android's ripple (QuickAccessGrid.updateBackground: the accent at 40/255 over the whole
+    /// item, 12 pt corners) shows while it is.
+    @State private var pressed = false
 
     var body: some View {
         let look = item.state?.look ?? .off
@@ -114,9 +117,10 @@ private struct RoundAction: View {
         // QuickAccessGrid: a last-known or blocked action (its circle and its name) at 65%.
         .opacity(dimmed ? 0.65 : 1)
         .frame(maxWidth: .infinity, minHeight: 48, alignment: .top)
+        .voltPress(pressed, tint: CleanQuickActions.pressTint, shape: CleanQuickActions.pressShape, scales: false)
         .contentShape(Rectangle())
         .onTapGesture(perform: tap)
-        .onLongPressGesture(minimumDuration: 0.5) { edit?() }
+        .onLongPressGesture(minimumDuration: 0.5, perform: { edit?() }, onPressingChanged: { pressed = $0 })
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(item.spokenName)
         .accessibilityValue(item.spokenState ?? "")
@@ -130,6 +134,11 @@ private struct RoundAction: View {
 }
 
 extension CleanQuickActions {
+    /// A round action's press (QuickAccessGrid.updateBackground, Clean): the accent at 40/255 over the whole item in
+    /// 12 pt corners, no shrink (parity A16).
+    static var pressTint: Color { VoltPress.discTint }
+    static let pressShape = VoltPressShape.rounded(12)
+
     /// The line glyph a round action draws: the lock open while unlocked, Cruise's speedometer with the max marker.
     static func glyph(_ item: CleanQuickItem) -> String {
         let icon = item.entry.icon == "lock" && item.state?.open == true ? "unlock" : item.entry.icon

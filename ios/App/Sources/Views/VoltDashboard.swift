@@ -90,6 +90,12 @@ struct VoltDashboard: View {
     static let cleanMaxWidth: CGFloat = 560
     private var columns: Int { typeSize.isAccessibilitySize ? 1 : typeSize >= .xxLarge ? 2 : 3 }
 
+    /// The page's sides: 24 on a wide window (the iPhone Duo open), 18 on a phone (MainActivity: the page scroll's
+    /// expanded ? 24 : 18; parity A23).
+    static func pageSide(windowWidth: CGFloat, textScale: CGFloat) -> CGFloat {
+        WidgetsDockRule.wide(windowWidth: windowWidth, textScale: textScale) ? 24 : VoltMetrics.pageSide
+    }
+
     var body: some View {
         ScrollViewReader { proxy in
         ScrollView {
@@ -134,7 +140,7 @@ struct VoltDashboard: View {
             // window, as Android's. The scroll view and its background keep the window either way; on a phone (narrower
             // than 560) nothing moves.
             .frame(maxWidth: widgets == nil ? VoltDashboard.cleanMaxWidth : .infinity)
-            .padding(.horizontal, VoltMetrics.pageSide)
+            .padding(.horizontal, VoltDashboard.pageSide(windowWidth: window.width, textScale: WidgetsGrid.textScale(typeSize)))
             .frame(maxWidth: .infinity)
             .padding(.bottom, 24)
             #if DEBUG
@@ -164,6 +170,8 @@ struct VoltDashboard: View {
             }
             #endif
         }
+        // Home shows no scroll bar, in either style (owner, 17 Nov: HubPages.pageScrollBar; parity A15).
+        .scrollIndicators(.hidden)
         #if DEBUG
         // Renders only (-voltScroll charging | charging-tiles): scroll the charging view into sight at large text.
         .onChange(of: state.charging != nil, initial: true) { _, charging in
@@ -435,7 +443,8 @@ struct VoltDashboard: View {
     private var widgetsHeader: some View {
         VStack(alignment: .leading, spacing: 2) {
             // A tap opens the connection's details (Android's status line is a button); hidden while editing, as Android's.
-            Button { showingDetails = connection != nil } label: {
+            // Its tooltip: "Connection details" (DashboardScreen.statusLine; parity A19).
+            TooltipButton(tooltip: TextCatalog.string("dashboard_connection_details"), action: { showingDetails = connection != nil }) {
                 HomeStatusText(state: state).frame(maxWidth: .infinity, minHeight: 32, alignment: .leading).contentShape(Rectangle())
             }
             .buttonStyle(.voltRow)
@@ -472,22 +481,9 @@ struct VoltDashboard: View {
             // alone on a tight header (RidingScreen.entry), as Android's: it never takes a line of its own.
             // Widgets Home's pencil, or Undo, Redo and Done while editing (DashboardScreen's header actions).
             if let widgets { WidgetsHeaderActions(editor: widgets, openRide: openRide, rideInline: true) }
-            // Android's Widgets header is the name, RIDE and the gear: Search is the first row of the dock's All sheet
-            // (HubDock.allSheet, WidgetsDock here), so the name keeps its room.
-            if let openSettings, !editing {
-                Button(action: openSettings) {
-                    // A fixed-size icon in its 48 pt target, as Android's header buttons (they don't grow with text).
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 20, weight: .regular))
-                        .foregroundStyle(VoltPalette.text)
-                        .frame(width: 44, height: 44)
-                        .background(Circle().fill(VoltPalette.surface))
-                        .frame(width: 48, height: 48)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.voltDisc)
-                .accessibilityLabel(L.settings)
-            }
+            // No Settings or Search here: Android's Widgets header is the status line, the name, RIDE and the pencil
+            // (DashboardScreen's toolbar); Search and Settings are the first rows of the dock's All sheet (HubDock.allSheet,
+            // WidgetsAllPages here), so the name keeps its room.
         }
     }
 

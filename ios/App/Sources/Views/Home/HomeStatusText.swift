@@ -8,17 +8,21 @@ import VoltKit
 
 struct HomeStatusText: View {
     let state: DashboardState
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let words = HomeStatusText.words(state)
-        HStack(spacing: 8) {
+        // Android's connectingLabel: two spaces, then Volt's spinner the line's text size across (an ImageSpan).
+        let font = VoltType.homeStatus.uiFont(typeSize)
+        let gap = ("  " as NSString).size(withAttributes: [.font: font]).width
+        HStack(spacing: gap) {
             ViewThatFits(in: .horizontal) {
                 ForEach(Array(words.rungs.enumerated()), id: \.offset) { _, rung in
                     Text(rung).lineLimit(1).fixedSize()
                 }
                 Text(words.rungs.last ?? "").lineLimit(1).truncationMode(.tail)
             }
-            if state.busy { ProgressView().controlSize(.mini).accessibilityHidden(true) }
+            if state.busy { VoltSpinner(side: font.pointSize.rounded()).accessibilityHidden(true) }
         }
         .font(VoltType.homeStatus.font)
         .foregroundStyle(VoltPalette.muted)
@@ -47,5 +51,36 @@ struct HomeStatusText: View {
         }
         return (HomeStatusLine.rungs(ready: false, mode: nil, lastSeen: seen),
                 HomeStatusLine.spoken(ready: false, connecting: false, mode: nil, lastSeen: seen))
+    }
+}
+
+/// Volt's own spinner (DashboardScreen.connectingLabel's drawable, shared with Clean's status line): a 90° accent arc on
+/// a raised ring, 2 pt round strokes inset 2 pt, `side` across (the text's size), one turn a second; with Reduce Motion
+/// it stays still with the arc at the top (Ui.endlessMotionEnabled false: start -90°). Parity A14.
+struct VoltSpinner: View {
+    let side: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// The arc's start (degrees clockwise from three o'clock) `ms` into a turn: .36° a millisecond, or -90 when still.
+    static func start(ms: Double, moving: Bool) -> Double {
+        moving ? ms.truncatingRemainder(dividingBy: 1000) * 0.36 : -90
+    }
+
+    var body: some View {
+        TimelineView(.animation(paused: reduceMotion)) { context in
+            let ms = (context.date.timeIntervalSinceReferenceDate * 1000).truncatingRemainder(dividingBy: 1000)
+            let start = VoltSpinner.start(ms: ms, moving: !reduceMotion)
+            Canvas { g, size in
+                let rect = CGRect(origin: .zero, size: size).insetBy(dx: 2, dy: 2)
+                let style = StrokeStyle(lineWidth: 2, lineCap: .round)
+                g.stroke(Path(ellipseIn: rect), with: .color(VoltPalette.raised), style: style)
+                var arc = Path()
+                // On screen (y down) SwiftUI's clockwise: false runs clockwise, as Canvas.drawArc does.
+                arc.addArc(center: CGPoint(x: rect.midX, y: rect.midY), radius: rect.width / 2,
+                           startAngle: .degrees(start), endAngle: .degrees(start + 90), clockwise: false)
+                g.stroke(arc, with: .color(VoltPalette.accent), style: style)
+            }
+        }
+        .frame(width: side, height: side)
     }
 }

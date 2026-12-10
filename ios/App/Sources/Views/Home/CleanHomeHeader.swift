@@ -113,7 +113,8 @@ struct CleanHeaderButton: View {
     static let iconPt: CGFloat = 18
 
     var body: some View {
-        Button(action: action) {
+        // Its name on a long press, as Android's setTooltipText (parity A19).
+        TooltipButton(tooltip: spoken, action: action) {
             VoltLineIcon(key: icon, size: CleanHeaderButton.iconPt)
                 .foregroundStyle(VoltPalette.text)
                 .frame(width: CGFloat(CleanHeaderFit.discDp), height: CGFloat(CleanHeaderFit.discDp))

@@ -204,11 +204,12 @@ struct WidgetsDockFace: View {
                     if let subject = registry[id] {
                         let short = WidgetsDockRule.shortName(id)
                         let name = HubPages.title(id) ?? id
-                        Button {
+                        // Its full name on a long press (HubDock.item's setTooltipText; parity A19).
+                        TooltipButton(tooltip: name, action: {
                             // Ui.nav's click: the tick, then the page.
                             VoltHaptics.tick()
                             sheet.openItem(subject.route, router: router)
-                        } label: {
+                        }) {
                             item(icon: HubPages.icon(id),
                                  caption: WidgetsDockRule.captionRung([fullNames ? name : short, short], room: captionRoom, measure: measure),
                                  width: itemWidth)
@@ -218,10 +219,10 @@ struct WidgetsDockFace: View {
                     }
                 }
                 let all = TextCatalog.string("hub_all")
-                Button {
+                TooltipButton(tooltip: TextCatalog.string("hub_dock_all"), action: {
                     VoltHaptics.tick()
                     sheet.openAll()
-                } label: {
+                }) {
                     item(icon: "more", caption: WidgetsDockRule.captionRung([all], room: captionRoom, measure: measure), width: itemWidth)
                 }
                 .buttonStyle(WidgetsDockFace.press)
