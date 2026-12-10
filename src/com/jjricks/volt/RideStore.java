@@ -2193,7 +2193,7 @@ public final class RideStore {
             if (bytes.length > room) {
                 appendRoomForTests = 0;
                 try (FileOutputStream stream = new FileOutputStream(file, true)) { stream.write(bytes, 0, (int) room); }
-                throw new IOException("No space left on device");
+                throw new IOException("ENOSPC"); // Test-only (appendRoomForTests).
             }
             appendRoomForTests = room - bytes.length;
         }
