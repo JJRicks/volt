@@ -44,6 +44,7 @@ public final class BackupPlanTest {
             oneCopyOfEachRide(root, source, complete);
             noRoomRefusedBeforeAnyWrite(root, complete);
             journalVoltDidntWriteIsKeptAside(root);
+            writeBackFailsPartway(root, source, complete);
             System.out.println("BackupPlanTest: " + checks + " checks passed (profile resolution, merge rules, UUID and clock duplicates, shared destinations, fresh install, charge limit, no-scooter layout, model evidence fields, Home style, estimate tip, Replace after an Add preview, one copy of each ride a review writes)");
         } finally { AppDataArchive.deleteTree(root); }
     }
@@ -136,7 +137,8 @@ public final class BackupPlanTest {
      * A merge plan rewriting a ride's journal for another scooter fails part way (2.0.9: the journal moved aside as the
      * kept original, then is written again from it): the plan refuses, the journal is back in its place as the backup held
      * it (same bytes, nothing kept aside for it), the retry plans, and Replace everything still installs the backup's own
-     * files. The failure here is a folder in the rewrite's temporary file's place.
+     * files. The failure here is a folder in the rewrite's temporary file's place. Since #1042 r1 F03's port the retry
+     * keeps no copy of a journal Volt wrote (writing it back gives its bytes): an empty `.written` mark says so.
      */
     private static void rideRewriteFails(File root, byte[] complete) throws Exception {
         BackupTestStore phone = BackupArchiveTest.phone(new File(root, "ride-rewrite-fails"));
@@ -152,7 +154,8 @@ public final class BackupPlanTest {
         check(!new File(prepared.directory, "originals/" + path).exists(), "nothing is kept aside for a journal that went back");
         BackupTestStore.delete(blocker);
         BackupArchive.Plan retry = BackupArchive.plan(phone, prepared, BackupTestStore.all(), false, chosen);
-        check(retry.lines.contains("“Fold UT5” → Phone UT5") && new File(prepared.directory, "originals/" + path).isFile(), "the retry plans and keeps the original aside");
+        check(retry.lines.contains("“Fold UT5” → Phone UT5") && !new File(prepared.directory, "originals/" + path).exists()
+                && new File(prepared.directory, "originals/" + path + ".written").isFile(), "the retry plans and marks the journal written, keeping no second copy");
         check(RideStore.inspectJournal(journal).scooterId.equals(C), "the retry names the chosen scooter");
         BackupArchive.plan(phone, prepared, BackupTestStore.all(), true, Collections.<String, String>emptyMap());
         check(stagedHashes(prepared).equals(pristine), "Replace everything after the retry plans on the backup's own files");
@@ -240,9 +243,9 @@ public final class BackupPlanTest {
         List<String> kept = new ArrayList<>();
         for (String folder : new String[]{"rides", "phone-rides", "charge-recordings"}) {
             File[] list = new File(originals, folder).listFiles();
-            if (list != null) for (File f : list) kept.add(folder + "/" + f.getName());
+            if (list != null) for (File f : list) if (!f.getName().endsWith(".written")) kept.add(folder + "/" + f.getName());
         }
-        check(kept.size() >= 2, "fixture: the Add preview kept several journals: " + kept);
+        check(kept.size() >= 2, "fixture: the Add preview kept several journals (the moved charges' copies): " + kept);
         String blocked = kept.get(kept.size() - 1);
         File staged = new File(prepared.data, "files/" + blocked);
         check(staged.delete(), "fixture: the staged journal goes");
@@ -255,6 +258,9 @@ public final class BackupPlanTest {
             String digest = Base64.getEncoder().encodeToString(RideArchive.digest(original.isFile() ? original : new File(prepared.data, "files/" + path)));
             check(digest.equals(pristine.get(path)), "every journal is whole, as the backup held it, either back in the stage or still kept: " + path);
         }
+        // The rides the preview wrote without a copy were written back for their own scooter first (#1042 r1 F03).
+        for (BackupArchive.Recording r : prepared.rides)
+            check(Base64.getEncoder().encodeToString(RideArchive.digest(new File(prepared.data, "files/" + r.path))).equals(pristine.get(r.path)), "every ride is back as the backup held it: " + r.path);
         AppDataArchive.deleteTree(staged);
         BackupArchive.Plan retry = BackupArchive.plan(phone, prepared, BackupTestStore.all(), true, Collections.<String, String>emptyMap());
         check(stagedHashes(prepared).equals(pristine) && !originals.exists(), "the retry puts every journal back as the backup held it");
@@ -393,6 +399,45 @@ public final class BackupPlanTest {
         check(Arrays.equals(Files.readAllBytes(new File(prepared.data, "files/" + path).toPath()), own), "Replace everything plans on its own bytes");
         BackupTransaction.apply(phone, replace);
         check(Arrays.equals(Files.readAllBytes(new File(phone.files(), path).toPath()), own), "installed byte for byte");
+    }
+
+    /**
+     * Replace everything after a merge review writes back the rides that review wrote without a copy (#1042 r1 F03), and one
+     * of those writes fails: the plan refuses, every ride is whole (the backup's own bytes, or still the review's rewrite
+     * with its `.written` mark, which writing back gives them from), and the retry installs exactly the backup's
+     * recordings. Too little room for the writes back is refused before any of them. The failure here is a folder in one
+     * write's temporary file's place.
+     */
+    private static void writeBackFailsPartway(File root, BackupTestStore source, byte[] complete) throws Exception {
+        Map<String, String> backup = recordingHashes(source);
+        BackupTestStore phone = BackupArchiveTest.phone(new File(root, "write-back-fails"));
+        BackupArchive.Prepared prepared = phone.stage(complete);
+        Map<String, String> pristine = stagedHashes(prepared);
+        Map<String, String> chosen = new LinkedHashMap<>(); chosen.put(A, C); chosen.put(B, C);
+        BackupArchive.plan(phone, prepared, BackupTestStore.all(), false, chosen);
+        Map<String, String> reviewed = stagedHashes(prepared);
+        phone.usable = BackupTransaction.MARGIN;
+        IOException refused = null;
+        try { BackupArchive.plan(phone, prepared, BackupTestStore.all(), true, Collections.<String, String>emptyMap()); } catch (IOException e) { refused = e; }
+        check(refused instanceof BackupException && ((BackupException) refused).code() == BackupException.Code.NO_SPACE, "no room for the writes back: refused for space: " + refused);
+        check(stagedHashes(prepared).equals(reviewed), "and nothing written back or moved");
+        phone.usable = Long.MAX_VALUE;
+        String path = prepared.rides.get(prepared.rides.size() - 1).path;
+        File blocker = new File(prepared.data, "files/" + path + ".mapping");
+        BackupTestStore.file(new File(blocker, "blocker"), "a write back that can't start");
+        rejects(() -> BackupArchive.plan(phone, prepared, BackupTestStore.all(), true, Collections.<String, String>emptyMap()), "a write back that fails refuses the plan");
+        for (BackupArchive.Recording r : prepared.rides) {
+            File journal = new File(prepared.data, "files/" + r.path), mark = new File(prepared.directory, "originals/" + r.path + ".written");
+            String now = Base64.getEncoder().encodeToString(RideArchive.digest(journal));
+            check(now.equals(pristine.get(r.path)) || (mark.isFile() && RideStore.inspectJournal(journal).scooterId.equals(C)), "every ride is whole: its own bytes, or the review's rewrite, still marked: " + r.path);
+        }
+        int back = 0; for (BackupArchive.Recording r : prepared.rides) if (Base64.getEncoder().encodeToString(RideArchive.digest(new File(prepared.data, "files/" + r.path))).equals(pristine.get(r.path))) back++;
+        check(back == prepared.rides.size() - 1, "fixture: the others were written back, the blocked one wasn't: " + back);
+        BackupTestStore.delete(blocker);
+        BackupArchive.Plan retry = BackupArchive.plan(phone, prepared, BackupTestStore.all(), true, Collections.<String, String>emptyMap());
+        check(stagedHashes(prepared).equals(pristine) && !new File(prepared.directory, "originals").exists(), "the retry puts every journal back as the backup held it");
+        BackupTransaction.apply(phone, retry);
+        check(recordingHashes(phone).equals(backup), "and installs exactly the backup's recordings: " + recordingHashes(phone).keySet());
     }
 
     /**
