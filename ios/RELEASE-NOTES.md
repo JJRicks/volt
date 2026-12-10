@@ -13,7 +13,7 @@ iPhone; earlier sections stay as they are (RELEASING.md). The bottom section, un
 for the iPhone's first release; when that release ships, its own section says so and carries the date. The sheet doesn't show on a first install, so these notes reach testers updating from an
 earlier build, and they're the source for the store listing's text.
 
-## 2.0.8 — unreleased
+## 2.0.9 — unreleased
 
 Volt's first iPhone release: the Android app's companion for your electric scooter, now on the iPhone. It talks to the
 scooter over Bluetooth, with no account and no server of its own. Your data leaves the phone in files you send, share
