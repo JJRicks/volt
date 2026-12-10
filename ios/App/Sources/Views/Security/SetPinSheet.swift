@@ -60,6 +60,18 @@ struct SetPinSheet: View {
                     .accessibilityLabel(stepTwo ? SecurityText.pinRepeatHint : SecurityText.pinEnterHint)
                     .accessibilityValue("\(typed.count)/4")
                     .accessibilityIdentifier("pin-field")
+                    // MoreScreen.setPin's keypad ✓ (IME_ACTION_DONE, :2209-2212, D23): the iPhone's number pad has no
+                    // action key, so the keyboard's bar carries one, named and enabled as Next (Set PIN on step two).
+                    .toolbar {
+                        ToolbarItemGroup(placement: .keyboard) {
+                            Spacer()
+                            Button(SetPinKey.title(stepTwo: stepTwo), action: next)
+                                .font(VoltType.button.font)
+                                .foregroundStyle(VoltPalette.accentText)
+                                .disabled(!SetPinKey.enabled(typed))
+                                .accessibilityIdentifier("pin-key-next")
+                        }
+                    }
                     .onChange(of: typed) { _, value in
                         let digits = String(value.filter { $0.isASCII && $0.isNumber }.prefix(4))
                         if digits != value { typed = digits }
@@ -81,7 +93,7 @@ struct SetPinSheet: View {
                     .buttonStyle(VoltSecondaryButtonStyle())
                 Button(stepTwo ? SecurityText.pinSet : SecurityText.next, action: next)
                     .buttonStyle(VoltPrimaryButtonStyle())
-                    .disabled(typed.count != 4)
+                    .disabled(!SetPinKey.enabled(typed))
                     .accessibilityIdentifier("pin-next")
             }
         }
@@ -117,6 +129,13 @@ struct SetPinSheet: View {
         typed = ""
         dismiss()
     }
+}
+
+/// The keyboard bar's action key (Android's keypad ✓): Next, then Set PIN; usable once four digits are typed, as the
+/// sheet's own button.
+enum SetPinKey {
+    static func title(stepTwo: Bool) -> String { stepTwo ? SecurityText.pinSet : SecurityText.next }
+    static func enabled(_ typed: String) -> Bool { typed.count == 4 }
 }
 
 /// One of the four boxes: whether a digit is typed (a dot), never which; the next one is ringed.

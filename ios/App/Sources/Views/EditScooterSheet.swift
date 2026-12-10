@@ -4,6 +4,7 @@
 // then Cancel and Save name. A button that opens another sheet closes this one first (Android dismisses the dialog).
 // "Which model is it?" opens OwnerModelSheet: the report flows' model list, listed models and Not sure only.
 import SwiftUI
+import UIKit
 import VoltKit
 
 /// What Edit scooter hands back to My scooters once it has closed.
@@ -26,6 +27,8 @@ struct EditScooterSheet: View {
     @State private var name: String
     @State private var error: String?
     @State private var started = false
+    /// The name is selected once, as the sheet opens (D21); a later tap in the field places the caret as usual.
+    @State private var selectsName = true
     @FocusState private var focused: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -104,6 +107,14 @@ struct EditScooterSheet: View {
             .submitLabel(.done)
             .focused($focused)
             .onSubmit(save)
+            // MoreScreen.editScooter (:1276, :1321): the field opens focused with the whole name selected, so typing
+            // replaces it (D21). SwiftUI's own selection binding needs iOS 18: the field's editing start selects it.
+            .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification)) { note in
+                guard let field = note.object as? UITextField,
+                      EditScooter.selectsAll(first: selectsName, fieldText: field.text ?? "", name: name) else { return }
+                selectsName = false
+                DispatchQueue.main.async { field.selectAll(nil) }
+            }
             .accessibilityLabel(TextCatalog.string("more_scooters_name"))
             .accessibilityIdentifier("scooter-name")
             .padding(.top, 6)
@@ -260,5 +271,14 @@ struct OwnerModelSheet: View {
             started = true
             choice = EditScooter.initialChoice(model.store.scooter(id)?.ownerModel ?? "")
         }
+    }
+}
+
+extension EditScooter {
+    /// Whether the name field's editing start selects the whole name (D21): only the first start after the sheet opened
+    /// (Android's selectAll as the dialog is built), only for this sheet's field (holding its words), and only a name
+    /// with something in it.
+    static func selectsAll(first: Bool, fieldText: String, name: String) -> Bool {
+        first && !name.isEmpty && fieldText == name
     }
 }

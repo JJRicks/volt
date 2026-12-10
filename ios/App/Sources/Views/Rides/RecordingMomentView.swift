@@ -120,7 +120,8 @@ struct RecordingMomentBody: View {
         }
         .frame(width: width, alignment: .topLeading)
         .contentShape(Rectangle())
-        .onTapGesture { openRide() }
+        // RecordingView.java:102 (C06): Android's press ripple over the card while the finger is down, as Just back's.
+        .voltPressArea(shape: .rounded(JustBackBody.pressRadius)) { _ in openRide() }
     }
 
     private var panel: Color { scheme == .dark ? VoltPalette.surface : VoltPalette.raised }

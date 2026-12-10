@@ -565,7 +565,7 @@ struct SetupConnectAttempt: View {
         let shown = Self.shownWord(why, made: made, fromAccount: fromAccount)
         let footer = SetupLayout.connectFooter(busy: busy, tried: true, refusedMadeKey: refused, tiedTypedKey: tied,
                                                refusedAccountKey: shown == SetupWays.SHOWN_ACCOUNT_REFUSED)
-        SetupPage(page: .connect, title: Self.title(state, connection: connection)) {
+        SetupPage(page: .connect, title: Self.title(state, connection: connection), reveal: problem) {
             // "Volt already has this key for <name>" (the account number route's pick of a saved scooter).
             if let notice = session.notice {
                 Text(notice).font(VoltType.body.weight(.semibold).font).foregroundStyle(VoltPalette.text).padding(.top, 10)
@@ -579,6 +579,7 @@ struct SetupConnectAttempt: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, SetupLayout.statusTop)
                     .accessibilityIdentifier("setup-connect-status")
+                    .id(SetupReveal.id)
                     .voltRevealed()
             }
         } bottom: {

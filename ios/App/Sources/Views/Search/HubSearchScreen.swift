@@ -59,8 +59,11 @@ struct HubSearchScreen: View {
                 .pageColumn(column)
                 .padding(.bottom, 24)
             }
-            // SearchFocus: touching the results puts the keyboard away.
+            // SearchFocus: touching the results puts the keyboard away: a scroll at once, and a tap anywhere outside the
+            // field (a result, the list's empty room) as it lands, while the tap still does what it does (C23).
             .scrollDismissesKeyboard(.immediately)
+            .contentShape(Rectangle())
+            .simultaneousGesture(TapGesture().onEnded { if focused { focused = false } })
         }
         .background(VoltPalette.background.ignoresSafeArea())
         .navigationBarBackButtonHidden(true)

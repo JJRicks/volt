@@ -24,6 +24,8 @@ struct VoltPage<Content: View, Bottom: View>: View {
     /// The routed page's id (AreaRegistry), for the column cap when `page` isn't given.
     @Environment(\.searchPage) private var routedPage
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// The on-screen keyboard is up (a form's field has focus).
+    @State private var keyboardUp = false
 
     /// PageColumn (hub layout plan 1.11): on a wide window a capped page keeps to a 640 pt column, grown with the text
     /// (Volt's Text size times the iPhone's), centred with its title; Home, Data, All rides and Maintenance keep the window.
@@ -31,10 +33,13 @@ struct VoltPage<Content: View, Bottom: View>: View {
     private var columnMax: CGFloat? { VoltPageColumn.maxWidth(page: page ?? routedPage, typeSize: typeSize) }
 
     var body: some View {
+        let shows = VoltPageHeader.shows(title: title, page: page, titleView: titleView)
+        let scrolls = shows && VoltPageHeader.scrolls(accessibilityText: typeSize.isAccessibilitySize, keyboardUp: keyboardUp)
         // A search result's row is brought on screen and flashed (SearchLanding).
         ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
+                if scrolls { VoltPageHeader(title: title, page: page, titleView: titleView) }
                 if let subtitle {
                     Text(subtitle)
                         .font(VoltType.body.font)
@@ -59,7 +64,7 @@ struct VoltPage<Content: View, Bottom: View>: View {
         .scrollDismissesKeyboard(.interactively)
         // Fixed above the scroll: the page scrolls under it, never moving it.
         .safeAreaInset(edge: .top, spacing: 0) {
-            if VoltPageHeader.shows(title: title, page: page, titleView: titleView) {
+            if shows && !scrolls {
                 VoltPageHeader(title: title, page: page, titleView: titleView)
                     .padding(.horizontal, VoltMetrics.pageSide)
                     .pageColumn(columnMax)
@@ -79,6 +84,8 @@ struct VoltPage<Content: View, Bottom: View>: View {
         .background(VoltPalette.background.ignoresSafeArea())
         .toolbarBackground(VoltPalette.background, for: .navigationBar)
         .navigationBarTitleDisplayMode(.inline)
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
     }
 }
 
@@ -120,6 +127,11 @@ struct VoltPageHeader: View {
     static func shows(title: String, page: String?, titleView: AnyView?) -> Bool {
         page != nil || !title.isEmpty || titleView != nil
     }
+
+    /// #1051 r1 P3b (iPhone only; Android pins its header at every size): at the accessibility text sizes with the
+    /// keyboard up, the title scrolls with the page instead, so the pinned title, the keyboard and a pinned button
+    /// don't leave a form's field (setup's account number, Add a scooter's owner key) a sliver. Any other time it's fixed.
+    static func scrolls(accessibilityText: Bool, keyboardUp: Bool) -> Bool { accessibilityText && keyboardUp }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {

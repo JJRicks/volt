@@ -251,53 +251,52 @@ private struct CompareChooser: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack {
-                        Text(L.compareTitle).font(VoltType.pageTitle.font).foregroundStyle(VoltPalette.text)
-                            .accessibilityAddTraits(.isHeader)
-                        Spacer(minLength: 8)
-                        Text("\(picked.count)/2").font(VoltType.pill.font).foregroundStyle(VoltPalette.accentText)
-                            .padding(.horizontal, 10).padding(.vertical, 4)
-                            .background(Capsule().fill(VoltPalette.accent.opacity(0.14)))
-                            .accessibilityLabel(L.compareChosenCount(picked.count))
-                    }
-                    .padding(.bottom, 8)
-                    ForEach(rides, id: \.id) { ride in
-                        let on = picked.contains(ride.id)
-                        let enabled = on || picked.count < 2
-                        Button {
-                            if on { picked.removeAll { $0 == ride.id } } else if picked.count < 2 { picked.append(ride.id) }
-                        } label: {
-                            HStack(alignment: .top, spacing: 12) {
-                                Image(systemName: on ? "checkmark.square.fill" : "square")
-                                    .voltSymbol(20).foregroundStyle(on ? VoltPalette.accent : VoltPalette.muted)
-                                Text(RideHistoryText.name(ride) + " · " + RideFormat.shortDate(ride.startWallMs, use24: RideFormat.uses24Hour())
-                                     + " · " + RideHistoryText.distance(ride.distanceKm, units: units))
-                                    .font(VoltType.rowValue.font).foregroundStyle(enabled ? VoltPalette.text : VoltPalette.muted)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            .padding(.vertical, 10)
-                            .frame(minHeight: 48)
-                            .contentShape(Rectangle())
+        // RidesScreen.chooseComparison (C22): Android's dialog as Volt's dialog sheet: "Compare two rides" (20 sp bold)
+        // with the n/2 pill at its end, the ride boxes, and Cancel / Compare at the foot (Compare only with two ticked).
+        VoltSheet(title: L.compareTitle, roundClose: false, accessory: AnyView(count)) {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(rides, id: \.id) { ride in
+                    let on = picked.contains(ride.id)
+                    let enabled = on || picked.count < 2
+                    Button {
+                        if on { picked.removeAll { $0 == ride.id } } else if picked.count < 2 { picked.append(ride.id) }
+                    } label: {
+                        HStack(alignment: .top, spacing: 12) {
+                            Image(systemName: on ? "checkmark.square.fill" : "square")
+                                .voltSymbol(20).foregroundStyle(on ? VoltPalette.accent : VoltPalette.muted)
+                            Text(RideHistoryText.name(ride) + " · " + RideFormat.shortDate(ride.startWallMs, use24: RideFormat.uses24Hour())
+                                 + " · " + RideHistoryText.distance(ride.distanceKm, units: units))
+                                .font(VoltType.rowValue.font).foregroundStyle(enabled ? VoltPalette.text : VoltPalette.muted)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .buttonStyle(.voltRow)
-                        .disabled(!enabled)
-                        .accessibilityAddTraits(on ? .isSelected : [])
+                        .padding(.vertical, 10)
+                        .frame(minHeight: 48)
+                        .contentShape(Rectangle())
                     }
-                }
-                .padding(.horizontal, VoltMetrics.pageSide)
-            }
-            .background(VoltPalette.background.ignoresSafeArea())
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(L.cancel) { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(L.compareAction) { dismiss(); compare(picked) }.disabled(picked.count != 2)
+                    .buttonStyle(.voltRow)
+                    .disabled(!enabled)
+                    .accessibilityAddTraits(on ? .isSelected : [])
                 }
             }
+        } bottom: {
+            VoltDialogButtons(negative: (L.cancel, "compare-cancel", { dismiss() }),
+                              positive: (L.compareAction, "compare-go", { dismiss(); compare(picked) }),
+                              positiveEnabled: CompareChoice.ready(picked))
         }
     }
+
+    /// The n/2 pill (RidesScreen's pill in the accent).
+    private var count: some View {
+        Text("\(picked.count)/2").font(VoltType.pill.font).foregroundStyle(VoltPalette.accentText)
+            .padding(.horizontal, 10).padding(.vertical, 4)
+            .background(Capsule().fill(VoltPalette.accent.opacity(0.14)))
+            .accessibilityLabel(L.compareChosenCount(picked.count))
+    }
+}
+
+/// chooseComparison's Compare: enabled with exactly two rides ticked (sync's BUTTON_POSITIVE.setEnabled).
+enum CompareChoice {
+    static func ready(_ picked: [String]) -> Bool { picked.count == 2 }
 }
 
 /// showComparison: the two rides' names and dates, then Android's lines, the second ride's values muted; a line with a

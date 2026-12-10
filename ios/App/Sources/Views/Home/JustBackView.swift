@@ -176,6 +176,8 @@ struct JustBackMoment: View {
 }
 
 struct JustBackBody: View {
+    /// JustBackView.java:89: the press ripple's corners.
+    static let pressRadius: CGFloat = 20
     let ride: RideStore.Summary
     let area: CGFloat
     let width: CGFloat
@@ -246,10 +248,12 @@ struct JustBackBody: View {
         .onChange(of: split[1] > 0) { _, shown in if !shown { mapCredit = [] } }
         .contentShape(Rectangle())
         .coordinateSpace(name: JustBackBody.space)
-        .gesture(SpatialTapGesture(coordinateSpace: .named(JustBackBody.space)).onEnded { tap in
-            let onCredit = mapCredit.contains { $0.offsetBy(dx: routeOrigin.x, dy: routeOrigin.y).contains(tap.location) }
+        // The card's tap, with Android's press ripple over it while the finger is down (C06: the accent at 26/255 in
+        // the card's 20 dp corners).
+        .voltPressArea(shape: .rounded(JustBackBody.pressRadius), in: .named(JustBackBody.space)) { location in
+            let onCredit = mapCredit.contains { $0.offsetBy(dx: routeOrigin.x, dy: routeOrigin.y).contains(location) }
             if !onCredit { open() }
-        })
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("home-just-back")
         .overlay {

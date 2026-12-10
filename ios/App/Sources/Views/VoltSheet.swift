@@ -25,6 +25,8 @@ struct VoltSheetHeader: View {
     let close: (() -> Void)?
     /// The title's type: MainActivity.sheetContent's 20 sp, or the 22 sp of Rides' and Map settings' (VoltType.sheetTitleLarge).
     var titleType: VoltTypeSpec = VoltType.sheetTitle
+    /// Something at the title's end, before any close (Compare two rides' "n/2" pill, RidesScreen.chooseComparison).
+    var accessory: AnyView? = nil
 
     var body: some View {
         HStack(alignment: .center, spacing: 8) {
@@ -37,6 +39,7 @@ struct VoltSheetHeader: View {
                 .foregroundStyle(VoltPalette.text)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityAddTraits(.isHeader)
+            if let accessory { accessory }
             if let close {
                 Button(action: close) {
                     VoltLineIcon(key: "close", size: 14, fallback: "xmark")
@@ -66,6 +69,8 @@ struct VoltSheet<Content: View, Bottom: View>: View {
     var roundClose = true
     var close: (() -> Void)? = nil
     var titleType: VoltTypeSpec = VoltType.sheetTitle
+    /// VoltSheetHeader's accessory.
+    var accessory: AnyView? = nil
     @ViewBuilder let content: Content
     @ViewBuilder let bottom: Bottom
     @Environment(\.dismiss) private var dismiss
@@ -131,7 +136,7 @@ struct VoltSheet<Content: View, Bottom: View>: View {
     }
 
     private var header: some View {
-        VoltSheetHeader(title: title, close: roundClose ? close ?? { dismiss() } : nil, titleType: titleType)
+        VoltSheetHeader(title: title, close: roundClose ? close ?? { dismiss() } : nil, titleType: titleType, accessory: accessory)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
     }
 
@@ -176,21 +181,25 @@ struct VoltSheetNote: View {
 struct VoltDialogButtons: View {
     var negative: (title: String, id: String, action: () -> Void)? = nil
     let positive: (title: String, id: String, action: () -> Void)
+    /// The positive button can be used (a dialog's BUTTON_POSITIVE.setEnabled); off, it is drawn in the faint colour.
+    var positiveEnabled = true
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
                 if let negative { button(negative, color: VoltPalette.muted, full: false) }
-                button(positive, color: VoltPalette.accentText, full: false)
+                button(positive, color: positiveColor, full: false).disabled(!positiveEnabled)
             }
             VStack(spacing: 6) {
-                button(positive, color: VoltPalette.accentText, full: true)
+                button(positive, color: positiveColor, full: true).disabled(!positiveEnabled)
                 if let negative { button(negative, color: VoltPalette.muted, full: true) }
             }
         }
         .font(VoltType.button.font)
     }
+
+    private var positiveColor: Color { positiveEnabled ? VoltPalette.accentText : MoreRowIcon.dim }
 
     private func button(_ b: (title: String, id: String, action: () -> Void), color: Color, full: Bool) -> some View {
         Button(action: b.action) {
