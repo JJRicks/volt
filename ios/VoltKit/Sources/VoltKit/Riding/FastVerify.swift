@@ -286,6 +286,9 @@ public enum FastVerify {
         /// Whether this reading shows faster values on this link: VERIFIED and not stopped on this link.
         public func speedShown() -> Bool { record.speed.verified() && !speedStopped }
         public func powerShown() -> Bool { record.power.verified() && !powerStopped }
+        /// Whether this reading stopped on this link (a watch strike, or a disagreement while verifying): a recording
+        /// closes it (FastRecording.keep).
+        public func stopped(_ isSpeed: Bool) -> Bool { isSpeed ? speedStopped : powerStopped }
 
         /// An unwrapped 0x71 answer (FastSpeedReads.checkKmh()), asked at askedMs and landed at atMs: held until the next
         /// report, then judged if two steady reports bracket it.

@@ -124,12 +124,23 @@ public final class RideLibrary {
                                     direction: candidate.direction.rawValue, details: RideJournal.timeZoneDetail(timeZone))
         try write(url, RideJournal.header + start, append: false)
         active = candidate
+        fastCut = nil
         return id
     }
 
     /// One committed sample: every reading in order (Telemetry's metrics, say), keys over 120 characters, secrets and
     /// nil readings left out, at most 160. A key given twice keeps its first place and its last reading, as Java's map.
-    public func sample(wallMs: Int64, monoMs: Int64, readings: [(key: String, reading: RideJournal.Reading?)]) throws {
+    ///
+    /// `fast`: push-confirmed fast readings (FastRecording), written as FAST rows right after the frame's COMMIT, sorted by
+    /// when they landed (RideStore.sample with its List<Fast>). Only readings a reader would count are written
+    /// (Accumulator.fast's rule: landed no later than this frame, at most fastMaxAgeMs before it and not before its
+    /// segment's first frame, value in range), at most maxFastPerFrame of them (the newest); the rest are dropped. The
+    /// frame (BEGIN..COMMIT) is its own write, as before 2.0.9, and is counted only once it is saved; its FAST rows follow
+    /// in a second write (appendFast). So a write cut short keeps or loses the frame on disk and in memory alike (Android
+    /// #1053 r1, F04). A FAST write that fails loses only that frame's FAST rows, on disk and in memory, and doesn't fail
+    /// the sample.
+    public func sample(wallMs: Int64, monoMs: Int64, readings: [(key: String, reading: RideJournal.Reading?)],
+                       fast: [RideStore.Fast] = []) throws {
         guard let active else { return }
         clearGapKind()
         var order: [String] = []
@@ -149,12 +160,89 @@ public final class RideLibrary {
                                     text: s.text, unit: s.unit, cmd: String(s.sourceCmd), updated: String(s.updatedMonoMs), age: age)
         }
         rows += RideJournal.row("COMMIT", wallMs, monoMs, frame: frame, value: String(bounded.count))
+        let fastRows = RideLibrary.fastRows(wallMs, monoMs, frame, fast, floor: active.nextSegmentStartMono(monoMs))
         try write(file(active.id), rows, append: true)
         active.accept(wallMs, monoMs, bounded.mapValues { $0.sample })
+        active.committed(frame)
+        if !fastRows.isEmpty { appendFast(active, frame, fastRows) }
     }
-    /// Telemetry's readings as one sample, as ScooterService records them.
-    public func sample(wallMs: Int64, monoMs: Int64, metrics: [Metric]) throws {
-        try sample(wallMs: wallMs, monoMs: monoMs, readings: metrics.map { ($0.key, RideJournal.Reading(metric: $0)) })
+    /// Telemetry's readings as one sample, as ScooterService records them, with the confirmed fast readings.
+    public func sample(wallMs: Int64, monoMs: Int64, metrics: [Metric], fast: [RideStore.Fast] = []) throws {
+        try sample(wallMs: wallMs, monoMs: monoMs, readings: metrics.map { ($0.key, RideJournal.Reading(metric: $0)) }, fast: fast)
+    }
+
+    /// One FAST row to write: its clocks, key, value and the journal's columns.
+    struct FastRow { let wall, landed: Int64; let key: String; let value: Double; let unit: String; let command: Int; let asked: String }
+    /// The FAST rows for frame (wall, mono), sorted by when each landed (stable), the newest maxFastPerFrame kept.
+    static func fastRows(_ wall: Int64, _ mono: Int64, _ frame: String, _ fast: [RideStore.Fast], floor: Int64) -> [FastRow] {
+        if fast.isEmpty { return [] }
+        var kept: [(Int, RideStore.Fast)] = []
+        for (i, f) in fast.enumerated() {
+            guard f.inRange else { continue }
+            let landed = f.landedMonoMs
+            if landed > mono || mono &- landed > RideStore.fastMaxAgeMs || landed < floor { continue }
+            kept.append((i, f))
+        }
+        kept.sort { ($0.1.landedMonoMs, $0.0) < ($1.1.landedMonoMs, $1.0) }
+        if kept.count > RideStore.maxFastPerFrame { kept = Array(kept.suffix(RideStore.maxFastPerFrame)) }
+        var out: [FastRow] = []
+        for (_, f) in kept {
+            let at: Int64 = wall &- (mono &- f.landedMonoMs)
+            let asked = f.askedMonoMs >= 0 ? "asked=" + String(f.askedMonoMs) : ""
+            if f.isSpeed {
+                out.append(FastRow(wall: at, landed: f.landedMonoMs, key: "speed_kmh", value: f.first, unit: "km/h",
+                                   command: RideStore.fastSpeedCommand, asked: asked))
+            } else {
+                out.append(FastRow(wall: at, landed: f.landedMonoMs, key: "voltage_v", value: f.first, unit: "V",
+                                   command: RideStore.fastPowerCommand, asked: asked))
+                out.append(FastRow(wall: at, landed: f.landedMonoMs, key: "current_a", value: f.second, unit: "A",
+                                   command: RideStore.fastPowerCommand, asked: asked))
+            }
+        }
+        return out
+    }
+    /// Writes frame `frame`'s FAST rows right after its COMMIT (sample() has just saved and counted the frame), then counts
+    /// them in the active summary exactly as a replay reads them back. When the write fails (storage full), the rows it
+    /// left are cut off at once, back to the COMMIT: the frame keeps none of its FAST rows, on disk or in memory, and the
+    /// sample doesn't fail. Should the cut fail too, the next write to the journal cuts there first (fastCut).
+    private func appendFast(_ active: RideStore.Accumulator, _ frame: String, _ rows: [FastRow]) {
+        var text = ""
+        for f in rows {
+            text += RideJournal.row(RideStore.fastRow, f.wall, f.landed, frame: frame, key: f.key, value: RideJournal.javaDouble(f.value),
+                                    unit: f.unit, cmd: String(f.command), updated: String(f.landed), details: f.asked)
+        }
+        let url = file(active.id)
+        guard let cut = RideLibrary.length(url) else { active.closeFast(); return }
+        do { try append(url, text) } catch {
+            active.closeFast()
+            fastCut = (url, cut)
+            if (try? cutJournal(url, cut)) != nil { fastCut = nil }
+            return
+        }
+        for f in rows { active.fast(frame, f.key, f.value, f.command, f.landed, f.landed) }
+    }
+    /// Where a failed FAST write's torn rows start (the end of their frame's COMMIT) when cutting them off right away failed
+    /// too; nil otherwise. The next write to that journal cuts there instead, so no FAST row of that write survives
+    /// (sample() never counted them).
+    private var fastCut: (url: URL, length: UInt64)?
+    /// Tests: the bytes appends may still write (negative, as always in the app: no limit). An append that needs more
+    /// writes what fits and fails, as a write storage fills partway through would, and every append after it fails until a
+    /// test frees room again (Android's appendRoomForTests).
+    var appendRoomForTests: Int64 = -1
+    /// Tests: how many of the next cuts fail (0, as always in the app).
+    var cutFailuresForTests = 0
+    private static func length(_ url: URL) -> UInt64? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        return try? handle.seekToEnd()
+    }
+    private func cutJournal(_ url: URL, _ length: UInt64) throws {
+        if cutFailuresForTests > 0 { cutFailuresForTests -= 1; throw RideLibraryError.writeFailed }   // Tests only.
+        guard let handle = try? FileHandle(forWritingTo: url) else { throw RideLibraryError.writeFailed }
+        defer { try? handle.close() }
+        do {
+            if try handle.seekToEnd() > length { try handle.truncate(atOffset: length); try handle.synchronize() }
+        } catch { throw RideLibraryError.writeFailed }
     }
 
     /// `kind`: what opened the gap, kept beside the journal for a recovery (RecoveredTail.gapKind); nil leaves what an
@@ -268,9 +356,12 @@ public final class RideLibrary {
             guard let saved = try read(url, id: id) else { throw RideLibraryError.missing }
             ride = saved
         }
+        // A failed FAST write whose cut-back failed too is cut first, as the next frame's write would, so that cut can't take
+        // this RENAME with it (Android #1053 r2, F03).
+        if let pendingCut = fastCut, pendingCut.url == url { try cutJournal(url, pendingCut.length); fastCut = nil }
         try RideJournal.repair(file: url)
         try write(url, RideJournal.row("RENAME", ride.lastWall, ride.lastMono, details: clean), append: true)
-        ride.label = clean
+        ride.label = clean; ride.closeFast()
         // The journal grew, so its saved entry misses from now on and is saved again at the next replay.
         forget(id)
     }
@@ -321,6 +412,8 @@ public final class RideLibrary {
     /// after it. iPhone-only: Android's stop appends STOP after whatever the failed write left.
     public func repairActiveTail() throws {
         guard let active else { return }
+        // A FAST write's torn rows still waiting to be cut go first, as Android's next write cuts before it repairs.
+        if let pendingCut = fastCut, pendingCut.url == file(active.id) { try cutJournal(pendingCut.url, pendingCut.length); fastCut = nil }
         try RideJournal.repair(file: file(active.id))
     }
 
@@ -411,11 +504,19 @@ public final class RideLibrary {
     }
     /// RideStore.fullTrend: every kept point of a finished ride (not the 600-point preview), for the full chart.
     public static func fullTrend(_ source: (url: URL, length: Int64, modified: Int64), id: String) throws -> [RideStore.Point] {
+        try fullReplay(source, id: id).points
+    }
+    /// RideStore.fullDetail: fullTrend's points with the ride's FAST samples and reading clocks, for the expanded chart
+    /// (RideChartData.forRide(detail:)). A ride without FAST rows gives empty FAST lines.
+    public static func fullDetail(_ source: (url: URL, length: Int64, modified: Int64), id: String) throws -> RideStore.Detail {
+        RideStore.Detail(try fullReplay(source, id: id))
+    }
+    private static func fullReplay(_ source: (url: URL, length: Int64, modified: Int64), id: String) throws -> RideStore.Accumulator {
         guard let replay = try RideJournal.replay(file: source.url, id: id, keepAllPoints: true), replay.stopped else {
             throw FullTrendFailure.unavailable
         }
         guard let after = RideFileTime.of(source.url), after == (source.length, source.modified) else { throw FullTrendFailure.changed }
-        return replay.points
+        return replay
     }
 
     /// A ride's chart preview (RideStore.trend): the recording's from memory; a finished ride's full-size (600-point)
@@ -690,15 +791,28 @@ public final class RideLibrary {
     }
     /// Tests: waits for queued saves.
     func flushIndex() { index?.flush() }
+    /// Every journal write. An append first cuts a FAST write's torn rows still waiting to be cut (fastCut), and any row
+    /// written to the recording closes the FAST rows after its last COMMIT (sample() opens them again after its frame).
     private func write(_ url: URL, _ text: String, append: Bool) throws {
-        let data = Data(text.utf8)
         if append {
-            guard let handle = try? FileHandle(forWritingTo: url) else { throw RideLibraryError.writeFailed }
-            defer { try? handle.close() }
-            do { try handle.seekToEnd(); try handle.write(contentsOf: data); try handle.synchronize() } catch { throw RideLibraryError.writeFailed }
-        } else {
-            do { try data.write(to: url, options: .atomic) } catch { throw RideLibraryError.writeFailed }
+            if let active, url == file(active.id) { active.closeFast() }
+            if let pendingCut = fastCut, pendingCut.url == url { try cutJournal(url, pendingCut.length); fastCut = nil }
+            try self.append(url, text)
+            return
         }
+        do { try Data(text.utf8).write(to: url, options: .atomic) } catch { throw RideLibraryError.writeFailed }
+    }
+    private func append(_ url: URL, _ text: String) throws {
+        var data = Data(text.utf8)
+        var failAfter = false
+        if appendRoomForTests >= 0 {   // Tests only.
+            if Int64(data.count) > appendRoomForTests { data = data.prefix(Int(appendRoomForTests)); appendRoomForTests = 0; failAfter = true }
+            else { appendRoomForTests -= Int64(data.count) }
+        }
+        guard let handle = try? FileHandle(forWritingTo: url) else { throw RideLibraryError.writeFailed }
+        defer { try? handle.close() }
+        do { try handle.seekToEnd(); try handle.write(contentsOf: data); try handle.synchronize() } catch { throw RideLibraryError.writeFailed }
+        if failAfter { throw RideLibraryError.writeFailed }
     }
 }
 

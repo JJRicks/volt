@@ -82,11 +82,13 @@ public final class RideRecorder {
     /// readings only from its own scooter (the link's profile is the ride's scooterId). Returns whether the service would
     /// ask the scooter for a refresh now (every second tick while connected).
     @discardableResult
-    public func record(wallMs: Int64, monoMs: Int64, link: RideAutoStopPolicy.Link, metrics: [Metric]) throws -> Bool {
+    /// `fast`: the confirmed faster readings for this frame (FastRecording.drain), written after it as FAST rows; a gap or
+    /// heartbeat tick writes none (the caller clears them).
+    public func record(wallMs: Int64, monoMs: Int64, link: RideAutoStopPolicy.Link, metrics: [Metric], fast: [RideStore.Fast] = []) throws -> Bool {
         guard let rideScooter = library.activeScooterId else { return false }
         lastRecordMono = monoMs
-        let ours = link.connected && link.profile == rideScooter
-        if !link.recordsReadings || !ours {
+        if !RideRecorder.recordsFrame(link, rideScooter: rideScooter) {
+            let ours = link.connected && link.profile == rideScooter
             if !gapMarked {
                 let switchedOff = ours && link.switchedOff
                 // The loss's kind is kept beside the journal, so a recovery bounds it as the live rule would have.
@@ -101,9 +103,16 @@ public final class RideRecorder {
             return false
         }
         gapMarked = false
-        try library.sample(wallMs: wallMs, monoMs: monoMs, metrics: metrics)
+        try library.sample(wallMs: wallMs, monoMs: monoMs, metrics: metrics, fast: fast)
         samples += 1
         return samples % 2 == 0
+    }
+
+    /// Whether a tick on `link` records a frame for the ride of `rideScooter` (its own scooter, connected and taking
+    /// readings), else a gap and heartbeats (record()). The app drains the link's faster readings only for such a tick.
+    public static func recordsFrame(_ link: RideAutoStopPolicy.Link, rideScooter: String?) -> Bool {
+        guard let rideScooter else { return false }
+        return link.recordsReadings && link.connected && link.profile == rideScooter
     }
 
     /// Feeds the automatic ends (observeRideAutoStop) on every change and tick. `profile` is the selected scooter and

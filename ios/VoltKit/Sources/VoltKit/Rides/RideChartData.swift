@@ -91,19 +91,25 @@ public enum RideChartData {
         public let typicalIntervalMs: Int64
         private let hasData, ordered: Bool
         private let observedHigh: Double
+        /// A line drawn at reading time (fastValues): each segment's last frame time, by segment; nil for every other line.
+        /// Its last reading in a segment was measured before that frame, so sampleAt holds it up to there (heldAt).
+        private let segmentEnds: [Int: Int64]?
 
-        /// A ride series (build): padded bounds of its values, battery fixed to 0...100.
-        convenience init(index: Int, unit: String, values: [Value]) {
+        /// A ride series (build): padded bounds of its values, battery fixed to 0...100. `segmentEnds` for a line drawn at
+        /// reading time, else nil.
+        convenience init(index: Int, unit: String, values: [Value], segmentEnds: [Int: Int64]? = nil) {
             self.init(key: RideChartData.keys[index], label: RideChartData.keys[index], unit: unit, color: RideChartData.colors[index], index: index,
-                      values: values, scale: nil, custom: false)
+                      values: values, scale: nil, custom: false, segmentEnds: segmentEnds)
         }
         /// A recorded series with its own scale (the requested one when usable).
         public convenience init(key: String, label: String? = nil, unit: String, color: UInt32, index: Int, values: [Value], scale: ChartScale.Range?) {
-            self.init(key: key, label: label ?? key, unit: unit, color: color, index: index, values: values, scale: scale, custom: true)
+            self.init(key: key, label: label ?? key, unit: unit, color: color, index: index, values: values, scale: scale, custom: true,
+                      segmentEnds: nil)
         }
         private init(key: String, label: String, unit: String, color: UInt32, index: Int, values: [Value], scale requested: ChartScale.Range?,
-                     custom: Bool) {
+                     custom: Bool, segmentEnds: [Int: Int64]?) {
             self.key = key; self.label = label; self.unit = unit; self.color = color; self.index = index; self.values = values
+            self.segmentEnds = segmentEnds
             var low = Double.infinity, high = -Double.infinity, end: Int64 = 0
             for p in values {
                 end = Swift.max(end, p.time)
@@ -158,13 +164,26 @@ public enum RideChartData {
                         return time - Double(left.time) <= Double(right.time) - time ? left : right
                     }
                 }
+                for i in values.indices where heldAt(values[i], i + 1 < values.count ? values[i + 1] : nil, time) { return values[i] }
                 return nil
             }
             let next = bound(time, after: false)
             if next < values.count && Double(values[next].time) == time { return values[next] }
-            if next == 0 || next == values.count { return nil }
-            let left = values[next - 1], right = values[next]
-            return connects(left, right) ? (time - Double(left.time) <= Double(right.time) - time ? left : right) : nil
+            if next == 0 { return nil }
+            let left = values[next - 1], right: Value? = next < values.count ? values[next] : nil
+            if let right, connects(left, right) { return time - Double(left.time) <= Double(right.time) - time ? left : right }
+            return heldAt(left, right, time) ? left : nil
+        }
+        /// Whether a line drawn at reading time shows `left` at `time`: left is its last reading in its segment (right, the
+        /// point after it, is nil or in another segment), time is after it but no later than the segment's last frame, and
+        /// within connects()'s gap. Such a line ends before its frames do (a reading is measured before the frame that
+        /// records it), so without this the readout at the chart's end, or at a segment's last frame, shows nothing where a
+        /// 1 Hz line, drawn at its frames, shows its last reading (Android #1053 r2).
+        private func heldAt(_ left: Value, _ right: Value?, _ time: Double) -> Bool {
+            guard let segmentEnds, let v = left.value, v.isFinite, time > Double(left.time) else { return false }
+            if let right, right.segment == left.segment { return false }
+            guard let end = segmentEnds[left.segment] else { return false }
+            return time <= Double(end) && time - Double(left.time) <= Double(Swift.max(10000, typicalIntervalMs &* 3))
         }
 
         /// Half-open point range including one neighbour on either side.
@@ -342,7 +361,7 @@ public enum RideChartData {
         return false
     }
     /// A plotted power value: inferred regen goes negative; every other reading stays as stored.
-    private static func shownPower(_ p: RideStore.Point, _ regen: [RegenInference.Label]?, _ position: Int) -> Double? {
+    static func shownPower(_ p: RideStore.Point, _ regen: [RegenInference.Label]?, _ position: Int) -> Double? {
         guard let power = p.powerW else { return nil }
         return regen?[position] == .REGEN ? -abs(power) : power
     }

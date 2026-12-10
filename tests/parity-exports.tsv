@@ -33,6 +33,7 @@ readings	ParityExport.readings
 ride-export	ParityExportRideExport.build
 ride-history	ParityExportRideHistory.build
 rides	ParityExportRides.rides
+rides-fast	ParityExportRideFast.build
 rides-list	ParityExportRideList.build
 rides-recorder	ParityExportRideRecorder.build
 rides-summary	ParityExportRideSummary.build
