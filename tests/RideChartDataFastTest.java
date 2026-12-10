@@ -24,6 +24,7 @@ public final class RideChartDataFastTest {
         milesAndUntouchedLines();
         inferredRegenSignOnFastPower();
         fixtureRide();
+        signCorrectionKeepsTheLaterValue();   // #1053 round 1, F01
         System.out.println("RideChartDataFastTest: " + checks + " checks passed");
     }
     private static RideChartData.Series line(List<RideChartData.Series> lines, String key) {
@@ -174,5 +175,26 @@ public final class RideChartDataFastTest {
         }
         check(line(lines, "speed_kmh").values.size() > 2 * d.points.size(), "The fixture's speed line is more than twice as dense: " + line(lines, "speed_kmh").values.size());
         check(journal.isFile(), "Fixture journal");
+    }
+
+    /**
+     * F01: a 0x79 sign correction (Telemetry.refreshSignedReadings) rewrites a reading's current, and so its power, but keeps
+     * its clock. When the clock repeats, the later frame's value is drawn, once, at the reading's time.
+     */
+    private static void signCorrectionKeepsTheLaterValue() throws Exception {
+        File dir = Files.createTempDirectory("volt-fast-chart-").toFile(); RideStore store = new RideStore(dir);
+        store.setCurrentDirection(RideStore.CurrentDirection.POSITIVE_IS_DRAW);
+        String id = store.start("scooter", "Sign", WALL, 0);
+        store.sample(WALL + 1000, 1000, RideStoreFastTest.frame(1000, 200, 10, 50, 2, 10));
+        // Frames 2 and 3 carry the same 0x90 push (clock 1800); frame 3's current has its corrected sign.
+        store.sample(WALL + 2000, 2000, RideStoreFastTest.frame(2000, 200, 20, 50, 4, 10), Arrays.asList(RideStore.Fast.power(50, 3, 1500, 1400)));
+        store.sample(WALL + 3000, 3000, RideStoreFastTest.frame(3000, 1200, 20, 50, -4, 10), Arrays.asList(RideStore.Fast.power(50, -3, 2500, 2400)));
+        store.stop(WALL + 3500, 3500);
+        RideStore.Detail d = store.fullDetail(id);
+        check(d.points.get(1).powerW != null && d.points.get(2).powerW != null && !d.points.get(1).powerW.equals(d.points.get(2).powerW),
+                "fixture: the frames' powers differ in sign: " + d.points.get(1).powerW + " " + d.points.get(2).powerW);
+        RideChartData.Series power = line(RideChartData.forRide(d, null, false, false, store.get(id), "c"), "power_w");
+        check(times(power).equals(Arrays.asList(1000L, 1500L, 1800L, 2500L)), "The push once, at its reading time: " + times(power));
+        check(values(power).get(2).equals(d.points.get(2).powerW), "The later (corrected) frame's value: " + values(power));
     }
 }

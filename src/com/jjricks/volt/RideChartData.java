@@ -287,7 +287,7 @@ public final class RideChartData {
     /**
      * Power, Wheel speed or Voltage with the ride's FAST samples (2.0.9; RideStore.FAST_ROW). The 1 Hz readings are placed
      * when they were measured (the frame's time less its reading's age, never before the segment's first frame), each push
-     * once (a reading repeated in later frames, the same sensor clock, is drawn once); otherwise a push drawn up to a second
+     * once (a reading repeated in later frames, the same sensor clock, is drawn once, with the latest frame's value); otherwise a push drawn up to a second
      * late beside the fast samples would saw the line at every launch and brake. A frame missing the reading stays at its
      * own time, so the line still breaks there. With inferred regen, a FAST power sample takes its frame's label.
      * Everything is ordered by segment, then time (stable). Lines without FAST samples never come here: they are drawn
@@ -298,7 +298,7 @@ public final class RideChartData {
         RideStore.FastLine fast = fastLine(detail, index);
         boolean speed = index == 1;
         List<Value> values = new ArrayList<>(points.size() + fast.size());
-        long lastRead = Long.MIN_VALUE, segmentStart = 0; int segment = Integer.MIN_VALUE;
+        long lastRead = Long.MIN_VALUE, segmentStart = 0; int segment = Integer.MIN_VALUE, lastIndex = -1;
         for (int position = 0; position < points.size(); position++) {
             checkCanceled(); RideStore.checkDetailMemory();
             RideStore.Point p = points.get(position);
@@ -306,10 +306,18 @@ public final class RideChartData {
             Double v = index == 0 ? shownPower(p, regen, position) : speed ? p.speedKmh : p.voltageV;
             if (v == null || !Double.isFinite(v)) { values.add(new Value(p.elapsedMs, v, p.segment)); continue; }
             long read = detail.readMono(position, speed);
-            if (read != Long.MIN_VALUE && read == lastRead) continue;
+            double shown = speed && miles ? v / RideStore.KM_PER_MILE : v;
+            if (read != Long.MIN_VALUE && read == lastRead) {
+                // The same reading again: drawn once, with the later frame's value, since a 0x79 sign correction
+                // (Telemetry.refreshSignedReadings) changes current and power but keeps the clock (#1053 round 1, F01).
+                Value first = values.get(lastIndex);
+                values.set(lastIndex, new Value(first.time, shown, first.segment));
+                continue;
+            }
             lastRead = read;
             long at = read == Long.MIN_VALUE ? p.elapsedMs : Math.max(segmentStart, Math.min(p.elapsedMs, p.elapsedMs - (p.monotonicMs - read)));
-            values.add(new Value(at, speed && miles ? v / RideStore.KM_PER_MILE : v, p.segment));
+            lastIndex = values.size();
+            values.add(new Value(at, shown, p.segment));
         }
         for (int i = 0; i < fast.size(); i++) {
             checkCanceled();

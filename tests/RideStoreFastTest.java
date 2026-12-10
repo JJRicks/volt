@@ -41,6 +41,10 @@ public final class RideStoreFastTest {
         backupRoundTripAndUndoHold();        // case 13
         exports();                           // case 14
         fixtureMatchesTheWriter();
+        writeFailsInsideTheFastRowsThenStop();        // #1053 round 1, F04 (F05, F06)
+        writeFailsInsideTheFastRowsThenASample();     // #1053 round 1, F04 (F03)
+        malformedFastRowInsideAFrame();               // #1053 round 1, F08 (F09, F10)
+        survivingVoltageWithoutItsCurrent();          // #1053 round 1, F07
         System.out.println("RideStoreFastTest: " + checks + " checks passed");
     }
 
@@ -594,5 +598,163 @@ public final class RideStoreFastTest {
         check(written.equals(text(fixture)), "tests/fixtures/fast-ride matches the writer (regenerate with FastRideFixture)");
         RideStore.Summary s = RideStore.inspectJournal(fixture), older = replay(strip(written));
         check(s.maximumSpeedKmh > older.maximumSpeedKmh && s.peakAbsolutePowerW > older.peakAbsolutePowerW, "The fixture's FAST rows raise Max and the peaks");
+    }
+
+    // ---- Round 1 (#1053) --------------------------------------------------------------------------------------------
+
+    /**
+     * The keep-rule ride walks the scooter at 2 km/h with no GPS, and its frame n (its last, stopped 100 ms later) pushes
+     * 12 km/h, so its distance reaches the keep minimum (0.01 mi) after its 20 s, at frame n (keepThreshold). Its FAST samples for frame k of n: a speed and a pair from just
+     * before it, frame n's the peaks.
+     */
+    private static List<RideStore.Fast> keepFast(int k, int n) {
+        long mono = k * 1000L;
+        return k == 1 ? null : fast(speed(k == n ? 41.5 : 22.5, mono - 400), power(50.5, k == n ? 30 : 8, mono - 380));
+    }
+    /**
+     * Records frames 1..upTo of the keep-rule ride; frame n without its FAST samples when fastAtN is false. Frame `failing`
+     * (0 for none) gets `room` bytes of storage, then storage frees again. Returns whether that frame's sample() threw.
+     */
+    private static boolean recordKeepRide(RideStore store, int upTo, int n, boolean fastAtN, int failing, long room) throws Exception {
+        boolean threw = false;
+        for (int k = 1; k <= upTo; k++) {
+            long mono = k * 1000L;
+            if (k == failing) RideStore.appendRoomForTests = room;
+            try { store.sample(WALL + mono, mono, frame(mono, 300, k == n ? 12 : 2, 50, 6, 10), k == n && !fastAtN ? null : keepFast(k, n)); }
+            catch (java.io.IOException storageFull) { threw = true; }
+            finally { RideStore.appendRoomForTests = -1; }
+        }
+        return threw;
+    }
+    private static RideStore keepStore(File dir) throws Exception {
+        RideStore store = new RideStore(dir);
+        store.setCurrentDirection(RideStore.CurrentDirection.POSITIVE_IS_DRAW);
+        return store;
+    }
+    /** The fewest frames the keep-rule ride needs to be kept (a stop 100 ms after its last frame). */
+    private static int keepThreshold() throws Exception {
+        for (int n = 2; n <= 40; n++) {
+            RideStore store = keepStore(directory());
+            store.start("scooter", "Keep", WALL, 0);
+            recordKeepRide(store, n, n, true, 0, 0);
+            store.stop(WALL + n * 1000L + 100, n * 1000L + 100, "", true);
+            if (!store.lastStopDiscarded()) return n;
+        }
+        throw new AssertionError("fixture: the keep-rule ride is never kept");
+    }
+    /** Room for frame n's whole BEGIN..COMMIT and 30 bytes of its first FAST row (the bytes before it are the same in every run). */
+    private static long roomIntoFastRows(int n) throws Exception {
+        File dir = directory(); RideStore store = keepStore(dir);
+        String id = store.start("scooter", "Keep", WALL, 0);
+        recordKeepRide(store, n, n, true, 0, 0);
+        String journal = text(new File(dir, id + ".csv"));
+        int begin = journal.lastIndexOf("\n", journal.indexOf("," + (n * 1000L) + "," + n + ",")) + 1;
+        int firstFast = journal.indexOf("1,FAST,", begin);
+        check(begin > 0 && journal.startsWith("1,BEGIN,", begin) && firstFast > begin && journal.indexOf("1,BEGIN,", begin + 1) < 0,
+                "fixture: frame " + n + " and its FAST rows end the journal");
+        return journal.substring(begin, firstFast).getBytes(StandardCharsets.UTF_8).length + 30;
+    }
+    private static List<String> beginFrames(File journal) throws Exception {
+        List<String> out = new ArrayList<>();
+        for (String l : lines(journal)) if (event(l).equals("BEGIN")) out.add(l.split(",", -1)[5]);
+        return out;
+    }
+
+    /**
+     * F04: storage fills inside the FAST rows of the frame that makes the ride long enough to keep, then frees, and the
+     * rider stops. The frame is saved and counted, its FAST rows are lost on disk and in memory alike, and stop()'s summary
+     * and keep decision are the repaired journal's: exactly a clean ride's without that frame's FAST rows.
+     */
+    private static void writeFailsInsideTheFastRowsThenStop() throws Exception {
+        int n = keepThreshold();
+        long room = roomIntoFastRows(n);
+        File dir = directory(); RideStore store = keepStore(dir);
+        String id = store.start("scooter", "Keep", WALL, 0);
+        boolean threw = recordKeepRide(store, n, n, true, n, room);
+        RideStore.Summary stopped = store.stop(WALL + n * 1000L + 100, n * 1000L + 100, "", true);
+        File refDir = directory(); RideStore ref = keepStore(refDir);
+        String refId = ref.start("scooter", "Keep", WALL, 0);
+        recordKeepRide(ref, n, n, false, 0, 0);
+        RideStore.Summary refStopped = ref.stop(WALL + n * 1000L + 100, n * 1000L + 100, "", true);
+        check(!ref.lastStopDiscarded(), "fixture: the clean ride with frame " + n + " is kept");
+        check(!store.lastStopDiscarded(), "The keep rule judges the frame the journal saved: kept, as its replay is (frame " + n + ")");
+        check(stopped.sampleCount == n, "stop() counted the saved frame: " + stopped.sampleCount + " of " + n);
+        check(!threw, "A write that fails inside the FAST rows doesn't fail the sample: its frame is saved");
+        File journal = new File(dir, id + ".csv");
+        check(text(journal).equals(text(new File(refDir, refId + ".csv"))), "The repaired journal is the clean ride's: the torn FAST rows are gone, every frame stays");
+        Map<String, Object> a = fields(stopped), b = fields(refStopped);
+        a.remove("id"); b.remove("id");
+        check(a.equals(b), "stop()'s summary is the clean ride's:\n" + a + "\n" + b);
+        check(stopped.toJson().equals(new RideStore(dir).get(id).toJson()), "stop()'s summary equals the replay of the repaired journal");
+        check(stopped.maximumSpeedKmh < 41.5, "The lost FAST peak counts nowhere: " + stopped.maximumSpeedKmh);
+    }
+
+    /** F04 (F03): after a write that fails inside the FAST rows, the next sample takes the next frame number, and active equals replay. */
+    private static void writeFailsInsideTheFastRowsThenASample() throws Exception {
+        int n = keepThreshold();
+        long room = roomIntoFastRows(n);
+        File dir = directory(); RideStore store = keepStore(dir);
+        String id = store.start("scooter", "Keep", WALL, 0);
+        recordKeepRide(store, n + 2, n, true, n, room);
+        RideStore.Summary active = store.activeSummary();
+        File journal = new File(dir, id + ".csv");
+        List<String> frames = beginFrames(journal), expected = new ArrayList<>();
+        for (int k = 1; k <= n + 2; k++) expected.add(Integer.toString(k));
+        check(frames.equals(expected), "Every frame number once, in order: " + frames);
+        check(active.sampleCount == n + 2, "Active counts every saved frame: " + active.sampleCount);
+        RideStore.Summary stopped = store.stop(WALL + (n + 2) * 1000L + 100, (n + 2) * 1000L + 100);
+        RideStore.Summary replayed = new RideStore(dir).get(id);
+        check(stopped.toJson().equals(replayed.toJson()), "Active equals the replay after a torn FAST tail:\n" + stopped.toJson() + "\n" + replayed.toJson());
+        check(active.maximumSpeedKmh.equals(replayed.maximumSpeedKmh) && active.peakAbsolutePowerW.equals(replayed.peakAbsolutePowerW),
+                "The live summary's FAST figures are the replay's");
+        File refDir = directory(); RideStore ref = keepStore(refDir);
+        String refId = ref.start("scooter", "Keep", WALL, 0);
+        recordKeepRide(ref, n + 2, n, false, 0, 0);
+        ref.stop(WALL + (n + 2) * 1000L + 100, (n + 2) * 1000L + 100);
+        check(text(journal).equals(text(new File(refDir, refId + ".csv"))), "The journal is the clean ride's without frame " + n + "'s FAST rows");
+    }
+
+    /**
+     * F08: a FAST row inside a frame (never written by Volt; an outside or damaged journal) whose fields don't parse is
+     * ignored on its own and never drops the frame, as 2.0.8 and today's iPhone keep it around a row they don't know.
+     */
+    private static void malformedFastRowInsideAFrame() throws Exception {
+        String[][] bad = {
+                {row("FAST", WALL + 1900, 1900, "2", "speed_kmh", "x", "km/h", "113", "1900", ""), "a value that isn't a number"},
+                {row("FAST", WALL + 1900, 1900, "2", "speed_kmh", "30.5", "km/h", "x", "1900", ""), "a command that isn't a number"},
+                {row("FAST", WALL + 1900, 1900, "2", "speed_kmh", "30.5", "km/h", "113", "x", ""), "a sensor clock that isn't a number"},
+                {row("FAST", WALL + 1900, 1900, "2", "speed_kmh", "", "km/h", "113", "1900", ""), "no value"},
+        };
+        for (String[] c : bad) {
+            String text = HEADER + row("START", WALL, 0, "", "scooter", "", "", "", "", "");
+            for (int k = 1; k <= 3; k++) {
+                long mono = k * 1000L;
+                text += row("BEGIN", WALL + mono, mono, Integer.toString(k), "", "1", "", "", "", "");
+                if (k == 2) text += c[0];
+                text += row("SENSOR", WALL + mono, mono, Integer.toString(k), "speed_kmh", Double.toString(10.0 + k), "km/h", "146", Long.toString(mono - 100), "");
+                text += row("COMMIT", WALL + mono, mono, Integer.toString(k), "", "1", "", "", "", "");
+            }
+            text += row("STOP", WALL + 3500, 3500, "", "", "", "", "", "", "");
+            RideStore.Summary s = replay(text);
+            check(s.sampleCount == 3 && s.maximumSpeedKmh == 13.0, "A malformed FAST row inside a frame (" + c[1] + ") keeps the frame: " + s.sampleCount + " " + s.maximumSpeedKmh);
+            check(s.toJson().equals(replay(strip(text)).toJson()), "The same summary as without it (" + c[1] + ")");
+        }
+    }
+
+    /** F07: a FAST voltage whose current row was cut off (a crash or full storage) is still drawn on the voltage line; power needs the pair. */
+    private static void survivingVoltageWithoutItsCurrent() throws Exception {
+        File dir = directory(); File f = new File(dir, "00000000-0000-4000-8000-000000000001.csv");
+        write(f, journal(3, fastRow(2700, 3, "voltage_v", "50.0", "V", 114) + fastRow(2900, 3, "voltage_v", "49.5", "V", 114) + fastRow(2900, 3, "current_a", "-20.0", "A", 114)));
+        RideStore store = new RideStore(dir);
+        RideStore.Detail d = store.fullDetail("00000000-0000-4000-8000-000000000001");
+        check(d.voltage.size() == 2 && d.power.size() == 1, "Both voltages drawn, one power (the pair): " + d.voltage.size() + " " + d.power.size());
+        check(d.voltage.value(0) == 50.0 && d.voltage.elapsedMs(0) == 2700 && d.voltage.value(1) == 49.5 && d.power.value(0) == 49.5 * -20,
+                "The lone voltage at its own time, the pair's power: " + d.voltage.value(0) + " " + d.voltage.elapsedMs(0));
+        List<RideChartData.Series> lines = RideChartData.forRide(d, null, false, false, store.get("00000000-0000-4000-8000-000000000001"), "c");
+        boolean drawn = false;
+        for (RideChartData.Series s : lines) if (s.key.equals("voltage_v")) for (RideChartData.Value v : s.values) drawn |= v.time == 2700 && v.value != null && v.value == 50.0;
+        check(drawn, "The expanded chart's voltage line has it");
+        RideStore.Summary summary = store.get("00000000-0000-4000-8000-000000000001");
+        check(summary.peakAbsolutePowerW == 49.5 * 20 && summary.maximumAbsoluteCurrentA == 20.0, "Stats still take only the pair: " + summary.peakAbsolutePowerW);
     }
 }
