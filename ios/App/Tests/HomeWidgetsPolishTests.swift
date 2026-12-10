@@ -144,14 +144,17 @@ final class HomeWidgetsPolishTests: XCTestCase {
     func testTooltipsAreHeardWhereTheyAddSomething() throws {
         XCTAssertEqual(TooltipButton<EmptyView>.hint(tooltip: "Connection details", name: nil), "Connection details")
         XCTAssertNil(TooltipButton<EmptyView>.hint(tooltip: "Settings", name: "Settings"))
-        XCTAssertEqual(TooltipButton<EmptyView>.hint(tooltip: "Service", name: "Service, maintenance due"), "Service")
+        // A name that already starts with the tooltip says it (#1078 r1 F01): "Service" isn't heard again after it.
+        XCTAssertNil(TooltipButton<EmptyView>.hint(tooltip: "Service", name: "Service, maintenance due"))
+        XCTAssertNil(TooltipButton<EmptyView>.hint(tooltip: "Service", name: SubjectRow.spokenName("Service", due: true)))
+        XCTAssertEqual(TooltipButton<EmptyView>.hint(tooltip: "Service", name: "Maintenance"), "Service")
         XCTAssertNil(TooltipButton<EmptyView>.hint(tooltip: "", name: nil))
         // Every caller whose tooltip is its name says so, so nothing is heard twice.
         for (path, call) in [("Views/Home/CleanHomeHeader.swift", "TooltipButton(tooltip: spoken, name: spoken"),
                              ("Views/Home/JustBackRoutePanel.swift", "TooltipButton(tooltip: L.mapsBasemap, name: L.mapsBasemap"),
                              ("Views/Home/JustBackView.swift", "TooltipButton(tooltip: L.justBackClose, name: L.justBackClose"),
                              ("Views/Rides/RecordingMomentView.swift", "TooltipButton(tooltip: words, name: words"),
-                             ("Views/Widgets/WidgetsDock.swift", "TooltipButton(tooltip: TextCatalog.string(\"hub_dock_all\"), name: TextCatalog.string(\"hub_dock_all\")")] {
+                             ("Views/Widgets/WidgetsDock.swift", "TooltipButton(tooltip: allName, name: SubjectRow.spokenName(allName, due: allDue)")] {
             XCTAssertTrue(try source(path).contains(call), path)
         }
     }
@@ -172,8 +175,36 @@ final class HomeWidgetsPolishTests: XCTestCase {
         XCTAssertEqual(SubjectRow.spokenName("Service", due: true), TextCatalog.string("maintenance_tab_due", "Service"))
         XCTAssertEqual(SubjectRow.spokenName("Service", due: false), "Service")
         let text = try source("Views/Widgets/WidgetsDock.swift")
-        XCTAssertTrue(text.contains("let due = id == HubPages.service && model.serviceDue()"))
+        XCTAssertTrue(text.contains("let due = id == HubPages.service && serviceDue"))
         XCTAssertTrue(text.contains("name: SubjectRow.spokenName(name, due: due)"))
         XCTAssertTrue(text.contains("if due { WidgetsDueDot()"))
+    }
+
+    /// #1078 r1 F01: every language's "…, maintenance due" starts with the name, so the tooltip is never heard twice.
+    func testEveryLanguagesDueNameStartsWithTheName() {
+        for lang in TextCatalog.enabledLanguages {
+            let words = TextCatalog.render("maintenance_tab_due", language: lang, args: [.text("Service")])
+            XCTAssertTrue(words.hasPrefix("Service"), lang + ": " + words)
+        }
+    }
+
+    /// #1078 r1 F02: the dock redraws on the phone's significant time change (midnight), so a reminder due with the new
+    /// day shows its dot while Home stays open.
+    func testTheDockRedrawsAtMidnight() throws {
+        let text = try source("Views/Widgets/WidgetsDock.swift")
+        XCTAssertTrue(text.contains("let _ = timeChanges"))
+        XCTAssertTrue(text.contains("publisher(for: UIApplication.significantTimeChangeNotification)) { _ in\n            timeChanges &+= 1"))
+    }
+
+    /// #1078 r1 F03, HubDock's `if (service == null) service = all`: Service under All puts the dot and
+    /// "All subjects, maintenance due" on All; a shown Service keeps them.
+    func testAllCarriesTheDotWhenServiceIsntShown() throws {
+        let text = try source("Views/Widgets/WidgetsDock.swift")
+        XCTAssertTrue(text.contains("let allDue = serviceDue && !shown.contains(HubPages.service)"))
+        XCTAssertTrue(text.contains("width: itemWidth,\n                         due: allDue)"))
+        let all = TextCatalog.string("hub_dock_all")
+        XCTAssertEqual(SubjectRow.spokenName(all, due: true), TextCatalog.string("maintenance_tab_due", all))
+        XCTAssertNil(TooltipButton<EmptyView>.hint(tooltip: all, name: SubjectRow.spokenName(all, due: true)))
+        XCTAssertEqual(SubjectRow.spokenName(all, due: false), all)
     }
 }

@@ -193,9 +193,10 @@ struct TooltipButton<Label: View>: View {
         .modifier(TooltipSpoken(name: name, hint: TooltipButton.hint(tooltip: tooltip, name: name)))
     }
 
-    /// The hint VoiceOver hears: the tooltip, unless it's the button's name over again.
+    /// The hint VoiceOver hears: the tooltip, unless the button's name already says it ("Service, maintenance due" with
+    /// the tooltip "Service" is heard once).
     static func hint(tooltip: String, name: String?) -> String? {
-        tooltip.isEmpty || tooltip == name ? nil : tooltip
+        tooltip.isEmpty || name?.hasPrefix(tooltip) == true ? nil : tooltip
     }
 }
 

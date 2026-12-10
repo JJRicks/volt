@@ -1,7 +1,8 @@
 // P54 H1 renders (RENDER_DIR only; remote-test.sh --renders): Widgets Home of the parked simulation at the sizes the
 // census rows need beside HomeEditRenderTests' (375 / 393 / 440 at default and AX5): editing at xxxLarge (the tools row's
 // line glyphs and outline, Undo / Redo, the rename pencil, the plain-heading name), viewing at 320 pt with the largest
-// text (the overview's "Battery" on its line, the photo given way) and at 320 default (the photo kept).
+// text (the overview's "Battery" on its line, the photo given way) and at 320 default (the photo kept); the dock with a
+// maintenance check due at 375 (on All) and wide (on Service).
 // h1-<scene>-<width>-<scheme>-<text>.png
 
 import SwiftUI
@@ -47,6 +48,15 @@ final class HomeWidgetsPolishRenderTests: XCTestCase {
             }
         }
         editor.endEditing()
+        // #1078 r1 F03: a maintenance check due. At 375 Service sits under All, so All carries the dot; wide (a sideways
+        // Pro Max), Service is shown and carries it. h1-dock-due-<width>-<scheme>-default.
+        MaintenanceRenderSeed.seed(model)
+        XCTAssertTrue(model.serviceDue())
+        for scheme in [ColorScheme.dark, .light] {
+            let s = scheme == .dark ? "dark" : "light"
+            try write(drawPage(width: 375, height: 812, category: .large, scheme: scheme), out, "h1-dock-due-375-\(s)-default")
+        }
+        try write(drawPage(width: 956, height: 440, category: .large, scheme: .dark), out, "h1-dock-due-956-dark-default")
         c.close()
     }
 

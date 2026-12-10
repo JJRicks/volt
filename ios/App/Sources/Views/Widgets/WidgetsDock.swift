@@ -179,8 +179,12 @@ struct WidgetsDockFace: View {
     @Environment(\.widgetsWindowWidth) private var windowWidth
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorScheme) private var scheme
+    /// Counts the phone's significant time changes (midnight, a new zone): read below, so the dock redraws and a reminder
+    /// that turns due with the new day shows its dot while Home stays open.
+    @State private var timeChanges = 0
 
     var body: some View {
+        let _ = timeChanges
         let registry = AreaRegistry.shared.subjects
         // The room it's given (else its own width), and the window as Home measured it (else, a test's bare dock, the room).
         let room = self.room > 0 ? self.room : measuredWidth
@@ -196,6 +200,10 @@ struct WidgetsDockFace: View {
         let fullNames = wide && WidgetsDockRule.wideNames(shown.map { measure(HubPages.title($0) ?? $0) },
                                                           room: min(window - 2 * WidgetsDockRule.wideSidePt, room), items: shown.count + 1)
         let captionRoom = itemWidth - 2 * WidgetsDockRule.captionSide
+        // A check is due: Service's tile shows it, or All's when Service isn't shown (HubDock: `if (service == null)
+        // service = all`, then refresh's MaintenanceScreen.markTab).
+        let serviceDue = model.serviceDue()
+        let allDue = serviceDue && !shown.contains(HubPages.service)
         VStack(spacing: 0) {
             // The grab handle (51 x 6, the outline colour): the swipe up it stands for opens the All sheet, as "All" does.
             Capsule().fill(VoltPalette.outline).frame(width: 51, height: 6).padding(.top, 4).padding(.bottom, 2)
@@ -207,7 +215,7 @@ struct WidgetsDockFace: View {
                         let name = HubPages.title(id) ?? id
                         // Service's orange dot while a check is due, and "…, maintenance due" said (HubDock.refresh:
                         // MaintenanceScreen.markTab), as the All sheet's row.
-                        let due = id == HubPages.service && model.serviceDue()
+                        let due = id == HubPages.service && serviceDue
                         // Its full name on a long press (HubDock.item's setTooltipText; parity A19).
                         TooltipButton(tooltip: name, name: SubjectRow.spokenName(name, due: due), action: {
                             // Ui.nav's click: the tick, then the page.
@@ -222,11 +230,14 @@ struct WidgetsDockFace: View {
                     }
                 }
                 let all = TextCatalog.string("hub_all")
-                TooltipButton(tooltip: TextCatalog.string("hub_dock_all"), name: TextCatalog.string("hub_dock_all"), action: {
+                let allName = TextCatalog.string("hub_dock_all")
+                // Spoken "All subjects, maintenance due" while it stands for a due Service (markTab's maintenanceTabDue).
+                TooltipButton(tooltip: allName, name: SubjectRow.spokenName(allName, due: allDue), action: {
                     VoltHaptics.tick()
                     sheet.openAll()
                 }) {
-                    item(icon: "more", caption: WidgetsDockRule.captionRung([all], room: captionRoom, measure: measure), width: itemWidth)
+                    item(icon: "more", caption: WidgetsDockRule.captionRung([all], room: captionRoom, measure: measure), width: itemWidth,
+                         due: allDue)
                 }
                 .buttonStyle(WidgetsDockFace.press)
             }
@@ -241,6 +252,9 @@ struct WidgetsDockFace: View {
             if !ghost { WidgetsDockEdge(wide: wide, scheme: scheme) }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { measuredWidth = $0 }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+            timeChanges &+= 1
+        }
     }
 
     /// Ui.nav's press: the accent at 30/255 in the item's 18 pt corners, and Ui.pressFeedback's 98%.
