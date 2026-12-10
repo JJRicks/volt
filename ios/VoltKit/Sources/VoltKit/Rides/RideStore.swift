@@ -71,7 +71,11 @@ public enum RideStore {
     /// The journal's events.
     public enum Row: Sendable {
         case start(wallMs: Int64, monoMs: Int64, scooterId: String, label: String, direction: String)
-        case sample(wallMs: Int64, monoMs: Int64, values: [String: Sample])
+        /// A committed frame; `frame` is its number (COMMIT's frame column), which the FAST rows after it name.
+        case sample(wallMs: Int64, monoMs: Int64, values: [String: Sample], frame: String = "")
+        /// A FAST row read right after a COMMIT (RowReader's placement; RideStore+Fast.swift): its frame, key, value,
+        /// command and clocks. Accumulator.fast decides whether it counts.
+        case fast(frame: String, key: String, value: Double, command: Int, monoMs: Int64, updatedMs: Int64)
         /// A GAP row. `switchedOff`: the switch-off verdict's own gap (the service's markGapSwitchedOff right after its
         /// markGap, whose reason is "Scooter switched off"), which never breaks the short-ride rule's coverage. Android's
         /// journal replay doesn't read that mark back (only its live recording has it); this replay keeps it, so a
@@ -298,6 +302,18 @@ public enum RideStore {
         var warningStart: Int64 = 0, warningSeen: Int64 = 0, warningReading = Int64.min
         /// The newest listed occurrence ended at a reading of another value (so a flicker may join it again).
         var warningClosedByReading = false
+        /// FAST rows (RideStore+Fast.swift, Accumulator.fast): the last committed frame's number, clocks, elapsed time and
+        /// segment; whether nothing but FAST rows came since its COMMIT; the mono of its segment's first frame and the gap
+        /// count after it (nextSegmentStartMono and accept() agree on where a segment starts); a FAST voltage waiting for
+        /// its current.
+        var fastFrame = "", fastOpen = false
+        var frameMono: Int64 = 0, frameElapsed: Int64 = 0, segmentStartMono: Int64 = 0, frameGaps: Int64 = -1
+        var frameSegment = 0
+        var fastVoltageMono = Int64.min, fastVoltageValue = 0.0
+        /// Full detail only (keepAllPoints): each point's speed and voltage reading clocks (Int64.min for none), and the
+        /// FAST lines (RideStore.Detail).
+        var speedReads: [Int64] = [], electricalReads: [Int64] = []
+        var fastSpeedLine = FastLine(), fastVoltageLine = FastLine(), fastPowerLine = FastLine()
 
         init(id: String, scooterId: String, label: String, wall: Int64, mono: Int64) {
             self.id = id; self.scooterId = scooterId; self.label = label
@@ -322,7 +338,8 @@ public enum RideStore {
             if case let .rename(label) = row { self.label = RideJava.trim(label, 200); return }
             if stopped { return }
             switch row {
-            case let .sample(wall, mono, values): accept(wall, mono, values)
+            case let .sample(wall, mono, values, frame): accept(wall, mono, values); committed(frame)
+            case let .fast(frame, key, value, command, mono, updated): fast(frame, key, value, command, mono, updated)
             case let .gap(wall, mono, switchedOff): gap(wall, mono); if switchedOff { markGapSwitchedOff() }
             case let .heartbeat(wall, mono): heartbeat(wall, mono)
             case .recover: recover()
@@ -346,7 +363,7 @@ public enum RideStore {
         func breakAnchor() { previousPower = nil; previousSpeed = nil }
         /// A recovery or a new gap is never the switch-off verdict's own drop: it clears that mark (#690 review r2), and a
         /// switch-off gap sets it again right after (markGapSwitchedOff).
-        func recover() { recovered = true; gaps += 1; breakAnchor(); openGapSwitchedOff = false; gapBegins(); warningLost(warningSeen) }
+        func recover() { recovered = true; gaps += 1; breakAnchor(); openGapSwitchedOff = false; gapBegins(); warningLost(warningSeen); closeFast() }
         @discardableResult func advance(_ wall: Int64, _ mono: Int64) -> Int64 {
             // Java's long arithmetic wraps; so does this (&-, &+), so a damaged journal's extreme clocks never trap.
             var dt = mono >= lastMono ? mono &- lastMono : 0
@@ -357,7 +374,7 @@ public enum RideStore {
             elapsed &+= dt; lastWall = wall; lastWallKnown = true; lastMono = mono; return dt
         }
         func gap(_ wall: Int64, _ mono: Int64) {
-            advance(wall, mono); gaps += 1; breakAnchor(); openGapSwitchedOff = false; gapBegins()
+            advance(wall, mono); gaps += 1; breakAnchor(); openGapSwitchedOff = false; gapBegins(); closeFast()
             // Volt can't see past a link gap: a code showing then lasted until the gap, at most a reading's age past its last one.
             let seenLimit: Int64 = warningSeen &+ RideStore.maxSensorAgeMs
             warningLost(Swift.max(warningSeen, Swift.min(wall, seenLimit)))
@@ -405,8 +422,8 @@ public enum RideStore {
             }
             return all
         }
-        func heartbeat(_ wall: Int64, _ mono: Int64) { advance(wall, mono); breakAnchor() }
-        func stop(_ wall: Int64, _ mono: Int64) { advance(wall, mono); stopped = true; breakAnchor() }
+        func heartbeat(_ wall: Int64, _ mono: Int64) { advance(wall, mono); breakAnchor(); closeFast() }
+        func stop(_ wall: Int64, _ mono: Int64) { advance(wall, mono); stopped = true; breakAnchor(); closeFast() }
 
         func accept(_ wall: Int64, _ mono: Int64, _ m: [String: Sample]) {
             let previousMono = lastMono
@@ -512,6 +529,14 @@ public enum RideStore {
             let point = Point(wallMs: wall, monotonicMs: mono, elapsedMs: elapsed, segment: Int(Swift.min(Int64(Int32.max), gaps)),
                               speedCoverageMs: speedMs, voltageV: voltage, powerW: power, speedKmh: speed, batteryPercent: soc,
                               odometerKm: odo, chargingState: chargingState, temperatureC: temperature)
+            // FAST rows after this frame map onto its clocks (fast()); a new segment starts where accept() numbers one.
+            closeFast()
+            if frameGaps < 0 || gaps != frameGaps { segmentStartMono = mono }
+            frameGaps = gaps; frameMono = mono; frameElapsed = elapsed; frameSegment = point.segment
+            if keepAllPoints {
+                speedReads.append(speed != nil ? m["speed_kmh"]!.updatedMonoMs : Int64.min)
+                electricalReads.append(voltage != nil ? m["voltage_v"]!.updatedMonoMs : Int64.min)
+            }
             lastPoint = point
             rangeInspector?.accept(point)
             if keepAllPoints { points.append(point) }

@@ -741,6 +741,8 @@ public final class Session {
 
     private func begin(_ frame: MutationFrame) -> ChangeRequest {
         guard state == .ready, mutation == nil else { return .refused(.notConnected, ControlsText.reasonNotConnected) }
+        // No recorded faster reading comes from a read that crossed this write (FastRecording.write).
+        fastRecording.write(scheduler.nowMs)
         mutationSequence += 1
         mutation = Pending(frame: frame, token: mutationSequence)
         queued(frame)
@@ -1065,7 +1067,7 @@ public final class Session {
             let shared = fastShared
             fastShared = false
             let now = scheduler.nowMs
-            let wanted = fastReads.wanted(fasterReadingsEnabled(), fastReady, fasterReadingsInFront(), now)
+            let wanted = fastReads.wanted(fasterReadingsEnabled(), fastReady, fastSpeedForeground, now)
             if !fastReads.send(wanted, fastWriteBusy, now) && (!shared || fastReads.other(now) != .SEND) { pump(); return }
         } else if case .read(.drive) = frame.kind, !entry.discovery {
             fastLink()
@@ -1077,9 +1079,11 @@ public final class Session {
         if entry.fastPower {
             fastPowerQueued = false
             fastPowerOwn = !fastPowerShared
-            let powerWanted = fastPower.wanted(fasterReadingsEnabled(), fastReady, fasterReadingsInFront(), scheduler.nowMs)
+            let powerWanted = fastPower.wanted(fasterReadingsEnabled(), fastReady, fastPowerForeground, scheduler.nowMs)
             if (fastWriteBusy || !powerWanted || !fastPower.free(scheduler.nowMs)) && fastPowerOwn { pump(); return }
-            fastPower.asked(scheduler.nowMs, fastPowerShared)
+            let asked = scheduler.nowMs
+            fastRecording.asked(fastWriteBusy, asked)
+            fastPower.asked(asked, fastPowerShared)
             fastPowerShared = false
         } else if case .read(.battery) = frame.kind, !entry.discovery {
             // The battery poll's own 0x72 never crosses a faster one (FastPowerReads.other; Android #1032, rule 3). While the
@@ -1393,6 +1397,7 @@ public final class Session {
 
     private func beginSecurity(_ frame: MutationFrame, desiredPin: [Character]?) -> SecurityRequest {
         guard state == .ready, mutation == nil else { return .notice(TextCatalog.string("ble_status_not_connected")) }
+        fastRecording.write(scheduler.nowMs)
         mutationSequence += 1
         mutation = Pending(frame: frame, token: mutationSequence, desiredPin: desiredPin)
         queued(frame)
@@ -1428,6 +1433,7 @@ public final class Session {
 
     private func pinReadSent() {
         pinReadPending = true
+        fastRecording.write(scheduler.nowMs)
         pinReadToken = mutation.map { $0.ack ? $0.token : 0 } ?? 0
         pinReadSequence += 1
         let request = pinReadSequence, session = generation
@@ -2027,6 +2033,56 @@ public final class Session {
         fastPower.shown(scheduler.nowMs)
         if fastLoop.start(fasterReadingsEnabled()) { postFastTick(0) }
     }
+    /// Faster readings in ride recordings (2.0.9; FastRecording, RideStore+Fast.swift): the shown samples a recording keeps
+    /// once the next push confirms them. Offered only while a ride records on a link whose reads are showing; the app's
+    /// ride tick drains them (fastRecordingDrain). The reads also run with riding mode closed while a ride records, only
+    /// for readings already showing (owner, Dec 9 2026, Q1): the automatic check stays riding-mode-only.
+    private let fastRecording = FastRecording()
+    /// When the app's ride tick last called fastRecordingTick (-1 none): a ride recording, not a charge recording.
+    private var fastRideTickMs: Int64 = -1
+    private var fastRideRecording: Bool { FastRecording.rideRecording(fastRideTickMs, scheduler.nowMs) }
+    /// The reads' foreground (FastRecording.foreground): Volt in front, or a ride recording with the reading showing.
+    private var fastSpeedForeground: Bool { FastRecording.foreground(fasterReadingsInFront(), fastRideRecording, fastReads.showing()) }
+    private var fastPowerForeground: Bool { FastRecording.foreground(fasterReadingsInFront(), fastRideRecording, fastPower.showing()) }
+    /// For tests: the recording's samples on this link.
+    var fastRecordingForTests: FastRecording { fastRecording }
+
+    /// The app's recording tick (each second while a ride records): the reads that are showing on this link (never a
+    /// scooter being checked: its showing() is false) count as shown, so they keep running with riding mode closed or
+    /// the screen off, and stop within SHOWN_HOLD_MS once the recording ends. Never on the simulator.
+    public func fastRecordingTick() {
+        if simulated || state.isTerminal { return }
+        let t = scheduler.nowMs
+        fastRideTickMs = t
+        if !fasterReadingsEnabled() || state != .ready { return }
+        fastLink()
+        fastReads.layout(fastSpeedLayout())
+        fastPower.supported(fastPowerSupported())
+        var any = false
+        if fastReads.supported() && fastReads.showing() && fastReads.stop() == .NONE { fastReads.shown(t); any = true }
+        if fastPower.supported() && fastPower.showing() && fastPower.stop() == .NONE { fastPower.shown(t); any = true }
+        if any && fastLoop.start(true) { postFastTick(0) }
+    }
+    /// The confirmed fast samples for the frame at mono (RideLibrary.sample). A reading whose use stopped on this link,
+    /// that the check struck, or the switch off, drops what it held and records nothing more on this link; one not showing
+    /// yet (being checked) holds nothing and starts once its verdict shows it (FastRecording.keep). Empty on the simulator
+    /// (which never runs the fast loop).
+    public func fastRecordingDrain(_ mono: Int64) -> [RideStore.Fast] {
+        if simulated { return [] }
+        let on = fasterReadingsEnabled()
+        // The check's strike is read here, not from showing() (refreshed only on the next fast tick), so the samples the
+        // striking push confirmed never leave; a reading not showing yet stays open for a verdict mid-ride (#1057 r1).
+        let c = fastCheckLink
+        fastRecording.keep(true, on, fastReads.stop(), c?.stopped(true) ?? false, fastReads.showing())
+        fastRecording.keep(false, on, fastPower.stop(), c?.stopped(false) ?? false, fastPower.showing())
+        fastRecording.expire(scheduler.nowMs)
+        return fastRecording.drain(mono)
+    }
+    /// Drops every fast sample held for the recording (ride start, a gap or heartbeat tick).
+    public func fastRecordingClear() { fastRecording.clear() }
+    /// The ride ended: no more offers, and the reads riding mode doesn't hold stop within SHOWN_HOLD_MS.
+    public func fastRecordingEnded() { fastRideTickMs = -1; fastRecording.clear() }
+
     /// The newest 0x71 speed accepted for showing (km/h) and when (nowMs), or nil / -1. Never a recording's input.
     public func fastSpeedKmh() -> Double? { state == .ready ? fastReads.sampleKmh() : nil }
     public func fastSpeedMs() -> Int64 { state == .ready ? fastReads.sampleMs() : -1 }
@@ -2121,6 +2177,7 @@ public final class Session {
     private func fastLink() {
         if fastLinked { return }
         fastLinked = true
+        fastRecording.open()
         fastReads.reset(fastSpeedLayout())
         fastPower.reset(fastPowerSupported())
     }
@@ -2161,8 +2218,8 @@ public final class Session {
         if fastQueued && !queue.contains(where: { $0.fast }) { fastQueued = false }
         if fastPowerQueued && !queue.contains(where: { $0.fastPower }) { fastPowerQueued = false }
         let ready = fastReady
-        let enabled = fasterReadingsEnabled(), front = fasterReadingsInFront()
-        let wanted = fastReads.wanted(enabled, ready, front, t), powerWanted = fastPower.wanted(enabled, ready, front, t)
+        let enabled = fasterReadingsEnabled()
+        let wanted = fastReads.wanted(enabled, ready, fastSpeedForeground, t), powerWanted = fastPower.wanted(enabled, ready, fastPowerForeground, t)
         let out = fastReads.outstanding() || fastPower.outstanding(), queued = fastQueued || fastPowerQueued
         if !fastLoop.keep(wanted || powerWanted, out, queued) { fastSummary(ending: true); return }
         // Queued, a read counts as asked only when pump() sends it (its answer is due from then); a read the queue already
@@ -2215,6 +2272,7 @@ public final class Session {
             let kmh: Double = f.cmd == 0x91 ? Double(f.data[3]) : Double(Int(f.data[3]) | Int(f.data[4]) << 8) / 10.0
             let drops = fastReads.disagreements(), before = fastReads.stop()
             fastReads.pushed(kmh, now)
+            fastRecording.speedPush(kmh, now)
             check?.speedReport(kmh, now)
             // A push that drops the chain (it disagreed with the answers) is one answer that didn't agree (judged like
             // one, between two steady reports); a stop it raises reaches the check as one raised by an answer does.
@@ -2227,8 +2285,12 @@ public final class Session {
             // A reply that finds no layout sets it again from the model known now, so its moving evidence counts with faster
             // readings off too (Android #1032 r2, F01; rule 1).
             if !fastReads.supported() { fastSpeedModel() }
-            let before = fastReads.stop(), drops = fastReads.disagreements()
+            let before = fastReads.stop(), drops = fastReads.disagreements(), shownBefore = fastReads.sampleMs()
             fastReads.answered(f.error, Array(f.data.dropFirst()), now)
+            // A new shown speed waits for the next push in the recording (FastRecording).
+            if fastRideRecording && !fastWriteBusy, let shown = fastReads.sampleKmh(), fastReads.sampleMs() != shownBefore {
+                fastRecording.offerSpeed(shown, fastReads.answerAskedMs(), fastReads.sampleMs())
+            }
             // The check judges each unwrapped answer (shown or not) against the reports either side of it when it was
             // asked after the first and landed before the second; a dropped chain is one that didn't agree, and a stop is
             // evidence. Every answer's byte, sure of its band or not: one under walking pace ends the descent's moving
@@ -2249,6 +2311,8 @@ public final class Session {
             check?.powerReport(p.volts, p.amps, now)
             // A push can stop the reads (a held answer it disagrees with): the check hears it as from an answer.
             if before != fastPower.stop() { check?.powerStop(FastVerify.Link.why(fastPower.stop())); fastSummary(ending: true) }
+            // The push judges the power samples a recording holds (FastRecording).
+            fastRecording.powerPush(p.volts, p.amps, now)
         }
         // Every 0x72 reply, its one possible owner (FastPowerReads.reply): the poll's own read's answer (NONE) only resets the
         // faster reads' misses in a row and lets them go again; a faster read's is matched as below. Telemetry takes a shared
@@ -2257,7 +2321,11 @@ public final class Session {
             let power = fastPower.reply(now)
             let feed = power != .OWN, before = fastPower.stop()
             let payload = Array(f.data.dropFirst())
+            let powerShownBefore = fastPower.sampleMs()
             fastPower.answered(f.error, payload, telemetry.currentSignState, now)
+            if fastRideRecording && !fastWriteBusy && fastPower.sampleMs() >= 0 && fastPower.sampleMs() != powerShownBefore {
+                fastRecording.offerPower(fastPower.sampleVolts(), fastPower.sampleAmps(), fastPower.sampleAskedMs(), fastPower.sampleMs())
+            }
             // The check judges every answer of the layout's length to the read out (FastPowerReads shows only those near the
             // push); a stop is its evidence too.
             if let check, power == .OWN || power == .SHARED, before == .NONE, f.error == 0, payload.count == FastPowerReads.LENGTH,

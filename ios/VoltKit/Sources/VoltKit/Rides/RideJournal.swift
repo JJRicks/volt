@@ -238,14 +238,23 @@ public enum RideJournal {
     /// only as a whole BEGIN/SENSOR/COMMIT frame with matching frame number, clocks and counts; a row with an unreadable
     /// number is skipped and drops the frame being read. GAP rows never carry the switch-off mark (Android's replay
     /// doesn't read it back either).
+    ///
+    /// FAST rows (2.0.9, RideStore+Fast.swift): placement first, then their own parse. Every record but a FAST row closes
+    /// the FAST rows after a COMMIT; a FAST row read while they are open (right after an accepted COMMIT, nothing else
+    /// since) becomes a `.fast` row, and Accumulator.fast decides whether it counts. A FAST row never touches the frame
+    /// being read (as builds before 2.0.9 leave it for an event they don't know), and one that doesn't parse is ignored
+    /// on its own (Android #1053 r1, F08).
     struct RowReader {
         private var started = false
+        private var fastOpen = false
         private var pending: [String: Reading]?
         private var pendingFrame = ""
         private var pendingWall: Int64 = 0, pendingMono: Int64 = 0
         private var expectedSensors = -1
 
         mutating func take(_ r: [String]) -> RideStore.Row? {
+            if r.count == 15 && r[0] == "1" && r[1] == RideStore.fastRow { return fast(r) }
+            fastOpen = false
             if r.count != 15 || r[0] != "1" { pending = nil; return nil }
             let event = r[1]
             guard let wall = javaParseLong(r[3]), let mono = javaParseLong(r[4]) else { pending = nil; return nil }
@@ -281,7 +290,8 @@ public enum RideJournal {
                 }
                 let values = pending!.mapValues { $0.sample }
                 pending = nil
-                return .sample(wallMs: wall, monoMs: mono, values: values)
+                fastOpen = true
+                return .sample(wallMs: wall, monoMs: mono, values: values, frame: r[5])
             case "GAP": pending = nil; return .gap(wallMs: wall, monoMs: mono)
             case "HEARTBEAT": pending = nil; return .heartbeat(wallMs: wall, monoMs: mono)
             case "RECOVER": pending = nil; return .recover
@@ -291,6 +301,13 @@ public enum RideJournal {
             case "DIRECTION": return .direction(r[13])
             default: return nil
             }
+        }
+        /// A FAST row (RideStore.read's FAST branch): only one right after a COMMIT can count; its value and sensor clock
+        /// must be there and every number parse, else it is ignored on its own. Its wall time is never read.
+        private func fast(_ r: [String]) -> RideStore.Row? {
+            guard started, fastOpen, !r[7].isEmpty, !r[11].isEmpty, let value = javaParseDouble(r[7]), let command = javaParseInt(r[10]),
+                  let mono = javaParseLong(r[4]), let updated = javaParseLong(r[11]) else { return nil }
+            return .fast(frame: r[5], key: r[6], value: value, command: command, monoMs: mono, updatedMs: updated)
         }
     }
 
@@ -427,6 +444,9 @@ public enum RideJournal {
         var pending: [[String]]?
         for row in try records(text) {
             if row.count != 15 { continue }
+            // A FAST row inside a frame (never written by Volt) is dropped and the frame kept, as a replay ignores it and
+            // keeps the frame (Android #1053 r2, F04). Other rows Volt doesn't know still end the frame.
+            if pending != nil && row[0] == "1" && row[1] == RideStore.fastRow { continue }
             switch row[1] {
             case "BEGIN": pending = [row]
             case "SENSOR": if pending != nil && pending!.count <= maxMetrics { pending!.append(row) }
@@ -461,6 +481,7 @@ public enum RideJournal {
             var pending: [[String]]?
             try forEachRecord(in: file) { row in
                 if row.count != 15 { return }
+                if pending != nil && row[0] == "1" && row[1] == RideStore.fastRow { return }
                 switch row[1] {
                 case "BEGIN": pending = [row]
                 case "SENSOR": if pending != nil && pending!.count <= maxMetrics { pending!.append(row) }

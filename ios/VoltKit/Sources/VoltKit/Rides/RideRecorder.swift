@@ -82,7 +82,9 @@ public final class RideRecorder {
     /// readings only from its own scooter (the link's profile is the ride's scooterId). Returns whether the service would
     /// ask the scooter for a refresh now (every second tick while connected).
     @discardableResult
-    public func record(wallMs: Int64, monoMs: Int64, link: RideAutoStopPolicy.Link, metrics: [Metric]) throws -> Bool {
+    /// `fast`: the confirmed faster readings for this frame (FastRecording.drain), written after it as FAST rows; a gap or
+    /// heartbeat tick writes none (the caller clears them).
+    public func record(wallMs: Int64, monoMs: Int64, link: RideAutoStopPolicy.Link, metrics: [Metric], fast: [RideStore.Fast] = []) throws -> Bool {
         guard let rideScooter = library.activeScooterId else { return false }
         lastRecordMono = monoMs
         let ours = link.connected && link.profile == rideScooter
@@ -101,7 +103,7 @@ public final class RideRecorder {
             return false
         }
         gapMarked = false
-        try library.sample(wallMs: wallMs, monoMs: monoMs, metrics: metrics)
+        try library.sample(wallMs: wallMs, monoMs: monoMs, metrics: metrics, fast: fast)
         samples += 1
         return samples % 2 == 0
     }
