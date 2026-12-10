@@ -13,7 +13,7 @@ iPhone; earlier sections stay as they are (RELEASING.md). The bottom section, un
 for the iPhone's first release; when that release ships, its own section says so and carries the date. The sheet doesn't show on a first install, so these notes reach testers updating from an
 earlier build, and they're the source for the store listing's text.
 
-## 2.0.8 — unreleased
+## 2.0.9 — unreleased
 
 Volt's first iPhone release: the Android app's companion for your electric scooter, now on the iPhone. It talks to the
 scooter over Bluetooth, with no account and no server of its own. Your data leaves the phone in files you send, share
@@ -34,4 +34,4 @@ and the map area).
 - **Security.** Handlebar PIN and proximity unlock, on scooters that have them.
 - **Back up & restore,** including backups made by Volt for Android.
 - **No scooter yet?** Try Volt with a simulated UT5 MAX.
-- **Languages.** English for now; the other ten come in a later version.
+- **Languages.** English, plus the same ten beta languages as Volt for Android.

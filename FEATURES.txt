@@ -1,5 +1,5 @@
 VOLT — MODEL-AWARE FEATURE AVAILABILITY
-Current version: 2.0.8 (versionCode 68)
+Current version: 2.0.9 (versionCode 69)
 Recognised: every scooter in NAVEE's model catalog, by the Model ID it
 advertises, and pictured where a photo exists. Controls follow the official
 app's per-model list (the two S2 Model IDs, newer than that list, get the
@@ -29,7 +29,29 @@ or sponsored by NAVEE.
 That historical release introduced no new scooter command or decoded telemetry field.
 See VERIFICATION.txt for executed checks and physical validation limits.
 
-NEW IN 2.0.8
+NEW IN 2.0.9
+------------
+- Ride recordings keep the faster live readings (read-only 0x71 speed and
+  0x72 voltage/current) as FAST journal rows: from the start on the
+  pre-verified UT5 Ultra X family (2585), elsewhere each kind once Volt's
+  riding-mode check has confirmed it; only answers the next own update
+  agrees with (at most 5 a second per kind); also with riding mode
+  closed or the screen off while a ride records. Max speed, peak power and
+  the expanded graph use them; earlier rides unchanged.
+- Riding mode: Volume buttons Normal/Ignored (default Normal; in backups);
+  Ignored keeps volume up/down from changing media volume while riding
+  mode is open, with an on-screen volume slider; a one-time question,
+  when stopped, after a held volume button. Phone side only.
+- Lock honesty: every lock switch shows "Updating..." in the confirmed
+  state's colours until the scooter confirms; what is sent is unchanged.
+- Restore: a determinate bar with the step and its count while opening,
+  reviewing and restoring a backup; faster restores; a merge review no
+  longer needs the rides' space twice.
+- Experimental controls: an energy recovery try the scooter takes now
+  notes under Worked here that some models may not change how they ride.
+Full list: CHANGELOG.md.
+
+PREVIOUSLY IN 2.0.8
 ------------
 - Setup asks first: one question a page (key or backup, keeping the
   NAVEE app, what you have to hand), then the best ways in, first one

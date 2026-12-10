@@ -9,7 +9,7 @@ public enum AppBackup {
     /// may come from (BackupArchive refuses a higher one with "needs a newer app"), and the version code the iPhone
     /// writes into its own backups, so Android reads them as its own. Raised with Android's: AndroidVersionCodeTests fails
     /// the moment the manifest moves past it.
-    public static let ANDROID_VERSION_CODE: Int32 = 68
+    public static let ANDROID_VERSION_CODE: Int32 = 69
 
     /// Stages a picked file (BackupArchive.stage), then renames its scooter identifiers to the iPhone's spelling.
     /// `progress`: the Restore screen's bar for opening the file (2.0.9); the file's size fills its first part.

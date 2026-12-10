@@ -15,7 +15,7 @@ settings:
   base:
     # Android's versionName (AndroidManifest.xml): the iPhone carries Android's version numbers, and a release bump moves
     # both (RELEASING.md; VoltKit's AppVersionMatchesAndroidTests checks it).
-    MARKETING_VERSION: "2.0.8"
+    MARKETING_VERSION: "2.0.9"
     # A placeholder: every build writes the real build number into the app's and the extension's built Info.plist,
     # Android's versionCode × 100000 + the commits since its bump (Config/build-number.sh; ios/README.md, "Build number").
     CURRENT_PROJECT_VERSION: "1"
