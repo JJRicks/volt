@@ -157,7 +157,7 @@ final class RidesParityRenderTests: XCTestCase {
         shots.append(("p54-chart-full-393-default-light", chart(), 393, 852, .large, .light))
         shots.append(("p54-compare-700-default-dark", compare(), 700, 840, .large, .dark))
         for shot in shots {
-            let image = snapshot(shot.1, model, shot.2, shot.3, shot.4, shot.5)
+            let image = wholeScreen(shot.1, model, shot.2, shot.3, shot.4, shot.5)
             try XCTUnwrap(image.pngData()).write(to: out.appendingPathComponent(shot.0 + ".png"))
         }
         // The phone journal can't be read (a folder where the file should be): the load fails, Preview · Retry.
@@ -165,14 +165,14 @@ final class RidesParityRenderTests: XCTestCase {
         try FileManager.default.removeItem(at: journal)
         try FileManager.default.createDirectory(at: journal, withIntermediateDirectories: true)
         for (label, size) in [("default", DynamicTypeSize.large), ("ax5", .accessibility5)] {
-            let image = snapshot(chart(), model, 393, 852, size, .dark)
+            let image = wholeScreen(chart(), model, 393, 852, size, .dark)
             try XCTUnwrap(image.pngData()).write(to: out.appendingPathComponent("p54-chart-full-retry-393-\(label)-dark.png"))
         }
     }
 
     /// One whole screen as the phone shows it (no stitching): the view in a window of that size.
     @MainActor
-    private func snapshot(_ view: AnyView, _ model: AppModel, _ width: CGFloat, _ height: CGFloat, _ type: DynamicTypeSize,
+    private func wholeScreen(_ view: AnyView, _ model: AppModel, _ width: CGFloat, _ height: CGFloat, _ type: DynamicTypeSize,
                           _ style: UIUserInterfaceStyle) -> UIImage {
         let host = UIHostingController(rootView: view
             .environment(\.dynamicTypeSize, type)
