@@ -256,7 +256,9 @@ public final class FastRecordingTest {
         check(ble.contains("public List<RideStore.Fast> fastRecordingDrain(long mono){\n        if(simulating())return Collections.emptyList();")
                 && ble.contains("public void fastRecordingTick(){\n        if(simulating())return;"), "case 17: nothing while simulating");
         check(ble.contains("fastReads.pushed(kmh,now());fastRecording.speedPush(kmh,now());") && ble.contains("fastSummary(true);}\n                // The push judges the power samples a recording holds (FastRecording).\n                fastRecording.powerPush(p.volts,p.amps,now());"), "every push judges");
-        check(ble.contains("fastGeneration=generation;fastRecording.open();") && ble.contains("timeouts.active(p==null?null:p.id);fastRecording.clear();profileSelected();"), "a new link opens, a scooter switch clears");
+        // A scooter switch can't happen while a ride records (ScooterService.scooterChangeUnavailable), and it ends the link
+        // first: the next link's fastLink() opens the recording afresh.
+        check(ble.contains("fastGeneration=generation;fastRecording.open();"), "a new link opens afresh");
         check(svc.contains("rideStartMono);ble.fastRecordingClear();") || svc.contains("TimeZone.getDefault().getID());ble.fastRecordingClear();"), "ride start clears");
         check(svc.indexOf("ble.fastRecordingEnded();") >= 0 && svc.indexOf("ble.fastRecordingEnded();") < svc.indexOf("stopped=rides.stop("), "the stop ends it before STOP is written");
         check(svc.contains("ble.fastRecordingClear();\n                                    if (!gapMarked)"), "a gap or heartbeat tick clears");

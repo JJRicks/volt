@@ -1856,10 +1856,9 @@ public final class BleController {
     public void profileSelected(){ScooterProfiles.Profile p=profiles.active();if(test!=null&&!test.terminal()&&(p==null||!p.id.equals(test.profileId))){test.onProfileSwitch(now());event("Guided test interrupted");changed();}}
     /**
      * A scooter switch (My scooters' Use, Find at a new address, an owner import, forgetting the current scooter): the
-     * timeout tally starts again for a different profile (FindNearby.Timeouts.active), any faster readings held for a
-     * recording are dropped (a profile change; ScooterService refuses one while a ride records), then profileSelected().
+     * timeout tally starts again for a different profile (FindNearby.Timeouts.active), then profileSelected().
      */
-    public void scooterSwitched(){ScooterProfiles.Profile p=profiles.active();timeouts.active(p==null?null:p.id);fastRecording.clear();profileSelected();}
+    public void scooterSwitched(){ScooterProfiles.Profile p=profiles.active();timeouts.active(p==null?null:p.id);profileSelected();}
     /** What an unfinished test needs now; null when it no longer exists. Never writes. */
     public GuidedTest.Review reviewTest(String testId){
         TestJournal.Entry e=testJournal.find(testId);if(e==null)return null;ScooterProfiles.Profile p=profile();
