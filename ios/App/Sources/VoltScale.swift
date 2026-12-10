@@ -31,6 +31,8 @@ enum VoltType {
     // Shared building blocks (Ui.java).
     /// A page's title (MainActivity.java:1966).
     static let pageTitle = VoltTypeSpec(.bold, 24, .largeTitle)
+    /// A page header's back link ("‹ Home": MainActivity.backLink, :2029, 13.5 sp medium).
+    static let backLink = VoltTypeSpec(.medium, 13.5, .subheadline)
     /// Body text and a row's name (Ui.settingRow, Ui.java:668).
     static let body = VoltTypeSpec(.regular, 15, .body)
     /// A row's name in Controls (Ui.toggleRow's 15 sp heading, Ui.java:588).

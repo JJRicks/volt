@@ -164,7 +164,7 @@ struct SetupTextLink: View {
 
 extension Route {
     /// Add a scooter's account number page for a picked scooter (SetupArea registers it).
-    static func addAccount(_ sighting: UUID) -> Route { Route("settings.scooters.add.account", item: sighting.uuidString) }
+    static func addAccount(_ sighting: UUID) -> Route { Route(addAccountPage, item: sighting.uuidString) }
 }
 
 /// What the account number's key means for a picked scooter that Volt already has saved.

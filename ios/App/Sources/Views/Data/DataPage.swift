@@ -231,8 +231,8 @@ private struct DataPageBody: View {
     let exitSimulation: () -> Void
 
     var body: some View {
-        VoltPage(title: "", page: HubPages.data) {
-            if let connection { DataTitle(connection: connection) } else { DataTitleText(live: false) }
+        // Live Stats' title with its live dot stays fixed above the page, as Android's header keeps it (addPageTitle).
+        VoltPage(title: "", page: HubPages.data, titleView: AnyView(title)) {
             DataSectionTabs(selection: $choices.section)
                 .padding(.top, 2).padding(.bottom, 2)
             section
@@ -243,6 +243,10 @@ private struct DataPageBody: View {
             .padding(.top, 6)
         }
         .navigationTitle("")
+    }
+
+    @ViewBuilder private var title: some View {
+        if let connection { DataTitle(connection: connection) } else { DataTitleText(live: false) }
     }
 
     @ViewBuilder private var section: some View {
