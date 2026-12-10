@@ -1222,7 +1222,7 @@ public final class FastSpeedReadsTest {
         String ble = new String(Files.readAllBytes(new File("src/com/jjricks/volt/BleController.java").toPath()), java.nio.charset.StandardCharsets.UTF_8);
         int pump = ble.indexOf("private void pump(){");
         String p = ble.substring(pump, ble.indexOf("private boolean admitQueuedMutation(){", pump));
-        check(p.contains("if(!fastReads.send(fastReads.wanted(fastEnabled(),fastReady(),visible,now()),fastWriteBusy(),now())&&(!shared||fastReads.other(now())!=FastSpeedReads.Other.SEND)){pump();return;}}"),
+        check(p.contains("if(!fastReads.send(fastReads.wanted(fastEnabled(),fastReady(),fastSpeedForeground(),now()),fastWriteBusy(),now())&&(!shared||fastReads.other(now())!=FastSpeedReads.Other.SEND)){pump();return;}}"),
                 "our queued read that doesn't go as ours goes only as another sender's that may (shared)");
         check(p.contains("else if(frame.length==7&&cmd==FastSpeedReads.CMD){fastLink();if(fastReads.other(now())!=FastSpeedReads.Other.SEND){pump();return;}}"),
                 "another sender's 0x71 joins ours or waits out our late window, on this link's state");
@@ -1687,11 +1687,11 @@ public final class FastSpeedReadsTest {
         check(b.due(wanted(b, 300), false, 300), "after a dropped read the next is due as usual");
         check(b.send(b.wanted(true, true, true, 300), false, 300) && b.outstanding() && b.reads() == 1, "still wanted: sent and asked");
         String ble = new String(Files.readAllBytes(new File("src/com/jjricks/volt/BleController.java").toPath()), java.nio.charset.StandardCharsets.UTF_8);
-        check(ble.contains("if(frame==fastQueued){fastQueued=null;boolean shared=fastShared;fastShared=false;if(!fastReads.send(fastReads.wanted(fastEnabled(),fastReady(),visible,now()),fastWriteBusy(),now())&&(!shared||fastReads.other(now())!=FastSpeedReads.Other.SEND)){pump();return;}}"),
+        check(ble.contains("if(frame==fastQueued){fastQueued=null;boolean shared=fastShared;fastShared=false;if(!fastReads.send(fastReads.wanted(fastEnabled(),fastReady(),fastSpeedForeground(),now()),fastWriteBusy(),now())&&(!shared||fastReads.other(now())!=FastSpeedReads.Other.SEND)){pump();return;}}"),
                 "pump rechecks wanted at the radio; a read another one joined still goes, as that sender's (review of #1027, F02)");
         check(ble.contains("if(existing==fastQueued&&frame!=existing)fastShared=true;") && ble.contains("fastQueued=frame;fastShared=false;send(frame);"),
                 "send() records a read joining our queued 0x71, and each new one starts unshared");
-        check(ble.contains("if((fastWriteBusy()||!fastPower.wanted(fastEnabled(),fastReady(),visible,now())||!fastPower.free(now()))&&fastPowerOwn){pump();return;}"),
+        check(ble.contains("if((fastWriteBusy()||!fastPower.wanted(fastEnabled(),fastReady(),fastPowerForeground(),now())||!fastPower.free(now()))&&fastPowerOwn){pump();return;}"),
                 "our own queued 0x72 is rechecked at the radio too");
         check(ble.contains("boolean ready=fastReady();"), "the tick and the radio judge the same link");
     }

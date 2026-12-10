@@ -263,7 +263,7 @@ if navee_l10n_active; then
 fi
 # Faster readings in ride recordings (2.0.9: RideStore's FAST rows, the expanded chart's merge). RideStoreFastTest reads the
 # Everything export with RideExportEverythingTest's reader (tests/l10n/ride-export-everything.sources).
-if navee_l10n_active; then sources+=("$TEST_DIR/RideStoreFastTest.java" "$TEST_DIR/FastRideFixture.java" "$TEST_DIR/RideChartDataFastTest.java"); fi
+if navee_l10n_active; then sources+=("$TEST_DIR/RideStoreFastTest.java" "$TEST_DIR/FastRideFixture.java" "$TEST_DIR/RideChartDataFastTest.java" "$APP_DIR/src/com/jjricks/volt/FastRecording.java" "$TEST_DIR/FastRecordingTest.java" "$TEST_DIR/FastRecordingReplayTest.java"); fi
 # A list may name a source the lines above already compile; javac rejects a file given twice.
 unique_sources=(); seen_sources=$'\n'
 for source in "${sources[@]}"; do
@@ -422,6 +422,8 @@ for name in StockVoltageReferenceTest; do java -cp "$TEST_BUILD_DIR/classes" "co
 bash "$TEST_DIR/build-version-test.sh"
 # The validation runner's manifest stays under Android 16's cap of 100 instrumentation elements (ValidationPart).
 python3 -I "$TEST_DIR/validation-manifest-test.py"
+# The owner-ride checker for faster readings in ride recordings (tools/fast_recording_check.py) on synthetic journals.
+python3 -I "$TEST_DIR/fast-recording-check-test.py"
 # Which CI jobs run for which changed paths and events, duplicate runs, stale commits (tools/ci/ci_plan.py).
 python3 -I "$TEST_DIR/ci-plan-test.py"
 # The iPhone workflow's trigger paths cover every file its tests depend on (tools/ci/ios_paths_check.py).
@@ -434,4 +436,4 @@ cat "$SITE_TEST_LOG"
 if (( site_status != 0 )); then echo "site-homepage-test.py failed (exit $site_status)" >&2; exit "$site_status"; fi
 # Localization suites from tests/l10n/*.sources (see above), from the repository root.
 for name in ${l10n_tests[@]+"${l10n_tests[@]}"}; do (cd "$APP_DIR" && java -cp "$TEST_BUILD_DIR/classes" "com.jjricks.volt.$name"); done
-if navee_l10n_active; then for name in RideStoreFastTest RideChartDataFastTest; do (cd "$APP_DIR" && java -cp "$TEST_BUILD_DIR/classes" "com.jjricks.volt.$name"); done; fi
+if navee_l10n_active; then for name in RideStoreFastTest RideChartDataFastTest FastRecordingTest FastRecordingReplayTest; do (cd "$APP_DIR" && java -cp "$TEST_BUILD_DIR/classes" "com.jjricks.volt.$name"); done; fi
