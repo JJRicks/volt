@@ -16,7 +16,7 @@ final class SettingsPagesPolishTests: XCTestCase {
     /// 24-unit square plus `bleed` on each side. Before RD1a the canvas was the square, so the speaker's outer wave
     /// (Ui.drawSymbol's arc to x = 25) lost its right edge.
     func testEveryLineIconFitsTheRoomItIsDrawnIn() {
-        let keys = VoltLineIcon.drawn.union(VoltLineIcon.drawnForSetup).union(VoltLineIcon.drawnForRiding)
+        let keys = VoltLineIcon.drawn.union(VoltLineIcon.drawnForSetup).union(VoltLineIcon.drawnForRiding).union(VoltLineIcon.drawnForEdit)
         let room = CGRect(x: -VoltLineIcon.bleed, y: -VoltLineIcon.bleed, width: 24 + 2 * VoltLineIcon.bleed, height: 24 + 2 * VoltLineIcon.bleed)
         for key in keys.sorted() {
             let (strokes, fills) = VoltLineIcon.paths(key)

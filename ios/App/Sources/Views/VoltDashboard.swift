@@ -16,7 +16,8 @@ struct VoltDashboard: View {
     var cancel: (() -> Void)? = nil
     /// Closes the held note (a refused key's), which stays through the automatic reconnect until then.
     var dismissNote: () -> Void = {}
-    /// Home's header (CleanHomeScreen): the name switches scooter (My scooters), the gear opens Settings.
+    /// Clean Home's header (CleanHomeScreen): the name switches scooter (My scooters), the gear opens Settings. Widgets
+    /// Home's name is a plain heading (DashboardScreen.nameLine).
     var openScooters: (() -> Void)? = nil
     var openSettings: (() -> Void)? = nil
     /// Clean Home's search button (CleanHomeScreen's, before Settings): opens Search with its field focused. Widgets Home's
@@ -439,7 +440,7 @@ struct VoltDashboard: View {
     }
 
     /// Widgets Home's header (DashboardScreen's toolbar): the status line (a tap opens the connection's details), the
-    /// name (My scooters), the RIDE pill and Settings.
+    /// name (a plain heading), the RIDE pill and the pencil.
     private var widgetsHeader: some View {
         VStack(alignment: .leading, spacing: 2) {
             // A tap opens the connection's details (Android's status line is a button); hidden while editing, as Android's.
@@ -471,6 +472,8 @@ struct VoltDashboard: View {
         .padding(.bottom, 4)
         .onGeometryChange(for: CGFloat.self) { (p: GeometryProxy) -> CGFloat in p.size.width } action: { (w: CGFloat) in headerWidth = w }
         .sheet(isPresented: $renaming) { WidgetTextSheet.rename(model) }
+        // No jiggle behind Rename (WidgetsEditor.covers).
+        .onChange(of: renaming) { (_: Bool, up: Bool) in widgets?.cover("rename", up) }
     }
 
     /// The header's one row: the name (with its pencil while editing), RIDE or the edit controls, and Settings.
@@ -527,18 +530,10 @@ struct VoltDashboard: View {
         WidgetsRenamePencil.shown(editing: editing, saved: model.activeScooter != nil, simulating: connection?.isSimulated == true)
     }
 
-    /// The header's name: a button to My scooters where there is one; `fill` takes the row's width (else the pencil
-    /// follows it).
-    @ViewBuilder private func headerName(fill: Bool) -> some View {
-        if let openScooters {
-            Button(action: openScooters) {
-                name.frame(maxWidth: fill ? .infinity : nil, minHeight: VoltMetrics.buttonMinHeight, alignment: .leading).contentShape(Rectangle())
-            }
-            .buttonStyle(.voltRow)
-            .accessibilityLabel(L.switchScooterDescription(state.title))
-        } else {
-            name.frame(maxWidth: fill ? .infinity : nil, alignment: .leading)
-        }
+    /// The header's name: a plain heading, as Android's Widgets name (DashboardScreen.nameLine: no tap, read as a heading;
+    /// only Clean Home's name opens My scooters). `fill` takes the row's width (else the pencil follows it).
+    private func headerName(fill: Bool) -> some View {
+        name.frame(maxWidth: fill ? .infinity : nil, alignment: .leading)
     }
 
     /// DashboardScreen.nameLine: 23 pt bold, at most two lines broken where the system allows (never inside a word), the end cut with "…", never smaller.

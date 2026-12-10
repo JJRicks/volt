@@ -70,7 +70,7 @@ struct HubSearchScreen: View {
         .toolbar(.hidden, for: .navigationBar)
         // The edge swipe back, which iOS turns off with the bar hidden: as Android's Back, it first clears a search being
         // typed and leaves only from an empty field (HubSearchScreen.back; parity A21). VoiceOver's escape does the same.
-        .background(SetupSwipeBack(enabled: true, before: { clearsFirst() }).frame(width: 0, height: 0))
+        .background(SetupSwipeBack(enabled: true, holds: { HubSearchScreen.backClears(query) }, step: { query = "" }).frame(width: 0, height: 0))
         .accessibilityAction(.escape) { if !clearsFirst(), !router.path.isEmpty { router.path.removeLast() } }
         .onReceive(model.connection?.objectWillChange.eraseToAnyPublisher() ?? Empty().eraseToAnyPublisher()) { _ in changes &+= 1 }
         .onAppear {

@@ -25,8 +25,16 @@ struct VoltLineIcon: View {
     static let drawnForRiding: Set<String> = ["trip", "stopwatch", "efficiency", "voltage", "current", "mode", "distance", "recording",
                                               "gps_accuracy", "temperature"]
 
+    /// Widgets Home's edit glyphs that DashboardScreen draws itself (drawGlyph): the header's Undo and Redo, and the
+    /// tools row's Layout grid (and any widget glyph keyed "grid").
+    static let drawnForEdit: Set<String> = ["undo", "redo", "grid"]
+
+    static func draws(_ key: String) -> Bool {
+        drawn.contains(key) || drawnForSetup.contains(key) || drawnForRiding.contains(key) || drawnForEdit.contains(key)
+    }
+
     var body: some View {
-        if VoltLineIcon.drawn.contains(key) || VoltLineIcon.drawnForSetup.contains(key) || VoltLineIcon.drawnForRiding.contains(key) {
+        if VoltLineIcon.draws(key) {
             // The canvas has `bleed` grid units of room on every side beyond the icon's square, which it keeps for
             // layout: a stroke that reaches past the 24-unit grid (the speaker's outer wave ends at 25.9) is drawn
             // whole instead of cut at the square's edge (owner, Dec 9: About's Notifications speaker).
@@ -284,6 +292,24 @@ struct VoltLineIcon: View {
             // The editor bar's move grip: two columns of three dots.
             for x in stride(from: CGFloat(8), through: 16, by: 8) {
                 for y in stride(from: CGFloat(5), through: 19, by: 7) { fills.addEllipse(in: circle(x, y, 1.5)) }
+            }
+        case "undo", "redo":
+            // DashboardScreen.drawGlyph: a hooked arrow back to the left; Redo is the same mirrored.
+            var arrow = Path()
+            arrow.addLines([CGPoint(x: 9, y: 4), CGPoint(x: 4, y: 9), CGPoint(x: 9, y: 14)])
+            arrow.move(to: CGPoint(x: 4, y: 9)); arrow.addLine(to: CGPoint(x: 13, y: 9))
+            arrow.addCurve(to: CGPoint(x: 13, y: 20), control1: CGPoint(x: 22, y: 9), control2: CGPoint(x: 22, y: 20))
+            if key == "redo" {
+                strokes.addPath(arrow, transform: CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: 24, ty: 0))
+            } else {
+                strokes.addPath(arrow)
+            }
+        case "grid":
+            // DashboardScreen.drawGlyph: four 7-unit squares, 1.5 corners, 4 apart.
+            for x in stride(from: CGFloat(3), through: 14, by: 11) {
+                for y in stride(from: CGFloat(3), through: 14, by: 11) {
+                    strokes.addRoundedRect(in: CGRect(x: x, y: y, width: 7, height: 7), cornerSize: CGSize(width: 1.5, height: 1.5))
+                }
             }
         case "trash":
             line(&strokes, 4, 6, 20, 6)

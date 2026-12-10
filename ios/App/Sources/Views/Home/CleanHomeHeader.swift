@@ -35,7 +35,8 @@ struct CleanHomeHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // The status line's band: its text and the room above it, all one target (CleanHeaderFit.statusTargetDp).
-            Button { showingDetails = connection != nil } label: {
+            // Its tooltip, as Widgets Home's: "Connection details" (Clean Home reuses DashboardScreen.statusLine).
+            TooltipButton(tooltip: TextCatalog.string("dashboard_connection_details"), action: { showingDetails = connection != nil }) {
                 HomeStatusText(state: state)
                     .padding(.top, CGFloat(CleanHeaderFit.topDp))
                     .frame(maxWidth: .infinity, alignment: .bottomLeading)
@@ -114,7 +115,7 @@ struct CleanHeaderButton: View {
 
     var body: some View {
         // Its name on a long press, as Android's setTooltipText (parity A19).
-        TooltipButton(tooltip: spoken, action: action) {
+        TooltipButton(tooltip: spoken, name: spoken, action: action) {
             VoltLineIcon(key: icon, size: CleanHeaderButton.iconPt)
                 .foregroundStyle(VoltPalette.text)
                 .frame(width: CGFloat(CleanHeaderFit.discDp), height: CGFloat(CleanHeaderFit.discDp))
@@ -123,6 +124,5 @@ struct CleanHeaderButton: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.voltDisc)
-        .accessibilityLabel(spoken)
     }
 }

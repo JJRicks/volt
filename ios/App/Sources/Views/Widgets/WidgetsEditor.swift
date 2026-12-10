@@ -50,6 +50,13 @@ final class WidgetsEditor: ObservableObject {
     /// How long the notice stays (showNotice: 5 s with an action, 2.5 s without).
     static func noticeSeconds(_ notice: Notice) -> Double { notice.undo ? 5 : 2.5 }
 
+    /// The editor's own sheets over Home just now (Add widget, Layout, a new card's options, Rename): the cards don't
+    /// jiggle behind them, as Android's Grid.canJiggle stops while a dialog has the window's focus.
+    @Published private(set) var covers: Set<String> = []
+    func cover(_ name: String, _ shown: Bool) {
+        if shown { if !covers.contains(name) { covers.insert(name) } } else if covers.contains(name) { covers.remove(name) }
+    }
+
     private var serial = 0
     private func nextSerial() -> Int { serial += 1; return serial }
 

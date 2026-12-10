@@ -162,9 +162,12 @@ struct TooltipTap: Equatable {
 
 /// A Button with Android's tooltip (View.setTooltipText on a clickable view): a tap acts with the button's own press
 /// look (its ButtonStyle, set around it as usual); a long press shows `tooltip` in the Widgets popover and doesn't act.
-/// VoiceOver keeps the button as it was.
+/// VoiceOver hears the button named `name` (else its label's own words) and, where the tooltip says more than that
+/// name, the tooltip as its hint (the status line: "Connection details"; #1062 r1).
 struct TooltipButton<Label: View>: View {
     let tooltip: String
+    /// The button's spoken name, where the caller has one; a tooltip that only repeats it isn't spoken again.
+    var name: String? = nil
     let action: () -> Void
     @ViewBuilder let label: () -> Label
     @State private var shown = false
@@ -186,6 +189,28 @@ struct TooltipButton<Label: View>: View {
         .onChange(of: down) { (_: Bool, now: Bool) in if now { tap.began() } }
         .popover(isPresented: $shown, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
             WidgetTooltipBubble(text: tooltip)
+        }
+        .modifier(TooltipSpoken(name: name, hint: TooltipButton.hint(tooltip: tooltip, name: name)))
+    }
+
+    /// The hint VoiceOver hears: the tooltip, unless the button's name already says it ("Service, maintenance due" with
+    /// the tooltip "Service" is heard once).
+    static func hint(tooltip: String, name: String?) -> String? {
+        tooltip.isEmpty || name?.hasPrefix(tooltip) == true ? nil : tooltip
+    }
+}
+
+/// TooltipButton's spoken name and hint, each only where there is one.
+private struct TooltipSpoken: ViewModifier {
+    let name: String?
+    let hint: String?
+
+    func body(content: Content) -> some View {
+        switch (name, hint) {
+        case let (name?, hint?): content.accessibilityLabel(name).accessibilityHint(hint)
+        case let (name?, nil): content.accessibilityLabel(name)
+        case let (nil, hint?): content.accessibilityHint(hint)
+        case (nil, nil): content
         }
     }
 }
