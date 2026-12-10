@@ -28,7 +28,7 @@
     <string name="riding_volume_keys_ignored" volt:src="1b8b58892736332028406962379b7d7ea0b3951a">Genegeerd</string>
     <string name="riding_volume_keys_note" volt:src="ff6250cba8be1501fbfa6b8f507761dd7f1b4dd4">Sommige telefoonhouders drukken per ongeluk op een volumeknop. Met ‘Genegeerd’ veranderen de knoppen het volume niet zolang de rijmodus open is. In plaats daarvan toont de rijmodus een volumeschuifregelaar. Overal elders en als het scherm uit is, werken de knoppen zoals gewoonlijk.</string>
     <string name="riding_volume" volt:src="caea7e83ed3ad8e36236a8fbe532819f12d5db10">Volume</string>
-    <string name="riding_volume_short" volt:src="eae3519331ca9ce6a66a27e53f89379bc6f9325d">Volume</string>
+    <string name="riding_volume_short" volt:src="eae3519331ca9ce6a66a27e53f89379bc6f9325d" volt:attempt="2">Volume</string>
     <string name="riding_volume_down" volt:src="a67b97e0037c284c675c93aaf014df8ee70c8e96">Volume verlagen</string>
     <string name="riding_volume_up" volt:src="34404b4a9e2680874251d277bd1c733e8d13b6df">Volume verhogen</string>
     <string name="riding_volume_slider" volt:src="22c279abb55da2092af3af575db222cef4b0a0b8">Mediavolume</string>

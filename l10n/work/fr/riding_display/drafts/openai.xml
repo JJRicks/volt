@@ -28,7 +28,7 @@
     <string name="riding_volume_keys_ignored" volt:src="1b8b58892736332028406962379b7d7ea0b3951a">Ignorés</string>
     <string name="riding_volume_keys_note" volt:src="ff6250cba8be1501fbfa6b8f507761dd7f1b4dd4">Certains supports de téléphone appuient par accident sur un bouton de volume. L’option « Ignorés » empêche les boutons de modifier le volume tant que le mode de conduite est ouvert. Un curseur de volume s’affiche à la place. Les boutons fonctionnent normalement partout ailleurs et lorsque l’écran est éteint.</string>
     <string name="riding_volume" volt:src="caea7e83ed3ad8e36236a8fbe532819f12d5db10">Volume</string>
-    <string name="riding_volume_short" volt:src="eae3519331ca9ce6a66a27e53f89379bc6f9325d">Volume</string>
+    <string name="riding_volume_short" volt:src="eae3519331ca9ce6a66a27e53f89379bc6f9325d" volt:attempt="2">Volume</string>
     <string name="riding_volume_down" volt:src="a67b97e0037c284c675c93aaf014df8ee70c8e96">Baisser le volume</string>
     <string name="riding_volume_up" volt:src="34404b4a9e2680874251d277bd1c733e8d13b6df">Augmenter le volume</string>
     <string name="riding_volume_slider" volt:src="22c279abb55da2092af3af575db222cef4b0a0b8">Volume des contenus multimédias</string>

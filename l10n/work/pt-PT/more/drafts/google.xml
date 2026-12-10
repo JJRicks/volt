@@ -533,5 +533,5 @@
     <string name="more_scooters_unreadable_confirm_body" volt:src="df6033571207ddf96ea9b2ab5cf0441acbf46fae" volt:attempt="2">As trotinetes que a Volt consegue ler mantêm-se na tua lista. O resto fica neste telemóvel, sem alterações, e vai para a tua próxima cópia de segurança.</string>
     <string name="more_scooters_unreadable_first" volt:src="e4a033a8c66af852e56ce85909d909c96cb122f9">Primeiro, põe de parte os dados guardados das trotinetes que a Volt não consegue ler, em «As minhas trotinetes».</string>
     <string name="more_lab_faster_readings" volt:src="7b7f35368c90212059114251c64accea07367b43">Leituras em direto mais rápidas</string>
-    <string name="more_lab_faster_readings_sub" volt:src="283ead0d7c2842d5f2cbe5a6f3ad42dc29712cc5">O modo de condução pede leituras em direto à trotinete entre as suas próprias atualizações. As gravações de viagens também as usam, assim que a Volt as confirmar na tua trotinete. Usa um pouco mais de Bluetooth.</string>
+    <string name="more_lab_faster_readings_sub" volt:src="283ead0d7c2842d5f2cbe5a6f3ad42dc29712cc5" volt:attempt="2">O modo de condução pede à trotinete leituras em direto entre as suas próprias atualizações. As gravações de viagens também as utilizam, assim que a Volt as tiver confirmado na tua trotinete. Utiliza um pouco mais de Bluetooth.</string>
 </resources>

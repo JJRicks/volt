@@ -28,7 +28,7 @@
     <string name="riding_volume_keys_ignored" volt:src="1b8b58892736332028406962379b7d7ea0b3951a">Ignorowane</string>
     <string name="riding_volume_keys_note" volt:src="ff6250cba8be1501fbfa6b8f507761dd7f1b4dd4">Niektóre uchwyty na telefon przypadkowo naciskają przycisk głośności. Opcja „Ignorowane” sprawia, że przyciski nie zmieniają głośności, gdy tryb jazdy jest otwarty, a zamiast tego w trybie jazdy wyświetla się suwak głośności. W pozostałych miejscach oraz przy wyłączonym ekranie przyciski działają jak zwykle.</string>
     <string name="riding_volume" volt:src="caea7e83ed3ad8e36236a8fbe532819f12d5db10">Głośność</string>
-    <string name="riding_volume_short" volt:src="eae3519331ca9ce6a66a27e53f89379bc6f9325d">Głośność</string>
+    <string name="riding_volume_short" volt:src="eae3519331ca9ce6a66a27e53f89379bc6f9325d" volt:attempt="2">Głośność</string>
     <string name="riding_volume_down" volt:src="a67b97e0037c284c675c93aaf014df8ee70c8e96">Zmniejsz głośność</string>
     <string name="riding_volume_up" volt:src="34404b4a9e2680874251d277bd1c733e8d13b6df">Zwiększ głośność</string>
     <string name="riding_volume_slider" volt:src="22c279abb55da2092af3af575db222cef4b0a0b8">Głośność multimediów</string>

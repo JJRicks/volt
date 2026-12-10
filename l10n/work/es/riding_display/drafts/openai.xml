@@ -28,7 +28,7 @@
     <string name="riding_volume_keys_ignored" volt:src="1b8b58892736332028406962379b7d7ea0b3951a">Ignorados</string>
     <string name="riding_volume_keys_note" volt:src="ff6250cba8be1501fbfa6b8f507761dd7f1b4dd4">Algunos soportes para teléfono presionan un botón de volumen por accidente. «Ignorados» impide que los botones cambien el volumen mientras el modo de conducción está abierto y muestra en su lugar un control de volumen. Los botones funcionan como siempre en el resto de la app y mientras la pantalla está apagada.</string>
     <string name="riding_volume" volt:src="caea7e83ed3ad8e36236a8fbe532819f12d5db10">Volumen</string>
-    <string name="riding_volume_short" volt:src="eae3519331ca9ce6a66a27e53f89379bc6f9325d">Volumen</string>
+    <string name="riding_volume_short" volt:src="eae3519331ca9ce6a66a27e53f89379bc6f9325d" volt:attempt="2">Volumen</string>
     <string name="riding_volume_down" volt:src="a67b97e0037c284c675c93aaf014df8ee70c8e96">Bajar volumen</string>
     <string name="riding_volume_up" volt:src="34404b4a9e2680874251d277bd1c733e8d13b6df">Subir volumen</string>
     <string name="riding_volume_slider" volt:src="22c279abb55da2092af3af575db222cef4b0a0b8">Volumen multimedia</string>
