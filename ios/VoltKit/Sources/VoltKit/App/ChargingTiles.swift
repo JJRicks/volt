@@ -20,7 +20,7 @@ public struct ChargingTiles: Equatable, Sendable {
         let status = e.charging ? (noChargeLimit ? ChargingEstimate.knownFullCutoff(e.status) : e.status) : nil
         let time = ChargingDisplay.reading(widgetLabels(e.targetPercent, noChargeLimit: noChargeLimit), e,
                                            limit ? e.remainingMinutesToLimit : e.remainingMinutesToFull, status)
-        return ChargingTiles(watts: e.inputWatts.map { ChargingText.watts(JavaFormat.fixed($0, 0)) }, time: time)
+        return ChargingTiles(watts: e.inputWatts.map { ChargingText.watts(Fmt.decimal(.us, $0, 0)) }, time: time)
     }
 
     /// chargeTimeLabels(…, widget: true): full, short and compact. A limit below 100% is "To 80% limit"; otherwise the
@@ -28,7 +28,7 @@ public struct ChargingTiles: Equatable, Sendable {
     public static func widgetLabels(_ target: Double?, noChargeLimit: Bool) -> [String] {
         let named = ChargeTimeReadings.namedTarget(target, noChargeLimit)
         if let named, named < 100 {
-            let percent = ChargingText.percent(JavaFormat.fixed(named, 0))
+            let percent = ChargingText.percent(Fmt.decimal(.us, named, 0))
             let name = TextCatalog.string("dashboard_charge_to_limit", percent)
             return [name, name, ChargingText.timeToCompact(percent)]
         }

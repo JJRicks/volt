@@ -84,16 +84,8 @@ public enum RideHistoryText {
         s.label.isEmpty ? TextCatalog.string("rides_default_name") : s.label
     }
 
-    /// String.format(Locale.US, "%,d", value).
-    static func grouped(_ value: Int64) -> String {
-        let digits = String(value.magnitude)
-        var out = ""
-        for (i, c) in digits.enumerated() {
-            if i > 0 && (digits.count - i) % 3 == 0 { out += "," }
-            out.append(c)
-        }
-        return value < 0 ? "-" + out : out
-    }
+    /// Fmt.groupedInteger(Locale.US, value) (and String.format(Fmt.locale(Locale.US), "%,d")): "12,345" in English.
+    static func grouped(_ value: Int64) -> String { Fmt.groupedInteger(.us, value) }
 
     /// Math.round for the magnitudes shown here (half up).
     static func javaRound(_ value: Double) -> Int64 {
@@ -298,12 +290,12 @@ public enum RideHistoryText {
     }
 
     /// RidesScreen.storageSize: the saved rides' size ("640 KB", "3.4 MB"; at least 1 KB), or nothing when none are
-    /// saved. Decimal kilobytes and megabytes, digits as Locale.US writes them.
+    /// saved. Decimal kilobytes and megabytes (Fmt.decimal(Locale.US, …)).
     public static func storageSize(_ bytes: Int64) -> String {
         if bytes <= 0 { return "" }
         if bytes < 1_000_000 {
-            return TextCatalog.string("fmt_quantity", JavaFormat.fixed(Swift.max(1, Double(bytes) / 1000.0), 0), TextCatalog.string("rides_unit_kilobyte"))
+            return TextCatalog.string("fmt_quantity", Fmt.decimal(.us, Swift.max(1, Double(bytes) / 1000.0), 0), TextCatalog.string("rides_unit_kilobyte"))
         }
-        return TextCatalog.string("fmt_quantity", JavaFormat.fixed(Double(bytes) / 1e6, 1), TextCatalog.string("rides_unit_megabyte"))
+        return TextCatalog.string("fmt_quantity", Fmt.decimal(.us, Double(bytes) / 1e6, 1), TextCatalog.string("rides_unit_megabyte"))
     }
 }

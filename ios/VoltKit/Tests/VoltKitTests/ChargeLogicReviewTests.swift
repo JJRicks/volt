@@ -70,7 +70,9 @@ final class ChargeLogicReviewTests: XCTestCase {
         // Whole values stay whole, whatever the locale.
         XCTAssertEqual(LearnedCurveWords.minutes(3, locale: Locale(identifier: "de_DE")), TextCatalog.string("stats_charge_duration_minutes", "3"))
         // A shown language's display locale (Fmt.displayLocale) gives its separator.
-        let german = DisplayLocale.locale(language: "de", current: Locale(identifier: "en_US"))
-        XCTAssertEqual(LearnedCurveWords.decimal(0.25, 1, german), "0,3")
+        XCTAssertEqual(Fmt.symbols(.phone, language: "de", current: Locale(identifier: "en_US")).decimal(0.25, 1), "0,3")
+        TextCatalog.withLanguage("de") {
+            XCTAssertEqual(LearnedCurveWords.minutes(2.5), TextCatalog.string("stats_charge_duration_minutes", "2,5"))
+        }
     }
 }

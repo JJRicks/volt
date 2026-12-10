@@ -32,6 +32,21 @@ enum RidingMetrics {
     /// Android's TOUCH_DP: every control in riding mode.
     static let touch: CGFloat = 56
     static let labelSize: CGFloat = 15
+    /// The frame's margin at each side (upright, and sideways inside the safe area): no control lies nearer the edge,
+    /// less the burn-in drift (RidingBurnIn.AMPLITUDE_DP).
+    static let margin: CGFloat = 16, sideMargin: CGFloat = 20
+}
+
+private struct RidingLockFrameKey: EnvironmentKey {
+    static let defaultValue: ((CGRect) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    /// Tests: the stopped controls' Lock bar in the window, as laid out (the edge swipe's strip keeps clear of it).
+    var ridingLockFrame: ((CGRect) -> Void)? {
+        get { self[RidingLockFrameKey.self] }
+        set { self[RidingLockFrameKey.self] = newValue }
+    }
 }
 
 /// The window riding mode fills, and the shape rules RidingScreen takes from it (Configuration.screenWidthDp and
@@ -49,6 +64,9 @@ enum RidingWindow {
 
     /// A window this short sideways puts the speed's unit beside it and makes Trace's cards inline (side && short).
     static func short(_ window: CGSize) -> Bool { Int(window.height) < RidingFocus.SHORT_HEIGHT_DP }
+
+    /// A phone's window (RidingScreen.narrow: screenWidthDp under 600).
+    static func narrow(_ window: CGSize) -> Bool { Int(window.width) < 600 }
 
     /// The whole window from a reader inside its safe area: the size plus the insets around it.
     static func size(_ g: GeometryProxy) -> CGSize {
@@ -100,7 +118,7 @@ struct RidingView: View {
 
     var body: some View {
         RidingWindowReader { window in
-            screen(side: RidingWindow.side(window, typeSize: typeSize), short: RidingWindow.short(window))
+            screen(side: RidingWindow.side(window, typeSize: typeSize), short: RidingWindow.short(window), window: window)
         }
         .nightVision(amount: s.nightAmount)
         // Riding mode is built dark whenever night vision shows, even in a Light app (RidingNight.palette).
@@ -116,13 +134,14 @@ struct RidingView: View {
         #endif
     }
 
-    private func screen(side: Bool, short: Bool) -> some View {
+    private func screen(side: Bool, short: Bool, window: CGSize) -> some View {
         let learningSheet = Binding(get: { model.learningSheet }, set: { model.learningSheet = $0 })
         return ZStack {
             VoltPalette.background.ignoresSafeArea()
             VStack(spacing: 0) {
                 if s.simulating { RidingSimulationBanner() }
-                RidingTopBar(model: model, leave: leave, openEditor: { if model.openPicker() { editorOpen = true } }, alertOver: alertInline)
+                RidingTopBar(model: model, leave: leave, openEditor: { if model.openPicker() { editorOpen = true } }, alertOver: alertInline,
+                             narrow: RidingWindow.narrow(window))
                     .overlay(alignment: .leading) {
                         // Over the top bar between back and the end: the status pill, tune and moon under it.
                         if alertInline, let look = s.alert {
@@ -140,21 +159,16 @@ struct RidingView: View {
                         .padding(.bottom, side ? 10 : 14)
                         .transition(.opacity)
                 }
-                HStack(spacing: 16) {
-                    if s.powerBarOn {
-                        RidingPowerBar(watts: s.barWatts, direction: s.barDirection, drawW: s.scaleDrawW, regenW: s.scaleRegenW)
-                            .frame(width: side ? 40 : 44)
-                    }
-                    RidingFrameView(model: model, side: side, short: short)
-                }
+                RidingBody(model: model, side: side, short: short)
                 if s.sliderShown { RidingBrightnessSlider(model: model) }
             }
-            .padding(.horizontal, side ? 20 : 16)
+            .padding(.horizontal, side ? RidingMetrics.sideMargin : RidingMetrics.margin)
             .padding(.top, 8)
             .padding(.bottom, 12)
             .offset(x: CGFloat(s.driftX), y: CGFloat(s.driftY))
         }
         .environment(\.ridingLearning, learningHook)
+        .environment(\.ridingWindow, window)
         .sheet(item: learningSheet) { RidingRangeLearningSheet(sheet: $0) }
     }
 }
@@ -189,23 +203,45 @@ struct RidingTopBar: View {
     /// Back stays reachable beside it.
     static func hidden(alertOver: Bool) -> Set<Part> { alertOver ? [.status, .warning, .tune, .moon] : [] }
 
+    /// The window is under 600 pt wide (RidingScreen.narrow): the warning chip's shorter rungs.
+    var narrow = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The tune disc's show and hide (RidingDisc): its place beside the pill grows as it fades and grows in.
+    @State private var tune = RidingDiscMotionState()
+
     var body: some View {
         let hidden = RidingTopBar.hidden(alertOver: alertOver)
         HStack(spacing: 10) {
             RidingDisc(glyph: .back, spoken: TextCatalog.string("riding_back"), action: leave)
                 .accessibilityHidden(hidden.contains(.back))
-            RidingStatusPill(snapshot: s).padding(.leading, 2)
-                .accessibilityHidden(hidden.contains(.status))
-            if let code = s.warning { RidingWarningChip(code: code).accessibilityHidden(hidden.contains(.warning)) }
-            if s.stoppedShown {
-                RidingDisc(glyph: .tune, spoken: TextCatalog.string("riding_layout_choose"), action: openEditor)
-                    .accessibilityHidden(hidden.contains(.tune))
-                    .transition(.scale.combined(with: .opacity))
+            HStack(spacing: 0) {
+                RidingStatusPill(snapshot: s).padding(.leading, 2)
+                    .accessibilityHidden(hidden.contains(.status))
+                if let code = s.warning {
+                    RidingWarningChip(code: code, rungs: RidingWarningChip.rungs(code, narrow: narrow, connected: s.ready), stale: s.warningStale)
+                        .padding(.leading, 10)
+                        .accessibilityHidden(hidden.contains(.warning))
+                }
+                if tune.present {
+                    RidingDisc(glyph: .tune, spoken: TextCatalog.string("riding_layout_choose"), action: openEditor)
+                        .frame(width: RidingMetrics.touch, height: RidingMetrics.touch)
+                        .modifier(RidingDiscFrame(progress: tune.progress, part: .tune(place: RidingMetrics.touch + 10)))
+                        // Taps only while it's meant to show, never while it shrinks away.
+                        .allowsHitTesting(s.stoppedShown)
+                        .accessibilityHidden(hidden.contains(.tune) || !s.stoppedShown)
+                }
             }
             RidingDisc(glyph: .moon(filled: s.night), spoken: s.nightSpoken, action: { model.toggleNight() })
                 .accessibilityHidden(hidden.contains(.moon))
         }
-        .animation(RidingModel.reduceMotion() ? nil : .easeInOut(duration: 0.25), value: s.stoppedShown)
+        .onAppear { if s.stoppedShown { followTune(true) } }
+        .onChange(of: s.stoppedShown) { _, shown in followTune(shown) }
+    }
+
+    private func followTune(_ shown: Bool) {
+        RidingDiscMotionState.follow($tune, shown: shown, reduceMotion: RidingModel.reduceMotionOverride ?? reduceMotion) { [model] in
+            model.snapshot.stoppedShown
+        }
     }
 }
 
@@ -314,14 +350,27 @@ struct RidingStatusPill: View {
     }
 }
 
+/// The scooter's warning code (RidingScreen.showStatus): "Scooter code 36", then "Code 36" where that doesn't fit; on a
+/// phone (a window under 600 pt) "Code 36", or the number alone while the link is down so the chip yields room to the
+/// Reconnecting or Not connected pill. A stale code dims to 60 %.
 struct RidingWarningChip: View {
     let code: String
+    let rungs: [String]
+    var stale = false
+
+    static func rungs(_ code: String, narrow: Bool, connected: Bool) -> [String] {
+        if narrow && !connected { return [code] }
+        if narrow { return [TextCatalog.string("riding_warning_code_short", code)] }
+        return [TextCatalog.string("riding_warning_code", code), TextCatalog.string("riding_warning_code_short", code)]
+    }
+
     var body: some View {
-        RidingLadder(rungs: [TextCatalog.string("riding_warning_code", code), TextCatalog.string("riding_warning_code_short", code), code],
-                     size: 15, weight: .semibold, color: .white)
+        RidingLadder(rungs: rungs, size: 15, weight: .semibold, color: .white, autoSize: true)
             .padding(.horizontal, 16)
             .frame(height: RidingMetrics.touch)
             .background(Capsule().fill(VoltPalette.accent))
+            .opacity(stale ? 0.6 : 1)
+            .accessibilityElement(children: .ignore)
             .accessibilityLabel(TextCatalog.string("riding_warning_spoken", code))
     }
 }
@@ -362,10 +411,15 @@ struct RidingLadder: View {
     }
 
     enum Rung: Equatable { case text(String, CGFloat), icon(String), nothing }
+
+    /// A label's icon rung (Label.show's glyph): Volt's line icon at 1.2 times the text size, in the muted colour.
+    static func glyph(_ key: String, size: CGFloat) -> some View {
+        VoltLineIcon(key: key, size: (size * 1.2).rounded()).foregroundStyle(VoltPalette.muted)
+    }
     /// The rungs in the order they're tried: each name at each size, then the icon, then nothing.
     static func rungs(_ names: [String], sizes: [CGFloat], icon: String?) -> [Rung] {
         var all: [Rung] = names.flatMap { name in sizes.map { Rung.text(name, $0) } }
-        if let icon { all.append(.icon(RidingIcons.symbol(icon))) }
+        if let icon { all.append(.icon(icon)) }
         all.append(.nothing)
         return all
     }
@@ -399,7 +453,7 @@ struct RidingLadder: View {
             ForEach(Array(RidingLadder.rungs(rungs, sizes: sizes, icon: icon).enumerated()), id: \.offset) { _, rung in
                 switch rung {
                 case .text(let name, let size): Text(name).font(.custom(weight.rawValue, fixedSize: size)).lineLimit(1).fixedSize()
-                case .icon(let symbol): Image(systemName: symbol).font(.system(size: sizes.first ?? size)).fixedSize()
+                case .icon(let key): RidingLadder.glyph(key, size: sizes.first ?? size)
                 case .nothing: Text("")
                 }
             }
@@ -420,7 +474,7 @@ struct RidingLadder: View {
                     .onAppear { measured = RidingLadderMeasure(rungs: rungs, fit: i) }
             }
             Group {
-                if let icon { Image(systemName: RidingIcons.symbol(icon)).font(.system(size: top)).fixedSize() } else { Text("") }
+                if let icon { RidingLadder.glyph(icon, size: top) } else { Text("") }
             }
             .onAppear { measured = RidingLadderMeasure(rungs: rungs, fit: -1) }
         }
@@ -431,7 +485,7 @@ struct RidingLadder: View {
             if rungs.isEmpty {
                 Text("")
             } else if shown == RidingNameGroup.ICON, let icon {
-                Image(systemName: RidingIcons.symbol(icon)).font(.system(size: top)).fixedSize()
+                RidingLadder.glyph(icon, size: top)
             } else {
                 Text(rungs[Swift.min(Swift.max(0, shown), rungs.count - 1)]).font(.custom(weight.rawValue, fixedSize: top)).lineLimit(1)
             }
@@ -494,47 +548,6 @@ struct RidingNameGroupHolder: ViewModifier {
 
 extension View {
     func ridingNameGroup() -> some View { modifier(RidingNameGroupHolder()) }
-}
-
-// MARK: the power bar
-
-/// The tall power bar: draw rises from the zero line to the top at the draw scale; regen falls below it (RidingFrames.powerY).
-struct RidingPowerBar: View {
-    let watts: Double?
-    let direction: RidingValues.Direction
-    let drawW: Double
-    let regenW: Double
-
-    enum Fill: Equatable { case draw, regen, unknown }
-    /// The bar's colour (PowerBar.onDraw): draw in the accent, muted when the direction is unknown; below zero, green
-    /// only for regen the scooter confirmed, muted for inferred regen (it keeps its side, not the colour).
-    static func fill(watts: Double, direction: RidingValues.Direction) -> Fill {
-        if watts >= 0 || !direction.regen { return direction == .UNKNOWN ? .unknown : .draw }
-        return direction == .REGEN ? .regen : .unknown
-    }
-    private var color: Color {
-        switch RidingPowerBar.fill(watts: watts ?? 0, direction: direction) {
-        case .draw: return VoltPalette.accent
-        case .regen: return VoltPalette.ok
-        case .unknown: return VoltPalette.muted
-        }
-    }
-    var body: some View {
-        GeometryReader { g in
-            let h = g.size.height
-            let zero = CGFloat(RidingFrames.TRACE_ZERO) * h
-            let y = watts.map { CGFloat(RidingFrames.powerY($0, RidingValues.PowerScale(drawW: drawW, regenW: regenW))) * h } ?? zero
-            ZStack(alignment: .top) {
-                RoundedRectangle(cornerRadius: 10).fill(VoltPalette.track)
-                Rectangle().fill(color)
-                    .frame(height: abs(zero - y))
-                    .offset(y: min(zero, y))
-                Rectangle().fill(VoltPalette.text.opacity(0.6)).frame(height: 2).offset(y: zero - 1)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-        }
-        .accessibilityHidden(true)
-    }
 }
 
 // MARK: the brightness slider

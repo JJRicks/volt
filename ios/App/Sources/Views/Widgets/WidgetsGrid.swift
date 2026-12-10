@@ -440,13 +440,17 @@ struct WidgetsGrid: View {
         finger = nil
     }
 
-    /// A card's frame: its cells, rounded at both edges as Android rounds them, less the gap.
+    /// A card's frame: its cells, rounded at both edges, less the gap. Android (Grid.onMeasure/onLayout) rounds the left
+    /// and right edges, but the top and the height each on their own (round(y × row), round(h × row) − 10 dp): in its
+    /// pixels that moves a card's foot at most 1 px. Rounded to the iPhone's whole points, it moved it a whole point (9 pt
+    /// under the setting tiles at the largest text, where a row is 64 × 53/17 = 199.5 pt), so the foot is rounded as
+    /// the top is and the gap below a card is the grid's 10 pt at every text size.
     static func frame(_ cell: DashboardLayout.Cell, columnWidth: CGFloat, rowHeight: CGFloat) -> CGRect {
         let left = (CGFloat(cell.x) * columnWidth).rounded()
         let right = (CGFloat(cell.x + cell.w) * columnWidth).rounded()
         let top = (CGFloat(cell.y) * rowHeight).rounded()
-        let height = (CGFloat(cell.h) * rowHeight).rounded() - gap
-        return CGRect(x: left, y: top, width: max(1, right - left - gap), height: max(1, height))
+        let bottom = (CGFloat(cell.y + cell.h) * rowHeight).rounded()
+        return CGRect(x: left, y: top, width: max(1, right - left - gap), height: max(1, bottom - top - gap))
     }
 }
 

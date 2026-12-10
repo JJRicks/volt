@@ -103,7 +103,7 @@ public enum StatsChartRules {
     public static func value(_ key: String, _ raw: Double, units: String, temperature: String) -> String {
         let n = number(key, raw, units: units, temperature: temperature)
         let digits = Swift.abs(n) >= 1000 ? 0 : 1
-        let shown = JavaFormat.fixed(n, digits)
+        let shown = Fmt.decimal(.us, n, digits)
         let code = unit(key, units: units, temperature: temperature)
         return code.isEmpty ? shown : TextCatalog.string("fmt_quantity", shown, unitSymbol(code))
     }

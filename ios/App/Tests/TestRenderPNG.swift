@@ -14,6 +14,13 @@ enum TestRenderPNG {
         try XCTUnwrap(image(view, width: width, type: type, scheme: scheme, prepare: prepare).pngData()).write(to: url)
     }
 
+    /// #1042's light renders name the look as UIKit's style; the same drawing as `scheme:` above.
+    @MainActor
+    static func png<V: View>(_ view: V, width: CGFloat, type: DynamicTypeSize, to url: URL, style: UIUserInterfaceStyle,
+                             prepare: (() -> Void)? = nil) throws {
+        try png(view, width: width, type: type, to: url, scheme: style == .light ? .light : .dark, prepare: prepare)
+    }
+
     /// The same drawing as an image (2x), for tests that read its pixels as well (`height` taller to see more).
     @MainActor
     static func image<V: View>(_ view: V, width: CGFloat, type: DynamicTypeSize, scheme: ColorScheme = .dark,

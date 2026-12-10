@@ -77,10 +77,21 @@ enum AppSettingsState {
     static var prefs: Prefs { Prefs.standard() }
 
     /// The text scale drawn with (Ui's clamp of text_scale), and the language shown (Settings › Language), set into the
-    /// places the views read them from.
+    /// places the views read them from. At launch before the model is built, in a background launch too (AppSession),
+    /// and on every change (AppSettingsRoot), as Android applies its locale before anything is made (#1036 r1 F05).
     static func applyScaleAndLanguage() {
         VoltTextScale.factor = CGFloat(TextSize.applied(prefs.stored(TextSize.pref) ?? TextSize.fallback))
+        let before = TextCatalog.language
         TextCatalog.chosenLanguage = AppLanguages.shown(choice: prefs.stored(PrefsRegistry.App.appLanguage) ?? "")
+        if TextCatalog.language != before { languageChanged() }
+    }
+
+    /// The shown language changed: what iOS keeps as registered (the sounding alarm's Stop) is registered again, and
+    /// the connection's published controls are worded again (their rows keep text; #1036 r1 F05, F08). Called from a
+    /// view's body too, so the publish waits for the next turn.
+    static var languageChanged: () -> Void = {
+        SystemNoticeCenter.languageChanged()
+        DispatchQueue.main.async { AppSession.current?.model?.languageChanged() }
     }
 
     /// The locale dates and times are formatted in (Fmt.displayLocale of the language shown).
@@ -163,6 +174,13 @@ enum VoltHaptics {
         guard enabled else { return }
         played.append(on ? "toggle-on" : "toggle-off")
         UIImpactFeedbackGenerator(style: on ? .rigid : .light).impactOccurred(intensity: on ? 0.7 : 0.5)
+    }
+
+    /// Haptics.reject: a requested change didn't happen (riding mode's stopped Lock refused or put back).
+    @MainActor static func reject() {
+        guard enabled else { return }
+        played.append("reject")
+        UINotificationFeedbackGenerator().notificationOccurred(.error)
     }
 }
 

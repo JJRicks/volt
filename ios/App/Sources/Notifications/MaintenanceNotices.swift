@@ -8,8 +8,9 @@
 // What iOS can't do and how it's handled: Android's daily job checks every scooter once a day even when Volt isn't
 // open. A suspended iPhone app runs nothing, so a reminder that falls due by time is planned in advance: one notification
 // per scooter for the moment the next one falls due (noon of its due day, or a snooze's end), worked out by the same
-// MaintenanceNotify.evaluate that posts, and planned again at launch, after every change and after every check. A
-// background refresh (MaintenanceJob) runs Android's daily check when iOS allows one, which iOS doesn't promise. A
+// MaintenanceNotify.evaluate that posts, and planned again at launch, after every change, after every check and after a
+// language change (AppModel.languageChanged: the new words). A background refresh (MaintenanceJob) runs Android's daily
+// check when iOS allows one, which iOS doesn't promise. A
 // reminder due by distance can only fall due with an odometer reading, so it posts at the next connection, as on Android.
 
 import Foundation

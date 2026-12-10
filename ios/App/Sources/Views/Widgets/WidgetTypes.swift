@@ -321,8 +321,8 @@ struct SettingTile: View {
         var short: String? = nil
         /// Its readback has no words: VoiceOver hears ", unreadable value" after its name (#941 F02).
         var unreadable = false
-        /// A labelled sentinel the resolver won't change from (#979 F06, QuickAccessActions.sentinelRefused): muted, no lead
-        /// accent, at 65%, and VoiceOver hears the Controls row's words after the value (refusedNote).
+        /// A labelled sentinel the resolver won't change from (#979 F06, QuickAccessActions.sentinelRefused): muted words, no
+        /// lead accent, and VoiceOver hears the Controls row's words after the value (refusedNote).
         var refusedNote: String? = nil
         var refused: Bool { refusedNote != nil }
     }
@@ -396,16 +396,22 @@ struct SettingTile: View {
     /// here; #941 F03: a value such as "Dual motor" gets that last step before anything is cut).
     static let valueSizes: [CGFloat] = [19, 17.5, 16, 14.5, 13.5, 19 * 12 / 18]
 
-    /// QuickAccessGrid.measureTile: a toggle tile's power cue gives way when its value (full, else short) doesn't fit at
-    /// the floor size beside it, so the words get the room before an ellipsis does (#941 F03). Other tiles keep their
-    /// chevron. `width` is the tile's own width (0 before it's measured: the cue stays).
+    /// QuickAccessGrid.measureTile: a tile narrower than cueMinWidth (times the text scale, at least 1) has no cue, its
+    /// chevron or power cue (Android's icon GONE), so at 320 pt with four tiles a value such as the charge limit's "80%"
+    /// gets the room instead of an ellipsis (P4, port I). A wider toggle tile's power cue gives way when its value (full,
+    /// else short) doesn't fit at the floor size beside it, so the words get the room before an ellipsis does (#941
+    /// F03); a wider chevron tile keeps its chevron. `width` is the tile's own width (0 before it's measured: the cue stays).
     static func showsCue(width: CGFloat, toggle: Bool, full: String, short: String?, type: DynamicTypeSize) -> Bool {
-        guard toggle, width > 0 else { return true }
+        guard width > 0 else { return true }
+        if width < cueMinWidth * max(1, WidgetsGrid.textScale(type)) { return false }
+        guard toggle else { return true }
         let font = VoltTypeSpec(.bold, valueSizes.last!, .title3).uiFont(type)
         let room = width - 2 * 14 - 28 - 8
         let words = [full] + (short.map { [$0] } ?? [])
         return words.contains { ceil(($0 as NSString).size(withAttributes: [.font: font]).width) <= room }
     }
+    /// QuickAccessGrid.measureTile: a tile shows its cue from 110 dp wide (times max(1, ui.textScale × fontScale)).
+    static let cueMinWidth: CGFloat = 110
     struct Rung: Hashable { let words: String; let size: CGFloat }
     /// Every size of the full value, then every size of the short one.
     static func rungs(_ full: String, _ short: String?) -> [Rung] {
@@ -450,26 +456,13 @@ struct SettingTile: View {
         let highlight = lead && l.live && !l.refused
         let ink: Color = highlight ? .white : l.live && !l.refused ? VoltPalette.text : VoltPalette.muted
         Button(action: tap) {
-            HStack(alignment: .center, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    ViewThatFits(in: .horizontal) {
-                        Text(SettingTile.label(entry)).lineLimit(1).fixedSize()
-                        WidgetGlyph(key: entry.icon, size: 15)
-                    }
-                    .font(VoltTypeSpec(.regular, 14, .subheadline).font)
-                    .foregroundStyle(highlight ? Color.white.opacity(0.86) : VoltPalette.muted)
-                    SettingTileValue(full: l.value, short: l.short).foregroundStyle(ink)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if l.toggle && SettingTile.showsCue(width: width, toggle: true, full: l.value, short: l.short, type: typeSize) {
-                    Image(systemName: "power").font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(l.on && l.available ? VoltPalette.accentText : VoltPalette.muted)
-                        .frame(width: 28, height: 28).overlay(Circle().strokeBorder(VoltPalette.muted.opacity(0.6), lineWidth: 1))
-                } else if !l.toggle {
-                    Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(ink)
-                }
+            // QuickAccessGrid.measureTiles: a tile keeps to its row (the card's cell, so the grid's 10 pt gap stays around
+            // it). 8 pt above and below where the row holds that; a shorter row (a one-row card at the default text size)
+            // takes 3 (tileCompact), and the value steps down its ladder to the room left under the label.
+            ViewThatFits(in: .vertical) {
+                tileBody(l, highlight: highlight, ink: ink, vertical: SettingTile.verticalPadding)
+                tileBody(l, highlight: highlight, ink: ink, vertical: SettingTile.compactVerticalPadding)
             }
-            .padding(.horizontal, 14).padding(.vertical, 8)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .background(RoundedRectangle(cornerRadius: 20, style: .continuous)
@@ -478,12 +471,43 @@ struct SettingTile: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        // QuickAccessGrid: the refused tile at 65%, as a blocked charge control's.
-        .opacity(l.refused ? 0.65 : 1)
+        // A refused tile is drawn whole, its words muted (above): QuickAccessGrid's tiles never take the 65% that its
+        // circles and squares take (#1018 review).
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(SettingTile.spokenName(entry) + (l.unreadable ? TextCatalog.string("dashboard_model_tile_desc_unreadable") : ""))
         .accessibilityValue(SettingTile.spokenValue(l))
         .accessibilityAddTraits(.isButton)
+    }
+
+    /// QuickAccessGrid.measureTile's padding above and below: 8, or 3 in a row too short for that (tileCompact).
+    static let verticalPadding: CGFloat = 8
+    static let compactVerticalPadding: CGFloat = 3
+
+    /// The name over the value, and the toggle's cue or the chevron, at `vertical` above and below. The name at a
+    /// reading's name size (QuickAccessGrid's tile label: 12.5 sp, as a reading tile's), straight above the value with no
+    /// gap between the two lines (the label and the value in one LinearLayout).
+    private func tileBody(_ l: Look, highlight: Bool, ink: Color, vertical: CGFloat) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 0) {
+                ViewThatFits(in: .horizontal) {
+                    Text(SettingTile.label(entry)).lineLimit(1).fixedSize()
+                    WidgetGlyph(key: entry.icon, size: 15)
+                }
+                .font(VoltType.readingLabel.font)
+                .foregroundStyle(highlight ? Color.white.opacity(0.86) : VoltPalette.muted)
+                SettingTileValue(full: l.value, short: l.short).foregroundStyle(ink)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            let cue = SettingTile.showsCue(width: width, toggle: l.toggle, full: l.value, short: l.short, type: typeSize)
+            if cue && l.toggle {
+                Image(systemName: "power").font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(l.on && l.available ? VoltPalette.accentText : VoltPalette.muted)
+                    .frame(width: 28, height: 28).overlay(Circle().strokeBorder(VoltPalette.muted.opacity(0.6), lineWidth: 1))
+            } else if cue {
+                Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(ink)
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, vertical)
     }
 }
 
@@ -495,7 +519,9 @@ struct SettingTileValue: View {
     let short: String?
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
+        // Across and down: the largest rung as wide as the line and as tall as the room under the name (measureTile's
+        // room: the row less the padding and the label).
+        ViewThatFits(in: [.horizontal, .vertical]) {
             ForEach(SettingTile.rungs(full, short), id: \.self) { rung in
                 Text(rung.words).font(VoltTypeSpec(.bold, rung.size, .title3).font).lineLimit(1).fixedSize()
             }

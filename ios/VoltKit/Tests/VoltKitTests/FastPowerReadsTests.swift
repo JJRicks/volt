@@ -493,11 +493,12 @@ final class FastPowerReadsTests: XCTestCase {
             v.fastPower(r.sampleW(), r.sampleMs())
             let shown = v.shownPower(t)
             check(Swift.abs((shown.watts ?? 0) - volts[i] * amps[i]) < 1e-6 && shown.direction == .DRAW, "riding mode shows it: \(String(describing: shown.watts))")
+            check(v.shownPowerReading(t)?.sourceCmd == 0x72, "the bar glides to it")
             check(Swift.abs((v.power(t).watts ?? 0) - 62.0 * 58.3) < 1e-6, "power() itself stays on the push in between")
         }
         r.pushed(64.9, -0.1, 2050); v.sample(RidingValues.POWER_KEY, 64.9 * -0.1, 0x90, 2050)
         check(r.stop() == .NONE, "no stop through the cut")
-        check(v.shownPower(2060).watts == 64.9 * -0.1, "the newer push is shown again")
+        check(v.shownPower(2060).watts == 64.9 * -0.1 && v.shownPowerReading(2060)?.sourceCmd == 0x90, "the newer push is shown again")
     }
 
     /// Braking: regen shows before the push says so (pushes 43.0 A then -5.9 A; reads -2.2 and -3.0 between).
@@ -645,7 +646,7 @@ final class FastPowerReadsTests: XCTestCase {
         unsigned.sample(RidingValues.SIGN_KEY, 254, 0x79, 900)
         unsigned.sample(RidingValues.POWER_KEY, 300, 0x90, 1000)
         unsigned.fastPower(-250.0, 1300)
-        check(unsigned.shownPower(1310).watts == 300, "a current this scooter doesn't sign: the push stays")
+        check(unsigned.shownPower(1310).watts == 300 && unsigned.shownPowerReading(1310)?.sourceCmd == 0x90, "a current this scooter doesn't sign: the push stays")
     }
 
     /// Stale or disagreeing: the push.

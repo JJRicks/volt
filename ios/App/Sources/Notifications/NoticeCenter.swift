@@ -110,9 +110,23 @@ final class SystemNoticeCenter: NSObject, NoticeCenter, UNUserNotificationCenter
         super.init()
         // Set at launch, before the app finishes launching, so a tap that opened Volt is heard.
         center.delegate = self
+        SystemNoticeCenter.registered = true
+        center.setNotificationCategories(SystemNoticeCenter.categories())
+    }
+
+    /// The categories in the language shown now: the sounding alarm's Stop. iOS keeps an action's title as registered.
+    static func categories() -> Set<UNNotificationCategory> {
         let stop = UNNotificationAction(identifier: "stop", title: L.alarmStop, options: [])
-        center.setNotificationCategories([UNNotificationCategory(identifier: SystemNoticeCenter.alarmCategory, actions: [stop],
-                                                                 intentIdentifiers: [], options: [.customDismissAction])])
+        return [UNNotificationCategory(identifier: alarmCategory, actions: [stop], intentIdentifiers: [], options: [.customDismissAction])]
+    }
+
+    /// Whether iOS's center was set up (the app's; tests with a stand-in center never touch iOS's).
+    private static var registered = false
+
+    /// The shown language changed (AppSettingsState.languageChanged): the categories again, in it (#1036 r1 F05).
+    static func languageChanged() {
+        guard registered else { return }
+        UNUserNotificationCenter.current().setNotificationCategories(categories())
     }
 
     func permission(_ answer: @escaping (NoticePermission) -> Void) {

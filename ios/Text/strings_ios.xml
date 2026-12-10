@@ -119,6 +119,15 @@
     <string name="ios_alert_sounds_off" volt:safety="alarm">Sounds are off for Volt in Settings</string>
     <string name="ios_alert_background" volt:safety="alarm">While a charge alert waits, Volt stays connected in the background for up to 12 hours. The low battery alert needs Volt to be connected already.</string>
     <string name="ios_backup_owner_only_review" volt:safety="owner-key">Scooter access only. This file contains no rides or other app data.</string>
+    <string name="ios_backup_close_title">Close Back up &amp; restore?</string>
+    <!-- The restore review's last note (Android's backup_closes_when_done): on the iPhone Volt never closes; closing
+         the page after the restore reloads Volt's data. -->
+    <string name="ios_backup_reloads_when_done" volt:screen="Restore review" volt:purpose="note"
+        volt:dnt="Volt">Volt reloads when the restore is done.</string>
+    <!-- The status once a restore is done (Android's backup_restored): the page's Close button reloads Volt's data.
+         Close is that button's word: use the same word as common_close ("Close") in this language. -->
+    <string name="ios_backup_restored" volt:screen="Restore review" volt:purpose="status"
+        volt:dnt="Volt">Restored. Tap Close to reload Volt.</string>
     <string name="ios_backup_no_address">%1$s has no Bluetooth address in this file, so this iPhone can\'t find it yet. It can connect once Find it nearby comes to the iPhone.</string>
     <!-- Export ride data on the iPhone (RidesScreen's hint under the formats): one file goes to the share sheet, several
          to a folder the rider picks. Android's words name Android's Save dialog and folder picker. -->
@@ -131,6 +140,13 @@
     <string name="ios_setup_qr_allow">Allow camera</string>
     <string name="ios_setup_qr_denied">Camera access is off for Volt. Turn it on in Settings, or enter the key instead.</string>
     <string name="ios_setup_qr_no_camera">This iPhone has no camera Volt can use. Enter the key instead.</string>
+    <!-- iOS's permission prompts (Info.plist usage descriptions): iOS shows one once, under its own question ("Allow
+         "Volt" to use Bluetooth?"). gen_ios_catalog.py writes them into ios/App/Sources/InfoPlist.xcstrings; Info.plist
+         keeps the same English, which iOS shows in a language that has no translation yet. -->
+    <string name="ios_permission_bluetooth" volt:screen="iOS permission prompt" volt:purpose="message" volt:dnt="Volt|Bluetooth">Volt connects to your scooter over Bluetooth to read and change its settings.</string>
+    <string name="ios_permission_camera" volt:screen="iOS permission prompt" volt:purpose="message" volt:safety="owner-key" volt:dnt="Volt">Volt uses the camera only to read an owner key from a QR code.</string>
+    <string name="ios_permission_location" volt:screen="iOS permission prompt" volt:purpose="message" volt:safety="privacy" volt:dnt="Volt|GPS">Volt records your ride\'s route with the phone\'s GPS, only while a ride records.</string>
+    <string name="ios_permission_motion" volt:screen="iOS permission prompt" volt:purpose="message" volt:safety="privacy" volt:dnt="Volt">Volt records elevation with the phone\'s barometer, only while a ride records.</string>
     <string name="ios_setup_qr_not_key" volt:safety="owner-key">That QR code doesn\'t hold an owner key.</string>
     <string name="ios_setup_pick_saved">Already saved. Use it from My scooters.</string>
     <!-- Setup's account number route (iPhone only): the rider types their own NAVEE account number and Volt makes the key
@@ -210,4 +226,98 @@
     <string name="ios_widget_battery_description" volt:screen="iOS widget gallery" volt:purpose="description" volt:dnt="Volt">Your scooter\'s battery level and range, as Volt last saw them.</string>
     <string name="ios_widget_charging_description" volt:screen="iOS widget gallery" volt:purpose="description" volt:safety="charge" volt:dnt="Volt">Your scooter\'s charge and time to full, as Volt last saw them.</string>
     <string name="ios_widget_lock_description" volt:screen="iOS widget gallery" volt:purpose="description" volt:safety="lock" volt:dnt="Volt">Whether your scooter was locked when Volt last saw it. Tap to open the lock bar.</string>
+    <!-- English that Android still writes in code (its l10n baselines), said through the catalog on the iPhone (lane L2b).
+         The watch Live Activity's line while Volt watches a charge (Android's ongoing notification text,
+         ChargeAlertPolicy.watchText): the alert level alone when no battery level is known yet. %1$s: the alert level, a
+         whole number ("80"), followed by the percent sign. -->
+    <string name="ios_charging_alert_watch_full" volt:screen="Charge watch Live Activity" volt:purpose="status" volt:safety="alarm,charge">Alert when full</string>
+    <string name="ios_charging_alert_watch_at" volt:screen="Charge watch Live Activity" volt:purpose="status" volt:safety="alarm,charge">Alert at %1$s%%</string>
+    <!-- The battery level Volt has just read (%1$s, a whole number followed by the percent sign) and the alert level. %2$s: the
+         alert level, a whole number, followed by the percent sign. -->
+    <string name="ios_charging_alert_watch_now_full" volt:screen="Charge watch Live Activity" volt:purpose="status" volt:safety="alarm,charge">%1$s%% now · alert when full</string>
+    <string name="ios_charging_alert_watch_now_at" volt:screen="Charge watch Live Activity" volt:purpose="status" volt:safety="alarm,charge">%1$s%% now · alert at %2$s%%</string>
+    <!-- The last battery level Volt read before the connection dropped (%1$s, a whole number followed by the percent sign)
+         and the alert level (%2$s, the same). -->
+    <string name="ios_charging_alert_watch_seen_full" volt:screen="Charge watch Live Activity" volt:purpose="status" volt:safety="alarm,charge">Last seen %1$s%% · alert when full</string>
+    <string name="ios_charging_alert_watch_seen_at" volt:screen="Charge watch Live Activity" volt:purpose="status" volt:safety="alarm,charge">Last seen %1$s%% · alert at %2$s%%</string>
+    <!-- The Try sheet's technical source line under a lab control: the scooter command it writes and the reply byte Volt
+         reads back. %1$s: the command in hexadecimal ("0x6A"); %2$d (or %3$d with a selector): the status byte's offset;
+         %2$d in the selector line: the command's selector number. -->
+    <string name="ios_lab_command_source" volt:screen="Try sheet" volt:purpose="caption" volt:safety="experimental">Command %1$s · status byte %2$d</string>
+    <string name="ios_lab_command_source_selector" volt:screen="Try sheet" volt:purpose="caption" volt:safety="experimental">Command %1$s, selector %2$d · status byte %3$d</string>
+    <!-- A drive mode the scooter reports by a number Volt has no name for, in the ride recording notice and Riding mode.
+         %1$s: the scooter's number for the mode, "7". "(raw)": Volt shows the scooter's own number, not a mode name. -->
+    <string name="ios_ride_mode_raw" volt:screen="Ride recording notice, Riding mode" volt:purpose="label">Mode %1$s (raw)</string>
+    <!-- Usable ride energy (Home capacity widget and Battery › Estimates): the short state while there is no estimate, or
+         beside it. "Experimental estimate": enough rides for an estimate. -->
+    <string name="ios_dashboard_capacity_label_estimate" volt:screen="Home capacity widget" volt:purpose="status" volt:safety="experimental">Experimental estimate</string>
+    <!-- Only a proxy from measured throughput: it is not a battery health figure. -->
+    <string name="ios_dashboard_capacity_label_proxy" volt:screen="Home capacity widget" volt:purpose="status" volt:safety="experimental">Proxy · not health</string>
+    <!-- Progress toward an estimate: %1$d usable rides of the %2$d needed. -->
+    <string name="ios_dashboard_capacity_label_rides" volt:screen="Home capacity widget" volt:purpose="status" volt:safety="experimental">%1$d / %2$d rides</string>
+    <!-- Progress toward an estimate: %1$s battery percentage points recorded of the %2$s needed ("pts" = points). -->
+    <string name="ios_dashboard_capacity_label_points" volt:screen="Home capacity widget" volt:purpose="status" volt:safety="experimental">%1$s / %2$s pts</string>
+    <string name="ios_dashboard_capacity_label_no_usable" volt:screen="Home capacity widget" volt:purpose="status" volt:safety="experimental">No usable rides yet</string>
+    <string name="ios_dashboard_capacity_label_longer_ride" volt:screen="Home capacity widget" volt:purpose="status" volt:safety="experimental">Record a longer ride</string>
+    <!-- Why there is no estimate: the simulation shows sample data, not recorded rides. -->
+    <string name="ios_dashboard_capacity_sample_data" volt:screen="Home capacity widget" volt:purpose="status" volt:safety="experimental">Sample data</string>
+    <!-- Why there is no estimate: Volt could not read the saved ride recordings. -->
+    <string name="ios_dashboard_capacity_rides_unreadable" volt:screen="Home capacity widget" volt:purpose="status" volt:safety="experimental">Recorded rides could not be analyzed</string>
+    <!-- Back up &amp; restore: a scooter in a backup that has no saved name. -->
+    <string name="ios_backup_saved_scooter" volt:screen="Restore review" volt:purpose="label">Saved scooter</string>
+    <!-- Restore review lines. %1$s: a category name (Dashboards, Scooter preferences, ...); %2$s: one or more scooter names,
+         separated by commas. -->
+    <string name="ios_backup_plan_nothing_to_replace" volt:screen="Restore review" volt:purpose="summary">%1$s: nothing to replace</string>
+    <string name="ios_backup_plan_replaces_settings" volt:screen="Restore review" volt:purpose="summary">%1$s: replaces settings for %2$s</string>
+    <string name="ios_backup_plan_replaces_layouts" volt:screen="Restore review" volt:purpose="summary">%1$s: replaces layouts for %2$s</string>
+    <!-- Restore review, Replace everything: what one category brings. %1$s: the category name; %2$d: how many. -->
+    <plurals name="ios_backup_plan_count_scooters" volt:screen="Restore review" volt:purpose="summary">
+        <item quantity="one">%1$s: %2$d scooter</item>
+        <item quantity="other">%1$s: %2$d scooters</item>
+    </plurals>
+    <plurals name="ios_backup_plan_count_settings" volt:screen="Restore review" volt:purpose="summary">
+        <item quantity="one">%1$s: %2$d setting</item>
+        <item quantity="other">%1$s: %2$d settings</item>
+    </plurals>
+    <plurals name="ios_backup_plan_count_rides" volt:screen="Restore review" volt:purpose="summary">
+        <item quantity="one">%1$s: %2$d ride</item>
+        <item quantity="other">%1$s: %2$d rides</item>
+    </plurals>
+    <plurals name="ios_backup_plan_count_charges" volt:screen="Restore review" volt:purpose="summary">
+        <item quantity="one">%1$s: %2$d charge</item>
+        <item quantity="other">%1$s: %2$d charges</item>
+    </plurals>
+    <!-- Restore review: recorded charges the restore leaves out because the phone keeps at most %2$d charge recordings. %1$d:
+         how many are left out. -->
+    <plurals name="ios_backup_plan_charges_skipped_limit" volt:screen="Restore review" volt:purpose="summary">
+        <item quantity="one">%1$d charge skipped · %2$d-charge limit</item>
+        <item quantity="other">%1$d charges skipped · %2$d-charge limit</item>
+    </plurals>
+    <!-- Restore review: %1$d recorded rides or charges left out because their scooter is not being restored. -->
+    <plurals name="ios_backup_plan_rides_skipped_not_restored" volt:screen="Restore review" volt:purpose="summary">
+        <item quantity="one">%1$d ride skipped · scooter not restored</item>
+        <item quantity="other">%1$d rides skipped · scooter not restored</item>
+    </plurals>
+    <plurals name="ios_backup_plan_charges_skipped_not_restored" volt:screen="Restore review" volt:purpose="summary">
+        <item quantity="one">%1$d charge skipped · scooter not restored</item>
+        <item quantity="other">%1$d charges skipped · scooter not restored</item>
+    </plurals>
+    <!-- Restore review: %1$d recorded rides or charges in the backup that Volt could not read. -->
+    <plurals name="ios_backup_plan_rides_skipped_unreadable" volt:screen="Restore review" volt:purpose="summary">
+        <item quantity="one">%1$d ride skipped · unreadable</item>
+        <item quantity="other">%1$d rides skipped · unreadable</item>
+    </plurals>
+    <plurals name="ios_backup_plan_charges_skipped_unreadable" volt:screen="Restore review" volt:purpose="summary">
+        <item quantity="one">%1$d charge skipped · unreadable</item>
+        <item quantity="other">%1$d charges skipped · unreadable</item>
+    </plurals>
+    <!-- Back up &amp; restore: how many recorded charges, or how many scooters, a category holds. -->
+    <plurals name="ios_backup_count_charges" volt:screen="Back up and restore" volt:purpose="caption">
+        <item quantity="one">%1$d charge</item>
+        <item quantity="other">%1$d charges</item>
+    </plurals>
+    <plurals name="ios_backup_count_scooters" volt:screen="Back up and restore" volt:purpose="caption">
+        <item quantity="one">%1$d scooter</item>
+        <item quantity="other">%1$d scooters</item>
+    </plurals>
 </resources>

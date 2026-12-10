@@ -125,17 +125,7 @@ private struct EstimateTipLines: View {
         VStack(spacing: 0) {
             if let back { KeepOnLine(set: KeepOnCharging.hours(KeepOnCharging.raisedValue), back: back).transition(.opacity) }
             if let tip = showing {
-                Button { tips.open(tip) } label: {
-                    // The narrow-label ladder: the full words where they fit, else the short ones.
-                    ViewThatFits(in: .horizontal) {
-                        tipLabel(tip, EstimateTipText.words(tip)).fixedSize()
-                        tipLabel(tip, EstimateTipText.short(tip)).fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(EstimateTipText.words(tip))
-                .accessibilityIdentifier(EstimateTipText.identifier(tip))
-                .padding(.top, 6)
+                EstimateTipPlaced(tip: tip) { tips.open(tip) }
                 // Shown once it's really on screen, not when Home builds it below the fold (#753 r1 F07).
                 .onGeometryChange(for: Bool.self) { proxy in
                     KeepOnHomeLines.onScreen(proxy.size, viewport: proxy.bounds(of: .scrollView))
@@ -178,14 +168,78 @@ private struct EstimateTipLines: View {
         #endif
         if next != showing { showing = next }
     }
+}
 
-    private func tipLabel(_ tip: ChargeEstimateTip.Tip, _ words: String) -> some View {
-        Label { Text(words) } icon: { Image(systemName: EstimateTipText.symbol(tip)) }
-            .font(VoltType.caption.font.weight(.semibold))
-            .foregroundStyle(VoltPalette.accentText)
-            .padding(.vertical, 6)
-            .padding(.horizontal, 10)
-            .contentShape(Rectangle())
+/// EstimateTipSlot's place under the charging hero's tiles: the pill's start lines up with the time tile's (the whole
+/// width under a stacked pair), and it has the tile's width to step down its ladder in.
+struct EstimateTipPlaced: View {
+    let tip: ChargeEstimateTip.Tip
+    let open: () -> Void
+    @Environment(\.timeTileColumn) private var column
+
+    var body: some View {
+        EstimateTipPill(tip: tip, open: open)
+            .frame(maxWidth: column?.width ?? .infinity, alignment: .leading)
+            .padding(.leading, column?.leading ?? 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// EstimateTipSlot's pill: 12 pt medium words in the accent's text colour beside the tip's icon, in an outlined pill
+/// (the accent's text colour at 110/255 on a light page, 120 on a dark one) drawn 8 pt in from the top and bottom of a
+/// 48 pt target. The narrow-label ladder (TileRung): the full words on one line where they fit, else the short ones,
+/// else the icon alone, which a long press names with Android's tooltip. VoiceOver hears the full words.
+struct EstimateTipPill: View {
+    let tip: ChargeEstimateTip.Tip
+    let open: () -> Void
+    @Environment(\.colorScheme) private var scheme
+    @State private var tooltip: CGPoint?
+    @State private var tooltipRun = 0
+
+    /// The outline's alpha (of 255) on a dark or light page.
+    static func outlineAlpha(dark: Bool) -> Double { dark ? 120 : 110 }
+    /// The sides: 10 before the icon with words beside it, 12 around the icon alone, 12 after.
+    static func leading(words: Bool) -> CGFloat { words ? 10 : 12 }
+    static let trailing: CGFloat = 12, gap: CGFloat = 6, target: CGFloat = 48, inset: CGFloat = 8
+    /// Above and below: the outline's 8 pt inset plus 6 inside it, so larger text grows the pill, never past its outline.
+    static let around: CGFloat = 14
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            pill(EstimateTipText.words(tip)).contentShape(Rectangle()).onTapGesture(perform: open)
+            pill(EstimateTipText.short(tip)).contentShape(Rectangle()).onTapGesture(perform: open)
+            // The icon alone: a tap acts, a long press names it (Android's tooltip; the words' rungs have none).
+            pill(nil).contentShape(Rectangle()).onTapGesture(perform: open).onLongPressGesture(perform: press)
+                .androidTooltip(EstimateTipText.words(tip), at: tooltip)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(EstimateTipText.words(tip))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { open() }
+        .accessibilityIdentifier(EstimateTipText.identifier(tip))
+    }
+
+    private func pill(_ words: String?) -> some View {
+        let outline = VoltPalette.accentText.opacity(Self.outlineAlpha(dark: scheme == .dark) / 255)
+        return HStack(spacing: words == nil ? 0 : Self.gap) {
+            Image(systemName: EstimateTipText.symbol(tip)).voltSymbol(14, relativeTo: .footnote)
+            if let words { Text(words).lineLimit(1) }
+        }
+        .font(VoltType.caption.weight(.medium).font)
+        .foregroundStyle(VoltPalette.accentText)
+        .padding(.leading, Self.leading(words: words != nil)).padding(.trailing, Self.trailing)
+        .padding(.vertical, Self.around)
+        .frame(minHeight: Self.target)
+        .background(Capsule().strokeBorder(outline, lineWidth: 1).padding(.vertical, Self.inset))
+        .fixedSize()
+    }
+
+    /// The icon alone's tooltip, gone 1.5 s after it shows (a long press's lift isn't seen here).
+    private func press() {
+        tooltipRun += 1
+        let run = tooltipRun
+        tooltip = CGPoint(x: Self.target / 2, y: Self.target / 2)
+        DispatchQueue.main.asyncAfter(deadline: .now() + AndroidTooltip.hideAfter) { if run == tooltipRun { tooltip = nil } }
     }
 }
 

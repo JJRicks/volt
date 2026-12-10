@@ -74,7 +74,7 @@ final class SettingTileLadderRenderTests: XCTestCase {
 
     /// #941 F03: "Dual motor" in a toggle tile too narrow for it beside the power cue at the floor size. The cue gives
     /// way (QuickAccessGrid.measureTile), and in the room that leaves the value draws whole: as wide as with room to
-    /// spare, never "Dual mo…". A tile with room for both keeps its cue; a chevron tile always keeps its chevron.
+    /// spare, never "Dual mo…". A tile with room for both keeps its cue; a chevron tile 110 pt or wider keeps its chevron.
     @MainActor
     func testATogglesCueGivesWayBeforeItsValueIsCut() throws {
         let words = "Dual motor"
@@ -84,7 +84,7 @@ final class SettingTileLadderRenderTests: XCTestCase {
         let tile = need + 2 * 14 + 10
         XCTAssertFalse(SettingTile.showsCue(width: tile, toggle: true, full: words, short: nil, type: .large))
         XCTAssertTrue(SettingTile.showsCue(width: tile + 36, toggle: true, full: words, short: nil, type: .large))
-        XCTAssertTrue(SettingTile.showsCue(width: tile, toggle: false, full: words, short: nil, type: .large))
+        XCTAssertTrue(SettingTile.showsCue(width: max(tile, SettingTile.cueMinWidth), toggle: false, full: words, short: nil, type: .large))
         XCTAssertTrue(SettingTile.showsCue(width: 0, toggle: true, full: words, short: nil, type: .large), "not yet measured")
         let room = tile - 2 * 14
         // The value whole at each of the ladder's sizes; the ladder draws the largest that fits.
@@ -180,5 +180,26 @@ final class SettingTileLadderRenderTests: XCTestCase {
         window.isHidden = true
         window.rootViewController = nil
         return image
+    }
+
+    /// P4 (port I): QuickAccessGrid.measureTile shows a tile's cue, chevron or power, only from 110 dp wide (times the
+    /// text scale, at least 1). At 320 pt four tiles are about 70 pt wide: no chevron, so the charge limit's short "80%"
+    /// fits whole instead of ending in "…". Wider tiles keep theirs; the toggle rule still applies above the width.
+    @MainActor
+    func testANarrowTileHasNoCue() {
+        let saved = VoltTextScale.factor
+        defer { VoltTextScale.factor = saved }
+        VoltTextScale.factor = 1
+        XCTAssertFalse(SettingTile.showsCue(width: 70, toggle: false, full: "Default (80%)", short: "80%", type: .large), "a narrow chevron tile")
+        XCTAssertFalse(SettingTile.showsCue(width: 70, toggle: true, full: "Off", short: nil, type: .large), "a narrow toggle tile")
+        XCTAssertFalse(SettingTile.showsCue(width: SettingTile.cueMinWidth - 1, toggle: false, full: "80%", short: nil, type: .large))
+        XCTAssertTrue(SettingTile.showsCue(width: SettingTile.cueMinWidth, toggle: false, full: "80%", short: nil, type: .large))
+        XCTAssertTrue(SettingTile.showsCue(width: SettingTile.cueMinWidth, toggle: true, full: "Off", short: nil, type: .large))
+        // With larger text the line moves up with it, as Android's factor: Volt's 140% needs 154 pt.
+        VoltTextScale.factor = 1.4
+        let scale = WidgetsGrid.textScale(.large)
+        XCTAssertGreaterThan(scale, 1.3)
+        XCTAssertFalse(SettingTile.showsCue(width: SettingTile.cueMinWidth * scale - 1, toggle: false, full: "80%", short: nil, type: .large))
+        XCTAssertTrue(SettingTile.showsCue(width: SettingTile.cueMinWidth * scale + 1, toggle: false, full: "80%", short: nil, type: .large))
     }
 }

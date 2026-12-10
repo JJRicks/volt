@@ -102,6 +102,10 @@ public final class AppBackupStorage: BackupRestoreStorage {
 
     /// Set-aside text is joined, never dropped, and its owner keys are never deleted (writeUnreadable, writeAsideKeys).
     public var joinsSetAside: Bool { true }
+    /// The wait the Restore screen's bar follows (AppBackup sets it for one call on the backup worker, 2.0.9).
+    public internal(set) var progress = RestoreProgress.none
+    /// AppBackup.stage brings a backup's scooter IDs to the iPhone's spelling (canonicalize).
+    public var renamesProfiles: Bool { true }
     public var files: URL { root }
     public var database: URL { root.appendingPathComponent("databases/telemetry-history.db") }
     public var work: URL { root.appendingPathComponent("no_backup/app-data-transfer") }

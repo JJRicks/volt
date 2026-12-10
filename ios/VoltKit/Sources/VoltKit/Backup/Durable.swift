@@ -18,6 +18,13 @@ enum Durable {
     enum Event: Equatable { case flushed(String), live(String) }
     /// Test seam only (nil in the app).
     nonisolated(unsafe) static var observer: ((Event) -> Void)?
+    private static let observing = NSLock()
+    /// Tells the observer, one event at a time: a restore flushes and copies files on several threads (2.0.9).
+    static func notify(_ event: Event) {
+        guard observer != nil else { return }
+        observing.lock(); defer { observing.unlock() }
+        observer?(event)
+    }
 
     /// Flushes an open descriptor to stable storage.
     static func sync(_ fd: Int32) -> Bool {
@@ -45,7 +52,7 @@ enum Durable {
             throw BackupError("backup_engine_there_not_enough_available")
         }
         close(fd)
-        observer?(.flushed(url.path))
+        notify(.flushed(url.path))
     }
     /// A file (or every file in a folder, and the folder) moving into live storage gets the live class: readable after
     /// the first unlock, so the recorders can open restored rides and charges with the phone locked. Staging's
@@ -56,7 +63,7 @@ enum Durable {
             for name in names.sorted() { try makeLive(url.appendingPathComponent(name)) }
         }
         try Backup.platform.protectLive(url)
-        observer?(.live(url.path))
+        notify(.live(url.path))
     }
     /// Writes a whole small file and syncs it, then wipes the caller's bytes (BackupTransaction.writeFile).
     static func writeFile(_ url: URL, _ bytes: inout [UInt8]) throws {
@@ -68,13 +75,14 @@ enum Durable {
     /// this copy's: a copy cut short (no space, over the limit, a failed sync) is removed, so no half file is left where a
     /// retry or the next start's recovery would find it, or hold its space (Android #985 item 3). A destination it never
     /// opened (a missing source, a folder it can't make) is untouched.
-    static func copyFile(_ from: URL, _ to: URL, limit: Int64) throws {
+    /// `progress` counts the bytes as they are copied (the safety copy's step).
+    static func copyFile(_ from: URL, _ to: URL, limit: Int64, progress: RestoreProgress = .none) throws {
         guard BackupFiles.isFile(from) else { throw BackupError("backup_engine_restore_file_unavailable") }
         let source = try ByteSource(file: from)
         try BackupFiles.mkdir(to.deletingLastPathComponent())
         let sink = try FileSink(creating: to)
         do {
-            _ = try BackupFiles.copy(source, sink, limit: limit)
+            _ = try BackupFiles.copy(source, CountingSink.wrap(sink, progress), limit: limit)
             try sink.close()
         } catch {
             try? sink.close(sync: false)

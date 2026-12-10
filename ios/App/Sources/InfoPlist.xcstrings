@@ -1,0 +1,10 @@
+{
+"sourceLanguage":"en",
+"strings":{
+"NSBluetoothAlwaysUsageDescription":{"comment":"NSBluetoothAlwaysUsageDescription (ios_permission_bluetooth). iOS's permission prompts (Info.plist usage descriptions): iOS shows one once, under its own question (\"Allow \"Volt\" to use Bluetooth?\"). gen_ios_catalog.py writes them into ios/App/Sources/InfoPlist.xcstrings; Info.plist keeps the same English, which iOS shows in a language that has no translation yet.; screen: iOS permission prompt; purpose: message; dnt: Volt|Bluetooth","extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Volt connects to your scooter over Bluetooth to read and change its settings."}}}},
+"NSCameraUsageDescription":{"comment":"NSCameraUsageDescription (ios_permission_camera). screen: iOS permission prompt; purpose: message; safety: owner-key; dnt: Volt","extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Volt uses the camera only to read an owner key from a QR code."}}}},
+"NSLocationWhenInUseUsageDescription":{"comment":"NSLocationWhenInUseUsageDescription (ios_permission_location). screen: iOS permission prompt; purpose: message; safety: privacy; dnt: Volt|GPS","extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Volt records your ride's route with the phone's GPS, only while a ride records."}}}},
+"NSMotionUsageDescription":{"comment":"NSMotionUsageDescription (ios_permission_motion). screen: iOS permission prompt; purpose: message; safety: privacy; dnt: Volt","extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Volt records elevation with the phone's barometer, only while a ride records."}}}}
+},
+"version":"1.0"
+}
