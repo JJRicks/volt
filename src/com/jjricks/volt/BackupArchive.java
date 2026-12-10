@@ -1094,8 +1094,9 @@ final class BackupArchive {
             try { Files.move(kept.toPath(), journal.toPath(), StandardCopyOption.ATOMIC_MOVE); } catch (IOException back) { failure.addSuppressed(back); }
             throw failure;
         }
-        // The mark first: without it, the copy stays.
-        if (reversible && written.createNewFile()) Files.delete(kept.toPath());
+        // The mark first: without it, the copy stays. A copy that can't be removed stays too (a kept copy is always used
+        // first), costing only its space.
+        if (reversible && written.createNewFile()) { try { Files.delete(kept.toPath()); } catch (IOException stays) { /* See above. */ } }
     }
     /** Keeps a staged journal as the backup held it (bytes and date), once, before a merge plan re-associates it in place. */
     private static void keepOriginal(Prepared prepared, String path) throws IOException {

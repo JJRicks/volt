@@ -167,7 +167,9 @@ public final class RestoreTimingProbe {
             File journal = new File(store.files(), "rides/" + id + ".csv"); journal.getParentFile().mkdirs();
             try (Writer out = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(journal), StandardCharsets.UTF_8), 1 << 16)) {
                 out.write("schema_version,event,recorded_utc,wall_ms,monotonic_ms,frame,key,numeric,text,unit,source_command,sensor_updated_monotonic_ms,sensor_age_ms,current_direction,details\n");
-                out.write("1,START,2026-02-02T12:00:00.000Z," + wall + "," + mono + ",," + A + ",,\"Probe ride " + i + "\",,,,,POSITIVE_IS_DRAW,time_zone=GMT\n");
+                // Every row as Volt writes it (RideStore.csvRow quotes only a field holding a comma, a quote or a line break):
+                // a merge review then keeps no copy of these journals, as of the owner's (#1042 r1 F03).
+                out.write("1,START,2026-02-02T12:00:00.000Z," + wall + "," + mono + ",," + A + ",,Probe ride " + i + ",,,,,POSITIVE_IS_DRAW,time_zone=GMT\n");
                 for (int f = 1; f <= frames; f++) {
                     long w = wall + f * 1000L, m = mono + f * 1000L; String head = ",2026-02-02T12:00:00.000Z," + w + "," + m + "," + f + ",";
                     out.write("1,BEGIN" + head + ",90,,,,,,,\n");
