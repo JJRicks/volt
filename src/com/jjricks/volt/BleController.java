@@ -1085,9 +1085,11 @@ public final class BleController {
             FastPowerReads.Sample p=FastPowerReads.push(Arrays.copyOfRange(f.data,1,f.data.length),telemetry.currentSignState());
             if(p!=null){
                 FastSpeedReads.Stop before=fastPower.stop();
-                fastPower.pushed(p.volts,p.amps,now());fastRecording.powerPush(p.volts,p.amps,now());if(check!=null)check.powerReport(p.volts,p.amps,now());
+                fastPower.pushed(p.volts,p.amps,now());if(check!=null)check.powerReport(p.volts,p.amps,now());
                 // A push can stop the reads (a held answer it disagrees with): the check hears it as from an answer.
                 if(before!=fastPower.stop()){if(check!=null)check.powerStop(FastVerify.Link.why(fastPower.stop()));fastSummary(true);}
+                // The push judges the power samples a recording holds (FastRecording).
+                fastRecording.powerPush(p.volts,p.amps,now());
             }
         }
         // Every 0x72 reply, its one possible owner (FastPowerReads.reply): the poll's own read's answer (NONE) only resets the
