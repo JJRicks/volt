@@ -192,6 +192,16 @@
     <string name="ios_alert_background">Tant qu’une alerte de recharge est en attente, Volt reste connectée en arrière-plan pendant 12 heures au maximum. L’alerte de batterie faible nécessite que Volt soit déjà connectée.</string>
     <!-- src:dd88c696172cda259071a59a07e85eef96ca1757 -->
     <string name="ios_backup_owner_only_review">Accès à la trottinette uniquement. Ce fichier ne contient aucun trajet ni aucune autre donnée de l’application.</string>
+    <!-- src:cbff2b9634eed2f6733b683e2685489f4843e8a3 -->
+    <string name="ios_backup_close_title">Fermer « Sauvegarde et restauration » ?</string>
+    <!-- src:f06e19def9113518bd71211e24d47cd613c00910 -->
+    <string name="ios_backup_reloads_when_done">« Fermer » actualise Volt une fois la restauration terminée.</string>
+    <!-- src:66ae2def07929080790ad10bbb76e9ff17eaec05 -->
+    <string name="ios_backup_restored">Restauration terminée. Appuyez sur « Fermer » pour actualiser Volt.</string>
+    <!-- src:f9d39de28d8005d70a95f5d574e582e0c5971362 -->
+    <string name="ios_import_pause_body">Volt se met en pause jusqu’à ce que vous fermiez « Sauvegarde et restauration ».</string>
+    <!-- src:580f226d09616c1e50d5e3f24cf3744dcf655230 -->
+    <string name="ios_import_restore_body">Choisissez une sauvegarde, vérifiez son contenu, puis confirmez. Rien ne change avant votre accord. Volt se met en pause jusqu’à ce que vous fermiez « Sauvegarde et restauration ».</string>
     <!-- src:04bc85e706b6a6c98c40cad752f2554c0c0f8fd4 -->
     <string name="ios_backup_no_address">Ce fichier ne contient pas d’adresse Bluetooth pour cette trottinette (%1$s). Cet iPhone ne peut donc pas encore la trouver. Il pourra la connecter lorsque la fonction « Trouver à proximité » sera disponible sur iPhone.</string>
     <!-- src:813e8f7ab4a37d24a2500d376ae499849967ab90 -->
@@ -210,6 +220,14 @@
     <string name="ios_setup_qr_denied">L’accès à l’appareil photo est désactivé pour Volt. Activez-le dans Réglages ou saisissez plutôt la clé.</string>
     <!-- src:301381adcb8b0fc2007c67d2143a7869d07cbcd9 -->
     <string name="ios_setup_qr_no_camera">Cet iPhone n’a pas d’appareil photo utilisable par Volt. Saisissez plutôt la clé.</string>
+    <!-- src:52d20b954f7ed55c0500887f747ddf6a4e1da700 -->
+    <string name="ios_permission_bluetooth">Volt se connecte à votre trottinette par Bluetooth pour lire et modifier ses réglages.</string>
+    <!-- src:3e6bcf007cf0df8c28ea95852a52d418fbb5cd0d -->
+    <string name="ios_permission_camera">Volt utilise l’appareil photo uniquement pour lire une clé de propriétaire dans un code QR.</string>
+    <!-- src:b7c58b8a8126af92bd015ace65b9710eba0e86cc -->
+    <string name="ios_permission_location">Volt enregistre le tracé de votre trajet avec le GPS du téléphone, uniquement pendant l’enregistrement d’un trajet.</string>
+    <!-- src:7650b7a9d1d40a4f8af647403844e32a6fb3d60c -->
+    <string name="ios_permission_motion">Volt enregistre l’altitude avec le baromètre du téléphone, uniquement pendant l’enregistrement d’un trajet.</string>
     <!-- src:919d791e275deccb4f13efd8a71c8f2bbf4449fd -->
     <string name="ios_setup_qr_not_key">Ce code QR ne contient pas de clé de propriétaire.</string>
     <!-- src:de480d37b03c89359834c9a4a81b2ea9d069b8bf -->
@@ -300,4 +318,112 @@
     <string name="ios_widget_charging_description">Charge de votre trottinette et temps avant charge complète, selon le dernier relevé de Volt.</string>
     <!-- src:d8c4b17b1f433eb49a228d691748cc4134f4c322 -->
     <string name="ios_widget_lock_description">Indique si votre trottinette était verrouillée lors du dernier relevé de Volt. Appuyez pour ouvrir la barre de verrouillage.</string>
+    <!-- src:85c54ee90cd43fc422bdb2950697fd7c78deae98 -->
+    <string name="ios_charging_alert_watch_full">Alerte quand la batterie est pleine</string>
+    <!-- src:51340dea5a0d9bbc23093338563defdfbf2c8a3e -->
+    <string name="ios_charging_alert_watch_at">Alerte à %1$s %%</string>
+    <!-- src:7fa5ad846ba2faa084566f1fe6006a778d9f9f44 -->
+    <string name="ios_charging_alert_watch_now_full">%1$s %% actuellement · alerte quand la batterie est pleine</string>
+    <!-- src:a21018e3729b719c5656138d174397136149eb2f -->
+    <string name="ios_charging_alert_watch_now_at">%1$s %% actuellement · alerte à %2$s %%</string>
+    <!-- src:c982f0ebe2fdb759dc2c9ed1b348d3e6fbac9f8d -->
+    <string name="ios_charging_alert_watch_seen_full">Dernier relevé : %1$s %% · alerte quand la batterie est pleine</string>
+    <!-- src:d0fe6c4d63034e8d93963afd8f63199c1ef730ec -->
+    <string name="ios_charging_alert_watch_seen_at">Dernier relevé : %1$s %% · alerte à %2$s %%</string>
+    <!-- src:130b9f0f5ccf837010c43c1e06c1b571f5041543 -->
+    <string name="ios_lab_command_source">Commande %1$s · octet d’état %2$d</string>
+    <!-- src:26124d36128c67ac8d00339ec59093f647cdae06 -->
+    <string name="ios_lab_command_source_selector">Commande %1$s, sélecteur %2$d · octet d’état %3$d</string>
+    <!-- src:eb2d94874ad90526767cd1b41cfae5ed59c48448 -->
+    <string name="ios_ride_mode_raw">Mode %1$s (brut)</string>
+    <!-- src:b3f7fac2d2e6f2407edb1a9720fed5f2bbe793b7 -->
+    <string name="ios_dashboard_capacity_label_estimate">Estimation expérimentale</string>
+    <!-- src:4deb218a56e969243fb2bc5f10e72b2816a0bd95 -->
+    <string name="ios_dashboard_capacity_label_proxy">Indicateur indirect · pas l’état de santé</string>
+    <!-- src:8298601a3a314754b36ca83d8bd2f401e80507f8 -->
+    <string name="ios_dashboard_capacity_label_rides">%1$d / %2$d trajets</string>
+    <!-- src:84c12aa6354cdb50cf1515d9f77fcf621f824067 -->
+    <string name="ios_dashboard_capacity_label_points">%1$s / %2$s points</string>
+    <!-- src:669c849f7b36a4c199a233e703fdcffcf01dfb7d -->
+    <string name="ios_dashboard_capacity_label_no_usable">Aucun trajet exploitable pour l’instant</string>
+    <!-- src:7db336580e59d84ecaed25d769f4c8fd16f765c7 -->
+    <string name="ios_dashboard_capacity_label_longer_ride">Enregistrez un trajet plus long</string>
+    <!-- src:7388a61524627f31cca11e0265310661f587ffc2 -->
+    <string name="ios_dashboard_capacity_sample_data">Données d’exemple</string>
+    <!-- src:2ffc54b4a798702d998dbc6a7ede789f783ad709 -->
+    <string name="ios_dashboard_capacity_rides_unreadable">Les trajets enregistrés n’ont pas pu être analysés</string>
+    <!-- src:a2b61840db3c8eaaaa1810d5f27de9fc35fee0f8 -->
+    <string name="ios_backup_saved_scooter">Trottinette enregistrée</string>
+    <!-- src:25b3e7e79cc27e90087335796e5adab1ce94f6d3 -->
+    <string name="ios_backup_plan_nothing_to_replace">%1$s : rien à remplacer</string>
+    <!-- src:7626505ed1fa4d3c5904dd1a56c9c3b4bb0ab815 -->
+    <string name="ios_backup_plan_replaces_settings">%1$s : les réglages seront remplacés pour %2$s</string>
+    <!-- src:abb1c8447610a25bbb1f25935ffb8da506355e42 -->
+    <string name="ios_backup_plan_replaces_layouts">%1$s : les dispositions seront remplacées pour %2$s</string>
+    <!-- src:6b52214a1579f637778d412dbc59a00eb77c354a -->
+    <plurals name="ios_backup_plan_count_scooters">
+        <item quantity="one">%1$s : %2$d trottinette</item>
+        <item quantity="many">%1$s : %2$d de trottinettes</item>
+        <item quantity="other">%1$s : %2$d trottinettes</item>
+    </plurals>
+    <!-- src:5610a28cd0ee04153067e20f699ca76d58edae4b -->
+    <plurals name="ios_backup_plan_count_settings">
+        <item quantity="one">%1$s : %2$d réglage</item>
+        <item quantity="many">%1$s : %2$d de réglages</item>
+        <item quantity="other">%1$s : %2$d réglages</item>
+    </plurals>
+    <!-- src:90838813152b23dcebd959914fcf298cd1a72c3b -->
+    <plurals name="ios_backup_plan_count_rides">
+        <item quantity="one">%1$s : %2$d trajet</item>
+        <item quantity="many">%1$s : %2$d de trajets</item>
+        <item quantity="other">%1$s : %2$d trajets</item>
+    </plurals>
+    <!-- src:5492444efede4f4ae7fe50504ae8ae48b3f059df -->
+    <plurals name="ios_backup_plan_count_charges">
+        <item quantity="one">%1$s : %2$d recharge</item>
+        <item quantity="many">%1$s : %2$d de recharges</item>
+        <item quantity="other">%1$s : %2$d recharges</item>
+    </plurals>
+    <!-- src:aa1fe5aba54a88bd0d1f2fb4f1444864330b587b -->
+    <plurals name="ios_backup_plan_charges_skipped_limit">
+        <item quantity="one">%1$d recharge non restaurée · limite de %2$d recharges</item>
+        <item quantity="many">%1$d de recharges non restaurées · limite de %2$d recharges</item>
+        <item quantity="other">%1$d recharges non restaurées · limite de %2$d recharges</item>
+    </plurals>
+    <!-- src:441861d6564135d37911cdd4d4fe6a68dccee88e -->
+    <plurals name="ios_backup_plan_rides_skipped_not_restored">
+        <item quantity="one">%1$d trajet non restauré · trottinette non restaurée</item>
+        <item quantity="many">%1$d de trajets non restaurés · trottinette non restaurée</item>
+        <item quantity="other">%1$d trajets non restaurés · trottinette non restaurée</item>
+    </plurals>
+    <!-- src:5fdea2dd7dcf4920789cf63fd2a788a11a839d3a -->
+    <plurals name="ios_backup_plan_charges_skipped_not_restored">
+        <item quantity="one">%1$d recharge non restaurée · trottinette non restaurée</item>
+        <item quantity="many">%1$d de recharges non restaurées · trottinette non restaurée</item>
+        <item quantity="other">%1$d recharges non restaurées · trottinette non restaurée</item>
+    </plurals>
+    <!-- src:34520729b80f7575308115fe87bc89746529ed47 -->
+    <plurals name="ios_backup_plan_rides_skipped_unreadable">
+        <item quantity="one">%1$d trajet non restauré · illisible</item>
+        <item quantity="many">%1$d de trajets non restaurés · illisibles</item>
+        <item quantity="other">%1$d trajets non restaurés · illisibles</item>
+    </plurals>
+    <!-- src:931dc45d8720ca0fb337657bd85bb4356acc9097 -->
+    <plurals name="ios_backup_plan_charges_skipped_unreadable">
+        <item quantity="one">%1$d recharge non restaurée · illisible</item>
+        <item quantity="many">%1$d de recharges non restaurées · illisibles</item>
+        <item quantity="other">%1$d recharges non restaurées · illisibles</item>
+    </plurals>
+    <!-- src:894cedce542c2657597534e83f3b4609383953c1 -->
+    <plurals name="ios_backup_count_charges">
+        <item quantity="one">%1$d recharge</item>
+        <item quantity="many">%1$d de recharges</item>
+        <item quantity="other">%1$d recharges</item>
+    </plurals>
+    <!-- src:12ebafb3d47cb630f1714283c6a3b3edf1d4656e -->
+    <plurals name="ios_backup_count_scooters">
+        <item quantity="one">%1$d trottinette</item>
+        <item quantity="many">%1$d de trottinettes</item>
+        <item quantity="other">%1$d trottinettes</item>
+    </plurals>
 </resources>

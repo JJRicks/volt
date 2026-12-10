@@ -37,7 +37,7 @@
     <!-- src:beb432d2fba061e2f67f2bb362c61bc1c241b0b4 -->
     <string name="ios_key_replace_pending_title">Substituir a chave pendente?</string>
     <!-- src:c897aab691bf7296eae30dc811d66eb7c218a87b -->
-    <string name="ios_key_replace_pending_message">Uma nova chave para este patinete ainda aguarda a verificação de proprietário. Adicionar outra chave vai substituí-la.</string>
+    <string name="ios_key_replace_pending_message">Uma nova chave para este patinete ainda aguarda a verificação da chave de proprietário. Adicionar outra chave vai substituí-la.</string>
     <!-- src:14943162daf8d0134738988ba6640382573baf35 -->
     <string name="ios_key_replace_pending_save_body">O patinete já pode estar vinculado à chave pendente. Anote ou copie a chave em um lugar seguro antes de substituí-la.</string>
     <!-- src:0468e688256b544b9d6ac3fc1490dfcec2d64952 -->
@@ -109,15 +109,15 @@
     <!-- src:63b3eb9fea0312ba8c59bf91a4c254a9e6ae60d2 -->
     <string name="ios_signal_dbm_accessibility">Sinal %1$d dBm</string>
     <!-- src:6eefca1a21312344f45378702dd09e31eea07103 -->
-    <string name="ios_owner_check_challenge">Verificação de proprietário aprovada (desafio)</string>
+    <string name="ios_owner_check_challenge">Verificação da chave de proprietário aprovada (desafio)</string>
     <!-- src:b9b3797f1ed5fa43973447681db93d1e07827fba -->
-    <string name="ios_owner_check_simple">Verificação de proprietário aprovada (desafio simples)</string>
+    <string name="ios_owner_check_simple">Verificação da chave de proprietário aprovada (desafio simples)</string>
     <!-- src:47fb8b252b9545094cae80919f323074bcea3820 -->
-    <string name="ios_owner_check_free">Verificação de proprietário aprovada (sem desafio)</string>
+    <string name="ios_owner_check_free">Verificação da chave de proprietário aprovada (sem desafio)</string>
     <!-- src:9003700996cd25b710aec4c474eb7bb31da38d23 -->
     <string name="ios_connection_bluetooth_off_hint">Ative o Bluetooth na Central de Controle ou em Ajustes › Bluetooth.</string>
     <!-- src:a4d85f84c2683c09a28da45b7f0923657a59b6a3 -->
-    <string name="ios_owner_check_pending">Verificação de proprietário ainda não realizada</string>
+    <string name="ios_owner_check_pending">Verificação da chave de proprietário ainda não realizada</string>
     <!-- src:d7e89a687297b1c72072b9662dc6b50131b2ec8d -->
     <string name="ios_lock_switch_locked">Bloqueio eletrônico, bloqueado</string>
     <!-- src:d97f0b68b802d96cfb25f44bcbabb801ace3df2a -->
@@ -192,6 +192,16 @@
     <string name="ios_alert_background">Enquanto um alerta de carga aguarda, o Volt permanece conectado em segundo plano por até 12 horas. O alerta de bateria fraca precisa que o Volt já esteja conectado.</string>
     <!-- src:dd88c696172cda259071a59a07e85eef96ca1757 -->
     <string name="ios_backup_owner_only_review">Somente acesso ao patinete. Este arquivo não contém viagens nem outros dados do app.</string>
+    <!-- src:cbff2b9634eed2f6733b683e2685489f4843e8a3 -->
+    <string name="ios_backup_close_title">Fechar “Backup e restauração”?</string>
+    <!-- src:f06e19def9113518bd71211e24d47cd613c00910 -->
+    <string name="ios_backup_reloads_when_done">Ao tocar em “Fechar”, os dados do Volt serão recarregados quando a restauração for concluída.</string>
+    <!-- src:66ae2def07929080790ad10bbb76e9ff17eaec05 -->
+    <string name="ios_backup_restored">Restauração concluída. Toque em “Fechar” para recarregar os dados do Volt.</string>
+    <!-- src:f9d39de28d8005d70a95f5d574e582e0c5971362 -->
+    <string name="ios_import_pause_body">O Volt fica pausado até você fechar “Backup e restauração”.</string>
+    <!-- src:580f226d09616c1e50d5e3f24cf3744dcf655230 -->
+    <string name="ios_import_restore_body">Escolha um backup, revise o conteúdo e confirme. Nada muda antes da sua aprovação. O Volt fica pausado até você fechar “Backup e restauração”.</string>
     <!-- src:04bc85e706b6a6c98c40cad752f2554c0c0f8fd4 -->
     <string name="ios_backup_no_address">%1$s não tem endereço Bluetooth neste arquivo, então este iPhone ainda não consegue encontrá-lo. Será possível conectá-lo quando “Procurar por perto” chegar ao iPhone.</string>
     <!-- src:813e8f7ab4a37d24a2500d376ae499849967ab90 -->
@@ -210,6 +220,14 @@
     <string name="ios_setup_qr_denied">O acesso à câmera está desativado para o Volt. Ative-o nos Ajustes ou digite a chave.</string>
     <!-- src:301381adcb8b0fc2007c67d2143a7869d07cbcd9 -->
     <string name="ios_setup_qr_no_camera">Este iPhone não tem uma câmera que o Volt possa usar. Digite a chave.</string>
+    <!-- src:52d20b954f7ed55c0500887f747ddf6a4e1da700 -->
+    <string name="ios_permission_bluetooth">O Volt se conecta ao seu patinete por Bluetooth para ler e alterar as configurações dele.</string>
+    <!-- src:3e6bcf007cf0df8c28ea95852a52d418fbb5cd0d -->
+    <string name="ios_permission_camera">O Volt usa a câmera somente para ler uma chave de proprietário a partir de um código QR.</string>
+    <!-- src:b7c58b8a8126af92bd015ace65b9710eba0e86cc -->
+    <string name="ios_permission_location">O Volt registra a rota da sua viagem com o GPS do telefone, somente enquanto uma viagem está sendo gravada.</string>
+    <!-- src:7650b7a9d1d40a4f8af647403844e32a6fb3d60c -->
+    <string name="ios_permission_motion">O Volt registra a altitude com o barômetro do telefone, somente enquanto uma viagem está sendo gravada.</string>
     <!-- src:919d791e275deccb4f13efd8a71c8f2bbf4449fd -->
     <string name="ios_setup_qr_not_key">Esse código QR não contém uma chave de proprietário.</string>
     <!-- src:de480d37b03c89359834c9a4a81b2ea9d069b8bf -->
@@ -300,4 +318,112 @@
     <string name="ios_widget_charging_description">Carga e tempo até a carga completa do seu patinete, conforme a última leitura do Volt.</string>
     <!-- src:d8c4b17b1f433eb49a228d691748cc4134f4c322 -->
     <string name="ios_widget_lock_description">Se o seu patinete estava bloqueado na última leitura do Volt. Toque para abrir a barra de bloqueio.</string>
+    <!-- src:85c54ee90cd43fc422bdb2950697fd7c78deae98 -->
+    <string name="ios_charging_alert_watch_full">Alerta com carga completa</string>
+    <!-- src:51340dea5a0d9bbc23093338563defdfbf2c8a3e -->
+    <string name="ios_charging_alert_watch_at">Alerta em %1$s%%</string>
+    <!-- src:7fa5ad846ba2faa084566f1fe6006a778d9f9f44 -->
+    <string name="ios_charging_alert_watch_now_full">%1$s%% agora · alerta com carga completa</string>
+    <!-- src:a21018e3729b719c5656138d174397136149eb2f -->
+    <string name="ios_charging_alert_watch_now_at">%1$s%% agora · alerta em %2$s%%</string>
+    <!-- src:c982f0ebe2fdb759dc2c9ed1b348d3e6fbac9f8d -->
+    <string name="ios_charging_alert_watch_seen_full">Última leitura: %1$s%% · alerta com carga completa</string>
+    <!-- src:d0fe6c4d63034e8d93963afd8f63199c1ef730ec -->
+    <string name="ios_charging_alert_watch_seen_at">Última leitura: %1$s%% · alerta em %2$s%%</string>
+    <!-- src:130b9f0f5ccf837010c43c1e06c1b571f5041543 -->
+    <string name="ios_lab_command_source">Comando %1$s · byte de estado %2$d</string>
+    <!-- src:26124d36128c67ac8d00339ec59093f647cdae06 -->
+    <string name="ios_lab_command_source_selector">Comando %1$s, seletor %2$d · byte de estado %3$d</string>
+    <!-- src:eb2d94874ad90526767cd1b41cfae5ed59c48448 -->
+    <string name="ios_ride_mode_raw">Modo %1$s (bruto)</string>
+    <!-- src:b3f7fac2d2e6f2407edb1a9720fed5f2bbe793b7 -->
+    <string name="ios_dashboard_capacity_label_estimate">Estimativa experimental</string>
+    <!-- src:4deb218a56e969243fb2bc5f10e72b2816a0bd95 -->
+    <string name="ios_dashboard_capacity_label_proxy">Estimativa indireta · não indica a saúde</string>
+    <!-- src:8298601a3a314754b36ca83d8bd2f401e80507f8 -->
+    <string name="ios_dashboard_capacity_label_rides">%1$d / %2$d viagens</string>
+    <!-- src:84c12aa6354cdb50cf1515d9f77fcf621f824067 -->
+    <string name="ios_dashboard_capacity_label_points">%1$s / %2$s pontos</string>
+    <!-- src:669c849f7b36a4c199a233e703fdcffcf01dfb7d -->
+    <string name="ios_dashboard_capacity_label_no_usable">Ainda não há viagens utilizáveis</string>
+    <!-- src:7db336580e59d84ecaed25d769f4c8fd16f765c7 -->
+    <string name="ios_dashboard_capacity_label_longer_ride">Grave uma viagem mais longa</string>
+    <!-- src:7388a61524627f31cca11e0265310661f587ffc2 -->
+    <string name="ios_dashboard_capacity_sample_data">Dados de exemplo</string>
+    <!-- src:2ffc54b4a798702d998dbc6a7ede789f783ad709 -->
+    <string name="ios_dashboard_capacity_rides_unreadable">Não foi possível analisar as viagens gravadas</string>
+    <!-- src:a2b61840db3c8eaaaa1810d5f27de9fc35fee0f8 -->
+    <string name="ios_backup_saved_scooter">Patinete salvo</string>
+    <!-- src:25b3e7e79cc27e90087335796e5adab1ce94f6d3 -->
+    <string name="ios_backup_plan_nothing_to_replace">%1$s: nada a substituir</string>
+    <!-- src:7626505ed1fa4d3c5904dd1a56c9c3b4bb0ab815 -->
+    <string name="ios_backup_plan_replaces_settings">%1$s: as configurações de %2$s serão substituídas</string>
+    <!-- src:abb1c8447610a25bbb1f25935ffb8da506355e42 -->
+    <string name="ios_backup_plan_replaces_layouts">%1$s: os layouts de %2$s serão substituídos</string>
+    <!-- src:6b52214a1579f637778d412dbc59a00eb77c354a -->
+    <plurals name="ios_backup_plan_count_scooters">
+        <item quantity="one">%1$s: %2$d patinete</item>
+        <item quantity="many">%1$s: %2$d patinetes</item>
+        <item quantity="other">%1$s: %2$d patinetes</item>
+    </plurals>
+    <!-- src:5610a28cd0ee04153067e20f699ca76d58edae4b -->
+    <plurals name="ios_backup_plan_count_settings">
+        <item quantity="one">%1$s: %2$d configuração</item>
+        <item quantity="many">%1$s: %2$d configurações</item>
+        <item quantity="other">%1$s: %2$d configurações</item>
+    </plurals>
+    <!-- src:90838813152b23dcebd959914fcf298cd1a72c3b -->
+    <plurals name="ios_backup_plan_count_rides">
+        <item quantity="one">%1$s: %2$d viagem</item>
+        <item quantity="many">%1$s: %2$d viagens</item>
+        <item quantity="other">%1$s: %2$d viagens</item>
+    </plurals>
+    <!-- src:5492444efede4f4ae7fe50504ae8ae48b3f059df -->
+    <plurals name="ios_backup_plan_count_charges">
+        <item quantity="one">%1$s: %2$d carregamento</item>
+        <item quantity="many">%1$s: %2$d carregamentos</item>
+        <item quantity="other">%1$s: %2$d carregamentos</item>
+    </plurals>
+    <!-- src:aa1fe5aba54a88bd0d1f2fb4f1444864330b587b -->
+    <plurals name="ios_backup_plan_charges_skipped_limit">
+        <item quantity="one">%1$d carregamento ignorado · limite de %2$d carregamentos</item>
+        <item quantity="many">%1$d carregamentos ignorados · limite de %2$d carregamentos</item>
+        <item quantity="other">%1$d carregamentos ignorados · limite de %2$d carregamentos</item>
+    </plurals>
+    <!-- src:441861d6564135d37911cdd4d4fe6a68dccee88e -->
+    <plurals name="ios_backup_plan_rides_skipped_not_restored">
+        <item quantity="one">%1$d viagem ignorada · patinete não restaurado</item>
+        <item quantity="many">%1$d viagens ignoradas · patinete não restaurado</item>
+        <item quantity="other">%1$d viagens ignoradas · patinete não restaurado</item>
+    </plurals>
+    <!-- src:5fdea2dd7dcf4920789cf63fd2a788a11a839d3a -->
+    <plurals name="ios_backup_plan_charges_skipped_not_restored">
+        <item quantity="one">%1$d carregamento ignorado · patinete não restaurado</item>
+        <item quantity="many">%1$d carregamentos ignorados · patinete não restaurado</item>
+        <item quantity="other">%1$d carregamentos ignorados · patinete não restaurado</item>
+    </plurals>
+    <!-- src:34520729b80f7575308115fe87bc89746529ed47 -->
+    <plurals name="ios_backup_plan_rides_skipped_unreadable">
+        <item quantity="one">%1$d viagem ignorada · ilegível</item>
+        <item quantity="many">%1$d viagens ignoradas · ilegíveis</item>
+        <item quantity="other">%1$d viagens ignoradas · ilegíveis</item>
+    </plurals>
+    <!-- src:931dc45d8720ca0fb337657bd85bb4356acc9097 -->
+    <plurals name="ios_backup_plan_charges_skipped_unreadable">
+        <item quantity="one">%1$d carregamento ignorado · ilegível</item>
+        <item quantity="many">%1$d carregamentos ignorados · ilegíveis</item>
+        <item quantity="other">%1$d carregamentos ignorados · ilegíveis</item>
+    </plurals>
+    <!-- src:894cedce542c2657597534e83f3b4609383953c1 -->
+    <plurals name="ios_backup_count_charges">
+        <item quantity="one">%1$d carregamento</item>
+        <item quantity="many">%1$d carregamentos</item>
+        <item quantity="other">%1$d carregamentos</item>
+    </plurals>
+    <!-- src:12ebafb3d47cb630f1714283c6a3b3edf1d4656e -->
+    <plurals name="ios_backup_count_scooters">
+        <item quantity="one">%1$d patinete</item>
+        <item quantity="many">%1$d patinetes</item>
+        <item quantity="other">%1$d patinetes</item>
+    </plurals>
 </resources>
