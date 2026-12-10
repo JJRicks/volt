@@ -76,6 +76,50 @@ final class EuModelsNoteAppTests: XCTestCase {
         }
     }
 
+    /// B row 30: the × closes the note inside Motion.reveal's glide, so the cards below glide up rather than jump. Frames
+    /// before the ×, 90 ms into the glide (CHANGE_MS is 220) and after it, from a window of the test host's scene; the ×
+    /// pressed as VoiceOver's double tap.
+    func testTheCardsGlideUpWhenTheNoteClosesRender() throws {
+        guard let dir = ProcessInfo.processInfo.environment["RENDER_DIR"] else { throw XCTSkip("RENDER_DIR not set") }
+        let out = URL(fileURLWithPath: dir)
+        simulate("EU")
+        let was = TestAccessibility.turnOn()
+        defer { TestAccessibility.restore(was) }
+        func spin(_ seconds: TimeInterval) {
+            let end = Date().addingTimeInterval(seconds)
+            while Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.005)) }
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first, "the test host's scene")
+        let host = UIHostingController(rootView: NavigationStack { ControlsView() }.environmentObject(model).environmentObject(Router()))
+        host.overrideUserInterfaceStyle = .dark
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 375, height: 700)
+        window.overrideUserInterfaceStyle = .dark
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil }
+        host.view.frame = window.bounds
+        host.view.layoutIfNeeded()
+        spin(0.8)
+        func shot(_ name: String) throws {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 2
+            let image = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+            }
+            try XCTUnwrap(image.pngData()).write(to: out.appendingPathComponent("eu-note-glide-\(name).png"))
+        }
+        try shot("1-before")
+        let close = try XCTUnwrap(TestAccessibility.elements(in: host.view).first { TestAccessibility.identifier($0) == EuModelsNote.TAG_DISMISS },
+                                  "the note's ×")
+        XCTAssertTrue(close.accessibilityActivate())
+        spin(0.09)
+        try shot("2-mid")
+        spin(0.6)
+        try shot("3-after")
+        XCTAssertFalse(model.euModelsNoteShows(model.connection), "the × closed it")
+    }
+
     private func render(_ view: AnyView, width: CGFloat, height: CGFloat, type: DynamicTypeSize) -> UIImage {
         let host = UIHostingController(rootView: AnyView(view.environment(\.dynamicTypeSize, type)))
         host.overrideUserInterfaceStyle = .dark

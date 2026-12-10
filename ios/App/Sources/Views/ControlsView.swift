@@ -148,7 +148,9 @@ struct EuModelsNotice: View {
 
     var body: some View {
         if model.euModelsNoteShows(connection) {
-            EuModelsBanner(dismiss: { model.dismissEuModelsNote() })
+            // The × closes it inside Motion.reveal's glide (B row 30): the cards below glide up over CHANGE_MS as the note
+            // fades, as Android's, rather than jumping when the page next lays out; at once with Reduce Motion.
+            EuModelsBanner(dismiss: { VoltMotion.animate(reduce: reduceMotion, EuModelsBanner.glide) { model.dismissEuModelsNote() } })
                 .transition(EuModelsBanner.reveal(reduce: reduceMotion))
         }
     }

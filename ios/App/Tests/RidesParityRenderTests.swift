@@ -170,6 +170,32 @@ final class RidesParityRenderTests: XCTestCase {
         }
     }
 
+    /// p54 R1b (#1077 F03): Compare with a ride message up: it floats above the foot's Done, never over it. 375 x 667 and
+    /// 393 x 852, default, xxxLarge and AX5 text, dark; light at 393 default. Written only when RENDER_DIR is set.
+    @MainActor
+    func testR1bCompareMessageAboveDoneRender() throws {
+        guard let dir = ProcessInfo.processInfo.environment["RENDER_DIR"] else { throw XCTSkip("RENDER_DIR not set") }
+        let out = URL(fileURLWithPath: dir)
+        let ids = try seed()
+        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings, ridesRoot: root)
+        model.rides.open()
+        spin { model.rides.storageReady && model.rides.history == .loaded }
+        let summaries = model.rides.rides
+        let a = try XCTUnwrap(summaries.first { $0.id == ids.phone }), b = try XCTUnwrap(summaries.first { $0.id == ids.plain })
+        var shots: [(String, CGFloat, CGFloat, DynamicTypeSize, UIUserInterfaceStyle)] = []
+        for (w, h) in [(CGFloat(375), CGFloat(667)), (393, 852)] {
+            for (label, size) in [("default", DynamicTypeSize.large), ("xxxl", .xxxLarge), ("ax5", .accessibility5)] {
+                shots.append(("r1b-compare-message-\(Int(w))-\(label)-dark", w, h, size, .dark))
+            }
+        }
+        shots.append(("r1b-compare-message-393-default-light", 393, 852, .large, .light))
+        for shot in shots {
+            model.rides.notifyLong(L.ridePausedStorage)
+            let image = wholeScreen(AnyView(ComparisonSheet(a: a, b: b, units: UnitPreferences.unitsDefault)), model, shot.1, shot.2, shot.3, shot.4)
+            try XCTUnwrap(image.pngData()).write(to: out.appendingPathComponent(shot.0 + ".png"))
+        }
+    }
+
     /// One whole screen as the phone shows it (no stitching): the view in a window of that size.
     @MainActor
     private func wholeScreen(_ view: AnyView, _ model: AppModel, _ width: CGFloat, _ height: CGFloat, _ type: DynamicTypeSize,
