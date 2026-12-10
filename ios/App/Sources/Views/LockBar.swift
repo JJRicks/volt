@@ -30,6 +30,9 @@ struct LockBarView: View {
     /// The warning buzz when a note appears under the bar (a refusal or a doubt). Riding mode's bar plays none: riding mode
     /// buzzes its own reject for every refused tap, so one refusal buzzes once (Android's single Haptics.reject).
     var refusalWarning = true
+    /// The note's line under the bar. Riding mode's switch has none (MainActivity.ridingLock: the switch alone); its notes
+    /// float at the foot as Android's toasts (RidingModel.lockBarNote), so the stopped controls never move.
+    var noteBelow = true
     /// Android's knob: the bar's 58 dp less 5 dp each side (MainActivity.java:2410).
     @ScaledMetric(relativeTo: .title3) private var scaledKnob: CGFloat = VoltMetrics.lockBarHeight - 2 * VoltMetrics.lockKnobInset
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -59,7 +62,7 @@ struct LockBarView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if bar.live || bar.pending { liveBar } else { offline }
-            if let note = bar.note {
+            if noteBelow, let note = bar.note {
                 Text(note)
                     .font(VoltType.caption.weight(.semibold).font)
                     .foregroundStyle(VoltPalette.accentText)

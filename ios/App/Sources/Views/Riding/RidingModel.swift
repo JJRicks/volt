@@ -167,6 +167,27 @@ final class RidingModel: ObservableObject {
                                     temperatureUnit: UnitPreferences.temperature(settings))
     }
 
+    /// The highlight's growth (Cell.grows with NumberView.growWith(widest(content))): for a reading whose widest values are
+    /// known (RidingHighlightSize.grows: the clock, ride and recording time, battery and the speeds), those values in the
+    /// rider's units and clock, the dash left out, up to the big number's largest size `cap`; nil for any other.
+    func highlightGrow(_ content: String?, cap: CGFloat) -> RidingGrow? {
+        guard let content, RidingHighlightSize.grows(content) else { return nil }
+        let samples: [RidingShown]
+        switch content {
+        case RidingLayout.CLOCK, RidingLayout.RIDE_TIME, RidingLayout.RECORDING_TIME:
+            // Words: the clock at 10:58:58 and 22:58:58 as it shows (seconds or not), the stopwatch at 10:58:58.
+            samples = chipSamples(content).map { text -> RidingShown in
+                var s = RidingShown()
+                s.main = text
+                return s
+            }
+        default:
+            samples = unitLineSamples(content)
+        }
+        let widest = samples.filter { !$0.main.isEmpty && $0.main != RidingShownFormat.noValue }
+        return widest.isEmpty ? nil : RidingGrow(samples: widest, cap: cap)
+    }
+
     /// A chip's widest values for its content (RidingScreen.samples with chip: true), in the rider's units, temperature
     /// unit, clock and this scooter's drive modes.
     // MARK: Lock (MainActivity.pumpLockQueue for riding mode's stopped-only tap)
@@ -175,7 +196,8 @@ final class RidingModel: ObservableObject {
     /// LockTapQueue.holdMs, then goes out once through ScooterConnection.lock (the same gated path and readback as
     /// Home's lock bar) or is put back with the moving words. Dropped with riding mode: nothing goes out after leaving.
     let lockQueue = LockTapQueue()
-    /// The last lock tap's refusal or failure, in Home's words, until the next tap (Android's toast).
+    /// The last lock tap's refusal or failure, in Home's words, until the next tap. It shows as Volt's floating message at
+    /// the foot (refuse: Android's toast), never inside the stopped controls.
     @Published private(set) var lockNote: String?
 
     private func lockConfirmed() -> Bool? {
@@ -200,10 +222,21 @@ final class RidingModel: ObservableObject {
         if Thread.isMainThread { MainActor.assumeIsolated { play() } } else { Task { @MainActor in play() } }
     }
 
-    /// A stopped Lock tap refused or put back: its words, and Android's reject buzz (Haptics.reject).
+    /// A stopped Lock tap refused or put back: its words as Volt's floating message, for Android's long toast's 3.5 s
+    /// (toast(lockQueue.takeFailureMessage()): over riding mode, the row under it unmoved), and Android's reject buzz
+    /// (Haptics.reject).
     private func refuse(_ words: String?) {
         lockNote = words
+        if let words, !words.isEmpty { app?.rides.notifyLong(words) }
         RidingModel.haptic { VoltHaptics.reject() }
+    }
+
+    /// A note Home's lock bar gets while riding mode shows it (a refusal at send, a doubt after the readback). Android's
+    /// riding lock is the switch alone and toasts it (pumpLockQueue's toast(ble.displayMessage())): it floats at the foot.
+    /// The words a refusal has just floated aren't floated twice, and nothing shows once riding mode has closed.
+    func lockBarNote(_ note: String?) {
+        guard !closed, let note, !note.isEmpty, note != lockNote else { return }
+        app?.rides.notifyLong(note)
     }
 
     /// One look at a waiting tap: each refresh, and at once after a tap.
@@ -1082,6 +1115,15 @@ final class RidingModel: ObservableObject {
     func brightnessStep(_ delta: Int) {
         brightness.step(delta, clock.nowMs)
         // Each step ticks (RidingDisplay.changed).
+        RidingModel.haptic { VoltHaptics.tick() }
+        refresh()
+    }
+
+    /// A touch on the brightness track landing on `notch` (RidingDisplay.Track): a notch other than the one shown is chosen
+    /// and ticks; the view calls this once per new notch under the finger.
+    func brightnessTouch(_ notch: Int) {
+        guard !closed, notch != brightness.notch() else { return }
+        brightness.choose(notch, clock.nowMs)
         RidingModel.haptic { VoltHaptics.tick() }
         refresh()
     }
