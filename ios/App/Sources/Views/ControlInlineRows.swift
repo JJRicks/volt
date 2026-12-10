@@ -63,7 +63,7 @@ struct InlinePatternRow: View {
             // Firmware readback owns the selected value, including while a write is pending.
             VoltSegmentedChoices(title: row.label, labels: row.options.map(\.label),
                                  selected: row.options.firstIndex { $0.value == row.current },
-                                 values: row.options.map { InlineLook.spokenValue(row, $0) }) { index in
+                                 values: row.options.map { InlineLook.spokenValue(row, $0) }, voiceOver: .choices) { index in
                 InlineChoice.choose(row, row.options[index].value, connection: connection, model: model) { asking = $0 }
             }
             .disabled(!look.tappable)
@@ -197,26 +197,60 @@ enum InlineChoice {
 
 /// Android's SegmentedSelector with wrapping choices (setWrapChoices): one rounded track (the page colour in dark, raised
 /// in light, an outline, 14 dp corners, 4 dp inside) holding the choices (13 sp bold, 48 dp at least, 12 / 10 dp inside),
-/// the chosen one on an accent pill in white. Every choice on one row while they fit (sharing the width), else rows of
-/// equal columns (SelectorWrap: as many as fit), never a word cut. Each choice is spoken as "Pattern: Breathing".
+/// the chosen one on an accent pill in white that slides to a new choice (190 ms, STANDARD; at once with Reduce Motion,
+/// as Ui.motionEnabled). Every choice on one row while they fit (sharing the width), else rows of equal columns
+/// (SelectorWrap: as many as fit), never a word cut; one choice a row lets its words wrap between words.
+///
+/// VoiceOver: `.picker` reads it as the iOS picker it stands for (the segmented Picker as its accessibility
+/// representation: the title, each choice, which is selected and where it sits); `.choices` keeps one button per choice
+/// spoken as "Pattern: Breathing" with its own value, for the scooter's rows whose every tap must reach `choose` (a
+/// refused row says why on the chosen choice too) and whose choices carry a remembered value.
 struct VoltSegmentedChoices: View {
+    enum VoiceOver { case picker, choices }
+
     let title: String
     let labels: [String]
     /// The chosen index, or nil for an unreported value (no choice shown chosen).
     let selected: Int?
-    /// Each choice's VoiceOver value ("" for none): a remembered value is said as last known.
+    /// Each choice's VoiceOver value ("" for none): a remembered value is said as last known (`.choices` only).
     var values: [String] = []
+    var voiceOver: VoiceOver = .picker
     let choose: (Int) -> Void
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var pill
+
+    /// SegmentedSelector.updateSelection's slide: 190 ms on PathInterpolator(.2, 0, 0, 1).
+    static let slideSeconds: Double = 0.19
+    static let slide: Animation = .timingCurve(0.2, 0, 0, 1, duration: slideSeconds)
+    /// The track's corners and inside padding, and each choice's least size (SegmentedSelector.Track).
+    static let corner: CGFloat = 14
+    static let inset: CGFloat = 4
+    static let choiceMin: CGFloat = 48
 
     var body: some View {
-        let track = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        ViewThatFits(in: .horizontal) {
+        let track = RoundedRectangle(cornerRadius: Self.corner, style: .continuous)
+        let fitted = ViewThatFits(in: .horizontal) {
             ForEach(Array(stride(from: labels.count, through: 1, by: -1)), id: \.self) { columns in grid(columns) }
         }
-        .padding(4)
+        .padding(Self.inset)
         .background(track.fill(scheme == .dark ? VoltPalette.background : VoltPalette.raised))
         .overlay(track.strokeBorder(VoltPalette.outline, lineWidth: 1))
+        // The pill slides with any change of the chosen value: a tap, or a readback that moves it.
+        .animation(VoltMotion.animation(Self.slide, reduce: reduceMotion), value: selected)
+        switch voiceOver {
+        case .choices: fitted
+        case .picker: fitted.accessibilityRepresentation { picker }
+        }
+    }
+
+    /// What VoiceOver reads: the segmented Picker the selector stands for. A pick goes through `choose`, as a tap does.
+    private var picker: some View {
+        let binding = Binding<Int>(get: { selected ?? -1 }, set: { if $0 >= 0 { choose($0) } })
+        return Picker(title, selection: binding) {
+            ForEach(labels.indices, id: \.self) { Text(labels[$0]).tag($0) }
+        }
+        .pickerStyle(.segmented)
     }
 
     /// The choices in rows of `columns`, each row sharing the track's width.
@@ -224,29 +258,41 @@ struct VoltSegmentedChoices: View {
         let rows = stride(from: 0, to: labels.count, by: columns).map { Array($0..<min($0 + columns, labels.count)) }
         return VStack(spacing: 0) {
             ForEach(rows, id: \.self) { row in
-                HStack(spacing: 0) { ForEach(row, id: \.self) { chip($0) } }
+                HStack(spacing: 0) { ForEach(row, id: \.self) { chip($0, alone: columns == 1) } }
             }
         }
     }
 
-    private func chip(_ i: Int) -> some View {
+    private func chip(_ i: Int, alone: Bool) -> some View {
         let on = i == selected
         return Button { choose(i) } label: {
-            Text(labels[i])
+            words(labels[i], alone: alone)
                 .font(VoltType.segmentChoice.font)
-                .lineLimit(1)
-                .fixedSize()
                 .foregroundStyle(on ? Color.white : VoltPalette.text)
                 .padding(.horizontal, 12).padding(.vertical, 10)
-                .frame(maxWidth: .infinity, minHeight: 48)
-                .frame(minWidth: 48)
-                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(on ? VoltPalette.accent : .clear))
+                .frame(maxWidth: .infinity, minHeight: Self.choiceMin)
+                .frame(minWidth: Self.choiceMin)
+                .background {
+                    if on {
+                        RoundedRectangle(cornerRadius: Self.corner, style: .continuous).fill(VoltPalette.accent)
+                            .matchedGeometryEffect(id: "pill", in: pill)
+                    }
+                }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.voltRow)
         .accessibilityLabel(TextCatalog.string("ui_selector_choice", title, labels[i]))
         .accessibilityValue(i < values.count ? values[i] : "")
         .accessibilityAddTraits(on ? [.isSelected, .isButton] : .isButton)
+    }
+
+    /// One line at its own width; alone on its row (the last step of the ladder) the words may wrap between words.
+    @ViewBuilder private func words(_ label: String, alone: Bool) -> some View {
+        if alone {
+            WholeWordText(text: label, alignment: .center)
+        } else {
+            Text(label).lineLimit(1).fixedSize()
+        }
     }
 }
 

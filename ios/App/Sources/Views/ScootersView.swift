@@ -211,77 +211,17 @@ struct TelemetryRefreshSheet: View {
     }
 }
 
-/// The three choices side by side in Volt's type (Android's SegmentedSelector), or, when they don't fit at the text size
-/// drawn (Volt's own Text size and the iPhone's together), one under another: never a word cut or squeezed.
+/// The three choices on Volt's selector (MoreScreen.telemetryRate's SegmentedSelector): the chosen interval on the
+/// sliding accent pill, 48 pt choices, a tick on a new pick; when they don't fit side by side at the text size drawn
+/// (Volt's own Text size and the iPhone's together) they wrap into rows: never a word cut or squeezed.
 struct TelemetryRefreshChoices: View {
     @Binding var selection: Int
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            RefreshSegments(selection: $selection)
-            RefreshChoiceList(selection: $selection)
+        VoltSegmentedChoices(title: L.telemetryRefresh, labels: L.telemetryRefreshChoices, selected: selection) { index in
+            $selection.ticking().wrappedValue = index
         }
         .accessibilityIdentifier("telemetry-refresh-choice")
-    }
-}
-
-private struct RefreshSegments: View {
-    @Binding var selection: Int
-
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(Array(L.telemetryRefreshChoices.enumerated()), id: \.offset) { index, words in
-                Button { selection = index } label: {
-                    Text(words)
-                        .font(VoltType.body.font)
-                        .foregroundStyle(VoltPalette.text)
-                        .lineLimit(1)
-                        .fixedSize()
-                        .padding(.horizontal, 10).padding(.vertical, 8)
-                        .frame(maxWidth: .infinity)
-                        .background(Capsule().fill(index == selection ? VoltPalette.raised : Color.clear))
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.voltPill)
-                .accessibilityAddTraits(index == selection ? .isSelected : [])
-            }
-        }
-        .padding(3)
-        .background(Capsule().fill(VoltPalette.surface))
-        .overlay(Capsule().strokeBorder(VoltPalette.outline, lineWidth: 1))
-    }
-}
-
-/// Telemetry refresh's choices one under another, the chosen one ticked.
-private struct RefreshChoiceList: View {
-    @Binding var selection: Int
-
-    var body: some View {
-        VoltCard(padding: 0, clips: true) {
-            VStack(spacing: 0) {
-                ForEach(Array(L.telemetryRefreshChoices.enumerated()), id: \.offset) { index, words in
-                    if index > 0 { Rectangle().fill(VoltPalette.outline).frame(height: 1).padding(.leading, VoltMetrics.cardPadding) }
-                    Button { selection = index } label: {
-                        HStack {
-                            Text(words)
-                                .font(VoltType.rowTitle.font)
-                                .foregroundStyle(VoltPalette.text)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Spacer(minLength: 8)
-                            if index == selection {
-                                Image(systemName: "checkmark").foregroundStyle(VoltPalette.accentText).accessibilityHidden(true)
-                            }
-                        }
-                        .padding(.horizontal, VoltMetrics.cardPadding)
-                        .padding(.vertical, VoltMetrics.rowPaddingVertical)
-                        .frame(minHeight: VoltMetrics.rowMinHeight)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.voltRow)
-                    .accessibilityAddTraits(index == selection ? .isSelected : [])
-                }
-            }
-        }
     }
 }
 

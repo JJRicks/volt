@@ -100,86 +100,77 @@ struct ChargeAlertSheet: View {
         let a = hub.settings
         let chargeAt = chargeDrag.map { Int($0) } ?? a.chargeAt
         let lowBelow = lowDrag.map { Int($0) } ?? a.lowBelow
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
-                    Text(L.alertIntro)
-                        .font(VoltType.body.font)
-                        .foregroundStyle(VoltPalette.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                    card {
-                        toggleRow(symbol: "bolt.fill", title: L.alertCharge, value: a.charge ? ChargeAlertPolicy.levelText(chargeAt) : nil,
-                                  on: a.charge, id: "charge-alert-charge") { save(a.charge(!a.charge, a.chargeAt)) }
-                        if a.charge {
-                            levelSlider(value: Double(chargeAt), range: ChargeAlertPolicy.CHARGE_MIN...ChargeAlertPolicy.CHARGE_MAX,
-                                        label: L.alertChargeLevel, shown: ChargeAlertPolicy.levelText(chargeAt),
-                                        low: L.percentText(String(ChargeAlertPolicy.CHARGE_MIN)), high: L.alertFull,
-                                        drag: $chargeDrag, id: "charge-alert-charge-level") { save(hub.settings.charge(true, $0)) }
-                        }
-                        divider
-                        toggleRow(symbol: "battery.25percent", title: L.alertLow, value: a.low ? L.alertBelow(String(lowBelow)) : nil,
-                                  on: a.low, id: "charge-alert-low") { save(a.low(!a.low, a.lowBelow)) }
-                        if a.low {
-                            levelSlider(value: Double(lowBelow), range: ChargeAlertPolicy.LOW_MIN...ChargeAlertPolicy.LOW_MAX,
-                                        label: L.alertLowLevel, shown: L.alertBelow(String(lowBelow)),
-                                        low: L.percentText(String(ChargeAlertPolicy.LOW_MIN)), high: L.percentText(String(ChargeAlertPolicy.LOW_MAX)),
-                                        drag: $lowDrag, id: "charge-alert-low-level") { save(hub.settings.low(true, $0)) }
-                        }
-                    }
-                    VoltSectionLabel(text: L.alertWith)
-                    card {
-                        toggleRow(symbol: "app.badge", title: L.alertNotify, value: nil, on: a.notify, id: "charge-alert-notify") {
-                            save(a.delivery(!a.notify, a.alarm))
-                        }
-                        divider
-                        toggleRow(symbol: "speaker.wave.2.fill", title: L.alertAlarm, detail: L.alertAlarmDetail, value: nil, on: a.alarm,
-                                  id: "charge-alert-alarm") { save(a.delivery(a.notify, !a.alarm)) }
-                    }
-                    // Where Alarm sound is chosen, as the row says it (#751 F09).
-                    if let note = ChargeAlertSheet.alarmNote(a, soundsOff: notices.soundsOff) {
-                        Text(note)
-                            .font(VoltType.caption.font)
-                            .foregroundStyle(VoltPalette.accentText)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .accessibilityIdentifier("charge-alert-sounds-off")
-                    }
-                    if (a.charge || a.low) && !a.notify && !a.alarm {
-                        Text(L.alertNeedDelivery)
-                            .font(VoltType.caption.font)
-                            .foregroundStyle(VoltPalette.accentText)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .accessibilityIdentifier("charge-alert-delivery-note")
-                    }
-                    if !notices.allowed {
-                        HStack(spacing: 12) {
-                            Text(L.alertPermApp)
-                                .font(VoltType.caption.font)
-                                .foregroundStyle(VoltPalette.text)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Button(L.notificationsAllow) { notices.allowTapped() }
-                                .font(VoltType.caption.font.weight(.semibold))
-                                .foregroundStyle(VoltPalette.accentText)
-                                .accessibilityHint(L.notificationsAllowDescription)
-                        }
-                        .padding(14)
-                        .background(RoundedRectangle(cornerRadius: 16).fill(VoltPalette.accent.opacity(0.12)))
-                        .accessibilityIdentifier("charge-alert-permission")
-                    }
-                    Text(L.alertBackground)
-                        .font(VoltType.caption.font)
-                        .foregroundStyle(VoltPalette.muted)
-                        .fixedSize(horizontal: false, vertical: true)
+        // Android's ChargeAlertSheet (sheetContent: the title, its intro and the round close), as tall as what it holds.
+        VoltSheet(title: L.alertTitle) {
+            VoltSheetNote(text: L.alertIntro)
+            card {
+                toggleRow(symbol: "bolt.fill", title: L.alertCharge, value: a.charge ? ChargeAlertPolicy.levelText(chargeAt) : nil,
+                          on: a.charge, id: "charge-alert-charge") { save(a.charge(!a.charge, a.chargeAt)) }
+                if a.charge {
+                    levelSlider(value: Double(chargeAt), range: ChargeAlertPolicy.CHARGE_MIN...ChargeAlertPolicy.CHARGE_MAX,
+                                label: L.alertChargeLevel, shown: ChargeAlertPolicy.levelText(chargeAt),
+                                low: L.percentText(String(ChargeAlertPolicy.CHARGE_MIN)), high: L.alertFull,
+                                drag: $chargeDrag, id: "charge-alert-charge-level") { save(hub.settings.charge(true, $0)) }
+                        .transition(.opacity)
                 }
-                .padding(.horizontal, VoltMetrics.pageSide)
-                .padding(.top, 8)
+                divider
+                toggleRow(symbol: "battery.25percent", title: L.alertLow, value: a.low ? L.alertBelow(String(lowBelow)) : nil,
+                          on: a.low, id: "charge-alert-low") { save(a.low(!a.low, a.lowBelow)) }
+                if a.low {
+                    levelSlider(value: Double(lowBelow), range: ChargeAlertPolicy.LOW_MIN...ChargeAlertPolicy.LOW_MAX,
+                                label: L.alertLowLevel, shown: L.alertBelow(String(lowBelow)),
+                                low: L.percentText(String(ChargeAlertPolicy.LOW_MIN)), high: L.percentText(String(ChargeAlertPolicy.LOW_MAX)),
+                                drag: $lowDrag, id: "charge-alert-low-level") { save(hub.settings.low(true, $0)) }
+                        .transition(.opacity)
+                }
             }
-            .background(VoltPalette.background.ignoresSafeArea())
-            .navigationTitle(L.alertTitle)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L.done) { dismiss() } } }
+            // Motion.reveal: a level row fades in or out as its alert is switched, and the sheet's height glides.
+            .voltAnimation(VoltSheetFit.glide, value: [a.charge, a.low])
+            VoltSectionLabel(text: L.alertWith)
+            card {
+                toggleRow(symbol: "app.badge", title: L.alertNotify, value: nil, on: a.notify, id: "charge-alert-notify") {
+                    save(a.delivery(!a.notify, a.alarm))
+                }
+                divider
+                toggleRow(symbol: "speaker.wave.2.fill", title: L.alertAlarm, detail: L.alertAlarmDetail, value: nil, on: a.alarm,
+                          id: "charge-alert-alarm") { save(a.delivery(a.notify, !a.alarm)) }
+            }
+            // Where Alarm sound is chosen, as the row says it (#751 F09).
+            if let note = ChargeAlertSheet.alarmNote(a, soundsOff: notices.soundsOff) {
+                Text(note)
+                    .font(VoltType.caption.font)
+                    .foregroundStyle(VoltPalette.accentText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("charge-alert-sounds-off")
+            }
+            if (a.charge || a.low) && !a.notify && !a.alarm {
+                Text(L.alertNeedDelivery)
+                    .font(VoltType.caption.font)
+                    .foregroundStyle(VoltPalette.accentText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("charge-alert-delivery-note")
+            }
+            if !notices.allowed {
+                HStack(spacing: 12) {
+                    Text(L.alertPermApp)
+                        .font(VoltType.caption.font)
+                        .foregroundStyle(VoltPalette.text)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button(L.notificationsAllow) { notices.allowTapped() }
+                        .font(VoltType.caption.font.weight(.semibold))
+                        .foregroundStyle(VoltPalette.accentText)
+                        .accessibilityHint(L.notificationsAllowDescription)
+                }
+                .padding(14)
+                .background(RoundedRectangle(cornerRadius: 16).fill(VoltPalette.accent.opacity(0.12)))
+                .accessibilityIdentifier("charge-alert-permission")
+            }
+            Text(L.alertBackground)
+                .font(VoltType.caption.font)
+                .foregroundStyle(VoltPalette.muted)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .presentationDetents([.large])
         // Another scooter selected, or one with its own charge limit: the sheet goes (ChargeAlertSheet.current()).
         .onChange(of: hub.offered) { _, offered in if !offered { dismiss() } }
     }

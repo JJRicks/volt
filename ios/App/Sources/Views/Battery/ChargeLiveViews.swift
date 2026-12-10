@@ -90,74 +90,63 @@ private struct ChargeLiveRowContent: View {
     }
 }
 
-/// Volt's own choices for live charging, saved as they change.
+/// Volt's own choices for live charging, saved as they change: Android's ChargeLiveSheet (sheetContent's title, intro
+/// and round close; the switch's card; On the lock screen and the status bar's choice on Volt's selector, ticking on a
+/// new pick; the notifications banner; when it shows), as tall as what it holds.
 struct ChargeLiveSheet: View {
     @ObservedObject var hub: ChargeLiveHub
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         let on = hub.enabled
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
-                    Text(L.chargeLiveIntro)
-                        .font(VoltType.body.font)
-                        .foregroundStyle(VoltPalette.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                    VoltCard(padding: 0) {
-                        switchRow(on)
-                            .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
-                            .padding(.vertical, VoltMetrics.groupCardPaddingVertical)
-                    }
-                    VoltSectionLabel(text: L.chargeLiveLockTitle)
-                    Picker(L.chargeLiveLockTitle, selection: Binding(get: { hub.detail }, set: { hub.detail = $0 })) {
-                        Text(L.chargeLiveLockDetails).tag(ChargeLiveState.Detail.details)
-                        Text(L.chargeLiveLockLevel).tag(ChargeLiveState.Detail.level)
-                        Text(L.chargeLiveLockHidden).tag(ChargeLiveState.Detail.hidden)
-                    }
-                    .pickerStyle(.segmented)
-                    .opacity(on ? 1 : 0.5)
-                    .accessibilityIdentifier("charge_live_lock")
-                    // Android 16's status-bar chip: on the iPhone, the Dynamic Island's compact reading.
-                    VoltSectionLabel(text: L.chargeLiveChipTitle)
-                    Picker(L.chargeLiveChipTitle, selection: Binding(get: { hub.chip }, set: { hub.chip = $0 })) {
-                        Text(L.chargeLiveLockLevel).tag(ChargeLiveState.Chip.level)
-                        Text(L.chargeLiveChipFinish).tag(ChargeLiveState.Chip.finish)
-                    }
-                    .pickerStyle(.segmented)
-                    .opacity(on ? 1 : 0.5)
-                    .accessibilityIdentifier("charge_live_chip")
-                    if on && !hub.allowed {
-                        HStack(spacing: 12) {
-                            Text(L.chargeLivePerm)
-                                .font(VoltType.caption.font)
-                                .foregroundStyle(VoltPalette.text)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Button(L.notificationsAllow) {
-                                if let url = URL(string: UIApplication.openSettingsURLString) { SubPageAway.shared.opened(url) }
-                            }
-                            .font(VoltType.caption.font.weight(.semibold))
-                            .foregroundStyle(VoltPalette.accentText)
-                        }
-                        .padding(14)
-                        .background(RoundedRectangle(cornerRadius: 16).fill(VoltPalette.accent.opacity(0.12)))
-                        .accessibilityIdentifier("charge_live_permission")
-                    }
-                    Text(L.chargeLiveWhen)
-                        .font(VoltType.caption.font)
-                        .foregroundStyle(VoltPalette.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.horizontal, VoltMetrics.pageSide)
-                .padding(.top, 8)
+        let details = ChargeLiveState.Detail.allCases
+        let chips = ChargeLiveState.Chip.allCases
+        VoltSheet(title: L.chargeLiveRow) {
+            VoltSheetNote(text: L.chargeLiveIntro)
+            VoltCard(padding: 0) {
+                switchRow(on)
+                    .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
+                    .padding(.vertical, VoltMetrics.groupCardPaddingVertical)
             }
-            .background(VoltPalette.background.ignoresSafeArea())
-            .navigationTitle(L.chargeLiveRow)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L.done) { dismiss() } } }
+            VoltSectionLabel(text: L.chargeLiveLockTitle)
+            VoltSegmentedChoices(title: L.chargeLiveLockTitle,
+                                 labels: [L.chargeLiveLockDetails, L.chargeLiveLockLevel, L.chargeLiveLockHidden],
+                                 selected: details.firstIndex(of: hub.detail)) { i in
+                if details[i] != hub.detail { VoltHaptics.tick() }
+                hub.detail = details[i]
+            }
+            .opacity(on ? 1 : 0.5)
+            .accessibilityIdentifier("charge_live_lock")
+            // Android 16's status-bar chip: on the iPhone, the Dynamic Island's compact reading.
+            VoltSectionLabel(text: L.chargeLiveChipTitle)
+            VoltSegmentedChoices(title: L.chargeLiveChipTitle, labels: [L.chargeLiveLockLevel, L.chargeLiveChipFinish],
+                                 selected: chips.firstIndex(of: hub.chip)) { i in
+                if chips[i] != hub.chip { VoltHaptics.tick() }
+                hub.chip = chips[i]
+            }
+            .opacity(on ? 1 : 0.5)
+            .accessibilityIdentifier("charge_live_chip")
+            if on && !hub.allowed {
+                HStack(spacing: 12) {
+                    Text(L.chargeLivePerm)
+                        .font(VoltType.caption.font)
+                        .foregroundStyle(VoltPalette.text)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button(L.notificationsAllow) {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { SubPageAway.shared.opened(url) }
+                    }
+                    .font(VoltType.caption.font.weight(.semibold))
+                    .foregroundStyle(VoltPalette.accentText)
+                }
+                .padding(14)
+                .background(RoundedRectangle(cornerRadius: 16).fill(VoltPalette.accent.opacity(0.12)))
+                .accessibilityIdentifier("charge_live_permission")
+            }
+            Text(L.chargeLiveWhen)
+                .font(VoltType.caption.font)
+                .foregroundStyle(VoltPalette.muted)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .presentationDetents([.large])
     }
 
     private func switchRow(_ on: Bool) -> some View {

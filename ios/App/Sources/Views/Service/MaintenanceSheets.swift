@@ -1,6 +1,7 @@
 // Maintenance's sheets (Android's MaintenanceScreen.detail, markDone, snooze, confirmDelete and edit), presented from
-// the root as the Router's maintenanceSheet. Every change reads the document as it is when it is written (readings
-// that arrived while a sheet was open count), as Android's change(x -> ...) does.
+// the root as the Router's maintenanceSheet, each in Volt's sheet (VoltSheet) as Android's showSheet draws it. Every
+// change reads the document as it is when it is written (readings that arrived while a sheet was open count), as
+// Android's change(x -> ...) does.
 
 import SwiftUI
 import VoltKit
@@ -11,21 +12,10 @@ struct MaintenanceSheetView: View {
     @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
 
     var body: some View {
-        NavigationStack {
-            MaintenanceSheetBody(which: which, book: model.maintenance, scope: model.maintenanceScope, units: units,
-                                 modelName: model.activeScooter?.modelName ?? "")
-                .background(VoltPalette.background.ignoresSafeArea())
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button(L.close) { closeSheet() }
-                    }
-                }
-        }
-        .presentationDetents([.large])
+        // Each sheet draws Android's frame itself (MaintenanceSheetPage: VoltSheet), so it has its own title and close.
+        MaintenanceSheetBody(which: which, book: model.maintenance, scope: model.maintenanceScope, units: units,
+                             modelName: model.activeScooter?.modelName ?? "")
     }
-
-    @EnvironmentObject private var router: Router
-    private func closeSheet() { router.maintenanceSheet = nil }
 }
 
 private struct MaintenanceSheetBody: View {
@@ -47,32 +37,19 @@ private struct MaintenanceSheetBody: View {
     }
 }
 
-/// A sheet's scrolling body: its title, an optional line under it, and its content.
+/// A maintenance sheet: Android's sheetBody (MaintenanceScreen.sheetBody: host.sheetContent): the grab handle, the title
+/// bold on the left with the round close (closing the sheet, as the swipe does), an optional line under it, and the
+/// content scrolling under them; only as tall as what it holds (showSheet: WRAP_CONTENT), up to the full height.
 struct MaintenanceSheetPage<Content: View>: View {
     let title: String
     var explanation: String? = nil
     @ViewBuilder let content: Content
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(title)
-                    .font(VoltType.pageTitle.font)
-                    .foregroundStyle(VoltPalette.text)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
-                if let explanation {
-                    Text(explanation)
-                        .font(VoltType.body.font)
-                        .foregroundStyle(VoltPalette.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                content
-            }
-            .padding(.horizontal, VoltMetrics.pageSide)
-            .padding(.bottom, 24)
+        VoltSheet(title: title) {
+            if let explanation { VoltSheetNote(text: explanation) }
+            content
         }
-        .scrollDismissesKeyboard(.interactively)
     }
 }
 

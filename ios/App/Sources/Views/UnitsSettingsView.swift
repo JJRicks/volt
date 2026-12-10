@@ -1,8 +1,8 @@
 // Units, as Android's More › Units (MoreScreen.units): "Distance & speed" (Miles / mph, km / km/h, Both) and
-// "Temperature" (Celsius · °C, Fahrenheit · °F), each a segmented choice. Stored in UserDefaults under Android's own
+// "Temperature" (Celsius · °C, Fahrenheit · °F), each Volt's segmented choice. Stored in UserDefaults under Android's own
 // preference names and values ("units": mi, km, dual; "temperature_unit": c, f) with Android's defaults (mi, c), so a
 // backup restore maps one to one. Display only: no value sent to the scooter changes with them.
-// At the largest text sizes the segments become a list of choices, so no option is cut off.
+// At large text sizes the choices wrap into rows (setWrapChoices), so no option is cut off.
 
 import SwiftUI
 import VoltKit
@@ -53,7 +53,6 @@ struct UnitsField: View {
     let options: [(label: String, value: String)]
     @Binding var selection: String
     var showsTitle = true
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -68,38 +67,11 @@ struct UnitsField: View {
                     .padding(.bottom, 6)
                     .accessibilityAddTraits(.isHeader)
             }
-            if typeSize.isAccessibilitySize {
-                VoltCard(padding: 0) {
-                    VStack(spacing: 0) {
-                        ForEach(Array(options.enumerated()), id: \.element.value) { index, option in
-                            if index > 0 { Rectangle().fill(VoltPalette.outline).frame(height: 1).padding(.leading, VoltMetrics.cardPadding) }
-                            Button { $selection.ticking().wrappedValue = option.value } label: {
-                                HStack {
-                                    Text(option.label)
-                                        .font(VoltType.rowTitle.font)
-                                        .foregroundStyle(VoltPalette.text)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                    Spacer(minLength: 8)
-                                    if option.value == selection {
-                                        Image(systemName: "checkmark").foregroundStyle(VoltPalette.accentText).accessibilityHidden(true)
-                                    }
-                                }
-                                .padding(.horizontal, VoltMetrics.cardPadding)
-                                .padding(.vertical, VoltMetrics.rowPaddingVertical)
-                                .frame(minHeight: VoltMetrics.rowMinHeight)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.voltRow)
-                            .accessibilityAddTraits(option.value == selection ? .isSelected : [])
-                        }
-                    }
-                }
-            } else {
-                Picker(title, selection: $selection.ticking()) {
-                    ForEach(options, id: \.value) { Text($0.label).tag($0.value) }
-                }
-                .pickerStyle(.segmented)
-                .accessibilityLabel(title)
+            // segmentedField's SegmentedSelector with setWrapChoices: Volt's selector at every text size, its choices
+            // wrapping into rows rather than cut (MoreScreen.java:1749). A new pick ticks (Haptics.tick).
+            VoltSegmentedChoices(title: title, labels: options.map(\.label),
+                                 selected: options.firstIndex { $0.value == selection }) { index in
+                $selection.ticking().wrappedValue = options[index].value
             }
         }
     }
