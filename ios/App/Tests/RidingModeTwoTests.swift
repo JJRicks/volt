@@ -317,23 +317,27 @@ final class RidingModeTwoTests: XCTestCase {
         m.close()
     }
 
-    /// F03: every reading's icon key has its own symbol, which exists; average and max speed differ.
-    func testEveryRidingIconIsItsOwnSymbol() {
-        let keys = RidingLayout.CATALOG.compactMap { RidingLayout.icon($0.id) }
-        XCTAssertGreaterThanOrEqual(Set(keys).count, 18)
-        for key in Set(keys) {
-            XCTAssertNotEqual(RidingIcons.symbol(key), "circle", key)
-            XCTAssertNotNil(UIImage(systemName: RidingIcons.symbol(key)), "\(key): \(RidingIcons.symbol(key))")
+    /// F03, RB2 row 15: every reading's icon key is drawn as Android's line icon (Ui.drawSymbol through VoltLineIcon), never
+    /// an SF Symbol, and no two keys share a drawing (average and max speed differ).
+    func testEveryRidingIconIsItsOwnLineIcon() {
+        let keys = Set(RidingLayout.CATALOG.compactMap { RidingLayout.icon($0.id) })
+        XCTAssertGreaterThanOrEqual(keys.count, 18)
+        var drawings: [String: String] = [:]
+        for key in keys {
+            XCTAssertTrue(RidingIcons.drawn(key), key)
+            let (strokes, fills) = VoltLineIcon.paths(key)
+            XCTAssertFalse(strokes.isEmpty && fills.isEmpty, "\(key) draws something")
+            let drawing = strokes.description + "|" + fills.description
+            XCTAssertNil(drawings[drawing], "\(key) draws as \(drawings[drawing] ?? "")")
+            drawings[drawing] = key
         }
-        let symbols = Set(keys).map(RidingIcons.symbol)
-        XCTAssertEqual(Set(symbols).count, symbols.count, "no two readings share a symbol")
-        XCTAssertNotEqual(RidingIcons.symbol("speed_average"), RidingIcons.symbol("speed_max"))
+        XCTAssertTrue(RidingIcons.drawn("battery") && RidingIcons.drawn("close"), "the alert banner's battery and close")
     }
 
     /// F07: the label ladder ends with the reading's icon before nothing, so a name that doesn't fit becomes its icon.
     func testTheLabelLadderHasAnIconRung() {
         let rungs = RidingLadder.rungs(["Battery temperature", "Batt temp"], sizes: [15], icon: "temperature")
-        XCTAssertEqual(rungs, [.text("Battery temperature", 15), .text("Batt temp", 15), .icon(RidingIcons.symbol("temperature")), .nothing])
+        XCTAssertEqual(rungs, [.text("Battery temperature", 15), .text("Batt temp", 15), .icon("temperature"), .nothing])
         XCTAssertEqual(RidingLadder.rungs(["Speed"], sizes: [15], icon: nil), [.text("Speed", 15), .nothing])
     }
 

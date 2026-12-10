@@ -9,13 +9,13 @@ enum TestRenderPNG {
     @MainActor
     /// `prepare` runs once the page is on screen and settled (a page drawn before this one has gone by then), and again
     /// after the page settles once more, right before it is drawn (so it must do nothing the second time unless needed).
-    static func png<V: View>(_ view: V, width: CGFloat, type: DynamicTypeSize, to url: URL, prepare: (() -> Void)? = nil) throws {
+    static func png<V: View>(_ view: V, width: CGFloat, type: DynamicTypeSize, to url: URL, style: UIUserInterfaceStyle = .dark, prepare: (() -> Void)? = nil) throws {
         let frame = CGRect(x: 0, y: 0, width: width, height: 667)
         let host = UIHostingController(rootView: view.environment(\.dynamicTypeSize, type))
-        host.overrideUserInterfaceStyle = .dark
+        host.overrideUserInterfaceStyle = style
         host.traitOverrides.preferredContentSizeCategory = type == .large ? .large : .accessibilityExtraExtraExtraLarge
         let window = UIWindow(frame: frame)
-        window.overrideUserInterfaceStyle = .dark
+        window.overrideUserInterfaceStyle = style
         window.rootViewController = host
         window.makeKeyAndVisible()
         host.view.frame = window.bounds

@@ -110,6 +110,20 @@ public enum BackupTransaction {
     public static func apply(_ storage: BackupRestoreStorage, _ approved: BackupPlan?, planner: BackupPlanner) throws {
         guard let approved else { throw BackupError("backup_engine_review_backup_first") }
         let prepared = approved.prepared
+        // The restore's bar (2.0.9): the check that nothing changed since the review, the history merge, the safety copy
+        // (this phone's data, for a rollback) and putting the backup in place: the added files counted, then the last
+        // writes (the folders, readings history, settings and flushes) without a count, so the bar is full only once it
+        // commits (Android #1040).
+        let progress = storage.progress
+        var copying: Int64 = 0
+        if approved.replace { for folder in FOLDERS { copying += Durable.size(storage.files.appendingPathComponent(folder)) } }
+        if approved.history && BackupFiles.isFile(storage.database) { copying += max(0, BackupArchive.size(storage.database)) }
+        let merging = approved.history && !approved.replace
+            ? RestoreProgress.cost(.history, max(0, BackupArchive.size(prepared.data.appendingPathComponent("database/" + DATABASE))) + max(0, BackupArchive.size(storage.database))) : 0
+        progress.plan([.matching, .rides, .charges, .history, .safetyCopy, .saving, .saving],
+                      [Int64(prepared.rides.count + prepared.charges.count) + 1, (Int64(prepared.rides.count) + 1) * RestoreProgress.perItem,
+                       (Int64(prepared.charges.count) + 1) * RestoreProgress.perItem, merging, RestoreProgress.cost(.safetyCopy, copying),
+                       (Int64(approved.additions.count) + 1) * RestoreProgress.perItem, 24 * RestoreProgress.perItem])
         let current = try planner.plan(storage, prepared, categories: approved.categories, replace: approved.replace, mapping: approved.mapping)
         guard current.same(approved) else { throw BackupError("backup_engine_saved_data_changed_review", code: .changed) }
         try checkDatabaseClosed(storage)
@@ -133,6 +147,7 @@ public enum BackupTransaction {
         let merged = prepared.directory.appendingPathComponent("merged.db")
         do {
             if history && !approved.replace {
+                progress.step(.history, 0, .uncounted)
                 try storage.history.merge(live: databaseExisted ? database : nil, incoming: incomingDatabase, mapping: approved.historyMapping.dictionary, out: merged)
                 try storage.history.validate(merged)
                 // Closed, checked and flushed before it can replace the live database.
@@ -160,14 +175,22 @@ public enum BackupTransaction {
             scope.writeInt(Int32(previousPrefs.count)); for name in previousPrefs.keys { try scope.writeUTF(name) }
             var scopeBytes = scope.bytes
             try Durable.writeFile(transaction.appendingPathComponent("scope.bin"), &scopeBytes)
+            progress.step(.safetyCopy, copying, .bytes)
             try BackupFiles.mkdir(previous)
             var snapshot = previousBytes
             try Durable.writeFile(previous.appendingPathComponent("prefs.bin"), &snapshot)
-            if history && databaseExisted { try Durable.copyFile(database, previous.appendingPathComponent("database/" + DATABASE), limit: BackupArchive.HISTORY_BYTES) }
-            for root in roots {
-                let from = storage.files.appendingPathComponent(root), to = previous.appendingPathComponent("files/" + root)
-                try BackupFiles.mkdir(to)
-                for child in try listing(from) { try Durable.copyFile(from.appendingPathComponent(child), to.appendingPathComponent(child), limit: BackupContainer.MAX_FILE_BYTES) }
+            if history && databaseExisted {
+                try Durable.copyFile(database, previous.appendingPathComponent("database/" + DATABASE), limit: BackupArchive.HISTORY_BYTES, progress: progress)
+            }
+            // Copied side by side, each copy still flushed; the snapshot is whole before anything below runs.
+            try RestoreWorkers.with { copies in
+                for root in roots {
+                    let from = storage.files.appendingPathComponent(root), to = previous.appendingPathComponent("files/" + root)
+                    try BackupFiles.mkdir(to)
+                    for child in try listing(from) {
+                        copies.run { try Durable.copyFile(from.appendingPathComponent(child), to.appendingPathComponent(child), limit: BackupContainer.MAX_FILE_BYTES, progress: progress) }
+                    }
+                }
             }
             var data = prepared.directory.appendingPathComponent("data")
             var additions = JavaDataWriter()
@@ -189,6 +212,7 @@ public enum BackupTransaction {
             try state(storage, transaction, "active"); active = true
             try storage.step("active")
             data = incoming.appendingPathComponent("data")
+            progress.step(.saving, Int64(approved.additions.count), .items)
             for path in approved.additions {
                 let target = storage.files.appendingPathComponent(path), source = try BackupFiles.contained(data, "files/" + path)
                 try BackupFiles.mkdir(target.deletingLastPathComponent())
@@ -198,7 +222,10 @@ public enum BackupTransaction {
                 try Durable.moveNew(source, target)
                 guard owned == (try Durable.identity(target)) else { throw BackupError("backup_engine_recording_storage_changed_during") }
                 try storage.step("move:" + path)
+                progress.add(1)
             }
+            // The rest has no count: Saving's words stay, and the bar moves on its own until the restore commits (#1038 F06).
+            progress.step(.saving, 0, .uncounted)
             for root in roots {
                 let target = storage.files.appendingPathComponent(root), source = data.appendingPathComponent("files/" + root)
                 try BackupFiles.deleteTree(target)

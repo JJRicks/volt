@@ -43,8 +43,20 @@ struct ChargingHero: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// The time tile's long-press note is showing (Android's tooltip on ChargeTimeTile: what TalkBack says for the time).
-    @State private var showingTimeNote = false
+    /// The time tile's switch (ChargeTimeReadings.Switch): the reading it rests on, the one it heads for, which way.
+    @State private var timeSwitch = ChargeTimeReadings.Switch()
+    /// How far the faces have gone, as drawn (animated toward the switch's goal; the switch's own while a finger drags).
+    @State private var timeProgress: Double = 0
+    /// The last run's number: a run that a newer one replaced doesn't settle the switch when it ends.
+    @State private var timeRun = 0
+    /// The faces travel a drag's distance (true) or a tap's shorter slide.
+    @State private var timeFromDrag = false
+    /// The faces' width, which sets how far they travel.
+    @State private var timeWidth: CGFloat = 0
+    /// Where the long press is, while the tile's tooltip shows (Android's tooltip on ChargeTimeTile: what TalkBack says).
+    @State private var timeTooltip: CGPoint?
+    @State private var timeTooltipRun = 0
+    @Environment(\.layoutDirection) private var layoutDirection
     /// What the plan is made from, measured at the view's width: the pill (wrapping), its short form, the readings row.
     @State private var width: CGFloat = 0
     @State private var lineHeight: CGFloat = 0
@@ -76,6 +88,8 @@ struct ChargingHero: View {
         .frame(minWidth: 0, maxWidth: .infinity)
         .background(alignment: .top) { measures }
         .background { CoverProbe(watching: animates) { covered = $0 }.frame(width: 0, height: 0).accessibilityHidden(true) }
+        // The estimate tip under the tiles lines up with the time tile (EstimateTipSlot).
+        .environment(\.timeTileColumn, timeColumn)
         .id("charging")
     }
 
@@ -444,6 +458,18 @@ struct ChargingHero: View {
         }
     }
 
+    /// Where the time tile sits across the hero: the right half beside the power tile, the whole width under it.
+    private var timeColumn: TimeTileColumn? {
+        guard width > 0 else { return nil }
+        return Self.timeColumn(width: width, stacked: width < CGFloat(ChargingFit.PAIR_DP) || !captionsFitPaired)
+    }
+
+    static func timeColumn(width: CGFloat, stacked: Bool) -> TimeTileColumn {
+        if stacked { return TimeTileColumn(leading: 0, width: width) }
+        let tile = (width - VoltMetrics.chargeTileGap) / 2
+        return TimeTileColumn(leading: width - tile, width: tile)
+    }
+
     /// The pair stays side by side at any text size (ChargingFit.PAIR_DP) unless a caption's longest word couldn't fit
     /// a paired tile: then the pair stacks rather than break a word (#760 r1 F02; never mid-word breaks). The caption
     /// never shrinks, so its words are measured at full size, and the time tile's beside its dots (#786 P3).
@@ -488,14 +514,15 @@ struct ChargingHero: View {
 
     @ViewBuilder private func timeTile(live: Bool) -> some View {
         let reading = display.readings[min(shown, display.readings.count - 1)]
-        if live { liveTime(reading) } else { timeFace(reading).accessibilityHidden(true) }
+        if live { liveTime(reading) } else { HeroTile { timeFaces(resting: shown, progress: 0, direction: -1, distance: 0) }.accessibilityHidden(true) }
     }
 
-    /// The time tile's face: its name, the dots, the time and its state pill.
-    private func timeFace(_ reading: ChargeTimeReading) -> some View {
-        HeroTile {
+    /// One face: the reading's name (its dots' room kept, the tile draws them), then the time and its state pill.
+    private func timeFace(_ index: Int) -> some View {
+        let reading = display.readings[min(index, display.readings.count - 1)]
+        return VStack(alignment: .leading, spacing: 4) {
             TimeCaptionRow(caption: Caption(full: reading.labels[0], short: reading.labels[1], compact: reading.labels[2]),
-                           dots: display.two, current: shown)
+                           dots: display.two, current: index, dotsShown: false)
             HStack(alignment: .center, spacing: 8) {
                 // A time takes its narrow rung only where the full one doesn't fit; a state steps down the same way.
                 ViewThatFits(in: .horizontal) {
@@ -515,32 +542,44 @@ struct ChargingHero: View {
         }
     }
 
+    /// The tile's faces as the switch has them (ChargeTimeTile.render), both always measured so the tile keeps one height
+    /// whichever shows, and the dots that stay still.
+    private func timeFaces(resting: Int, progress: Double, direction: Int, distance: CGFloat) -> some View {
+        TimeSwitchFaces(progress: progress, resting: resting, direction: direction, distance: distance, two: display.two,
+                        face: { timeFace($0) })
+    }
+
     private func liveTime(_ reading: ChargeTimeReading) -> some View {
-        timeFace(reading)
-            .contentShape(Rectangle())
-        .onTapGesture { if display.two { VoltMotion.animate(reduce: reduceMotion, .easeInOut(duration: 0.2)) { switchTime() } } }
-        // Android's tooltip: a long press shows the time in full words, its state pill and the estimate's status.
-        .onLongPressGesture { showingTimeNote = true }
-        .popover(isPresented: $showingTimeNote, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
-            // A fixed width so the popover sizes to the wrapped text's height; long words at the largest sizes scroll.
-            ScrollView {
-                Text(ChargingText.heroTime(reading.labels[0], reading.value, tag: reading.tag, status: reading.status))
-                    .font(.subheadline)
-                    .foregroundStyle(VoltPalette.text)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(width: 290, alignment: .leading)
-                    .padding(16)
-            }
-            .clipped()
-            .frame(idealWidth: 322, idealHeight: noteHeight(ChargingText.heroTime(reading.labels[0], reading.value, tag: reading.tag,
-                                                                                    status: reading.status)))
-            .presentationCompactAdaptation(.popover)
-                .accessibilityIdentifier("charging-time-note")
+        let spoken = ChargingText.heroTime(reading.labels[0], reading.value, tag: reading.tag, status: reading.status)
+        let distance = timeFromDrag ? ChargeTimeTileMotion.travel(timeWidth) : ChargeTimeTileMotion.tapTravel(timeWidth)
+        return HeroTile {
+            timeFaces(resting: display.two ? timeSwitch.resting : shown, progress: display.two ? timeProgress : 0,
+                      direction: timeSwitch.direction, distance: distance)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { timeWidth = $0 }
         }
+        // The faces slide out to the card's rounded edge, not to its padding (setClipToOutline).
+        .clipShape(RoundedRectangle(cornerRadius: VoltMetrics.chargeTileRadius, style: .continuous))
+        .overlay {
+            ChargeTimeTileTouchSurface(switchable: display.two, tap: tapTime, dragBegan: beginTimeDrag, dragMoved: moveTimeDrag,
+                                       dragEnded: endTimeDrag, press: pressTime)
+                .accessibilityHidden(true)
+        }
+        // Android's tooltip: a long press shows what TalkBack says for the time (owner, Dec 9 2026: Android's, not a popover).
+        .androidTooltip(spoken, at: timeTooltip)
+        .zIndex(1)
+        .onAppear { timeSwitch.rest(shown); timeProgress = 0 }
+        // A choice made elsewhere (the other Home style, VoiceOver's action, a reading coming or going) lands at rest.
+        .onChange(of: shown) { _, now in if now != timeSwitch.target { settleTime(at: now) } }
+        .onChange(of: display.two) { _, _ in settleTime(at: shown) }
+        .onChange(of: reduceMotion) { _, _ in settleTime(at: timeSwitch.target) }
+        .onChange(of: onScreen) { _, now in if !now { settleTime(at: timeSwitch.target) } }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(ChargingText.heroTime(reading.labels[0], reading.value, tag: reading.tag, status: reading.status))
+        .accessibilityLabel(spoken)
         .accessibilityHint(display.two ? ChargingText.timeOther(display.readings[1 - min(shown, 1)].labels[0]) : "")
         .accessibilityAddTraits(display.two ? .isButton : [])
+        // VoiceOver's double tap switches as a tap does (Android's click; the touch surface is hidden from VoiceOver, so
+        // the tile carries it, #1043 r1 F04); nothing to switch, it does nothing.
+        .accessibilityAction { tapTime() }
         // The Switch time action only where there are two readings to switch (Android adds it only when switchable()).
         .accessibilityActions {
             if display.two { Button(ChargingText.timeSwitch) { switchTime() } }
@@ -548,20 +587,98 @@ struct ChargingHero: View {
         .accessibilityIdentifier("charging-time-tile")
         #if DEBUG
         .onAppear {
-            // The render of the long-press note: -voltRender charging-mid-note.
-            if RenderSetup.current?.screen == "charging-mid-note" {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 6) { showingTimeNote = true }
+            // The render of the long-press tooltip: -voltRender charging-mid-note, and the render tests' flag.
+            if RenderSetup.current?.screen == "charging-mid-note" || Self.rendersTooltip {
+                DispatchQueue.main.asyncAfter(deadline: .now() + (Self.rendersTooltip ? 0.3 : 6)) {
+                    timeTooltip = CGPoint(x: timeWidth / 2 + VoltMetrics.chargeTilePaddingHorizontal, y: 20)
+                }
             }
         }
         #endif
     }
 
-    /// The note's height: its wrapped text at 290 points, capped so it never covers the whole screen (it scrolls past that).
-    private func noteHeight(_ text: String) -> CGFloat {
-        let font = UIFont.preferredFont(forTextStyle: .subheadline)
-        let box = (text as NSString).boundingRect(with: CGSize(width: 290, height: CGFloat.greatestFiniteMagnitude),
-                                                  options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font], context: nil)
-        return min(ceil(box.height) + 34, 260)
+    #if DEBUG
+    /// The render tests show the time tile's tooltip, held (ChartsGesturesRenderTests).
+    static var rendersTooltip = false
+    #endif
+
+    // MARK: the time tile's switch (ChargeTimeTile)
+
+    /// A tap: from rest it heads for the other reading, mid-switch it turns back (ChargeTimeTile.tapSwitch).
+    private func tapTime() {
+        guard display.two, !timeSwitch.dragging else { return }
+        if timeSwitch.atRest { timeFromDrag = false }
+        timeSwitch.tap(layoutDirection == .rightToLeft)
+        decideTime()
+    }
+
+    /// A sideways drag takes over: a switch still moving ends where it was heading first.
+    private func beginTimeDrag() {
+        guard display.two else { return }
+        timeRun += 1
+        timeSwitch.startDrag()
+        timeFromDrag = true
+        jumpTime(Double(timeSwitch.progress))
+    }
+
+    private func moveTimeDrag(_ dx: CGFloat) {
+        guard timeSwitch.dragging else { return }
+        timeSwitch.drag(Float(dx / ChargeTimeTileMotion.travel(timeWidth)))
+        jumpTime(Double(timeSwitch.progress))
+    }
+
+    /// The lift: past 40%, or flung its own way, it completes; else it returns. A cancelled drag returns.
+    private func endTimeDrag(_ velocity: CGFloat?) {
+        guard timeSwitch.dragging else { return }
+        if let velocity {
+            timeSwitch.release(ChargeTimeTileMotion.fling(velocity))
+            decideTime()
+        } else {
+            timeSwitch.cancelDrag()
+            runTime()
+        }
+    }
+
+    /// After a tap or a lift: the choice is saved at once (the parent's switchTime), then the faces run to it.
+    private func decideTime() {
+        if timeSwitch.target != shown { switchTime() }
+        runTime()
+    }
+
+    /// ChargeTimeTile.animateToGoal: Motion.CHANGE_MS for a whole switch, STANDARD; at once with Reduce Motion or off screen.
+    private func runTime() {
+        let from = timeProgress, to = Double(timeSwitch.goal)
+        timeRun += 1
+        let run = timeRun
+        if reduceMotion || !onScreen { settleTime(at: timeSwitch.target); return }
+        if from == to { timeSwitch.step(Float(to)); jumpTime(Double(timeSwitch.progress)); return }
+        withAnimation(ChargeTimeTileMotion.animation(from: from, to: to)) { timeProgress = to } completion: {
+            guard run == timeRun else { return }
+            timeSwitch.step(Float(to))
+            jumpTime(Double(timeSwitch.progress))
+        }
+    }
+
+    /// Rests on a reading at once: no half state survives.
+    private func settleTime(at reading: Int) {
+        timeRun += 1
+        timeSwitch.rest(reading)
+        jumpTime(0)
+    }
+
+    /// The faces to `progress` without a run.
+    private func jumpTime(_ progress: Double) {
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) { timeProgress = progress }
+    }
+
+    /// The long press shows the tooltip; it goes 1.5 s after the finger lifts.
+    private func pressTime(_ at: CGPoint?) {
+        timeTooltipRun += 1
+        if let at { timeTooltip = at; return }
+        let run = timeTooltipRun
+        DispatchQueue.main.asyncAfter(deadline: .now() + AndroidTooltip.hideAfter) { if run == timeTooltipRun { timeTooltip = nil } }
     }
 
     /// Clean's least value height (ChargingFit.VALUE_MIN_DP, times the text size as the value's font grows).
@@ -623,23 +740,87 @@ struct TimeCaptionRow<C: View>: View {
     let caption: C
     let dots: Bool
     let current: Int
+    /// False: the dots' room only (the time tile draws its dots itself, still while the faces move).
+    var dotsShown = true
     var body: some View {
         HStack(alignment: .top, spacing: TimeCaptionLayout.gap) {
             caption
             Spacer(minLength: 0)
-            if dots { Dots(count: 2, current: current).padding(.top, 8) }
+            if dots {
+                if dotsShown { Dots(fills: Dots.at(current)).padding(.top, 8) } else { Dots(fills: Dots.at(current)).padding(.top, 8).hidden() }
+            }
+        }
+    }
+}
+
+/// The time tile's place across the charging hero, for what lines up under it (the estimate tip: EstimateTipSlot's
+/// anchor, the tile's start and width).
+struct TimeTileColumn: Equatable {
+    let leading: CGFloat
+    let width: CGFloat
+}
+
+private struct TimeTileColumnKey: EnvironmentKey { static let defaultValue: TimeTileColumn? = nil }
+
+extension EnvironmentValues {
+    var timeTileColumn: TimeTileColumn? {
+        get { self[TimeTileColumnKey.self] }
+        set { self[TimeTileColumnKey.self] = newValue }
+    }
+}
+
+/// The time tile's faces and dots (ChargeTimeTile.render and dispatchDraw), drawn from how far the switch has gone, so a
+/// run animates them along ChargeTimeReadings' own curves: the resting face goes with the switch's direction and is gone
+/// by 45% of the way; the other comes in from the far side after 40%; each dot fills as its reading comes.
+private struct TimeSwitchFaces<Face: View>: View, Animatable {
+    var progress: Double
+    let resting: Int
+    let direction: Int
+    let distance: CGFloat
+    let two: Bool
+    let face: (Int) -> Face
+
+    var animatableData: Double {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    var body: some View {
+        typealias R = ChargeTimeReadings
+        let p = Float(progress)
+        let other = R.other(resting)
+        let moving = p > 0
+        return ZStack(alignment: .topLeading) {
+            face(resting)
+                .opacity(Double(R.outgoingAlpha(p)))
+                .offset(x: CGFloat(R.outgoingShift(p, direction)) * distance)
+                .accessibilityHidden(moving)
+            if two {
+                face(other)
+                    .opacity(moving ? Double(R.incomingAlpha(p)) : 0)
+                    .offset(x: moving ? CGFloat(R.incomingShift(p, direction)) * distance : 0)
+                    .accessibilityHidden(true)
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            if two {
+                let fill = Double(max(0, min(1, p)))
+                Dots(fills: [resting == R.LIMIT ? 1 - fill : fill, resting == R.FULL ? 1 - fill : fill]).padding(.top, 8)
+            }
         }
     }
 }
 
 /// The time tile's two dots: which reading is shown.
 private struct Dots: View {
-    let count: Int
-    let current: Int
+    /// How much each reading's dot is filled (1 shown): the muted dot, the text colour over it by that much.
+    let fills: [Double]
+    static func at(_ current: Int) -> [Double] { [current == 0 ? 1 : 0, current == 1 ? 1 : 0] }
     var body: some View {
         HStack(spacing: TimeCaptionLayout.dotGap) {
-            ForEach(0..<count, id: \.self) { i in
-                Circle().fill(i == current ? VoltPalette.text : VoltPalette.muted.opacity(0.5))
+            ForEach(Array(fills.enumerated()), id: \.offset) { _, fill in
+                Circle().fill(VoltPalette.muted.opacity(110.0 / 255))
+                    .overlay(Circle().fill(VoltPalette.text).opacity(fill))
                     .frame(width: TimeCaptionLayout.dotSize, height: TimeCaptionLayout.dotSize)
             }
         }

@@ -65,7 +65,7 @@ enum ChargeRenders {
     }
 
     /// A charge to full on a UT5 MAX's charger: a sample every 10 s, the current tapering above 85% (high-speed: 80%).
-    private static func full(_ profile: String, _ wall: Int64, from: Int, charger: String, seed: Int, gap: Bool = false) -> (String, Int64) {
+    static func full(_ profile: String, _ wall: Int64, from: Int, charger: String, seed: Int, gap: Bool = false) -> (String, Int64) {
         let mono: Int64 = 10_000_000 + Int64(seed) * 1_000_000_000
         var text = "charge-v2,\(profile),\(charger),\(wall),\(mono)\n"
         var t: Int64 = 0

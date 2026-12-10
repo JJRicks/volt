@@ -106,6 +106,27 @@ final class MemorySink: ByteSink {
     private(set) var bytes: [UInt8] = []
     func write(_ data: UnsafeRawBufferPointer) throws { bytes.append(contentsOf: data) }
 }
+/// Bytes gathered into blocks before they reach `inner`: one write a block, not one a record.
+final class BufferedSink: ByteSink {
+    private let inner: ByteSink
+    private let capacity: Int
+    private var buffer: [UInt8] = []
+    init(_ inner: ByteSink, capacity: Int = 1 << 20) { self.inner = inner; self.capacity = capacity; buffer.reserveCapacity(capacity) }
+    func write(_ bytes: UnsafeRawBufferPointer) throws {
+        buffer.append(contentsOf: bytes)
+        if buffer.count >= capacity { try flush() }
+    }
+    func append(_ text: String) throws {
+        buffer.append(contentsOf: text.utf8)
+        if buffer.count >= capacity { try flush() }
+    }
+    /// Everything gathered so far, written.
+    func flush() throws {
+        guard !buffer.isEmpty else { return }
+        try buffer.withUnsafeBytes { try inner.write($0) }
+        buffer.removeAll(keepingCapacity: true)
+    }
+}
 /// Bytes written to a file, flushed on close with the full flush (Durable.sync: F_FULLFSYNC on Apple platforms).
 final class FileSink: ByteSink {
     private let handle: FileHandle
@@ -126,7 +147,7 @@ final class FileSink: ByteSink {
     func close(sync: Bool = true) throws {
         if sync {
             guard Durable.sync(handle.fileDescriptor) else { try? handle.close(); throw BackupError("backup_engine_there_not_enough_available") }
-            Durable.observer?(.flushed(url.path))
+            Durable.notify(.flushed(url.path))
         }
         do { try handle.close() } catch { throw BackupError("backup_engine_there_not_enough_available") }
     }
