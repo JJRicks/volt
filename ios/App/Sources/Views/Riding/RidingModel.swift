@@ -208,10 +208,18 @@ final class RidingModel: ObservableObject {
         }
     }
 
-    /// The rider's tap on the stopped controls' Lock: toward `locked`.
+    /// The rider's tap on the stopped controls' Lock: toward `locked`. While Home's queue holds a tap (riding mode's own
+    /// holding none, nothing in flight), the bar shows Home's tap waiting (RidingLock.bar), and this tap takes it back
+    /// through Home's own second tap (ScooterConnection.homeLockTap), as Android's one queue does: nothing is sent
+    /// (#1066 F05).
     func lockTap(_ locked: Bool) {
         guard !closed else { return }
         lockNote = nil
+        if !lockQueue.waiting, let c = app?.connection, c.homeLockQueue.waiting, !c.controls.lock.pending {
+            c.homeLockTap(locked)
+            objectWillChange.send()
+            return
+        }
         guard lockQueue.request(confirmed: lockConfirmed(), target: locked, now: clock.nowMs, stoppedOnly: true) else { return }
         objectWillChange.send()
         pumpLock()
@@ -478,6 +486,7 @@ final class RidingModel: ObservableObject {
         levelBox = level
         // RidingLink judges a return by every rise and fall of the link while away, not only those a refresh saw.
         appWatch = app.objectWillChange.sink { [weak self] _ in DispatchQueue.main.async { self?.observeLink() } }
+        watchHomeLockNote()
         // Night's ride area, read each time riding mode opens once the rider agreed (RidingNight's constructor).
         if RidingNightArea.usesRideArea(settings) {
             RidingNightArea.readRideArea(app.rides.phoneDirectory) { [weak self] in self?.refresh() }
@@ -485,6 +494,22 @@ final class RidingModel: ObservableObject {
     }
 
     private var appWatch: AnyCancellable?
+    /// Home's queue's note (a Home tap still held when riding mode opened, put back meanwhile), watched for riding mode's
+    /// whole life, not only while its lock is drawn (that waits for the first motion report; #1066 F04): it floats at
+    /// the foot, as the bar's own notes do. Floated after the change lands, as a view's onChange would, so the words a
+    /// refusal has just floated aren't floated again (lockBarNote).
+    private var homeNoteWatch: AnyCancellable?
+    private weak var homeNoteSource: ScooterConnection?
+
+    /// Watches the app's current connection's Home lock note (again after the connection is replaced).
+    private func watchHomeLockNote() {
+        guard !closed, let c = app?.connection else { homeNoteWatch = nil; homeNoteSource = nil; return }
+        guard c !== homeNoteSource else { return }
+        homeNoteSource = c
+        homeNoteWatch = c.$homeLockNote.removeDuplicates().dropFirst().sink { [weak self] note in
+            DispatchQueue.main.async { self?.lockBarNote(note) }
+        }
+    }
 
     /// A recording that ended by itself since riding mode opened closes it, as Volt's own decision with no auto-open
     /// hold (MainActivity.dropAutoEndedRiding): the phone's brightness and auto-lock come back with it.
@@ -500,6 +525,7 @@ final class RidingModel: ObservableObject {
         let c = app.connection
         let up = c.map { AppModel.linkUp($0.phase) } ?? false
         linkLog.observe(connected: up, ownPause: c?.pausedInBackground == true)
+        watchHomeLockNote()
         session.observeLink(connected: up)
         // A waiting lock tap looks again at every change of the connection, so a readback that settles it clears the
         // waiting look at once, not at the next refresh.
@@ -571,6 +597,7 @@ final class RidingModel: ObservableObject {
         stopFastLook()
         if !rebuild { app?.chargeAlerts.ridingModeClosed() }
         appWatch = nil
+        homeNoteWatch = nil
         token += 1
         hideToken += 1
         picker.close()

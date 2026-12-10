@@ -281,8 +281,20 @@ struct SettingTilesWidget: View {
 /// A Lock Setting tile's words: Updating while a change waits, else Locked or Unlocked, a dash when unknown.
 enum SettingTileWords {
     static func lock(_ bar: ControlPanel.LockBar) -> String {
-        bar.pending ? TextCatalog.string("dashboard_model_tile_updating")
-            : bar.state == .locked ? L.locked : bar.state == .unlocked ? L.unlocked : L.noReading
+        bar.pending ? TextCatalog.string("dashboard_model_tile_updating") : confirmedLock(bar)
+    }
+
+    /// The confirmed state's word: Locked, Unlocked, or the dash (never guessed).
+    static func confirmedLock(_ bar: ControlPanel.LockBar) -> String {
+        bar.state == .locked ? L.locked : bar.state == .unlocked ? L.unlocked : L.noReading
+    }
+
+    /// What VoiceOver says for a lock shortcut (the Setting tile, Clean's quick action) while a change waits: the
+    /// confirmed state, then Updating ("Locked, Updating"), as the lock switch says it (its label, then its value; #1066
+    /// F02). nil when nothing waits.
+    static func lockWaitingSpoken(_ bar: ControlPanel.LockBar) -> String? {
+        guard bar.pending else { return nil }
+        return confirmedLock(bar) + TextCatalog.string("dashboard_model_tile_desc_part", ControlsText.updatingAccessibility)
     }
 }
 
@@ -325,6 +337,9 @@ struct SettingTile: View {
         /// lead accent, and VoiceOver hears the Controls row's words after the value (refusedNote).
         var refusedNote: String? = nil
         var refused: Bool { refusedNote != nil }
+        /// What VoiceOver says in place of the value, where it differs from the drawn words (a lock change waiting:
+        /// SettingTileWords.lockWaitingSpoken).
+        var spoken: String? = nil
     }
 
     private func look() -> Look {
@@ -374,7 +389,15 @@ struct SettingTile: View {
 
     /// What VoiceOver says of a tile's value: the value, or that it's the last known one; a refused sentinel's then says
     /// why it can't be changed (QuickAccessGrid: dashboard_model_tile_desc_part with the row's words).
+    /// The Lock tile's look from Home's lock bar: its word (Updating… while a change waits), and VoiceOver the confirmed
+    /// state then Updating meanwhile (#1066 F02).
+    static func lockLook(_ bar: ControlPanel.LockBar) -> Look {
+        Look(value: SettingTileWords.lock(bar), live: bar.live, toggle: false, on: false, available: bar.live && !bar.pending,
+             spoken: SettingTileWords.lockWaitingSpoken(bar))
+    }
+
     static func spokenValue(_ l: Look) -> String {
+        if let spoken = l.spoken { return spoken }
         let value = l.live ? l.value : ControlsText.lastKnownValue(l.value)
         guard let note = l.refusedNote else { return value }
         return value + TextCatalog.string("dashboard_model_tile_desc_part", note)
@@ -432,9 +455,7 @@ struct SettingTile: View {
     private func ownLook() -> Look? {
         if entry.featureKey == "lock" {
             // Updating while a change waits, a tap Home's queue holds included (LockWaitLook); the tap itself is unchanged.
-            let bar = connection.homeLockBar
-            let words = SettingTileWords.lock(bar)
-            return Look(value: words, live: bar.live, toggle: false, on: false, available: bar.live && !bar.pending)
+            return SettingTile.lockLook(connection.homeLockBar)
         }
         if entry.featureKey == "range_algorithm" {
             // The saved Range source whenever a scooter is chosen, connected or not (Clean Home's item; #813 r2 F07).
