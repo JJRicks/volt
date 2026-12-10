@@ -540,10 +540,17 @@ final class RidingModel: ObservableObject {
         brightness.start(clock.nowMs)
         refresh()
         schedule()
-        // A note Home's lock bar already shows (a Home-started change that failed or wasn't confirmed): riding mode's switch
-        // has no line for it, so it floats as it would have had it come with riding mode up (RB4 (e)).
-        lockBarNote(app?.connection?.controls.lock.note)
+        // A note Home's lock bar already shows (a Home-started change that failed or wasn't confirmed, or a Home tap its queue
+        // put back): riding mode's switch has no line for it, so it floats as it would have had it come with riding mode up
+        // (RB4 (e); Home's queue's note first, as Home shows it: #1063 F4). Never over a message said after the note
+        // appeared, which is newer (#1063 F3).
+        if let note = app?.connection?.homeShownLockNote, !RidingModel.newerShowing(app?.rides.message?.serial, than: note.saidAt) {
+            lockBarNote(note.words)
+        }
     }
+
+    /// Whether the message showing (its serial) was said after a moment (the message count then).
+    static func newerShowing(_ shown: Int?, than saidAt: Int) -> Bool { shown.map { $0 > saidAt } ?? false }
 
     private func schedule() {
         token += 1

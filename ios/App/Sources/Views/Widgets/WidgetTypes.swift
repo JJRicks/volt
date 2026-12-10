@@ -431,7 +431,8 @@ struct SettingTile: View {
     /// saved alerts, which never wait for a connection (#813 r1 F10).
     private func ownLook() -> Look? {
         if entry.featureKey == "lock" {
-            let bar = connection.controls.lock
+            // Updating while a change waits, a tap Home's queue holds included (LockWaitLook); the tap itself is unchanged.
+            let bar = connection.homeLockBar
             let words = SettingTileWords.lock(bar)
             return Look(value: words, live: bar.live, toggle: false, on: false, available: bar.live && !bar.pending)
         }
