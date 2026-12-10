@@ -47,16 +47,6 @@ final class WidgetsDockSheetTests: XCTestCase {
         for _ in 0..<120 where sheet.motion?.settling == true { now += 1.0 / 60; sheet.tick() }
     }
 
-    /// dockTouchGone looks at the touch on the main queue's next turn. Run the queue up to a marker queued after it (the
-    /// queue keeps its order), so that look has happened however long the run loop takes to get there. A fixed 50 ms spin
-    /// could end first on a loaded Mac (the merge train's full runs, Dec 9), leaving the pull as it was.
-    @MainActor
-    private func runMainQueue() {
-        let reached = expectation(description: "the main queue ran up to here")
-        DispatchQueue.main.async { reached.fulfill() }
-        wait(for: [reached], timeout: 5)
-    }
-
     @MainActor
     func testAllsTapSpringsTheSheetOpenAndARowOpensItsPageOnce() {
         let sheet = scripted()
@@ -156,7 +146,10 @@ final class WidgetsDockSheetTests: XCTestCase {
         sheet.dockChanged(DockTouch(start: start, at: CGPoint(x: 100, y: 600), time: t0.addingTimeInterval(0.3)))
         XCTAssertEqual(sheet.motion?.state, .pulled)
         sheet.dockTouchGone()
-        runMainQueue()
+        // dockTouchGone looks on the main queue's next turn. drain() runs the queue up to a marker queued after that look
+        // (the queue keeps its order), however long a loaded Mac takes; its 30 s is a ceiling against a hang, not a budget.
+        // A fixed 50 ms spin here ended first in the merge train's loaded full runs (Dec 9: .pulled, not .closing).
+        XCTAssertTrue(MainQueueWait.drain(), "the main queue reached dockTouchGone's look")
         XCTAssertEqual(sheet.motion?.state, .closing, "100 of \(sheet.motion!.travel) pt shown, under a quarter: back to the dock")
         // An ordinary end first: the later notice changes nothing.
         runSettle(sheet)
@@ -166,7 +159,7 @@ final class WidgetsDockSheetTests: XCTestCase {
         sheet.dockEnded(DockTouch(start: start, at: CGPoint(x: 100, y: 400), time: t0.addingTimeInterval(0.6)))
         XCTAssertEqual(sheet.motion?.state, .opening)
         sheet.dockTouchGone()
-        runMainQueue()
+        XCTAssertTrue(MainQueueWait.drain(), "the main queue reached dockTouchGone's look")
         XCTAssertEqual(sheet.motion?.state, .opening)
     }
 
