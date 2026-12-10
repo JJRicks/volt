@@ -14,6 +14,7 @@ public final class FastRecordingTest {
         powerAgreesOrDrops();
         rateCapAndPendingBound();
         clearsAndCloses();                                // case 2, the pure side
+        currentSignMatchesTelemetry();
         System.out.println("FastRecordingTest: " + checks + " checks passed");
     }
 
@@ -86,6 +87,23 @@ public final class FastRecordingTest {
         check(out.isEmpty(), "Confirmed samples far older than the frame are not kept (more than 5 s)");
         many.offerSpeed(20, 0, 20_000); many.speedPush(20, 20_100);
         check(many.drain(20_500).size() == 1, "A fresh one still is");
+    }
+
+    /** A recorded FAST current_a uses exactly Telemetry's current_a sign for the same 0x72 payload and sign state. */
+    private static void currentSignMatchesTelemetry() {
+        long[][] raws = {{1800, -1}, {1800, 1}, {1800, 0}, {0x80000708L, 0}, {0x80000708L, -1}, {0x80000708L, 1}, {0, 1}};
+        for (long[] c : raws) {
+            Telemetry model = new Telemetry();
+            if (c[1] >= 0) model.accept(0x79, new byte[] {0, (byte) c[1], (byte) c[1]}, 50);
+            byte[] payload = new byte[FastPowerReads.LENGTH];
+            long mv = 50_250;
+            for (int i = 0; i < 4; i++) { payload[FastPowerReads.VOLTAGE_AT + i] = (byte) (mv >> (8 * i)); payload[FastPowerReads.CURRENT_AT + i] = (byte) (c[0] >> (8 * i)); }
+            byte[] withStatus = new byte[payload.length + 1]; System.arraycopy(payload, 0, withStatus, 1, payload.length);
+            model.accept(0x72, withStatus, 100);
+            FastPowerReads.Sample fast = FastPowerReads.decode(payload, FastPowerReads.VOLTAGE_AT, FastPowerReads.CURRENT_AT, model.currentSignState());
+            Double telemetry = model.number("current_a");
+            check(fast != null && telemetry != null && fast.amps == telemetry, "current_a sign as Telemetry's (raw " + Long.toHexString(c[0]) + ", state " + c[1] + "): " + (fast == null ? null : fast.amps) + " vs " + telemetry);
+        }
     }
 
     private static void clearsAndCloses() {
