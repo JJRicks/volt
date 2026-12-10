@@ -4,7 +4,7 @@
 
 Volt 2.0.9 puts the faster live readings into your ride recordings, so a ride's speed and power graphs are more accurate. Riding mode can ignore the phone's volume buttons when a phone mount presses one, with an on-screen volume slider instead. A lock switch now says **Updating…** until the scooter confirms a change, and restoring a backup shows a progress bar that says what it's doing, and finishes sooner.
 
-- **Faster readings in ride recordings.** Ride recordings now keep the faster speed and power readings between the scooter's own once-a-second updates, so a ride's graphs and its Max speed and peak power are more accurate. Volt records them only once it has confirmed them on your scooter, and only answers that agree with the scooter's own updates. They keep coming while a ride records with riding mode closed or the screen off. A ride's expanded graph draws them in Power, Wheel speed and Voltage. Rides recorded before the update are unchanged.
+- **Faster readings in ride recordings.** Ride recordings now keep the faster speed and power readings between the scooter's own once-a-second updates, so a ride's graphs and its Max speed and peak power are more accurate. Volt records each kind, speed or power, only once it has confirmed that reading on your scooter, and only answers that agree with the scooter's own updates. They keep coming while a ride records with riding mode closed or the screen off. A ride's expanded graph draws them in Power, Wheel speed and Voltage. Rides recorded before the update are unchanged.
 - **Ignore the volume buttons in riding mode.** Some phone mounts press a volume button by accident, which can turn music up very loud. Riding mode's settings now offer **Volume buttons: Normal / Ignored**. With **Ignored**, the buttons don't change the volume while riding mode is open, and riding mode shows a volume slider instead. If riding mode sees a volume button held down, it asks once, while you're stopped: **Is your phone mount pressing a volume button?** **Ignore volume buttons** turns the setting on and puts the volume back where it was.
 - **The lock says Updating… until the scooter confirms.** While a lock or unlock waits, for a full stop or for the scooter's answer, the lock switch shows **Updating…** in the current state's colours instead of the state you asked for. It shows **Locked** or **Unlocked** only once the scooter confirms. If the change is refused or times out, the switch goes straight back to the scooter's state. This covers riding mode's lock, the lock bars on Home and Clean Home, and the Widgets lock card.
 - **Restore progress, and faster restores.** Opening a backup, comparing it with this phone and restoring it each show a progress bar, the step in words and how far it has got, for example **Rides** with **42 of 156** under it, or **Unpacking** with **120 MB of 650 MB**. Restoring a large backup is also faster, most of all when it's a merge.
@@ -12,25 +12,25 @@ Volt 2.0.9 puts the faster live readings into your ride recordings, so a ride's 
 
 ### Rides and recording
 
-- **Which readings are kept.** A faster reading is written only after the scooter's next own update agrees with it, at most five a second of each kind. If the faster readings stop or stop matching on a connection, the recording stops keeping them until the next connection; what's already recorded stays. A scooter Volt is still checking records none until its check passes in riding mode.
+- **Which readings are kept.** A faster reading is written only after the scooter's next own update agrees with it, at most five a second of each kind. If the faster readings stop or stop matching on a connection, the recording stops keeping them until the next connection; what's already recorded stays. Speed and power are checked separately in riding mode: each is recorded once its own check passes on your scooter.
 - **Experimental controls.** The note under **Faster live readings** now reads: **Riding mode asks the scooter for live readings between its own updates. Ride recordings use them too, once Volt has confirmed them on your scooter. Uses a little more Bluetooth.**
 - **Ride exports** keep their format: a ride's faster readings appear among its scooter events.
 
 ### Riding mode
 
 - **The volume slider.** It sits above the brightness slider, or beside it when the screen is wide enough, such as the unfolded Fold or a phone held sideways. Its label shortens to **Vol.**, then a speaker icon, on narrow screens. The brightness slider now starts with a sun icon. A phone whose volume is fixed gets no slider.
-- **What Ignored covers.** Only volume up and volume down, only while riding mode is open with the screen on, including riding mode's own sheets and the tune menu's dialogs. Mute, media and headset buttons work as usual, and the setting is kept in backups.
-- **The question.** It never opens while you ride, and closes if you ride off. Until you answer, the buttons keep working as usual. **Not now** doesn't ask again until riding mode next opens.
+- **What Ignored covers.** Only volume up and volume down, only while riding mode is open with the screen on, including riding mode's own sheets and the tune menu's dialogs. Any volume up or down key is ignored, a headset's included; mute and media buttons work as usual, and the setting is kept in backups.
+- **The question.** It opens only while you're stopped or barely moving (under about 4 mph, 6 km/h), and closes once you ride off past that. Until you answer, the buttons keep working as usual. **Not now** doesn't ask again until riding mode next opens.
 
 ### Controls and Home
 
 - **The lock while it waits.** The knob moves to the side you asked for, and the spinner shows after a second, as before. What's sent to the scooter, and when, is unchanged. Where **Updating…** doesn't fit a narrow lock bar, the current state's padlock shows instead.
-- **TalkBack and the lock.** While a lock change waits, TalkBack says **Updating…** as the switch's state. Before the change goes out, its hint offers to take it back, for example **Electronic lock, locked. Double-tap to cancel unlocking**; once it has gone out, it says **Electronic lock, locked. Waiting for the scooter to unlock**.
+- **TalkBack and the lock.** While a lock change waits, TalkBack says **Updating…** as the switch's state on Android 11 and later. On every version, before the change goes out, its hint offers to take it back, for example **Electronic lock, locked. Double-tap to cancel unlocking**; once it has gone out, it says **Electronic lock, locked. Waiting for the scooter to unlock**.
 - **Energy recovery tries.** When the scooter takes an energy recovery try in **Experimental controls**, **Worked here** now has a note under it: **Your scooter accepted the setting, but some models may not change how they ride.**
 
 ### Back up & restore
 
-- **Less free space for a merge.** Reviewing a merge no longer needs the backup's rides' space twice, and reopening a backup whose rides are already on this phone writes nothing.
+- **Less free space for a merge.** Reviewing a merge no longer needs the backup's rides' space twice, and reopening a backup whose rides are already on this phone adds nothing to your rides.
 - **A ride whose start comes late in its file** is no longer called unreadable by the review after opening the file had accepted it.
 - **The bar keeps moving** while an older backup or a rides-only file unpacks, and **Saving** stays short of full until the restore has finished.
 

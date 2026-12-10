@@ -34,4 +34,4 @@ and the map area).
 - **Security.** Handlebar PIN and proximity unlock, on scooters that have them.
 - **Back up & restore,** including backups made by Volt for Android.
 - **No scooter yet?** Try Volt with a simulated UT5 MAX.
-- **Languages.** English for now; the other ten come in a later version.
+- **Languages.** English, plus the same ten beta languages as Volt for Android.

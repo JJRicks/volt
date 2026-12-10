@@ -32,11 +32,11 @@ See VERIFICATION.txt for executed checks and physical validation limits.
 NEW IN 2.0.9
 ------------
 - Ride recordings keep the faster live readings (read-only 0x71 speed and
-  0x72 voltage/current) as FAST journal rows, only once Volt has confirmed
-  them on the scooter and only answers the next own update agrees with
-  (at most 5 a second per kind); also with riding mode closed or the
-  screen off while a ride records. Max speed, peak power and the expanded
-  graph use them; earlier rides unchanged.
+  0x72 voltage/current) as FAST journal rows, each kind only once Volt has
+  confirmed that reading on the scooter, and only answers the next own
+  update agrees with (at most 5 a second per kind); also with riding mode
+  closed or the screen off while a ride records. Max speed, peak power and
+  the expanded graph use them; earlier rides unchanged.
 - Riding mode: Volume buttons Normal/Ignored (default Normal; in backups);
   Ignored keeps volume up/down from changing media volume while riding
   mode is open, with an on-screen volume slider; a one-time question,
