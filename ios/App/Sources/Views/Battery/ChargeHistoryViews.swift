@@ -141,7 +141,7 @@ struct ChargeHistoryCardView: View {
             .background(RoundedRectangle(cornerRadius: VoltMetrics.cardRadius, style: .continuous).fill(VoltPalette.surface))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltTile())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L.labelValue(L.chargeHistoryPageTitle, line))
         .accessibilityAddTraits(.isButton)
@@ -348,7 +348,7 @@ private struct ChargeHistoryContent: View {
             NavigationLink(value: Route.chargeRecordings(profile ?? "")) {
                 ChargeSubtitledRow(symbol: "chart.xyaxis.line", title: L.chargeRecordings, sub: L.chargeRecordingsSub, muted: profile == nil)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.voltRow)
             .disabled(profile == nil)
             .accessibilityIdentifier("charge-history-action")
             Rectangle().fill(VoltPalette.outline).frame(height: 1)
@@ -359,7 +359,7 @@ private struct ChargeHistoryContent: View {
             } label: {
                 ChargeSubtitledRow(symbol: "square.and.arrow.down", title: L.exportCharges, sub: L.exportChargesSub, muted: capturing || charges.exporting)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.voltRow)
             .accessibilityIdentifier("charge-export-action")
             Rectangle().fill(VoltPalette.outline).frame(height: 1)
             Button {
@@ -368,7 +368,7 @@ private struct ChargeHistoryContent: View {
             } label: {
                 ChargeSubtitledRow(symbol: "trash", title: L.clearCharges, sub: nil, muted: capturing || charges.exporting)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.voltRow)
             .disabled(capturing || charges.exporting)
             .accessibilityIdentifier("charge-clear-action")
         }
@@ -568,7 +568,7 @@ struct RecordChargeSheet: View {
                 .frame(maxWidth: .infinity, minHeight: 48)
                 .background(RoundedRectangle(cornerRadius: 14).fill(VoltPalette.raised))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltTile(radius: 14))
     }
 
     private var startButton: some View {
@@ -629,7 +629,7 @@ struct ChargeRecordingsView: View {
                             NavigationLink(value: Route.chargeRecording(session)) {
                                 ChargeRow(session: session)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.voltRow)
                             .onAppear { if index >= shown - 5 && shown < list.count { shown = min(list.count, shown + Self.page) } }
                         }
                     }
@@ -760,7 +760,7 @@ struct ChargePanel: View {
                         Image(systemName: "arrow.up.left.and.arrow.down.right").voltSymbol(18).foregroundStyle(VoltPalette.text)
                             .frame(width: 48, height: 48).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.voltRow)
                     .accessibilityLabel(TextCatalog.string("stats_charge_expand"))
                     .accessibilityIdentifier("charge-history-expand")
                 }
@@ -951,7 +951,7 @@ private struct SeriesChips: View {
                         .background(RoundedRectangle(cornerRadius: 12).fill(on ? Color(uiColor: UIColor(chargeRGB: series.chart.color)).opacity(50 / 255) : VoltPalette.raised))
                         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(on ? Color(uiColor: UIColor(chargeRGB: series.chart.color)) : VoltPalette.outline))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.voltChip(radius: 12))
                 .accessibilityLabel(series.chart.available ? series.legend : TextCatalog.string("stats_charge_series_no_samples", series.legend))
                 .accessibilityAddTraits(on ? .isSelected : [])
                 .accessibilityIdentifier("charge-series:" + series.key)
@@ -1006,7 +1006,7 @@ private struct ExpandedChargePanel: View {
                 Button { dismiss() } label: {
                     VoltLineIcon(key: "close", size: 18).foregroundStyle(VoltPalette.text).frame(width: 48, height: 48).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.voltRow)
                 .accessibilityLabel(TextCatalog.string("stats_charge_close_expanded"))
                 .accessibilityIdentifier("charge-history-fullscreen-close")
             }
@@ -1307,7 +1307,7 @@ struct ChargerChoiceRow: View {
             .frame(minHeight: 48)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 }

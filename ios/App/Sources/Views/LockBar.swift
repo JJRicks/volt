@@ -302,7 +302,7 @@ struct LockBarView: View {
                     .overlay(ButtonShape(stacked: stacked).strokeBorder(VoltPalette.outline, lineWidth: 1))
                     .foregroundStyle(VoltPalette.text)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.voltButton(filled: false))
             .fixedSize(horizontal: !stacked, vertical: true)
             .accessibilityLabel(L.cancelConnection)
         } else if let connect {
@@ -311,7 +311,7 @@ struct LockBarView: View {
                     .background(ButtonShape(stacked: stacked).fill(VoltPalette.accent))
                     .foregroundStyle(.white)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.voltButton(filled: true))
             .fixedSize(horizontal: !stacked, vertical: true)
         }
     }

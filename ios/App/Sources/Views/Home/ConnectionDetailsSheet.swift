@@ -106,7 +106,7 @@ struct ConnectionDetailsSheet: View {
                 .frame(maxWidth: full ? .infinity : nil, minHeight: 48)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .foregroundStyle(ConnectionDetailsSheet.mainFilled(link) ? VoltPalette.accentText : VoltPalette.text)
         .accessibilityIdentifier("connection-main")
     }
@@ -118,7 +118,7 @@ struct ConnectionDetailsSheet: View {
                 .frame(maxWidth: full ? .infinity : nil, minHeight: 48)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .foregroundStyle(VoltPalette.text)
     }
 

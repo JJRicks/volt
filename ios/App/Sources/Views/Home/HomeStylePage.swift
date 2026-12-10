@@ -194,7 +194,7 @@ struct HomeStylePicker: View {
             .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(selected ? VoltPalette.accent : VoltPalette.outline, lineWidth: selected ? 2 : 1))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(name)
         .accessibilityValue(TextCatalog.string(isWidgets ? "home_style_widgets_sub" : "home_style_clean_sub"))

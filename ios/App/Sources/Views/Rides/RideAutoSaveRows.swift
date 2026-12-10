@@ -149,7 +149,7 @@ private struct AutoSaveFolderRow: View {
             .frame(minHeight: VoltMetrics.moreRowMinHeight)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .disabled(!enabled)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("preference-auto-save-folder")

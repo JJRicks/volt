@@ -165,7 +165,7 @@ struct EditScooterSheet: View {
                 .padding(.horizontal, 10)
                 .frame(maxWidth: full ? .infinity : nil, minHeight: 48).contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .foregroundStyle(VoltPalette.muted)
         .accessibilityIdentifier("scooter-edit-cancel")
     }
@@ -176,7 +176,7 @@ struct EditScooterSheet: View {
                 .padding(.horizontal, 10)
                 .frame(maxWidth: full ? .infinity : nil, minHeight: 48).contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .foregroundStyle(VoltPalette.accentText)
         .accessibilityIdentifier("scooter-name-save")
     }
@@ -204,7 +204,7 @@ private struct EditScooterButtonStyle: ButtonStyle {
                 .fill(filled ? VoltPalette.accent : VoltPalette.raised))
             .overlay(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous)
                 .strokeBorder(filled ? Color.clear : VoltPalette.outline, lineWidth: 1))
-            .opacity(configuration.isPressed ? 0.8 : 1)
+            .voltPress(configuration.isPressed, tint: filled ? VoltPress.primaryTint : VoltPress.secondaryTint)
     }
 }
 

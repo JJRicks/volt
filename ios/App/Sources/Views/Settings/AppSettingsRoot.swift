@@ -190,8 +190,10 @@ enum VoltHaptics {
 struct VoltSwitchStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         Toggle(isOn: Binding(get: { configuration.isOn }, set: { on in
-            VoltHaptics.toggle(on)
+            // Saved first, then the buzz (FeedbackSwitch: performClick, then Haptics.toggle): Haptic feedback's own
+            // switch buzzes as it turns haptics on, not as it turns them off.
             configuration.isOn = on
+            VoltHaptics.toggle(on)
         })) { configuration.label }
         .toggleStyle(.switch)
     }

@@ -73,7 +73,7 @@ struct PageConnectionLineView: View {
                                   spoken: PageConnectionLine.spoken(connecting: state.busy, lastSeenFull: seenFull(state)), busy: state.busy)
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.voltRow)
                     .transition(.opacity)
                 }
             }

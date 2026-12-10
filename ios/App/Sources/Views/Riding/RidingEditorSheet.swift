@@ -129,7 +129,7 @@ struct RidingLayoutSections: View {
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(RidingNames.frame(frame))
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
@@ -168,7 +168,7 @@ struct RidingLayoutSections: View {
             .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(TextCatalog.string("riding_editor_spot_spoken", name, shows))
         .accessibilityAddTraits(.isButton)
@@ -192,7 +192,7 @@ struct RidingLayoutSections: View {
                     .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.voltRow)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(RidingNames.content(choice))
                 .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)

@@ -49,6 +49,7 @@ private struct AllRidesContent: View {
                 LiveRideCard(ride: active, latest: rides.latestPoint, error: L.ridePaused(rides.pause, full: true) ?? rides.recordingError, units: units,
                              disconnected: !linkUp, end: { rides.stop() },
                              reconnect: { if let id = model.activeScooter?.id { model.connect(id) } })
+                    .voltRevealed()
             }
             AllRidesRecordCard(rides: rides, model: model, ready: ready, saving: saving)
             SettingsGroup { compareRow(stopped) }
@@ -91,6 +92,8 @@ private struct AllRidesContent: View {
             }
         }
         .accessibilityIdentifier("all-rides")
+        // RidesScreen.refresh (:372-385): the live card, the record card and its Connect fade while the page glides (C11).
+        .voltReveals([rides.active != nil, rides.recording, ready])
         // RidesScreen.loadThumbnails(shown): the shown rows' outlines, when the list or Show more changes them.
         .onChange(of: shownIDs, initial: true) { _, ids in rides.loadThumbnails(ids) }
         .onAppear {
@@ -147,7 +150,7 @@ private struct AllRidesContent: View {
             .frame(minHeight: VoltMetrics.rowMinHeight)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityLabel(!loaded ? L.compareTwo : !possible ? L.compareTwoSavedCount(stopped.count)
                             : chosen.count == 2 ? L.compareTwoSelected : L.compareTwo)
         .accessibilityIdentifier("ride-compare-row")
@@ -226,7 +229,7 @@ struct RideHistoryRow: View {
             .frame(minHeight: 64)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(words.spoken)
         .accessibilityAddTraits(.isButton)
@@ -279,7 +282,7 @@ private struct CompareChooser: View {
                             .frame(minHeight: 48)
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.voltRow)
                         .disabled(!enabled)
                         .accessibilityAddTraits(on ? .isSelected : [])
                     }
@@ -454,7 +457,7 @@ private struct CompareLineRow: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(line.spoken)
         if let reason = line.reason {
-            Button { tap(reason) } label: { content }.buttonStyle(.plain)
+            Button { tap(reason) } label: { content }.buttonStyle(.voltRow)
         } else {
             content
         }

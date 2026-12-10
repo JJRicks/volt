@@ -290,7 +290,7 @@ struct RouteMapButton: View {
                 .frame(width: 48, height: 48)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityLabel(label)
         .accessibilityIdentifier(id)
     }

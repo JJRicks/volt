@@ -70,7 +70,7 @@ struct DiagnosticsSection: View {
             .frame(maxWidth: .infinity, minHeight: 48)
             .background(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous).fill(VoltPalette.raised))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .disabled(connection.phase != .ready || busy)
         .accessibilityLabel(busy ? L.statsDiagnosticsRefreshing : L.statsDiagnosticsRefreshDescription)
     }
@@ -84,7 +84,7 @@ struct DiagnosticsSection: View {
         .frame(maxWidth: .infinity, minHeight: 48)
         .background(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous).fill(VoltPalette.raised))
         ShareLink(item: DiagnosticsFile(text: exportText()), preview: SharePreview("navee-diagnostics.json")) { label }
-            .buttonStyle(.plain)
+            .buttonStyle(.voltRow)
             .accessibilityLabel(L.statsDiagnosticsExportDescription)
     }
 
@@ -149,7 +149,7 @@ struct DiagnosticsSection: View {
             .padding(.vertical, 8).frame(minHeight: 56)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L.statsRowDescription(spokenName, value, age))
         .accessibilityAddTraits(.isButton)

@@ -84,7 +84,7 @@ struct IssueReportLink: View {
                 .frame(minHeight: Self.minHeight)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .frame(maxWidth: .infinity)
         .accessibilityIdentifier("more-report-issue")
     }
@@ -124,7 +124,7 @@ struct ReportSheet: View {
                     Text(L.reportOpenEmail).font(VoltType.button.font).frame(maxWidth: .infinity, minHeight: 48)
                         .background(Capsule().fill(VoltPalette.accent)).foregroundStyle(.white)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.voltPill(onAccent: true))
                 .accessibilityIdentifier("email-open")
             }
             .padding(20)
@@ -171,7 +171,7 @@ struct ReportSheet: View {
             .frame(minHeight: 48)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .disabled(!enabled)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L.reportInclude)

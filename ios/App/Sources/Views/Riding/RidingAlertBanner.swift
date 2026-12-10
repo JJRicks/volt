@@ -82,7 +82,7 @@ struct RidingAlertBannerView: View {
                         .frame(maxHeight: .infinity)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.voltPill)
                 .accessibilityLabel(RidingAlert.stopLabels[0])
                 .accessibilityIdentifier("riding_alert_stop")
             } else {
@@ -91,7 +91,7 @@ struct RidingAlertBannerView: View {
                         .frame(width: RidingAlertMetrics.height, height: RidingAlertMetrics.height)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.voltRow)
                 .accessibilityLabel(TextCatalog.string("riding_alert_close"))
                 .accessibilityIdentifier("riding_alert_close")
             }

@@ -103,6 +103,6 @@ struct UnitsRow: View {
                 }
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
     }
 }

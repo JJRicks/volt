@@ -260,7 +260,7 @@ struct RidingDisc: View {
                 .frame(width: RidingMetrics.touch, height: RidingMetrics.touch)
                 .background(Circle().fill(fill))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltDisc)
         .accessibilityLabel(spoken)
     }
 }

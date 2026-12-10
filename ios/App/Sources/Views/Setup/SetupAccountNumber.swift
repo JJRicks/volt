@@ -158,7 +158,7 @@ struct SetupTextLink: View {
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity, minHeight: 44)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
     }
 }
 

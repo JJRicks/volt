@@ -55,7 +55,7 @@ struct ServiceRow: View {
                 .frame(minHeight: VoltMetrics.rowMinHeight)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityIdentifier("service-row-" + (route.page.split(separator: ".").last.map(String.init) ?? route.page))
     }
 }
@@ -74,7 +74,7 @@ struct ServiceDiagnosticsRow: View {
                 .frame(minHeight: VoltMetrics.rowMinHeight)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityIdentifier("service-row-diagnostics")
     }
 
@@ -184,7 +184,7 @@ private struct ServiceHomeTileBody: View {
                 .frame(minHeight: VoltMetrics.rowMinHeight)
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityIdentifier("home-service")
     }
 

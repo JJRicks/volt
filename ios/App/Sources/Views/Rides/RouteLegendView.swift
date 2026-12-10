@@ -168,8 +168,10 @@ struct RouteColorSelector: View {
     private func chip(_ i: Int, _ label: String) -> some View {
         let chosen = i == choice
         return Button {
-            guard !chosen else { return }
-            if reduceMotion { select(i) } else { withAnimation(.timingCurve(0.2, 0, 0, 1, duration: 0.19)) { select(i) } }
+            // SegmentedSelector (:155-160): a new choice ticks (C12); the chosen one again does nothing.
+            SelectorTick.choose(i, chosen: choice) { i in
+                if reduceMotion { select(i) } else { withAnimation(.timingCurve(0.2, 0, 0, 1, duration: 0.19)) { select(i) } }
+            }
         } label: {
             Text(label)
                 .font(VoltType.rideChip.font)
@@ -185,7 +187,7 @@ struct RouteColorSelector: View {
                 }
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltSegment)
         .accessibilityLabel(L.selectorChoice(L.routeColor, label))
         .accessibilityAddTraits(chosen ? [.isSelected, .isButton] : .isButton)
         .accessibilityIdentifier("route-color-" + RouteMapModel.metrics[i])

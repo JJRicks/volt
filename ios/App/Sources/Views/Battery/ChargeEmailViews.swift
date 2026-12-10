@@ -113,7 +113,7 @@ struct ChargeSendCard: View {
                 Button { send(profile) } label: {
                     ChargeSubtitledRow(symbol: "envelope", title: L.chargeSendRow, sub: nil, muted: !enabled || charges.recording)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.voltRow)
                 .disabled(!enabled)
                 .accessibilityIdentifier("charge-send-action")
             }

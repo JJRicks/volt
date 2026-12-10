@@ -41,7 +41,7 @@ struct SetupWelcomeView: View {
                     .frame(width: 44, height: 44)
                     .background(Circle().fill(VoltPalette.surface))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.voltDisc)
             .accessibilityLabel(L.settings)
             .padding(.trailing, SetupLayout.pageSide).padding(.top, SetupLayout.pageTop)
         }

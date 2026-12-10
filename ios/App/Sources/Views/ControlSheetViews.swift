@@ -141,7 +141,7 @@ struct ChoiceSheet: View {
             .frame(minHeight: 54)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .disabled(!enabled)
         .accessibilityValue(on ? ControlsText.selected : ControlsText.notSelected)
         .accessibilityAddTraits(on ? .isSelected : [])
@@ -299,6 +299,6 @@ struct ControlSecondaryButtonStyle: ButtonStyle {
             .frame(maxWidth: .infinity, minHeight: VoltMetrics.buttonMinHeight)
             .foregroundStyle(VoltPalette.text)
             .background(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous).fill(VoltPalette.raised))
-            .opacity(configuration.isPressed ? 0.8 : 1)
+            .voltPress(configuration.isPressed, tint: VoltPress.secondaryTint)
     }
 }

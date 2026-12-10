@@ -36,7 +36,7 @@ struct KeepOnRowContent: View {
                             .padding(.bottom, 8)
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.voltRow)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(L.labelValueDetail(L.keepOnRow, hub.enabled ? L.on : L.off, L.keepOnRowDetail))
                 .accessibilityAddTraits(.isButton)
@@ -345,7 +345,7 @@ private struct HideTipButton: View {
                 .frame(maxWidth: .infinity, minHeight: 48)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityIdentifier("estimate-tip-hide")
         .padding(.top, 6)
     }
