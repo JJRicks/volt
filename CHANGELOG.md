@@ -26,6 +26,7 @@ Volt 2.0.9 puts the faster live readings into your ride recordings, so a ride's 
 
 - **The lock while it waits.** The knob moves to the side you asked for, and the spinner shows after a second, as before. What's sent to the scooter, and when, is unchanged. Where **Updating…** doesn't fit a narrow lock bar, the current state's padlock shows instead.
 - **TalkBack and the lock.** While a lock change waits, TalkBack says **Updating…** as the switch's state. Before the change goes out, its hint offers to take it back, for example **Electronic lock, locked. Double-tap to cancel unlocking**; once it has gone out, it says **Electronic lock, locked. Waiting for the scooter to unlock**.
+- **Energy recovery tries.** When the scooter takes an energy recovery try in **Experimental controls**, **Worked here** now has a note under it: **Your scooter accepted the setting, but some models may not change how they ride.**
 
 ### Back up & restore
 

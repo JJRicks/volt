@@ -45,7 +45,10 @@ NEW IN 2.0.9
   state's colours until the scooter confirms; what is sent is unchanged.
 - Restore: a determinate bar with the step and its count while opening,
   reviewing and restoring a backup; faster restores; a merge review no
-  longer needs the rides' space twice. Full list: CHANGELOG.md.
+  longer needs the rides' space twice.
+- Experimental controls: an energy recovery try the scooter takes now
+  notes under Worked here that some models may not change how they ride.
+Full list: CHANGELOG.md.
 
 PREVIOUSLY IN 2.0.8
 ------------
