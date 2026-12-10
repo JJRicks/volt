@@ -221,11 +221,6 @@ public final class RideChartData {
     }
     /** inferRegen: a ride whose current is unsigned plots inferred regen below zero. Stored values never change. */
     public static List<Series> build(List<RideStore.Point> scooter, PhoneRideStore.Track phone, boolean miles, boolean fullDetail, boolean inferRegen) {
-        return build(scooter, phone, miles, fullDetail, inferRegen, null);
-    }
-    /** As above; with detail (its points are scooter), Power, Wheel speed and Voltage merge the ride's FAST samples (fastValues). */
-    private static List<Series> build(List<RideStore.Point> scooter, PhoneRideStore.Track phone, boolean miles, boolean fullDetail, boolean inferRegen,
-                                      RideStore.Detail detail) {
         if (fullDetail) RideStore.checkDetailMemory();
         RegenInference.Label[] regen = inferRegen ? regenLabels(scooter) : null;
         List<Series> result = new ArrayList<>();
@@ -245,8 +240,7 @@ public final class RideChartData {
                     Long aligned = alignedTimes.get(position);
                     if (aligned != null) values.add(new Value(aligned, v, p.segment));
                 }
-            } else if (detail != null && fastLine(detail, index) != null) values = fastValues(detail, index, miles, regen);
-            else for (int position = 0; position < scooter.size(); position++) {
+            } else for (int position = 0; position < scooter.size(); position++) {
                 RideStore.Point p = scooter.get(position);
                 checkCanceled();
                 if (fullDetail) RideStore.checkDetailMemory();
@@ -349,14 +343,23 @@ public final class RideChartData {
                                        RideStore.Summary ride, String temperatureUnit) {
         return withTemperature(forRide(scooter, phone, miles, fullDetail, inferRegen, ride), scooter, temperatureUnit, fullDetail);
     }
-    /** The expanded chart's lines for a ride's full detail (RideStore.fullDetail): as above, with its FAST samples merged. */
+    /**
+     * The expanded chart's lines for a ride's full detail (RideStore.fullDetail): forRide()'s full-detail lines, with Power,
+     * Wheel speed and Voltage, when the ride has FAST samples for them, built again with those merged (fastValues).
+     */
     public static List<Series> forRide(RideStore.Detail detail, PhoneRideStore.Track phone, boolean miles, boolean inferRegen,
                                        RideStore.Summary ride, String temperatureUnit) {
-        List<RideStore.Point> scooter = detail.points;
-        List<Series> lines = new ArrayList<>(build(scooter, phone, miles, true, inferRegen, detail));
-        lines.add(gpsAccuracy(scooter, phone, miles, true, T.READINGS_CHART_GPS_ACCURACY));
-        lines.add(distance(scooter, phone, miles, true, ride, T.READINGS_CHART_DISTANCE, T.READINGS_CHART_GPS_DISTANCE));
-        return withTemperature(Collections.unmodifiableList(lines), scooter, temperatureUnit, true);
+        List<Series> lines = new ArrayList<>(forRide(detail.points, phone, miles, true, inferRegen, ride, temperatureUnit));
+        RegenInference.Label[] regen = null;
+        for (int i = 0; i < lines.size(); i++) {
+            Series line = lines.get(i);
+            if (line.index != 0 && line.index != 1 && line.index != 3 || !line.key.equals(KEYS[line.index]) || fastLine(detail, line.index) == null) continue;
+            if (inferRegen && line.index == 0 && regen == null) regen = regenLabels(detail.points);
+            Series merged = new Series(line.index, line.unit, fastValues(detail, line.index, miles, line.index == 0 ? regen : null), true);
+            merged.directionInferred = line.directionInferred;
+            lines.set(i, merged);
+        }
+        return Collections.unmodifiableList(lines);
     }
     /** forRide()'s lines with Battery temperature from scooter's points added before the last (distance). */
     static List<Series> withTemperature(List<Series> forRide, List<RideStore.Point> scooter, String temperatureUnit, boolean fullDetail) {
