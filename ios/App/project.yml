@@ -151,7 +151,29 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(VOLT_BUNDLE_ID).widgetshots
         TEST_TARGET_NAME: Volt
         TARGETED_DEVICE_FAMILY: "1"
+  # Gestures under XCUITest's synthesized touches (UITests/: Home's moment cards' press vs Home's scroll, C06); each test
+  # launches Volt, so it runs by hand (scheme VoltUITests), not in VoltTests or CI.
+  VoltUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: Volt
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: $(VOLT_BUNDLE_ID).uitests
+        TEST_TARGET_NAME: Volt
+        TARGETED_DEVICE_FAMILY: "1"
 schemes:
+  VoltUITests:
+    build:
+      targets:
+        Volt: all
+        VoltUITests: [test]
+    test:
+      config: Debug
+      targets: [VoltUITests]
   VoltWidgetShots:
     build:
       targets:

@@ -143,8 +143,12 @@ final class AppModel: ObservableObject {
         rides.onRecordingChanged = { [weak self] in self?.objectWillChange.send(); self?.applyWorkPolicy() }
         rides.onChargeEndHoldEnded = { [weak self] in self?.applyWorkPolicy() }
         // A ride the library's open recovers is a recording that began without a start (no onRecordingChanged): a check
-        // running by then stops, as for any recording (a retried open can land mid-check, #788 r2 P3).
-        rides.onRecovered = { [weak self] _, _ in self?.connection?.syncRecording(); self?.stopCheckForRecording() }
+        // running by then stops, as for any recording (a retried open can land mid-check, #788 r2 P3). The library now
+        // open also ends scooterChangeUnavailable's "starting" reason: pages that read it through the model (My scooters'
+        // notice) redraw (#1061 r1 P3).
+        rides.onRecovered = { [weak self] _, _ in
+            self?.objectWillChange.send(); self?.connection?.syncRecording(); self?.stopCheckForRecording()
+        }
         // Every recording that starts or ends, by any path, sets the gate's recording flag at once (BleController's).
         rides.onRecordingFlag = { [weak self] in
             guard let self else { return }

@@ -11,6 +11,8 @@ import VoltKit
 struct ScootersView: View {
     /// MoreScreen.profiles (:929): Add a scooter's bottom margin.
     static let addGap: CGFloat = 18
+    /// MoreScreen.profiles (:932): the notice's bottom padding.
+    static let noticeBelow: CGFloat = 12
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var router: Router
     @State private var forgetting: ScooterRow?
@@ -66,7 +68,22 @@ struct ScootersView: View {
         }
     }
 
+    /// MoreScreen.refreshProfiles (:3524-3529, D20): the caption under Add a scooter: why a change is refused right now
+    /// (a recording, the ride library starting, a ride still saving), else "Your saved scooters will appear here." with
+    /// none saved, else nothing.
+    static func notice(unavailable: String?, empty: Bool) -> String? {
+        if let unavailable { return unavailable }
+        return empty ? L.emptyScooters : nil
+    }
+
+    /// Add a scooter while a change is refused: drawn at half strength, still tappable so its tap says why
+    /// (MoreScreen :3528, "Keep blocked actions tappable so their reason is available").
+    static func addAlpha(unavailable: Bool) -> Double { unavailable ? 0.5 : 1 }
+
     var body: some View {
+        let why = model.scooterChangeUnavailable()
+        let rows = model.rows()
+        let notice = ScootersView.notice(unavailable: why, empty: rows.isEmpty)
         VoltPage(title: L.scooters) {
             // My scooters needs the scooter's service on Android: with Bluetooth refused, the card that asks for it.
             BluetoothAllowCard(hub: model.bluetooth)
@@ -86,21 +103,30 @@ struct ScootersView: View {
                 }
             }
             .buttonStyle(.voltTile())
+            .opacity(ScootersView.addAlpha(unavailable: why != nil))
             // MoreScreen.profiles: 18 dp under Add a scooter (the page's 10 pt card gap plus this), D8.
             .padding(.bottom, ScootersView.addGap - VoltMetrics.cardGap)
+            .accessibilityIdentifier("scooters-add")
+
+            // MoreScreen.profiles' scooterListNotice: a caption, 2 dp in at the sides and 12 dp above what follows; it fades
+            // in and out (Motion.reveal) as the reason comes and goes.
+            if let notice {
+                Text(notice)
+                    .font(VoltType.caption.font)
+                    .foregroundStyle(VoltPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 2)
+                    .padding(.bottom, ScootersView.noticeBelow - VoltMetrics.cardGap)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("scooters-notice")
+                    .voltRevealed()
+            }
 
             // Saved scooter data Volt can't read (SavedScooterStore.held, design A): the notice and Set it aside, between
             // Add a scooter and the cards, as Android's heldNotice.
             if model.store.held { HeldNotice { if !model.refuseScooterChange() { confirmingSetAside = true } } }
 
-            let rows = model.rows()
-            if rows.isEmpty {
-                Text(L.emptyScooters)
-                    .font(VoltType.body.font)
-                    .foregroundStyle(VoltPalette.muted)
-                    .padding(.vertical, 8)
-            }
-            let unavailable = model.scooterChangeUnavailable() != nil
+            let unavailable = why != nil
             // "Last connected …" ages while the page is open, as Android's page refreshes every second (automaticRefresh).
             if !rows.isEmpty { TimelineView(.periodic(from: .now, by: 1)) { context in
                 VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
@@ -133,6 +159,8 @@ struct ScootersView: View {
             }
         }
         .navigationTitle("")
+        // The notice fades in and out while the page glides (Motion.reveal, D20).
+        .voltReveals(notice)
         // MoreScreen.setAsideUnreadable's confirm: the title is the button's words, then Cancel and Set it aside.
         .alert(TextCatalog.string("more_scooters_unreadable_set_aside"), isPresented: $confirmingSetAside) {
             Button(L.cancel, role: .cancel) {}

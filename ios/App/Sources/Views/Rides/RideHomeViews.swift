@@ -216,7 +216,8 @@ private struct OverlayContent: View {
         .frame(maxWidth: CGFloat(ShortRideUndoLayout.maxWidth))
         .padding(.horizontal, CGFloat(ShortRideUndoLayout.margin))
         .padding(top ? .top : .bottom, CGFloat(ShortRideUndoLayout.margin))
-        .voltAnimation(.easeOut(duration: 0.2), value: rides.undoOffer)
+        // The bar's own transition times its arrival and departure (ShortRideUndoMotion); this only opens the change.
+        .voltAnimation(ShortRideUndoMotion.enter, value: rides.undoOffer)
         .voltAnimation(.easeOut(duration: 0.2), value: rides.message)
     }
 }
@@ -241,6 +242,30 @@ enum ShortRideUndoLayout {
     static let maxWidth = 560, margin = 12, travel = 16
 }
 
+/// ShortRideUndoBar's motion (C24; Motion.floatIn and floatOut, Motion.java:1109-1134): it rises 16 into place over
+/// ENTER_MS (260), the travel on STANDARD and the fade on FADE_IN, and sinks 16 while it fades out over EXIT_MS (150) on
+/// FADE_OUT; with Reduce Motion it is simply there, then gone.
+enum ShortRideUndoMotion {
+    static let enterMs = 260, exitMs = 150
+    /// Motion.STANDARD, FADE_IN and FADE_OUT's control points.
+    static let standardCurve: [Double] = [0.2, 0, 0, 1], fadeInCurve: [Double] = [0, 0, 0.2, 1], fadeOutCurve: [Double] = [0.4, 0, 1, 1]
+
+    private static func curve(_ c: [Double], _ ms: Int) -> Animation {
+        .timingCurve(c[0], c[1], c[2], c[3], duration: Double(ms) / 1000)
+    }
+    static var enter: Animation { curve(standardCurve, enterMs) }
+
+    static func transition(top: Bool, reduce: Bool) -> AnyTransition {
+        if reduce { return .identity }
+        let dy = CGFloat(top ? -ShortRideUndoLayout.travel : ShortRideUndoLayout.travel)
+        return .asymmetric(
+            insertion: AnyTransition.offset(y: dy).animation(VoltMotion.animation(curve(standardCurve, enterMs), reduce: reduce))
+                .combined(with: AnyTransition.opacity.animation(VoltMotion.animation(curve(fadeInCurve, enterMs), reduce: reduce))),
+            removal: AnyTransition.offset(y: dy).combined(with: .opacity)
+                .animation(VoltMotion.animation(curve(fadeOutCurve, exitMs), reduce: reduce)))
+    }
+}
+
 /// ShortRideUndoBar: the words (14) and Undo in a raised, outlined 16-corner bar at least 56 high, sliding up from the
 /// foot, or down from the top in riding mode.
 private struct UndoBar: View {
@@ -249,6 +274,7 @@ private struct UndoBar: View {
     let top: Bool
     let undo: () -> Void
     let expired: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 8) {
@@ -265,7 +291,7 @@ private struct UndoBar: View {
         .frame(minHeight: 56)
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(VoltPalette.raised).shadow(radius: 6, y: 2))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(VoltPalette.outline, lineWidth: 1))
-        .transition(.offset(y: CGFloat(top ? -ShortRideUndoLayout.travel : ShortRideUndoLayout.travel)).combined(with: .opacity))
+        .transition(ShortRideUndoMotion.transition(top: top, reduce: reduceMotion))
         .accessibilityIdentifier("short_ride_undo")
         .task(id: offer) {
             UIAccessibility.post(notification: .announcement, argument: L.rideNotSavedShort)

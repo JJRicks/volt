@@ -235,7 +235,14 @@ private struct DataPageBody: View {
         VoltPage(title: "", page: HubPages.data, titleView: AnyView(title)) {
             DataSectionTabs(selection: $choices.section)
                 .padding(.top, 2).padding(.bottom, 2)
-            section
+            // StatsScreen.showSection (Motion.takeTurns, D22): a new tab's section crossfades with the old one in place,
+            // no slide: the old fades out over EXIT_MS while the new fades in over CHANGE_MS; at once with Reduce Motion.
+            ZStack(alignment: .top) {
+                section
+                    .id(choices.section)
+                    .voltRevealed()
+            }
+            .voltReveals(choices.section)
             // Under every section: Data's link to Data & history, with the stored history's size (StatsScreen).
             SettingsGroup {
                 SettingsLinkRow(title: L.dataStorageTitle, value: storedSize, route: .dataStorage)
