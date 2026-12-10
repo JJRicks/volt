@@ -282,9 +282,10 @@ struct SettingsActionRow: View {
                             .font(VoltType.caption.font)
                             .foregroundStyle(VoltPalette.muted)
                     }
-                    // The largest text: the value goes under the name (SettingsRows.valueBeside), never cut.
+                    // The largest text: the value goes under the name (SettingsRows.valueBeside), never cut, and never
+                    // broken mid-word (About's "Allowed" at the largest size on 320 pt, RD1a's renders).
                     if let value, typeSize.isAccessibilitySize {
-                        Text(value)
+                        WholeWordText(text: value)
                             .font(valueFont)
                             .foregroundStyle(valueColor)
                     }

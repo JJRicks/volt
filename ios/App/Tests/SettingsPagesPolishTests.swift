@@ -78,7 +78,8 @@ final class SettingsPagesPolishTests: XCTestCase {
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
         func text(_ path: String) throws -> String { try String(contentsOf: sources.appendingPathComponent(path), encoding: .utf8) }
         for path in ["Views/ScootersView.swift", "Views/Service/MaintenanceScreen.swift", "Views/Service/MaintenanceSheets.swift",
-                     "Views/Setup/SetupChecklistCard.swift", "Views/Setup/SetupConnect.swift", "Views/Service/ExperimentalView.swift"] {
+                     "Views/Setup/SetupChecklistCard.swift", "Views/Setup/SetupConnect.swift", "Views/Service/ExperimentalView.swift",
+                     "Views/Security/SecuritySection.swift"] {
             let t = try text(path)
             let rest = t.replacingOccurrences(of: "SettingsDivider()", with: "").replacingOccurrences(of: "VoltDivider()", with: "")
             XCTAssertFalse(rest.contains("Divider()"), "\(path): a system Divider")
