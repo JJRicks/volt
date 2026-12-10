@@ -611,14 +611,21 @@ struct RidingTrace: View {
     private var rangeGauge: RidingFocus.Gauge? { s.spots["highlight"] == RidingLayout.BATTERY ? .BAR_BELOW : nil }
     private var rangeGrow: RidingGrow? { model.highlightGrow(s.spots["highlight"], cap: side ? 120 : 150) }
 
+    /// The big number with "Last 18.4 mph" under it (showSpeedLast, B N2): while the big reading is the speed the line keeps
+    /// its room when hidden (INVISIBLE), so the number never grows and shrinks as the link drops; under any other reading
+    /// it's gone (GONE).
     private var head: some View {
-        HStack(alignment: .top, spacing: 10) {
+        let speed = s.spots["big"] == RidingLayout.SPEED
+        let last = speed ? s.speedLast : nil
+        return HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 RidingNumber(shown: shown("big") ?? RidingShown(), maxSize: side ? 120 : 150, unitBelow: !(side && short),
                              learning: shown("big")?.learning ?? .NONE)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                if let last = s.speedLast {
-                    RidingLadder(rungs: [last], size: RidingMetrics.labelSize, color: RidingColors.dim)
+                if speed {
+                    RidingLadder(rungs: [last ?? " "], size: RidingMetrics.labelSize, color: RidingColors.dim)
+                        .opacity(last == nil ? 0 : 1)
+                        .accessibilityHidden(last == nil)
                 }
             }
             .accessibilityElement(children: .ignore)

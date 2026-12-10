@@ -77,6 +77,8 @@ struct RideChartFullView: View {
         .padding(.top, 8)
         .background(VoltPalette.background.ignoresSafeArea())
         .accessibilityIdentifier("ride-chart-full")
+        // VoiceOver's escape (two-finger Z) closes the full chart as its Done does, as VoltSheet's (#1077 F01).
+        .accessibilityAction(.escape) { dismiss() }
         .onAppear {
             if viewport.duration <= 1 { viewport = RideChartViewport(duration: duration) }
             anchor()

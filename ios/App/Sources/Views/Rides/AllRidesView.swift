@@ -319,6 +319,10 @@ struct ComparisonSheet: View {
     /// The GPS lines, once both recordings are read (PhoneRouteText.comparison); nil until then or after a failed read.
     @State private var phoneLines: [RideHistoryText.CompareLine]?
     @State private var phoneAsked = false
+    /// The foot's Done row (its height with its padding) while the comparison's own page shows: the messages and the Undo
+    /// bar sit above it there, never over Done (#1077 F03); a ride's details pushed over it have no foot, so they drop.
+    @State private var footHeight: CGFloat = 0
+    @State private var rootShown = true
 
     var body: some View {
         let lines = RideHistoryText.comparison(a, b, units: units) + (phoneLines ?? [])
@@ -332,20 +336,30 @@ struct ComparisonSheet: View {
                 }
                 VoltDialogButtons(positive: (title: L.commonDone, id: "ride-compare-done", action: { dismiss() }))
                     .padding(.horizontal, VoltMetrics.pageSide - 8).padding(.bottom, 4)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footHeight = $0 }
             }
             .background(VoltPalette.background.ignoresSafeArea())
+            .onAppear { rootShown = true }
+            .onDisappear { rootShown = false }
+            // VoiceOver's escape (two-finger Z) closes the page as Done does, as VoltSheet's (#1077 F01); on a ride's
+            // details pushed over it, the stack's own Back takes it.
+            .accessibilityAction(.escape) { dismiss() }
             // The comparison's own page has no bar (its title and Done are Android's); a ride's details pushed from View
             // first or View second bring their own, with Back.
             .toolbar(.hidden, for: .navigationBar)
         }
         // On the stack, not its root page, so a ride's details pushed from View first or View second show the messages
         // and the Undo bar too (#889 r1 F03).
-        .overlay(alignment: .bottom) { RideOverlay() }
+        .overlay(alignment: .bottom) { RideOverlay().padding(.bottom, ComparisonSheet.overlayLift(rootShown: rootShown, foot: footHeight)) }
         // A Ride readings panel it covers cancels its temperature read (#987: RidesScreen.chartsCovered).
         .onAppear { RideChartCover.shared.opened(); loadPhoneLines() }
         .onDisappear { RideChartCover.shared.closed() }
         .accessibilityIdentifier("ride-compare")
     }
+
+    /// How far the bottom overlay sits up: over the comparison's own page, above its foot's Done row; on a ride's details
+    /// pushed over it, at the foot as on any page.
+    static func overlayLift(rootShown: Bool, foot: CGFloat) -> CGFloat { rootShown ? foot : 0 }
 
     /// titleView(rides_compare_sheet_rides, rides_compare_sheet_title): its box 20 / 18 / 20 / 8; the overline 13 pt muted
     /// on one line, 4 above the heading; the heading 24 pt bold on at most two. It doesn't scroll.

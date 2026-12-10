@@ -779,9 +779,11 @@ final class RideController: ObservableObject {
         phone?.telemetry(wallMs: wall, nowMono: now, recordsReadings: f.link.recordsReadings, metrics: f.metrics)
         // The faster readings the next push confirmed (FastRecording), written after this tick's frame; a tick that writes
         // a gap or heartbeat (RideRecorder.record's test: the ride's own scooter, connected and taking readings) drops what
-        // the link holds instead, so no FAST row maps across a gap (ScooterService's tick).
+        // the link holds instead, so no FAST row maps across a gap (ScooterService's tick). While saving is paused (storage
+        // full, or a failed save waiting on Retry save) the ride writes nothing, so the reads stop too: none drained or kept
+        // going, what the link holds dropped (ScooterService: all of it inside `if (recordingError == null)`; #1069 P3).
         let fast: [RideStore.Fast]
-        if RideRecorder.recordsFrame(f.link, rideScooter: active?.scooterId) {
+        if recordingError == nil, RideRecorder.recordsFrame(f.link, rideScooter: active?.scooterId) {
             fast = fastDrain(now)
             // Showing faster reads keep running while the ride records, riding mode open or not (Q1).
             fastTick()

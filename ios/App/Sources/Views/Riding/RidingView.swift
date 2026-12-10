@@ -562,10 +562,19 @@ extension View {
 
 // MARK: the brightness slider
 
+/// The row: the sun as its label at every width (RidingDisplay's labelSlot, owner Dec 9), 24 pt in the muted colour and
+/// spoken "Brightness", 10 pt before −, then the track between − and +.
 struct RidingBrightnessSlider: View {
     @ObservedObject var model: RidingModel
+    /// RidingVolumeKeys.ICON_DP: the sun's slot.
+    static let sunSide: CGFloat = 24
     var body: some View {
         HStack(spacing: 10) {
+            VoltLineIcon(key: "sun", size: RidingBrightnessSlider.sunSide)
+                .foregroundStyle(VoltPalette.muted)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(TextCatalog.string("riding_brightness_label"))
+                .accessibilityIdentifier("riding_brightness_icon")
             RidingDisc(glyph: .sign(plus: false), spoken: TextCatalog.string("riding_brightness_dimmer"), action: { model.brightnessStep(-1) })
             RidingBrightnessTrack(model: model)
             RidingDisc(glyph: .sign(plus: true), spoken: TextCatalog.string("riding_brightness_brighter"), action: { model.brightnessStep(1) })

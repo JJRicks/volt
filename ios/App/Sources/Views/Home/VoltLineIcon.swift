@@ -23,7 +23,7 @@ struct VoltLineIcon: View {
     /// Riding mode's reading icons (RidingLayout.icon's keys that the shared set above doesn't draw): the chips, the
     /// labels' icon rung and Trace's key.
     static let drawnForRiding: Set<String> = ["trip", "stopwatch", "efficiency", "voltage", "current", "mode", "distance", "recording",
-                                              "gps_accuracy", "temperature"]
+                                              "gps_accuracy", "temperature", "sun"]
 
     var body: some View {
         if VoltLineIcon.drawn.contains(key) || VoltLineIcon.drawnForSetup.contains(key) || VoltLineIcon.drawnForRiding.contains(key) {
@@ -256,6 +256,13 @@ struct VoltLineIcon: View {
             line(&strokes, 3, 7, 3, 17); line(&strokes, 21, 7, 21, 17); line(&strokes, 6, 12, 18, 12)
             strokes.addLines([CGPoint(x: 9, y: 9), CGPoint(x: 6, y: 12), CGPoint(x: 9, y: 15)])
             strokes.addLines([CGPoint(x: 15, y: 9), CGPoint(x: 18, y: 12), CGPoint(x: 15, y: 15)])
+        case "sun":
+            // Brightness (riding mode's brightness row, Ui.drawSymbol's "sun"): a round sun and eight short rays.
+            strokes.addEllipse(in: circle(12, 12, 4.5))
+            for i in 0..<8 {
+                let angle = Double.pi * Double(i) / 4
+                line(&strokes, 12 + 7.5 * cos(angle), 12 + 7.5 * sin(angle), 12 + 10 * cos(angle), 12 + 10 * sin(angle))
+            }
         case "recording":
             // Recording time: the record mark, a ring around a solid dot.
             strokes.addEllipse(in: circle(12, 12, 8.5)); fills.addEllipse(in: circle(12, 12, 4.5))
