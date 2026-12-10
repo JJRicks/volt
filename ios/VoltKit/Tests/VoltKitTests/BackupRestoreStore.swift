@@ -13,6 +13,8 @@ class BackupRestoreStore: BackupRestoreStorage {
     var usable: Int64 = .max
     var failStep: String?, crashStep: String?, failPrefsAt: String?, crashPrefsAt: String?, failSync: String?
     var failPrefsAlways = false
+    /// The wait a test follows (RestoreProgressTests); none by default.
+    var progress = RestoreProgress.none
     /// A death at the n-th folder flush (1-based), to interrupt recovery at each of its boundaries.
     var crashAtSync: Int?
     private(set) var syncs = 0
@@ -116,6 +118,10 @@ class BackupRestoreStore: BackupRestoreStorage {
             let shown = BackupFiles.matches(BackupFiles.whole("stage-[a-f0-9-]{36}"), name) ? "stage-00000000-0000-0000-0000-000000000000" : name
             let path = prefix + shown, url = folder.appendingPathComponent(name)
             if !whole && path.hasPrefix("no_backup/") { continue }
+            // A stage's kept originals (journals a merge review re-associated, never installed) stay out, as Java's
+            // exporter leaves Android's out of the cases (ParityExportBackupPlan.walk).
+            if name == BackupArchive.ORIGINALS && BackupTransaction.isDirectory(url)
+                && (prefix.isEmpty || prefix.hasSuffix("stage-00000000-0000-0000-0000-000000000000/") || prefix.hasSuffix("transaction/incoming/")) { continue }
             if BackupTransaction.isDirectory(url) {
                 try walk(url, path + "/", &out, whole)
                 if try FileManager.default.contentsOfDirectory(atPath: url.path).isEmpty { out[path + "/"] = "" }

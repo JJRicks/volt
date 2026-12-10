@@ -45,7 +45,9 @@ struct RidingEditorSheet: View {
     @State private var version = 0
 
     var body: some View {
-        NavigationStack {
+        // Volt's sheet frame (MainActivity.sheetContent): the grab handle, the 20 pt bold title and the round close.
+        VStack(spacing: 0) {
+            VoltSheetHeader(title: TextCatalog.string("riding_layout_title"), close: { dismiss() })
             ScrollView {
                 VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
                     if let editor { RidingLayoutSections(editor: editor, apply: apply).id(version) }
@@ -53,13 +55,12 @@ struct RidingEditorSheet: View {
                                            journals: model.app?.rides.phoneDirectory)
                 }
                 .padding(.horizontal, VoltMetrics.pageSide)
+                .padding(.top, 6)
                 .padding(.bottom, 24)
             }
-            .background(VoltPalette.background.ignoresSafeArea())
-            .navigationTitle(TextCatalog.string("riding_layout_title"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(TextCatalog.string("common_done")) { dismiss() } } }
         }
+        .background(VoltPalette.background.ignoresSafeArea())
+        .presentationDragIndicator(.visible)
         .onAppear { if editor == nil { editor = RidingEditor(model.config.layout()) } }
     }
 
@@ -71,34 +72,25 @@ struct RidingEditorSheet: View {
     }
 }
 
-/// The layout editor's groups (RidingLayoutSheet): the frames, the frame's spots, Focus's chips under the speed in a
-/// group of their own (RidingEditor.besideChips), then the frame's switches and Reset.
+/// The layout editor's groups (RidingLayoutSheet): the three frames drawn side by side, the frame's spots, Focus's chips
+/// under the speed in a group of their own (RidingEditor.besideChips), then the frame's switches and Reset (shown, and
+/// disabled while the frame is at its defaults). A spot's row opens its choices inline under it, one row at a time.
 struct RidingLayoutSections: View {
     let editor: RidingEditor
     let apply: (RidingEditor, () -> Void) -> Void
+    /// The spot whose choices are open under its row (RidingLayoutSheet.open), or nil.
+    @State private var open: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    static let label = VoltTypeSpec(.bold, 16, .body)
+    static let value = VoltTypeSpec(.bold, 15, .subheadline)
+    static let choice = VoltTypeSpec(.regular, 15, .subheadline)
 
     var body: some View {
-        SettingsGroup {
-            ForEach(Array(RidingLayout.FRAMES.enumerated()), id: \.element) { i, frame in
-                if i > 0 { SettingsDivider() }
-                Button { apply(editor) { editor.showFrame(frame) } } label: {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(RidingNames.frame(frame)).font(VoltType.body.font).foregroundStyle(VoltPalette.text)
-                            Text(RidingNames.frameSummary(frame)).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
-                        }
-                        Spacer(minLength: 8)
-                        if editor.frame == frame { Image(systemName: "checkmark").foregroundStyle(VoltPalette.accentText).accessibilityHidden(true) }
-                    }
-                    .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
-                    .padding(.vertical, VoltMetrics.rowPaddingVertical)
-                    .frame(maxWidth: .infinity, minHeight: VoltMetrics.rowMinHeight, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(editor.frame == frame ? .isSelected : [])
-            }
+        HStack(alignment: .top, spacing: 10) {
+            ForEach(RidingLayout.FRAMES, id: \.self) { frame in frameOption(frame) }
         }
+        .padding(.vertical, 4)
         let groups = RidingLayoutSections.groups(editor)
         SettingsLabel(text: TextCatalog.string("riding_editor_spots"))
         spotGroup(groups.spots)
@@ -114,37 +106,209 @@ struct RidingLayoutSections: View {
                                   isOn: Binding(get: { editor.on(id) }, set: { value in apply(editor) { editor.set(id, value) } }))
             }
         }
-        if editor.canReset {
-            Button(TextCatalog.string("riding_editor_reset", RidingNames.frame(editor.frame))) { apply(editor) { editor.reset() } }
-                .buttonStyle(VoltSecondaryButtonStyle())
-        }
+        Button(TextCatalog.string("riding_editor_reset", RidingNames.frame(editor.frame))) { apply(editor) { editor.reset() } }
+            .buttonStyle(VoltSecondaryButtonStyle())
+            .disabled(!editor.canReset)
     }
 
-    /// The frame's spots, and the chips under Focus's speed in their own group (RidingLayoutSheet's two groups).
+    /// The frames' groups: the frame's spots, and the chips under Focus's speed in their own group.
     static func groups(_ editor: RidingEditor) -> (spots: [RidingLayout.Spot], beside: [RidingLayout.Spot]) {
         (editor.spots(editor.frame), RidingEditor.besideChips(editor.frame))
+    }
+
+    /// A frame's thumbnail (132 pt, outlined in red while it's the frame on show) with its name under it.
+    private func frameOption(_ frame: String) -> some View {
+        let selected = editor.frame == frame
+        return Button { apply(editor) { if editor.showFrame(frame) { open = nil } } } label: {
+            VStack(spacing: 8) {
+                RidingFrameThumb(frame: frame, selected: selected).frame(height: 132)
+                Text(RidingNames.frame(frame)).font(RidingLayoutSections.value.font)
+                    .foregroundStyle(selected ? VoltPalette.text : VoltPalette.muted)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(RidingNames.frame(frame))
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 
     private func spotGroup(_ spots: [RidingLayout.Spot]) -> some View {
         SettingsGroup {
             ForEach(Array(spots.enumerated()), id: \.element.id) { i, spot in
                 if i > 0 { SettingsDivider() }
-                HStack(spacing: 8) {
-                    Text(RidingNames.spot(editor.frame, spot)).font(VoltType.body.font).foregroundStyle(VoltPalette.text)
-                    Spacer(minLength: 8)
-                    Picker(RidingNames.spot(editor.frame, spot), selection: Binding(
-                        get: { editor.content(spot.id) ?? RidingLayout.NONE },
-                        set: { value in apply(editor) { editor.choose(spot.id, value) } })) {
-                        ForEach(RidingEditor.options(spot), id: \.self) { Text(RidingNames.content($0)).tag($0) }
-                    }
-                    .labelsHidden()
-                    .tint(VoltPalette.muted)
-                }
-                .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
-                .padding(.vertical, VoltMetrics.rowPaddingVertical)
-                .frame(minHeight: VoltMetrics.rowMinHeight)
+                spotRow(spot)
+                if open == spot.id { choices(spot) }
             }
         }
+    }
+
+    /// A spot's row: its name, and a pill with what it shows (accent while open, its chevron turned); a tap opens or
+    /// closes its choices under it.
+    private func spotRow(_ spot: RidingLayout.Spot) -> some View {
+        let name = RidingNames.spot(editor.frame, spot), shows = RidingNames.content(editor.content(spot.id))
+        let expanded = open == spot.id
+        return Button { VoltMotion.animate(reduce: reduceMotion, .timingCurve(0.2, 0, 0, 1, duration: 0.22)) { open = expanded ? nil : spot.id } } label: {
+            HStack(spacing: 10) {
+                Text(name).font(RidingLayoutSections.label.font).foregroundStyle(VoltPalette.text)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 6) {
+                    Text(shows).font(RidingLayoutSections.value.font).foregroundStyle(expanded ? Color.white : VoltPalette.text)
+                        .lineLimit(2)
+                    VoltLineIcon(key: "chevron", size: 18).foregroundStyle(expanded ? Color.white : VoltPalette.muted)
+                        .rotationEffect(.degrees(expanded ? -90 : 90))
+                }
+                .padding(.leading, 14).padding(.trailing, 10).padding(.vertical, 8)
+                .background(Capsule().fill(expanded ? VoltPalette.accent : VoltPalette.raised))
+            }
+            .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(TextCatalog.string("riding_editor_spot_spoken", name, shows))
+        .accessibilityAddTraits(.isButton)
+    }
+
+    /// The spot's choices inline under its row: 48 pt rows with Volt's radio dot; a pick saves and closes them.
+    private func choices(_ spot: RidingLayout.Spot) -> some View {
+        let current = editor.content(spot.id)
+        return VStack(spacing: 0) {
+            ForEach(RidingEditor.options(spot), id: \.self) { choice in
+                let selected = choice == current
+                Button { apply(editor) { _ = editor.choose(spot.id, choice); open = nil } } label: {
+                    HStack(spacing: 12) {
+                        RidingRadioDot(checked: selected)
+                        Text(RidingNames.content(choice))
+                            .font(selected ? RidingLayoutSections.value.font : RidingLayoutSections.choice.font)
+                            .foregroundStyle(selected ? VoltPalette.accentText : VoltPalette.text)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(.leading, VoltMetrics.groupCardPaddingHorizontal + 12).padding(.trailing, 4).padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(RidingNames.content(choice))
+                .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+            }
+        }
+        .transition(.opacity)
+    }
+}
+
+/// Ui.RadioDot at 20 pt: a grey 2 pt ring, or a 5 pt red ring when chosen.
+struct RidingRadioDot: View {
+    let checked: Bool
+    var body: some View {
+        let width: CGFloat = checked ? 5 : 2
+        Circle().inset(by: width / 2)
+            .stroke(checked ? VoltPalette.accent : VoltPalette.muted, lineWidth: width)
+            .frame(width: 20, height: 20)
+            .accessibilityHidden(true)
+    }
+}
+
+/// RidingLayoutSheet.Thumb: a frame drawn as blocks in its shape rather than a picture (Focus's stacked rows, Halo's ring,
+/// Trace's chart, the power bar at the left edge) on a phone screen in the middle of a card, the card outlined in red
+/// while it's the frame on show.
+struct RidingFrameThumb: View {
+    let frame: String
+    let selected: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Canvas { context, size in draw(&context, size) }
+            .accessibilityHidden(true)
+    }
+
+    private func block(_ c: inout GraphicsContext, _ l: CGFloat, _ t: CGFloat, _ r: CGFloat, _ b: CGFloat, _ color: Color) {
+        let rect = CGRect(x: l, y: t, width: r - l, height: b - t)
+        let radius = min(rect.height, rect.width) * 0.25
+        c.fill(Path(roundedRect: rect, cornerRadius: radius), with: .color(color))
+    }
+
+    private func tiles(_ c: inout GraphicsContext, _ l: CGFloat, _ t: CGFloat, _ r: CGFloat, _ b: CGFloat, _ gap: CGFloat) {
+        let m = (l + r) / 2
+        block(&c, l, t, m - gap / 2, b, VoltPalette.raised)
+        block(&c, m + gap / 2, t, r, b, VoltPalette.raised)
+    }
+
+    private func draw(_ c: inout GraphicsContext, _ size: CGSize) {
+        let w = size.width, h = size.height
+        let card = CGRect(x: 1, y: 1, width: w - 2, height: h - 2)
+        c.fill(Path(roundedRect: card, cornerRadius: 16), with: .color(scheme == .dark ? VoltPalette.surface : VoltPalette.raised))
+        if selected {
+            c.stroke(Path(roundedRect: CGRect(x: 1.5, y: 1.5, width: w - 3, height: h - 3), cornerRadius: 16), with: .color(VoltPalette.accent),
+                     lineWidth: 3)
+        }
+        // A phone screen in the middle of the card.
+        let sh = h - 16, sw = min(w - 16, sh * 0.52), sx = (w - sw) / 2, sy: CGFloat = 8
+        c.fill(Path(roundedRect: CGRect(x: sx, y: sy, width: sw, height: sh), cornerRadius: 6), with: .color(VoltPalette.background))
+        let pad = sw * 0.06, left = sx + pad, top = sy + pad * 2.2, right = sx + sw - pad, bottom = sy + sh - pad
+        // The top bar, and the power bar at the left edge.
+        block(&c, left, sy + pad, right, sy + pad * 1.9, VoltPalette.raised)
+        let bar = sw * 0.07
+        block(&c, left, top, left + bar, bottom, VoltPalette.raised)
+        block(&c, left, top + (bottom - top) * 0.45, left + bar, bottom, VoltPalette.accent)
+        let x = left + bar + pad, cw = right - x
+        switch frame {
+        case RidingLayout.HALO: halo(&c, x: x, cw: cw, top: top, right: right, sh: sh, pad: pad)
+        case RidingLayout.TRACE: trace(&c, x: x, cw: cw, top: top, right: right, sh: sh, pad: pad)
+        default:
+            block(&c, x, top, x + cw * 0.7, top + sh * 0.16, VoltPalette.text)
+            var y = top + sh * 0.22
+            block(&c, x, y, x + cw * 0.8, y + sh * 0.1, VoltPalette.muted)
+            y += sh * 0.15
+            tiles(&c, x, y, right, y + sh * 0.12, pad)
+            y += sh * 0.15
+            tiles(&c, x, y, right, y + sh * 0.12, pad)
+        }
+    }
+
+    private func halo(_ c: inout GraphicsContext, x: CGFloat, cw: CGFloat, top: CGFloat, right: CGFloat, sh: CGFloat, pad: CGFloat) {
+        let cx = x + cw / 2, cy = top + cw * 0.45, radius = cw * 0.38
+        let style = StrokeStyle(lineWidth: cw * 0.07, lineCap: .round)
+        func arc(_ sweep: Double) -> Path {
+            var p = Path()
+            p.addArc(center: CGPoint(x: cx, y: cy), radius: radius, startAngle: .degrees(135), endAngle: .degrees(135 + sweep), clockwise: false)
+            return p
+        }
+        c.stroke(arc(270), with: .color(VoltPalette.raised), style: style)
+        c.stroke(arc(170), with: .color(VoltPalette.accent), style: style)
+        block(&c, cx - radius * 0.45, cy - radius * 0.3, cx + radius * 0.45, cy + radius * 0.25, VoltPalette.text)
+        var y = cy + radius + pad * 1.4
+        block(&c, x, y, right, y + sh * 0.07, VoltPalette.muted)
+        y += sh * 0.1
+        tiles(&c, x, y, right, y + sh * 0.13, pad)
+        y += sh * 0.16
+        block(&c, x, y, right, y + sh * 0.05, VoltPalette.raised)
+    }
+
+    private func trace(_ c: inout GraphicsContext, x: CGFloat, cw: CGFloat, top: CGFloat, right: CGFloat, sh: CGFloat, pad: CGFloat) {
+        block(&c, x, top, x + cw * 0.55, top + sh * 0.1, VoltPalette.text)
+        block(&c, right - cw * 0.28, top, right, top + sh * 0.045, VoltPalette.accent)
+        var y = top + sh * 0.16
+        let ch = sh * 0.2
+        block(&c, x, y, right, y + ch, VoltPalette.raised)
+        let mid = y + ch * 0.55
+        var line = Path()
+        for i in 0..<6 {
+            let a = x + cw * CGFloat(i) / 6, b = x + cw * CGFloat(i + 1) / 6
+            let even = i % 2 == 0
+            line.move(to: CGPoint(x: a, y: mid - (even ? ch * 0.25 : -ch * 0.1)))
+            line.addLine(to: CGPoint(x: b, y: mid - (even ? -ch * 0.1 : ch * 0.25)))
+        }
+        c.stroke(line, with: .color(VoltPalette.accent), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+        y += ch + pad * 1.4
+        block(&c, x, y, right, y + sh * 0.1, VoltPalette.muted)
+        y += sh * 0.13
+        tiles(&c, x, y, right, y + sh * 0.12, pad)
     }
 }
 
