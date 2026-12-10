@@ -221,6 +221,11 @@ public final class RideChartData {
     }
     /** inferRegen: a ride whose current is unsigned plots inferred regen below zero. Stored values never change. */
     public static List<Series> build(List<RideStore.Point> scooter, PhoneRideStore.Track phone, boolean miles, boolean fullDetail, boolean inferRegen) {
+        return build(scooter, phone, miles, fullDetail, inferRegen, null);
+    }
+    /** As above; with detail (its points are scooter), Power, Wheel speed and Voltage merge the ride's FAST samples (fastValues). */
+    private static List<Series> build(List<RideStore.Point> scooter, PhoneRideStore.Track phone, boolean miles, boolean fullDetail, boolean inferRegen,
+                                      RideStore.Detail detail) {
         if (fullDetail) RideStore.checkDetailMemory();
         RegenInference.Label[] regen = inferRegen ? regenLabels(scooter) : null;
         List<Series> result = new ArrayList<>();
@@ -240,7 +245,8 @@ public final class RideChartData {
                     Long aligned = alignedTimes.get(position);
                     if (aligned != null) values.add(new Value(aligned, v, p.segment));
                 }
-            } else for (int position = 0; position < scooter.size(); position++) {
+            } else if (detail != null && fastLine(detail, index) != null) values = fastValues(detail, index, miles, regen);
+            else for (int position = 0; position < scooter.size(); position++) {
                 RideStore.Point p = scooter.get(position);
                 checkCanceled();
                 if (fullDetail) RideStore.checkDetailMemory();
@@ -279,6 +285,48 @@ public final class RideChartData {
         }
         return result;
     }
+    /** Detail's FAST line for build()'s line index (0 Power, 1 Wheel speed, 3 Voltage), or null when it has none. */
+    private static RideStore.FastLine fastLine(RideStore.Detail detail, int index) {
+        RideStore.FastLine line = index == 0 ? detail.power : index == 1 ? detail.speed : index == 3 ? detail.voltage : null;
+        return line == null || line.size() == 0 ? null : line;
+    }
+    /**
+     * Power, Wheel speed or Voltage with the ride's FAST samples (2.0.9; RideStore.FAST_ROW). The 1 Hz readings are placed
+     * when they were measured (the frame's time less its reading's age, never before the segment's first frame), each push
+     * once (a reading repeated in later frames, the same sensor clock, is drawn once); otherwise a push drawn up to a second
+     * late beside the fast samples would saw the line at every launch and brake. A frame missing the reading stays at its
+     * own time, so the line still breaks there. With inferred regen, a FAST power sample takes its frame's label.
+     * Everything is ordered by segment, then time (stable). Lines without FAST samples never come here: they are drawn
+     * exactly as before.
+     */
+    static List<Value> fastValues(RideStore.Detail detail, int index, boolean miles, RegenInference.Label[] regen) {
+        List<RideStore.Point> points = detail.points;
+        RideStore.FastLine fast = fastLine(detail, index);
+        boolean speed = index == 1;
+        List<Value> values = new ArrayList<>(points.size() + fast.size());
+        long lastRead = Long.MIN_VALUE, segmentStart = 0; int segment = Integer.MIN_VALUE;
+        for (int position = 0; position < points.size(); position++) {
+            checkCanceled(); RideStore.checkDetailMemory();
+            RideStore.Point p = points.get(position);
+            if (p.segment != segment) { segment = p.segment; segmentStart = p.elapsedMs; }
+            Double v = index == 0 ? shownPower(p, regen, position) : speed ? p.speedKmh : p.voltageV;
+            if (v == null || !Double.isFinite(v)) { values.add(new Value(p.elapsedMs, v, p.segment)); continue; }
+            long read = detail.readMono(position, speed);
+            if (read != Long.MIN_VALUE && read == lastRead) continue;
+            lastRead = read;
+            long at = read == Long.MIN_VALUE ? p.elapsedMs : Math.max(segmentStart, Math.min(p.elapsedMs, p.elapsedMs - (p.monotonicMs - read)));
+            values.add(new Value(at, speed && miles ? v / RideStore.KM_PER_MILE : v, p.segment));
+        }
+        for (int i = 0; i < fast.size(); i++) {
+            checkCanceled();
+            double v = fast.value(i);
+            if (speed && miles) v /= RideStore.KM_PER_MILE;
+            if (index == 0 && regen != null && fast.frame(i) >= 0 && regen[fast.frame(i)] == RegenInference.Label.REGEN) v = -Math.abs(v);
+            values.add(new Value(fast.elapsedMs(i), v, fast.segment(i)));
+        }
+        values.sort(Comparator.<Value>comparingInt(x -> x.segment).thenComparingLong(x -> x.time));
+        return values;
+    }
     /** The lines Ride details' Ride readings graph offers: build()'s eight, then GPS accuracy and distance (off unless chosen). */
     public static List<Series> forRide(List<RideStore.Point> scooter, PhoneRideStore.Track phone, boolean miles, boolean fullDetail, boolean inferRegen) {
         return forRide(scooter, phone, miles, fullDetail, inferRegen, null);
@@ -300,6 +348,15 @@ public final class RideChartData {
     public static List<Series> forRide(List<RideStore.Point> scooter, PhoneRideStore.Track phone, boolean miles, boolean fullDetail, boolean inferRegen,
                                        RideStore.Summary ride, String temperatureUnit) {
         return withTemperature(forRide(scooter, phone, miles, fullDetail, inferRegen, ride), scooter, temperatureUnit, fullDetail);
+    }
+    /** The expanded chart's lines for a ride's full detail (RideStore.fullDetail): as above, with its FAST samples merged. */
+    public static List<Series> forRide(RideStore.Detail detail, PhoneRideStore.Track phone, boolean miles, boolean inferRegen,
+                                       RideStore.Summary ride, String temperatureUnit) {
+        List<RideStore.Point> scooter = detail.points;
+        List<Series> lines = new ArrayList<>(build(scooter, phone, miles, true, inferRegen, detail));
+        lines.add(gpsAccuracy(scooter, phone, miles, true, T.READINGS_CHART_GPS_ACCURACY));
+        lines.add(distance(scooter, phone, miles, true, ride, T.READINGS_CHART_DISTANCE, T.READINGS_CHART_GPS_DISTANCE));
+        return withTemperature(Collections.unmodifiableList(lines), scooter, temperatureUnit, true);
     }
     /** forRide()'s lines with Battery temperature from scooter's points added before the last (distance). */
     static List<Series> withTemperature(List<Series> forRide, List<RideStore.Point> scooter, String temperatureUnit, boolean fullDetail) {
