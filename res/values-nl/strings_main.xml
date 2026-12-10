@@ -104,6 +104,14 @@
     <string name="main_lock_switch_locked">Elektronische vergrendeling, vergrendeld. Dubbeltik of schuif om te ontgrendelen</string>
     <!-- src:fc55bab81d123fb9a6463514b0620490442d295f -->
     <string name="main_lock_switch_unlocked">Elektronische vergrendeling, ontgrendeld. Dubbeltik of schuif om te vergrendelen</string>
+    <!-- src:e19f0dc8fee2f585139cb0193447085094f54620 -->
+    <string name="main_lock_switch_locked_cancel">Elektronische vergrendeling, vergrendeld. Dubbeltik om het ontgrendelen te annuleren</string>
+    <!-- src:aab24b486134b98bd2848d0cea2df4b2d36e7a3d -->
+    <string name="main_lock_switch_unlocked_cancel">Elektronische vergrendeling, ontgrendeld. Dubbeltik om het vergrendelen te annuleren</string>
+    <!-- src:4cad984667ee7bc5c94a0b9f66f4cf5c47e07ef4 -->
+    <string name="main_lock_switch_locked_sent">Elektronische vergrendeling, vergrendeld. Wachten tot de step ontgrendelt</string>
+    <!-- src:b93c44f1f5599360da8e8a2ba5b2cf3193f69598 -->
+    <string name="main_lock_switch_unlocked_sent">Elektronische vergrendeling, ontgrendeld. Wachten tot de step vergrendelt</string>
     <!-- src:ec778bdbd8e41fbe8f6966056c6546961946e622 -->
     <string name="main_lock_unavailable">Niet beschikbaar</string>
     <!-- src:ec778bdbd8e41fbe8f6966056c6546961946e622 -->

@@ -44,4 +44,34 @@
     <string name="riding_brightness_dimmer">Mörkare</string>
     <!-- src:f545fe26af9b3e1921b23052e0c714704de9dd52 -->
     <string name="riding_brightness_brighter">Ljusare</string>
+    <!-- src:a5823b7f443f9f4f963837d342bd82759b62233c -->
+    <string name="riding_brightness_label">Ljusstyrka</string>
+    <!-- src:6ce9eedc1751bc77318b2bd5c070b83deb0f22a1 -->
+    <string name="riding_volume_keys">Volymknappar</string>
+    <!-- src:0b43d3cb60ef5830e5252376a1b7e17d7a645eb4 -->
+    <string name="riding_volume_keys_normal">Normala</string>
+    <!-- src:1b8b58892736332028406962379b7d7ea0b3951a -->
+    <string name="riding_volume_keys_ignored">Ignorerade</string>
+    <!-- src:ff6250cba8be1501fbfa6b8f507761dd7f1b4dd4 -->
+    <string name="riding_volume_keys_note">Vissa telefonhållare trycker på en volymknapp av misstag. Med Ignorerade ändrar knapparna inte volymen medan körvyn är öppen, och körvyn visar ett volymreglage i stället. Överallt annars, och när skärmen är avstängd, fungerar knapparna som vanligt.</string>
+    <!-- src:caea7e83ed3ad8e36236a8fbe532819f12d5db10 -->
+    <string name="riding_volume">Volym</string>
+    <!-- src:eae3519331ca9ce6a66a27e53f89379bc6f9325d -->
+    <string name="riding_volume_short">Vol.</string>
+    <!-- src:a67b97e0037c284c675c93aaf014df8ee70c8e96 -->
+    <string name="riding_volume_down">Sänk volymen</string>
+    <!-- src:34404b4a9e2680874251d277bd1c733e8d13b6df -->
+    <string name="riding_volume_up">Höj volymen</string>
+    <!-- src:22c279abb55da2092af3af575db222cef4b0a0b8 -->
+    <string name="riding_volume_slider">Medievolym</string>
+    <!-- src:d9a4e76888e13b06f56246f9e51282456d85889f -->
+    <string name="riding_volume_offer_title">Trycker din telefonhållare på en volymknapp?</string>
+    <!-- src:b844a028acf1ba0f925f99bb4eced17db4491c11 -->
+    <string name="riding_volume_offer_body">En volymknapp hölls nedtryckt en stund. Telefonhållare trycker ofta på en av misstag, och då kan musiken bli väldigt hög.</string>
+    <!-- src:44179e8e1bea4c111e3bccd082a309ffe9e8d286 -->
+    <string name="riding_volume_offer_ignore_body">Volt kan ignorera volymknapparna medan körvyn är öppen och återställa volymen till där den var. Ett volymreglage visas längst ned på skärmen i stället. Du kan ändra detta i körvyns inställningar.</string>
+    <!-- src:b8d83805cd10608a895343ac6834f916c82d3182 -->
+    <string name="riding_volume_offer_ignore">Ignorera volymknappar</string>
+    <!-- src:2a150280ca4c39fe8d8bd64229b835162d34cd9b -->
+    <string name="riding_volume_offer_not_now">Inte nu</string>
 </resources>

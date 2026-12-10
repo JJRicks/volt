@@ -580,6 +580,8 @@
     <string name="more_lab_last_try">Ostatnia próba</string>
     <!-- src:a47cf8ff0992a9dfee52bdb182c229ab7a33ae12 -->
     <string name="more_lab_refused_note">Hulajnoga odrzuciła ostatnią próbę: odpowiedziała błędem, więc najprawdopodobniej nie obsługuje tego ustawienia. Ponowna próba zwykle daje tę samą odpowiedź.</string>
+    <!-- src:4dd97b7092c9aff748ace684153bed74933801d2 -->
+    <string name="more_lab_accepted_ride_note">Hulajnoga przyjęła ustawienie, ale w niektórych modelach sposób jazdy może się nie zmienić.</string>
     <!-- src:fb438cab8c7f1c2da0d65daaf34f2a2942052526 -->
     <string name="more_lab_your_answer">Twoja odpowiedź</string>
     <!-- src:79024b39c2dcd29d8f86feba44389adea3be78f4 -->
@@ -1044,4 +1046,6 @@
     <string name="more_scooters_unreadable_first">Najpierw należy odłożyć na bok zapisane dane hulajnóg, których aplikacja Volt nie może odczytać, w sekcji „Moje hulajnogi”.</string>
     <!-- src:7b7f35368c90212059114251c64accea07367b43 -->
     <string name="more_lab_faster_readings">Szybsze odczyty na żywo</string>
+    <!-- src:283ead0d7c2842d5f2cbe5a6f3ad42dc29712cc5 -->
+    <string name="more_lab_faster_readings_sub">Widok jazdy prosi hulajnogę o odczyty na żywo między jej własnymi aktualizacjami. Nagrania przejazdów też z nich korzystają, ale dopiero gdy zostaną potwierdzone przez aplikację Volt na Twojej hulajnodze. Nieco bardziej obciąża Bluetooth.</string>
 </resources>
