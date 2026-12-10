@@ -1,5 +1,8 @@
 package com.jjricks.volt;
 
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.List;
 
 /**
@@ -11,7 +14,7 @@ public final class FastRecordingTest {
     private static int checks;
     private static void check(boolean ok, String why) { checks++; if (!ok) throw new AssertionError(why); }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         confirmedSpeedIsDrainedOnce();
         disagreeingPushDropsButAWindowedLaunchIsKept();   // case 4
         stalledPushesExpire();                            // case 3
@@ -22,6 +25,7 @@ public final class FastRecordingTest {
         everyWayOutClosesItsKind();                       // case 2, each way in
         readsWhileARideRecords();                         // case 15
         writesPauseTheReadsAndNoSampleCrossesOne();       // case 16
+        wiring();
         System.out.println("FastRecordingTest: " + checks + " checks passed");
     }
 
@@ -230,5 +234,32 @@ public final class FastRecordingTest {
         check(r.offerSpeed(20, 1001, 1100) && r.offerPower(50, 5, 1001, 1150), "Asked after it: taken");
         r.write(500);
         check(r.offerSpeed(21, 1400, 1500), "An older write time never moves the mark back");
+    }
+
+    /** The wiring the pure rules rely on (BleController and ScooterService can't run here). */
+    private static void wiring() throws Exception {
+        String ble = new String(Files.readAllBytes(new File("src/com/jjricks/volt/BleController.java").toPath()), StandardCharsets.UTF_8);
+        String svc = new String(Files.readAllBytes(new File("src/com/jjricks/volt/ScooterService.java").toPath()), StandardCharsets.UTF_8);
+        check(ble.contains("private boolean fastSpeedForeground(){return FastRecording.foreground(visible,fastRideRecording(),fastReads.showing());}")
+                && ble.contains("private boolean fastPowerForeground(){return FastRecording.foreground(visible,fastRideRecording(),fastPower.showing());}"), "case 15: the foreground rule");
+        check(ble.contains("boolean wanted=fastReads.wanted(fastEnabled(),ready,fastSpeedForeground(),t),powerWanted=fastPower.wanted(fastEnabled(),ready,fastPowerForeground(),t);"),
+                "case 15: the loop takes it");
+        check(ble.contains("fastReads.send(fastReads.wanted(fastEnabled(),fastReady(),fastSpeedForeground(),now()),fastWriteBusy(),now())")
+                && ble.contains("!fastPower.wanted(fastEnabled(),fastReady(),fastPowerForeground(),now())"), "case 15: and the radio's recheck of a queued read");
+        check(ble.contains("private boolean fastRideRecording(){return FastRecording.rideRecording(fastRideTickMs,now());}")
+                && ble.contains("public void fastRecordingEnded(){fastRideTickMs=-1;fastRecording.clear();}"), "the ride flag, never BleController.recording");
+        check(ble.contains("if(fastRideRecording()&&!fastWriteBusy()&&shownKmh!=null&&fastReads.sampleMs()!=shownBefore)fastRecording.offerSpeed(")
+                && ble.contains("if(fastRideRecording()&&!fastWriteBusy()&&fastPower.sampleMs()>=0&&fastPower.sampleMs()!=powerShownBefore)fastRecording.offerPower("),
+                "case 16: offers only while a ride records and no write is in flight");
+        check(ble.contains("fastRecording.write(now());\n        mutation=new Mutation(") && ble.contains("if(cmd==0x7a){pinReadPending=true;fastRecording.write(now());"), "case 16: every write's start");
+        check(ble.contains("fastRecording.keep(true,on,fastReads.stop(),fastReads.showing());fastRecording.keep(false,on,fastPower.stop(),fastPower.showing());"), "case 2: each tick keeps or closes each kind");
+        check(ble.contains("public List<RideStore.Fast> fastRecordingDrain(long mono){\n        if(simulating())return Collections.emptyList();")
+                && ble.contains("public void fastRecordingTick(){\n        if(simulating())return;"), "case 17: nothing while simulating");
+        check(ble.contains("fastReads.pushed(kmh,now());fastRecording.speedPush(kmh,now());") && ble.contains("fastPower.pushed(p.volts,p.amps,now());fastRecording.powerPush(p.volts,p.amps,now());"), "every push judges");
+        check(ble.contains("fastGeneration=generation;fastRecording.open();") && ble.contains("timeouts.active(p==null?null:p.id);fastRecording.clear();profileSelected();"), "a new link opens, a scooter switch clears");
+        check(svc.contains("rideStartMono);ble.fastRecordingClear();") || svc.contains("TimeZone.getDefault().getID());ble.fastRecordingClear();"), "ride start clears");
+        check(svc.indexOf("ble.fastRecordingEnded();") >= 0 && svc.indexOf("ble.fastRecordingEnded();") < svc.indexOf("stopped=rides.stop("), "the stop ends it before STOP is written");
+        check(svc.contains("ble.fastRecordingClear();\n                                    if (!gapMarked)"), "a gap or heartbeat tick clears");
+        check(svc.contains("rides.sample(wall, mono, values, ble.fastRecordingDrain(mono));\n") && svc.contains("ble.fastRecordingTick();"), "the tick drains into the frame");
     }
 }
