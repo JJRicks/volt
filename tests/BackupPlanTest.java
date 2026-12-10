@@ -45,8 +45,8 @@ public final class BackupPlanTest {
             noRoomRefusedBeforeAnyWrite(root, complete);
             journalVoltDidntWriteIsKeptAside(root);
             writeBackFailsPartway(root, source, complete);
-            retryBackToOwnScooterChecksRoom(root, complete);
-            replaceRetryCountsOnlyWhatsLeft(root, source, complete);
+            retryBackToOwnScooterChecksRoom(root);
+            replaceRetryCountsOnlyWhatsLeft(root);
             unusualJournalsReserved(root);
             failedMarkLeavesNoCopy(root, complete);
             outOfSpaceIsRefusedForSpace();
@@ -459,18 +459,51 @@ public final class BackupPlanTest {
     }
 
     /**
+     * A review's writes (and a Replace everything's writes back) start in the backup's ride name order on a few threads,
+     * and after the first failure, those not started yet never start (RestoreWorkers.await). A test that fails one write
+     * and expects others written must name the failing ride to sort after them: ride names are random UUIDs, so otherwise
+     * what is written before the failure depends on the order and on the thread count (main's core-tests on Dec 9 2026:
+     * replaceRetryCountsOnlyWhatsLeft failed when its blocked ride sorted first). This renames a source's ride `id`, with
+     * any sidecars, to `to`.
+     */
+    private static void renameRide(BackupTestStore store, String id, String to) throws IOException {
+        List<String> from = RideArchive.paths(id), into = RideArchive.paths(to);
+        for (int i = 0; i < from.size(); i++) {
+            File file = new File(store.files(), from.get(i));
+            if (file.isFile()) Files.move(file.toPath(), new File(store.files(), into.get(i)).toPath());
+        }
+    }
+    private static final String FIRST = "00000000-0000-4000-8000-000000000001", LAST = "ffffffff-ffff-4fff-bfff-fffffffffffe";
+    /** A rich source's rides by id: the journal's size, for each with its scooter's journal named `profile` (or any, if null). */
+    private static Map<String, Long> sourceRides(BackupTestStore store, String profile) throws IOException {
+        Map<String, Long> out = new TreeMap<>();
+        for (File f : Objects.requireNonNull(new File(store.files(), "rides").listFiles())) {
+            if (!f.getName().endsWith(".csv")) continue;
+            if (profile == null || RideStore.inspectJournal(f).scooterId.equals(profile)) out.put(f.getName().substring(0, f.getName().length() - 4), f.length());
+        }
+        return out;
+    }
+
+    /**
      * A merge review onto this phone's scooter fails partway, and the retry sends the second scooter's ride back to its own
      * scooter (added as a new one; the first scooter's skipped): the ride the failed review wrote is written back in place,
      * and that is checked for space first, refused before any write without room (#1054 r1 F01; before, that write
      * skipped the check). With room, it is the backup's own again, with no mark left.
      */
-    private static void retryBackToOwnScooterChecksRoom(File root, byte[] complete) throws Exception {
+    private static void retryBackToOwnScooterChecksRoom(File root) throws Exception {
+        // The second scooter's ride sorts first, so it is written before the blocked one fails (renameRide).
+        BackupTestStore source = BackupTestStore.rich(new File(root, "back-to-own-source"));
+        Map<String, Long> spares = sourceRides(source, B);
+        check(spares.size() == 1, "fixture: one ride on the second scooter: " + spares);
+        renameRide(source, spares.keySet().iterator().next(), FIRST);
+        byte[] complete = source.export(BackupTestStore.all());
         BackupTestStore phone = BackupArchiveTest.phone(new File(root, "back-to-own"));
         BackupArchive.Prepared prepared = phone.stage(complete);
         Map<String, String> pristine = stagedHashes(prepared);
         String blocked = null, spare = null;
         for (BackupArchive.Recording r : prepared.rides) { if (r.profile.equals(A) && blocked == null) blocked = r.path; if (r.profile.equals(B)) spare = r.path; }
         check(blocked != null && spare != null, "fixture: rides on both scooters");
+        check(prepared.rides.get(0).path.equals("rides/" + FIRST + ".csv") && spare.equals(prepared.rides.get(0).path), "fixture: the second scooter's ride is written first: " + spare);
         File blocker = new File(prepared.directory, "originals/" + blocked + ".mapping");
         BackupTestStore.file(new File(blocker, "blocker"), "a rewrite that can't start");
         Map<String, String> chosen = new LinkedHashMap<>(); chosen.put(A, C); chosen.put(B, C);
@@ -495,7 +528,13 @@ public final class BackupPlanTest {
      * the retry needs room only for what's left (#1054 r1 F07; before, it counted the rides already written back and could
      * refuse with enough room): just enough room goes through, one byte less is refused before any write.
      */
-    private static void replaceRetryCountsOnlyWhatsLeft(File root, BackupTestStore source, byte[] complete) throws Exception {
+    private static void replaceRetryCountsOnlyWhatsLeft(File root) throws Exception {
+        // The smallest ride sorts last, so every other one is written back before its write back fails (renameRide).
+        BackupTestStore source = BackupTestStore.rich(new File(root, "replace-retry-source"));
+        Map<String, Long> sizes = sourceRides(source, null);
+        String least = null; for (Map.Entry<String, Long> e : sizes.entrySet()) if (least == null || e.getValue() < sizes.get(least)) least = e.getKey();
+        renameRide(source, least, LAST);
+        byte[] complete = source.export(BackupTestStore.all());
         Map<String, String> backup = recordingHashes(source);
         BackupTestStore phone = BackupArchiveTest.phone(new File(root, "replace-retry-room"));
         BackupArchive.Prepared prepared = phone.stage(complete);
@@ -510,6 +549,7 @@ public final class BackupPlanTest {
         }
         long left = new File(prepared.data, "files/" + smallest.path).length();
         check(most > left, "fixture: rides of different sizes: " + most + "/" + left);
+        check(smallest == prepared.rides.get(prepared.rides.size() - 1) && smallest.path.equals("rides/" + LAST + ".csv"), "fixture: the smallest ride is written back last: " + smallest.path);
         File blocker = new File(prepared.data, "files/" + smallest.path + ".mapping");
         BackupTestStore.file(new File(blocker, "blocker"), "a write back that can't start");
         check(planFails(phone, prepared, true, Collections.<String, String>emptyMap()) != null, "fixture: the write back fails partway");
