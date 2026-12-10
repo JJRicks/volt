@@ -111,9 +111,13 @@ final class RidingHonestyTests: XCTestCase {
         XCTAssertEqual(app.connection?.phase, .ready)
     }
 
+    private func make() -> RidingModel {
+        RidingModel(app: app, clock: clock, settings: settings, phone: owner, wall: { [unowned self] in 1_783_000_000_000 + self.clock.nowMs },
+                    zone: { TimeZone(identifier: "America/Boise")! })
+    }
+
     private func open() -> RidingModel {
-        let m = RidingModel(app: app, clock: clock, settings: settings, phone: owner, wall: { [unowned self] in 1_783_000_000_000 + self.clock.nowMs },
-                            zone: { TimeZone(identifier: "America/Boise")! })
+        let m = make()
         m.start()
         awaitPrior(m)
         return m
@@ -147,12 +151,11 @@ final class RidingHonestyTests: XCTestCase {
 
     private func lockFrames() -> [MutationFrame] { transport.all.flatMap { $0.changes }.filter { $0.request.feature == "lock" } }
 
-    private func word(_ bar: ControlPanel.LockBar, riding: Bool = true) -> String {
-        LockWaitLook.shownWord(knobLocked: bar.pendingLocks ?? (bar.state != .unlocked), bar: bar, waitSaysUpdating: riding)
-    }
+    /// The compact switch's word (HomeLockDrawing draws the bar's word, Updating… while a change waits).
+    private func word(_ bar: ControlPanel.LockBar) -> String { bar.word }
 
-    private func looksLocked(_ bar: ControlPanel.LockBar, riding: Bool = true) -> Bool {
-        LockWaitLook.looksLocked(knobLocked: bar.pendingLocks ?? (bar.state != .unlocked), bar: bar, waitSaysUpdating: riding)
+    private func looksLocked(_ bar: ControlPanel.LockBar) -> Bool {
+        LockWaitLook.looksLocked(knobLocked: bar.pendingLocks ?? (bar.state != .unlocked), bar: bar)
     }
 
     /// Riding mode stopped with a Lock tap sent and its readback held back (the scooter answers after a second): the
@@ -172,8 +175,8 @@ final class RidingHonestyTests: XCTestCase {
 
     /// (a) The decision table's waiting rows: a sent tap waiting for its readback, and a tap the queue holds for a full
     /// stop, say Updating… in the confirmed state's colours, and VoiceOver says the confirmed state and Updating; only
-    /// the readback brings the new word. Clean Home's compact bar keeps Android's asked-side word. Lock sends exactly one
-    /// frame, as on main.
+    /// the readback brings the new word. Home's bar says the same for the same change (every lock bar is honest). Lock
+    /// sends exactly one frame, as on main.
     func testTheRidingLockSaysUpdatingUntilTheScooterConfirms() throws {
         pick(RidingLayout.FOCUS)
         connect()
@@ -191,8 +194,8 @@ final class RidingHonestyTests: XCTestCase {
         XCTAssertEqual(bar.accessibilityLabel, was == .locked ? ControlsText.lockSwitchLocked : ControlsText.lockSwitchUnlocked,
                        "VoiceOver: the confirmed state")
         XCTAssertNil(bar.accessibilityHint, "and no action while it waits")
-        XCTAssertEqual(word(bar, riding: false), was == .locked ? ControlsText.lockUnlocked : ControlsText.lockLocked,
-                       "Clean Home's switch keeps Android's asked-side word")
+        XCTAssertEqual(word(c.homeLockBar), ControlsText.lockUpdating, "Home's bar says Updating… for the same change")
+        XCTAssertEqual(looksLocked(c.homeLockBar), was == .locked, "in the confirmed state's colours too")
         // The readback.
         for _ in 0..<40 where c.controls.lock.pending { clock.advance(250); settle() }
         let done = RidingLock.bar(m, c)
@@ -341,12 +344,133 @@ final class RidingHonestyTests: XCTestCase {
         XCTAssertEqual(app.rides.message?.serial, floated.serial, "once")
     }
 
+    // MARK: #1063 follow-ups: Home's queue in riding mode (F1, F3, F4)
+
+    /// Another setting's write in flight (its answer held back), so a Home tap waits behind it in Home's queue.
+    private func otherWriteInFlight(_ c: ScooterConnection) throws {
+        var why: [String] = []
+        for (feature, value) in [("cruise_control", 1), ("energy_recovery", 60), ("traction_control", 1)] {
+            let r = c.change(feature, to: value)
+            if case .sent = r { return }
+            why.append("\(feature): \(r)")
+        }
+        XCTFail("no other setting could be written: \(why)")
+    }
+
+    /// F1: a Home tap Home's queue still holds (behind another write) reads Updating… on riding mode's lock too, in the
+    /// confirmed state's colours, with VoiceOver's confirmed state, and riding mode's own tap is what main asks (display
+    /// only). Once the other write settles Home's tap goes out once, and the readback brings the new word.
+    func testAHomeTapStillHeldReadsUpdatingInRidingMode() throws {
+        pick(RidingLayout.FOCUS)
+        connect()
+        let m = open()
+        defer { m.close() }
+        stop(m)
+        let c = try XCTUnwrap(app.connection)
+        let confirmed = c.controls.lock
+        let was = confirmed.state
+        XCTAssertTrue(was == .locked || was == .unlocked)
+        try XCTUnwrap(transport.scooter).writeDelayMs = 1_000
+        try otherWriteInFlight(c)
+        c.homeLockTap(was != .locked)
+        XCTAssertTrue(c.homeLockQueue.waiting, "held behind the other write")
+        XCTAssertEqual(lockFrames().count, 0)
+        let bar = RidingLock.bar(m, c)
+        XCTAssertTrue(bar.pending, "riding mode shows Home's held tap as waiting")
+        XCTAssertEqual(bar.pendingLocks, was != .locked, "the knob on the asked side")
+        XCTAssertEqual(word(bar), ControlsText.lockUpdating)
+        XCTAssertEqual(looksLocked(bar), was == .locked, "the confirmed state's colours")
+        XCTAssertEqual(bar.accessibilityLabel, confirmed.accessibilityLabel, "VoiceOver keeps the confirmed state")
+        XCTAssertEqual(bar.target, confirmed.target, "riding mode's own tap asks what it asks on main")
+        XCTAssertFalse(m.lockQueue.waiting, "nothing put in riding mode's queue")
+        for _ in 0..<40 where lockFrames().isEmpty || c.controls.lock.pending { clock.advance(250); settle() }
+        XCTAssertEqual(lockFrames().count, 1, "Home's tap goes out once")
+        let done = RidingLock.bar(m, c)
+        XCTAssertFalse(done.pending)
+        XCTAssertEqual(done.state, was == .locked ? .unlocked : .locked)
+        XCTAssertEqual(word(done), was == .locked ? ControlsText.lockUnlocked : ControlsText.lockLocked, "the new word on its readback")
+    }
+
+    /// F1 (the notes): a Home tap put back while riding mode is up (its hold ran out behind another write) floats Home's
+    /// words over riding mode, as the bar's own notes do.
+    @MainActor func testAHomeTapPutBackWhileRidingFloatsItsWords() throws {
+        pick(RidingLayout.FOCUS)
+        connect()
+        let m = open()
+        defer { m.close() }
+        stop(m)
+        let c = try XCTUnwrap(app.connection)
+        let host = UIHostingController(rootView: RidingLock(model: m, connection: c))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 120))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil }
+        settle()
+        try XCTUnwrap(transport.scooter).acknowledgesChanges = false
+        try otherWriteInFlight(c)
+        c.homeLockTap(c.controls.lock.state != .locked)
+        settle()
+        XCTAssertTrue(c.homeLockQueue.waiting)
+        clock.advance(LockTapQueue.holdMs + 200)
+        settle()
+        let words = TextCatalog.string("ble_lock_not_ready")
+        XCTAssertEqual(c.homeLockNote, words, "put back")
+        XCTAssertEqual(app.rides.message?.text, words, "Home's words float over riding mode")
+        XCTAssertFalse(RidingLock.bar(m, c).pending, "and the bar is the confirmed one again")
+        XCTAssertEqual(lockFrames().count, 0, "nothing sent")
+    }
+
+    /// F4 and F3: riding mode opening floats the lock note Home shows, its queue's first (a Home tap put back), as Home
+    /// shows it; never over a message said after that note appeared (newer); over one said before it, as before.
+    @MainActor func testHomesLockNoteFloatsUnlessANewerMessageShows() throws {
+        pick(RidingLayout.FOCUS)
+        connect()
+        let c = try XCTUnwrap(app.connection)
+        transport.ride(speedTenths: 0) // a motion report: the scooter takes a write
+        clock.advance(500)
+        settle()
+        app.rides.notifyLong("Older")
+        try XCTUnwrap(transport.scooter).acknowledgesChanges = false
+        try otherWriteInFlight(c)
+        c.homeLockTap(c.controls.lock.state != .locked)
+        clock.advance(LockTapQueue.holdMs + 200)
+        settle()
+        let words = TextCatalog.string("ble_lock_not_ready")
+        XCTAssertEqual(c.homeLockNote, words)
+        XCTAssertEqual(c.homeShownLockNote?.words, words, "Home's queue's note first, as Home shows it")
+        XCTAssertEqual(app.rides.message?.text, "Older", "said before the note")
+        // Read as start() returns: the messages' own expiry runs on real time.
+        let first = make()
+        first.start()
+        XCTAssertEqual(app.rides.message?.text, words, "the note floats over the older message")
+        awaitPrior(first)
+        first.close()
+        // A message said after the note (storage full) is showing when riding mode opens again: it stays.
+        app.rides.notifyLong(L.ridePausedStorage)
+        let newer = try XCTUnwrap(app.rides.message)
+        let second = make()
+        second.start()
+        XCTAssertEqual(app.rides.message, newer, "the newer message isn't replaced by the older note")
+        awaitPrior(second)
+        second.close()
+        XCTAssertEqual(lockFrames().count, 0, "nothing sent")
+    }
+
+    /// F3's rule: only a message said after the note's moment counts as newer.
+    func testOnlyAMessageSaidAfterTheNoteIsNewer() {
+        XCTAssertFalse(RidingModel.newerShowing(nil, than: 4), "nothing showing")
+        XCTAssertFalse(RidingModel.newerShowing(4, than: 4), "the last message when the note appeared")
+        XCTAssertFalse(RidingModel.newerShowing(3, than: 4))
+        XCTAssertTrue(RidingModel.newerShowing(5, than: 4))
+    }
+
     // MARK: renders
 
     private static let windows: [(CGFloat, CGFloat)] = [(375, 667), (393, 852), (440, 956)]
 
-    private func shoot<V: View>(_ name: String, _ dir: String, _ view: @escaping () -> V) throws {
-        for (width, height) in Self.windows {
+    private func shoot<V: View>(_ name: String, _ dir: String, windows: [(CGFloat, CGFloat)] = RidingHonestyTests.windows,
+                                prefix: String = "rb4", _ view: @escaping () -> V) throws {
+        for (width, height) in windows {
             for style in [UIUserInterfaceStyle.dark, .light] {
                 for (size, tag) in [(DynamicTypeSize.large, "default"), (.accessibility5, "largest")] {
                     let host = UIHostingController(rootView: view().environment(\.dynamicTypeSize, size))
@@ -366,7 +490,7 @@ final class RidingHonestyTests: XCTestCase {
                     }
                     window.isHidden = true
                     window.rootViewController = nil
-                    let file = "rb4-\(name)-w\(Int(width))-\(style == .dark ? "dark" : "light")-\(tag).png"
+                    let file = "\(prefix)-\(name)-w\(Int(width))-\(style == .dark ? "dark" : "light")-\(tag).png"
                     try XCTUnwrap(image.pngData()).write(to: URL(fileURLWithPath: dir).appendingPathComponent(file))
                 }
             }
@@ -394,5 +518,37 @@ final class RidingHonestyTests: XCTestCase {
         for _ in 0..<40 where c.controls.lock.pending { clock.advance(250); settle() }
         XCTAssertFalse(c.controls.lock.pending)
         try shoot("lock-confirmed", dir) { RidingView(model: m, leave: {}) }
+    }
+
+    /// Every lock bar honest (home-lock lane): riding mode's lock waiting (Updating…), confirmed, refused (the confirmed word
+    /// back at once, the words floating) and timed out (no readback: the confirmed word and Lock not confirmed), at 320,
+    /// 375 and 440 pt. hl-riding-<state>-w<width>-<scheme>-<text>.png
+    func testTheLockStatesRender() throws {
+        let dir = try renderDir
+        pick(RidingLayout.FOCUS)
+        connect()
+        let m = open()
+        defer { m.close() }
+        let windows: [(CGFloat, CGFloat)] = [(320, 568), (375, 667), (440, 956)]
+        let (c, _) = try waitingTap(m)
+        XCTAssertTrue(RidingLock.bar(m, c).pending)
+        try shoot("waiting", dir, windows: windows, prefix: "hl-riding") { RidingView(model: m, leave: {}) }
+        for _ in 0..<40 where c.controls.lock.pending { clock.advance(250); settle() }
+        try shoot("confirmed", dir, windows: windows, prefix: "hl-riding") { RidingView(model: m, leave: {}) }
+        let scooter = try XCTUnwrap(transport.scooter)
+        scooter.writeDelayMs = 5
+        scooter.refusesChanges = 1
+        m.lockTap(c.controls.lock.state != .locked)
+        for _ in 0..<40 where c.controls.lock.pending || m.lockQueue.waiting { clock.advance(250); settle() }
+        XCTAssertFalse(RidingLock.bar(m, c).pending, "refused: the confirmed bar at once")
+        try shoot("refused", dir, windows: windows, prefix: "hl-riding") { RidingView(model: m, leave: {}) }
+        scooter.refusesChanges = nil
+        scooter.acknowledgesChanges = false
+        clock.advance(4_000)
+        settle()
+        m.lockTap(c.controls.lock.state != .locked)
+        for _ in 0..<80 where c.controls.lock.pending || m.lockQueue.waiting { clock.advance(250); settle() }
+        XCTAssertFalse(RidingLock.bar(m, c).pending, "timed out: the confirmed bar")
+        try shoot("timedout", dir, windows: windows, prefix: "hl-riding") { RidingView(model: m, leave: {}) }
     }
 }

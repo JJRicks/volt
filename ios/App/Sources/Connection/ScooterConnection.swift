@@ -140,7 +140,14 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     @Published private(set) var ownerCheckVariant = ""
     @Published private(set) var serial: String?
     /// The lock bar and the Controls page (ControlPanel over this connection's session).
-    @Published private(set) var controls = ControlPanel.Snapshot.empty
+    @Published private(set) var controls = ControlPanel.Snapshot.empty {
+        didSet { if controls.lock.note != oldValue.lock.note { lockNoteSaid.controls = messageCount?() ?? 0 } }
+    }
+    /// The app's message count (RideController.lastMessageSerial), set by the app: when each lock note appeared, so riding
+    /// mode never floats an older note over a message said after it (#1063 F3).
+    var messageCount: (() -> Int)?
+    /// The message count when the controls' lock note and Home's queue's note last changed (messageCount).
+    private(set) var lockNoteSaid = (controls: 0, home: 0)
     /// The Security page's PIN and proximity rows (ScooterConnection+Security.swift), refreshed with the controls.
     @Published private(set) var security = SecurityState.empty
     /// The last proximity bit read and whether the model maps proximity (SecurityState.proximityKept, proximityMapped).
@@ -1320,7 +1327,16 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// side, then goes out once through `lock` (the gate decides and the readback confirms) or goes back with the words.
     let homeLockQueue = LockTapQueue()
     /// Why the last Home tap went back (Android's toast), until the next tap.
-    @Published private(set) var homeLockNote: String?
+    @Published private(set) var homeLockNote: String? {
+        didSet { if homeLockNote != oldValue { lockNoteSaid.home = messageCount?() ?? 0 } }
+    }
+
+    /// The lock note Home shows (Home's queue's, else the bar's: DashboardState.lockBar) and the app's message count when
+    /// it appeared (lockNoteSaid); nil with none.
+    var homeShownLockNote: (words: String, saidAt: Int)? {
+        if let homeLockNote { return (homeLockNote, lockNoteSaid.home) }
+        return controls.lock.note.map { ($0, lockNoteSaid.controls) }
+    }
     private var pumpingHomeLock = false
     /// The end of range following's write a waiting tap last scheduled a look for.
     private var homeLockLookAt: Int64?

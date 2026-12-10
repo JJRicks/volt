@@ -58,6 +58,15 @@ public final class ControlPanel {
                            confirmations: confirmations)
         }
 
+        /// The bar with a tap another screen's LockTapQueue holds (Home's, under riding mode) shown as waiting: the held
+        /// side with the spinner and Updating…. Display only: this bar's own tap (target) is kept, so a tap here asks for
+        /// exactly what it asked before. Unchanged when nothing is held or a change already waits here.
+        public func showingHeld(_ held: Bool?) -> LockBar {
+            guard let held, !pending else { return self }
+            return LockBar(state: state, live: live, pending: true, pendingLocks: held, target: target, note: note,
+                           confirmations: confirmations)
+        }
+
         /// The bar's state word: Locked, Unlocked, Updating…, a last-known word, or Lock state unknown.
         public var word: String {
             if pending { return ControlsText.lockUpdating }

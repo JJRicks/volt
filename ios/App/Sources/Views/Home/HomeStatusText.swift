@@ -57,8 +57,16 @@ struct HomeStatusText: View {
 /// Volt's own spinner (DashboardScreen.connectingLabel's drawable, shared with Clean's status line): a 90° accent arc on
 /// a raised ring, 2 pt round strokes inset 2 pt, `side` across (the text's size), one turn a second; with Reduce Motion
 /// it stays still with the arc at the top (Ui.endlessMotionEnabled false: start -90°). Parity A14.
+/// The lock's thumb uses it as Android's PendingSpinner (LockBarView.pendingSpinner): its ink, a faint ring of the same
+/// ink, 2.5 pt strokes inset by half a stroke, a 100° arc. Pure SwiftUI, so it draws inside riding mode's night-vision
+/// shader too (a UIKit ProgressView there is drawn as SwiftUI's placeholder).
 struct VoltSpinner: View {
     let side: CGFloat
+    var ink: Color = VoltPalette.accent
+    var track: Color = VoltPalette.raised
+    var stroke: CGFloat = 2
+    var inset: CGFloat = 2
+    var sweep: Double = 90
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The arc's start (degrees clockwise from three o'clock) `ms` into a turn: .36° a millisecond, or -90 when still.
@@ -71,14 +79,14 @@ struct VoltSpinner: View {
             let ms = (context.date.timeIntervalSinceReferenceDate * 1000).truncatingRemainder(dividingBy: 1000)
             let start = VoltSpinner.start(ms: ms, moving: !reduceMotion)
             Canvas { g, size in
-                let rect = CGRect(origin: .zero, size: size).insetBy(dx: 2, dy: 2)
-                let style = StrokeStyle(lineWidth: 2, lineCap: .round)
-                g.stroke(Path(ellipseIn: rect), with: .color(VoltPalette.raised), style: style)
+                let rect = CGRect(origin: .zero, size: size).insetBy(dx: inset, dy: inset)
+                let style = StrokeStyle(lineWidth: stroke, lineCap: .round)
+                g.stroke(Path(ellipseIn: rect), with: .color(track), style: style)
                 var arc = Path()
                 // On screen (y down) SwiftUI's clockwise: false runs clockwise, as Canvas.drawArc does.
                 arc.addArc(center: CGPoint(x: rect.midX, y: rect.midY), radius: rect.width / 2,
-                           startAngle: .degrees(start), endAngle: .degrees(start + 90), clockwise: false)
-                g.stroke(arc, with: .color(VoltPalette.accent), style: style)
+                           startAngle: .degrees(start), endAngle: .degrees(start + sweep), clockwise: false)
+                g.stroke(arc, with: .color(ink), style: style)
             }
         }
         .frame(width: side, height: side)

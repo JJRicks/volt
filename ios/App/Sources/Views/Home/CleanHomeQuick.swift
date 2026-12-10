@@ -156,7 +156,10 @@ enum CleanHomeQuickLogic {
             return CleanQuickItem(id: id, entry: entry, state: nil, pending: false, spokenState: words, dimmed: learnedRange == nil)
         }
         if entry.featureKey == "lock" {
-            let bar = connection.controls.lock
+            // The confirmed state, with the spinner and Updating… while a change waits, a tap Home's queue holds included
+            // (LockWaitLook: never the asked side's state before the scooter confirms). Display only: the tap reads the
+            // scooter's bar as before (perform).
+            let bar = connection.homeLockBar
             let value: Int? = bar.state == .locked ? 1 : bar.state == .unlocked ? 0 : nil
             return CleanQuickItem(id: id, entry: entry, state: QuickActionLayout.lock(value, live: bar.live), pending: bar.pending,
                                   spokenState: bar.word)
