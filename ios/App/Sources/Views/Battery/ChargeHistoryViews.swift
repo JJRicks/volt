@@ -507,16 +507,17 @@ struct RecordChargeSheet: View {
     /// Where a refused or failed start is said when the page's status line isn't on screen (Home's question).
     var refused: ((String) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
-    /// Only an explicit preference is pre-selected: an Automatic guess never becomes a label in one tap.
-    @State private var selected: ChargeSessionStore.Charger?
+    /// Only an explicit preference is pre-selected: an Automatic guess never becomes a label in one tap. (Settable for
+    /// renders; the connection's preference, when there is one, replaces it as the sheet opens.)
+    @State var selected: ChargeSessionStore.Charger? = nil
     @State private var profileAtOpen: String?
 
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         // Android's question: the title, its words, the charger choice and the two buttons (Cancel among them: no round
-        // close). The buttons stack at accessibility sizes, so neither label is ever cut.
-        VoltSheet(title: title, roundClose: false) {
+        // close). The title is the dialog's 22 sp heading. The buttons stack at accessibility sizes, so neither label is ever cut.
+        VoltSheet(title: title, roundClose: false, titleType: VoltType.sheetTitleLarge) {
             Text(L.recordBody).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).fixedSize(horizontal: false, vertical: true)
             chargerChoice
         } bottom: {
@@ -527,48 +528,28 @@ struct RecordChargeSheet: View {
             }
         }
         .onAppear {
-            selected = model.connection?.chosenCharger
+            selected = model.connection?.chosenCharger ?? selected
             profileAtOpen = model.activeScooter?.id.uuidString
         }
     }
 
-    /// Stock or High-speed: the segmented control, or from the accessibility sizes on (where its text stays small) a row
-    /// per charger whose words grow, as Android's chips do.
-    @ViewBuilder private var chargerChoice: some View {
-        if typeSize.isAccessibilitySize {
-            VoltCard(padding: 0) {
-                VStack(spacing: 0) {
-                    chargerRow(.stock, L.stockCharger)
-                    Rectangle().fill(VoltPalette.outline).frame(height: 1)
-                    chargerRow(.highSpeed, L.highSpeedCharger)
-                }
-            }
-            .accessibilityIdentifier("charge-confirmation-selector")
-        } else {
-            Picker(L.attachedCharger, selection: $selected.ticking()) {
-                Text(L.stockCharger).tag(Optional(ChargeSessionStore.Charger.stock))
-                Text(L.highSpeedCharger).tag(Optional(ChargeSessionStore.Charger.highSpeed))
-            }
-            .pickerStyle(.segmented)
-            .accessibilityIdentifier("charge-confirmation-selector")
-        }
-    }
-
-    private func chargerRow(_ charger: ChargeSessionStore.Charger, _ words: String) -> some View {
-        ChargerChoiceRow(words: words, selected: selected == charger) {
+    /// Stock or High-speed: Android's SegmentedSelector (the accent pill, 48 pt choices). At large sizes the choices
+    /// stack a row each and keep whole words (the narrow-label ladder).
+    private var chargerChoice: some View {
+        VoltSegmentedChoices(title: L.attachedCharger, labels: [L.stockCharger, L.highSpeedCharger],
+                             selected: selected.map { Self.chargers.firstIndex(of: $0) } ?? nil) { i in
+            let charger = Self.chargers[i]
             if selected != charger { VoltHaptics.tick() }
             selected = charger
         }
+        .padding(.vertical, 6)
+        .accessibilityIdentifier("charge-confirmation-selector")
     }
+    private static let chargers: [ChargeSessionStore.Charger] = [.stock, .highSpeed]
 
-    /// Ui.secondaryButton: the page's raised colour, ink text.
+    /// Ui.secondaryButton: the page's raised colour with its 1 pt outline, ink text.
     private var cancelButton: some View {
-        Button { dismiss() } label: {
-            Text(L.cancel).font(VoltType.button.font).foregroundStyle(VoltPalette.text)
-                .frame(maxWidth: .infinity, minHeight: 48)
-                .background(RoundedRectangle(cornerRadius: 14).fill(VoltPalette.raised))
-        }
-        .buttonStyle(.voltTile(radius: 14))
+        Button(L.cancel) { dismiss() }.buttonStyle(VoltSecondaryButtonStyle())
     }
 
     private var startButton: some View {
@@ -621,7 +602,7 @@ struct ChargeRecordingsView: View {
                     Text(L.chargeHistoryLoading).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
                 case .failed:
                     Text(L.chargeHistoryFailed).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
-                    Button(L.chargeHistoryRetry, action: load).buttonStyle(.bordered)
+                    Button(L.chargeHistoryRetry, action: load).buttonStyle(VoltSecondaryButtonStyle())
                 case .loaded(let list):
                     if list.isEmpty { Text(L.chargeHistoryEmpty).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted) }
                     LazyVStack(spacing: 10) {
@@ -1283,31 +1264,5 @@ enum ChargeChartMs {
         if x <= -9.223372036854775808e18 { return Int64.min }
         let floor = x.rounded(.down)
         return Int64(x - floor >= 0.5 ? floor + 1 : floor)
-    }
-}
-
-/// One charger in Which charger is attached? at the accessibility sizes: its name and a radio mark. Whole words (the
-/// narrow-label ladder, #934 r1 F01): German's one-word Originalladegerät and Schnellladegerät step down a size at AX5
-/// on a narrow phone rather than break mid-word.
-struct ChargerChoiceRow: View {
-    let words: String
-    let selected: Bool
-    let tap: () -> Void
-
-    var body: some View {
-        Button(action: tap) {
-            HStack(spacing: 12) {
-                WholeWordText(text: words).font(VoltType.body.font).foregroundStyle(VoltPalette.text)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: selected ? "largecircle.fill.circle" : "circle")
-                    .foregroundStyle(selected ? VoltPalette.accent : VoltPalette.muted)
-                    .accessibilityHidden(true)
-            }
-            .padding(.horizontal, 16).padding(.vertical, 12)
-            .frame(minHeight: 48)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.voltRow)
-        .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 }

@@ -180,6 +180,31 @@ final class ExperimentalPageTests: XCTestCase {
         XCTAssertEqual(sheet.backTitle, TextCatalog.string("more_lab_set_back_to", "3 km/h"))
     }
 
+    /// MoreScreen.java:2775-2776: a resolved Worked-here try of energy recovery adds "accepted, but some models ride the
+    /// same" under the result; no other result or control does, nor an unresolved try or the simulator.
+    func testEnergyRecoveryWorkedHereSaysAcceptedOnly() throws {
+        let rig = open()
+        // The UT5 MAX's kick-start decision stands in for any knownEncoding control, so the sheet opens for each key.
+        let decision = rig.session.tryDecision("start_speed")
+        func sheet(_ key: String, _ outcome: String, resolved: Bool = true, simulated: Bool = false) throws -> ExperimentalPage.Sheet {
+            var entry = TestJournal.Entry()
+            entry.feature = key; entry.outcomes = [outcome]; entry.resolved = resolved
+            let inputs = ExperimentalPage.Inputs(descriptor: rig.session.descriptor, ready: true, disconnected: false, simulated: simulated, units: "km",
+                                                 decision: { _ in decision }, latestTry: { $0 == key ? entry : nil })
+            return try XCTUnwrap(ExperimentalPage.sheet(inputs, key, selected: nil))
+        }
+        XCTAssertTrue(try sheet("energy_recovery", "setting_confirmed").acceptedNote)
+        XCTAssertFalse(try sheet("energy_recovery", "setting_confirmed").refusedNote)
+        XCTAssertFalse(try sheet("energy_recovery", "setting_confirmed", simulated: true).acceptedNote, "the simulator has no tries")
+        XCTAssertFalse(try sheet("energy_recovery", "setting_confirmed", resolved: false).acceptedNote, "an unfinished try")
+        XCTAssertFalse(try sheet("energy_recovery", "readback_unchanged_3").acceptedNote)
+        XCTAssertFalse(try sheet("energy_recovery", "rejected_1").acceptedNote)
+        XCTAssertTrue(try sheet("energy_recovery", "rejected_1").refusedNote)
+        XCTAssertFalse(try sheet("start_speed", "setting_confirmed").acceptedNote, "only energy recovery rides the same")
+        XCTAssertTrue(CompatibilityReport.acceptedOnly("energy_recovery", "worked_here"))
+        XCTAssertFalse(CompatibilityReport.acceptedOnly("energy_recovery", "unconfirmed"))
+    }
+
     func testAnUnfinishedTryShowsUnfinishedAndItsActionOpensTheReview() throws {
         let rig = open()
         rig.scooter.acknowledgesChanges = false

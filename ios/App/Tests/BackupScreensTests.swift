@@ -3,6 +3,7 @@
 // scooters a… with owner key ABCDEF012345 and b…, every namespace, 3 rides, 2 charges, history, layouts), chosen,
 // unlocked, reviewed and applied as Add and as Replace everything; every refusal and way back; leaving midway; a backup
 // written and saved or cancelled; keys never outside the Keychain double. The worker runs inline: no real time.
+import SwiftUI
 import XCTest
 import VoltKit
 @testable import Volt
@@ -284,8 +285,27 @@ final class BackupScreensTests: XCTestCase {
         let f = flow(p, .restore)
         f.picked(try file("complete.voltbackup")); f.open(password: Self.password)
         XCTAssertEqual(f.page, .restore)
-        XCTAssertEqual(f.status, L.backupWrongPassword, "with a password, any refusal reads as Android's wrong password or bad file")
+        XCTAssertEqual(f.status, TextCatalog.string("backup_engine_backup_needs_newer_app"),
+                       "the version check sits inside the encrypted file, so the password was right: say to update, not wrong password")
+        XCTAssertNotEqual(f.status, L.backupWrongPassword)
         XCTAssertEqual(try snapshot(p), before)
+    }
+
+    /// P54 C1b renders: the newer-Volt refusal on the restore page (375 and 393 pt; default, xxxLarge and AX5; dark and light).
+    @MainActor
+    func testRenderABackupFromANewerVolt() throws {
+        guard let dir = ProcessInfo.processInfo.environment["RENDER_DIR"] else { throw XCTSkip("RENDER_DIR not set") }
+        let p = try phone("newer-render", versionCode: 35)
+        let f = flow(p, .restore)
+        f.picked(try file("complete.voltbackup")); f.open(password: Self.password)
+        XCTAssertEqual(f.status, TextCatalog.string("backup_engine_backup_needs_newer_app"))
+        for width in [CGFloat(375), 393] { for (tag, type) in [("default", DynamicTypeSize.large), ("xxxl", .xxxLarge), ("ax5", .accessibility5)] {
+            for scheme in [ColorScheme.dark, .light] {
+                try TestRenderPNG.png(BackupPage(flow: f), width: width, type: type, to: URL(fileURLWithPath: dir)
+                    .appendingPathComponent("c1b-backup-newer-\(Int(width))-\(tag)-\(scheme == .dark ? "dark" : "light").png"), scheme: scheme)
+            }
+        } }
+        f.close()
     }
 
     func testNoSpaceKeepsTheReviewAndThePhone() throws {

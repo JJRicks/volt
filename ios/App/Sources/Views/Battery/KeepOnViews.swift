@@ -195,6 +195,8 @@ struct EstimateTipPill: View {
     @Environment(\.colorScheme) private var scheme
     @State private var tooltip: CGPoint?
     @State private var tooltipRun = 0
+    /// A finger is on the pill: EstimateTipSlot's ripple, the accent at 36/255 inside the outline.
+    @State private var pressed = false
 
     /// The outline's alpha (of 255) on a dark or light page.
     static func outlineAlpha(dark: Bool) -> Double { dark ? 120 : 110 }
@@ -203,13 +205,21 @@ struct EstimateTipPill: View {
     static let trailing: CGFloat = 12, gap: CGFloat = 6, target: CGFloat = 48, inset: CGFloat = 8
     /// Above and below: the outline's 8 pt inset plus 6 inside it, so larger text grows the pill, never past its outline.
     static let around: CGFloat = 14
+    /// EstimateTipSlot's RippleDrawable colour: the accent at 36/255, masked to the inset pill.
+    static var pressTint: Color { VoltPalette.accent.opacity(36.0 / 255) }
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
+            // The press look is tracked as VoltPressArea does (onPressingChanged, gone once the finger moves or lifts).
             pill(EstimateTipText.words(tip)).contentShape(Rectangle()).onTapGesture(perform: open)
+                .onLongPressGesture(minimumDuration: VoltPressArea.hold, maximumDistance: VoltPressArea.slop, perform: {},
+                                    onPressingChanged: { pressed = $0 })
             pill(EstimateTipText.short(tip)).contentShape(Rectangle()).onTapGesture(perform: open)
+                .onLongPressGesture(minimumDuration: VoltPressArea.hold, maximumDistance: VoltPressArea.slop, perform: {},
+                                    onPressingChanged: { pressed = $0 })
             // The icon alone: a tap acts, a long press names it (Android's tooltip; the words' rungs have none).
-            pill(nil).contentShape(Rectangle()).onTapGesture(perform: open).onLongPressGesture(perform: press)
+            pill(nil).contentShape(Rectangle()).onTapGesture(perform: open)
+                .onLongPressGesture(perform: press, onPressingChanged: { pressed = $0 })
                 .androidTooltip(EstimateTipText.words(tip), at: tooltip)
         }
         .accessibilityElement(children: .ignore)
@@ -230,7 +240,9 @@ struct EstimateTipPill: View {
         .padding(.leading, Self.leading(words: words != nil)).padding(.trailing, Self.trailing)
         .padding(.vertical, Self.around)
         .frame(minHeight: Self.target)
-        .background(Capsule().strokeBorder(outline, lineWidth: 1).padding(.vertical, Self.inset))
+        .background(Capsule().strokeBorder(outline, lineWidth: 1)
+            .voltPress(pressed, tint: Self.pressTint, shape: .capsule, scales: false)
+            .padding(.vertical, Self.inset))
         .fixedSize()
     }
 
