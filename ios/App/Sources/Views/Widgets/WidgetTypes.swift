@@ -724,15 +724,13 @@ struct NoteWidget: View {
 
 /// Where a note card's note is drawn (Android's subtitle, tagged EDIT_ACTION): while editing, a tap there opens the note's
 /// editor, the one control of a card's content that stays on (Tile.disableInputs). With it, where the editor's controls
-/// are drawn (their squares and the corner's round disc, not their larger touch areas): over the note only those keep
-/// their taps (#927 r1 F01), and the card's scrolling body, the only part of a long note that shows (#932 F02).
+/// are drawn (their squares and the corner's L, not their larger touch areas): over the note only those keep their taps
+/// (#927 r1 F01), and the card's scrolling body, the only part of a long note that shows (#932 F02).
 struct WidgetNoteTarget: PreferenceKey {
     struct Value {
         var note: Anchor<CGRect>? = nil
-        /// The editor bar's drawn squares.
+        /// The editor bar's drawn squares and the resize corner's L (WidgetCornerHandle.drawn).
         var drawn: [Anchor<CGRect>] = []
-        /// The corner's drawn round disc (the resize handle): its hole is the circle, not its square (#932 F01).
-        var round: [Anchor<CGRect>] = []
         /// The card's scrolling body (Tile's viewport), where the note shows.
         var viewport: Anchor<CGRect>? = nil
     }
@@ -742,7 +740,6 @@ struct WidgetNoteTarget: PreferenceKey {
         if value.note == nil { value.note = next.note }
         if value.viewport == nil { value.viewport = next.viewport }
         value.drawn += next.drawn
-        value.round += next.round
     }
 
     /// The note's tap area in the card (`card`: its bounds): the note at least 48 pt wide (#927 r1 F02), within the card,
@@ -756,12 +753,12 @@ struct WidgetNoteTarget: PreferenceKey {
         return r.intersection(bound)
     }
 
-    /// The target's shape in its own coordinates (`place`'s origin at zero): the whole place but the controls drawn over
-    /// it, a square's hole square and a disc's round, so a tap on a drawn control goes to that control and any other tap
-    /// on the note opens the note.
+    /// The target's shape in its own coordinates (`place`'s origin at zero): the whole place but a square hole where each
+    /// control is drawn over it, so a tap on a drawn control goes to that control and any other tap on the note opens the
+    /// note.
     /// Each hole is cut to the place first, a hair inside its edge, and wound the other way round from the place's
-    /// outline, so the even-odd and the non-zero rule both leave it out; a disc is a polygon (discOutline).
-    static func shape(place: CGRect, drawn: [CGRect], round: [CGRect] = []) -> Path {
+    /// outline, so the even-odd and the non-zero rule both leave it out.
+    static func shape(place: CGRect, drawn: [CGRect]) -> Path {
         let local = CGRect(origin: .zero, size: place.size)
         let room = local.insetBy(dx: holeMargin, dy: holeMargin)
         // The place clockwise on screen (y down): top left, top right, bottom right, bottom left.
@@ -778,27 +775,7 @@ struct WidgetNoteTarget: PreferenceKey {
                            CGPoint(x: hole.maxX, y: hole.maxY), CGPoint(x: hole.maxX, y: hole.minY)])
             path.closeSubpath()
         }
-        for d in round {
-            let disc = d.offsetBy(dx: -place.minX, dy: -place.minY)
-            let inside = disc.intersection(room)
-            guard !inside.isNull, inside.width > 0.5, inside.height > 0.5 else { continue }
-            path.addLines(discOutline(disc, within: room))
-            path.closeSubpath()
-        }
         return path
-    }
-
-    /// The disc's outline as 64 points, anticlockwise on screen, each kept inside `bounds` (a convex outline held to a
-    /// rectangle this way is the part of it inside). The points sit half a step off the disc's middle row and column: on
-    /// the iPhone, Path.contains miscounts a point level with an outline's corner, and a tap level with the disc's centre
-    /// is the likely one (a plain ellipse has its segment ends there, and read its own centre as outside the hole).
-    static func discOutline(_ disc: CGRect, within bounds: CGRect) -> [CGPoint] {
-        (0..<64).map { (i: Int) -> CGPoint in
-            let angle: CGFloat = -(CGFloat(i) + 0.5) / 64 * 2 * .pi
-            let x: CGFloat = disc.midX + disc.width / 2 * cos(angle)
-            let y: CGFloat = disc.midY + disc.height / 2 * sin(angle)
-            return CGPoint(x: min(max(x, bounds.minX), bounds.maxX), y: min(max(y, bounds.minY), bounds.maxY))
-        }
     }
 
     /// How far inside the place's edge a hole stops (pt): far below a finger's size.

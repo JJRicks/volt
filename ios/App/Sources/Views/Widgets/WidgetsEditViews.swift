@@ -291,16 +291,61 @@ struct WidgetEditSquare: View {
     }
 }
 
-/// The corner handle (Tile's cornerHandle): drag to resize; a tap opens the Size picker (the grid adds both).
+/// The corner handle (Tile's cornerHandle): a 48 pt target flush with the card's lower-right corner (addFloating,
+/// Gravity.BOTTOM | RIGHT) holding Android's CornerMark, a thin L drawn in the corner, not a symbol. Drag to resize; a
+/// tap opens the Size picker (the grid adds both).
 struct WidgetCornerHandle: View {
-    var body: some View {
-        Image(systemName: "arrow.down.right").font(.system(size: 13, weight: .bold)).foregroundStyle(VoltPalette.surface)
-            .frame(width: 26, height: 26)
-            .background(Circle().fill(VoltPalette.text))
-            // The drawn disc: over a note's text only it keeps the tap, as a circle (WidgetNoteTarget, #932 F01).
-            .anchorPreference(key: WidgetNoteTarget.self, value: .bounds) { WidgetNoteTarget.Value(round: [$0]) }
-            .frame(width: 48, height: 48).contentShape(Rectangle())
+    /// The touch target's side (addFloating: 48 dp).
+    static let target: CGFloat = 48
+    /// CornerMark.onDraw: the L's corner this far in from the target's right and bottom edges, its arms' length, its
+    /// bend's radius and its line's width (round caps).
+    static let inset: CGFloat = 9
+    static let arm: CGFloat = 13
+    static let bend: CGFloat = 4
+    static let line: CGFloat = 2.5
+    /// CornerMark's paint: white at 220/255 dark, the text colour light.
+    static let ink = Color(UIColor { (traits: UITraitCollection) -> UIColor in
+        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 220 / 255)
+            : UIColor(VoltPalette.text).resolvedColor(with: traits)
+    })
+
+    /// CornerMark.onDraw's L in `rect`: along the bottom from the arm's end, round the bend, up the right side.
+    static func mark(in rect: CGRect) -> Path {
+        let right: CGFloat = rect.maxX - inset
+        let bottom: CGFloat = rect.maxY - inset
+        var path = Path()
+        path.move(to: CGPoint(x: right - arm, y: bottom))
+        path.addLine(to: CGPoint(x: right - bend, y: bottom))
+        path.addQuadCurve(to: CGPoint(x: right, y: bottom - bend), control: CGPoint(x: right, y: bottom))
+        path.addLine(to: CGPoint(x: right, y: bottom - arm))
+        return path
     }
+
+    /// Where the L is drawn in `rect`, its line's width included.
+    static func drawn(in rect: CGRect) -> CGRect {
+        mark(in: rect).boundingRect.insetBy(dx: -line / 2, dy: -line / 2)
+    }
+
+    var body: some View {
+        let drawn: CGRect = WidgetCornerHandle.drawn(in: CGRect(x: 0, y: 0, width: WidgetCornerHandle.target, height: WidgetCornerHandle.target))
+        WidgetCornerMark()
+            .stroke(WidgetCornerHandle.ink, style: StrokeStyle(lineWidth: WidgetCornerHandle.line, lineCap: .round))
+            .frame(width: WidgetCornerHandle.target, height: WidgetCornerHandle.target)
+            .overlay(alignment: .topLeading) {
+                // The drawn L: over a note's text only it keeps the tap (WidgetNoteTarget, #927 r1 F01).
+                Color.clear
+                    .frame(width: drawn.width, height: drawn.height)
+                    .anchorPreference(key: WidgetNoteTarget.self, value: .bounds) { WidgetNoteTarget.Value(drawn: [$0]) }
+                    .padding(.leading, drawn.minX)
+                    .padding(.top, drawn.minY)
+            }
+            .contentShape(Rectangle())
+    }
+}
+
+/// CornerMark's L as a shape (WidgetCornerHandle.mark).
+struct WidgetCornerMark: Shape {
+    func path(in rect: CGRect) -> Path { WidgetCornerHandle.mark(in: rect) }
 }
 
 // MARK: Size and Position pickers

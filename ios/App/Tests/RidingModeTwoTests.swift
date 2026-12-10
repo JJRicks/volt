@@ -78,6 +78,9 @@ final class RidingModeTwoTests: XCTestCase {
         settings = UserDefaults(suiteName: suite)!
         // GPS route off: no location question on this simulator (the record disc asks it from a tap otherwise).
         settings.set(false, forKey: PrefsRegistry.App.phoneGps.name)
+        // Faster live readings off: these rides are the scooter's pushes (FasterReadingsAppTests has the 0x71 reads). As in
+        // RidingScreenTests, with them on this double's pushes never reached the speed and the stopped controls never showed.
+        settings.set(false, forKey: PrefsRegistry.App.fasterLiveReadings.name)
         clock = ManualScheduler()
         root = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
         center = FakeNoticeCenter()

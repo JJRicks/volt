@@ -629,27 +629,18 @@ final class WidgetsHomeTests: XCTestCase {
         XCTAssertTrue(takes(40, 60), "the note's text")
         XCTAssertTrue(takes(30, 88), "a square off the note leaves no hole in it")
 
-        // #932 F01: the corner's round 26 pt disc cuts a circle, not its square: its square's corners are the note's.
-        let disc = CGRect(x: 120, y: 64, width: 26, height: 26)
-        let round = WidgetNoteTarget.shape(place: place, drawn: [trash], round: [disc])
-        func roundTakes(_ x: CGFloat, _ y: CGFloat) -> Bool { round.contains(CGPoint(x: x - place.minX, y: y - place.minY), eoFill: true) }
-        XCTAssertFalse(roundTakes(disc.midX, disc.midY), "the disc's centre: Size's")
-        XCTAssertFalse(roundTakes(disc.midX + 10, disc.midY), "inside the circle: Size's")
-        XCTAssertTrue(roundTakes(disc.minX + 2, disc.minY + 2), "the square's corner, outside the circle: the note's")
-        XCTAssertTrue(roundTakes(disc.maxX - 2, disc.maxY - 2), "the square's other corner: the note's")
-        XCTAssertFalse(roundTakes(135, 38), "the trash's drawn square is still the trash's")
-        XCTAssertTrue(roundTakes(112, 38), "beside it, the note's")
-        // Every half point over the disc's square: Size's inside the circle, the note's outside it (0.6 pt either side of
-        // the rim and the place's own edge left out). The iPhone's Path.contains once gave a plain ellipse's centre row
-        // to the note (WidgetNoteTarget.discOutline).
-        var wrong: [String] = []
-        for yi in 0...52 { for xi in 0...52 {
-            let x: CGFloat = disc.minX + CGFloat(xi) / 2, y: CGFloat = disc.minY + CGFloat(yi) / 2
-            let d: CGFloat = hypot(x - disc.midX, y - disc.midY)
-            if abs(d - 13) < 0.6 || y > place.maxY - 0.6 { continue }
-            if roundTakes(x, y) != (d > 13) { wrong.append("(\(x), \(y))") }
-        } }
-        XCTAssertEqual(wrong, [], "taps over the disc")
+        // The resize corner (its 48 pt target over the note's lower right): only its drawn L keeps its taps; the rest of
+        // the target over the note is the note's (#927 r1 F01, as the squares; the L replaced #932's round disc).
+        let corner = CGRect(x: 110, y: 50, width: 48, height: 48)
+        let mark = WidgetCornerHandle.drawn(in: corner)
+        let cornered = WidgetNoteTarget.shape(place: place, drawn: [trash, mark])
+        func corneredTakes(_ x: CGFloat, _ y: CGFloat) -> Bool { cornered.contains(CGPoint(x: x - place.minX, y: y - place.minY), eoFill: true) }
+        XCTAssertFalse(corneredTakes(mark.midX, mark.midY), "on the L: Size's")
+        XCTAssertFalse(corneredTakes(mark.maxX - 1, mark.minY + 2), "on the L's upright arm: Size's")
+        XCTAssertTrue(corneredTakes(corner.minX + 6, corner.minY + 6), "the target's far corner, off the L: the note's")
+        XCTAssertTrue(corneredTakes(mark.minX - 4, mark.midY), "beside the L, in its touch margin: the note's")
+        XCTAssertFalse(corneredTakes(135, 38), "the trash's drawn square is still the trash's")
+        XCTAssertTrue(corneredTakes(112, 38), "beside it, the note's")
 
         // #932 F02: a long note's target stays in the card's scrolling body: never over the padding around it (where the
         // controls' margins reach) or lines scrolled out of sight.
@@ -675,7 +666,7 @@ final class WidgetsHomeTests: XCTestCase {
         let place = WidgetNoteTarget.place(CGRect(x: 14, y: 12, width: 142, height: 600), card: card,
                                            viewport: CGRect(x: 14, y: 12, width: 142, height: 150))
         let trash = CGRect(x: 126, y: 12, width: 30, height: 30)
-        let shape = WidgetNoteTarget.shape(place: place, drawn: [trash], round: [CGRect(x: 138, y: 150, width: 26, height: 26)])
+        let shape = WidgetNoteTarget.shape(place: place, drawn: [trash, WidgetCornerHandle.drawn(in: CGRect(x: 122, y: 134, width: 48, height: 48))])
         XCTAssertFalse(shape.contains(CGPoint(x: trash.midX - place.minX, y: trash.midY - place.minY), eoFill: true),
                        "the trash's square is not the note's")
         let ids = editor.config.widgets.map(\.id)
