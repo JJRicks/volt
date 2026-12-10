@@ -576,6 +576,8 @@
     <string name="more_lab_last_try">Son deneme</string>
     <!-- src:a47cf8ff0992a9dfee52bdb182c229ab7a33ae12 -->
     <string name="more_lab_refused_note">Scooter’ınız geçen sefer bunu reddetti: bir hatayla yanıt verdi, bu yüzden büyük olasılıkla bu ayarı desteklemiyor. Yeniden denemek genellikle aynı yanıtı verir.</string>
+    <!-- src:4dd97b7092c9aff748ace684153bed74933801d2 -->
+    <string name="more_lab_accepted_ride_note">Scooter’ınız ayarı kabul etti, ancak bazı modellerde sürüşte hiçbir değişiklik olmayabilir.</string>
     <!-- src:fb438cab8c7f1c2da0d65daaf34f2a2942052526 -->
     <string name="more_lab_your_answer">Yanıtınız</string>
     <!-- src:79024b39c2dcd29d8f86feba44389adea3be78f4 -->
@@ -1028,4 +1030,6 @@
     <string name="more_scooters_unreadable_first">Önce “Scooterlarım” ekranında Volt tarafından okunamayan kayıtlı scooter verilerini kenara ayırın.</string>
     <!-- src:7b7f35368c90212059114251c64accea07367b43 -->
     <string name="more_lab_faster_readings">Daha hızlı canlı okumalar</string>
+    <!-- src:283ead0d7c2842d5f2cbe5a6f3ad42dc29712cc5 -->
+    <string name="more_lab_faster_readings_sub">Sürüş ekranı, scooter’ın kendi güncellemeleri arasında scooter’dan canlı okumalar ister. Bunlar scooter’ınızda Volt tarafından onaylanmış olduğunda sürüş kayıtları da bunları kullanır. Biraz daha fazla Bluetooth kullanır.</string>
 </resources>

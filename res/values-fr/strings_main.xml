@@ -104,6 +104,14 @@
     <string name="main_lock_switch_locked">Verrouillage électronique : trottinette verrouillée. Appuyez deux fois ou faites glisser pour déverrouiller</string>
     <!-- src:fc55bab81d123fb9a6463514b0620490442d295f -->
     <string name="main_lock_switch_unlocked">Verrouillage électronique : trottinette déverrouillée. Appuyez deux fois ou faites glisser pour verrouiller</string>
+    <!-- src:e19f0dc8fee2f585139cb0193447085094f54620 -->
+    <string name="main_lock_switch_locked_cancel">Verrouillage électronique : trottinette verrouillée. Appuyez deux fois pour annuler la demande de déverrouillage</string>
+    <!-- src:aab24b486134b98bd2848d0cea2df4b2d36e7a3d -->
+    <string name="main_lock_switch_unlocked_cancel">Verrouillage électronique : trottinette déverrouillée. Appuyez deux fois pour annuler la demande de verrouillage</string>
+    <!-- src:4cad984667ee7bc5c94a0b9f66f4cf5c47e07ef4 -->
+    <string name="main_lock_switch_locked_sent">Verrouillage électronique : trottinette verrouillée. En attente du déverrouillage par la trottinette</string>
+    <!-- src:b93c44f1f5599360da8e8a2ba5b2cf3193f69598 -->
+    <string name="main_lock_switch_unlocked_sent">Verrouillage électronique : trottinette déverrouillée. En attente du verrouillage par la trottinette</string>
     <!-- src:ec778bdbd8e41fbe8f6966056c6546961946e622 -->
     <string name="main_lock_unavailable">Indisponible</string>
     <!-- src:ec778bdbd8e41fbe8f6966056c6546961946e622 -->

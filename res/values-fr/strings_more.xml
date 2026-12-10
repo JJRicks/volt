@@ -578,6 +578,8 @@
     <string name="more_lab_last_try">Dernier essai</string>
     <!-- src:a47cf8ff0992a9dfee52bdb182c229ab7a33ae12 -->
     <string name="more_lab_refused_note">Votre trottinette a refusé cet essai la dernière fois : elle a répondu par une erreur, donc elle ne prend très probablement pas en charge ce réglage. Un nouvel essai donne généralement la même réponse.</string>
+    <!-- src:4dd97b7092c9aff748ace684153bed74933801d2 -->
+    <string name="more_lab_accepted_ride_note">Votre trottinette a accepté le réglage, mais sur certains modèles, la conduite peut ne pas changer.</string>
     <!-- src:fb438cab8c7f1c2da0d65daaf34f2a2942052526 -->
     <string name="more_lab_your_answer">Votre réponse</string>
     <!-- src:79024b39c2dcd29d8f86feba44389adea3be78f4 -->
@@ -1036,4 +1038,6 @@
     <string name="more_scooters_unreadable_first">Mettez d’abord de côté les données de trottinettes enregistrées que Volt ne peut pas lire, dans « Mes trottinettes ».</string>
     <!-- src:7b7f35368c90212059114251c64accea07367b43 -->
     <string name="more_lab_faster_readings">Relevés en direct plus rapides</string>
+    <!-- src:283ead0d7c2842d5f2cbe5a6f3ad42dc29712cc5 -->
+    <string name="more_lab_faster_readings_sub">Le mode en route demande à la trottinette des relevés en direct entre ses propres mises à jour. Les enregistrements de trajet les utilisent aussi, une fois que Volt les a confirmés sur votre trottinette. Utilise un peu plus le Bluetooth.</string>
 </resources>

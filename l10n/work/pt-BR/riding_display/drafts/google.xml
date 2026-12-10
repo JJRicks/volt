@@ -22,4 +22,19 @@
     <string name="riding_display_reset_done" volt:src="9cebd1c917db9f53594998c893e614cb46058cd9">Brilho do Volt automático redefinido</string>
     <string name="riding_brightness_dimmer" volt:src="5b638ac88778c7aa604f8955e835c1e1a6cf3fd1">Diminuir brilho</string>
     <string name="riding_brightness_brighter" volt:src="f545fe26af9b3e1921b23052e0c714704de9dd52">Aumentar brilho</string>
+    <string name="riding_brightness_label" volt:src="a5823b7f443f9f4f963837d342bd82759b62233c">Brilho</string>
+    <string name="riding_volume_keys" volt:src="6ce9eedc1751bc77318b2bd5c070b83deb0f22a1">Botões de volume</string>
+    <string name="riding_volume_keys_normal" volt:src="0b43d3cb60ef5830e5252376a1b7e17d7a645eb4">Normal</string>
+    <string name="riding_volume_keys_ignored" volt:src="1b8b58892736332028406962379b7d7ea0b3951a">Ignorados</string>
+    <string name="riding_volume_keys_note" volt:src="ff6250cba8be1501fbfa6b8f507761dd7f1b4dd4">Alguns suportes de telefone pressionam um botão de volume por acidente. A opção “Ignorados” impede que os botões alterem o volume enquanto o modo de condução estiver aberto, e o modo de condução mostra um controle deslizante de volume. Os botões funcionam normalmente em qualquer outro lugar e com a tela desligada.</string>
+    <string name="riding_volume" volt:src="caea7e83ed3ad8e36236a8fbe532819f12d5db10">Volume</string>
+    <string name="riding_volume_short" volt:src="eae3519331ca9ce6a66a27e53f89379bc6f9325d">Vol.</string>
+    <string name="riding_volume_down" volt:src="a67b97e0037c284c675c93aaf014df8ee70c8e96">Diminuir volume</string>
+    <string name="riding_volume_up" volt:src="34404b4a9e2680874251d277bd1c733e8d13b6df">Aumentar volume</string>
+    <string name="riding_volume_slider" volt:src="22c279abb55da2092af3af575db222cef4b0a0b8">Volume de mídia</string>
+    <string name="riding_volume_offer_title" volt:src="d9a4e76888e13b06f56246f9e51282456d85889f">O suporte do telefone está pressionando um botão de volume?</string>
+    <string name="riding_volume_offer_body" volt:src="b844a028acf1ba0f925f99bb4eced17db4491c11">Um botão de volume foi mantido pressionado por algum tempo. Suportes de telefone costumam pressionar os botões por acidente, o que pode deixar a música muito alta.</string>
+    <string name="riding_volume_offer_ignore_body" volt:src="44179e8e1bea4c111e3bccd082a309ffe9e8d286">O Volt pode ignorar os botões de volume enquanto o modo de condução estiver aberto e restaurar o volume anterior. Um controle deslizante de volume será exibido na parte inferior da tela. Você pode alterar isso nas configurações do modo de condução.</string>
+    <string name="riding_volume_offer_ignore" volt:src="b8d83805cd10608a895343ac6834f916c82d3182">Ignorar botões de volume</string>
+    <string name="riding_volume_offer_not_now" volt:src="2a150280ca4c39fe8d8bd64229b835162d34cd9b">Agora não</string>
 </resources>

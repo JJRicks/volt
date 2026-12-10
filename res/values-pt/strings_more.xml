@@ -578,6 +578,8 @@
     <string name="more_lab_last_try">Última tentativa</string>
     <!-- src:a47cf8ff0992a9dfee52bdb182c229ab7a33ae12 -->
     <string name="more_lab_refused_note">A tua trotinete recusou isto da última vez: respondeu com um erro, pelo que é muito provável que não suporte esta definição. Tentar novamente costuma dar a mesma resposta.</string>
+    <!-- src:4dd97b7092c9aff748ace684153bed74933801d2 -->
+    <string name="more_lab_accepted_ride_note">A tua trotinete aceitou a definição, mas em alguns modelos a condução pode não mudar.</string>
     <!-- src:fb438cab8c7f1c2da0d65daaf34f2a2942052526 -->
     <string name="more_lab_your_answer">A tua resposta</string>
     <!-- src:79024b39c2dcd29d8f86feba44389adea3be78f4 -->
@@ -1036,4 +1038,6 @@
     <string name="more_scooters_unreadable_first">Primeiro, põe de parte os dados guardados das trotinetes que a Volt não consegue ler, em «As minhas trotinetes».</string>
     <!-- src:7b7f35368c90212059114251c64accea07367b43 -->
     <string name="more_lab_faster_readings">Leituras em direto mais rápidas</string>
+    <!-- src:283ead0d7c2842d5f2cbe5a6f3ad42dc29712cc5 -->
+    <string name="more_lab_faster_readings_sub">A vista de condução pede à trotinete leituras em direto entre as atualizações que esta envia por si própria. As gravações de viagens também as usam, mas só depois de a Volt as ter confirmado na tua trotinete. Usa um pouco mais de Bluetooth.</string>
 </resources>
