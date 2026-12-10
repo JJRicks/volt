@@ -195,6 +195,11 @@ public final class CompatibilityReport: Identifiable {
         public func build() -> CompatibilityReport? { CompatibilityReport.sanitize(raw).map { CompatibilityReport($0, included) } }
     }
 
+    /// A try the scooter read back as set, of a control whose effect only shows while riding: its result says the
+    /// scooter accepted the setting, not that it rides differently (energy recovery Off read back as Off yet rode the
+    /// same, Dec 2026), so the Try sheet adds that note under Worked here.
+    static func acceptedOnly(_ feature: String, _ result: String) -> Bool { feature == "energy_recovery" && result == "worked_here" }
+
     /// A try's result from its report outcome tokens: its first wire outcome decides.
     static func tryResult(_ outcomes: [String]) -> String {
         guard let first = outcomes.first else { return "interrupted" }

@@ -284,7 +284,9 @@ final class BackupScreensTests: XCTestCase {
         let f = flow(p, .restore)
         f.picked(try file("complete.voltbackup")); f.open(password: Self.password)
         XCTAssertEqual(f.page, .restore)
-        XCTAssertEqual(f.status, L.backupWrongPassword, "with a password, any refusal reads as Android's wrong password or bad file")
+        XCTAssertEqual(f.status, TextCatalog.string("backup_engine_backup_needs_newer_app"),
+                       "the version check sits inside the encrypted file, so the password was right: say to update, not wrong password")
+        XCTAssertNotEqual(f.status, L.backupWrongPassword)
         XCTAssertEqual(try snapshot(p), before)
     }
 

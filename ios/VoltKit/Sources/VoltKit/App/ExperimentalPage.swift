@@ -342,6 +342,9 @@ public enum ExperimentalPage {
         public let now: String
         public let status: Status
         public let refusedNote: Bool
+        /// Energy recovery read back as set (Worked here): the scooter accepted it, but some models ride the same
+        /// (MoreScreen.java:2636-2640, 2775-2776; CompatibilityReport.acceptedOnly).
+        public let acceptedNote: Bool
         /// What Volt is doing now (reading, sending, setting back), or why a try ended with nothing written.
         public let progress: String?
         /// "Did you see it change?" while the try waits for the owner's answer.
@@ -430,6 +433,7 @@ public enum ExperimentalPage {
                      cautionTitle: verify ? s("more_lab_sheet_unverified", modelWords(inputs.descriptor)) : s("more_lab_sheet_untested", modelWords(inputs.descriptor)),
                      why: verify ? s("more_lab_verify_why") : whyWords(key, inputs.descriptor),
                      now: current.map(shown) ?? "—", status: status(inputs, key, sheet: true), refusedNote: refused && !held,
+                     acceptedNote: !held && (last.map { $0.resolved && CompatibilityReport.acceptedOnly(key, tryResult($0)) } ?? false),
                      progress: doing.isEmpty ? nil : doing, question: question, unfinished: held,
                      controls: live == nil && !held, sliding: sliding,
                      options: values.map { Option(value: $0, label: shown($0), isNow: $0 == current, selected: $0 == selected) },
