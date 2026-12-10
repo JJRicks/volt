@@ -164,7 +164,8 @@ shown end (`shownEndWallMs`, `shownElapsedMs` in analysis JSON, `stopReason`
 already showing them: speed (`speed_kmh`, source command `113`) and battery voltage and
 current (`voltage_v` and `current_a`, `114`, two rows with the same clocks). Each one is
 written only after the scooter's next regular update agreed with it. They come right
-after a frame's `COMMIT`, in the same write, with the same 15 columns: `monotonic_ms` and
+after a frame's `COMMIT` (written just after the frame, so a write cut short by full
+storage loses only `FAST` rows, never a frame), with the same 15 columns: `monotonic_ms` and
 `sensor_updated_monotonic_ms` are when the answer arrived, `frame` is the frame they
 follow, and `details` is `asked=<monotonic ms>`, when Volt asked. A reader counts one only
 when nothing but `FAST` rows came since that frame's `COMMIT`, it arrived no later than

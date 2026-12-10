@@ -110,8 +110,9 @@ public final class RideStore {
     /*
      * FAST rows (2.0.9, docs/recording-reference.md): the faster readings riding mode shows (FastSpeedReads' 0x71 speed,
      * FastPowerReads' 0x72 voltage and current), each kept only once the scooter's next push confirmed it. They use the
-     * journal's 15 columns and header unchanged and sit after a frame's COMMIT, in the same write, so every older reader
-     * (Android 2.0.8 and earlier, today's iPhone) skips them as an unknown event without dropping a frame:
+     * journal's 15 columns and header unchanged and sit right after a frame's COMMIT (written just after the frame, in a
+     * write of their own: sample()), so every older reader (Android 2.0.8 and earlier, today's iPhone) skips them as an
+     * unknown event without dropping a frame:
      *   1,FAST,<utc>,<wall>,<mono landed>,<frame k>,speed_kmh|voltage_v|current_a,<value>,,km/h|V|A,113|114,<mono landed>,,,asked=<mono>
      * A reader counts one only when it follows frame k's COMMIT with nothing but FAST rows between, landed at most
      * FAST_MAX_AGE_MS before frame k and no earlier than the first frame of k's segment, and its value is in range
@@ -806,7 +807,7 @@ public final class RideStore {
                 "", "", "", "", candidate.direction.name(), timeZoneDetail(timeZone));
         writeNew(file(id), HEADER + start);
         active = candidate;
-        tailTorn = false;
+        tailTorn = false; fastCut = -1;
         return id;
     }
 
@@ -821,10 +822,15 @@ public final class RideStore {
         sample(wallMillis, monotonicMillis, values, null);
     }
     /**
-     * As above, with push-confirmed fast readings (FastRecording) written as FAST rows after the frame's COMMIT, in the
-     * same write, sorted by when they landed. Only readings a reader would count are written (Accumulator.fast's rule:
-     * landed no later than this frame, at most FAST_MAX_AGE_MS before it and not before its segment's first frame, value
-     * in range), at most MAX_FAST_PER_FRAME of them (the newest). The rest are dropped.
+     * As above, with push-confirmed fast readings (FastRecording) written as FAST rows right after the frame's COMMIT,
+     * sorted by when they landed. Only readings a reader would count are written (Accumulator.fast's rule: landed no later
+     * than this frame, at most FAST_MAX_AGE_MS before it and not before its segment's first frame, value in range), at
+     * most MAX_FAST_PER_FRAME of them (the newest). The rest are dropped.
+     * <p>
+     * The frame (BEGIN..COMMIT) is its own write, as before 2.0.9, and is counted only once it is saved; its FAST rows
+     * follow in a second write (appendFast). So a write cut short keeps or loses the frame on disk and in memory alike:
+     * stop()'s keep rule and the next frame's number always match the journal (#1053 round 1, F04). A FAST write that
+     * fails loses only that frame's FAST rows, on disk and in memory, and doesn't fail the sample.
      */
     public synchronized void sample(long wallMillis, long monotonicMillis,
             Map<String, Sample> values, List<Fast> fast) throws IOException {
@@ -849,11 +855,30 @@ public final class RideStore {
         }
         rows.append(row("COMMIT", wallMillis, monotonicMillis, frame, "", Integer.toString(bounded.size()), "", "", "", "", "", "", ""));
         List<String[]> fastRows = fastRows(wallMillis, monotonicMillis, frame, fast);
-        for (String[] f : fastRows) rows.append(row(FAST_ROW, Long.parseLong(f[0]), Long.parseLong(f[1]), frame, f[2], f[3], "", f[4], f[5], f[1], "", "", f[6]));
         appendActive(rows.toString());
         active.accept(wallMillis, monotonicMillis, bounded);
         active.committed(frame);
-        // The active summary reads the rows exactly as a replay reads them back.
+        if (!fastRows.isEmpty()) appendFast(frame, fastRows);
+    }
+    /**
+     * Writes frame `frame`'s FAST rows right after its COMMIT (sample() has just saved and counted the frame), then counts
+     * them in the active summary exactly as a replay reads them back. When the write fails (storage full), the rows it
+     * left are cut off at once, back to the COMMIT: the frame keeps none of its FAST rows, on disk or in memory, and the
+     * sample doesn't fail (the next frame's own write meets a full disk, if it still is). Should the cut fail too, the
+     * next write cuts there first ({@link #fastCut}).
+     */
+    private void appendFast(String frame, List<String[]> fastRows) {
+        StringBuilder text = new StringBuilder();
+        for (String[] f : fastRows) text.append(row(FAST_ROW, Long.parseLong(f[0]), Long.parseLong(f[1]), frame, f[2], f[3], "", f[4], f[5], f[1], "", "", f[6]));
+        File journal = file(active.id);
+        long cut = journal.length();
+        try { append(journal, text.toString()); }
+        catch (IOException | RuntimeException failed) {
+            active.closeFast();
+            tailTorn = true; fastCut = cut;
+            try { cutTo(journal, cut); tailTorn = false; fastCut = -1; } catch (IOException | RuntimeException stillTorn) { }
+            return;
+        }
         for (String[] f : fastRows) active.fast(frame, f[2], Double.valueOf(f[3]), Integer.parseInt(f[5]), Long.parseLong(f[1]), Long.parseLong(f[1]));
     }
     /** The FAST rows for frame (wall, mono), as {wall, mono, key, numeric, unit, command, details}, sorted by mono. */
@@ -1490,7 +1515,7 @@ public final class RideStore {
          * One FAST row (see FAST_ROW). It counts only right after its own frame's COMMIT, landed (mono, equal to its sensor
          * clock) no later than that frame, at most FAST_MAX_AGE_MS before it and not before its segment's first frame, with
          * its own command and a value in range; a current counts with the voltage just before it of the same clocks, as one
-         * pair. A row that fails is ignored on its own. Counted readings raise Max speed, peak power and max current
+         * pair (power). A voltage is drawn on its own, pair or not. A row that fails is ignored on its own. Counted readings raise Max speed, peak power and max current
          * (owner, Dec 9 2026: push-confirmed values, as riding mode's Max takes them); every other figure stays on the
          * frames. A 2.0.9 ride whose saved summary an older build wrote (restored into it, then updated) keeps that
          * push-only Max until its journal changes: RideSummaryStore.ANALYSIS_VERSION was deliberately not raised.
@@ -1507,15 +1532,18 @@ public final class RideStore {
                 maxSpeed = max(maxSpeed, value);
                 if (fastSpeedLine != null) fastSpeedLine.add(at, value, frameSegment, point);
             } else if ("voltage_v".equals(key)) {
-                fastVoltageMono = command == FAST_POWER_COMMAND && fastVoltage(value) ? mono : Long.MIN_VALUE;
+                boolean valid = command == FAST_POWER_COMMAND && fastVoltage(value);
+                fastVoltageMono = valid ? mono : Long.MIN_VALUE;
                 fastVoltageValue = value;
+                // Drawn on its own: a voltage whose current row was cut off (a crash, full storage) still counts (#1053 round 1, F07).
+                if (valid && fastVoltageLine != null) fastVoltageLine.add(at, value, frameSegment, point);
             } else if ("current_a".equals(key)) {
                 boolean paired = command == FAST_POWER_COMMAND && fastCurrent(value) && fastVoltageMono == mono;
                 fastVoltageMono = Long.MIN_VALUE;
                 if (!paired) return;
                 double power = fastVoltageValue * value;
                 peakPower = max(peakPower, Math.abs(power)); maxCurrent = max(maxCurrent, Math.abs(value));
-                if (fastPowerLine != null) { fastVoltageLine.add(at, fastVoltageValue, frameSegment, point); fastPowerLine.add(at, power, frameSegment, point); }
+                if (fastPowerLine != null) fastPowerLine.add(at, power, frameSegment, point);
             } else fastVoltageMono = Long.MIN_VALUE;
         }
         long advance(long wall, long mono) {
@@ -1883,6 +1911,18 @@ public final class RideStore {
                 // Anything but a FAST row closes the FAST rows after a COMMIT (Accumulator.fast).
                 if (a != null && !fastRow) a.closeFast();
                 if (r.size() != 15 || !"1".equals(r.get(0))) { pending = null; continue; }
+                if (fastRow) {
+                    // Placement first, then its own parse: a FAST row never touches a frame (pending stays, as older
+                    // readers leave it for an event they don't know), and one that doesn't parse is ignored on its own
+                    // (#1053 round 1, F08). Only one right after a COMMIT (fastOpen) can count.
+                    if (a != null && !a.stopped && a.fastOpen) {
+                        try {
+                            if (r.get(7).length() > 0 && r.get(11).length() > 0)
+                                a.fast(r.get(5), r.get(6), Double.parseDouble(r.get(7)), Integer.parseInt(r.get(10)), Long.parseLong(r.get(4)), Long.parseLong(r.get(11)));
+                        } catch (NumberFormatException ignored) { }
+                    }
+                    continue;
+                }
                 String event = r.get(1);
                 try {
                     long wall = Long.parseLong(r.get(3)), mono = Long.parseLong(r.get(4));
@@ -1908,10 +1948,6 @@ public final class RideStore {
                                 && (r.get(7).length() == 0 || Integer.parseInt(r.get(7)) == pending.size())) {
                             a.accept(wall, mono, pending); pending = null;
                             a.committed(r.get(5));
-                        } else if (fastRow) {
-                            // Never inside a frame: pending stays, as older readers leave it for an unknown event.
-                            if (r.get(7).length() > 0 && r.get(11).length() > 0)
-                                a.fast(r.get(5), r.get(6), Double.parseDouble(r.get(7)), Integer.parseInt(r.get(10)), mono, Long.parseLong(r.get(11)));
                         } else if ("GAP".equals(event)) { a.gap(wall, mono); pending = null; }
                         else if ("HEARTBEAT".equals(event)) { a.heartbeat(wall, mono); pending = null; }
                         else if ("RECOVER".equals(event)) { a.recover(); pending = null; }
@@ -2064,6 +2100,15 @@ public final class RideStore {
      * half a frame: the next write repairs it first (the iPhone repairs at the stop: RideRecorder.repairBeforeStop).
      */
     private boolean tailTorn;
+    /**
+     * Where a failed FAST write's torn rows start (the end of their frame's COMMIT), when cutting them off right away
+     * failed too; -1 otherwise. The next write cuts there instead of repairing, so no FAST row of that write survives
+     * (sample() never counted them).
+     */
+    private long fastCut = -1;
+    private static void cutTo(File journal, long length) throws IOException {
+        try (java.io.RandomAccessFile out = new java.io.RandomAccessFile(journal, "rw")) { if (out.length() > length) out.setLength(length); }
+    }
     private void appendActive(String text) throws IOException { appendActive(text, false); }
     /**
      * Appends to the recording's journal. After a failed write ({@link #tailTorn}), or with checkTail (the stop) when the
@@ -2075,6 +2120,7 @@ public final class RideStore {
         // Any row written closes the FAST rows after the last COMMIT; sample() opens them again after its frame.
         active.closeFast();
         try {
+            if (fastCut >= 0 && journal.isFile()) { cutTo(journal, fastCut); fastCut = -1; tailTorn = false; }
             if (journal.isFile() && (tailTorn || checkTail && !endsWithNewline(journal))) endTornTail(journal);
             append(journal, text);
             tailTorn = false;
@@ -2134,7 +2180,25 @@ public final class RideStore {
         if (file.exists()) throw new IOException("Ride ID already exists");
         write(file, text, false);
     }
-    private static void append(File file, String text) throws IOException { write(file, text, true); }
+    /**
+     * Test-only: the bytes appends may still write (negative, as always in the app: no limit). An append that needs more
+     * writes what fits and fails, as a write storage fills partway through would, and every append after it fails until
+     * a test frees room again.
+     */
+    static volatile long appendRoomForTests = -1;
+    private static void append(File file, String text) throws IOException {
+        long room = appendRoomForTests;
+        if (room >= 0) {
+            byte[] bytes = text.getBytes("UTF-8");
+            if (bytes.length > room) {
+                appendRoomForTests = 0;
+                try (FileOutputStream stream = new FileOutputStream(file, true)) { stream.write(bytes, 0, (int) room); }
+                throw new IOException("No space left on device");
+            }
+            appendRoomForTests = room - bytes.length;
+        }
+        write(file, text, true);
+    }
     private static void write(File file, String text, boolean append) throws IOException {
         FileOutputStream stream = new FileOutputStream(file, append);
         try { stream.write(text.getBytes("UTF-8")); stream.flush(); }
