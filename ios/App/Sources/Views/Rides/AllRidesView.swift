@@ -238,7 +238,7 @@ struct RideHistoryRow: View {
 }
 
 /// chooseComparison: pick exactly two saved rides; once two are ticked the rest grey out. The choice is kept.
-private struct CompareChooser: View {
+struct CompareChooser: View {
     let rides: [RideStore.Summary]
     let units: String
     @State var picked: [String]
@@ -253,7 +253,9 @@ private struct CompareChooser: View {
     var body: some View {
         // RidesScreen.chooseComparison (C22): Android's dialog as Volt's dialog sheet: "Compare two rides" (20 sp bold)
         // with the n/2 pill at its end, the ride boxes, and Cancel / Compare at the foot (Compare only with two ticked).
-        VoltSheet(title: L.compareTitle, roundClose: false, accessory: AnyView(count)) {
+        // The dialog's list scrolls between its title and its buttons: Cancel / Compare stay in view however many rides
+        // are saved (pinsFooter; #1061 r1).
+        VoltSheet(title: L.compareTitle, roundClose: false, accessory: AnyView(count), pinsFooter: true) {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(rides, id: \.id) { ride in
                     let on = picked.contains(ride.id)

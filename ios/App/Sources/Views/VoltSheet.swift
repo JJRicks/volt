@@ -4,7 +4,8 @@
 //
 // One iPhone rule for the footer (the sheets parity pass, G12): pinned to the sheet's foot while everything fits; when it
 // doesn't (the largest text sizes, a short screen) the buttons follow the text in the scroll instead, so they never sit
-// over the words.
+// over the words. A sheet that stands for an AlertDialog over a scrolling list (Compare two rides) keeps them pinned
+// (`pinsFooter`): there the list scrolls between the title and the buttons, as the dialog's own.
 
 import SwiftUI
 import VoltKit
@@ -71,6 +72,9 @@ struct VoltSheet<Content: View, Bottom: View>: View {
     var titleType: VoltTypeSpec = VoltType.sheetTitle
     /// VoltSheetHeader's accessory.
     var accessory: AnyView? = nil
+    /// The footer stays at the sheet's foot even when the content is taller than the sheet (VoltSheetFit.flows): an
+    /// AlertDialog's buttons under its scrolling list (RidesScreen.chooseComparison), never after every row.
+    var pinsFooter = false
     @ViewBuilder let content: Content
     @ViewBuilder let bottom: Bottom
     @Environment(\.dismiss) private var dismiss
@@ -90,7 +94,9 @@ struct VoltSheet<Content: View, Bottom: View>: View {
     /// More than the sheet can show: the title scrolls with the words, so it is never squeezed over them.
     private var tight: Bool { VoltSheetFit.tight(wanted: wanted, available: available, safeBottom: safeBottom, pad: pad) }
     /// ...and the footer follows the words too, unless the keyboard is up (VoltSheetFit.flows).
-    private var flows: Bool { VoltSheetFit.flows(wanted: wanted, available: available, safeBottom: safeBottom, pad: pad) }
+    private var flows: Bool {
+        VoltSheetFit.flows(wanted: wanted, available: available, safeBottom: safeBottom, pad: pad, pinsFooter: pinsFooter)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -222,7 +228,8 @@ struct VoltDialogButtons: View {
 ///   shortfall is added to the detent. It only ever grows, so the two shapes can't take turns.
 /// - The footer: pinned to the sheet's foot while everything fits; it follows the content in the scroll only when the
 ///   sheet is short by more than that (the largest text, a short screen), so the buttons never sit over the words
-///   (G12). With the keyboard up the buttons stay pinned above it: Set PIN's Next must stay in reach.
+///   (G12). With the keyboard up the buttons stay pinned above it: Set PIN's Next must stay in reach. A sheet that
+///   `pinsFooter` (an AlertDialog's list: Compare two rides) never moves them: the list scrolls above them.
 /// - The title: short like that (keyboard or not), the title scrolls with the words too. A title that is five lines at
 ///   the largest text on an iPhone SE was otherwise squeezed into what the scroll left it and drawn over the words.
 enum VoltSheetFit {
@@ -253,9 +260,9 @@ enum VoltSheetFit {
         return short > 1 && short > footRoom(min(safeBottom, keyboardInset)) - pad
     }
 
-    /// The footer follows the content: tight, and no keyboard.
-    static func flows(wanted: CGFloat, available: CGFloat, safeBottom: CGFloat, pad: CGFloat) -> Bool {
-        !keyboardUp(safeBottom) && tight(wanted: wanted, available: available, safeBottom: safeBottom, pad: pad)
+    /// The footer follows the content: tight, no keyboard, and a sheet that doesn't pin its footer.
+    static func flows(wanted: CGFloat, available: CGFloat, safeBottom: CGFloat, pad: CGFloat, pinsFooter: Bool = false) -> Bool {
+        !pinsFooter && !keyboardUp(safeBottom) && tight(wanted: wanted, available: available, safeBottom: safeBottom, pad: pad)
     }
 }
 

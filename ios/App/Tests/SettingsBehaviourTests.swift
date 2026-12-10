@@ -2,6 +2,7 @@
 // decision tables, the hosted checks that can run in a window (the name preselected, the PIN keypad's action key, the
 // title scrolling at the largest text with the keyboard up), and (only with RENDER_DIR) renders.
 
+import Combine
 import SwiftUI
 import UIKit
 import VoltKit
@@ -38,6 +39,28 @@ final class SettingsBehaviourTests: XCTestCase {
         XCTAssertEqual(ScootersView.addAlpha(unavailable: true), 0.5)
         XCTAssertEqual(ScootersView.addAlpha(unavailable: false), 1)
         XCTAssertEqual(ScootersView.noticeBelow, 12)
+    }
+
+    /// My scooters reads the "starting" reason through the model (it observes AppModel only): the ride library's open
+    /// ending tells the model's observers, so the notice and the dimmed Add a scooter go as the library opens (#1061 r1 P3).
+    func testTheLibraryOpeningRedrawsMyScooters() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("rd1b-open-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let opened = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(),
+                              settings: UserDefaults(suiteName: suite)!, ridesRoot: root)
+        defer { opened.connection?.close() }
+        opened.rides.open()
+        XCTAssertEqual(opened.scooterChangeUnavailable(), L.serviceStarting, "the library is opening")
+        var toldWhenReady = false
+        let watch = opened.objectWillChange.sink { _ in
+            if opened.rides.storageReady && opened.scooterChangeUnavailable() == nil { toldWhenReady = true }
+        }
+        defer { watch.cancel() }
+        let end = Date().addingTimeInterval(30)
+        while !opened.rides.storageReady && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertTrue(opened.rides.storageReady)
+        XCTAssertNil(opened.scooterChangeUnavailable())
+        XCTAssertTrue(toldWhenReady, "the model's observers hear that the library is open")
     }
 
     // MARK: D21 Edit scooter's name
