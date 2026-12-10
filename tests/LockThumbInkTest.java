@@ -19,13 +19,15 @@ public final class LockThumbInkTest {
         ui = new String(Files.readAllBytes(Paths.get(args.length > 0 ? args[0] : "src/com/jjricks/volt/Ui.java")), StandardCharsets.UTF_8);
         for (boolean dark : new boolean[] {true, false}) theme(dark);
         String main = new String(Files.readAllBytes(Paths.get(args.length > 1 ? args[1] : "src/com/jjricks/volt/MainActivity.java")), StandardCharsets.UTF_8);
-        require(main.contains("int thumb=LockThumbInk.thumb(available,locked,design.dark,design.dim,design.accent,design.text,android.graphics.Color.WHITE);")
-                && main.contains("int glyph=LockThumbInk.glyph(available,locked,design.dark,design.surface,design.bg,design.onAccent);")
+        // The colours follow `looks`: the knob's side, or the confirmed state while a lock change waits (LockWaitLook).
+        require(main.contains("int thumb=LockThumbInk.thumb(available,looksLocked,design.dark,design.dim,design.accent,design.text,android.graphics.Color.WHITE);")
+                && main.contains("int glyph=LockThumbInk.glyph(available,looksLocked,design.dark,design.surface,design.bg,design.onAccent);")
                 && main.contains("int ink=glyph;"), "the lock switch draws its thumb, padlock and spinner with LockThumbInk");
         // The unlocked words (the Unlock action, the compact Unlocked state and its icon rung) use LockThumbInk.unlockedWord, never danger.
-        require(main.contains("words.setColor(!available?design.dim:unlocked?LockThumbInk.unlockedWord(design.dark,design.accentText):design.muted);")
-                && main.contains("head.setColor(!available?design.dim:Boolean.FALSE.equals(shown())?LockThumbInk.unlockedWord(design.dark,design.accentText):design.text);")
-                && main.contains("Boolean.FALSE.equals(shown())?LockThumbInk.unlockedWord(design.dark,design.accentText):design.text,textLeft,textRight,h)")
+        require(main.contains("words.setColor(!available?design.dim:looksUnlocked?LockThumbInk.unlockedWord(design.dark,design.accentText):design.muted);")
+                && main.contains("int ink=!available?design.dim:looksUnlocked?LockThumbInk.unlockedWord(design.dark,design.accentText):design.text;")
+                && main.contains("head.setColor(color);") && main.contains("drawState(canvas,rung,ink,textLeft,textRight,h)")
+                && main.contains("drawLockIcon(canvas,looksLocked?LOCK_ICON:UNLOCK_ICON,ink,textLeft,textRight,h)")
                 && !main.contains("Ui.withAlpha(design.danger,235)"), "the lock switch draws its unlocked words with LockThumbInk.unlockedWord");
         System.out.println("LockThumbInkTest: " + checks + " checks");
     }
